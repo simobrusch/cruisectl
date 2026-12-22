@@ -1,0 +1,181 @@
+//! Asks Jira and changes things there, with the login of one account.
+
+use std::collections::HashSet;
+use std::sync::{Mutex, PoisonError};
+
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
+use reqwest::{Method, Request, Url};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use tokio::time::sleep;
+
+use super::error::{Failure, explain, login_problem, presentable};
+use super::login::{basic, secret_forms};
+use super::wait::{self, Next, Turns};
+use super::web::{Reply, Web, address};
+use crate::ports::PortError;
+use crate::secrets::Secret;
+
+/// The limits of Jira count for a whole company, so one person takes little.
+const MOST_AT_ONCE: usize = 4;
+const JSON: HeaderValue = HeaderValue::from_static("application/json");
+
+pub struct Client {
+    web: Web,
+    base: Url,
+    login: HeaderValue,
+    secrets: Vec<Secret>,
+    turns: Turns,
+    /// Outdated addresses that the log already has.
+    outdated: Mutex<HashSet<String>>,
+}
+
+/// What Jira said to a change that it made, at least in part.
+#[derive(Debug)]
+pub struct Answer {
+    /// 207 means that some of several stories may have failed.
+    pub status: u16,
+    pub body: Option<Value>,
+}
+
+impl Client {
+    /// `base` must come from [`Web`], which decides where a login may go.
+    pub(super) fn new(web: Web, base: Url, email: &str, token: &Secret) -> Self {
+        Self {
+            web,
+            base,
+            login: basic(email, token),
+            secrets: secret_forms(email, token),
+            turns: Turns::new(MOST_AT_ONCE),
+            outdated: Mutex::default(),
+        }
+    }
+
+    /// Reads something. While Jira is busy, this waits and asks again.
+    pub async fn get<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<T, PortError> {
+        let url = address(&self.base, path, query)?;
+        let mut tries = 0;
+        let reply = loop {
+            let request = Request::new(Method::GET, url.clone());
+            let reply = self.exchange(request, path, Failure::of_read).await?;
+            if !matches!(reply.status, 429 | 503) {
+                break reply;
+            }
+            tries += 1;
+            let asked = wait::asked(&reply.headers);
+            let next = wait::next(tries, asked);
+            let (Next::TryAfter(pause) | Next::GiveUpFor(pause)) = next;
+            // The others add an extra of their own.
+            self.turns.pause(&reply, asked.unwrap_or(pause));
+            if next == Next::GiveUpFor(pause) {
+                return Err(wait::busy_for(pause));
+            }
+            sleep(pause).await;
+        };
+        if !reply.is_success() || login_problem(&reply).is_some() {
+            return Err(explain(&Method::GET, path, &reply, &self.secrets));
+        }
+        serde_json::from_slice(&reply.body).map_err(|error| {
+            // The text of the error can quote the answer, so it's left out.
+            let (kind, line, column) = (error.classify(), error.line(), error.column());
+            let path = shape(path);
+            tracing::warn!("unexpected answer to GET {path}: {kind:?} at {line}:{column}");
+            PortError::Other(
+                "Jira's answer couldn't be read. Something else may have answered, \
+                 such as a proxy."
+                    .into(),
+            )
+        })
+    }
+
+    /// Changes something. It's sent once: Jira can't tell a repeated change
+    /// from a second one. Without an answer, the error is [`PortError::Other`]
+    /// and says that the result is unknown.
+    pub async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: &Value,
+    ) -> Result<Answer, PortError> {
+        let url = address(&self.base, path, &[])?;
+        let mut request = Request::new(method.clone(), url);
+        request.headers_mut().insert(CONTENT_TYPE, JSON);
+        *request.body_mut() = Some(body.to_string().into());
+        let reply = self.exchange(request, path, Failure::of_write).await?;
+        if let Some(pause) = wait::after_refusal(&reply) {
+            self.turns.pause(&reply, pause);
+            return Err(wait::busy_for(pause));
+        }
+        if !reply.is_success() {
+            return Err(explain(&method, path, &reply, &self.secrets));
+        }
+        let status = reply.status;
+        if reply.body.is_empty() {
+            return Ok(Answer { status, body: None });
+        }
+        // Whatever this is, it did not come from Jira.
+        let body = serde_json::from_slice(&reply.body);
+        let body = body.map_err(|_| Failure::Lost.of_write())?;
+        Ok(Answer {
+            status,
+            body: Some(body),
+        })
+    }
+
+    /// Sends one request with the login, when it's its turn and Jira isn't busy.
+    async fn exchange(
+        &self,
+        mut request: Request,
+        path: &str,
+        failed: fn(Failure) -> PortError,
+    ) -> Result<Reply, PortError> {
+        let method = request.method().clone();
+        request.headers_mut().insert(ACCEPT, JSON);
+        let login = self.login.clone();
+        request.headers_mut().insert(AUTHORIZATION, login);
+        let _turn = self.turns.next().await?;
+        let reply = self.web.send(request).await.map_err(failed)?;
+        self.note_outdated(&method, path, &reply);
+        Ok(reply)
+    }
+
+    /// Logs once per address that Jira removed it or is going to.
+    fn note_outdated(&self, method: &Method, path: &str, reply: &Reply) {
+        let header = |name| {
+            let value = reply.headers.get(name)?;
+            let text = String::from_utf8_lossy(value.as_bytes());
+            Some(presentable(&text, &self.secrets))
+        };
+        let since = header("Deprecation");
+        if since.is_none() && reply.status != 410 {
+            return;
+        }
+        let address = format!("{method} {}", shape(path));
+        let mut outdated = self.outdated.lock().unwrap_or_else(PoisonError::into_inner);
+        if !outdated.insert(address.clone()) {
+            return;
+        }
+        if reply.status == 410 {
+            tracing::warn!("Jira removed {address}");
+        } else {
+            let since = since.unwrap_or_default();
+            let end = header("Sunset").unwrap_or_else(|| "unknown".into());
+            tracing::warn!("Jira will remove {address}: deprecated {since}, end {end}");
+        }
+    }
+}
+
+/// The path without IDs and keys. The first three parts name the API and its
+/// version, such as `/rest/agile/1.0`.
+fn shape(path: &str) -> String {
+    let short = |(at, part): (usize, &str)| {
+        let is_id = at > 3 && part.contains(|c: char| c.is_ascii_digit());
+        if is_id { "*".into() } else { part.to_string() }
+    };
+    let parts: Vec<_> = path.split('/').enumerate().map(short).collect();
+    parts.join("/")
+}

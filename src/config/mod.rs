@@ -10,6 +10,8 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use reqwest::Url;
+
 pub const DEFAULT_BRANCH: &str = "{type}/{key}-{title}";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -83,9 +85,17 @@ impl Config {
     }
 }
 
-/// A site is a bare host name, without `https://`, a path or a login.
-fn is_host_name(site: &str) -> bool {
-    !site.is_empty() && !site.contains([':', '/', '@', ' '])
+/// Whether a site is a bare host name, without `https://`, a path or a login.
+/// The login goes there, so nothing is left to interpretation: whoever parses
+/// the address has to find the same host.
+pub(crate) fn is_host_name(site: &str) -> bool {
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    let labels_are_fine = site
+        .split('.')
+        .all(|x| !x.is_empty() && x.chars().all(is_plain));
+    // `domain` is empty for IP addresses, of which `127.1` is one too.
+    let same_host = |url: Url| url.domain() == Some(site.to_lowercase().as_str());
+    labels_are_fine && Url::parse(&format!("https://{site}")).is_ok_and(same_host)
 }
 
 fn expand_home(path: &str, home: Option<&Path>) -> PathBuf {

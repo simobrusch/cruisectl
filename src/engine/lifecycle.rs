@@ -3,6 +3,9 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::channel;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use tokio::runtime::Builder;
 use tokio::signal::unix::{SignalKind, signal};
@@ -12,10 +15,17 @@ use super::server::Server;
 use super::socket::Socket;
 use super::{Engine, log};
 use crate::cli::Service;
+use crate::config::Config;
+use crate::jira::secret_forms;
 use crate::paths::{Paths, Profile, SocketTooLong};
 use crate::ports::Ports;
-use crate::secrets::{Secret, from_env};
+use crate::secrets::{Keyring, Secret, SecretStore, encoded_forms, from_env};
 use crate::store::{Store, StoreError};
+
+const SERVICES: [Service; 2] = [Service::Jira, Service::Github];
+/// A locked keyring can wait for its owner. The start must not, since the UI
+/// gives up on an engine that takes too long.
+const KEYRING_LIMIT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -52,7 +62,8 @@ pub fn run_engine(paths: &Paths, ports: Ports, demo: bool) -> Result<(), EngineE
     paths.check_socket()?;
     paths.create_dirs().map_err(EngineError::Folders)?;
     let lock = Lock::take(&paths.lock)?.ok_or(EngineError::AlreadyRunning)?;
-    log::start(&paths.log_dir, tokens()).map_err(file_error(&paths.log_dir))?;
+    let tokens = tokens(paths, demo);
+    log::start(&paths.log_dir, hidden(paths, demo, &tokens)).map_err(file_error(&paths.log_dir))?;
     log_panics();
     tracing::info!("engine {} started", env!("CARGO_PKG_VERSION"));
     let result = run_holding(lock, async |lock| serve(paths, lock, ports, demo).await);
@@ -99,13 +110,58 @@ async fn serve(paths: &Paths, lock: &Lock, ports: Ports, demo: bool) -> Result<(
     Ok(())
 }
 
-/// The tokens this process knows, to keep them out of the log.
-fn tokens() -> Vec<Secret> {
+/// The tokens of this process. This is the only place that asks the keyring, as
+/// it can be slow. A demo leaves it alone.
+fn tokens(paths: &Paths, demo: bool) -> Vec<(Service, Secret)> {
     let env = |name: &str| std::env::var(name).ok();
-    [Service::Jira, Service::Github]
-        .into_iter()
-        .filter_map(|service| from_env(service, &env))
-        .collect()
+    let from_env = |service| Some((service, from_env(service, &env)?));
+    let mut tokens: Vec<_> = SERVICES.into_iter().filter_map(from_env).collect();
+    if !demo {
+        let keyring = Keyring::new(paths.profile.name());
+        tokens.extend(stored(keyring, KEYRING_LIMIT));
+    }
+    tokens
+}
+
+/// The tokens in all their forms, to keep them out of the log.
+fn hidden(paths: &Paths, demo: bool, tokens: &[(Service, Secret)]) -> Vec<Secret> {
+    all_forms(&jira_email(paths, demo), tokens)
+}
+
+/// Empty for a demo, which leaves the settings alone, and if there is none. The forms of the token still cover the end of every
+/// login then.
+fn jira_email(paths: &Paths, demo: bool) -> String {
+    if demo {
+        return String::new();
+    }
+    // Mistakes in the settings are for others to report.
+    let config = Config::load(&paths.config_file).ok();
+    let jira = config.and_then(|config| config.jira);
+    jira.map_or_else(String::new, |jira| jira.email)
+}
+
+fn all_forms(email: &str, tokens: &[(Service, Secret)]) -> Vec<Secret> {
+    let forms = |(service, token): &(Service, Secret)| match service {
+        Service::Jira => secret_forms(email, token),
+        Service::Github => encoded_forms(token),
+    };
+    tokens.iter().flat_map(forms).collect()
+}
+
+/// The tokens that the store hands out within the time limit.
+fn stored(store: impl SecretStore + Send + 'static, limit: Duration) -> Vec<(Service, Secret)> {
+    let (sender, found) = channel();
+    thread::spawn(move || {
+        for service in SERVICES {
+            if let Ok(Some(token)) = store.get(service) {
+                // Nobody listens any more once the time is up.
+                let _ = sender.send((service, token));
+            }
+        }
+    });
+    let end = Instant::now() + limit;
+    let next = || found.recv_timeout(end.saturating_duration_since(Instant::now()));
+    std::iter::from_fn(|| next().ok()).collect()
 }
 
 /// Nobody sees the standard error of the engine. The message of a panic is
@@ -161,6 +217,9 @@ mod tests {
 
     use super::*;
     use crate::engine::lock::{holder, wait_until_free};
+    use crate::paths::Folders;
+    use crate::secrets::SecretError;
+    use crate::secrets::tests::MemoryStore;
 
     /// Notes whether the lock was still held when it went away.
     struct Witness {
@@ -211,5 +270,105 @@ mod tests {
         delete_database(&database).expect("should delete");
 
         assert_eq!(fs::read_dir(folder.path()).expect("list").count(), 0);
+    }
+
+    fn exposed(secrets: &[Secret]) -> Vec<&str> {
+        secrets.iter().map(Secret::expose).collect()
+    }
+
+    #[test]
+    fn tokens_from_the_keyring_are_hidden_in_all_forms() {
+        let store = MemoryStore::default();
+        let (jira, github) = (Secret::new("jira-token"), Secret::new("github-token"));
+        store.set(Service::Jira, &jira).expect("set");
+        store.set(Service::Github, &github).expect("set");
+
+        let tokens = stored(store, Duration::from_secs(30));
+        let forms = all_forms("alex@example.com", &tokens);
+
+        let forms = exposed(&forms);
+        for form in [
+            "jira-token",
+            "amlyYS10b2tlbg",
+            "YWxleEBleGFtcGxlLmNvbTpqaXJhLXRva2Vu",
+            "github-token",
+            "Z2l0aHViLXRva2Vu",
+        ] {
+            assert!(forms.contains(&form), "{form} is not in {forms:?}");
+        }
+    }
+
+    #[test]
+    fn a_demo_leaves_the_settings_alone() {
+        let folder = TempDir::new().expect("temp dir");
+        let folders = Folders {
+            config: folder.path().join("config"),
+            data: folder.path().join("data"),
+            runtime: None,
+            temp: folder.path().join("temp"),
+        };
+        let paths = Paths::in_folders(&folders, 1, &Profile::demo());
+        let settings = "[jira]\nsite = \"example.atlassian.net\"\nemail = \"alex@example.com\"\n";
+        fs::create_dir_all(&folders.config).expect("create");
+        fs::write(&paths.config_file, settings).expect("write");
+
+        assert_eq!(jira_email(&paths, false), "alex@example.com");
+        assert_eq!(jira_email(&paths, true), "");
+    }
+
+    /// Notes what it's asked for.
+    struct Counting(mpsc::Sender<Service>);
+
+    impl SecretStore for Counting {
+        fn get(&self, service: Service) -> Result<Option<Secret>, SecretError> {
+            self.0.send(service).expect("send");
+            Ok(None)
+        }
+
+        fn set(&self, _: Service, _: &Secret) -> Result<(), SecretError> {
+            Err(SecretError)
+        }
+
+        fn delete(&self, _: Service) -> Result<bool, SecretError> {
+            Err(SecretError)
+        }
+    }
+
+    #[test]
+    fn the_keyring_is_asked_once_for_each_token() {
+        let (sender, asked) = mpsc::channel();
+
+        let tokens = stored(Counting(sender), Duration::from_secs(30));
+
+        assert!(tokens.is_empty());
+        assert_eq!(asked.iter().collect::<Vec<_>>(), SERVICES);
+    }
+
+    /// As when the owner has to unlock it first.
+    struct Stuck;
+
+    impl SecretStore for Stuck {
+        fn get(&self, service: Service) -> Result<Option<Secret>, SecretError> {
+            if service == Service::Github {
+                thread::sleep(Duration::from_secs(600));
+            }
+            Ok(Some(Secret::new("jira-token")))
+        }
+
+        fn set(&self, _: Service, _: &Secret) -> Result<(), SecretError> {
+            Err(SecretError)
+        }
+
+        fn delete(&self, _: Service) -> Result<bool, SecretError> {
+            Err(SecretError)
+        }
+    }
+
+    #[test]
+    fn a_stuck_keyring_does_not_stop_the_start() {
+        let tokens = stored(Stuck, Duration::from_millis(200));
+
+        assert_eq!(tokens.len(), 1, "what came in time counts");
+        assert_eq!(tokens[0].1.expose(), "jira-token");
     }
 }

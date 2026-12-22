@@ -249,6 +249,9 @@ fn a_site_is_a_plain_host_name() {
         "a.example.com/jira",
         "alex@a.example.com",
         "a.example.com:443",
+        "10.0.0.1",
+        "a.example.com?x",
+        "zürich.example.com",
         "",
     ] {
         let text = format!("[jira]\nsite = \"{site}\"\nemail = \"a@example.com\"\n");

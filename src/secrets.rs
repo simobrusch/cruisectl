@@ -1,10 +1,16 @@
 //! Tokens: kept in the keyring or the environment, and never shown.
 
+use std::collections::HashSet;
 use std::fmt;
+
+use base64::Engine;
+use base64::prelude::{BASE64_STANDARD_NO_PAD, BASE64_URL_SAFE_NO_PAD};
 
 use crate::cli::Service;
 
 const KEYRING_NAME: &str = "cruisectl";
+/// A part of something shorter could be a part of any word.
+const SHORTEST_PART: usize = 8;
 
 /// A token. It cannot be printed or saved by accident.
 #[derive(Clone)]
@@ -117,14 +123,74 @@ pub fn lookup(
     }
 }
 
+/// The secret and the other forms it can have in a text, for [`redact`]. Those in
+/// Base64 have no `=` at the end, so that they are found with and without it.
+pub fn encoded_forms(secret: &Secret) -> Vec<Secret> {
+    let plain = &secret.0;
+    let mut forms = vec![
+        plain.clone(),
+        BASE64_STANDARD_NO_PAD.encode(plain),
+        BASE64_URL_SAFE_NO_PAD.encode(plain),
+    ];
+    if plain.len() >= SHORTEST_PART {
+        forms.extend([1, 2].map(|before| inside_of_base64(plain, before)));
+    }
+    let escaped: Vec<_> = forms.iter().map(|form| percent_encoded(form)).collect();
+    let small = escaped.iter().map(|form| lowercase_escapes(form));
+    forms.extend(small.collect::<Vec<_>>());
+    forms.extend(escaped);
+    let mut known = HashSet::new();
+    forms.retain(|form| known.insert(form.clone()));
+    forms.into_iter().map(Secret).collect()
+}
+
+/// How the secret looks in the Base64 of a longer text, such as a login whose
+/// email we don't know. That depends on the number of bytes before it, of which
+/// each third one starts anew. Characters that it shares with them are left out.
+fn inside_of_base64(plain: &str, before: usize) -> String {
+    let filled = [&vec![0; before], plain.as_bytes()].concat();
+    BASE64_STANDARD_NO_PAD.encode(filled).split_off(before + 1)
+}
+
+/// As in an address: everything but letters, digits and `-._~` is escaped.
+fn percent_encoded(text: &str) -> String {
+    let escape = |byte: u8| match byte {
+        b'-' | b'.' | b'_' | b'~' => char::from(byte).to_string(),
+        _ if byte.is_ascii_alphanumeric() => char::from(byte).to_string(),
+        _ => format!("%{byte:02X}"),
+    };
+    text.bytes().map(escape).collect()
+}
+
+/// The same with `%2f` instead of `%2F`.
+fn lowercase_escapes(escaped: &str) -> String {
+    let mut parts = escaped.split('%');
+    let first = parts.next().unwrap_or_default().to_string();
+    // After each `%` there are two digits.
+    let lower = |part: &str| format!("%{}{}", part[..2].to_lowercase(), &part[2..]);
+    first + &parts.map(lower).collect::<String>()
+}
+
 /// Replaces every occurrence of every secret with `***`.
 pub fn redact(text: &str, secrets: &[Secret]) -> String {
+    hide(text, secrets, false)
+}
+
+/// The same for a text whose end was cut off, perhaps in the middle of a secret.
+pub fn redact_cut(text: &str, secrets: &[Secret]) -> String {
+    hide(text, secrets, true)
+}
+
+fn hide(text: &str, secrets: &[Secret], is_cut: bool) -> String {
     // Marking bytes first also covers secrets that overlap each other.
     let mut hidden = vec![false; text.len()];
     for secret in secrets.iter().filter(|secret| !secret.0.is_empty()) {
         for (start, _) in text.char_indices() {
-            if text[start..].starts_with(&secret.0) {
+            let rest = &text[start..];
+            if rest.starts_with(&secret.0) {
                 hidden[start..start + secret.0.len()].fill(true);
+            } else if is_cut && secret.0.starts_with(rest) {
+                hidden[start..].fill(true);
             }
         }
     }

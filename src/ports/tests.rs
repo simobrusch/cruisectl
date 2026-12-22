@@ -67,7 +67,7 @@ fn errors_read_as_plain_english() {
         ),
         (
             PortError::Busy { until: at(3_660) },
-            "Too many requests. Try again after 01:01 UTC.",
+            "The service is busy. Try again after 01:01 UTC.",
         ),
         (
             PortError::Choose(vec![way("Approve"), way("Skip")]),

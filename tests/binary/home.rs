@@ -103,7 +103,7 @@ impl Home {
     }
 
     /// Everything that was started here and still runs.
-    fn running(&self) -> Vec<Pid> {
+    pub fn running(&self) -> Vec<Pid> {
         let mine = format!("HOME={}\0", self.path().display());
         processes()
             .filter(|pid| read(*pid, "environ").contains(&mine))

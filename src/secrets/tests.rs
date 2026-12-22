@@ -91,6 +91,46 @@ fn redact_leaves_no_part_of_overlapping_secrets() {
 }
 
 #[test]
+fn redact_finds_base64_with_and_without_its_end() {
+    let forms = encoded_forms(&Secret::new("token"));
+
+    assert_eq!(redact("a dG9rZW4= b dG9rZW4 c", &forms), "a ***= b *** c");
+}
+
+#[test]
+fn redact_finds_the_form_for_addresses() {
+    let forms = encoded_forms(&Secret::new("a/b=c+ü"));
+
+    assert_eq!(redact("x a%2Fb%3Dc%2B%C3%BC y", &forms), "x *** y");
+    assert_eq!(redact("x a%2fb%3dc%2b%c3%bc y", &forms), "x *** y");
+}
+
+/// As in a login whose email we don't know.
+#[test]
+fn redact_finds_a_token_inside_of_other_base64() {
+    let forms = encoded_forms(&Secret::new("made-up-token"));
+
+    for before in ["", "a", "al", "ale", "alex@example.com:"] {
+        let text = BASE64_STANDARD_NO_PAD.encode(format!("{before}made-up-token"));
+        let hidden = redact(&text, &forms);
+        // The first character may also belong to what is before.
+        let left = hidden.replace("***", "").len();
+        assert!(left <= before.len() * 4 / 3 + 1, "{hidden}");
+        assert!(hidden.ends_with("***"), "{hidden}");
+    }
+}
+
+#[test]
+fn redact_hides_the_start_of_a_secret_at_a_cut() {
+    let secrets = [Secret::new("made-up"), Secret::new("up-token")];
+
+    assert_eq!(redact_cut("a made", &secrets), "a ***");
+    assert_eq!(redact_cut("a made-up-tok", &secrets), "a ***");
+    assert_eq!(redact_cut("a made b", &secrets), "a made b");
+    assert_eq!(redact("a made", &secrets), "a made");
+}
+
+#[test]
 fn redact_ignores_empty_secrets() {
     assert_eq!(redact("plain text", &[Secret::new("")]), "plain text");
     assert_eq!(redact("plain text", &[]), "plain text");

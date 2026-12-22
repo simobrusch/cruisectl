@@ -208,7 +208,7 @@ impl fmt::Display for PortError {
             }
             Self::Busy { until } => {
                 let until = until.strftime("%H:%M");
-                write!(f, "Too many requests. Try again after {until} UTC.")
+                write!(f, "The service is busy. Try again after {until} UTC.")
             }
             Self::Login(problem) => problem.fmt(f),
             Self::Choose(options) => {

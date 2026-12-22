@@ -73,6 +73,10 @@ cruisectl stop --demo
 
 The engine of the demo also ends on its own, 10 minutes after you close the UI. The next demo then starts afresh. Without `--demo`, `cruisectl stop` stops the engine of your own data.
 
+## Proxies
+
+Requests to Jira will use the proxy in `HTTPS_PROXY` or `ALL_PROXY`. For a SOCKS proxy that should also look up names, write `socks5h://` instead of `socks5://`.
+
 ## Files
 
 | What | Where |

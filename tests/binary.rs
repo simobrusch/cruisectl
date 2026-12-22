@@ -6,6 +6,8 @@ mod crash;
 mod demo;
 #[path = "binary/home.rs"]
 mod home;
+#[path = "binary/no_network.rs"]
+mod no_network;
 #[path = "binary/restart.rs"]
 mod restart;
 #[path = "binary/settings.rs"]
