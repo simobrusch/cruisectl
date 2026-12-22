@@ -68,6 +68,7 @@ pub fn story(name: &str) -> Story {
         kind: "Story".into(),
         status: status("To Do"),
         epic: None,
+        sub_task_of: None,
         assignee: Some(alex()),
         points: Some(3.0),
         sprint: None,

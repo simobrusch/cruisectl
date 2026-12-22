@@ -4,7 +4,8 @@ mod errors;
 mod limits;
 mod login;
 mod network;
-mod secrets;
+mod reading;
+pub(super) mod secrets;
 mod waiting;
 mod writes;
 

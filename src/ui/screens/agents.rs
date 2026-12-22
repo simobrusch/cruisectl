@@ -13,7 +13,7 @@ use super::detail::doc::Doc;
 use super::detail::frame::with_margin;
 use super::detail::pager::Pager;
 use super::detail::{Context, agent};
-use super::words::{NOTHING_MATCHES, TO_THE_LEFT, TO_THE_RIGHT, notice, session_mark};
+use super::words::{NOTHING_MATCHES, TO_THE_LEFT, TO_THE_RIGHT, notice, session_mark, story_title};
 use super::{Screen, View};
 use crate::domain::{ItemRef, Session, Snapshot, Story};
 use crate::ui::Cmd;
@@ -304,8 +304,8 @@ fn story<'a>(session: &Session, s: &'a Snapshot) -> Option<&'a Story> {
 }
 
 fn title(session: &Session, s: &Snapshot) -> String {
-    let title = story(session, s).map_or("", |story| &story.title);
-    let title = format!("{}  {}", clean(&session.story.0), clean(title));
+    let title = story(session, s).map_or_else(String::new, story_title);
+    let title = format!("{}  {}", clean(&session.story.0), title);
     title.trim_end().to_string()
 }
 

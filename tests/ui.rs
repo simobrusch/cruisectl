@@ -26,6 +26,7 @@ mod ui {
     mod questions;
     mod shell;
     mod size;
+    mod sub_tasks;
     mod support;
     mod trouble;
     mod work;

@@ -32,6 +32,7 @@ fn story(number: u32, title: &str, status_name: &str, points: f32, description: 
         kind: "Story".into(),
         status: status(status_name),
         epic: None,
+        sub_task_of: None,
         assignee: None,
         points: Some(points),
         sprint: Some(SPRINT),

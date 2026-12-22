@@ -5,6 +5,7 @@ use ratatui::text::{Line, Span};
 use super::facts::Facts;
 use super::status;
 use crate::domain::Story;
+use crate::ui::screens::words::story_title;
 use crate::ui::text::{clean, fit, pad, width, wrap};
 use crate::ui::theme::Theme;
 
@@ -32,7 +33,10 @@ pub(super) fn lines(
 
     let beside_width = middle.saturating_sub(width(GAP));
     let is_wide = room >= WIDE && beside_width >= LEAST_TITLE_WIDTH;
-    let mut titles = title(&story.title, if is_wide { beside_width } else { room });
+    let mut titles = title(
+        &story_title(story),
+        if is_wide { beside_width } else { room },
+    );
     let beside = if is_wide && !titles.is_empty() {
         titles.remove(0)
     } else {

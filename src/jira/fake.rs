@@ -14,6 +14,10 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::task::AbortHandle;
 use tokio::time::{Instant, sleep};
 
+pub(crate) mod data;
+
+use data::Data;
+
 pub(crate) const SITE: &str = "example.atlassian.net";
 pub(crate) const API: &str = "api.atlassian.com";
 
@@ -113,6 +117,8 @@ pub(crate) struct Seen {
 struct State {
     /// By method, host and path.
     replies: HashMap<String, VecDeque<Reply>>,
+    /// Answers what `replies` leaves open.
+    data: Option<Data>,
     seen: Vec<Seen>,
     working: usize,
     most_at_once: usize,
@@ -126,7 +132,7 @@ impl State {
         match self.replies.get_mut(&route) {
             Some(replies) if replies.len() > 1 => replies.pop_front(),
             Some(replies) => replies.front().cloned(),
-            None => None,
+            None => self.data.as_mut().and_then(|data| data.answer(seen)),
         }
         .unwrap_or_else(|| Reply::error(404, &format!("The fake has no answer to {route}.")))
     }
@@ -166,6 +172,16 @@ impl Fake {
         let route = format!("{method} {host}{path}");
         let mut state = lock(&self.state);
         state.replies.entry(route).or_default().push_back(reply);
+    }
+
+    /// From now on, this Jira answers.
+    pub(crate) fn hold(&self, data: Data) {
+        lock(&self.state).data = Some(data);
+    }
+
+    /// Changes what [`Fake::hold`] got, like someone else who uses Jira.
+    pub(crate) fn edit<T>(&self, change: impl FnOnce(&mut Data) -> T) -> T {
+        change(lock(&self.state).data.as_mut().expect("data"))
     }
 
     /// All requests so far, oldest first.

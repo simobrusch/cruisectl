@@ -38,6 +38,43 @@ pub struct Answer {
     pub body: Option<Value>,
 }
 
+/// A question that Jira only takes by POST. It's asked again like any other
+/// read, so all of them are named here: none may change anything.
+pub(super) struct Question(&'static str);
+
+impl Question {
+    pub const STORIES: Self = Self("/rest/api/3/issue/bulkfetch");
+}
+
+/// A failed read, with the status of the answer if there was one.
+#[derive(Clone, Debug)]
+pub(super) struct NotRead {
+    pub status: Option<u16>,
+    pub error: PortError,
+}
+
+impl NotRead {
+    /// Whether nobody answered. An error of Jira's is an answer too.
+    pub fn is_silence(&self) -> bool {
+        self.status.is_none() && matches!(self.error, PortError::NoAnswer(_))
+    }
+}
+
+impl From<PortError> for NotRead {
+    fn from(error: PortError) -> Self {
+        Self {
+            status: None,
+            error,
+        }
+    }
+}
+
+impl From<NotRead> for PortError {
+    fn from(failure: NotRead) -> Self {
+        failure.error
+    }
+}
+
 impl Client {
     /// `base` must come from [`Web`], which decides where a login may go.
     pub(super) fn new(web: Web, base: Url, email: &str, token: &Secret) -> Self {
@@ -57,11 +94,39 @@ impl Client {
         path: &str,
         query: &[(&str, &str)],
     ) -> Result<T, PortError> {
+        Ok(self.read(path, query).await?)
+    }
+
+    /// Like [`Client::get`], for callers that need the status of a failure.
+    pub(super) async fn read<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<T, NotRead> {
         let url = address(&self.base, path, query)?;
+        self.ask(path, || Request::new(Method::GET, url.clone()))
+            .await
+    }
+
+    /// Like [`Client::read`], for a question that is too long for an address.
+    pub(super) async fn read_by_post<T: DeserializeOwned>(
+        &self,
+        Question(path): Question,
+        body: &Value,
+    ) -> Result<T, NotRead> {
+        let url = address(&self.base, path, &[])?;
+        self.ask(path, || with_body(Method::POST, url.clone(), body))
+            .await
+    }
+
+    async fn ask<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        request: impl Fn() -> Request + Send + Sync,
+    ) -> Result<T, NotRead> {
         let mut tries = 0;
         let reply = loop {
-            let request = Request::new(Method::GET, url.clone());
-            let reply = self.exchange(request, path, Failure::of_read).await?;
+            let reply = self.exchange(request(), path, Failure::of_read).await?;
             if !matches!(reply.status, 429 | 503) {
                 break reply;
             }
@@ -72,23 +137,27 @@ impl Client {
             // The others add an extra of their own.
             self.turns.pause(&reply, asked.unwrap_or(pause));
             if next == Next::GiveUpFor(pause) {
-                return Err(wait::busy_for(pause));
+                return Err(wait::busy_for(pause).into());
             }
             sleep(pause).await;
         };
         if !reply.is_success() || login_problem(&reply).is_some() {
-            return Err(explain(&Method::GET, path, &reply, &self.secrets));
+            return Err(NotRead {
+                status: Some(reply.status),
+                error: explain(&Method::GET, path, &reply, &self.secrets),
+            });
         }
         serde_json::from_slice(&reply.body).map_err(|error| {
             // The text of the error can quote the answer, so it's left out.
             let (kind, line, column) = (error.classify(), error.line(), error.column());
             let path = shape(path);
-            tracing::warn!("unexpected answer to GET {path}: {kind:?} at {line}:{column}");
+            tracing::warn!("unexpected answer from {path}: {kind:?} at {line}:{column}");
             PortError::Other(
                 "Jira's answer couldn't be read. Something else may have answered, \
                  such as a proxy."
                     .into(),
             )
+            .into()
         })
     }
 
@@ -102,9 +171,7 @@ impl Client {
         body: &Value,
     ) -> Result<Answer, PortError> {
         let url = address(&self.base, path, &[])?;
-        let mut request = Request::new(method.clone(), url);
-        request.headers_mut().insert(CONTENT_TYPE, JSON);
-        *request.body_mut() = Some(body.to_string().into());
+        let request = with_body(method.clone(), url, body);
         let reply = self.exchange(request, path, Failure::of_write).await?;
         if let Some(pause) = wait::after_refusal(&reply) {
             self.turns.pause(&reply, pause);
@@ -178,4 +245,11 @@ fn shape(path: &str) -> String {
     };
     let parts: Vec<_> = path.split('/').enumerate().map(short).collect();
     parts.join("/")
+}
+
+fn with_body(method: Method, url: Url, body: &Value) -> Request {
+    let mut request = Request::new(method, url);
+    request.headers_mut().insert(CONTENT_TYPE, JSON);
+    *request.body_mut() = Some(body.to_string().into());
+    request
 }

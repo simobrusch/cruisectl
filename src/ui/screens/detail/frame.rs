@@ -122,9 +122,11 @@ fn title(subject: &Subject, context: &Context) -> Line<'static> {
     let theme = context.theme;
     let (name, text, state) = if let Some(story) = subject.story {
         let name = words::story_key(&story.key, subject.snapshot);
+        let parent = story.sub_task_of.as_ref();
+        let parent = parent.map(|key| format!("Sub-task of {}: ", clean(&key.0)));
         (
             name,
-            clean(&story.title),
+            parent.unwrap_or_default() + &clean(&story.title),
             Span::raw(clean(&story.status.name)),
         )
     } else if let Some(pr) = subject.prs.first() {

@@ -10,7 +10,7 @@ use ratatui::text::Span;
 
 use super::list::{Entry, ListState};
 use super::table::{Column, Group, Table};
-use super::words::{age, before_jira, not_connected, notice, story_key};
+use super::words::{age, before_jira, not_connected, notice, story_key, story_title};
 use super::{Screen, View};
 use crate::domain::{
     ItemRef, Pr, PrId, Run, RunState, Snapshot, Story, StoryKey, WorkItem, WorkList, work_list,
@@ -251,7 +251,7 @@ fn row(found: &Items, work: &WorkItem, kind: Kind) -> Row {
         ItemRef::Story(key) => {
             row.key = story_key(key, found.snapshot);
             if let Some(story) = found.stories.get(key) {
-                row.title = clean(&story.title);
+                row.title = story_title(story);
                 let person = story.assignee.as_ref();
                 row.person = person.map(|p| p.name.clone()).unwrap_or_default();
             }

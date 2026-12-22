@@ -106,6 +106,7 @@ pub fn stories() -> Vec<Story> {
         kind: "Story".into(),
         status: status("To Do"),
         epic: Some(StoryKey("PAY-9".into())),
+        sub_task_of: None,
         assignee: Some(alex()),
         points: Some(1.5),
         sprint: Some(1),

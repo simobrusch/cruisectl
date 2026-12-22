@@ -1,0 +1,238 @@
+//! Reads what a board looks like: its columns, sprints and estimates.
+
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use serde_json::Value;
+
+use super::client::{Client, NotRead};
+use super::cursor::{few_at_once, values};
+use super::wire::{ends_all, list, number, text};
+use crate::domain::{Column, Sprint, StatusId};
+use crate::ports::PortError;
+
+const BOARDS: &str = "/rest/agile/1.0/board";
+const PERMISSIONS: &str = "/rest/api/3/mypermissions";
+const SEE: &str = "BROWSE_PROJECTS";
+
+/// A board that the user can pick.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoardChoice {
+    pub id: u64,
+    pub name: String,
+    pub has_sprints: bool,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Board {
+    pub columns: Vec<Column>,
+    pub parts: Parts,
+    /// Whether Jira told the parts. Otherwise they are old or guessed.
+    pub has_told_parts: bool,
+    /// Whether Jira never told the parts.
+    pub is_guess: bool,
+    pub problem: Option<String>,
+    kind: Value,
+    estimate: Option<String>,
+}
+
+/// Where a board has stories.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Parts {
+    pub sprints: bool,
+    pub backlog: bool,
+    estimates: bool,
+}
+
+impl Parts {
+    fn all(has: bool) -> Self {
+        Self {
+            sprints: has,
+            backlog: has,
+            estimates: has,
+        }
+    }
+
+    /// What is likely for a board whose parts are unknown. If it has no sprints
+    /// after all, Jira says so when we ask.
+    fn guess(kind: &Value) -> Self {
+        Self::all(kind == "simple")
+    }
+}
+
+impl Board {
+    /// `old` helps out where something can't be read.
+    pub async fn read(client: &Client, id: u64, old: Option<&Self>) -> Result<Self, PortError> {
+        let path = format!("{BOARDS}/{id}/configuration");
+        let mut found: Value = client.get(&path, &[]).await?;
+        let columns = list(&mut found, "/columnConfig/columns")?;
+        let kind = &found["type"];
+        // A guess is made again: what was wrong before can be right now.
+        let told = old.filter(|old| !old.is_guess);
+        let was_told = old.is_none_or(|old| old.has_told_parts);
+        let mut board = Self {
+            columns: columns.iter().map(column).collect(),
+            parts: told.map_or_else(|| Parts::guess(kind), |old| old.parts),
+            has_told_parts: was_told,
+            is_guess: told.is_none(),
+            problem: old.and_then(|old| old.problem.clone()),
+            kind: kind.clone(),
+            estimate: estimate(&found["estimation"]),
+        };
+        board.update_parts(client, id).await?;
+        if let Some(problem) = hidden(client, &found["location"]).await? {
+            board.problem = problem;
+        }
+        Ok(board)
+    }
+
+    /// Keeps the old parts if Jira doesn't tell them.
+    pub async fn update_parts(&mut self, client: &Client, id: u64) -> Result<(), PortError> {
+        match parts(client, id, &self.kind).await {
+            Ok(parts) => {
+                self.parts = parts;
+                self.has_told_parts = true;
+                self.is_guess = false;
+            }
+            Err(error) if ends_all(&error) => return Err(error),
+            Err(error) => {
+                if self.has_told_parts {
+                    tracing::warn!("the features of the board are unknown: {error}");
+                }
+                self.has_told_parts = false;
+            }
+        }
+        Ok(())
+    }
+
+    /// The field with the estimate in points, if the board has one.
+    pub fn estimate(&self) -> Option<&str> {
+        let estimate = self.estimate.as_deref();
+        estimate.filter(|_| self.parts.estimates)
+    }
+}
+
+/// All boards that show stories of the project.
+pub async fn boards(client: &Client, project: &str) -> Result<Vec<BoardChoice>, PortError> {
+    let found = values(client, BOARDS, &[("projectKeyOrId", project)]).await?;
+    let mut choices = Vec::new();
+    few_at_once(
+        found.into_iter().enumerate().collect(),
+        |(at, board): (usize, Value)| async move { Ok((at, choice(client, &board).await?)) },
+        |choice| {
+            choices.push(choice);
+            Ok(())
+        },
+    )
+    .await?;
+    choices.sort_by_key(|(at, _)| *at);
+    Ok(choices.into_iter().filter_map(|(_, board)| board).collect())
+}
+
+async fn choice(client: &Client, board: &Value) -> Result<Option<BoardChoice>, PortError> {
+    let Some(id) = number(&board["id"]) else {
+        return Ok(None);
+    };
+    let kind = &board["type"];
+    let parts = match parts(client, id, kind).await {
+        Err(error) if ends_all(&error) => return Err(error),
+        parts => parts.unwrap_or_else(|_| Parts::guess(kind)),
+    };
+    Ok(Some(BoardChoice {
+        id,
+        name: text(&board["name"]).unwrap_or_else(|| format!("Board {id}")),
+        has_sprints: parts.sprints,
+    }))
+}
+
+fn column(column: &Value) -> Column {
+    let statuses = column["statuses"].as_array().into_iter().flatten();
+    Column {
+        name: text(&column["name"]).unwrap_or_else(|| "(no name)".into()),
+        statuses: statuses
+            .filter_map(|status| text(&status["id"]).map(StatusId))
+            .collect(),
+    }
+}
+
+/// The field becomes a part of a query and has to name a single one. Those of
+/// Jira's own that can be here hold seconds, not points.
+fn estimate(estimation: &Value) -> Option<String> {
+    let field = text(&estimation["field"]["fieldId"])?;
+    let number = field.strip_prefix("customfield_")?;
+    let is_plain = number.chars().all(|c| c.is_ascii_digit());
+    (is_plain && estimation["type"] == "field").then_some(field)
+}
+
+/// A scrum board has all parts. Others can turn them off, also those of
+/// team-managed projects, which are called "simple".
+async fn parts(client: &Client, id: u64, kind: &Value) -> Result<Parts, PortError> {
+    if kind == "scrum" {
+        return Ok(Parts::all(true));
+    }
+    let path = format!("{BOARDS}/{id}/features");
+    let mut found: Value = client.get(&path, &[]).await?;
+    let features = list(&mut found, "/features")?;
+    let has = |name: &str| {
+        let is_on = |x: &Value| x["boardFeature"] == name && x["state"] == "ENABLED";
+        features.iter().any(is_on)
+    };
+    Ok(Parts {
+        sprints: has("SPRINTS"),
+        backlog: has("BACKLOG"),
+        estimates: has("ESTIMATION"),
+    })
+}
+
+/// Jira doesn't refuse lists of stories that the user may not see, they are
+/// just empty. So this asks, and returns the problem to show, if there is one.
+/// `None` if it stays unknown.
+async fn hidden(client: &Client, location: &Value) -> Result<Option<Option<String>>, PortError> {
+    let names = ["key", "projectKey", "projectKeyOrId"];
+    // A board can also belong to a person instead of a project.
+    let Some(project) = names.iter().find_map(|name| text(&location[*name])) else {
+        return Ok(Some(None));
+    };
+    let query = [("projectKey", project.as_str()), ("permissions", SEE)];
+    let is_hidden = match client.read::<Value>(PERMISSIONS, &query).await {
+        Ok(found) => found["permissions"][SEE]["havePermission"] == false,
+        Err(failure) if ends_all(&failure.error) => return Err(failure.error),
+        // For Jira, such a project doesn't exist.
+        Err(failure) if failure.status == Some(404) => true,
+        Err(failure) => {
+            tracing::warn!("the permissions are unknown: {}", failure.error);
+            return Ok(None);
+        }
+    };
+    Ok(Some(is_hidden.then(|| {
+        format!(
+            "Your account can't see the stories of {project} in Jira. \
+             Ask an administrator for access."
+        )
+    })))
+}
+
+/// The active and the future sprints, in Jira's order: active ones first.
+pub(super) async fn sprints(client: &Client, board: u64) -> Result<Vec<Sprint>, NotRead> {
+    let path = format!("{BOARDS}/{board}/sprint");
+    let found = values(client, &path, &[("state", "active,future")]).await?;
+    let mut sprints: Vec<Sprint> = Vec::new();
+    for sprint in found.iter().filter_map(sprint) {
+        // The pages can shift while they are read.
+        if sprints.iter().all(|other| other.id != sprint.id) {
+            sprints.push(sprint);
+        }
+    }
+    Ok(sprints)
+}
+
+fn sprint(sprint: &Value) -> Option<Sprint> {
+    let id = number(&sprint["id"])?;
+    let ends = sprint["endDate"].as_str().and_then(|x| x.parse().ok());
+    Some(Sprint {
+        id,
+        name: text(&sprint["name"]).unwrap_or_else(|| format!("Sprint {id}")),
+        goal: text(&sprint["goal"]).unwrap_or_default(),
+        ends: ends.map(|ends: Timestamp| TimeZone::UTC.to_datetime(ends).date()),
+        active: sprint["state"] == "active",
+    })
+}

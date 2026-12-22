@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use ratatui::style::Style;
 use ratatui::text::Span;
 
-use crate::domain::{Pr, RunState, SessionState, Snapshot, StoryKey, Verdict};
+use crate::domain::{Pr, RunState, SessionState, Snapshot, Story, StoryKey, Verdict};
 use crate::ports::PortError;
 use crate::ui::Cmd;
 use crate::ui::text::clean;
@@ -38,6 +38,16 @@ pub fn duration(seconds: u32) -> String {
 pub fn story_key(key: &StoryKey, s: &Snapshot) -> String {
     let mark = if s.pending.contains(key) { " …" } else { "" };
     clean(&key.0) + mark
+}
+
+/// The title, with a mark if it is only a part of another story.
+pub fn story_title(story: &Story) -> String {
+    let mark = if story.sub_task_of.is_some() {
+        "↳ "
+    } else {
+        ""
+    };
+    format!("{mark}{}", clean(&story.title))
 }
 
 /// `1 story` or `3 stories`.

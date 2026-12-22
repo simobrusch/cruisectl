@@ -137,6 +137,7 @@ pub fn story(name: &str, column: &str) -> Story {
         kind: "Story".into(),
         status: samples::status(column),
         epic: None,
+        sub_task_of: None,
         assignee: Some(person("Alex")),
         points: Some(3.0),
         sprint: Some(SPRINT),

@@ -8,7 +8,7 @@ use ratatui::text::Span;
 
 use super::list::{Entry, ListState};
 use super::table::{Column, Group, Table};
-use super::words::{before_jira, count, not_connected, notice, story_key};
+use super::words::{before_jira, count, not_connected, notice, story_key, story_title};
 use super::{Screen, View};
 use crate::domain::{Action, ItemRef, Readiness, Snapshot, Sprint, Story, StoryKey, is_unstarted};
 use crate::ui::Cmd;
@@ -350,7 +350,7 @@ fn cells(row: &Row, theme: Theme) -> Vec<Span<'static>> {
     };
     vec![
         Span::raw(row.key.clone()),
-        Span::raw(clean(&story.title)),
+        Span::raw(story_title(story)),
         Span::raw(person.unwrap_or_default()),
         Span::styled(row.state.clone(), state),
         Span::raw(points(story)),

@@ -49,6 +49,9 @@ pub struct Story {
     pub kind: String,
     pub status: Status,
     pub epic: Option<StoryKey>,
+    /// The story that this is a sub-task of. Jira keeps both in one list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub_task_of: Option<StoryKey>,
     pub assignee: Option<Person>,
     pub points: Option<f32>,
     pub sprint: Option<u64>,

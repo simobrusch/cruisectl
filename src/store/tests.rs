@@ -36,6 +36,7 @@ pub fn story(key: &str) -> Story {
         kind: "Story".into(),
         status: samples::status("To Do"),
         epic: None,
+        sub_task_of: None,
         assignee: Some(lena()),
         points: Some(3.0),
         sprint: Some(1),
