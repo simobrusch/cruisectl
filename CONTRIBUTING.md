@@ -63,6 +63,8 @@ feat(config)!: rename the config file
 - The scope is optional; `!` marks a breaking change
 - The subject starts with a lowercase letter; only updates of dependencies, `build(deps): Bump ...`, may differ
 
+Keep a PR to one change, and fill in the template. Open it as a draft while you are still working on it.
+
 `main` only changes through pull requests with passing checks and resolved comments.
 
 ## License
