@@ -8,6 +8,9 @@
 
 mod action;
 mod attention;
+mod checks;
+mod clean;
+mod merging;
 mod pr;
 mod rich;
 mod run;
@@ -25,6 +28,14 @@ pub(crate) mod samples;
 pub use action::{Action, Choice, FieldAnswer, FieldAsk, confirmation, sprint_question};
 pub use attention::{
     ItemRef, WorkItem, WorkList, is_done, is_mergeable, is_unstarted, newest_sessions, work_list,
+};
+pub use checks::{Check, CheckState, Need, Required, Sha, newest};
+pub use clean::{
+    AiRemark, Answered, Cleanliness, Evidence, Flaw, Gap, NextStep, RemarkId, RemarkKind,
+    cleanliness,
+};
+pub use merging::{
+    MergeBlock, MergeFacts, MergeQueue, MergeState, MergeStatus, ReviewDecision, Rule, merge_state,
 };
 pub use pr::{FileChange, Pr, PrId, Review, Verdict};
 pub use rich::{Block, Span};
