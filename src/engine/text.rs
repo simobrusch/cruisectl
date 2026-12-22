@@ -37,15 +37,43 @@ pub fn busy(key: &StoryKey) -> String {
 
 /// For a change that waited. The one before it was refused or is unclear, or
 /// the user has to answer a question first.
-pub fn not_sent_after(key: &StoryKey) -> String {
-    one_line(&format!(
-        "{key}: the next change wasn't sent, because the one before it wasn't confirmed."
-    ))
+pub fn not_sent_after(keys: &[StoryKey]) -> String {
+    let names = all_names(keys);
+    if keys.len() == 1 {
+        format!("{names}: the next change wasn't sent, because the one before it wasn't confirmed.")
+    } else {
+        format!(
+            "{names}: the next changes weren't sent, because the one before them wasn't confirmed."
+        )
+    }
+}
+
+/// For changes that waited while Jira gave no answer at all.
+pub fn not_sent_in_silence(keys: &[StoryKey]) -> String {
+    let names = all_names(keys);
+    let what = if keys.len() == 1 {
+        format!("The change of {names} wasn't")
+    } else {
+        format!("The changes of {names} weren't")
+    };
+    format!("{what} sent, because Jira didn't answer.")
 }
 
 /// For a change that still waited at a stop.
-pub fn not_sent(key: &StoryKey) -> String {
-    one_line(&format!("{key}: the last change wasn't sent to Jira."))
+pub fn not_sent(keys: &[StoryKey]) -> String {
+    let names = all_names(keys);
+    if keys.len() == 1 {
+        format!("{names}: the last change wasn't sent to Jira.")
+    } else {
+        format!("{names}: the last changes weren't sent to Jira.")
+    }
+}
+
+/// Every story, however many: their cards go back, and the user has to know
+/// which ones.
+fn all_names(keys: &[StoryKey]) -> String {
+    let names: Vec<String> = keys.iter().map(StoryKey::to_string).collect();
+    without_breaks(&names.join(", "))
 }
 
 /// For an undo of changes that still waited.
@@ -66,6 +94,11 @@ pub fn too_late_to_undo(keys: &[StoryKey]) -> String {
 
 pub fn moved_by_someone(key: &StoryKey, place: &str) -> String {
     format!("{key} is now in {place}. Someone else moved it.")
+}
+
+/// For an undo of a move, if the story is not where that move put it.
+pub fn not_undoable(key: &StoryKey, place: &str) -> String {
+    format!("{key} is now in {place}, so this can't be undone.")
 }
 
 pub fn no_answer(service: &str) -> String {
@@ -208,10 +241,9 @@ impl Label {
             [key] => key.to_string(),
             _ => format!("{} stories", keys.len()),
         };
-        let names: Vec<String> = keys.iter().map(StoryKey::to_string).collect();
         Self {
             what: one_line(&format!("move {place}")),
-            target: (!names.is_empty()).then(|| without_breaks(&names.join(", "))),
+            target: (!keys.is_empty()).then(|| all_names(keys)),
             done: one_line(&format!("Moved {who} {place}.")),
         }
     }

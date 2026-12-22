@@ -6,7 +6,7 @@ use std::slice;
 use uuid::Uuid;
 
 use super::board::{Step, Target, find};
-use super::ending::Failure;
+use super::failure::Failure;
 use super::state::State;
 use super::text::{self, Label};
 use super::undo::{Back, rank_place};

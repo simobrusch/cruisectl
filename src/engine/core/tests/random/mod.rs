@@ -82,7 +82,8 @@ impl Random {
         };
         match self.below(24) {
             0 => failing(PortError::Refused("No.".into())),
-            1 | 2 => failing(PortError::Other("Lost.".into())),
+            1 => failing(PortError::Other("Lost.".into())),
+            2 => failing(PortError::NoAnswer("Broken off.".into())),
             3 => failing(PortError::Offline),
             // Jira makes the change, but its answer is lost.
             4 => Reply {
@@ -102,6 +103,7 @@ impl Random {
         let error = match self.below(16) {
             0 => Some(PortError::Other("Lost.".into())),
             1 => Some(PortError::Offline),
+            2 => Some(PortError::NoAnswer("Broken off.".into())),
             _ => None,
         };
         let delay = if self.below(24) == 0 {

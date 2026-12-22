@@ -164,7 +164,14 @@ pub enum PortError {
     Choose(Vec<Choice>),
     /// The change needs these fields.
     NeedsFields(Vec<FieldAsk>),
-    /// Anything else. It is unknown whether the change was made.
+    /// The service gave no answer of its own, for example because the time was
+    /// up, the connection broke off after the request was sent, or the service
+    /// has a problem. The text only says why. For a change, it is
+    /// unknown whether it was made. [`PortError::Offline`] is only for requests
+    /// that surely did not reach the service.
+    NoAnswer(String),
+    /// Anything else, such as an answer that makes no sense. It is unknown
+    /// whether the change was made.
     Other(String),
 }
 
@@ -202,7 +209,7 @@ impl fmt::Display for PortError {
         match self {
             Self::NotConnected(service) => write!(f, "No connection to {service} yet."),
             Self::Offline => f.write_str("You're offline."),
-            Self::Refused(text) | Self::Other(text) => f.write_str(text),
+            Self::Refused(text) | Self::NoAnswer(text) | Self::Other(text) => f.write_str(text),
             Self::Changed { now } => {
                 write!(f, "It changed in the meantime. It is now in {now}.")
             }

@@ -279,7 +279,7 @@ impl Reply {
     fn takes_all(&self) -> bool {
         match self.error {
             None => !self.panics,
-            Some(PortError::Other(_)) => self.takes > 0,
+            Some(PortError::Other(_) | PortError::NoAnswer(_)) => self.takes > 0,
             Some(_) => false,
         }
     }

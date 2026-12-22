@@ -18,28 +18,55 @@ pub struct Turns {
     last: Mutex<Finished>,
 }
 
-/// The number of the last finished fetch, and whether it worked.
+/// How a fetch ended.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Round {
+    Worked,
+    /// Also if nothing was asked.
+    #[default]
+    Failed,
+    /// There was no answer, or the service lets nobody in: the next call would
+    /// fail as well.
+    Silent,
+}
+
+impl Round {
+    fn of<T>(answer: &Result<T, PortError>) -> Self {
+        match answer {
+            Ok(_) => Self::Worked,
+            Err(
+                PortError::NoAnswer(_)
+                | PortError::Offline
+                | PortError::Busy { .. }
+                | PortError::Login(_),
+            ) => Self::Silent,
+            Err(_) => Self::Failed,
+        }
+    }
+}
+
+/// The number of the last finished fetch, and how it ended.
 #[derive(Default)]
 struct Finished {
     number: u64,
-    worked: bool,
+    round: Round,
 }
 
 impl Turns {
     /// Returns once a fetch that began after this call has finished.
-    /// `fetch` returns whether it worked, or `None` if there was nothing to do.
-    async fn take(&self, fetch: impl Future<Output = Option<bool>>) -> bool {
+    /// `fetch` returns how it ended, or `None` if there was nothing to do.
+    async fn take(&self, fetch: impl Future<Output = Option<Round>>) -> Round {
         let seen = self.started.load(Ordering::SeqCst);
         let mut last = self.last.lock().await;
         if last.number > seen {
-            return last.worked;
+            return last.round;
         }
         // Only the holder of the lock counts up.
         let number = self.started.fetch_add(1, Ordering::SeqCst) + 1;
-        if let Some(worked) = fetch.await {
-            *last = Finished { number, worked };
+        if let Some(round) = fetch.await {
+            *last = Finished { number, round };
         }
-        last.worked
+        last.round
     }
 }
 
@@ -76,7 +103,7 @@ async fn fetch<T: Send + 'static>(
     call: impl Future<Output = Result<T, PortError>> + Send + 'static,
 ) -> Result<T, PortError> {
     ask(call).await.unwrap_or_else(|lost| {
-        Err(PortError::Other(match lost {
+        Err(PortError::NoAnswer(match lost {
             Lost::TooLate => no_answer(service),
             Lost::Panicked => broken(service),
         }))
@@ -90,16 +117,16 @@ impl Engine {
         tokio::join!(self.sync_jira(), self.sync_github(), self.sync_agents());
     }
 
-    /// Returns whether Jira answered.
-    pub(super) async fn sync_jira(&self) -> bool {
+    /// Returns how the first fetch ended.
+    pub(super) async fn sync_jira(&self) -> Round {
         let round = async {
             self.lock().begin_round();
-            let worked = self.fetch_jira().await;
+            let first = self.fetch_jira().await;
             // Without an answer, the next sync is soon enough.
-            if worked && self.lock().ask_again() {
+            if first == Round::Worked && self.lock().ask_again() {
                 self.fetch_jira().await;
             }
-            Some(worked)
+            Some(first)
         };
         self.sources().jira.take(round).await
     }
@@ -117,10 +144,9 @@ impl Engine {
         self.sources().jira.take(check).await;
     }
 
-    /// Returns whether Jira answered.
-    async fn fetch_jira(&self) -> bool {
+    async fn fetch_jira(&self) -> Round {
         if self.is_stopped() {
-            return false;
+            return Round::Failed;
         }
         let ask = {
             let mut state = self.lock();
@@ -129,9 +155,9 @@ impl Engine {
         };
         let jira = self.ports().jira.clone();
         let answer = fetch("Jira", async move { jira.fetch(&ask).await }).await;
-        let worked = answer.is_ok();
+        let round = Round::of(&answer);
         self.change(|state| state.take_jira(answer));
-        worked
+        round
     }
 
     async fn sync_github(&self) {
@@ -141,9 +167,9 @@ impl Engine {
             }
             let github = self.ports().github.clone();
             let answer = fetch("GitHub", async move { github.fetch().await }).await;
-            let worked = answer.is_ok();
+            let round = Round::of(&answer);
             self.change(|state| state.take_github(answer));
-            Some(worked)
+            Some(round)
         };
         self.sources().github.take(fetch).await;
     }
@@ -155,9 +181,9 @@ impl Engine {
             }
             let agents = self.ports().agents.clone();
             let answer = fetch("The agents", async move { agents.sessions().await }).await;
-            let worked = answer.is_ok();
+            let round = Round::of(&answer);
             self.change(|state| state.take_sessions(answer));
-            Some(worked)
+            Some(round)
         };
         self.sources().agents.take(fetch).await;
     }

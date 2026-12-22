@@ -211,3 +211,55 @@ async fn a_waiting_undo_goes_before_other_ranks_of_the_list() {
     assert_eq!(t.ranked(Some(42))[1], order[1]);
     t.assert_order_as_in_jira("at the end").await;
 }
+
+/// A colleague moved both neighbors of a slow rank. Our other changes can't
+/// make that worse.
+#[tokio::test(start_paused = true)]
+async fn a_rank_that_lost_its_place_holds_up_nothing_else() {
+    for action in [
+        move_to("PAY-163", "Done"),
+        rank("PAY-164", Some("PAY-163")),
+        set_sprint(&["PAY-163"], None),
+    ] {
+        let t = synced_engine().await;
+        let order = t.ranked(Some(42));
+        t.fake.on_change(Reply {
+            wait: Duration::from_secs(18),
+            ..Reply::default()
+        });
+        t.start(rank(&order[3], Some(&order[6]))).await;
+        for neighbor in [&order[2], &order[4]] {
+            t.elsewhere(set_sprint(&[neighbor], None)).await;
+        }
+        t.engine.sync().await;
+
+        t.start(action.clone()).await;
+
+        assert_eq!(t.fake.changes().len(), 2, "{action:?} waits");
+    }
+}
+
+/// Of two clients, since an undo takes back what waits for its own one.
+#[tokio::test(start_paused = true)]
+async fn waiting_undos_are_shown_in_the_order_in_which_they_go() {
+    let t = synced_engine().await;
+    let last = t.ranked(Some(42)).pop().expect("last");
+    t.act(rank(&last, Some("PAY-142"))).await;
+    t.fake.on_change(after(5));
+    let mut tasks = Vec::new();
+    for action in [set_sprint(&["PAY-160"], Some(42)), rank("PAY-151", None)] {
+        let engine = t.engine.clone();
+        let act = async move { engine.act(Uuid::from_u128(1), 0, action, true).await };
+        tasks.push(tokio::spawn(act));
+        wait_ms(1).await;
+    }
+
+    tasks.push(t.start(Action::Undo).await);
+
+    let shown = t.ranked(Some(42));
+    for task in tasks {
+        assert!(matches!(task.await.expect("act"), Done(_)));
+    }
+    t.assert_order_as_in_jira("at the end").await;
+    assert_eq!(shown, t.ranked(Some(42)), "as shown at once");
+}

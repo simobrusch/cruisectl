@@ -56,7 +56,8 @@ async fn a_write_is_sent_once() {
 
 #[tokio::test(start_paused = true)]
 async fn a_lost_answer_is_unknown() {
-    let unknown = "Jira's answer got lost. It's unknown whether the change was made.";
+    // Whoever asked for the change says that it's unknown whether it was made.
+    let lost = PortError::NoAnswer("Jira's answer got lost.".into());
     let done = || Reply::json(200, &json!({"id": "1"}));
 
     for reply in [
@@ -66,7 +67,7 @@ async fn a_lost_answer_is_unknown() {
         Reply::text(200, vec![b' '; 33 * 1024 * 1024]),
         Reply::text(200, "<html>Log in to the Wi-Fi</html>"),
     ] {
-        assert_eq!(write_error(reply).await, PortError::Other(unknown.into()));
+        assert_eq!(write_error(reply).await, lost);
     }
 }
 
@@ -75,10 +76,8 @@ async fn after_trouble_at_jira_a_change_is_unknown() {
     for status in [500, 502, 503, 504] {
         let error = write_error(Reply::text(status, "")).await;
 
-        let text = format!(
-            "Jira has a problem (error {status}). It's unknown whether the change was made."
-        );
-        assert_eq!(error, PortError::Other(text));
+        let text = format!("Jira has a problem (error {status}).");
+        assert_eq!(error, PortError::NoAnswer(text));
     }
 }
 

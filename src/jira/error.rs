@@ -33,18 +33,22 @@ impl Failure {
         let text = match self {
             Self::TooLate => "Jira didn't answer in time. Try again.",
             Self::Lost => "The connection to Jira broke. Try again.",
-            Self::TooLarge => "Jira's answer is too large (more than 32 MB).",
+            Self::TooLarge => {
+                let text = "Jira's answer is too large (more than 32 MB).";
+                return PortError::Other(text.into());
+            }
             // Nothing was sent, so it doesn't matter what it was.
             _ => return self.of_write(),
         };
-        PortError::Other(text.into())
+        PortError::NoAnswer(text.into())
     }
 
+    /// Whoever asked for the change says that it may have been made.
     pub fn of_write(self) -> PortError {
         let text = match self {
             Self::Offline => return PortError::Offline,
             Self::TooLate | Self::Lost | Self::TooLarge => {
-                return unknown("Jira's answer got lost.");
+                return PortError::NoAnswer("Jira's answer got lost.".into());
             }
             Self::UnknownSite => {
                 "Your Jira site wasn't found. Check its name in your settings, \
@@ -64,11 +68,6 @@ impl Failure {
     }
 }
 
-/// For a write that may have worked.
-fn unknown(why: &str) -> PortError {
-    PortError::Other(format!("{why} It's unknown whether the change was made."))
-}
-
 /// What an answer without success means.
 pub(super) fn explain(method: &Method, path: &str, reply: &Reply, secrets: &[Secret]) -> PortError {
     if let Some(problem) = login_problem(reply) {
@@ -79,11 +78,11 @@ pub(super) fn explain(method: &Method, path: &str, reply: &Reply, secrets: &[Sec
     let needs_license = path.starts_with("/rest/agile/") || path.starts_with("/rest/software/");
     let status = reply.status;
     let ours = match status {
-        500.. if is_read => {
-            let text = format!("Jira has a problem (error {status}). Try again later.");
-            return PortError::Other(text);
+        500.. => {
+            let advice = if is_read { " Try again later." } else { "" };
+            let text = format!("Jira has a problem (error {status}).{advice}");
+            return PortError::NoAnswer(text);
         }
-        500.. => return unknown(&format!("Jira has a problem (error {status}).")),
         300..400 => {
             let text = "Jira moved to another address. Check the site in your settings.";
             return PortError::Refused(text.into());

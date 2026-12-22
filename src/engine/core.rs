@@ -10,9 +10,9 @@ use uuid::Uuid;
 use super::board::Step;
 use super::call::{Call, Reply};
 use super::change::Progress;
-use super::ending::Failure;
+use super::failure::Failure;
 use super::state::State;
-use super::sync::{Sources, ask};
+use super::sync::{Round, Sources, ask};
 use super::text::STOPPING;
 use super::wish::Turn;
 use crate::domain::{Action, Snapshot};
@@ -84,7 +84,8 @@ impl Engine {
             }
         });
         // `send` catches panics of the port, so this is a bug in the engine.
-        task.await.unwrap_or_else(|_| self.finish(id, false))
+        task.await
+            .unwrap_or_else(|_| self.finish(id, Round::default()))
     }
 
     /// Drops what this client could undo.
@@ -134,12 +135,16 @@ impl Engine {
                 Err(failure) => {
                     let needs_check = failure.needs_check(&step);
                     self.lock().answered(id, Progress::Failed(failure));
-                    let checked = needs_check && self.sync_jira().await;
-                    return self.finish(id, checked);
+                    let check = if needs_check {
+                        self.sync_jira().await
+                    } else {
+                        Round::default()
+                    };
+                    return self.finish(id, check);
                 }
             }
         }
-        self.finish(id, false)
+        self.finish(id, Round::default())
     }
 
     async fn call(&self, id: u64, step: &Step) -> Result<Reply, Failure> {
@@ -161,11 +166,15 @@ impl Engine {
             let mut state = self.lock();
             let is_made = state.took(id, reply);
             let has_place = !matches!(step, Step::Rank { .. }) || state.fits(step);
+            // The refused cards go back at once.
+            if is_refused && !state.stop.is_on {
+                self.publish(&mut state);
+            }
             (is_made, has_place)
         };
         // If the neighbor of a rank has left since, or someone else moved a
         // refused story, only Jira knows the place.
-        let synced = (is_refused || !has_place) && self.sync_jira().await;
+        let synced = (is_refused || !has_place) && self.sync_jira().await == Round::Worked;
         self.change(|state| {
             if is_made {
                 state.step_done(id, synced);
@@ -177,12 +186,12 @@ impl Engine {
         self.lock().next_step(id)
     }
 
-    fn finish(&self, id: u64, checked: bool) -> ActionOutcome {
+    fn finish(&self, id: u64, check: Round) -> ActionOutcome {
         let mut state = self.lock();
         if state.stop.is_on {
             return state.stop.outcome(id);
         }
-        let outcome = state.finish(id, checked);
+        let outcome = state.finish(id, check);
         self.publish(&mut state);
         outcome
     }

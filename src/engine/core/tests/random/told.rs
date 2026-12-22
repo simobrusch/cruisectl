@@ -47,7 +47,10 @@ impl<'a> Facts<'a> {
         let open = open.first().map(|(call, answer)| (call.as_str(), answer));
         // Of several stories, some may have moved in spite of the error.
         let is_refused = open.is_some_and(|(call, answer)| {
-            let is_clear = !matches!(answer, None | Some(Err(PortError::Other(_))));
+            let is_clear = !matches!(
+                answer,
+                None | Some(Err(PortError::Other(_) | PortError::NoAnswer(_)))
+            );
             is_clear && (!call.starts_with("sprint") || call.split(' ').count() == 3)
         });
         let is_open = |call: &str| !is_refused && open.is_some_and(|open| open.0 == call);
@@ -116,7 +119,9 @@ impl Endings {
         let outcome = running.task.await.expect("act");
         if running.plan.is_empty() {
             let is_told = match &outcome {
-                Failed(text) => text.ends_with(": the last change wasn't sent to Jira."),
+                Failed(text) => ["sent to Jira.", "sent, because Jira didn't answer."]
+                    .iter()
+                    .any(|end| text.ends_with(end)),
                 other => *other == done(""),
             };
             assert!(is_told, "{when}: {outcome:?}");

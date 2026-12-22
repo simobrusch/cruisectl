@@ -89,7 +89,7 @@ async fn undo_after_someone_else_moved_the_story_is_refused() {
 
         let outcome = t.undo().await;
 
-        let text = "PAY-142 is now in In Review. Someone else moved it.";
+        let text = "PAY-142 is now in In Review, so this can't be undone.";
         assert_eq!(outcome, failed(text));
         assert_eq!(t.column("PAY-142"), "In Review");
         assert_eq!(t.undo().await, failed(NOTHING_TO_UNDO));

@@ -8,7 +8,9 @@ use super::answer::follow;
 use super::board::{Step, Target, find};
 use super::call::Call;
 use super::change::{Change, Progress};
+use super::failure::Failure;
 use super::state::State;
+use super::sync::Round;
 use super::text::{self, Label};
 use super::undo::{Undo, rank_place};
 use crate::domain::StoryKey;
@@ -16,45 +18,6 @@ use crate::ports::PortError;
 use crate::protocol::ActionOutcome;
 
 const MAX_UNDO: usize = 20;
-
-/// Why Jira did not make a step.
-#[derive(Clone, Debug)]
-pub enum Failure {
-    /// The change ended before its turn.
-    NotSent,
-    NoAnswer,
-    Port(PortError),
-    /// Someone else moved a story, so the step was not sent.
-    Overtaken,
-}
-
-impl Failure {
-    /// Whether Jira may have made the step nevertheless, at least in part.
-    fn is_unclear(&self, step: &Step) -> bool {
-        match self {
-            Self::NoAnswer | Self::Port(PortError::Other(_)) => true,
-            Self::Port(_) => step.is_divisible(),
-            Self::NotSent | Self::Overtaken => false,
-        }
-    }
-
-    /// Whether only Jira can say where the stories are now.
-    pub fn needs_check(&self, step: &Step) -> bool {
-        self.is_changed() || self.is_unclear(step) || matches!(self, Self::Overtaken)
-    }
-
-    /// Whether the user has to decide something first.
-    fn is_question(&self) -> bool {
-        matches!(
-            self,
-            Self::Port(PortError::Choose(_) | PortError::NeedsFields(_))
-        )
-    }
-
-    fn is_changed(&self) -> bool {
-        matches!(self, Self::Port(PortError::Changed { .. }))
-    }
-}
 
 impl State {
     /// The next call to Jira. A step is never adapted: someone asked for
@@ -126,8 +89,9 @@ impl State {
     }
 
     /// Removes the change, tells how it ended, and remembers the way back.
-    /// `checked` if a sync has asked Jira since the last call.
-    pub fn finish(&mut self, id: u64, checked: bool) -> ActionOutcome {
+    /// `check` is how a sync since the last call ended.
+    pub fn finish(&mut self, id: u64, check: Round) -> ActionOutcome {
+        let checked = check == Round::Worked;
         let Some(at) = self.changes.iter().position(|change| change.id == id) else {
             let why = text::unclear("Your change", None, false, false);
             return ActionOutcome::Failed(why);
@@ -151,6 +115,8 @@ impl State {
         self.log_action(&change.label, &text::result(&outcome));
         if is_made {
             self.drop_after(&change.refused_keys());
+        } else if failure.is_silence() && check == Round::Silent {
+            self.drop_after_silence(&change);
         } else {
             self.drop_after(&change.keys);
         }
@@ -271,7 +237,9 @@ impl State {
             Failure::Port(error) => Some(error),
         };
         let why = match error {
-            Some(PortError::Changed { now }) if !unclear => theirs(step, now),
+            Some(PortError::Changed { now }) if !unclear => {
+                theirs(step, now, change.undoes.is_some())
+            }
             Some(PortError::Offline) if !unclear && change.done.is_empty() => text::OFFLINE.into(),
             Some(error) if !unclear => text::one_line(&error.to_string()),
             _ => return self.unclear(change, step, error, checked),
@@ -382,9 +350,14 @@ fn question(error: &PortError, key: &StoryKey, to: &Target) -> Option<ActionOutc
     }
 }
 
-/// Someone else was faster. The check shows the story where they put it.
-fn theirs(step: &Step, now: &str) -> String {
+/// The story is somewhere else, where the check shows it. A move that an undo
+/// builds on may be missing because an undo before it was dropped, so that is
+/// nobody's fault.
+fn theirs(step: &Step, now: &str, is_undo: bool) -> String {
     let key = step.keys().first();
-    let why = key.map(|key| text::moved_by_someone(key, now));
+    let why = key.map(|key| match step {
+        Step::Move { .. } if is_undo => text::not_undoable(key, now),
+        _ => text::moved_by_someone(key, now),
+    });
     text::one_line(&why.unwrap_or_default())
 }

@@ -192,3 +192,78 @@ async fn offline_drops_what_waits() {
     assert_eq!(outcomes, [failed(OFFLINE), failed(NOT_SENT)]);
     assert_eq!(t.fake.changes().len(), 1);
 }
+
+async fn one_and_two_after_it(t: &Setup) -> Vec<JoinHandle<ActionOutcome>> {
+    vec![
+        t.start(set_sprint(&["PAY-155", "PAY-158"], Some(43))).await,
+        t.start(move_to("PAY-155", "Done")).await,
+        t.start(move_to("PAY-158", "Done")).await,
+    ]
+}
+
+/// Of different stories, so that the user knows which cards went back.
+#[tokio::test(start_paused = true)]
+async fn the_one_text_names_every_story_that_was_dropped() {
+    let t = slow_engine().await;
+    let tasks = one_and_two_after_it(&t).await;
+    t.engine.give_up_running();
+    let text = "PAY-155, PAY-158: the last changes weren't sent to Jira.";
+    assert_eq!(all(tasks).await[1..], [failed(text), done("")]);
+
+    let t = synced_engine().await;
+    t.fake.on_change(Reply {
+        error: Some(PortError::Refused("No.".into())),
+        ..slow()
+    });
+    let tasks = one_and_two_after_it(&t).await;
+    let text = "PAY-155, PAY-158: the next changes weren't sent, \
+        because the one before them wasn't confirmed.";
+    assert_eq!(all(tasks).await[1..], [failed(text), done("")]);
+}
+
+/// Nobody else is there to hear of it.
+#[tokio::test(start_paused = true)]
+async fn what_is_dropped_after_its_client_left_is_logged() {
+    let refused = Reply {
+        error: Some(PortError::Refused("No.".into())),
+        ..slow()
+    };
+    let entry = |name: &str, result: &str| (Some(name.to_string()), result.to_string());
+
+    let t = synced_engine().await;
+    t.fake.on_change(refused);
+    let tasks = one_and_two_after_it(&t).await;
+    t.engine.forget_client(t.me);
+    all(tasks).await;
+
+    let text = |name| {
+        format!("{name}: the next change wasn't sent, because the one before it wasn't confirmed.")
+    };
+    let log = t.now().log.clone();
+    let log: Vec<_> = log
+        .iter()
+        .map(|entry| (entry.target.clone(), entry.result.clone()))
+        .collect();
+    let expected = ["PAY-158", "PAY-155"].map(|name| entry(name, &text(name)));
+    assert_eq!(log[..2], expected);
+    assert!(log[2].1.contains("No."), "{log:?}");
+    assert_eq!(log.len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_waits_at_a_stop_after_its_client_left_is_logged() {
+    let t = slow_engine().await;
+    let tasks = one_and_two_after_it(&t).await;
+    t.engine.forget_client(t.me);
+
+    t.engine.give_up_running();
+
+    all(tasks).await;
+    let log = t.now().log.clone();
+    let not_sent = log
+        .iter()
+        .filter(|entry| entry.result.contains("wasn't sent to Jira."));
+    let stories: Vec<_> = not_sent.map(|entry| entry.target.as_deref()).collect();
+    assert_eq!(stories, [Some("PAY-158"), Some("PAY-155")]);
+    assert_eq!(log.len(), 3);
+}

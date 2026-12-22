@@ -76,8 +76,8 @@ async fn an_answer_that_is_nested_too_deep_is_an_error() {
     let refused = PortError::Refused("Jira refused this (error 400).".into());
     assert_eq!(get().await, Err(refused));
     let written = client.send(Method::POST, STORY, &json!({})).await;
-    let error = written.expect_err("should fail").to_string();
-    assert!(error.contains("unknown"), "{error}");
+    let error = written.expect_err("should fail");
+    assert!(matches!(error, PortError::NoAnswer(_)), "{error:?}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -88,7 +88,7 @@ async fn a_slow_answer_is_given_up() {
 
     assert_eq!(
         error,
-        PortError::Other("Jira didn't answer in time. Try again.".into())
+        PortError::NoAnswer("Jira didn't answer in time. Try again.".into())
     );
     assert_eq!(start.elapsed().as_secs(), 20);
 }

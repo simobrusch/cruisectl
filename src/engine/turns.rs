@@ -4,7 +4,8 @@
 use super::board::Step;
 use super::change::Change;
 use super::state::State;
-use super::wish::Wish;
+use super::text;
+use super::wish::{Wish, end_all};
 use crate::domain::{Spot, Story};
 
 impl State {
@@ -21,6 +22,19 @@ impl State {
         others.any(|other| share_a_place(&steps, other)) || self.hides_a_place(&steps)
     }
 
+    /// Drops what waits for this change, which got no answer. Jira seems to hang,
+    /// so what goes to the same place would only wait for nothing as well.
+    pub fn drop_after_silence(&mut self, change: &Change) {
+        let dropped = self.take_after(&change.keys, |wish| {
+            let steps: Vec<&Step> = wish.change.steps.iter().collect();
+            share_a_place(&steps, change)
+        });
+        for Wish { change, .. } in &dropped {
+            self.log_action(&change.label, &text::not_sent_in_silence(&change.keys));
+        }
+        end_all(dropped, text::not_sent_in_silence);
+    }
+
     /// The steps of a waiting change, now that its stories are free.
     pub fn steps_from_now(&self, wish: &Wish) -> Vec<Step> {
         if let Some(undo) = &wish.undo {
@@ -35,28 +49,28 @@ impl State {
     }
 
     /// A rank tells Jira where the story should still be, and one neighbor is
-    /// enough for that. Whether Jira would find none, because our own changes
-    /// take both away.
+    /// enough for that. Whether these steps are what takes both away from a rank
+    /// on its way, or whether what is on its way takes them from one of these.
     fn hides_a_place(&self, new: &[&Step]) -> bool {
-        let running = self.changes.iter().map(|change| Ranks {
-            steps: change.steps.iter().collect(),
-            is_answered: change.is_answered(),
-            sent_from: change.sent_from.as_ref().filter(|_| change.is_on_its_way()),
-        });
-        let mut all: Vec<Ranks> = running.collect();
-        all.push(Ranks {
+        if new.iter().all(|step| matches!(step, Step::Move { .. })) {
+            return false;
+        }
+        let stories = &self.board.stories;
+        let running: Vec<Ranks> = self.changes.iter().map(Ranks::of).collect();
+        let asked = Ranks {
             steps: new.to_vec(),
             is_answered: false,
             sent_from: None,
-        });
-        (0..all.len()).any(|at| {
-            let others = all.iter().enumerate().filter(|(other, _)| *other != at);
-            let others: Vec<&Step> = others
-                .flat_map(|(_, ranks)| &ranks.steps)
-                .copied()
-                .collect();
-            all[at].lose_a_place(&others, &self.board.stories)
-        })
+        };
+        let hides_one_of = |at: usize| {
+            let others = [steps_of(&running[..at]), steps_of(&running[at + 1..])].concat();
+            let ranks = &running[at];
+            let gone = ranks.lost_places(&others, stories);
+            let with_new = ranks.lost_places(&[&others, new].concat(), stories);
+            with_new.iter().any(|place| !gone.contains(place))
+        };
+        !asked.lost_places(&steps_of(&running), stories).is_empty()
+            || (0..running.len()).any(hides_one_of)
     }
 }
 
@@ -69,10 +83,23 @@ struct Ranks<'a> {
     sent_from: Option<&'a Spot>,
 }
 
-impl Ranks<'_> {
-    /// Whether one of them finds its story elsewhere if Jira makes the others
-    /// first.
-    fn lose_a_place(&self, others: &[&Step], stories: &[Story]) -> bool {
+fn steps_of<'a>(all: &[Ranks<'a>]) -> Vec<&'a Step> {
+    all.iter().flat_map(|ranks| ranks.steps.clone()).collect()
+}
+
+impl<'a> Ranks<'a> {
+    fn of(change: &'a Change) -> Self {
+        Self {
+            steps: change.steps.iter().collect(),
+            is_answered: change.is_answered(),
+            sent_from: change.sent_from.as_ref().filter(|_| change.is_on_its_way()),
+        }
+    }
+
+    /// The numbers of the steps that find their story elsewhere if Jira makes
+    /// the others first.
+    fn lost_places(&self, others: &[&Step], stories: &[Story]) -> Vec<usize> {
+        let mut lost = Vec::new();
         let mut before = stories.to_vec();
         let mut sent_from = self.sent_from.cloned();
         for (number, step) in self.steps.iter().enumerate() {
@@ -85,12 +112,12 @@ impl Ranks<'_> {
                     other.apply(&mut after);
                 }
                 if !Spot::of(&after, key).is_some_and(|now| told.is_same_place(&now)) {
-                    return true;
+                    lost.push(number);
                 }
             }
             step.apply(&mut before);
         }
-        false
+        lost
     }
 }
 

@@ -137,7 +137,7 @@ async fn a_lost_connection_does_not_blame_the_token() {
     let error = connect_error(&fake).await;
 
     let text = "The connection to Jira broke. Try again.";
-    assert_eq!(error, PortError::Other(text.into()));
+    assert_eq!(error, PortError::NoAnswer(text.into()));
 }
 
 #[tokio::test(start_paused = true)]
@@ -158,7 +158,7 @@ async fn trouble_at_jira_does_not_blame_the_token() {
     }
     let text = "Jira has a problem (error 502). Try again later.";
     let error = after(Reply::text(502, "")).await;
-    assert_eq!(error, PortError::Other(text.into()));
+    assert_eq!(error, PortError::NoAnswer(text.into()));
 }
 
 #[tokio::test(start_paused = true)]

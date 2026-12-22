@@ -6,6 +6,7 @@ use tokio::sync::watch;
 
 use super::core::Engine;
 use super::state::State;
+use super::sync::Round;
 use super::text;
 use crate::protocol::ActionOutcome;
 
@@ -33,7 +34,7 @@ impl Engine {
         state.drop_waiting();
         let running: Vec<u64> = state.changes.iter().map(|change| change.id).collect();
         for id in &running {
-            let outcome = state.finish(*id, false);
+            let outcome = state.finish(*id, Round::default());
             state.stop.outcomes.insert(*id, outcome);
         }
         state.stop.is_on = true;

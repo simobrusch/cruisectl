@@ -2,6 +2,7 @@
 
 use super::fake::after;
 use super::*;
+use crate::engine::sync::Round;
 use crate::ports::Ask;
 
 /// When the sync with the newer data ends.
@@ -132,7 +133,7 @@ async fn an_older_sync_does_not_take_back_the_steps_after_it() {
         count += 1;
     }
     assert_eq!(count, 3);
-    assert!(matches!(state().finish(id, false), Done(_)));
+    assert!(matches!(state().finish(id, Round::default()), Done(_)));
 
     t.engine
         .change(|state| state.take_jira(old.expect("fetch")));

@@ -85,17 +85,20 @@ fn unique<'a>(keys: impl Iterator<Item = &'a StoryKey>) -> Vec<StoryKey> {
     unique
 }
 
-/// Ends all of them. Each client hears why only once.
-fn end_all(wishes: Vec<Wish>, why: impl Fn(&StoryKey) -> String) {
-    let mut told: Vec<Option<Uuid>> = Vec::new();
-    for wish in wishes {
-        let client = wish.change.client;
-        let outcome = match wish.change.keys.first() {
-            Some(key) if !told.contains(&client) => ActionOutcome::Failed(why(key)),
-            _ => nothing_to_tell(),
-        };
-        told.push(client);
-        wish.end(outcome);
+/// Ends all of them. Each client hears why only once, for all of its stories.
+pub fn end_all(wishes: Vec<Wish>, why: impl Fn(&[StoryKey]) -> String) {
+    let mut left = wishes;
+    while let Some(first) = left.first() {
+        let client = first.change.client;
+        let (same, others): (Vec<Wish>, Vec<Wish>) = left
+            .into_iter()
+            .partition(|wish| wish.change.client == client);
+        let keys = unique(same.iter().flat_map(|wish| &wish.change.keys));
+        let mut outcome = ActionOutcome::Failed(why(&keys));
+        for wish in same {
+            wish.end(mem::replace(&mut outcome, nothing_to_tell()));
+        }
+        left = others;
     }
 }
 
@@ -151,12 +154,28 @@ impl State {
         }
     }
 
-    /// The first one without an unfinished or older change that it waits for. An
-    /// undo goes first: later changes would hide the place that it starts from.
+    /// The order in which they go. An undo goes first once no older one of its
+    /// stories waits: later changes would hide the place that it starts from.
+    fn in_order(&self) -> Vec<usize> {
+        let mut left: Vec<usize> = (0..self.wishes.len()).collect();
+        let mut order = Vec::new();
+        while !left.is_empty() {
+            let is_first_undo = |place: &usize| {
+                let wish = &self.wishes[left[*place]];
+                let mut older = left[..*place].iter().map(|at| &self.wishes[*at]);
+                wish.undo.is_some()
+                    && !older.any(|older| overlap(&older.change.keys, &wish.change.keys))
+            };
+            let next = (0..left.len()).find(is_first_undo);
+            order.push(left.remove(next.unwrap_or(0)));
+        }
+        order
+    }
+
+    /// The first one without an unfinished or older change that it waits for.
     fn next_ready(&self) -> Option<usize> {
         let is_undo = |at: &usize| self.wishes[*at].undo.is_some();
-        let (undos, others): (Vec<usize>, Vec<usize>) = (0..self.wishes.len()).partition(is_undo);
-        undos.into_iter().chain(others).find(|at| {
+        self.in_order().into_iter().find(|at| {
             let wish = &self.wishes[*at];
             let keys = &wish.change.keys;
             let mut running = self.changes.iter();
@@ -171,15 +190,23 @@ impl State {
     /// Drops all that waits for one of these stories, and what builds on that.
     /// An undo that knows its way back does not need what failed.
     pub fn drop_after(&mut self, keys: &[StoryKey]) {
+        let dropped = self.take_after(keys, |_| false);
+        self.end_unsent(dropped, text::not_sent_after);
+    }
+
+    /// Takes out what `drop_after` drops, and also those that `is_meant` and
+    /// what builds on them.
+    pub fn take_after(&mut self, keys: &[StoryKey], is_meant: impl Fn(&Wish) -> bool) -> Vec<Wish> {
         let mut keys = keys.to_vec();
         let builds_on = self.wishes.extract_if(.., |wish| {
-            let builds_on = wish.undo.is_none() && overlap(&wish.change.keys, &keys);
+            let needs_it = wish.undo.is_none() && overlap(&wish.change.keys, &keys);
+            let builds_on = needs_it || is_meant(wish);
             if builds_on {
                 keys.extend(wish.change.keys.iter().cloned());
             }
             builds_on
         });
-        end_all(builds_on.collect(), text::not_sent_after);
+        builds_on.collect()
     }
 
     /// Drops what this client wants for these stories, and what builds on that.
@@ -204,7 +231,7 @@ impl State {
         });
         let (mut ours, others): (Vec<_>, Vec<_>) =
             dropped.partition(|wish| wish.change.client == client);
-        end_all(others, text::not_sent_after);
+        self.end_unsent(others, text::not_sent_after);
         let keys = unique(ours.iter().flat_map(|wish| &wish.change.keys));
         let is_told = told.is_empty() || keys.iter().all(|key| told.contains(key));
         if let Some(last) = ours.pop_if(|_| !is_told) {
@@ -218,7 +245,17 @@ impl State {
 
     /// Drops all that waits, because the engine stops.
     pub fn drop_waiting(&mut self) {
-        end_all(mem::take(&mut self.wishes), text::not_sent);
+        let dropped = mem::take(&mut self.wishes);
+        self.end_unsent(dropped, text::not_sent);
+    }
+
+    /// If the client has left, only the log can still tell of its change.
+    fn end_unsent(&mut self, wishes: Vec<Wish>, why: impl Fn(&[StoryKey]) -> String) {
+        let changes = wishes.iter().map(|wish| &wish.change);
+        for change in changes.filter(|change| change.client.is_none()) {
+            self.log_action(&change.label, &why(&change.keys));
+        }
+        end_all(wishes, why);
     }
 
     /// The way back for an undo of a finished change.
@@ -250,7 +287,8 @@ impl State {
             let mut undos = self.wishes.iter().filter_map(|wish| wish.change.undoes);
             !undos.any(|id| id == change.id)
         };
-        let waiting = self.wishes.iter().map(|wish| &wish.change);
+        let order = self.in_order().into_iter();
+        let waiting = order.map(|at| &self.wishes[at].change);
         let running = self.changes.iter().filter(is_undone);
         running.chain(waiting).flat_map(|change| &change.steps)
     }

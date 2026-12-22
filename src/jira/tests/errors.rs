@@ -7,6 +7,10 @@ fn refused(text: &str) -> PortError {
     PortError::Refused(text.into())
 }
 
+fn no_answer(text: &str) -> PortError {
+    PortError::NoAnswer(text.into())
+}
+
 fn other(text: &str) -> PortError {
     PortError::Other(text.into())
 }
@@ -127,12 +131,12 @@ async fn a_removed_address_asks_for_an_update() {
 
 #[tokio::test(start_paused = true)]
 async fn trouble_at_jira_is_said() {
-    let error = read_error(STORY, Reply::text(502, "<html>Bad gateway</html>")).await;
+    for status in [500, 502, 504] {
+        let error = read_error(STORY, Reply::text(status, "<html>Error</html>")).await;
 
-    assert_eq!(
-        error,
-        other("Jira has a problem (error 502). Try again later.")
-    );
+        let text = format!("Jira has a problem (error {status}). Try again later.");
+        assert_eq!(error, no_answer(&text));
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -162,7 +166,7 @@ async fn a_broken_connection_is_said() {
     let text = "The connection to Jira broke. Try again.";
 
     for reply in [named("Alex").lost(), named("Alex").cut()] {
-        assert_eq!(read_error(STORY, reply).await, other(text));
+        assert_eq!(read_error(STORY, reply).await, no_answer(text));
     }
 }
 

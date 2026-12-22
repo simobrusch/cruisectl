@@ -3,6 +3,7 @@
 use super::fake::{Reply, after};
 use super::*;
 use crate::engine::change::Progress;
+use crate::engine::sync::Round;
 use crate::ports::PortError;
 
 const UNCLEAR: &str =
@@ -240,7 +241,7 @@ async fn a_stop_just_before_a_call_keeps_it_from_jira() {
     assert!(t.engine.call(id, &step).await.is_err());
     assert!(t.fake.changes().is_empty());
     let text = "This wasn't sent to Jira. Nothing was changed.";
-    assert_eq!(t.engine.finish(id, false), failed(text));
+    assert_eq!(t.engine.finish(id, Round::default()), failed(text));
     assert_eq!(saved_log(&t), [text]);
 }
 
@@ -255,7 +256,10 @@ async fn a_change_that_jira_took_completely_ends_as_done() {
     t.engine.give_up_running();
 
     assert_eq!(saved_log(&t), ["ok"]);
-    assert_eq!(t.engine.finish(id, false), done("Moved PAY-142 to Done."));
+    assert_eq!(
+        t.engine.finish(id, Round::default()),
+        done("Moved PAY-142 to Done.")
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -270,7 +274,7 @@ async fn a_stop_between_two_steps_does_not_count_the_next_one() {
     t.engine.give_up_running();
 
     let text = "Only partly undone. Done: PAY-155 to Sprint 42. Not done: PAY-155 before PAY-157.";
-    assert_eq!(t.engine.finish(id, false), failed(text));
+    assert_eq!(t.engine.finish(id, Round::default()), failed(text));
 }
 
 fn begin(t: &Setup, action: Action) -> u64 {

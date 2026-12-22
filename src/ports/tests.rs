@@ -78,6 +78,10 @@ fn errors_read_as_plain_english() {
             "Jira needs more for this: Resolution, Team.",
         ),
         (PortError::Other("Jira is slow.".into()), "Jira is slow."),
+        (
+            PortError::NoAnswer("The connection broke off.".into()),
+            "The connection broke off.",
+        ),
     ];
 
     for (error, text) in cases {

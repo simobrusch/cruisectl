@@ -6,6 +6,7 @@ mod call;
 mod change;
 mod core;
 mod ending;
+mod failure;
 pub mod lifecycle;
 pub(crate) mod lock;
 pub(crate) mod log;

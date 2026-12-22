@@ -8,7 +8,7 @@ use crate::ports::{Moving, Place, PortError};
 
 const TWO: [&str; 2] = ["PAY-160", "PAY-161"];
 
-fn refusing(names: &'static [&'static str]) -> Reply {
+pub fn refusing(names: &'static [&'static str]) -> Reply {
     Reply {
         refuses: names,
         ..Reply::default()
@@ -45,23 +45,6 @@ async fn if_all_stories_are_refused_nothing_can_be_undone() {
 
     assert_eq!(outcome, failed("PAY-160, PAY-161: It is locked."));
     assert_eq!(t.ranked(None), TWO);
-    assert_eq!(t.undo().await, failed(NOTHING_TO_UNDO));
-}
-
-/// The refused story marked the old place of the one before it.
-#[tokio::test(start_paused = true)]
-async fn an_undo_goes_on_without_the_refused_stories() {
-    let t = synced_engine().await;
-    t.act(set_sprint(&["PAY-155", "PAY-157"], Some(43))).await;
-    t.fake.on_change(refusing(&["PAY-157"]));
-
-    let outcome = t.undo().await;
-
-    let text = "PAY-157: It is locked. Undone: moved PAY-155 to Sprint 42.";
-    assert_eq!(outcome, failed(text));
-    assert_eq!(t.fake.changes()[2..], ["rank PAY-155: PAY-158"]);
-    assert_eq!(t.ranked(Some(42))[..2], ["PAY-155", "PAY-158"]);
-    t.assert_order_as_in_jira("after the undo").await;
     assert_eq!(t.undo().await, failed(NOTHING_TO_UNDO));
 }
 
@@ -106,19 +89,6 @@ async fn a_later_failure_does_not_hide_a_refusal() {
     assert_eq!(outcome, failed(text));
 }
 
-#[tokio::test(start_paused = true)]
-async fn an_undo_that_is_refused_as_a_whole_can_be_tried_again() {
-    let t = synced_engine().await;
-    t.act(set_sprint(&TWO, Some(43))).await;
-    t.fake.on_change(refusing(&TWO));
-
-    assert_eq!(t.undo().await, failed("PAY-160, PAY-161: It is locked."));
-
-    t.fake.on_change(Reply::default());
-    assert!(matches!(t.undo().await, Done(_)));
-    assert_eq!(t.ranked(None), TWO);
-}
-
 /// Only what builds on a refused story is dropped.
 #[tokio::test(start_paused = true)]
 async fn what_waits_for_a_story_that_moved_goes_on() {
@@ -139,26 +109,6 @@ async fn what_waits_for_a_story_that_moved_goes_on() {
     let text = "PAY-161: the next change wasn't sent, because the one before it wasn't confirmed.";
     assert_eq!(refused.await.expect("act"), failed(text));
     assert_eq!(t.column("PAY-161"), "To Do");
-}
-
-/// It was asked for both stories, but only one of them has to go back.
-#[tokio::test(start_paused = true)]
-async fn an_undo_that_waits_takes_back_what_was_not_refused() {
-    let t = synced_engine().await;
-    t.fake.on_change(Reply {
-        delay: Duration::from_secs(5),
-        ..refusing(&["PAY-161"])
-    });
-    let both = t.start(set_sprint(&TWO, Some(43))).await;
-    t.fake.on_change(Reply::default());
-    let undo = t.start(Action::Undo).await;
-
-    both.await.expect("act");
-
-    let undone = undo.await.expect("act");
-    assert_eq!(undone, done("Undone: moved PAY-160 to the backlog."));
-    assert_eq!(t.ranked(None), TWO);
-    t.assert_order_as_in_jira("after the undo").await;
 }
 
 /// Someone else moved the story, which only the refusal told us.
@@ -309,38 +259,6 @@ async fn only_the_next_waiting_move_starts_from_the_picked_status() {
     }
 }
 
-/// The demo asks for a resolution on the way to Done.
-#[tokio::test(start_paused = true)]
-async fn an_undo_that_needs_an_answer_is_dropped_and_says_what_to_do() {
-    let t = synced_engine().await;
-    t.act(set_sprint(&["PAY-160"], Some(43))).await;
-    let answer = FieldAnswer {
-        id: "resolution".into(),
-        value: "1".into(),
-    };
-    for (to, fields) in [("Done", vec![answer]), ("To Do", Vec::new())] {
-        let action = Action::MoveStory {
-            key: key("PAY-148"),
-            to: status(to).id,
-            via: None,
-            fields,
-        };
-        assert!(matches!(t.act(action).await, Done(_)));
-    }
-
-    let text = "Jira needs more for this: Resolution. An undo can't ask you for that, \
-        so move PAY-148 to Done in Jira. Nothing was changed.";
-    assert_eq!(t.undo().await, failed(text));
-    assert_eq!(t.now().log[0].result, text);
-    assert_eq!(t.status("PAY-148"), "To Do");
-
-    // The older ones have their turn. The next one would need that move first.
-    let text = "PAY-148 is now in To Do. Someone else moved it.";
-    assert_eq!(t.undo().await, failed(text));
-    assert!(matches!(t.undo().await, Done(_)));
-    assert_eq!(t.ranked(None), TWO);
-}
-
 #[tokio::test(start_paused = true)]
 async fn several_ways_or_missing_fields_put_the_card_back() {
     let way = |via: &str, label: &str| Choice {
@@ -409,4 +327,20 @@ async fn the_chosen_way_and_the_answers_reach_jira() {
     assert_eq!(change.via.as_deref(), Some("31"));
     assert_eq!(change.fields, [answer]);
     assert_eq!(change.to, ["Done", "Released"].map(|name| status(name).id));
+}
+
+/// The text comes after the fetch, but the card need not wait for it.
+#[tokio::test(start_paused = true)]
+async fn a_refused_card_goes_back_before_the_fetch_is_done() {
+    for refused in [&["PAY-161"][..], &TWO] {
+        let t = synced_engine().await;
+        t.fake.on_change(refusing(refused));
+        t.fake.on_fetch(after(5));
+
+        let change = t.start(set_sprint(&TWO, Some(43))).await;
+
+        assert!(!change.is_finished());
+        assert_eq!(t.ranked(None), refused);
+        assert!(matches!(change.await.expect("act"), Failed(_)));
+    }
 }
