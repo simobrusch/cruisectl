@@ -250,7 +250,7 @@ impl State {
     }
 
     /// If the client has left, only the log can still tell of its change.
-    fn end_unsent(&mut self, wishes: Vec<Wish>, why: impl Fn(&[StoryKey]) -> String) {
+    pub fn end_unsent(&mut self, wishes: Vec<Wish>, why: impl Fn(&[StoryKey]) -> String) {
         let changes = wishes.iter().map(|wish| &wish.change);
         for change in changes.filter(|change| change.client.is_none()) {
             self.log_action(&change.label, &why(&change.keys));

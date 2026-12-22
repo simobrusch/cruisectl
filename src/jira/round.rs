@@ -2,6 +2,8 @@
 
 mod gaps;
 
+use std::collections::BTreeSet;
+
 use super::board::{Board, sprints};
 use super::client::{Client, NotRead};
 use super::clock::Moment;
@@ -12,7 +14,7 @@ use super::reading::{Job, path, read};
 use super::stories::fields;
 use super::wire::ends_all;
 use crate::domain::{IssueId, Person};
-use crate::ports::{Ask, Fetched, JiraData, PortError};
+use crate::ports::{Ask, Fetched, JiraData, Part, PortError};
 
 /// After so many requests without any answer, Jira is taken for silent. That is
 /// as many as run at once, so nobody waits for a second group.
@@ -20,10 +22,22 @@ const MOST_SILENCES: usize = 3;
 
 /// Something that a fetch can fail to read. Then the old data stays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Part {
+enum Piece {
     Columns,
     Sprints,
     Stories(Source),
+}
+
+impl Piece {
+    /// The engine knows only sprints and the backlog.
+    fn part(self) -> Part {
+        match self {
+            Self::Columns => Part::Columns,
+            Self::Sprints => Part::Sprints,
+            Self::Stories(Source::Sprint(id)) => Part::Stories(Some(id)),
+            Self::Stories(Source::Backlog | Source::Board) => Part::Stories(None),
+        }
+    }
 }
 
 pub(super) struct Round<'a> {
@@ -36,7 +50,7 @@ pub(super) struct Round<'a> {
     /// It keeps what was read even if this fetch ends early.
     state: &'a mut State,
     /// What could not be read, and why.
-    failed: Vec<(Part, PortError)>,
+    failed: Vec<(Piece, PortError)>,
     has_news: bool,
     /// Whether Jira told anything about the lists.
     has_answer: bool,
@@ -87,7 +101,7 @@ impl<'a> Round<'a> {
                     self.state.board = Some((new, self.now));
                 }
                 Err(error) if old.is_none() || ends_all(&error) => return Err(error),
-                Err(error) => self.fail(Part::Columns, error.into())?,
+                Err(error) => self.fail(Piece::Columns, error.into())?,
             }
         } else if let Some((board, _)) = &mut self.state.board
             && !board.has_told_parts
@@ -131,7 +145,7 @@ impl<'a> Round<'a> {
                         // Before, it had no sprints. The guess must not hide its stories.
                         board.parts.sprints = false;
                     }
-                    self.fail(Part::Sprints, failure)?;
+                    self.fail(Piece::Sprints, failure)?;
                 }
             }
         }
@@ -241,7 +255,7 @@ impl<'a> Round<'a> {
             Mode::Ids => known.take_ids(list, &items, extent),
         }
         match end {
-            End::Failed(failure) => self.fail(Part::Stories(source), failure),
+            End::Failed(failure) => self.fail(Piece::Stories(source), failure),
             End::Complete | End::Cut => {
                 self.has_answer = true;
                 Ok(())
@@ -251,10 +265,10 @@ impl<'a> Round<'a> {
 
     /// Notes what could not be read. If Jira never answers, that is an error:
     /// the other requests would only take just as long.
-    fn fail(&mut self, part: Part, failure: NotRead) -> Result<(), PortError> {
+    fn fail(&mut self, part: Piece, failure: NotRead) -> Result<(), PortError> {
         if failure.is_silence() {
             self.silences += 1;
-        } else if matches!(part, Part::Stories(_)) {
+        } else if matches!(part, Piece::Stories(_)) {
             self.has_answer = true;
         }
         if !self.has_answer && self.silences >= MOST_SILENCES {
@@ -275,6 +289,7 @@ impl<'a> Round<'a> {
     pub fn finish(self, me: &Person) -> Fetched {
         let failed = self.failed_lists();
         let problems = self.problems();
+        let missing = self.missing();
         let State {
             board,
             sprints,
@@ -283,6 +298,7 @@ impl<'a> Round<'a> {
             ids,
             sought,
             answer,
+            missing: last_missing,
         } = self.state;
         let is_fresh = |source| !failed.contains(&source);
         let fresh: Vec<&List> = lists.iter().filter(|x| is_fresh(x.source)).collect();
@@ -298,19 +314,28 @@ impl<'a> Round<'a> {
             stories: known.stories(lists, is_fresh),
         };
         let last = answer.replace(data.clone());
-        let is_news = self.whole || last.as_ref() != Some(&data);
+        // Without data, the engine takes the same parts for missing as before.
+        let is_news = self.whole || last.as_ref() != Some(&data) || *last_missing != missing;
+        last_missing.clone_from(&missing);
         Fetched {
             data: is_news.then_some(data),
+            missing,
             problems,
         }
     }
 
     fn failed_lists(&self) -> Vec<Source> {
         let lists = self.failed.iter().filter_map(|(part, _)| match part {
-            Part::Stories(source) => Some(*source),
-            Part::Columns | Part::Sprints => None,
+            Piece::Stories(source) => Some(*source),
+            Piece::Columns | Piece::Sprints => None,
         });
         lists.collect()
+    }
+
+    /// Each part once, always in the same order.
+    fn missing(&self) -> Vec<Part> {
+        let parts: BTreeSet<Part> = self.failed.iter().map(|(piece, _)| piece.part()).collect();
+        parts.into_iter().collect()
     }
 
     fn problems(&self) -> Vec<String> {
@@ -323,9 +348,9 @@ impl<'a> Round<'a> {
         let hidden = board.as_ref().and_then(|(board, _)| board.problem.clone());
         let failed = self.failed.iter().map(|(part, error)| {
             let name = match part {
-                Part::Columns => "the columns of the board".into(),
-                Part::Sprints => SPRINTS.into(),
-                Part::Stories(source) => name(*source, sprints),
+                Piece::Columns => "the columns of the board".into(),
+                Piece::Sprints => SPRINTS.into(),
+                Piece::Stories(source) => name(*source, sprints),
             };
             could_not_update(&name, &error.to_string())
         });

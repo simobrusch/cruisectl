@@ -139,7 +139,7 @@ async fn if_all_lists_fail_so_does_the_fetch() {
 
 #[tokio::test(start_paused = true)]
 async fn sprints_and_columns_stay_if_they_fail() {
-    let (reader, _) = Reader::with(Data::scrum()).await;
+    let (reader, before) = Reader::with(Data::scrum()).await;
     advance(Duration::from_secs(60 * 60)).await;
     reader.fake.edit(|data| {
         for part in ["configuration", "sprint"] {
@@ -150,7 +150,7 @@ async fn sprints_and_columns_stay_if_they_fail() {
 
     let fetched = reader.next().await;
 
-    assert_eq!(fetched.data, None);
+    assert_eq!(fetched.data, Some(before));
     let why = "Jira has a problem (error 500). Try again later.";
     let expected = [
         format!("Could not update the columns of the board: {why}"),

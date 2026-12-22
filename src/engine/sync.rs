@@ -1,21 +1,37 @@
 //! Asks the ports for new data.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
-use tokio::sync::Mutex;
 use tokio::task::JoinSet;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 
-use super::core::{Engine, PORT_TIMEOUT};
+use super::core::{CALL_LIMIT, Engine};
+use super::pace::{By, Turns};
+use super::state::State;
 use super::text::{broken, no_answer};
+use super::trouble::Source;
 use crate::ports::PortError;
 
-/// Lets one fetch of a source run at a time, so that older data never replaces
-/// newer data. Callers that wait share the next fetch.
-#[derive(Default)]
-pub struct Turns {
-    started: AtomicU64,
-    last: Mutex<Finished>,
+/// How long a whole fetch may take. It is many requests, and the services can
+/// ask for a pause before each of them.
+pub(super) const FETCH_LIMIT: Duration = Duration::from_secs(5 * 60);
+
+/// Where new data comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feed {
+    Jira,
+    GitHub,
+    Agents,
+}
+
+impl Feed {
+    fn source(self) -> Source {
+        match self {
+            Self::Jira => Source::Jira,
+            Self::GitHub => Source::GitHub,
+            Self::Agents => Source::Agents,
+        }
+    }
 }
 
 /// How a fetch ended.
@@ -45,36 +61,29 @@ impl Round {
     }
 }
 
-/// The number of the last finished fetch, and how it ended.
-#[derive(Default)]
-struct Finished {
-    number: u64,
-    round: Round,
-}
-
-impl Turns {
-    /// Returns once a fetch that began after this call has finished.
-    /// `fetch` returns how it ended, or `None` if there was nothing to do.
-    async fn take(&self, fetch: impl Future<Output = Option<Round>>) -> Round {
-        let seen = self.started.load(Ordering::SeqCst);
-        let mut last = self.last.lock().await;
-        if last.number > seen {
-            return last.round;
-        }
-        // Only the holder of the lock counts up.
-        let number = self.started.fetch_add(1, Ordering::SeqCst) + 1;
-        if let Some(round) = fetch.await {
-            *last = Finished { number, round };
-        }
-        last.round
-    }
-}
-
-#[derive(Default)]
 pub struct Sources {
     jira: Turns,
     github: Turns,
     agents: Turns,
+}
+
+impl Sources {
+    pub fn new(min_pause: Duration) -> Self {
+        let [jira, github, agents] = [min_pause; 3].map(Turns::new);
+        Self {
+            jira,
+            github,
+            agents,
+        }
+    }
+
+    fn turns(&self, feed: Feed) -> &Turns {
+        match feed {
+            Feed::Jira => &self.jira,
+            Feed::GitHub => &self.github,
+            Feed::Agents => &self.agents,
+        }
+    }
 }
 
 /// Why a port gave no answer at all.
@@ -86,11 +95,12 @@ pub enum Lost {
 /// Calls a port in a task of its own, so that a panic stays there. The task
 /// ends with the time limit, or when the caller stops waiting.
 pub async fn ask<T: Send + 'static>(
+    limit: Duration,
     call: impl Future<Output = T> + Send + 'static,
 ) -> Result<T, Lost> {
     let mut task = JoinSet::new();
     task.spawn(call);
-    match timeout(PORT_TIMEOUT, task.join_next()).await {
+    match timeout(limit, task.join_next()).await {
         Ok(Some(Ok(answer))) => Ok(answer),
         Ok(_) => Err(Lost::Panicked),
         Err(_) => Err(Lost::TooLate),
@@ -102,7 +112,7 @@ async fn fetch<T: Send + 'static>(
     service: &str,
     call: impl Future<Output = Result<T, PortError>> + Send + 'static,
 ) -> Result<T, PortError> {
-    ask(call).await.unwrap_or_else(|lost| {
+    ask(FETCH_LIMIT, call).await.unwrap_or_else(|lost| {
         Err(PortError::NoAnswer(match lost {
             Lost::TooLate => no_answer(service),
             Lost::Panicked => broken(service),
@@ -111,24 +121,87 @@ async fn fetch<T: Send + 'static>(
 }
 
 impl Engine {
-    /// Fetches everything. Each source shows its data as soon as it answers,
-    /// and a failing one only adds a problem.
+    /// Fetches everything that may be fetched now. Each source shows its data as
+    /// soon as it answers, and a failing one only adds a problem.
     pub async fn sync(&self) {
-        tokio::join!(self.sync_jira(), self.sync_github(), self.sync_agents());
+        tokio::join!(
+            self.sync_feed(Feed::Jira, By::Engine),
+            self.sync_feed(Feed::GitHub, By::Engine),
+            self.sync_feed(Feed::Agents, By::Engine),
+        );
+    }
+
+    pub(super) async fn sync_feed(&self, feed: Feed, by: By) {
+        match feed {
+            Feed::Jira => {
+                self.sync_jira(by).await;
+            }
+            Feed::GitHub => self.sync_github(by).await,
+            Feed::Agents => self.sync_agents(by).await,
+        }
+    }
+
+    /// Returns once the source may be asked again. Then its pause is over for
+    /// clients too.
+    pub(super) async fn wait_for(&self, feed: Feed) {
+        self.sources().turns(feed).wait().await;
+        let mut state = self.lock();
+        if !state.stop.is_on && state.trouble.end_pause(feed.source()) {
+            self.publish(&mut state);
+        }
+    }
+
+    /// There is a new login, so what became of the old one means nothing.
+    pub(super) fn forget_rejection(&self, feed: Feed) {
+        self.sources().turns(feed).forget_rejection();
+        let mut state = self.lock();
+        if !state.stop.is_on && state.trouble.end_rejection(feed.source()) {
+            self.publish(&mut state);
+        }
+    }
+
+    /// Ends every pause on time and never returns. The check of a change can
+    /// begin a new one at any time.
+    pub(super) async fn end_pauses(&self, feed: Feed) {
+        loop {
+            self.wait_for(feed).await;
+            self.sources().turns(feed).busy_again().await;
+        }
+    }
+
+    /// Whether the user still waits for the fetch that they asked for.
+    pub(super) fn owes(&self, feed: Feed, asked: Instant) -> bool {
+        !self.is_stopped() && self.sources().turns(feed).owes(asked)
     }
 
     /// Returns how the first fetch ended.
-    pub(super) async fn sync_jira(&self) -> Round {
+    async fn sync_jira(&self, by: By) -> Round {
+        let jira = &self.sources().jira;
         let round = async {
             self.lock().begin_round();
             let first = self.fetch_jira().await;
             // Without an answer, the next sync is soon enough.
-            if first == Round::Worked && self.lock().ask_again() {
-                self.fetch_jira().await;
+            if first == Round::Worked && self.lock().has_doubts() {
+                // A change that begins during the pause can add doubts.
+                jira.rest().await;
+                if self.lock().ask_again() {
+                    self.fetch_jira().await;
+                }
             }
             Some(first)
         };
-        self.sources().jira.take(round).await
+        jira.take(by, round).await
+    }
+
+    /// Asks Jira what became of a change, and returns how that ended. The user
+    /// waits for this, so a long fetch goes on without the change.
+    pub(super) async fn check_jira(&self) -> Round {
+        let engine = self.clone();
+        let check = tokio::spawn(async move { engine.sync_jira(By::Engine).await });
+        match timeout(CALL_LIMIT, check).await {
+            Ok(round) => round.unwrap_or_default(),
+            Err(_) => Round::Silent,
+        }
     }
 
     /// Asks Jira for an order that is in doubt, unless this round already did.
@@ -141,7 +214,7 @@ impl Engine {
                 None
             }
         };
-        self.sources().jira.take(check).await;
+        self.sources().jira.take(By::Engine, check).await;
     }
 
     async fn fetch_jira(&self) -> Round {
@@ -154,37 +227,58 @@ impl Engine {
             state.next_ask()
         };
         let jira = self.ports().jira.clone();
-        let answer = fetch("Jira", async move { jira.fetch(&ask).await }).await;
+        let call = fetch("Jira", async move { jira.fetch(&ask).await });
+        let answer = self.sources().jira.follow(call).await;
         let round = Round::of(&answer);
-        self.change(|state| state.take_jira(answer));
+        self.take_in(|state| state.take_jira(answer));
         round
     }
 
-    async fn sync_github(&self) {
+    async fn sync_github(&self, by: By) {
+        let turns = &self.sources().github;
         let fetch = async {
             if self.is_stopped() {
                 return None;
             }
             let github = self.ports().github.clone();
-            let answer = fetch("GitHub", async move { github.fetch().await }).await;
+            let call = fetch("GitHub", async move { github.fetch().await });
+            let answer = turns.follow(call).await;
             let round = Round::of(&answer);
-            self.change(|state| state.take_github(answer));
+            self.take_in(|state| state.take_github(answer));
             Some(round)
         };
-        self.sources().github.take(fetch).await;
+        turns.take(by, fetch).await;
     }
 
-    async fn sync_agents(&self) {
+    async fn sync_agents(&self, by: By) {
+        let turns = &self.sources().agents;
         let fetch = async {
             if self.is_stopped() {
                 return None;
             }
             let agents = self.ports().agents.clone();
-            let answer = fetch("The agents", async move { agents.sessions().await }).await;
+            let call = fetch("The agents", async move { agents.sessions().await });
+            let answer = turns.follow(call).await;
             let round = Round::of(&answer);
-            self.change(|state| state.take_sessions(answer));
+            self.take_in(|state| state.take_sessions(answer));
             Some(round)
         };
-        self.sources().agents.take(fetch).await;
+        turns.take(by, fetch).await;
+    }
+
+    /// Takes the answer of a fetch. If nothing changed but the age of the data,
+    /// clients only hear of that.
+    fn take_in(&self, take: impl FnOnce(&mut State)) {
+        let mut state = self.lock();
+        if state.stop.is_on {
+            return;
+        }
+        take(&mut state);
+        let is_known = state.snapshot().shows_the_same(&self.updates().borrow());
+        if is_known {
+            self.publish_age(&state);
+        } else {
+            self.publish(&mut state);
+        }
     }
 }

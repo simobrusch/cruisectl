@@ -53,6 +53,7 @@ pub fn snapshot() -> Snapshot {
         log: Vec::new(),
         synced_at: Some(now() - SignedDuration::from_secs(20)),
         problems: Vec::new(),
+        pauses: Vec::new(),
     }
 }
 

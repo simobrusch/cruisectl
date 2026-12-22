@@ -1,10 +1,11 @@
 //! Offline, no answer, and a database that cannot be written.
 
+use jiff::{SignedDuration, Timestamp};
 use rusqlite::Connection;
 
 use super::fake::{Reply, after, failing, panicking};
 use super::*;
-use crate::ports::PortError;
+use crate::ports::{LoginProblem, PortError};
 
 const UNCLEAR: &str = "PAY-142: Jira didn't answer, so it's unclear whether this worked. The board shows what Jira says now.";
 
@@ -42,12 +43,49 @@ async fn an_offline_sync_refuses_changes_until_jira_answers() {
 
     t.fake.on_github(Reply::default());
     t.fake
-        .on_fetch(failing(PortError::Other("Jira is slow.".into())));
+        .on_fetch(failing(PortError::NoAnswer("Jira is slow.".into())));
     t.engine.sync().await;
 
     assert_eq!(t.now().problems, ["You're offline.", "Jira is slow."]);
     assert_eq!(t.act(move_to("PAY-142", "Done")).await, failed(OFFLINE));
     assert!(t.fake.changes().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn any_answer_of_jira_ends_being_offline() {
+    let login = PortError::Login(LoginProblem::Rejected);
+    let until = Timestamp::now() + SignedDuration::from_secs(60);
+    for (error, problems) in [
+        (PortError::Busy { until }, vec![]),
+        (login.clone(), vec![format!("Jira: {login}")]),
+        (PortError::Other("Odd.".into()), vec!["Odd.".to_string()]),
+    ] {
+        let t = synced_engine().await;
+        t.fake.on_fetch(failing(PortError::Offline));
+        t.engine.sync().await;
+
+        t.fake.on_fetch(failing(error));
+        t.engine.sync().await;
+
+        assert_eq!(t.now().problems, problems);
+        let moved = t.act(move_to("PAY-142", "Done")).await;
+        assert_eq!(moved, done("Moved PAY-142 to Done."));
+    }
+}
+
+/// The change was on its way before the sync failed.
+#[tokio::test(start_paused = true)]
+async fn an_answer_to_a_change_ends_being_offline_too() {
+    let t = synced_engine().await;
+    t.fake.on_change(after(5));
+    let moving = t.start(move_to("PAY-142", "Done")).await;
+    t.fake.on_fetch(failing(PortError::Offline));
+    t.engine.sync().await;
+    assert_eq!(t.now().problems, ["You're offline."]);
+
+    moving.await.expect("act");
+
+    assert!(t.now().problems.is_empty(), "{:?}", t.now().problems);
 }
 
 #[tokio::test(start_paused = true)]
@@ -120,14 +158,14 @@ async fn without_any_answer_the_user_is_told_to_sync() {
 #[tokio::test(start_paused = true)]
 async fn an_unanswered_sync_is_not_asked_twice() {
     let t = synced_engine().await;
-    t.fake.on_fetch(after(60));
+    t.fake.on_fetch(after(400));
     t.fake.on_change(after(5));
     let sync = t.start_sync().await;
     // Two at once put the order in doubt.
     t.start(rank("PAY-142", None)).await;
     t.start(rank("PAY-151", None)).await;
 
-    wait_ms(20_000).await;
+    wait_ms(300_000).await;
 
     assert!(sync.is_finished());
     assert_eq!(t.now().problems, ["Jira didn't answer in time."]);

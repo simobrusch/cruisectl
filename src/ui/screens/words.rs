@@ -141,8 +141,7 @@ pub fn before_jira(s: &Snapshot) -> Option<&'static str> {
         return None;
     }
     // Something went wrong, so the wait may be long.
-    let has_problem = !s.problems.is_empty();
-    Some(if has_problem {
+    Some(if s.has_trouble() {
         "No data from Jira yet."
     } else {
         LOADING

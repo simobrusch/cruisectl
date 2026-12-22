@@ -1,13 +1,16 @@
 //! Many random interleavings of our changes, those of others, and syncs,
-//! with refusals, lost answers and failed fetches.
+//! with refusals, lost answers, failed fetches and a slow disk.
 
 mod alone;
 mod claim;
 mod crash;
+mod ends;
 mod expected;
 mod places;
 mod told;
 mod watcher;
+
+use jiff::{SignedDuration, Timestamp};
 
 use self::told::Endings;
 use self::watcher::Watcher;
@@ -15,7 +18,7 @@ use super::fake::Reply;
 use super::*;
 use crate::domain::Story;
 use crate::engine::board::Step;
-use crate::ports::{Place, PortError};
+use crate::ports::{LoginProblem, Place, PortError};
 
 const SEED: u64 = 0x1a2b_3c4d_5e6f_7081;
 /// Takes a few seconds. For a long run, set `RANDOM_ROUNDS`, for example to 300.
@@ -25,6 +28,8 @@ const STOPS_PER_ROUND: u64 = 4;
 const TICKS: u64 = 60;
 /// The stories that Jira refuses at a time.
 const LOCKED: [&[&str]; 4] = [&[], &[], &["PAY-151", "PAY-160"], &["PAY-142", "PAY-157"]];
+/// The lists that Jira does not hand out at a time.
+const MISSING: [&[Option<u64>]; 6] = [&[], &[], &[], &[Some(43)], &[None], &[Some(42), Some(43)]];
 const COLUMNS: [&str; 4] = ["To Do", "In Progress", "In Review", "Done"];
 
 fn rounds() -> u64 {
@@ -105,6 +110,12 @@ impl Random {
             0 => Some(PortError::Other("Lost.".into())),
             1 => Some(PortError::Offline),
             2 => Some(PortError::NoAnswer("Broken off.".into())),
+            3 => Some(PortError::Login(LoginProblem::Rejected)),
+            4 => {
+                let milliseconds = i64::try_from(self.below(8_000)).expect("small");
+                let until = Timestamp::now() + SignedDuration::from_millis(milliseconds);
+                Some(PortError::Busy { until })
+            }
             _ => None,
         };
         let delay = if self.below(24) == 0 {
@@ -115,6 +126,8 @@ impl Random {
         Reply {
             delay,
             error,
+            missing: self.pick(&MISSING),
+            has_copies: self.below(2) == 0,
             ..reply
         }
     }
@@ -177,15 +190,24 @@ struct Game {
     random: Random,
     watcher: Watcher,
     syncs: Vec<JoinHandle<()>>,
+    has_slow_disk: bool,
 }
 
 impl Game {
     async fn new(round: u64) -> Self {
+        // Half of the rounds as users have it, for both kinds of stops.
+        let t = if round % 4 < 2 {
+            polite_engine().await
+        } else {
+            synced_engine().await
+        };
+        t.fake.space_answers();
         Self {
-            t: synced_engine().await,
+            t,
             random: Random(SEED ^ (round + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15)),
             watcher: Watcher::default(),
             syncs: Vec::new(),
+            has_slow_disk: round.is_multiple_of(3),
         }
     }
 
@@ -195,9 +217,14 @@ impl Game {
             random,
             watcher,
             syncs,
+            has_slow_disk,
         } = self;
         t.fake.on_fetch(random.fetch_reply());
         t.fake.on_change(random.change_reply());
+        if *has_slow_disk {
+            let lag = random.below(400);
+            t.engine.lock().store.be_slow(Duration::from_millis(lag));
+        }
         match random.below(12) {
             0..=3 => {
                 let action = random.action(&t.now().stories, &t.now().pending);
@@ -215,12 +242,20 @@ impl Game {
                 if is_aimed {
                     // In time, so that the change that waits starts from it.
                     t.fake.on_fetch(quick());
-                    syncs.push(t.start_sync().await);
+                    syncs.push(t.start_sync_by_hand().await);
                     watcher.look(t).await;
                 }
             }
             7 | 8 => {
-                syncs.push(t.start_sync().await);
+                if random.below(2) == 0 {
+                    // Right after a change, its old copies are really old.
+                    t.fake.on_fetch(Reply {
+                        missing: random.pick(&MISSING[3..]),
+                        has_copies: true,
+                        ..quick()
+                    });
+                }
+                syncs.push(t.start_sync_by_hand().await);
                 watcher.look(t).await;
             }
             _ => {}
@@ -245,7 +280,7 @@ impl Game {
         t.fake.on_change(quick());
         t.fake.on_fetch(Reply::default());
         watcher.pass(t, 60_000).await;
-        t.engine.sync().await;
+        t.sync_by_hand().await;
         let names = t.ranked(Some(42));
         let count = names.len().min(2 + random.index_below(5));
         let names: Vec<&str> = names[..count].iter().map(String::as_str).collect();
@@ -258,7 +293,7 @@ impl Game {
         if let Some(neighbor) = a_neighbor(t) {
             t.elsewhere(set_sprint(&[&neighbor], None)).await;
         }
-        t.engine.sync().await;
+        t.sync_by_hand().await;
         t.fake.on_fetch(random.reply());
         watcher.pass(t, random.below(1_500)).await;
         settle().await;
@@ -303,7 +338,7 @@ async fn play(round: u64) -> Watcher {
     }
     watcher.check(&t, &format!("round {round}, end")).await;
     watcher.assert_all_answered();
-    t.engine.sync().await;
+    t.sync_by_hand().await;
     assert_like_jira(&t, &format!("round {round}")).await;
     watcher
         .assert_one_line_each(&t, &format!("round {round}"))
@@ -365,7 +400,7 @@ async fn random_changes_end_as_in_jira_and_are_never_shown_undone() {
     assert!(checked > 25 * rounds, "only {checked} checks");
     assert!(undone > rounds / 2, "only {undone} undone");
     assert!(partly > 0, "no undo was refused halfway");
-    assert!(refused > rounds / 5, "only {refused} refused in part");
+    assert!(refused > rounds / 10, "only {refused} refused in part");
     assert!(waited > 2 * rounds, "only {waited} waited");
     assert!(
         waited_undos > rounds / 2,

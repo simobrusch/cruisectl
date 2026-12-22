@@ -73,7 +73,8 @@ async fn a_batch_that_is_no_object_does_no_harm() {
     let fetched = reader.next().await;
 
     assert_eq!(instead.problems, Vec::<String>::new());
-    assert_eq!(fetched.data, None);
+    let read = fetched.data.expect("data");
+    assert_eq!(order(&read, None), ["PAY-4", "PAY-6"]);
     let text = &fetched.problems[0];
     assert!(
         text.starts_with("Could not update the backlog: Jira's answer"),
@@ -288,6 +289,6 @@ async fn asking_for_sprints_again_hides_no_stories() {
 
     let fetched = reader.next().await;
 
-    assert_eq!(fetched.data, None, "nothing changed");
+    assert_eq!(fetched.data, Some(read), "nothing changed");
     assert_eq!(fetched.problems.len(), 1);
 }

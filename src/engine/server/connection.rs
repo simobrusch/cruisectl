@@ -142,7 +142,9 @@ impl Server {
                     let outcome = outcome.map_err(|_| ConnectionError::TooSlow)?;
                     self.act(client, id, action, confirmed, outcome).await;
                 }
-                Some(ToEngine::Sync) => self.sync_now.notify_one(),
+                Some(ToEngine::Sync) => {
+                    self.asked.for_all();
+                }
                 Some(ToEngine::Shutdown) => self.stop.cancel(),
                 Some(ToEngine::Hello { .. }) => return Err(ConnectionError::Unexpected),
                 None => return Ok(()),
@@ -173,7 +175,7 @@ impl Server {
         }
     }
 
-    /// Sends snapshots and outcomes. A slow client gets every outcome but only
+    /// Sends snapshots, ages and outcomes. A slow client gets every outcome but only
     /// the newest snapshot. After a stop it goes on until all outcomes are sent
     /// and no more changes come, and ends with `Bye`.
     async fn report(
@@ -182,6 +184,7 @@ impl Server {
         queue: &mut mpsc::Receiver<ToUi>,
     ) -> Result<(), ConnectionError> {
         let mut updates = self.engine.subscribe();
+        let mut ages = self.engine.subscribe_ages();
         write_snapshot(&mut writer, newest(&mut updates)).await?;
         let mut more_outcomes = true;
         loop {
@@ -197,11 +200,23 @@ impl Server {
                     updates.mark_changed();
                     None
                 }
+                // The same goes for this one.
+                _ = ages.changed() => {
+                    ages.mark_changed();
+                    None
+                }
                 () = self.farewell.cancelled(), if !more_outcomes => break,
             };
             // Nobody should hear of an outcome before seeing it.
             if updates.has_changed().unwrap_or(false) {
+                // The snapshot is read after the age, so it is at least as new.
+                ages.mark_unchanged();
                 write_snapshot(&mut writer, newest(&mut updates)).await?;
+            } else if ages.has_changed().unwrap_or(false) {
+                let at = *ages.borrow_and_update();
+                if let Some(at) = at {
+                    write_frame(&mut writer, &ToUi::Synced { at }).await?;
+                }
             }
             if let Some(outcome) = outcome {
                 write_frame(&mut writer, &outcome).await?;

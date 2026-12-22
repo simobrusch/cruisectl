@@ -14,8 +14,12 @@ fn temp_disk() -> (tempfile::TempDir, Disk) {
 
 /// Notes its name when it is saved.
 fn add_board(disk: &Disk, name: &'static str) -> Receiver<&'static str> {
+    add(disk, Source::SavedBoard, name)
+}
+
+fn add(disk: &Disk, source: Source, name: &'static str) -> Receiver<&'static str> {
     let (note, noted) = channel();
-    disk.save(Source::SavedBoard, "the board", move |_| {
+    disk.save(source, name, move |_| {
         note.send(name).expect("send");
         Ok(())
     });
@@ -32,6 +36,46 @@ fn a_newer_board_takes_the_place_of_one_that_waits() {
 
     assert!(old.try_recv().is_err());
     assert_eq!(new.try_recv(), Ok("new"));
+}
+
+/// The age is newer than the one that the board brings.
+#[test]
+fn an_age_waits_behind_a_board() {
+    let (_dir, disk) = temp_disk();
+    let board = add_board(&disk, "board");
+    let age = add(&disk, Source::SavedAge, "age");
+
+    let reports = disk.save_waiting();
+
+    let order: Vec<Source> = reports.iter().map(|report| report.source).collect();
+    assert_eq!(order, [Source::SavedBoard, Source::SavedAge]);
+    assert_eq!((board.try_recv(), age.try_recv()), (Ok("board"), Ok("age")));
+}
+
+/// Saved after the board, the older age would replace the newer one.
+#[test]
+fn a_newer_board_takes_the_place_of_an_age_that_waits() {
+    let (_dir, disk) = temp_disk();
+    let age = add(&disk, Source::SavedAge, "age");
+    let board = add_board(&disk, "board");
+
+    assert_eq!(disk.save_waiting().len(), 1);
+
+    assert!(age.try_recv().is_err());
+    assert_eq!(board.try_recv(), Ok("board"));
+}
+
+#[test]
+fn a_board_makes_up_for_an_age_that_could_not_be_saved() {
+    let (_dir, disk) = temp_disk();
+    let fails = |_: &mut Store| Err(StoreError::Newer);
+    disk.save(Source::SavedAge, "age", fails);
+    disk.save_waiting();
+    let _board = add_board(&disk, "board");
+
+    disk.save_waiting();
+
+    assert!(disk.close().is_empty());
 }
 
 #[test]

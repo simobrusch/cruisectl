@@ -181,12 +181,12 @@ fn is_user(peer: io::Result<u32>, user: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::{PermissionsExt, symlink};
-    use std::sync::Mutex;
 
     use tempfile::TempDir;
     use tokio::time::timeout;
 
     use super::*;
+    use crate::engine::captured::Captured;
     use crate::engine::lock::holder;
     use crate::paths::{Folders, Profile};
 
@@ -345,22 +345,14 @@ mod tests {
         let mut socket = Socket::open(&paths, &lock).expect("should open");
         fs::remove_dir_all(&paths.runtime_dir).expect("remove");
         block(std::slice::from_ref(&paths.runtime_dir));
-        // `tracing` remembers for each line whether anyone listens. If another
-        // test were the first to log this one, our subscriber could miss it.
-        accept(&mut socket).await.expect_err("nothing works");
-        let log = temp.path().join("log");
-        let subscriber = tracing_subscriber::fmt()
-            .with_writer(Mutex::new(fs::File::create(&log).expect("create")))
-            .finish();
-        let logging = tracing::subscriber::set_default(subscriber);
+        let captured = Captured::start();
         let start = Instant::now();
 
         let result = accept(&mut socket).await;
 
-        drop(logging);
         assert!(result.is_err());
         assert!((600..=632).contains(&start.elapsed().as_secs()));
-        let log = fs::read_to_string(log).expect("read");
+        let log = captured.text();
         assert_eq!(log.lines().count(), 1, "{log}");
     }
 

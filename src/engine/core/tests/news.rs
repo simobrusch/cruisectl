@@ -26,7 +26,7 @@ async fn an_order_that_was_not_taken_is_not_lost() {
 #[tokio::test(start_paused = true)]
 async fn the_first_fetch_and_one_after_a_lost_answer_ask_for_everything() {
     let t = new_engine();
-    let late = after(60);
+    let late = after(400);
     let error = failing(PortError::Other("Lost.".into()));
     for reply in [Reply::default(), late, panicking(), error, Reply::default()] {
         t.fake.on_fetch(reply);
@@ -68,6 +68,7 @@ async fn a_fetch_without_news_keeps_the_board_and_tells_what_is_missing() {
     let before = t.now();
     let no_news = Fetched {
         data: None,
+        missing: Vec::new(),
         problems: vec!["Sprint 43 couldn't be read.".into()],
     };
 
@@ -93,8 +94,11 @@ async fn no_news_after_a_lost_answer_is_a_problem() {
 
     t.engine.change(|state| {
         assert!(state.next_ask().whole);
-        let (data, problems) = (None, Vec::new());
-        state.take_jira(Ok(Fetched { data, problems }));
+        state.take_jira(Ok(Fetched {
+            data: None,
+            missing: Vec::new(),
+            problems: Vec::new(),
+        }));
     });
 
     assert_eq!(t.now().stories, before.stories);

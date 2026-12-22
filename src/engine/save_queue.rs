@@ -6,7 +6,7 @@ use tokio::sync::oneshot::{Receiver, Sender, channel};
 use uuid::Uuid;
 
 use super::disk::Report;
-use super::state::Source;
+use super::trouble::Source;
 use crate::domain::{LogEntry, Stage};
 use crate::store::{Store, StoreError};
 
@@ -70,8 +70,13 @@ impl SaveQueue {
         self.is_log_due = !self.log.is_empty();
     }
 
-    /// Takes the place of older data that still waits.
+    /// Takes the place of older data that still waits. A board brings its age, so
+    /// it does that for an age too. An age is no board and waits behind one.
     pub fn add_part(&mut self, part: Part) {
+        if part.source == Source::SavedBoard {
+            self.parts.remove(&Source::SavedAge);
+            self.unsaved.remove(&Source::SavedAge);
+        }
         self.parts.insert(part.source, part);
     }
 

@@ -81,7 +81,7 @@ impl State {
         {
             change.done.push(step.clone());
             self.goes_on(id);
-            if synced {
+            if synced && !self.is_unread(&step) {
                 return;
             }
             // A sync may have brought newer data while Jira was answering.
@@ -118,15 +118,25 @@ impl State {
             self.fail(&change, &failure, checked)
         };
         self.log_end(id, &change.label, &text::result(&outcome));
+        let is_unseen = self.is_unseen(&change, &failure, checked);
         if is_made {
             self.drop_after(&change.refused_keys());
-        } else if failure.is_silence() && check == Round::Silent {
+        } else if is_unseen && failure.is_silence() {
             self.drop_after_silence(&change);
+        } else if is_unseen {
+            self.drop_after_doubt(&change);
         } else {
             self.drop_after(&change.keys);
         }
         self.start_waiting();
         outcome
+    }
+
+    /// Whether nobody could see what became of the next step.
+    fn is_unseen(&self, change: &Change, failure: &Failure, checked: bool) -> bool {
+        let step = change.steps.front();
+        let is_unclear = step.is_some_and(|step| failure.is_unclear(step));
+        is_unclear && (!checked || self.is_in_doubt(change))
     }
 
     /// Jira made every step, though it may have refused some of the stories.

@@ -5,6 +5,7 @@
 
 mod frame;
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 pub use frame::{FrameError, MAX_FRAME, read_frame, write_frame};
@@ -12,7 +13,7 @@ pub use frame::{FrameError, MAX_FRAME, read_frame, write_frame};
 use crate::domain::{Action, Choice, FieldAsk, Snapshot};
 
 /// Grows whenever another message changes shape, which a stored sample checks.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 
 /// What became of an action, in words for the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,6 +54,10 @@ pub enum ToUi {
         busy: usize,
     },
     Snapshot(Box<Snapshot>),
+    /// Jira answered at this time, and nothing changed since the last snapshot.
+    Synced {
+        at: Timestamp,
+    },
     Outcome {
         id: u64,
         outcome: ActionOutcome,

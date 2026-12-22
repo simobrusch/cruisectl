@@ -4,6 +4,7 @@ mod boards;
 mod changes;
 mod gaps;
 mod large;
+mod missing;
 mod moves;
 mod odd;
 mod pages;

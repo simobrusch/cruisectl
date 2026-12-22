@@ -46,8 +46,22 @@ pub struct Fetched {
     /// `None` if nothing changed since the last answer, which also goes for
     /// the stories that the caller named. Only allowed without [`Ask::whole`].
     pub data: Option<JiraData>,
+    /// What couldn't be read. `data` has nothing of these parts, or old copies
+    /// from an earlier answer, which can lack our own changes. So the caller
+    /// keeps what it has, and takes a copy only if it has nothing. A story from
+    /// [`Ask::changed`] may be absent or old if its list is one of them.
+    pub missing: Vec<Part>,
     /// Names parts that are missing or old.
     pub problems: Vec<String>,
+}
+
+/// A part of [`JiraData`] that can fail alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Part {
+    Columns,
+    Sprints,
+    /// The stories of this sprint, or of the backlog for `None`.
+    Stories(Option<u64>),
 }
 
 /// A story that goes into another status.

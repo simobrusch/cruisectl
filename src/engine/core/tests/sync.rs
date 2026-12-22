@@ -49,7 +49,7 @@ async fn a_failing_github_does_not_stop_jira() {
 #[tokio::test(start_paused = true)]
 async fn a_slow_source_does_not_hold_back_the_others() {
     let t = new_engine();
-    t.fake.on_github(after(60));
+    t.fake.on_github(after(400));
 
     let sync = t.start_sync().await;
 

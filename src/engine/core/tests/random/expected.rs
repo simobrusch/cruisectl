@@ -3,7 +3,7 @@
 
 use super::super::fake::name_of;
 use super::super::ranked;
-use super::claim::{Claim, find, sprint_of, statuses_with};
+use super::claim::{Claim, find, is_in, sprint_of, statuses_with};
 use crate::domain::{Action, Story};
 use crate::engine::board::Step;
 
@@ -127,6 +127,6 @@ impl Change {
         let list = sprint_of(&self.before, name);
         let order = ranked(self.before.clone(), list);
         let mut behind = order.into_iter().skip_while(|other| other != name).skip(1);
-        behind.find(|other| back.contains(other) || sprint_of(now, other) == list)
+        behind.find(|other| back.contains(other) || is_in(now, other, list))
     }
 }

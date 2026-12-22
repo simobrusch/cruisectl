@@ -96,7 +96,7 @@ async fn a_completed_sprint_leaves_its_open_stories() {
 /// The list of sprints still has it, but not its stories.
 #[tokio::test(start_paused = true)]
 async fn a_sprint_deleted_during_a_fetch_keeps_its_stories() {
-    let (reader, _) = Reader::with(Data::scrum()).await;
+    let (reader, before) = Reader::with(Data::scrum()).await;
     reader.fake.edit(|data| {
         let old = json!({"values": data.sprints, "isLast": true});
         data.once("/rest/agile/1.0/board/7/sprint", Reply::json(200, &old));
@@ -106,7 +106,7 @@ async fn a_sprint_deleted_during_a_fetch_keeps_its_stories() {
     let during = reader.next().await;
     let after = reader.next().await;
 
-    assert_eq!(during.data, None);
+    assert_eq!(during.data, Some(before));
     assert_eq!(during.problems.len(), 1);
     assert!(during.problems[0].starts_with("Could not update \"Sprint 2\": "));
     let read = after.data.expect("data");

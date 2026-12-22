@@ -26,6 +26,13 @@ pub struct Orders {
     asked_again: bool,
 }
 
+#[cfg(test)]
+impl Orders {
+    pub fn in_doubt(&self) -> &BTreeSet<List> {
+        &self.in_doubt
+    }
+}
+
 impl State {
     /// A sync starts, which allows one extra fetch.
     pub fn begin_round(&mut self) {
@@ -67,15 +74,28 @@ impl State {
         }
     }
 
-    /// Whether the last fetch could not tell the order that this change needs.
+    /// Whether the last fetch could not tell what this change needs.
     pub fn is_in_doubt(&self, change: &Change) -> bool {
-        change.steps.iter().any(
-            |step| matches!(step, Step::Rank { from, .. } if self.orders.in_doubt.contains(from)),
-        )
+        change.steps.iter().any(|step| {
+            let is_doubtful =
+                |list| matches!(step, Step::Rank { .. }) && self.orders.in_doubt.contains(&list);
+            target(step).is_some_and(is_doubtful) || self.is_unread(step)
+        })
     }
 
+    /// Whether the last fetch did not get to see the stories of this step or
+    /// the list that they go to.
+    pub fn is_unread(&self, step: &Step) -> bool {
+        let stories = &self.board.stories;
+        let mut stories = step.keys().iter().filter_map(|key| find(stories, key));
+        target(step).is_some_and(|list| self.unread.lists.contains(&list))
+            || stories.any(|story| self.unread.has(story))
+    }
+
+    /// Whether another fetch can help. For a list that could not be read, the
+    /// next sync is soon enough.
     pub fn has_doubts(&self) -> bool {
-        !self.orders.in_doubt.is_empty()
+        !self.orders.in_doubt.is_subset(&self.unread.lists)
     }
 
     /// Whether to fetch once more now. Says so at most once per round.
@@ -99,16 +119,22 @@ impl State {
         for list in &self.orders.touched {
             keep_order(fetched, &self.board.stories, *list);
         }
-        self.orders.in_doubt = self.orders.touched.clone();
+        let still = self.orders.in_doubt.intersection(&self.unread.lists);
+        self.orders.in_doubt = still.chain(&self.orders.touched).copied().collect();
     }
 }
 
 fn lists(change: &Change) -> impl Iterator<Item = List> {
-    change.steps.iter().filter_map(|step| match step {
+    change.steps.iter().filter_map(target)
+}
+
+/// The list in which the step puts its stories.
+fn target(step: &Step) -> Option<List> {
+    match step {
         Step::Move { .. } => None,
         Step::Rank { from, .. } => Some(*from),
         Step::Sprint { sprint, .. } => Some(*sprint),
-    })
+    }
 }
 
 /// The stories whose sprint the next call changes. Later calls do not count:

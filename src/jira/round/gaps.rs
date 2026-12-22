@@ -1,6 +1,6 @@
 //! Stories that a list no longer has, or of which only the ID is known.
 
-use super::{Part, Round};
+use super::{Piece, Round};
 use crate::domain::IssueId;
 use crate::jira::client::NotRead;
 use crate::jira::lists::{Mode, lost};
@@ -102,7 +102,7 @@ impl Round<'_> {
     fn fail_lists(&mut self, lists: &[usize], failure: &NotRead) -> Result<(), PortError> {
         for at in lists {
             let source = self.state.lists[*at].source;
-            self.fail(Part::Stories(source), failure.clone())?;
+            self.fail(Piece::Stories(source), failure.clone())?;
         }
         Ok(())
     }

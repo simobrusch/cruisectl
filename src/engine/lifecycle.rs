@@ -3,13 +3,12 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::channel;
-use std::thread;
 use std::time::{Duration, Instant};
 
 use tokio::runtime::Builder;
 use tokio::signal::unix::{SignalKind, signal};
 
+use super::blocking::within;
 use super::lock::{Lock, LockError};
 use super::server::Server;
 use super::socket::Socket;
@@ -26,6 +25,9 @@ const SERVICES: [Service; 2] = [Service::Jira, Service::Github];
 /// A locked keyring can wait for its owner. The start must not, since the UI
 /// gives up on an engine that takes too long.
 const KEYRING_LIMIT: Duration = Duration::from_secs(2);
+/// How long one call may take that blocks its thread, such as one to the
+/// keyring or to Git.
+pub(crate) const BLOCKING_LIMIT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -66,7 +68,9 @@ pub fn run_engine(paths: &Paths, ports: Ports, demo: bool) -> Result<(), EngineE
     log::start(&paths.log_dir, hidden(paths, demo, &tokens)).map_err(file_error(&paths.log_dir))?;
     log_panics();
     tracing::info!("engine {} started", env!("CARGO_PKG_VERSION"));
-    let result = run_holding(lock, async |lock| serve(paths, lock, ports, demo).await);
+    let result = run_holding(lock, BLOCKING_LIMIT, async |lock| {
+        serve(paths, lock, ports, demo).await
+    });
     match &result {
         Ok(()) => tracing::info!("engine stopped"),
         Err(error) => tracing::error!("{error}"),
@@ -75,17 +79,19 @@ pub fn run_engine(paths: &Paths, ports: Ports, demo: bool) -> Result<(), EngineE
 }
 
 /// Lets go of the lock last. Tasks that did not end in time can still have the
-/// database open, and only the end of the runtime ends them all.
+/// database open, and only the end of the runtime ends them all. Calls that
+/// block a thread get `limit` to end.
 fn run_holding(
     lock: Lock,
+    limit: Duration,
     work: impl AsyncFnOnce(&Lock) -> Result<(), EngineError>,
 ) -> Result<(), EngineError> {
     let runtime = Builder::new_current_thread().enable_all().build();
     let runtime = runtime.map_err(EngineError::Runtime)?;
     let result = runtime.block_on(work(&lock));
-    // This waits for running `spawn_blocking` calls, however long they take. So
-    // ports must give those a time limit, or the engine never ends.
-    drop(runtime);
+    // Nothing can end a `spawn_blocking` call from outside, such as one that
+    // waits for a locked keyring. The end of the process does.
+    runtime.shutdown_timeout(limit);
     drop(lock);
     result
 }
@@ -148,20 +154,19 @@ fn all_forms(email: &str, tokens: &[(Service, Secret)]) -> Vec<Secret> {
     tokens.iter().flat_map(forms).collect()
 }
 
-/// The tokens that the store hands out within the time limit.
+/// The tokens that the store hands out within the time limit for all of them.
 fn stored(store: impl SecretStore + Send + 'static, limit: Duration) -> Vec<(Service, Secret)> {
-    let (sender, found) = channel();
-    thread::spawn(move || {
-        for service in SERVICES {
-            if let Ok(Some(token)) = store.get(service) {
-                // Nobody listens any more once the time is up.
-                let _ = sender.send((service, token));
-            }
-        }
-    });
     let end = Instant::now() + limit;
-    let next = || found.recv_timeout(end.saturating_duration_since(Instant::now()));
-    std::iter::from_fn(|| next().ok()).collect()
+    // Lost once a call hangs, since the next one would hang as well.
+    let mut store = Some(store);
+    let token = |service| {
+        let asked = store.take()?;
+        let left = end.saturating_duration_since(Instant::now());
+        let answer = within(left, move || (asked.get(service), asked)).ok()?;
+        store = Some(answer.1);
+        Some((service, answer.0.ok()??))
+    };
+    SERVICES.into_iter().filter_map(token).collect()
 }
 
 /// Nobody sees the standard error of the engine. The message of a panic is
@@ -211,7 +216,8 @@ fn end_signal() -> io::Result<impl Future<Output = &'static str>> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::mpsc;
+    use std::sync::{Mutex, mpsc};
+    use std::thread;
 
     use tempfile::TempDir;
 
@@ -253,10 +259,52 @@ mod tests {
             tokio::task::yield_now().await;
             Ok(())
         };
-        run_holding(lock, stuck).expect("should end");
+        run_holding(lock, BLOCKING_LIMIT, stuck).expect("should end");
 
         assert_eq!(was_held.recv(), Ok(true));
         wait_until_free(&path);
+    }
+
+    /// A keyring that waits for its owner, who is not there.
+    struct Locked(Mutex<mpsc::Receiver<()>>);
+
+    impl SecretStore for Locked {
+        fn get(&self, _: Service) -> Result<Option<Secret>, SecretError> {
+            let unlocked = self.0.lock().expect("lock").recv();
+            unlocked.map(|()| None).map_err(|_| SecretError)
+        }
+
+        fn set(&self, _: Service, _: &Secret) -> Result<(), SecretError> {
+            Err(SecretError)
+        }
+
+        fn delete(&self, _: Service) -> Result<bool, SecretError> {
+            Err(SecretError)
+        }
+    }
+
+    #[test]
+    fn a_keyring_that_hangs_does_not_stop_the_engine() {
+        let folder = TempDir::new().expect("temp dir");
+        let path = folder.path().join("engine.lock");
+        let lock = Lock::take(&path).expect("should try").expect("free");
+        let (unlock, unlocked) = mpsc::channel();
+        let keyring = Locked(Mutex::new(unlocked));
+        let (ended, has_ended) = mpsc::channel();
+
+        thread::spawn(move || {
+            let asking = async |_: &Lock| {
+                tokio::task::spawn_blocking(move || keyring.get(Service::Jira));
+                tokio::task::yield_now().await;
+                Ok(())
+            };
+            let result = run_holding(lock, Duration::from_millis(50), asking);
+            ended.send(result.is_ok()).expect("send");
+        });
+
+        assert_eq!(has_ended.recv_timeout(Duration::from_secs(5)), Ok(true));
+        wait_until_free(&path);
+        drop(unlock);
     }
 
     #[test]

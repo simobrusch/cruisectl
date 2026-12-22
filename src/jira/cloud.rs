@@ -13,7 +13,7 @@ use super::lists::{Known, List};
 use super::round::Round;
 use crate::domain::{IssueId, Person, Sprint, Status};
 use crate::ports::{
-    Ask, Fetched, Jira, JiraData, PortError, RankMove, Refusal, SprintMove, StatusMove,
+    Ask, Fetched, Jira, JiraData, Part, PortError, RankMove, Refusal, SprintMove, StatusMove,
 };
 
 /// While someone looks, the engine asks more often than this, otherwise less.
@@ -43,6 +43,8 @@ pub(super) struct State {
     /// looked for since.
     pub sought: HashSet<IssueId>,
     pub answer: Option<JiraData>,
+    /// What the last answer lacked.
+    pub missing: Vec<Part>,
 }
 
 impl State {

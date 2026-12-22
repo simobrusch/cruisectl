@@ -42,6 +42,6 @@ pub use rich::{Block, Span};
 pub use run::{Job, Run, RunState};
 pub use run_index::RunIndex;
 pub use session::{Session, SessionState};
-pub use snapshot::{Actor, Column, LogEntry, Snapshot, Sprint, Stage};
+pub use snapshot::{Actor, Column, LogEntry, Pause, Snapshot, Sprint, Stage};
 pub use spot::{Spot, ranked};
 pub use story::{Comment, IssueId, Person, Readiness, Status, StatusId, Story, StoryKey};

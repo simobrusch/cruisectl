@@ -49,6 +49,7 @@ impl Jira for Demo {
     async fn fetch(&self, _: &Ask) -> Result<Fetched, PortError> {
         Ok(Fetched {
             data: Some(self.lock().clone()),
+            missing: Vec::new(),
             problems: Vec::new(),
         })
     }

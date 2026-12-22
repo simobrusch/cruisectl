@@ -41,11 +41,40 @@ pub struct Snapshot {
     pub pending: Vec<StoryKey>,
     /// One entry for each action.
     pub log: Vec<LogEntry>,
+    /// When Jira last answered.
     pub synced_at: Option<Timestamp>,
     pub problems: Vec<String>,
+    pub pauses: Vec<Pause>,
+}
+
+/// A service that nobody asks for new data right now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pause {
+    /// Such as `Jira`.
+    pub service: String,
+    /// The time that the service named. `None` if it rejected the login: then
+    /// only the user can end the pause.
+    pub until: Option<Timestamp>,
+    /// The service named a later time than `until`, but is asked again then.
+    pub is_shortened: bool,
 }
 
 impl Snapshot {
+    /// Whether nothing differs but the age and the revision.
+    pub fn shows_the_same(&self, other: &Self) -> bool {
+        let same_time = Self {
+            revision: other.revision,
+            synced_at: other.synced_at,
+            ..self.clone()
+        };
+        same_time == *other
+    }
+
+    /// Whether a service did not answer as it should.
+    pub fn has_trouble(&self) -> bool {
+        !(self.problems.is_empty() && self.pauses.is_empty())
+    }
+
     /// `None` if the board leaves the status of the story out.
     pub fn column_of(&self, story: &Story) -> Option<usize> {
         let has_it = |column: &Column| column.statuses.contains(&story.status.id);
@@ -113,7 +142,7 @@ fn actor_or_unknown<'de, D: Deserializer<'de>>(source: D) -> Result<Actor, D::Er
 #[cfg(test)]
 mod tests {
     use crate::domain::fixtures::*;
-    use crate::domain::samples::column;
+    use crate::domain::samples::{column, pause};
     use crate::domain::*;
 
     fn sprint() -> Sprint {
@@ -182,6 +211,7 @@ mod tests {
             log: vec![log_entry()],
             synced_at: Some(at(6)),
             problems: vec!["GitHub is slow".into()],
+            pauses: vec![pause(Some(at(9)))],
             ..snapshot()
         };
 

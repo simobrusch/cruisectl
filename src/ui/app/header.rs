@@ -3,6 +3,7 @@
 use jiff::{Timestamp, tz::TimeZone};
 use ratatui::text::{Line, Span};
 
+use super::pauses::is_on;
 use crate::domain::Snapshot;
 use crate::ui::screens::View;
 use crate::ui::text::{clean, fit};
@@ -80,10 +81,13 @@ fn sprint(s: &Snapshot, now: Timestamp) -> (String, Option<String>) {
     (clean(&sprint.name), left)
 }
 
-/// How old the data is.
+/// How old the data is, and whether nobody asks Jira for newer data now.
 pub(super) fn age(view: &View) -> String {
+    let mut pauses = view.snapshot.pauses.iter();
+    let is_paused = pauses.any(|pause| pause.service == "Jira" && is_on(pause, view.now));
+    let state = if is_paused { "paused, " } else { "" };
     let Some(synced) = view.snapshot.synced_at else {
-        return "not synced yet".into();
+        return format!("{state}not synced yet");
     };
     // The clock may have been set back.
     let seconds = view.now.duration_since(synced).as_secs().max(0);
@@ -93,5 +97,5 @@ pub(super) fn age(view: &View) -> String {
         3600..86400 => format!("{}h", seconds / 3600),
         _ => format!("{}d", seconds / 86400),
     };
-    format!("synced {age} ago")
+    format!("{state}synced {age} ago")
 }

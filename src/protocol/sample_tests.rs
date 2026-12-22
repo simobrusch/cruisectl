@@ -47,6 +47,7 @@ fn snapshot() -> Snapshot {
         log: [vec![sent_entry()], log()].concat(),
         synced_at: Some(at(7)),
         problems: vec!["You're offline.".into()],
+        pauses: [Some(at(8)), None].map(pause).into(),
     }
 }
 
@@ -104,7 +105,11 @@ fn a_changed_format_needs_a_new_protocol_number() {
     let now = json!({
         "protocol": PROTOCOL,
         "to_engine": [json!(acts), json!(ToEngine::Sync)],
-        "to_ui": [json!(ToUi::Snapshot(Box::new(snapshot()))), json!(outcomes)],
+        "to_ui": [
+            json!(ToUi::Snapshot(Box::new(snapshot()))),
+            json!(ToUi::Synced { at: at(9) }),
+            json!(outcomes),
+        ],
     });
 
     let stored: Value = serde_json::from_str(include_str!("sample.json")).expect("JSON");

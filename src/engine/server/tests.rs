@@ -1,9 +1,12 @@
 //! Talks over pipes in memory, with a clock that only moves when all wait.
 
+mod pace;
 mod slow_disk;
 mod stopping;
 mod too_large;
+mod wishes;
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use async_trait::async_trait;
@@ -20,7 +23,8 @@ use crate::demo;
 use crate::domain::samples::status;
 use crate::domain::{Action, Snapshot, Status, StoryKey};
 use crate::ports::{
-    Ask, Fetched, Jira, PortError, Ports, RankMove, Refusal, SprintMove, StatusMove,
+    Ask, Fetched, GitHub, GitHubData, Jira, PortError, Ports, RankMove, Refusal, SprintMove,
+    StatusMove,
 };
 use crate::protocol::{ActionOutcome, PROTOCOL, ToEngine, ToUi, read_frame, write_frame};
 use crate::store::Store;
@@ -28,7 +32,7 @@ use crate::store::Store;
 const STORY: &str = "PAY-155";
 const LIMIT: Duration = Duration::from_secs(5 * 60);
 
-/// The demo's Jira, which counts fetches and can hold back moves.
+/// The demo's services, which count fetches and can hold back moves.
 struct Watched {
     demo: Ports,
     fetches: AtomicUsize,
@@ -36,6 +40,13 @@ struct Watched {
     panics_at: usize,
     /// No fetch is answered any more.
     fetches_hang: AtomicBool,
+    /// What Jira says to every fetch instead of an answer.
+    error: Mutex<Option<PortError>>,
+    /// How long every fetch takes.
+    takes: Mutex<Duration>,
+    github_fetches: AtomicUsize,
+    /// What GitHub says instead of an answer.
+    github_error: Mutex<Option<PortError>>,
     moves: Semaphore,
 }
 
@@ -46,6 +57,11 @@ impl Jira for Watched {
         assert_ne!(number, self.panics_at, "the port panics on purpose");
         if self.fetches_hang.load(Ordering::SeqCst) {
             std::future::pending::<()>().await;
+        }
+        let takes = *self.takes.lock().expect("lock");
+        sleep(takes).await;
+        if let Some(error) = self.error.lock().expect("lock").clone() {
+            return Err(error);
         }
         self.demo.jira.fetch(ask).await
     }
@@ -62,6 +78,17 @@ impl Jira for Watched {
 
     async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, PortError> {
         self.demo.jira.set_sprint(change).await
+    }
+}
+
+#[async_trait]
+impl GitHub for Watched {
+    async fn fetch(&self) -> Result<GitHubData, PortError> {
+        self.github_fetches.fetch_add(1, Ordering::SeqCst);
+        if let Some(error) = self.github_error.lock().expect("lock").clone() {
+            return Err(error);
+        }
+        self.demo.github.fetch().await
     }
 }
 
@@ -83,10 +110,15 @@ impl Setup {
             fetches: AtomicUsize::new(0),
             panics_at,
             fetches_hang: AtomicBool::new(false),
+            error: Mutex::default(),
+            takes: Mutex::default(),
+            github_fetches: AtomicUsize::new(0),
+            github_error: Mutex::default(),
             moves: Semaphore::new(0),
         });
         let ports = Ports {
             jira: jira.clone(),
+            github: jira.clone(),
             ..demo
         };
         let server = Server::new(Engine::new(ports, store, true));
@@ -314,7 +346,7 @@ async fn it_syncs_often_with_a_client_and_seldom_without() {
     seconds(20).await;
     assert_eq!(setup.fetches(), 4, "every 20 seconds");
     send(&mut client, ToEngine::Sync).await;
-    seconds(1).await;
+    seconds(2).await;
     assert_eq!(setup.fetches(), 5, "when asked");
     syncing.abort();
 }

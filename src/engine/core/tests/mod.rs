@@ -6,10 +6,13 @@ mod fake;
 mod last;
 mod log;
 mod long_log;
+mod missing;
 mod news;
 mod noted;
+mod noted_anyway;
 mod order;
 mod overtaken;
+mod pace;
 mod partly;
 mod races;
 mod random;
@@ -30,7 +33,7 @@ use std::time::Duration;
 
 use tempfile::TempDir;
 use tokio::task::JoinHandle;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
 use self::fake::Fake;
@@ -39,6 +42,8 @@ use crate::domain::samples::status;
 use crate::domain::{Action, IssueId, Snapshot, Status, Story, StoryKey};
 use crate::engine::board::Step;
 use crate::engine::call::Call;
+use crate::engine::pace::By;
+use crate::engine::sync::Feed;
 use crate::ports::{PortError, StatusMove};
 use crate::protocol::ActionOutcome::{self, Done, Failed, NeedsConfirmation};
 use crate::store::Store;
@@ -54,11 +59,12 @@ struct Setup {
     dir: TempDir,
 }
 
-/// An engine that has not synced yet.
+/// An engine that has not synced yet. It leaves no pause between two fetches,
+/// so that they meet the changes at more moments.
 fn new_engine() -> Setup {
     let dir = tempfile::tempdir().expect("temp dir");
     let fake = Fake::new();
-    let engine = Engine::new(fake.ports(), open_store(&dir), true);
+    let engine = Engine::with_pause(fake.ports(), open_store(&dir), true, Duration::ZERO);
     Setup {
         engine,
         fake,
@@ -72,6 +78,16 @@ async fn synced_engine() -> Setup {
     setup.engine.sync().await;
     setup.engine.saved().await;
     setup
+}
+
+/// With the pauses between fetches that users have too.
+async fn polite_engine() -> Setup {
+    let t = new_engine();
+    let engine = Engine::new(t.fake.ports(), open_store(&t.dir), true);
+    let t = Setup { engine, ..t };
+    t.engine.sync().await;
+    t.engine.saved().await;
+    t
 }
 
 fn database(dir: &TempDir) -> PathBuf {
@@ -108,6 +124,20 @@ impl Setup {
     async fn start_sync(&self) -> JoinHandle<()> {
         let engine = self.engine.clone();
         let task = tokio::spawn(async move { engine.sync().await });
+        wait_ms(1).await;
+        task
+    }
+
+    /// As the user asks for it, which also tries a rejected login again.
+    async fn sync_by_hand(&self) {
+        let by = By::User(Instant::now());
+        self.engine.sync_feed(Feed::Jira, by).await;
+    }
+
+    async fn start_sync_by_hand(&self) -> JoinHandle<()> {
+        let engine = self.engine.clone();
+        let by = By::User(Instant::now());
+        let task = tokio::spawn(async move { engine.sync_feed(Feed::Jira, by).await });
         wait_ms(1).await;
         task
     }

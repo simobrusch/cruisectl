@@ -211,7 +211,7 @@ fn draw_details(frame: &mut Frame, area: Rect, view: &View, row: &Row) {
 /// The snapshot does not say whether GitHub has answered, only whether Jira
 /// has. So this is certain only at the start, and the other text says "yet".
 fn empty_text(s: &Snapshot) -> String {
-    let is_starting = s.synced_at.is_none() && s.problems.is_empty() && s.prs.is_empty();
+    let is_starting = s.synced_at.is_none() && !s.has_trouble() && s.prs.is_empty();
     let otherwise = if is_starting { LOADING } else { NO_RUNS };
     not_connected(s, "GitHub").unwrap_or_else(|| otherwise.into())
 }

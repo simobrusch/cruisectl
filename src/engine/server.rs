@@ -9,13 +9,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::net::UnixStream;
-use tokio::sync::{Notify, watch};
+use tokio::sync::watch;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
+use self::rhythm::Asked;
 use super::Engine;
-use super::core::PORT_TIMEOUT;
+use super::core::CALL_LIMIT;
+use super::lifecycle::BLOCKING_LIMIT;
 use super::socket::Socket;
 
 /// How long clients have to take their last messages.
@@ -23,8 +25,11 @@ const FAREWELL: Duration = Duration::from_secs(3);
 /// How long the last save may take. It runs at the same time, and one more look
 /// at a locked database has to fit in as well.
 const LAST_SAVE: Duration = Duration::from_millis(2_500);
+/// [`Server::close`] never takes longer than this.
+const LONGEST_CLOSE: Duration = CALL_LIMIT.saturating_add(FAREWELL);
 /// A stop never takes longer than this, so whoever waits for it waits longer.
-pub(crate) const LONGEST_STOP: Duration = PORT_TIMEOUT.saturating_add(FAREWELL);
+/// Calls that block a thread may still end after the server has closed.
+pub(crate) const LONGEST_STOP: Duration = LONGEST_CLOSE.saturating_add(BLOCKING_LIMIT);
 
 /// The engine and what its clients share. Clones are the same server.
 #[derive(Clone)]
@@ -36,7 +41,7 @@ pub struct Server {
     farewell: CancellationToken,
     /// How many clients are connected.
     clients: Arc<watch::Sender<usize>>,
-    sync_now: Arc<Notify>,
+    asked: Arc<Asked>,
     connections: TaskTracker,
     /// Running actions, also those whose client has left.
     actions: TaskTracker,
@@ -49,7 +54,7 @@ impl Server {
             stop: CancellationToken::new(),
             farewell: CancellationToken::new(),
             clients: Arc::new(watch::Sender::new(0)),
-            sync_now: Arc::default(),
+            asked: Arc::default(),
             connections: TaskTracker::new(),
             actions: TaskTracker::new(),
         }
@@ -74,7 +79,7 @@ impl Server {
         self.engine.give_up_waiting();
         self.actions.close();
         self.connections.close();
-        if timeout(PORT_TIMEOUT, self.actions.wait()).await.is_err() {
+        if timeout(CALL_LIMIT, self.actions.wait()).await.is_err() {
             tracing::warn!("{} changes did not finish in time", self.actions.len());
         }
         // Also ends what runs without a caller, such as questions to Jira.

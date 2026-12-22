@@ -26,6 +26,7 @@ pub(super) type Hint = (String, &'static str);
 
 impl App {
     pub fn draw(&self, frame: &mut Frame, now: Timestamp) {
+        self.drawn_at.set(now);
         let window = frame.area();
         let too_small = window.width < MIN_WIDTH || window.height < MIN_HEIGHT;
         self.too_small.set(too_small);
@@ -270,21 +271,21 @@ impl App {
         Some((first, problems.len() - 1, self.theme.warning()))
     }
 
-    /// The problems of the engine, except those that the screen speaks of.
-    fn problems(&self) -> Vec<&str> {
+    /// The pauses and the problems of the engine, except those that the screen
+    /// speaks of.
+    fn problems(&self) -> Vec<String> {
         let Some(snapshot) = &self.snapshot else {
             return Vec::new();
         };
-        if snapshot.problems.is_empty() {
+        if !snapshot.has_trouble() {
             return Vec::new();
         }
         let is_covered = self.help.is_some() || self.detail.is_some();
         let page = self.pages.get(self.open).filter(|_| !is_covered);
         let is_said = page.is_some_and(|page| page.screen.says_not_connected(snapshot));
-        let problems = snapshot.problems.iter().map(String::as_str);
-        problems
-            .filter(|problem| !(is_said && is_about_connection(problem)))
-            .collect()
+        let problems = snapshot.problems.iter();
+        let problems = problems.filter(|problem| !(is_said && is_about_connection(problem)));
+        self.pauses().into_iter().chain(problems.cloned()).collect()
     }
 }
 

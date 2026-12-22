@@ -81,6 +81,12 @@ pub fn sprint_of(stories: &[Story], name: &str) -> Option<u64> {
     find(stories, name).sprint
 }
 
+/// A story that a colleague put into an unread list is in none of ours.
+pub fn is_in(stories: &[Story], name: &str, list: Option<u64>) -> bool {
+    let mut stories = stories.iter();
+    stories.any(|story| story.key.0 == name && story.sprint == list)
+}
+
 /// How often each story was changed. A claim ends with the next change.
 #[derive(Default)]
 pub struct Touches(HashMap<String, u32>);

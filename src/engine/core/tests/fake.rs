@@ -6,15 +6,15 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use jiff::Timestamp;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 use crate::demo;
 use crate::domain::samples::status;
 use crate::domain::{IssueId, Session, Status, StatusId, Story};
 use crate::engine::call::Call;
 use crate::ports::{
-    Agents, Ask, Fetched, GitHub, GitHubData, Jira, JiraData, Moving, Place, PortError, Ports,
-    RankMove, Refusal, SprintMove, StatusMove,
+    Agents, Ask, Fetched, GitHub, GitHubData, Jira, JiraData, Moving, Part, Place, PortError,
+    Ports, RankMove, Refusal, SprintMove, StatusMove,
 };
 
 /// The statuses of the demo.
@@ -35,6 +35,10 @@ pub struct Reply {
     pub refuses: &'static [&'static str],
     /// The status that Jira picks for a move, instead of the first possible one.
     pub lands_in: Option<&'static str>,
+    /// The lists whose stories a fetch could not read.
+    pub missing: &'static [Option<u64>],
+    /// Whether the client sends its old copies of these stories.
+    pub has_copies: bool,
 }
 
 pub fn after(seconds: u64) -> Reply {
@@ -59,6 +63,13 @@ pub fn failing(error: PortError) -> Reply {
     }
 }
 
+pub fn missing(lists: &'static [Option<u64>]) -> Reply {
+    Reply {
+        missing: lists,
+        ..Reply::default()
+    }
+}
+
 pub fn panicking() -> Reply {
     Reply {
         panics: true,
@@ -69,6 +80,20 @@ pub fn panicking() -> Reply {
 /// With the stories that were refused.
 pub type Answer = Option<Result<Vec<String>, PortError>>;
 
+/// A story that should be last, but went behind `last` with others after it.
+#[derive(Clone, Debug)]
+pub struct Misplaced {
+    pub key: String,
+    pub last: String,
+    /// The list without the story, as Jira had it.
+    pub list: Vec<String>,
+    /// The number of the last read that the engine had when it sent this.
+    pub answered: usize,
+    pub sent_at: Instant,
+    /// The last read of Jira before the story got its wrong place.
+    pub read: usize,
+}
+
 pub struct Fake {
     /// The real services, which other people can change as well.
     pub world: Ports,
@@ -77,9 +102,9 @@ pub struct Fake {
     /// What each fetch asked for.
     asked: Mutex<Vec<Ask>>,
     /// The last answer to a fetch, also if it got lost.
-    last: Mutex<Option<JiraData>>,
+    last: Mutex<(Option<JiraData>, Vec<Part>)>,
     /// Stories that should be last, but went behind another one.
-    misplaced: Mutex<Vec<String>>,
+    misplaced: Mutex<Vec<Misplaced>>,
     /// Every change that Jira got, and its answer once it is on its way back.
     got: Mutex<Vec<(String, Answer)>>,
     changes: Mutex<Reply>,
@@ -89,6 +114,8 @@ pub struct Fake {
     /// How often Jira's data was read, and the last read that was answered.
     reads: AtomicUsize,
     answered: AtomicUsize,
+    /// When the last answer came, if each one needs a millisecond of its own.
+    spaced: Mutex<Option<Instant>>,
 }
 
 impl Fake {
@@ -107,6 +134,7 @@ impl Fake {
             agents: Mutex::default(),
             reads: AtomicUsize::default(),
             answered: AtomicUsize::default(),
+            spaced: Mutex::default(),
         })
     }
 
@@ -160,31 +188,44 @@ impl Fake {
         self.asked().pop().expect("a fetch").changed
     }
 
-    pub fn misplaced(&self) -> Vec<String> {
+    pub fn misplaced(&self) -> Vec<Misplaced> {
         self.misplaced.lock().expect("lock").clone()
     }
 
-    async fn note_wrong_end(&self, change: &RankMove) {
+    async fn note_wrong_end(&self, change: &RankMove, sent: (usize, Instant)) {
         let Place::After(last) = &change.place else {
             return;
         };
         let mut list = super::ranked(self.stories().await, change.expected.sprint);
         list.retain(|name| *name != change.key.0);
         if list.last() != Some(&last.0) {
-            let text = format!("{} after {last}: {list:?}", change.key);
-            self.misplaced.lock().expect("lock").push(text);
+            let misplaced = Misplaced {
+                key: change.key.0.clone(),
+                last: last.0.clone(),
+                list,
+                answered: sent.0,
+                read: self.last_read(),
+                sent_at: sent.1,
+            };
+            self.misplaced.lock().expect("lock").push(misplaced);
         }
     }
 
     /// Leaves out data that it already sent, if that is allowed.
     fn only_news(&self, ask: &Ask, fetched: Fetched) -> Fetched {
         let mut last = self.last.lock().expect("lock");
-        let is_known = *last == fetched.data;
-        last.clone_from(&fetched.data);
+        let now = (fetched.data.clone(), fetched.missing.clone());
+        let is_known = *last == now;
+        *last = now;
         Fetched {
             data: fetched.data.filter(|_| ask.whole || !is_known),
             ..fetched
         }
+    }
+
+    fn last_stories(&self) -> Vec<Story> {
+        let last = self.last.lock().expect("lock");
+        last.0.iter().flat_map(|x| x.stories.clone()).collect()
     }
 
     /// What Jira really has.
@@ -212,7 +253,7 @@ impl Fake {
         self.reads.load(SeqCst)
     }
 
-    /// The number of the last read that the engine got.
+    /// The number of the last read that the engine got in full.
     pub fn last_answered(&self) -> usize {
         self.answered.load(SeqCst)
     }
@@ -237,9 +278,28 @@ impl Fake {
             got.len() - 1
         };
         let answer = change.await;
+        self.wait_for_own_moment().await;
         let known = answer.as_ref().map(refused).map_err(Clone::clone);
         self.got.lock().expect("lock")[at].1 = Some(known);
         answer
+    }
+
+    /// From now on, no two answers of Jira come in the same millisecond. So who
+    /// looks once in each sees the board that a waiting change started from.
+    pub fn space_answers(&self) {
+        *self.spaced.lock().expect("lock") = Some(Instant::now());
+    }
+
+    async fn wait_for_own_moment(&self) {
+        let moment = Duration::from_millis(1);
+        let wait = {
+            let mut last = self.spaced.lock().expect("lock");
+            let Some(last) = last.as_mut() else { return };
+            let now = Instant::now();
+            *last = now.max(*last + moment);
+            *last - now
+        };
+        sleep(wait).await;
     }
 
     /// Waits until Jira changes its data.
@@ -284,6 +344,21 @@ impl Reply {
         }
     }
 
+    fn leave_out(&self, mut fetched: Fetched, last: &[Story]) -> Fetched {
+        if let Some(data) = &mut fetched.data {
+            let is_read = |story: &Story| !self.missing.contains(&story.sprint);
+            data.stories.retain(is_read);
+            if self.has_copies {
+                let is_new = |old: &Story| data.stories.iter().all(|story| story.id != old.id);
+                let copies = last.iter().filter(|old| !is_read(old) && is_new(old));
+                let copies: Vec<Story> = copies.cloned().collect();
+                data.stories.extend(copies);
+            }
+        }
+        let missing = self.missing.iter().copied().map(Part::Stories).collect();
+        Fetched { missing, ..fetched }
+    }
+
     async fn end<T>(self, done: T) -> Result<T, PortError> {
         sleep(self.delay).await;
         assert!(!self.panics, "the port panics on purpose");
@@ -302,7 +377,10 @@ impl Reply {
 
     /// The stories that Jira moves, and those that it refuses.
     fn split(&self, change: &SprintMove) -> (SprintMove, Vec<Refusal>) {
-        let count = if self.error.is_some() {
+        // Of a single story, only an unknown error leaves open what happened.
+        let count = if change.stories.len() == 1 && !self.takes_all() {
+            0
+        } else if self.error.is_some() {
             self.takes
         } else {
             change.stories.len()
@@ -333,13 +411,17 @@ impl Jira for Fake {
     async fn fetch(&self, ask: &Ask) -> Result<Fetched, PortError> {
         self.note("fetch".into());
         self.asked.lock().expect("lock").push(ask.clone());
-        let wait = self.fetches.lock().expect("lock").wait;
-        sleep(wait).await;
+        let reply = self.fetches.lock().expect("lock").clone();
+        sleep(reply.wait).await;
         let data = self.world.jira.fetch(ask).await?;
-        let data = self.only_news(ask, data);
+        let data = self.only_news(ask, reply.leave_out(data, &self.last_stories()));
         let read = self.reads.fetch_add(1, SeqCst) + 1;
-        let data = answer(&self.fetches, data).await?;
-        self.answered.store(read, SeqCst);
+        let data = answer(&self.fetches, data).await;
+        self.wait_for_own_moment().await;
+        let data = data?;
+        if data.missing.is_empty() {
+            self.answered.store(read, SeqCst);
+        }
         Ok(data)
     }
 
@@ -357,10 +439,11 @@ impl Jira for Fake {
     }
 
     async fn rank(&self, change: &RankMove) -> Result<(), PortError> {
+        let sent = (self.last_answered(), Instant::now());
         let ranking = async {
             let reply = self.begin().await;
             if reply.takes_all() {
-                self.note_wrong_end(change).await;
+                self.note_wrong_end(change, sent).await;
                 self.world.jira.rank(change).await?;
             }
             reply.end(()).await

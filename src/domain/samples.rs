@@ -53,6 +53,14 @@ pub fn alex() -> Person {
     }
 }
 
+pub fn pause(until: Option<jiff::Timestamp>) -> Pause {
+    Pause {
+        service: "Jira".into(),
+        is_shortened: until.is_some(),
+        until,
+    }
+}
+
 pub fn key() -> StoryKey {
     StoryKey("PAY-1".into())
 }

@@ -29,6 +29,7 @@ async fn rest(client: &mut DuplexStream) -> (Snapshot, Vec<ActionOutcome>, bool)
         match message {
             ToUi::Snapshot(snapshot) => last = Some(*snapshot),
             ToUi::Outcome { outcome, .. } => outcomes.push(outcome),
+            ToUi::Synced { .. } => {}
             ToUi::Bye => bye = true,
             other @ ToUi::Welcome { .. } => panic!("unexpected: {other:?}"),
         }
@@ -100,7 +101,7 @@ async fn a_change_that_is_never_answered_ends_as_unclear() {
 
     setup.server.close().await;
 
-    assert_eq!(start.elapsed(), PORT_TIMEOUT);
+    assert_eq!(start.elapsed(), CALL_LIMIT);
     assert_eq!(saved_log(&setup), [UNCLEAR]);
     let (last, outcomes, bye) = rest(&mut client).await;
     assert_eq!(outcomes, [ActionOutcome::Failed(UNCLEAR.into())]);
@@ -146,7 +147,7 @@ async fn the_longest_stop_keeps_its_limit() {
 
     let ((), (_, outcomes, bye)) = tokio::join!(setup.server.close(), rest(&mut client));
 
-    assert_eq!(start.elapsed(), LONGEST_STOP);
+    assert_eq!(start.elapsed(), LONGEST_CLOSE);
     assert_eq!(outcomes, [ActionOutcome::Failed(UNCLEAR.into())]);
     assert!(bye, "the stuck client holds up nobody");
 }

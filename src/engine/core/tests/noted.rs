@@ -51,10 +51,10 @@ fn log_of(engine: &Engine) -> Vec<LogEntry> {
 }
 
 /// Looks at the saved log at the very moment when Jira gets a change.
-struct Witness {
+pub struct Witness {
     fake: Arc<Fake>,
     database: PathBuf,
-    seen: Mutex<Vec<Vec<LogEntry>>>,
+    pub seen: Mutex<Vec<Vec<LogEntry>>>,
 }
 
 impl Witness {
@@ -87,7 +87,7 @@ impl Jira for Witness {
     }
 }
 
-async fn watched_engine() -> (Setup, Arc<Witness>) {
+pub async fn watched_engine() -> (Setup, Arc<Witness>) {
     let t = new_engine();
     let witness = Arc::new(Witness {
         fake: t.fake.clone(),

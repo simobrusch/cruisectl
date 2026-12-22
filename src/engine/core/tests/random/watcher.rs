@@ -8,7 +8,8 @@ use std::collections::HashMap;
 use self::refused::Undone;
 use super::super::fake::name_of;
 use super::super::*;
-use super::claim::{Claim, Touches, sprint_of};
+use super::claim::{Claim, Touches, is_in, sprint_of};
+use super::ends::Ends;
 use super::expected::{self, Change};
 use super::places::Places;
 use super::told::Facts;
@@ -112,6 +113,7 @@ pub struct Watcher {
     pub waited_undos: usize,
     /// What Jira had got when this looked last, and the snapshot at that time.
     got: usize,
+    ends: Ends,
     revision: u64,
     places: Places,
 }
@@ -293,7 +295,7 @@ impl Watcher {
         let is_known = |name: &String| {
             let read = self.elsewhere.get(name);
             read.is_none_or(|read| t.fake.last_answered() > *read)
-                && sprint_of(&jira, name) == sprint_of(shown, name)
+                && is_in(shown, name, sprint_of(&jira, name))
         };
         // Two waiting changes may reach Jira in any order.
         let is_sure = |name: &String| is_known(name) && !pending.contains(name);
@@ -344,6 +346,7 @@ impl Watcher {
             self.checked += 1;
         }
         self.check_calls(t, when);
+        self.ends.check(t, &self.elsewhere, when);
     }
 
     async fn collect_answers(&mut self, t: &Setup, jira: &[Story], when: &str) {
@@ -356,7 +359,11 @@ impl Watcher {
         for change in finished {
             let facts = Facts::new(&change.plan, &got[change.calls_before..]);
             let mut claims = change.claims;
-            let text = match change.task.await.expect("act") {
+            let outcome = change.task.await.expect("act");
+            if matches!(&outcome, Failed(text) if text.contains("Sync to check.")) {
+                self.ends.note_unclear(t, &change.plan);
+            }
+            let text = match outcome {
                 // Something newer took its place, or an undo dropped it.
                 Done(text) if change.plan.is_empty() => {
                     let needs_no_call = change.is_alone && text.ends_with(" to the end.");

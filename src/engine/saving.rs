@@ -21,6 +21,8 @@ impl Engine {
 
     async fn save_all(&self, disk: &Disk) {
         loop {
+            #[cfg(test)]
+            disk.wait_for_slow_disk().await;
             let saver = disk.clone();
             match spawn_blocking(move || saver.save_waiting()).await {
                 Ok(reports) => self.take_reports(reports),
@@ -37,17 +39,17 @@ impl Engine {
         if state.stop.is_on {
             return;
         }
-        let before = state.problem_lines();
+        let before = state.trouble.lines(state.offline);
         for report in reports {
             state.note_saved(report.source, report.name, report.saved);
         }
-        if state.problem_lines() != before {
+        if state.trouble.lines(state.offline) != before {
             self.publish(&mut state);
         }
     }
 
     /// Returns once all that waits is saved or could not be saved.
-    pub(super) async fn saved(&self) {
+    pub(crate) async fn saved(&self) {
         let disk = self.lock().store.clone();
         disk.retry_log();
         self.save(&disk);

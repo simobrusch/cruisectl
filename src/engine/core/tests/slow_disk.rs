@@ -8,8 +8,9 @@ use super::fake::{after, failing};
 use super::noted::{hold, rows, start_saving};
 use super::*;
 use crate::domain::Stage;
-use crate::engine::state::Source;
+use crate::engine::trouble::Source;
 use crate::ports::PortError;
+use crate::store::Meta;
 
 const NOT_LOGGED: &str = "The action log couldn't be saved, so this wasn't sent to Jira.";
 /// Much less than a save waits for a locked database, and enough for a computer
@@ -104,6 +105,56 @@ async fn a_sync_does_not_wait_for_a_locked_database() {
     t.engine.saved().await;
     let again = Engine::new(t.fake.ports(), open_store(&t.dir), true);
     assert_eq!(again.subscribe().borrow().stories, t.now().stories);
+}
+
+fn saved_meta(t: &Setup) -> Meta {
+    let meta = open_store(&t.dir).load_meta().expect("load");
+    meta.expect("saved")
+}
+
+/// The board still waits for the disk when only its age is new.
+#[tokio::test(start_paused = true)]
+async fn an_age_that_is_due_leaves_a_waiting_board_alone() {
+    let t = synced_engine().await;
+    let other = hold(&t);
+    t.moved_elsewhere("PAY-142", "In Progress", "Done").await;
+    t.engine.sync().await;
+    until_saving(&t).await;
+    // The first one is just being saved, so this one has to wait.
+    t.moved_elsewhere("PAY-151", "In Progress", "Done").await;
+    t.engine.sync().await;
+    std::thread::sleep(Duration::from_millis(2));
+    t.engine.sync().await;
+    t.engine.lock().save_age();
+
+    unlock(&other);
+    t.engine.saved().await;
+
+    let again = Engine::new(t.fake.ports(), open_store(&t.dir), true);
+    assert_eq!(again.subscribe().borrow().stories, t.now().stories);
+    assert_eq!(saved_meta(&t).synced_at, t.now().synced_at);
+}
+
+/// Only then the next fetch without news saves it.
+#[tokio::test(start_paused = true)]
+async fn an_age_that_could_not_be_saved_is_due_at_once() {
+    let t = synced_engine().await;
+    let other = Connection::open(database(&t.dir)).expect("open");
+    let run = |sql: &str| other.execute_batch(sql).expect("run");
+    wait_ms(301_000).await;
+    run("ALTER TABLE cache RENAME TO gone");
+    t.engine.sync().await;
+    t.engine.saved().await;
+    let problems = t.now().problems.clone();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].starts_with("Could not save the age of the board: "));
+    run("ALTER TABLE gone RENAME TO cache");
+
+    t.engine.sync().await;
+    t.engine.saved().await;
+
+    assert!(t.now().problems.is_empty(), "{:?}", t.now().problems);
+    assert_eq!(saved_meta(&t).synced_at, t.now().synced_at);
 }
 
 /// The result, the board, and what is dropped with its client gone.

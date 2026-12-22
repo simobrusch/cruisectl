@@ -46,6 +46,7 @@ async fn snapshot(ports: &Ports) -> Snapshot {
         log: Vec::new(),
         synced_at: None,
         problems: Vec::new(),
+        pauses: Vec::new(),
     }
 }
 

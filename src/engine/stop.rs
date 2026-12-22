@@ -37,6 +37,9 @@ impl Engine {
             let outcome = state.finish(*id, Round::default());
             state.stop.outcomes.insert(*id, outcome);
         }
+        if state.synced_at().is_some() {
+            state.save_age();
+        }
         state.stop.is_on = true;
         self.save(&state.store);
         if !running.is_empty() {

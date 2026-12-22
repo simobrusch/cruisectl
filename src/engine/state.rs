@@ -1,37 +1,35 @@
 //! Everything the engine knows, and the snapshots of it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::mem;
+use std::time::Duration;
 
 use jiff::Timestamp;
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::action_log::ActionLog;
-use super::board::Step;
+use super::board::{Step, find};
 use super::change::Change;
 use super::disk::Disk;
 use super::order::Orders;
+use super::parts::{Unread, fill_in, once};
 use super::recent::Recent;
 use super::stop::Stop;
-use super::text::{NO_DATA, one_line};
+use super::text::NO_DATA;
+use super::trouble::{Source, Trouble};
 use super::undo::Undo;
 use super::wish::Wish;
 use crate::domain::{Person, Session, SessionState, Snapshot, Story};
-use crate::ports::{Ask, Fetched, GitHubData, JiraData, PortError};
+use crate::ports::{Ask, Fetched, GitHubData, JiraData, Part, PortError};
 use crate::store::{Loaded, Meta, Store, StoreError};
 
-/// Where a problem comes from. Each source has its own lines, which go away
-/// once it works again.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Source {
-    Jira,
-    GitHub,
-    Agents,
-    SavedBoard,
-    SavedPrs,
-    SavedSessions,
-    SavedLog,
-}
+/// Without news, only the age of the data changes. If the last one gets lost, the
+/// next start shows an older one, and syncs at once.
+const SAVE_AGE: Duration = Duration::from_secs(5 * 60);
+
+/// The last data from Jira exactly as it came, and what it lacks.
+type Answer = (JiraData, Vec<Part>);
 
 pub struct State {
     /// Grows with every snapshot.
@@ -39,13 +37,17 @@ pub struct State {
     demo: bool,
     /// What Jira is known to have, without the unfinished changes.
     pub board: JiraData,
-    /// The last data of a fetch exactly as it came. `board` can differ from it
-    /// where a fetch overlapped with our own changes.
-    fetched: Option<JiraData>,
+    /// `board` can differ from it where a fetch overlapped with our own changes,
+    /// and has older data for what is missing.
+    fetched: Option<Answer>,
+    /// What the last answer lacked.
+    pub unread: Unread,
     /// Whether Jira may have sent an answer that is not in `fetched`.
     lacks_answer: bool,
     /// When Jira last answered a sync.
     synced_at: Option<Timestamp>,
+    /// The last saved age, and when that was.
+    saved_age: Option<(Option<Timestamp>, Instant)>,
     github: GitHubData,
     sessions: Vec<Session>,
     pub changes: Vec<Change>,
@@ -59,10 +61,10 @@ pub struct State {
     pub recent: Recent,
     pub stop: Stop,
     pub undo: HashMap<Uuid, Vec<Undo>>,
-    /// Set by an offline error, until Jira answers a sync again.
+    /// Set by an offline error, until Jira answers anything again.
     pub offline: bool,
     pub log: ActionLog,
-    problems: BTreeMap<Source, Vec<String>>,
+    pub trouble: Trouble,
     pub store: Disk,
     last_id: u64,
 }
@@ -84,8 +86,10 @@ impl State {
                 stories: Vec::new(),
             },
             fetched: None,
+            unread: Unread::default(),
             lacks_answer: true,
             synced_at: None,
+            saved_age: None,
             github: GitHubData {
                 prs: Vec::new(),
                 runs: Vec::new(),
@@ -101,7 +105,7 @@ impl State {
             undo: HashMap::new(),
             offline: false,
             log: ActionLog::default(),
-            problems: BTreeMap::new(),
+            trouble: Trouble::default(),
             store: Disk::new(store),
             last_id: 0,
         };
@@ -117,7 +121,7 @@ impl State {
                 self.synced_at = meta.synced_at;
             }
             Ok(None) => {}
-            Err(error) => self.add_problems(Source::SavedBoard, [error.to_string()]),
+            Err(error) => self.trouble.add(Source::SavedBoard, [error.to_string()]),
         }
         self.board.sprints = self.loaded(Source::SavedBoard, self.store.load());
         self.board.stories = self.loaded(Source::SavedBoard, self.store.load());
@@ -130,19 +134,14 @@ impl State {
     pub fn loaded<T>(&mut self, source: Source, result: Result<Loaded<T>, StoreError>) -> Vec<T> {
         match result {
             Ok(loaded) => {
-                self.add_problems(source, loaded.problems);
+                self.trouble.add(source, loaded.problems);
                 loaded.items
             }
             Err(error) => {
-                self.add_problems(source, [error.to_string()]);
+                self.trouble.add(source, [error.to_string()]);
                 Vec::new()
             }
         }
-    }
-
-    pub fn add_problems(&mut self, source: Source, lines: impl IntoIterator<Item = String>) {
-        let lines = lines.into_iter().map(|line| one_line(&line));
-        self.problems.entry(source).or_default().extend(lines);
     }
 
     pub fn next_id(&mut self) -> u64 {
@@ -164,7 +163,8 @@ impl State {
             pending: self.pending(),
             log: self.log.lines().to_vec(),
             synced_at: self.synced_at,
-            problems: self.problem_lines(),
+            problems: self.trouble.lines(self.offline),
+            pauses: self.trouble.pauses(),
         }
     }
 
@@ -175,18 +175,6 @@ impl State {
             step.show(&mut stories);
         }
         stories
-    }
-
-    /// Each line once, being offline first.
-    pub fn problem_lines(&self) -> Vec<String> {
-        let offline = self.offline.then(|| PortError::Offline.to_string());
-        let mut lines: Vec<String> = Vec::new();
-        for line in offline.iter().chain(self.problems.values().flatten()) {
-            if !lines.contains(line) {
-                lines.push(line.clone());
-            }
-        }
-        lines
     }
 
     /// Sessions with a running agent, which a stop of the engine would end.
@@ -212,31 +200,69 @@ impl State {
         }
     }
 
+    /// Whatever Jira answers, it can be reached.
+    pub fn heard<T>(&mut self, answer: &Result<T, PortError>) {
+        self.offline &= matches!(
+            answer,
+            Err(PortError::Offline | PortError::NoAnswer(_) | PortError::NotConnected(_))
+        );
+    }
+
     /// Takes the answer of a sync that began when `settled` was emptied.
     pub fn take_jira(&mut self, answer: Result<Fetched, PortError>) {
+        self.offline |= matches!(answer, Err(PortError::Offline));
+        self.heard(&answer);
         let answer = answer.and_then(|fetched| {
-            let data = fetched.data.or_else(|| self.fetched.take());
-            let data = data.ok_or_else(|| PortError::Other(NO_DATA.into()))?;
-            Ok((data, fetched.problems))
+            let last = self.fetched.take();
+            let (data, missing) = match fetched.data {
+                Some(data) => (once_each(data), fetched.missing),
+                None => last.ok_or_else(|| PortError::Other(NO_DATA.into()))?,
+            };
+            Ok((data, missing, fetched.problems))
         });
-        if let Some((mut board, problems)) = self.accept(Source::Jira, answer) {
-            self.add_problems(Source::Jira, problems);
-            self.fetched = Some(board.clone());
-            self.lacks_answer = false;
-            for step in &self.settled {
-                step.apply_again(&mut board.stories);
-            }
-            self.keep_orders(&mut board.stories);
-            self.board = board;
-            self.synced_at = Some(Timestamp::now());
-            self.offline = false;
-            self.save_board();
-            self.save_log();
+        let Some((data, missing, problems)) = self.trouble.accept(Source::Jira, "Jira", answer)
+        else {
+            return;
+        };
+        self.trouble.add(Source::Jira, problems);
+        let mut ours = mem::take(&mut self.unread.stories);
+        ours.extend(self.recent.ids());
+        let pending = self.pending();
+        let pending = pending
+            .iter()
+            .filter_map(|key| find(&self.board.stories, key));
+        ours.extend(pending.map(|story| story.id.clone()));
+        let (mut board, unread) = fill_in(data.clone(), &missing, &self.board, &ours);
+        self.unread = unread;
+        self.fetched = Some((data, missing));
+        self.lacks_answer = false;
+        for step in &self.settled {
+            step.apply_again(&mut board.stories);
         }
+        self.keep_orders(&mut board.stories);
+        self.synced_at = Some(Timestamp::now());
+        if board == self.board && !self.trouble.is_in(Source::SavedBoard) {
+            if self
+                .saved_age
+                .is_none_or(|(_, at)| at.elapsed() >= SAVE_AGE)
+            {
+                self.save_age();
+            }
+        } else {
+            self.board = board;
+            self.save_board();
+        }
+        self.save_log();
     }
 
     pub fn take_github(&mut self, answer: Result<GitHubData, PortError>) {
-        if let Some(github) = self.accept(Source::GitHub, answer) {
+        let Some(GitHubData { prs, runs }) = self.trouble.accept(Source::GitHub, "GitHub", answer)
+        else {
+            return;
+        };
+        let (prs, runs) = (once(prs), once(runs));
+        let github = GitHubData { prs, runs };
+        if github != self.github || self.trouble.is_in(Source::SavedPrs) {
             self.github = github;
             let GitHubData { prs, runs } = self.github.clone();
             let save = move |store: &mut Store| {
@@ -248,7 +274,10 @@ impl State {
     }
 
     pub fn take_sessions(&mut self, answer: Result<Vec<Session>, PortError>) {
-        if let Some(sessions) = self.accept(Source::Agents, answer) {
+        let Some(sessions) = self.trouble.accept(Source::Agents, "The agents", answer) else {
+            return;
+        };
+        if sessions != self.sessions || self.trouble.is_in(Source::SavedSessions) {
             self.sessions = sessions;
             let sessions = self.sessions.clone();
             let save = move |store: &mut Store| store.replace(&sessions);
@@ -257,25 +286,12 @@ impl State {
         }
     }
 
-    /// Replaces the problem of this source by the new one, if any.
-    fn accept<T>(&mut self, source: Source, answer: Result<T, PortError>) -> Option<T> {
-        self.problems.remove(&source);
-        match answer {
-            Ok(data) => Some(data),
-            Err(error) => {
-                self.offline |= source == Source::Jira && error == PortError::Offline;
-                self.add_problems(source, [error.to_string()]);
-                None
-            }
-        }
+    pub fn synced_at(&self) -> Option<Timestamp> {
+        self.synced_at
     }
 
     pub fn save_board(&mut self) {
-        let meta = Meta {
-            columns: self.board.columns.clone(),
-            me: self.board.me.clone(),
-            synced_at: self.synced_at,
-        };
+        let meta = self.meta();
         let sprints = self.board.sprints.clone();
         let stories = self.board.stories.clone();
         let save = move |store: &mut Store| {
@@ -284,13 +300,50 @@ impl State {
             store.save_meta(&meta)
         };
         self.store.save(Source::SavedBoard, "the board", save);
+        self.saved_age = Some((self.synced_at, Instant::now()));
+    }
+
+    /// Does nothing if the store has it already, or soon will.
+    pub fn save_age(&mut self) {
+        if self.saved_age.is_some_and(|(age, _)| age == self.synced_at) {
+            return;
+        }
+        let meta = self.meta();
+        let save = move |store: &mut Store| store.save_meta(&meta);
+        self.store
+            .save(Source::SavedAge, "the age of the board", save);
+        self.saved_age = Some((self.synced_at, Instant::now()));
+    }
+
+    fn meta(&self) -> Meta {
+        Meta {
+            columns: self.board.columns.clone(),
+            me: self.board.me.clone(),
+            synced_at: self.synced_at,
+        }
     }
 
     /// A failed write loses nothing on the screen, but the user must know.
     pub fn note_saved(&mut self, source: Source, what: &str, saved: Result<(), StoreError>) {
-        self.problems.remove(&source);
-        if let Err(error) = saved {
-            self.add_problems(source, [format!("Could not save {what}: {error}")]);
+        self.trouble.clear(source);
+        if source == Source::SavedBoard {
+            // It has its age with it.
+            self.trouble.clear(Source::SavedAge);
         }
+        if saved.is_err() && matches!(source, Source::SavedBoard | Source::SavedAge) {
+            self.saved_age = None;
+        }
+        if let Err(error) = saved {
+            self.trouble
+                .add(source, [format!("Could not save {what}: {error}")]);
+        }
+    }
+}
+
+fn once_each(data: JiraData) -> JiraData {
+    JiraData {
+        sprints: once(data.sprints),
+        stories: once(data.stories),
+        ..data
     }
 }

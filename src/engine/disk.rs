@@ -10,7 +10,7 @@ use tokio::sync::oneshot::Receiver;
 use tokio::sync::watch;
 
 use super::save_queue::{Job, Part, SaveQueue};
-use super::state::Source;
+use super::trouble::Source;
 use crate::domain::LogEntry;
 use crate::store::{Cached, Loaded, Meta, Store, StoreError};
 
@@ -27,6 +27,9 @@ struct Shared {
     /// Never locked for longer than a look.
     queue: Mutex<SaveQueue>,
     is_saving: watch::Sender<bool>,
+    /// How long a slow disk takes by the clock of the tests.
+    #[cfg(test)]
+    lag: Mutex<Duration>,
 }
 
 /// How a save ended.
@@ -47,6 +50,8 @@ impl Disk {
             store: Mutex::new(store),
             queue: Mutex::default(),
             is_saving: watch::Sender::new(false),
+            #[cfg(test)]
+            lag: Mutex::default(),
         }))
     }
 
@@ -187,6 +192,19 @@ impl Disk {
     /// Saves nothing any more. Returns the names of what is not saved.
     pub fn close(&self) -> Vec<&'static str> {
         self.queue().close()
+    }
+
+    #[cfg(test)]
+    pub fn be_slow(&self, lag: Duration) {
+        *lock(&self.0.lag) = lag;
+    }
+
+    #[cfg(test)]
+    pub async fn wait_for_slow_disk(&self) {
+        let lag = *lock(&self.0.lag);
+        if !lag.is_zero() {
+            tokio::time::sleep(lag).await;
+        }
     }
 
     #[cfg(test)]

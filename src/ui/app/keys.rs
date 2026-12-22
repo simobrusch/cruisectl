@@ -268,7 +268,10 @@ impl App {
                 self.prompt = Some(Prompt::new(Kind::Command, &self.typed_commands));
             }
             Cmd::Show(id) => self.show(id),
-            Cmd::Sync => return self.dispatch(vec![Effect::Send(ToEngine::Sync)]),
+            Cmd::Sync => {
+                self.say_when_it_syncs();
+                return self.dispatch(vec![Effect::Send(ToEngine::Sync)]);
+            }
             Cmd::Redraw => self.redraws += 1,
             Cmd::Quit => return vec![Effect::Quit],
             Cmd::Shutdown => return self.shut_down(),

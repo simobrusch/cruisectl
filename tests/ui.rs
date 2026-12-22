@@ -20,6 +20,7 @@ mod ui {
     mod looks;
     mod opening;
     mod other_keys;
+    mod pauses;
     mod pipelines;
     mod planning;
     mod prompt;

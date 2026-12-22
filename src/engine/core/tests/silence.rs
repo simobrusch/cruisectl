@@ -1,7 +1,7 @@
 //! Changes that wait while Jira gives no answer at all. One after the other,
 //! they would keep the user waiting for minutes.
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use super::fake::{Reply, after, failing, panicking};
 use super::*;
@@ -41,6 +41,7 @@ async fn if_jira_hangs_all_that_waits_for_the_same_place_is_named_and_logged() {
         because Jira didn't answer.";
     assert_eq!(outcomes[1], failed(text));
     assert!(outcomes[2..].iter().all(|outcome| *outcome == done("")));
+    // The line of PAY-148 is where it began, before all these ended.
     let log: Vec<(String, String)> = t.now().log[..5]
         .iter()
         .map(|entry| (entry.what.clone(), entry.result.clone()))
@@ -57,8 +58,8 @@ async fn if_jira_hangs_all_that_waits_for_the_same_place_is_named_and_logged() {
         entry("move to Sprint 43", "PAY-151"),
     ];
     assert_eq!(log, expected);
-    assert_eq!(t.fake.changes().len(), 2);
-    assert_eq!(t.pending(), ["PAY-148"], "it goes to another place");
+    assert_eq!(t.fake.changes().len(), 2, "PAY-148 goes to another place");
+    assert!(t.pending().is_empty());
     let text = "PAY-148: Jira didn't answer, so it's unclear whether this worked. Sync to check.";
     assert_eq!(elsewhere.await.expect("act"), failed(text));
 }
@@ -120,18 +121,57 @@ async fn without_an_answer_to_change_and_check_nothing_more_is_sent() {
     }
 }
 
-/// Jira works again, or at least it answers, so the others are worth a try.
+/// Jira made the change, but nobody could see that. Behind the story that was
+/// the last one, the next one would not be at the end.
 #[tokio::test(start_paused = true)]
-async fn after_any_other_answer_the_waiting_changes_go_out() {
-    let no_sense = || failing(PortError::Other("This makes no sense.".into()));
+async fn without_a_check_that_worked_nothing_goes_to_the_same_place() {
+    let odd = || PortError::Other("Odd.".into());
+    let until = Timestamp::now() + SignedDuration::from_secs(60);
+    let silent = "The change of PAY-157 wasn't sent, because Jira didn't answer.";
+    let other = "PAY-157: the next change wasn't sent, because the one before it wasn't confirmed.";
+    for (change, text) in [(broken_off(), silent), (odd(), other)] {
+        for check in [
+            failing(PortError::Busy { until }),
+            failing(PortError::Login(LoginProblem::Rejected)),
+            failing(PortError::Offline),
+            failing(broken_off()),
+            failing(odd()),
+            failing(PortError::Refused("No.".into())),
+            after(60),
+            panicking(),
+        ] {
+            let t = synced_engine().await;
+            t.fake.on_change(Reply {
+                wait: Duration::from_secs(1),
+                takes: 1,
+                ..failing(change.clone())
+            });
+            let case = format!("{change:?}, then {:?} after {:?}", check.error, check.delay);
+            t.fake.on_fetch(check);
+            let first = t.start(rank("PAY-155", None)).await;
+            t.fake.on_change(Reply::default());
+            let next = t.start(rank("PAY-157", None)).await;
+            // It goes to another list.
+            let elsewhere = t.start(rank("PAY-161", Some("PAY-160"))).await;
+
+            first.await.expect("act");
+
+            assert_eq!(next.await.expect("act"), failed(text), "{case}");
+            assert_eq!(t.fake.changes().len(), 2, "{case}");
+            let text = "Moved PAY-161 before PAY-160.";
+            assert_eq!(elsewhere.await.expect("act"), done(text), "{case}");
+        }
+    }
+}
+
+/// The check shows what became of the first change.
+#[tokio::test(start_paused = true)]
+async fn after_a_check_that_worked_the_waiting_changes_go_out() {
+    let no_sense = failing(PortError::Other("This makes no sense.".into()));
     let cases = [
         (after(60), Reply::default()),
-        (after(60), no_sense()),
-        (
-            failing(broken_off()),
-            failing(PortError::Refused("No.".into())),
-        ),
-        (no_sense(), after(60)),
+        (failing(broken_off()), Reply::default()),
+        (no_sense, Reply::default()),
     ];
     for (number, (change, check)) in cases.into_iter().enumerate() {
         let t = synced_engine().await;

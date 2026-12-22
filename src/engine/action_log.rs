@@ -12,8 +12,9 @@ use uuid::Uuid;
 
 use super::core::Engine;
 use super::failure::Failure;
-use super::state::{Source, State};
+use super::state::State;
 use super::text::{self, Label};
+use super::trouble::Source;
 use crate::domain::{Actor, LogEntry, Stage};
 
 /// How many actions a snapshot shows.
@@ -156,7 +157,7 @@ impl State {
             Stage::Finished => entry,
         };
         let open = self.store.open_log().unwrap_or_else(|error| {
-            self.add_problems(Source::SavedLog, [error.to_string()]);
+            self.trouble.add(Source::SavedLog, [error.to_string()]);
             Vec::new()
         });
         for entry in open {

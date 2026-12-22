@@ -8,11 +8,13 @@ mod frame;
 mod header;
 mod keys;
 mod messages;
+mod pauses;
 mod questions;
 
 use std::cell::Cell;
 use std::collections::VecDeque;
 
+use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use super::key::Key;
@@ -118,6 +120,8 @@ pub struct App {
     redraws: usize,
     /// Whether the last frame had no room for anything but a hint.
     too_small: Cell<bool>,
+    /// When the last frame was drawn.
+    drawn_at: Cell<Timestamp>,
 }
 
 impl App {
@@ -154,6 +158,7 @@ impl App {
             last_id: 0,
             redraws: 0,
             too_small: Cell::new(false),
+            drawn_at: Cell::new(Timestamp::UNIX_EPOCH),
         }
     }
 
@@ -207,6 +212,11 @@ impl App {
                 self.snapshot = Some(*snapshot);
                 self.busy = None;
                 self.leave_missing_item();
+            }
+            ToUi::Synced { at } => {
+                if let Some(snapshot) = &mut self.snapshot {
+                    snapshot.synced_at = Some(at);
+                }
             }
             ToUi::Outcome { id, outcome } => self.on_outcome(id, outcome),
             ToUi::Bye => self.on_disconnect(),

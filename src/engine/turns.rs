@@ -25,14 +25,25 @@ impl State {
     /// Drops what waits for this change, which got no answer. Jira seems to hang,
     /// so what goes to the same place would only wait for nothing as well.
     pub fn drop_after_silence(&mut self, change: &Change) {
-        let dropped = self.take_after(&change.keys, |wish| {
-            let steps: Vec<&Step> = wish.change.steps.iter().collect();
-            share_a_place(&steps, change)
-        });
+        let dropped = self.take_place(change);
         for Wish { change, .. } in &dropped {
             self.log_action(&change.label, &text::not_sent_in_silence(&change.keys));
         }
         end_all(dropped, text::not_sent_in_silence);
+    }
+
+    /// Drops what waits for this change, of which nobody could see the outcome.
+    /// What goes to the same place could end up somewhere else.
+    pub fn drop_after_doubt(&mut self, change: &Change) {
+        let dropped = self.take_place(change);
+        self.end_unsent(dropped, text::not_sent_after);
+    }
+
+    fn take_place(&mut self, change: &Change) -> Vec<Wish> {
+        self.take_after(&change.keys, |wish| {
+            let steps: Vec<&Step> = wish.change.steps.iter().collect();
+            share_a_place(&steps, change)
+        })
     }
 
     /// The steps of a waiting change, now that its stories are free.

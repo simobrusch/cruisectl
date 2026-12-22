@@ -3,6 +3,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use jiff::Timestamp;
 use tokio::sync::oneshot::Receiver;
 use tokio::sync::watch;
 use uuid::Uuid;
@@ -11,6 +12,7 @@ use super::board::Step;
 use super::call::{Call, Reply};
 use super::change::Progress;
 use super::failure::Failure;
+use super::pace::MIN_PAUSE;
 use super::state::State;
 use super::sync::{Round, Sources, ask};
 use super::text::STOPPING;
@@ -20,7 +22,8 @@ use crate::ports::Ports;
 use crate::protocol::ActionOutcome;
 use crate::store::Store;
 
-pub(super) const PORT_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a change may take, and also the check after it.
+pub(super) const CALL_LIMIT: Duration = Duration::from_secs(20);
 
 /// A handle to the engine. Clones share the same state.
 #[derive(Clone)]
@@ -34,6 +37,8 @@ struct Shared {
     /// Never locked across an await.
     state: Mutex<State>,
     updates: watch::Sender<Arc<Snapshot>>,
+    /// When Jira last answered, if that is all there is to tell.
+    ages: watch::Sender<Option<Timestamp>>,
     /// Wakes the callers that wait for Jira.
     stopped: watch::Sender<bool>,
 }
@@ -41,14 +46,20 @@ struct Shared {
 impl Engine {
     /// Starts with the last data in the store. Nothing is fetched before [`Engine::sync`].
     pub fn new(ports: Ports, store: Store, demo: bool) -> Self {
+        Self::with_pause(ports, store, demo, MIN_PAUSE)
+    }
+
+    /// `min_pause` lies between two fetches of a source.
+    fn with_pause(ports: Ports, store: Store, demo: bool, min_pause: Duration) -> Self {
         let state = State::load(store, demo);
         let updates = watch::Sender::new(Arc::new(state.snapshot()));
         Self {
             shared: Arc::new(Shared {
                 ports,
-                sources: Sources::default(),
+                sources: Sources::new(min_pause),
                 state: Mutex::new(state),
                 updates,
+                ages: watch::Sender::new(None),
                 stopped: watch::Sender::new(false),
             }),
         }
@@ -56,6 +67,11 @@ impl Engine {
 
     pub fn subscribe(&self) -> watch::Receiver<Arc<Snapshot>> {
         self.shared.updates.subscribe()
+    }
+
+    /// Tells when Jira answered without news. Snapshots have their own age.
+    pub(super) fn subscribe_ages(&self) -> watch::Receiver<Option<Timestamp>> {
+        self.shared.ages.subscribe()
     }
 
     /// Shows the action at once and returns when Jira has answered. It goes on
@@ -136,7 +152,7 @@ impl Engine {
                     let needs_check = failure.needs_check(&step);
                     self.lock().answered(id, Progress::Failed(failure));
                     let check = if needs_check {
-                        self.sync_jira().await
+                        self.check_jira().await
                     } else {
                         Round::default()
                     };
@@ -157,8 +173,11 @@ impl Engine {
             return Ok(Reply::Ranked);
         }
         let jira = self.ports().jira.clone();
-        match ask(async move { call.send(&*jira).await }).await {
-            Ok(answer) => answer.map_err(Failure::Port),
+        match ask(CALL_LIMIT, async move { call.send(&*jira).await }).await {
+            Ok(answer) => {
+                self.lock().heard(&answer);
+                answer.map_err(Failure::Port)
+            }
             Err(_) => Err(Failure::NoAnswer),
         }
     }
@@ -178,7 +197,7 @@ impl Engine {
         };
         // If the neighbor of a rank has left since, or someone else moved a
         // refused story, only Jira knows the place.
-        let synced = (is_refused || !has_place) && self.sync_jira().await == Round::Worked;
+        let synced = (is_refused || !has_place) && self.check_jira().await == Round::Worked;
         self.change(|state| {
             if is_made {
                 state.step_done(id, synced);
@@ -216,6 +235,23 @@ impl Engine {
         let snapshot = Arc::new(state.snapshot());
         self.shared.updates.send_replace(snapshot);
         self.save(&state.store);
+    }
+
+    /// The last snapshot gets the new age too, for clients that come later.
+    pub(super) fn publish_age(&self, state: &State) {
+        let synced_at = state.synced_at();
+        if self.updates().borrow().synced_at == synced_at {
+            return;
+        }
+        self.updates().send_if_modified(|snapshot| {
+            Arc::make_mut(snapshot).synced_at = synced_at;
+            false
+        });
+        self.shared.ages.send_replace(synced_at);
+    }
+
+    pub(super) fn updates(&self) -> &watch::Sender<Arc<Snapshot>> {
+        &self.shared.updates
     }
 
     pub(super) fn lock(&self) -> MutexGuard<'_, State> {
