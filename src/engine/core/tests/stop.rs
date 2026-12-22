@@ -10,7 +10,8 @@ const UNCLEAR: &str =
     "PAY-142: Jira didn't answer, so it's unclear whether this worked. Sync to check.";
 const STOPPING: &str = "The engine is stopping.";
 
-fn saved_log(t: &Setup) -> Vec<String> {
+async fn saved_log(t: &Setup) -> Vec<String> {
+    t.engine.saved().await;
     let log = open_store(&t.dir).recent_log(100).expect("read the log");
     log.items.into_iter().map(|entry| entry.result).collect()
 }
@@ -24,7 +25,7 @@ async fn a_running_action_ends_as_unclear() {
     t.engine.give_up_running();
 
     assert!(t.pending().is_empty());
-    assert_eq!(saved_log(&t), [UNCLEAR]);
+    assert_eq!(saved_log(&t).await, [UNCLEAR]);
     // The caller hears it at once, long before the time limit.
     wait_ms(1).await;
     assert!(task.is_finished());
@@ -67,7 +68,7 @@ async fn stopped_during_the_check(t: &Setup, task: JoinHandle<ActionOutcome>) ->
         Failed(why) => why,
         _ => "ok",
     };
-    assert_eq!(saved_log(t)[0], result);
+    assert_eq!(saved_log(t).await[0], result);
     outcome
 }
 
@@ -148,7 +149,7 @@ async fn an_action_without_a_caller_is_logged_too() {
     wait_ms(60_000).await;
 
     assert!(t.pending().is_empty());
-    assert_eq!(saved_log(&t), [UNCLEAR]);
+    assert_eq!(saved_log(&t).await, [UNCLEAR]);
 }
 
 /// Jira's answers to an action and to a sync are there right after the stop.
@@ -172,7 +173,7 @@ async fn a_late_answer_changes_nothing() {
 
     assert_eq!(task.await.expect("act"), failed(UNCLEAR));
     assert_eq!(t.now(), stopped);
-    assert_eq!(saved_log(&t), [UNCLEAR]);
+    assert_eq!(saved_log(&t).await, [UNCLEAR]);
     let again = Engine::new(t.fake.ports(), open_store(&t.dir), true);
     let saved = again.subscribe().borrow().stories.clone();
     assert_eq!(saved, stopped.stories);
@@ -223,7 +224,7 @@ async fn a_second_stop_or_an_idle_one_changes_nothing() {
     t.engine.give_up_running();
 
     assert_eq!(t.now(), stopped);
-    assert_eq!(saved_log(&t).len(), 2);
+    assert_eq!(saved_log(&t).await.len(), 2);
     for task in [first, second] {
         assert!(matches!(task.await.expect("act"), Failed(_)));
     }
@@ -242,7 +243,7 @@ async fn a_stop_just_before_a_call_keeps_it_from_jira() {
     assert!(t.fake.changes().is_empty());
     let text = "This wasn't sent to Jira. Nothing was changed.";
     assert_eq!(t.engine.finish(id, Round::default()), failed(text));
-    assert_eq!(saved_log(&t), [text]);
+    assert_eq!(saved_log(&t).await, [text]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -255,7 +256,7 @@ async fn a_change_that_jira_took_completely_ends_as_done() {
 
     t.engine.give_up_running();
 
-    assert_eq!(saved_log(&t), ["ok"]);
+    assert_eq!(saved_log(&t).await, ["ok"]);
     assert_eq!(
         t.engine.finish(id, Round::default()),
         done("Moved PAY-142 to Done.")

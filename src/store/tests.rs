@@ -63,6 +63,8 @@ pub fn entry(what: &str) -> LogEntry {
         what: what.into(),
         target: Some("PAY-1".into()),
         result: "ok".into(),
+        id: None,
+        stage: Stage::Finished,
     }
 }
 
@@ -234,4 +236,17 @@ fn other_errors_while_opening_name_the_file() {
             .starts_with("Could not open the database /data/data.db: "),
         "{error}"
     );
+}
+
+/// Only then does an entry of the action log survive a power cut.
+#[test]
+fn a_write_is_on_the_disk_once_it_is_done() {
+    let (_dir, store) = temp_store();
+
+    let sync = store
+        .conn
+        .query_row("PRAGMA synchronous", [], |row| row.get::<_, i64>(0));
+
+    let full = 2;
+    assert_eq!(sync.expect("read"), full);
 }

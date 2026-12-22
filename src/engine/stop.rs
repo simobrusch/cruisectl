@@ -38,6 +38,7 @@ impl Engine {
             state.stop.outcomes.insert(*id, outcome);
         }
         state.stop.is_on = true;
+        self.save(&state.store);
         if !running.is_empty() {
             self.publish(&mut state);
         }

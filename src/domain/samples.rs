@@ -8,8 +8,8 @@ use super::*;
 
 /// Fails to compile when a variant is added. Then add it below, and also to the
 /// samples of the messages and of the saved rows.
-const _: fn(SessionState, Readiness, Verdict, RunState, Actor) =
-    |session, readiness, verdict, run, actor| {
+const _: fn(SessionState, Readiness, Verdict, RunState, Actor, Stage) =
+    |session, readiness, verdict, run, actor, stage| {
         match session {
             SessionState::Working
             | SessionState::Asking(_)
@@ -33,6 +33,9 @@ const _: fn(SessionState, Readiness, Verdict, RunState, Actor) =
             | RunState::Failed
             | RunState::WaitingForApproval
             | RunState::Cancelled => {}
+        }
+        match stage {
+            Stage::Sent | Stage::Finished => {}
         }
         match actor {
             Actor::Me | Actor::Engine | Actor::Agent(_) => {}
@@ -198,6 +201,7 @@ pub fn sessions() -> Vec<Session> {
     states.map(session).into()
 }
 
+/// Entries as the first versions wrote them.
 pub fn log() -> Vec<LogEntry> {
     let entry = |actor| LogEntry {
         at: at(6),
@@ -205,10 +209,22 @@ pub fn log() -> Vec<LogEntry> {
         what: "moved".into(),
         target: Some("PAY-1".into()),
         result: "ok".into(),
+        id: None,
+        stage: Stage::Finished,
     };
     [Actor::Me, Actor::Engine, Actor::Agent("claude".into())]
         .map(entry)
         .into()
+}
+
+/// An action that is on its way.
+pub fn sent_entry() -> LogEntry {
+    LogEntry {
+        result: String::new(),
+        id: Some(Uuid::from_u128(7)),
+        stage: Stage::Sent,
+        ..log()[0].clone()
+    }
 }
 
 pub fn sprint() -> Sprint {

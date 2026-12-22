@@ -1,5 +1,6 @@
 //! Starts changes, and checks after each tick that none is lost.
 
+mod lines;
 mod refused;
 
 use std::collections::HashMap;

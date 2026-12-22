@@ -1,7 +1,7 @@
 //! Log: everything that was done, newest first.
 
 use jiff::tz::{Offset, TimeZone};
-use cruisectl::domain::Actor;
+use cruisectl::domain::{Actor, Snapshot, Stage};
 
 use super::lists::*;
 use super::support::*;
@@ -84,6 +84,34 @@ fn the_cursor_stays_on_its_entry_when_new_ones_arrive() {
     receive(&mut ui, data);
 
     assert!(cursor_row(&ui).contains("Move to Done"), "{}", ui.text());
+}
+
+/// The newest action of the list before Jira has answered.
+fn with_one_on_its_way() -> Snapshot {
+    let mut data = with_log(snapshot());
+    data.log[0].stage = Stage::Sent;
+    data.log[0].result = String::new();
+    data
+}
+
+#[test]
+fn an_action_on_its_way_reads_as_in_progress() {
+    let mut ui = open(":log", with_one_on_its_way());
+
+    assert!(cursor_row(&ui).contains("in progress"), "{}", ui.text());
+    ui.keys("/progress");
+    assert_shows(&ui, &["Move to Done"]);
+    assert!(!ui.shows("Finish the work"));
+}
+
+#[test]
+fn the_result_takes_the_place_of_in_progress() {
+    let mut ui = open(":log", with_one_on_its_way());
+
+    receive(&mut ui, with_log(snapshot()));
+
+    assert!(cursor_row(&ui).contains("needs one more"), "{}", ui.text());
+    assert!(!ui.shows("in progress"), "{}", ui.text());
 }
 
 #[test]

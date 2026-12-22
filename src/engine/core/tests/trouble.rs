@@ -136,12 +136,15 @@ async fn an_unanswered_sync_is_not_asked_twice() {
 #[tokio::test(start_paused = true)]
 async fn a_broken_database_does_not_lose_the_action() {
     let t = synced_engine().await;
+    t.fake.on_change(after(5));
+    let task = t.start(move_to("PAY-142", "Done")).await;
     let other = Connection::open(database(&t.dir)).expect("open");
     other
         .execute_batch("ALTER TABLE cache RENAME TO c; ALTER TABLE action_log RENAME TO l;")
         .expect("break");
 
-    let outcome = t.act(move_to("PAY-142", "Done")).await;
+    let outcome = task.await.expect("act");
+    t.engine.saved().await;
 
     assert_eq!(outcome, done("Moved PAY-142 to Done."));
     assert_eq!(t.column("PAY-142"), "Done");
@@ -221,14 +224,17 @@ async fn a_sync_saves_the_missing_log_entries_too() {
     t.act(move_to("PAY-142", "Done")).await;
 
     t.engine.sync().await;
+    t.engine.saved().await;
     assert!(warns_about_the_log(&t), "still not saved");
 
     rename_log(&t, "gone", "action_log");
     t.engine.sync().await;
+    t.engine.saved().await;
 
     assert_eq!(saved_targets(&t), [Some("PAY-142".to_string())]);
     assert!(!warns_about_the_log(&t));
     t.engine.sync().await;
+    t.engine.saved().await;
     assert_eq!(saved_targets(&t).len(), 1, "saved only once");
 }
 
@@ -248,6 +254,7 @@ async fn entries_after_one_that_fails_keep_their_order() {
 
     other.execute_batch("DROP TRIGGER block").expect("unblock");
     t.engine.sync().await;
+    t.engine.saved().await;
 
     let targets = ["PAY-142", "PAY-151", "PAY-155"].map(|key| Some(key.to_string()));
     assert_eq!(saved_targets(&t), targets);

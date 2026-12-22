@@ -12,6 +12,8 @@ pub enum Failure {
     Port(PortError),
     /// Someone else moved a story, so the step was not sent.
     Overtaken,
+    /// The log could not be saved, so the change was not sent.
+    NotLogged(String),
 }
 
 impl Failure {
@@ -20,7 +22,7 @@ impl Failure {
         match self {
             Self::NoAnswer | Self::Port(PortError::NoAnswer(_) | PortError::Other(_)) => true,
             Self::Port(_) => step.is_divisible(),
-            Self::NotSent | Self::Overtaken => false,
+            Self::NotSent | Self::Overtaken | Self::NotLogged(_) => false,
         }
     }
 

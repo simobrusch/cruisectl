@@ -9,9 +9,10 @@ use super::*;
 use crate::domain::samples::*;
 use crate::domain::*;
 
-const SAMPLES: [&str; 2] = [
+const SAMPLES: [&str; 3] = [
     include_str!("sample_v1.json"),
     include_str!("sample_v2.json"),
+    include_str!("sample_v3.json"),
 ];
 
 const WHAT_TO_DO: &str = "Rows from an earlier version can no longer be read. \
@@ -34,6 +35,12 @@ fn board() -> Meta {
     }
 }
 
+/// Older versions knew no stages.
+fn log_of(version: usize) -> Vec<LogEntry> {
+    let sent = (version > 2).then(sent_entry);
+    log().into_iter().chain(sent).collect()
+}
+
 /// A sample of the rows that this version writes.
 fn current() -> Value {
     json!({
@@ -43,7 +50,7 @@ fn current() -> Value {
         "session": sessions(),
         "sprint": [sprint()],
         "meta": [board()],
-        "action_log": log(),
+        "action_log": log_of(SAMPLES.len()),
     })
 }
 
@@ -102,7 +109,7 @@ fn rows_of_every_version_can_be_read() {
         assert!(meta.is_none_or(|meta| meta == board()), "{WHAT_TO_DO}");
         let mut entries = store.recent_log(100).expect("log").items;
         entries.reverse();
-        assert!(entries == log(), "action log: {WHAT_TO_DO}");
+        assert!(entries == log_of(index + 1), "action log: {WHAT_TO_DO}");
     }
 }
 

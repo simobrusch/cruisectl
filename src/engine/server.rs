@@ -20,6 +20,9 @@ use super::socket::Socket;
 
 /// How long clients have to take their last messages.
 const FAREWELL: Duration = Duration::from_secs(3);
+/// How long the last save may take. It runs at the same time, and one more look
+/// at a locked database has to fit in as well.
+const LAST_SAVE: Duration = Duration::from_millis(2_500);
 /// A stop never takes longer than this, so whoever waits for it waits longer.
 pub(crate) const LONGEST_STOP: Duration = PORT_TIMEOUT.saturating_add(FAREWELL);
 
@@ -77,7 +80,9 @@ impl Server {
         // Also ends what runs without a caller, such as questions to Jira.
         self.engine.give_up_running();
         self.farewell.cancel();
-        if timeout(FAREWELL, self.connections.wait()).await.is_err() {
+        let connections = timeout(FAREWELL, self.connections.wait());
+        let (farewell, ()) = tokio::join!(connections, self.engine.save_rest(LAST_SAVE));
+        if farewell.is_err() {
             let slow = self.connections.len();
             tracing::warn!("{slow} clients did not take their last messages");
         }

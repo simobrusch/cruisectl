@@ -9,6 +9,8 @@ mod log;
 #[cfg(test)]
 mod sample_tests;
 #[cfg(test)]
+mod stage_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod upgrade_tests;
@@ -17,6 +19,7 @@ use std::fs::{self, OpenOptions, Permissions};
 use std::io::{self, ErrorKind};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rusqlite::{Connection, ErrorCode, OpenFlags, backup::Progress};
 use rusqlite_migration::{M, Migrations};
@@ -50,6 +53,9 @@ const MIGRATIONS: &[&str] = &[
 ",
     // Stories and columns got the statuses of Jira.
     "DELETE FROM cache",
+    // An action got two entries in the log. Nothing changes in the database, but
+    // older versions would show both, so they have to refuse it.
+    "SELECT 1",
 ];
 
 #[derive(Debug, Error)]
@@ -90,7 +96,22 @@ pub enum StoreError {
     DamagedMeta,
 }
 
+/// How long a single call waits while another program has locked the database.
+const BUSY_LIMIT: Duration = Duration::from_millis(250);
+
 impl StoreError {
+    /// Whether another program has locked the database, so that it may work soon.
+    pub fn is_locked(&self) -> bool {
+        let code = match self {
+            Self::Database(error) => error.sqlite_error_code(),
+            _ => None,
+        };
+        matches!(
+            code,
+            Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+        )
+    }
+
     /// Names the file in an SQLite error that happened while opening it.
     fn while_opening(self, path: &Path) -> Self {
         let path = path.to_path_buf();
@@ -149,6 +170,7 @@ impl Store {
                 path: path.to_path_buf(),
                 source,
             })?;
+        conn.busy_timeout(BUSY_LIMIT)?;
         Ok(Self { conn })
     }
 }

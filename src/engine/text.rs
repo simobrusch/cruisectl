@@ -14,6 +14,11 @@ pub const OLD_PLACES: &str = "where they were";
 pub const NO_DATA: &str = "Jira sent no data. Sync again.";
 pub const OTHER_PLACE: &str = "another place";
 
+/// For a change of which the last engine did not save the result.
+pub const UNKNOWN: &str = "cruisectl ended before it could save the result, so it's unclear \
+    whether this worked. After the next sync, the board shows what Jira says.";
+pub const REPORT: &str = "Something went wrong in cruisectl. Please report this.";
+
 const MAX_CHARS: usize = 300;
 /// A text names at most this many stories or ranks, and counts more of them.
 pub const MAX_NAMED: usize = 3;
@@ -111,6 +116,12 @@ pub fn broken(service: &str) -> String {
 
 pub fn before_itself(key: &StoryKey) -> String {
     format!("Can't rank {key} before itself.")
+}
+
+/// For a change that must not be sent without its log entry.
+pub fn not_logged(why: &str) -> String {
+    let why = one_line(why);
+    format!("The action log couldn't be saved, so this wasn't sent to Jira. {why}")
 }
 
 pub fn unchanged(why: &str) -> String {

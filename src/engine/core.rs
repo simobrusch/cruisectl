@@ -148,6 +148,10 @@ impl Engine {
     }
 
     async fn call(&self, id: u64, step: &Step) -> Result<Reply, Failure> {
+        if self.lock().needs_no_call(step) {
+            return Ok(Reply::Ranked);
+        }
+        self.note(id).await?;
         let call = self.lock().send_off(id, step)?;
         if call == Call::Nothing {
             return Ok(Reply::Ranked);
@@ -211,6 +215,7 @@ impl Engine {
         state.revision += 1;
         let snapshot = Arc::new(state.snapshot());
         self.shared.updates.send_replace(snapshot);
+        self.save(&state.store);
     }
 
     pub(super) fn lock(&self) -> MutexGuard<'_, State> {

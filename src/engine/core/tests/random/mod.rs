@@ -3,6 +3,7 @@
 
 mod alone;
 mod claim;
+mod crash;
 mod expected;
 mod places;
 mod told;
@@ -305,6 +306,9 @@ async fn play(round: u64) -> Watcher {
     t.engine.sync().await;
     assert_like_jira(&t, &format!("round {round}")).await;
     watcher
+        .assert_one_line_each(&t, &format!("round {round}"))
+        .await;
+    watcher
 }
 
 /// Stops the engine after a random number of ticks.
@@ -318,9 +322,10 @@ async fn play_and_stop(round: u64, endings: &mut Endings) {
     if round.is_multiple_of(2) {
         game.trouble_an_undo().await;
     }
-    let Game { t, watcher, .. } = game;
+    let Game { t, mut watcher, .. } = game;
+    watcher.look(&t).await;
     let got = t.fake.got();
-    let logged = t.now().log.len() + t.engine.lock().changes.len();
+    let logged = t.now().log.len();
 
     t.engine.give_up_running();
 
@@ -329,6 +334,7 @@ async fn play_and_stop(round: u64, endings: &mut Endings) {
     assert_eq!(t.now().log.len(), logged, "{when}");
     wait_ms(60_000).await;
     assert_eq!(t.fake.got().len(), got.len(), "{when}");
+    watcher.assert_one_line_each(&t, &when).await;
     for running in watcher.running {
         endings.check(running, &got, &when).await;
     }

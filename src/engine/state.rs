@@ -6,20 +6,19 @@ use std::mem;
 use jiff::Timestamp;
 use uuid::Uuid;
 
+use super::action_log::ActionLog;
 use super::board::Step;
 use super::change::Change;
+use super::disk::Disk;
 use super::order::Orders;
 use super::recent::Recent;
 use super::stop::Stop;
-use super::text::{Label, NO_DATA, one_line};
+use super::text::{NO_DATA, one_line};
 use super::undo::Undo;
 use super::wish::Wish;
-use crate::domain::{Actor, LogEntry, Person, Session, SessionState, Snapshot, Story};
+use crate::domain::{Person, Session, SessionState, Snapshot, Story};
 use crate::ports::{Ask, Fetched, GitHubData, JiraData, PortError};
 use crate::store::{Loaded, Meta, Store, StoreError};
-
-/// How many log entries a snapshot holds.
-const LOG_ENTRIES: usize = 100;
 
 /// Where a problem comes from. Each source has its own lines, which go away
 /// once it works again.
@@ -62,12 +61,9 @@ pub struct State {
     pub undo: HashMap<Uuid, Vec<Undo>>,
     /// Set by an offline error, until Jira answers a sync again.
     pub offline: bool,
-    /// Newest first.
-    log: Vec<LogEntry>,
-    /// Entries that could not be saved yet, oldest first.
-    unsaved: Vec<LogEntry>,
+    pub log: ActionLog,
     problems: BTreeMap<Source, Vec<String>>,
-    store: Store,
+    pub store: Disk,
     last_id: u64,
 }
 
@@ -104,10 +100,9 @@ impl State {
             stop: Stop::default(),
             undo: HashMap::new(),
             offline: false,
-            log: Vec::new(),
-            unsaved: Vec::new(),
+            log: ActionLog::default(),
             problems: BTreeMap::new(),
-            store,
+            store: Disk::new(store),
             last_id: 0,
         };
         state.load_saved();
@@ -129,10 +124,10 @@ impl State {
         self.github.prs = self.loaded(Source::SavedPrs, self.store.load());
         self.github.runs = self.loaded(Source::SavedPrs, self.store.load());
         self.sessions = self.loaded(Source::SavedSessions, self.store.load());
-        self.log = self.loaded(Source::SavedLog, self.store.recent_log(LOG_ENTRIES));
+        self.load_log();
     }
 
-    fn loaded<T>(&mut self, source: Source, result: Result<Loaded<T>, StoreError>) -> Vec<T> {
+    pub fn loaded<T>(&mut self, source: Source, result: Result<Loaded<T>, StoreError>) -> Vec<T> {
         match result {
             Ok(loaded) => {
                 self.add_problems(source, loaded.problems);
@@ -145,7 +140,7 @@ impl State {
         }
     }
 
-    fn add_problems(&mut self, source: Source, lines: impl IntoIterator<Item = String>) {
+    pub fn add_problems(&mut self, source: Source, lines: impl IntoIterator<Item = String>) {
         let lines = lines.into_iter().map(|line| one_line(&line));
         self.problems.entry(source).or_default().extend(lines);
     }
@@ -167,7 +162,7 @@ impl State {
             runs: self.github.runs.clone(),
             sessions: self.sessions.clone(),
             pending: self.pending(),
-            log: self.log.clone(),
+            log: self.log.lines().to_vec(),
             synced_at: self.synced_at,
             problems: self.problem_lines(),
         }
@@ -183,7 +178,7 @@ impl State {
     }
 
     /// Each line once, being offline first.
-    fn problem_lines(&self) -> Vec<String> {
+    pub fn problem_lines(&self) -> Vec<String> {
         let offline = self.offline.then(|| PortError::Offline.to_string());
         let mut lines: Vec<String> = Vec::new();
         for line in offline.iter().chain(self.problems.values().flatten()) {
@@ -201,35 +196,6 @@ impl State {
             SessionState::Finished | SessionState::Failed(_) => false,
         };
         self.sessions.iter().filter(runs).count()
-    }
-
-    pub fn log_action(&mut self, label: &Label, result: &str) {
-        let entry = LogEntry {
-            at: Timestamp::now(),
-            actor: Actor::Me,
-            what: label.what.clone(),
-            target: label.target.clone(),
-            result: result.into(),
-        };
-        self.unsaved.push(entry.clone());
-        self.save_log();
-        self.log.insert(0, entry);
-        self.log.truncate(LOG_ENTRIES);
-    }
-
-    /// Stops at the first entry that fails, so that the order stays right.
-    fn save_log(&mut self) {
-        if self.unsaved.is_empty() {
-            return;
-        }
-        let mut done = 0;
-        let saved = self.unsaved.iter().try_for_each(|entry| {
-            self.store.append_log(entry)?;
-            done += 1;
-            Ok(())
-        });
-        self.unsaved.drain(..done);
-        self.note_saved(Source::SavedLog, "the action log", saved);
     }
 
     /// What the next fetch has to ask for. Until its answer is taken, it
@@ -272,17 +238,22 @@ impl State {
     pub fn take_github(&mut self, answer: Result<GitHubData, PortError>) {
         if let Some(github) = self.accept(Source::GitHub, answer) {
             self.github = github;
-            let prs = self.store.replace(&self.github.prs);
-            let saved = prs.and_then(|()| self.store.replace(&self.github.runs));
-            self.note_saved(Source::SavedPrs, "the pull requests", saved);
+            let GitHubData { prs, runs } = self.github.clone();
+            let save = move |store: &mut Store| {
+                store.replace(&prs)?;
+                store.replace(&runs)
+            };
+            self.store.save(Source::SavedPrs, "the pull requests", save);
         }
     }
 
     pub fn take_sessions(&mut self, answer: Result<Vec<Session>, PortError>) {
         if let Some(sessions) = self.accept(Source::Agents, answer) {
             self.sessions = sessions;
-            let saved = self.store.replace(&self.sessions);
-            self.note_saved(Source::SavedSessions, "the agent sessions", saved);
+            let sessions = self.sessions.clone();
+            let save = move |store: &mut Store| store.replace(&sessions);
+            self.store
+                .save(Source::SavedSessions, "the agent sessions", save);
         }
     }
 
@@ -305,15 +276,18 @@ impl State {
             me: self.board.me.clone(),
             synced_at: self.synced_at,
         };
-        let sprints = self.store.replace(&self.board.sprints);
-        let saved = sprints
-            .and_then(|()| self.store.replace(&self.board.stories))
-            .and_then(|()| self.store.save_meta(&meta));
-        self.note_saved(Source::SavedBoard, "the board", saved);
+        let sprints = self.board.sprints.clone();
+        let stories = self.board.stories.clone();
+        let save = move |store: &mut Store| {
+            store.replace(&sprints)?;
+            store.replace(&stories)?;
+            store.save_meta(&meta)
+        };
+        self.store.save(Source::SavedBoard, "the board", save);
     }
 
     /// A failed write loses nothing on the screen, but the user must know.
-    fn note_saved(&mut self, source: Source, what: &str, saved: Result<(), StoreError>) {
+    pub fn note_saved(&mut self, source: Source, what: &str, saved: Result<(), StoreError>) {
         self.problems.remove(&source);
         if let Err(error) = saved {
             self.add_problems(source, [format!("Could not save {what}: {error}")]);

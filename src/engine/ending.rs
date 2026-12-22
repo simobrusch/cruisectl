@@ -33,6 +33,11 @@ impl State {
         step.fits(&self.board.stories)
     }
 
+    /// Whether there is nothing to send, so that the step is done already.
+    pub fn needs_no_call(&self, step: &Step) -> bool {
+        self.fits(step) && Call::of(step, &self.board.stories) == Some(Call::Nothing)
+    }
+
     /// Call this right before the next step is sent, or not if it fails. From
     /// here on Jira may have it: a stop before the real call is as unclear.
     pub fn send_off(&mut self, id: u64, step: &Step) -> Result<Call, Failure> {
@@ -112,7 +117,7 @@ impl State {
         } else {
             self.fail(&change, &failure, checked)
         };
-        self.log_action(&change.label, &text::result(&outcome));
+        self.log_end(id, &change.label, &text::result(&outcome));
         if is_made {
             self.drop_after(&change.refused_keys());
         } else if failure.is_silence() && check == Round::Silent {
@@ -233,6 +238,7 @@ impl State {
             Failure::NotSent if change.done.is_empty() => return text::unchanged(text::NOT_SENT),
             Failure::NotSent => return self.with_rest("", change, 0),
             Failure::Overtaken => return self.with_rest(text::OVERTAKEN, change, 0),
+            Failure::NotLogged(why) => return text::unchanged(&text::not_logged(why)),
             Failure::NoAnswer => None,
             Failure::Port(error) => Some(error),
         };

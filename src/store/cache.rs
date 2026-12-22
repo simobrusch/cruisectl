@@ -60,30 +60,42 @@ pub struct Loaded<T> {
 impl<T: DeserializeOwned> Loaded<T> {
     /// Reads the first column of all rows as JSON. Rows that cannot be read are
     /// skipped and counted; the problem text never repeats their content.
-    pub(super) fn from_rows(
-        mut rows: Rows<'_>,
-        [one, many]: [&str; 2],
-    ) -> Result<Self, StoreError> {
+    pub(super) fn from_rows(rows: Rows<'_>, names: [&str; 2]) -> Result<Self, StoreError> {
         let mut items = Vec::new();
-        let mut skipped = 0;
-        while let Some(row) = rows.next()? {
-            match parse(row.get_ref(0)?) {
-                Some(item) => items.push(item),
-                None => skipped += 1,
-            }
-        }
-        let problem = match skipped {
-            0 => None,
-            1 => Some(format!("Could not read 1 {one}, so it was skipped.")),
-            _ => Some(format!(
-                "Could not read {skipped} {many}, so they were skipped."
-            )),
-        };
-        Ok(Self {
-            items,
-            problems: problem.into_iter().collect(),
-        })
+        let problems = read_rows(rows, names, |item| {
+            items.push(item);
+            true
+        })?;
+        Ok(Self { items, problems })
     }
+}
+
+/// Hands over the rows until `take` returns that it needs no more. Returns at
+/// most one line about those that could not be read.
+pub(super) fn read_rows<T: DeserializeOwned>(
+    mut rows: Rows<'_>,
+    [one, many]: [&str; 2],
+    mut take: impl FnMut(T) -> bool,
+) -> Result<Vec<String>, StoreError> {
+    let mut skipped = 0;
+    while let Some(row) = rows.next()? {
+        match parse(row.get_ref(0)?) {
+            Some(item) => {
+                if !take(item) {
+                    break;
+                }
+            }
+            None => skipped += 1,
+        }
+    }
+    let problem = match skipped {
+        0 => None,
+        1 => Some(format!("Could not read 1 {one}, so it was skipped.")),
+        _ => Some(format!(
+            "Could not read {skipped} {many}, so they were skipped."
+        )),
+    };
+    Ok(problem.into_iter().collect())
 }
 
 /// `None` if the value is not text or does not hold a `T`.

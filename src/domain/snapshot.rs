@@ -3,6 +3,7 @@
 use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+use uuid::Uuid;
 
 use super::{Person, Pr, Run, Session, StatusId, Story, StoryKey};
 
@@ -38,6 +39,7 @@ pub struct Snapshot {
     pub runs: Vec<Run>,
     pub sessions: Vec<Session>,
     pub pending: Vec<StoryKey>,
+    /// One entry for each action.
     pub log: Vec<LogEntry>,
     pub synced_at: Option<Timestamp>,
     pub problems: Vec<String>,
@@ -75,7 +77,24 @@ pub struct LogEntry {
     pub actor: Actor,
     pub what: String,
     pub target: Option<String>,
+    /// Empty until the action is finished.
     pub result: String,
+    /// The same for all entries of one action, of which the last one counts.
+    /// `None` if the action has only this one.
+    #[serde(default)]
+    pub id: Option<Uuid>,
+    #[serde(default)]
+    pub stage: Stage,
+}
+
+/// How far the action of a log entry got.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Stage {
+    /// On its way. The entry is saved before the action is sent.
+    Sent,
+    /// Older versions only knew this one.
+    #[default]
+    Finished,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,6 +159,8 @@ mod tests {
             what: "opened a pull request".into(),
             target: None,
             result: "ok".into(),
+            id: None,
+            stage: Stage::Finished,
         }
     }
 

@@ -1,0 +1,216 @@
+//! What the user can read about every action.
+//!
+//! The entry of an action is saved before Jira gets the action. If the engine
+//! ends before the result is saved too, the next start still knows that Jira
+//! may have made it.
+
+use std::collections::HashMap;
+
+use jiff::Timestamp;
+use tokio::sync::oneshot::Receiver;
+use uuid::Uuid;
+
+use super::core::Engine;
+use super::failure::Failure;
+use super::state::{Source, State};
+use super::text::{self, Label};
+use crate::domain::{Actor, LogEntry, Stage};
+
+/// How many actions a snapshot shows.
+const MAX_LINES: usize = 100;
+
+#[derive(Default)]
+pub struct ActionLog {
+    /// One for each action, newest first.
+    lines: Vec<LogEntry>,
+    /// The actions that are not finished, by the number of their change.
+    running: HashMap<u64, Running>,
+}
+
+struct Running {
+    entry: LogEntry,
+    id: Uuid,
+    noted: Noted,
+}
+
+/// Whether the disk knows that a change is sent.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Noted {
+    NotYet,
+    /// Or it will soon.
+    Once,
+    /// It could not be saved.
+    Refused,
+}
+
+impl Running {
+    fn sent(&self) -> LogEntry {
+        LogEntry {
+            id: Some(self.id),
+            stage: Stage::Sent,
+            ..self.entry.clone()
+        }
+    }
+}
+
+impl ActionLog {
+    pub fn lines(&self) -> &[LogEntry] {
+        &self.lines
+    }
+
+    /// Cuts off the oldest line that is finished.
+    fn add(&mut self, entry: LogEntry) {
+        self.lines.insert(0, entry);
+        let is_finished = |line: &LogEntry| line.stage == Stage::Finished;
+        if self.lines.len() > MAX_LINES
+            && let Some(last) = self.lines.iter().rposition(is_finished)
+        {
+            self.lines.remove(last);
+        }
+    }
+
+    /// Puts the result on the line of its action, which is never cut off.
+    fn finish(&mut self, id: Uuid, entry: LogEntry) {
+        let is_same = |line: &&mut LogEntry| line.id == Some(id);
+        if let Some(line) = self.lines.iter_mut().find(is_same) {
+            *line = entry;
+        }
+    }
+
+    fn refuse(&mut self, change: u64) {
+        if let Some(running) = self.running.get_mut(&change) {
+            running.noted = Noted::Refused;
+        }
+    }
+}
+
+/// Without a result or an ID.
+fn entry(label: &Label) -> LogEntry {
+    LogEntry {
+        at: Timestamp::now(),
+        actor: Actor::Me,
+        what: label.what.clone(),
+        target: label.target.clone(),
+        result: String::new(),
+        id: None,
+        stage: Stage::Finished,
+    }
+}
+
+/// Keeps the time, so that the line stays where it is.
+fn finished(entry: LogEntry, result: &str) -> LogEntry {
+    LogEntry {
+        result: result.into(),
+        stage: Stage::Finished,
+        ..entry
+    }
+}
+
+impl State {
+    /// Shows an action that ended before it could be sent.
+    pub fn log_action(&mut self, label: &Label, result: &str) {
+        let entry = finished(entry(label), result);
+        self.log.add(entry.clone());
+        self.store.add_entry(entry);
+    }
+
+    /// Shows the change as in progress. [`Engine::note`] saves that.
+    pub fn log_start(&mut self, change: u64, label: &Label) {
+        let running = Running {
+            entry: entry(label),
+            id: Uuid::new_v4(),
+            noted: Noted::NotYet,
+        };
+        self.log.add(running.sent());
+        self.log.running.insert(change, running);
+    }
+
+    pub fn log_end(&mut self, change: u64, label: &Label, result: &str) {
+        let Some(running) = self.log.running.remove(&change) else {
+            return self.log_action(label, result);
+        };
+        let Running { entry, id, noted } = running;
+        let entry = LogEntry {
+            // Otherwise it is the only entry.
+            id: (noted == Noted::Once).then_some(id),
+            ..finished(entry, result)
+        };
+        self.log.finish(id, entry.clone());
+        if noted == Noted::Refused {
+            // The disk has just failed, so it gets some time.
+            self.store.add_quietly(entry);
+        } else {
+            self.store.add_entry(entry);
+        }
+    }
+
+    /// Saves what could not be saved before.
+    pub fn save_log(&mut self) {
+        self.store.retry_log();
+    }
+
+    /// Also closes what was sent before the engine ended, for good.
+    pub fn load_log(&mut self) {
+        let close = |entry: LogEntry| match entry.stage {
+            Stage::Sent => finished(entry, text::UNKNOWN),
+            Stage::Finished => entry,
+        };
+        let open = self.store.open_log().unwrap_or_else(|error| {
+            self.add_problems(Source::SavedLog, [error.to_string()]);
+            Vec::new()
+        });
+        for entry in open {
+            self.store.add_entry(close(entry));
+        }
+        // Nothing runs yet that this could hold up.
+        for report in self.store.save_waiting() {
+            self.note_saved(report.source, report.name, report.saved);
+        }
+        let recent = self.store.recent_log(MAX_LINES);
+        let lines = self.loaded(Source::SavedLog, recent);
+        self.log.lines = lines.into_iter().map(close).collect();
+    }
+
+    /// Its later steps need no entry of their own.
+    fn next_note(&mut self, change: u64) -> Note {
+        let Some(running) = self.log.running.get_mut(&change) else {
+            return Note::Missing;
+        };
+        if running.noted != Noted::NotYet {
+            return Note::Saved;
+        }
+        running.noted = Noted::Once;
+        Note::Waits(self.store.add_sent(running.sent()))
+    }
+}
+
+/// What is known of the entry that a change needs before it is sent.
+enum Note {
+    /// The change has ended.
+    Missing,
+    Saved,
+    Waits(Receiver<Result<(), String>>),
+}
+
+impl Engine {
+    /// Returns once it is on disk that the change is sent. Otherwise it must
+    /// not be sent.
+    pub(super) async fn note(&self, change: u64) -> Result<(), Failure> {
+        let saved = {
+            let mut state = self.lock();
+            let saved = match state.next_note(change) {
+                Note::Missing => return Err(Failure::NotSent),
+                Note::Saved => return Ok(()),
+                Note::Waits(saved) => saved,
+            };
+            self.save(&state.store);
+            saved
+        };
+        // Without an answer, the save panicked.
+        let saved = saved.await.unwrap_or_else(|_| Err(text::REPORT.into()));
+        saved.map_err(|why| {
+            self.lock().log.refuse(change);
+            Failure::NotLogged(why)
+        })
+    }
+}

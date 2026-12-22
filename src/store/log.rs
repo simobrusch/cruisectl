@@ -1,7 +1,23 @@
 //! The action log. It can only grow; the database refuses changes.
 
+use super::cache::read_rows;
 use super::{Loaded, Store, StoreError};
-use crate::domain::LogEntry;
+use crate::domain::{LogEntry, Stage};
+
+const NAMES: [&str; 2] = ["entry of the action log", "entries of the action log"];
+
+/// Entries without a result. The rows are only looked into if they are JSON.
+const OPEN: &str = "
+    WITH parts AS (
+        SELECT seq, entry,
+            CASE WHEN json_valid(entry) THEN entry ->> 'id' END AS id,
+            CASE WHEN json_valid(entry) THEN entry ->> 'stage' END AS stage
+        FROM action_log
+    )
+    SELECT entry FROM parts
+    WHERE stage = 'Sent' AND id NOT IN
+        (SELECT id FROM parts WHERE stage = 'Finished' AND id IS NOT NULL)
+    ORDER BY seq";
 
 impl Store {
     pub fn append_log(&mut self, entry: &LogEntry) -> Result<(), StoreError> {
@@ -11,20 +27,66 @@ impl Store {
         Ok(())
     }
 
-    /// The newest `limit` entries, newest first.
+    /// The newest `limit` actions with their last entry, newest first.
     pub fn recent_log(&self, limit: usize) -> Result<Loaded<LogEntry>, StoreError> {
-        let sql = "SELECT entry FROM action_log ORDER BY seq DESC LIMIT ?1";
+        let sql = "SELECT entry FROM action_log ORDER BY seq DESC";
         let mut query = self.conn.prepare(sql)?;
-        let rows = query.query([i64::try_from(limit).unwrap_or(i64::MAX)])?;
-        Loaded::from_rows(
-            rows,
-            ["entry of the action log", "entries of the action log"],
-        )
+        let mut actions = Actions::default();
+        let problems = read_rows(query.query([])?, NAMES, |entry| {
+            actions.add(entry);
+            actions.lines.len() < limit
+        })?;
+        Ok(Loaded {
+            items: actions.newest(limit),
+            problems,
+        })
+    }
+
+    /// Actions that were sent, but of which nobody saved the result, oldest
+    /// first.
+    pub fn open_log(&self) -> Result<Vec<LogEntry>, StoreError> {
+        let mut query = self.conn.prepare(OPEN)?;
+        Ok(Loaded::from_rows(query.query([])?, NAMES)?.items)
+    }
+}
+
+/// Puts the entries of each action together, from the newest to the oldest one.
+#[derive(Default)]
+struct Actions {
+    /// In the order in which the actions began.
+    lines: Vec<LogEntry>,
+    /// Results of actions that began before all these lines.
+    results: Vec<LogEntry>,
+}
+
+impl Actions {
+    /// An entry without an ID is an action of its own.
+    fn add(&mut self, entry: LogEntry) {
+        if entry.id.is_some() && entry.stage == Stage::Finished {
+            self.results.push(entry);
+            return;
+        }
+        let is_same = |result: &LogEntry| entry.id.is_some() && result.id == entry.id;
+        let line = match self.results.iter().position(is_same) {
+            Some(at) => self.results.remove(at),
+            None => entry,
+        };
+        self.lines.push(line);
+    }
+
+    /// If there are fewer lines, the beginning of a result is damaged.
+    fn newest(mut self, limit: usize) -> Vec<LogEntry> {
+        self.lines.extend(self.results);
+        self.lines.truncate(limit);
+        self.lines
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use uuid::Uuid;
+
+    use crate::domain::{LogEntry, Stage};
     use crate::store::tests::{entry, temp_store};
 
     #[test]
@@ -37,6 +99,61 @@ mod tests {
         let log = store.recent_log(2).expect("read the log");
 
         assert_eq!(log.items, [entry("third"), entry("second")]);
+        assert!(log.problems.is_empty());
+    }
+
+    fn stage(what: &str, id: u128, stage: Stage) -> LogEntry {
+        LogEntry {
+            id: Some(Uuid::from_u128(id)),
+            stage,
+            ..entry(what)
+        }
+    }
+
+    #[test]
+    fn the_last_entry_of_an_action_counts() {
+        let (_dir, mut store) = temp_store();
+        let done = stage("first", 1, Stage::Finished);
+        let sent = stage("second", 2, Stage::Sent);
+        for entry in [&stage("first", 1, Stage::Sent), &sent, &done] {
+            store.append_log(entry).expect("append");
+        }
+
+        let log = store.recent_log(10).expect("read the log");
+
+        // The first action stays behind the second one.
+        assert_eq!(log.items, [sent, done]);
+    }
+
+    #[test]
+    fn the_limit_counts_actions() {
+        let (_dir, mut store) = temp_store();
+        for id in 1..=3 {
+            for part in [Stage::Sent, Stage::Finished] {
+                store.append_log(&stage("move", id, part)).expect("append");
+            }
+        }
+
+        let log = store.recent_log(2).expect("read the log");
+
+        let last_two = [3, 2].map(|id| stage("move", id, Stage::Finished));
+        assert_eq!(log.items, last_two);
+    }
+
+    #[test]
+    fn old_entries_without_an_id_still_show() {
+        let (_dir, mut store) = temp_store();
+        for _ in 0..2 {
+            let row = r#"{"at":"1970-01-01T00:00:05Z","actor":{"Agent":"claude"},
+                "what":"moved","target":"PAY-1","result":"ok"}"#;
+            let sql = "INSERT INTO action_log (entry) VALUES (?1)";
+            store.conn.execute(sql, [row]).expect("insert");
+        }
+        store.append_log(&entry("moved")).expect("append");
+
+        let log = store.recent_log(10).expect("read the log");
+
+        assert_eq!(log.items, vec![entry("moved"); 3]);
         assert!(log.problems.is_empty());
     }
 

@@ -44,7 +44,7 @@ fn snapshot() -> Snapshot {
         runs: vec![run()],
         sessions: sessions(),
         pending: vec![key()],
-        log: log(),
+        log: [vec![sent_entry()], log()].concat(),
         synced_at: Some(at(7)),
         problems: vec!["You're offline.".into()],
     }

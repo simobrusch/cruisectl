@@ -1,5 +1,6 @@
 //! Talks over pipes in memory, with a clock that only moves when all wait.
 
+mod slow_disk;
 mod stopping;
 mod too_large;
 

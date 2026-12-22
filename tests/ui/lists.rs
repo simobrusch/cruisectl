@@ -1,7 +1,7 @@
 //! What My work, Backlog, Pipelines and Log have in common.
 
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
-use cruisectl::domain::{Actor, ItemRef, LogEntry, Snapshot, StoryKey};
+use cruisectl::domain::{Actor, ItemRef, LogEntry, Snapshot, Stage, StoryKey};
 use cruisectl::protocol::ToUi;
 use cruisectl::ui::app::App;
 use cruisectl::ui::keymap::KeyMap;
@@ -89,6 +89,8 @@ pub fn log_entry(minutes: i64, actor: Actor, what: &str, target: &str, result: &
         what: what.into(),
         target: Some(target.into()),
         result: result.into(),
+        id: None,
+        stage: Stage::Finished,
     }
 }
 

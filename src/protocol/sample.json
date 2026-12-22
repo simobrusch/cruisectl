@@ -1,5 +1,5 @@
 {
-  "protocol": 2,
+  "protocol": 3,
   "to_engine": [
     [
       {
@@ -80,14 +80,27 @@
           {
             "actor": "Me",
             "at": "1970-01-01T00:00:06Z",
+            "id": "00000000-0000-0000-0000-000000000007",
+            "result": "",
+            "stage": "Sent",
+            "target": "PAY-1",
+            "what": "moved"
+          },
+          {
+            "actor": "Me",
+            "at": "1970-01-01T00:00:06Z",
+            "id": null,
             "result": "ok",
+            "stage": "Finished",
             "target": "PAY-1",
             "what": "moved"
           },
           {
             "actor": "Engine",
             "at": "1970-01-01T00:00:06Z",
+            "id": null,
             "result": "ok",
+            "stage": "Finished",
             "target": "PAY-1",
             "what": "moved"
           },
@@ -96,7 +109,9 @@
               "Agent": "claude"
             },
             "at": "1970-01-01T00:00:06Z",
+            "id": null,
             "result": "ok",
+            "stage": "Finished",
             "target": "PAY-1",
             "what": "moved"
           }

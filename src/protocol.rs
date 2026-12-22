@@ -12,7 +12,7 @@ pub use frame::{FrameError, MAX_FRAME, read_frame, write_frame};
 use crate::domain::{Action, Choice, FieldAsk, Snapshot};
 
 /// Grows whenever another message changes shape, which a stored sample checks.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 /// What became of an action, in words for the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

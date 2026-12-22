@@ -10,7 +10,7 @@ use super::list::{Entry, ListState};
 use super::table::{Column, Group, Table};
 use super::words::notice;
 use super::{Screen, View};
-use crate::domain::{Actor, ItemRef, LogEntry, Snapshot};
+use crate::domain::{Actor, ItemRef, LogEntry, Snapshot, Stage};
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
 use crate::ui::text::clean;
@@ -31,8 +31,8 @@ pub(super) fn screen() -> Box<dyn Screen> {
     })
 }
 
-/// Entries have no ID of their own. This is their time and how many older ones
-/// have the same time.
+/// Old entries have no ID of their own. This is their time, which a result does
+/// not change, and how many older ones have the same time.
 type EntryId = (Timestamp, usize);
 
 struct Log {
@@ -54,7 +54,7 @@ impl Entry for Row<'_> {
 
     fn texts(&self) -> Vec<&str> {
         let entry = self.entry;
-        let texts = [actor(&entry.actor), &entry.what, &entry.result];
+        let texts = [actor(&entry.actor), &entry.what, result(entry)];
         texts.into_iter().chain(entry.target.as_deref()).collect()
     }
 }
@@ -172,6 +172,14 @@ fn actor(actor: &Actor) -> &str {
     }
 }
 
+/// While an action runs, its entry has no result yet.
+fn result(entry: &LogEntry) -> &str {
+    match entry.stage {
+        Stage::Sent => "in progress",
+        Stage::Finished => &entry.result,
+    }
+}
+
 fn cells(row: &Row, view: &View) -> Vec<Span<'static>> {
     let entry = row.entry;
     let time = entry.at.to_zoned_datetime(view.time_zone.clone());
@@ -181,6 +189,6 @@ fn cells(row: &Row, view: &View) -> Vec<Span<'static>> {
         Span::raw(clean(actor(&entry.actor))),
         Span::raw(clean(&entry.what)),
         Span::raw(clean(entry.target.as_deref().unwrap_or_default())),
-        Span::styled(clean(&entry.result), dim),
+        Span::styled(clean(result(entry)), dim),
     ]
 }

@@ -251,5 +251,6 @@ async fn damaged_rows_are_reported_until_a_sync_replaces_them() {
         ]
     );
     again.sync().await;
+    again.saved().await;
     assert!(again.subscribe().borrow().problems.is_empty());
 }

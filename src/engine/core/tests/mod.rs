@@ -5,7 +5,9 @@ mod dropped;
 mod fake;
 mod last;
 mod log;
+mod long_log;
 mod news;
+mod noted;
 mod order;
 mod overtaken;
 mod partly;
@@ -14,6 +16,7 @@ mod random;
 mod refused_undo;
 mod shape;
 mod silence;
+mod slow_disk;
 mod steps;
 mod stop;
 mod sync;
@@ -67,6 +70,7 @@ fn new_engine() -> Setup {
 async fn synced_engine() -> Setup {
     let setup = new_engine();
     setup.engine.sync().await;
+    setup.engine.saved().await;
     setup
 }
 
@@ -84,7 +88,9 @@ impl Setup {
     }
 
     async fn act(&self, action: Action) -> ActionOutcome {
-        self.engine.act(self.me, 0, action, true).await
+        let outcome = self.engine.act(self.me, 0, action, true).await;
+        self.engine.saved().await;
+        outcome
     }
 
     async fn undo(&self) -> ActionOutcome {

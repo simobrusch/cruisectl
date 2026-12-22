@@ -143,6 +143,7 @@ impl State {
     pub fn start(&mut self, change: Change) -> u64 {
         let id = change.id;
         self.touch_orders(&change);
+        self.log_start(id, &change.label);
         self.changes.push(change);
         id
     }
