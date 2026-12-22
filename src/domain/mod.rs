@@ -9,6 +9,7 @@
 mod action;
 mod attention;
 mod pr;
+mod rich;
 mod run;
 mod run_index;
 mod session;
@@ -26,6 +27,7 @@ pub use attention::{
     ItemRef, WorkItem, WorkList, is_done, is_mergeable, is_unstarted, newest_sessions, work_list,
 };
 pub use pr::{FileChange, Pr, PrId, Review, Verdict};
+pub use rich::{Block, Span};
 pub use run::{Job, Run, RunState};
 pub use run_index::RunIndex;
 pub use session::{Session, SessionState};

@@ -5,6 +5,7 @@ pub mod config;
 pub mod demo;
 pub mod domain;
 pub mod engine;
+pub mod jira;
 pub mod paths;
 pub mod ports;
 pub mod protocol;
