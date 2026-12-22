@@ -32,11 +32,7 @@ GitHub runs the same recipes. It also makes a release build, checks the workflow
 
 ## AI tools
 
-You may use them, but you are responsible for what you send:
-
-- Say in the PR that you used one, and for what.
-- Read, understand and test every line before you open the PR.
-- Keep PRs small and descriptions short.
+Use them if you like. Read, understand and test every line before you open the PR: you are responsible for it.
 
 ## Branches
 
