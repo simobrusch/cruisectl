@@ -24,7 +24,7 @@ jobs:
           types='feat|fix|chore|docs|refactor|test|ci|build|perf|style|revert'
           pattern="^($types)(\([a-z0-9-]+\))?!?: [a-z].+$"
           # Dependabot starts its subjects with a capital letter.
-          dependabot="^($types)\(deps\)!?: Bump .+$"
+          dependabot="^($types)\(deps\)!?: (Bump|Update) .+$"
           if [[ "$PR_TITLE" =~ $pattern || "$PR_TITLE" =~ $dependabot ]]; then
             echo "OK: $PR_TITLE"
             exit 0

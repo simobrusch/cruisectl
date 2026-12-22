@@ -19,13 +19,14 @@ New behavior needs a test.
 
 ## Quality gates
 
-Install [just](https://just.systems) and run all checks before you open a PR:
+Install [just](https://just.systems) and run these before you open a PR:
 
 ```
 just check
+just coverage
 ```
 
-It checks the format, Clippy, the oldest supported Rust version, tests, dependencies, spelling and secrets. If a tool is missing, it tells you how to install it. `just` lists the single checks, such as `just lint`, and `just coverage` measures the coverage, which has to stay at 90 % of the lines or more.
+`just check` covers the format, Clippy, the oldest supported Rust version, tests, dependencies, spelling and secrets. If a tool is missing, it tells you how to install it. `just coverage` runs the tests again and fails if they reach less than 90 % of the lines. `just` lists the single checks, such as `just lint`.
 
 GitHub runs the same recipes, and also checks the workflows and scans the code with CodeQL.
 
@@ -60,7 +61,7 @@ feat(config)!: rename the config file
 
 - Types: `feat`, `fix`, `chore`, `docs`, `refactor`, `test`, `ci`, `build`, `perf`, `style`, `revert`
 - The scope is optional; `!` marks a breaking change
-- The subject starts with a lowercase letter
+- The subject starts with a lowercase letter; only updates of dependencies, `build(deps): Bump ...`, may differ
 
 `main` only changes through pull requests with passing checks and resolved comments.
 

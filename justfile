@@ -23,9 +23,12 @@ lint:
 minimum-rust: (need "rustup" "https://rustup.rs")
     cargo +{{ rust_version }} check --locked --all-targets
 
+# Nextest leaves out the examples in doc comments, so Cargo runs those.
+
 # Run the tests
 test: (need "cargo-nextest" "cargo install --locked cargo-nextest")
     cargo nextest run --locked --no-tests=fail
+    cargo test --doc --locked
 
 # Some tests kill the engine, which can leave a half-written profile;
 # `--failure-mode all` skips it. Lost data only lowers the coverage.
@@ -34,19 +37,22 @@ test: (need "cargo-nextest" "cargo install --locked cargo-nextest")
 coverage: (need "cargo-llvm-cov" "cargo install --locked cargo-llvm-cov")
     cargo llvm-cov --locked --failure-mode all --fail-under-lines 90 --ignore-filename-regex 'src/main\.rs$'
 
+# If cargo-machete cannot read a manifest, it only prints that and is content.
+
 # Look for security holes, unsuitable licenses and unused dependencies
 dependencies: (need "cargo-deny" "cargo install --locked cargo-deny") (need "cargo-machete" "cargo install --locked cargo-machete")
     cargo deny --locked check
-    cargo machete
+    cargo machete 2>&1 | tee -a /dev/stderr | { ! grep "error when handling" >/dev/null; }
 
 # Check the spelling; `typos --write-changes` fixes it
 spelling: (need "typos" "cargo install --locked typos-cli")
     typos
 
-# Gitleaks is content with an empty history, so its count is checked too.
+# Gitleaks is content with an empty or shortened history, so both are checked.
 
 # Look for secrets in the whole Git history
 secrets: (need "gitleaks" "https://github.com/gitleaks/gitleaks#installing")
+    @[ "$(git rev-parse --is-shallow-repository)" = false ] || { echo "This clone lacks older commits. Get them with: git fetch --unshallow"; exit 1; }
     gitleaks git --no-banner --no-color --redact --verbose 2>&1 | tee -a /dev/stderr | grep -E '\b[1-9][0-9]* commits scanned' >/dev/null
 
 [private]
