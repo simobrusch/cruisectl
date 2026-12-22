@@ -3,9 +3,10 @@
 use jiff::Timestamp;
 
 use super::{
-    DONE, IN_PROGRESS, IN_REVIEW, NEXT_SPRINT, SPRINT, TO_DO, ago, alex, jonas, key, lena, priya,
+    IN_PROGRESS, IN_REVIEW, NEXT_SPRINT, RELEASED, SPRINT, TO_DO, ago, alex, jonas, key, lena,
+    priya, status,
 };
-use crate::domain::{Comment, Readiness, Story};
+use crate::domain::{Comment, IssueId, Readiness, Story};
 
 /// All stories, ranked within their sprint or the backlog in the order here.
 pub(super) fn stories(now: Timestamp) -> Vec<Story> {
@@ -23,12 +24,14 @@ pub(super) fn stories(now: Timestamp) -> Vec<Story> {
 }
 
 /// A story of the active sprint that nobody has taken.
-fn story(number: u32, title: &str, column: &str, points: f32, description: &str) -> Story {
+fn story(number: u32, title: &str, status_name: &str, points: f32, description: &str) -> Story {
     Story {
+        id: IssueId((10_000 + number).to_string()),
         key: key(number),
         title: title.into(),
         kind: "Story".into(),
-        column: column.into(),
+        status: status(status_name),
+        epic: None,
         assignee: None,
         points: Some(points),
         sprint: Some(SPRINT),
@@ -176,7 +179,7 @@ fn review_and_done() -> Vec<Story> {
         ..story(
             130,
             "Clean up old jobs",
-            DONE,
+            RELEASED,
             1.0,
             "Delete the job records that are older than 90 days.",
         )

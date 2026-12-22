@@ -145,9 +145,10 @@ fn next_step(subject: &Subject) -> Option<Wait> {
         return Some(Wait::new(name(subject, &pr.author), what, None));
     };
     let all_merged = !subject.prs.is_empty() && subject.prs.iter().all(|pr| pr.merged);
-    let last = subject.snapshot.columns.last();
-    let what = match (&story.readiness, last) {
-        (_, Some(done)) if all_merged => format!("Move the story to {}", clean(done)),
+    let done = subject.snapshot.done_column();
+    let done = done.and_then(|at| subject.snapshot.columns.get(at));
+    let what = match (&story.readiness, done) {
+        (_, Some(done)) if all_merged => format!("Move the story to {}", clean(&done.name)),
         (Readiness::Unclear(_), _) if subject.is_unstarted() => "Clarify the story".into(),
         (Readiness::TooBig(_), _) if subject.is_unstarted() => "Split the story".into(),
         _ if story.assignee.is_none() => "Take the story".into(),

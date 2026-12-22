@@ -4,11 +4,14 @@ use std::mem;
 
 use uuid::Uuid;
 
-use super::board::Step;
+use super::answer::follow;
+use super::board::{Step, Target, find};
+use super::call::Call;
 use super::change::{Change, Progress};
 use super::state::State;
-use super::text;
+use super::text::{self, Label};
 use super::undo::{Undo, rank_place};
+use crate::domain::StoryKey;
 use crate::ports::PortError;
 use crate::protocol::ActionOutcome;
 
@@ -37,9 +40,15 @@ impl Failure {
 
     /// Whether only Jira can say where the stories are now.
     pub fn needs_check(&self, step: &Step) -> bool {
-        // The error itself names the new column of a story.
-        let elsewhere = self.is_changed() && !matches!(step, Step::Move { .. });
-        elsewhere || self.is_unclear(step) || matches!(self, Self::Overtaken)
+        self.is_changed() || self.is_unclear(step) || matches!(self, Self::Overtaken)
+    }
+
+    /// Whether the user has to decide something first.
+    fn is_question(&self) -> bool {
+        matches!(
+            self,
+            Self::Port(PortError::Choose(_) | PortError::NeedsFields(_))
+        )
     }
 
     fn is_changed(&self) -> bool {
@@ -63,20 +72,33 @@ impl State {
 
     /// Call this right before the next step is sent, or not if it fails. From
     /// here on Jira may have it: a stop before the real call is as unclear.
-    pub fn send_off(&mut self, id: u64, step: &Step) -> Result<(), Failure> {
-        let fits = self.fits(step);
+    pub fn send_off(&mut self, id: u64, step: &Step) -> Result<Call, Failure> {
+        let call = Call::of(step, &self.board.stories).filter(|_| self.fits(step));
         // After a stop there is no change any more.
         let change = self.changes.iter_mut().find(|change| change.id == id);
         let change = change.ok_or(Failure::NotSent)?;
-        if !fits {
-            return Err(Failure::Overtaken);
-        }
+        let call = call.ok_or(Failure::Overtaken)?;
         change.progress = Progress::OnItsWay;
-        Ok(())
+        change.sent_from = match &call {
+            Call::Rank(rank) => Some(rank.expected.clone()),
+            _ => None,
+        };
+        self.note_recent(id);
+        Ok(call)
+    }
+
+    /// Jira got the next step of the change just now, or answered it.
+    pub fn note_recent(&mut self, id: u64) {
+        let change = self.changes.iter().find(|change| change.id == id);
+        let step = change.and_then(|change| change.steps.front());
+        let stories = step.into_iter().flat_map(Step::keys);
+        let stories = stories.filter_map(|key| find(&self.board.stories, key));
+        self.recent.note(stories.map(|story| story.id.clone()));
     }
 
     /// What became of the step, before a sync looks at it.
     pub fn answered(&mut self, id: u64, progress: Progress) {
+        self.note_recent(id);
         if let Some(change) = self.changes.iter_mut().find(|change| change.id == id) {
             change.progress = progress;
         }
@@ -96,16 +118,11 @@ impl State {
             }
             // A sync may have brought newer data while Jira was answering.
             step.apply_again(&mut self.board.stories);
-            self.settle(step);
+            if matches!(step, Step::Move { .. }) {
+                self.settled.push(step);
+            }
+            self.save_board();
         }
-    }
-
-    /// Saves a finished step, and keeps a move in case a sync brings older data.
-    fn settle(&mut self, step: Step) {
-        if matches!(step, Step::Move { .. }) {
-            self.settled.push(step);
-        }
-        self.save_board();
     }
 
     /// Removes the change, tells how it ended, and remembers the way back.
@@ -125,40 +142,63 @@ impl State {
             }
             Progress::Failed(failure) => failure,
         };
+        let is_made = change.steps.is_empty() || self.worked(&change, &failure, checked);
         let outcome = if change.steps.is_empty() {
-            let stories = &self.board.stories;
-            let back = change.back.clone().map(|back| back.after(stories));
-            self.update_undo(&change, back.map(|back| Undo { id, back }), true);
-            ActionOutcome::Done(change.label.done.clone())
+            self.complete(&change)
         } else {
             self.fail(&change, &failure, checked)
         };
-        let result = match &outcome {
-            ActionOutcome::Failed(why) => why,
-            _ => "ok",
-        };
-        self.log_action(&change.label, result);
-        if matches!(outcome, ActionOutcome::Failed(_)) {
+        self.log_action(&change.label, &text::result(&outcome));
+        if is_made {
+            self.drop_after(&change.refused_keys());
+        } else {
             self.drop_after(&change.keys);
         }
         self.start_waiting();
         outcome
     }
 
-    fn fail(&mut self, change: &Change, failure: &Failure, checked: bool) -> ActionOutcome {
-        // An answered sync says more than an earlier offline error.
-        self.offline |= !checked && matches!(failure, Failure::Port(PortError::Offline));
+    /// Jira made every step, though it may have refused some of the stories.
+    fn complete(&mut self, change: &Change) -> ActionOutcome {
+        let stories = &self.board.stories;
+        let back = change.back.clone().map(|back| back.after(stories));
+        let undo = back.map(|back| Undo {
+            id: change.id,
+            back,
+        });
+        // After a plain refusal, the user may try the same undo again.
+        let is_refused = change.done.is_empty() && !change.refused.is_empty();
+        self.update_undo(change, undo, !is_refused);
+        outcome_of(change)
+    }
+
+    /// Whether a check found that Jira made all steps in spite of an unclear
+    /// answer.
+    fn worked(&self, change: &Change, failure: &Failure, checked: bool) -> bool {
         let checked = checked && !self.is_in_doubt(change);
         let step = change.steps.front();
         let unclear = step.is_some_and(|step| failure.is_unclear(step));
         let stories = &self.board.stories;
-        let worked = unclear && checked && change.steps.iter().all(|step| step.holds(stories));
+        unclear && checked && change.steps.iter().all(|step| step.holds(stories))
+    }
+
+    fn fail(&mut self, change: &Change, failure: &Failure, checked: bool) -> ActionOutcome {
+        // An answered sync says more than an earlier offline error.
+        self.offline |= !checked && matches!(failure, Failure::Port(PortError::Offline));
+        let worked = self.worked(change, failure, checked);
+        let checked = checked && !self.is_in_doubt(change);
+        let step = change.steps.front();
+        let unclear = step.is_some_and(|step| failure.is_unclear(step));
+        let stories = &self.board.stories;
         let found = change.back.clone().filter(|_| unclear && checked);
         let made = found.and_then(|back| back.made(stories));
         let in_part = checked && step.is_some_and(|step| step.holds_for_any(stories));
         // After a plain refusal, the user may try the same undo again.
-        let spent =
-            worked || failure.is_changed() || !change.done.is_empty() || (unclear && in_part);
+        let spent = worked
+            || failure.is_changed()
+            || failure.is_question()
+            || !change.done.is_empty()
+            || (unclear && in_part);
         self.update_undo(
             change,
             made.map(|back| Undo {
@@ -168,16 +208,32 @@ impl State {
             spent,
         );
         if worked {
-            return ActionOutcome::Done(change.label.done.clone());
+            if let Some(Step::Move { key, to, .. }) = step
+                && let Some(story) = find(&self.board.stories, key)
+            {
+                follow(&mut self.wishes, key, &to.shown, &story.status);
+            }
+            return outcome_of(change);
         }
         let why = step.map_or_else(String::new, |step| {
             self.reason(change, step, failure, unclear, checked)
         });
-        ActionOutcome::Failed(if change.done.is_empty() {
+        if let (Failure::Port(error), Some(Step::Move { key, to, .. })) = (failure, step)
+            && let Some(question) = question(error, key, to)
+        {
+            // There is no way to answer it for an undo.
+            return match change.undoes {
+                Some(_) => ActionOutcome::Failed(text::undo_in_jira(error, key, &to.name)),
+                None => question,
+            };
+        }
+        let why = if change.done.is_empty() {
             why
         } else {
             text::partly_undone(&why)
-        })
+        };
+        let refused = text::one_line(&text::refused(&change.refused));
+        ActionOutcome::Failed(format!("{refused} {why}").trim_start().into())
     }
 
     /// Adds the way back from a change, or drops the one that an undo used.
@@ -200,7 +256,7 @@ impl State {
     }
 
     fn reason(
-        &mut self,
+        &self,
         change: &Change,
         step: &Step,
         failure: &Failure,
@@ -215,7 +271,7 @@ impl State {
             Failure::Port(error) => Some(error),
         };
         let why = match error {
-            Some(PortError::Changed { now }) if !unclear => self.take_theirs(step, now),
+            Some(PortError::Changed { now }) if !unclear => theirs(step, now),
             Some(PortError::Offline) if !unclear && change.done.is_empty() => text::OFFLINE.into(),
             Some(error) if !unclear => text::one_line(&error.to_string()),
             _ => return self.unclear(change, step, error, checked),
@@ -269,29 +325,13 @@ impl State {
     /// A step for the user, such as `PAY-1 before PAY-2`.
     fn name(&self, step: &Step) -> String {
         let place = match step {
-            Step::Move { to, .. } => format!("to {to}"),
+            Step::Move { to, .. } => format!("to {}", to.name),
             Step::Rank { .. } => rank_place(step),
             Step::Sprint { sprint, .. } => {
                 format!("to {}", text::sprint_name(*sprint, &self.board.sprints))
             }
         };
         text::one_line(&format!("{} {place}", text::who(step.keys())))
-    }
-
-    /// Someone else was faster: shows the story where they put it.
-    fn take_theirs(&mut self, step: &Step, now: &str) -> String {
-        if let Step::Move { key, from, .. } = step {
-            let theirs = Step::Move {
-                key: key.clone(),
-                from: from.clone(),
-                to: now.into(),
-            };
-            theirs.apply(&mut self.board.stories);
-            self.settle(theirs);
-        }
-        let key = step.keys().first();
-        let why = key.map(|key| text::moved_by_someone(key, now));
-        text::one_line(&why.unwrap_or_default())
     }
 
     pub fn forget_undo(&mut self, client: Uuid, id: u64) {
@@ -308,4 +348,43 @@ impl State {
             change.client = change.client.filter(|id| *id != client);
         }
     }
+}
+
+/// The end of a change of which every step is made, though Jira may have refused
+/// some of the stories.
+fn outcome_of(change: &Change) -> ActionOutcome {
+    if change.refused.is_empty() {
+        return ActionOutcome::Done(change.label.done.clone());
+    }
+    let refused = change.refused_keys();
+    let moved = change.keys.iter().filter(|key| !refused.contains(key));
+    let moved: Vec<StoryKey> = moved.cloned().collect();
+    let mut why = text::refused(&change.refused);
+    if !moved.is_empty() {
+        let label = match change.undoes {
+            Some(_) => Label::undo(&moved, &change.place),
+            None => Label::new(&moved, &change.place),
+        };
+        why.extend([" ", &label.done]);
+    }
+    ActionOutcome::Failed(text::one_line(&why))
+}
+
+/// What the user has to decide or to fill in before the move can work.
+fn question(error: &PortError, key: &StoryKey, to: &Target) -> Option<ActionOutcome> {
+    match error {
+        PortError::Choose(options) => Some(ActionOutcome::Choose {
+            question: text::which_way(key, &to.name),
+            options: options.clone(),
+        }),
+        PortError::NeedsFields(fields) => Some(ActionOutcome::NeedsFields(fields.clone())),
+        _ => None,
+    }
+}
+
+/// Someone else was faster. The check shows the story where they put it.
+fn theirs(step: &Step, now: &str) -> String {
+    let key = step.keys().first();
+    let why = key.map(|key| text::moved_by_someone(key, now));
+    text::one_line(&why.unwrap_or_default())
 }

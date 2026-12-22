@@ -236,6 +236,12 @@ impl App {
             ActionOutcome::Done(text) if text.is_empty() => {}
             ActionOutcome::Done(text) => self.messages.inform(&text),
             ActionOutcome::Failed(text) => self.messages.fail(&text),
+            ActionOutcome::Choose { question, options } => {
+                self.messages.fail(&messages::choose(&question, &options));
+            }
+            ActionOutcome::NeedsFields(fields) => {
+                self.messages.fail(&messages::needs_fields(&fields));
+            }
             ActionOutcome::NeedsConfirmation(text) => {
                 self.questions
                     .push_back(Question::action(&text, id, action));

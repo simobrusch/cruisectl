@@ -46,10 +46,7 @@ async fn changed_story_keeps_theirs() {
 #[tokio::test(start_paused = true)]
 async fn a_changed_rank_loads_the_new_place() {
     let t = synced_engine().await;
-    let jira = &t.fake.world.jira;
-    jira.rank(&key("PAY-161"), Some(&key("PAY-160")))
-        .await
-        .expect("rank");
+    t.elsewhere(rank("PAY-161", Some("PAY-160"))).await;
     let now = "To Do".into();
     t.fake.on_change(failing(PortError::Changed { now }));
 

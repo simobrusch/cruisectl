@@ -8,7 +8,9 @@ use async_trait::async_trait;
 use cruisectl::demo;
 use cruisectl::domain::*;
 use cruisectl::engine::Engine;
-use cruisectl::ports::{Jira, JiraData, PortError, Ports};
+use cruisectl::ports::{
+    Ask, Fetched, Jira, PortError, Ports, RankMove, Refusal, SprintMove, StatusMove,
+};
 use cruisectl::protocol::{ActionOutcome, ToEngine, ToUi};
 use cruisectl::store::Store;
 use cruisectl::ui::app::Effect;
@@ -22,7 +24,7 @@ use super::support::*;
 /// Takes 700 ms for every change.
 struct SlowJira(Arc<dyn Jira>);
 
-async fn slowly(change: impl Future<Output = Result<(), PortError>>) -> Result<(), PortError> {
+async fn slowly<T>(change: impl Future<Output = Result<T, PortError>>) -> Result<T, PortError> {
     sleep(Duration::from_millis(350)).await;
     let answer = change.await;
     sleep(Duration::from_millis(350)).await;
@@ -31,20 +33,20 @@ async fn slowly(change: impl Future<Output = Result<(), PortError>>) -> Result<(
 
 #[async_trait]
 impl Jira for SlowJira {
-    async fn fetch(&self) -> Result<JiraData, PortError> {
-        self.0.fetch().await
+    async fn fetch(&self, ask: &Ask) -> Result<Fetched, PortError> {
+        self.0.fetch(ask).await
     }
 
-    async fn move_story(&self, key: &StoryKey, from: &str, to: &str) -> Result<(), PortError> {
-        slowly(self.0.move_story(key, from, to)).await
+    async fn move_story(&self, change: &StatusMove) -> Result<Status, PortError> {
+        slowly(self.0.move_story(change)).await
     }
 
-    async fn rank(&self, key: &StoryKey, before: Option<&StoryKey>) -> Result<(), PortError> {
-        slowly(self.0.rank(key, before)).await
+    async fn rank(&self, change: &RankMove) -> Result<(), PortError> {
+        slowly(self.0.rank(change)).await
     }
 
-    async fn set_sprint(&self, keys: &[StoryKey], sprint: Option<u64>) -> Result<(), PortError> {
-        slowly(self.0.set_sprint(keys, sprint)).await
+    async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, PortError> {
+        slowly(self.0.set_sprint(change)).await
     }
 }
 
@@ -121,7 +123,8 @@ impl World {
     }
 
     async fn in_jira(&self, name: &str) -> (usize, usize) {
-        let data = self.jira.fetch().await.expect("fetch");
+        let data = self.jira.fetch(&Ask::everything()).await.expect("fetch");
+        let data = data.data.expect("data");
         let find = |story: &&Story| story.key.0 == name;
         let story = data.stories.iter().find(find).expect("known").clone();
         let mut list: Vec<_> = data.stories.iter().collect();
@@ -178,9 +181,10 @@ fn a_card_that_is_moved_quickly_stops_exactly_at_the_outer_column() {
             assert_eq!(world.ui.bottom(), " There is no column to the right.");
             sleep(Duration::from_secs(5)).await;
             world.catch_up().await;
-            let stories = world.jira.fetch().await.expect("fetch").stories;
+            let stories = world.jira.fetch(&Ask::everything()).await.expect("fetch");
+            let stories = stories.data.expect("data").stories;
             let moved = stories.iter().find(|story| story.key.0 == "PAY-155");
-            assert_eq!(moved.expect("known").column, "Done");
+            assert_eq!(moved.expect("known").status, status("Done"));
         }
     });
 }

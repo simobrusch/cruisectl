@@ -235,7 +235,7 @@ async fn a_start_shows_the_last_data() {
 #[tokio::test(start_paused = true)]
 async fn damaged_rows_are_reported_until_a_sync_replaces_them() {
     let t = synced_engine().await;
-    let sql = "UPDATE cache SET json = 'x' WHERE id IN ('PAY-142', 'board')";
+    let sql = "UPDATE cache SET json = 'x' WHERE id IN ('10142', 'board')";
     let other = Connection::open(database(&t.dir)).expect("open");
     other.execute(sql, []).expect("damage");
 

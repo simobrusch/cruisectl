@@ -1,7 +1,8 @@
 //! What the engine tells the user.
 
 use crate::domain::{Sprint, StoryKey};
-use crate::ports::PortError;
+use crate::ports::{PortError, Refusal};
+use crate::protocol::ActionOutcome;
 
 pub const OFFLINE: &str = "You're offline. Nothing was changed.";
 pub const NOTHING_TO_UNDO: &str = "Nothing to undo.";
@@ -10,6 +11,7 @@ pub const NOT_SENT: &str = "This wasn't sent to Jira.";
 pub const OVERTAKEN: &str = "Someone else moved a story in the meantime.";
 pub const NO_STORY: &str = "No story was chosen.";
 pub const OLD_PLACES: &str = "where they were";
+pub const NO_DATA: &str = "Jira sent no data. Sync again.";
 pub const OTHER_PLACE: &str = "another place";
 
 const MAX_CHARS: usize = 300;
@@ -118,6 +120,49 @@ pub fn unclear(target: &str, error: Option<&PortError>, in_part: bool, checked: 
 /// Only an undo has several steps.
 pub fn partly_undone(why: &str) -> String {
     format!("Only partly undone. {why}")
+}
+
+/// Stories that were refused for the same reason are named together.
+pub fn refused(stories: &[Refusal]) -> String {
+    let mut reasons: Vec<(&str, Vec<String>)> = Vec::new();
+    for story in stories {
+        let key = story.key.to_string();
+        match reasons.iter_mut().find(|(why, _)| *why == story.why) {
+            Some((_, keys)) => keys.push(key),
+            None => reasons.push((&story.why, vec![key])),
+        }
+    }
+    let lines = reasons.iter().map(|(why, keys)| match keys.as_slice() {
+        [key] if why.split(' ').next() == Some(key) => (*why).to_string(),
+        _ => format!("{}: {why}", keys.join(", ")),
+    });
+    lines.collect::<Vec<_>>().join(" ")
+}
+
+pub fn which_way(key: &StoryKey, place: &str) -> String {
+    one_line(&format!("Which way should {key} go to {place}?"))
+}
+
+/// For an undo that Jira has a question about.
+pub fn undo_in_jira(error: &PortError, key: &StoryKey, place: &str) -> String {
+    let why = format!("{error} An undo can't ask you for that, so move {key} to {place} in Jira.");
+    one_line(&unchanged(&why))
+}
+
+/// How an outcome reads in the log.
+pub fn result(outcome: &ActionOutcome) -> String {
+    match outcome {
+        ActionOutcome::Failed(why) => why.clone(),
+        ActionOutcome::Choose { options, .. } => {
+            let error = PortError::Choose(options.clone());
+            one_line(&unchanged(&error.to_string()))
+        }
+        ActionOutcome::NeedsFields(fields) => {
+            let error = PortError::NeedsFields(fields.clone());
+            one_line(&unchanged(&error.to_string()))
+        }
+        ActionOutcome::Done(_) | ActionOutcome::NeedsConfirmation(_) => "ok".into(),
+    }
 }
 
 pub fn sprint_name(id: Option<u64>, sprints: &[Sprint]) -> String {

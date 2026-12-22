@@ -4,6 +4,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::*;
+use crate::domain::samples::{columns, status};
 
 pub fn at(second: i64) -> Timestamp {
     Timestamp::from_second(second).expect("valid timestamp")
@@ -46,7 +47,7 @@ pub fn snapshot() -> Snapshot {
         demo: true,
         me: alex(),
         sprints: Vec::new(),
-        columns: vec!["To Do".into(), "In Progress".into(), "Done".into()],
+        columns: columns(&["To Do", "In Progress", "Done"]),
         stories: Vec::new(),
         prs: Vec::new(),
         runs: Vec::new(),
@@ -61,10 +62,12 @@ pub fn snapshot() -> Snapshot {
 /// An unstarted story of Alex.
 pub fn story(name: &str) -> Story {
     Story {
+        id: IssueId(format!("id of {name}")),
         key: key(name),
         title: "Pay by card".into(),
         kind: "Story".into(),
-        column: "To Do".into(),
+        status: status("To Do"),
+        epic: None,
         assignee: Some(alex()),
         points: Some(3.0),
         sprint: None,
@@ -78,7 +81,7 @@ pub fn story(name: &str) -> Story {
 
 pub fn started(name: &str) -> Story {
     Story {
-        column: "In Progress".into(),
+        status: status("In Progress"),
         ..story(name)
     }
 }

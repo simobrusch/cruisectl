@@ -60,7 +60,7 @@ fn a_single_item_needs_you() {
 
     data.stories[0].readiness = Readiness::Unclear("no criteria".into());
     data.stories.truncate(1);
-    data.stories[0].column = data.columns[0].clone();
+    data.stories[0].status = status("To Do");
     data.stories[0].assignee = Some(data.me.clone());
     data.stories[0].sprint = Some(data.sprints[0].id);
     assert!(header(data).contains("1 needs you"));

@@ -3,12 +3,15 @@
 mod actions;
 mod dropped;
 mod fake;
+mod last;
 mod log;
+mod news;
 mod order;
 mod overtaken;
 mod partly;
 mod races;
 mod random;
+mod shape;
 mod steps;
 mod stop;
 mod sync;
@@ -27,7 +30,11 @@ use uuid::Uuid;
 
 use self::fake::Fake;
 use super::Engine;
-use crate::domain::{Action, Snapshot, StoryKey};
+use crate::domain::samples::status;
+use crate::domain::{Action, IssueId, Snapshot, Status, Story, StoryKey};
+use crate::engine::board::Step;
+use crate::engine::call::Call;
+use crate::ports::{PortError, StatusMove};
 use crate::protocol::ActionOutcome::{self, Done, Failed, NeedsConfirmation};
 use crate::store::Store;
 
@@ -97,10 +104,20 @@ impl Setup {
         task
     }
 
-    fn column(&self, name: &str) -> String {
+    fn story(&self, name: &str) -> Story {
         let now = self.now();
         let story = now.stories.iter().find(|story| story.key == key(name));
-        story.expect("story is on the board").column.clone()
+        story.expect("story is on the board").clone()
+    }
+
+    fn column(&self, name: &str) -> String {
+        let now = self.now();
+        let column = now.column_of(&self.story(name)).expect("on a column");
+        now.columns[column].name.clone()
+    }
+
+    fn status(&self, name: &str) -> String {
+        self.story(name).status.name
     }
 
     fn pending(&self) -> Vec<String> {
@@ -114,8 +131,7 @@ impl Setup {
 
     /// The same as Jira has them.
     async fn ranked_in_jira(&self, sprint: Option<u64>) -> Vec<String> {
-        let data = self.fake.world.jira.fetch().await.expect("fetch");
-        ranked(data.stories, sprint)
+        ranked(self.fake.stories().await, sprint)
     }
 
     fn fetches(&self) -> usize {
@@ -132,23 +148,35 @@ impl Setup {
 
     /// Someone else changes sprint or rank in Jira.
     async fn elsewhere(&self, action: Action) {
-        let jira = &self.fake.world.jira;
-        match action {
-            Action::Rank { key, before } => jira.rank(&key, before.as_ref()).await,
-            Action::SetSprint { keys, sprint } => jira.set_sprint(&keys, sprint).await,
+        let stories = self.fake.stories().await;
+        let step = match action {
+            Action::Rank { key, before } => Step::rank(&stories, key, before),
+            Action::SetSprint { keys, sprint } => Step::sprint(&stories, keys, sprint),
             other => panic!("{other:?}"),
-        }
-        .expect("change");
+        };
+        let call = Call::of(&step, &stories).expect("known stories");
+        call.send(&*self.fake.world.jira).await.expect("change");
     }
 
     /// Someone else moves the story in Jira.
     async fn moved_elsewhere(&self, name: &str, from: &str, to: &str) {
-        let jira = &self.fake.world.jira;
-        jira.move_story(&key(name), from, to).await.expect("move");
+        self.try_elsewhere(name, from, to).await.expect("move");
+    }
+
+    async fn try_elsewhere(&self, name: &str, from: &str, to: &str) -> Result<Status, PortError> {
+        let change = StatusMove {
+            id: issue(name),
+            key: key(name),
+            expected: status(from).id,
+            to: vec![status(to).id],
+            via: None,
+            fields: Vec::new(),
+        };
+        self.fake.world.jira.move_story(&change).await
     }
 }
 
-fn ranked(mut stories: Vec<crate::domain::Story>, sprint: Option<u64>) -> Vec<String> {
+fn ranked(mut stories: Vec<Story>, sprint: Option<u64>) -> Vec<String> {
     stories.retain(|story| story.sprint == sprint);
     stories.sort_by_key(|story| story.rank);
     stories.into_iter().map(|story| story.key.0).collect()
@@ -163,11 +191,14 @@ fn key(name: &str) -> StoryKey {
     StoryKey(name.into())
 }
 
+/// The ID that the demo gives this story.
+fn issue(name: &str) -> IssueId {
+    IssueId(name.replace("PAY-", "10"))
+}
+
+/// Into the column whose first status has the same name.
 fn move_to(name: &str, column: &str) -> Action {
-    Action::MoveStory {
-        key: key(name),
-        to: column.into(),
-    }
+    Action::move_story(key(name), status(column).id)
 }
 
 fn rank(name: &str, before: Option<&str>) -> Action {

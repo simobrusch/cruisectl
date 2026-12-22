@@ -55,10 +55,7 @@ async fn every_action_writes_one_entry() {
 async fn a_refused_undo_names_the_story() {
     let t = synced_engine().await;
     t.act(set_sprint(&["PAY-160"], Some(43))).await;
-    let jira = &t.fake.world.jira;
-    jira.set_sprint(&[key("PAY-160")], None)
-        .await
-        .expect("sprint");
+    t.elsewhere(set_sprint(&["PAY-160"], None)).await;
     t.engine.sync().await;
 
     t.undo().await;

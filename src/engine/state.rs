@@ -1,6 +1,7 @@
 //! Everything the engine knows, and the snapshots of it.
 
 use std::collections::{BTreeMap, HashMap};
+use std::mem;
 
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -8,12 +9,13 @@ use uuid::Uuid;
 use super::board::Step;
 use super::change::Change;
 use super::order::Orders;
+use super::recent::Recent;
 use super::stop::Stop;
-use super::text::{Label, one_line};
+use super::text::{Label, NO_DATA, one_line};
 use super::undo::Undo;
 use super::wish::Wish;
 use crate::domain::{Actor, LogEntry, Person, Session, SessionState, Snapshot, Story};
-use crate::ports::{GitHubData, JiraData, PortError};
+use crate::ports::{Ask, Fetched, GitHubData, JiraData, PortError};
 use crate::store::{Loaded, Meta, Store, StoreError};
 
 /// How many log entries a snapshot holds.
@@ -38,6 +40,11 @@ pub struct State {
     demo: bool,
     /// What Jira is known to have, without the unfinished changes.
     pub board: JiraData,
+    /// The last data of a fetch exactly as it came. `board` can differ from it
+    /// where a fetch overlapped with our own changes.
+    fetched: Option<JiraData>,
+    /// Whether Jira may have sent an answer that is not in `fetched`.
+    lacks_answer: bool,
     /// When Jira last answered a sync.
     synced_at: Option<Timestamp>,
     github: GitHubData,
@@ -50,6 +57,7 @@ pub struct State {
     /// Moves that Jira took since the last sync with it began.
     pub settled: Vec<Step>,
     pub orders: Orders,
+    pub recent: Recent,
     pub stop: Stop,
     pub undo: HashMap<Uuid, Vec<Undo>>,
     /// Set by an offline error, until Jira answers a sync again.
@@ -79,6 +87,8 @@ impl State {
                 columns: Vec::new(),
                 stories: Vec::new(),
             },
+            fetched: None,
+            lacks_answer: true,
             synced_at: None,
             github: GitHubData {
                 prs: Vec::new(),
@@ -90,6 +100,7 @@ impl State {
             wishes: Vec::new(),
             settled: Vec::new(),
             orders: Orders::default(),
+            recent: Recent::default(),
             stop: Stop::default(),
             undo: HashMap::new(),
             offline: false,
@@ -221,9 +232,31 @@ impl State {
         self.note_saved(Source::SavedLog, "the action log", saved);
     }
 
+    /// What the next fetch has to ask for. Until its answer is taken, it
+    /// counts as lost: nobody may be there to take it.
+    pub fn next_ask(&mut self) -> Ask {
+        let whole = mem::replace(&mut self.lacks_answer, true);
+        if whole {
+            // "Nothing changed" would not be about this data.
+            self.fetched = None;
+        }
+        Ask {
+            changed: self.recent.ids(),
+            whole,
+        }
+    }
+
     /// Takes the answer of a sync that began when `settled` was emptied.
-    pub fn take_jira(&mut self, answer: Result<JiraData, PortError>) {
-        if let Some(mut board) = self.accept(Source::Jira, answer) {
+    pub fn take_jira(&mut self, answer: Result<Fetched, PortError>) {
+        let answer = answer.and_then(|fetched| {
+            let data = fetched.data.or_else(|| self.fetched.take());
+            let data = data.ok_or_else(|| PortError::Other(NO_DATA.into()))?;
+            Ok((data, fetched.problems))
+        });
+        if let Some((mut board, problems)) = self.accept(Source::Jira, answer) {
+            self.add_problems(Source::Jira, problems);
+            self.fetched = Some(board.clone());
+            self.lacks_answer = false;
             for step in &self.settled {
                 step.apply_again(&mut board.stories);
             }

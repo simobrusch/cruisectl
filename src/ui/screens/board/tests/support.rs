@@ -7,7 +7,10 @@ use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 
 use crate::demo;
-use crate::domain::{Action, Comment, Person, Pr, Readiness, Snapshot, Sprint, Story, StoryKey};
+use crate::domain::{
+    Action, Comment, IssueId, Person, Pr, Readiness, Snapshot, Sprint, Story, StoryKey, samples,
+};
+use crate::ports::Ask;
 use crate::protocol::{ActionOutcome, PROTOCOL, ToEngine, ToUi};
 use crate::ui::ScreenId;
 use crate::ui::app::{App, Effect};
@@ -32,7 +35,8 @@ fn wait<T>(future: impl Future<Output = T>) -> T {
 /// The demo sprint, synced 20 seconds ago.
 pub fn demo_sprint() -> Snapshot {
     let ports = demo::ports(now());
-    let jira = wait(ports.jira.fetch()).expect("demo Jira answers");
+    let jira = wait(ports.jira.fetch(&Ask::everything())).expect("demo Jira answers");
+    let jira = jira.data.expect("data");
     let github = wait(ports.github.fetch()).expect("demo GitHub answers");
     Snapshot {
         me: jira.me,
@@ -111,7 +115,7 @@ pub fn sprint(columns: &[&str], cards: &[(&str, &str)]) -> Snapshot {
             ends: None,
             active: true,
         }],
-        columns: columns.iter().map(ToString::to_string).collect(),
+        columns: samples::columns(columns),
         stories: (1..).zip(cards).map(story).collect(),
         synced_at: Some(now()),
         ..nothing()
@@ -127,10 +131,12 @@ pub fn tall_sprint(count: usize) -> Snapshot {
 
 pub fn story(name: &str, column: &str) -> Story {
     Story {
+        id: IssueId(format!("id of {name}")),
         key: key(name),
         title: format!("Title of {name}"),
         kind: "Story".into(),
-        column: column.into(),
+        status: samples::status(column),
+        epic: None,
         assignee: Some(person("Alex")),
         points: Some(3.0),
         sprint: Some(SPRINT),
@@ -172,7 +178,7 @@ pub fn with(snapshot: Snapshot, name: &str, change: impl Fn(Story) -> Story) -> 
 /// The snapshot as the engine sends it when a story is on its way.
 pub fn moved(snapshot: Snapshot, name: &str, to: &str) -> Snapshot {
     let snapshot = with(snapshot, name, |story| Story {
-        column: to.into(),
+        status: samples::status(to),
         ..story
     });
     Snapshot {
@@ -192,10 +198,7 @@ pub fn without(snapshot: Snapshot, name: &str) -> Snapshot {
 pub fn move_to(id: u64, name: &str, to: &str, confirmed: bool) -> Effect {
     Effect::Send(ToEngine::Act {
         id,
-        action: Action::MoveStory {
-            key: key(name),
-            to: to.into(),
-        },
+        action: Action::move_story(key(name), samples::status(to).id),
         confirmed,
     })
 }

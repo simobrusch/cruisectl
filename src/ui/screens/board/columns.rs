@@ -1,15 +1,15 @@
 //! Which card is in which column.
 
-use crate::domain::{Snapshot, Story, StoryKey};
+use crate::domain::{Snapshot, StatusId, Story, StoryKey};
 use crate::ui::text::clean;
 
-/// For stories whose column the board does not have.
+/// For stories with a status that no column has.
 const OTHER: &str = "Other";
 
 pub(super) struct Column<'a> {
     pub name: &'a str,
-    /// Whether Jira knows it, so that cards can be moved into it.
-    is_real: bool,
+    /// The status that cards get here; `None` if none can be moved into it.
+    pub target: Option<&'a StatusId>,
     /// The cards that match the filter, by rank.
     pub cards: Vec<&'a Story>,
     /// The number of cards without the filter.
@@ -27,9 +27,9 @@ impl<'a> Board<'a> {
         stories.sort_by_key(|story| (story.rank, &story.key));
 
         let filter = filter.to_lowercase();
-        let column = |name, is_real, stories: Vec<&'a Story>| Column {
+        let column = |name, target, stories: Vec<&'a Story>| Column {
             name,
-            is_real,
+            target,
             total: stories.len(),
             cards: stories
                 .into_iter()
@@ -37,14 +37,14 @@ impl<'a> Board<'a> {
                 .collect(),
         };
         let mut columns: Vec<Column> = Vec::new();
-        for name in &s.columns {
-            // Of two columns with the same name the first gets the cards.
-            let (inside, rest) = stories.into_iter().partition(|story| story.column == *name);
-            columns.push(column(name, true, inside));
+        for (index, known) in s.columns.iter().enumerate() {
+            let is_inside = |story: &&Story| s.column_of(story) == Some(index);
+            let (inside, rest) = stories.into_iter().partition(is_inside);
+            columns.push(column(&known.name, known.statuses.first(), inside));
             stories = rest;
         }
         if !stories.is_empty() {
-            columns.push(column(OTHER, false, stories));
+            columns.push(column(OTHER, None, stories));
         }
         Self { columns }
     }
@@ -61,18 +61,18 @@ impl<'a> Board<'a> {
         })
     }
 
-    /// The column to the left that cards can be moved into.
+    /// The nearest column to the left that cards can be moved into.
     pub fn before(&self, column: usize) -> Option<usize> {
-        column.checked_sub(1).filter(|index| self.is_real(*index))
+        (0..column).rev().find(|index| self.is_open(*index))
     }
 
-    /// The column to the right that cards can be moved into.
+    /// The nearest column to the right that cards can be moved into.
     pub fn after(&self, column: usize) -> Option<usize> {
-        Some(column + 1).filter(|index| self.is_real(*index))
+        (column + 1..self.columns.len()).find(|index| self.is_open(*index))
     }
 
-    fn is_real(&self, index: usize) -> bool {
-        self.columns.get(index).is_some_and(|column| column.is_real)
+    fn is_open(&self, index: usize) -> bool {
+        self.columns[index].target.is_some()
     }
 }
 

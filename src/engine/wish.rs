@@ -1,6 +1,7 @@
 //! Changes that wait until Jira has answered another change of the same story.
 //!
-//! Jira never gets two changes of a story at the same time. The board shows a
+//! Jira never gets two changes of a story at the same time, nor two that need
+//! each other's result: see [`State::has_to_wait`]. The board shows a
 //! waiting change at once. Actions name absolute places, so a newer one of the
 //! same kind replaces the one that waits. If the change before was not
 //! confirmed, all that builds on it is dropped.
@@ -13,7 +14,7 @@ use uuid::Uuid;
 use super::board::Step;
 use super::change::{Asked, Change};
 use super::state::State;
-use super::text;
+use super::text::{self, Label};
 use super::undo::Undo;
 use crate::domain::{Action, StoryKey};
 use crate::protocol::ActionOutcome;
@@ -26,8 +27,8 @@ pub enum Turn {
 }
 
 pub struct Wish {
-    /// How the board should look after it. An undo has no steps yet: until its
-    /// turn, the board just does not show the change that it undoes.
+    /// How the board should look after it. An undo of an unfinished change has
+    /// no steps yet: the board just does not show that change.
     pub change: Change,
     pub action: Action,
     pub asked: Asked,
@@ -110,6 +111,7 @@ impl State {
     pub fn wait(&mut self, change: Change, action: Action, asked: Asked) -> u64 {
         let id = change.id;
         let mut wish = Wish::new(change, action, asked);
+        wish.undo = self.undo_of(&wish.change);
         // Only the last one: those after it build on it.
         let shares = |old: &Wish| overlap(&old.change.keys, &wish.change.keys);
         let last = self.wishes.iter().rposition(shares);
@@ -149,22 +151,29 @@ impl State {
         }
     }
 
-    /// The first one without an unfinished or older change of its stories.
+    /// The first one without an unfinished or older change that it waits for. An
+    /// undo goes first: later changes would hide the place that it starts from.
     fn next_ready(&self) -> Option<usize> {
-        (0..self.wishes.len()).find(|at| {
-            let keys = &self.wishes[*at].change.keys;
+        let is_undo = |at: &usize| self.wishes[*at].undo.is_some();
+        let (undos, others): (Vec<usize>, Vec<usize>) = (0..self.wishes.len()).partition(is_undo);
+        undos.into_iter().chain(others).find(|at| {
+            let wish = &self.wishes[*at];
+            let keys = &wish.change.keys;
             let mut running = self.changes.iter();
             let mut older = self.wishes[..*at].iter();
+            let older_places = if is_undo(at) { 0 } else { *at };
             !running.any(|change| overlap(&change.keys, keys))
                 && !older.any(|wish| overlap(&wish.change.keys, keys))
+                && !self.has_to_wait(&self.steps_from_now(wish), older_places)
         })
     }
 
     /// Drops all that waits for one of these stories, and what builds on that.
+    /// An undo that knows its way back does not need what failed.
     pub fn drop_after(&mut self, keys: &[StoryKey]) {
         let mut keys = keys.to_vec();
         let builds_on = self.wishes.extract_if(.., |wish| {
-            let builds_on = overlap(&wish.change.keys, &keys);
+            let builds_on = wish.undo.is_none() && overlap(&wish.change.keys, &keys);
             if builds_on {
                 keys.extend(wish.change.keys.iter().cloned());
             }
@@ -212,11 +221,25 @@ impl State {
         end_all(mem::take(&mut self.wishes), text::not_sent);
     }
 
+    /// The way back for an undo of a finished change.
+    fn undo_of(&self, change: &Change) -> Option<Undo> {
+        let list = self.undo.get(&change.client?)?;
+        list.iter()
+            .find(|undo| Some(undo.id) == change.undoes)
+            .cloned()
+    }
+
     /// Gives a waiting undo its way back, once the change before it is done.
+    /// Jira may have refused some of the stories.
     pub fn hand_to_undo(&mut self, undo: &Undo) {
+        let way = undo.back.way_back(&self.board);
+        let steps = way.map(|way| way.steps).unwrap_or_default();
         for wish in &mut self.wishes {
             if wish.change.undoes == Some(undo.id) {
                 wish.undo = Some(undo.clone());
+                wish.change.keys = undo.back.keys();
+                wish.change.label = Label::refused_undo(&wish.change.keys);
+                wish.change.steps = steps.clone().into();
             }
         }
     }

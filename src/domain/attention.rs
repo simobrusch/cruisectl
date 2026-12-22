@@ -248,17 +248,18 @@ fn is_mine(s: &Index, story: &Story) -> bool {
     story.assignee.as_ref().is_some_and(|a| a.id == s.me.id)
 }
 
-/// Whether nobody has begun with the story, so that it is in the first column.
+/// Whether nobody has begun with the story, so that it is in the first column
+/// with a status.
 pub fn is_unstarted(s: &Snapshot, story: &Story) -> bool {
     // Without columns no story is started.
-    s.columns
-        .first()
-        .is_none_or(|first| *first == story.column && !is_done(s, story))
+    s.first_column()
+        .is_none_or(|first| s.column_of(story) == Some(first) && !is_done(s, story))
 }
 
-/// Whether the story is in the last column.
+/// Whether the story is in the last column with a status.
 pub fn is_done(s: &Snapshot, story: &Story) -> bool {
-    s.columns.last() == Some(&story.column)
+    s.done_column()
+        .is_some_and(|done| s.column_of(story) == Some(done))
 }
 
 /// A pull request is shown as its story, if the snapshot has that story. My own

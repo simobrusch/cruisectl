@@ -13,6 +13,7 @@ mod run;
 mod run_index;
 mod session;
 mod snapshot;
+mod spot;
 mod story;
 
 #[cfg(test)]
@@ -20,7 +21,7 @@ mod fixtures;
 #[cfg(test)]
 pub(crate) mod samples;
 
-pub use action::{Action, confirmation, sprint_question};
+pub use action::{Action, Choice, FieldAnswer, FieldAsk, confirmation, sprint_question};
 pub use attention::{
     ItemRef, WorkItem, WorkList, is_done, is_mergeable, is_unstarted, newest_sessions, work_list,
 };
@@ -28,5 +29,6 @@ pub use pr::{FileChange, Pr, PrId, Review, Verdict};
 pub use run::{Job, Run, RunState};
 pub use run_index::RunIndex;
 pub use session::{Session, SessionState};
-pub use snapshot::{Actor, LogEntry, Snapshot, Sprint};
-pub use story::{Comment, Person, Readiness, Story, StoryKey};
+pub use snapshot::{Actor, Column, LogEntry, Snapshot, Sprint};
+pub use spot::{Spot, ranked};
+pub use story::{Comment, IssueId, Person, Readiness, Status, StatusId, Story, StoryKey};

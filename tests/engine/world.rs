@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::{Output, Stdio};
 use std::time::{Duration, Instant};
 
-use cruisectl::domain::{Action, Snapshot, StoryKey};
+use cruisectl::domain::{Action, Snapshot, StatusId, StoryKey};
 use cruisectl::paths::{Folders, Paths, Profile};
 use cruisectl::protocol::{ActionOutcome, ToEngine, ToUi};
 use cruisectl::ui::client::{Client, ClientError, connect_or_start};
@@ -237,13 +237,11 @@ pub async fn says_bye(client: &mut Client) -> bool {
 }
 
 pub fn move_story(key: &str, to: &str) -> Action {
-    Action::MoveStory {
-        key: StoryKey(key.into()),
-        to: to.into(),
-    }
+    let id = to.to_lowercase().replace(' ', "-");
+    Action::move_story(StoryKey(key.into()), StatusId(id))
 }
 
 pub fn column<'a>(snapshot: &'a Snapshot, key: &str) -> Option<&'a str> {
     let story = snapshot.stories.iter().find(|story| story.key.0 == key)?;
-    Some(&story.column)
+    Some(&story.status.name)
 }

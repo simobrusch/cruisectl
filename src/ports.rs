@@ -5,16 +5,100 @@ use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use jiff::Timestamp;
 
-use crate::domain::{Person, Pr, Run, Session, Sprint, Story, StoryKey};
+use crate::domain::{
+    Choice, Column, FieldAnswer, FieldAsk, IssueId, Person, Pr, Run, Session, Spot, Sprint, Status,
+    StatusId, Story, StoryKey,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct JiraData {
     pub me: Person,
     pub sprints: Vec<Sprint>,
     /// Board columns from left to right.
-    pub columns: Vec<String>,
+    pub columns: Vec<Column>,
     pub stories: Vec<Story>,
+}
+
+/// What a fetch has to look at.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Ask {
+    /// Stories that we changed a moment ago. Jira's lists can lag behind, so
+    /// these have to be read in another way.
+    pub changed: Vec<IssueId>,
+    /// The caller does not have the last answer, so it needs all data.
+    pub whole: bool,
+}
+
+impl Ask {
+    pub fn everything() -> Self {
+        Self {
+            changed: Vec::new(),
+            whole: true,
+        }
+    }
+}
+
+/// The answer to a fetch.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fetched {
+    /// `None` if nothing changed since the last answer, which also goes for
+    /// the stories that the caller named. Only allowed without [`Ask::whole`].
+    pub data: Option<JiraData>,
+    /// Names parts that are missing or old.
+    pub problems: Vec<String>,
+}
+
+/// A story that goes into another status.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatusMove {
+    pub id: IssueId,
+    pub key: StoryKey,
+    pub expected: StatusId,
+    /// All statuses of the target column; for an undo only the old one.
+    pub to: Vec<StatusId>,
+    pub via: Option<String>,
+    pub fields: Vec<FieldAnswer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    Before(StoryKey),
+    After(StoryKey),
+}
+
+/// A story that gets another place in its sprint or in the backlog.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RankMove {
+    pub id: IssueId,
+    pub key: StoryKey,
+    pub place: Place,
+    /// Where the story should still be, compared with [`Spot::is_same_place`]:
+    /// one of its neighbors may have moved.
+    pub expected: Spot,
+}
+
+/// Stories that go into a sprint, or into the backlog when `to` is `None`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SprintMove {
+    pub stories: Vec<Moving>,
+    pub to: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Moving {
+    pub id: IssueId,
+    pub key: StoryKey,
+    /// The sprint it should still be in; `None` for the backlog.
+    pub expected: Option<u64>,
+}
+
+/// A story that did not move although others did, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub key: StoryKey,
+    pub why: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,19 +109,29 @@ pub struct GitHubData {
 
 #[async_trait]
 pub trait Jira: Send + Sync {
-    async fn fetch(&self) -> Result<JiraData, PortError>;
+    async fn fetch(&self, ask: &Ask) -> Result<Fetched, PortError>;
 
-    /// Moves the story, if it is still in the column `from`.
-    async fn move_story(&self, key: &StoryKey, from: &str, to: &str) -> Result<(), PortError>;
-
-    /// Puts the story before another one, or last when `before` is `None`.
-    async fn rank(&self, key: &StoryKey, before: Option<&StoryKey>) -> Result<(), PortError>;
-
-    /// Moves the stories into a sprint, or into the backlog when `sprint` is `None`.
+    /// Moves the story and returns the status it has now.
     ///
-    /// This is not all or nothing: after any error, some of several stories
-    /// may have moved.
-    async fn set_sprint(&self, keys: &[StoryKey], sprint: Option<u64>) -> Result<(), PortError>;
+    /// The expected status is checked first. Any other one is
+    /// [`PortError::Changed`], even if it is a target status: then someone else
+    /// moved the story, and an undo of ours must not take that back. A story
+    /// that is expected in one of the target statuses stays there.
+    async fn move_story(&self, change: &StatusMove) -> Result<Status, PortError>;
+
+    /// Puts the story before or after another one of the same list. It is
+    /// [`PortError::Changed`] if the story is no longer where it is expected.
+    async fn rank(&self, change: &RankMove) -> Result<(), PortError>;
+
+    /// Puts the stories at the end of the sprint or the backlog, in the given
+    /// order. If Jira puts them elsewhere, the adapter has to rank them.
+    ///
+    /// Returns the stories that Jira refused, and those that are not in the
+    /// expected sprint; the others moved.
+    ///
+    /// An error means that nothing moved, or that it is unknown what did:
+    /// some of several stories may have moved.
+    async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, PortError>;
 }
 
 #[async_trait]
@@ -61,8 +155,46 @@ pub enum PortError {
     Changed {
         now: String,
     },
+    /// The service wants no requests before this time.
+    Busy {
+        until: Timestamp,
+    },
+    Login(LoginProblem),
+    /// There are several ways to make the change, and the user has to pick one.
+    Choose(Vec<Choice>),
+    /// The change needs these fields.
+    NeedsFields(Vec<FieldAsk>),
     /// Anything else. It is unknown whether the change was made.
     Other(String),
+}
+
+/// Why a service does not let us in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoginProblem {
+    Rejected,
+    MissingScope,
+    Blocked,
+    NoLicense,
+}
+
+impl fmt::Display for LoginProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Rejected => {
+                "The login was rejected. The token may be wrong or expired. \
+                 Create a new one and log in again."
+            }
+            Self::MissingScope => {
+                "The token doesn't allow this. Create one with more permissions and log in again."
+            }
+            Self::Blocked => {
+                "The login is blocked. Log in once with your browser, then sync again."
+            }
+            Self::NoLicense => {
+                "Your account has no access to this service. Ask an administrator for it."
+            }
+        })
+    }
 }
 
 impl fmt::Display for PortError {
@@ -73,6 +205,19 @@ impl fmt::Display for PortError {
             Self::Refused(text) | Self::Other(text) => f.write_str(text),
             Self::Changed { now } => {
                 write!(f, "It changed in the meantime. It is now in {now}.")
+            }
+            Self::Busy { until } => {
+                let until = until.strftime("%H:%M");
+                write!(f, "Too many requests. Try again after {until} UTC.")
+            }
+            Self::Login(problem) => problem.fmt(f),
+            Self::Choose(options) => {
+                let options: Vec<&str> = options.iter().map(|x| x.label.as_str()).collect();
+                write!(f, "Jira knows several ways: {}.", options.join(", "))
+            }
+            Self::NeedsFields(fields) => {
+                let names: Vec<&str> = fields.iter().map(|x| x.name.as_str()).collect();
+                write!(f, "Jira needs more for this: {}.", names.join(", "))
             }
         }
     }
@@ -107,19 +252,19 @@ impl NotConnected {
 
 #[async_trait]
 impl Jira for NotConnected {
-    async fn fetch(&self) -> Result<JiraData, PortError> {
+    async fn fetch(&self, _: &Ask) -> Result<Fetched, PortError> {
         Self::refuse("Jira")
     }
 
-    async fn move_story(&self, _: &StoryKey, _: &str, _: &str) -> Result<(), PortError> {
+    async fn move_story(&self, _: &StatusMove) -> Result<Status, PortError> {
         Self::refuse("Jira")
     }
 
-    async fn rank(&self, _: &StoryKey, _: Option<&StoryKey>) -> Result<(), PortError> {
+    async fn rank(&self, _: &RankMove) -> Result<(), PortError> {
         Self::refuse("Jira")
     }
 
-    async fn set_sprint(&self, _: &[StoryKey], _: Option<u64>) -> Result<(), PortError> {
+    async fn set_sprint(&self, _: &SprintMove) -> Result<Vec<Refusal>, PortError> {
         Self::refuse("Jira")
     }
 }
@@ -139,52 +284,4 @@ impl Agents for NotConnected {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::domain::StoryKey;
-
-    #[tokio::test]
-    async fn nothing_is_connected() {
-        let ports = not_connected();
-        let key = StoryKey("PAY-1".into());
-        let jira = Err(PortError::NotConnected("Jira"));
-
-        assert_eq!(ports.jira.fetch().await.map(|_| ()), jira);
-        assert_eq!(ports.jira.move_story(&key, "To Do", "Done").await, jira);
-        assert_eq!(ports.jira.rank(&key, None).await, jira);
-        assert_eq!(ports.jira.set_sprint(&[], None).await, jira);
-        assert_eq!(
-            ports.github.fetch().await.map(|_| ()),
-            Err(PortError::NotConnected("GitHub"))
-        );
-        assert_eq!(
-            ports.agents.sessions().await.map(|_| ()),
-            Err(PortError::NotConnected("any agent"))
-        );
-    }
-
-    #[test]
-    fn errors_read_as_plain_english() {
-        let cases = [
-            (
-                PortError::NotConnected("Jira"),
-                "No connection to Jira yet.",
-            ),
-            (
-                PortError::NotConnected("any agent"),
-                "No connection to any agent yet.",
-            ),
-            (PortError::Offline, "You're offline."),
-            (PortError::Refused("Not allowed.".into()), "Not allowed."),
-            (
-                PortError::Changed { now: "Done".into() },
-                "It changed in the meantime. It is now in Done.",
-            ),
-            (PortError::Other("Jira is slow.".into()), "Jira is slow."),
-        ];
-
-        for (error, text) in cases {
-            assert_eq!(error.to_string(), text);
-        }
-    }
-}
+mod tests;

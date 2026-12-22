@@ -5,7 +5,7 @@ use rusqlite::{ErrorCode, OptionalExtension, Rows, types::ValueRef};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::{Store, StoreError};
-use crate::domain::{Person, Pr, Run, Session, Sprint, Story};
+use crate::domain::{Column, Person, Pr, Run, Session, Sprint, Story};
 
 /// A type that can be saved in the cache.
 ///
@@ -34,7 +34,7 @@ macro_rules! cached {
     };
 }
 
-cached!(Story, "story", key, ["saved story", "saved stories"]);
+cached!(Story, "story", id, ["saved story", "saved stories"]);
 cached!(Pr, "pr", id, ["saved pull request", "saved pull requests"]);
 cached!(
     Run,
@@ -103,7 +103,7 @@ fn insert_error<T: Cached>(error: rusqlite::Error, id: String) -> StoreError {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Meta {
     /// Board columns from left to right.
-    pub columns: Vec<String>,
+    pub columns: Vec<Column>,
     pub me: Person,
     pub synced_at: Option<Timestamp>,
 }

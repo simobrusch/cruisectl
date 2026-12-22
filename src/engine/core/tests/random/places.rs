@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use crate::domain::{Story, StoryKey};
 use crate::engine::board::Step;
 
-/// The columns and sprints of each story since its last change began.
+/// The statuses and sprints of each story since its last change began.
 #[derive(Default)]
 pub struct Places(HashMap<StoryKey, Vec<(String, Option<u64>)>>);
 
@@ -17,7 +17,7 @@ impl Places {
     pub fn note(&mut self, shown: &[Story]) {
         for story in shown {
             let seen = self.0.entry(story.key.clone()).or_default();
-            let place = (story.column.clone(), story.sprint);
+            let place = (story.status.name.clone(), story.sprint);
             if !seen.contains(&place) {
                 seen.push(place);
             }
@@ -33,8 +33,13 @@ impl Places {
         };
         match step {
             Step::Move { key, from, .. } => {
-                let known = self.0[key].iter().any(|place| place.0 == *from);
-                assert!(known, "{key} was never shown in {from}");
+                // A waiting move starts from the status that Jira picked, but the
+                // board only ever showed the first one of the column.
+                let is_picked = |shown: &str| shown == "Done" && from.name == "Released";
+                let known = self.0[key]
+                    .iter()
+                    .any(|place| place.0 == from.name || is_picked(&place.0));
+                assert!(known, "{key} was never shown in {}", from.name);
             }
             Step::Rank { key, from, .. } => in_sprint(key, *from),
             Step::Sprint { keys, from, .. } => {

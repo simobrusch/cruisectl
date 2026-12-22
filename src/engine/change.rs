@@ -5,13 +5,14 @@ use std::slice;
 
 use uuid::Uuid;
 
-use super::board::{Step, find};
+use super::board::{Step, Target, find};
 use super::ending::Failure;
 use super::state::State;
 use super::text::{self, Label};
 use super::undo::{Back, rank_place};
 use super::wish::Wish;
-use crate::domain::{Action, Story, StoryKey, confirmation, sprint_question};
+use crate::domain::{Action, Spot, Story, StoryKey, confirmation, sprint_question};
+use crate::ports;
 use crate::protocol::ActionOutcome;
 
 /// A change that Jira has not finished yet. The board shows it already.
@@ -21,11 +22,17 @@ pub struct Change {
     /// `None` once the client has left.
     pub client: Option<Uuid>,
     pub label: Label,
+    /// Where the stories go, such as `to Done`.
+    pub place: String,
     pub keys: Vec<StoryKey>,
     /// The steps that Jira has not taken yet.
     pub steps: VecDeque<Step>,
     /// The steps that Jira has taken.
     pub done: Vec<Step>,
+    /// Where the last call told Jira that its story is, if it was a rank.
+    pub sent_from: Option<Spot>,
+    /// The stories that Jira refused, while others moved.
+    pub refused: Vec<ports::Refusal>,
     /// Where the first of `steps` stands.
     pub progress: Progress,
     /// The way back; `None` for an undo, which is not undoable.
@@ -49,6 +56,14 @@ impl Change {
     pub fn is_answered(&self) -> bool {
         matches!(self.progress, Progress::Taken | Progress::Failed(_))
     }
+
+    pub fn is_on_its_way(&self) -> bool {
+        matches!(self.progress, Progress::OnItsWay)
+    }
+
+    pub fn refused_keys(&self) -> Vec<StoryKey> {
+        self.refused.iter().map(|story| story.key.clone()).collect()
+    }
 }
 
 /// Who asked for a change, and how.
@@ -64,7 +79,8 @@ pub struct Asked {
 /// What to do with a change that is fine.
 pub enum Plan {
     Start(Change),
-    /// Another change of the same story is not finished.
+    /// Another change is not finished: of the same story, or see
+    /// [`State::has_to_wait`].
     Wait(Change),
     /// It only took back what was not sent yet. The text is for the user.
     Nothing(String),
@@ -157,7 +173,9 @@ impl State {
         if !self.is_busy(keys) {
             let stories = &self.board.stories;
             let change = self.prepare(asked, action, stories)?;
-            return Ok(Plan::Start(self.admit(change, asked, stories)?));
+            if !self.has_to_wait(&change.steps, self.wishes.len()) {
+                return Ok(Plan::Start(self.admit(change, asked, stories)?));
+            }
         }
         // It builds on what the board shows, not on what Jira has.
         let shown = self.shown_stories();
@@ -196,7 +214,7 @@ impl State {
 
     fn moved_by_someone(&self, step: &Step, story: &Story) -> String {
         let place = match step {
-            Step::Move { .. } => story.column.clone(),
+            Step::Move { .. } => story.status.name.clone(),
             _ => text::sprint_name(story.sprint, &self.board.sprints),
         };
         text::moved_by_someone(&story.key, &place)
@@ -222,23 +240,38 @@ impl State {
             id: asked.id,
             client: asked.client,
             label,
+            place,
             keys: step.keys().to_vec(),
             steps: [step].into(),
             done: Vec::new(),
             progress: Progress::NotSent,
             back,
+            sent_from: None,
+            refused: Vec::new(),
             undoes: None,
         })
     }
 
     /// The call to Jira, and the place to name, such as `to Done`.
-    fn step(&self, action: &Action, stories: &[Story]) -> (Step, String) {
+    pub fn step(&self, action: &Action, stories: &[Story]) -> (Step, String) {
         match action.clone() {
-            Action::MoveStory { key, to } => {
+            Action::MoveStory {
+                key,
+                to,
+                via,
+                fields,
+            } => {
                 let story = find(stories, &key);
-                let from = story.map(|story| story.column.clone()).unwrap_or_default();
-                let place = format!("to {to}");
-                (Step::Move { key, from, to }, place)
+                let to = Target::column_with(to, &self.board.columns, stories);
+                let place = format!("to {}", to.name);
+                let step = Step::Move {
+                    from: story.map(|story| story.status.clone()).unwrap_or_default(),
+                    key,
+                    to,
+                    via,
+                    fields,
+                };
+                (step, place)
             }
             Action::Rank { key, before } => {
                 let step = Step::rank(stories, key, before);

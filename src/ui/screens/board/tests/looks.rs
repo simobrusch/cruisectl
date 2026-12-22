@@ -3,7 +3,7 @@
 use ratatui::style::Modifier;
 
 use super::support::*;
-use crate::domain::{Snapshot, Story};
+use crate::domain::{Snapshot, Story, samples};
 
 const SEVEN: [&str; 7] = [
     "Inbox",
@@ -17,13 +17,14 @@ const SEVEN: [&str; 7] = [
 
 fn seven_columns() -> Snapshot {
     let demo = demo_sprint();
-    let columns = SEVEN.map(String::from).to_vec();
+    let mut columns = samples::columns(&SEVEN);
+    columns[6] = samples::column("Done", &["Done", "Released"]);
     let stories = demo.stories.into_iter().map(|story| {
-        let column = match story.column.as_str() {
-            "To Do" => "Ready".into(),
-            _ => story.column.clone(),
+        let status = match story.status.name.as_str() {
+            "To Do" => samples::status("Ready"),
+            _ => story.status.clone(),
         };
-        Story { column, ..story }
+        Story { status, ..story }
     });
     Snapshot {
         columns,
@@ -39,7 +40,7 @@ fn busy_sprint() -> Snapshot {
     let more = (201..=212).map(|number| Story {
         key: key(&format!("PAY-{number}")),
         title: format!("Follow-up {number} for the export of long invoices"),
-        column: "In Progress".into(),
+        status: samples::status("In Progress"),
         rank: number,
         ..model.clone()
     });

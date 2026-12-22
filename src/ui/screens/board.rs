@@ -175,10 +175,8 @@ fn stuck(cmd: Cmd, cursor: &Cursor) -> &'static str {
 }
 
 fn move_card(board: &Board, cursor: &Cursor, to: Option<usize>) -> Option<Action> {
-    Some(Action::MoveStory {
-        key: cursor.story.clone()?,
-        to: board.columns.get(to?)?.name.to_string(),
-    })
+    let to = board.columns.get(to?)?.target?;
+    Some(Action::move_story(cursor.story.clone()?, to.clone()))
 }
 
 #[cfg(test)]

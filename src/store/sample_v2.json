@@ -1,0 +1,373 @@
+{
+  "action_log": [
+    {
+      "actor": "Me",
+      "at": "1970-01-01T00:00:06Z",
+      "result": "ok",
+      "target": "PAY-1",
+      "what": "moved"
+    },
+    {
+      "actor": "Engine",
+      "at": "1970-01-01T00:00:06Z",
+      "result": "ok",
+      "target": "PAY-1",
+      "what": "moved"
+    },
+    {
+      "actor": {
+        "Agent": "claude"
+      },
+      "at": "1970-01-01T00:00:06Z",
+      "result": "ok",
+      "target": "PAY-1",
+      "what": "moved"
+    }
+  ],
+  "meta": [
+    {
+      "columns": [
+        {
+          "name": "To Do",
+          "statuses": [
+            "to-do"
+          ]
+        },
+        {
+          "name": "Closed",
+          "statuses": [
+            "done",
+            "released"
+          ]
+        }
+      ],
+      "me": {
+        "id": "a1",
+        "name": "Alex"
+      },
+      "synced_at": "1970-01-01T00:00:07Z"
+    }
+  ],
+  "pr": [
+    {
+      "author": {
+        "id": "a1",
+        "name": "Alex"
+      },
+      "branch": "feat/card",
+      "comments": [
+        {
+          "at": "1970-01-01T00:00:01Z",
+          "author": {
+            "id": "a1",
+            "name": "Alex"
+          },
+          "from_ai": false,
+          "place": "src/card.rs:3",
+          "resolved": true,
+          "text": "Please rename this."
+        }
+      ],
+      "draft": true,
+      "files": [
+        {
+          "added": 2,
+          "patch": "+a",
+          "path": "src/card.rs",
+          "removed": 1
+        }
+      ],
+      "id": {
+        "number": 12,
+        "repo": "shop/pay"
+      },
+      "merged": false,
+      "reviewers": [
+        {
+          "asked": "1970-01-01T00:00:02Z",
+          "person": {
+            "id": "a1",
+            "name": "Alex"
+          },
+          "verdict": "Waiting"
+        },
+        {
+          "asked": "1970-01-01T00:00:02Z",
+          "person": {
+            "id": "a1",
+            "name": "Alex"
+          },
+          "verdict": "Approved"
+        },
+        {
+          "asked": "1970-01-01T00:00:02Z",
+          "person": {
+            "id": "a1",
+            "name": "Alex"
+          },
+          "verdict": "ChangesRequested"
+        }
+      ],
+      "story": "PAY-1",
+      "title": "Add card form",
+      "updated": "1970-01-01T00:00:03Z"
+    }
+  ],
+  "run": [
+    {
+      "at": "1970-01-01T00:00:04Z",
+      "branch": "main",
+      "id": 7,
+      "jobs": [
+        {
+          "name": "build",
+          "seconds": 40,
+          "state": "Queued"
+        },
+        {
+          "name": "build",
+          "seconds": 40,
+          "state": "Running"
+        },
+        {
+          "name": "build",
+          "seconds": 40,
+          "state": "Passed"
+        },
+        {
+          "name": "build",
+          "seconds": 40,
+          "state": "Failed"
+        },
+        {
+          "name": "build",
+          "seconds": 40,
+          "state": "WaitingForApproval"
+        },
+        {
+          "name": "build",
+          "seconds": 40,
+          "state": "Cancelled"
+        }
+      ],
+      "log_excerpt": "error",
+      "pr": {
+        "number": 12,
+        "repo": "shop/pay"
+      },
+      "repo": "shop/pay",
+      "state": "Failed",
+      "workflow": "deploy"
+    }
+  ],
+  "session": [
+    {
+      "agent": "claude",
+      "id": "00000000-0000-0000-0000-000000000001",
+      "output": "Done",
+      "repo": "shop/pay",
+      "since": "1970-01-01T00:00:05Z",
+      "state": "Working",
+      "story": "PAY-1"
+    },
+    {
+      "agent": "claude",
+      "id": "00000000-0000-0000-0000-000000000001",
+      "output": "Done",
+      "repo": "shop/pay",
+      "since": "1970-01-01T00:00:05Z",
+      "state": {
+        "Asking": "Which one?"
+      },
+      "story": "PAY-1"
+    },
+    {
+      "agent": "claude",
+      "id": "00000000-0000-0000-0000-000000000001",
+      "output": "Done",
+      "repo": "shop/pay",
+      "since": "1970-01-01T00:00:05Z",
+      "state": "Finished",
+      "story": "PAY-1"
+    },
+    {
+      "agent": "claude",
+      "id": "00000000-0000-0000-0000-000000000001",
+      "output": "Done",
+      "repo": "shop/pay",
+      "since": "1970-01-01T00:00:05Z",
+      "state": {
+        "Failed": "No access."
+      },
+      "story": "PAY-1"
+    },
+    {
+      "agent": "claude",
+      "id": "00000000-0000-0000-0000-000000000001",
+      "output": "Done",
+      "repo": "shop/pay",
+      "since": "1970-01-01T00:00:05Z",
+      "state": "Stalled",
+      "story": "PAY-1"
+    }
+  ],
+  "sprint": [
+    {
+      "active": true,
+      "ends": "2026-12-31",
+      "goal": "Cards",
+      "id": 1,
+      "name": "Sprint 1"
+    }
+  ],
+  "story": [
+    {
+      "assignee": {
+        "id": "a1",
+        "name": "Alex"
+      },
+      "comments": [
+        {
+          "at": "1970-01-01T00:00:01Z",
+          "author": {
+            "id": "a1",
+            "name": "Alex"
+          },
+          "from_ai": false,
+          "place": "src/card.rs:3",
+          "resolved": true,
+          "text": "Please rename this."
+        }
+      ],
+      "criteria": [
+        "Visa works"
+      ],
+      "description": "Cards",
+      "epic": "PAY-9",
+      "id": "10001",
+      "key": "PAY-1",
+      "kind": "Story",
+      "points": 1.5,
+      "rank": 1,
+      "readiness": "Unknown",
+      "sprint": 1,
+      "status": {
+        "id": "to-do",
+        "name": "To Do"
+      },
+      "title": "Pay by card"
+    },
+    {
+      "assignee": {
+        "id": "a1",
+        "name": "Alex"
+      },
+      "comments": [
+        {
+          "at": "1970-01-01T00:00:01Z",
+          "author": {
+            "id": "a1",
+            "name": "Alex"
+          },
+          "from_ai": false,
+          "place": "src/card.rs:3",
+          "resolved": true,
+          "text": "Please rename this."
+        }
+      ],
+      "criteria": [
+        "Visa works"
+      ],
+      "description": "Cards",
+      "epic": "PAY-9",
+      "id": "10001",
+      "key": "PAY-1",
+      "kind": "Story",
+      "points": 1.5,
+      "rank": 1,
+      "readiness": "Ready",
+      "sprint": 1,
+      "status": {
+        "id": "to-do",
+        "name": "To Do"
+      },
+      "title": "Pay by card"
+    },
+    {
+      "assignee": {
+        "id": "a1",
+        "name": "Alex"
+      },
+      "comments": [
+        {
+          "at": "1970-01-01T00:00:01Z",
+          "author": {
+            "id": "a1",
+            "name": "Alex"
+          },
+          "from_ai": false,
+          "place": "src/card.rs:3",
+          "resolved": true,
+          "text": "Please rename this."
+        }
+      ],
+      "criteria": [
+        "Visa works"
+      ],
+      "description": "Cards",
+      "epic": "PAY-9",
+      "id": "10001",
+      "key": "PAY-1",
+      "kind": "Story",
+      "points": 1.5,
+      "rank": 1,
+      "readiness": {
+        "Unclear": "No goal."
+      },
+      "sprint": 1,
+      "status": {
+        "id": "to-do",
+        "name": "To Do"
+      },
+      "title": "Pay by card"
+    },
+    {
+      "assignee": {
+        "id": "a1",
+        "name": "Alex"
+      },
+      "comments": [
+        {
+          "at": "1970-01-01T00:00:01Z",
+          "author": {
+            "id": "a1",
+            "name": "Alex"
+          },
+          "from_ai": false,
+          "place": "src/card.rs:3",
+          "resolved": true,
+          "text": "Please rename this."
+        }
+      ],
+      "criteria": [
+        "Visa works"
+      ],
+      "description": "Cards",
+      "epic": "PAY-9",
+      "id": "10001",
+      "key": "PAY-1",
+      "kind": "Story",
+      "points": 1.5,
+      "rank": 1,
+      "readiness": {
+        "TooBig": "Split it."
+      },
+      "sprint": 1,
+      "status": {
+        "id": "to-do",
+        "name": "To Do"
+      },
+      "title": "Pay by card"
+    }
+  ]
+}

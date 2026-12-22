@@ -30,10 +30,12 @@ fn lena() -> Person {
 
 pub fn story(key: &str) -> Story {
     Story {
+        id: IssueId(key.into()),
         key: StoryKey(key.into()),
         title: "Pay by card".into(),
         kind: "Story".into(),
-        column: "To Do".into(),
+        status: samples::status("To Do"),
+        epic: None,
         assignee: Some(lena()),
         points: Some(3.0),
         sprint: Some(1),
@@ -47,7 +49,7 @@ pub fn story(key: &str) -> Story {
 
 pub fn meta() -> Meta {
     Meta {
-        columns: vec!["To Do".into(), "Done".into()],
+        columns: samples::columns(&["To Do", "Done"]),
         me: lena(),
         synced_at: Some(at(9)),
     }
@@ -127,9 +129,14 @@ pub fn stories(store: &Store) -> Vec<Story> {
     store.load().expect("load").items
 }
 
+/// Opens the database with the first migration only.
+pub fn open_version_one(path: &Path) -> Result<Store, StoreError> {
+    Store::open_with(path, &MIGRATIONS[..1])
+}
+
 /// A closed database of version 1 with one story in it.
 pub fn version_one(path: &Path) {
-    let mut store = Store::open(path).expect("open");
+    let mut store = open_version_one(path).expect("open");
     store.replace(&[story("PAY-1")]).expect("save");
 }
 

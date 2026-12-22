@@ -6,10 +6,10 @@
 
 use std::collections::BTreeSet;
 
-use super::board::{Step, find, ranked, renumber};
+use super::board::{Step, find, renumber};
 use super::change::{Change, Progress};
 use super::state::State;
-use crate::domain::{Story, StoryKey};
+use crate::domain::{Story, StoryKey, ranked};
 
 /// A sprint, or `None` for the backlog.
 type List = Option<u64>;

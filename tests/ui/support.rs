@@ -5,7 +5,8 @@ use std::future::Future;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use jiff::{SignedDuration, Timestamp};
 use cruisectl::demo;
-use cruisectl::domain::{Action, Snapshot, StoryKey};
+use cruisectl::domain::{Action, Snapshot, Status, StatusId, StoryKey};
+use cruisectl::ports::Ask;
 use cruisectl::protocol::{ActionOutcome, PROTOCOL, ToEngine, ToUi};
 use cruisectl::ui::app::{App, Effect};
 use cruisectl::ui::keymap::KeyMap;
@@ -35,7 +36,8 @@ pub fn wait<T>(future: impl Future<Output = T>) -> T {
 /// The demo sprint, synced 20 seconds ago.
 pub fn snapshot() -> Snapshot {
     let ports = demo::ports(now());
-    let jira = wait(ports.jira.fetch()).expect("demo Jira answers");
+    let jira = wait(ports.jira.fetch(&Ask::everything())).expect("demo Jira answers");
+    let jira = jira.data.expect("data");
     let github = wait(ports.github.fetch()).expect("demo GitHub answers");
     Snapshot {
         revision: 1,
@@ -91,9 +93,14 @@ pub fn failed(id: u64, text: &str) -> ToUi {
 }
 
 pub fn move_story(name: &str) -> Action {
-    Action::MoveStory {
-        key: StoryKey(name.into()),
-        to: "Done".into(),
+    Action::move_story(StoryKey(name.into()), status("Done").id)
+}
+
+/// A status as the demo has it.
+pub fn status(name: &str) -> Status {
+    Status {
+        id: StatusId(name.to_lowercase().replace(' ', "-")),
+        name: name.into(),
     }
 }
 

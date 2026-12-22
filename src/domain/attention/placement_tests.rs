@@ -173,7 +173,7 @@ fn todo_lists_started_stories_first_and_then_by_rank() {
 #[test]
 fn done_stories_appear_nowhere() {
     let done = Story {
-        column: "Done".into(),
+        status: samples::status("Done"),
         ..story("PAY-1")
     };
     let mine = Pr {

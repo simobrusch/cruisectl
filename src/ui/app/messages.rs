@@ -3,6 +3,7 @@
 use std::cell::Cell;
 use std::collections::VecDeque;
 
+use crate::domain::{Choice, FieldAsk};
 use crate::ui::text::clean;
 
 const NO_REASON: &str = "That didn't work, and there is no reason given.";
@@ -71,4 +72,34 @@ impl Messages {
             more: 0,
         })
     }
+}
+
+/// For a move that Jira knows several ways for. The line may be cut, so what
+/// matters most comes first.
+pub(super) fn choose(question: &str, options: &[Choice]) -> String {
+    let question = question.trim();
+    format!(
+        "Not moved. {question} {}. Choose it in Jira.",
+        either(options)
+    )
+}
+
+pub(super) fn needs_fields(fields: &[FieldAsk]) -> String {
+    let fields = fields.iter().map(|field| {
+        if field.options.is_empty() {
+            field.name.clone()
+        } else {
+            format!("{} ({})", field.name, either(&field.options))
+        }
+    });
+    let fields: Vec<String> = fields.collect();
+    format!(
+        "Not moved. Jira needs {}. Fill it in there.",
+        fields.join(", ")
+    )
+}
+
+fn either(options: &[Choice]) -> String {
+    let labels: Vec<&str> = options.iter().map(|option| option.label.as_str()).collect();
+    labels.join(" or ")
 }

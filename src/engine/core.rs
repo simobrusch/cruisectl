@@ -8,6 +8,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use super::board::Step;
+use super::call::{Call, Reply};
 use super::change::Progress;
 use super::ending::Failure;
 use super::state::State;
@@ -128,36 +129,48 @@ impl Engine {
 
     async fn send(&self, id: u64) -> ActionOutcome {
         while let Some(step) = self.next_step(id) {
-            if let Err(failure) = self.call(id, &step).await {
-                let needs_check = failure.needs_check(&step);
-                self.lock().answered(id, Progress::Failed(failure));
-                let checked = needs_check && self.sync_jira().await;
-                return self.finish(id, checked);
+            match self.call(id, &step).await {
+                Ok(reply) => self.taken(id, &step, reply).await,
+                Err(failure) => {
+                    let needs_check = failure.needs_check(&step);
+                    self.lock().answered(id, Progress::Failed(failure));
+                    let checked = needs_check && self.sync_jira().await;
+                    return self.finish(id, checked);
+                }
             }
-            self.taken(id, &step).await;
         }
         self.finish(id, false)
     }
 
-    async fn call(&self, id: u64, step: &Step) -> Result<(), Failure> {
-        self.lock().send_off(id, step)?;
-        let (jira, step) = (self.ports().jira.clone(), step.clone());
-        match ask(async move { step.send(&*jira).await }).await {
+    async fn call(&self, id: u64, step: &Step) -> Result<Reply, Failure> {
+        let call = self.lock().send_off(id, step)?;
+        if call == Call::Nothing {
+            return Ok(Reply::Ranked);
+        }
+        let jira = self.ports().jira.clone();
+        match ask(async move { call.send(&*jira).await }).await {
             Ok(answer) => answer.map_err(Failure::Port),
             Err(_) => Err(Failure::NoAnswer),
         }
     }
 
-    /// Jira took the step.
-    async fn taken(&self, id: u64, step: &Step) {
-        let has_place = {
+    /// Jira took the step, or refused every story of it.
+    async fn taken(&self, id: u64, step: &Step, reply: Reply) {
+        let is_refused = matches!(&reply, Reply::Planned(refused) if !refused.is_empty());
+        let (is_made, has_place) = {
             let mut state = self.lock();
-            state.answered(id, Progress::Taken);
-            !matches!(step, Step::Rank { .. }) || state.fits(step)
+            let is_made = state.took(id, reply);
+            let has_place = !matches!(step, Step::Rank { .. }) || state.fits(step);
+            (is_made, has_place)
         };
-        // If the neighbor of a rank has left since, only Jira knows the place.
-        let synced = !has_place && self.sync_jira().await;
-        self.change(|state| state.step_done(id, synced));
+        // If the neighbor of a rank has left since, or someone else moved a
+        // refused story, only Jira knows the place.
+        let synced = (is_refused || !has_place) && self.sync_jira().await;
+        self.change(|state| {
+            if is_made {
+                state.step_done(id, synced);
+            }
+        });
     }
 
     fn next_step(&self, id: u64) -> Option<Step> {

@@ -1,14 +1,16 @@
 //! Starts changes, and checks after each tick that none is lost.
 
+mod refused;
+
 use std::collections::HashMap;
 
+use self::refused::Undone;
+use super::super::fake::name_of;
 use super::super::*;
 use super::claim::{Claim, Touches, sprint_of};
 use super::expected::{self, Change};
 use super::places::Places;
 use super::told::Facts;
-use crate::domain::Story;
-use crate::engine::board::Step;
 
 pub struct Running {
     pub task: JoinHandle<ActionOutcome>,
@@ -19,8 +21,14 @@ pub struct Running {
     action: Action,
     /// Its number while it waits for another change of the same story.
     waits: Option<u64>,
+    /// Whether the story had no other one in its list, so that a rank needs no
+    /// call.
+    is_alone: bool,
+    /// Its stories while it waits.
+    keys: Vec<StoryKey>,
     /// What Jira must have once this is done, and the board from then on.
     claims: Vec<(Claim, Vec<u32>)>,
+    undone: Option<Undone>,
 }
 
 /// `check_calls` makes sure that none of these is made up.
@@ -32,12 +40,20 @@ fn planned(t: &Setup, id: u64) -> Vec<String> {
 }
 
 /// A sync may have moved the story since the change began, up to a millisecond
-/// ago. `Places` checks the old column.
+/// ago. `Places` checks the old status.
 fn from_where_it_started(t: &Setup, id: u64, board: &mut [Story]) {
     if let Step::Move { key, from, .. } = first_step(t, id) {
         let story = board.iter_mut().find(|story| story.key == key);
-        story.expect("known story").column = from;
+        story.expect("known story").status = from;
     }
+}
+
+fn are_alone(names: &[String], board: &[Story]) -> bool {
+    let is_alone = |name: &String| {
+        let list = sprint_of(board, name);
+        board.iter().filter(|story| story.sprint == list).count() == 1
+    };
+    !names.is_empty() && names.iter().all(is_alone)
 }
 
 fn first_step(t: &Setup, id: u64) -> Step {
@@ -88,6 +104,8 @@ pub struct Watcher {
     pub undone: usize,
     /// Undos of which Jira refused a later step.
     pub partly: usize,
+    /// Changes of which Jira refused some stories and moved the others.
+    pub refused: usize,
     /// Changes that were sent after they had waited, and undos among them.
     pub waited: usize,
     pub waited_undos: usize,
@@ -133,8 +151,11 @@ impl Watcher {
             plan: Vec::new(),
             calls_before: self.got,
             action,
-            waits: waits.map(|(id, _)| id),
+            waits: waits.as_ref().map(|(id, _)| *id),
+            keys: waits.map(|(_, keys)| keys).unwrap_or_default(),
+            is_alone: are_alone(&names, &board),
             claims,
+            undone: None,
         });
         if let Some(id) = started {
             self.sent(t, self.running.len() - 1, id, calls, board);
@@ -168,6 +189,7 @@ impl Watcher {
         let running = &mut self.running[at];
         running.plan = planned(t, id);
         running.waits = None;
+        running.undone = Undone::by(t, id, &before);
         let action = running.action.clone();
         self.changes.insert(id, Change { action, before });
     }
@@ -209,7 +231,11 @@ impl Watcher {
                 sent.map(|change| (change.undoes, change.keys.clone(), board()))
             };
             let Some((undoes, keys, mut board)) = sent else {
-                self.running[at].waits = None;
+                let running = &mut self.running[at];
+                running.waits = None;
+                let board = t.engine.lock().board.stories.clone();
+                let names: Vec<String> = running.keys.iter().map(|key| key.0.clone()).collect();
+                running.is_alone = are_alone(&names, &board);
                 continue;
             };
             if undoes.is_none() {
@@ -260,7 +286,7 @@ impl Watcher {
         shown: &[Story],
         pending: &[String],
     ) {
-        let jira = t.fake.world.jira.fetch().await.expect("fetch").stories;
+        let jira = t.fake.stories().await;
         // Someone else may have changed the story, and the board lacks it: no
         // sync has read it yet, or the engine keeps its sprint for now.
         let is_known = |name: &String| {
@@ -293,11 +319,11 @@ impl Watcher {
         let read = t.fake.last_read();
         self.elsewhere
             .extend(names.into_iter().map(|name| (name, read)));
-        if let Action::MoveStory { key, to } = &action {
+        if let Action::MoveStory { key, to, .. } = &action {
             let story = stories.iter().find(|story| story.key == *key);
-            let from = &story.expect("known story").column;
-            // One story may not go to the last column, for anyone.
-            let _ = t.fake.world.jira.move_story(key, from, to).await;
+            let from = &story.expect("known story").status.name;
+            // Two stories may not simply go to the last column, for anyone.
+            let _ = t.try_elsewhere(&key.0, from, name_of(to)).await;
         } else {
             t.elsewhere(action).await;
         }
@@ -305,7 +331,8 @@ impl Watcher {
 
     pub async fn check(&mut self, t: &Setup, when: &str) {
         self.look(t).await;
-        let jira = t.fake.world.jira.fetch().await.expect("fetch").stories;
+        let jira = t.fake.stories().await;
+        self.allow_other_neighbors(&t.fake.got());
         self.collect_answers(t, &jira, when).await;
         let touches = &self.touches;
         self.shown
@@ -326,17 +353,33 @@ impl Watcher {
             .partition(|running: &Running| running.task.is_finished());
         self.running = running;
         for change in finished {
+            let facts = Facts::new(&change.plan, &got[change.calls_before..]);
+            let mut claims = change.claims;
             let text = match change.task.await.expect("act") {
                 // Something newer took its place, or an undo dropped it.
                 Done(text) if change.plan.is_empty() => {
-                    let is_told = text.is_empty() || text.ends_with(" dropped.");
+                    let needs_no_call = change.is_alone && text.ends_with(" to the end.");
+                    let is_told = text.is_empty() || text.ends_with(" dropped.") || needs_no_call;
                     assert!(is_told, "{when}: {text} But it wasn't sent");
                     continue;
                 }
-                Done(text) => text,
+                Done(text) => {
+                    assert!(facts.refused.is_empty(), "{when}: {text}");
+                    text
+                }
+                Failed(text) if !facts.refused.is_empty() => {
+                    facts.check_refused(&text, when);
+                    let is_made = text.contains(" Moved ") || text.contains(" Undone: ");
+                    if !is_made {
+                        continue;
+                    }
+                    self.refused += 1;
+                    let is_refused = |name: &&String| facts.refused.contains(&name.as_str());
+                    claims.retain(|claim| !claim.0.stories().iter().any(is_refused));
+                    text
+                }
                 // Not if the engine refused it before the first call.
                 Failed(text) if !change.plan.is_empty() => {
-                    let facts = Facts::new(&change.plan, &got[change.calls_before..]);
                     facts.check_rest(&text, when);
                     self.partly += usize::from(facts.is_refused_partly());
                     continue;
@@ -344,7 +387,7 @@ impl Watcher {
                 _ => continue,
             };
             self.undone += usize::from(change.action == Action::Undo);
-            for claim in change.claims {
+            for claim in claims {
                 if self.touches.of(&claim.0) == claim.1 {
                     let is_true = claim.0.holds(jira);
                     assert!(is_true, "{when}: {text} But not {:?}", claim.0);

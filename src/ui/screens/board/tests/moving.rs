@@ -1,7 +1,7 @@
 //! Moving the cursor and the cards.
 
 use super::support::*;
-use crate::domain::{ItemRef, Snapshot};
+use crate::domain::{ItemRef, Snapshot, samples};
 use crate::protocol::ActionOutcome;
 use crate::ui::Cmd;
 
@@ -190,6 +190,47 @@ fn a_card_in_an_unknown_column_stays_visible() {
     assert_eq!(ui.card().as_deref(), Some("PAY-2"));
     assert_eq!(ui.keys("L"), []);
     assert_eq!(ui.keys("H"), [move_to(1, "PAY-2", "B", false)]);
+}
+
+#[test]
+fn a_column_shows_the_cards_of_all_its_statuses() {
+    let cards = [("PAY-1", "Coding"), ("PAY-2", "Blocked"), ("PAY-3", "Open")];
+    let snapshot = Snapshot {
+        columns: vec![
+            samples::column("Open", &["Open"]),
+            samples::column("Doing", &["Coding", "Blocked"]),
+        ],
+        ..sprint(&[], &cards)
+    };
+    let mut ui = Ui::showing(snapshot, LARGE);
+    assert_eq!(ui.column(), "Open 1");
+    let to_the_first = move_to(1, "PAY-3", "Coding", false);
+    assert_eq!(ui.keys("L"), [to_the_first]);
+
+    ui.keys("l");
+    assert_eq!(ui.column(), "Doing 2");
+    assert!(!ui.shows("Other"));
+}
+
+#[test]
+fn a_column_without_a_status_is_skipped() {
+    let snapshot = Snapshot {
+        columns: vec![
+            samples::column("Ideas", &[]),
+            samples::column("A", &["A"]),
+            samples::column("Empty", &[]),
+            samples::column("B", &["B"]),
+            samples::column("Archive", &[]),
+        ],
+        ..sprint(&[], &[("PAY-1", "A"), ("PAY-2", "B")])
+    };
+    let mut ui = Ui::showing(snapshot, (200, 45));
+
+    assert_eq!(ui.keys("H"), []);
+    assert_eq!(ui.keys("L"), [move_to(1, "PAY-1", "B", false)]);
+    ui.keys("ll");
+    assert_eq!(ui.keys("L"), []);
+    assert_eq!(ui.keys("H"), [move_to(2, "PAY-2", "A", false)]);
 }
 
 #[test]

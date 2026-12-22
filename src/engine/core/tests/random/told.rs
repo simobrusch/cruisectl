@@ -21,6 +21,8 @@ pub struct Endings {
 /// What Jira knows of one change.
 pub struct Facts<'a> {
     made: Vec<&'a str>,
+    /// The stories that Jira refused while others may have moved.
+    pub refused: Vec<&'a str>,
     /// The last call, unless Jira made it.
     open: Option<(&'a str, &'a Answer)>,
     /// Whether that call surely changed nothing.
@@ -31,8 +33,15 @@ pub struct Facts<'a> {
 
 impl<'a> Facts<'a> {
     pub fn new(plan: &'a [String], got: &'a [(String, Answer)]) -> Self {
+        // The same change may have been asked for again.
         let ours = got.iter().filter(|(call, _)| plan.contains(call));
-        let (made, open): (Vec<_>, Vec<_>) = ours.partition(|(_, answer)| *answer == Some(Ok(())));
+        let ours = ours.take(plan.len());
+        let (made, open): (Vec<_>, Vec<_>) =
+            ours.partition(|(_, answer)| matches!(answer, Some(Ok(_))));
+        let answers = made
+            .iter()
+            .filter_map(|(_, answer)| answer.as_ref()?.as_ref().ok());
+        let refused = answers.flatten().map(String::as_str).collect();
         let made: Vec<&str> = made.into_iter().map(|(call, _)| call.as_str()).collect();
         assert!(open.len() < 2, "{open:?}");
         let open = open.first().map(|(call, answer)| (call.as_str(), answer));
@@ -47,6 +56,7 @@ impl<'a> Facts<'a> {
         let left = left.collect();
         Self {
             made,
+            refused,
             open,
             is_refused,
             left,
@@ -55,6 +65,13 @@ impl<'a> Facts<'a> {
 
     pub fn is_refused_partly(&self) -> bool {
         self.is_refused && !self.made.is_empty()
+    }
+
+    /// Whether the text names every refused story.
+    pub fn check_refused(&self, text: &str, when: &str) {
+        for name in &self.refused {
+            assert!(text.contains(name), "{when}: {text} But {name} was refused");
+        }
     }
 
     /// For a change that failed, with or without a stop.
@@ -84,6 +101,9 @@ impl<'a> Facts<'a> {
         if self.open.is_none() && self.made.is_empty() {
             return "Nothing was changed.".into();
         }
+        if self.is_refused && self.made.is_empty() {
+            return String::new();
+        }
         let is_unclear = self.open.is_some() && !self.is_refused;
         let next = if is_unclear { "Sync to check." } else { "" };
         format!("{next}{}", self.rest())
@@ -104,11 +124,29 @@ impl Endings {
             return;
         }
         let facts = Facts::new(&running.plan, &got[running.calls_before..]);
+        if !facts.refused.is_empty() {
+            let Failed(text) = &outcome else {
+                panic!("{when}: {outcome:?} But refused: {:?}", facts.refused)
+            };
+            facts.check_refused(text, when);
+            self.refused += 1;
+            return;
+        }
         let is_done = facts.open.is_none() && facts.left.is_empty();
         assert_eq!(matches!(outcome, Done(_)), is_done, "{when}: {outcome:?}");
-        let Failed(text) = outcome else {
-            self.done += 1;
-            return;
+        let text = match outcome {
+            Failed(text) => text,
+            ActionOutcome::NeedsFields(fields) => {
+                let asked = Some(Err(PortError::NeedsFields(fields)));
+                let answer = facts.open.map(|(_, answer)| answer);
+                assert_eq!(answer, Some(&asked), "{when}");
+                self.refused += 1;
+                return;
+            }
+            _ => {
+                self.done += 1;
+                return;
+            }
         };
         facts.check_rest(&text, when);
         let when = format!("{when}: {text}");
@@ -116,7 +154,13 @@ impl Endings {
         assert_eq!(is_unclear, matches!(facts.open, Some((_, None))), "{when}");
         let end = facts.end();
         assert!(text.ends_with(&end), "{when} But expected: {end}");
-        if let Some((call, answer)) = facts.open {
+        if let Some((_, Some(Err(PortError::Changed { now })))) = facts.open {
+            let names_it = text.contains(now);
+            assert!(
+                names_it && text.contains(" Done: ") != facts.made.is_empty(),
+                "{when}: {text}"
+            );
+        } else if let Some((call, answer)) = facts.open {
             let name = name(call);
             let is_only_step = running.plan.len() == 1;
             let target = if is_only_step { who(&name) } else { &name };

@@ -4,7 +4,7 @@ use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use super::{Person, Pr, Run, Session, Story, StoryKey};
+use super::{Person, Pr, Run, Session, StatusId, Story, StoryKey};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sprint {
@@ -16,6 +16,14 @@ pub struct Sprint {
     pub active: bool,
 }
 
+/// A column of the board. It shows the stories of all its statuses, and can
+/// be without any.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Column {
+    pub name: String,
+    pub statuses: Vec<StatusId>,
+}
+
 /// The state that the engine sends to the UI.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -23,8 +31,8 @@ pub struct Snapshot {
     pub demo: bool,
     pub me: Person,
     pub sprints: Vec<Sprint>,
-    /// Board columns from left to right: the first is to do, the last is done.
-    pub columns: Vec<String>,
+    /// Board columns from left to right.
+    pub columns: Vec<Column>,
     pub stories: Vec<Story>,
     pub prs: Vec<Pr>,
     pub runs: Vec<Run>,
@@ -33,6 +41,28 @@ pub struct Snapshot {
     pub log: Vec<LogEntry>,
     pub synced_at: Option<Timestamp>,
     pub problems: Vec<String>,
+}
+
+impl Snapshot {
+    /// `None` if the board leaves the status of the story out.
+    pub fn column_of(&self, story: &Story) -> Option<usize> {
+        let has_it = |column: &Column| column.statuses.contains(&story.status.id);
+        self.columns.iter().position(has_it)
+    }
+
+    /// The first column that has a status.
+    pub fn first_column(&self) -> Option<usize> {
+        self.columns.iter().position(has_status)
+    }
+
+    /// The last column that has a status.
+    pub fn done_column(&self) -> Option<usize> {
+        self.columns.iter().rposition(has_status)
+    }
+}
+
+fn has_status(column: &Column) -> bool {
+    !column.statuses.is_empty()
 }
 
 /// A line of the action log, which is kept forever. Every version has to read
@@ -64,6 +94,7 @@ fn actor_or_unknown<'de, D: Deserializer<'de>>(source: D) -> Result<Actor, D::Er
 #[cfg(test)]
 mod tests {
     use crate::domain::fixtures::*;
+    use crate::domain::samples::column;
     use crate::domain::*;
 
     fn sprint() -> Sprint {
@@ -137,6 +168,56 @@ mod tests {
         let copy: Snapshot = serde_json::from_str(&json).expect("should deserialize");
 
         assert_eq!(copy, original);
+    }
+
+    fn board(columns: Vec<Column>, status: &str) -> (Snapshot, Story) {
+        let story = Story {
+            status: samples::status(status),
+            ..story("PAY-1")
+        };
+        let stories = vec![story.clone()];
+        let board = Snapshot {
+            columns,
+            stories,
+            ..snapshot()
+        };
+        (board, story)
+    }
+
+    #[test]
+    fn a_column_holds_stories_of_all_its_statuses() {
+        let columns = vec![
+            column("Open", &["To Do"]),
+            column("Doing", &["Coding", "Blocked"]),
+        ];
+
+        for (status, expected) in [("To Do", 0), ("Coding", 1), ("Blocked", 1)] {
+            let (board, story) = board(columns.clone(), status);
+            assert_eq!(board.column_of(&story), Some(expected), "{status}");
+        }
+        // The name of a column says nothing about its statuses.
+        let (board, story) = board(columns, "Doing");
+        assert_eq!(board.column_of(&story), None);
+    }
+
+    #[test]
+    fn done_is_the_last_column_with_a_status() {
+        let columns = vec![
+            column("Archive", &[]),
+            column("Open", &["To Do"]),
+            column("Closed", &["Done"]),
+            column("Someday", &[]),
+        ];
+
+        let (board, story) = board(columns, "Done");
+
+        assert_eq!(board.done_column(), Some(2));
+        assert!(is_done(&board, &story));
+        let (board, story) = self::board(board.columns, "To Do");
+        assert!(is_unstarted(&board, &story) && !is_done(&board, &story));
+        let (board, story) = self::board(vec![column("Open", &[])], "To Do");
+        assert_eq!(board.done_column(), None);
+        assert!(!is_done(&board, &story));
     }
 
     #[test]

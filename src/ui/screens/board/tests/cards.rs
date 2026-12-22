@@ -3,7 +3,7 @@
 use ratatui::style::{Color, Modifier};
 
 use super::support::*;
-use crate::domain::{Person, Pr, Snapshot, Story};
+use crate::domain::{Person, Pr, Snapshot, Story, samples};
 use crate::ui::theme::Theme;
 
 /// One card of the demo in the first column, in a window of this width.
@@ -90,7 +90,7 @@ fn a_wide_card_has_the_title_beside_the_key() {
     let long = "Cache the customer lookup so that invoices with many lines are fast. ".repeat(2);
     let snapshot = with(demo_sprint(), "PAY-142", |story| Story {
         title: long.clone(),
-        column: "To Do".into(),
+        status: samples::status("To Do"),
         rank: 0,
         ..story
     });
@@ -136,7 +136,7 @@ fn a_name_is_only_shortened_to_make_room() {
 fn a_very_long_key_or_name_is_cut() {
     let name = "LONG".repeat(30);
     let snapshot = Snapshot {
-        columns: vec![name.clone(), "Done".into()],
+        columns: samples::columns(&[&name, "Done"]),
         ..sprint(&[], &[(&name, &name)])
     };
     for size in [SMALL, (100, 24), LARGE] {
@@ -159,7 +159,7 @@ fn text_from_outside_is_cleaned() {
         ..story
     });
     let snapshot = Snapshot {
-        columns: vec!["To Do".into(), evil.into()],
+        columns: samples::columns(&["To Do", evil]),
         ..snapshot
     };
     let ui = Ui::showing(snapshot, LARGE);

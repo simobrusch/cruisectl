@@ -135,7 +135,7 @@ fn an_unclear_story_opens_the_story_even_when_started() {
     let s = with(|s| {
         let mut stories = s.stories.iter_mut();
         let unclear = stories.find(|story| story.key.0 == "PAY-157");
-        unclear.expect("PAY-157").column = "In Progress".into();
+        unclear.expect("PAY-157").status = status("In Progress");
     });
 
     assert_eq!(first_tab(&story(157), &s), "Story");

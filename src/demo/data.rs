@@ -11,15 +11,22 @@ use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date, tz::TimeZone};
 pub(super) use prs::prs;
 pub(super) use sessions::sessions;
 
-use crate::domain::{Person, Sprint, StoryKey};
+use crate::domain::{Column, Person, Sprint, Status, StatusId, StoryKey};
 use crate::ports::{GitHubData, JiraData};
 
 const REPO: &str = "billing-api";
-const COLUMNS: [&str; 4] = ["To Do", "In Progress", "In Review", "Done"];
-const TO_DO: &str = COLUMNS[0];
-const IN_PROGRESS: &str = COLUMNS[1];
-const IN_REVIEW: &str = COLUMNS[2];
-const DONE: &str = COLUMNS[3];
+const TO_DO: &str = "To Do";
+const IN_PROGRESS: &str = "In Progress";
+const IN_REVIEW: &str = "In Review";
+const DONE: &str = "Done";
+const RELEASED: &str = "Released";
+/// The columns with the names of their statuses. The last one has two.
+const COLUMNS: [(&str, &[&str]); 4] = [
+    (TO_DO, &[TO_DO]),
+    (IN_PROGRESS, &[IN_PROGRESS]),
+    (IN_REVIEW, &[IN_REVIEW]),
+    (DONE, &[DONE, RELEASED]),
+];
 const SPRINT: u64 = 42;
 const NEXT_SPRINT: u64 = 43;
 
@@ -27,7 +34,7 @@ pub(super) fn jira(now: Timestamp) -> JiraData {
     JiraData {
         me: alex(),
         sprints: sprints(now),
-        columns: COLUMNS.map(String::from).to_vec(),
+        columns: COLUMNS.map(column).to_vec(),
         stories: stories::stories(now),
     }
 }
@@ -67,6 +74,27 @@ fn in_days(today: Date, days: i64) -> Option<Date> {
 fn ago(now: Timestamp, minutes: i64) -> Timestamp {
     let span = SignedDuration::from_mins(minutes);
     now.checked_sub(span).unwrap_or(Timestamp::MIN)
+}
+
+fn column((name, statuses): (&str, &[&str])) -> Column {
+    Column {
+        name: name.into(),
+        statuses: statuses.iter().map(|name| status(name).id).collect(),
+    }
+}
+
+fn status(name: &str) -> Status {
+    Status {
+        id: StatusId(name.to_lowercase().replace(' ', "-")),
+        name: name.into(),
+    }
+}
+
+/// The demo knows all statuses, also those that no story has.
+pub(super) fn status_of(id: &StatusId) -> Option<Status> {
+    let names = COLUMNS.iter().flat_map(|(_, statuses)| *statuses);
+    let mut statuses = names.map(|name| status(name));
+    statuses.find(|status| status.id == *id)
 }
 
 fn key(number: u32) -> StoryKey {

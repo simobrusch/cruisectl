@@ -1,6 +1,6 @@
 //! Backlog: ranking stories and planning the sprint.
 
-use cruisectl::domain::{Action, Snapshot};
+use cruisectl::domain::{Action, Column, Snapshot};
 use cruisectl::ui::app::Effect;
 
 use super::lists::*;
@@ -329,7 +329,13 @@ fn the_next_press_starts_from_the_place_that_is_shown() {
 fn the_state_follows_the_first_and_the_last_column() {
     let state = |columns: &[&str]| {
         let mut data = snapshot();
-        data.columns = columns.iter().map(ToString::to_string).collect();
+        data.columns = columns
+            .iter()
+            .map(|name| Column {
+                name: (*name).into(),
+                statuses: vec![status(name).id],
+            })
+            .collect();
         let mut ui = open(":backlog", data);
         go_to(&mut ui, "PAY-155");
         let row = cursor_row(&ui);
@@ -363,4 +369,20 @@ fn keys_for_a_story_say_so_if_there_is_none() {
             assert_eq!(ui.bottom(), " There is no story here.", "{key}");
         }
     }
+}
+
+#[test]
+fn a_story_with_an_unmapped_status_is_on_no_column_but_in_the_backlog() {
+    let mut data = snapshot();
+    let story = data.stories.iter_mut().find(|x| x.key.0 == "PAY-142");
+    let story = story.expect("PAY-142");
+    story.status = status("On hold");
+    let story = story.clone();
+
+    assert_eq!(data.column_of(&story), None);
+    assert!(open(":work", data.clone()).shows("PAY-142"), "in My work");
+
+    let mut ui = open(":backlog", data);
+    go_to(&mut ui, "PAY-142");
+    assert!(cursor_row(&ui).contains("On hold"), "{}", ui.text());
 }

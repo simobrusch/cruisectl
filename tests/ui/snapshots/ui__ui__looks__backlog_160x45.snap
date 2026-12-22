@@ -16,7 +16,7 @@ expression: ui.text()
    PAY-139    Rename export columns    Alex     In Review      2 pts
    PAY-133    Audit log endpoint       Alex     In Review      5 pts
    PAY-129    Token refresh            Lena     In Review      3 pts
-   PAY-130    Clean up old jobs        Jonas    Done           1 pt
+   PAY-130    Clean up old jobs        Jonas    Released       1 pt
 
  Sprint 43  2 stories, 5 points
    PAY-163    Export to CSV                     unclear        3 pts

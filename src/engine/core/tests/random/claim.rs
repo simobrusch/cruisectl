@@ -2,12 +2,14 @@
 
 use std::collections::HashMap;
 
+use super::super::fake::name_of;
 use super::super::ranked;
 use crate::domain::{Action, Story};
 
 #[derive(Clone, Debug)]
 pub enum Claim {
-    Column(String, String),
+    /// The story has one of these statuses.
+    Status(String, Vec<String>),
     Sprint(String, Option<u64>),
     /// The first story stands before the second.
     Order(String, String),
@@ -17,7 +19,11 @@ impl Claim {
     /// Nothing for a rank in an otherwise empty list, and for an undo.
     pub fn of(action: &Action, stories: &[Story]) -> Vec<Self> {
         match action {
-            Action::MoveStory { key, to } => vec![Self::Column(key.0.clone(), to.clone())],
+            Action::MoveStory { key, to, .. } => {
+                let names = statuses_with(name_of(to));
+                let names = names.into_iter().map(String::from).collect();
+                vec![Self::Status(key.0.clone(), names)]
+            }
             Action::SetSprint { keys, sprint } => keys
                 .iter()
                 .map(|key| Self::Sprint(key.0.clone(), *sprint))
@@ -41,20 +47,28 @@ impl Claim {
 
     pub fn stories(&self) -> Vec<&String> {
         match self {
-            Self::Column(name, _) | Self::Sprint(name, _) => vec![name],
+            Self::Status(name, _) | Self::Sprint(name, _) => vec![name],
             Self::Order(first, second) => vec![first, second],
         }
     }
 
     pub fn holds(&self, stories: &[Story]) -> bool {
         match self {
-            Self::Column(name, column) => find(stories, name).column == *column,
+            Self::Status(name, statuses) => statuses.contains(&find(stories, name).status.name),
             Self::Sprint(name, sprint) => sprint_of(stories, name) == *sprint,
             Self::Order(first, second) => {
                 let (first, second) = (find(stories, first), find(stories, second));
                 first.sprint == second.sprint && first.rank < second.rank
             }
         }
+    }
+}
+
+/// The statuses of the column that has this one.
+pub fn statuses_with(name: &'static str) -> Vec<&'static str> {
+    match name {
+        "Done" => vec!["Done", "Released"],
+        other => vec![other],
     }
 }
 

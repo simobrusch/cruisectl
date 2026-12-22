@@ -2,16 +2,22 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Snapshot, StoryKey};
+use super::{Snapshot, StatusId, StoryKey};
 
 /// A question names no more stories than these and counts the rest.
 const MOST_NAMES: usize = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Action {
+    /// Puts the story into the column that has this status. Jira may pick
+    /// another status of that column.
     MoveStory {
         key: StoryKey,
-        to: String,
+        to: StatusId,
+        /// The way that the user chose, if Jira knows several.
+        via: Option<String>,
+        /// What the user filled in, if Jira needs more for this move.
+        fields: Vec<FieldAnswer>,
     },
     /// Puts the story before another one, or last when `before` is `None`.
     Rank {
@@ -23,6 +29,42 @@ pub enum Action {
         sprint: Option<u64>,
     },
     Undo,
+}
+
+/// The value of a field that a move needs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FieldAnswer {
+    pub id: String,
+    pub value: String,
+}
+
+/// One of several ways to make a change, or of the values of a field.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    /// Jira's ID of it, to send back.
+    pub via: String,
+    pub label: String,
+}
+
+/// A field that Jira needs for a move.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FieldAsk {
+    pub id: String,
+    pub name: String,
+    /// The possible values; empty if any text will do.
+    pub options: Vec<Choice>,
+}
+
+impl Action {
+    /// A move with nothing to choose or to fill in yet.
+    pub fn move_story(key: StoryKey, to: StatusId) -> Self {
+        Self::MoveStory {
+            key,
+            to,
+            via: None,
+            fields: Vec::new(),
+        }
+    }
 }
 
 /// The question to ask before the action, or `None` if it needs no answer.
@@ -141,10 +183,7 @@ mod tests {
     }
 
     fn move_story(name: &str) -> Action {
-        Action::MoveStory {
-            key: key(name),
-            to: "Done".into(),
-        }
+        Action::move_story(key(name), samples::status("Done").id)
     }
 
     fn set_sprint(name: &str, sprint: Option<u64>) -> Action {

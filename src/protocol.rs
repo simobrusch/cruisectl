@@ -9,10 +9,10 @@ use serde::{Deserialize, Serialize};
 
 pub use frame::{FrameError, MAX_FRAME, read_frame, write_frame};
 
-use crate::domain::{Action, Snapshot};
+use crate::domain::{Action, Choice, FieldAsk, Snapshot};
 
 /// Grows whenever another message changes shape, which a stored sample checks.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// What became of an action, in words for the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +21,13 @@ pub enum ActionOutcome {
     /// the place of this one before it was sent, or another one says it all.
     Done(String),
     NeedsConfirmation(String),
+    /// Nothing was changed: there are several ways, and the user has to pick one.
+    Choose {
+        question: String,
+        options: Vec<Choice>,
+    },
+    /// Nothing was changed: the move needs these fields.
+    NeedsFields(Vec<FieldAsk>),
     Failed(String),
 }
 

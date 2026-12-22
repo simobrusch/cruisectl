@@ -1,6 +1,7 @@
 use super::fake::{Reply, after, failing};
 use super::*;
-use crate::ports::PortError;
+use crate::domain::Spot;
+use crate::ports::{Place, PortError};
 
 const BACK: &str = "Undone: moved PAY-142 to In Progress.";
 
@@ -98,13 +99,10 @@ async fn undo_after_someone_else_moved_the_story_is_refused() {
 #[tokio::test(start_paused = true)]
 async fn undo_keeps_the_rank_or_sprint_that_someone_else_chose() {
     let t = synced_engine().await;
-    let jira = &t.fake.world.jira;
     t.act(set_sprint(&["PAY-160"], Some(43))).await;
     t.act(rank("PAY-151", Some("PAY-155"))).await;
-    jira.rank(&key("PAY-151"), None).await.expect("rank");
-    jira.set_sprint(&[key("PAY-160")], Some(42))
-        .await
-        .expect("sprint");
+    t.elsewhere(rank("PAY-151", None)).await;
+    t.elsewhere(set_sprint(&["PAY-160"], Some(42))).await;
     t.engine.sync().await;
     let sent = t.fake.changes().len();
 
@@ -122,10 +120,7 @@ async fn undo_keeps_the_rank_or_sprint_that_someone_else_chose() {
 async fn a_new_neighbor_does_not_block_the_undo_of_a_rank() {
     let t = synced_engine().await;
     t.act(rank("PAY-160", None)).await;
-    let jira = &t.fake.world.jira;
-    jira.set_sprint(&[key("PAY-163")], None)
-        .await
-        .expect("sprint");
+    t.elsewhere(set_sprint(&["PAY-163"], None)).await;
     t.engine.sync().await;
 
     assert!(matches!(t.undo().await, Done(_)));
@@ -276,4 +271,72 @@ async fn only_the_last_20_changes_can_be_undone() {
     }
 
     assert_eq!(t.undo().await, failed(NOTHING_TO_UNDO));
+}
+
+/// Jira picks a status of the target column. Going back means the exact old one.
+#[tokio::test(start_paused = true)]
+async fn an_undo_expects_the_status_that_the_move_set() {
+    let t = synced_engine().await;
+    t.fake.on_change(Reply {
+        lands_in: Some("Released"),
+        ..after(5)
+    });
+    let task = t.start(move_to("PAY-142", "Done")).await;
+    assert_eq!(t.status("PAY-142"), "Done", "the first one of the column");
+
+    assert_eq!(task.await.expect("act"), done("Moved PAY-142 to Done."));
+    assert_eq!(t.status("PAY-142"), "Released");
+    t.fake.on_change(Reply::default());
+    assert_eq!(t.undo().await, done(BACK));
+
+    let [Call::Move(there), Call::Move(back)] = &t.fake.sent()[..] else {
+        panic!("{:?}", t.fake.sent())
+    };
+    assert_eq!(there.id, issue("PAY-142"));
+    assert_eq!(there.expected, status("In Progress").id);
+    assert_eq!(there.to, ["Done", "Released"].map(|name| status(name).id));
+    assert_eq!(back.expected, status("Released").id);
+    assert_eq!(back.to, [status("In Progress").id]);
+    assert_eq!(t.status("PAY-142"), "In Progress");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_undo_of_a_rank_expects_the_place_that_the_rank_made() {
+    let t = synced_engine().await;
+    t.act(rank("PAY-151", Some("PAY-157"))).await;
+
+    assert!(matches!(t.undo().await, Done(_)));
+
+    let [Call::Rank(there), Call::Rank(back)] = &t.fake.sent()[..] else {
+        panic!("{:?}", t.fake.sent())
+    };
+    let spot = |previous, next| Spot {
+        sprint: Some(42),
+        previous: Some(key(previous)),
+        next: Some(key(next)),
+    };
+    assert_eq!(there.id, issue("PAY-151"));
+    assert_eq!(there.expected, spot("PAY-142", "PAY-148"));
+    assert_eq!(there.place, Place::Before(key("PAY-157")));
+    assert_eq!(back.expected, spot("PAY-155", "PAY-157"));
+    assert_eq!(back.place, Place::Before(key("PAY-148")));
+}
+
+/// The change of PAY-161 waits for the same one as that of PAY-160, and an undo
+/// would not know where it goes.
+#[tokio::test(start_paused = true)]
+async fn an_undo_drops_all_that_waits_for_the_change_it_undoes() {
+    let t = synced_engine().await;
+    t.fake.on_change(after(5));
+    let first = t.start(set_sprint(&["PAY-160", "PAY-161"], Some(42))).await;
+    t.fake.on_change(Reply::default());
+    t.start(set_sprint(&["PAY-161"], Some(43))).await;
+    t.start(move_to("PAY-160", "Done")).await;
+
+    let undone = t.undo().await;
+
+    assert!(matches!(undone, Done(_)), "{undone:?}");
+    assert!(matches!(first.await.expect("act"), Done(_)));
+    assert_eq!(t.fake.changes().len(), 2, "there and back");
+    assert_eq!(t.ranked(None), ["PAY-160", "PAY-161"]);
 }

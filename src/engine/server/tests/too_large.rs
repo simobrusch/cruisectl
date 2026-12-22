@@ -23,7 +23,13 @@ fn save<T: Cached>(store: &mut Store, items: &[T]) {
 async fn with_saved(sizes: Sizes) -> Setup {
     let setup = Setup::new(0);
     let demo = &setup.jira.demo;
-    let mut jira = demo.jira.fetch().await.expect("Jira");
+    let mut jira = demo
+        .jira
+        .fetch(&Ask::everything())
+        .await
+        .expect("Jira")
+        .data
+        .expect("data");
     let mut github = demo.github.fetch().await.expect("GitHub");
     let mut sessions = demo.agents.sessions().await.expect("agents");
     let mut files = github.prs.iter_mut().flat_map(|pr| &mut pr.files);

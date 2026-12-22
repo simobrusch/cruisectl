@@ -5,6 +5,16 @@ use std::fmt;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+/// Jira's own ID of a story. It stays when the story gets another key.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct IssueId(pub String);
+
+impl fmt::Display for IssueId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// The Jira key, such as `PAY-129`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct StoryKey(pub String);
@@ -15,6 +25,16 @@ impl fmt::Display for StoryKey {
     }
 }
 
+/// Jira's ID of a status. Two statuses can have the same name.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct StatusId(pub String);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Status {
+    pub id: StatusId,
+    pub name: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Person {
     pub id: String,
@@ -23,10 +43,12 @@ pub struct Person {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Story {
+    pub id: IssueId,
     pub key: StoryKey,
     pub title: String,
     pub kind: String,
-    pub column: String,
+    pub status: Status,
+    pub epic: Option<StoryKey>,
     pub assignee: Option<Person>,
     pub points: Option<f32>,
     pub sprint: Option<u64>,

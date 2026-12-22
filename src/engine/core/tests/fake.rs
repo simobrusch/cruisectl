@@ -9,8 +9,16 @@ use jiff::Timestamp;
 use tokio::time::sleep;
 
 use crate::demo;
-use crate::domain::{Session, StoryKey};
-use crate::ports::{Agents, GitHub, GitHubData, Jira, JiraData, PortError, Ports};
+use crate::domain::samples::status;
+use crate::domain::{IssueId, Session, Status, StatusId, Story};
+use crate::engine::call::Call;
+use crate::ports::{
+    Agents, Ask, Fetched, GitHub, GitHubData, Jira, JiraData, Moving, Place, PortError, Ports,
+    RankMove, Refusal, SprintMove, StatusMove,
+};
+
+/// The statuses of the demo.
+const STATUSES: [&str; 5] = ["To Do", "In Progress", "In Review", "Done", "Released"];
 
 /// How a port answers. The default answers correctly and at once.
 #[derive(Clone, Default)]
@@ -23,6 +31,10 @@ pub struct Reply {
     pub panics: bool,
     /// How many stories of the change Jira takes in spite of the error.
     pub takes: usize,
+    /// The stories of a sprint change that Jira refuses.
+    pub refuses: &'static [&'static str],
+    /// The status that Jira picks for a move, instead of the first possible one.
+    pub lands_in: Option<&'static str>,
 }
 
 pub fn after(seconds: u64) -> Reply {
@@ -54,12 +66,20 @@ pub fn panicking() -> Reply {
     }
 }
 
-pub type Answer = Option<Result<(), PortError>>;
+/// With the stories that were refused.
+pub type Answer = Option<Result<Vec<String>, PortError>>;
 
 pub struct Fake {
     /// The real services, which other people can change as well.
     pub world: Ports,
     calls: Mutex<Vec<String>>,
+    sent: Mutex<Vec<Call>>,
+    /// What each fetch asked for.
+    asked: Mutex<Vec<Ask>>,
+    /// The last answer to a fetch, also if it got lost.
+    last: Mutex<Option<JiraData>>,
+    /// Stories that should be last, but went behind another one.
+    misplaced: Mutex<Vec<String>>,
     /// Every change that Jira got, and its answer once it is on its way back.
     got: Mutex<Vec<(String, Answer)>>,
     changes: Mutex<Reply>,
@@ -76,6 +96,10 @@ impl Fake {
         Arc::new(Self {
             world: demo::ports(Timestamp::UNIX_EPOCH),
             calls: Mutex::default(),
+            sent: Mutex::default(),
+            asked: Mutex::default(),
+            last: Mutex::default(),
+            misplaced: Mutex::default(),
             got: Mutex::default(),
             changes: Mutex::default(),
             fetches: Mutex::default(),
@@ -122,6 +146,58 @@ impl Fake {
         calls
     }
 
+    /// The same in full.
+    pub fn sent(&self) -> Vec<Call> {
+        self.sent.lock().expect("lock").clone()
+    }
+
+    pub fn asked(&self) -> Vec<Ask> {
+        self.asked.lock().expect("lock").clone()
+    }
+
+    /// The stories that the last fetch was told to look at closely.
+    pub fn asked_for(&self) -> Vec<IssueId> {
+        self.asked().pop().expect("a fetch").changed
+    }
+
+    pub fn misplaced(&self) -> Vec<String> {
+        self.misplaced.lock().expect("lock").clone()
+    }
+
+    async fn note_wrong_end(&self, change: &RankMove) {
+        let Place::After(last) = &change.place else {
+            return;
+        };
+        let mut list = super::ranked(self.stories().await, change.expected.sprint);
+        list.retain(|name| *name != change.key.0);
+        if list.last() != Some(&last.0) {
+            let text = format!("{} after {last}: {list:?}", change.key);
+            self.misplaced.lock().expect("lock").push(text);
+        }
+    }
+
+    /// Leaves out data that it already sent, if that is allowed.
+    fn only_news(&self, ask: &Ask, fetched: Fetched) -> Fetched {
+        let mut last = self.last.lock().expect("lock");
+        let is_known = *last == fetched.data;
+        last.clone_from(&fetched.data);
+        Fetched {
+            data: fetched.data.filter(|_| ask.whole || !is_known),
+            ..fetched
+        }
+    }
+
+    /// What Jira really has.
+    pub async fn stories(&self) -> Vec<Story> {
+        let fetched = self
+            .world
+            .jira
+            .fetch(&Ask::everything())
+            .await
+            .expect("fetch");
+        fetched.data.expect("data").stories
+    }
+
     /// The changes that Jira got, with its answers so far.
     pub fn got(&self) -> Vec<(String, Answer)> {
         self.got.lock().expect("lock").clone()
@@ -146,19 +222,23 @@ impl Fake {
     }
 
     /// Notes the call and later its answer.
-    async fn answered(
+    async fn answered<T>(
         &self,
-        call: String,
-        change: impl Future<Output = Result<(), PortError>>,
-    ) -> Result<(), PortError> {
-        self.note(call.clone());
+        call: Call,
+        change: impl Future<Output = Result<T, PortError>>,
+        refused: impl Fn(&T) -> Vec<String>,
+    ) -> Result<T, PortError> {
+        let text = describe(&call);
+        self.note(text.clone());
+        self.sent.lock().expect("lock").push(call);
         let at = {
             let mut got = self.got.lock().expect("lock");
-            got.push((call, None));
+            got.push((text, None));
             got.len() - 1
         };
         let answer = change.await;
-        self.got.lock().expect("lock")[at].1 = Some(answer.clone());
+        let known = answer.as_ref().map(refused).map_err(Clone::clone);
+        self.got.lock().expect("lock")[at].1 = Some(known);
         answer
     }
 
@@ -167,6 +247,29 @@ impl Fake {
         let reply = self.changes.lock().expect("lock").clone();
         sleep(reply.wait).await;
         reply
+    }
+}
+
+pub fn name_of(id: &StatusId) -> &'static str {
+    let mut names = STATUSES.into_iter();
+    names.find(|name| status(name).id == *id).expect("status")
+}
+
+/// Such as `move PAY-1: To Do > Done`, with the first status that is possible.
+fn describe(call: &Call) -> String {
+    match call {
+        Call::Move(StatusMove {
+            key, expected, to, ..
+        }) => format!("move {key}: {} > {}", name_of(expected), name_of(&to[0])),
+        Call::Rank(RankMove { key, place, .. }) => match place {
+            Place::Before(before) => format!("rank {key}: {before}"),
+            Place::After(_) => format!("rank {key}: the end"),
+        },
+        Call::Sprint(SprintMove { stories, to }) => {
+            let names: Vec<_> = stories.iter().map(|story| story.key.to_string()).collect();
+            format!("sprint {}: {to:?}", names.join(" "))
+        }
+        Call::Nothing => panic!("this needs no call"),
     }
 }
 
@@ -181,10 +284,39 @@ impl Reply {
         }
     }
 
-    async fn end(self) -> Result<(), PortError> {
+    async fn end<T>(self, done: T) -> Result<T, PortError> {
         sleep(self.delay).await;
         assert!(!self.panics, "the port panics on purpose");
-        self.error.map_or(Ok(()), Err)
+        self.error.map_or(Ok(done), Err)
+    }
+
+    /// The change as Jira makes it.
+    fn pick(&self, change: &StatusMove) -> StatusMove {
+        let picked = self.lands_in.map(|name| status(name).id);
+        let picked = picked.filter(|id| change.to.contains(id));
+        StatusMove {
+            to: picked.map_or(change.to.clone(), |id| vec![id]),
+            ..change.clone()
+        }
+    }
+
+    /// The stories that Jira moves, and those that it refuses.
+    fn split(&self, change: &SprintMove) -> (SprintMove, Vec<Refusal>) {
+        let count = if self.error.is_some() {
+            self.takes
+        } else {
+            change.stories.len()
+        };
+        let is_refused = |story: &Moving| self.refuses.contains(&story.key.0.as_str());
+        let taken = change.stories.iter().take(count).cloned();
+        let (refused, stories): (Vec<_>, Vec<_>) = taken.partition(is_refused);
+        let refusal = |story: Moving| Refusal {
+            key: story.key,
+            why: "It is locked.".into(),
+        };
+        let to = change.to;
+        let refused = refused.into_iter().map(refusal).collect();
+        (SprintMove { stories, to }, refused)
     }
 }
 
@@ -198,56 +330,58 @@ async fn answer<T>(reply: &Mutex<Reply>, data: T) -> Result<T, PortError> {
 
 #[async_trait]
 impl Jira for Fake {
-    async fn fetch(&self) -> Result<JiraData, PortError> {
+    async fn fetch(&self, ask: &Ask) -> Result<Fetched, PortError> {
         self.note("fetch".into());
+        self.asked.lock().expect("lock").push(ask.clone());
         let wait = self.fetches.lock().expect("lock").wait;
         sleep(wait).await;
-        let data = self.world.jira.fetch().await?;
+        let data = self.world.jira.fetch(ask).await?;
+        let data = self.only_news(ask, data);
         let read = self.reads.fetch_add(1, SeqCst) + 1;
         let data = answer(&self.fetches, data).await?;
         self.answered.store(read, SeqCst);
         Ok(data)
     }
 
-    async fn move_story(&self, key: &StoryKey, from: &str, to: &str) -> Result<(), PortError> {
-        let change = async {
+    async fn move_story(&self, change: &StatusMove) -> Result<Status, PortError> {
+        let moving = async {
             let reply = self.begin().await;
+            let mut now = status(name_of(&change.expected));
             if reply.takes_all() {
-                self.world.jira.move_story(key, from, to).await?;
+                now = self.world.jira.move_story(&reply.pick(change)).await?;
             }
-            reply.end().await
+            reply.end(now).await
         };
-        let call = format!("move {key}: {from} > {to}");
-        self.answered(call, change).await
+        self.answered(Call::Move(change.clone()), moving, |_| Vec::new())
+            .await
     }
 
-    async fn rank(&self, key: &StoryKey, before: Option<&StoryKey>) -> Result<(), PortError> {
-        let place = before.map_or("the end".into(), StoryKey::to_string);
-        let change = async {
+    async fn rank(&self, change: &RankMove) -> Result<(), PortError> {
+        let ranking = async {
             let reply = self.begin().await;
             if reply.takes_all() {
-                self.world.jira.rank(key, before).await?;
+                self.note_wrong_end(change).await;
+                self.world.jira.rank(change).await?;
             }
-            reply.end().await
+            reply.end(()).await
         };
-        self.answered(format!("rank {key}: {place}"), change).await
+        self.answered(Call::Rank(change.clone()), ranking, |()| Vec::new())
+            .await
     }
 
-    async fn set_sprint(&self, keys: &[StoryKey], sprint: Option<u64>) -> Result<(), PortError> {
-        let names: Vec<_> = keys.iter().map(StoryKey::to_string).collect();
-        let change = async {
+    async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, PortError> {
+        let planning = async {
             let reply = self.begin().await;
-            let count = if reply.error.is_some() {
-                reply.takes
-            } else {
-                keys.len()
-            };
-            let taken = &keys[..count.min(keys.len())];
-            self.world.jira.set_sprint(taken, sprint).await?;
-            reply.end().await
+            let (taken, mut refused) = reply.split(change);
+            refused.extend(self.world.jira.set_sprint(&taken).await?);
+            reply.end(refused).await
         };
-        let call = format!("sprint {}: {sprint:?}", names.join(" "));
-        self.answered(call, change).await
+        let names = |refused: &Vec<Refusal>| {
+            let names = refused.iter().map(|story| story.key.0.clone());
+            names.collect()
+        };
+        self.answered(Call::Sprint(change.clone()), planning, names)
+            .await
     }
 }
 

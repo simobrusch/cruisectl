@@ -1,8 +1,9 @@
 //! The calls that a change, or its exact reverse, may send to Jira. This is
 //! worked out here from the lists before the change, not by the engine.
 
+use super::super::fake::name_of;
 use super::super::ranked;
-use super::claim::{Claim, find, sprint_of};
+use super::claim::{Claim, find, sprint_of, statuses_with};
 use crate::domain::{Action, Story};
 use crate::engine::board::Step;
 
@@ -31,10 +32,9 @@ pub fn names(action: &Action) -> Vec<String> {
 /// The calls for the action itself, as the fake notes them.
 pub fn calls(action: &Action, stories: &[Story]) -> Vec<String> {
     match action {
-        Action::MoveStory { key, to } => {
-            let known = stories.iter().find(|story| story.key == *key);
-            let from = &known.expect("known story").column;
-            vec![format!("move {key}: {from} > {to}")]
+        Action::MoveStory { key, to, .. } => {
+            let from = &find(stories, &key.0).status.name;
+            vec![format!("move {key}: {from} > {}", name_of(to))]
         }
         Action::Rank { key, before } => {
             let before = before.as_ref().map(|before| before.0.as_str());
@@ -48,7 +48,10 @@ pub fn calls(action: &Action, stories: &[Story]) -> Vec<String> {
 /// The call for one step of the engine.
 pub fn call(step: &Step) -> String {
     match step {
-        Step::Move { key, from, to } => format!("move {key}: {from} > {to}"),
+        Step::Move { key, from, to, .. } => {
+            let to = name_of(&to.statuses[0]);
+            format!("move {key}: {} > {to}", from.name)
+        }
         Step::Rank { key, before, .. } => {
             rank_call(&key.0, before.as_ref().map(|key| key.0.as_str()))
         }
@@ -72,11 +75,14 @@ impl Change {
     /// board when the user asks for the undo.
     pub fn reverse(&self, moved: &[String], now: &[Story]) -> Reverse {
         match &self.action {
-            Action::MoveStory { key, to } => {
-                let old = &find(&self.before, &key.0).column;
+            Action::MoveStory { key, to, .. } => {
+                let old = &find(&self.before, &key.0).status.name;
+                // Jira may have picked any status of the column.
+                let picked = statuses_with(name_of(to));
+                let call = |picked| format!("move {key}: {picked} > {old}");
                 Reverse {
-                    calls: vec![format!("move {key}: {to} > {old}")],
-                    claims: vec![Claim::Column(key.0.clone(), old.clone())],
+                    calls: picked.iter().map(call).collect(),
+                    claims: vec![Claim::Status(key.0.clone(), vec![old.clone()])],
                 }
             }
             Action::Rank { key, .. } => {

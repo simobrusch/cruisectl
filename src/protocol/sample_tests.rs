@@ -22,7 +22,9 @@ fn check_that_the_sample_has_all_variants() {
         match outcome {
             ActionOutcome::Done(_)
             | ActionOutcome::Failed(_)
-            | ActionOutcome::NeedsConfirmation(_) => {}
+            | ActionOutcome::NeedsConfirmation(_)
+            | ActionOutcome::Choose { .. }
+            | ActionOutcome::NeedsFields(_) => {}
         }
     };
 }
@@ -33,7 +35,10 @@ fn snapshot() -> Snapshot {
         demo: true,
         me: alex(),
         sprints: vec![sprint()],
-        columns: vec!["To Do".into(), "Done".into()],
+        columns: vec![
+            column("To Do", &["To Do"]),
+            column("Closed", &["Done", "Released"]),
+        ],
         stories: stories(),
         prs: vec![pr()],
         runs: vec![run()],
@@ -49,7 +54,12 @@ fn actions() -> [Action; 4] {
     [
         Action::MoveStory {
             key: key(),
-            to: "Done".into(),
+            to: status("Done").id,
+            via: Some("31".into()),
+            fields: vec![FieldAnswer {
+                id: "resolution".into(),
+                value: "1".into(),
+            }],
         },
         Action::Rank {
             key: key(),
@@ -71,9 +81,23 @@ fn a_changed_format_needs_a_new_protocol_number() {
         action,
         confirmed: true,
     });
+    let option = Choice {
+        via: "31".into(),
+        label: "Approve".into(),
+    };
+    let field = FieldAsk {
+        id: "resolution".into(),
+        name: "Resolution".into(),
+        options: vec![option.clone()],
+    };
     let outcomes = [
         ActionOutcome::Done("Moved.".into()),
         ActionOutcome::NeedsConfirmation("Move it?".into()),
+        ActionOutcome::Choose {
+            question: "Which way?".into(),
+            options: vec![option],
+        },
+        ActionOutcome::NeedsFields(vec![field]),
         ActionOutcome::Failed("No.".into()),
     ];
     let outcomes = outcomes.map(|outcome| ToUi::Outcome { id: 1, outcome });

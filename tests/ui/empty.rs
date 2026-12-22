@@ -1,7 +1,7 @@
 //! What My work, Backlog, Pipelines and Log say without anything to list.
 
 use cruisectl::domain::Snapshot;
-use cruisectl::ports::{Ports, not_connected};
+use cruisectl::ports::{Ask, Ports, not_connected};
 
 use super::lists::*;
 use super::support::*;
@@ -10,7 +10,9 @@ use super::support::*;
 fn unconnected() -> Snapshot {
     let Ports { jira, github, .. } = not_connected();
     let problems = [
-        wait(jira.fetch()).expect_err("no Jira").to_string(),
+        wait(jira.fetch(&Ask::everything()))
+            .expect_err("no Jira")
+            .to_string(),
         wait(github.fetch()).expect_err("no GitHub").to_string(),
     ];
     Snapshot {

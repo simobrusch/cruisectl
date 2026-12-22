@@ -273,7 +273,7 @@ fn texts_from_outside_are_cleaned_everywhere() {
     let s = with(|s| {
         for story in &mut s.stories {
             story.title = bad.into();
-            story.column = bad.into();
+            story.status.name = bad.into();
             story.description = bad.into();
             story.criteria = vec![bad.into()];
             story.readiness = Readiness::Unclear(bad.into());

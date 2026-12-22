@@ -1,6 +1,7 @@
 //! Many random interleavings of our changes, those of others, and syncs,
 //! with refusals, lost answers and failed fetches.
 
+mod alone;
 mod claim;
 mod expected;
 mod places;
@@ -13,7 +14,7 @@ use super::fake::Reply;
 use super::*;
 use crate::domain::Story;
 use crate::engine::board::Step;
-use crate::ports::PortError;
+use crate::ports::{Place, PortError};
 
 const SEED: u64 = 0x1a2b_3c4d_5e6f_7081;
 /// Takes a few seconds. For a long run, set `RANDOM_ROUNDS`, for example to 300.
@@ -21,6 +22,8 @@ const ROUNDS: u64 = 30;
 /// A round that ends with a stop is shorter.
 const STOPS_PER_ROUND: u64 = 4;
 const TICKS: u64 = 60;
+/// The stories that Jira refuses at a time.
+const LOCKED: [&[&str]; 4] = [&[], &[], &["PAY-151", "PAY-160"], &["PAY-142", "PAY-157"]];
 const COLUMNS: [&str; 4] = ["To Do", "In Progress", "In Review", "Done"];
 
 fn rounds() -> u64 {
@@ -64,6 +67,8 @@ impl Random {
             wait: Duration::from_millis(2 + self.below(400)),
             delay: Duration::from_millis(2 + self.below(400)),
             takes: self.index_below(3),
+            lands_in: self.pick(&[None, Some("Released")]),
+            refuses: self.pick(&LOCKED),
             ..Reply::default()
         }
     }
@@ -197,12 +202,12 @@ impl Game {
             }
             4 | 5 | 9 => watcher.start(t, Action::Undo).await,
             what @ (6 | 10 | 11) => {
-                let jira = t.fake.world.jira.fetch().await.expect("fetch");
+                let jira = t.fake.stories().await;
                 let aimed = first_waiting(t).map(|waiting| random.against(waiting));
                 let is_aimed = aimed.is_some();
-                let anything = (what == 6).then(|| random.action(&jira.stories, &[]));
+                let anything = (what == 6).then(|| random.action(&jira, &[]));
                 if let Some(action) = aimed.or(anything) {
-                    watcher.change_elsewhere(t, action, &jira.stories).await;
+                    watcher.change_elsewhere(t, action, &jira).await;
                 }
                 if is_aimed {
                     // In time, so that the change that waits starts from it.
@@ -329,15 +334,14 @@ async fn play_and_stop(round: u64, endings: &mut Endings) {
 
 async fn assert_like_jira(t: &Setup, when: &str) {
     t.assert_order_as_in_jira(when).await;
-    let jira = t.fake.world.jira.fetch().await.expect("fetch");
-    for story in jira.stories {
-        assert_eq!(t.column(&story.key.0), story.column, "{when}");
+    for story in t.fake.stories().await {
+        assert_eq!(t.status(&story.key.0), story.status.name, "{when}");
     }
 }
 
 #[tokio::test(start_paused = true)]
 async fn random_changes_end_as_in_jira_and_are_never_shown_undone() {
-    let (mut checked, mut undone, mut partly) = (0, 0, 0);
+    let (mut checked, mut undone, mut partly, mut refused) = (0, 0, 0, 0);
     let (mut waited, mut waited_undos) = (0, 0);
     let rounds = rounds();
     for round in 0..rounds {
@@ -345,6 +349,7 @@ async fn random_changes_end_as_in_jira_and_are_never_shown_undone() {
         checked += watcher.checked;
         undone += watcher.undone;
         partly += watcher.partly;
+        refused += watcher.refused;
         waited += watcher.waited;
         waited_undos += watcher.waited_undos;
     }
@@ -352,6 +357,7 @@ async fn random_changes_end_as_in_jira_and_are_never_shown_undone() {
     assert!(checked > 25 * rounds, "only {checked} checks");
     assert!(undone > rounds / 2, "only {undone} undone");
     assert!(partly > 0, "no undo was refused halfway");
+    assert!(refused > rounds / 5, "only {refused} refused in part");
     assert!(waited > 2 * rounds, "only {waited} waited");
     assert!(
         waited_undos > rounds / 2,

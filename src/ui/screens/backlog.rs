@@ -311,7 +311,7 @@ fn state(s: &Snapshot, story: &Story) -> String {
         Readiness::Ready if is_unstarted => "ready",
         Readiness::Unclear(_) if is_unstarted => "unclear",
         Readiness::TooBig(_) if is_unstarted => "too big",
-        _ => &story.column,
+        _ => &story.status.name,
     };
     clean(text)
 }
@@ -343,7 +343,7 @@ fn cells(row: &Row, theme: Theme) -> Vec<Span<'static>> {
     let story = row.story;
     let person = story.assignee.as_ref().map(|p| clean(&p.name));
     let state = match story.readiness {
-        Readiness::Unclear(_) | Readiness::TooBig(_) if row.state != clean(&story.column) => {
+        Readiness::Unclear(_) | Readiness::TooBig(_) if row.state != clean(&story.status.name) => {
             theme.warning()
         }
         _ => theme.dim(),

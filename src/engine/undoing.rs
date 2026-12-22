@@ -37,13 +37,22 @@ impl State {
             let label = Label::refused_undo(&[]);
             return Err(Refusal::No(label, text::NOTHING_TO_UNDO.into()));
         };
-        self.undo_change(asked, &undo).map(Plan::Start)
+        self.start_undo(asked, &undo)
+    }
+
+    fn start_undo(&mut self, asked: Asked, undo: &Undo) -> Result<Plan, Refusal> {
+        let change = self.undo_change(asked, undo)?;
+        Ok(if self.has_to_wait(&change.steps, 0) {
+            Plan::Wait(change)
+        } else {
+            Plan::Start(change)
+        })
     }
 
     fn undo_meant(&mut self, asked: Asked, meant: &Undo) -> Result<Plan, Refusal> {
         let list = asked.client.and_then(|client| self.undo.get(&client));
         if list.is_some_and(|list| list.iter().any(|undo| undo.id == meant.id)) {
-            return self.undo_change(asked, meant).map(Plan::Start);
+            return self.start_undo(asked, meant);
         }
         let keys = meant.back.keys();
         let why = text::too_late_to_undo(&keys);
@@ -54,6 +63,8 @@ impl State {
     fn undo_unfinished(&mut self, asked: Asked, keys: &[StoryKey]) -> Plan {
         let running = self.running_of(asked.client, keys).cloned();
         let named = running.as_ref().map_or(&[][..], |running| &running.keys);
+        // What waits for any of its stories builds on it.
+        let keys = running.as_ref().map_or(keys, |running| &running.keys);
         let dropped = self.take_back(asked.client, keys, named);
         running.map_or_else(
             || Plan::Nothing(text::one_line(&text::dropped(&dropped))),
@@ -81,11 +92,14 @@ impl State {
             id: asked.id,
             client: asked.client,
             label: Label::undo(&way.keys, &way.place),
+            place: way.place,
             keys: way.keys,
             steps: way.steps.into(),
             done: Vec::new(),
             progress: Progress::NotSent,
             back: None,
+            sent_from: None,
+            refused: Vec::new(),
             undoes: Some(undo.id),
         };
         let admitted = self.admit(change, asked, &self.board.stories);
@@ -103,11 +117,14 @@ fn waiting_undo(asked: Asked, undone: &Change) -> Change {
         id: asked.id,
         client: asked.client,
         label: Label::refused_undo(&undone.keys),
+        place: String::new(),
         keys: undone.keys.clone(),
         steps: VecDeque::new(),
         done: Vec::new(),
         progress: Progress::NotSent,
         back: None,
+        sent_from: None,
+        refused: Vec::new(),
         undoes: Some(undone.id),
     }
 }

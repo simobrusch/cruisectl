@@ -1,17 +1,19 @@
 //! The way back from a change.
 
-use super::board::{Spot, Step, find, followers, ranked};
+use super::board::{Step, Target, find, followers};
 use super::text::{OLD_PLACES, OTHER_PLACE, missing, moved_by_someone, sprint_name};
-use crate::domain::{Story, StoryKey};
+use crate::domain::{Spot, Status, StatusId, Story, StoryKey, ranked};
 use crate::ports::JiraData;
 
 /// Where the stories of a change were before it, and where it put them.
 #[derive(Clone, Debug)]
 pub enum Back {
-    Column {
+    Status {
         key: StoryKey,
-        old: String,
-        ours: String,
+        old: Status,
+        ours: Status,
+        /// Until Jira has answered, it may have picked any of these.
+        possible: Vec<StatusId>,
     },
     Rank {
         old: Place,
@@ -52,11 +54,14 @@ impl Back {
     /// Remembers what the step is about to change; `None` if that is nothing.
     pub fn before(step: &Step, stories: &[Story]) -> Option<Self> {
         match step {
-            Step::Move { key, from, to } => (from != to).then(|| Self::Column {
-                key: key.clone(),
-                old: from.clone(),
-                ours: to.clone(),
-            }),
+            Step::Move { key, from, to, .. } => {
+                (!to.statuses.contains(&from.id)).then(|| Self::Status {
+                    key: key.clone(),
+                    old: from.clone(),
+                    ours: to.shown.clone(),
+                    possible: to.statuses.clone(),
+                })
+            }
             Step::Rank { key, .. } => (!step.holds(stories)).then(|| {
                 let mut after = stories.to_vec();
                 step.apply(&mut after);
@@ -95,14 +100,42 @@ impl Back {
         }
     }
 
+    /// Jira picked this status for the story.
+    pub fn with_status(self, picked: &Status) -> Self {
+        match self {
+            Self::Status { key, old, .. } => Self::Status {
+                key,
+                old,
+                ours: picked.clone(),
+                possible: vec![picked.id.clone()],
+            },
+            other => other,
+        }
+    }
+
+    /// Leaves out stories that did not change; `None` if none is left.
+    pub fn without(self, refused: &[StoryKey]) -> Option<Self> {
+        match self {
+            Self::Sprint { mut old, ours } => {
+                old.retain(|place| !refused.contains(&place.key));
+                (!old.is_empty()).then_some(Self::Sprint { old, ours })
+            }
+            other => Some(other),
+        }
+    }
+
     /// The part of the change that Jira made; `None` if it made nothing.
     pub fn made(self, stories: &[Story]) -> Option<Self> {
         match self {
-            Self::Column {
-                ref key, ref ours, ..
-            } => find(stories, key)
-                .is_some_and(|story| story.column == *ours)
-                .then_some(self),
+            Self::Status {
+                ref key,
+                ref possible,
+                ..
+            } => {
+                let story = find(stories, key)?;
+                let is_made = possible.contains(&story.status.id);
+                is_made.then(|| self.with_status(&story.status))
+            }
             Self::Rank { ref old, ref ours } => Spot::of(stories, &old.key)
                 .is_some_and(|now| ours.is_same_place(&now))
                 .then_some(self),
@@ -115,27 +148,29 @@ impl Back {
 
     pub fn keys(&self) -> Vec<StoryKey> {
         match self {
-            Self::Column { key, .. } => vec![key.clone()],
+            Self::Status { key, .. } => vec![key.clone()],
             Self::Rank { old, .. } => vec![old.key.clone()],
             Self::Sprint { old, .. } => old.iter().map(|place| place.key.clone()).collect(),
         }
     }
 
     /// Says why if a story is gone or someone else moved it. Jira itself
-    /// checks the column of a move, so that is not done here.
+    /// checks the status of a move, so that is not done here.
     pub fn way_back(&self, board: &JiraData) -> Result<WayBack, String> {
         let keys = self.keys();
         if let Some(gone) = keys.iter().find(|key| find(&board.stories, key).is_none()) {
             return Err(missing(gone));
         }
         let (place, steps) = match self {
-            Self::Column { key, old, ours } => {
+            Self::Status { key, old, ours, .. } => {
                 let step = Step::Move {
                     key: key.clone(),
                     from: ours.clone(),
-                    to: old.clone(),
+                    to: Target::exactly(old.clone()),
+                    via: None,
+                    fields: Vec::new(),
                 };
-                (format!("to {old}"), vec![step])
+                (format!("to {}", old.name), vec![step])
             }
             Self::Rank { old, ours } => rank_back(old, ours, board)?,
             Self::Sprint { old, ours } => sprint_back(old, *ours, board)?,

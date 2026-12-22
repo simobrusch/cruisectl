@@ -111,7 +111,7 @@ fn unclear_follows_the_sprint_rule_of_todo() {
 fn on_colleagues_story(pr: Pr, column: &str) -> WorkList {
     let theirs = Story {
         assignee: Some(lena()),
-        column: column.into(),
+        status: samples::status(column),
         ..story("PAY-1")
     };
     work_list(&Snapshot {

@@ -95,7 +95,7 @@ fn draw_story(doc: &mut Doc, subject: &Subject, story: &Story) {
     let points = story.points.map(|points| points.to_string());
     let points = points.unwrap_or_else(|| "Not estimated".into());
     for (label, value) in [
-        ("Status", clean(&story.column)),
+        ("Status", clean(&story.status.name)),
         ("Person", person),
         ("Points", points),
         ("Sprint", sprint),

@@ -1,7 +1,7 @@
 //! Questions from the engine, and their answers.
 
 use crossterm::event::KeyCode;
-use cruisectl::domain::{Action, StoryKey};
+use cruisectl::domain::{Action, Choice, FieldAsk, StoryKey};
 use cruisectl::protocol::{ActionOutcome, ToUi};
 
 use super::support::*;
@@ -183,4 +183,39 @@ fn a_failure_that_was_seen_makes_room_for_the_end_of_the_engine() {
     assert_eq!(ui.bottom().trim(), "Second.", "nobody has seen it yet");
     ui.app.on_message(ToUi::Bye);
     assert!(ui.bottom().contains("The engine stopped."), "{}", ui.text());
+}
+
+/// Until there is a dialog for it, the line says what is missing and where to
+/// add it.
+#[test]
+fn a_move_with_something_to_decide_says_what() {
+    let option = |label: &str| Choice {
+        via: "31".into(),
+        label: label.into(),
+    };
+    let field = |name: &str, options| FieldAsk {
+        id: "x".into(),
+        name: name.into(),
+        options,
+    };
+    let two = vec![option("Approve"), option("Skip\u{1b}[31m")];
+    let cases = [
+        (
+            ActionOutcome::Choose {
+                question: "Which way should PAY-142 go to Done?".into(),
+                options: two.clone(),
+            },
+            " Not moved. Which way should PAY-142 go to Done? Approve or Skip[31m. Choose it in Jira.",
+        ),
+        (
+            ActionOutcome::NeedsFields(vec![field("Reason", two), field("Team", Vec::new())]),
+            " Not moved. Jira needs Reason (Approve or Skip[31m), Team. Fill it in there.",
+        ),
+    ];
+    for (answer, text) in cases {
+        let mut ui = two_on_their_way();
+        ui.size = (120, 24);
+        ui.app.on_message(outcome(1, answer));
+        assert_eq!(ui.bottom(), text);
+    }
 }

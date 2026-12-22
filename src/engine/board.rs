@@ -2,16 +2,63 @@
 
 use std::{iter, slice};
 
-use crate::domain::{Action, Story, StoryKey};
-use crate::ports::{Jira, PortError};
+use crate::domain::{Action, Column, FieldAnswer, Spot, Status, StatusId, Story, StoryKey, ranked};
 
-/// One call to Jira and its effect on the board.
+/// Where a move ends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    /// The column, or the status if only that one will do.
+    pub name: String,
+    /// The story may get any of these.
+    pub statuses: Vec<StatusId>,
+    /// What the board shows until Jira has picked one.
+    pub shown: Status,
+}
+
+impl Target {
+    pub fn exactly(status: Status) -> Self {
+        Self {
+            name: status.name.clone(),
+            statuses: vec![status.id.clone()],
+            shown: status,
+        }
+    }
+
+    /// The column that has this status. Only stories know the names of statuses.
+    pub fn column_with(id: StatusId, columns: &[Column], stories: &[Story]) -> Self {
+        let column = columns.iter().find(|column| column.statuses.contains(&id));
+        let known = stories.iter().map(|story| &story.status);
+        let known = known.into_iter().find(|status| status.id == id);
+        let name = known.map(|status| &status.name);
+        let name = name.or(column.map(|column| &column.name)).unwrap_or(&id.0);
+        let shown = Status {
+            name: name.clone(),
+            id,
+        };
+        match column {
+            Some(column) => Self {
+                name: column.name.clone(),
+                statuses: column.statuses.clone(),
+                shown,
+            },
+            None => Self::exactly(shown),
+        }
+    }
+
+    pub fn has(&self, story: &Story) -> bool {
+        self.statuses.contains(&story.status.id)
+    }
+}
+
+/// One change of the board, which is one call to Jira.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {
     Move {
         key: StoryKey,
-        from: String,
-        to: String,
+        from: Status,
+        to: Target,
+        via: Option<String>,
+        fields: Vec<FieldAnswer>,
     },
     Rank {
         key: StoryKey,
@@ -59,25 +106,29 @@ impl Step {
 
     pub fn action(&self) -> Action {
         match self.clone() {
-            Self::Move { key, to, .. } => Action::MoveStory { key, to },
+            Self::Move {
+                key,
+                to,
+                via,
+                fields,
+                ..
+            } => Action::MoveStory {
+                key,
+                to: to.shown.id,
+                via,
+                fields,
+            },
             Self::Rank { key, before, .. } => Action::Rank { key, before },
             Self::Sprint { keys, sprint, .. } => Action::SetSprint { keys, sprint },
-        }
-    }
-
-    pub async fn send(&self, jira: &dyn Jira) -> Result<(), PortError> {
-        match self {
-            Self::Move { key, from, to } => jira.move_story(key, from, to).await,
-            Self::Rank { key, before, .. } => jira.rank(key, before.as_ref()).await,
-            Self::Sprint { keys, sprint, .. } => jira.set_sprint(keys, *sprint).await,
         }
     }
 
     pub fn apply(&self, stories: &mut [Story]) {
         match self {
             Self::Move { key, to, .. } => {
-                if let Some(story) = stories.iter_mut().find(|story| story.key == *key) {
-                    story.column.clone_from(to);
+                let story = stories.iter_mut().find(|story| story.key == *key);
+                if let Some(story) = story.filter(|story| !to.has(story)) {
+                    story.status.clone_from(&to.shown);
                 }
             }
             Self::Rank { key, before, .. } => {
@@ -110,7 +161,7 @@ impl Step {
     /// Whether the stories are still where this step expects them.
     pub fn fits(&self, stories: &[Story]) -> bool {
         match self {
-            // Jira itself checks the old column.
+            // Jira itself checks the old status.
             Self::Move { .. } => true,
             Self::Rank {
                 key, from, before, ..
@@ -128,8 +179,8 @@ impl Step {
     /// it. That needs no look at the neighbor of a rank.
     pub fn moved_away<'a>(&self, stories: &'a [Story]) -> Option<&'a Story> {
         match self {
-            Self::Move { key, from, to } => {
-                find(stories, key).filter(|story| story.column != *from && story.column != *to)
+            Self::Move { key, from, to, .. } => {
+                find(stories, key).filter(|story| story.status.id != from.id && !to.has(story))
             }
             Self::Rank { key, from, .. } => {
                 find(stories, key).filter(|story| story.sprint != *from)
@@ -154,14 +205,46 @@ impl Step {
         }
     }
 
+    /// What is left of the step without these stories. If one of them is the
+    /// neighbor of a rank, the next story behind it marks the place. With none
+    /// left, the story is at the end, where the sprint change put it.
+    pub fn without(self, gone: &[StoryKey]) -> Option<Self> {
+        let is_left = |key: &StoryKey| !gone.contains(key);
+        match self {
+            Self::Move { ref key, .. } => is_left(key).then_some(self),
+            Self::Rank {
+                key,
+                from,
+                before,
+                behind,
+            } => {
+                let is_last = before.is_none();
+                let mut places = before.into_iter().chain(behind).filter(is_left);
+                let before = places.next();
+                let has_place = is_last || before.is_some();
+                (is_left(&key) && has_place).then(|| Self::Rank {
+                    before,
+                    behind: places.collect(),
+                    key,
+                    from,
+                })
+            }
+            Self::Sprint { keys, from, sprint } => {
+                let places = keys.into_iter().zip(from);
+                let (keys, from): (Vec<_>, Vec<_>) = places.filter(|(key, _)| is_left(key)).unzip();
+                (!keys.is_empty()).then_some(Self::Sprint { keys, from, sprint })
+            }
+        }
+    }
+
     /// Applies a finished step to data that may be older or newer than it. A
-    /// story that is not in the column the step took it from has newer data.
+    /// story without the status that the step took it from has newer data.
     /// Sprints and ranks have no such sign: `State::keep_orders` keeps newer
     /// ones away while a step is on its way.
     pub fn apply_again(&self, stories: &mut [Story]) {
         match self {
             Self::Move { key, from, .. }
-                if find(stories, key).is_some_and(|story| story.column != *from) => {}
+                if find(stories, key).is_some_and(|story| story.status.id != from.id) => {}
             _ => self.apply(stories),
         }
     }
@@ -174,7 +257,7 @@ impl Step {
     /// Whether the stories are where this step puts them.
     pub fn holds(&self, stories: &[Story]) -> bool {
         match self {
-            Self::Move { key, to, .. } => find(stories, key).is_some_and(|s| s.column == *to),
+            Self::Move { key, to, .. } => find(stories, key).is_some_and(|s| to.has(s)),
             Self::Rank { key, before, .. } => {
                 Spot::of(stories, key).is_some_and(|spot| spot.next == *before)
             }
@@ -195,42 +278,8 @@ impl Step {
     }
 }
 
-/// Where a story stands in its sprint or in the backlog.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Spot {
-    pub sprint: Option<u64>,
-    pub previous: Option<StoryKey>,
-    pub next: Option<StoryKey>,
-}
-
-impl Spot {
-    pub fn of(stories: &[Story], key: &StoryKey) -> Option<Self> {
-        let sprint = find(stories, key)?.sprint;
-        let order = ranked(stories, sprint);
-        let at = order.iter().position(|other| other == key)?;
-        Some(Self {
-            sprint,
-            previous: at.checked_sub(1).map(|at| order[at].clone()),
-            next: order.get(at + 1).cloned(),
-        })
-    }
-
-    /// A story that was moved has two new neighbors. With one new neighbor,
-    /// it was the other story that moved.
-    pub fn is_same_place(&self, now: &Self) -> bool {
-        self.sprint == now.sprint && (self.previous == now.previous || self.next == now.next)
-    }
-}
-
 pub fn find<'a>(stories: &'a [Story], key: &StoryKey) -> Option<&'a Story> {
     stories.iter().find(|story| story.key == *key)
-}
-
-/// The keys of a sprint, or of the backlog, in rank order.
-pub fn ranked(stories: &[Story], sprint: Option<u64>) -> Vec<StoryKey> {
-    let mut list: Vec<&Story> = stories.iter().filter(|s| s.sprint == sprint).collect();
-    list.sort_by_key(|story| story.rank);
-    list.into_iter().map(|story| story.key.clone()).collect()
 }
 
 /// The keys after this one in its sprint or in the backlog.

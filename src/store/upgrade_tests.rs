@@ -4,10 +4,10 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use super::tests::{mode, stories, story, version_one};
+use super::tests::{entry, mode, open_version_one, stories, story, version_one};
 use super::*;
 
-/// A second migration, as a later version might add it.
+/// Another migration, as a later version might add it.
 const NEXT: &str = "CREATE TABLE extra (id INTEGER)";
 
 #[test]
@@ -26,8 +26,24 @@ fn migration_keeps_data() {
         .expect("new table");
     let backup = dir.path().join("data.db.before-v2");
     assert_eq!(mode(&backup), 0o600);
-    let old = Store::open(&backup).expect("the copy is still version 1");
+    let old = open_version_one(&backup).expect("the copy is still version 1");
     assert_eq!(stories(&old), [story("PAY-1")]);
+}
+
+/// The stories of version 1 had no status, but the log stays readable.
+#[test]
+fn version_two_empties_the_cache_but_not_the_log() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("data.db");
+    version_one(&path);
+    let mut store = open_version_one(&path).expect("open");
+    store.append_log(&entry("moved")).expect("log");
+    drop(store);
+
+    let store = Store::open(&path).expect("upgrade");
+
+    assert!(stories(&store).is_empty());
+    assert_eq!(store.recent_log(5).expect("log").items, [entry("moved")]);
 }
 
 #[test]
@@ -57,7 +73,7 @@ fn a_failed_migration_keeps_the_old_database() {
     let error = result.expect_err("broken migration");
     assert!(matches!(error, StoreError::Migration { .. }), "{error}");
     assert!(error.to_string().contains("data.db"), "{error}");
-    let store = Store::open(&path).expect("still version 1");
+    let store = open_version_one(&path).expect("still version 1");
     assert_eq!(stories(&store), [story("PAY-1")]);
 }
 
@@ -65,7 +81,8 @@ fn a_failed_migration_keeps_the_old_database() {
 fn newer_database_is_refused() {
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("data.db");
-    drop(Store::open_with(&path, &[MIGRATIONS[0], NEXT]).expect("newer"));
+    let newer = [MIGRATIONS, &[NEXT]].concat();
+    drop(Store::open_with(&path, &newer).expect("newer"));
     let before = fs::read(&path).expect("read");
 
     let error = Store::open(&path).expect_err("too new");
@@ -105,14 +122,14 @@ fn a_later_upgrade_copies_the_current_data() {
     let path = dir.path().join("data.db");
     version_one(&path);
     Store::open_with(&path, &[MIGRATIONS[0], "NOT SQL"]).expect_err("broken upgrade");
-    let mut store = Store::open(&path).expect("still version 1");
+    let mut store = open_version_one(&path).expect("still version 1");
     store.replace(&[story("PAY-2")]).expect("more work");
     drop(store);
 
     drop(Store::open_with(&path, &[MIGRATIONS[0], NEXT]).expect("upgrade"));
 
     assert_no_partial(dir.path());
-    let copy = Store::open(&dir.path().join("data.db.before-v2")).expect("open the copy");
+    let copy = open_version_one(&dir.path().join("data.db.before-v2")).expect("open the copy");
     assert_eq!(stories(&copy), [story("PAY-2")]);
 }
 
@@ -126,7 +143,7 @@ fn a_copy_that_does_not_hold_the_old_version_is_replaced() {
 
     drop(Store::open_with(&path, &[MIGRATIONS[0], NEXT]).expect("upgrade"));
 
-    let copy = Store::open(&backup).expect("open the copy");
+    let copy = open_version_one(&backup).expect("open the copy");
     assert_eq!(stories(&copy), [story("PAY-1")]);
 }
 
@@ -135,7 +152,7 @@ fn the_copy_holds_rows_that_are_only_in_the_wal_file() {
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("data.db");
     version_one(&path);
-    let mut writer = Store::open(&path).expect("open");
+    let mut writer = open_version_one(&path).expect("open");
     writer
         .conn
         .execute_batch("PRAGMA wal_autocheckpoint = 0")
@@ -143,12 +160,12 @@ fn the_copy_holds_rows_that_are_only_in_the_wal_file() {
     writer.replace(&[story("PAY-2")]).expect("save");
     let main_file_only = dir.path().join("main-file-only.db");
     fs::copy(&path, &main_file_only).expect("copy");
-    let without_wal = Store::open(&main_file_only).expect("open");
+    let without_wal = open_version_one(&main_file_only).expect("open");
     assert_eq!(stories(&without_wal), [story("PAY-1")]);
 
     drop(Store::open_with(&path, &[MIGRATIONS[0], NEXT]).expect("upgrade"));
 
-    let copy = Store::open(&dir.path().join("data.db.before-v2")).expect("open");
+    let copy = open_version_one(&dir.path().join("data.db.before-v2")).expect("open");
     assert_eq!(stories(&copy), [story("PAY-2")]);
 }
 
@@ -194,7 +211,7 @@ fn a_copy_that_cannot_be_renamed_is_removed() {
     version_one(&path);
     let target = dir.path().join("data.db.before-v2");
     fs::create_dir(&target).expect("a folder in the way");
-    let store = Store::open(&path).expect("open");
+    let store = open_version_one(&path).expect("open");
 
     let error = back_up(&store.conn, &target, 1).expect_err("cannot rename");
 

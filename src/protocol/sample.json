@@ -1,13 +1,20 @@
 {
-  "protocol": 1,
+  "protocol": 2,
   "to_engine": [
     [
       {
         "Act": {
           "action": {
             "MoveStory": {
+              "fields": [
+                {
+                  "id": "resolution",
+                  "value": "1"
+                }
+              ],
               "key": "PAY-1",
-              "to": "Done"
+              "to": "done",
+              "via": "31"
             }
           },
           "confirmed": true,
@@ -54,8 +61,19 @@
     {
       "Snapshot": {
         "columns": [
-          "To Do",
-          "Done"
+          {
+            "name": "To Do",
+            "statuses": [
+              "to-do"
+            ]
+          },
+          {
+            "name": "Closed",
+            "statuses": [
+              "done",
+              "released"
+            ]
+          }
         ],
         "demo": true,
         "log": [
@@ -272,7 +290,6 @@
               "id": "a1",
               "name": "Alex"
             },
-            "column": "To Do",
             "comments": [
               {
                 "at": "1970-01-01T00:00:01Z",
@@ -290,12 +307,18 @@
               "Visa works"
             ],
             "description": "Cards",
+            "epic": "PAY-9",
+            "id": "10001",
             "key": "PAY-1",
             "kind": "Story",
             "points": 1.5,
             "rank": 1,
             "readiness": "Unknown",
             "sprint": 1,
+            "status": {
+              "id": "to-do",
+              "name": "To Do"
+            },
             "title": "Pay by card"
           },
           {
@@ -303,7 +326,6 @@
               "id": "a1",
               "name": "Alex"
             },
-            "column": "To Do",
             "comments": [
               {
                 "at": "1970-01-01T00:00:01Z",
@@ -321,12 +343,18 @@
               "Visa works"
             ],
             "description": "Cards",
+            "epic": "PAY-9",
+            "id": "10001",
             "key": "PAY-1",
             "kind": "Story",
             "points": 1.5,
             "rank": 1,
             "readiness": "Ready",
             "sprint": 1,
+            "status": {
+              "id": "to-do",
+              "name": "To Do"
+            },
             "title": "Pay by card"
           },
           {
@@ -334,7 +362,6 @@
               "id": "a1",
               "name": "Alex"
             },
-            "column": "To Do",
             "comments": [
               {
                 "at": "1970-01-01T00:00:01Z",
@@ -352,6 +379,8 @@
               "Visa works"
             ],
             "description": "Cards",
+            "epic": "PAY-9",
+            "id": "10001",
             "key": "PAY-1",
             "kind": "Story",
             "points": 1.5,
@@ -360,6 +389,10 @@
               "Unclear": "No goal."
             },
             "sprint": 1,
+            "status": {
+              "id": "to-do",
+              "name": "To Do"
+            },
             "title": "Pay by card"
           },
           {
@@ -367,7 +400,6 @@
               "id": "a1",
               "name": "Alex"
             },
-            "column": "To Do",
             "comments": [
               {
                 "at": "1970-01-01T00:00:01Z",
@@ -385,6 +417,8 @@
               "Visa works"
             ],
             "description": "Cards",
+            "epic": "PAY-9",
+            "id": "10001",
             "key": "PAY-1",
             "kind": "Story",
             "points": 1.5,
@@ -393,6 +427,10 @@
               "TooBig": "Split it."
             },
             "sprint": 1,
+            "status": {
+              "id": "to-do",
+              "name": "To Do"
+            },
             "title": "Pay by card"
           }
         ],
@@ -413,6 +451,41 @@
           "id": 1,
           "outcome": {
             "NeedsConfirmation": "Move it?"
+          }
+        }
+      },
+      {
+        "Outcome": {
+          "id": 1,
+          "outcome": {
+            "Choose": {
+              "options": [
+                {
+                  "label": "Approve",
+                  "via": "31"
+                }
+              ],
+              "question": "Which way?"
+            }
+          }
+        }
+      },
+      {
+        "Outcome": {
+          "id": 1,
+          "outcome": {
+            "NeedsFields": [
+              {
+                "id": "resolution",
+                "name": "Resolution",
+                "options": [
+                  {
+                    "label": "Approve",
+                    "via": "31"
+                  }
+                ]
+              }
+            ]
           }
         }
       },

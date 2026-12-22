@@ -54,6 +54,26 @@ pub fn key() -> StoryKey {
     StoryKey("PAY-1".into())
 }
 
+/// The demo and the tests derive the ID of a status from its name.
+pub fn status(name: &str) -> Status {
+    Status {
+        id: StatusId(name.to_lowercase().replace(' ', "-")),
+        name: name.into(),
+    }
+}
+
+pub fn column(name: &str, statuses: &[&str]) -> Column {
+    Column {
+        name: name.into(),
+        statuses: statuses.iter().map(|name| status(name).id).collect(),
+    }
+}
+
+/// Columns that each have one status of the same name.
+pub fn columns(names: &[&str]) -> Vec<Column> {
+    names.iter().map(|name| column(name, &[name])).collect()
+}
+
 pub fn pr_id() -> PrId {
     PrId {
         repo: "shop/pay".into(),
@@ -80,10 +100,12 @@ pub fn stories() -> Vec<Story> {
         Readiness::TooBig("Split it.".into()),
     ];
     let story = |readiness| Story {
+        id: IssueId("10001".into()),
         key: key(),
         title: "Pay by card".into(),
         kind: "Story".into(),
-        column: "To Do".into(),
+        status: status("To Do"),
+        epic: Some(StoryKey("PAY-9".into())),
         assignee: Some(alex()),
         points: Some(1.5),
         sprint: Some(1),

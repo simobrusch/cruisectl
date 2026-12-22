@@ -130,11 +130,11 @@ async fn two_changes_of_an_order_at_once_are_checked() {
     let cases = [
         (
             rank("PAY-158", Some("PAY-157")),
-            rank("PAY-142", Some("PAY-157")),
+            rank("PAY-142", Some("PAY-155")),
         ),
         (
             set_sprint(&["PAY-160"], Some(43)),
-            set_sprint(&["PAY-161"], Some(43)),
+            rank("PAY-164", Some("PAY-163")),
         ),
     ];
     for (first, second) in cases {

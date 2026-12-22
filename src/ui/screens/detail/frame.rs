@@ -122,7 +122,11 @@ fn title(subject: &Subject, context: &Context) -> Line<'static> {
     let theme = context.theme;
     let (name, text, state) = if let Some(story) = subject.story {
         let name = words::story_key(&story.key, subject.snapshot);
-        (name, clean(&story.title), Span::raw(clean(&story.column)))
+        (
+            name,
+            clean(&story.title),
+            Span::raw(clean(&story.status.name)),
+        )
     } else if let Some(pr) = subject.prs.first() {
         let name = format!("#{}", pr.id.number);
         (name, clean(&pr.title), Span::raw(words::pr_state(pr)))

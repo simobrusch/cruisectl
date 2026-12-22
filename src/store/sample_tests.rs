@@ -9,7 +9,10 @@ use super::*;
 use crate::domain::samples::*;
 use crate::domain::*;
 
-const SAMPLES: [&str; 1] = [include_str!("sample_v1.json")];
+const SAMPLES: [&str; 2] = [
+    include_str!("sample_v1.json"),
+    include_str!("sample_v2.json"),
+];
 
 const WHAT_TO_DO: &str = "Rows from an earlier version can no longer be read. \
     Give a new field #[serde(default)], and keep the names of old fields and \
@@ -22,7 +25,10 @@ const NO_SAMPLE: &str = "Each version of the database needs a sample. Save this 
 
 fn board() -> Meta {
     Meta {
-        columns: vec!["To Do".into(), "Done".into()],
+        columns: vec![
+            column("To Do", &["To Do"]),
+            column("Closed", &["Done", "Released"]),
+        ],
         me: alex(),
         synced_at: Some(at(7)),
     }

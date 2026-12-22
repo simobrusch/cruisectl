@@ -270,7 +270,7 @@ fn control_characters_never_reach_the_screen() {
     let mut data = with_log(snapshot());
     for story in &mut data.stories {
         story.title = evil.into();
-        story.column = evil.into();
+        story.status.name = evil.into();
     }
     for sprint in &mut data.sprints {
         sprint.name = evil.into();

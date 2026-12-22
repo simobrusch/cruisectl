@@ -89,7 +89,7 @@ fn a_review_on_a_done_story_that_is_not_mine_still_shows() {
 
     for assignee in [Some(lena()), None] {
         let done = Story {
-            column: "Done".into(),
+            status: samples::status("Done"),
             assignee,
             ..story("PAY-1")
         };

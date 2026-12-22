@@ -2,7 +2,7 @@
 
 use std::sync::mpsc::channel;
 
-use cruisectl::domain::{Action, StoryKey};
+use cruisectl::domain::{Action, StatusId, StoryKey};
 use cruisectl::paths::Profile;
 use cruisectl::protocol::ToEngine;
 use cruisectl::ui::app::Effect;
@@ -156,10 +156,7 @@ fn a_change_right_before_quitting_is_not_lost() {
 
     link.on_effect(Effect::Send(ToEngine::Act {
         id: 1,
-        action: Action::MoveStory {
-            key: StoryKey("PAY-155".into()),
-            to: "In Progress".into(),
-        },
+        action: Action::move_story(StoryKey("PAY-155".into()), StatusId("in-progress".into())),
         confirmed: false,
     }));
     link.close();

@@ -4,7 +4,7 @@ use super::ports;
 use crate::domain::{
     ItemRef, PrId, SessionState, Snapshot, StoryKey, WorkItem, WorkList, work_list,
 };
-use crate::ports::{GitHubData, JiraData, Ports};
+use crate::ports::{Ask, GitHubData, JiraData, Ports};
 
 mod changes;
 
@@ -17,7 +17,12 @@ fn key(name: &str) -> StoryKey {
 }
 
 async fn jira(ports: &Ports) -> JiraData {
-    ports.jira.fetch().await.expect("demo Jira answers")
+    let fetched = ports
+        .jira
+        .fetch(&Ask::everything())
+        .await
+        .expect("demo Jira answers");
+    fetched.data.expect("data")
 }
 
 async fn github(ports: &Ports) -> GitHubData {
@@ -156,9 +161,11 @@ async fn demo_has_the_whole_cast() {
     let s = snapshot(&ports(now())).await;
 
     assert_eq!(s.me.name, "Alex");
-    assert_eq!(s.columns, ["To Do", "In Progress", "In Review", "Done"]);
-    for name in &s.columns {
-        assert!(s.stories.iter().any(|x| x.column == *name), "{name}");
+    let names: Vec<&str> = s.columns.iter().map(|x| x.name.as_str()).collect();
+    assert_eq!(names, ["To Do", "In Progress", "In Review", "Done"]);
+    for (index, name) in names.iter().enumerate() {
+        let is_there = |story| s.column_of(story) == Some(index);
+        assert!(s.stories.iter().any(is_there), "{name}");
     }
     let mut numbers: Vec<u32> = s.prs.iter().map(|pr| pr.id.number).collect();
     numbers.sort_unstable();

@@ -16,8 +16,11 @@ use tokio::time::{Instant, sleep};
 use super::connection::{ConnectionError, OPEN_ACTIONS};
 use super::*;
 use crate::demo;
-use crate::domain::{Action, Snapshot, StoryKey};
-use crate::ports::{Jira, JiraData, PortError, Ports};
+use crate::domain::samples::status;
+use crate::domain::{Action, Snapshot, Status, StoryKey};
+use crate::ports::{
+    Ask, Fetched, Jira, PortError, Ports, RankMove, Refusal, SprintMove, StatusMove,
+};
 use crate::protocol::{ActionOutcome, PROTOCOL, ToEngine, ToUi, read_frame, write_frame};
 use crate::store::Store;
 
@@ -37,27 +40,27 @@ struct Watched {
 
 #[async_trait]
 impl Jira for Watched {
-    async fn fetch(&self) -> Result<JiraData, PortError> {
+    async fn fetch(&self, ask: &Ask) -> Result<Fetched, PortError> {
         let number = self.fetches.fetch_add(1, Ordering::SeqCst) + 1;
         assert_ne!(number, self.panics_at, "the port panics on purpose");
         if self.fetches_hang.load(Ordering::SeqCst) {
             std::future::pending::<()>().await;
         }
-        self.demo.jira.fetch().await
+        self.demo.jira.fetch(ask).await
     }
 
-    async fn move_story(&self, key: &StoryKey, from: &str, to: &str) -> Result<(), PortError> {
+    async fn move_story(&self, change: &StatusMove) -> Result<Status, PortError> {
         let permit = self.moves.acquire().await.expect("open");
         permit.forget();
-        self.demo.jira.move_story(key, from, to).await
+        self.demo.jira.move_story(change).await
     }
 
-    async fn rank(&self, key: &StoryKey, before: Option<&StoryKey>) -> Result<(), PortError> {
-        self.demo.jira.rank(key, before).await
+    async fn rank(&self, change: &RankMove) -> Result<(), PortError> {
+        self.demo.jira.rank(change).await
     }
 
-    async fn set_sprint(&self, keys: &[StoryKey], sprint: Option<u64>) -> Result<(), PortError> {
-        self.demo.jira.set_sprint(keys, sprint).await
+    async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, PortError> {
+        self.demo.jira.set_sprint(change).await
     }
 }
 
@@ -163,10 +166,7 @@ fn act(id: u64, action: Action) -> ToEngine {
 }
 
 fn move_to(column: &str) -> Action {
-    Action::MoveStory {
-        key: StoryKey(STORY.into()),
-        to: column.into(),
-    }
+    Action::move_story(StoryKey(STORY.into()), status(column).id)
 }
 
 fn rank_last() -> Action {
@@ -178,7 +178,7 @@ fn rank_last() -> Action {
 
 fn column(snapshot: &Snapshot) -> &str {
     let story = snapshot.stories.iter().find(|story| story.key.0 == STORY);
-    &story.expect("story").column
+    &story.expect("story").status.name
 }
 
 #[tokio::test(start_paused = true)]

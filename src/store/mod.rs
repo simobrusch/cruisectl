@@ -27,7 +27,8 @@ pub use cache::{Cached, Loaded, Meta};
 /// One entry per database version, oldest first. Never change a released one.
 /// When a cached type changes, add one with `DELETE FROM cache`. Nothing may
 /// ever remove entries of the action log.
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
     CREATE TABLE cache (
         kind TEXT NOT NULL,
         id TEXT NOT NULL,
@@ -46,7 +47,10 @@ const MIGRATIONS: &[&str] = &["
     CREATE TRIGGER action_log_no_replace BEFORE INSERT ON action_log
     WHEN EXISTS (SELECT 1 FROM action_log WHERE seq = NEW.seq)
     BEGIN SELECT RAISE(ABORT, 'the action log is append-only'); END;
-"];
+",
+    // Stories and columns got the statuses of Jira.
+    "DELETE FROM cache",
+];
 
 #[derive(Debug, Error)]
 pub enum StoreError {

@@ -1,6 +1,8 @@
 //! The only owner of the state: it syncs, applies actions and undoes them.
 
+mod answer;
 mod board;
+mod call;
 mod change;
 mod core;
 mod ending;
@@ -8,12 +10,14 @@ pub mod lifecycle;
 pub(crate) mod lock;
 pub(crate) mod log;
 mod order;
+mod recent;
 mod server;
 pub(crate) mod socket;
 mod state;
 mod stop;
 mod sync;
 mod text;
+mod turns;
 mod undo;
 mod undoing;
 mod wish;

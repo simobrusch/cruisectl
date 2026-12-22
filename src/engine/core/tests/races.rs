@@ -2,7 +2,7 @@
 
 use super::fake::after;
 use super::*;
-use crate::engine::change::Progress;
+use crate::ports::Ask;
 
 /// When the sync with the newer data ends.
 #[derive(Clone, Copy, Debug)]
@@ -67,11 +67,12 @@ async fn a_newer_place_wins_over_our_sprint_or_rank() {
     }
 }
 
-/// The sync still brings the place from between the two changes.
+/// The sync still brings the place from between the two changes. A change of the
+/// sprint would make Jira refuse ours, so the other one is a rank.
 #[tokio::test(start_paused = true)]
 async fn our_sprint_change_stays_after_an_unknown_one_before_it() {
     let t = synced_engine().await;
-    t.elsewhere(set_sprint(&["PAY-160"], Some(42))).await;
+    t.elsewhere(rank("PAY-160", None)).await;
     t.fake.on_fetch(after(10));
     let sync = t.start_sync().await;
     t.act(set_sprint(&["PAY-160"], Some(43))).await;
@@ -120,12 +121,12 @@ async fn an_older_sync_does_not_take_back_the_steps_after_it() {
     let mut old = None;
     let mut count = 0;
     while let Some(step) = t.engine.next_step(id) {
-        state().send_off(id, &step).expect("fits");
-        step.send(&**jira).await.expect("send");
-        state().answered(id, Progress::Taken);
+        let call = state().send_off(id, &step).expect("fits");
+        let reply = call.send(&**jira).await.expect("send");
+        assert!(state().took(id, reply));
         if old.is_none() {
             state().begin_fetch();
-            old = Some(jira.fetch().await);
+            old = Some(jira.fetch(&Ask::everything()).await);
         }
         state().step_done(id, false);
         count += 1;

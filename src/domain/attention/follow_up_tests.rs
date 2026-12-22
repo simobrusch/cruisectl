@@ -341,11 +341,9 @@ fn a_started_story_of_mine_is_in_exactly_one_group() {
         for prs in every_pr_state() {
             for column in columns {
                 let list = work_list(&Snapshot {
-                    columns: ["To Do", "In Progress", "Review", "Done"]
-                        .map(String::from)
-                        .into(),
+                    columns: samples::columns(&["To Do", "In Progress", "Review", "Done"]),
                     stories: vec![Story {
-                        column: column.into(),
+                        status: samples::status(column),
                         ..story("PAY-1")
                     }],
                     sessions: state

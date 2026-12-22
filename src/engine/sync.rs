@@ -122,9 +122,13 @@ impl Engine {
         if self.is_stopped() {
             return false;
         }
-        self.lock().begin_fetch();
+        let ask = {
+            let mut state = self.lock();
+            state.begin_fetch();
+            state.next_ask()
+        };
         let jira = self.ports().jira.clone();
-        let answer = fetch("Jira", async move { jira.fetch().await }).await;
+        let answer = fetch("Jira", async move { jira.fetch(&ask).await }).await;
         let worked = answer.is_ok();
         self.change(|state| state.take_jira(answer));
         worked
