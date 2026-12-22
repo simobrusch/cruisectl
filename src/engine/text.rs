@@ -87,7 +87,7 @@ pub fn with_rest(why: &str, done: &str, left: &str) -> String {
     let mut text = why.to_string();
     for (what, steps) in [("Done", done), ("Not done", left)] {
         if !steps.is_empty() {
-            text.push_str(&format!(" {what}: {steps}."));
+            text.extend([" ", what, ": ", steps, "."]);
         }
     }
     text.trim_start().into()

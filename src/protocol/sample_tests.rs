@@ -14,12 +14,15 @@ const WHAT_TO_DO: &str = "The format of the messages changed, so other versions 
 fn check_that_the_sample_has_all_variants() {
     let _ = |action: Action, outcome: ActionOutcome| {
         match action {
-            Action::MoveStory { .. } | Action::Rank { .. } => {}
-            Action::SetSprint { .. } | Action::Undo => {}
+            Action::MoveStory { .. }
+            | Action::Rank { .. }
+            | Action::SetSprint { .. }
+            | Action::Undo => {}
         }
         match outcome {
-            ActionOutcome::Done(_) | ActionOutcome::Failed(_) => {}
-            ActionOutcome::NeedsConfirmation(_) => {}
+            ActionOutcome::Done(_)
+            | ActionOutcome::Failed(_)
+            | ActionOutcome::NeedsConfirmation(_) => {}
         }
     };
 }

@@ -305,10 +305,10 @@ async fn a_new_engine_gets_its_full_time_after_a_long_stop() {
     };
     let bytes = [framed(&welcome()).await, framed(&outcome).await].concat();
     let engines = async {
-        sleep(STOP_PATIENCE - Duration::from_secs(1)).await;
+        sleep(STOP_PATIENCE.saturating_sub(Duration::from_secs(1))).await;
         drop(lock);
         wait_until_free(&paths.lock);
-        sleep(PATIENCE - Duration::from_secs(1)).await;
+        sleep(PATIENCE.saturating_sub(Duration::from_secs(1))).await;
         let (listener, lock) = listen(&paths);
         (answer(&listener, &bytes).await, listener, lock)
     };

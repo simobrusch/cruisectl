@@ -73,6 +73,7 @@ fn numbers(story: &Story, facts: &Facts, room: usize) -> String {
 }
 
 fn points(points: f32) -> String {
+    #[expect(clippy::float_cmp, reason = "only exactly one is singular")]
     let unit = if points == 1.0 { "pt" } else { "pts" };
     format!("{points} {unit}")
 }

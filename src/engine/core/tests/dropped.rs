@@ -160,9 +160,9 @@ async fn all_that_builds_on_a_failed_change_is_dropped() {
     t.assert_order_as_in_jira("at the end").await;
 }
 
-/// Someone else takes the neighbour away while the rank waits.
+/// Someone else takes the neighbor away while the rank waits.
 #[tokio::test(start_paused = true)]
-async fn a_waiting_rank_that_lost_its_neighbour_is_refused() {
+async fn a_waiting_rank_that_lost_its_neighbor_is_refused() {
     let t = slow_engine().await;
     let first = t.start(move_to("PAY-155", "In Progress")).await;
     let second = t.start(rank("PAY-155", Some("PAY-142"))).await;

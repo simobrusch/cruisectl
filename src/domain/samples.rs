@@ -11,19 +11,28 @@ use super::*;
 const _: fn(SessionState, Readiness, Verdict, RunState, Actor) =
     |session, readiness, verdict, run, actor| {
         match session {
-            SessionState::Working | SessionState::Asking(_) | SessionState::Finished => {}
-            SessionState::Failed(_) | SessionState::Stalled => {}
+            SessionState::Working
+            | SessionState::Asking(_)
+            | SessionState::Finished
+            | SessionState::Failed(_)
+            | SessionState::Stalled => {}
         }
         match readiness {
-            Readiness::Unknown | Readiness::Ready => {}
-            Readiness::Unclear(_) | Readiness::TooBig(_) => {}
+            Readiness::Unknown
+            | Readiness::Ready
+            | Readiness::Unclear(_)
+            | Readiness::TooBig(_) => {}
         }
         match verdict {
             Verdict::Waiting | Verdict::Approved | Verdict::ChangesRequested => {}
         }
         match run {
-            RunState::Queued | RunState::Running | RunState::Passed => {}
-            RunState::Failed | RunState::WaitingForApproval | RunState::Cancelled => {}
+            RunState::Queued
+            | RunState::Running
+            | RunState::Passed
+            | RunState::Failed
+            | RunState::WaitingForApproval
+            | RunState::Cancelled => {}
         }
         match actor {
             Actor::Me | Actor::Engine | Actor::Agent(_) => {}

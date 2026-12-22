@@ -207,7 +207,7 @@ async fn an_undo_names_all_that_it_drops() {
 
     let text = "The changes of PAY-155, PAY-158 weren't sent yet, so they were dropped.";
     assert_eq!(undone, done(text));
-    assert!(t.pending() == ["PAY-155"]);
+    assert_eq!(t.pending(), ["PAY-155"]);
     let outcomes = all(vec![running, both, one]).await;
     assert_eq!(told(&outcomes).len(), 1);
     assert_eq!(t.fake.changes().len(), 1);

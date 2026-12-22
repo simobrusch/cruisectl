@@ -46,7 +46,7 @@ pub fn count(number: usize, one: &str, many: &str) -> String {
     format!("{number} {word}")
 }
 
-/// A symbol, a word and a colour, so that no state depends on colour alone.
+/// A symbol, a word and a color, so that no state depends on color alone.
 #[derive(Clone, Copy)]
 pub struct Mark {
     pub symbol: &'static str,

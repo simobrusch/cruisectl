@@ -155,7 +155,7 @@ impl Engine {
             state.answered(id, Progress::Taken);
             !matches!(step, Step::Rank { .. }) || state.fits(step)
         };
-        // If the neighbour of a rank has left since, only Jira knows the place.
+        // If the neighbor of a rank has left since, only Jira knows the place.
         let synced = !has_place && self.sync_jira().await;
         self.change(|state| state.step_done(id, synced));
     }

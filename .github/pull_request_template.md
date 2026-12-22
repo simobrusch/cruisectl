@@ -5,4 +5,4 @@
 ## How did you check it?
 
 - [ ] I read CONTRIBUTING.md
-- [ ] New behaviour has a test
+- [ ] New behavior has a test

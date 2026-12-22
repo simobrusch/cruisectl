@@ -67,10 +67,10 @@ fn suggestion<'k>(word: &str, known: &[&'k str]) -> Option<&'k str> {
     best.filter(|(score, _)| *score >= 0.8).map(|(_, k)| k)
 }
 
-impl<'a> Checker<'a> {
+impl Checker<'_> {
     fn line_of(&self, at: usize) -> usize {
         let before = &self.text.as_bytes()[..at.min(self.text.len())];
-        before.iter().filter(|byte| **byte == b'\n').count() + 1
+        before.split(|byte| *byte == b'\n').count()
     }
 
     fn report(&mut self, at: usize, message: impl Into<String>) {
@@ -81,7 +81,7 @@ impl<'a> Checker<'a> {
     }
 
     fn find_tokens(&mut self, table: &DeTable<'_>) {
-        for (key, value) in table.iter() {
+        for (key, value) in table {
             if is_token(key.get_ref()) {
                 self.report(key.span().start, TOKEN_MESSAGE);
             }
@@ -93,7 +93,7 @@ impl<'a> Checker<'a> {
         match value.get_ref() {
             DeValue::Table(table) => self.find_tokens(table),
             DeValue::Array(items) => {
-                for item in items.iter() {
+                for item in items {
                     self.find_tokens_in(item);
                 }
             }
@@ -208,7 +208,7 @@ impl<'a> Checker<'a> {
             return Vec::new();
         };
         let mut texts = Vec::new();
-        for item in items.iter() {
+        for item in items {
             match item.get_ref().as_str() {
                 Some(text) => texts.push((text.to_string(), item.span().start)),
                 None => self.report(item.span().start, message.clone()),

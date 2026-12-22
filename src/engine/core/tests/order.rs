@@ -50,19 +50,19 @@ async fn a_late_answer_does_not_undo_a_colleagues_rank() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_neighbour_of_a_pending_rank_is_busy() {
+async fn the_neighbor_of_a_pending_rank_is_busy() {
     let t = synced_engine().await;
     t.fake.on_change(after(5));
     let task = t.start(rank("PAY-158", Some("PAY-157"))).await;
 
-    let neighbour = t.act(set_sprint(&["PAY-157"], None)).await;
+    let neighbor = t.act(set_sprint(&["PAY-157"], None)).await;
     let first = t.act(set_sprint(&["PAY-157", "PAY-151"], None)).await;
     let last = t.act(set_sprint(&["PAY-151", "PAY-157"], None)).await;
     // Another story can go to the same place.
     let same_place = t.start(rank("PAY-142", Some("PAY-157"))).await;
 
     let busy = "PAY-157 is still being changed. Try again in a moment.";
-    for outcome in [neighbour, first, last] {
+    for outcome in [neighbor, first, last] {
         assert_eq!(outcome, failed(busy));
     }
     task.await.expect("act");
@@ -79,18 +79,18 @@ async fn a_story_on_its_way_to_the_list_is_busy() {
     t.fake.on_change(after(5));
     let task = t.start(set_sprint(&["PAY-160"], Some(43))).await;
 
-    let neighbour = t.act(rank("PAY-163", Some("PAY-160"))).await;
+    let neighbor = t.act(rank("PAY-163", Some("PAY-160"))).await;
     let moving = t.start(rank("PAY-160", Some("PAY-163"))).await;
 
     let busy = "PAY-160 is still being changed. Try again in a moment.";
-    assert_eq!(neighbour, failed(busy));
+    assert_eq!(neighbor, failed(busy));
     task.await.expect("act");
     let moved = moving.await.expect("act");
     assert_eq!(moved, done("Moved PAY-160 before PAY-163."));
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_rank_stays_when_someone_else_takes_its_neighbour_away() {
+async fn a_rank_stays_when_someone_else_takes_its_neighbor_away() {
     let t = synced_engine().await;
     t.fake.on_change(after(5));
     let task = t.start(rank("PAY-151", Some("PAY-157"))).await;

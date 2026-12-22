@@ -136,7 +136,7 @@ impl Ui {
         let mut options = OpenOptions::new();
         options
             .write(true)
-            .custom_flags(OFlags::NOCTTY.bits() as i32);
+            .custom_flags(OFlags::NOCTTY.bits().cast_signed());
         let terminal = options.open(path).expect("open");
         tcflow(terminal, Action::OOff).expect("should pause");
     }

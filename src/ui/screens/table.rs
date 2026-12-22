@@ -249,9 +249,12 @@ impl<E: Entry> Table<'_, E> {
 fn wrapped(cells: Vec<Span<'static>>, widths: &[usize]) -> Vec<Vec<Span<'static>>> {
     let cells = cells.into_iter().zip(widths);
     let columns: Vec<Vec<String>> = cells
-        .map(|(cell, limit)| match width(&cell.content) <= *limit {
-            true => vec![cell.content.into_owned()],
-            false => wrap(&cell.content, *limit),
+        .map(|(cell, limit)| {
+            if width(&cell.content) <= *limit {
+                vec![cell.content.into_owned()]
+            } else {
+                wrap(&cell.content, *limit)
+            }
         })
         .collect();
     let height = columns.iter().map(Vec::len).max().unwrap_or(1);
@@ -302,7 +305,7 @@ fn heading<E>(group: &Group<E>, shown: Option<usize>, theme: Theme) -> Line<'sta
     ])
 }
 
-/// Colours under reversed text would make a patchwork of the row.
+/// Colors under reversed text would make a patchwork of the row.
 fn highlighted(line: Line<'static>, theme: Theme) -> Line<'static> {
     let texts = line.spans.into_iter().map(|span| Span::raw(span.content));
     Line::from_iter(texts).style(theme.selected())

@@ -164,9 +164,12 @@ fn read(pid: Pid, file: &str) -> String {
 
 fn texts_in(folder: &Path) -> String {
     let entries = fs::read_dir(folder).expect("should list");
-    let text = |path: PathBuf| match path.is_dir() {
-        true => texts_in(&path),
-        false => String::from_utf8_lossy(&fs::read(&path).unwrap_or_default()).into_owned(),
+    let text = |path: PathBuf| {
+        if path.is_dir() {
+            texts_in(&path)
+        } else {
+            String::from_utf8_lossy(&fs::read(&path).unwrap_or_default()).into_owned()
+        }
     };
     entries
         .map(|entry| text(entry.expect("entry").path()))

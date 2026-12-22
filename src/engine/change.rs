@@ -79,7 +79,7 @@ pub enum Refusal {
 }
 
 /// The story that a rank step puts another one before.
-fn neighbour(step: &Step) -> Option<&StoryKey> {
+fn neighbor(step: &Step) -> Option<&StoryKey> {
     match step {
         Step::Rank { before, .. } => before.as_ref(),
         _ => None,
@@ -205,7 +205,7 @@ impl State {
     fn prepare(&self, asked: Asked, action: &Action, stories: &[Story]) -> Result<Change, Refusal> {
         let (step, place) = self.step(action, stories);
         let label = Label::new(step.keys(), &place);
-        let mut involved = step.keys().iter().chain(neighbour(&step));
+        let mut involved = step.keys().iter().chain(neighbor(&step));
         let why = match (involved.find(|key| find(stories, key).is_none()), &step) {
             (Some(key), _) => Some(text::missing(key)),
             (None, Step::Rank { key, before, .. }) if before.as_ref() == Some(key) => {
@@ -283,7 +283,7 @@ impl State {
         }
         // Only now: the board may show a busy story in the list already.
         if let Some(step) = change.steps.front()
-            && let Some(before) = neighbour(step)
+            && let Some(before) = neighbor(step)
             && !step.fits(stories)
         {
             let why = text::other_list(before);
@@ -312,24 +312,24 @@ impl State {
     }
 
     /// A story that has to stay where it is until another change is done. A
-    /// rank needs its neighbour where it is. Another story may still be ranked
-    /// before the same neighbour.
+    /// rank needs its neighbor where it is. Another story may still be ranked
+    /// before the same neighbor.
     fn key_in_use<'a>(&'a self, change: &'a Change) -> Option<&'a StoryKey> {
         let waiting = self.wishes.iter().map(|wish| &wish.change);
         let others = || self.changes.iter().chain(waiting.clone());
         let needed: Vec<&StoryKey> = others()
             .flat_map(|other| &other.steps)
-            .filter_map(neighbour)
+            .filter_map(neighbor)
             .collect();
         // Other changes wait for their turn, but an undo does not.
         let is_taken = |key: &StoryKey| {
             let mut older = others().filter(|other| other.id < change.id);
             change.undoes.is_some() && older.any(|other| other.keys.contains(key))
         };
-        let mut neighbours = change.steps.iter().filter_map(neighbour);
+        let mut neighbors = change.steps.iter().filter_map(neighbor);
         let mut keys = change.keys.iter();
         keys.find(|key| needed.contains(key) || is_taken(key))
-            .or_else(|| neighbours.find(|key| others().any(|other| other.keys.contains(key))))
+            .or_else(|| neighbors.find(|key| others().any(|other| other.keys.contains(key))))
     }
 }
 

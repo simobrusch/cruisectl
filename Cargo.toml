@@ -59,5 +59,26 @@ vt100 = "0.18"
 unsafe_code = "forbid"
 
 [lints.clippy]
-all = "warn"
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+allow_attributes_without_reason = "warn"
+cognitive_complexity = "warn"
+dbg_macro = "warn"
+todo = "warn"
 unwrap_used = "warn"
+# Off, because following them would make this code worse:
+# `assert_eq!(x, [] as [T; 0])` is harder to read than `assert!(x.is_empty())`.
+assert_is_empty = "allow"
+# `map` with `format!` is easier to read than `fold` with `write!`.
+format_collect = "allow"
+# The library only serves this program, and its error types explain themselves.
+missing_errors_doc = "allow"
+# Dependencies pull in different versions of a crate; we can't change that.
+multiple_crate_versions = "allow"
+# Would put an attribute on nearly every getter.
+must_use_candidate = "allow"
+# Flags pairs that belong together, such as `want` and `wants`.
+similar_names = "allow"
+# A `match` shows `Some` and `None` as equals; `if let` with `else` hides the second.
+single_match_else = "allow"

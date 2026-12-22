@@ -144,7 +144,7 @@ async fn the_longest_stop_keeps_its_limit() {
     sleep(Duration::from_secs(5)).await;
     let start = Instant::now();
 
-    let (_, (_, outcomes, bye)) = tokio::join!(setup.server.close(), rest(&mut client));
+    let ((), (_, outcomes, bye)) = tokio::join!(setup.server.close(), rest(&mut client));
 
     assert_eq!(start.elapsed(), LONGEST_STOP);
     assert_eq!(outcomes, [ActionOutcome::Failed(UNCLEAR.into())]);

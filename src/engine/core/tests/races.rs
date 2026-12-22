@@ -86,7 +86,7 @@ async fn our_sprint_change_stays_after_an_unknown_one_before_it() {
     assert_eq!(t.ranked(Some(43)), ["PAY-163", "PAY-164", "PAY-160"]);
 }
 
-/// Each change gives the other story two new neighbours.
+/// Each change gives the other story two new neighbors.
 #[tokio::test(start_paused = true)]
 async fn our_own_changes_do_not_count_as_newer() {
     let t = synced_engine().await;

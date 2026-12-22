@@ -292,7 +292,7 @@ impl<Id: PartialEq> Place<Id> {
 }
 
 /// The shown item at the cursor or else the next one, the one before, or the
-/// first. `order` holds the cursor and its neighbours.
+/// first. `order` holds the cursor and its neighbors.
 fn nearest<Id: Clone + PartialEq>(cursor: Option<&Id>, order: &[Id], shown: &[Id]) -> Option<Id> {
     let start = order.iter().position(|id| Some(id) == cursor).unwrap_or(0);
     let (before, after) = order.split_at(start);

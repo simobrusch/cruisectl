@@ -6,7 +6,7 @@ By taking part you agree to the [code of conduct](CODE_OF_CONDUCT.md). Please re
 
 ## Build and test
 
-You need Rust 1.89 or newer and a C compiler.
+You need [rustup](https://rustup.rs) and a C compiler. rustup installs the Rust version of this repository by itself.
 
 ```
 cargo run -- --demo
@@ -15,7 +15,19 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt
 ```
 
-New behaviour needs a test. The checks on GitHub run the same commands.
+New behavior needs a test.
+
+## Quality gates
+
+Install [just](https://just.systems) and run all checks before you open a PR:
+
+```
+just check
+```
+
+It checks the format, Clippy, the oldest supported Rust version, tests, dependencies, spelling and secrets. If a tool is missing, it tells you how to install it. `just` lists the single checks, such as `just lint`, and `just coverage` measures the coverage, which has to stay at 90 % of the lines or more.
+
+GitHub runs the same recipes, and also checks the workflows and scans the code with CodeQL.
 
 ## AI tools
 
@@ -52,6 +64,6 @@ feat(config)!: rename the config file
 
 `main` only changes through pull requests with passing checks and resolved comments.
 
-## Licence
+## License
 
 cruisectl is licensed under [Apache 2.0](LICENSE). Contributions are too, unless you clearly say otherwise.

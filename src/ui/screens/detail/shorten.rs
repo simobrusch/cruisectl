@@ -72,11 +72,16 @@ pub fn fit_with(
     after: Vec<Span<'static>>,
     limit: usize,
 ) -> (Line<'static>, Option<Cut>) {
+    let Long {
+        span,
+        loses_start,
+        most,
+    } = long;
     let fixed = before.iter().chain(&after);
     let fixed: usize = fixed.map(|span| width(&span.content)).sum();
-    let room = limit.saturating_sub(fixed).max(LEAST).min(long.most);
-    let whole = &long.span.content;
-    let shown = if long.loses_start {
+    let room = limit.saturating_sub(fixed).max(LEAST).min(most);
+    let whole = &span.content;
+    let shown = if loses_start {
         fit_path(whole, room)
     } else {
         fit(whole, room)
@@ -84,7 +89,7 @@ pub fn fit_with(
     let cut = (shown != **whole).then(|| {
         let kept = shown.len().saturating_sub(MARK.len());
         let start = content(&before).len();
-        let hidden = if long.loses_start {
+        let hidden = if loses_start {
             start..start + whole.len() - kept
         } else {
             start + kept..start + whole.len()
@@ -92,7 +97,7 @@ pub fn fit_with(
         let text = content(&before) + whole + &content(&after);
         Cut { text, hidden }
     });
-    let shown = Span::styled(shown, long.span.style);
+    let shown = Span::styled(shown, span.style);
     let spans = before.into_iter().chain([shown]).chain(after).collect();
     let (line, cut_again) = fit_line(spans, limit);
     (line, cut_again.or(cut))
@@ -160,7 +165,7 @@ mod tests {
     }
 
     #[test]
-    fn a_long_text_gives_way_to_its_neighbours() {
+    fn a_long_text_gives_way_to_its_neighbors() {
         let row = |long: Long, limit| {
             let line = fit_with(vec![Span::raw("a ")], long, vec![Span::raw(" z")], limit);
             line.0.to_string()

@@ -320,6 +320,7 @@ fn state(s: &Snapshot, story: &Story) -> String {
 fn total(rows: &[Row]) -> String {
     let stories = count(rows.len(), "story", "stories");
     let points: f32 = rows.iter().filter_map(|row| row.story.points).sum();
+    #[expect(clippy::float_cmp, reason = "only exactly one is singular")]
     let word = if points == 1.0 { "point" } else { "points" };
     format!("{stories}, {} {word}", number(points))
 }

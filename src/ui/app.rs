@@ -157,21 +157,25 @@ impl App {
         }
     }
 
+    #[must_use]
     pub fn with_theme(self, theme: Theme) -> Self {
         Self { theme, ..self }
     }
 
     /// Whether all the data is made up, so that nobody minds losing it.
+    #[must_use]
     pub fn for_demo(self, demo: bool) -> Self {
         Self { demo, ..self }
     }
 
     /// For dates and times of day; without it they are in UTC.
+    #[must_use]
     pub fn with_time_zone(self, time_zone: TimeZone) -> Self {
         Self { time_zone, ..self }
     }
 
     /// What is wrong with the settings. Each line is also shown once at the start.
+    #[must_use]
     pub fn with_warnings(mut self, warnings: Vec<String>) -> Self {
         for warning in &warnings {
             self.messages.fail(warning);

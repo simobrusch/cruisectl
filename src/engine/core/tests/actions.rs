@@ -126,11 +126,11 @@ async fn only_what_touches_a_changing_story_is_held_up() {
     let first = t.start(move_to("PAY-142", "Done")).await;
     t.fake.on_change(Reply::default());
 
-    let neighbour = t.act(rank("PAY-151", Some("PAY-142"))).await;
+    let neighbor = t.act(rank("PAY-151", Some("PAY-142"))).await;
     let other_story = t.act(move_to("PAY-151", "Done")).await;
 
     let busy = failed("PAY-142 is still being changed. Try again in a moment.");
-    assert_eq!(neighbour, busy);
+    assert_eq!(neighbor, busy);
     assert_eq!(other_story, done("Moved PAY-151 to Done."));
     assert!(!first.is_finished());
     assert_eq!(first.await.expect("act"), done("Moved PAY-142 to Done."));
@@ -143,13 +143,13 @@ async fn an_impossible_change_is_not_sent() {
 
     let unknown = t.act(move_to("PAY-999", "Done")).await;
     let empty = t.act(set_sprint(&[], None)).await;
-    let neighbour = t.act(rank("PAY-142", Some("PAY-998"))).await;
+    let neighbor = t.act(rank("PAY-142", Some("PAY-998"))).await;
     let itself = t.act(rank("PAY-142", Some("PAY-142"))).await;
     let elsewhere = t.act(rank("PAY-142", Some("PAY-163"))).await;
 
     assert_eq!(unknown, failed("Can't find PAY-999."));
     assert_eq!(empty, failed("No story was chosen."));
-    assert_eq!(neighbour, failed("Can't find PAY-998."));
+    assert_eq!(neighbor, failed("Can't find PAY-998."));
     assert_eq!(elsewhere, failed("PAY-163 is in another list."));
     assert_eq!(itself, failed("Can't rank PAY-142 before itself."));
     assert!(t.fake.changes().is_empty());

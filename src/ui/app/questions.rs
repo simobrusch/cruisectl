@@ -114,7 +114,9 @@ impl Question {
     /// Draws a box in the middle of `body`. `waiting` more questions follow.
     pub fn draw(&self, frame: &mut Frame, body: Rect, theme: Theme, waiting: usize) {
         let rows = self.rows();
-        let visible = rows.len().min(usize::from(body.height - AROUND));
+        let room = body.height - AROUND;
+        let shown_rows = u16::try_from(rows.len()).map_or(room, |rows| rows.min(room));
+        let visible = usize::from(shown_rows);
         let last = rows.len() - visible;
         let offset = self.offset.min(last);
         self.last_offset.set(Some(last));
@@ -126,7 +128,7 @@ impl Question {
         lines.push(Line::default());
         lines.push(self.answers(theme, last > 0));
 
-        let height = Constraint::Length(body.height.min(AROUND + visible as u16));
+        let height = Constraint::Length(body.height.min(AROUND + shown_rows));
         let area = body.centered(Constraint::Length(WIDTH), height);
         let title = match waiting {
             0 => " Please confirm ".to_string(),

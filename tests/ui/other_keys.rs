@@ -101,7 +101,7 @@ fn h_and_l_name_the_key_that_goes_to_the_side() {
 #[test]
 fn the_named_key_is_your_own() {
     let own = |keys: &[&str]| {
-        let keys = keys.iter().map(|key| key.to_string()).collect();
+        let keys = keys.iter().map(ToString::to_string).collect();
         let own = BTreeMap::from([("pane_right".to_string(), keys)]);
         let keymap = KeyMap::with(&own).expect("valid keys");
         let mut ui = Ui::with(App::new(keymap));

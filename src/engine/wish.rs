@@ -201,8 +201,9 @@ impl State {
         if let Some(last) = ours.pop_if(|_| !is_told) {
             last.end(ActionOutcome::Done(text::one_line(&text::dropped(&keys))));
         }
-        ours.into_iter()
-            .for_each(|wish| wish.end(nothing_to_tell()));
+        for wish in ours {
+            wish.end(nothing_to_tell());
+        }
         keys
     }
 

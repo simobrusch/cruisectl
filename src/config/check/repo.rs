@@ -27,7 +27,7 @@ impl Checker<'_> {
             return Vec::new();
         };
         let mut repos = Vec::new();
-        for item in items.iter() {
+        for item in items {
             match item.get_ref() {
                 DeValue::Table(table) => repos.extend(self.repo(table, item.span().start)),
                 _ => self.report(item.span().start, LIST_MESSAGE),

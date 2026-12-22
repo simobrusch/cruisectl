@@ -13,8 +13,9 @@ use super::support::*;
 const SIZES: [(u16, u16); 2] = [(80, 24), (160, 45)];
 
 fn check(name: &str, item: ItemRef, keys: &str) {
+    let items = [item];
     for size in SIZES {
-        let mut ui = list(snapshot(), std::slice::from_ref(&item));
+        let mut ui = list(snapshot(), &items);
         ui.app = ui.app.with_time_zone(TimeZone::UTC);
         ui.size = size;
         ui.key(ENTER);

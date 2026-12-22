@@ -7,6 +7,10 @@ use std::ops::Deref;
 use super::newest_sessions;
 use crate::domain::{Pr, RunIndex, SessionState, Snapshot, Story, StoryKey};
 
+#[expect(
+    clippy::struct_field_names,
+    reason = "`runs` would hide the runs of the snapshot"
+)]
 pub(super) struct Index<'a> {
     snapshot: &'a Snapshot,
     stories: HashMap<&'a StoryKey, &'a Story>,

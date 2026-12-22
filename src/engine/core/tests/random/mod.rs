@@ -50,9 +50,12 @@ impl Random {
         self.0 % end
     }
 
+    fn index_below(&mut self, end: usize) -> usize {
+        usize::try_from(self.below(end as u64)).expect("below a usize")
+    }
+
     fn pick<T: Clone>(&mut self, items: &[T]) -> T {
-        let at = self.below(items.len() as u64);
-        items[at as usize].clone()
+        items[self.index_below(items.len())].clone()
     }
 
     /// Never at once, so that a new change can be looked at.
@@ -60,7 +63,7 @@ impl Random {
         Reply {
             wait: Duration::from_millis(2 + self.below(400)),
             delay: Duration::from_millis(2 + self.below(400)),
-            takes: self.below(3) as usize,
+            takes: self.index_below(3),
             ..Reply::default()
         }
     }
@@ -102,8 +105,8 @@ impl Random {
             reply.delay
         };
         Reply {
-            error,
             delay,
+            error,
             ..reply
         }
     }
@@ -147,7 +150,7 @@ impl Random {
             _ => {
                 let mut list = ranked(stories.to_vec(), story.sprint);
                 list.retain(|name| *name != story.key.0);
-                let at = self.below(list.len() as u64 + 1) as usize;
+                let at = self.index_below(list.len() + 1);
                 rank(&story.key.0, list.get(at).map(String::as_str))
             }
         }
@@ -227,7 +230,7 @@ impl Game {
 }
 
 impl Game {
-    /// Starts an undo of several steps. A colleague takes the neighbour of one
+    /// Starts an undo of several steps. A colleague takes the neighbor of one
     /// of them away, and the engine has to look at Jira.
     async fn trouble_an_undo(&mut self) {
         let (t, random, watcher) = (&self.t, &mut self.random, &mut self.watcher);
@@ -236,7 +239,7 @@ impl Game {
         watcher.pass(t, 60_000).await;
         t.engine.sync().await;
         let names = t.ranked(Some(42));
-        let count = names.len().min(2 + random.below(5) as usize);
+        let count = names.len().min(2 + random.index_below(5));
         let names: Vec<&str> = names[..count].iter().map(String::as_str).collect();
         t.fake.on_change(random.reply());
         watcher.start(t, set_sprint(&names, Some(43))).await;
@@ -244,8 +247,8 @@ impl Game {
 
         watcher.start(t, Action::Undo).await;
         watcher.pass(t, random.below(1_500)).await;
-        if let Some(neighbour) = a_neighbour(t) {
-            t.elsewhere(set_sprint(&[&neighbour], None)).await;
+        if let Some(neighbor) = a_neighbor(t) {
+            t.elsewhere(set_sprint(&[&neighbor], None)).await;
         }
         t.engine.sync().await;
         t.fake.on_fetch(random.reply());
@@ -256,7 +259,7 @@ impl Game {
 }
 
 /// The story that the next waiting rank goes before.
-fn a_neighbour(t: &Setup) -> Option<String> {
+fn a_neighbor(t: &Setup) -> Option<String> {
     let state = t.engine.lock();
     let mut steps = state.changes.iter().flat_map(|change| &change.steps);
     steps.find_map(|step| match step {
@@ -345,7 +348,7 @@ async fn random_changes_end_as_in_jira_and_are_never_shown_undone() {
         waited += watcher.waited;
         waited_undos += watcher.waited_undos;
     }
-    let rounds = rounds as usize;
+    let rounds = usize::try_from(rounds).expect("not that many rounds");
     assert!(checked > 25 * rounds, "only {checked} checks");
     assert!(undone > rounds / 2, "only {undone} undone");
     assert!(partly > 0, "no undo was refused halfway");

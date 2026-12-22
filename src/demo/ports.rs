@@ -139,7 +139,7 @@ fn set_sprint(
     for key in keys {
         let target = data.stories.iter().filter(|s| s.sprint == sprint);
         let last = target.map(|s| s.rank).max().unwrap_or(0);
-        for story in data.stories.iter_mut() {
+        for story in &mut data.stories {
             if story.key == *key && story.sprint != sprint {
                 story.sprint = sprint;
                 story.rank = last + 1;

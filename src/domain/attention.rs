@@ -76,7 +76,7 @@ fn needs_you(s: &Index) -> Vec<WorkItem> {
     let prs = s.prs.iter().filter(|pr| !pr.merged);
     let comments = prs.clone().flat_map(|pr| open_comments(s, pr));
     let reviews = prs.filter_map(|pr| my_open_review(s, pr));
-    let changes = my_turn_prs(s).flat_map(|(item, pr)| requested_changes(s, item, pr));
+    let changes = my_turn_prs(s).flat_map(|(item, pr)| requested_changes(s, &item, pr));
     let mut reasons: Vec<WorkItem> = stopped
         .chain(comments)
         .chain(reviews)
@@ -104,7 +104,7 @@ fn my_turn_prs<'a>(s: &'a Index) -> impl Iterator<Item = (ItemRef, &'a Pr)> {
     followed_prs(s).filter(|(_, pr)| !pr.story.as_ref().is_some_and(|key| s.has_agent(key)))
 }
 
-fn requested_changes(s: &Index, item: ItemRef, pr: &Pr) -> Vec<WorkItem> {
+fn requested_changes(s: &Index, item: &ItemRef, pr: &Pr) -> Vec<WorkItem> {
     pr.reviewers
         .iter()
         .filter(|r| r.verdict == Verdict::ChangesRequested && r.person.id != s.me.id)

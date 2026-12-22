@@ -47,8 +47,8 @@ fn first_step(t: &Setup, id: u64) -> Step {
     step.expect("a change with a step").clone()
 }
 
-/// A waiting rank needs its neighbour where it is.
-fn assert_no_neighbour_taken(t: &Setup, id: u64) {
+/// A waiting rank needs its neighbor where it is.
+fn assert_no_neighbor_taken(t: &Setup, id: u64) {
     let state = t.engine.lock();
     let (new, others): (Vec<_>, Vec<_>) = state.changes.iter().partition(|c| c.id == id);
     for step in others.iter().flat_map(|change| &change.steps) {
@@ -58,7 +58,7 @@ fn assert_no_neighbour_taken(t: &Setup, id: u64) {
         } = step
         {
             let is_taken = new.iter().any(|change| change.keys.contains(before));
-            assert!(!is_taken, "{before} is the neighbour of a waiting rank");
+            assert!(!is_taken, "{before} is the neighbor of a waiting rank");
         }
     }
 }
@@ -161,7 +161,7 @@ impl Watcher {
 
     /// The change went to Jira, which may get these calls and no others.
     fn sent(&mut self, t: &Setup, at: usize, id: u64, calls: Vec<String>, before: Vec<Story>) {
-        assert_no_neighbour_taken(t, id);
+        assert_no_neighbor_taken(t, id);
         for call in calls {
             *self.allowed.entry(call).or_default() += 1;
         }

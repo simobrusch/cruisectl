@@ -265,7 +265,11 @@ async fn a_second_signal_neither_cuts_the_end_short_nor_makes_it_longer() {
     // Every change is a new snapshot, and all of them are more than fits into
     // the connection.
     for number in 0..200 {
-        let to = ["To Do", "In Progress"][number as usize % 2];
+        let to = if number % 2 == 0 {
+            "To Do"
+        } else {
+            "In Progress"
+        };
         act(&mut client, number, move_story(FREE, to)).await;
     }
     let start = Instant::now();

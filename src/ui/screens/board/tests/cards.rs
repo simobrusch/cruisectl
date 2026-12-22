@@ -188,7 +188,7 @@ fn wide_characters_keep_the_columns_aligned() {
 }
 
 #[test]
-fn the_card_under_the_cursor_is_reversed_without_colours() {
+fn the_card_under_the_cursor_is_reversed_without_colors() {
     for theme in [Theme::new(true), Theme::new(false)] {
         let mut ui = Ui::showing(demo_sprint(), LARGE);
         ui.app = ui.app.with_theme(theme);
@@ -197,7 +197,7 @@ fn the_card_under_the_cursor_is_reversed_without_colours() {
 
         let style = |x| buffer[(x, y + 1)].style();
         assert!(style(x + 2).add_modifier.contains(Modifier::REVERSED));
-        assert_eq!(style(x + 2).fg, Some(Color::Reset), "no colour");
+        assert_eq!(style(x + 2).fg, Some(Color::Reset), "no color");
         assert_eq!(style(x + 2), style(x + 30), "one block to the edge");
     }
 }

@@ -245,7 +245,7 @@ impl Painter<'_> {
             text.x += EDGE_WIDTH;
             text.width = text.width.saturating_sub(EDGE_WIDTH);
             if has_cursor {
-                // One plain block; colours would turn into a patchwork.
+                // One plain block; colors would turn into a patchwork.
                 let block = Rect {
                     x: row.x + 1,
                     width: row.width - 1,

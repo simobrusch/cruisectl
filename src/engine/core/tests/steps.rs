@@ -40,7 +40,7 @@ async fn a_sync_before_the_first_step_does_not_change_the_next_ones() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_undo_stops_when_someone_took_the_neighbour_away() {
+async fn an_undo_stops_when_someone_took_the_neighbor_away() {
     let t = two_moved_away().await;
     t.fake.on_change(after(5));
     let task = t.start(Action::Undo).await;
@@ -94,9 +94,9 @@ async fn an_undo_stops_when_one_of_its_stories_was_taken_away() {
     t.assert_order_as_in_jira("after the undo").await;
 }
 
-/// Jira made the rank before the neighbour left, so nothing went wrong.
+/// Jira made the rank before the neighbor left, so nothing went wrong.
 #[tokio::test(start_paused = true)]
-async fn a_last_step_is_done_although_its_neighbour_left_later() {
+async fn a_last_step_is_done_although_its_neighbor_left_later() {
     let t = synced_engine().await;
     t.fake.on_change(after(5));
     let task = t.start(rank("PAY-151", Some("PAY-157"))).await;
@@ -109,7 +109,7 @@ async fn a_last_step_is_done_although_its_neighbour_left_later() {
     t.assert_order_as_in_jira("after the answer").await;
 }
 
-/// The neighbour left and came back elsewhere, so the rank is history.
+/// The neighbor left and came back elsewhere, so the rank is history.
 #[tokio::test(start_paused = true)]
 async fn a_finished_rank_is_not_repeated_on_newer_data() {
     let t = synced_engine().await;

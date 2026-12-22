@@ -253,16 +253,16 @@ async fn a_change_of_two_stories_waits_for_both_and_keeps_its_turn() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_neighbour_of_a_waiting_rank_is_busy() {
+async fn the_neighbor_of_a_waiting_rank_is_busy() {
     let t = slow_engine().await;
     let first = t.start(move_to("PAY-155", "In Progress")).await;
     let second = t.start(rank("PAY-155", Some("PAY-142"))).await;
     let logged = t.now().log.len();
 
-    let neighbour = t.act(rank("PAY-142", None)).await;
+    let neighbor = t.act(rank("PAY-142", None)).await;
 
     let busy = "PAY-142 is still being changed. Try again in a moment.";
-    assert_eq!(neighbour, failed(busy));
+    assert_eq!(neighbor, failed(busy));
     assert_eq!(t.now().log.len(), logged, "such a refusal is not logged");
     all(vec![first, second]).await;
     t.assert_order_as_in_jira("at the end").await;

@@ -1,4 +1,4 @@
-# cargo deny: known security holes, licences and sources of all dependencies.
+# cargo deny: known security holes, licenses and sources of all dependencies.
 [graph]
 targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
 

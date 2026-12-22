@@ -1,0 +1,15 @@
+[default]
+locale = "en-us"
+extend-ignore-re = [
+    # The UI cuts long texts with `…`, which leaves parts of words.
+    '\w+…',
+    '…\w+',
+]
+
+[default.extend-words]
+# A test needs a wrong word.
+spcae = "spcae"
+
+[files]
+ignore-hidden = false
+extend-exclude = [".git"]

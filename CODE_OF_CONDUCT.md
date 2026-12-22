@@ -3,7 +3,7 @@
 Everyone is welcome here, whatever their experience, background or identity.
 
 - Be kind and patient, and assume good intentions.
-- Criticise ideas and code, not people.
+- Criticize ideas and code, not people.
 - No insults, harassment, threats or sexual content, and no publishing of other people's private data.
 
 This applies to issues, pull requests, reviews and every other place of this project.

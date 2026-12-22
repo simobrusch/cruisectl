@@ -90,7 +90,7 @@ impl Step {
     }
 
     /// Shows a step that Jira has not made yet. If someone else took the
-    /// neighbour of a rank away, the next story behind it marks the place.
+    /// neighbor of a rank away, the next story behind it marks the place.
     pub fn show(&self, stories: &mut [Story]) {
         match self {
             Self::Rank {
@@ -125,7 +125,7 @@ impl Step {
     }
 
     /// A story that is neither where this step takes it from nor where it puts
-    /// it. That needs no look at the neighbour of a rank.
+    /// it. That needs no look at the neighbor of a rank.
     pub fn moved_away<'a>(&self, stories: &'a [Story]) -> Option<&'a Story> {
         match self {
             Self::Move { key, from, to } => {
@@ -215,7 +215,7 @@ impl Spot {
         })
     }
 
-    /// A story that was moved has two new neighbours. With one new neighbour,
+    /// A story that was moved has two new neighbors. With one new neighbor,
     /// it was the other story that moved.
     pub fn is_same_place(&self, now: &Self) -> bool {
         self.sprint == now.sprint && (self.previous == now.previous || self.next == now.next)

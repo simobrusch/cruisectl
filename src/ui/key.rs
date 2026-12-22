@@ -88,7 +88,7 @@ impl Key {
     }
 }
 
-/// Whether Ctrl+Alt with this key may just be AltGr typing a character.
+/// Whether Ctrl+Alt with this key may just be `AltGr` typing a character.
 fn could_be_alt_gr(code: KeyCode) -> bool {
     matches!(code, KeyCode::Char(c) if !c.is_ascii_alphanumeric())
 }

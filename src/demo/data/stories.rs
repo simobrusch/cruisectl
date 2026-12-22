@@ -41,7 +41,7 @@ fn story(number: u32, title: &str, column: &str, points: f32, description: &str)
 }
 
 fn lines(texts: &[&str]) -> Vec<String> {
-    texts.iter().map(|text| text.to_string()).collect()
+    texts.iter().map(ToString::to_string).collect()
 }
 
 fn to_do() -> Vec<Story> {

@@ -99,7 +99,7 @@ fn with_runs(states: &[RunState]) -> Snapshot {
     let runs = (1..).zip(states).map(|(age, state)| Run {
         id: age,
         state: *state,
-        at: now() + SignedDuration::from_mins(age as i64),
+        at: now() + SignedDuration::from_mins(i64::try_from(age).expect("a small number")),
         ..failed.clone()
     });
     Snapshot {

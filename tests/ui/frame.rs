@@ -156,7 +156,7 @@ fn the_screens_are_listed_without_numbers() {
 }
 
 #[test]
-fn the_open_screen_is_highlighted_without_relying_on_colour() {
+fn the_open_screen_is_highlighted_without_relying_on_color() {
     let mut ui = Ui::demo();
     ui.command(":backlog");
     let buffer = ui.buffer();
@@ -180,8 +180,8 @@ fn only_the_age_of_the_data_is_dimmed_beside_the_screens() {
 }
 
 #[test]
-fn colours_are_used_unless_they_are_turned_off() {
-    let coloured = |color| {
+fn colors_are_used_unless_they_are_turned_off() {
+    let colored = |color| {
         let mut ui = Ui::with(App::new(KeyMap::default()).with_theme(Theme::new(color)));
         ui.app
             .on_message(cruisectl::protocol::ToUi::Snapshot(Box::new(snapshot())));
@@ -189,8 +189,8 @@ fn colours_are_used_unless_they_are_turned_off() {
         cells.any(|cell| cell.fg != Color::Reset || cell.bg != Color::Reset)
     };
 
-    assert!(coloured(true));
-    assert!(!coloured(false));
+    assert!(colored(true));
+    assert!(!colored(false));
 }
 
 #[test]

@@ -111,7 +111,7 @@ pub fn sprint(columns: &[&str], cards: &[(&str, &str)]) -> Snapshot {
             ends: None,
             active: true,
         }],
-        columns: columns.iter().map(|name| name.to_string()).collect(),
+        columns: columns.iter().map(ToString::to_string).collect(),
         stories: (1..).zip(cards).map(story).collect(),
         synced_at: Some(now()),
         ..nothing()

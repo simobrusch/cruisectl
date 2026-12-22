@@ -1,5 +1,5 @@
-//! Styles from the terminal's own 16 colours, so that they fit light and dark
-//! themes. A colour never says anything that the text does not say too.
+//! Styles from the terminal's own 16 colors, so that they fit light and dark
+//! themes. A color never says anything that the text does not say too.
 
 use ratatui::style::{Color, Style};
 

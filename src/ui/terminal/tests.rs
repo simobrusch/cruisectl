@@ -32,7 +32,12 @@ fn screen(app: &App) -> String {
     let frame = terminal
         .draw(|frame| app.draw(frame, jiff::Timestamp::UNIX_EPOCH))
         .expect("draw");
-    frame.buffer.content.iter().map(|c| c.symbol()).collect()
+    frame
+        .buffer
+        .content
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect()
 }
 
 /// Runs the loop until it ends. Returns its result, the effects and the frames.
@@ -239,7 +244,7 @@ fn a_panic_is_reported_without_its_message() {
 }
 
 #[test]
-fn no_color_turns_colours_off() {
+fn no_color_turns_colors_off() {
     let plain = |value: Option<&str>| theme(value.map(OsStr::new)).good() == Style::new();
 
     assert!(plain(Some("1")));

@@ -80,7 +80,7 @@ async fn ranked(ports: &Ports, sprint: Option<u64>) -> Vec<(String, u32)> {
 }
 
 fn numbered(keys: &[&str]) -> Vec<(String, u32)> {
-    keys.iter().map(|k| k.to_string()).zip(1..).collect()
+    keys.iter().map(ToString::to_string).zip(1..).collect()
 }
 
 #[tokio::test]
@@ -161,7 +161,7 @@ async fn demo_has_the_whole_cast() {
         assert!(s.stories.iter().any(|x| x.column == *name), "{name}");
     }
     let mut numbers: Vec<u32> = s.prs.iter().map(|pr| pr.id.number).collect();
-    numbers.sort();
+    numbers.sort_unstable();
     assert_eq!(numbers, [83, 85, 88, 90, 91]);
     assert!(s.prs.iter().all(|pr| pr.id.repo == "billing-api"));
     assert_eq!(s.runs.len(), 6);

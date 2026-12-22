@@ -21,8 +21,11 @@ jobs:
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
-          pattern='^(feat|fix|chore|docs|refactor|test|ci|build|perf|style|revert)(\([a-z0-9-]+\))?!?: [a-z].+$'
-          if [[ "$PR_TITLE" =~ $pattern ]]; then
+          types='feat|fix|chore|docs|refactor|test|ci|build|perf|style|revert'
+          pattern="^($types)(\([a-z0-9-]+\))?!?: [a-z].+$"
+          # Dependabot starts its subjects with a capital letter.
+          dependabot="^($types)\(deps\)!?: Bump .+$"
+          if [[ "$PR_TITLE" =~ $pattern || "$PR_TITLE" =~ $dependabot ]]; then
             echo "OK: $PR_TITLE"
             exit 0
           fi

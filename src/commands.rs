@@ -115,13 +115,13 @@ fn name_of(service: Service) -> &'static str {
     }
 }
 
-fn cannot_write(error: io::Error) -> String {
+fn cannot_write(error: &io::Error) -> String {
     format!("Could not write to the terminal: {}.", error.kind())
 }
 
 /// Paths and errors may hold anything, so all that is shown gets cleaned.
 fn say(context: &mut Context, text: &str) -> Result<(), String> {
-    writeln!(context.output, "{}", clean_lines(text)).map_err(cannot_write)
+    writeln!(context.output, "{}", clean_lines(text)).map_err(|error| cannot_write(&error))
 }
 
 fn read_token(context: &mut Context, service: Service) -> io::Result<String> {

@@ -22,7 +22,7 @@ fn overrides(entries: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
     entries
         .iter()
         .map(|(action, keys)| {
-            let keys = keys.iter().map(|key| key.to_string()).collect();
+            let keys = keys.iter().map(ToString::to_string).collect();
             (action.to_string(), keys)
         })
         .collect()

@@ -119,7 +119,7 @@ async fn undo_keeps_the_rank_or_sprint_that_someone_else_chose() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_new_neighbour_does_not_block_the_undo_of_a_rank() {
+async fn a_new_neighbor_does_not_block_the_undo_of_a_rank() {
     let t = synced_engine().await;
     t.act(rank("PAY-160", None)).await;
     let jira = &t.fake.world.jira;

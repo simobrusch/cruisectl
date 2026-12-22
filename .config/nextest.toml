@@ -1,0 +1,7 @@
+[profile.ci]
+fail-fast = false
+# A flaky test has to show, so it gets no second try.
+retries = 0
+flaky-result = "fail"
+# A test that hangs is stopped and named, before the job runs out of time.
+slow-timeout = { period = "60s", terminate-after = 3 }

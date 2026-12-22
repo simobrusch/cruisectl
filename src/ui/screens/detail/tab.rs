@@ -54,9 +54,10 @@ pub(super) fn first_place(item: &ItemRef, s: &Snapshot) -> (Tab, Option<PrId>) {
     let Some(subject) = Subject::find(item, s) else {
         return (Tab::Overview, None);
     };
-    let (tab, pr) = tab_of_prs(&subject)
-        .map(|(tab, pr)| (tab, Some(pr.id.clone())))
-        .unwrap_or_else(|| (tab_without_prs(&subject), None));
+    let (tab, pr) = tab_of_prs(&subject).map_or_else(
+        || (tab_without_prs(&subject), None),
+        |(tab, pr)| (tab, Some(pr.id.clone())),
+    );
     match item {
         ItemRef::Pr(id) => (tab, Some(id.clone())),
         _ => (tab, pr),

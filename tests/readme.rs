@@ -54,7 +54,7 @@ fn example(heading: &str) -> String {
     let lines = README.lines().skip_while(|line| *line != heading);
     let block = lines.skip_while(|line| !line.starts_with("```")).skip(1);
     let block = block.take_while(|line| !line.starts_with("```"));
-    block.map(|line| format!("{line}\n")).collect()
+    block.flat_map(|line| [line, "\n"]).collect()
 }
 
 #[test]

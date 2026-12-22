@@ -250,8 +250,9 @@ mod tests {
 
     #[test]
     fn an_undo_names_the_stories_of_all_its_steps() {
-        let future = Some(FUTURE);
         type Steps<'a> = &'a [(&'a [&'a str], Option<u64>)];
+
+        let future = Some(FUTURE);
         let cases: [(Steps, &str); 4] = [
             (&[(&["PAY-10"], None)], "PAY-10 back to the backlog"),
             (

@@ -180,7 +180,7 @@ pub fn open_tab(ui: &Ui) -> String {
         let modifier = cell.modifier;
         modifier.contains(ratatui::style::Modifier::REVERSED)
     });
-    let text: String = reversed.map(|cell| cell.symbol()).collect();
+    let text: String = reversed.map(ratatui::buffer::Cell::symbol).collect();
     text.trim().to_string()
 }
 

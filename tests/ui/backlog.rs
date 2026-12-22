@@ -212,7 +212,7 @@ fn stories_of_an_unknown_sprint_come_last() {
             "PAY-161",
         ],
     );
-    // They are neighbours here, but in different sprints.
+    // They are neighbors here, but in different sprints.
     go_to(&mut ui, "PAY-160");
     assert_eq!(ui.keys("J"), []);
     go_to(&mut ui, "PAY-161");
@@ -329,7 +329,7 @@ fn the_next_press_starts_from_the_place_that_is_shown() {
 fn the_state_follows_the_first_and_the_last_column() {
     let state = |columns: &[&str]| {
         let mut data = snapshot();
-        data.columns = columns.iter().map(|name| name.to_string()).collect();
+        data.columns = columns.iter().map(ToString::to_string).collect();
         let mut ui = open(":backlog", data);
         go_to(&mut ui, "PAY-155");
         let row = cursor_row(&ui);

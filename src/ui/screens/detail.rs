@@ -142,7 +142,7 @@ impl Detail {
                 self.tab = *before.or(tabs.last()).unwrap_or(&self.tab);
             }
             Cmd::MoveLeft | Cmd::MoveRight => {
-                if let Some(pr) = self.neighbour(cmd, &subject) {
+                if let Some(pr) = self.neighbor(cmd, &subject) {
                     self.pr = Some(pr);
                     let tabs = Tab::ALL.into_iter().filter(|tab| tab.is_for_pr());
                     tabs.for_each(|tab| self.pagers[tab.index()] = Pager::default());
@@ -268,7 +268,7 @@ impl Detail {
     }
 
     /// The pull request to the left or right on the tabs that show just one.
-    fn neighbour(&self, cmd: Cmd, subject: &Subject) -> Option<PrId> {
+    fn neighbor(&self, cmd: Cmd, subject: &Subject) -> Option<PrId> {
         let (index, _) = self.shown_pr(subject).filter(|_| self.tab.is_for_pr())?;
         let index = match cmd {
             Cmd::MoveLeft => index.checked_sub(1)?,
