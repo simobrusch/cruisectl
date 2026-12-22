@@ -1,24 +1,11 @@
-<!--
-The title becomes the commit message, for example: feat(board): add sprint view
-Security problem? Don't open a PR. Report it in private, see SECURITY.md.
--->
+<!-- The title follows Conventional Commits, for example: feat(board): add sprint view -->
 
-## What and why
+## Summary
 
-<!--
-What was the problem, and what is different now? Link the issue if there is one: "Closes #12".
-Name breaking changes, new dependencies, and anything you are unsure about.
--->
+<!-- What changes, and why? Link the issue: "Closes #12". -->
 
-## How I tested it
+## Test plan
 
-<!--
-What you did by hand and what you saw, including when things go wrong. CI shows the test results.
-Changes on the screen: add a screenshot from `cruisectl --demo`, never with real Jira or GitHub data.
--->
+<!-- How did you test it? For changes on the screen, add a screenshot of `cruisectl --demo`, never of real data. -->
 
-## AI tools
-
-<!-- Which one, and for what? Write "None" if you used none. -->
-
-- [ ] I have read every line of this PR and can explain it
+<!-- Did you use AI? Say which tool and for what. -->
