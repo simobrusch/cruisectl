@@ -14,7 +14,7 @@ jobs:
   validate:
     # DO NOT RENAME: the ruleset on main requires a check with this name.
     name: Validate PR title
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 2
     steps:
       - name: Check the title

@@ -23,6 +23,10 @@ lint:
 minimum-rust: (need "rustup" "https://rustup.rs")
     cargo +{{ rust_version }} check --locked --all-targets
 
+# Build the program as it is released
+release-build:
+    cargo build --release --locked
+
 # Nextest leaves out the examples in doc comments, so Cargo runs those.
 
 # Run the tests

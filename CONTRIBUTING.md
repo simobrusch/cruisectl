@@ -28,7 +28,7 @@ just coverage
 
 `just check` covers the format, Clippy, the oldest supported Rust version, tests, dependencies, spelling and secrets. If a tool is missing, it tells you how to install it. `just coverage` runs the tests again and fails if they reach less than 90 % of the lines. `just` lists the single checks, such as `just lint`.
 
-GitHub runs the same recipes, and also checks the workflows and scans the code with CodeQL.
+GitHub runs the same recipes. It also makes a release build, checks the workflows and scans the code with CodeQL.
 
 ## AI tools
 
