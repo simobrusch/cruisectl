@@ -1,0 +1,25 @@
+---
+source: tests/ui/detail_looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board                                                  synced 20s ago
+ Esc Back   Tab Next tab   / Search   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────
+ PAY-142  Retry failed webhooks                                     In Progress
+ 1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks
+
+▌Waiting for
+ You           Check what claude did   35m
+
+ Status        In Progress
+ Person        Alex (you)
+ Points        5
+ Sprint        Sprint 42
+ Readiness     Not checked yet
+ Agent         claude   ✓ finished   35m
+
+ Pull request  #88 Retry failed webhooks   draft
+ Checks        ✓ 14 passed
+ Reviews       Nobody was asked yet
+ Comments      6 resolved

@@ -1,0 +1,247 @@
+//! Commands: what a key or a `:` command asks the UI to do.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenId {
+    Work,
+    Board,
+    Backlog,
+    Pipelines,
+    Agents,
+    Log,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cmd {
+    MoveLeft,
+    MoveDown,
+    MoveUp,
+    MoveRight,
+    Top,
+    Bottom,
+    HalfDown,
+    HalfUp,
+    Open,
+    Back,
+    CommandPrompt,
+    Filter,
+    NextMatch,
+    PreviousMatch,
+    /// Detail tab, from 1 to 6.
+    Tab(u8),
+    NextTab,
+    PreviousTab,
+    Select,
+    SelectLines,
+    CardLeft,
+    CardRight,
+    RankDown,
+    RankUp,
+    PaneLeft,
+    PaneDown,
+    PaneUp,
+    PaneRight,
+    NextChange,
+    PreviousChange,
+    Help,
+    ToggleSprint,
+    StartAgent,
+    Approve,
+    Stop,
+    Comment,
+    Edit,
+    Status,
+    Rerun,
+    TakeOver,
+    SendToTeam,
+    Browser,
+    Undo,
+    Redraw,
+    Show(ScreenId),
+    Sync,
+    Quit,
+    Shutdown,
+    /// A known command that comes later.
+    NotReady(&'static str),
+}
+
+impl Cmd {
+    /// Whether its key does nothing yet on any screen. `Rerun` is one of these,
+    /// but it already restarts a stopped engine.
+    pub fn is_later(self) -> bool {
+        matches!(
+            self,
+            Cmd::SelectLines
+                | Cmd::StartAgent
+                | Cmd::Approve
+                | Cmd::Stop
+                | Cmd::Comment
+                | Cmd::Edit
+                | Cmd::Status
+                | Cmd::Rerun
+                | Cmd::TakeOver
+                | Cmd::SendToTeam
+                | Cmd::Browser
+        )
+    }
+
+    /// What to tell the user instead of running a command that comes later.
+    pub fn notice(self) -> Option<String> {
+        match self {
+            Cmd::NotReady(name) => Some(format!("\":{name}\" isn't available yet.")),
+            _ => None,
+        }
+    }
+}
+
+/// Every command, sorted by name for completion.
+const COMMANDS: &[(&str, Cmd)] = &[
+    ("agents", Cmd::Show(ScreenId::Agents)),
+    ("backlog", Cmd::Show(ScreenId::Backlog)),
+    ("board", Cmd::Show(ScreenId::Board)),
+    ("demo", Cmd::NotReady("demo")),
+    ("help", Cmd::Help),
+    ("log", Cmd::Show(ScreenId::Log)),
+    ("log-time", Cmd::NotReady("log-time")),
+    ("merge", Cmd::NotReady("merge")),
+    ("new", Cmd::NotReady("new")),
+    ("pipelines", Cmd::Show(ScreenId::Pipelines)),
+    ("pr", Cmd::NotReady("pr")),
+    ("q", Cmd::Quit),
+    ("quit", Cmd::Quit),
+    ("report", Cmd::NotReady("report")),
+    ("run", Cmd::NotReady("run")),
+    ("shutdown", Cmd::Shutdown),
+    ("sprint close", Cmd::NotReady("sprint close")),
+    ("sprint start", Cmd::NotReady("sprint start")),
+    ("sync", Cmd::Sync),
+    ("work", Cmd::Show(ScreenId::Work)),
+];
+
+/// How other programs are left. They work but are not offered.
+const OTHER_WAYS_TO_QUIT: [&str; 5] = ["q!", "qa", "wq", "x", "exit"];
+
+/// The command name in what was typed, without the colon and extra spaces.
+fn name_in(input: &str) -> String {
+    let input = input.trim();
+    let input = input.strip_prefix(':').unwrap_or(input);
+    input.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Reads a typed command. The error is the message to show.
+pub fn parse(input: &str) -> Result<Cmd, String> {
+    let name = name_in(input);
+    if OTHER_WAYS_TO_QUIT.contains(&name.as_str()) {
+        return Ok(Cmd::Quit);
+    }
+    COMMANDS
+        .iter()
+        .find(|(known, _)| *known == name)
+        .map(|(_, cmd)| *cmd)
+        .ok_or_else(|| format!("Unknown command \"{name}\". Press ? for help."))
+}
+
+/// The usable commands that start with what was typed, sorted by name.
+pub fn complete(input: &str) -> Vec<&'static str> {
+    let start = name_in(input);
+    COMMANDS
+        .iter()
+        .filter(|(name, cmd)| name.starts_with(&start) && cmd.notice().is_none())
+        .map(|(name, _)| *name)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_command_parses() {
+        for (typed, cmd) in [
+            (":work", Cmd::Show(ScreenId::Work)),
+            (":board", Cmd::Show(ScreenId::Board)),
+            (":backlog", Cmd::Show(ScreenId::Backlog)),
+            (":pipelines", Cmd::Show(ScreenId::Pipelines)),
+            (":agents", Cmd::Show(ScreenId::Agents)),
+            (":log", Cmd::Show(ScreenId::Log)),
+            (":help", Cmd::Help),
+            (":sync", Cmd::Sync),
+            (":q", Cmd::Quit),
+            (":quit", Cmd::Quit),
+            (":shutdown", Cmd::Shutdown),
+        ] {
+            assert_eq!(parse(typed), Ok(cmd), "{typed}");
+        }
+    }
+
+    #[test]
+    fn the_colon_and_extra_spaces_do_not_matter() {
+        assert_eq!(parse("board"), Ok(Cmd::Show(ScreenId::Board)));
+        assert_eq!(parse("  :board  "), Ok(Cmd::Show(ScreenId::Board)));
+        assert_eq!(
+            parse(": sprint   start "),
+            Ok(Cmd::NotReady("sprint start"))
+        );
+    }
+
+    #[test]
+    fn an_unknown_command_is_named() {
+        assert_eq!(
+            parse(":foo"),
+            Err(r#"Unknown command "foo". Press ? for help."#.to_string())
+        );
+        assert!(parse(":board now").is_err());
+        assert!(parse(":Board").is_err());
+    }
+
+    #[test]
+    fn later_commands_say_they_are_not_available() {
+        for name in [
+            "report",
+            "demo",
+            "merge",
+            "run",
+            "pr",
+            "new",
+            "sprint start",
+            "sprint close",
+            "log-time",
+        ] {
+            let cmd = parse(&format!(":{name}"));
+            assert_eq!(cmd, Ok(Cmd::NotReady(name)));
+        }
+        assert_eq!(
+            Cmd::NotReady("merge").notice(),
+            Some(r#"":merge" isn't available yet."#.to_string())
+        );
+        assert_eq!(Cmd::Quit.notice(), None);
+    }
+
+    #[test]
+    fn completion_offers_matching_commands_by_name() {
+        assert_eq!(complete(":bo"), ["board"]);
+        assert_eq!(complete(":b"), ["backlog", "board"]);
+        assert_eq!(complete("  :  b "), ["backlog", "board"]);
+        assert_eq!(complete(":s"), ["shutdown", "sync"]);
+        assert!(complete(":foo").is_empty());
+    }
+
+    #[test]
+    fn completion_of_nothing_lists_every_usable_command() {
+        assert_eq!(
+            complete(":"),
+            [
+                "agents",
+                "backlog",
+                "board",
+                "help",
+                "log",
+                "pipelines",
+                "q",
+                "quit",
+                "shutdown",
+                "sync",
+                "work"
+            ]
+        );
+    }
+}

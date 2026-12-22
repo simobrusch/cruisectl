@@ -1,0 +1,129 @@
+//! What matters about the pull requests and agents of a card.
+
+use std::collections::HashMap;
+
+use ratatui::style::Style;
+
+use crate::domain::{
+    ItemRef, Person, Pr, RunIndex, RunState, Session, SessionState, Snapshot, Story, StoryKey,
+    Verdict, WorkItem, WorkList,
+};
+use crate::ui::text::clean;
+use crate::ui::theme::Theme;
+
+/// A short text on a card.
+#[derive(Clone)]
+pub(super) struct Fact {
+    pub text: String,
+    pub style: Style,
+    /// Such a fact is always shown.
+    pub needs_attention: bool,
+}
+
+pub(super) struct Facts<'a> {
+    /// The open pull requests of each story.
+    prs: HashMap<&'a StoryKey, Vec<&'a Pr>>,
+    sessions: &'a [Session],
+    needs_you: &'a [WorkItem],
+    runs: RunIndex<'a>,
+}
+
+impl<'a> Facts<'a> {
+    pub fn new(snapshot: &'a Snapshot, work: &'a WorkList) -> Self {
+        let mut prs: HashMap<_, Vec<_>> = HashMap::new();
+        for pr in snapshot.prs.iter().filter(|pr| !pr.merged) {
+            if let Some(key) = &pr.story {
+                prs.entry(key).or_default().push(pr);
+            }
+        }
+        Self {
+            prs,
+            sessions: &snapshot.sessions,
+            needs_you: &work.needs_you,
+            runs: RunIndex::new(snapshot),
+        }
+    }
+
+    /// The numbers of the open pull requests, such as `#88`.
+    pub fn numbers(&self, story: &Story) -> Option<String> {
+        let numbers: Vec<String> = self
+            .open_prs(&story.key)
+            .map(|pr| format!("#{}", pr.id.number))
+            .collect();
+        Some(numbers.join(" ")).filter(|text| !text.is_empty())
+    }
+
+    /// Most important first.
+    pub fn about(&self, story: &Story, theme: Theme) -> Vec<Fact> {
+        let key = &story.key;
+        let fact = |text: String, style, needs_attention| Fact {
+            text: clean(&text),
+            style,
+            needs_attention,
+        };
+        let reasons = self.reasons(key);
+        // With a reason to act, it is not the others who are waited for.
+        let waiting = self.waiting_for(key).filter(|_| reasons.is_empty());
+        let failed = self.checks_failed(key).then(|| "checks failed".into());
+        let reasons = reasons.into_iter();
+        reasons
+            .map(|text| fact(text, theme.warning(), true))
+            .chain(failed.map(|text| fact(text, theme.danger(), true)))
+            .chain(
+                self.working_agent(key)
+                    .map(|text| fact(text, theme.active(), false)),
+            )
+            .chain(waiting.map(|text| fact(text, theme.dim(), false)))
+            .collect()
+    }
+
+    fn open_prs(&self, key: &StoryKey) -> impl Iterator<Item = &'a Pr> {
+        self.prs.get(key).into_iter().flatten().copied()
+    }
+
+    /// Why the story, its pull requests or their runs need me, in the words of
+    /// My work and each only once.
+    fn reasons(&self, key: &StoryKey) -> Vec<String> {
+        let is_about = |item: &ItemRef| match item {
+            ItemRef::Story(other) => other == key,
+            ItemRef::Pr(id) => self.open_prs(key).any(|pr| pr.id == *id),
+            ItemRef::Run(id) => self
+                .open_prs(key)
+                .any(|pr| self.runs.runs_of(pr).any(|run| run.id == *id)),
+        };
+        let mut reasons: Vec<String> = Vec::new();
+        for work in self.needs_you.iter().filter(|work| is_about(&work.item)) {
+            if !reasons.contains(&work.reason) {
+                reasons.push(work.reason.clone());
+            }
+        }
+        reasons
+    }
+
+    /// The agent, if the newest session of the story is at work.
+    fn working_agent(&self, key: &StoryKey) -> Option<String> {
+        let sessions = self.sessions.iter();
+        let newest = sessions
+            .filter(|session| session.story == *key)
+            .max_by_key(|session| session.since)?;
+        (newest.state == SessionState::Working).then(|| format!("{} works", newest.agent))
+    }
+
+    fn waiting_for(&self, key: &StoryKey) -> Option<String> {
+        let reviews = self.open_prs(key).flat_map(|pr| &pr.reviewers);
+        let mut people: Vec<&Person> = Vec::new();
+        for review in reviews.filter(|review| review.verdict == Verdict::Waiting) {
+            if people.iter().all(|person| person.id != review.person.id) {
+                people.push(&review.person);
+            }
+        }
+        let names: Vec<&str> = people.iter().map(|person| person.name.as_str()).collect();
+        (!names.is_empty()).then(|| format!("waiting for {}", names.join(", ")))
+    }
+
+    fn checks_failed(&self, key: &StoryKey) -> bool {
+        self.open_prs(key)
+            .flat_map(|pr| self.runs.runs_of(pr))
+            .any(|run| run.state == RunState::Failed && !self.runs.is_superseded(run))
+    }
+}

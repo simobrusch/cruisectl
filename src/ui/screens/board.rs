@@ -1,0 +1,185 @@
+//! The active sprint on the columns of the Jira board.
+
+mod card;
+mod columns;
+mod cursor;
+mod draw;
+mod facts;
+mod status;
+mod window;
+
+use std::cell::RefCell;
+
+use ratatui::Frame;
+use ratatui::layout::Rect;
+
+use super::words::{before_jira, not_connected, notice};
+use super::{Screen, View};
+use crate::domain::{Action, ItemRef, Snapshot};
+use crate::ui::Cmd;
+use crate::ui::app::Effect;
+use crate::ui::text::{clean, fit};
+use columns::Board;
+use cursor::Cursor;
+use draw::{Painter, Scroll};
+use facts::Facts;
+
+pub(super) fn screen() -> Box<dyn Screen> {
+    Box::new(BoardScreen::default())
+}
+
+#[derive(Default)]
+struct BoardScreen {
+    /// Drawing settles it too, so that it knows where its card was last seen.
+    cursor: RefCell<Cursor>,
+    filter: String,
+    /// The cursor from before the filter, until it or a card is moved.
+    unfiltered: Option<Cursor>,
+    scroll: Scroll,
+    notice: Option<String>,
+}
+
+impl Screen for BoardScreen {
+    fn draw(&self, frame: &mut Frame, area: Rect, view: &View) {
+        let board = Board::new(view.snapshot, &self.filter);
+        if let Some(text) = self.instead_of(&board, view.snapshot) {
+            frame.render_widget(fit(&text, usize::from(area.width)), area);
+            return;
+        }
+        let cursor = self.cursor.borrow().settled(&board);
+        let painter = Painter {
+            view,
+            board: &board,
+            cursor: &cursor,
+            filter: &self.filter,
+            scroll: &self.scroll,
+            facts: Facts::new(view.snapshot, view.work),
+        };
+        painter.draw(frame, area);
+        self.cursor.replace(cursor);
+    }
+
+    fn on_cmd(&mut self, cmd: Cmd, snapshot: &Snapshot) -> Vec<Effect> {
+        let board = Board::new(snapshot, &self.filter);
+        let cursor = self.cursor.borrow().settled(&board);
+        let action = match cmd {
+            Cmd::CardLeft => move_card(&board, &cursor, board.before(cursor.column)),
+            Cmd::CardRight => move_card(&board, &cursor, board.after(cursor.column)),
+            _ => None,
+        };
+        if action.is_some() {
+            self.unfiltered = None;
+        }
+        match cmd {
+            Cmd::Back => self.set_filter(""),
+            Cmd::CardLeft | Cmd::CardRight if action.is_some() => {}
+            Cmd::CardLeft | Cmd::CardRight => self.notice = Some(stuck(cmd, &cursor).into()),
+            _ => {
+                let half_page = self.scroll.half_page();
+                let is_filtered = !self.filter.is_empty();
+                let moved = cursor
+                    .moved(cmd, &board, half_page)
+                    .or_else(|| is_filtered.then(|| cursor.to_match(cmd, &board)).flatten());
+                let is_hidden = self.instead_of(&board, snapshot).is_some();
+                match moved {
+                    // What cannot be seen does not move.
+                    Some(_) if is_hidden => {}
+                    Some(moved) => {
+                        self.cursor.replace(moved);
+                        self.unfiltered = None;
+                    }
+                    None => self.notice = notice(cmd, is_filtered),
+                }
+            }
+        }
+        action.map(Effect::act).into_iter().collect()
+    }
+
+    fn available(&self, snapshot: &Snapshot) -> Vec<Cmd> {
+        let board = Board::new(snapshot, &self.filter);
+        let cursor = self.cursor.borrow().settled(&board);
+        let has_card = cursor.story.is_some();
+        [
+            (
+                Cmd::CardRight,
+                has_card && board.after(cursor.column).is_some(),
+            ),
+            (Cmd::Filter, true),
+            (
+                Cmd::CardLeft,
+                has_card && board.before(cursor.column).is_some(),
+            ),
+            (Cmd::Back, !self.filter.is_empty()),
+        ]
+        .into_iter()
+        .filter_map(|(cmd, works)| works.then_some(cmd))
+        .collect()
+    }
+
+    /// Finds the first match on the way, and returns to the card from before
+    /// when the filter is cleared.
+    fn set_filter(&mut self, filter: &str) {
+        let current = self.cursor.borrow().clone();
+        let start = self.unfiltered.take().unwrap_or(current);
+        self.filter = clean(filter).trim().to_string();
+        self.unfiltered = (!self.filter.is_empty()).then(|| start.clone());
+        self.cursor.replace(start.seeking(!self.filter.is_empty()));
+    }
+
+    fn current(&self, snapshot: &Snapshot) -> Option<ItemRef> {
+        let board = Board::new(snapshot, &self.filter);
+        let cursor = self.cursor.borrow().settled(&board);
+        cursor.story.map(ItemRef::Story)
+    }
+
+    fn says_not_connected(&self, s: &Snapshot) -> bool {
+        has_nothing(s) && not_connected(s, "Jira").is_some()
+    }
+
+    fn take_notice(&mut self) -> Option<String> {
+        self.notice.take()
+    }
+}
+
+impl BoardScreen {
+    /// What to say if there is no board to draw.
+    fn instead_of(&self, board: &Board, s: &Snapshot) -> Option<String> {
+        if has_nothing(s) {
+            let why = not_connected(s, "Jira").or_else(|| before_jira(s).map(String::from));
+            if why.is_some() {
+                return why;
+            }
+        }
+        if !s.sprints.iter().any(|sprint| sprint.active) {
+            return Some("No active sprint. Start one in Jira, or open :backlog.".into());
+        }
+        if board.columns.is_empty() {
+            return Some("This board has no columns.".into());
+        }
+        let nothing = !self.filter.is_empty() && board.has_no_cards();
+        nothing.then(|| format!("Nothing matches \"{}\".", self.filter))
+    }
+}
+
+fn has_nothing(s: &Snapshot) -> bool {
+    s.sprints.is_empty() && s.stories.is_empty()
+}
+
+/// Why the card does not move.
+fn stuck(cmd: Cmd, cursor: &Cursor) -> &'static str {
+    match cmd {
+        _ if cursor.story.is_none() => "There is no card here.",
+        Cmd::CardLeft => "There is no column to the left.",
+        _ => "There is no column to the right.",
+    }
+}
+
+fn move_card(board: &Board, cursor: &Cursor, to: Option<usize>) -> Option<Action> {
+    Some(Action::MoveStory {
+        key: cursor.story.clone()?,
+        to: board.columns.get(to?)?.name.to_string(),
+    })
+}
+
+#[cfg(test)]
+mod tests;

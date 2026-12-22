@@ -1,0 +1,74 @@
+//! What the detail view and the agents look like with the demo sprint, at a
+//! fixed time in UTC.
+//!
+//! After a wanted change, run the tests with `INSTA_UPDATE=always` and look at
+//! the changed files.
+
+use jiff::tz::TimeZone;
+use cruisectl::domain::ItemRef;
+
+use super::detail_support::*;
+use super::support::*;
+
+const SIZES: [(u16, u16); 2] = [(80, 24), (160, 45)];
+
+fn check(name: &str, item: ItemRef, keys: &str) {
+    for size in SIZES {
+        let mut ui = list(snapshot(), std::slice::from_ref(&item));
+        ui.app = ui.app.with_time_zone(TimeZone::UTC);
+        ui.size = size;
+        ui.key(ENTER);
+        ui.keys(keys);
+        save(name, &ui);
+    }
+}
+
+fn save(name: &str, ui: &Ui) {
+    let (width, height) = ui.size;
+    insta::assert_snapshot!(format!("{name}_{width}x{height}"), ui.text());
+}
+
+#[test]
+fn overview() {
+    check("overview", story(142), "1");
+    check("overview_in_review", story(139), "1");
+}
+
+#[test]
+fn the_story() {
+    check("story", story(142), "2");
+    check("story_unclear", story(157), "2");
+}
+
+#[test]
+fn agent() {
+    check("agent", story(142), "3");
+}
+
+#[test]
+fn changes() {
+    check("changes", story(142), "4]c");
+}
+
+#[test]
+fn review() {
+    check("review", story(142), "5");
+    check("review_open", story(139), "5");
+}
+
+#[test]
+fn checks() {
+    check("checks", story(148), "6");
+    check("checks_without_pr", ItemRef::Run(2), "");
+    check("checks_waiting", ItemRef::Run(3), "");
+}
+
+#[test]
+fn agents() {
+    for size in SIZES {
+        let mut ui = Ui::demo();
+        ui.size = size;
+        ui.command(":agents");
+        save("agents", &ui);
+    }
+}

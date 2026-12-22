@@ -1,0 +1,27 @@
+---
+source: tests/ui/detail_looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left                                                                                            6 need you   2 working   1 waiting
+ My work  Board                                                                                                                                  synced 20s ago
+ Esc Back   Tab Next tab   / Search   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ PAY-139  Rename export columns                                                                                                                       In Review
+ 1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks
+
+▌Waiting for
+ You           Answer 2 comments on #85   8m
+ Jonas         Review #85                 50m
+ CI            Runs for #85               3m
+
+ Status        In Review
+ Person        Alex (you)
+ Points        2
+ Sprint        Sprint 42
+ Readiness     Not checked yet
+ Agent         None
+
+ Pull request  #85 Rename export columns   open
+ Checks        ● 1 running, 2 queued, 1 passed
+ Reviews       ● Jonas waiting
+ Comments      2 open

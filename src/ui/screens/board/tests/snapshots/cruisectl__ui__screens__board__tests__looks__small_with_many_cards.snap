@@ -1,0 +1,27 @@
+---
+source: src/ui/screens/board/tests/looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                 synced 20s ago
+ L Card right   / Filter   Enter Open   …   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────
+ To Do 3    In Progress 15    In Review 3    Done 1
+ ───────────━━━━━━━━━━━━━━─────────────────────────────────────────────────────
+ │ PAY-151  Add rate limit                                                3 pts
+ │ Alex · claude works
+
+ │ PAY-148  Fix date parsing                                         #90  2 pts
+ │ Alex · checks failed · copilot works
+
+ │ PAY-201  Follow-up 201 for the export of long invoices                 3 pts
+ │ Alex
+
+ │ PAY-202  Follow-up 202 for the export of long invoices                 3 pts
+ │ Alex
+
+ ┃ PAY-203  Follow-up 203 for the export of long invoices                 3 pts
+ ┃ Alex
+
+
+ ↑ 1 above   ↓ 9 below

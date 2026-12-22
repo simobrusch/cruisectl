@@ -1,0 +1,18 @@
+---
+source: tests/ui/detail_looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board                                                  synced 20s ago
+ Esc Back   / Search   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────
+ Deploy production  billing-api  v2.14.0                 ! waiting for approval
+ 6 Checks
+
+▌! Deploy production   waiting for approval   25m
+   Waits for your approval to run deploy production.
+
+   ! deploy production   waiting for approval
+   ✓ build image         3m 20s
+   ✓ deploy staging      1m 48s
+   ✓ smoke tests         52s

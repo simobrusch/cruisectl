@@ -1,0 +1,45 @@
+//! Makes text from outside safe for the terminal. Names of folders, stories and
+//! branches may hold anything, also codes that a terminal obeys.
+
+/// The text in one line, without anything that could control the terminal or
+/// hide and reorder what is shown.
+pub fn clean(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .chars()
+        .filter_map(|c| match c {
+            '\t' | '\n' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}' => Some(' '),
+            c if c.is_control() || is_hidden(c) => None,
+            c => Some(c),
+        })
+        .collect()
+}
+
+/// The same for text of several lines, which stay separate.
+pub fn clean_lines(text: &str) -> String {
+    text.split('\n').map(clean).collect::<Vec<_>>().join("\n")
+}
+
+/// Marks that change the direction of text, and characters that look like
+/// nothing. The zero-width joiner stays, because emoji are built with it.
+fn is_hidden(c: char) -> bool {
+    matches!(
+        c,
+        '\u{61c}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{206f}'
+            | '\u{ad}'
+            | '\u{180e}'
+            | '\u{200b}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}'
+            | '\u{e0000}'..='\u{e007f}'
+            // Hangul fillers are letters, but blank ones.
+            | '\u{115f}'
+            | '\u{1160}'
+            | '\u{3164}'
+            | '\u{ffa0}'
+    )
+}

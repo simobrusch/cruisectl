@@ -1,0 +1,48 @@
+---
+source: tests/ui/looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left                                                                                            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                                                                                                 synced 20s ago
+ / Filter   Enter Open   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Failed  2                                                         │  CI
+   ✗  CI                 #90 PAY-148   4m                          │  billing-api   PAY-148-fix-date-parsing   4m ago
+   ✗  Nightly e2e        main          6h                          │  #90 PAY-148   Fix date parsing
+                                                                   │
+ Waiting for approval  1                                           │  Jobs  2 of 4 passed
+   !  Deploy production  v2.14.0      25m                          │    ✓  build        2m 10s
+                                                                   │    ✓  lint         31s
+ Running  1                                                        │    ✗  unit tests   3m 2s
+   ●  CI                 #85 PAY-139   3m                          │    –  integration  cancelled
+                                                                   │
+ Passed today  2                                                   │  Log
+   ✓  CI                 #88 PAY-142  34m                          │    parse_date_utc FAILED
+   ✓  Deploy staging     main          2h                          │      expected 2026-03-29T01:00
+                                                                   │      got      2026-03-29T02:00
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │

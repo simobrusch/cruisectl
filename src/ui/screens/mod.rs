@@ -1,0 +1,114 @@
+//! The screens, and what each of them has to do.
+//!
+//! Every screen has its own file with a `screen()` function. [`all`] is the
+//! only place where they are listed.
+
+mod agents;
+mod backlog;
+mod board;
+pub mod detail;
+pub(super) mod help;
+mod list;
+mod log;
+mod pipelines;
+pub(super) mod prompt;
+mod table;
+mod words;
+mod work;
+
+pub(super) use words::is_about_connection;
+
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use ratatui::Frame;
+use ratatui::layout::Rect;
+
+use super::app::Effect;
+use super::theme::Theme;
+use super::{Cmd, ScreenId};
+use crate::domain::{ItemRef, Snapshot, WorkList};
+
+/// What a screen needs to draw itself.
+pub struct View<'a> {
+    pub snapshot: &'a Snapshot,
+    /// What the snapshot asks of the user.
+    pub work: &'a WorkList,
+    pub now: Timestamp,
+    /// For dates and times of day.
+    pub time_zone: &'a TimeZone,
+    pub theme: Theme,
+}
+
+/// The part between the header and the message line.
+///
+/// Screens hold only their own state, such as the cursor. They get the newest
+/// snapshot with every call and never see a missing one.
+///
+/// # Sending actions
+///
+/// Return [`Effect::act`]. The app gives the action its number, asks the user if
+/// the engine wants a confirmation, and shows the outcome. Screens never see an
+/// outcome; the next snapshot shows what became of the action.
+pub trait Screen {
+    /// `area` is at least 78 columns wide. Use [`text::clean`] on everything
+    /// from the snapshot. To know the height in `on_cmd`, for example for half
+    /// a page, remember it here in a [`Cell`](std::cell::Cell).
+    ///
+    /// [`text::clean`]: super::text::clean
+    fn draw(&self, frame: &mut Frame, area: Rect, view: &View);
+
+    /// Runs a command. The app keeps `CommandPrompt`, `Filter`, `Help`, `Show`,
+    /// `Sync`, `Undo`, `Quit`, `Shutdown` and `NotReady` for itself, and `Open`
+    /// if [`current`](Self::current) names an item. For a key without a use,
+    /// leave [`notice`](words::notice) as the answer.
+    fn on_cmd(&mut self, cmd: Cmd, snapshot: &Snapshot) -> Vec<Effect>;
+
+    /// The actions to list at the top, most important first. The app puts `Back`
+    /// before them, and `Open` behind `Filter` if there is an item to open.
+    fn available(&self, snapshot: &Snapshot) -> Vec<Cmd>;
+
+    /// Called with every character typed after `/`, and with an empty text to
+    /// clear the filter. The screen shows which filter is on.
+    fn set_filter(&mut self, filter: &str);
+
+    /// The story, pull request or run under the cursor, which `Enter` opens.
+    fn current(&self, _snapshot: &Snapshot) -> Option<ItemRef> {
+        None
+    }
+
+    /// Whether the screen says that a service is not connected, so that the
+    /// message line need not.
+    fn says_not_connected(&self, _snapshot: &Snapshot) -> bool {
+        false
+    }
+
+    /// A text for the message line. The app takes it after every command.
+    fn take_notice(&mut self) -> Option<String> {
+        None
+    }
+}
+
+/// A screen with its place in the program.
+pub struct Page {
+    pub id: ScreenId,
+    pub name: &'static str,
+    pub screen: Box<dyn Screen>,
+}
+
+impl Page {
+    pub fn new(id: ScreenId, name: &'static str, screen: Box<dyn Screen>) -> Self {
+        Self { id, name, screen }
+    }
+}
+
+/// Every screen, in the order of the header. The first one opens at the start.
+pub fn all() -> Vec<Page> {
+    vec![
+        Page::new(ScreenId::Work, "My work", work::screen()),
+        Page::new(ScreenId::Board, "Board", board::screen()),
+        Page::new(ScreenId::Backlog, "Backlog", backlog::screen()),
+        Page::new(ScreenId::Pipelines, "Pipelines", pipelines::screen()),
+        Page::new(ScreenId::Agents, "Agents", agents::screen()),
+        Page::new(ScreenId::Log, "Log", log::screen()),
+    ]
+}

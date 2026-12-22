@@ -1,0 +1,190 @@
+//! One value of every type that is saved or sent, with every variant. The guards
+//! of both formats use them.
+
+use jiff::civil::date;
+use uuid::Uuid;
+
+use super::*;
+
+/// Fails to compile when a variant is added. Then add it below, and also to the
+/// samples of the messages and of the saved rows.
+const _: fn(SessionState, Readiness, Verdict, RunState, Actor) =
+    |session, readiness, verdict, run, actor| {
+        match session {
+            SessionState::Working | SessionState::Asking(_) | SessionState::Finished => {}
+            SessionState::Failed(_) | SessionState::Stalled => {}
+        }
+        match readiness {
+            Readiness::Unknown | Readiness::Ready => {}
+            Readiness::Unclear(_) | Readiness::TooBig(_) => {}
+        }
+        match verdict {
+            Verdict::Waiting | Verdict::Approved | Verdict::ChangesRequested => {}
+        }
+        match run {
+            RunState::Queued | RunState::Running | RunState::Passed => {}
+            RunState::Failed | RunState::WaitingForApproval | RunState::Cancelled => {}
+        }
+        match actor {
+            Actor::Me | Actor::Engine | Actor::Agent(_) => {}
+        }
+    };
+
+pub fn at(second: i64) -> jiff::Timestamp {
+    jiff::Timestamp::from_second(second).expect("valid")
+}
+
+pub fn alex() -> Person {
+    Person {
+        id: "a1".into(),
+        name: "Alex".into(),
+    }
+}
+
+pub fn key() -> StoryKey {
+    StoryKey("PAY-1".into())
+}
+
+pub fn pr_id() -> PrId {
+    PrId {
+        repo: "shop/pay".into(),
+        number: 12,
+    }
+}
+
+pub fn comment() -> Comment {
+    Comment {
+        author: alex(),
+        from_ai: false,
+        at: at(1),
+        text: "Please rename this.".into(),
+        place: Some("src/card.rs:3".into()),
+        resolved: true,
+    }
+}
+
+pub fn stories() -> Vec<Story> {
+    let readiness = [
+        Readiness::Unknown,
+        Readiness::Ready,
+        Readiness::Unclear("No goal.".into()),
+        Readiness::TooBig("Split it.".into()),
+    ];
+    let story = |readiness| Story {
+        key: key(),
+        title: "Pay by card".into(),
+        kind: "Story".into(),
+        column: "To Do".into(),
+        assignee: Some(alex()),
+        points: Some(1.5),
+        sprint: Some(1),
+        rank: 1,
+        description: "Cards".into(),
+        criteria: vec!["Visa works".into()],
+        comments: vec![comment()],
+        readiness,
+    };
+    readiness.map(story).into()
+}
+
+pub fn pr() -> Pr {
+    let verdicts = [
+        Verdict::Waiting,
+        Verdict::Approved,
+        Verdict::ChangesRequested,
+    ];
+    let review = |verdict| Review {
+        person: alex(),
+        verdict,
+        asked: at(2),
+    };
+    let file = FileChange {
+        path: "src/card.rs".into(),
+        added: 2,
+        removed: 1,
+        patch: "+a".into(),
+    };
+    Pr {
+        id: pr_id(),
+        story: Some(key()),
+        title: "Add card form".into(),
+        branch: "feat/card".into(),
+        author: alex(),
+        draft: true,
+        merged: false,
+        reviewers: verdicts.map(review).into(),
+        comments: vec![comment()],
+        files: vec![file],
+        updated: at(3),
+    }
+}
+
+pub fn run() -> Run {
+    let states = [
+        RunState::Queued,
+        RunState::Running,
+        RunState::Passed,
+        RunState::Failed,
+        RunState::WaitingForApproval,
+        RunState::Cancelled,
+    ];
+    let job = |state| Job {
+        name: "build".into(),
+        state,
+        seconds: Some(40),
+    };
+    Run {
+        id: 7,
+        repo: "shop/pay".into(),
+        workflow: "deploy".into(),
+        branch: "main".into(),
+        pr: Some(pr_id()),
+        state: RunState::Failed,
+        jobs: states.map(job).into(),
+        at: at(4),
+        log_excerpt: "error".into(),
+    }
+}
+
+pub fn sessions() -> Vec<Session> {
+    let states = [
+        SessionState::Working,
+        SessionState::Asking("Which one?".into()),
+        SessionState::Finished,
+        SessionState::Failed("No access.".into()),
+        SessionState::Stalled,
+    ];
+    let session = |state| Session {
+        id: Uuid::from_u128(1),
+        story: key(),
+        repo: "shop/pay".into(),
+        agent: "claude".into(),
+        state,
+        since: at(5),
+        output: "Done".into(),
+    };
+    states.map(session).into()
+}
+
+pub fn log() -> Vec<LogEntry> {
+    let entry = |actor| LogEntry {
+        at: at(6),
+        actor,
+        what: "moved".into(),
+        target: Some("PAY-1".into()),
+        result: "ok".into(),
+    };
+    [Actor::Me, Actor::Engine, Actor::Agent("claude".into())]
+        .map(entry)
+        .into()
+}
+
+pub fn sprint() -> Sprint {
+    Sprint {
+        id: 1,
+        name: "Sprint 1".into(),
+        goal: "Cards".into(),
+        ends: Some(date(2026, 12, 31)),
+        active: true,
+    }
+}

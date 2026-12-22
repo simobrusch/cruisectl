@@ -1,0 +1,231 @@
+//! One test per rule, each with a snapshot of one item.
+
+use super::*;
+use crate::domain::fixtures::*;
+use crate::domain::*;
+
+fn story_item(name: &str, reason: &str, since: i64) -> WorkItem {
+    work_item(ItemRef::Story(key(name)), reason, at(since))
+}
+
+fn with_session(state: SessionState) -> WorkList {
+    work_list(&Snapshot {
+        stories: vec![started("PAY-1")],
+        sessions: vec![session("PAY-1", state, 5)],
+        ..snapshot()
+    })
+}
+
+fn with_pr(pr: Pr) -> WorkList {
+    work_list(&Snapshot {
+        prs: vec![pr],
+        ..snapshot()
+    })
+}
+
+fn with_run(run: Run) -> WorkList {
+    work_list(&Snapshot {
+        runs: vec![run],
+        ..snapshot()
+    })
+}
+
+fn with_story(story: Story) -> WorkList {
+    work_list(&Snapshot {
+        stories: vec![story],
+        ..snapshot()
+    })
+}
+
+#[test]
+fn a_session_that_stopped_needs_you() {
+    let cases = [
+        (SessionState::Asking("Which API?".into()), "agent asks"),
+        (SessionState::Failed("no access".into()), "agent failed"),
+        (SessionState::Stalled, "agent stalled"),
+        (SessionState::Finished, "your check"),
+    ];
+
+    for (state, reason) in cases {
+        let list = with_session(state);
+
+        assert_eq!(list.needs_you, [story_item("PAY-1", reason, 5)]);
+        assert!(list.todo.is_empty());
+    }
+}
+
+#[test]
+fn a_working_session_is_listed_with_the_agents() {
+    let list = with_session(SessionState::Working);
+
+    assert!(list.needs_you.is_empty());
+    assert_eq!(
+        list.agents_working,
+        [story_item("PAY-1", "claude works", 5)]
+    );
+    assert!(list.todo.is_empty());
+}
+
+#[test]
+fn an_open_comment_on_my_pr_needs_you() {
+    let list = with_pr(Pr {
+        comments: vec![comment(lena(), 7)],
+        ..pr(1)
+    });
+
+    let expected = work_item(ItemRef::Pr(pr_id(1)), "Lena commented", at(7));
+    assert_eq!(list.needs_you, [expected]);
+}
+
+#[test]
+fn some_comments_do_not_need_you() {
+    let ai = Comment {
+        from_ai: true,
+        ..comment(lena(), 7)
+    };
+    let resolved = Comment {
+        resolved: true,
+        ..comment(lena(), 7)
+    };
+    let cases = [
+        Pr {
+            comments: vec![ai],
+            ..pr(1)
+        },
+        Pr {
+            comments: vec![resolved],
+            ..pr(1)
+        },
+        Pr {
+            comments: vec![comment(alex(), 7)],
+            ..pr(1)
+        },
+        Pr {
+            author: jonas(),
+            comments: vec![comment(lena(), 7)],
+            ..pr(1)
+        },
+        Pr {
+            merged: true,
+            comments: vec![comment(lena(), 7)],
+            ..pr(1)
+        },
+    ];
+
+    for case in cases {
+        assert_eq!(with_pr(case).needs_you, []);
+    }
+}
+
+#[test]
+fn my_open_review_needs_you() {
+    let list = with_pr(Pr {
+        author: lena(),
+        reviewers: vec![review(alex(), 9)],
+        ..pr(2)
+    });
+
+    let expected = work_item(ItemRef::Pr(pr_id(2)), "your review", at(9));
+    assert_eq!(list.needs_you, [expected]);
+}
+
+#[test]
+fn a_given_or_merged_review_does_not_need_you() {
+    let approved = Review {
+        verdict: Verdict::Approved,
+        ..review(alex(), 9)
+    };
+    let cases = [
+        Pr {
+            author: lena(),
+            reviewers: vec![approved],
+            ..pr(2)
+        },
+        Pr {
+            author: lena(),
+            merged: true,
+            reviewers: vec![review(alex(), 9)],
+            ..pr(2)
+        },
+    ];
+
+    for case in cases {
+        assert_eq!(with_pr(case).needs_you, []);
+    }
+}
+
+#[test]
+fn a_run_waiting_for_approval_needs_you() {
+    let list = with_run(run(4, RunState::WaitingForApproval));
+
+    let expected = work_item(ItemRef::Run(4), "deployment waits", at(1));
+    assert_eq!(list.needs_you, [expected]);
+}
+
+#[test]
+fn a_failed_run_on_main_needs_you() {
+    let list = with_run(run(4, RunState::Failed));
+
+    let expected = work_item(ItemRef::Run(4), "deploy failed on main", at(1));
+    assert_eq!(list.needs_you, [expected]);
+}
+
+#[test]
+fn a_failed_run_on_another_branch_does_not_need_you() {
+    let list = with_run(Run {
+        branch: "feat/card".into(),
+        ..run(4, RunState::Failed)
+    });
+
+    assert_eq!(list.needs_you, []);
+}
+
+#[test]
+fn a_failed_run_on_a_branch_of_a_working_agent_does_not_need_you() {
+    let linked = Pr {
+        story: Some(key("PAY-1")),
+        branch: "main".into(),
+        ..pr(1)
+    };
+    let by_branch = run(4, RunState::Failed);
+    let by_pr = Run {
+        pr: Some(pr_id(1)),
+        repo: "shop/web".into(),
+        ..run(5, RunState::Failed)
+    };
+
+    for failed in [by_branch, by_pr] {
+        let list = work_list(&Snapshot {
+            stories: vec![started("PAY-1")],
+            prs: vec![linked.clone()],
+            runs: vec![failed],
+            sessions: vec![session("PAY-1", SessionState::Working, 5)],
+            ..snapshot()
+        });
+
+        assert_eq!(list.needs_you, []);
+    }
+}
+
+#[test]
+fn my_unclear_unstarted_story_needs_you() {
+    let list = with_story(Story {
+        readiness: Readiness::Unclear("no criteria".into()),
+        ..story("PAY-1")
+    });
+
+    let expected = work_item(ItemRef::Story(key("PAY-1")), "unclear", Timestamp::MAX);
+    assert_eq!(list.needs_you, [expected]);
+    assert!(list.todo.is_empty());
+}
+
+#[test]
+fn a_colleagues_story_is_not_listed() {
+    let list = with_story(Story {
+        assignee: Some(lena()),
+        readiness: Readiness::Unclear("no criteria".into()),
+        ..story("PAY-1")
+    });
+
+    assert_eq!(list, WorkList::default());
+}

@@ -1,0 +1,21 @@
+---
+source: tests/ui/looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                 synced 20s ago
+ Ctrl+w l Right pane   / Filter   Enter Open   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────
+ Failed  2
+   ✗  CI                 #90 PAY-148  unit tests          4m
+   ✗  Nightly e2e        main         checkout flow       6h
+
+ Waiting for approval  1
+   !  Deploy production  v2.14.0      deploy production  25m
+
+ Running  1
+   ●  CI                 #85 PAY-139  unit tests          3m
+
+ Passed today  2
+   ✓  CI                 #88 PAY-142  14 jobs            34m
+   ✓  Deploy staging     main         2 jobs              2h

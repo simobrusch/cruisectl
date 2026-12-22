@@ -1,0 +1,193 @@
+//! A list that names what is under its cursor, and changes to the demo sprint.
+
+use jiff::{SignedDuration, Timestamp};
+use cruisectl::domain::*;
+use cruisectl::protocol::ToUi;
+use cruisectl::ui::app::{App, Effect};
+use cruisectl::ui::keymap::KeyMap;
+use cruisectl::ui::screens::{Page, Screen, View};
+use cruisectl::ui::{Cmd, ScreenId};
+use ratatui::Frame;
+use ratatui::layout::Rect;
+
+use super::support::*;
+
+pub const REPO: &str = "billing-api";
+
+pub fn story(number: u32) -> ItemRef {
+    ItemRef::Story(StoryKey(format!("PAY-{number}")))
+}
+
+pub fn pr_id(number: u32) -> PrId {
+    PrId {
+        repo: REPO.into(),
+        number,
+    }
+}
+
+pub fn pr(number: u32) -> ItemRef {
+    ItemRef::Pr(pr_id(number))
+}
+
+pub fn ago(minutes: i64) -> Timestamp {
+    now() - SignedDuration::from_mins(minutes)
+}
+
+pub fn person(name: &str) -> Person {
+    Person {
+        id: name.to_lowercase(),
+        name: name.into(),
+    }
+}
+
+/// The demo sprint after a change.
+pub fn with(change: impl FnOnce(&mut Snapshot)) -> Snapshot {
+    let mut snapshot = snapshot();
+    change(&mut snapshot);
+    snapshot
+}
+
+pub fn pr_in(s: &mut Snapshot, number: u32) -> &mut Pr {
+    let id = pr_id(number);
+    let mut prs = s.prs.iter_mut();
+    prs.find(|pr| pr.id == id).expect("a known pull request")
+}
+
+pub fn session_in(s: &mut Snapshot, number: u32) -> &mut Session {
+    let key = StoryKey(format!("PAY-{number}"));
+    let mut sessions = s.sessions.iter_mut();
+    let session = sessions.find(|session| session.story == key);
+    session.expect("a known session")
+}
+
+/// A second, older pull request for PAY-142.
+pub fn two_prs() -> Snapshot {
+    with(|s| {
+        let first = pr_in(s, 88).clone();
+        s.prs.push(Pr {
+            id: pr_id(77),
+            title: "Prepare the webhook queue".into(),
+            comments: Vec::new(),
+            files: vec![FileChange {
+                path: "src/queue.rs".into(),
+                added: 1,
+                removed: 0,
+                patch: "@@ -1 +1,2 @@\n use std::queue;\n+use crate::hook;\n".into(),
+            }],
+            updated: ago(600),
+            ..first
+        });
+    })
+}
+
+/// Two rows of text around the items, so that a wrong row is noticed.
+pub struct List {
+    items: Vec<ItemRef>,
+    cursor: usize,
+    filter: String,
+}
+
+impl Screen for List {
+    fn draw(&self, frame: &mut Frame, area: Rect, _: &View) {
+        let row = |(index, item): (usize, &ItemRef)| {
+            let mark = if index == self.cursor { ">" } else { " " };
+            format!("{mark} list {item:?}\n")
+        };
+        let rows: String = self.items.iter().enumerate().map(row).collect();
+        frame.render_widget(format!("filter=<{}>\n{rows}", self.filter), area);
+    }
+
+    fn on_cmd(&mut self, cmd: Cmd, _: &Snapshot) -> Vec<Effect> {
+        match cmd {
+            Cmd::MoveDown => self.cursor += 1,
+            Cmd::CardRight => return vec![act(0, move_story("PAY-129"), false)],
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    fn available(&self, _: &Snapshot) -> Vec<Cmd> {
+        vec![Cmd::StartAgent]
+    }
+
+    fn set_filter(&mut self, filter: &str) {
+        self.filter = filter.into();
+    }
+
+    fn current(&self, _: &Snapshot) -> Option<ItemRef> {
+        self.items.get(self.cursor).cloned()
+    }
+}
+
+/// A list of the items, with the cursor on the first one.
+pub fn list(snapshot: Snapshot, items: &[ItemRef]) -> Ui {
+    list_with(KeyMap::default(), snapshot, items)
+}
+
+pub fn list_with(keymap: KeyMap, snapshot: Snapshot, items: &[ItemRef]) -> Ui {
+    let page = |id, name| {
+        let list = List {
+            items: items.to_vec(),
+            cursor: 0,
+            filter: String::new(),
+        };
+        Page::new(id, name, Box::new(list))
+    };
+    let pages = vec![
+        page(ScreenId::Work, "My work"),
+        page(ScreenId::Board, "Board"),
+    ];
+    let mut ui = Ui::with(App::with_screens(keymap, pages));
+    ui.app.on_message(same_version());
+    show(&mut ui, snapshot);
+    ui
+}
+
+/// The open view of an item.
+pub fn detail(snapshot: Snapshot, item: ItemRef) -> Ui {
+    let mut ui = list(snapshot, &[item]);
+    ui.key(ENTER);
+    ui
+}
+
+pub fn show(ui: &mut Ui, snapshot: Snapshot) {
+    ui.app.on_message(ToUi::Snapshot(Box::new(snapshot)));
+}
+
+/// The lines between the header and the message line.
+pub fn body(ui: &Ui) -> Vec<String> {
+    let lines = ui.lines();
+    lines[4..lines.len() - 1].to_vec()
+}
+
+/// The keys listed at the top.
+pub fn hints(ui: &Ui) -> String {
+    ui.lines().swap_remove(2)
+}
+
+/// The line with the cursor.
+pub fn cursor(ui: &Ui) -> String {
+    let marked = body(ui).into_iter().find(|line| line.starts_with('▌'));
+    marked.unwrap_or_else(|| panic!("no cursor in\n{}", ui.text()))
+}
+
+/// The texts drawn reversed in the line with the names of the tabs.
+pub fn open_tab(ui: &Ui) -> String {
+    let buffer = ui.buffer();
+    let y = 5;
+    let cells = (0..buffer.area.width).map(|x| &buffer[(x, y)]);
+    let reversed = cells.filter(|cell| {
+        let modifier = cell.modifier;
+        modifier.contains(ratatui::style::Modifier::REVERSED)
+    });
+    let text: String = reversed.map(|cell| cell.symbol()).collect();
+    text.trim().to_string()
+}
+
+/// A tab in a window high enough for all of it.
+pub fn tab(s: Snapshot, item: ItemRef, number: &str) -> Ui {
+    let mut ui = detail(s, item);
+    ui.size = (80, 90);
+    ui.keys(number);
+    ui
+}

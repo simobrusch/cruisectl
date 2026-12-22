@@ -1,0 +1,143 @@
+//! The checks for one `[[repos]]` entry.
+
+use toml::de::{DeTable, DeValue};
+
+use super::{Checker, Value, suggestion};
+use crate::config::{AgentEntry, DEFAULT_BRANCH, RepoConfig, expand_home};
+
+const AGENTS: [&str; 4] = ["claude", "copilot", "gemini", "opencode"];
+/// This reviewer can also run on GitHub, so it does not need to see the code here.
+const GITHUB_REVIEWER: &str = "copilot";
+const LIST_MESSAGE: &str = "\"repos\" must be a list of tables, like [[repos]].";
+const FIELDS: [&str; 8] = [
+    "path",
+    "jira_projects",
+    "agents",
+    "agent",
+    "reviewer",
+    "branch",
+    "test",
+    "ask_before_push",
+];
+
+impl Checker<'_> {
+    pub(super) fn repos(&mut self, value: &Value<'_>) -> Vec<RepoConfig> {
+        let DeValue::Array(items) = value.get_ref() else {
+            self.report(value.span().start, LIST_MESSAGE);
+            return Vec::new();
+        };
+        let mut repos = Vec::new();
+        for item in items.iter() {
+            match item.get_ref() {
+                DeValue::Table(table) => repos.extend(self.repo(table, item.span().start)),
+                _ => self.report(item.span().start, LIST_MESSAGE),
+            }
+        }
+        repos
+    }
+
+    fn repo(&mut self, table: &DeTable<'_>, at: usize) -> Option<RepoConfig> {
+        self.unknown_fields(table, &FIELDS);
+        let path = self.required(table, "path", at);
+        let path = path.and_then(|(path, at)| self.folder(&path, at));
+        let agents = self.agents(table);
+        let agent = self.chosen(table, "agent", &agents, None);
+        let reviewer = self.chosen(table, "reviewer", &agents, Some(GITHUB_REVIEWER));
+        let projects = self.texts(table, "jira_projects");
+        let branch = self.text(table, "branch").map(|(branch, _)| branch);
+        Some(RepoConfig {
+            jira_projects: projects.into_iter().map(|(project, _)| project).collect(),
+            agent,
+            reviewer,
+            branch: branch.unwrap_or_else(|| DEFAULT_BRANCH.to_string()),
+            test: self.text(table, "test").map(|(test, _)| test),
+            ask_before_push: self.flag(table, "ask_before_push"),
+            agents,
+            path: path?,
+        })
+    }
+
+    fn folder(&mut self, written: &str, at: usize) -> Option<std::path::PathBuf> {
+        let path = expand_home(written, self.home);
+        if !path.is_absolute() {
+            self.report(at, "\"path\" must start with / or ~/.");
+            return None;
+        }
+        let real = path.canonicalize().ok().filter(|real| real.is_dir());
+        let Some(real) = real else {
+            // Perhaps on a disk that is not plugged in, so not a mistake.
+            let warning = format!("The repo folder \"{written}\" is missing, so it is left out.");
+            self.warnings.push(warning);
+            return None;
+        };
+        if let Some((_, line)) = self.seen.iter().find(|(seen, _)| *seen == real) {
+            let message =
+                format!("This repo is already listed on line {line}. Remove one of the two.");
+            self.report(at, message);
+        } else {
+            self.seen.push((real, self.line_of(at)));
+        }
+        Some(path)
+    }
+
+    fn agents(&mut self, table: &DeTable<'_>) -> Vec<AgentEntry> {
+        let entries = self.texts(table, "agents");
+        let mut agents = Vec::new();
+        for (entry, at) in entries {
+            let (name, model) = match entry.split_once(':') {
+                Some((name, model)) => (name.trim(), Some(model.trim())),
+                None => (entry.trim(), None),
+            };
+            if name.is_empty() || model == Some("") {
+                self.report(at, "An agent is a name, or \"name: model-pattern\".");
+            } else if !AGENTS.contains(&name) {
+                self.unknown_agent(name, at);
+            } else {
+                agents.push(AgentEntry {
+                    name: name.to_string(),
+                    model: model.map(str::to_string),
+                });
+            }
+        }
+        agents
+    }
+
+    fn unknown_agent(&mut self, name: &str, at: usize) {
+        let advice = match suggestion(name, &AGENTS) {
+            Some(meant) => format!("Did you mean \"{meant}\"?"),
+            None => "Use claude, copilot, gemini or opencode.".to_string(),
+        };
+        self.report(at, format!("\"{name}\" is not a known agent. {advice}"));
+    }
+
+    /// The `agent` or `reviewer` setting, which must be one of the listed agents.
+    fn chosen(
+        &mut self,
+        table: &DeTable<'_>,
+        key: &str,
+        agents: &[AgentEntry],
+        unlisted: Option<&str>,
+    ) -> Option<String> {
+        let (name, at) = self.text(table, key)?;
+        let listed = agents.iter().any(|agent| agent.name == name);
+        if !listed && unlisted != Some(name.as_str()) {
+            let message =
+                format!("\"{name}\" is not in \"agents\". Add it there or pick a listed one.");
+            self.report(at, message);
+        }
+        Some(name)
+    }
+
+    fn flag(&mut self, table: &DeTable<'_>, key: &str) -> bool {
+        let Some(value) = table.get(key) else {
+            return false;
+        };
+        value.get_ref().as_bool().unwrap_or_else(|| {
+            self.report(
+                value.span().start,
+                format!("\"{key}\" must be true or false."),
+            );
+            false
+        })
+    }
+}

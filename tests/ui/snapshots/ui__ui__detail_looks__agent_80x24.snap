@@ -1,0 +1,23 @@
+---
+source: tests/ui/detail_looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board                                                  synced 20s ago
+ Esc Back   Tab Next tab   / Search   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────
+ PAY-142  Retry failed webhooks                                     In Progress
+ 1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks
+
+ claude   ✓ finished   35m   billing-api
+ Recorded output. Live terminals come later.
+
+ I found an existing alert channel in alerts.rs and
+ used that, as Priya asked in the story.
+
+ ● Edit  src/webhook/retry.rs
+ ● Run   cargo test webhook
+   18 passed
+ ● Commit  Retry failed webhooks
+
+▌Finished. Waiting for your check.

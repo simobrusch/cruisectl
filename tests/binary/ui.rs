@@ -1,0 +1,185 @@
+//! The program in a pseudo-terminal, as a person sees and uses it.
+
+use std::fs::OpenOptions;
+use std::io::{Read, Write};
+use std::num::NonZeroU16;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use portable_pty::{Child, CommandBuilder, PtyPair, PtySize, native_pty_system};
+use rustix::fs::OFlags;
+use rustix::process::{Pid, Signal, kill_process};
+use rustix::termios::{Action, tcflow};
+use vt100::Parser;
+
+use super::home::{PATIENCE, until};
+
+pub struct Ui {
+    /// Both ends stay open, so that the settings of the terminal can be read
+    /// after the program has ended.
+    terminal: PtyPair,
+    /// The settings of the terminal before the program started.
+    before: String,
+    child: Box<dyn Child + Send + Sync>,
+    keys: Box<dyn Write + Send>,
+    screen: Arc<Mutex<Parser>>,
+}
+
+impl Ui {
+    pub fn start(
+        program: &Path,
+        args: &[&str],
+        env: &[(&str, String)],
+        columns: u16,
+        rows: u16,
+    ) -> Self {
+        let size = PtySize {
+            rows,
+            cols: columns,
+            ..PtySize::default()
+        };
+        let terminal = native_pty_system().openpty(size).expect("open");
+        let mut command = CommandBuilder::new(program);
+        command.args(args);
+        command.env_clear();
+        for (name, value) in env {
+            command.env(name, value);
+        }
+        command.cwd(std::env::temp_dir());
+        let before = settings(&terminal);
+        let screen = Arc::new(Mutex::new(Parser::new(
+            above_zero(rows),
+            above_zero(columns),
+            0,
+        )));
+        let output = terminal.master.try_clone_reader().expect("reader");
+        let keys = terminal.master.take_writer().expect("writer");
+        let shown = screen.clone();
+        thread::spawn(move || show(output, &shown));
+        let child = terminal.slave.spawn_command(command).expect("start");
+        Self {
+            terminal,
+            before,
+            child,
+            keys,
+            screen,
+        }
+    }
+
+    fn screen(&self) -> MutexGuard<'_, Parser> {
+        self.screen.lock().expect("lock")
+    }
+
+    pub fn text(&self) -> String {
+        self.screen().screen().contents()
+    }
+
+    pub fn shows(&self, text: &str) -> bool {
+        self.text().contains(text)
+    }
+
+    /// Waits until all the texts are on the screen together.
+    pub fn wait_for(&self, texts: &[&str]) {
+        self.wait_until(&format!("{texts:?}"), |screen| {
+            texts.iter().all(|text| screen.contains(text))
+        });
+    }
+
+    pub fn wait_until(&self, what: &str, fits: impl Fn(&str) -> bool) {
+        let end = Instant::now() + PATIENCE;
+        while !fits(&self.text()) {
+            assert!(Instant::now() < end, "no {what} in:\n{}", self.text());
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    pub fn press(&mut self, keys: &str) {
+        self.keys.write_all(keys.as_bytes()).expect("should type");
+        self.keys.flush().expect("should type");
+    }
+
+    /// Types a command such as `:board`.
+    pub fn command(&mut self, command: &str) {
+        self.press(&format!("{command}\r"));
+    }
+
+    pub fn signal(&self, signal: Signal) {
+        let pid = self.child.process_id().expect("should run");
+        let pid = Pid::from_raw(pid.try_into().expect("a process ID"));
+        kill_process(pid.expect("a process ID"), signal).expect("should signal");
+    }
+
+    /// Waits for the end and returns the exit code.
+    pub fn ended(&mut self) -> u32 {
+        let mut code = None;
+        until("the program ends", || {
+            code = self.child.try_wait().expect("should wait");
+            code.is_some()
+        });
+        code.expect("ended").exit_code()
+    }
+
+    /// Returns what is on the screen afterwards.
+    pub fn quit(mut self) -> String {
+        self.command(":q");
+        assert_eq!(self.ended(), 0);
+        self.assert_normal_terminal();
+        self.text()
+    }
+
+    /// Like Ctrl+S in a terminal: whoever writes to it has to wait.
+    pub fn pause_output(&self) {
+        let path = self.terminal.master.tty_name().expect("a name");
+        let mut options = OpenOptions::new();
+        options
+            .write(true)
+            .custom_flags(OFlags::NOCTTY.bits() as i32);
+        let terminal = options.open(path).expect("open");
+        tcflow(terminal, Action::OOff).expect("should pause");
+    }
+
+    /// Keys are read and shown as before the program started.
+    pub fn assert_normal_keys(&self) {
+        assert_eq!(settings(&self.terminal), self.before);
+    }
+
+    /// Nothing of the UI is left: neither its screen nor its way of reading keys.
+    pub fn assert_normal_terminal(&self) {
+        self.assert_normal_keys();
+        let is_normal = |parser: &Parser| {
+            let screen = parser.screen();
+            !screen.alternate_screen() && !screen.bracketed_paste() && !screen.hide_cursor()
+        };
+        // The last output may still be on its way.
+        until("the terminal is normal", || is_normal(&self.screen()));
+    }
+}
+
+impl Drop for Ui {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn above_zero(number: u16) -> NonZeroU16 {
+    NonZeroU16::new(number).expect("above zero")
+}
+
+fn settings(terminal: &PtyPair) -> String {
+    format!("{:?}", terminal.master.get_termios().expect("settings"))
+}
+
+/// Draws the output until the terminal is closed.
+fn show(mut output: impl Read, screen: &Mutex<Parser>) {
+    let mut bytes = [0; 4096];
+    while let Ok(count) = output.read(&mut bytes) {
+        if count == 0 {
+            return;
+        }
+        screen.lock().expect("lock").process(&bytes[..count]);
+    }
+}

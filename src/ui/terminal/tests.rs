@@ -1,0 +1,292 @@
+use std::cell::RefCell;
+use std::panic;
+use std::sync::Mutex;
+use std::sync::mpsc::{Sender, channel};
+use std::thread;
+use std::time::Instant;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::buffer::Cell;
+use ratatui::style::Style;
+
+use super::*;
+use crate::protocol::{PROTOCOL, ToEngine};
+use crate::ui::keymap::KeyMap;
+
+fn key(code: KeyCode) -> Input {
+    Input::Terminal(Event::Key(KeyEvent::from(code)))
+}
+
+fn type_command(inputs: &Sender<Input>, text: &str) {
+    for c in text.chars() {
+        inputs.send(key(KeyCode::Char(c))).expect("send");
+    }
+    inputs.send(key(KeyCode::Enter)).expect("send");
+}
+
+/// Everything on the screen, as one text.
+fn screen(app: &App) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).expect("test terminal");
+    let frame = terminal
+        .draw(|frame| app.draw(frame, jiff::Timestamp::UNIX_EPOCH))
+        .expect("draw");
+    frame.buffer.content.iter().map(|c| c.symbol()).collect()
+}
+
+/// Runs the loop until it ends. Returns its result, the effects and the frames.
+/// `on_frame` gets the number of each frame and may send more.
+fn run_with(
+    on_frame: impl Fn(usize, &Sender<Input>),
+) -> (io::Result<()>, Vec<Effect>, Vec<String>) {
+    let (sender, receiver) = channel();
+    let mut app = App::new(KeyMap::default());
+    let (mut effects, mut frames) = (Vec::new(), Vec::new());
+    let result = event_loop(
+        &mut app,
+        &receiver,
+        |app| {
+            frames.push(screen(app));
+            on_frame(frames.len(), &sender);
+            Ok(())
+        },
+        |effect| effects.push(effect),
+    );
+    (result, effects, frames)
+}
+
+#[test]
+fn quitting_ends_the_loop_after_the_earlier_effects() {
+    let (result, effects, _) = run_with(|_, inputs| {
+        type_command(inputs, ":sync");
+        type_command(inputs, ":q");
+        type_command(inputs, ":sync");
+    });
+
+    assert!(result.is_ok());
+    assert_eq!(effects, [Effect::Send(ToEngine::Sync)]);
+}
+
+#[test]
+fn many_inputs_are_drawn_at_once() {
+    let (_, _, frames) = run_with(|_, inputs| {
+        inputs
+            .send(Input::Terminal(Event::Resize(90, 30)))
+            .expect("send");
+        type_command(inputs, ":board");
+        type_command(inputs, ":q");
+    });
+
+    assert_eq!(frames.len(), 1, "one frame before all the waiting inputs");
+}
+
+#[test]
+fn every_kind_of_input_reaches_the_app() {
+    let (result, _, frames) = run_with(|frame, inputs| match frame {
+        1 => inputs.send(Input::Disconnected).expect("send"),
+        2 => {
+            let version = env!("CARGO_PKG_VERSION").into();
+            let welcome = ToUi::Welcome {
+                protocol: PROTOCOL,
+                version,
+                busy: 0,
+            };
+            inputs.send(Input::Message(welcome)).expect("send");
+        }
+        3 => {
+            inputs.send(key(KeyCode::Char(':'))).expect("send");
+            let paste = Event::Paste("quit".into());
+            inputs.send(Input::Terminal(paste)).expect("send");
+        }
+        _ => inputs.send(key(KeyCode::Enter)).expect("send"),
+    });
+
+    assert!(result.is_ok());
+    assert!(frames[1].contains("The engine stopped."));
+    assert!(!frames[2].contains("The engine stopped."));
+    assert!(frames[3].contains(":quit"));
+}
+
+#[test]
+fn without_input_it_draws_once_a_second() {
+    let start = Instant::now();
+    let (_, _, frames) = run_with(|frame, inputs| {
+        if frame == 2 {
+            type_command(inputs, ":q");
+        }
+    });
+
+    assert_eq!(REDRAW, Duration::from_secs(1));
+    assert!(start.elapsed() >= REDRAW);
+    assert_eq!(frames.len(), 2);
+}
+
+#[test]
+fn a_signal_ends_the_loop() {
+    let (result, effects, _) = run_with(|_, inputs| {
+        inputs.send(Input::Ended).expect("send");
+    });
+
+    assert!(result.is_ok());
+    assert_eq!(effects, []);
+}
+
+#[test]
+fn the_first_signal_asks_and_the_second_one_ends_at_once() {
+    let (sender, receiver) = channel();
+    let (end, ended) = channel();
+    let end = move |signal| end.send(signal).expect("send");
+    listen_for_signals(sender, end).expect("listen");
+    let limit = Duration::from_secs(10);
+
+    signal_hook::low_level::raise(SIGTERM).expect("raise");
+    let input = receiver.recv_timeout(limit);
+    assert!(matches!(input, Ok(Input::Ended)), "{input:?}");
+    assert!(ended.try_recv().is_err());
+
+    signal_hook::low_level::raise(SIGHUP).expect("raise");
+    assert_eq!(ended.recv_timeout(limit), Ok(SIGHUP));
+}
+
+#[test]
+fn a_signal_ends_at_once_if_nobody_listens() {
+    let (sender, receiver) = channel();
+    drop(receiver);
+    let ended = RefCell::new(Vec::new());
+    on_signals([SIGTERM], &sender, |signal| ended.borrow_mut().push(signal));
+
+    assert_eq!(ended.into_inner(), [SIGTERM]);
+}
+
+#[test]
+fn a_step_that_hangs_is_given_up() {
+    let (_never, hangs) = channel::<()>();
+    let start = Instant::now();
+    within(Duration::from_millis(50), move || {
+        let _ = hangs.recv();
+    });
+    assert!(start.elapsed() >= Duration::from_millis(50));
+
+    let (done, result) = channel();
+    within(Duration::from_secs(10), move || {
+        done.send(()).expect("send");
+    });
+    assert!(result.try_recv().is_ok(), "it waits for the step");
+}
+
+#[test]
+fn a_broken_terminal_ends_the_loop_with_its_error() {
+    let (result, _, _) = run_with(|_, inputs| {
+        let error = io::Error::other("the terminal is gone");
+        inputs.send(Input::Broken(error)).expect("send");
+    });
+    assert_eq!(
+        result.expect_err("an error").to_string(),
+        "the terminal is gone"
+    );
+}
+
+#[test]
+fn a_failed_drawing_ends_the_loop() {
+    let (_sender, receiver) = channel();
+    let mut app = App::new(KeyMap::default());
+    let result = event_loop(&mut app, &receiver, |_| Err(io::Error::other("no")), |_| {});
+
+    assert!(result.is_err());
+}
+
+#[test]
+fn leaving_undoes_what_entering_did() {
+    let written = |write: fn(&mut Vec<u8>) -> io::Result<()>| {
+        let mut out = Vec::new();
+        write(&mut out).expect("write");
+        String::from_utf8(out).expect("UTF-8")
+    };
+    let (entered, left) = (written(enter), written(leave));
+
+    // The other screen and pasting in one piece, both turned on and off again.
+    for mode in ["?1049", "?2004"] {
+        assert!(entered.contains(&format!("{mode}h")), "{entered:?}");
+        assert!(left.contains(&format!("{mode}l")), "{left:?}");
+    }
+    assert!(left.ends_with("?25h"), "the cursor is back: {left:?}");
+}
+
+#[test]
+fn a_panic_is_reported_without_its_message() {
+    let (end, ended) = channel();
+    let (end, me) = (Mutex::new(end), thread::current().id());
+    let original = panic::take_hook();
+
+    on_panic(move |text| {
+        // Tests in other threads may panic as well.
+        if thread::current().id() == me {
+            end.lock().expect("lock").send(text).expect("send");
+        }
+    });
+    let result = panic::catch_unwind(|| panic!("made up"));
+    panic::set_hook(original);
+
+    assert!(result.is_err());
+    let text = ended.try_recv().expect("a text");
+    assert!(
+        text.starts_with("cruisectl crashed at src/ui/terminal/tests.rs:"),
+        "{text}"
+    );
+    assert!(text.ends_with("Please report it: https://github.com/simobrusch/cruisectl/issues"));
+    assert!(!text.contains("made up"), "{text}");
+}
+
+#[test]
+fn no_color_turns_colours_off() {
+    let plain = |value: Option<&str>| theme(value.map(OsStr::new)).good() == Style::new();
+
+    assert!(plain(Some("1")));
+    assert!(!plain(None));
+    assert!(!plain(Some("")), "an empty value counts as not set");
+}
+
+/// Terminals disagree about the width of some emojis, so half of one can stay
+/// where the app believes that nothing is.
+#[test]
+fn a_new_screen_leaves_nothing_of_the_last_one() {
+    let mut app = App::new(KeyMap::default());
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).expect("test terminal");
+    let mut drawn = None;
+    let leftover = Cell::new("\u{1f1e8}");
+    let has_leftover = |terminal: &Terminal<TestBackend>| {
+        let buffer = terminal.backend().buffer();
+        buffer.content.contains(&leftover)
+    };
+    let enter = KeyCode::Enter;
+    for (keys, is_new) in [
+        (&[][..], false),
+        (&[KeyCode::Char(':'), KeyCode::Esc], false),
+        (&[KeyCode::Char('?')], true),
+        (
+            &[
+                KeyCode::Char(':'),
+                KeyCode::Char('l'),
+                KeyCode::Char('o'),
+                KeyCode::Char('g'),
+                enter,
+            ],
+            true,
+        ),
+        (&[], false),
+    ] {
+        draw(&mut terminal, &app, &mut drawn).expect("draw");
+        let place = std::iter::once((70, 20, &leftover));
+        terminal.backend_mut().draw(place).expect("draw");
+        for code in keys {
+            app.on_key(KeyEvent::from(*code));
+        }
+        draw(&mut terminal, &app, &mut drawn).expect("draw");
+        assert_eq!(has_leftover(&terminal), !is_new, "{keys:?}");
+    }
+
+    app.on_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
+    draw(&mut terminal, &app, &mut drawn).expect("draw");
+    assert!(!has_leftover(&terminal), "Ctrl+l draws everything anew");
+}

@@ -1,0 +1,85 @@
+//! What must stay true after one of our changes was answered.
+
+use std::collections::HashMap;
+
+use super::super::ranked;
+use crate::domain::{Action, Story};
+
+#[derive(Clone, Debug)]
+pub enum Claim {
+    Column(String, String),
+    Sprint(String, Option<u64>),
+    /// The first story stands before the second.
+    Order(String, String),
+}
+
+impl Claim {
+    /// Nothing for a rank in an otherwise empty list, and for an undo.
+    pub fn of(action: &Action, stories: &[Story]) -> Vec<Self> {
+        match action {
+            Action::MoveStory { key, to } => vec![Self::Column(key.0.clone(), to.clone())],
+            Action::SetSprint { keys, sprint } => keys
+                .iter()
+                .map(|key| Self::Sprint(key.0.clone(), *sprint))
+                .collect(),
+            Action::Rank { key, before } => {
+                let before = before.as_ref().map(|before| before.0.as_str());
+                Self::rank(&key.0, before, stories).into_iter().collect()
+            }
+            Action::Undo => Vec::new(),
+        }
+    }
+
+    pub fn rank(name: &str, before: Option<&str>, stories: &[Story]) -> Option<Self> {
+        if let Some(before) = before {
+            return Some(Self::Order(name.into(), before.into()));
+        }
+        let mut list = ranked(stories.to_vec(), sprint_of(stories, name));
+        list.retain(|other| other != name);
+        Some(Self::Order(list.pop()?, name.into()))
+    }
+
+    pub fn stories(&self) -> Vec<&String> {
+        match self {
+            Self::Column(name, _) | Self::Sprint(name, _) => vec![name],
+            Self::Order(first, second) => vec![first, second],
+        }
+    }
+
+    pub fn holds(&self, stories: &[Story]) -> bool {
+        match self {
+            Self::Column(name, column) => find(stories, name).column == *column,
+            Self::Sprint(name, sprint) => sprint_of(stories, name) == *sprint,
+            Self::Order(first, second) => {
+                let (first, second) = (find(stories, first), find(stories, second));
+                first.sprint == second.sprint && first.rank < second.rank
+            }
+        }
+    }
+}
+
+pub fn find<'a>(stories: &'a [Story], name: &str) -> &'a Story {
+    let story = stories.iter().find(|story| story.key.0 == name);
+    story.expect("known story")
+}
+
+pub fn sprint_of(stories: &[Story], name: &str) -> Option<u64> {
+    find(stories, name).sprint
+}
+
+/// How often each story was changed. A claim ends with the next change.
+#[derive(Default)]
+pub struct Touches(HashMap<String, u32>);
+
+impl Touches {
+    pub fn add<'a>(&mut self, names: impl IntoIterator<Item = &'a String>) {
+        for name in names {
+            *self.0.entry(name.clone()).or_default() += 1;
+        }
+    }
+
+    pub fn of(&self, claim: &Claim) -> Vec<u32> {
+        let count = |name| self.0.get(name).copied().unwrap_or_default();
+        claim.stories().into_iter().map(count).collect()
+    }
+}

@@ -1,0 +1,57 @@
+# Contributing
+
+Thank you for helping. cruisectl is in early development, so please open an issue before you start on a larger change.
+
+By taking part you agree to the [code of conduct](CODE_OF_CONDUCT.md). Please report security problems [in private](SECURITY.md).
+
+## Build and test
+
+You need Rust 1.89 or newer and a C compiler.
+
+```
+cargo run -- --demo
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo fmt
+```
+
+New behaviour needs a test. The checks on GitHub run the same commands.
+
+## AI tools
+
+You may use them, but you are responsible for what you send:
+
+- Say in the PR that you used one, and for what.
+- Read, understand and test every line before you open the PR.
+- Keep PRs small and descriptions short.
+
+## Branches
+
+`<type>/<short-description>`, with lowercase letters, digits and hyphens only:
+
+```
+feat/sprint-board
+fix/login-crash
+```
+
+GitHub rejects other branch names in this repository. In your fork you can name branches as you like.
+
+## Pull requests
+
+PRs are squash-merged and the title becomes the commit message on `main`, so it has to follow [Conventional Commits](https://www.conventionalcommits.org/):
+
+```
+feat(board): add sprint view
+fix: handle an empty backlog
+feat(config)!: rename the config file
+```
+
+- Types: `feat`, `fix`, `chore`, `docs`, `refactor`, `test`, `ci`, `build`, `perf`, `style`, `revert`
+- The scope is optional; `!` marks a breaking change
+- The subject starts with a lowercase letter
+
+`main` only changes through pull requests with passing checks and resolved comments.
+
+## Licence
+
+cruisectl is licensed under [Apache 2.0](LICENSE). Contributions are too, unless you clearly say otherwise.

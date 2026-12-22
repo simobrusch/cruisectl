@@ -1,0 +1,86 @@
+//! The messages between the UI and the background engine.
+//!
+//! `Hello`, `Welcome`, `Shutdown` and `Bye` never change shape, so that
+//! different versions can always talk that far.
+
+mod frame;
+
+use serde::{Deserialize, Serialize};
+
+pub use frame::{FrameError, MAX_FRAME, read_frame, write_frame};
+
+use crate::domain::{Action, Snapshot};
+
+/// Grows whenever another message changes shape, which a stored sample checks.
+pub const PROTOCOL: u32 = 1;
+
+/// What became of an action, in words for the user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ActionOutcome {
+    /// An empty text means that there is nothing to tell: a newer action took
+    /// the place of this one before it was sent, or another one says it all.
+    Done(String),
+    NeedsConfirmation(String),
+    Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ToEngine {
+    Hello {
+        protocol: u32,
+    },
+    Act {
+        id: u64,
+        action: Action,
+        confirmed: bool,
+    },
+    Sync,
+    Shutdown,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ToUi {
+    Welcome {
+        protocol: u32,
+        version: String,
+        busy: usize,
+    },
+    Snapshot(Box<Snapshot>),
+    Outcome {
+        id: u64,
+        outcome: ActionOutcome,
+    },
+    Bye,
+}
+
+#[cfg(test)]
+mod sample_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn json<T: Serialize>(message: &T) -> String {
+        serde_json::to_string(message).expect("serialize")
+    }
+
+    #[test]
+    fn the_messages_every_version_must_understand_keep_their_shape() {
+        let welcome = ToUi::Welcome {
+            protocol: 1,
+            version: "0.1.0".into(),
+            busy: 2,
+        };
+
+        assert_eq!(
+            json(&ToEngine::Hello { protocol: 1 }),
+            r#"{"Hello":{"protocol":1}}"#
+        );
+        assert_eq!(json(&ToEngine::Shutdown), r#""Shutdown""#);
+        assert_eq!(
+            json(&welcome),
+            r#"{"Welcome":{"protocol":1,"version":"0.1.0","busy":2}}"#
+        );
+        assert_eq!(json(&ToUi::Bye), r#""Bye""#);
+    }
+}

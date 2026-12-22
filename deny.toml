@@ -1,0 +1,20 @@
+# cargo deny: known security holes, licences and sources of all dependencies.
+[graph]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+
+[advisories]
+# Security holes always fail. "Unmaintained" only for our own dependencies,
+# since we can't replace what they build on.
+unmaintained = "workspace"
+yanked = "deny"
+
+[licenses]
+allow = ["Apache-2.0", "Apache-2.0 WITH LLVM-exception", "MIT", "MPL-2.0", "Unicode-3.0", "Zlib"]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

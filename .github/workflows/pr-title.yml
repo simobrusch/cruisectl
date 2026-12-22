@@ -1,0 +1,30 @@
+name: PR title
+
+# PRs are squash-merged and the PR title becomes the commit message on main,
+# so checking the title keeps main on Conventional Commits.
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+# The title comes from the event payload; no repository access needed.
+permissions: {}
+
+jobs:
+  validate:
+    # DO NOT RENAME: the ruleset on main requires a check with this name.
+    name: Validate PR title
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check the title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^(feat|fix|chore|docs|refactor|test|ci|build|perf|style|revert)(\([a-z0-9-]+\))?!?: [a-z].+$'
+          if [[ "$PR_TITLE" =~ $pattern ]]; then
+            echo "OK: $PR_TITLE"
+            exit 0
+          fi
+          echo "::error title=Invalid PR title::Use <type>(<optional scope>): <subject in lowercase>, for example: feat(board): add sprint view"
+          exit 1

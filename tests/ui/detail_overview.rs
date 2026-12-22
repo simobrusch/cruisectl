@@ -1,0 +1,228 @@
+//! What the overview says about the state and the next steps.
+
+use cruisectl::domain::*;
+
+use super::detail_support::*;
+use super::support::*;
+
+fn overview(number: u32) -> Ui {
+    tab(snapshot(), story(number), "1")
+}
+
+/// The value next to a label.
+fn value(ui: &Ui, label: &str) -> String {
+    let lines = body(ui);
+    let mut texts = lines.iter().map(|line| line.trim_matches(['▌', ' ']));
+    let found = texts.find_map(|line| line.strip_prefix(label));
+    let found = found.unwrap_or_else(|| panic!("no {label} in\n{}", ui.text()));
+    found.trim().to_string()
+}
+
+#[test]
+fn the_overview_shows_the_state() {
+    let ui = overview(142);
+
+    for (label, text) in [
+        ("Status", "In Progress"),
+        ("Person", "Alex (you)"),
+        ("Points", "5"),
+        ("Sprint", "Sprint 42"),
+        ("Readiness", "Not checked yet"),
+        ("Agent", "claude   ✓ finished   35m"),
+        ("Pull request", "#88 Retry failed webhooks   draft"),
+        ("Checks", "✓ 14 passed"),
+        ("Reviews", "Nobody was asked yet"),
+        ("Comments", "6 resolved"),
+    ] {
+        assert_eq!(value(&ui, label), text, "{}", ui.text());
+    }
+}
+
+#[test]
+fn the_overview_counts_what_is_open() {
+    let ui = overview(139);
+    assert_eq!(value(&ui, "Checks"), "● 1 running, 2 queued, 1 passed");
+    assert_eq!(value(&ui, "Reviews"), "● Jonas waiting");
+    assert_eq!(value(&ui, "Comments"), "2 open");
+    assert_eq!(value(&ui, "Agent"), "None");
+
+    let ui = overview(133);
+    assert_eq!(value(&ui, "Reviews"), "● Lena waiting   ✓ Jonas approved");
+    assert_eq!(value(&ui, "Checks"), "None ran yet");
+    assert_eq!(value(&ui, "Comments"), "None");
+
+    let ui = overview(148);
+    assert_eq!(value(&ui, "Checks"), "✗ 1 failed, 1 cancelled, 2 passed");
+}
+
+#[test]
+fn the_overview_names_what_makes_a_story_unready() {
+    assert!(value(&overview(157), "Readiness").starts_with("! Unclear"));
+    assert!(value(&overview(161), "Readiness").starts_with("! Too big"));
+    assert_eq!(value(&overview(155), "Readiness"), "✓ Ready");
+}
+
+#[test]
+fn the_overview_says_who_has_to_act() {
+    for (number, who, what) in [
+        (142, "You", "Check what claude did"),
+        (139, "You", "Answer 2 comments on #85"),
+        (139, "Jonas", "Review #85"),
+        (133, "Lena", "Review #83"),
+        (129, "You", "Review #91"),
+        (151, "claude", "Works on it"),
+        (148, "copilot", "Works on it"),
+        (157, "You", "Clarify the story"),
+        (155, "You", "Start the story"),
+        (158, "Anyone", "Take the story"),
+    ] {
+        let ui = overview(number);
+        let lines = body(&ui);
+        let row = format!("{who} ");
+        let found = lines.iter().any(|line| {
+            let line = line.trim_matches(['▌', ' ']);
+            line.starts_with(&row) && line.contains(what)
+        });
+        assert!(found, "PAY-{number} {who}: {what}\n{}", ui.text());
+    }
+    assert!(overview(130).shows("Nobody. This story is done."));
+}
+
+#[test]
+fn an_agent_can_wait_for_an_answer_or_for_help() {
+    for (state, what) in [
+        (SessionState::Asking("Which?".into()), "Answer claude"),
+        (SessionState::Failed("x".into()), "Help claude, it failed"),
+        (SessionState::Stalled, "Help claude, it stalled"),
+    ] {
+        let s = with(|s| session_in(s, 151).state = state);
+        let ui = tab(s, story(151), "1");
+        assert!(value(&ui, "You").starts_with(what), "{}", ui.text());
+    }
+}
+
+#[test]
+fn my_approved_pull_request_waits_for_its_merge() {
+    let s = with(|s| pr_in(s, 83).reviewers.retain(|r| r.person.name == "Jonas"));
+
+    let ui = tab(s, story(133), "1");
+    assert!(value(&ui, "You").starts_with("Merge #83"), "{}", ui.text());
+}
+
+#[test]
+fn a_story_with_only_merged_work_waits_to_be_moved() {
+    let s = with(|s| pr_in(s, 85).merged = true);
+
+    let ui = tab(s, story(139), "1");
+    assert_eq!(value(&ui, "You"), "Move the story to Done");
+    assert!(value(&ui, "Pull request").ends_with("merged"));
+}
+
+#[test]
+fn a_pull_request_without_a_story_names_its_author() {
+    let s = with(|s| {
+        let pr = pr_in(s, 91);
+        pr.story = None;
+        pr.reviewers.clear();
+    });
+    let ui = tab(s, pr(91), "1");
+
+    assert_eq!(value(&ui, "Author"), "Lena");
+    assert_eq!(value(&ui, "Lena"), "Go on with #91");
+    assert!(!ui.shows("Agent") && !ui.shows("Points"), "{}", ui.text());
+}
+
+#[test]
+fn a_deployment_waits_for_my_approval() {
+    let s = with(|s| {
+        let mut runs = s.runs.iter_mut();
+        let run = runs.find(|run| run.id == 3).expect("a deployment");
+        run.pr = Some(pr_id(83));
+    });
+    let ui = tab(s, story(133), "1");
+
+    assert!(value(&ui, "You").starts_with("Approve Deploy production"));
+    assert!(value(&ui, "Checks").starts_with("! 1 waiting for approval"));
+}
+
+#[test]
+fn a_merge_waits_for_the_checks() {
+    let approved = |states: &[RunState]| {
+        let s = with(|s| {
+            pr_in(s, 83).reviewers.retain(|r| r.person.name == "Jonas");
+            let passed = s.runs[4].clone();
+            for (id, state) in (100..).zip(states) {
+                s.runs.push(Run {
+                    id,
+                    workflow: format!("CI {id}"),
+                    branch: "PAY-133-audit-log-endpoint".into(),
+                    pr: Some(pr_id(83)),
+                    state: *state,
+                    ..passed.clone()
+                });
+            }
+        });
+        tab(s, story(133), "1")
+    };
+
+    assert!(approved(&[]).shows("Merge #83"));
+    let passed = RunState::Passed;
+    assert!(approved(&[passed, passed]).shows("Merge #83"));
+    for (state, who, what) in [
+        (RunState::Queued, "CI 101", "Waits to start for #83"),
+        (RunState::Running, "CI 101", "Runs for #83"),
+        (RunState::Cancelled, "You", "Run again for #83: CI 101"),
+        (RunState::Failed, "You", "Fix the checks of #83"),
+    ] {
+        let ui = approved(&[passed, state]);
+        assert!(!ui.shows("Merge"), "{state:?}\n{}", ui.text());
+        assert!(value(&ui, who).starts_with(what), "{}", ui.text());
+    }
+}
+
+#[test]
+fn failed_checks_and_requested_changes_wait_for_the_author() {
+    let s = with(|s| {
+        s.sessions.clear();
+        pr_in(s, 90).reviewers = vec![Review {
+            person: person("Lena"),
+            verdict: Verdict::ChangesRequested,
+            asked: ago(60),
+        }];
+    });
+    let ui = tab(s, story(148), "1");
+
+    assert!(ui.shows("Fix the checks of #90"), "{}", ui.text());
+    assert!(ui.shows("Change #90 as Lena wants"));
+}
+
+/// Somebody else's pull request can have the same branch, for example in a fork.
+#[test]
+fn a_run_belongs_only_to_the_pull_request_it_names() {
+    let s = with(|s| {
+        let other = pr_in(s, 91).id.clone();
+        let branch = pr_in(s, 83).branch.clone();
+        let mut run = s.runs[0].clone();
+        run.id = 100;
+        run.state = RunState::Failed;
+        run.repo = other.repo.clone();
+        run.branch = branch;
+        run.pr = Some(other);
+        s.runs.push(run);
+    });
+    let ui = tab(s.clone(), story(133), "1");
+    assert!(!ui.shows("Fix the checks of #83"), "{}", ui.text());
+
+    let mut ui = Ui::showing(s);
+    ui.size = (160, 45);
+    ui.command(":board");
+    ui.keys("/pay-133");
+    assert!(!ui.shows("checks failed"), "{}", ui.text());
+}
+
+#[test]
+fn a_story_on_a_board_without_columns_can_be_started() {
+    let ui = tab(with(|s| s.columns.clear()), story(155), "1");
+
+    assert_eq!(value(&ui, "You"), "Start the story");
+}

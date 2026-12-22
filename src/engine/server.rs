@@ -1,0 +1,107 @@
+//! Lets clients on the socket use the engine.
+
+mod connection;
+mod fit;
+mod rhythm;
+
+use std::io;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::net::UnixStream;
+use tokio::sync::{Notify, watch};
+use tokio::time::timeout;
+use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
+
+use super::Engine;
+use super::core::PORT_TIMEOUT;
+use super::socket::Socket;
+
+/// How long clients have to take their last messages.
+const FAREWELL: Duration = Duration::from_secs(3);
+/// A stop never takes longer than this, so whoever waits for it waits longer.
+pub(crate) const LONGEST_STOP: Duration = PORT_TIMEOUT.saturating_add(FAREWELL);
+
+/// The engine and what its clients share. Clones are the same server.
+#[derive(Clone)]
+pub struct Server {
+    engine: Engine,
+    /// From now on, no new clients and actions.
+    stop: CancellationToken,
+    /// All actions have ended, so it is time to say goodbye.
+    farewell: CancellationToken,
+    /// How many clients are connected.
+    clients: Arc<watch::Sender<usize>>,
+    sync_now: Arc<Notify>,
+    connections: TaskTracker,
+    /// Running actions, also those whose client has left.
+    actions: TaskTracker,
+}
+
+impl Server {
+    pub fn new(engine: Engine) -> Self {
+        Self {
+            engine,
+            stop: CancellationToken::new(),
+            farewell: CancellationToken::new(),
+            clients: Arc::new(watch::Sender::new(0)),
+            sync_now: Arc::default(),
+            connections: TaskTracker::new(),
+            actions: TaskTracker::new(),
+        }
+    }
+
+    /// Serves until a client asks to stop or the socket is lost for good. A
+    /// demo also ends some time after the last client left. The clients stay
+    /// until [`Server::close`].
+    pub async fn run(&self, socket: &mut Socket<'_>, demo: bool) {
+        tokio::select! {
+            error = self.accept(socket) => tracing::error!("lost the socket: {}", error.kind()),
+            () = self.keep_synced() => {}
+            () = self.abandoned(), if demo => tracing::info!("nobody uses the demo any more"),
+            () = self.stop.cancelled() => tracing::info!("a client asked to stop"),
+        }
+    }
+
+    /// Ends everything. Running actions may still finish for a while. Then all
+    /// clients get their outcomes, the last snapshot and `Bye`.
+    pub async fn close(&self) {
+        self.stop.cancel();
+        self.engine.give_up_waiting();
+        self.actions.close();
+        self.connections.close();
+        if timeout(PORT_TIMEOUT, self.actions.wait()).await.is_err() {
+            tracing::warn!("{} changes did not finish in time", self.actions.len());
+        }
+        // Also ends what runs without a caller, such as questions to Jira.
+        self.engine.give_up_running();
+        self.farewell.cancel();
+        if timeout(FAREWELL, self.connections.wait()).await.is_err() {
+            let slow = self.connections.len();
+            tracing::warn!("{slow} clients did not take their last messages");
+        }
+    }
+
+    async fn accept(&self, socket: &mut Socket<'_>) -> io::Error {
+        loop {
+            match socket.accept().await {
+                Ok(stream) => self.welcome(stream),
+                Err(error) => return error,
+            }
+        }
+    }
+
+    fn welcome(&self, stream: UnixStream) {
+        let server = self.clone();
+        self.connections.spawn(async move {
+            let (reader, writer) = stream.into_split();
+            if let Err(error) = server.serve(reader, writer).await {
+                tracing::warn!("closed the connection to a client: {error}");
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests;

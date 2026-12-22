@@ -1,0 +1,24 @@
+---
+source: tests/ui/detail_looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left                                                                                            6 need you   2 working   1 waiting
+ My work  Board                                                                                                                                  synced 20s ago
+ Esc Back   Tab Next tab   / Search   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ PAY-139  Rename export columns                                                                                                                       In Review
+ 1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks
+
+ #85 Rename export columns   open
+
+▌Reviewers
+ ● Jonas   waiting   50m
+
+ Open  2
+ src/export.rs:52   Jonas   8m
+   Finance imports the old name. Can we keep both until March?
+
+ tests/export.rs:12   Lena   5m
+   A shorter test name would be easier to read.
+
+ No resolved comments.

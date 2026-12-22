@@ -1,0 +1,140 @@
+//! Runs the real program: its commands, and its UI in a pseudo-terminal.
+
+#[path = "binary/crash.rs"]
+mod crash;
+#[path = "binary/demo.rs"]
+mod demo;
+#[path = "binary/home.rs"]
+mod home;
+#[path = "binary/restart.rs"]
+mod restart;
+#[path = "binary/settings.rs"]
+mod settings;
+#[path = "binary/ui.rs"]
+mod ui;
+
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+
+use tempfile::TempDir;
+
+/// Runs the program with an empty home, so no real settings are read or written.
+/// Never run `login` or `logout` here: they reach the real keyring.
+fn run_in(home: &Path, args: &[&str], input: &str) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_cruisectl"))
+        .args(args)
+        .env("HOME", home)
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("XDG_DATA_HOME")
+        .env_remove("XDG_RUNTIME_DIR")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the cruisectl binary should start");
+    let mut stdin = child.stdin.take().expect("piped");
+    // The program may exit without reading, which closes the pipe.
+    let _ = stdin.write_all(input.as_bytes());
+    drop(stdin);
+    child.wait_with_output().expect("should finish")
+}
+
+const NEEDS_TERMINAL: &str = "cruisectl needs a terminal, so run it without a pipe or redirect.\n";
+
+fn cruisectl(args: &[&str]) -> Output {
+    let home = TempDir::new().expect("temp dir");
+    run_in(home.path(), args, "")
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[test]
+fn version_is_printed() {
+    let output = cruisectl(&["--version"]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(text(&output.stdout), "cruisectl 0.1.0\n");
+}
+
+#[test]
+fn help_hides_engine() {
+    let output = cruisectl(&["--help"]);
+    let help = text(&output.stdout);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert!(help.contains("--demo"), "{help}");
+    assert!(help.contains("--profile"), "{help}");
+    assert!(!help.contains("engine"), "{help}");
+}
+
+#[test]
+fn demo_and_profile_conflict() {
+    let output = cruisectl(&["--demo", "--profile", "work"]);
+
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn stop_says_when_nothing_runs() {
+    let all: [&[&str]; 3] = [
+        &["stop"],
+        &["stop", "--demo"],
+        &["stop", "--profile", "work"],
+    ];
+
+    for args in all {
+        let output = cruisectl(args);
+
+        assert_eq!(output.status.code(), Some(0), "{args:?}");
+        assert_eq!(text(&output.stdout), "The engine isn't running.\n");
+    }
+}
+
+#[test]
+fn demo_and_profile_conflict_across_a_command() {
+    let all: [&[&str]; 2] = [
+        &["--demo", "stop", "--profile", "work"],
+        &["--profile", "work", "stop", "--demo"],
+    ];
+
+    for args in all {
+        let output = cruisectl(args);
+
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+    }
+}
+
+#[test]
+fn a_first_start_without_a_terminal_does_not_wait() {
+    let output = cruisectl(&["--profile", "work"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        text(&output.stderr),
+        "No settings yet. In a terminal, run: cruisectl setup --profile work\n"
+    );
+}
+
+#[test]
+fn setup_saves_settings_and_the_next_start_uses_them() {
+    let home = TempDir::new().expect("temp dir");
+
+    let setup = run_in(home.path(), &["setup"], "a.example.com\na@example.com\n~\n");
+    let start = run_in(home.path(), &[], "");
+
+    assert_eq!(setup.status.code(), Some(0), "{}", text(&setup.stderr));
+    assert!(text(&setup.stdout).contains("cruisectl --demo"));
+    assert_eq!(start.status.code(), Some(1));
+    assert_eq!(text(&start.stderr), NEEDS_TERMINAL);
+}
+
+#[test]
+fn a_bad_profile_name_is_refused() {
+    let output = cruisectl(&["--profile", "../x"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).contains("not a valid profile name"));
+}

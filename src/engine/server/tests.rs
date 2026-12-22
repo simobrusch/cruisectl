@@ -1,0 +1,375 @@
+//! Talks over pipes in memory, with a clock that only moves when all wait.
+
+mod stopping;
+mod too_large;
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use async_trait::async_trait;
+use jiff::Timestamp;
+use tempfile::TempDir;
+use tokio::io::{AsyncWriteExt, DuplexStream, duplex};
+use tokio::sync::Semaphore;
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, sleep};
+
+use super::connection::{ConnectionError, OPEN_ACTIONS};
+use super::*;
+use crate::demo;
+use crate::domain::{Action, Snapshot, StoryKey};
+use crate::ports::{Jira, JiraData, PortError, Ports};
+use crate::protocol::{ActionOutcome, PROTOCOL, ToEngine, ToUi, read_frame, write_frame};
+use crate::store::Store;
+
+const STORY: &str = "PAY-155";
+const LIMIT: Duration = Duration::from_secs(5 * 60);
+
+/// The demo's Jira, which counts fetches and can hold back moves.
+struct Watched {
+    demo: Ports,
+    fetches: AtomicUsize,
+    /// This fetch panics.
+    panics_at: usize,
+    /// No fetch is answered any more.
+    fetches_hang: AtomicBool,
+    moves: Semaphore,
+}
+
+#[async_trait]
+impl Jira for Watched {
+    async fn fetch(&self) -> Result<JiraData, PortError> {
+        let number = self.fetches.fetch_add(1, Ordering::SeqCst) + 1;
+        assert_ne!(number, self.panics_at, "the port panics on purpose");
+        if self.fetches_hang.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
+        self.demo.jira.fetch().await
+    }
+
+    async fn move_story(&self, key: &StoryKey, from: &str, to: &str) -> Result<(), PortError> {
+        let permit = self.moves.acquire().await.expect("open");
+        permit.forget();
+        self.demo.jira.move_story(key, from, to).await
+    }
+
+    async fn rank(&self, key: &StoryKey, before: Option<&StoryKey>) -> Result<(), PortError> {
+        self.demo.jira.rank(key, before).await
+    }
+
+    async fn set_sprint(&self, keys: &[StoryKey], sprint: Option<u64>) -> Result<(), PortError> {
+        self.demo.jira.set_sprint(keys, sprint).await
+    }
+}
+
+struct Setup {
+    folder: TempDir,
+    jira: Arc<Watched>,
+    server: Server,
+}
+
+type Served = JoinHandle<Result<(), ConnectionError>>;
+
+impl Setup {
+    fn new(panics_at: usize) -> Self {
+        let folder = TempDir::new().expect("temp dir");
+        let store = Store::open(&folder.path().join("test.db")).expect("store");
+        let demo = demo::ports(Timestamp::UNIX_EPOCH);
+        let jira = Arc::new(Watched {
+            demo: demo.clone(),
+            fetches: AtomicUsize::new(0),
+            panics_at,
+            fetches_hang: AtomicBool::new(false),
+            moves: Semaphore::new(0),
+        });
+        let ports = Ports {
+            jira: jira.clone(),
+            ..demo
+        };
+        let server = Server::new(Engine::new(ports, store, true));
+        Self {
+            folder,
+            jira,
+            server,
+        }
+    }
+
+    async fn synced() -> Self {
+        let setup = Self::new(0);
+        setup.server.engine.sync().await;
+        setup
+    }
+
+    /// A connection that holds `size` bytes in each direction.
+    fn open(&self, size: usize) -> (DuplexStream, Served) {
+        let (ours, theirs) = duplex(size);
+        let server = self.server.clone();
+        let served = self.server.connections.spawn(async move {
+            let (reader, writer) = tokio::io::split(theirs);
+            server.serve(reader, writer).await
+        });
+        (ours, served)
+    }
+
+    /// Says hello and reads the welcome.
+    async fn connect(&self, size: usize) -> (DuplexStream, Served) {
+        let (mut client, served) = self.open(size);
+        send(&mut client, ToEngine::Hello { protocol: PROTOCOL }).await;
+        let welcome = read(&mut client).await;
+        assert!(matches!(welcome, Some(ToUi::Welcome { busy: 2, .. })));
+        (client, served)
+    }
+
+    fn fetches(&self) -> usize {
+        self.jira.fetches.load(Ordering::SeqCst)
+    }
+}
+
+async fn send(client: &mut DuplexStream, message: ToEngine) {
+    write_frame(client, &message).await.expect("should write");
+}
+
+/// The clock jumps when all wait, so the limit costs no time.
+async fn read(client: &mut DuplexStream) -> Option<ToUi> {
+    let message = timeout(LIMIT, read_frame(client)).await;
+    message.expect("should answer").expect("should read")
+}
+
+/// Waits until the engine shows the story as pending or no longer pending.
+async fn until_pending(setup: &Setup, pending: bool) -> Arc<Snapshot> {
+    let mut updates = setup.server.engine.subscribe();
+    let fits = |s: &Arc<Snapshot>| s.pending.is_empty() != pending;
+    let found = timeout(LIMIT, updates.wait_for(fits)).await;
+    Arc::clone(&found.expect("should happen").expect("open"))
+}
+
+/// Reads on until the outcome with this number, and counts the snapshots.
+async fn outcome(client: &mut DuplexStream, number: u64) -> (ActionOutcome, usize) {
+    let mut snapshots = 0;
+    loop {
+        match read(client).await.expect("should stay connected") {
+            ToUi::Outcome { id, outcome } if id == number => return (outcome, snapshots),
+            ToUi::Snapshot(_) => snapshots += 1,
+            _ => {}
+        }
+    }
+}
+
+fn act(id: u64, action: Action) -> ToEngine {
+    ToEngine::Act {
+        id,
+        action,
+        confirmed: true,
+    }
+}
+
+fn move_to(column: &str) -> Action {
+    Action::MoveStory {
+        key: StoryKey(STORY.into()),
+        to: column.into(),
+    }
+}
+
+fn rank_last() -> Action {
+    Action::Rank {
+        key: StoryKey(STORY.into()),
+        before: None,
+    }
+}
+
+fn column(snapshot: &Snapshot) -> &str {
+    let story = snapshot.stories.iter().find(|story| story.key.0 == STORY);
+    &story.expect("story").column
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_client_that_says_nothing_is_closed_after_five_seconds() {
+    let setup = Setup::synced().await;
+    let start = Instant::now();
+    let (_client, served) = setup.open(1024);
+
+    let result = served.await.expect("no panic");
+
+    assert!(matches!(result, Err(ConnectionError::NoHello)));
+    assert_eq!(start.elapsed().as_secs(), 5);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_client_holds_up_nobody_and_skips_to_the_newest_snapshot() {
+    let setup = Setup::synced().await;
+    let (mut slow, _served) = setup.connect(256).await;
+    let (mut fast, _served) = setup.connect(1 << 20).await;
+
+    for id in 0..20 {
+        send(&mut fast, act(id, rank_last())).await;
+        let (result, _) = outcome(&mut fast, id).await;
+        assert!(matches!(result, ActionOutcome::Done(_)), "{result:?}");
+    }
+    let newest = setup.server.engine.subscribe().borrow().revision;
+
+    let mut revisions = Vec::new();
+    while revisions.last() != Some(&newest) {
+        match read(&mut slow).await {
+            Some(ToUi::Snapshot(snapshot)) => revisions.push(snapshot.revision),
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+    assert!(revisions.len() <= 2, "{revisions:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_client_that_ignores_its_outcomes_is_disconnected() {
+    let setup = Setup::synced().await;
+    // Not even one snapshot fits, so the engine is stuck writing the first one.
+    let (mut client, served) = setup.connect(64).await;
+
+    let flood = async {
+        for id in 0.. {
+            let message = act(id, Action::Undo);
+            if write_frame(&mut client, &message).await.is_err() {
+                return id;
+            }
+        }
+        unreachable!()
+    };
+    let (sent, result) = tokio::join!(flood, served);
+
+    let result = result.expect("no panic");
+    assert!(
+        matches!(result, Err(ConnectionError::TooSlow)),
+        "{result:?}"
+    );
+    assert!(sent >= OPEN_ACTIONS as u64, "{sent}");
+    assert_eq!(*setup.server.clients.borrow(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_action_goes_on_after_its_client_left() {
+    let setup = Setup::synced().await;
+    let (mut client, served) = setup.connect(1 << 20).await;
+    send(&mut client, act(1, move_to("In Progress"))).await;
+    until_pending(&setup, true).await;
+
+    drop(client);
+    let _ = served.await.expect("no panic");
+    assert_eq!(*setup.server.clients.borrow(), 0);
+    setup.jira.moves.add_permits(1);
+
+    let done = until_pending(&setup, false).await;
+    assert_eq!(column(&done), "In Progress");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_client_sees_the_change_before_its_outcome() {
+    let setup = Setup::synced().await;
+    let (mut client, _served) = setup.connect(1 << 20).await;
+    setup.jira.moves.add_permits(1);
+    send(&mut client, act(1, move_to("In Progress"))).await;
+
+    let mut last = None;
+    loop {
+        match read(&mut client).await.expect("should stay connected") {
+            ToUi::Snapshot(snapshot) => last = Some(snapshot),
+            ToUi::Outcome { .. } => break,
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    let last = last.expect("a snapshot");
+    assert_eq!(column(&last), "In Progress");
+    assert!(last.pending.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_second_hello_or_an_action_from_an_old_client_is_refused() {
+    let setup = Setup::synced().await;
+    let hello = ToEngine::Hello { protocol: PROTOCOL };
+    let (mut twice, served) = setup.connect(1 << 20).await;
+    send(&mut twice, hello).await;
+    let result = served.await.expect("no panic");
+    assert!(matches!(result, Err(ConnectionError::Unexpected)));
+
+    let (mut old, served) = setup.open(1 << 20);
+    send(&mut old, ToEngine::Hello { protocol: 0 }).await;
+    send(&mut old, act(1, rank_last())).await;
+    let result = served.await.expect("no panic");
+    assert!(matches!(result, Err(ConnectionError::Unexpected)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_syncs_often_with_a_client_and_seldom_without() {
+    let setup = Setup::new(0);
+    let server = setup.server.clone();
+    let syncing = tokio::spawn(async move { server.keep_synced().await });
+    let seconds = |n| sleep(Duration::from_secs(n));
+
+    seconds(119).await;
+    assert_eq!(setup.fetches(), 1, "at the start");
+    seconds(2).await;
+    assert_eq!(setup.fetches(), 2, "after two minutes");
+    seconds(60).await;
+    let (mut client, _served) = setup.connect(1 << 20).await;
+    seconds(1).await;
+    assert_eq!(setup.fetches(), 3, "at once, since the data is old");
+    seconds(20).await;
+    assert_eq!(setup.fetches(), 4, "every 20 seconds");
+    send(&mut client, ToEngine::Sync).await;
+    seconds(1).await;
+    assert_eq!(setup.fetches(), 5, "when asked");
+    syncing.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sync_that_panics_does_not_end_the_syncing() {
+    let setup = Setup::new(1);
+    let server = setup.server.clone();
+    let syncing = tokio::spawn(async move { server.keep_synced().await });
+
+    sleep(Duration::from_secs(121)).await;
+
+    assert_eq!(setup.fetches(), 2);
+    assert!(!syncing.is_finished());
+    syncing.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_demo_is_abandoned_ten_minutes_after_the_last_client() {
+    let setup = Setup::synced().await;
+    let start = Instant::now();
+    let server = setup.server.clone();
+    let abandoned = tokio::spawn(async move { server.abandoned().await });
+
+    sleep(Duration::from_secs(9 * 60)).await;
+    let (client, _served) = setup.connect(1 << 20).await;
+    sleep(Duration::from_secs(60 * 60)).await;
+    assert!(!abandoned.is_finished());
+    drop(client);
+    abandoned.await.expect("no panic");
+
+    assert_eq!(start.elapsed().as_secs(), (9 + 60 + 10) * 60);
+}
+
+#[tokio::test(start_paused = true)]
+async fn garbage_after_the_hello_ends_the_connection() {
+    let setup = Setup::synced().await;
+    let (mut client, served) = setup.connect(1 << 20).await;
+
+    client.write_all(&[0, 0, 0, 1, b'?']).await.expect("write");
+
+    let result = served.await.expect("no panic");
+    assert!(matches!(result, Err(ConnectionError::Frame(_))));
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_a_client_could_undo_is_forgotten_when_it_leaves() {
+    let setup = Setup::synced().await;
+    let can_undo = || setup.server.engine.lock().undo.len();
+    let (mut client, served) = setup.connect(1 << 20).await;
+    send(&mut client, act(1, rank_last())).await;
+    outcome(&mut client, 1).await;
+    assert_eq!(can_undo(), 1);
+
+    drop(client);
+    served.await.expect("no panic").expect("a normal end");
+
+    assert_eq!(can_undo(), 0);
+}

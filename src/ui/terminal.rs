@@ -1,0 +1,295 @@
+//! Runs the [`App`] in the real terminal, and puts the terminal back in order
+//! however it ends.
+
+use std::ffi::OsStr;
+use std::io::{self, Write, stdout};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+use std::{env, iter, panic, process, thread};
+
+use crossterm::cursor::Show;
+use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event};
+use crossterm::execute;
+use crossterm::terminal::{
+    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use ratatui::Terminal;
+use ratatui::backend::{Backend, CrosstermBackend};
+use signal_hook::consts::{SIGHUP, SIGTERM};
+use signal_hook::iterator::Signals;
+use signal_hook::low_level::emulate_default_handler;
+
+use super::app::{App, Effect, Scene};
+use super::theme::Theme;
+use crate::protocol::ToUi;
+
+/// The age of the data changes even if nothing else does.
+const REDRAW: Duration = Duration::from_secs(1);
+
+const ISSUES: &str = "https://github.com/simobrusch/cruisectl/issues";
+
+/// How long a stuck terminal may keep the program from ending.
+const PATIENCE: Duration = Duration::from_millis(500);
+
+/// Whatever makes the UI do something.
+#[derive(Debug)]
+pub enum Input {
+    Terminal(Event),
+    Message(ToUi),
+    /// The engine is gone.
+    Disconnected,
+    /// A restart started a new engine; its messages follow.
+    NewEngine,
+    /// The engine could not be restarted, and why, for the user.
+    NotRestarted(String),
+    /// The terminal can no longer be read.
+    Broken(io::Error),
+    /// The program was asked to end by a signal.
+    Ended,
+}
+
+/// Shows the app until the user quits. Blocks the thread.
+///
+/// Keys go through `sender` as well, so give a clone of it to whatever listens
+/// to the engine. `on_effect` gets every effect except [`Effect::Quit`]. It
+/// must not block, or the screen freezes.
+pub fn run(
+    app: App,
+    sender: Sender<Input>,
+    inputs: &Receiver<Input>,
+    on_effect: impl FnMut(Effect),
+) -> io::Result<()> {
+    let mut app = app
+        .with_theme(theme(env::var_os("NO_COLOR").as_deref()))
+        .with_time_zone(TimeZone::system());
+    // First, so that no signal can end the program before it cleans up.
+    listen_for_signals(sender.clone(), end_program)?;
+    let mut terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
+    // After `terminal`, so that it ends first: `terminal` writes when it is
+    // dropped, which can hang.
+    let _session = Session::start()?;
+    read_events(sender);
+    let mut drawn = None;
+    let draw = |app: &App| draw(&mut terminal, app, &mut drawn);
+    event_loop(&mut app, inputs, draw, on_effect)
+}
+
+/// Usually only what has changed is written. Another scene is written in full,
+/// because terminals disagree about the width of some characters, so parts of
+/// the last scene could stay.
+fn draw<B: Backend>(
+    terminal: &mut Terminal<B>,
+    app: &App,
+    drawn: &mut Option<Scene>,
+) -> Result<(), B::Error> {
+    let scene = Some(app.scene());
+    if *drawn != scene {
+        // Not `clear`, which asks the terminal for the place of the cursor. The
+        // answer would go to the thread that waits for keys.
+        let size = terminal.size()?;
+        terminal.resize(size.into())?;
+        *drawn = scene;
+    }
+    terminal.draw(|frame| app.draw(frame, Timestamp::now()))?;
+    Ok(())
+}
+
+/// See <https://no-color.org>: an empty value does not count.
+fn theme(no_color: Option<&OsStr>) -> Theme {
+    Theme::new(no_color.is_none_or(OsStr::is_empty))
+}
+
+/// Draws after every change and once a second.
+fn event_loop(
+    app: &mut App,
+    inputs: &Receiver<Input>,
+    mut draw: impl FnMut(&App) -> io::Result<()>,
+    mut on_effect: impl FnMut(Effect),
+) -> io::Result<()> {
+    loop {
+        draw(app)?;
+        let first = match inputs.recv_timeout(REDRAW) {
+            Ok(input) => input,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(error @ RecvTimeoutError::Disconnected) => return Err(io::Error::other(error)),
+        };
+        // Everything that waits already is handled before the next drawing.
+        for input in iter::once(first).chain(inputs.try_iter()) {
+            for effect in handle(app, input)? {
+                if effect == Effect::Quit {
+                    return Ok(());
+                }
+                on_effect(effect);
+            }
+        }
+    }
+}
+
+fn handle(app: &mut App, input: Input) -> io::Result<Vec<Effect>> {
+    match input {
+        Input::Terminal(Event::Key(key)) => return Ok(app.on_key(key)),
+        Input::Terminal(Event::Paste(text)) => app.on_paste(&text),
+        // A new size only needs the drawing that follows.
+        Input::Terminal(_) => {}
+        Input::Message(message) => app.on_message(message),
+        Input::Disconnected => app.on_disconnect(),
+        Input::NewEngine => app.on_new_engine(),
+        Input::NotRestarted(why) => app.on_failed_restart(&why),
+        Input::Broken(error) => return Err(error),
+        Input::Ended => return Ok(vec![Effect::Quit]),
+    }
+    Ok(Vec::new())
+}
+
+/// Passes on what the terminal sends, until nobody listens any more.
+fn read_events(sender: Sender<Input>) {
+    thread::spawn(move || {
+        loop {
+            let input = event::read().map_or_else(Input::Broken, Input::Terminal);
+            let broken = matches!(input, Input::Broken(_));
+            if sender.send(input).is_err() || broken {
+                return;
+            }
+        }
+    });
+}
+
+/// Ends the UI in the normal way when it is told to stop or its terminal is
+/// closed. `end` has to end the program if that is not enough.
+fn listen_for_signals(sender: Sender<Input>, end: impl Fn(i32) + Send + 'static) -> io::Result<()> {
+    let mut signals = Signals::new([SIGTERM, SIGHUP])?;
+    thread::spawn(move || on_signals(signals.forever(), &sender, end));
+    Ok(())
+}
+
+/// The first signal is a request. A second one means that the UI is stuck, and
+/// so does a first one that nobody receives any more.
+fn on_signals(signals: impl IntoIterator<Item = i32>, sender: &Sender<Input>, end: impl Fn(i32)) {
+    for (index, signal) in signals.into_iter().enumerate() {
+        if index > 0 || sender.send(Input::Ended).is_err() {
+            end(signal);
+        }
+    }
+}
+
+/// Ends the program as the signal does without the UI.
+fn end_program(signal: i32) {
+    within(PATIENCE, restore);
+    if emulate_default_handler(signal).is_err() {
+        process::exit(1);
+    }
+}
+
+/// Runs the step, but does not wait longer than `limit` for it. Writing to a
+/// terminal that is paused or in use can take forever.
+fn within(limit: Duration, step: impl FnOnce() + Send + 'static) {
+    let (done, finished) = channel();
+    thread::spawn(move || {
+        step();
+        // Nobody waits any more if it took too long.
+        let _ = done.send(());
+    });
+    // Too late or not, there is nothing left to do.
+    let _ = finished.recv_timeout(limit);
+}
+
+/// Whether the terminal is in the state of the UI. Leaving it twice would move
+/// the cursor back over whatever was printed in between. The lock is held while
+/// it changes, so that nobody ends the program halfway. Whoever also locks the
+/// standard output has to lock this first.
+static ACTIVE: Mutex<bool> = Mutex::new(false);
+
+fn active() -> MutexGuard<'static, bool> {
+    ACTIVE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The terminal belongs to the UI as long as this exists.
+struct Session;
+
+impl Session {
+    fn start() -> io::Result<Self> {
+        let mut active = active();
+        enable_raw_mode()?;
+        *active = true;
+        drop(active);
+        let session = Self;
+        enter(&mut stdout())?;
+        Ok(session)
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        restore();
+    }
+}
+
+fn restore() {
+    let mut active = active();
+    if take_back_keys(&mut active) {
+        let _ = leave(&mut stdout());
+    }
+}
+
+/// The first half of leaving the UI's state; returns whether it was in it.
+/// Writing can hang, so that comes after this. If the terminal is gone, there is
+/// nobody left to tell, and one failure must not keep the other half from
+/// running.
+fn take_back_keys(active: &mut bool) -> bool {
+    let was_active = std::mem::take(active);
+    if was_active {
+        let _ = disable_raw_mode();
+    }
+    was_active
+}
+
+fn enter(out: &mut impl Write) -> io::Result<()> {
+    execute!(out, EnterAlternateScreen, EnableBracketedPaste)
+}
+
+fn leave(out: &mut impl Write) -> io::Result<()> {
+    execute!(out, DisableBracketedPaste, LeaveAlternateScreen, Show)
+}
+
+/// From now on, a panic in any thread gives the terminal back, says where it
+/// happened and ends the program. Call this before threads start and before
+/// [`run`].
+pub fn end_on_panic() {
+    on_panic(crash);
+}
+
+/// Hands a text about every panic, in any thread, to `end`. The message of the
+/// panic itself is left out, since it can hold any data.
+fn on_panic(end: impl Fn(String) + Send + Sync + 'static) {
+    panic::set_hook(Box::new(move |info| {
+        let place = info.location().map(|place| format!(" at {place}"));
+        let place = place.unwrap_or_default();
+        end(format!(
+            "cruisectl crashed{place}.\nPlease report it: {ISSUES}"
+        ));
+    }));
+}
+
+/// Ends the whole program: without one of its threads, the UI could only show
+/// a frozen screen.
+fn crash(text: String) {
+    within(PATIENCE, move || {
+        let mut active = active();
+        let was_active = take_back_keys(&mut active);
+        // Kept until the end, so that nothing is drawn over the text.
+        let mut screen = stdout().lock();
+        if was_active {
+            let _ = leave(&mut screen);
+        }
+        // If nobody can read it, there is nobody left to tell.
+        let _ = writeln!(io::stderr(), "{text}");
+        process::exit(1);
+    });
+    process::exit(1);
+}
+
+#[cfg(test)]
+mod tests;

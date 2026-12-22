@@ -1,0 +1,211 @@
+//! Short texts and marks that several screens share.
+
+use jiff::Timestamp;
+use ratatui::style::Style;
+use ratatui::text::Span;
+
+use crate::domain::{Pr, RunState, SessionState, Snapshot, StoryKey, Verdict};
+use crate::ports::PortError;
+use crate::ui::Cmd;
+use crate::ui::text::clean;
+use crate::ui::theme::Theme;
+
+pub const LOADING: &str = "Loading...";
+pub const NOTHING_MATCHES: &str = "Nothing matches.";
+
+/// How long ago something was, in the largest unit: `8m`, `2h` or `3d`.
+pub fn age(now: Timestamp, since: Timestamp) -> String {
+    // The clocks of the services may be ahead.
+    let minutes = now.duration_since(since).as_mins().max(0);
+    match minutes {
+        0 => "now".into(),
+        1..60 => format!("{minutes}m"),
+        60..1440 => format!("{}h", minutes / 60),
+        _ => format!("{}d", minutes / 1440),
+    }
+}
+
+/// How long something took: `31s`, `3m 2s` or `1h 5m`.
+pub fn duration(seconds: u32) -> String {
+    match seconds {
+        0..60 => format!("{seconds}s"),
+        60..3600 => format!("{}m {}s", seconds / 60, seconds % 60),
+        _ => format!("{}h {}m", seconds / 3600, seconds / 60 % 60),
+    }
+}
+
+/// The key, with `…` while a change of the story is on its way.
+pub fn story_key(key: &StoryKey, s: &Snapshot) -> String {
+    let mark = if s.pending.contains(key) { " …" } else { "" };
+    clean(&key.0) + mark
+}
+
+/// `1 story` or `3 stories`.
+pub fn count(number: usize, one: &str, many: &str) -> String {
+    let word = if number == 1 { one } else { many };
+    format!("{number} {word}")
+}
+
+/// A symbol, a word and a colour, so that no state depends on colour alone.
+#[derive(Clone, Copy)]
+pub struct Mark {
+    pub symbol: &'static str,
+    pub word: &'static str,
+    pub style: Style,
+}
+
+impl Mark {
+    pub fn span(self) -> Span<'static> {
+        Span::styled(format!("{} {}", self.symbol, self.word), self.style)
+    }
+}
+
+/// How the state of a run or a job looks.
+pub fn run_mark(state: RunState, theme: Theme) -> Mark {
+    let (symbol, style) = match state {
+        RunState::Queued => ("○", theme.dim()),
+        RunState::Running => ("●", theme.active()),
+        RunState::Passed => ("✓", theme.good()),
+        RunState::Failed => ("✗", theme.danger()),
+        RunState::WaitingForApproval => ("!", theme.warning()),
+        RunState::Cancelled => ("–", theme.dim()),
+    };
+    Mark {
+        symbol,
+        word: run_word(state),
+        style,
+    }
+}
+
+pub fn run_word(state: RunState) -> &'static str {
+    match state {
+        RunState::Queued => "queued",
+        RunState::Running => "running",
+        RunState::Passed => "passed",
+        RunState::Failed => "failed",
+        RunState::WaitingForApproval => "waiting for approval",
+        RunState::Cancelled => "cancelled",
+    }
+}
+
+pub fn session_mark(state: &SessionState, theme: Theme) -> Mark {
+    let (symbol, word, style) = match state {
+        SessionState::Working => ("●", "working", theme.active()),
+        SessionState::Asking(_) => ("?", "asks you", theme.warning()),
+        SessionState::Finished => ("✓", "finished", theme.good()),
+        SessionState::Failed(_) => ("✗", "failed", theme.danger()),
+        SessionState::Stalled => ("!", "stalled", theme.warning()),
+    };
+    Mark {
+        symbol,
+        word,
+        style,
+    }
+}
+
+pub fn verdict_mark(verdict: Verdict, theme: Theme) -> Mark {
+    let (symbol, word, style) = match verdict {
+        Verdict::Waiting => ("●", "waiting", theme.warning()),
+        Verdict::Approved => ("✓", "approved", theme.good()),
+        Verdict::ChangesRequested => ("✗", "wants changes", theme.danger()),
+    };
+    Mark {
+        symbol,
+        word,
+        style,
+    }
+}
+
+pub fn pr_state(pr: &Pr) -> &'static str {
+    match (pr.merged, pr.draft) {
+        (true, _) => "merged",
+        (false, true) => "draft",
+        (false, false) => "open",
+    }
+}
+
+/// What to say instead of claiming that there is nothing, as long as Jira has
+/// never answered.
+pub fn before_jira(s: &Snapshot) -> Option<&'static str> {
+    if s.synced_at.is_some() {
+        return None;
+    }
+    // Something went wrong, so the wait may be long.
+    let has_problem = !s.problems.is_empty();
+    Some(if has_problem {
+        "No data from Jira yet."
+    } else {
+        LOADING
+    })
+}
+
+/// Where `h` and `l` do nothing, but another key goes to the side. The app puts
+/// in the key.
+pub const TO_THE_LEFT: &str = "Use {pane_left} for the pane to the left.";
+pub const TO_THE_RIGHT: &str = "Use {pane_right} for the pane to the right.";
+pub const TO_THE_NEXT_TAB: &str = "Use {next_tab} for the next tab.";
+
+/// The answer to a key that did nothing on the open screen, but has a use
+/// elsewhere, later, or in another state. A key without any reaction looks
+/// broken. Screens ask only for keys that they have no use for themselves.
+pub fn notice(cmd: Cmd, is_filtered: bool) -> Option<String> {
+    let text = match cmd {
+        Cmd::MoveLeft | Cmd::MoveRight | Cmd::CardLeft | Cmd::CardRight => "Use this in :board.",
+        Cmd::RankDown | Cmd::RankUp | Cmd::ToggleSprint | Cmd::Select => "Use this in :backlog.",
+        Cmd::Tab(_) | Cmd::NextTab | Cmd::PreviousTab | Cmd::NextChange | Cmd::PreviousChange => {
+            "Use this in the details of an item."
+        }
+        // With a filter, they have no use only if there is no match.
+        Cmd::NextMatch | Cmd::PreviousMatch if is_filtered => NOTHING_MATCHES,
+        Cmd::NextMatch | Cmd::PreviousMatch => "No filter is on.",
+        Cmd::PaneLeft | Cmd::PaneDown | Cmd::PaneUp | Cmd::PaneRight => "There is no pane there.",
+        Cmd::Open => "There is nothing to open here.",
+        cmd if cmd.is_later() => "Not available yet.",
+        _ => return None,
+    };
+    Some(text.into())
+}
+
+/// Whether a problem of the engine is a service that is not set up.
+pub fn is_about_connection(problem: &str) -> bool {
+    ["Jira", "GitHub", "any agent"]
+        .into_iter()
+        .any(|service| problem.contains(&PortError::NotConnected(service).to_string()))
+}
+
+/// What an empty screen says if its service, such as `Jira`, is not set up.
+pub fn not_connected(s: &Snapshot, service: &'static str) -> Option<String> {
+    let text = PortError::NotConnected(service).to_string();
+    let is_reported = s.problems.iter().any(|problem| problem.contains(&text));
+    is_reported.then(|| format!("{text} Try: cruisectl --demo"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ages_use_the_largest_unit() {
+        let now = Timestamp::from_second(1_000_000).expect("valid timestamp");
+        let cases = [
+            (-90, "now"),
+            (59, "now"),
+            (60, "1m"),
+            (3599, "59m"),
+            (3600, "1h"),
+            (86_399, "23h"),
+            (86_400, "1d"),
+        ];
+        for (seconds, text) in cases {
+            let since = Timestamp::from_second(1_000_000 - seconds).expect("valid timestamp");
+            assert_eq!(age(now, since), text, "{seconds}");
+        }
+    }
+
+    #[test]
+    fn durations_use_two_units_at_most() {
+        for (seconds, text) in [(0, "0s"), (59, "59s"), (182, "3m 2s"), (3900, "1h 5m")] {
+            assert_eq!(duration(seconds), text);
+        }
+    }
+}

@@ -1,0 +1,399 @@
+//! Engines that behave badly. The good ones are in `tests/engine.rs`.
+
+use std::os::unix::fs::PermissionsExt;
+
+use tempfile::TempDir;
+use tokio::io::AsyncWriteExt;
+use tokio::net::UnixListener;
+
+use super::*;
+use crate::demo;
+use crate::engine::Engine;
+use crate::engine::lock::{Lock, wait_until_free};
+use crate::paths::{Folders, Profile};
+use crate::protocol::ActionOutcome;
+use crate::store::Store;
+
+fn paths(temp: &TempDir) -> Paths {
+    let folders = Folders {
+        config: temp.path().join("config"),
+        data: temp.path().join("data"),
+        runtime: Some(temp.path().join("run")),
+        temp: temp.path().to_path_buf(),
+    };
+    let uid = rustix::process::getuid().as_raw();
+    let paths = Paths::in_folders(&folders, uid, &Profile::default());
+    paths.create_dirs().expect("folders");
+    let made = paths.create_socket_dir(&paths.runtime_dir);
+    made.expect("socket folder");
+    paths
+}
+
+/// A socket that people find, and the lock that keeps it so.
+fn listen(paths: &Paths) -> (UnixListener, Lock) {
+    let lock = Lock::take(&paths.lock).expect("lock").expect("free");
+    let listener = UnixListener::bind(&paths.socket).expect("bind");
+    lock.announce(&paths.socket).expect("should write");
+    (listener, lock)
+}
+
+async fn failure(program: &str, paths: &Paths, limit: Duration) -> String {
+    let limits = Limits {
+        stop: limit,
+        start: limit,
+    };
+    let result = start_within(Path::new(program), paths, false, limits).await;
+    result.expect_err("fails").to_string()
+}
+
+/// Answers one client with these bytes, whatever it says.
+async fn answer(listener: &UnixListener, bytes: &[u8]) -> UnixStream {
+    let (mut stream, _) = listener.accept().await.expect("accept");
+    let hello = read_frame(&mut stream).await.expect("read");
+    assert_eq!(hello, Some(ToEngine::Hello { protocol: PROTOCOL }));
+    stream.write_all(bytes).await.expect("write");
+    stream
+}
+
+async fn framed(message: &ToUi) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    write_frame(&mut bytes, message).await.expect("write");
+    bytes
+}
+
+fn welcome() -> ToUi {
+    ToUi::Welcome {
+        protocol: PROTOCOL,
+        version: "0.1.0".into(),
+        busy: 0,
+    }
+}
+
+#[tokio::test]
+async fn nobody_is_there_without_a_lock() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+
+    let missing = connect(&paths).await;
+    let (listener, lock) = listen(&paths);
+    drop((listener, lock));
+    wait_until_free(&paths.lock);
+    let stale = connect(&paths).await;
+
+    assert!(paths.socket.exists());
+    assert!(matches!(missing, Ok(None)), "{missing:?}");
+    assert!(matches!(stale, Ok(None)), "{stale:?}");
+}
+
+#[tokio::test]
+async fn an_engine_that_holds_the_lock_but_does_not_listen_is_no_answer() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let (listener, _lock) = listen(&paths);
+    drop(listener);
+    let limit = Duration::from_millis(10);
+
+    let connected = connect_within(&paths, limit).await;
+    let started = failure("/bin/true", &paths, limit).await;
+
+    let error = connected.expect_err("fails").to_string();
+    assert_eq!(error, "The engine does not answer. Try again in a moment.");
+    assert_eq!(started, error);
+}
+
+#[tokio::test]
+async fn an_engine_that_fails_at_once_is_reported_at_once() {
+    let temp = TempDir::new().expect("temp dir");
+
+    let error = failure("/bin/false", &paths(&temp), Duration::from_secs(60)).await;
+
+    assert_eq!(
+        error,
+        "The engine did not start. It ended with exit status: 1 and logged nothing. Try again."
+    );
+}
+
+#[tokio::test]
+async fn an_engine_that_never_listens_is_given_up() {
+    let temp = TempDir::new().expect("temp dir");
+
+    let error = failure("/bin/true", &paths(&temp), Duration::from_millis(100)).await;
+
+    assert!(error.starts_with("The engine did not start."), "{error}");
+}
+
+#[tokio::test]
+async fn anything_but_a_welcome_is_no_answer() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let (listener, _lock) = listen(&paths);
+
+    for bytes in [vec![0, 0, 0, 1, b'?'], framed(&ToUi::Bye).await] {
+        let (result, _stream) = tokio::join!(connect(&paths), answer(&listener, &bytes));
+
+        assert!(matches!(result, Err(ClientError::NoAnswer)), "{result:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_socket_without_permission_is_an_error() {
+    if rustix::process::getuid().is_root() {
+        return; // Root may do everything.
+    }
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let (_listener, _lock) = listen(&paths);
+    let closed = std::fs::Permissions::from_mode(0o000);
+    std::fs::set_permissions(&paths.socket, closed).expect("chmod");
+
+    let error = connect(&paths).await.expect_err("fails").to_string();
+
+    assert!(error.contains("permission denied"), "{error}");
+}
+
+#[tokio::test]
+async fn sending_fails_once_the_engine_is_gone() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let (listener, _lock) = listen(&paths);
+    let welcome = welcome();
+    let bytes = framed(&welcome).await;
+    let (client, stream) = tokio::join!(connect(&paths), answer(&listener, &bytes));
+    let mut client = client.expect("connects").expect("is there");
+    drop(stream);
+
+    assert_eq!(client.next().await, Some(welcome));
+    assert_eq!(client.next().await, None);
+    let failed = async {
+        while client.send(ToEngine::Sync).is_ok() {
+            tokio::task::yield_now().await;
+        }
+    };
+
+    timeout(PATIENCE, failed).await.expect("should notice");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_engine_has_stopped_once_it_lets_go_of_the_lock() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let (listener, lock) = listen(&paths);
+    let bytes = framed(&welcome()).await;
+    let (client, stream) = tokio::join!(connect(&paths), answer(&listener, &bytes));
+    let mut client = client.expect("connects").expect("is there");
+    drop(stream);
+    // Before any time limit, since the paused clock does not wait for sockets.
+    while client.next().await.is_some() {}
+    let mut stopping = std::pin::pin!(client.shut_down(&paths));
+
+    let early = timeout(Duration::from_secs(5), &mut stopping).await;
+    drop(lock);
+    wait_until_free(&paths.lock);
+
+    assert!(early.is_err(), "{early:?}");
+    stopping.await.expect("should stop");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_engine_that_never_lets_go_is_still_stopping() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let (listener, _lock) = listen(&paths);
+    let bytes = framed(&welcome()).await;
+    let (client, stream) = tokio::join!(connect(&paths), answer(&listener, &bytes));
+    let mut client = client.expect("connects").expect("is there");
+    drop(stream);
+    // Before any time limit, since the paused clock does not wait for sockets.
+    while client.next().await.is_some() {}
+
+    let error = client.shut_down(&paths).await.expect_err("fails");
+
+    assert!(matches!(error, ClientError::StillStopping), "{error}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_engine_has_stopped_if_another_one_holds_the_lock() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let (listener, lock) = listen(&paths);
+    let bytes = framed(&welcome()).await;
+    let (client, stream) = tokio::join!(connect(&paths), answer(&listener, &bytes));
+    let client = client.expect("connects").expect("is there");
+    drop((stream, lock));
+    let _next = Lock::take(&paths.lock).expect("lock").expect("free");
+
+    client.shut_down(&paths).await.expect("should have stopped");
+}
+
+#[tokio::test]
+async fn an_engine_that_took_over_during_the_hello_is_asked_again() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let (listener, lock) = listen(&paths);
+    let bytes = framed(&welcome()).await;
+    let take_over = async {
+        let (mut stream, _) = listener.accept().await.expect("accept");
+        drop(lock);
+        let next = Lock::take(&paths.lock).expect("lock").expect("free");
+        next.announce(&paths.socket).expect("should write");
+        stream.write_all(&bytes).await.expect("write");
+        let second = answer(&listener, &bytes).await;
+        (next, stream, second)
+    };
+
+    let both = async { tokio::join!(connect(&paths), take_over) };
+    let (client, engine) = timeout(PATIENCE, both).await.expect("should ask again");
+
+    let client = client.expect("connects").expect("is there");
+    let held = holder(&paths.lock).expect("should look").expect("held");
+    assert_eq!(Some(client.run), held.run);
+    drop(engine);
+}
+
+#[test]
+fn whoever_waits_outlasts_the_longest_stop() {
+    assert!(STOP_PATIENCE >= LONGEST_STOP + Duration::from_secs(5));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_start_waits_for_the_longest_stop_first() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let lock = Lock::take(&paths.lock).expect("lock").expect("free");
+    let start = Instant::now();
+    let stop = async {
+        sleep(LONGEST_STOP).await;
+        drop(lock);
+        wait_until_free(&paths.lock);
+    };
+
+    let missing = temp.path().join("missing");
+    let (result, ()) = tokio::join!(connect_or_start(&missing, &paths, false), stop);
+
+    // It got as far as starting the program.
+    let error = result.expect_err("fails");
+    assert!(matches!(error, ClientError::Start(_)), "{error}");
+    assert!(start.elapsed() >= LONGEST_STOP);
+}
+
+/// As in a second `cruisectl stop`.
+#[tokio::test(start_paused = true)]
+async fn asking_for_an_engine_outlasts_the_longest_stop() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let lock = Lock::take(&paths.lock).expect("lock").expect("free");
+    let stop = async {
+        sleep(LONGEST_STOP).await;
+        drop(lock);
+        wait_until_free(&paths.lock);
+    };
+
+    let (result, ()) = tokio::join!(connect(&paths), stop);
+
+    assert!(matches!(result, Ok(None)), "{result:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_engine_gets_its_full_time_after_a_long_stop() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let lock = Lock::take(&paths.lock).expect("lock").expect("free");
+    let start = Instant::now();
+    let outcome = ToUi::Outcome {
+        id: 1,
+        outcome: ActionOutcome::Failed("No.".into()),
+    };
+    let bytes = [framed(&welcome()).await, framed(&outcome).await].concat();
+    let engines = async {
+        sleep(STOP_PATIENCE - Duration::from_secs(1)).await;
+        drop(lock);
+        wait_until_free(&paths.lock);
+        sleep(PATIENCE - Duration::from_secs(1)).await;
+        let (listener, lock) = listen(&paths);
+        (answer(&listener, &bytes).await, listener, lock)
+    };
+
+    let program = Path::new("/bin/true");
+    let both = async { tokio::join!(connect_or_start(program, &paths, false), engines) };
+    let both = timeout(STOP_PATIENCE * 2, both).await;
+
+    let (client, _engine) = both.expect("should connect to the new engine");
+    let mut client = client.expect("should connect");
+    assert!(start.elapsed() > STOP_PATIENCE);
+    assert_eq!(client.next().await, Some(welcome()));
+    assert_eq!(client.next().await, Some(outcome));
+}
+
+#[tokio::test(start_paused = true)]
+async fn connecting_takes_no_longer_than_the_first_message() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let (listener, _lock) = listen(&paths);
+    let store = Store::open(&paths.database).expect("store");
+    let engine = Engine::new(demo::ports(jiff::Timestamp::UNIX_EPOCH), store, true);
+    let first = ToUi::Snapshot(Box::new((**engine.subscribe().borrow()).clone()));
+    let bytes = [framed(&welcome()).await, framed(&first).await].concat();
+    let start = Instant::now();
+
+    let connecting = connect_or_start(Path::new("/bin/false"), &paths, false);
+    let (client, _stream) = tokio::join!(connecting, answer(&listener, &bytes));
+
+    let mut client = client.expect("should connect");
+    assert_eq!(start.elapsed(), Duration::ZERO);
+    assert_eq!(client.next().await, Some(welcome()));
+    assert_eq!(client.next().await, Some(first));
+}
+
+/// Without a running change, `Bye` comes at once. With one it comes later, but
+/// the socket is gone.
+#[tokio::test]
+async fn a_start_does_not_settle_for_an_engine_that_is_just_stopping() {
+    for says_bye in [true, false] {
+        let temp = TempDir::new().expect("temp dir");
+        let paths = paths(&temp);
+        let (listener, lock) = listen(&paths);
+        let mut bytes = framed(&welcome()).await;
+        if says_bye {
+            bytes.extend(framed(&ToUi::Bye).await);
+        }
+        let stop = async {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            if !says_bye {
+                std::fs::remove_file(&paths.socket).expect("remove");
+            }
+            stream.write_all(&bytes).await.expect("write");
+            // Gone once the client has given up on this engine.
+            while let Ok(Some(_)) = read_frame::<ToEngine>(&mut stream).await {}
+            drop((listener, lock));
+            wait_until_free(&paths.lock);
+        };
+
+        let missing = temp.path().join("missing");
+        let both = async { tokio::join!(connect_or_start(&missing, &paths, false), stop) };
+        let (result, ()) = timeout(PATIENCE, both).await.expect("should start one");
+
+        // It got as far as starting the program.
+        let error = result.expect_err("fails");
+        assert!(matches!(error, ClientError::Start(_)), "{error}");
+    }
+}
+
+#[test]
+fn a_file_of_the_parent_is_closed_at_the_start() {
+    let open_files = |script: &str| {
+        // Opens file 9, as a script does that holds a lock.
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", r#"exec 9</dev/null; exec /bin/sh -c "$@""#, "sh"])
+            .args([script, "/bin/ls", "/proc/self/fd"])
+            .output()
+            .expect("should run");
+        String::from_utf8(output.stdout).expect("utf-8")
+    };
+
+    let inherited = open_files(r#"exec "$0" "$@""#);
+    let closed = open_files(START_WITHOUT_FILES);
+
+    assert!(inherited.lines().any(|file| file == "9"), "{inherited}");
+    assert!(!closed.lines().any(|file| file == "9"), "{closed}");
+    assert!(closed.lines().any(|file| file == "2"), "{closed}");
+}

@@ -1,0 +1,22 @@
+---
+source: tests/ui/looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                 synced 20s ago
+ Ctrl+w h Left pane   / Filter   Enter Open   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────
+ CI
+ billing-api   PAY-148-fix-date-parsing   4m ago
+ #90 PAY-148   Fix date parsing
+
+ Jobs  2 of 4 passed
+   ✓  build        2m 10s
+   ✓  lint         31s
+   ✗  unit tests   3m 2s
+   –  integration  cancelled
+
+ Log
+   parse_date_utc FAILED
+     expected 2026-03-29T01:00
+     got      2026-03-29T02:00

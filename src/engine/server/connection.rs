@@ -1,0 +1,217 @@
+//! The talk with one client.
+
+use std::future::{pending, poll_fn};
+use std::pin::pin;
+use std::sync::Arc;
+use std::task::Poll;
+use std::time::Duration;
+
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::{mpsc, watch};
+use tokio::time::timeout;
+use uuid::Uuid;
+
+use super::Server;
+use super::fit::write_snapshot;
+use crate::domain::{Action, Snapshot};
+use crate::protocol::{FrameError, PROTOCOL, ToEngine, ToUi, read_frame, write_frame};
+
+const HELLO_LIMIT: Duration = Duration::from_secs(5);
+/// How many actions of one client may run or wait for their outcome to be read.
+pub(super) const OPEN_ACTIONS: usize = 256;
+
+/// Why a connection was closed. Never says what a message was about.
+#[derive(Debug, thiserror::Error)]
+pub enum ConnectionError {
+    #[error("{0}")]
+    Frame(#[from] FrameError),
+    #[error("it did not say hello")]
+    NoHello,
+    #[error("it does not read the outcomes of its actions")]
+    TooSlow,
+    #[error("it sent a message that does not fit here")]
+    Unexpected,
+}
+
+/// Counts a client while it is connected, and forgets its undo steps after.
+struct Presence<'a> {
+    server: &'a Server,
+    client: Uuid,
+}
+
+impl<'a> Presence<'a> {
+    fn new(server: &'a Server) -> Self {
+        server.clients.send_modify(|clients| *clients += 1);
+        Self {
+            server,
+            client: Uuid::new_v4(),
+        }
+    }
+}
+
+impl Drop for Presence<'_> {
+    fn drop(&mut self) {
+        self.server.engine.forget_client(self.client);
+        self.server.clients.send_modify(|clients| *clients -= 1);
+    }
+}
+
+impl Server {
+    /// Talks with a client until it leaves, breaks the rules or the engine stops.
+    pub(super) async fn serve(
+        &self,
+        mut reader: impl AsyncRead + Unpin,
+        mut writer: impl AsyncWrite + Unpin,
+    ) -> Result<(), ConnectionError> {
+        let hello = tokio::select! {
+            hello = timeout(HELLO_LIMIT, read_frame(&mut reader)) => hello,
+            () = self.stop.cancelled() => return Ok(()),
+        };
+        let protocol = match hello.map_err(|_| ConnectionError::NoHello)?? {
+            Some(ToEngine::Hello { protocol }) => protocol,
+            Some(_) => return Err(ConnectionError::NoHello),
+            None => return Ok(()),
+        };
+        let welcome = ToUi::Welcome {
+            protocol: PROTOCOL,
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            busy: self.engine.busy_sessions(),
+        };
+        write_frame(&mut writer, &welcome).await?;
+        if protocol != PROTOCOL {
+            return self.only_stop(reader, writer).await;
+        }
+        let presence = Presence::new(self);
+        let (outcomes, mut queue) = mpsc::channel(OPEN_ACTIONS);
+        let mut listening = pin!(self.listen(reader, presence.client, outcomes));
+        let reported = tokio::select! {
+            result = &mut listening => return result,
+            result = self.report(writer, &mut queue) => result,
+        };
+        if reported.is_err() {
+            // A client that takes nothing may still ask to stop.
+            tokio::select! {
+                _ = listening => {}
+                () = self.stop.cancelled() => {}
+            }
+        }
+        reported
+    }
+
+    /// A client of another version understands nothing but `Bye`.
+    async fn only_stop(
+        &self,
+        mut reader: impl AsyncRead + Unpin,
+        mut writer: impl AsyncWrite + Unpin,
+    ) -> Result<(), ConnectionError> {
+        tokio::select! {
+            message = read_frame(&mut reader) => match message? {
+                Some(ToEngine::Shutdown) => self.stop.cancel(),
+                Some(_) => return Err(ConnectionError::Unexpected),
+                None => return Ok(()),
+            },
+            () = self.farewell.cancelled() => {}
+        }
+        self.farewell.cancelled().await;
+        Ok(write_frame(&mut writer, &ToUi::Bye).await?)
+    }
+
+    /// Takes messages until the client leaves. When the engine stops, it takes
+    /// no more, lets go of the queue and never returns: the other half still
+    /// has to say goodbye.
+    async fn listen(
+        &self,
+        mut reader: impl AsyncRead + Unpin,
+        client: Uuid,
+        outcomes: mpsc::Sender<ToUi>,
+    ) -> Result<(), ConnectionError> {
+        loop {
+            let message = tokio::select! {
+                // First, so that nothing is taken after a request to stop.
+                biased;
+                () = self.stop.cancelled() => break,
+                message = read_frame(&mut reader) => message?,
+            };
+            match message {
+                Some(ToEngine::Act {
+                    id,
+                    action,
+                    confirmed,
+                }) => {
+                    let outcome = outcomes.clone().try_reserve_owned();
+                    let outcome = outcome.map_err(|_| ConnectionError::TooSlow)?;
+                    self.act(client, id, action, confirmed, outcome).await;
+                }
+                Some(ToEngine::Sync) => self.sync_now.notify_one(),
+                Some(ToEngine::Shutdown) => self.stop.cancel(),
+                Some(ToEngine::Hello { .. }) => return Err(ConnectionError::Unexpected),
+                None => return Ok(()),
+            }
+        }
+        drop(outcomes);
+        pending().await
+    }
+
+    /// Begins the action before it returns, so that actions keep their order.
+    /// The rest goes on even if the client leaves.
+    async fn act(
+        &self,
+        client: Uuid,
+        id: u64,
+        action: Action,
+        confirmed: bool,
+        place: mpsc::OwnedPermit<ToUi>,
+    ) {
+        let engine = self.engine.clone();
+        let mut acting = Box::pin(async move {
+            let outcome = engine.act(client, id, action, confirmed).await;
+            place.send(ToUi::Outcome { id, outcome });
+        });
+        let begun = poll_fn(|context| Poll::Ready(acting.as_mut().poll(context))).await;
+        if begun.is_pending() {
+            self.actions.spawn(acting);
+        }
+    }
+
+    /// Sends snapshots and outcomes. A slow client gets every outcome but only
+    /// the newest snapshot. After a stop it goes on until all outcomes are sent
+    /// and no more changes come, and ends with `Bye`.
+    async fn report(
+        &self,
+        mut writer: impl AsyncWrite + Unpin,
+        queue: &mut mpsc::Receiver<ToUi>,
+    ) -> Result<(), ConnectionError> {
+        let mut updates = self.engine.subscribe();
+        write_snapshot(&mut writer, newest(&mut updates)).await?;
+        let mut more_outcomes = true;
+        loop {
+            let outcome = tokio::select! {
+                biased;
+                outcome = queue.recv(), if more_outcomes => {
+                    more_outcomes = outcome.is_some();
+                    outcome
+                }
+                // The sender is part of the engine, so this cannot fail. The
+                // change is still there to be seen below.
+                _ = updates.changed() => {
+                    updates.mark_changed();
+                    None
+                }
+                () = self.farewell.cancelled(), if !more_outcomes => break,
+            };
+            // Nobody should hear of an outcome before seeing it.
+            if updates.has_changed().unwrap_or(false) {
+                write_snapshot(&mut writer, newest(&mut updates)).await?;
+            }
+            if let Some(outcome) = outcome {
+                write_frame(&mut writer, &outcome).await?;
+            }
+        }
+        Ok(write_frame(&mut writer, &ToUi::Bye).await?)
+    }
+}
+
+fn newest(updates: &mut watch::Receiver<Arc<Snapshot>>) -> Snapshot {
+    let snapshot = Arc::clone(&updates.borrow_and_update());
+    Arc::unwrap_or_clone(snapshot)
+}

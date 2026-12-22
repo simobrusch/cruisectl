@@ -1,0 +1,27 @@
+---
+source: tests/ui/detail_looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board                                                  synced 20s ago
+ Esc Back   Tab Next tab   / Search   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────
+ PAY-142  Retry failed webhooks                                     In Progress
+ 1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks
+
+ #88 Retry failed webhooks   draft
+
+▌Reviewers
+ Nobody was asked yet.
+
+ No open comments.
+
+ Resolved  6
+ src/webhook/retry.rs:43   Copilot (AI)   52m
+   Cap the waiting time.
+
+ src/webhook/retry.rs:12   Copilot (AI)   52m
+   Name the constant.
+
+ src/webhook/retry.rs:41   Copilot (AI)   52m
+                                                                     1-13 of 24

@@ -1,0 +1,87 @@
+//! What an agent did, as recorded.
+
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+
+use super::Context;
+use super::doc::{Doc, GAP};
+use super::shorten::{Long, fit_with, name};
+use super::words::{age, session_mark};
+use crate::domain::{Session, SessionState};
+use crate::ui::text::clean;
+
+pub const NOTE: &str = "Recorded output. Live terminals come later.";
+
+/// Every session, the newest last. Its state is shown above the text.
+pub fn draw(doc: &mut Doc, sessions: &[&Session], context: &Context) {
+    let Some((newest, earlier)) = sessions.split_last() else {
+        doc.note("No agent has worked on this story yet.");
+        return;
+    };
+    doc.follows = true;
+    let draw_head = |doc: &mut Doc, session: &Session| {
+        let (agent, rest) = head(session, context);
+        doc.part(format!("session {}", session.id));
+        doc.line_with(Vec::new(), agent, rest);
+    };
+    for session in earlier {
+        draw_head(doc, session);
+        draw_output(doc, session);
+        doc.gap();
+    }
+    if !earlier.is_empty() {
+        draw_head(doc, newest);
+    }
+    draw_output(doc, newest);
+}
+
+/// The state of the newest session and what its output is.
+pub fn pinned(newest: &Session, context: &Context) -> Vec<Line<'static>> {
+    let note = Span::styled(NOTE, context.theme.dim());
+    vec![
+        head_line(newest, context),
+        Line::from(note),
+        Line::default(),
+    ]
+}
+
+/// The agent with its state, age and repo.
+pub fn head_line(session: &Session, context: &Context) -> Line<'static> {
+    let (agent, rest) = head(session, context);
+    fit_with(Vec::new(), agent, rest, context.width).0
+}
+
+fn head(session: &Session, context: &Context) -> (Long, Vec<Span<'static>>) {
+    let repo = format!("{GAP}{}", clean(&session.repo));
+    let (agent, mut rest) = state(session, context);
+    rest.push(Span::styled(repo, context.theme.dim()));
+    (agent, rest)
+}
+
+/// The agent, and behind it its state and age.
+pub fn state(session: &Session, context: &Context) -> (Long, Vec<Span<'static>>) {
+    let since = age(context.now, session.since);
+    let rest = vec![
+        Span::raw(GAP),
+        session_mark(&session.state, context.theme).span(),
+        Span::styled(format!("{GAP}{since}"), context.theme.dim()),
+    ];
+    (Long::text(Span::raw(clean(&session.agent))), rest)
+}
+
+/// The output, and at its end the question or the reason for stopping.
+pub fn draw_output(doc: &mut Doc, session: &Session) {
+    if session.output.trim().is_empty() {
+        doc.note("No output yet.");
+    }
+    doc.recorded(0, &session.output, Style::new());
+    let agent = name(&session.agent);
+    let (heading, text, style) = match &session.state {
+        SessionState::Asking(text) => (format!("? {agent} asks"), text, doc.theme.warning()),
+        SessionState::Failed(text) => (format!("✗ {agent} failed"), text, doc.theme.danger()),
+        _ => return,
+    };
+    doc.gap();
+    doc.line(vec![Span::styled(heading, style.bold())]);
+    doc.prose(0, text);
+}

@@ -1,0 +1,314 @@
+//! Changes to the board and when to ask before making them.
+
+use serde::{Deserialize, Serialize};
+
+use super::{Snapshot, StoryKey};
+
+/// A question names no more stories than these and counts the rest.
+const MOST_NAMES: usize = 3;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Action {
+    MoveStory {
+        key: StoryKey,
+        to: String,
+    },
+    /// Puts the story before another one, or last when `before` is `None`.
+    Rank {
+        key: StoryKey,
+        before: Option<StoryKey>,
+    },
+    SetSprint {
+        keys: Vec<StoryKey>,
+        sprint: Option<u64>,
+    },
+    Undo,
+}
+
+/// The question to ask before the action, or `None` if it needs no answer.
+pub fn confirmation(action: &Action, s: &Snapshot) -> Option<String> {
+    match action {
+        Action::MoveStory { key, .. } => move_question(key, s),
+        Action::SetSprint { keys, sprint } => sprint_question(&[(keys, *sprint)], false, s),
+        Action::Rank { .. } | Action::Undo => None,
+    }
+}
+
+fn move_question(key: &StoryKey, s: &Snapshot) -> Option<String> {
+    let story = s.stories.iter().find(|story| story.key == *key)?;
+    let owner = story.assignee.as_ref().filter(|a| a.id != s.me.id)?;
+    Some(format!("{key} is {}'s story. Move it anyway?", owner.name))
+}
+
+/// The question before one change of sprints, if the team sees it. Each step has
+/// its stories and their new sprint; an undo can have one for every old place.
+/// It names the stories, because a filter may hide them.
+pub fn sprint_question(
+    steps: &[(&[StoryKey], Option<u64>)],
+    is_undo: bool,
+    s: &Snapshot,
+) -> Option<String> {
+    let is_active = |id: Option<u64>| s.sprints.iter().any(|x| x.active && Some(x.id) == id);
+    let mut is_public = false;
+    // The stories that really move, and where they go.
+    let mut moves: Vec<(Vec<&str>, String)> = Vec::new();
+    for (keys, target) in steps {
+        let moving = s
+            .stories
+            .iter()
+            .filter(|story| keys.contains(&story.key) && story.sprint != *target);
+        let moving: Vec<_> = moving.collect();
+        is_public |= moving
+            .iter()
+            .any(|story| is_active(story.sprint) || is_active(*target));
+        if !moving.is_empty() {
+            let names = moving.iter().map(|story| story.key.0.as_str());
+            moves.push((names.collect(), sprint_name(*target, s)));
+        }
+    }
+    let (start, to) = if is_undo {
+        ("Undo: move", "back to")
+    } else {
+        ("Move", "to")
+    };
+    let what = what_goes_where(&moves, to);
+    is_public.then(|| format!("{start} {what}? The whole team sees this."))
+}
+
+/// Every story with its place, or with many stories only some of them.
+fn what_goes_where(moves: &[(Vec<&str>, String)], to: &str) -> String {
+    let names: Vec<&str> = moves.iter().flat_map(|(names, _)| names).copied().collect();
+    if names.len() > MOST_NAMES {
+        let more = format!("{} more", names.len() - MOST_NAMES);
+        let named = [&names[..MOST_NAMES], &[more.as_str()]].concat();
+        let places: Vec<&str> = moves.iter().map(|(_, place)| place.as_str()).collect();
+        return format!("{} {to} {}", listed(&named), listed(&places));
+    }
+    let parts = moves.iter();
+    let parts = parts.map(|(names, place)| format!("{} {to} {place}", listed(names)));
+    let parts: Vec<String> = parts.collect();
+    listed(&parts.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+fn sprint_name(id: Option<u64>, s: &Snapshot) -> String {
+    let Some(id) = id else {
+        return "the backlog".into();
+    };
+    let sprint = s.sprints.iter().find(|sprint| sprint.id == id);
+    sprint.map_or("another sprint".into(), |sprint| sprint.name.clone())
+}
+
+/// Such as `a, b and c`.
+fn listed(texts: &[&str]) -> String {
+    match texts {
+        [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+        _ => texts.concat(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::fixtures::*;
+    use crate::domain::*;
+
+    const ACTIVE: u64 = 1;
+    const FUTURE: u64 = 2;
+
+    fn board() -> Snapshot {
+        let sprint = |id, active| Sprint {
+            id,
+            name: format!("Sprint {id}"),
+            goal: String::new(),
+            ends: None,
+            active,
+        };
+        let story_in = |name: &str, assignee, sprint| Story {
+            assignee,
+            sprint,
+            ..story(name)
+        };
+        Snapshot {
+            sprints: vec![sprint(ACTIVE, true), sprint(FUTURE, false)],
+            stories: vec![
+                story_in("PAY-1", Some(alex()), None),
+                story_in("PAY-129", Some(lena()), None),
+                story_in("PAY-3", None, Some(ACTIVE)),
+                story_in("PAY-4", Some(alex()), Some(FUTURE)),
+            ],
+            ..snapshot()
+        }
+    }
+
+    fn move_story(name: &str) -> Action {
+        Action::MoveStory {
+            key: key(name),
+            to: "Done".into(),
+        }
+    }
+
+    fn set_sprint(name: &str, sprint: Option<u64>) -> Action {
+        Action::SetSprint {
+            keys: vec![key(name)],
+            sprint,
+        }
+    }
+
+    #[test]
+    fn moving_a_colleagues_story_asks_first() {
+        let question = confirmation(&move_story("PAY-129"), &board());
+
+        assert_eq!(
+            question.as_deref(),
+            Some("PAY-129 is Lena's story. Move it anyway?")
+        );
+    }
+
+    #[test]
+    fn moving_my_unassigned_or_unknown_story_does_not_ask() {
+        for name in ["PAY-1", "PAY-3", "PAY-999"] {
+            assert_eq!(confirmation(&move_story(name), &board()), None, "{name}");
+        }
+    }
+
+    fn set_sprints(names: &[&str], sprint: Option<u64>) -> Action {
+        Action::SetSprint {
+            keys: names.iter().map(|name| key(name)).collect(),
+            sprint,
+        }
+    }
+
+    #[test]
+    fn a_change_of_the_active_sprint_says_what_goes_where() {
+        let cases = [
+            (set_sprint("PAY-1", Some(ACTIVE)), "PAY-1 to Sprint 1"),
+            (set_sprint("PAY-3", None), "PAY-3 to the backlog"),
+            (set_sprint("PAY-3", Some(FUTURE)), "PAY-3 to Sprint 2"),
+            (set_sprint("PAY-3", Some(9)), "PAY-3 to another sprint"),
+            // PAY-4 is in that sprint already.
+            (
+                set_sprints(&["PAY-4", "PAY-3"], Some(FUTURE)),
+                "PAY-3 to Sprint 2",
+            ),
+            (
+                set_sprints(&["PAY-1", "PAY-129", "PAY-4"], Some(ACTIVE)),
+                "PAY-1, PAY-129 and PAY-4 to Sprint 1",
+            ),
+        ];
+
+        for (action, what) in cases {
+            assert_eq!(
+                confirmation(&action, &board()),
+                Some(format!("Move {what}? The whole team sees this.")),
+            );
+        }
+    }
+
+    /// Five stories in the active sprint.
+    fn full_sprint() -> Snapshot {
+        let names = ["PAY-10", "PAY-11", "PAY-12", "PAY-13", "PAY-14"];
+        let stories = names.map(|name| Story {
+            sprint: Some(ACTIVE),
+            ..story(name)
+        });
+        Snapshot {
+            stories: stories.to_vec(),
+            ..board()
+        }
+    }
+
+    /// The question for steps with these stories and targets.
+    fn asked(steps: &[(&[&str], Option<u64>)], undo: bool) -> Option<String> {
+        let keys = steps.iter().map(|(names, sprint)| {
+            let keys: Vec<StoryKey> = names.iter().map(|name| key(name)).collect();
+            (keys, *sprint)
+        });
+        let keys: Vec<_> = keys.collect();
+        let steps: Vec<_> = keys.iter().map(|(k, to)| (k.as_slice(), *to)).collect();
+        sprint_question(&steps, undo, &full_sprint())
+    }
+
+    #[test]
+    fn of_many_stories_three_are_named_and_the_rest_is_counted() {
+        let names: &[&str] = &["PAY-10", "PAY-11", "PAY-12", "PAY-13", "PAY-14"];
+        for (undo, question) in [
+            (
+                false,
+                "Move PAY-10, PAY-11, PAY-12 and 2 more to the backlog?",
+            ),
+            (
+                true,
+                "Undo: move PAY-10, PAY-11, PAY-12 and 2 more back to the backlog?",
+            ),
+        ] {
+            assert_eq!(
+                asked(&[(names, None)], undo),
+                Some(format!("{question} The whole team sees this."))
+            );
+        }
+    }
+
+    #[test]
+    fn an_undo_names_the_stories_of_all_its_steps() {
+        let future = Some(FUTURE);
+        type Steps<'a> = &'a [(&'a [&'a str], Option<u64>)];
+        let cases: [(Steps, &str); 4] = [
+            (&[(&["PAY-10"], None)], "PAY-10 back to the backlog"),
+            (
+                &[(&["PAY-10"], None), (&["PAY-11"], future)],
+                "PAY-10 back to the backlog and PAY-11 back to Sprint 2",
+            ),
+            (
+                &[(&["PAY-10"], None), (&["PAY-11", "PAY-12"], future)],
+                "PAY-10 back to the backlog and PAY-11 and PAY-12 back to Sprint 2",
+            ),
+            (
+                &[
+                    (&["PAY-10", "PAY-11", "PAY-12"], None),
+                    (&["PAY-13"], future),
+                ],
+                "PAY-10, PAY-11, PAY-12 and 1 more back to the backlog and Sprint 2",
+            ),
+        ];
+        for (steps, what) in cases {
+            assert_eq!(
+                asked(steps, true),
+                Some(format!("Undo: move {what}? The whole team sees this."))
+            );
+        }
+    }
+
+    #[test]
+    fn one_step_that_the_team_sees_is_enough_to_ask() {
+        // Only the second story is in the active sprint.
+        let keys = [key("PAY-1"), key("PAY-3")];
+        let steps = [(&keys[..1], Some(FUTURE)), (&keys[1..], None)];
+
+        assert_eq!(
+            sprint_question(&steps, true, &board()).as_deref(),
+            Some(
+                "Undo: move PAY-1 back to Sprint 2 and PAY-3 back to the backlog? \
+                 The whole team sees this."
+            )
+        );
+        assert_eq!(sprint_question(&steps[..1], true, &board()), None);
+    }
+
+    #[test]
+    fn changes_outside_the_active_sprint_do_not_ask() {
+        let cases = [
+            set_sprint("PAY-1", Some(FUTURE)),
+            set_sprint("PAY-4", None),
+            set_sprint("PAY-3", Some(ACTIVE)),
+            Action::Rank {
+                key: key("PAY-129"),
+                before: None,
+            },
+            Action::Undo,
+        ];
+
+        for action in cases {
+            assert_eq!(confirmation(&action, &board()), None, "{action:?}");
+        }
+    }
+}

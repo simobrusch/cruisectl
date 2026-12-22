@@ -1,0 +1,257 @@
+use jiff::{SignedDuration, Timestamp, civil::date};
+
+use super::ports;
+use crate::domain::{
+    ItemRef, PrId, SessionState, Snapshot, StoryKey, WorkItem, WorkList, work_list,
+};
+use crate::ports::{GitHubData, JiraData, Ports};
+
+mod changes;
+
+fn now() -> Timestamp {
+    "2026-03-10T12:00:00Z".parse().expect("valid timestamp")
+}
+
+fn key(name: &str) -> StoryKey {
+    StoryKey(name.into())
+}
+
+async fn jira(ports: &Ports) -> JiraData {
+    ports.jira.fetch().await.expect("demo Jira answers")
+}
+
+async fn github(ports: &Ports) -> GitHubData {
+    ports.github.fetch().await.expect("demo GitHub answers")
+}
+
+async fn snapshot(ports: &Ports) -> Snapshot {
+    let jira = jira(ports).await;
+    let github = github(ports).await;
+    Snapshot {
+        revision: 1,
+        demo: true,
+        me: jira.me,
+        sprints: jira.sprints,
+        columns: jira.columns,
+        stories: jira.stories,
+        prs: github.prs,
+        runs: github.runs,
+        sessions: ports.agents.sessions().await.expect("demo agents answer"),
+        pending: Vec::new(),
+        log: Vec::new(),
+        synced_at: None,
+        problems: Vec::new(),
+    }
+}
+
+async fn work(ports: &Ports) -> WorkList {
+    work_list(&snapshot(ports).await)
+}
+
+fn reasons(items: &[WorkItem]) -> Vec<(String, &str)> {
+    let mut reasons: Vec<_> = items
+        .iter()
+        .map(|w| {
+            let item = match &w.item {
+                ItemRef::Story(key) => key.to_string(),
+                ItemRef::Pr(id) => id.to_string(),
+                ItemRef::Run(id) => format!("run {id}"),
+            };
+            (item, w.reason.as_str())
+        })
+        .collect();
+    reasons.sort();
+    reasons
+}
+
+fn expected<'a>(items: &[(&str, &'a str)]) -> Vec<(String, &'a str)> {
+    items.iter().map(|(i, r)| (i.to_string(), *r)).collect()
+}
+
+/// The keys of one sprint, or of the backlog, in rank order.
+async fn ranked(ports: &Ports, sprint: Option<u64>) -> Vec<(String, u32)> {
+    let mut stories = jira(ports).await.stories;
+    stories.retain(|story| story.sprint == sprint);
+    stories.sort_by_key(|story| story.rank);
+    stories
+        .into_iter()
+        .map(|story| (story.key.0, story.rank))
+        .collect()
+}
+
+fn numbered(keys: &[&str]) -> Vec<(String, u32)> {
+    keys.iter().map(|k| k.to_string()).zip(1..).collect()
+}
+
+#[tokio::test]
+async fn demo_fills_every_group() {
+    let work = work(&ports(now())).await;
+
+    // PR #91 is Lena's PR for PAY-129, so it shows as that story.
+    assert_eq!(
+        reasons(&work.needs_you),
+        expected(&[
+            ("PAY-129", "your review"),
+            ("PAY-139", "Jonas commented"),
+            ("PAY-142", "your check"),
+            ("PAY-157", "unclear"),
+            ("run 2", "Nightly e2e failed on main"),
+            ("run 3", "deployment waits"),
+        ])
+    );
+    assert_eq!(
+        reasons(&work.agents_working),
+        expected(&[("PAY-148", "copilot works"), ("PAY-151", "claude works")])
+    );
+    assert_eq!(
+        reasons(&work.waiting),
+        expected(&[("PAY-133", "waiting for Lena")])
+    );
+    assert_eq!(reasons(&work.todo), expected(&[("PAY-155", "ready")]));
+}
+
+#[tokio::test]
+async fn demo_is_the_same_every_time() {
+    let first = snapshot(&ports(now())).await;
+    let second = snapshot(&ports(now())).await;
+
+    assert_eq!(first, second);
+}
+
+/// Every moment in the demo, in a fixed order.
+fn moments(s: &Snapshot) -> Vec<Timestamp> {
+    let story_comments = s.stories.iter().flat_map(|x| &x.comments);
+    let pr_comments = s.prs.iter().flat_map(|x| &x.comments);
+    let comments = story_comments.chain(pr_comments).map(|x| x.at);
+    let updates = s.prs.iter().map(|x| x.updated);
+    let reviews = s.prs.iter().flat_map(|x| &x.reviewers).map(|x| x.asked);
+    let runs = s.runs.iter().map(|x| x.at);
+    let sessions = s.sessions.iter().map(|x| x.since);
+    comments
+        .chain(updates)
+        .chain(reviews)
+        .chain(runs)
+        .chain(sessions)
+        .collect()
+}
+
+#[tokio::test]
+async fn demo_times_follow_the_given_now() {
+    let later = now() + SignedDuration::from_hours(48);
+
+    let early = snapshot(&ports(now())).await;
+    let late = snapshot(&ports(later)).await;
+
+    assert_eq!(early.sprints[0].ends, Some(date(2026, 3, 14)));
+    assert_eq!(late.sprints[0].ends, Some(date(2026, 3, 16)));
+    assert_eq!(moments(&early).len(), moments(&late).len());
+    for (before, after) in moments(&early).into_iter().zip(moments(&late)) {
+        assert_eq!(after.duration_since(before).as_hours(), 48);
+        assert!(before < now());
+    }
+}
+
+#[tokio::test]
+async fn demo_has_the_whole_cast() {
+    let s = snapshot(&ports(now())).await;
+
+    assert_eq!(s.me.name, "Alex");
+    assert_eq!(s.columns, ["To Do", "In Progress", "In Review", "Done"]);
+    for name in &s.columns {
+        assert!(s.stories.iter().any(|x| x.column == *name), "{name}");
+    }
+    let mut numbers: Vec<u32> = s.prs.iter().map(|pr| pr.id.number).collect();
+    numbers.sort();
+    assert_eq!(numbers, [83, 85, 88, 90, 91]);
+    assert!(s.prs.iter().all(|pr| pr.id.repo == "billing-api"));
+    assert_eq!(s.runs.len(), 6);
+    assert!(s.runs.iter().all(|run| !run.jobs.is_empty()));
+    let sessions: Vec<_> = s
+        .sessions
+        .iter()
+        .map(|x| (x.agent.as_str(), x.story.0.as_str(), x.state.clone()))
+        .collect();
+    assert_eq!(
+        sessions,
+        [
+            ("claude", "PAY-151", SessionState::Working),
+            ("copilot", "PAY-148", SessionState::Working),
+            ("claude", "PAY-142", SessionState::Finished),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn demo_sprints_hold_the_board_and_the_backlog() {
+    let ports = ports(now());
+    let data = jira(&ports).await;
+    let sprints: Vec<_> = data
+        .sprints
+        .iter()
+        .map(|x| (x.id, x.name.as_str(), x.active))
+        .collect();
+
+    assert_eq!(sprints, [(42, "Sprint 42", true), (43, "Sprint 43", false)]);
+    assert_eq!(
+        ranked(&ports, Some(42)).await,
+        numbered(&[
+            "PAY-155", "PAY-157", "PAY-158", "PAY-142", "PAY-151", "PAY-148", "PAY-139", "PAY-133",
+            "PAY-129", "PAY-130"
+        ])
+    );
+    assert_eq!(
+        ranked(&ports, None).await,
+        numbered(&["PAY-160", "PAY-161"])
+    );
+    assert_eq!(
+        ranked(&ports, Some(43)).await,
+        numbered(&["PAY-163", "PAY-164"])
+    );
+}
+
+/// The old and new line counts that the `@@ -a,b +c,d @@` header announces.
+fn announced(patch: &str) -> Vec<usize> {
+    let header = patch.lines().next().unwrap_or_default();
+    let ranges = header.split(' ').skip(1).take(2);
+    ranges
+        .map(|range| {
+            let count = range.split_once(',').map_or("1", |(_, count)| count);
+            count.parse().expect("a line count")
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn demo_diffs_add_up() {
+    let prs = github(&ports(now())).await.prs;
+
+    for file in prs.iter().flat_map(|pr| &pr.files) {
+        let count = |sign| file.patch.lines().filter(|l| l.starts_with(sign)).count();
+        let lines = [count(' ') + count('-'), count(' ') + count('+')];
+        assert!(file.patch.starts_with("@@ "), "{}", file.path);
+        assert_eq!(announced(&file.patch), lines, "{}", file.path);
+        assert_eq!(file.added as usize, count('+'), "{}", file.path);
+        assert_eq!(file.removed as usize, count('-'), "{}", file.path);
+    }
+    let lena = prs.iter().find(|pr| {
+        pr.id
+            == PrId {
+                repo: "billing-api".into(),
+                number: 91,
+            }
+    });
+    let lena = lena.expect("PR #91 exists");
+    assert_eq!(lena.author.name, "Lena");
+    assert_eq!(lena.story, Some(key("PAY-129")));
+}
+
+/// Only cruisectl itself pushes.
+#[tokio::test]
+async fn no_agent_pushes() {
+    let sessions = ports(now()).agents.sessions().await;
+
+    for session in sessions.expect("demo agents answer") {
+        let output = session.output.to_lowercase();
+        assert!(!output.contains("push"), "{output}");
+    }
+}

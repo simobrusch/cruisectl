@@ -1,0 +1,168 @@
+//! Who has to do what next.
+
+use jiff::Timestamp;
+
+use super::shorten::name as short;
+use super::subject::Subject;
+use super::words::count;
+use crate::domain::{
+    Person, Pr, Readiness, RunState, Session, SessionState, Verdict, is_mergeable,
+};
+use crate::ui::text::clean;
+
+const YOU: &str = "You";
+
+#[derive(Debug)]
+pub struct Wait {
+    pub who: String,
+    pub what: String,
+    pub since: Option<Timestamp>,
+}
+
+impl Wait {
+    fn new(who: impl Into<String>, what: impl Into<String>, since: Option<Timestamp>) -> Self {
+        Self {
+            who: who.into(),
+            what: what.into(),
+            since,
+        }
+    }
+
+    pub fn is_mine(&self) -> bool {
+        self.who == YOU
+    }
+}
+
+/// What everybody has to do, starting with you.
+pub fn waits(subject: &Subject) -> Vec<Wait> {
+    if subject.is_done() {
+        return Vec::new();
+    }
+    let mut waits: Vec<Wait> = subject
+        .newest_session()
+        .map(wait_for_agent)
+        .into_iter()
+        .collect();
+    for pr in subject.prs.iter().filter(|pr| !pr.merged) {
+        waits.extend(wait_for_author(subject, pr));
+        waits.extend(waits_for_reviewers(subject, pr));
+        waits.extend(waits_for_runs(subject, pr));
+    }
+    if waits.is_empty() {
+        waits.extend(next_step(subject));
+    }
+    waits.sort_by_key(|wait| !wait.is_mine());
+    waits
+}
+
+fn wait_for_agent(session: &Session) -> Wait {
+    let agent = short(&session.agent);
+    let (who, what) = match session.state {
+        SessionState::Working => (agent.clone(), "Works on it".into()),
+        SessionState::Asking(_) => (YOU.into(), format!("Answer {agent}")),
+        SessionState::Failed(_) => (YOU.into(), format!("Help {agent}, it failed")),
+        SessionState::Stalled => (YOU.into(), format!("Help {agent}, it stalled")),
+        SessionState::Finished => (YOU.into(), format!("Check what {agent} did")),
+    };
+    Wait::new(who, what, Some(session.since))
+}
+
+/// The number comes before any name, so that it stays if a row is cut.
+///
+/// While an agent works on the pull request, only comments and nothing else is
+/// left to its author.
+fn wait_for_author(subject: &Subject, pr: &Pr) -> Vec<Wait> {
+    let author = name(subject, &pr.author);
+    let number = pr.id.number;
+    let wait = |what: String, since| Wait::new(author.clone(), what, Some(since));
+    let mut waits = Vec::new();
+    let open: Vec<_> = pr
+        .comments
+        .iter()
+        .filter(|c| !c.from_ai && !c.resolved && c.author.id != pr.author.id)
+        .collect();
+    if let Some(oldest) = open.iter().map(|comment| comment.at).min() {
+        let comments = count(open.len(), "comment", "comments");
+        waits.push(wait(format!("Answer {comments} on #{number}"), oldest));
+    }
+    if subject.is_agent_working() {
+        return waits;
+    }
+    let (runs, _) = subject.runs_of(pr);
+    if let Some(run) = runs.iter().find(|run| run.state == RunState::Failed) {
+        waits.push(wait(format!("Fix the checks of #{number}"), run.at));
+    }
+    for run in runs.iter().filter(|run| run.state == RunState::Cancelled) {
+        let workflow = short(&run.workflow);
+        waits.push(wait(format!("Run again for #{number}: {workflow}"), run.at));
+    }
+    for review in &pr.reviewers {
+        if review.verdict == Verdict::ChangesRequested {
+            let reviewer = name(subject, &review.person);
+            let want = if reviewer == YOU { "want" } else { "wants" };
+            let what = format!("Change #{number} as {reviewer} {want}");
+            waits.push(wait(what, pr.updated));
+        }
+    }
+    if waits.is_empty() && is_mergeable(pr, &subject.run_index) {
+        waits.push(wait(format!("Merge #{number}"), pr.updated));
+    }
+    waits
+}
+
+fn waits_for_reviewers(subject: &Subject, pr: &Pr) -> Vec<Wait> {
+    let waiting = pr
+        .reviewers
+        .iter()
+        .filter(|r| r.verdict == Verdict::Waiting);
+    let wait = |review: &crate::domain::Review| {
+        let what = format!("Review #{}", pr.id.number);
+        Wait::new(name(subject, &review.person), what, Some(review.asked))
+    };
+    waiting.map(wait).collect()
+}
+
+fn waits_for_runs(subject: &Subject, pr: &Pr) -> Vec<Wait> {
+    let (current, _) = subject.runs_of(pr);
+    let wait = |run: &&crate::domain::Run| {
+        let workflow = short(&run.workflow);
+        let (who, what) = match run.state {
+            RunState::Running => (workflow, format!("Runs for #{}", pr.id.number)),
+            RunState::Queued => (workflow, format!("Waits to start for #{}", pr.id.number)),
+            RunState::WaitingForApproval => (YOU.into(), format!("Approve {workflow}")),
+            _ => return None,
+        };
+        Some(Wait::new(who, what, Some(run.at)))
+    };
+    current.iter().filter_map(wait).collect()
+}
+
+/// The next step where nothing is going on.
+fn next_step(subject: &Subject) -> Option<Wait> {
+    let Some(story) = subject.story else {
+        let pr = subject.prs.iter().find(|pr| !pr.merged)?;
+        let what = format!("Go on with #{}", pr.id.number);
+        return Some(Wait::new(name(subject, &pr.author), what, None));
+    };
+    let all_merged = !subject.prs.is_empty() && subject.prs.iter().all(|pr| pr.merged);
+    let last = subject.snapshot.columns.last();
+    let what = match (&story.readiness, last) {
+        (_, Some(done)) if all_merged => format!("Move the story to {}", clean(done)),
+        (Readiness::Unclear(_), _) if subject.is_unstarted() => "Clarify the story".into(),
+        (Readiness::TooBig(_), _) if subject.is_unstarted() => "Split the story".into(),
+        _ if story.assignee.is_none() => "Take the story".into(),
+        _ if subject.is_unstarted() => "Start the story".into(),
+        _ => "Go on with the story".into(),
+    };
+    let who = story.assignee.as_ref();
+    let who = who.map_or("Anyone".into(), |person| name(subject, person));
+    Some(Wait::new(who, what, None))
+}
+
+fn name(subject: &Subject, person: &Person) -> String {
+    if subject.is_me(&person.id) {
+        YOU.into()
+    } else {
+        short(&person.name)
+    }
+}

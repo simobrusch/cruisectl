@@ -1,0 +1,373 @@
+//! What happens to started stories, open pull requests and older runs.
+
+use super::*;
+use crate::domain::fixtures::*;
+use crate::domain::*;
+
+const UPDATED: i64 = 40;
+
+fn verdict(person: Person, verdict: Verdict) -> Review {
+    Review {
+        verdict,
+        ..review(person, 3)
+    }
+}
+
+/// A pull request of Alex for PAY-1 with these reviewers.
+fn linked(number: u32, reviewers: Vec<Review>) -> Pr {
+    Pr {
+        story: Some(key("PAY-1")),
+        updated: at(UPDATED),
+        reviewers,
+        ..pr(number)
+    }
+}
+
+fn approved(number: u32) -> Pr {
+    linked(number, vec![verdict(lena(), Verdict::Approved)])
+}
+
+fn changes_requested(number: u32) -> Pr {
+    linked(number, vec![verdict(lena(), Verdict::ChangesRequested)])
+}
+
+fn merged(number: u32) -> Pr {
+    Pr {
+        merged: true,
+        ..approved(number)
+    }
+}
+
+fn draft(pr: Pr) -> Pr {
+    Pr { draft: true, ..pr }
+}
+
+fn storyless(pr: Pr) -> Pr {
+    Pr { story: None, ..pr }
+}
+
+fn with_prs(prs: Vec<Pr>) -> WorkList {
+    work_list(&Snapshot {
+        stories: vec![started("PAY-1")],
+        prs,
+        ..snapshot()
+    })
+}
+
+fn summary(items: &[WorkItem]) -> Vec<(ItemRef, &str, Timestamp)> {
+    items
+        .iter()
+        .map(|i| (i.item.clone(), i.reason.as_str(), i.since))
+        .collect()
+}
+
+fn pay_1() -> ItemRef {
+    ItemRef::Story(key("PAY-1"))
+}
+
+#[test]
+fn an_approved_pr_is_ready_to_merge() {
+    let list = with_prs(vec![approved(1)]);
+
+    assert_eq!(
+        summary(&list.needs_you),
+        [(pay_1(), "ready to merge", at(UPDATED))]
+    );
+    assert!(list.todo.is_empty());
+}
+
+#[test]
+fn an_approved_pr_is_ready_only_once_its_checks_passed() {
+    use RunState::*;
+    for (states, is_ready) in [
+        (&[Passed][..], true),
+        (&[Failed, Passed], true),
+        (&[Passed, Running], false),
+        (&[Queued], false),
+        (&[Cancelled], false),
+        (&[Failed], false),
+    ] {
+        let runs = (1..).zip(states).map(|(id, state)| Run {
+            pr: Some(pr_id(1)),
+            branch: "feat/card-1".into(),
+            ..run(id, *state)
+        });
+        let list = work_list(&Snapshot {
+            stories: vec![started("PAY-1")],
+            prs: vec![approved(1)],
+            runs: runs.collect(),
+            ..snapshot()
+        });
+
+        assert_eq!(list.needs_you.len(), usize::from(is_ready), "{states:?}");
+        // The story is still listed somewhere.
+        assert_eq!(list.todo.len(), usize::from(!is_ready), "{states:?}");
+    }
+}
+
+#[test]
+fn ready_to_merge_gives_way_to_any_other_reason() {
+    let commented = Pr {
+        comments: vec![comment(jonas(), UPDATED + 1)],
+        ..approved(1)
+    };
+
+    let list = with_prs(vec![commented]);
+
+    assert_eq!(
+        summary(&list.needs_you),
+        [(pay_1(), "Jonas commented", at(UPDATED + 1))]
+    );
+}
+
+#[test]
+fn requested_changes_need_you() {
+    let list = with_prs(vec![changes_requested(1)]);
+
+    assert_eq!(
+        summary(&list.needs_you),
+        [(pay_1(), "Lena wants changes", at(UPDATED))]
+    );
+}
+
+#[test]
+fn a_reason_of_any_pr_counts() {
+    let waiting = linked(1, vec![review(jonas(), 3)]);
+
+    let list = with_prs(vec![merged(2), waiting, changes_requested(3)]);
+
+    assert_eq!(
+        summary(&list.needs_you),
+        [(pay_1(), "Lena wants changes", at(UPDATED))]
+    );
+    assert!(list.waiting.is_empty());
+}
+
+#[test]
+fn a_story_with_only_merged_prs_is_not_done_yet() {
+    let list = with_prs(vec![merged(1), merged(2)]);
+
+    assert_eq!(
+        summary(&list.todo),
+        [(pay_1(), "merged, not done yet", Timestamp::MAX)]
+    );
+}
+
+#[test]
+fn a_started_story_that_nothing_else_covers_is_in_progress() {
+    let cases = [
+        vec![linked(1, Vec::new())],
+        vec![draft(approved(1))],
+        vec![merged(1), linked(2, Vec::new())],
+    ];
+
+    for prs in cases {
+        let list = with_prs(prs);
+
+        assert_eq!(
+            summary(&list.todo),
+            [(pay_1(), "in progress", Timestamp::MAX)]
+        );
+        assert!(list.needs_you.is_empty());
+    }
+}
+
+fn todo_of_sprints(active: bool) -> Vec<ItemRef> {
+    let sprint = |id, active| Sprint {
+        id,
+        name: format!("Sprint {id}"),
+        goal: String::new(),
+        ends: None,
+        active,
+    };
+    let in_sprint = |story: Story, sprint| Story { sprint, ..story };
+    let list = work_list(&Snapshot {
+        sprints: vec![sprint(1, active), sprint(2, false)],
+        stories: vec![
+            in_sprint(story("PAY-1"), Some(1)),
+            in_sprint(story("PAY-2"), Some(2)),
+            in_sprint(story("PAY-3"), None),
+            in_sprint(started("PAY-4"), Some(2)),
+        ],
+        ..snapshot()
+    });
+    list.todo.into_iter().map(|i| i.item).collect()
+}
+
+#[test]
+fn todo_holds_unstarted_stories_of_the_active_sprint() {
+    let expected = ["PAY-4", "PAY-1"].map(|name| ItemRef::Story(key(name)));
+
+    assert_eq!(todo_of_sprints(true), expected);
+}
+
+#[test]
+fn todo_holds_all_unstarted_stories_without_an_active_sprint() {
+    let expected = ["PAY-4", "PAY-1", "PAY-2", "PAY-3"].map(|name| ItemRef::Story(key(name)));
+
+    assert_eq!(todo_of_sprints(false), expected);
+}
+
+#[test]
+fn my_pr_without_a_story_follows_the_same_rules() {
+    let item = ItemRef::Pr(pr_id(1));
+    let cases = [
+        (approved(1), "ready to merge", at(UPDATED)),
+        (changes_requested(1), "Lena wants changes", at(UPDATED)),
+    ];
+    for (pr, reason, since) in cases {
+        let list = with_prs_only(storyless(pr));
+
+        assert_eq!(summary(&list.needs_you), [(item.clone(), reason, since)]);
+        assert!(list.todo.is_empty());
+    }
+
+    let waiting = with_prs_only(storyless(linked(1, vec![review(lena(), 3)])));
+    let idle = with_prs_only(storyless(linked(1, Vec::new())));
+
+    assert_eq!(
+        summary(&waiting.waiting),
+        [(item.clone(), "waiting for Lena", at(3))]
+    );
+    assert!(waiting.todo.is_empty());
+    assert_eq!(summary(&idle.todo), [(item, "in progress", Timestamp::MAX)]);
+}
+
+fn with_prs_only(pr: Pr) -> WorkList {
+    work_list(&Snapshot {
+        prs: vec![pr],
+        ..snapshot()
+    })
+}
+
+#[test]
+fn a_merged_or_foreign_pr_without_a_story_is_not_listed() {
+    let cases = [
+        storyless(merged(1)),
+        Pr {
+            author: jonas(),
+            ..storyless(approved(1))
+        },
+        Pr {
+            author: jonas(),
+            ..storyless(linked(1, Vec::new()))
+        },
+    ];
+
+    for pr in cases {
+        assert_eq!(with_prs_only(pr), WorkList::default());
+    }
+}
+
+fn run_at(id: u64, state: RunState, second: i64) -> Run {
+    Run {
+        at: at(second),
+        ..run(id, state)
+    }
+}
+
+fn reasons_of_runs(runs: Vec<Run>) -> Vec<ItemRef> {
+    let list = work_list(&Snapshot { runs, ..snapshot() });
+    list.needs_you.into_iter().map(|i| i.item).collect()
+}
+
+#[test]
+fn a_newer_run_clears_an_older_one() {
+    for older in [RunState::Failed, RunState::WaitingForApproval] {
+        let runs = vec![run_at(2, RunState::Passed, 9), run_at(1, older, 5)];
+
+        assert_eq!(reasons_of_runs(runs), [], "{older:?}");
+    }
+}
+
+#[test]
+fn only_a_run_of_the_same_repo_workflow_and_branch_clears() {
+    let failed = run_at(1, RunState::Failed, 5);
+    let newer = run_at(2, RunState::Passed, 9);
+    let others = [
+        Run {
+            repo: "shop/web".into(),
+            ..newer.clone()
+        },
+        Run {
+            workflow: "lint".into(),
+            ..newer.clone()
+        },
+        Run {
+            branch: "feat/card".into(),
+            ..newer
+        },
+    ];
+
+    for other in others {
+        let runs = vec![failed.clone(), other];
+
+        assert_eq!(reasons_of_runs(runs), [ItemRef::Run(1)]);
+    }
+}
+
+fn every_pr_state() -> Vec<Vec<Pr>> {
+    let waiting = |n| linked(n, vec![review(lena(), 3)]);
+    let unreviewed = |n| linked(n, Vec::new());
+    let states: [fn(u32) -> Pr; 4] = [approved, changes_requested, merged, |n| draft(approved(n))];
+    let mut all = vec![Vec::new()];
+    let singles = states.iter().map(|state| state(1)).chain([
+        waiting(1),
+        unreviewed(1),
+        draft(unreviewed(1)),
+    ]);
+    for first in singles {
+        all.push(vec![first.clone()]);
+        for second in states.iter().map(|state| state(2)).chain([waiting(2)]) {
+            all.push(vec![first.clone(), second]);
+        }
+    }
+    all
+}
+
+#[test]
+fn a_started_story_of_mine_is_in_exactly_one_group() {
+    let sessions = [
+        None,
+        Some(SessionState::Working),
+        Some(SessionState::Asking("Which?".into())),
+        Some(SessionState::Finished),
+        Some(SessionState::Failed("no access".into())),
+        Some(SessionState::Stalled),
+    ];
+    let columns = ["In Progress", "Review", "Done"];
+
+    for state in &sessions {
+        for prs in every_pr_state() {
+            for column in columns {
+                let list = work_list(&Snapshot {
+                    columns: ["To Do", "In Progress", "Review", "Done"]
+                        .map(String::from)
+                        .into(),
+                    stories: vec![Story {
+                        column: column.into(),
+                        ..story("PAY-1")
+                    }],
+                    sessions: state
+                        .iter()
+                        .map(|x| session("PAY-1", x.clone(), 5))
+                        .collect(),
+                    prs: prs.clone(),
+                    ..snapshot()
+                });
+
+                if column != "Done" && *state == Some(SessionState::Working) {
+                    assert_eq!(list.agents_working.len(), 1, "{column} {prs:?}");
+                }
+                let groups = [list.needs_you, list.agents_working, list.waiting, list.todo];
+                let found: Vec<ItemRef> = groups.into_iter().flatten().map(|i| i.item).collect();
+                let expected = if column == "Done" {
+                    vec![]
+                } else {
+                    vec![pay_1()]
+                };
+                assert_eq!(found, expected, "{state:?} {column} {prs:?}");
+            }
+        }
+    }
+}

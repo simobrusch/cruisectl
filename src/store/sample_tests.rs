@@ -1,0 +1,134 @@
+//! Guards the format of the saved rows between versions.
+//!
+//! There is one sample for each version of the database, with the rows that it
+//! wrote. Rows may be added to a sample, but never changed.
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::domain::samples::*;
+use crate::domain::*;
+
+const SAMPLES: [&str; 1] = [include_str!("sample_v1.json")];
+
+const WHAT_TO_DO: &str = "Rows from an earlier version can no longer be read. \
+    Give a new field #[serde(default)], and keep the names of old fields and \
+    variants. If that is not possible for a type in the cache, add a migration \
+    with DELETE FROM cache to src/store/mod.rs. The action log is never emptied, \
+    so its types must always read old rows.";
+
+const NO_SAMPLE: &str = "Each version of the database needs a sample. Save this \
+    as src/store/sample_v{}.json and add it to SAMPLES:";
+
+fn board() -> Meta {
+    Meta {
+        columns: vec!["To Do".into(), "Done".into()],
+        me: alex(),
+        synced_at: Some(at(7)),
+    }
+}
+
+/// A sample of the rows that this version writes.
+fn current() -> Value {
+    json!({
+        "story": stories(),
+        "pr": [pr()],
+        "run": [run()],
+        "session": sessions(),
+        "sprint": [sprint()],
+        "meta": [board()],
+        "action_log": log(),
+    })
+}
+
+/// A database of this version with the rows of its sample.
+fn database(path: &Path, version: usize, sample: &Value) {
+    let store = Store::open_with(path, &MIGRATIONS[..version]).expect("open");
+    for (kind, rows) in sample.as_object().expect("an object") {
+        for (number, row) in rows.as_array().expect("rows").iter().enumerate() {
+            let json = row.to_string();
+            let id = match kind.as_str() {
+                "meta" => "board".to_string(),
+                _ => number.to_string(),
+            };
+            let inserted = match kind.as_str() {
+                "action_log" => {
+                    let sql = "INSERT INTO action_log (entry) VALUES (?1)";
+                    store.conn.execute(sql, [json])
+                }
+                _ => {
+                    let sql = "INSERT INTO cache (kind, id, json) VALUES (?1, ?2, ?3)";
+                    store.conn.execute(sql, [kind, &id, &json])
+                }
+            };
+            inserted.expect("insert");
+        }
+    }
+}
+
+/// A migration may have emptied the cache, which is only a copy.
+fn assert_reads<T: Cached + PartialEq>(store: &Store, expected: &[T]) {
+    let loaded = store.load::<T>().expect("load");
+    let is_right = loaded.items.is_empty() || loaded.items == expected;
+    assert!(
+        loaded.problems.is_empty() && is_right,
+        "{}: {WHAT_TO_DO}",
+        T::KIND
+    );
+}
+
+#[test]
+fn rows_of_every_version_can_be_read() {
+    for (index, sample) in SAMPLES.iter().enumerate() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("data.db");
+        let sample = serde_json::from_str(sample).expect("JSON");
+        database(&path, index + 1, &sample);
+
+        let store = Store::open(&path).expect("upgrade");
+
+        assert_reads(&store, &stories());
+        assert_reads(&store, &[pr()]);
+        assert_reads(&store, &[run()]);
+        assert_reads(&store, &sessions());
+        assert_reads(&store, &[sprint()]);
+        let meta = store.load_meta().expect(WHAT_TO_DO);
+        assert!(meta.is_none_or(|meta| meta == board()), "{WHAT_TO_DO}");
+        let mut entries = store.recent_log(100).expect("log").items;
+        entries.reverse();
+        assert!(entries == log(), "action log: {WHAT_TO_DO}");
+    }
+}
+
+#[test]
+fn every_version_has_a_sample() {
+    let text = serde_json::to_string_pretty(&current()).expect("JSON");
+    let version = MIGRATIONS.len().to_string();
+    let advice = NO_SAMPLE.replace("{}", &version);
+
+    assert_eq!(SAMPLES.len(), MIGRATIONS.len(), "{advice}\n{text}");
+}
+
+#[test]
+fn an_entry_of_an_unknown_actor_stays_in_the_log() {
+    let (_dir, store) = tests::temp_store();
+    for actor in [
+        json!("Robot"),
+        json!({"Robot": {"name": "r2"}}),
+        json!(null),
+    ] {
+        let mut row = json!(log()[0]);
+        row["actor"] = actor;
+        let sql = "INSERT INTO action_log (entry) VALUES (?1)";
+        store.conn.execute(sql, [row.to_string()]).expect("insert");
+    }
+
+    let loaded = store.recent_log(10).expect("log");
+
+    let unknown = LogEntry {
+        actor: Actor::Agent("Unknown".into()),
+        ..log()[0].clone()
+    };
+    assert_eq!(loaded.items, vec![unknown; 3]);
+    assert!(loaded.problems.is_empty());
+}
