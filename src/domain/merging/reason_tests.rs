@@ -155,6 +155,25 @@ fn a_required_check_that_failed_and_was_skipped_later_leaves_a_doubt() {
 }
 
 #[test]
+fn a_required_check_that_was_cancelled_and_skipped_later_has_to_start_again() {
+    let skipped = Check {
+        run: Some(2),
+        ..check("build", CheckState::Skipped)
+    };
+    let f = MergeFacts {
+        checks: vec![check("build", CheckState::Cancelled), skipped],
+        ..blocked()
+    };
+
+    let check = "build".into();
+    let expected = MergeState::Blocked {
+        by: vec![MergeBlock::UnknownReason],
+        gaps: vec![Gap::CancelledThenSkipped { check, run: 1 }],
+    };
+    assert_eq!(merge_state(&f), expected);
+}
+
+#[test]
 fn a_required_check_that_failed_in_an_older_push_explains_a_block() {
     let after_push = |run, state| Check {
         run: Some(run),
@@ -257,5 +276,22 @@ fn a_block_names_what_may_be_missing_in_its_reasons() {
             gaps: vec![gap],
         };
         assert_eq!(merge_state(&f), expected);
+    }
+}
+
+#[test]
+fn an_optional_check_that_was_skipped_later_explains_nothing() {
+    let skipped = Check {
+        run: Some(2),
+        ..check("docs", CheckState::Skipped)
+    };
+    for old in [CheckState::Failed, CheckState::Cancelled] {
+        let f = MergeFacts {
+            checks: vec![check("docs", old), skipped.clone()],
+            required: Vec::new(),
+            ..blocked()
+        };
+        let expected = blocked_by(vec![MergeBlock::UnknownReason]);
+        assert_eq!(merge_state(&f), expected, "{old:?}");
     }
 }

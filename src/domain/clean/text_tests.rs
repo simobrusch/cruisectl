@@ -102,6 +102,12 @@ fn later_gaps_with_texts() -> Vec<(Gap, NextStep, &'static str)> {
              Look at the pull request on GitHub.",
         ),
         (
+            CancelledThenSkipped { check: x(), run: 7 },
+            LookAgain,
+            "The check \"x\" was cancelled in run 7, and newer attempts skipped it. \
+             Start run 7 again.",
+        ),
+        (
             CheckStale(x()),
             LookAgain,
             "GitHub stopped waiting for the check \"x\". Start it again.",

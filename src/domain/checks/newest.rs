@@ -20,6 +20,8 @@ pub(in crate::domain) struct Weighed {
     pub counted: Vec<Check>,
     /// Failures that a newer attempt skipped or may have left out.
     pub maybe_replaced: Vec<Check>,
+    /// Cancelled ones that every newer attempt only skipped.
+    pub skipped_later: Vec<Check>,
     /// Failures with a newer run that can't replace theirs.
     pub only_by_rerun: Vec<Check>,
 }
@@ -27,9 +29,25 @@ pub(in crate::domain) struct Weighed {
 impl Weighed {
     /// In a fixed order.
     pub fn all(&self) -> Vec<Check> {
-        let mut all = [&self.counted[..], &self.maybe_replaced, &self.only_by_rerun].concat();
+        let mut all = [
+            &self.counted[..],
+            &self.maybe_replaced,
+            &self.skipped_later,
+            &self.only_by_rerun,
+        ]
+        .concat();
         all.sort();
         all
+    }
+
+    pub fn only(&self, matters: impl Fn(&Check) -> bool) -> Self {
+        let pick = |checks: &[Check]| checks.iter().filter(|c| matters(c)).cloned().collect();
+        Self {
+            counted: pick(&self.counted),
+            maybe_replaced: pick(&self.maybe_replaced),
+            skipped_later: pick(&self.skipped_later),
+            only_by_rerun: pick(&self.only_by_rerun),
+        }
     }
 }
 
@@ -37,6 +55,7 @@ impl Weighed {
 enum Fate {
     Counts,
     MaybeReplaced,
+    SkippedLater,
     OnlyByRerun,
     Replaced,
 }
@@ -71,6 +90,7 @@ pub(in crate::domain) fn weigh(checks: Vec<Check>) -> Weighed {
     Weighed {
         counted: with(Fate::Counts),
         maybe_replaced: with(Fate::MaybeReplaced),
+        skipped_later: with(Fate::SkippedLater),
         only_by_rerun: with(Fate::OnlyByRerun),
     }
 }
@@ -131,6 +151,8 @@ fn fate(check: &Check, sources: &BTreeMap<Source, Attempts>) -> Fate {
     let has_passed = !newer.is_empty() && passed_in_other_run(attempts, age, old, &newer);
     if is_covered && is_same_job || has_passed {
         Fate::Replaced
+    } else if was_only_skipped(check, &newer) {
+        Fate::SkippedLater
     } else if has_failed && !newer.is_empty() {
         Fate::MaybeReplaced
     } else if has_failed && has_other_run(attempts, age, old) {
@@ -138,6 +160,14 @@ fn fate(check: &Check, sources: &BTreeMap<Source, Attempts>) -> Fate {
     } else {
         Fate::Counts
     }
+}
+
+/// Whether starting the cancelled run again can tell how the job ends.
+fn was_only_skipped(check: &Check, newer: &[&[&Check]]) -> bool {
+    let is_skipped = |check: &&Check| check.state.outcome() == Outcome::NothingToDo;
+    check.state == CheckState::Cancelled
+        && !newer.is_empty()
+        && newer.iter().copied().flatten().all(is_skipped)
 }
 
 /// Whether a job was cancelled and only skipped later, but passed in another run.

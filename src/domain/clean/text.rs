@@ -49,6 +49,11 @@ impl fmt::Display for Gap {
                 "The check {} didn't pass, and a newer attempt may have left it out. Look at both.",
                 quoted(name)
             ),
+            Self::CancelledThenSkipped { check, run } => format!(
+                "The check {} was cancelled in run {run}, and newer attempts skipped it. \
+                 Start run {run} again.",
+                quoted(check)
+            ),
             Self::RequiredAppUnknown(name) => format!(
                 "It's unknown which app reports the required check {}. Look at it on GitHub.",
                 quoted(name)

@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::checks::{Outcome, Presence, Weighed, has_read_all, in_order, weigh};
+use super::clean::maybe_replaced;
 use super::{Check, Gap, Need, Required};
 
 /// What GitHub and the rules of the repo say about a merge.
@@ -278,8 +279,7 @@ fn gaps_in_reasons(f: &MergeFacts, checks: &Weighed) -> Vec<Gap> {
             Need::Required | Need::Optional | Need::Unknown => None,
         }
     });
-    let maybe = checks.maybe_replaced.iter();
-    let maybe = maybe.filter(|check| need(f, check) != Need::Optional);
+    let maybe = maybe_replaced(&checks.only(|check| need(f, check) != Need::Optional));
     let all = checks.all();
     let app_unknown = |required: &&Required| required.presence(&all) == Presence::AppUnknown;
     let of_apps = f.required.iter().filter(app_unknown);
@@ -287,7 +287,7 @@ fn gaps_in_reasons(f: &MergeFacts, checks: &Weighed) -> Vec<Gap> {
     given
         .cloned()
         .chain(of_checks)
-        .chain(maybe.map(|check| Gap::MaybeReplaced(check.name.clone())))
+        .chain(maybe)
         .chain(of_apps.map(|required| Gap::RequiredAppUnknown(required.name.clone())))
         .chain(review)
         .collect()
@@ -314,6 +314,7 @@ fn bearing(gap: &Gap) -> Bearing {
         Gap::ChecksNotReadable
         | Gap::MoreThanWeRead(_)
         | Gap::MaybeReplaced(_)
+        | Gap::CancelledThenSkipped { .. }
         | Gap::RequiredUnknown
         | Gap::RequiredMissing(_)
         | Gap::RequiredAppUnknown(_)

@@ -8,6 +8,7 @@ use super::checks::{Outcome, Presence, Weighed, has_read_all, in_order, weigh};
 use super::{Check, CheckState, Need, Required, Sha};
 use crate::clean::clean;
 
+pub(super) use runs::maybe_replaced;
 use runs::runs_to_explain;
 
 /// What is known about the newest commit of a pull request. Every fact has to be
@@ -146,6 +147,12 @@ pub enum Gap {
     QueueUnknown,
     /// GitHub says something about merging that cruisectl doesn't know.
     MergeStateUnclear,
+    /// A check that was cancelled in this run, and that every newer attempt only
+    /// skipped. Starting the run again shows how it ends.
+    CancelledThenSkipped {
+        check: String,
+        run: u64,
+    },
     /// GitHub stopped waiting for the result.
     CheckStale(String),
     StillRunning(String),
@@ -156,7 +163,7 @@ pub enum Gap {
 
 pub fn cleanliness(e: &Evidence) -> Cleanliness {
     let checks = weigh(e.checks.clone());
-    let runs = weigh(runs_to_explain(e, &checks));
+    let runs = runs_to_explain(e, &checks);
     let flaws = in_order(flaws(e, &checks, &runs));
     let gaps = in_order(gaps(e, &checks, &runs));
     if !flaws.is_empty() {
@@ -276,9 +283,7 @@ fn unproven(checks: &Weighed) -> Vec<Gap> {
             Outcome::Passed | Outcome::NothingToDo | Outcome::Failed => None,
         }
     });
-    let maybe = checks.maybe_replaced.iter();
-    let maybe = maybe.map(|check| Gap::MaybeReplaced(check.name.clone()));
-    of_state.chain(maybe).collect()
+    of_state.chain(maybe_replaced(checks)).collect()
 }
 
 fn gaps_of_required(required: &[Required], checks: &[Check], known: &[Gap]) -> Vec<Gap> {
@@ -306,6 +311,7 @@ impl Gap {
             Self::SourceFailed(_)
             | Self::RequiredMissing(_)
             | Self::NoCheckRan
+            | Self::CancelledThenSkipped { .. }
             | Self::CheckStale(_) => NextStep::LookAgain,
             Self::ChecksNotReadable
             | Self::MoreThanWeRead(_)

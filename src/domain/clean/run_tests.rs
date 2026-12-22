@@ -176,6 +176,24 @@ fn a_run_adds_no_flaw_to_that_of_its_own_check() {
     assert_eq!(cleanliness(&e), not_clean(Flaw::CheckFailed("lint".into())));
 }
 
+/// Or the loop would start the cancelled run again for nothing.
+#[test]
+fn a_replaced_run_is_not_named_beside_the_failure_of_the_newer_one() {
+    use CheckState::*;
+    let in_run = |run, name: &str, state| Check {
+        run: Some(run),
+        ..check(name, state)
+    };
+    for old in [Cancelled, Failed, StartupFailure] {
+        let e = Evidence {
+            runs: Some(vec![in_run(1, "ci", old), in_run(2, "ci", Failed)]),
+            ..with_check(in_run(2, "lint", Failed))
+        };
+        let expected = not_clean(Flaw::CheckFailed("lint".into()));
+        assert_eq!(cleanliness(&e), expected, "{old:?}");
+    }
+}
+
 #[test]
 fn a_passed_run_is_no_check_that_ran() {
     let e = Evidence {
@@ -268,7 +286,16 @@ fn same_named_jobs_that_trade_places_are_never_clean() {
             if new.iter().any(|state| is_failed(*state)) {
                 assert!(matches!(answer, Cleanliness::NotClean { .. }), "{e:?}");
             } else if has_failed && has_skipped {
-                assert_eq!(answer, unknown(Gap::MaybeReplaced("lint".into())));
+                let has_run = new.contains(&Passed);
+                let is_for_person = old.contains(&Failed) || has_run;
+                let again = Gap::CancelledThenSkipped {
+                    check: "lint".into(),
+                    run: 1,
+                };
+                let again = (old.contains(&Cancelled) && !has_run).then_some(again);
+                let maybe = is_for_person.then(|| Gap::MaybeReplaced("lint".into()));
+                let gaps = maybe.into_iter().chain(again).collect();
+                assert_eq!(answer, Cleanliness::Unknown(gaps), "{e:?}");
             } else {
                 assert_eq!(answer, clean(), "{e:?}");
             }
