@@ -14,7 +14,9 @@ use uuid::Uuid;
 use super::Server;
 use super::details::{Asking, write_details};
 use super::fit::write_snapshot;
+use super::looking::Looking;
 use crate::domain::{Action, JiraAccount, Snapshot};
+use crate::engine::sessions::Desk;
 use crate::engine::sync::Feed;
 use crate::protocol::{FrameError, PROTOCOL, ToEngine, ToUi, read_frame, write_frame};
 
@@ -88,10 +90,12 @@ impl Server {
         // A place for one answer is enough: only the last one counts.
         let (answers, mut told) = mpsc::channel(1);
         let asking = Asking::new(self.engine.clone(), answers);
-        let mut listening = pin!(self.listen(reader, presence.client, outcomes, asking));
+        let desk = Desk::default();
+        let looking = Looking::new(self.engine.clone(), presence.client, desk.clone());
+        let mut listening = pin!(self.listen(reader, presence.client, outcomes, asking, looking));
         let reported = tokio::select! {
             result = &mut listening => return result,
-            result = self.report(writer, &mut queue, &mut told) => result,
+            result = self.report(writer, &mut queue, &mut told, &desk) => result,
         };
         if reported.is_err() {
             // A client that takes nothing may still ask to stop.
@@ -130,6 +134,7 @@ impl Server {
         client: Uuid,
         outcomes: mpsc::Sender<ToUi>,
         mut asking: Asking,
+        mut looking: Looking,
     ) -> Result<(), ConnectionError> {
         loop {
             let message = tokio::select! {
@@ -168,7 +173,7 @@ impl Server {
                     self.logged_in(Feed::Jira);
                 }
                 Some(ToEngine::Shutdown) => self.stop.cancel(),
-                Some(ToEngine::Hello { .. }) => return Err(ConnectionError::Unexpected),
+                Some(message) => looking.take(message, &outcomes, &self.actions).await?,
                 None => return Ok(()),
             }
         }
@@ -197,14 +202,16 @@ impl Server {
         }
     }
 
-    /// Sends snapshots, ages and outcomes. A slow client gets every outcome but only
-    /// the newest snapshot. After a stop it goes on until all outcomes are sent
-    /// and no more changes come, and ends with `Bye`.
+    /// Sends snapshots, ages and outcomes, and when there are none, what happens in
+    /// the terminals. A slow client gets every outcome but only the newest snapshot
+    /// and view. After a stop it goes on until all outcomes are sent and no more
+    /// changes come, and ends with `Bye`.
     async fn report(
         &self,
         mut writer: impl AsyncWrite + Unpin,
         queue: &mut mpsc::Receiver<ToUi>,
         told: &mut mpsc::Receiver<ToUi>,
+        desk: &Desk,
     ) -> Result<(), ConnectionError> {
         let mut updates = self.engine.subscribe();
         let mut ages = self.engine.subscribe_ages();
@@ -233,6 +240,7 @@ impl Server {
                     None
                 }
                 () = self.farewell.cancelled(), if !more_outcomes => break,
+                news = desk.next() => Some(news),
             };
             // Nobody should hear of an outcome before seeing it.
             if updates.has_changed().unwrap_or(false) {
@@ -248,6 +256,10 @@ impl Server {
             if let Some(outcome) = outcome {
                 write_frame(&mut writer, &outcome).await?;
             }
+        }
+        // All programs have ended by now, so this is not much.
+        while let Some(news) = desk.take() {
+            write_frame(&mut writer, &news).await?;
         }
         Ok(write_frame(&mut writer, &ToUi::Bye).await?)
     }

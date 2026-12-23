@@ -25,7 +25,7 @@ async fn a_sync_fills_the_snapshot() {
     assert_eq!(now.sessions.len(), 3);
     assert!(now.synced_at.is_some());
     assert!(now.problems.is_empty());
-    assert_eq!(t.engine.busy_sessions(), 2);
+    assert_eq!(t.engine.busy_sessions(), 0, "its agents are made up");
 }
 
 #[tokio::test(start_paused = true)]

@@ -47,12 +47,15 @@ pub(in crate::demo) fn sessions(now: Timestamp) -> Vec<Session> {
     let session = |number: u32, agent: &str, state, minutes, output: &str| Session {
         // A fixed id, so the demo is the same every time.
         id: Uuid::from_u128(number.into()),
+        account: None,
         story: key(number),
         repo: REPO.into(),
         agent: agent.into(),
         state,
         since: ago(now, minutes),
         output: output.into(),
+        notes: Vec::new(),
+        can_resume: false,
     };
     vec![
         session(151, "claude", SessionState::Working, 12, RATE_LIMIT),

@@ -55,6 +55,7 @@ pub fn snapshot() -> Snapshot {
         prs: github.prs,
         runs: github.runs,
         sessions: wait(ports.agents.sessions()).expect("demo agents answer"),
+        shells: Vec::new(),
         pending: Vec::new(),
         putting_back: Vec::new(),
         log: Vec::new(),

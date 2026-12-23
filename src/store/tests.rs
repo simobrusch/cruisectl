@@ -107,12 +107,15 @@ fn run() -> Run {
 fn session() -> Session {
     Session {
         id: Uuid::new_v4(),
+        account: None,
         story: StoryKey("PAY-1".into()),
         repo: "shop/pay".into(),
         agent: "claude".into(),
-        state: SessionState::Asking("Which form?".into()),
+        state: SessionState::Waiting(Why::asks("Which form?")),
         since: at(3),
         output: String::new(),
+        notes: Vec::new(),
+        can_resume: false,
     }
 }
 

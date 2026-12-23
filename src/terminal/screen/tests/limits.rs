@@ -165,6 +165,34 @@ fn very_wide_lines_are_kept_only_up_to_a_limit() {
 }
 
 #[test]
+fn a_smaller_budget_takes_the_oldest_lines() {
+    let budget = 100 * 1024;
+    let lines: String = (1..=1_000).map(|n| format!("{n}\r\n")).collect();
+    let mut screen = Screen::new(size(100, 4), 10_000);
+    screen.feed(lines.as_bytes());
+    let mut hidden = Screen::new(size(100, 4), 10_000);
+    hidden.feed(lines.as_bytes());
+    hidden.feed(b"\x1b[?1049h");
+
+    screen.set_history_budget(budget);
+    hidden.set_history_budget(budget);
+    hidden.feed(b"\x1b[?1049l");
+
+    for screen in [&mut screen, &mut hidden] {
+        let kept = screen.history_len();
+        assert!((20..=budget / 2_400).contains(&kept), "{kept}");
+        assert_eq!(screen.history(0, 1).rows[0].text(), "997");
+        screen.feed(lines.as_bytes());
+        assert!(screen.history_len() <= budget / 2_400);
+    }
+
+    // With more room again, more lines stay.
+    screen.set_history_budget(100 * budget);
+    screen.feed(lines.as_bytes());
+    assert!(screen.history_len() > 900, "{}", screen.history_len());
+}
+
+#[test]
 fn the_largest_window_loses_colors_but_no_text() {
     let largest = size(500, 200);
     let mut screen = Screen::new(largest, 0);

@@ -6,6 +6,7 @@ use std::mem;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use rustix::process::Signal;
 use tokio::runtime::Builder;
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -112,8 +113,12 @@ async fn serve(paths: &Paths, lock: &Lock, ports: Ports, demo: bool) -> Result<(
         delete_database(&paths.database)?;
     }
     let store = Store::open(&paths.database)?;
-    let server = Server::new(Engine::new(ports, store, demo));
+    let engine = Engine::new(ports, store, demo);
+    let server = Server::new(engine.clone());
     let mut socket = Socket::open(paths, lock).map_err(file_error(&paths.runtime_dir))?;
+    if demo && let Some(folder) = paths.database.parent() {
+        engine.start_demo(folder).await;
+    }
     tokio::select! {
         () = server.run(&mut socket, demo) => {}
         name = end_signal => tracing::info!("got {name}"),
@@ -165,15 +170,25 @@ fn remove_if_there(path: &Path) -> io::Result<()> {
 
 /// Waits for a signal that asks the engine to end, and returns its name. From
 /// now on, closing the terminal does not end the process.
+///
+/// A program inherits which signals are ignored, but none that is handled. So
+/// all that a terminal sends are handled before the first session starts, or
+/// Ctrl+\ and Ctrl+Z could do nothing in it.
 fn end_signal() -> io::Result<impl Future<Output = &'static str>> {
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut quit = signal(SignalKind::quit())?;
     let mut hangup = signal(SignalKind::hangup())?;
+    for other in [Signal::TSTP, Signal::TTIN, Signal::TTOU] {
+        // It stays handled when this goes.
+        drop(signal(SignalKind::from_raw(other.as_raw()))?);
+    }
     Ok(async move {
         loop {
             tokio::select! {
                 _ = terminate.recv() => return "SIGTERM",
                 _ = interrupt.recv() => return "SIGINT",
+                _ = quit.recv() => return "SIGQUIT",
                 _ = hangup.recv() => tracing::info!("the terminal was closed; going on"),
             }
         }

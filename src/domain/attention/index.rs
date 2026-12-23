@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Deref;
 
 use super::newest_sessions;
-use crate::domain::{Pr, RunIndex, SessionState, Snapshot, Story, StoryKey};
+use crate::domain::{Pr, RunIndex, Snapshot, Story, StoryKey};
 
 #[expect(
     clippy::struct_field_names,
@@ -28,7 +28,7 @@ impl<'a> Index<'a> {
                 prs.entry(key).or_default().push(pr);
             }
         }
-        let working = newest_sessions(snapshot).filter(|x| x.state == SessionState::Working);
+        let working = newest_sessions(snapshot).filter(|x| x.state.is_active());
         // Should a key come twice, its first story wins.
         let stories = snapshot.stories.iter().rev().map(|x| (&x.key, x));
         Self {

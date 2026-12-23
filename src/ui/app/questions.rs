@@ -34,8 +34,8 @@ pub(super) enum Answer {
     /// Send this action again, confirmed.
     Act(u64, Action),
     /// This many working agents stop with the engine, as the question says.
-    Shutdown(usize),
-    Restart(usize),
+    Shutdown(Running),
+    Restart(Running),
 }
 
 #[derive(Debug)]
@@ -82,14 +82,14 @@ impl Question {
         }
     }
 
-    pub fn shutdown(busy: usize) -> Self {
-        let mut paragraphs = will_stop(busy);
+    pub fn shutdown(running: Running) -> Self {
+        let mut paragraphs = running.will_end();
         paragraphs.push("Stop the engine?".into());
-        Self::new(paragraphs, Answer::Shutdown(busy))
+        Self::new(paragraphs, Answer::Shutdown(running))
     }
 
     /// For an engine of another version, or with another protocol.
-    pub fn restart(engine: &str, busy: usize) -> Self {
+    pub fn restart(engine: &str, running: Running) -> Self {
         let mine = env!("CARGO_PKG_VERSION");
         let difference = if engine == mine {
             format!("The engine is another build of {mine}.")
@@ -98,11 +98,11 @@ impl Question {
             format!("The engine is version {engine}, but this is {mine}.")
         };
         let mut paragraphs = vec![difference];
-        paragraphs.extend(will_stop(busy));
+        paragraphs.extend(running.will_end());
         paragraphs.push("Restart it?".into());
         Self {
             after_no: Some("Kept the engine. To restart it later, stop it with :shutdown."),
-            ..Self::new(paragraphs, Answer::Restart(busy))
+            ..Self::new(paragraphs, Answer::Restart(running))
         }
     }
 
@@ -242,11 +242,45 @@ pub(super) fn draw_box(
     inside
 }
 
-fn will_stop(busy: usize) -> Vec<String> {
-    match busy {
-        0 => Vec::new(),
-        1 => vec!["1 agent is working and will stop.".into()],
-        _ => vec![format!("{busy} agents are working and will stop.")],
+/// What ends with the engine.
+#[derive(Debug, Clone)]
+pub(super) enum Running {
+    /// All that an engine tells before its first snapshot.
+    Count(usize),
+    Names(Vec<String>),
+}
+
+impl Running {
+    pub fn is_empty(&self) -> bool {
+        self.count() == 0
+    }
+
+    fn count(&self) -> usize {
+        match self {
+            Self::Count(count) => *count,
+            Self::Names(names) => names.len(),
+        }
+    }
+
+    /// Whether something runs that is not among the others.
+    pub fn has_more_than(&self, others: &Self) -> bool {
+        let is_new = match (self, others) {
+            (Self::Names(names), Self::Names(others)) => names.iter().any(|x| !others.contains(x)),
+            _ => false,
+        };
+        is_new || self.count() > others.count()
+    }
+
+    fn will_end(&self) -> Vec<String> {
+        let names = match self {
+            Self::Count(_) => String::new(),
+            Self::Names(names) => format!(": {}", clean(&names.join(", "))),
+        };
+        match self.count() {
+            0 => Vec::new(),
+            1 => vec![format!("1 session is running and will end{names}.")],
+            many => vec![format!("{many} sessions are running and will end{names}.")],
+        }
     }
 }
 

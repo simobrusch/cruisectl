@@ -1,17 +1,19 @@
 //! The ports of the demo: the made-up sprint, kept in memory.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use jiff::Timestamp;
 
+use super::agents::agents;
 use super::data;
 use crate::domain::{
     Choice, FieldAsk, Session, Spot, Status, Story, StoryDetails, StoryKey, ranked,
 };
 use crate::ports::{
-    Agents, Ask, Fetched, GitHub, GitHubData, Jira, JiraData, Moving, Place, PortError, Ports,
-    RankMove, Refusal, SprintMove, StatusMove, Unplanned,
+    Agents, Ask, DemoAgent, Fetched, GitHub, GitHubData, Jira, JiraData, Moving, Place, PortError,
+    Ports, RankMove, Refusal, SprintMove, StatusMove, Unplanned,
 };
 
 /// The story that the demo never lets into the last column, to show a refusal.
@@ -91,6 +93,10 @@ impl GitHub for Demo {
 impl Agents for Demo {
     async fn sessions(&self) -> Result<Vec<Session>, PortError> {
         Ok(self.sessions.clone())
+    }
+
+    fn of_demo(&self, folder: &Path) -> Vec<DemoAgent> {
+        agents(&self.sessions, folder)
     }
 }
 

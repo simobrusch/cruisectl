@@ -61,6 +61,13 @@ pub fn session_in(s: &mut Snapshot, number: u32) -> &mut Session {
     session.expect("a known session")
 }
 
+pub fn waiting(wants: Wants) -> SessionState {
+    SessionState::Waiting(Why {
+        wants,
+        text: String::new(),
+    })
+}
+
 /// A second, older pull request for PAY-142.
 pub fn two_prs() -> Snapshot {
     with(|s| {

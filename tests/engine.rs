@@ -2,6 +2,8 @@
 
 #[path = "engine/finding.rs"]
 mod finding;
+#[path = "engine/keys.rs"]
+mod keys;
 #[path = "engine/too_large.rs"]
 mod too_large;
 #[path = "engine/world.rs"]
@@ -239,7 +241,7 @@ async fn it_works_in_the_data_folder() {
 
 #[tokio::test]
 async fn signals_stop_it_cleanly() {
-    for signal in [Signal::TERM, Signal::INT] {
+    for signal in [Signal::TERM, Signal::INT, Signal::QUIT] {
         let world = World::demo();
         let mut client = world.connect().await;
 

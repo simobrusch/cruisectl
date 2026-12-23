@@ -121,9 +121,13 @@ impl<'a> Facts<'a> {
     fn working_agent(&self, key: &StoryKey) -> Option<String> {
         let sessions = self.snapshot.sessions.iter();
         let newest = sessions
-            .filter(|session| session.story == *key)
+            .filter(|x| x.story == *key && self.snapshot.is_of_site(x))
             .max_by_key(|session| session.since)?;
-        (newest.state == SessionState::Working).then(|| format!("{} works", newest.agent))
+        match newest.state {
+            SessionState::Working => Some(format!("{} works", newest.agent)),
+            SessionState::Running { .. } => Some(format!("{} runs", newest.agent)),
+            _ => None,
+        }
     }
 
     fn waiting_for(&self, key: &StoryKey) -> Option<String> {

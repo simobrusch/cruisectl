@@ -144,7 +144,7 @@ fn of_a_copy_only_the_board_can_go() {
 
     assert!(!files_hold(dir.path(), TITLE));
     assert!(!suffixed(&path, ".before-v2").exists(), "it helps nobody");
-    let copy = suffixed(&path, ".before-v4");
+    let copy = suffixed(&path, ".before-v5");
     let old = Store::open_with(&copy, &MIGRATIONS[..3]).expect("open the copy");
     assert_eq!(old.recent_log(9).expect("log").items, [entry("moved")]);
 }
@@ -154,6 +154,7 @@ fn of_a_copy_only_the_board_can_go() {
 fn every_later_migration_keeps_the_account() {
     for sql in &MIGRATIONS[4..] {
         let empties = sql.contains("DELETE FROM cache");
-        assert!(!empties || sql.contains("kind <> 'account'"), "{sql}");
+        let keeps = ["kind <> 'account'", "kind = 'session'"];
+        assert!(!empties || keeps.iter().any(|x| sql.contains(x)), "{sql}");
     }
 }

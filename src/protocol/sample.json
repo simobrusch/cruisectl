@@ -1,5 +1,5 @@
 {
-  "protocol": 7,
+  "protocol": 8,
   "to_engine": [
     [
       {
@@ -101,7 +101,120 @@
     },
     "Sync",
     "LoginChanged",
-    "LoggedOut"
+    "LoggedOut",
+    [
+      {
+        "StartShell": {
+          "ask": 1,
+          "folder": "/home/alex/pay",
+          "size": {
+            "columns": 40,
+            "rows": 4
+          }
+        }
+      },
+      {
+        "StopSession": {
+          "session": "00000000-0000-0000-0000-000000000002"
+        }
+      },
+      {
+        "Open": {
+          "session": "00000000-0000-0000-0000-000000000002",
+          "size": {
+            "columns": 40,
+            "rows": 4
+          }
+        }
+      },
+      {
+        "Close": {
+          "session": "00000000-0000-0000-0000-000000000002"
+        }
+      },
+      {
+        "Resize": {
+          "session": "00000000-0000-0000-0000-000000000002",
+          "size": {
+            "columns": 40,
+            "rows": 4
+          }
+        }
+      },
+      {
+        "History": {
+          "count": 200,
+          "from": 0,
+          "session": "00000000-0000-0000-0000-000000000002"
+        }
+      },
+      {
+        "Colors": {
+          "background": null,
+          "cursor": null,
+          "foreground": [
+            1,
+            2,
+            3
+          ],
+          "indexed": {
+            "1": [
+              4,
+              5,
+              6
+            ]
+          }
+        }
+      },
+      {
+        "Input": {
+          "input": {
+            "Key": {
+              "held": 0,
+              "keypad": false,
+              "name": "Enter",
+              "num_lock": false,
+              "press": "Down"
+            }
+          },
+          "session": "00000000-0000-0000-0000-000000000002"
+        }
+      },
+      {
+        "Input": {
+          "input": {
+            "Paste": {
+              "confirmed": true,
+              "text": "make"
+            }
+          },
+          "session": "00000000-0000-0000-0000-000000000002"
+        }
+      },
+      {
+        "Input": {
+          "input": {
+            "Mouse": {
+              "action": {
+                "Press": "Left"
+              },
+              "column": 3,
+              "held": 0,
+              "row": 2
+            }
+          },
+          "session": "00000000-0000-0000-0000-000000000002"
+        }
+      },
+      {
+        "Input": {
+          "input": {
+            "Focus": true
+          },
+          "session": "00000000-0000-0000-0000-000000000002"
+        }
+      }
+    ]
   ],
   "to_ui": [
     {
@@ -332,8 +445,61 @@
         ],
         "sessions": [
           {
+            "account": {
+              "board": 7,
+              "email": "alex@example.com",
+              "site": "example.atlassian.net"
+            },
             "agent": "claude",
+            "can_resume": true,
             "id": "00000000-0000-0000-0000-000000000001",
+            "notes": [
+              "It got no login."
+            ],
+            "output": "Done",
+            "repo": "shop/pay",
+            "since": "1970-01-01T00:00:05Z",
+            "state": {
+              "Running": {
+                "quiet_since": null
+              }
+            },
+            "story": "PAY-1"
+          },
+          {
+            "account": {
+              "board": 7,
+              "email": "alex@example.com",
+              "site": "example.atlassian.net"
+            },
+            "agent": "claude",
+            "can_resume": true,
+            "id": "00000000-0000-0000-0000-000000000001",
+            "notes": [
+              "It got no login."
+            ],
+            "output": "Done",
+            "repo": "shop/pay",
+            "since": "1970-01-01T00:00:05Z",
+            "state": {
+              "Running": {
+                "quiet_since": "1970-01-01T00:00:04Z"
+              }
+            },
+            "story": "PAY-1"
+          },
+          {
+            "account": {
+              "board": 7,
+              "email": "alex@example.com",
+              "site": "example.atlassian.net"
+            },
+            "agent": "claude",
+            "can_resume": true,
+            "id": "00000000-0000-0000-0000-000000000001",
+            "notes": [
+              "It got no login."
+            ],
             "output": "Done",
             "repo": "shop/pay",
             "since": "1970-01-01T00:00:05Z",
@@ -341,19 +507,17 @@
             "story": "PAY-1"
           },
           {
-            "agent": "claude",
-            "id": "00000000-0000-0000-0000-000000000001",
-            "output": "Done",
-            "repo": "shop/pay",
-            "since": "1970-01-01T00:00:05Z",
-            "state": {
-              "Asking": "Which one?"
+            "account": {
+              "board": 7,
+              "email": "alex@example.com",
+              "site": "example.atlassian.net"
             },
-            "story": "PAY-1"
-          },
-          {
             "agent": "claude",
+            "can_resume": true,
             "id": "00000000-0000-0000-0000-000000000001",
+            "notes": [
+              "It got no login."
+            ],
             "output": "Done",
             "repo": "shop/pay",
             "since": "1970-01-01T00:00:05Z",
@@ -361,8 +525,17 @@
             "story": "PAY-1"
           },
           {
+            "account": {
+              "board": 7,
+              "email": "alex@example.com",
+              "site": "example.atlassian.net"
+            },
             "agent": "claude",
+            "can_resume": true,
             "id": "00000000-0000-0000-0000-000000000001",
+            "notes": [
+              "It got no login."
+            ],
             "output": "Done",
             "repo": "shop/pay",
             "since": "1970-01-01T00:00:05Z",
@@ -372,13 +545,208 @@
             "story": "PAY-1"
           },
           {
+            "account": {
+              "board": 7,
+              "email": "alex@example.com",
+              "site": "example.atlassian.net"
+            },
             "agent": "claude",
+            "can_resume": true,
             "id": "00000000-0000-0000-0000-000000000001",
+            "notes": [
+              "It got no login."
+            ],
             "output": "Done",
             "repo": "shop/pay",
             "since": "1970-01-01T00:00:05Z",
             "state": "Stalled",
             "story": "PAY-1"
+          },
+          {
+            "account": {
+              "board": 7,
+              "email": "alex@example.com",
+              "site": "example.atlassian.net"
+            },
+            "agent": "claude",
+            "can_resume": true,
+            "id": "00000000-0000-0000-0000-000000000001",
+            "notes": [
+              "It got no login."
+            ],
+            "output": "Done",
+            "repo": "shop/pay",
+            "since": "1970-01-01T00:00:05Z",
+            "state": {
+              "Waiting": {
+                "text": "Which one?",
+                "wants": "Unknown"
+              }
+            },
+            "story": "PAY-1"
+          },
+          {
+            "account": {
+              "board": 7,
+              "email": "alex@example.com",
+              "site": "example.atlassian.net"
+            },
+            "agent": "claude",
+            "can_resume": true,
+            "id": "00000000-0000-0000-0000-000000000001",
+            "notes": [
+              "It got no login."
+            ],
+            "output": "Done",
+            "repo": "shop/pay",
+            "since": "1970-01-01T00:00:05Z",
+            "state": {
+              "Waiting": {
+                "text": "Which one?",
+                "wants": "Permission"
+              }
+            },
+            "story": "PAY-1"
+          },
+          {
+            "account": {
+              "board": 7,
+              "email": "alex@example.com",
+              "site": "example.atlassian.net"
+            },
+            "agent": "claude",
+            "can_resume": true,
+            "id": "00000000-0000-0000-0000-000000000001",
+            "notes": [
+              "It got no login."
+            ],
+            "output": "Done",
+            "repo": "shop/pay",
+            "since": "1970-01-01T00:00:05Z",
+            "state": {
+              "Waiting": {
+                "text": "Which one?",
+                "wants": "Answer"
+              }
+            },
+            "story": "PAY-1"
+          },
+          {
+            "account": {
+              "board": 7,
+              "email": "alex@example.com",
+              "site": "example.atlassian.net"
+            },
+            "agent": "claude",
+            "can_resume": true,
+            "id": "00000000-0000-0000-0000-000000000001",
+            "notes": [
+              "It got no login."
+            ],
+            "output": "Done",
+            "repo": "shop/pay",
+            "since": "1970-01-01T00:00:05Z",
+            "state": {
+              "Waiting": {
+                "text": "Which one?",
+                "wants": "Login"
+              }
+            },
+            "story": "PAY-1"
+          },
+          {
+            "account": {
+              "board": 7,
+              "email": "alex@example.com",
+              "site": "example.atlassian.net"
+            },
+            "agent": "claude",
+            "can_resume": true,
+            "id": "00000000-0000-0000-0000-000000000001",
+            "notes": [
+              "It got no login."
+            ],
+            "output": "Done",
+            "repo": "shop/pay",
+            "since": "1970-01-01T00:00:05Z",
+            "state": {
+              "Waiting": {
+                "text": "Which one?",
+                "wants": "Turn"
+              }
+            },
+            "story": "PAY-1"
+          },
+          {
+            "account": {
+              "board": 7,
+              "email": "alex@example.com",
+              "site": "example.atlassian.net"
+            },
+            "agent": "claude",
+            "can_resume": true,
+            "id": "00000000-0000-0000-0000-000000000001",
+            "notes": [
+              "It got no login."
+            ],
+            "output": "Done",
+            "repo": "shop/pay",
+            "since": "1970-01-01T00:00:05Z",
+            "state": {
+              "Ended": "Stopped"
+            },
+            "story": "PAY-1"
+          },
+          {
+            "account": {
+              "board": 7,
+              "email": "alex@example.com",
+              "site": "example.atlassian.net"
+            },
+            "agent": "claude",
+            "can_resume": true,
+            "id": "00000000-0000-0000-0000-000000000001",
+            "notes": [
+              "It got no login."
+            ],
+            "output": "Done",
+            "repo": "shop/pay",
+            "since": "1970-01-01T00:00:05Z",
+            "state": {
+              "Ended": "EngineStopped"
+            },
+            "story": "PAY-1"
+          },
+          {
+            "account": {
+              "board": 7,
+              "email": "alex@example.com",
+              "site": "example.atlassian.net"
+            },
+            "agent": "claude",
+            "can_resume": true,
+            "id": "00000000-0000-0000-0000-000000000001",
+            "notes": [
+              "It got no login."
+            ],
+            "output": "Done",
+            "repo": "shop/pay",
+            "since": "1970-01-01T00:00:05Z",
+            "state": {
+              "Ended": "EngineLost"
+            },
+            "story": "PAY-1"
+          }
+        ],
+        "shells": [
+          {
+            "folder": "/home/alex/pay",
+            "id": "00000000-0000-0000-0000-000000000002",
+            "notes": [
+              "Something still runs."
+            ],
+            "since": "1970-01-01T00:00:05Z",
+            "state": "Working"
           }
         ],
         "sprints": [
@@ -807,6 +1175,163 @@
           },
           "ask": 1,
           "key": "PAY-1"
+        }
+      }
+    ],
+    [
+      {
+        "Started": {
+          "ask": 1,
+          "session": {
+            "Ok": "00000000-0000-0000-0000-000000000002"
+          }
+        }
+      },
+      {
+        "Started": {
+          "ask": 1,
+          "session": {
+            "Err": "No."
+          }
+        }
+      },
+      {
+        "View": {
+          "changes": {
+            "cursor": {
+              "blinks": false,
+              "column": 8,
+              "row": 3,
+              "shape": "Block",
+              "visible": true
+            },
+            "links": [
+              [
+                0,
+                "https://example.com/"
+              ]
+            ],
+            "modes": {
+              "alternate_screen": false,
+              "application_cursor": false,
+              "application_keypad": false,
+              "focus": false,
+              "keyboard": 0,
+              "mouse": "None",
+              "mouse_format": "Bytes",
+              "new_line": false,
+              "paste_marks": false,
+              "wheel_as_arrows": true
+            },
+            "rows": [
+              [
+                3,
+                {
+                  "runs": [
+                    [
+                      "red",
+                      3,
+                      [
+                        2,
+                        0,
+                        0,
+                        0,
+                        1
+                      ],
+                      null
+                    ],
+                    [
+                      " ",
+                      1,
+                      null,
+                      null
+                    ],
+                    [
+                      "link",
+                      4,
+                      null,
+                      0
+                    ]
+                  ]
+                }
+              ]
+            ],
+            "size": {
+              "columns": 40,
+              "rows": 4
+            },
+            "title": "title"
+          },
+          "session": "00000000-0000-0000-0000-000000000002",
+          "whole": true
+        }
+      },
+      {
+        "History": {
+          "from": 0,
+          "lines": 1,
+          "page": {
+            "links": [],
+            "more": false,
+            "rows": [
+              {
+                "runs": [
+                  [
+                    "one",
+                    3,
+                    null,
+                    null
+                  ]
+                ]
+              }
+            ]
+          },
+          "session": "00000000-0000-0000-0000-000000000002"
+        }
+      },
+      {
+        "SessionEnded": {
+          "session": "00000000-0000-0000-0000-000000000002"
+        }
+      },
+      {
+        "Refused": {
+          "session": "00000000-0000-0000-0000-000000000002",
+          "why": "No."
+        }
+      },
+      {
+        "AskPaste": {
+          "session": "00000000-0000-0000-0000-000000000002",
+          "shown": "a\nb"
+        }
+      },
+      {
+        "Signal": {
+          "session": "00000000-0000-0000-0000-000000000002",
+          "signal": "Bell"
+        }
+      },
+      {
+        "Signal": {
+          "session": "00000000-0000-0000-0000-000000000002",
+          "signal": {
+            "Attention": "Done."
+          }
+        }
+      },
+      {
+        "Signal": {
+          "session": "00000000-0000-0000-0000-000000000002",
+          "signal": {
+            "Copy": "text"
+          }
+        }
+      },
+      {
+        "Signal": {
+          "session": "00000000-0000-0000-0000-000000000002",
+          "signal": "CopyTooLong"
         }
       }
     ]

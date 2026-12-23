@@ -190,7 +190,7 @@ fn a_question_that_does_not_fit_cannot_be_confirmed() {
     assert_eq!(ui.keys("y"), []);
 
     ui.size = (80, 24);
-    assert!(ui.shows("will stop"));
+    assert!(ui.shows("will end"));
     assert_eq!(ui.keys("y"), [Effect::Send(ToEngine::Shutdown)]);
 }
 

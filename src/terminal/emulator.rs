@@ -35,7 +35,7 @@ const MAX_PAGE: usize = 3 * 1024 * 1024;
 /// Per cell. The longest real ones are the flags of England, Scotland and Wales.
 const MAX_ACCENTS: usize = 6;
 
-/// For the history of a program, in bytes. The oldest lines go first.
+/// For the history of a program, in bytes, if nobody says otherwise.
 const MAX_HISTORY: usize = 64 * 1024 * 1024;
 
 pub(super) struct Emulator {
@@ -164,6 +164,13 @@ impl Emulator {
             grid.truncate();
             grid.update_history(limit);
         }
+    }
+
+    pub(super) fn set_budget(&mut self, budget: usize) {
+        self.budget = budget;
+        self.term.set_options(config(self.max_lines()));
+        self.grown = budget;
+        self.trim_history();
     }
 
     fn max_lines(&self) -> usize {

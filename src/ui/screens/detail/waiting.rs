@@ -6,7 +6,7 @@ use super::shorten::name as short;
 use super::subject::Subject;
 use super::words::count;
 use crate::domain::{
-    Person, Pr, Readiness, RunState, Session, SessionState, Verdict, is_mergeable,
+    Person, Pr, Readiness, RunState, Session, SessionState, Verdict, Wants, is_mergeable,
 };
 use crate::ui::text::clean;
 
@@ -57,14 +57,26 @@ pub fn waits(subject: &Subject) -> Vec<Wait> {
 
 fn wait_for_agent(session: &Session) -> Wait {
     let agent = short(&session.agent);
-    let (who, what) = match session.state {
+    let (who, what) = match &session.state {
         SessionState::Working => (agent.clone(), "Works on it".into()),
-        SessionState::Asking(_) => (YOU.into(), format!("Answer {agent}")),
+        // It may wait for something, but doesn't tell.
+        SessionState::Running { .. } => (agent.clone(), "Runs".into()),
+        SessionState::Waiting(why) => (YOU.into(), wish(why.wants, &agent)),
         SessionState::Failed(_) => (YOU.into(), format!("Help {agent}, it failed")),
         SessionState::Stalled => (YOU.into(), format!("Help {agent}, it stalled")),
         SessionState::Finished => (YOU.into(), format!("Check what {agent} did")),
+        SessionState::Ended(_) => (YOU.into(), format!("Check on {agent}, it ended")),
     };
     Wait::new(who, what, Some(session.since))
+}
+
+fn wish(wants: Wants, agent: &str) -> String {
+    match wants {
+        Wants::Unknown | Wants::Answer => format!("Answer {agent}"),
+        Wants::Permission => format!("Give {agent} permission"),
+        Wants::Login => format!("Log in {agent}"),
+        Wants::Turn => format!("Go on with {agent}"),
+    }
 }
 
 /// The number comes before any name, so that it stays if a row is cut.

@@ -26,6 +26,7 @@ mod recent;
 mod save_queue;
 mod saving;
 mod server;
+pub(crate) mod sessions;
 pub(crate) mod socket;
 mod state;
 mod stop;

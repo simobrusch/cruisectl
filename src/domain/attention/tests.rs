@@ -37,13 +37,24 @@ fn with_story(story: Story) -> WorkList {
     })
 }
 
+fn waiting(wants: Wants) -> SessionState {
+    SessionState::Waiting(Why {
+        wants,
+        text: String::new(),
+    })
+}
+
 #[test]
 fn a_session_that_stopped_needs_you() {
     let cases = [
-        (SessionState::Asking("Which API?".into()), "agent asks"),
+        (SessionState::Waiting(Why::asks("Which API?")), "agent asks"),
         (SessionState::Failed("no access".into()), "agent failed"),
         (SessionState::Stalled, "agent stalled"),
         (SessionState::Finished, "your check"),
+        (waiting(Wants::Permission), "agent asks"),
+        (waiting(Wants::Turn), "your turn"),
+        (SessionState::Ended(How::EngineStopped), "agent ended"),
+        (SessionState::Ended(How::EngineLost), "agent ended"),
     ];
 
     for (state, reason) in cases {
@@ -64,6 +75,25 @@ fn a_working_session_is_listed_with_the_agents() {
         [story_item("PAY-1", "claude works", 5)]
     );
     assert!(list.todo.is_empty());
+}
+
+#[test]
+fn an_agent_that_tells_nothing_runs() {
+    for quiet_since in [None, Some(at(7))] {
+        let list = with_session(SessionState::Running { quiet_since });
+
+        let expected = story_item("PAY-1", "claude runs", 5);
+        assert_eq!(list.agents_working, [expected]);
+        assert!(list.needs_you.is_empty() && list.todo.is_empty());
+    }
+}
+
+#[test]
+fn a_session_that_i_stopped_leaves_the_story_to_me() {
+    let list = with_session(SessionState::Ended(How::Stopped));
+
+    assert!(list.needs_you.is_empty() && list.agents_working.is_empty());
+    assert_eq!(list.todo.len(), 1);
 }
 
 #[test]

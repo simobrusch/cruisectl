@@ -1,8 +1,7 @@
 //! The connection to the engine: its loss, a restart and its end.
 
-use super::questions::Question;
+use super::questions::{Question, Running};
 use super::{App, Effect, Note};
-use crate::domain::SessionState;
 use crate::protocol::{PROTOCOL, ToEngine};
 use crate::ui::screens::detail::Detail;
 
@@ -52,7 +51,7 @@ impl App {
         self.engine_version = version.into();
         self.note = self.note.filter(|note| *note != Note::NoEngine);
         if protocol != PROTOCOL || version != env!("CARGO_PKG_VERSION") {
-            self.ask_for_restart(busy);
+            self.ask_for_restart(Running::Count(busy));
         }
     }
 
@@ -81,8 +80,8 @@ impl App {
         self.messages.drop_seen();
     }
 
-    pub(super) fn ask_for_restart(&mut self, busy: usize) {
-        let mut question = Question::restart(&self.engine_version, busy);
+    pub(super) fn ask_for_restart(&mut self, running: Running) {
+        let mut question = Question::restart(&self.engine_version, running);
         if self.engine == Engine::OtherVersion {
             // The message line says what to do as long as it is there.
             question.after_no = None;
@@ -90,11 +89,11 @@ impl App {
         self.dialogs.push_back(question.into());
     }
 
-    /// For the key: asks first if that would stop working agents.
+    /// For the key: asks first if that would end sessions.
     pub(super) fn on_restart_key(&mut self) -> Vec<Effect> {
-        let busy = self.agents_to_lose();
-        if self.engine == Engine::OtherVersion && busy > 0 {
-            self.ask_for_restart(busy);
+        let running = self.sessions_to_lose();
+        if self.engine == Engine::OtherVersion && !running.is_empty() {
+            self.ask_for_restart(running);
             return Vec::new();
         }
         self.restart_engine()
@@ -111,7 +110,7 @@ impl App {
         if !matches!(self.engine, Engine::Connected | Engine::OtherVersion) {
             return self.dispatch(shutdown);
         }
-        if asks || self.agents_to_lose() > 0 {
+        if asks || !self.sessions_to_lose().is_empty() {
             self.ask_for_shutdown();
             return Vec::new();
         }
@@ -119,7 +118,7 @@ impl App {
     }
 
     pub(super) fn ask_for_shutdown(&mut self) {
-        let question = Question::shutdown(self.agents_to_lose());
+        let question = Question::shutdown(self.sessions_to_lose());
         self.dialogs.push_back(question.into());
     }
 
@@ -133,14 +132,12 @@ impl App {
         format!("The engine is another version. Restart it with {key}, or quit with :q.")
     }
 
-    /// The working agents that the end of the engine would stop.
-    pub(super) fn agents_to_lose(&self) -> usize {
-        // Those of a demo are made up.
-        if self.demo {
-            return 0;
+    /// What the end of the engine would end.
+    pub(super) fn sessions_to_lose(&self) -> Running {
+        match (self.busy, &self.snapshot) {
+            (Some(busy), _) => Running::Count(busy),
+            (None, Some(snapshot)) => Running::Names(snapshot.sessions_to_lose()),
+            (None, None) => Running::Count(0),
         }
-        let sessions = self.snapshot.iter().flat_map(|s| &s.sessions);
-        let working = sessions.filter(|session| session.state == SessionState::Working);
-        self.busy.unwrap_or_else(|| working.count())
     }
 }

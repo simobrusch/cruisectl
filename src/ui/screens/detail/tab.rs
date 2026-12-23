@@ -1,7 +1,7 @@
 //! The tabs, and which one matters now.
 
 use super::subject::{Subject, pr_of_run};
-use crate::domain::{ItemRef, Pr, PrId, Readiness, SessionState, Snapshot, Verdict};
+use crate::domain::{How, ItemRef, Pr, PrId, Readiness, SessionState, Snapshot, Verdict};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -96,7 +96,7 @@ fn tab_without_prs(subject: &Subject) -> Tab {
         .story
         .is_some_and(|story| matches!(story.readiness, Readiness::Unclear(_)));
     match subject.newest_session().map(|session| &session.state) {
-        Some(SessionState::Finished) => Tab::Overview,
+        Some(SessionState::Finished | SessionState::Ended(How::Stopped)) => Tab::Overview,
         Some(_) => Tab::Agent,
         None if subject.is_done() => Tab::Overview,
         None if is_unclear || subject.is_unstarted() => Tab::Story,

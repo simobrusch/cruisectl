@@ -3,7 +3,7 @@
 use jiff::SignedDuration;
 
 use super::support::*;
-use crate::domain::{Pr, PrId, Review, Run, RunState, SessionState, Snapshot, Story, Verdict};
+use crate::domain::{Pr, PrId, Review, Run, RunState, SessionState, Snapshot, Story, Verdict, Why};
 
 #[test]
 fn what_needs_attention_never_disappears() {
@@ -147,7 +147,7 @@ fn a_merged_pr_says_nothing() {
 fn only_the_newest_session_counts() {
     let snapshot = demo_sprint();
     let newer = crate::domain::Session {
-        state: SessionState::Asking("Which one?".into()),
+        state: SessionState::Waiting(Why::asks("Which one?")),
         since: now(),
         ..snapshot.sessions[0].clone()
     };

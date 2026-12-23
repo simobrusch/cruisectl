@@ -6,7 +6,8 @@ use super::Size;
 use super::links::Addresses;
 use super::rows::Row;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// The default is a view of nothing: without rows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct View {
     pub size: Size,
     /// As many as the size has.

@@ -123,7 +123,7 @@ pub struct App {
     engine: Engine,
     /// From the engine's welcome.
     engine_version: String,
-    /// Working agents according to the engine's welcome, until its first
+    /// Running sessions according to the engine's welcome, until its first
     /// snapshot. An older snapshot may be from before a restart.
     busy: Option<usize>,
     /// The keys of an unfinished sequence.
@@ -303,6 +303,14 @@ impl App {
             }
             ToUi::Details { ask, key, answer } => self.on_details(ask, &key, answer),
             ToUi::Bye => self.on_disconnect(),
+            // Nothing asks for these yet.
+            ToUi::Started { .. }
+            | ToUi::View { .. }
+            | ToUi::History { .. }
+            | ToUi::SessionEnded { .. }
+            | ToUi::Refused { .. }
+            | ToUi::AskPaste { .. }
+            | ToUi::Signal { .. } => {}
         }
     }
 

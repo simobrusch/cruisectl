@@ -75,6 +75,17 @@ impl Screen {
         }
     }
 
+    /// How many bytes the history may take. The oldest lines go first, those of
+    /// a program on the alternate screen only after it.
+    pub fn set_history_budget(&mut self, bytes: usize) {
+        self.guarded(|_, parts| parts.emulator.set_budget(bytes));
+    }
+
+    /// What the user sees of it.
+    pub fn size(&self) -> Size {
+        self.size
+    }
+
     /// The size to tell the program, from 40x4 to 500x200. If the window is
     /// smaller, the view shows the part around the cursor. If it is larger, the
     /// rest of the view stays empty.

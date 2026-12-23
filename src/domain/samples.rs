@@ -5,6 +5,7 @@ use jiff::civil::date;
 use uuid::Uuid;
 
 use super::*;
+use crate::store::{Program, SavedSession};
 
 /// Fails to compile when a variant is added. Then add it below, and also to the
 /// samples of the messages and of the saved rows.
@@ -12,7 +13,9 @@ const _: fn(SessionState, Readiness, Verdict, RunState, Actor, Stage) =
     |session, readiness, verdict, run, actor, stage| {
         match session {
             SessionState::Working
-            | SessionState::Asking(_)
+            | SessionState::Running { .. }
+            | SessionState::Waiting(_)
+            | SessionState::Ended(How::Stopped | How::EngineStopped | How::EngineLost)
             | SessionState::Finished
             | SessionState::Failed(_)
             | SessionState::Stalled => {}
@@ -190,23 +193,76 @@ pub fn run() -> Run {
 }
 
 pub fn sessions() -> Vec<Session> {
-    let states = [
+    let wants = [
+        Wants::Unknown,
+        Wants::Permission,
+        Wants::Answer,
+        Wants::Login,
+        Wants::Turn,
+    ];
+    let waiting = wants.map(|wants| {
+        SessionState::Waiting(Why {
+            wants,
+            text: "Which one?".into(),
+        })
+    });
+    let ends = [How::Stopped, How::EngineStopped, How::EngineLost].map(SessionState::Ended);
+    let others = [
+        SessionState::Running { quiet_since: None },
+        SessionState::Running {
+            quiet_since: Some(at(4)),
+        },
         SessionState::Working,
-        SessionState::Asking("Which one?".into()),
         SessionState::Finished,
         SessionState::Failed("No access.".into()),
         SessionState::Stalled,
     ];
     let session = |state| Session {
         id: Uuid::from_u128(1),
+        account: Some(account()),
         story: key(),
         repo: "shop/pay".into(),
         agent: "claude".into(),
         state,
         since: at(5),
         output: "Done".into(),
+        notes: vec!["It got no login.".into()],
+        can_resume: true,
     };
-    states.map(session).into()
+    let states = others.into_iter().chain(waiting).chain(ends);
+    states.map(session).collect()
+}
+
+/// As they are saved.
+pub fn saved_sessions() -> Vec<SavedSession> {
+    let agent = Program::Agent {
+        agent: "claude".into(),
+        story: key(),
+        repo: "shop/pay".into(),
+    };
+    let states = sessions().into_iter().map(|session| session.state);
+    let programs = [agent, Program::Shell].into_iter().cycle();
+    let session = |(state, program)| SavedSession {
+        id: Uuid::from_u128(3),
+        account: (program != Program::Shell).then(account),
+        conversation: (program != Program::Shell).then(|| "a1".into()),
+        program,
+        folder: "/home/alex/pay".into(),
+        state,
+        since: at(5),
+        notes: vec!["It got no login.".into()],
+    };
+    states.zip(programs).map(session).collect()
+}
+
+pub fn shell() -> Shell {
+    Shell {
+        id: Uuid::from_u128(2),
+        folder: "/home/alex/pay".into(),
+        state: SessionState::Working,
+        since: at(5),
+        notes: vec!["Something still runs.".into()],
+    }
 }
 
 /// Entries as the first versions wrote them.

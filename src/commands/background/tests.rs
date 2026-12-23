@@ -4,8 +4,12 @@
 use std::os::unix::net::UnixListener;
 use std::thread::{self, JoinHandle};
 
+use uuid::Uuid;
+
 use super::super::tests::World;
 use super::*;
+use crate::domain::fixtures::{session, snapshot};
+use crate::domain::{Session, SessionState, Shell, Snapshot};
 use crate::engine::lock::Lock;
 use crate::protocol::{PROTOCOL, ToEngine, read_frame, write_frame};
 
@@ -25,6 +29,16 @@ pub(in crate::commands) fn engine_of(
     protocol: u32,
     busy: usize,
     stop: Duration,
+) -> JoinHandle<Option<ToEngine>> {
+    engine_showing(world, protocol, busy, stop, shown())
+}
+
+fn engine_showing(
+    world: &World,
+    protocol: u32,
+    busy: usize,
+    stop: Duration,
+    shown: Snapshot,
 ) -> JoinHandle<Option<ToEngine>> {
     let paths = world.paths();
     paths.create_dirs().expect("folders");
@@ -46,11 +60,49 @@ pub(in crate::commands) fn engine_of(
                 busy,
             };
             write_frame(&mut stream, &welcome).await.expect("write");
+            if protocol == PROTOCOL {
+                let snapshot = ToUi::Snapshot(Box::new(shown));
+                write_frame(&mut stream, &snapshot).await.expect("write");
+            }
             let last = read_frame(&mut stream).await.expect("read");
             tokio::time::sleep(stop).await;
             last
         })
     })
+}
+
+/// Two agents, of which only one still runs, and a shell.
+fn shown() -> Snapshot {
+    let shell = Shell {
+        id: Uuid::from_u128(3),
+        folder: "/home/alex/pay".into(),
+        state: SessionState::Running { quiet_since: None },
+        since: Timestamp::UNIX_EPOCH,
+        notes: Vec::new(),
+    };
+    let working = Session {
+        agent: "claude\x1b".into(),
+        ..session("PAY-1", SessionState::Working, 1)
+    };
+    Snapshot {
+        demo: false,
+        sessions: vec![working, session("PAY-2", SessionState::Finished, 1)],
+        shells: vec![shell],
+        ..snapshot()
+    }
+}
+
+#[test]
+fn it_names_what_would_end() {
+    let world = World::new();
+    let engine = engine_of(&world, PROTOCOL, 2, Duration::ZERO);
+
+    let outcome = world.run(&["stop"], "n\n");
+
+    let expected = "2 sessions are running: claude (PAY-1), shell in pay. \
+        Stop anyway? [y/N] Nothing was stopped.\n";
+    assert_eq!(outcome.output, expected);
+    assert_eq!(engine.join().expect("engine"), None);
 }
 
 #[test]
@@ -71,22 +123,22 @@ fn it_asks_before_it_interrupts_agents() {
         (
             1,
             "y\n",
-            "1 agent is working. Stop anyway? [y/N] Stopped.\n",
+            "1 session is running. Stop anyway? [y/N] Stopped.\n",
         ),
         (
             2,
             "YES\n",
-            "2 agents are working. Stop anyway? [y/N] Stopped.\n",
+            "2 sessions are running. Stop anyway? [y/N] Stopped.\n",
         ),
         (
             2,
             "\n",
-            "2 agents are working. Stop anyway? [y/N] Nothing was stopped.\n",
+            "2 sessions are running. Stop anyway? [y/N] Nothing was stopped.\n",
         ),
         (
             2,
             "",
-            "2 agents are working. Stop anyway? [y/N] Nothing was stopped.\n",
+            "2 sessions are running. Stop anyway? [y/N] Nothing was stopped.\n",
         ),
     ];
 
@@ -112,7 +164,7 @@ fn without_a_terminal_it_only_stops_agents_by_force() {
     let refused = world.run(&["stop", "--profile", "work"], "y\n");
     assert_eq!(
         refused.result.expect_err("fails"),
-        "2 agents are working. To stop anyway, run: cruisectl stop --force --profile work"
+        "2 sessions are running. To stop anyway, run: cruisectl stop --force --profile work"
     );
     assert_eq!(asked.join().expect("engine"), None);
     std::fs::remove_file(world.paths().socket).expect("remove");
@@ -124,11 +176,11 @@ fn without_a_terminal_it_only_stops_agents_by_force() {
 }
 
 #[test]
-fn it_never_asks_about_the_agents_of_a_demo() {
+fn a_demo_stops_without_a_question_if_no_shell_runs() {
     for interactive in [true, false] {
         let mut world = World::new();
         world.interactive = interactive;
-        let engine = engine(&world, 2);
+        let engine = engine(&world, 0);
 
         let outcome = world.run(&["stop", "--demo"], "");
 
@@ -136,6 +188,30 @@ fn it_never_asks_about_the_agents_of_a_demo() {
         assert_eq!(outcome.output, "Stopped.\n");
         assert_eq!(engine.join().expect("engine"), Some(ToEngine::Shutdown));
     }
+}
+
+/// Its agents are made up, but a shell is real.
+#[test]
+fn a_demo_asks_before_it_ends_a_shell() {
+    let world = World::new();
+    let demo = Snapshot {
+        demo: true,
+        ..shown()
+    };
+    let engine = engine_showing(&world, PROTOCOL, 1, Duration::ZERO, demo);
+
+    let outcome = world.run(&["stop", "--demo"], "n\n");
+
+    let expected = "1 shell is running: shell in pay. Stop anyway? [y/N] Nothing was stopped.\n";
+    assert_eq!(outcome.output, expected);
+    assert_eq!(engine.join().expect("engine"), None);
+    std::fs::remove_file(world.paths().socket).expect("remove");
+
+    let engine = engine_of(&world, PROTOCOL + 1, 2, Duration::ZERO);
+    let outcome = world.run(&["stop", "--demo"], "y\n");
+    let expected = "2 shells are running. Stop anyway? [y/N] Stopped.\n";
+    assert_eq!(outcome.output, expected);
+    assert_eq!(engine.join().expect("engine"), Some(ToEngine::Shutdown));
 }
 
 #[tokio::test(start_paused = true)]

@@ -5,6 +5,7 @@
 
 mod cache;
 mod log;
+mod sessions;
 mod wipe;
 
 #[cfg(test)]
@@ -29,6 +30,7 @@ use rusqlite_migration::{M, Migrations};
 use thiserror::Error;
 
 pub use cache::{Cached, Loaded, Meta};
+pub use sessions::{Program, SavedSession};
 pub use wipe::{Copies, is_marked, mark};
 
 /// One entry per database version, oldest first. Never change a released one.
@@ -63,6 +65,15 @@ const MIGRATIONS: &[&str] = &[
     "SELECT 1",
     // The board got the account that it belongs to, and the log the site.
     "DELETE FROM cache",
+    // Agents got more states. Sessions of our own are no copy of anything, so
+    // they are not in the cache.
+    "
+    DELETE FROM cache WHERE kind = 'session';
+    CREATE TABLE session (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        json TEXT NOT NULL
+    );
+",
 ];
 
 #[derive(Debug, Error)]

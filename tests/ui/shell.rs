@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use cruisectl::protocol::ToEngine;
+use cruisectl::domain::{SessionState, Shell};
+use cruisectl::protocol::{ToEngine, ToUi};
 use cruisectl::ui::app::{App, Effect};
 use cruisectl::ui::keymap::KeyMap;
 
@@ -116,12 +117,13 @@ fn shutdown_asks_first_when_agents_are_working() {
 
     assert_eq!(ui.command(":shutdown"), []);
     assert!(
-        ui.shows("2 agents are working and will stop."),
+        ui.shows("2 sessions are running and will end: claude (PAY-151),"),
         "{}",
         ui.text()
     );
+    assert!(ui.shows("copilot (PAY-148)."), "{}", ui.text());
     assert_eq!(ui.keys("n"), []);
-    assert!(!ui.shows("will stop"));
+    assert!(!ui.shows("will end"));
 
     ui.command(":shutdown");
     assert_eq!(ui.keys("y"), [Effect::Send(ToEngine::Shutdown)]);
@@ -134,12 +136,29 @@ fn shutdown_of_a_demo_does_not_ask_because_of_its_made_up_agents() {
         [Effect::Send(ToEngine::Shutdown)]
     );
 
-    // Not even before the first data.
-    let mut ui = Ui::fresh_demo();
-    let version = env!("CARGO_PKG_VERSION");
-    ui.app
-        .on_message(welcome(cruisectl::protocol::PROTOCOL, version, 1));
-    assert_eq!(ui.command(":shutdown"), [Effect::Send(ToEngine::Shutdown)]);
+    // A shell is real, though.
+    let mut with_shell = snapshot();
+    with_shell.shells.push(Shell {
+        id: uuid::Uuid::from_u128(1),
+        folder: "/home/alex/pay".into(),
+        state: SessionState::Running { quiet_since: None },
+        since: now(),
+        notes: Vec::new(),
+    });
+    let mut ui = Ui::demo();
+    ui.app.on_message(ToUi::Snapshot(Box::new(with_shell)));
+    assert_eq!(ui.command(":shutdown"), []);
+    let expected = "1 session is running and will end: shell in pay.";
+    assert!(ui.shows(expected), "{}", ui.text());
+
+    // Before the first data, the engine only says how many.
+    for (shells, asks) in [(0, false), (1, true)] {
+        let mut ui = Ui::fresh_demo();
+        let version = env!("CARGO_PKG_VERSION");
+        ui.app
+            .on_message(welcome(cruisectl::protocol::PROTOCOL, version, shells));
+        assert_eq!(ui.command(":shutdown").is_empty(), asks);
+    }
 }
 
 #[test]
@@ -158,7 +177,7 @@ fn shutdown_before_the_first_data_goes_by_the_welcome() {
 
     assert_eq!(ui.command(":shutdown"), []);
     assert!(
-        ui.shows("1 agent is working and will stop."),
+        ui.shows("1 session is running and will end."),
         "{}",
         ui.text()
     );

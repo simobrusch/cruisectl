@@ -237,7 +237,7 @@ fn a_yes_is_only_for_the_agents_that_were_named() {
     let asked = || {
         let mut ui = Ui::showing(busy(1));
         ui.command(":shutdown");
-        assert!(ui.shows("1 agent is working"), "{}", ui.text());
+        assert!(ui.shows("1 session is running"), "{}", ui.text());
         ui
     };
     let stop = [Effect::Send(ToEngine::Shutdown)];
@@ -252,8 +252,15 @@ fn a_yes_is_only_for_the_agents_that_were_named() {
         let mut ui = asked();
         show(&mut ui, busy(2));
         assert_eq!(yes(&mut ui), []);
-        assert!(ui.shows("2 agents are working"), "{}", ui.text());
+        assert!(ui.shows("2 sessions are running"), "{}", ui.text());
         assert_eq!(yes(&mut ui), stop);
+        // Another one instead of it counts too.
+        let mut ui = asked();
+        let mut other = busy(2);
+        other.sessions[0].state = SessionState::Finished;
+        show(&mut ui, other);
+        assert_eq!(yes(&mut ui), []);
+        assert!(ui.shows("copilot (PAY-148)"), "{}", ui.text());
         // Fewer than that are no surprise.
         let mut ui = asked();
         show(&mut ui, busy(0));

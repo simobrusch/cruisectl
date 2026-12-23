@@ -4,18 +4,24 @@
 //! different versions can always talk that far.
 
 mod frame;
+mod terminal;
+
+use std::path::PathBuf;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 pub use frame::{FrameError, MAX_FRAME, read_frame, write_frame};
+pub use terminal::{HISTORY_PAGE, Input, MAX_INPUT, Signal};
 
 use crate::domain::{
     Action, Choice, FieldAsk, JiraAccount, Snapshot, StoryDetails, StoryKey, Unread,
 };
+use crate::terminal::{Changes, Colors, Page, Size};
 
 /// Grows whenever another message changes shape, which a stored sample checks.
-pub const PROTOCOL: u32 = 7;
+pub const PROTOCOL: u32 = 8;
 
 /// What became of an action, in words for the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +72,43 @@ pub enum ToEngine {
     LoginChanged,
     /// The user logged out, so nothing of the account may stay.
     LoggedOut,
+    /// Starts the user's shell in this folder. The answer has the same number.
+    StartShell {
+        ask: u64,
+        folder: PathBuf,
+        size: Size,
+    },
+    /// Ends a program and all that belongs to it.
+    StopSession {
+        session: Uuid,
+    },
+    /// From now on, this client gets the view of the session. The one that was
+    /// typed in last decides about the size, and before that the first one.
+    Open {
+        session: Uuid,
+        size: Size,
+    },
+    Close {
+        session: Uuid,
+    },
+    /// Only for a session that this client has open, like the next two.
+    Input {
+        session: Uuid,
+        input: Input,
+    },
+    Resize {
+        session: Uuid,
+        size: Size,
+    },
+    /// Asks for lines above the screen. The last one is `from` lines above it.
+    /// Of several questions about a session, only the last is sure of an answer.
+    History {
+        session: Uuid,
+        from: usize,
+        count: usize,
+    },
+    /// The colors of the client's terminal, for programs that ask.
+    Colors(Colors),
     Shutdown,
 }
 
@@ -89,6 +132,44 @@ pub enum ToUi {
         ask: u64,
         key: StoryKey,
         answer: Result<Box<StoryDetails>, Unread>,
+    },
+    /// The ID of the new session, or why there is none.
+    Started {
+        ask: u64,
+        session: Result<Uuid, String>,
+    },
+    /// What changed since the last view of this session that the client got. For
+    /// a whole one, that is `View::default()`.
+    View {
+        session: Uuid,
+        whole: bool,
+        changes: Box<Changes>,
+    },
+    History {
+        session: Uuid,
+        from: usize,
+        /// How many lines were above the screen. They move up as new ones come.
+        lines: usize,
+        page: Page,
+    },
+    /// No more views come. A snapshot has the reason, maybe a moment later.
+    SessionEnded {
+        session: Uuid,
+    },
+    /// The engine did not do what the client asked for with this session.
+    Refused {
+        session: Uuid,
+        why: String,
+    },
+    /// Nothing was pasted: the user has to see this text first. If they agree, the
+    /// client sends the paste again.
+    AskPaste {
+        session: Uuid,
+        shown: String,
+    },
+    Signal {
+        session: Uuid,
+        signal: Signal,
     },
     Bye,
 }

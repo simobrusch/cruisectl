@@ -2,6 +2,7 @@
 
 use std::error::Error;
 use std::fmt;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,6 +14,7 @@ use crate::domain::{
     Run, Session, Spot, Sprint, Status, StatusId, Story, StoryDetails, StoryKey, list_name,
 };
 use crate::paths::with_profile;
+use crate::pty::Launch;
 
 /// How long the caller waits for a change. An adapter has to be done before
 /// that: nobody could tell what became of a change that is still on its way.
@@ -242,6 +244,19 @@ pub trait GitHub: Send + Sync {
 #[async_trait]
 pub trait Agents: Send + Sync {
     async fn sessions(&self) -> Result<Vec<Session>, PortError>;
+
+    /// The agents of a demo, which start with it in this folder. Nothing else
+    /// ever starts one without being asked to.
+    fn of_demo(&self, _folder: &Path) -> Vec<DemoAgent> {
+        Vec::new()
+    }
+}
+
+/// A program that plays an agent.
+pub struct DemoAgent {
+    /// Of the session that this one brings to life.
+    pub session: Session,
+    pub launch: Launch,
 }
 
 /// For a change, only [`PortError::NoAnswer`] and [`PortError::Other`] leave open

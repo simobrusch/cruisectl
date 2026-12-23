@@ -114,6 +114,16 @@ impl State {
         self.store.add_entry(entry);
     }
 
+    /// For what isn't sent to anyone, such as the start of an agent.
+    pub fn log_event(&mut self, actor: Actor, label: &Label, site: Option<String>, result: &str) {
+        let entry = LogEntry {
+            actor,
+            ..finished(entry(label, site), result)
+        };
+        self.log.add(entry.clone());
+        self.store.add_entry(entry);
+    }
+
     /// Shows the change as in progress. [`Engine::note`] saves that.
     pub fn log_start(&mut self, change: u64, label: &Label) {
         let running = Running {

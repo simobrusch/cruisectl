@@ -166,7 +166,7 @@ fn without_sessions_it_says_so() {
 
 #[test]
 fn a_question_is_shown_with_the_output() {
-    let s = with(|s| session_in(s, 151).state = SessionState::Asking("Which one?".into()));
+    let s = with(|s| session_in(s, 151).state = SessionState::Waiting(Why::asks("Which one?")));
     let ui = agents(s, (80, 24));
 
     assert!(ui.shows("? asks you"), "{}", ui.text());
@@ -230,4 +230,58 @@ fn without_a_match_there_is_no_pane_to_go_to() {
         ui.keys(key);
         assert_eq!(ui.bottom(), " There is no pane there.", "{key}");
     }
+}
+
+fn account(site: &str, email: &str) -> JiraAccount {
+    JiraAccount {
+        site: site.into(),
+        email: email.into(),
+        board: 7,
+    }
+}
+
+/// Both sites have a story with this key.
+#[test]
+fn a_session_of_another_site_is_listed_with_it_and_belongs_to_no_story() {
+    let s = with(|s| {
+        s.account = Some(account("shop.example", "alex@shop.example"));
+        s.sessions.retain(|x| x.story.0 == "PAY-151");
+        s.sessions[0].account = Some(account("other.example", "alex@shop.example"));
+    });
+
+    let mut ui = agents(s.clone(), (100, 30));
+    assert!(ui.shows("PAY-151 at other.example"), "{}", ui.text());
+    assert!(!ui.shows("Add rate limit"), "{}", ui.text());
+    ui.key(ENTER);
+    assert!(!ui.shows("1 Overview"), "{}", ui.text());
+
+    let text = "No agent has worked on this story yet.";
+    assert!(tab(s.clone(), story(151), "3").shows(text));
+    let mut ui = Ui::showing(s);
+    ui.size = (160, 50);
+    ui.command(":board");
+    assert!(
+        ui.shows("PAY-151") && !ui.shows("claude works"),
+        "{}",
+        ui.text()
+    );
+}
+
+#[test]
+fn a_session_of_another_login_says_whose_it_is_and_belongs_to_its_story() {
+    let s = with(|s| {
+        s.account = Some(account("shop.example", "alex@shop.example"));
+        s.sessions.retain(|x| x.story.0 == "PAY-151");
+        s.sessions[0].account = Some(account("Shop.Example", "sam@shop.example"));
+    });
+
+    let mut ui = agents(s, (100, 30));
+
+    assert!(
+        ui.shows("PAY-151 as sam@shop.example  Add rate"),
+        "{}",
+        ui.text()
+    );
+    ui.key(ENTER);
+    assert!(ui.shows("1 Overview"), "{}", ui.text());
 }

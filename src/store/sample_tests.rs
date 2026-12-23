@@ -9,11 +9,12 @@ use super::*;
 use crate::domain::samples::*;
 use crate::domain::*;
 
-const SAMPLES: [&str; 4] = [
+const SAMPLES: [&str; 5] = [
     include_str!("sample_v1.json"),
     include_str!("sample_v2.json"),
     include_str!("sample_v3.json"),
     include_str!("sample_v4.json"),
+    include_str!("sample_v5.json"),
 ];
 
 const WHAT_TO_DO: &str = "Rows from an earlier version can no longer be read. \
@@ -57,6 +58,7 @@ fn current() -> Value {
         "meta": [board()],
         "account": [account()],
         "action_log": log_of(SAMPLES.len()),
+        "own_session": saved_sessions(),
     })
 }
 
@@ -73,6 +75,10 @@ fn database(path: &Path, version: usize, sample: &Value) {
             let inserted = match kind.as_str() {
                 "action_log" => {
                     let sql = "INSERT INTO action_log (entry) VALUES (?1)";
+                    store.conn.execute(sql, [json])
+                }
+                "own_session" => {
+                    let sql = "INSERT INTO session (json) VALUES (?1)";
                     store.conn.execute(sql, [json])
                 }
                 _ => {
@@ -113,6 +119,16 @@ fn rows_of_every_version_can_be_read() {
         assert_reads(&store, &[sprint()]);
         let meta = store.load_meta().expect(WHAT_TO_DO);
         assert!(meta.is_none_or(|meta| meta == board()), "{WHAT_TO_DO}");
+        let own = store.load_sessions().expect("load");
+        let expected = if index < 4 {
+            Vec::new()
+        } else {
+            saved_sessions()
+        };
+        assert!(
+            own.items == expected && own.problems.is_empty(),
+            "{WHAT_TO_DO}"
+        );
         let mut entries = store.recent_log(100).expect("log").items;
         entries.reverse();
         assert!(entries == log_of(index + 1), "action log: {WHAT_TO_DO}");

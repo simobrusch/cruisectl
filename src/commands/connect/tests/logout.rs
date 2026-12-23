@@ -239,3 +239,21 @@ fn a_logout_leaves_a_note_for_the_next_start() {
     assert_eq!(engine.join().expect("engine"), Some(ToEngine::LoggedOut));
     assert!(is_marked(&world.paths().database));
 }
+
+#[test]
+fn a_logout_says_how_many_sessions_go_on() {
+    for (busy, expected) in [
+        (0, "Logged out of Jira.\n"),
+        (1, "Logged out of Jira. 1 session goes on.\n"),
+        (2, "Logged out of Jira. 2 sessions go on.\n"),
+    ] {
+        let world = with_a_saved_board();
+        let engine = engine_of(&world, PROTOCOL, busy, Duration::ZERO);
+
+        let outcome = world.run(&["logout", "jira"], "");
+
+        assert_eq!(outcome.result, Ok(()));
+        assert_eq!(outcome.output, expected);
+        engine.join().expect("engine");
+    }
+}

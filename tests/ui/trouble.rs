@@ -146,7 +146,7 @@ fn another_version_offers_a_restart_and_names_busy_agents() {
     let text = ui.text();
     assert!(text.contains("0.0.9"), "{text}");
     assert!(text.contains(env!("CARGO_PKG_VERSION")), "{text}");
-    assert!(text.contains("2 agents are working"), "{text}");
+    assert!(text.contains("2 sessions are running"), "{text}");
     assert_eq!(ui.keys("y"), [Effect::RestartEngine]);
     assert_eq!(ui.bottom().trim(), "Waiting for the engine...");
 }
@@ -178,7 +178,7 @@ fn without_a_common_protocol_only_a_restart_or_a_stop_helps() {
     assert_eq!(ui.bottom().trim(), text);
 
     assert_eq!(ui.command(":shutdown"), []);
-    assert!(ui.shows("1 agent is working and will stop."));
+    assert!(ui.shows("1 session is running and will end."));
     assert_eq!(ui.keys("y"), [Effect::Send(ToEngine::Shutdown)]);
 }
 
@@ -191,9 +191,9 @@ fn a_kept_engine_is_restarted_only_after_asking_about_its_agents() {
     for _ in 0..2 {
         assert_eq!(ui.keys("r"), []);
         assert!(ui.shows("The engine is version 0.0.9"), "{}", ui.text());
-        assert!(ui.shows("2 agents are working and will stop."));
+        assert!(ui.shows("2 sessions are running and will end."));
         assert_eq!(ui.keys("n"), []);
-        assert!(!ui.shows("will stop"));
+        assert!(!ui.shows("will end"));
         assert!(ui.bottom().contains("Restart it with r"));
     }
     ui.keys("r");
@@ -202,7 +202,7 @@ fn a_kept_engine_is_restarted_only_after_asking_about_its_agents() {
 
 #[test]
 fn a_kept_engine_without_real_work_is_restarted_at_once() {
-    for (mut ui, busy) in [(Ui::fresh(), 0), (Ui::fresh_demo(), 2)] {
+    for (mut ui, busy) in [(Ui::fresh(), 0), (Ui::fresh_demo(), 0)] {
         ui.app.on_message(welcome(PROTOCOL + 1, "0.0.9", busy));
         ui.keys("n");
 
@@ -220,11 +220,11 @@ fn a_kept_engine_asks_with_your_own_keys_too() {
         ui.keys("n");
 
         assert_eq!(ui.keys(&press), []);
-        assert!(ui.shows("1 agent is working and will stop."));
+        assert!(ui.shows("1 session is running and will end."));
         ui.keys("n");
         // The same after half a sequence.
         assert_eq!(ui.keys(&format!("g{press}")), []);
-        assert!(ui.shows("1 agent is working and will stop."));
+        assert!(ui.shows("1 session is running and will end."));
     }
 }
 
@@ -345,7 +345,7 @@ fn after_a_restart_the_welcome_counts_until_new_data_arrives() {
 
     ui.app.on_message(ToUi::Snapshot(Box::new(real_snapshot())));
     assert_eq!(ui.command(":shutdown"), []);
-    assert!(ui.shows("2 agents are working"));
+    assert!(ui.shows("2 sessions are running"));
 }
 
 #[test]
@@ -376,4 +376,14 @@ fn a_note_about_the_engine_goes_once_it_is_there() {
 
     ui.app.on_message(same_version());
     assert_eq!(ui.bottom(), "");
+}
+
+#[test]
+fn a_kept_engine_of_a_demo_asks_about_a_shell() {
+    let mut ui = Ui::fresh_demo();
+    ui.app.on_message(welcome(PROTOCOL + 1, "0.0.9", 1));
+    ui.keys("n");
+
+    assert_eq!(ui.keys("r"), []);
+    assert!(ui.shows("1 session is running and will end."));
 }

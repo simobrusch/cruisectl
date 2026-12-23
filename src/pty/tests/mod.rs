@@ -6,7 +6,7 @@ mod covered;
 mod ending;
 mod engine_end;
 mod escapes;
-mod fake;
+pub mod fake;
 mod outside;
 mod quiet;
 mod refused;

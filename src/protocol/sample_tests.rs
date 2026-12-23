@@ -1,5 +1,8 @@
 //! Guards the format of the messages between different versions.
 
+#[path = "terminal_sample_tests.rs"]
+mod terminal;
+
 use serde_json::{Value, json};
 
 use super::*;
@@ -66,6 +69,7 @@ fn snapshot() -> Snapshot {
         prs: vec![pr()],
         runs: vec![run()],
         sessions: sessions(),
+        shells: vec![shell()],
         pending: vec![key()],
         putting_back: vec![key()],
         log: [vec![sent_entry(), entry_elsewhere()], log()].concat(),
@@ -154,12 +158,14 @@ fn a_changed_format_needs_a_new_protocol_number() {
             json!(ToEngine::Sync),
             json!(ToEngine::LoginChanged),
             json!(ToEngine::LoggedOut),
+            json!(terminal::to_engine()),
         ],
         "to_ui": [
             json!(ToUi::Snapshot(Box::new(snapshot()))),
             json!(ToUi::Synced { at: at(9) }),
             json!(outcomes),
             json!(answers),
+            json!(terminal::to_ui()),
         ],
     });
 

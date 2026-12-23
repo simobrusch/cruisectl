@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use ratatui::style::Style;
 use ratatui::text::Span;
 
-use crate::domain::{Pr, Right, RunState, SessionState, Snapshot, Story, StoryKey, Verdict};
+use crate::domain::{Pr, Right, RunState, SessionState, Snapshot, Story, StoryKey, Verdict, Wants};
 use crate::ports::no_connection;
 use crate::ui::Cmd;
 use crate::ui::text::clean;
@@ -102,10 +102,16 @@ pub fn run_word(state: RunState) -> &'static str {
 pub fn session_mark(state: &SessionState, theme: Theme) -> Mark {
     let (symbol, word, style) = match state {
         SessionState::Working => ("●", "working", theme.active()),
-        SessionState::Asking(_) => ("?", "asks you", theme.warning()),
+        SessionState::Running { quiet_since: None } => ("●", "running", theme.active()),
+        SessionState::Running { .. } => ("○", "quiet", theme.dim()),
+        SessionState::Waiting(why) if why.wants == Wants::Turn => {
+            ("?", "your turn", theme.warning())
+        }
+        SessionState::Waiting(_) => ("?", "asks you", theme.warning()),
         SessionState::Finished => ("✓", "finished", theme.good()),
         SessionState::Failed(_) => ("✗", "failed", theme.danger()),
         SessionState::Stalled => ("!", "stalled", theme.warning()),
+        SessionState::Ended(_) => ("-", "ended", theme.dim()),
     };
     Mark {
         symbol,

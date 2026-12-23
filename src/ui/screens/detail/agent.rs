@@ -7,7 +7,7 @@ use super::Context;
 use super::doc::{Doc, GAP};
 use super::shorten::{Long, fit_with, name};
 use super::words::{age, session_mark};
-use crate::domain::{Session, SessionState};
+use crate::domain::{How, Session, SessionState, Wants};
 use crate::ui::text::clean;
 
 pub const NOTE: &str = "Recorded output. Live terminals come later.";
@@ -76,12 +76,42 @@ pub fn draw_output(doc: &mut Doc, session: &Session) {
     }
     doc.recorded(0, &session.output, Style::new());
     let agent = name(&session.agent);
-    let (heading, text, style) = match &session.state {
-        SessionState::Asking(text) => (format!("? {agent} asks"), text, doc.theme.warning()),
-        SessionState::Failed(text) => (format!("✗ {agent} failed"), text, doc.theme.danger()),
-        _ => return,
+    let end = match &session.state {
+        SessionState::Waiting(why) => {
+            Some((question(&agent, why.wants), &*why.text, doc.theme.warning()))
+        }
+        SessionState::Failed(text) => {
+            Some((format!("✗ {agent} failed"), &**text, doc.theme.danger()))
+        }
+        SessionState::Ended(how) => {
+            Some((format!("- {agent} ended"), ended(*how), doc.theme.dim()))
+        }
+        _ => None,
     };
-    doc.gap();
-    doc.line(vec![Span::styled(heading, style.bold())]);
-    doc.prose(0, text);
+    if let Some((heading, text, style)) = end {
+        doc.gap();
+        doc.line(vec![Span::styled(heading, style.bold())]);
+        doc.prose(0, text);
+    }
+    for note in &session.notes {
+        doc.gap();
+        doc.prose(0, note);
+    }
+}
+
+fn question(agent: &str, wants: Wants) -> String {
+    match wants {
+        Wants::Unknown | Wants::Answer => format!("? {agent} asks"),
+        Wants::Permission => format!("? {agent} needs permission"),
+        Wants::Login => format!("? {agent} needs a login"),
+        Wants::Turn => format!("? {agent} is done with its turn"),
+    }
+}
+
+fn ended(how: How) -> &'static str {
+    match how {
+        How::Stopped => "You stopped it.",
+        How::EngineStopped => "It was stopped with the engine.",
+        How::EngineLost => "The engine ended unexpectedly, and the agent with it.",
+    }
 }

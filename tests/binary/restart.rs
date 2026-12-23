@@ -117,7 +117,7 @@ fn an_engine_of_another_version_can_be_replaced() {
     let mut ui = home.open(&["--demo"]);
     ui.wait_for(&[
         "The engine is version 0.0.9, but this is 0.1.0.",
-        "1 agent is working and will stop.",
+        "1 session is running and will end.",
         "y Yes",
     ]);
 
@@ -159,14 +159,17 @@ fn an_engine_that_was_kept_can_still_be_replaced() {
     ui.wait_for(&["The engine is another version. Restart it with r, or quit with :q."]);
     assert!(!ui.shows("Loading..."), "{}", ui.text());
     ui.press("r");
+    ui.wait_for(&["y Yes"]);
+    ui.answer("y");
 
     ui.wait_for(&["DEMO", "PAY-155"]);
     engine.join().expect("the old engine should stop");
     ui.quit();
 }
 
+/// Nobody can tell whether its session is made up or a shell.
 #[test]
-fn a_kept_engine_of_a_demo_stops_without_a_question() {
+fn a_kept_engine_of_a_demo_stops_after_a_question() {
     let home = Home::new();
     let engine = old_engine(&home.paths(&Profile::demo()), When::AtOnce);
     let mut ui = home.open(&["--demo"]);
@@ -175,6 +178,8 @@ fn a_kept_engine_of_a_demo_stops_without_a_question() {
     ui.wait_for(&["The engine is another version."]);
 
     ui.command(":shutdown");
+    ui.wait_for(&["y Yes"]);
+    ui.answer("y");
 
     ui.wait_for(&["The engine stopped. Press r to restart it."]);
     engine.join().expect("the engine should stop");

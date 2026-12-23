@@ -6,6 +6,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use tokio::sync::oneshot::Receiver;
 use tokio::sync::watch;
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::board::Step;
@@ -13,6 +14,7 @@ use super::call::{Call, Reply};
 use super::change::Progress;
 use super::failure::Failure;
 use super::pace::MIN_PAUSE;
+use super::sessions::Terminals;
 use super::state::State;
 use super::sync::{Round, Sources, ask};
 use super::text::{ACCOUNT_CHANGED, STOPPING};
@@ -49,6 +51,9 @@ struct Shared {
     /// The number of the login that counts. Only changed under the lock of the
     /// state.
     logins: watch::Sender<u64>,
+    terminals: Terminals,
+    /// When a snapshot may have the next news of the sessions.
+    next_news: tokio::sync::Mutex<Instant>,
 }
 
 impl Engine {
@@ -70,6 +75,8 @@ impl Engine {
                 ages: watch::Sender::new(None),
                 stopped: watch::Sender::new(false),
                 logins: watch::Sender::new(1),
+                terminals: Terminals::default(),
+                next_news: tokio::sync::Mutex::new(Instant::now()),
             }),
         }
     }
@@ -143,7 +150,7 @@ impl Engine {
         self.lock().forget_client(client);
     }
 
-    /// How many agents a stop of the engine would interrupt.
+    /// How many sessions a stop of the engine would end.
     pub fn busy_sessions(&self) -> usize {
         self.lock().busy_sessions()
     }
@@ -309,6 +316,14 @@ impl Engine {
 
     pub(super) fn logins(&self) -> &watch::Sender<u64> {
         &self.shared.logins
+    }
+
+    pub(super) fn terminals(&self) -> &Terminals {
+        &self.shared.terminals
+    }
+
+    pub(super) fn next_news(&self) -> &tokio::sync::Mutex<Instant> {
+        &self.shared.next_news
     }
 
     pub(super) fn ports(&self) -> &Ports {

@@ -128,7 +128,7 @@ cruisectl starts a background process, the engine, which keeps running when you 
 cruisectl stop --demo
 ```
 
-The engine of the demo also ends on its own, 10 minutes after you close the UI. The next demo then starts afresh. Without `--demo`, `cruisectl stop` stops the engine of your own data.
+The engine of the demo also ends on its own, 10 minutes after you close the UI, unless a shell still runs in it. The next demo then starts afresh. Without `--demo`, `cruisectl stop` stops the engine of your own data.
 
 ## Proxies
 

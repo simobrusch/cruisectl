@@ -16,7 +16,7 @@ use tokio::process::Command;
 use tokio::time::timeout;
 
 /// Far more than anything here needs, even on a busy computer.
-const PATIENCE: Duration = Duration::from_secs(30);
+pub const PATIENCE: Duration = Duration::from_secs(30);
 
 pub struct World {
     home: TempDir,
@@ -35,6 +35,8 @@ impl World {
         for name in ["start", "start-elsewhere"] {
             symlink(script, home.path().join(name)).expect("link");
         }
+        let shell = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/engine/shell.sh");
+        symlink(shell, home.path().join("shell")).expect("link");
         let binary = env!("CARGO_BIN_EXE_cruisectl");
         symlink(binary, home.path().join("cruisectl")).expect("link");
         let runtime = Some(home.path().join("run/cruisectl"));
@@ -195,7 +197,7 @@ pub async fn until(what: &str, condition: impl Fn() -> bool) {
 
 /// Reads on until a message fits. The limit is for all of it, since a snapshot
 /// comes with every sync.
-async fn find<T>(client: &mut Client, fits: impl Fn(ToUi) -> Option<T>) -> T {
+pub async fn find<T>(client: &mut Client, fits: impl Fn(ToUi) -> Option<T>) -> T {
     let reading = async {
         loop {
             let message = client.next().await.expect("should stay connected");

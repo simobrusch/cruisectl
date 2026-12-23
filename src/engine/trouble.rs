@@ -24,6 +24,8 @@ pub enum Source {
     SavedAge,
     SavedPrs,
     SavedSessions,
+    /// The sessions that cruisectl started itself.
+    OwnSessions,
     SavedLog,
 }
 

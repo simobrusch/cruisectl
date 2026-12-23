@@ -362,7 +362,7 @@ fn a_session_of_an_unknown_story_prefers_my_pr_then_an_unmerged_one() {
 
 #[test]
 fn of_two_sessions_with_the_same_time_the_later_one_counts() {
-    let asking = SessionState::Asking("Which?".into());
+    let asking = SessionState::Waiting(Why::asks("Which?"));
     let cases = [
         (asking.clone(), SessionState::Finished, "your check"),
         (SessionState::Finished, asking, "agent asks"),

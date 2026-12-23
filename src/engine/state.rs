@@ -17,12 +17,13 @@ use super::order::Orders;
 use super::parts::{Unread, fill_in, once};
 use super::questions::Question;
 use super::recent::Recent;
+use super::sessions::Own;
 use super::stop::Stop;
 use super::text::NO_DATA;
 use super::trouble::{Source, Trouble};
 use super::undo::Undo;
 use super::wish::Wish;
-use crate::domain::{BoardKind, Person, Session, SessionState, Snapshot, Story};
+use crate::domain::{BoardKind, Person, Session, Snapshot, Story};
 use crate::ports::{AccountNow, Ask, Fetched, GitHubData, JiraData, Part, PortError};
 use crate::store::{Copies, Loaded, Meta, Store, StoreError};
 
@@ -49,7 +50,7 @@ pub const NO_BOARD: JiraData = JiraData {
 pub struct State {
     /// Grows with every snapshot.
     pub revision: u64,
-    demo: bool,
+    pub demo: bool,
     pub whose: Whose,
     /// What Jira is known to have, without the unfinished changes.
     pub board: JiraData,
@@ -65,7 +66,10 @@ pub struct State {
     /// The last saved age, and when that was.
     saved_age: Option<(Option<Timestamp>, Instant)>,
     github: GitHubData,
+    /// As the agents tell them.
     sessions: Vec<Session>,
+    /// Those that the engine started itself.
+    pub own: Own,
     pub changes: Vec<Change>,
     /// What the open questions are about, by client and request.
     pub questions: HashMap<(Uuid, u64), Question>,
@@ -106,6 +110,7 @@ impl State {
                 runs: Vec::new(),
             },
             sessions: Vec::new(),
+            own: Own::default(),
             changes: Vec::new(),
             questions: HashMap::new(),
             wishes: Vec::new(),
@@ -169,6 +174,7 @@ impl State {
         self.github.runs = self.loaded(Source::SavedPrs, self.store.load());
         self.sessions = self.loaded(Source::SavedSessions, self.store.load());
         self.load_log();
+        self.load_own_sessions();
     }
 
     pub fn loaded<T>(&mut self, source: Source, result: Result<Loaded<T>, StoreError>) -> Vec<T> {
@@ -202,7 +208,8 @@ impl State {
             denied: self.board.denied.clone(),
             prs: self.github.prs.clone(),
             runs: self.github.runs.clone(),
-            sessions: self.sessions.clone(),
+            sessions: self.own.with_others(&self.sessions),
+            shells: self.own.shells(),
             pending: self.pending(),
             putting_back: self.putting_back(),
             log: self.shown_log(),
@@ -221,13 +228,18 @@ impl State {
         stories
     }
 
-    /// Sessions with a running agent, which a stop of the engine would end.
+    /// Agents and shells that a stop of the engine would end.
     pub fn busy_sessions(&self) -> usize {
-        let runs = |session: &&Session| match session.state {
-            SessionState::Working | SessionState::Asking(_) | SessionState::Stalled => true,
-            SessionState::Finished | SessionState::Failed(_) => false,
-        };
-        self.sessions.iter().filter(runs).count()
+        let agents = self.own.with_others(&self.sessions);
+        // Those of a demo are made up.
+        let agents = agents.iter().filter(|_| !self.demo);
+        let agents = agents.map(|session| &session.state);
+        let shells = self.own.shells();
+        let shells = shells.iter().map(|shell| &shell.state);
+        agents
+            .chain(shells)
+            .filter(|state| !state.is_over())
+            .count()
     }
 
     /// What the next fetch has to ask for. Until its answer is taken, it

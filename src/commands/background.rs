@@ -9,6 +9,7 @@ use tokio::runtime::{Builder, Runtime};
 use tokio::time::{sleep, timeout};
 
 use super::{Context, is_missing, say};
+use crate::clean::clean;
 use crate::demo;
 use crate::engine::account::{Access, Account};
 use crate::engine::lifecycle::{EngineError, run_engine};
@@ -19,7 +20,7 @@ use crate::paths::Paths;
 use crate::ports::{Ports, not_connected};
 use crate::protocol::{PROTOCOL, ToEngine, ToUi};
 use crate::store::{self, Copies, Store};
-use crate::ui::client::{self, ClientError};
+use crate::ui::client::{self, Client, ClientError};
 
 pub(super) const TELL_LIMIT: Duration = Duration::from_secs(5);
 /// How long it may take to stop.
@@ -149,7 +150,8 @@ fn tell_engine(context: &Context, news: ToEngine) -> Result<Told, String> {
 /// Who heard of a new login.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Told {
-    Engine,
+    /// An engine in which so many sessions go on.
+    Engine(usize),
     /// None is running.
     Nobody,
     /// The engine is about to end, and may not have heard it.
@@ -163,22 +165,22 @@ async fn tell(paths: &Paths, news: ToEngine) -> Result<Told, ClientError> {
         return Ok(Told::Nobody);
     };
     let welcome = client.next().await;
-    let speaks_the_same =
-        matches!(welcome, Some(ToUi::Welcome { protocol, .. }) if protocol == PROTOCOL);
-    if !speaks_the_same {
-        return Ok(Told::Stranger);
-    }
+    let busy = match welcome {
+        Some(ToUi::Welcome { protocol, busy, .. }) if protocol == PROTOCOL => busy,
+        _ => return Ok(Told::Stranger),
+    };
     client.send(news)?;
     let is_leaving = client.leave().await;
     Ok(if is_leaving {
         Told::Leaving
     } else {
-        Told::Engine
+        Told::Engine(busy)
     })
 }
 
-/// Stops the engine, but asks first if agents are working.
-pub(super) fn stop(context: &mut Context, force: bool) -> Result<(), String> {
+/// Stops the engine, but asks first if agents or shells are running. In a demo,
+/// only the shells count.
+pub(super) fn stop(context: &mut Context, force: bool, demo: bool) -> Result<(), String> {
     let runtime = runtime()?;
     let connecting = client::connect(context.paths);
     let waiting = || say(context, "Waiting for the engine...");
@@ -186,11 +188,19 @@ pub(super) fn stop(context: &mut Context, force: bool) -> Result<(), String> {
     let Some(mut client) = connected.map_err(|error| error.to_string())? else {
         return say(context, "The engine isn't running.");
     };
-    let Some(ToUi::Welcome { busy, .. }) = runtime.block_on(client.next()) else {
+    let Some(ToUi::Welcome { busy, protocol, .. }) = runtime.block_on(client.next()) else {
         return Err(ClientError::NoAnswer.to_string());
     };
-    if busy > 0 && !force && !may_interrupt(context, busy)? {
-        return say(context, "Nothing was stopped.");
+    if busy > 0 && !force {
+        // An engine of another version doesn't say more than how many.
+        let names = if protocol == PROTOCOL {
+            runtime.block_on(running(&mut client, context.tell_limit))
+        } else {
+            Vec::new()
+        };
+        if !may_interrupt(context, (busy, demo), &names)? {
+            return say(context, "Nothing was stopped.");
+        }
     }
     let stopping = client.shut_down(context.paths);
     let waiting = || say(context, "Waiting for the engine to finish...");
@@ -212,18 +222,36 @@ async fn with_notice<T>(
     Ok(work.await)
 }
 
-fn may_interrupt(context: &mut Context, busy: usize) -> Result<bool, String> {
-    let agents = match busy {
-        1 => "1 agent is working.".to_string(),
-        _ => format!("{busy} agents are working."),
+/// The names of the running sessions, or none if the engine doesn't tell them.
+async fn running(client: &mut Client, limit: Duration) -> Vec<String> {
+    match timeout(limit, client.next()).await {
+        Ok(Some(ToUi::Snapshot(snapshot))) => snapshot.sessions_to_lose(),
+        _ => Vec::new(),
+    }
+}
+
+fn may_interrupt(
+    context: &mut Context,
+    (busy, demo): (usize, bool),
+    names: &[String],
+) -> Result<bool, String> {
+    let kind = if demo { "shell" } else { "session" };
+    let flag = if demo { " --demo" } else { "" };
+    let names = match names {
+        [] => String::new(),
+        names => format!(": {}", clean(&names.join(", "))),
+    };
+    let sessions = match busy {
+        1 => format!("1 {kind} is running{names}."),
+        _ => format!("{busy} {kind}s are running{names}."),
     };
     if !context.interactive {
         let flags = &context.flags;
         return Err(format!(
-            "{agents} To stop anyway, run: cruisectl stop --force{flags}"
+            "{sessions} To stop anyway, run: cruisectl stop --force{flag}{flags}"
         ));
     }
-    let answer = ask(context, &format!("{agents} Stop anyway? [y/N] "))
+    let answer = ask(context, &format!("{sessions} Stop anyway? [y/N] "))
         .map_err(|error| format!("Could not read the answer: {}. Try again.", error.kind()))?;
     Ok(["y", "yes"].contains(&answer.trim().to_lowercase().as_str()))
 }

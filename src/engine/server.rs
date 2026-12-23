@@ -3,6 +3,7 @@
 mod connection;
 mod details;
 mod fit;
+mod looking;
 mod rhythm;
 
 use std::io;
@@ -23,6 +24,9 @@ use super::socket::Socket;
 
 /// How long clients have to take their last messages.
 const FAREWELL: Duration = Duration::from_secs(3);
+/// How long programs in terminals have to end, before they are killed. It fits
+/// into the time for the actions.
+const SESSIONS_LIMIT: Duration = Duration::from_secs(10);
 /// How long the last save may take. It runs at the same time, and one more look
 /// at a locked database has to fit in as well.
 const LAST_SAVE: Duration = Duration::from_millis(2_500);
@@ -73,14 +77,18 @@ impl Server {
         }
     }
 
-    /// Ends everything. Running actions may still finish for a while. Then all
-    /// clients get their outcomes, the last snapshot and `Bye`.
+    /// Ends everything, also the programs in terminals. Meanwhile, running actions
+    /// may still finish. Then all clients get their outcomes, the last snapshot and
+    /// `Bye`.
     pub async fn close(&self) {
         self.stop.cancel();
         self.engine.give_up_waiting();
         self.actions.close();
         self.connections.close();
-        if timeout(CALL_LIMIT, self.actions.wait()).await.is_err() {
+        let actions = timeout(CALL_LIMIT, self.actions.wait());
+        let sessions = self.engine.end_sessions(SESSIONS_LIMIT);
+        let (actions, ()) = tokio::join!(actions, sessions);
+        if actions.is_err() {
             tracing::warn!("{} changes did not finish in time", self.actions.len());
         }
         // Also ends what runs without a caller, such as questions to Jira.

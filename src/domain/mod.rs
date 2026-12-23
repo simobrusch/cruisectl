@@ -17,6 +17,7 @@ mod pr;
 mod rich;
 mod run;
 mod run_index;
+mod running;
 mod session;
 mod snapshot;
 mod spot;
@@ -45,7 +46,7 @@ pub use pr::{FileChange, Pr, PrId, Review, Verdict};
 pub use rich::{Block, Span};
 pub use run::{Job, Run, RunState};
 pub use run_index::RunIndex;
-pub use session::{Session, SessionState};
+pub use session::{How, Session, SessionState, Shell, Wants, Why};
 pub use snapshot::{
     Actor, BoardKind, Column, Denied, LogEntry, Pause, Right, Snapshot, Sprint, Stage, list_name,
 };

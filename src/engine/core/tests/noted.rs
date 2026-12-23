@@ -367,7 +367,7 @@ async fn a_slow_disk_does_not_hold_up_the_engine() {
     let task = start_saving(&t, move_to("PAY-142", "Done")).await;
 
     // This needs the state, and gets it although the disk is busy.
-    assert!(t.engine.busy_sessions() > 0);
+    assert_eq!(t.engine.busy_sessions(), 0);
     assert_eq!(t.pending(), ["PAY-142"]);
     assert!(t.fake.changes().is_empty());
     other.execute_batch("ROLLBACK").expect("unlock");

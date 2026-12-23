@@ -63,7 +63,7 @@ fn every_screen_opens() {
         (":backlog", ["Backlog", "pts"]),
         (":pipelines", ["Failed", "Running"]),
         (":agents", ["DEMO", "Agents"]),
-        (":log", ["Nothing here yet.", "Log"]),
+        (":log", ["start claude", "PAY-151"]),
         (":help", ["Open My work", "Move left"]),
     ] {
         ui.command(command);

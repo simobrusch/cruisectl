@@ -31,7 +31,7 @@ async fn rest(client: &mut DuplexStream) -> (Snapshot, Vec<ActionOutcome>, bool)
             ToUi::Outcome { outcome, .. } => outcomes.push(outcome),
             ToUi::Synced { .. } | ToUi::Details { .. } => {}
             ToUi::Bye => bye = true,
-            other @ ToUi::Welcome { .. } => panic!("unexpected: {other:?}"),
+            other => panic!("unexpected: {other:?}"),
         }
     }
     (last.expect("a snapshot"), outcomes, bye)

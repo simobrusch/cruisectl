@@ -105,7 +105,7 @@ fn a_merged_pull_request_asks_for_nothing() {
 #[test]
 fn an_agent_that_needs_help_opens_the_agent() {
     for (state, tab) in [
-        (SessionState::Asking("Which one?".into()), "Agent"),
+        (SessionState::Waiting(Why::asks("Which one?")), "Agent"),
         (SessionState::Failed("No network".into()), "Agent"),
         (SessionState::Stalled, "Agent"),
         (SessionState::Finished, "Overview"),

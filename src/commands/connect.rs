@@ -81,7 +81,7 @@ fn add_missing(context: &mut Context) -> Result<(), String> {
         token::save(context, Service::Jira, &entry(&jira, &secret))?;
     }
     let told = tell_of_login(context)?;
-    if source == Source::Variable && told == Told::Engine {
+    if source == Source::Variable && matches!(told, Told::Engine(_)) {
         // It has the environment of its own start.
         let (variable, flags) = (variable(Service::Jira), &context.flags);
         let note = format!(

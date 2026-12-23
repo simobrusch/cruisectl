@@ -5,6 +5,7 @@ mod login;
 mod pace;
 mod slow_disk;
 mod stopping;
+mod terminals;
 mod too_large;
 mod wishes;
 
@@ -18,18 +19,19 @@ use tokio::io::{AsyncWriteExt, DuplexStream, duplex};
 use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
+use uuid::Uuid;
 
 use super::connection::{ConnectionError, OPEN_ACTIONS};
 use super::*;
 use crate::demo;
 use crate::domain::samples::status;
-use crate::domain::{Action, Snapshot, Status, StoryDetails, StoryKey};
+use crate::domain::{Action, SessionState, Snapshot, Status, StoryDetails, StoryKey};
 use crate::ports::{
     Ask, Fetched, GitHub, GitHubData, Jira, PortError, Ports, RankMove, Refusal, SprintMove,
     StatusMove, Unplanned,
 };
 use crate::protocol::{ActionOutcome, PROTOCOL, ToEngine, ToUi, read_frame, write_frame};
-use crate::store::Store;
+use crate::store::{Program, SavedSession, Store};
 
 const STORY: &str = "PAY-155";
 const LIMIT: Duration = Duration::from_secs(5 * 60);
@@ -189,7 +191,7 @@ impl Setup {
         let (mut client, served) = self.open(size);
         send(&mut client, ToEngine::Hello { protocol: PROTOCOL }).await;
         let welcome = read(&mut client).await;
-        assert!(matches!(welcome, Some(ToUi::Welcome { busy: 2, .. })));
+        assert!(matches!(welcome, Some(ToUi::Welcome { busy: 0, .. })));
         (client, served)
     }
 
@@ -442,6 +444,32 @@ async fn a_demo_is_abandoned_ten_minutes_after_the_last_client() {
     abandoned.await.expect("no panic");
 
     assert_eq!(start.elapsed().as_secs(), (9 + 60 + 10) * 60);
+}
+
+/// Only the agents of a demo are made up.
+#[tokio::test(start_paused = true)]
+async fn a_demo_is_not_abandoned_while_a_shell_runs() {
+    let setup = Setup::synced().await;
+    let start = Instant::now();
+    let shell = setup.server.engine.pretend(SavedSession {
+        id: Uuid::from_u128(1),
+        account: None,
+        program: Program::Shell,
+        folder: "/home/alex/pay".into(),
+        conversation: None,
+        state: SessionState::Running { quiet_since: None },
+        since: Timestamp::UNIX_EPOCH,
+        notes: Vec::new(),
+    });
+    let server = setup.server.clone();
+    let abandoned = tokio::spawn(async move { server.abandoned().await });
+
+    sleep(Duration::from_secs(60 * 60)).await;
+    assert!(!abandoned.is_finished());
+    shell.send_modify(|told| told.state = SessionState::Finished);
+    abandoned.await.expect("no panic");
+
+    assert_eq!(start.elapsed().as_secs(), (60 + 10) * 60);
 }
 
 #[tokio::test(start_paused = true)]

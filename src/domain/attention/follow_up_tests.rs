@@ -330,10 +330,13 @@ fn a_started_story_of_mine_is_in_exactly_one_group() {
     let sessions = [
         None,
         Some(SessionState::Working),
-        Some(SessionState::Asking("Which?".into())),
+        Some(SessionState::Waiting(Why::asks("Which?"))),
         Some(SessionState::Finished),
         Some(SessionState::Failed("no access".into())),
         Some(SessionState::Stalled),
+        Some(SessionState::Running { quiet_since: None }),
+        Some(SessionState::Ended(How::Stopped)),
+        Some(SessionState::Ended(How::EngineLost)),
     ];
     let columns = ["In Progress", "Review", "Done"];
 

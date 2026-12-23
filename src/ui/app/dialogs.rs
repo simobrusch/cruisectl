@@ -245,14 +245,14 @@ impl App {
         match answer {
             Answer::Act(id, action) => self.act_again(id, action, true),
             // By now it would stop more than the user has read.
-            Answer::Shutdown(named) if self.agents_to_lose() > named => {
+            Answer::Shutdown(named) if self.sessions_to_lose().has_more_than(&named) => {
                 self.dialogs.pop_front();
                 self.ask_for_shutdown();
                 Vec::new()
             }
-            Answer::Restart(named) if self.agents_to_lose() > named => {
+            Answer::Restart(named) if self.sessions_to_lose().has_more_than(&named) => {
                 self.dialogs.pop_front();
-                self.ask_for_restart(self.agents_to_lose());
+                self.ask_for_restart(self.sessions_to_lose());
                 Vec::new()
             }
             Answer::Shutdown(_) => {

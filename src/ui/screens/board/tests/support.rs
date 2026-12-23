@@ -99,6 +99,7 @@ pub fn nothing() -> Snapshot {
         prs: Vec::new(),
         runs: Vec::new(),
         sessions: Vec::new(),
+        shells: Vec::new(),
         pending: Vec::new(),
         putting_back: Vec::new(),
         log: Vec::new(),

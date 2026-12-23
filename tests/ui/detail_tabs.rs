@@ -111,10 +111,33 @@ fn a_waiting_deployment_of_a_pull_request_is_clear_too() {
 }
 
 #[test]
+fn what_to_know_about_a_session_is_shown_with_it() {
+    let note = "The agent didn't get the variable NPM_TOKEN.";
+    let s = with(|s| session_in(s, 151).notes = vec![note.into()]);
+
+    assert!(tab(s, story(151), "3").shows(note));
+}
+
+#[test]
 fn a_question_and_a_reason_are_shown_with_the_agent() {
     for (state, text) in [
-        (SessionState::Asking("Which alert?".into()), "Which alert?"),
+        (
+            SessionState::Waiting(Why::asks("Which alert?")),
+            "Which alert?",
+        ),
         (SessionState::Failed("No network.".into()), "No network."),
+        (waiting(Wants::Permission), "? claude needs permission"),
+        (waiting(Wants::Login), "? claude needs a login"),
+        (waiting(Wants::Turn), "? claude is done with its turn"),
+        (SessionState::Ended(How::Stopped), "You stopped it."),
+        (
+            SessionState::Ended(How::EngineStopped),
+            "It was stopped with the engine.",
+        ),
+        (
+            SessionState::Ended(How::EngineLost),
+            "The engine ended unexpectedly",
+        ),
     ] {
         let s = with(|s| session_in(s, 151).state = state);
         assert!(tab(s, story(151), "3").shows(text));
@@ -291,7 +314,7 @@ fn texts_from_outside_are_cleaned_everywhere() {
         for session in &mut s.sessions {
             session.agent = bad.into();
             session.output = bad.into();
-            session.state = SessionState::Asking(bad.into());
+            session.state = SessionState::Waiting(Why::asks(bad));
         }
         for run in &mut s.runs {
             run.workflow = bad.into();

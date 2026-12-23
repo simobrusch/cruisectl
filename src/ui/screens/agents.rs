@@ -313,10 +313,14 @@ impl Screen for Agents {
         self.filter = filter.trim().into();
     }
 
-    /// The story, or its pull request if the story is not known.
+    /// The story, or its pull request if the story is not known. Of another
+    /// site, there is neither.
     fn current(&self, snapshot: &Snapshot) -> Option<ItemRef> {
         let (sessions, index) = self.sessions(snapshot);
         let session = sessions.get(index)?;
+        if !snapshot.is_of_site(session) {
+            return None;
+        }
         let mut prs = snapshot.prs.iter();
         let pr = prs.find(|pr| pr.story.as_ref() == Some(&session.story));
         match (story(session, snapshot), pr) {
@@ -350,12 +354,13 @@ fn pane_areas(area: Rect, is_wide: bool, sessions: usize) -> Vec<Rect> {
 }
 
 fn story<'a>(session: &Session, s: &'a Snapshot) -> Option<&'a Story> {
-    s.stories.iter().find(|story| story.key == session.story)
+    let mut stories = s.stories.iter().filter(|_| s.is_of_site(session));
+    stories.find(|story| story.key == session.story)
 }
 
 fn title(session: &Session, s: &Snapshot) -> String {
     let title = story(session, s).map_or_else(String::new, story_title);
-    let title = format!("{}  {}", clean(&session.story.0), title);
+    let title = format!("{}  {title}", clean(&s.story_of(session)));
     title.trim_end().to_string()
 }
 
@@ -378,12 +383,15 @@ mod tests {
         let doc = |session: &Session, width| screen.doc(session, width, Theme::default());
         let session = Session {
             id: Uuid::nil(),
+            account: None,
             story: crate::domain::StoryKey("CARD-1".into()),
             repo: "shop/api".into(),
             agent: "claude".into(),
             state: SessionState::Working,
             since: jiff::Timestamp::UNIX_EPOCH,
             output: "one\n".into(),
+            notes: Vec::new(),
+            can_resume: false,
         };
 
         let first = doc(&session, 40);

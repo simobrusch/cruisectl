@@ -4,7 +4,7 @@ use std::pin::pin;
 use std::time::Duration;
 
 use tokio::sync::watch;
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::time::{Instant, sleep_until};
 use tokio_util::task::AbortOnDropHandle;
 
 use super::Server;
@@ -109,14 +109,22 @@ impl Server {
         }
     }
 
-    /// Returns once no client has been there for a while.
+    /// Returns once no client has been there and no shell has run for a while.
     pub(super) async fn abandoned(&self) {
         let mut clients = self.clients.subscribe();
+        let mut updates = self.engine.subscribe();
+        let mut end = None;
         loop {
-            let empty = *clients.borrow_and_update() == 0;
+            let has_shell = !updates.borrow_and_update().running_shells().is_empty();
+            if *clients.borrow_and_update() > 0 || has_shell {
+                end = None;
+            } else {
+                end.get_or_insert_with(|| Instant::now() + DEMO_LIFE);
+            }
             tokio::select! {
-                () = sleep(DEMO_LIFE), if empty => return,
+                () = sleep_until(end.unwrap_or_else(Instant::now)), if end.is_some() => return,
                 _ = clients.changed() => {}
+                _ = updates.changed() => {}
             }
         }
     }

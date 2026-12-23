@@ -48,7 +48,7 @@ pub enum Command {
     Engine,
     /// Stop the background process
     Stop {
-        /// Stop even if agents are working
+        /// Stop even if agents or shells are running
         #[arg(long)]
         force: bool,
     },

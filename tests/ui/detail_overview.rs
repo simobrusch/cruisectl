@@ -91,9 +91,16 @@ fn the_overview_says_who_has_to_act() {
 #[test]
 fn an_agent_can_wait_for_an_answer_or_for_help() {
     for (state, what) in [
-        (SessionState::Asking("Which?".into()), "Answer claude"),
+        (SessionState::Waiting(Why::asks("Which?")), "Answer claude"),
         (SessionState::Failed("x".into()), "Help claude, it failed"),
         (SessionState::Stalled, "Help claude, it stalled"),
+        (waiting(Wants::Permission), "Give claude permission"),
+        (waiting(Wants::Login), "Log in claude"),
+        (waiting(Wants::Turn), "Go on with claude"),
+        (
+            SessionState::Ended(How::EngineLost),
+            "Check on claude, it ended",
+        ),
     ] {
         let s = with(|s| session_in(s, 151).state = state);
         let ui = tab(s, story(151), "1");

@@ -4,8 +4,8 @@ use std::cmp::Reverse;
 
 use super::tab::Tab;
 use crate::domain::{
-    ItemRef, Pr, PrId, Run, RunIndex, RunState, Session, SessionState, Snapshot, Story, StoryKey,
-    is_done, is_unstarted, newest_sessions,
+    ItemRef, Pr, PrId, Run, RunIndex, RunState, Session, Snapshot, Story, StoryKey, is_done,
+    is_unstarted, newest_sessions,
 };
 
 pub struct Subject<'a> {
@@ -58,7 +58,8 @@ impl<'a> Subject<'a> {
         key: Option<&StoryKey>,
     ) -> Self {
         let sessions = snapshot.sessions.iter();
-        let mut sessions: Vec<_> = sessions.filter(|x| Some(&x.story) == key).collect();
+        let is_ours = |x: &&Session| Some(&x.story) == key && snapshot.is_of_site(x);
+        let mut sessions: Vec<_> = sessions.filter(is_ours).collect();
         let newest = newest_sessions(snapshot).find(|x| Some(&x.story) == key);
         let newest = newest.map(|session| session.id);
         sessions.sort_by_key(|session| (Some(session.id) == newest, session.since));
@@ -89,7 +90,7 @@ impl<'a> Subject<'a> {
 
     pub fn is_agent_working(&self) -> bool {
         self.newest_session()
-            .is_some_and(|session| session.state == SessionState::Working)
+            .is_some_and(|session| session.state.is_active())
     }
 
     pub fn is_me(&self, person: &str) -> bool {

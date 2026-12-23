@@ -55,6 +55,7 @@ pub fn snapshot() -> Snapshot {
         prs: Vec::new(),
         runs: Vec::new(),
         sessions: Vec::new(),
+        shells: Vec::new(),
         pending: Vec::new(),
         putting_back: Vec::new(),
         log: Vec::new(),
@@ -145,11 +146,14 @@ pub fn run(id: u64, state: RunState) -> Run {
 pub fn session(story: &str, state: SessionState, since: i64) -> Session {
     Session {
         id: Uuid::new_v4(),
+        account: None,
         story: key(story),
         repo: "shop/pay".into(),
         agent: "claude".into(),
         state,
         since: at(since),
         output: String::new(),
+        notes: Vec::new(),
+        can_resume: false,
     }
 }

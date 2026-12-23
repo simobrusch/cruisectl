@@ -111,10 +111,7 @@ fn dispatch(cli: &Cli, context: &mut Context) -> Result<(), String> {
         }) => connect::login(context, service, token_stdin),
         Some(Command::Logout { service }) => logout(context, service),
         Some(Command::Engine) => background::engine(context, cli.demo),
-        Some(Command::Stop { force }) => {
-            // The agents of a demo are made up, so nothing is lost.
-            background::stop(context, force || cli.demo)
-        }
+        Some(Command::Stop { force }) => background::stop(context, force, cli.demo),
         None if !(cli.demo || context.interactive) && is_missing(&context.paths.config_file) => {
             let flags = &context.flags;
             Err(format!(
@@ -167,7 +164,7 @@ fn logout(context: &mut Context, service: Service) -> Result<(), String> {
     };
     let result = match left {
         _ if told == Told::Stranger => Err(still_logged_in(deleted, &context.flags)),
-        Ok(()) => say_logged_out(context, service, deleted),
+        Ok(()) => say_logged_out(context, service, deleted, told),
         Err(left) => Err(board_is_left(deleted, &left)),
     };
     // The variable matters even if the keyring failed: it is used then.
@@ -190,11 +187,20 @@ fn say_logged_out(
     context: &mut Context,
     service: Service,
     deleted: Result<bool, SecretError>,
+    told: Told,
 ) -> Result<(), String> {
     let name = name_of(service);
+    let go_on = match told {
+        Told::Engine(1) => " 1 session goes on.",
+        Told::Engine(count @ 2..) => &format!(" {count} sessions go on."),
+        _ => "",
+    };
     match deleted {
-        Ok(true) => say(context, &format!("Logged out of {name}.")),
-        Ok(false) => say(context, &format!("You were not logged in to {name}.")),
+        Ok(true) => say(context, &format!("Logged out of {name}.{go_on}")),
+        Ok(false) => say(
+            context,
+            &format!("You were not logged in to {name}.{go_on}"),
+        ),
         // Even a slow keyring may still delete it.
         Err(error) => Err(format!("{error} Your token may still be in the keyring.")),
     }

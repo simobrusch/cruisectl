@@ -5,7 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::{JiraAccount, Person, Pr, Run, Session, StatusId, Story, StoryKey};
+use super::{JiraAccount, Person, Pr, Run, Session, Shell, StatusId, Story, StoryKey};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sprint {
@@ -96,6 +96,8 @@ pub struct Snapshot {
     pub prs: Vec<Pr>,
     pub runs: Vec<Run>,
     pub sessions: Vec<Session>,
+    /// The user's shells, which only this engine knows.
+    pub shells: Vec<Shell>,
     pub pending: Vec<StoryKey>,
     /// Those of them whose undo is half done. The rest has to wait until Jira's
     /// lists agree.
@@ -291,7 +293,7 @@ mod tests {
             readiness: Readiness::TooBig("split it".into()),
             ..story("PAY-1")
         };
-        let asking = SessionState::Asking("Which?".into());
+        let asking = SessionState::Waiting(Why::asks("Which?"));
         let original = Snapshot {
             sprints: vec![sprint()],
             stories: vec![story],
