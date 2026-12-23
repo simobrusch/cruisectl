@@ -13,7 +13,6 @@ mod lists;
 mod login;
 mod memory;
 mod moves;
-mod names;
 mod outline;
 mod own;
 mod places;
@@ -34,6 +33,7 @@ pub(crate) mod fake;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use crate::http::web::Web;
 pub use board::{BoardChoice, boards};
 pub use client::{Answer, Client};
 pub use cloud::JiraCloud;
@@ -42,5 +42,4 @@ pub(crate) use login::connect_over;
 pub use login::{connect, secret_forms};
 pub use memory::Memory;
 pub use rights::{Rights, rights};
-pub(crate) use web::Web;
 pub(crate) use writer::Writer;

@@ -5,67 +5,50 @@ use reqwest::header::HeaderMap;
 use serde_json::Value;
 
 use super::login::MYSELF;
-use super::web::Reply;
-use crate::clean::clean;
+use crate::http::text::presentable;
+use crate::http::web::{Failure, Reply};
 use crate::ports::{LoginProblem, PortError};
-use crate::secrets::{Secret, redact, redact_cut};
+use crate::secrets::Secret;
 
-const LONGEST_TEXT: usize = 300;
-/// In bytes. An answer can be much larger than what anyone wants to read.
-const MOST_READ: usize = 64 * 1024;
 /// Why Jira did not accept a login. It can come with any status.
 const LOGIN_REASON: &str = "X-Seraph-LoginReason";
 
-/// Why there is no usable answer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Failure {
-    Offline,
-    UnknownSite,
-    Proxy,
-    Certificate,
-    TooLate,
-    Lost,
-    TooLarge,
+pub(super) fn read_failed(failure: Failure) -> PortError {
+    let text = match failure {
+        Failure::TooLate => "Jira didn't answer in time. Try again.",
+        Failure::Lost => "The connection to Jira broke. Try again.",
+        Failure::TooLarge => {
+            let text = "Jira's answer is too large (more than 32 MB).";
+            return PortError::Other(text.into());
+        }
+        // Nothing was sent, so it doesn't matter what it was.
+        _ => return write_failed(failure),
+    };
+    PortError::NoAnswer(text.into())
 }
 
-impl Failure {
-    pub fn of_read(self) -> PortError {
-        let text = match self {
-            Self::TooLate => "Jira didn't answer in time. Try again.",
-            Self::Lost => "The connection to Jira broke. Try again.",
-            Self::TooLarge => {
-                let text = "Jira's answer is too large (more than 32 MB).";
-                return PortError::Other(text.into());
-            }
-            // Nothing was sent, so it doesn't matter what it was.
-            _ => return self.of_write(),
-        };
-        PortError::NoAnswer(text.into())
-    }
-
-    /// Whoever asked for the change says that it may have been made.
-    pub fn of_write(self) -> PortError {
-        let text = match self {
-            Self::Offline => return PortError::Offline,
-            Self::TooLate | Self::Lost | Self::TooLarge => {
-                return PortError::NoAnswer("Jira's answer got lost.".into());
-            }
-            Self::UnknownSite => {
-                "Your Jira site wasn't found. Check its name in your settings, \
-                 and your connection."
-            }
-            Self::Proxy => {
-                // With `socks5h`, a wrong name of the site ends here too.
-                "Your proxy couldn't connect to Jira. Check the name of your Jira site in your \
-                 settings, and the proxy in HTTPS_PROXY or ALL_PROXY."
-            }
-            Self::Certificate => {
-                "The certificate of the Jira site isn't trusted. If your company checks \
-                 its traffic, add its root certificate to this computer."
-            }
-        };
-        PortError::Refused(text.into())
-    }
+/// Whoever asked for the change says that it may have been made.
+pub(super) fn write_failed(failure: Failure) -> PortError {
+    let text = match failure {
+        Failure::Offline => return PortError::Offline,
+        Failure::TooLate | Failure::Lost | Failure::TooLarge => {
+            return PortError::NoAnswer("Jira's answer got lost.".into());
+        }
+        Failure::UnknownSite => {
+            "Your Jira site wasn't found. Check its name in your settings, \
+             and your connection."
+        }
+        Failure::Proxy => {
+            // With `socks5h`, a wrong name of the site ends here too.
+            "Your proxy couldn't connect to Jira. Check the name of your Jira site in your \
+             settings, and the proxy in HTTPS_PROXY or ALL_PROXY."
+        }
+        Failure::Certificate => {
+            "The certificate of the Jira site isn't trusted. If your company checks \
+             its traffic, add its root certificate to this computer."
+        }
+    };
+    PortError::Refused(text.into())
 }
 
 /// What an answer without success means.
@@ -139,30 +122,4 @@ fn words_of_jira(body: &[u8], secrets: &[Secret]) -> Option<String> {
     let text = general.chain(fields).collect::<Vec<_>>().join(" ");
     let text = presentable(&text, secrets);
     (!text.is_empty()).then_some(text)
-}
-
-/// Text from outside, safe to show. It's cleaned first, since that can put a
-/// token together, and shortened last, as half a token is harder to recognize.
-/// Only a very long text loses its end before that, to save work.
-pub(super) fn presentable(text: &str, secrets: &[Secret]) -> String {
-    let start = start_of(text, MOST_READ);
-    let redact = if start.len() < text.len() {
-        redact_cut
-    } else {
-        redact
-    };
-    let text = redact(clean(start).trim(), secrets);
-    if text.chars().count() <= LONGEST_TEXT {
-        return text;
-    }
-    text.chars().take(LONGEST_TEXT - 1).chain(['…']).collect()
-}
-
-/// At most this many bytes, but only whole characters.
-fn start_of(text: &str, bytes: usize) -> &str {
-    let mut end = bytes.min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
 }

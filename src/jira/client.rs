@@ -1,10 +1,9 @@
 //! Asks Jira and changes things there, with the login of one account.
 
-use std::collections::HashSet;
 use std::panic::resume_unwind;
-use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
-use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
+use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderValue};
 use reqwest::{Method, Request, Url};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -12,16 +11,23 @@ use tokio::sync::SemaphorePermit;
 use tokio::task::spawn_blocking;
 use tokio::time::sleep;
 
-use super::error::{Failure, explain, login_problem, presentable};
+use super::error::{explain, login_problem, read_failed, write_failed};
 use super::limit::Limit;
 use super::login::{basic, secret_forms};
-use super::wait::{self, Next, Turns};
-use super::web::{Reply, Web, address};
+use super::wait::{self, Next};
+use super::web::address;
+use crate::http::login::Login;
+use crate::http::outdated::Outdated;
+use crate::http::text::presentable;
+use crate::http::turns::Turns;
+use crate::http::web::{Failure, Reply, Web};
 use crate::ports::PortError;
 use crate::secrets::Secret;
 
 /// The limits of Jira count for a whole company, so one person takes little.
 const MOST_AT_ONCE: usize = 4;
+/// How long a request may wait before it's sent, for its turn and for pauses.
+const PATIENCE: Duration = Duration::from_secs(15);
 /// In bytes. The engine has one thread, which larger answers would hold up.
 const LARGE: usize = 1024 * 1024;
 const JSON: HeaderValue = HeaderValue::from_static("application/json");
@@ -29,11 +35,10 @@ const JSON: HeaderValue = HeaderValue::from_static("application/json");
 pub struct Client {
     web: Web,
     base: Url,
-    login: HeaderValue,
+    login: Login,
     secrets: Vec<Secret>,
     turns: Turns,
-    /// Outdated addresses that the log already has.
-    outdated: Mutex<HashSet<String>>,
+    outdated: Outdated,
 }
 
 /// What Jira said to a change that it made, at least in part.
@@ -98,15 +103,17 @@ impl From<NotRead> for PortError {
 }
 
 impl Client {
-    /// `base` must come from [`Web`], which decides where a login may go.
+    /// The login goes only to `base`, which must come from
+    /// `web::site` or `web::cloud`.
     pub(super) fn new(web: Web, base: Url, email: &str, token: &Secret) -> Self {
+        let login = basic(&base, email, token);
         Self {
             web,
             base,
-            login: basic(email, token),
+            login,
             secrets: secret_forms(email, token),
-            turns: Turns::new(MOST_AT_ONCE),
-            outdated: Mutex::default(),
+            turns: Turns::new(MOST_AT_ONCE, PATIENCE),
+            outdated: Outdated::default(),
         }
     }
 
@@ -162,7 +169,7 @@ impl Client {
         let mut tries = 0;
         let reply = loop {
             let turn = self.turns.next().await?;
-            let reply = self.exchange(turn, request(), path, Failure::of_read);
+            let reply = self.exchange(turn, request(), path, read_failed);
             let reply = reply.await?;
             if !matches!(reply.status, 429 | 503) {
                 break reply;
@@ -172,7 +179,7 @@ impl Client {
             let next = wait::next(tries, asked);
             let (Next::TryAfter(pause) | Next::GiveUpFor(pause)) = next;
             // The others add an extra of their own.
-            self.turns.pause(&reply, asked.unwrap_or(pause));
+            self.pause(&reply, asked.unwrap_or(pause));
             if next == Next::GiveUpFor(pause) {
                 return Err(wait::busy_for(pause).into());
             }
@@ -222,14 +229,14 @@ impl Client {
         let url = address(&self.base, path, &[])?;
         let mut request = with_body(method.clone(), url, body);
         *request.timeout_mut() = Some(limit.left());
-        let reply = self.exchange(turn, request, path, Failure::of_write);
+        let reply = self.exchange(turn, request, path, write_failed);
         let reply = reply.await?;
         let failed = |error| NotDone {
             status: Some(reply.status),
             error,
         };
         if let Some(pause) = wait::after_refusal(&reply) {
-            self.turns.pause(&reply, pause);
+            self.pause(&reply, pause);
             return Err(failed(wait::busy_for(pause)));
         }
         if !reply.is_success() {
@@ -242,7 +249,7 @@ impl Client {
         }
         // Whatever this is, it did not come from Jira.
         let body = serde_json::from_slice(&reply.body);
-        let body = body.map_err(|_| Failure::Lost.of_write())?;
+        let body = body.map_err(|_| write_failed(Failure::Lost))?;
         Ok(Answer {
             status,
             body: Some(body),
@@ -264,36 +271,23 @@ impl Client {
     ) -> Result<Reply, PortError> {
         let method = request.method().clone();
         request.headers_mut().insert(ACCEPT, JSON);
-        let login = self.login.clone();
-        request.headers_mut().insert(AUTHORIZATION, login);
-        let reply = self.web.send(request).await.map_err(failed)?;
-        self.note_outdated(&method, path, &reply);
+        let sent = self.web.send_as(&self.login, request);
+        let reply = sent.await.map_err(failed)?;
+        let (path, secrets) = (shape(path), &self.secrets);
+        if let Some(note) = self.outdated.note("Jira", &method, &path, &reply, secrets) {
+            tracing::warn!("{note}");
+        }
         Ok(reply)
     }
 
-    /// Logs once per address that Jira removed it or is going to.
-    fn note_outdated(&self, method: &Method, path: &str, reply: &Reply) {
-        let header = |name| {
-            let value = reply.headers.get(name)?;
-            let text = String::from_utf8_lossy(value.as_bytes());
-            Some(presentable(&text, &self.secrets))
-        };
-        let since = header("Deprecation");
-        if since.is_none() && reply.status != 410 {
+    /// Nobody asks before this pause is over.
+    fn pause(&self, reply: &Reply, pause: Duration) {
+        let reason = reply.headers.get("RateLimit-Reason");
+        // This limit counts for one story, and the others may go on.
+        if reason.is_some_and(|reason| reason == "jira-per-issue-on-write") {
             return;
         }
-        let address = format!("{method} {}", shape(path));
-        let mut outdated = self.outdated.lock().unwrap_or_else(PoisonError::into_inner);
-        if !outdated.insert(address.clone()) {
-            return;
-        }
-        if reply.status == 410 {
-            tracing::warn!("Jira removed {address}");
-        } else {
-            let since = since.unwrap_or_default();
-            let end = header("Sunset").unwrap_or_else(|| "unknown".into());
-            tracing::warn!("Jira will remove {address}: deprecated {since}, end {end}");
-        }
+        self.turns.pause(pause);
     }
 }
 

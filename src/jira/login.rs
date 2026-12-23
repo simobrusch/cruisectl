@@ -2,18 +2,19 @@
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
-use reqwest::header::HeaderValue;
-use reqwest::{Method, Request};
+use reqwest::{Method, Request, Url};
 use serde::Deserialize;
 
 use super::client::Client;
-use super::error::{Failure, explain};
+use super::error::{explain, read_failed};
 use super::wait;
-use super::web::{Web, address};
+use super::web::{self, address};
 use zeroize::Zeroizing;
 
 use crate::clean::clean;
 use crate::domain::Person;
+use crate::http::login::Login;
+use crate::http::web::Web;
 use crate::ports::{LoginProblem, PortError};
 use crate::secrets::{Secret, encoded_forms};
 
@@ -51,7 +52,7 @@ pub(crate) async fn connect_over(
     email: &str,
     token: &Secret,
 ) -> Result<(Client, Person), PortError> {
-    let base = web.site(site)?;
+    let base = web::site(&web, site)?;
     let client = Client::new(web.clone(), base.clone(), email, token);
     let rejected = match who(&client).await {
         Ok(me) => return Ok((client, me)),
@@ -59,7 +60,7 @@ pub(crate) async fn connect_over(
         Err(error) => return Err(error),
     };
     let tenant = Request::new(Method::GET, address(&base, TENANT, &[])?);
-    let tenant = web.send(tenant).await.map_err(Failure::of_read)?;
+    let tenant = web.send(tenant).await.map_err(read_failed)?;
     if let Some(pause) = wait::after_refusal(&tenant) {
         return Err(wait::busy_for(pause));
     }
@@ -67,7 +68,7 @@ pub(crate) async fn connect_over(
         return Err(explain(&Method::GET, TENANT, &tenant, &[]));
     }
     let tenant = serde_json::from_slice::<Tenant>(&tenant.body).ok();
-    let Some(base) = tenant.and_then(|tenant| web.cloud(&tenant.cloud_id)) else {
+    let Some(base) = tenant.and_then(|tenant| web::cloud(&web, &tenant.cloud_id)) else {
         return Err(rejected);
     };
     let client = Client::new(web, base, email, token);
@@ -84,12 +85,10 @@ async fn who(client: &Client) -> Result<Person, PortError> {
 }
 
 /// The login as Jira wants it in every request.
-pub(super) fn basic(email: &str, token: &Secret) -> HeaderValue {
+pub(super) fn basic(base: &Url, email: &str, token: &Secret) -> Login {
     let login = Zeroizing::new(format!("{email}:{}", token.expose()));
     let header = Zeroizing::new(format!("Basic {}", BASE64_STANDARD.encode(&*login)));
-    let mut value = HeaderValue::from_str(&header).expect("Base64 is plain text");
-    value.set_sensitive(true);
-    value
+    Login::new(base, &header).expect("Base64 is plain text")
 }
 
 /// The token and the login, in every form that can turn up. All of them must stay hidden.

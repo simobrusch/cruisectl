@@ -7,7 +7,7 @@ use tracing::Level;
 use tracing::instrument::WithSubscriber;
 
 use super::*;
-use crate::jira::error::presentable;
+use crate::http::text::presentable;
 use crate::jira::secret_forms;
 
 #[derive(Clone, Default)]

@@ -7,9 +7,9 @@ use std::thread;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use tokio::sync::oneshot;
 
-pub(super) type Lookup = fn(&str) -> io::Result<Vec<SocketAddr>>;
+pub(crate) type Lookup = fn(&str) -> io::Result<Vec<SocketAddr>>;
 
-pub(super) struct Names(pub Lookup);
+pub(crate) struct Names(pub Lookup);
 
 impl Resolve for Names {
     fn resolve(&self, name: Name) -> Resolving {
@@ -29,6 +29,6 @@ impl Resolve for Names {
 }
 
 /// Asks the system. The port comes from the address of the request.
-pub(super) fn system(name: &str) -> io::Result<Vec<SocketAddr>> {
+pub(crate) fn system(name: &str) -> io::Result<Vec<SocketAddr>> {
     Ok((name, 0).to_socket_addrs()?.collect())
 }

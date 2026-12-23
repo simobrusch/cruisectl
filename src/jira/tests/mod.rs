@@ -16,7 +16,8 @@ use serde_json::json;
 
 use super::client::Client;
 use super::fake::{Fake, Reply, SITE};
-use super::web::Web;
+use super::web;
+use crate::http::web::Web;
 use crate::ports::PortError;
 use crate::secrets::Secret;
 
@@ -39,7 +40,7 @@ fn named(name: &str) -> Reply {
 
 fn client(fake: &Fake) -> Client {
     let web = Web::to_fake(fake);
-    let base = web.site(SITE).expect("a site");
+    let base = web::site(&web, SITE).expect("a site");
     Client::new(web, base, EMAIL, &Secret::new(TOKEN))
 }
 

@@ -11,9 +11,8 @@ use tokio::runtime::Builder;
 use tokio::time::timeout;
 
 use super::*;
-use crate::jira::error::Failure;
-use crate::jira::names::Lookup;
-use crate::jira::web::{causes, from_words};
+use crate::http::names::Lookup;
+use crate::http::web::{Failure, causes, from_words};
 
 fn nowhere(_: &str) -> io::Result<Vec<SocketAddr>> {
     Err(io::Error::other("Temporary failure in name resolution"))
@@ -32,7 +31,7 @@ fn stuck(_: &str) -> io::Result<Vec<SocketAddr>> {
 
 /// What reading and writing end with.
 async fn errors(web: &Web) -> [PortError; 2] {
-    let base = web.site(SITE).expect("a site");
+    let base = web::site(web, SITE).expect("a site");
     let client = Client::new(web.clone(), base, EMAIL, &Secret::new(TOKEN));
     let read = client.get::<Named>(STORY, &[]).await;
     let written = client.send(Method::PUT, STORY, &json!({})).await;

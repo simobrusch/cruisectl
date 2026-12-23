@@ -5,7 +5,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use super::*;
-use crate::jira::web::address;
+use crate::jira::web::{self, address};
 
 const MB: usize = 1024 * 1024;
 
@@ -173,9 +173,9 @@ fn no_path_leaves_its_base() {
 fn only_a_plain_https_site_is_used() {
     let web = Web::new().expect("should build");
 
-    let site = web.site(SITE).expect("a site");
+    let site = web::site(&web, SITE).expect("a site");
     assert_eq!(site.as_str(), "https://example.atlassian.net/");
-    let large = web.site("Example.Atlassian.NET").expect("a site");
+    let large = web::site(&web, "Example.Atlassian.NET").expect("a site");
     assert_eq!(large, site);
     for site in [
         "",
@@ -195,7 +195,7 @@ fn only_a_plain_https_site_is_used() {
         "exam\tple.net",
         "example.atlassian.net\\x",
     ] {
-        let error = web.site(site).expect_err(site).to_string();
+        let error = web::site(&web, site).expect_err(site).to_string();
         assert!(error.contains("isn't valid"), "{error}");
     }
 }

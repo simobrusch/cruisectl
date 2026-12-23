@@ -17,6 +17,7 @@ include = [
     "/README.md",
     "!/src/domain/fixtures.rs",
     "!/src/domain/samples.rs",
+    "!/src/http/fake.rs",
     "!/src/jira/fake.rs",
     "!/src/jira/fake/**",
     "!tests.rs",
