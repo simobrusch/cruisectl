@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use tokio::time::timeout;
 
-use super::changes::{Changes, changes, few};
+use super::changes::{Changes, Known, changes, few};
 use super::error::{GitError, TooBig};
 use super::folders::{Folders, FromGit, Id, padded};
 use super::sizes::Limits;
@@ -43,11 +43,12 @@ async fn check(stand_in: &StandIn<'_>, wanted: &str, limits: Limits) -> Result<(
         return Ok(());
     };
     let mut folders = FromGit::new(stand_in, first.id.len() / 2);
+    let mut known = Known::new();
     let mut counted = bases(stand_in, &commits).await?;
     for commit in commits {
         let parents = commit.parents.iter().filter_map(|id| counted.get(id));
         let parents: Vec<&Counted> = parents.collect();
-        let done = count(&mut folders, commit.root, &parents, limits).await?;
+        let done = count(&mut folders, &mut known, commit.root, &parents, limits).await?;
         counted.insert(commit.id, done);
     }
     Ok(())
@@ -111,25 +112,26 @@ async fn bases(
 /// if that is too much together with those, all is counted.
 async fn count(
     source: &mut impl Folders,
+    known: &mut Known,
     root: Id,
     parents: &[&Counted],
     limits: Limits,
 ) -> Result<Counted, GitError> {
     let near = few(parents.iter().map(|parent| parent.root));
     // Those that are at the remote themselves come first.
-    let (known, new): (Vec<&Counted>, _) = parents.iter().partition(|x| x.bases == [x.root]);
-    let bases = known.iter().chain(&new).flat_map(|parent| &parent.bases);
+    let (old, new): (Vec<&Counted>, _) = parents.iter().partition(|x| x.bases == [x.root]);
+    let bases = old.iter().chain(&new).flat_map(|parent| &parent.bases);
     let bases = few(bases.copied());
     let before = parents
         .iter()
         .fold(Changes::default(), |all, x| all.and(x.most));
-    let more = changes(source, root, &near, limits).await?;
+    let more = changes(source, known, root, &near, limits).await?;
     let most = more.map(|more| more.and(before));
     let most = match most.filter(|most| most.fit(limits)) {
         Some(most) => most,
         None if near == bases => return Err(TooBig::Files.into()),
         None => {
-            let all = changes(source, root, &bases, limits).await?;
+            let all = changes(source, known, root, &bases, limits).await?;
             all.ok_or(TooBig::Files)?
         }
     };

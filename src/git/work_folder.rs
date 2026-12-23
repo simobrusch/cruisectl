@@ -112,6 +112,12 @@ impl WorkFolders {
     /// Git out of other repos in it.
     pub(super) async fn enter(&self, folder: &WorkFolder) -> Result<Arc<Lock>, GitError> {
         let lock = self.lock(&folder.branch).await?;
+        self.look_after(folder).await?;
+        Ok(lock)
+    }
+
+    /// The part of [`WorkFolders::enter`] after the lock.
+    pub(super) async fn look_after(&self, folder: &WorkFolder) -> Result<(), GitError> {
         self.check(folder).await?;
         let (put_away, git) = (in_trash(&folder.path), self.agent_of(&folder.branch));
         if put_away.exists() && !git.exists() {
@@ -120,7 +126,7 @@ impl WorkFolders {
         let own = StandIn::of_folder(&self.store, &folder.path).await?;
         recover(&own, folder).await?;
         guard(folder, &own, false).await?;
-        Ok(lock)
+        Ok(())
     }
 
     /// The part of the data folder for this repo.

@@ -2,10 +2,12 @@
 
 use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsStr;
+use std::io::BufRead;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use super::error::GitError;
+use super::files::stream;
 use super::repo::Commit;
 
 /// What a work folder has checked out.
@@ -28,7 +30,7 @@ pub(super) struct Status {
 
 impl Status {
     /// Reads version 2 of the format, with `-z` and without renames.
-    pub fn parse(text: &[u8]) -> Result<Self, GitError> {
+    pub fn parse(text: impl BufRead) -> Result<Self, GitError> {
         let mut status = Self {
             head: Head::Detached,
             commit: None,
@@ -37,7 +39,8 @@ impl Status {
             ignored: Vec::new(),
         };
         for line in lines(text) {
-            let (kind, rest) = split_at_space(line);
+            let line = line?;
+            let (kind, rest) = split_at_space(&line);
             match kind {
                 b"#" => status.header(rest),
                 b"1" => status.changed.extend(path_after(rest, 7)),
@@ -73,17 +76,17 @@ pub(super) struct Index {
     pub shown: Vec<PathBuf>,
     /// All folders with files that Git knows.
     pub folders: BTreeSet<PathBuf>,
-    pub files: HashSet<PathBuf>,
+    /// The answer of Git, for [`Index::known`].
+    pub list: PathBuf,
 }
 
 impl Index {
     /// Reads the output of `git ls-files -z -v --stage`.
-    pub fn parse(text: &[u8]) -> Result<Self, GitError> {
+    pub fn parse(text: impl BufRead) -> Result<Self, GitError> {
         let mut index = Self::default();
         for line in lines(text) {
-            let tab = line.iter().position(|byte| *byte == b'\t');
-            let (facts, file) = line.split_at(tab.ok_or_else(unknown)?);
-            let file = path(&file[1..]);
+            let line = line?;
+            let (facts, file) = facts_and_path(&line)?;
             let (tag, mode) = split_at_space(facts);
             let is_submodule = mode.starts_with(b"160000 ");
             let is_hidden = tag == b"S" || tag.iter().any(u8::is_ascii_lowercase);
@@ -102,22 +105,46 @@ impl Index {
                     index.shown.push(file.clone());
                 }
                 index.submodules.push(file);
-            } else {
-                index.files.insert(file);
             }
         }
         Ok(index)
     }
+
+    /// Those of these paths that Git knows as a file. All of its files would
+    /// take a lot of memory.
+    pub fn known(&self, wanted: &[PathBuf]) -> Result<Vec<PathBuf>, GitError> {
+        let mut known = Vec::new();
+        if wanted.is_empty() {
+            return Ok(known);
+        }
+        let mut wanted: HashSet<&PathBuf> = wanted.iter().collect();
+        for line in lines(stream(&self.list)?) {
+            let line = line?;
+            let (_, file) = facts_and_path(&line)?;
+            if wanted.remove(&file) {
+                known.push(file);
+            }
+        }
+        Ok(known)
+    }
 }
 
-fn lines(text: &[u8]) -> impl Iterator<Item = &[u8]> {
-    text.split(|byte| *byte == 0)
-        .filter(|line| !line.is_empty())
+/// The parts of an answer that has a zero after each.
+pub(super) fn lines(text: impl BufRead) -> impl Iterator<Item = Result<Vec<u8>, GitError>> {
+    let failed = |error: std::io::Error| GitError::Failed(error.kind().to_string());
+    text.split(0).map(move |line| line.map_err(failed))
 }
 
 /// Reads a list of paths with a zero after each.
 pub(super) fn paths_in(text: &[u8]) -> impl Iterator<Item = PathBuf> {
-    lines(text).map(path)
+    let lines = text.split(|byte| *byte == 0);
+    lines.filter(|line| !line.is_empty()).map(path)
+}
+
+fn facts_and_path(line: &[u8]) -> Result<(&[u8], PathBuf), GitError> {
+    let tab = line.iter().position(|byte| *byte == b'\t');
+    let (facts, file) = line.split_at(tab.ok_or_else(unknown)?);
+    Ok((facts, path(&file[1..])))
 }
 
 fn split_at_space(line: &[u8]) -> (&[u8], &[u8]) {
@@ -127,7 +154,7 @@ fn split_at_space(line: &[u8]) -> (&[u8], &[u8]) {
     }
 }
 
-fn path(bytes: &[u8]) -> PathBuf {
+pub(super) fn path(bytes: &[u8]) -> PathBuf {
     PathBuf::from(OsStr::from_bytes(bytes))
 }
 

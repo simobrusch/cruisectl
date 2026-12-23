@@ -1,14 +1,15 @@
 //! Creates work folders. What exists already is offered for use, never
 //! replaced.
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::branch::check_branch;
 use super::call::{Call, Settings};
 use super::error::{GitError, Taken};
-use super::files::{on_disk, rename};
-use super::filters::{QUESTION, with_filter};
+use super::files::{on_disk, rename, stream};
+use super::filters::{QUESTION, has_filter};
 use super::layout::{Layout, core, quoted};
 use super::repo::Commit;
 use super::scratch::Temp;
@@ -176,12 +177,14 @@ impl WorkFolders {
         let index = index(&stand_in).await?;
         hide(&stand_in, &index, |call| call).await?;
         let submodules = index.submodules;
-        let files = stand_in.ask(&stand_in.call(["ls-files", "-z"])).await?;
-        let question = stand_in.call(QUESTION).input(stand_in.list(&files)?);
-        let answer = stand_in.ask(&question).await?;
+        let files = stand_in.call(["ls-files", "-z"]);
+        let files = stand_in.ask_about_files(files).await?;
+        let files = File::open(&files).map_err(|error| GitError::file(&files, &error))?;
+        let question = stand_in.call(QUESTION).input(files);
+        let answer = stand_in.ask_about_files(question).await?;
         Ok(Created {
             folder,
-            has_filters: !with_filter(&answer).is_empty(),
+            has_filters: on_disk(move || has_filter(stream(&answer)?)).await?,
             submodules,
         })
     }

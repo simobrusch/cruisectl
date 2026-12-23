@@ -12,6 +12,7 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use super::call::{Call, Settings};
+use super::deadline::Deadline;
 use super::error::GitError;
 use super::files::{on_disk, private_folder, rename};
 use super::import::{Imported, WAITING, drop_ref};
@@ -79,7 +80,8 @@ impl WorkFolders {
         }
         let _lock = self.enter(folder).await?;
         check_idle(&folder.data()).await?;
-        let imported = self.import_locked(folder, &[]).await?;
+        let deadline = Deadline::new(folder, self.store.git.times.story);
+        let imported = self.import_locked(folder, &[], &deadline).await?;
         if !matches!(imported, Imported::Nothing | Imported::Commits { .. }) {
             return Err(GitError::AgentWork);
         }

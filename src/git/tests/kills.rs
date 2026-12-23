@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use super::world::{BRANCH, World, environment};
 use crate::git::program::Times;
-use crate::git::{AgentGit, Agreed, Git, GitError, Repo, Store, Taken, WorkFolders};
+use crate::git::{AgentGit, Agreed, Git, GitError, Repo, Store, Taken, WorkFolder, WorkFolders};
 
 const ROOT: &str = "CRUISECTL_TEST_ROOT";
 const ADDRESS: &str = "CRUISECTL_TEST_ADDRESS";
@@ -74,6 +74,22 @@ fn agent_commits(root: &Path, agent: &AgentGit) {
     assert!(git.status().expect("git").success());
 }
 
+/// The kill can have cut off a push. Nobody knows then whether the remote had it,
+/// so the user is asked, but only about this branch.
+async fn push(world: &World, folder: &WorkFolder) {
+    let branches = match world.push(folder).await {
+        Err(GitError::Deleted(branches)) => branches,
+        pushed => return drop(pushed.expect("push")),
+    };
+    let names: Vec<&str> = branches.iter().map(|one| one.name.as_str()).collect();
+    assert_eq!(names, [BRANCH]);
+    let commits = branches.iter().flat_map(|one| &one.commits);
+    let agreed: Vec<_> = commits.map(|commit| commit.id.clone()).collect();
+    let tip = world.commit_of(folder.path(), "HEAD");
+    let pushed = world.folders.push(folder, &tip, &agreed).await;
+    pushed.expect("push with a yes");
+}
+
 #[tokio::test]
 async fn a_kill_at_any_moment_leaves_nothing_half_done() {
     let mut world = World::new().await;
@@ -113,7 +129,7 @@ async fn a_kill_at_any_moment_leaves_nothing_half_done() {
         let is_clean = (state.changed, state.untracked) == (0, 0);
         assert!(is_clean, "round {round}: {state:?}");
         world.folders.import(&folder).await.expect("import");
-        world.push(&folder).await.expect("push");
+        push(&world, &folder).await;
         for trashed in world.folders.trash().await.expect("trash") {
             assert!(trashed.path.join("total.rs").exists(), "round {round}");
         }

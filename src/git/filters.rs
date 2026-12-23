@@ -4,6 +4,7 @@
 //! the repo, and changes of them would be saved in the wrong form.
 
 use std::ffi::OsStr;
+use std::io::BufRead;
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
@@ -11,16 +12,28 @@ use super::call::Call;
 use super::error::GitError;
 use super::repo::Commit;
 use super::stand_in::StandIn;
+use super::status::lines;
 
 /// Asks for the files that the input names, with the attributes in the index.
 pub(super) const QUESTION: [&str; 5] = ["check-attr", "--cached", "-z", "--stdin", "filter"];
 
+const NONE: [&[u8]; 3] = [b"unspecified", b"unset", b"set"];
+
+/// Whether an answer names a file with a filter.
+pub(super) fn has_filter(answer: impl BufRead) -> Result<bool, GitError> {
+    for name in lines(answer).skip(2).step_by(3) {
+        if !NONE.contains(&&name?[..]) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Reads the answer: a path, `filter` and its name for each file.
-pub(super) fn with_filter(answer: &[u8]) -> Vec<PathBuf> {
+fn with_filter(answer: &[u8]) -> Vec<PathBuf> {
     let parts: Vec<&[u8]> = answer.split(|byte| *byte == 0).collect();
-    let none: [&[u8]; 3] = [b"unspecified", b"unset", b"set"];
     let (files, _) = parts.as_chunks();
-    let files = files.iter().filter(|[_, _, name]| !none.contains(name));
+    let files = files.iter().filter(|[_, _, name]| !NONE.contains(name));
     files
         .map(|[path, _, _]| PathBuf::from(OsStr::from_bytes(path)))
         .collect()

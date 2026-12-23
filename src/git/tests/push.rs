@@ -55,6 +55,26 @@ async fn other_commits_at_the_remote_are_never_replaced() {
     assert_eq!(world.commit_of("remote", BRANCH), theirs);
 }
 
+/// Someone amended the commit on another computer. The old one can't come back,
+/// since the remote doesn't take the branch.
+#[tokio::test]
+async fn a_branch_that_was_rewritten_elsewhere_is_no_question() {
+    let world = World::new().await;
+    let folder = world.pushed().await;
+    let git = |words: &[&str]| world.git_in("other", words);
+    world.git_in(
+        "",
+        &["clone", "--quiet", "--branch", BRANCH, "remote", "other"],
+    );
+    git(&["commit", "--quiet", "--amend", "-m", "better"]);
+    git(&["push", "--quiet", "--force", "origin", BRANCH]);
+    world.work(&folder, "more.rs");
+
+    let pushed = world.push(&folder).await;
+
+    assert!(matches!(pushed, Err(GitError::Rejected(_))), "{pushed:?}");
+}
+
 #[tokio::test]
 async fn a_refusal_of_the_remote_is_passed_on() {
     let world = World::new().await;

@@ -19,7 +19,6 @@ use super::run::{Limits, Output, Talk, run, talk};
 const OLDEST: (u32, u32) = (2, 34);
 const LOCK_TIME: Duration = Duration::from_secs(5);
 const LOCK_PAUSE: Duration = Duration::from_millis(100);
-/// Enough for the list of all files of a very large repo.
 const LONGEST_OUTPUT: usize = 64 * 1024 * 1024;
 /// For the new commits of one push, which go to a file.
 const LARGEST_PACK: usize = 1024 * 1024 * 1024;
@@ -99,8 +98,17 @@ const FILES: [&str; 3] = [
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Times {
     pub quick: Duration,
-    /// For a checkout and everything that needs the network.
+    /// For a checkout, for loading a whole repo, and to wait for others who do.
     pub long: Duration,
+    /// For our own steps of an import or push together. Nobody else can work on
+    /// the story meanwhile.
+    pub story: Duration,
+    /// To load what is new, or to ask the remote something.
+    pub remote: Duration,
+    /// To send commits.
+    pub upload: Duration,
+    /// How many bytes Git may say about all files of a repo.
+    pub list: usize,
 }
 
 impl Default for Times {
@@ -108,6 +116,10 @@ impl Default for Times {
         Self {
             quick: Duration::from_secs(60),
             long: Duration::from_secs(600),
+            story: Duration::from_secs(120),
+            remote: Duration::from_secs(120),
+            upload: Duration::from_secs(600),
+            list: 512 * 1024 * 1024,
         }
     }
 }
@@ -253,18 +265,24 @@ impl Git {
         let start = Instant::now();
         loop {
             let limits = Limits {
-                time: if call.is_long {
+                time: call.time.unwrap_or(if call.is_long {
                     self.times.long
                 } else {
                     self.times.quick
-                },
-                output: if call.output.is_some() {
+                }),
+                output: if call.is_wide {
+                    self.times.list
+                } else if call.output.is_some() {
                     LARGEST_PACK
                 } else {
                     LONGEST_OUTPUT
                 },
             };
-            let answer = run(&mut self.command(call)?, limits, call.pipes()?).await?;
+            let answer = run(&mut self.command(call)?, limits, call.pipes()?).await;
+            let answer = match answer {
+                Err(GitError::TooMuchOutput) if call.is_wide => Err(GitError::TooManyFiles),
+                answer => answer,
+            }?;
             if answer.code != Some(0) && answer.errors.contains("bwrap: ") {
                 return Err(failure(&answer));
             }

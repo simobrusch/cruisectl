@@ -11,17 +11,30 @@ use std::path::PathBuf;
 
 use super::call::Call;
 use super::error::GitError;
+use super::files::{on_disk, stream};
 use super::nested::with_ends;
 use super::repo::Commit;
 use super::stand_in::StandIn;
 use super::status::Index;
 
 const SUBMODULE: &str = "160000";
-/// Its answer is for [`Index::parse`].
-pub(super) const LIST: [&str; 4] = ["ls-files", "-z", "-v", "--stage"];
+const LIST: [&str; 4] = ["ls-files", "-z", "-v", "--stage"];
 
 pub(super) async fn index(own: &StandIn<'_>) -> Result<Index, GitError> {
-    Index::parse(&own.ask(&own.call(LIST)).await?)
+    read_index(own, |call| call).await
+}
+
+/// `change` can name another index.
+pub(super) async fn read_index(
+    own: &StandIn<'_>,
+    change: impl Fn(Call) -> Call,
+) -> Result<Index, GitError> {
+    let list = own.ask_about_files(change(own.call(LIST))).await?;
+    on_disk(move || {
+        let index = Index::parse(stream(&list)?)?;
+        Ok(Index { list, ..index })
+    })
+    .await
 }
 
 /// Marks all submodules that aren't marked yet. Git loses the mark when a

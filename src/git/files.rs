@@ -1,8 +1,8 @@
 //! Small things on the disk. The files of an agent are only for `walk`.
 
 use std::ffi::OsStr;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Read};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufReader, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
@@ -113,4 +113,10 @@ pub(super) async fn on_disk<T: Send + 'static>(
 ) -> Result<T, GitError> {
     let result = tokio::task::spawn_blocking(work).await;
     result.unwrap_or_else(|error| Err(GitError::Failed(error.to_string())))
+}
+
+/// Reads a file from the start, without having all of it in memory.
+pub(super) fn stream(path: &Path) -> Result<BufReader<File>, GitError> {
+    let file = File::open(path).map_err(|error| GitError::file(path, &error))?;
+    Ok(BufReader::new(file))
 }

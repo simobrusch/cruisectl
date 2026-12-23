@@ -5,7 +5,7 @@
 //! long as the folder `JOURNAL` is there, a move is under way, and `recover`
 //! finishes or undoes it, whenever the program was stopped.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -17,16 +17,17 @@ use std::time::{Duration, Instant};
 use tokio::time::sleep;
 
 use super::call::Call;
+use super::deadline::Deadline;
 use super::error::{Busy, GitError};
-use super::files::{on_disk, read_small, rename};
+use super::files::{on_disk, read_small, rename, stream};
 use super::import::{WAITING, drop_ref};
 use super::nested::with_ends;
 use super::program::failure;
 use super::repo::Commit;
 use super::stand_in::StandIn;
 use super::state::{on_branch, own_tip};
-use super::status::{Index, paths_in};
-use super::submodules::{LIST, hide};
+use super::status::{lines, path, paths_in};
+use super::submodules::{hide, read_index};
 use super::walk::delete;
 use super::work_folder::WorkFolder;
 
@@ -55,9 +56,13 @@ pub(super) async fn switch(
     folder: &WorkFolder,
     old: &Commit,
     new: &Commit,
+    deadline: &Deadline,
 ) -> Result<(), GitError> {
     for _ in 0..TRIES {
-        let switch = Switch::begin(own, folder, old, new).await?;
+        let switch = Switch::prepare(own, folder, old, new);
+        let switch = deadline.limit(switch).await?;
+        // From here on it only takes a moment, and `recover` has to know of it.
+        switch.begin().await?;
         let done = switch.run().await;
         if matches!(done, Ok(true)) || recover(own, folder).await? {
             return Ok(());
@@ -68,8 +73,8 @@ pub(super) async fn switch(
 }
 
 impl<'a> Switch<'a> {
-    /// Builds the new index and notes what is about to happen.
-    pub async fn begin(
+    /// Builds the new index, but not in the work folder yet.
+    pub async fn prepare(
         own: &'a StandIn<'a>,
         folder: &'a WorkFolder,
         old: &Commit,
@@ -86,7 +91,6 @@ impl<'a> Switch<'a> {
         let (from, to) = (folder.data().join("index"), aside.clone());
         let index = if switch.has_index { BRANCH } else { OTHER };
         let commits = format!("{old} {new} {index}\n");
-        let journal = folder.data().join(JOURNAL);
         on_disk(move || {
             let copied = fs::create_dir(&to).and_then(|()| {
                 fs::write(to.join("commits"), commits)?;
@@ -101,6 +105,13 @@ impl<'a> Switch<'a> {
             check_staged(own, old, &aside.join("before")).await?;
             switch.build(&aside.join("index")).await?;
         }
+        Ok(switch)
+    }
+
+    /// Notes what is about to happen.
+    pub async fn begin(&self) -> Result<(), GitError> {
+        let aside = self.own.name(JOURNAL);
+        let journal = self.folder.data().join(JOURNAL);
         on_disk(move || {
             // Or a power cut could leave an index that is empty.
             let saved = ["commits", "index"]
@@ -109,8 +120,7 @@ impl<'a> Switch<'a> {
             saved.map_err(|error| GitError::file(&aside, &error))?;
             fs::rename(&aside, &journal).map_err(|error| GitError::file(&journal, &error))
         })
-        .await?;
-        Ok(switch)
+        .await
     }
 
     /// `false` if the index has changed since `begin`.
@@ -134,10 +144,12 @@ impl<'a> Switch<'a> {
         let call = |words: &[&str]| self.own.words(words).with("GIT_INDEX_FILE", index);
         let whole = call(&["update-index", "--no-split-index"]);
         self.own.ask(&whole).await?;
-        let old = marks(self.own, index).await?;
+        let is_marked = |_: &Path, mark: u8| mark == b'S' || mark.is_ascii_lowercase();
+        let old = marks(self.own, index, is_marked).await?;
         let words = ["read-tree", "--reset", self.new.as_str()];
         self.own.ask(&call(&words)).await?;
-        let new = marks(self.own, index).await?;
+        let names: HashSet<PathBuf> = old.keys().cloned().collect();
+        let new = marks(self.own, index, move |file, _| names.contains(file)).await?;
         let marked = |is_marked: fn(&u8) -> bool| {
             let files = old.iter().filter(|(_, mark)| is_marked(mark));
             let files = files.filter(|(file, _)| new.contains_key(*file));
@@ -157,8 +169,7 @@ impl<'a> Switch<'a> {
             }
         }
         let with_index = |call: Call| call.with("GIT_INDEX_FILE", index);
-        let list = with_index(self.own.call(LIST));
-        let new = Index::parse(&self.own.ask(&list).await?)?;
+        let new = read_index(self.own, with_index).await?;
         hide(self.own, &new, with_index).await?;
         // Ends with 1 if files differ from the index, which is fine.
         let refresh = call(&["update-index", "-q", "--refresh"]).long();
@@ -322,15 +333,26 @@ pub(super) async fn check_staged(
     Err(GitError::Staged(staged))
 }
 
-/// How Git marks each file: `S` if it skips it, and in lowercase if it takes it
-/// as unchanged.
-async fn marks(own: &StandIn<'_>, index: &Path) -> Result<BTreeMap<PathBuf, u8>, GitError> {
+/// How Git marks these files: `S` if it skips one, and in lowercase if it takes
+/// it as unchanged.
+async fn marks(
+    own: &StandIn<'_>,
+    index: &Path,
+    is_wanted: impl Fn(&Path, u8) -> bool + Send + 'static,
+) -> Result<BTreeMap<PathBuf, u8>, GitError> {
     let call = own.call(["ls-files", "-z", "-v"]);
-    let answer = own.ask(&call.with("GIT_INDEX_FILE", index)).await?;
-    let lines = answer.split(|byte| *byte == 0);
-    let files = lines.filter_map(|line| match line {
-        [mark, b' ', path @ ..] => Some((PathBuf::from(OsStr::from_bytes(path)), *mark)),
-        _ => None,
-    });
-    Ok(files.collect())
+    let list = own.ask_about_files(call.with("GIT_INDEX_FILE", index));
+    let list = list.await?;
+    on_disk(move || {
+        let mut found = BTreeMap::new();
+        for line in lines(stream(&list)?) {
+            if let [mark, b' ', file @ ..] = &line?[..]
+                && is_wanted(Path::new(OsStr::from_bytes(file)), *mark)
+            {
+                found.insert(path(file), *mark);
+            }
+        }
+        Ok(found)
+    })
+    .await
 }

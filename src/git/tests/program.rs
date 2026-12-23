@@ -88,7 +88,7 @@ async fn a_push_that_hangs_is_stopped() {
         world.root.display()
     );
     let times = Times {
-        long: Duration::from_millis(500),
+        remote: Duration::from_millis(500),
         ..Times::default()
     };
     let git = Git::with_environment(environment(&world.root, &[]), times).await;
@@ -96,7 +96,7 @@ async fn a_push_that_hangs_is_stopped() {
     world.start_again().await;
     world.append("home/settings", &away);
 
-    assert_eq!(world.push(&folder).await, Err(GitError::TimedOut));
+    assert_eq!(world.push(&folder).await, Err(GitError::RemoteTooSlow));
 
     assert_eq!(world.leftovers(), 0);
 }

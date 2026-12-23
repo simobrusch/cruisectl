@@ -58,9 +58,11 @@ impl WorkFolders {
         agent: &StandIn<'_>,
         own: Option<&StandIn<'_>>,
     ) -> Result<Vec<StagedFile>, GitError> {
-        let answer = agent
-            .ask(&agent.call(["ls-files", "-z", "--stage"]))
-            .await?;
+        let answer = agent.ask(&agent.call(["ls-files", "-z", "--stage"])).await;
+        let answer = answer.map_err(|error| match error {
+            GitError::TooMuchOutput => GitError::TooManyFiles,
+            error => error,
+        })?;
         let mut entries: Vec<Entry> = answer.split(|byte| *byte == 0).filter_map(entry).collect();
         let ids: String = entries
             .iter()

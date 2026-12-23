@@ -6,6 +6,7 @@
 //! often as they are there. What was in the same place before doesn't count, and
 //! isn't even read. At the limit, the reading stops.
 
+use std::collections::HashMap;
 use std::iter::once;
 
 use super::error::{GitError, TooBig};
@@ -60,9 +61,29 @@ pub(super) fn few(ids: impl IntoIterator<Item = Id>) -> Vec<Id> {
     few
 }
 
+/// What was compared already, first the files of a commit, then its `bases`. Many
+/// commits can take turns with the same long lists.
+pub(super) type Known = HashMap<(Id, Vec<Id>), Option<Changes>>;
+
 /// How a commit with these files is different from all of `bases`. `None` if
-/// that is over a limit.
+/// that is over a limit, which has to be the same for all in `known`.
 pub(super) async fn changes(
+    source: &mut impl Folders,
+    known: &mut Known,
+    root: Id,
+    bases: &[Id],
+    limits: Limits,
+) -> Result<Option<Changes>, GitError> {
+    let question = (root, bases.to_vec());
+    if let Some(answer) = known.get(&question) {
+        return Ok(*answer);
+    }
+    let answer = compare_all(source, root, bases, limits).await?;
+    known.insert(question, answer);
+    Ok(answer)
+}
+
+async fn compare_all(
     source: &mut impl Folders,
     root: Id,
     bases: &[Id],
@@ -178,8 +199,6 @@ fn merged(mut places: Vec<Place>) -> Vec<Place> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
 
     const ALL: Limits = Limits {
@@ -213,7 +232,8 @@ mod tests {
 
         async fn count(&mut self, root: u32, bases: &[u32], limits: Limits) -> Option<Changes> {
             let bases: Vec<Id> = bases.iter().copied().map(id_of).collect();
-            let counted = changes(self, id_of(root), &bases, limits).await;
+            let known = &mut Known::new();
+            let counted = changes(self, known, id_of(root), &bases, limits).await;
             counted.expect("should make sense")
         }
     }
@@ -311,6 +331,20 @@ mod tests {
         assert_eq!(made.read, 1 + 10);
     }
 
+    #[tokio::test]
+    async fn commits_that_take_turns_are_read_once() {
+        let mut made = Made::default();
+        made.add(1, [("a", 1), ("b", 1), ("c", 1)]);
+        made.add(2, [("a", 2), ("b", 2), ("c", 1)]);
+        let mut known = Known::new();
+        for commit in 0..100 {
+            let (root, base) = (1 + commit % 2, 2 - commit % 2);
+            let counted = changes(&mut made, &mut known, id_of(root), &[id_of(base)], ALL).await;
+            assert_eq!(counted, Ok(Some(of(2, 4))));
+        }
+        assert_eq!(made.read, 4, "both, in both directions");
+    }
+
     /// Reading one that isn't there would fail.
     #[tokio::test]
     async fn what_was_there_before_is_not_even_read() {
@@ -377,7 +411,7 @@ mod tests {
         let mut made = Made::default();
         made.folders.insert(id_of(1), b"100644 a\0\x01".to_vec());
 
-        let counted = changes(&mut made, id_of(1), &[], ALL).await;
+        let counted = changes(&mut made, &mut Known::new(), id_of(1), &[], ALL).await;
 
         assert!(matches!(counted, Err(GitError::Failed(_))), "{counted:?}");
     }

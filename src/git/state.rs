@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use tokio::time::timeout;
 
 use super::error::{Busy, GitError, Operation};
-use super::files::on_disk;
+use super::files::{on_disk, stream};
 use super::nested::{NestedRepo, guard};
 use super::program::failure;
 use super::repo::Commit;
@@ -198,12 +198,12 @@ pub(super) async fn look(folder: &Path, stand_in: &StandIn<'_>) -> Result<Status
         "--ignore-submodules=dirty",
     ];
     let call = stand_in.call(words).long();
-    let answer = stand_in.answer(&call).await?;
+    let (list, answer) = stand_in.answer_about_files(call).await?;
     // Git leaves out folders that it can't open, and is content.
     if answer.code != Some(0) || answer.errors.contains("could not open directory") {
         return Err(failure(&answer));
     }
-    let mut status = Status::parse(&answer.text)?;
+    let mut status = on_disk(move || Status::parse(stream(&list)?)).await?;
     let index = index(stand_in).await?;
     let folder = folder.to_path_buf();
     let more = on_disk(move || {

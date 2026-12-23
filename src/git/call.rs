@@ -5,6 +5,7 @@ use std::fmt::Debug;
 use std::fs::File;
 use std::io::Seek;
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::error::GitError;
 use super::inside::View;
@@ -28,6 +29,10 @@ pub(super) struct Call {
     pub words: Vec<OsString>,
     pub environment: Vec<(OsString, OsString)>,
     pub is_long: bool,
+    /// In place of the usual limit.
+    pub time: Option<Duration>,
+    /// Its answer is about all files of a repo.
+    pub is_wide: bool,
     /// Doesn't wait for a lock of another Git command.
     pub is_hasty: bool,
     pub view: Option<View>,
@@ -43,6 +48,8 @@ impl Call {
             words: words.into_iter().map(Into::into).collect(),
             environment: Vec::new(),
             is_long: false,
+            time: None,
+            is_wide: false,
             is_hasty: false,
             view: None,
             input: None,
@@ -63,6 +70,16 @@ impl Call {
 
     pub fn long(mut self) -> Self {
         self.is_long = true;
+        self
+    }
+
+    pub fn within(mut self, time: Duration) -> Self {
+        self.time = Some(time);
+        self
+    }
+
+    pub fn wide(mut self) -> Self {
+        self.is_wide = true;
         self
     }
 

@@ -3,6 +3,7 @@
 use std::ffi::OsString;
 use std::fmt::Debug;
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::call::{Call, Settings};
 use super::error::GitError;
@@ -21,9 +22,12 @@ pub(super) struct Remote {
 
 impl Store {
     /// Keeps `kept` until Git has ended.
+    ///
+    /// `time` counts for Git alone, so that nothing changes after this returns.
     pub(super) async fn fetch_all(
         &self,
         kept: &Arc<impl Debug + Send + Sync + 'static>,
+        time: Duration,
     ) -> Result<(), GitError> {
         let words = [
             "fetch",
@@ -41,7 +45,8 @@ impl Store {
         ];
         let call = self.call_remote(words).await?;
         let call = call.with("GIT_DIR", self.path());
-        self.git.ask(&call.keep(kept)).await.map(drop)
+        let answer = self.git.ask(&call.keep(kept).within(time)).await;
+        answer.map(drop).map_err(too_slow)
     }
 
     /// A call that may use the login of the user. Needs a `GIT_DIR` of ours.
@@ -74,11 +79,20 @@ impl Store {
             &name,
         ];
         let call = self.call_remote(words).await?;
-        let answer = self.git.answer(&call.with("GIT_DIR", self.path())).await?;
+        let call = call.with("GIT_DIR", self.path());
+        let answer = self.git.answer(&call.within(self.git.times.remote)).await;
+        let answer = answer.map_err(too_slow)?;
         if answer.code != Some(0) {
             return Err(failure(&answer));
         }
         Ok(read_answer(&String::from_utf8_lossy(&answer.text), &name))
+    }
+}
+
+fn too_slow(error: GitError) -> GitError {
+    match error {
+        GitError::TimedOut => GitError::RemoteTooSlow,
+        error => error,
     }
 }
 

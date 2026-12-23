@@ -4,7 +4,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use super::branch::NameError;
-use super::push::DeletedBranch;
+use super::push::DroppedBranch;
 use super::repo::Commit;
 use super::work_folder::WorkFolder;
 
@@ -18,6 +18,30 @@ pub enum GitError {
     TimedOut,
     #[error("Git's answer was too long, so it was stopped.")]
     TooMuchOutput,
+    #[error(
+        "This repo has too many files for cruisectl: Git's list of them is too \
+         long. Work on it without cruisectl."
+    )]
+    TooManyFiles,
+    /// With the branch of the story.
+    #[error(
+        "Looking through the new commits of {0} took more than 2 minutes, so it was \
+         stopped. Nothing was changed. Try again, or with fewer commits at once."
+    )]
+    TookTooLong(String),
+    #[error("The remote took too long. Nothing was pushed. Try again.")]
+    RemoteTooSlow,
+    #[error(
+        "Another command has been loading from the remote of this repo for a long \
+         time. Try again when it is done."
+    )]
+    StoreBusy,
+    /// Also with the branch.
+    #[error(
+        "Sending the commits of {0} took more than 10 minutes, so it was stopped. \
+         The remote may have them already. Push again to find out."
+    )]
+    PushCut(String),
     #[error(
         "Another Git command is using this repo ({0}). Try again when it is done. \
          If none is running, one was cut off: remove its lock file."
@@ -67,25 +91,32 @@ pub enum GitError {
     #[error("Something else than the branch of the story is checked out here.")]
     OtherHead,
     #[error(
-        "The last agent here has work that is not on the branch yet. Take it over \
-         first, or put it aside."
+        "The last agent here has work that is not on the branch. Take it over first, \
+         or put it aside. If you have removed commits with a rebase since, put it \
+         aside: taking it over would bring them back."
     )]
     AgentWork,
     #[error("You have staged changes. Commit or unstage them first. The first one is {}.", .0[0].display())]
     Staged(Vec<PathBuf>),
     #[error(
         "The remote has removed {count} of the commits that the branch {branch} is \
-         based on. A push would bring them back, so nothing was pushed. Rebase the \
-         branch first."
+         based on. A push would bring them back, so nothing was pushed. In \
+         the work folder, run \"git fetch\" and then \
+         \"git rebase -i --no-ff origin/{base}\", or name the branch that yours is \
+         based on instead. Delete the lines of commits that are not yours."
     )]
-    Removed { count: usize, branch: String },
+    Removed {
+        count: usize,
+        branch: String,
+        /// The default branch.
+        base: String,
+    },
     #[error(
-        "{} commits come from {}, which the remote has deleted. A push would bring \
-         them back.",
-        .0.iter().map(|branch| branch.commits.len()).sum::<usize>(),
-        .0.iter().map(|branch| branch.name.as_str()).collect::<Vec<_>>().join(", ")
+        "{}, which the remote may have deleted or set back. A push would bring that back. \
+         Push again if you want it.",
+        commits_from(.0)
     )]
-    Deleted(Vec<DeletedBranch>),
+    Deleted(Vec<DroppedBranch>),
     #[error("Git needs a file at {}, but something else is there. Remove it first.", .0.display())]
     NotAFile(PathBuf),
     #[error(transparent)]
@@ -109,6 +140,17 @@ impl GitError {
             why: error.kind().to_string(),
         }
     }
+}
+
+fn commits_from(branches: &[DroppedBranch]) -> String {
+    let count: usize = branches.iter().map(|branch| branch.commits.len()).sum();
+    let names: Vec<&str> = branches.iter().map(|branch| branch.name.as_str()).collect();
+    let commits = if count == 1 {
+        "commit comes"
+    } else {
+        "commits come"
+    };
+    format!("{count} {commits} from {}", names.join(", "))
 }
 
 /// Why commits of an agent were not taken over.

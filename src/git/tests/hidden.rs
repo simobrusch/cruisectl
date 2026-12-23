@@ -156,8 +156,8 @@ async fn what_others_deleted_at_the_remote_does_not_keep_it() {
 
 #[tokio::test]
 async fn a_new_commit_is_not_from_the_remote_under_any_name() {
-    let world = World::new().await;
     for name in ["refs/remotes/origin/theirs", "refs/tags/v1"] {
+        let world = World::new().await;
         let folder = world.pushed().await;
         world.git_in(folder.path(), &["checkout", "--quiet", "--detach"]);
         commit(&world, folder.path());
@@ -165,9 +165,5 @@ async fn a_new_commit_is_not_from_the_remote_under_any_name() {
         world.git_in(folder.path(), &["checkout", "--quiet", BRANCH]);
 
         assert_eq!(kept(&world, &folder).await, Kept::Unpushed, "{name}");
-
-        fs::remove_dir_all(folder.path()).expect("delete");
-        world.git_in("remote", &["branch", "-D", BRANCH]);
-        world.folders.store().fetch().await.expect("fetch");
     }
 }

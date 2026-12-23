@@ -18,6 +18,7 @@ use super::error::GitError;
 use super::files::on_disk;
 use super::inside::View;
 use super::layout::core;
+use super::program::failure;
 use super::run::{Output, Talk};
 use super::scratch::Temp;
 use super::store::Store;
@@ -119,6 +120,23 @@ impl<'a> StandIn<'a> {
 
     pub async fn answer(&self, call: &Call) -> Result<Output, GitError> {
         self.store.git.answer(call).await
+    }
+
+    /// Writes an answer about all files of a repo to a file, since it can be very
+    /// long. The caller has to look at the code.
+    pub async fn answer_about_files(&self, call: Call) -> Result<(PathBuf, Output), GitError> {
+        let (file, output) = self.output(&uuid::Uuid::new_v4().to_string())?;
+        let answer = self.answer(&call.wide().output(output)).await?;
+        Ok((file, answer))
+    }
+
+    /// The same for a call that has to succeed.
+    pub async fn ask_about_files(&self, call: Call) -> Result<PathBuf, GitError> {
+        let (file, answer) = self.answer_about_files(call).await?;
+        if answer.code == Some(0) {
+            return Ok(file);
+        }
+        Err(failure(&answer))
     }
 
     /// Starts a command that answers as long as it is asked.

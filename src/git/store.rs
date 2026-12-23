@@ -3,7 +3,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 use super::call::{Call, Settings};
 use super::error::GitError;
@@ -16,8 +15,6 @@ use super::scratch::{Scratch, Temp};
 use super::stand_in::input;
 use crate::files::replace;
 
-/// A first fetch can take as long as that.
-const PATIENCE: Duration = Duration::from_secs(600);
 /// Where the branches of the user are named while the store is built.
 const KNOWN: &str = "refs/known/";
 
@@ -72,7 +69,7 @@ impl Store {
             written.map_err(|error| GitError::file(&config, &error))
         };
         write(&store.config())?;
-        if let Err(error) = store.fetch_and_compare(&lock).await {
+        if let Err(error) = store.fetch_and_compare(&lock, store.git.times.long).await {
             write(&before)?;
             return Err(error);
         }
@@ -83,7 +80,7 @@ impl Store {
     /// commits right away.
     pub async fn fetch(&self) -> Result<(), GitError> {
         let lock = self.lock().await?;
-        self.fetch_and_compare(&lock).await
+        self.fetch_and_compare(&lock, self.git.times.remote).await
     }
 
     pub fn repo(&self) -> &Repo {
@@ -174,9 +171,14 @@ impl Store {
         GitError::NotLinked(self.repo.name.as_str().to_string())
     }
 
-    async fn lock(&self) -> Result<Arc<Lock>, GitError> {
+    pub(super) async fn lock(&self) -> Result<Arc<Lock>, GitError> {
         private_folder(self.path.parent().unwrap_or(&self.data))?;
-        Lock::wait(self.beside(".lock"), PATIENCE).await
+        // A first fetch can take as long as that.
+        let lock = Lock::wait(self.beside(".lock"), self.git.times.long).await;
+        lock.map_err(|error| match error {
+            GitError::AlreadyWorking => GitError::StoreBusy,
+            error => error,
+        })
     }
 
     pub(super) fn beside(&self, end: &str) -> PathBuf {
@@ -203,7 +205,8 @@ impl Store {
             Err(error) => {
                 tracing::warn!("the user's repo is no help, so all is loaded: {error}");
                 let temp = Arc::new(self.scratch.folder()?);
-                self.start(&temp, None, &[])?.fetch_all(&temp).await?;
+                let start = self.start(&temp, None, &[])?;
+                start.fetch_all(&temp, self.git.times.long).await?;
                 temp
             }
         };
@@ -235,7 +238,7 @@ impl Store {
         let temp = Arc::new(self.scratch.folder()?);
         let objects = user.join("objects");
         let new = self.start(&temp, Some(&objects), refs.as_bytes())?;
-        new.fetch_all(&temp).await?;
+        new.fetch_all(&temp, self.git.times.long).await?;
         let all = (0..known.len()).map(|at| format!("delete {KNOWN}{at}\n"));
         let all = input(&temp.path, all.collect::<String>().as_bytes())?;
         let call = new.call(["update-ref", "--no-deref", "--stdin"]);

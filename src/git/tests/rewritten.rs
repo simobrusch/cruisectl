@@ -6,6 +6,7 @@ use std::os::unix::ffi::OsStrExt;
 
 use super::remove::kept;
 use super::world::{BRANCH, World};
+use crate::git::memory::with_end;
 use crate::git::{Commit, GitError, Kept, WorkFolder};
 
 /// The newest commit of `main` is replaced by another one.
@@ -51,6 +52,7 @@ async fn a_push_does_not_bring_back_what_the_remote_removed() {
     let removed = GitError::Removed {
         count: 1,
         branch: folder.branch().to_string(),
+        base: "main".to_string(),
     };
     assert_eq!(pushed, Err(removed));
     assert!(!world.has_branch("remote", folder.branch()));
@@ -64,11 +66,11 @@ async fn a_push_does_not_bring_back_what_the_remote_removed() {
 }
 
 /// `main` has got a secret, and the story has merged it.
-async fn with_secret(world: &World) -> WorkFolder {
+pub async fn with_unwanted(world: &World) -> WorkFolder {
     let folder = world.create().await;
-    world.write("repo/secret", "x");
+    world.write("repo/unwanted", "x");
     world.git_in("repo", &["add", "."]);
-    world.git_in("repo", &["commit", "--quiet", "-m", "secret"]);
+    world.git_in("repo", &["commit", "--quiet", "-m", "unwanted"]);
     world.git_in("repo", &["push", "--quiet", "origin", "main"]);
     world.folders.store().fetch().await.expect("fetch");
     world.git_in(folder.path(), &["fetch", "--quiet"]);
@@ -78,7 +80,7 @@ async fn with_secret(world: &World) -> WorkFolder {
     folder
 }
 
-fn clean_main(world: &World) {
+pub fn clean_main(world: &World) {
     world.git_in("repo", &["reset", "--quiet", "--hard", "HEAD~1"]);
     world.git_in("repo", &["push", "--quiet", "--force", "origin", "main"]);
 }
@@ -87,7 +89,7 @@ fn clean_main(world: &World) {
 #[tokio::test]
 async fn no_command_in_the_work_folder_changes_what_was_removed() {
     let world = World::new().await;
-    let folder = with_secret(&world).await;
+    let folder = with_unwanted(&world).await;
     let git = |words: &[&str]| world.git_in(folder.path(), words);
     clean_main(&world);
     git(&["fetch", "--quiet", "--prune"]);
@@ -98,6 +100,7 @@ async fn no_command_in_the_work_folder_changes_what_was_removed() {
     let removed = GitError::Removed {
         count: 1,
         branch: folder.branch().to_string(),
+        base: "main".to_string(),
     };
     assert_eq!(pushed, Err(removed.clone()));
     let mut world = world;
@@ -113,7 +116,7 @@ async fn what_was_removed_in_two_steps_does_not_come_back() {
     let reset = ["branch", "--force", BRANCH, "main"];
     for second in [&delete[..], &reset] {
         let mut world = World::new().await;
-        let folder = with_secret(&world).await;
+        let folder = with_unwanted(&world).await;
         world.push(&folder).await.expect("push");
         clean_main(&world);
         world.folders.store().fetch().await.expect("fetch");
@@ -127,11 +130,12 @@ async fn what_was_removed_in_two_steps_does_not_come_back() {
         let removed = GitError::Removed {
             count: 1,
             branch: BRANCH.to_string(),
+            base: "main".to_string(),
         };
         assert_eq!(world.push(&folder).await, Err(removed.clone()));
         world.start_again().await;
         assert_eq!(world.push(&folder).await, Err(removed), "{second:?}");
-        let log = ["log", "--all", "--format=%s", "--", "secret"];
+        let log = ["log", "--all", "--format=%s", "--", "unwanted"];
         assert_eq!(world.git_in("remote", &log), "");
     }
 }
@@ -141,7 +145,7 @@ async fn what_was_removed_in_two_steps_does_not_come_back() {
 async fn another_branch_that_had_it_for_longer_makes_no_difference() {
     for main_is_deleted in [false, true] {
         let world = World::new().await;
-        let folder = with_secret(&world).await;
+        let folder = with_unwanted(&world).await;
         world.git_in("remote", &["branch", "other", "main"]);
         clean_main(&world);
         let store = world.folders.store();
@@ -162,7 +166,7 @@ async fn another_branch_that_had_it_for_longer_makes_no_difference() {
 #[tokio::test]
 async fn what_the_same_branch_has_again_is_forgotten() {
     let world = World::new().await;
-    let folder = with_secret(&world).await;
+    let folder = with_unwanted(&world).await;
     let store = world.folders.store();
     let removed = || world.git_in(store.path(), &REMOVED);
     assert_eq!(removed(), "", "it only went forward");
@@ -224,33 +228,53 @@ async fn branches_with_names_that_are_no_text_stay_apart() {
     pushed.expect("the user agreed");
 }
 
+/// Asks for the commits of one deleted branch, and then pushes them.
+async fn push_after_question(world: &World, folder: &WorkFolder, name: &str) {
+    let pushed = world.push(folder).await;
+    let Err(GitError::Deleted(branches)) = pushed else {
+        panic!("should ask: {pushed:?}");
+    };
+    let names: Vec<&str> = branches.iter().map(|one| one.name.as_str()).collect();
+    assert_eq!(names, [name]);
+    let ids: Vec<Commit> = branches[0].commits.iter().map(|x| x.id.clone()).collect();
+    let tip = world.commit_of(folder.path(), "HEAD");
+    let pushed = world.folders.push(folder, &tip, &ids).await;
+    pushed.expect("the user agreed");
+}
+
 /// The work folder was made from the branch of the story itself.
 #[tokio::test]
-async fn an_adopted_branch_can_be_pushed_after_the_remote_deleted_it() {
+async fn an_adopted_branch_needs_the_user_after_the_remote_deleted_it() {
     let world = World::new().await;
     let folder = world.pushed().await;
     world.remove(&folder).await.expect("remove");
     let folder = world.folders.adopt(folder.branch()).await.expect("adopt");
     world.git_in("remote", &["branch", "-D", folder.folder.branch()]);
 
-    world.push(&folder.folder).await.expect("push");
+    push_after_question(&world, &folder.folder, BRANCH).await;
 }
 
 /// After a merge, the remote often deletes the branch.
 #[tokio::test]
-async fn own_commits_can_be_pushed_again() {
-    let world = World::new().await;
-    let folder = world.pushed().await;
-    world.git_in(folder.path(), &["fetch", "--quiet"]);
-    world.git_in("remote", &["branch", "-D", folder.branch()]);
-    fs::write(folder.path().join("more.rs"), "x").expect("write");
-    world.work(&folder, "more.rs");
+async fn own_commits_need_the_user_after_the_remote_dropped_them() {
+    let deleted = ["branch", "-D", BRANCH];
+    let set_back = ["branch", "--force", BRANCH, "main"];
+    for dropped in [&deleted[..], &set_back] {
+        let world = World::new().await;
+        let folder = world.pushed().await;
+        world.git_in("remote", dropped);
+        fs::write(folder.path().join("more.rs"), "x").expect("write");
+        world.work(&folder, "more.rs");
 
-    world.push(&folder).await.expect("push");
+        push_after_question(&world, &folder, BRANCH).await;
+
+        world.work(&folder, "last.rs");
+        world.push(&folder).await.expect("they are there again");
+    }
 }
 
 /// The story is based on the branch `other` of a colleague, with one commit.
-async fn based_on_another(world: &World) -> (WorkFolder, Commit) {
+pub async fn based_on_another(world: &World) -> (WorkFolder, Commit) {
     world.git_in("remote", &["branch", "other", "main"]);
     let theirs = world.colleague_pushes("other");
     world.folders.store().fetch().await.expect("fetch");
@@ -276,20 +300,20 @@ async fn commits_of_a_deleted_branch_need_the_user() {
     assert_eq!(ids, [theirs]);
     assert_eq!(branches[0].commits[0].title, "other");
     let text = GitError::Deleted(branches).to_string();
-    assert!(text.starts_with("1 commits come from other,"), "{text}");
+    assert!(text.starts_with("1 commit comes from other,"), "{text}");
     let tip = world.commit_of(folder.path(), "HEAD");
     let push = async |agreed: &[Commit]| world.folders.push(&folder, &tip, agreed).await;
     let other = push(std::slice::from_ref(&tip)).await;
     assert!(matches!(other, Err(GitError::Deleted(_))));
     assert_eq!(push(&ids).await, Ok(()));
     // Now they are at the remote again.
-    let removed = world.git_in(world.folders.store().path(), &REMOVED);
-    assert_eq!(removed, "");
+    world.work(&folder, "more.rs");
+    world.push(&folder).await.expect("no question any more");
 }
 
 /// Someone built on the story, and both were tidied up.
 #[tokio::test]
-async fn own_commits_in_a_deleted_branch_are_no_question() {
+async fn own_commits_are_asked_for_once() {
     let world = World::new().await;
     let folder = world.pushed().await;
     world.git_in("remote", &["branch", "other", BRANCH]);
@@ -297,7 +321,7 @@ async fn own_commits_in_a_deleted_branch_are_no_question() {
     world.folders.store().fetch().await.expect("fetch");
     world.git_in("remote", &["branch", "-D", "other", BRANCH]);
 
-    world.push(&folder).await.expect("push");
+    push_after_question(&world, &folder, BRANCH).await;
 }
 
 #[tokio::test]
@@ -310,7 +334,7 @@ async fn a_branch_that_was_merged_before_it_was_deleted_is_no_question() {
     world.push(&folder).await.expect("push");
 }
 
-const REMOVED: [&str; 3] = [
+pub const REMOVED: [&str; 3] = [
     "for-each-ref",
     "--format=%(refname)",
     "refs/cruisectl/removed",
@@ -324,7 +348,7 @@ async fn a_fetch_that_was_cut_off_is_compared_later() {
     world.work(&folder, "round.rs");
     let store = world.folders.store();
     let before = store.refs().await.expect("refs");
-    fs::write(store.beside(".before"), before).expect("write");
+    fs::write(store.beside(".before"), with_end(before)).expect("write");
     rewrite(&world);
     let remote = world.path("remote");
     let words = [

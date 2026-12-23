@@ -1,8 +1,10 @@
 //! An import that is stopped or disturbed at any moment.
 
 use std::fs;
+use std::time::Duration;
 
 use super::world::{BRANCH, World};
+use crate::git::deadline::Deadline;
 use crate::git::stand_in::StandIn;
 use crate::git::switch::{JOURNAL, Switch, switch};
 use crate::git::{Busy, Commit, GitError, WorkFolder};
@@ -36,6 +38,11 @@ impl Ready {
         own.expect("stand-in")
     }
 
+    async fn switch(&self, own: &StandIn<'_>) -> Result<(), GitError> {
+        let deadline = Deadline::new(&self.folder, Duration::from_secs(60));
+        switch(own, &self.folder, &self.old, &self.new, &deadline).await
+    }
+
     fn git(&self, words: &[&str]) -> String {
         self.world.git_in(self.folder.path(), words)
     }
@@ -62,8 +69,9 @@ impl Ready {
 /// Runs only the first steps, as if the program had been stopped then.
 async fn stop_after(ready: &Ready, steps: usize) {
     let own = ready.own().await;
-    let begun = Switch::begin(&own, &ready.folder, &ready.old, &ready.new).await;
-    let begun = begun.expect("begin");
+    let begun = Switch::prepare(&own, &ready.folder, &ready.old, &ready.new).await;
+    let begun = begun.expect("prepare");
+    begun.begin().await.expect("begin");
     if steps > 0 {
         begun.lock().await.expect("lock");
     }
@@ -145,7 +153,7 @@ async fn what_the_user_does_meanwhile_is_not_replaced() {
     let own = ready.own().await;
     let mine = ready.world.work(&ready.folder, "mine.rs");
 
-    let switched = switch(&own, &ready.folder, &ready.old, &ready.new).await;
+    let switched = ready.switch(&own).await;
 
     assert!(switched.is_err());
     assert_eq!(ready.world.commit_of(ready.folder.path(), BRANCH), mine);
@@ -160,7 +168,7 @@ async fn marks_of_the_user_stay() {
     ready.git(&["update-index", "--skip-worktree", "src/tax.rs"]);
     let own = ready.own().await;
 
-    let switched = switch(&own, &ready.folder, &ready.old, &ready.new).await;
+    let switched = ready.switch(&own).await;
 
     assert_eq!(switched, Ok(()));
     let marks = ready.git(&["ls-files", "-v", "total.rs", "src/tax.rs", "round.rs"]);
@@ -174,7 +182,7 @@ async fn what_was_staged_a_moment_ago_stops_it() {
     ready.git(&["add", "total.rs"]);
     let own = ready.own().await;
 
-    let switched = switch(&own, &ready.folder, &ready.old, &ready.new).await;
+    let switched = ready.switch(&own).await;
 
     assert_eq!(switched, Err(GitError::Staged(vec!["total.rs".into()])));
     assert_eq!(ready.git(&["show", ":total.rs"]), "staged");
@@ -206,8 +214,9 @@ async fn a_commit_without_changes_leaves_no_lock_behind() {
 async fn an_index_that_changed_meanwhile_is_not_replaced() {
     let ready = Ready::new().await;
     let own = ready.own().await;
-    let begun = Switch::begin(&own, &ready.folder, &ready.old, &ready.new).await;
-    let begun = begun.expect("begin");
+    let begun = Switch::prepare(&own, &ready.folder, &ready.old, &ready.new).await;
+    let begun = begun.expect("prepare");
+    begun.begin().await.expect("begin");
     fs::write(ready.folder.path().join("total.rs"), "staged").expect("write");
     ready.git(&["add", "total.rs"]);
     begun.lock().await.expect("lock");

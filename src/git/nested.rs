@@ -86,9 +86,7 @@ pub(super) async fn guard(
         let list = [&new[..], &inside.unseen.too_deep].concat();
         write_block(&path.join(".git/info/exclude"), &list)?;
         // No list counts for a path that Git knows.
-        let replaced = new.iter().filter(|path| index.files.contains(*path));
-        let replaced = replaced.chain(&index.submodules);
-        let replaced: Vec<PathBuf> = replaced.cloned().collect();
+        let replaced = [index.known(&new)?, index.submodules].concat();
         Ok((inside, new, replaced))
     })
     .await?;

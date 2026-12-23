@@ -3,6 +3,7 @@
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
+use super::deadline::Deadline;
 use super::error::GitError;
 use super::repo::Commit;
 use super::sizes::{Limits, check_sizes};
@@ -15,6 +16,7 @@ use super::work_folder::{WorkFolder, WorkFolders};
 
 /// Names the commit of an agent that waits for the user, so that Git keeps it.
 pub(super) const WAITING: &str = "refs/agent/head";
+
 /// What an import did with the branch of the work folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Imported {
@@ -42,8 +44,7 @@ impl WorkFolders {
     /// work folder change. If the user has staged something, it is
     /// [`GitError::Staged`] and nothing changes.
     pub async fn import(&self, folder: &WorkFolder) -> Result<Imported, GitError> {
-        let _lock = self.enter(folder).await?;
-        self.import_locked(folder, &[]).await
+        self.import_submodules(folder, &[]).await
     }
 
     /// Like [`WorkFolders::import`], after the user agreed to the changes of
@@ -53,15 +54,28 @@ impl WorkFolders {
         folder: &WorkFolder,
         agreed: &[PathBuf],
     ) -> Result<Imported, GitError> {
-        let _lock = self.enter(folder).await?;
-        self.import_locked(folder, agreed).await
+        let _lock = self.lock(&folder.branch).await?;
+        let deadline = Deadline::new(folder, self.store.git.times.story);
+        deadline.limit(self.look_after(folder)).await?;
+        self.import_locked(folder, agreed, &deadline).await
     }
 
     pub(super) async fn import_locked(
         &self,
         folder: &WorkFolder,
         agreed: &[PathBuf],
+        deadline: &Deadline,
     ) -> Result<Imported, GitError> {
+        let imported = deadline.limit(self.receive(folder, agreed)).await?;
+        if let Imported::Commits { from, to } = &imported {
+            let own = StandIn::of_folder(&self.store, &folder.path).await?;
+            switch(&own, folder, from, to, deadline).await?;
+        }
+        Ok(imported)
+    }
+
+    /// Does everything but to move the branch.
+    async fn receive(&self, folder: &WorkFolder, agreed: &[PathBuf]) -> Result<Imported, GitError> {
         let git = self.agent_of(&folder.branch);
         if !git.exists() {
             return Ok(Imported::Nothing);
@@ -103,7 +117,6 @@ impl WorkFolders {
             set_ref(&own, WAITING, &theirs).await?;
             return Ok(Imported::NeedsYou { submodules });
         }
-        switch(&own, folder, &ours, &theirs).await?;
         Ok(Imported::Commits {
             from: ours,
             to: theirs,
@@ -122,7 +135,11 @@ impl WorkFolders {
     }
 }
 
-async fn set_ref(own: &StandIn<'_>, name: &str, commit: &Commit) -> Result<(), GitError> {
+pub(super) async fn set_ref(
+    own: &StandIn<'_>,
+    name: &str,
+    commit: &Commit,
+) -> Result<(), GitError> {
     let words = ["update-ref", "--no-deref", name, commit.as_str()];
     own.ask(&own.call(words)).await.map(drop)
 }
