@@ -15,4 +15,5 @@ pub mod ports;
 pub mod protocol;
 pub mod secrets;
 pub mod store;
+pub mod story_draft;
 pub mod ui;

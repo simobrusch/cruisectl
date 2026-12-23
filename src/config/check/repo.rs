@@ -9,7 +9,7 @@ const AGENTS: [&str; 4] = ["claude", "copilot", "gemini", "opencode"];
 /// This reviewer can also run on GitHub, so it does not need to see the code here.
 const GITHUB_REVIEWER: &str = "copilot";
 const LIST_MESSAGE: &str = "\"repos\" must be a list of tables, like [[repos]].";
-const FIELDS: [&str; 8] = [
+const FIELDS: [&str; 9] = [
     "path",
     "jira_projects",
     "agents",
@@ -18,6 +18,7 @@ const FIELDS: [&str; 8] = [
     "branch",
     "test",
     "ask_before_push",
+    "templates",
 ];
 
 impl Checker<'_> {
@@ -52,6 +53,7 @@ impl Checker<'_> {
             branch: branch.unwrap_or_else(|| DEFAULT_BRANCH.to_string()),
             test: self.text(table, "test").map(|(test, _)| test),
             ask_before_push: self.flag(table, "ask_before_push"),
+            templates: self.templates(table),
             agents,
             path: path?,
         })

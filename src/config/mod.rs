@@ -13,6 +13,8 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use icu_normalizer::ComposingNormalizerBorrowed;
+
 use crate::paths::with_profile;
 
 /// The end of every address of Jira Cloud.
@@ -51,6 +53,9 @@ pub struct RepoConfig {
     pub branch: String,
     pub test: Option<String>,
     pub ask_before_push: bool,
+    /// The files with the text that new stories start with, by work type in
+    /// lowercase. A relative path belongs to this repo.
+    pub templates: BTreeMap<String, PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,6 +138,14 @@ pub(crate) fn is_email(email: &str) -> bool {
     let is_odd = |c: char| c.is_whitespace() || c.is_control() || c == ':';
     let parts = email.split_once('@').filter(|_| !email.contains(is_odd));
     parts.is_some_and(|(name, host)| !(name.is_empty() || host.is_empty() || host.contains('@')))
+}
+
+/// The name of a work type as a key. Upper and lower case make no difference,
+/// nor how letters such as `é` are put together.
+pub(crate) fn work_type_key(name: &str) -> String {
+    let nfc = ComposingNormalizerBorrowed::new_nfc();
+    let name = nfc.normalize(name).to_lowercase();
+    nfc.normalize(&name).into_owned()
 }
 
 fn expand_home(path: &str, home: Option<&Path>) -> PathBuf {

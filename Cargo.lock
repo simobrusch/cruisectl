@@ -1511,6 +1511,7 @@ dependencies = [
  "crossterm",
  "directories",
  "fastrand",
+ "icu_normalizer",
  "insta",
  "jiff",
  "keyring",

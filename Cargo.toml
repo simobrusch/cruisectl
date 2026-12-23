@@ -11,6 +11,7 @@ categories = ["command-line-utilities", "development-tools"]
 # What is needed to build it and to read about it, but no tests.
 include = [
     "/src/**/*.rs",
+    "/src/story_draft/included/*.md",
     "/CHANGELOG.md",
     "/LICENSE",
     "/README.md",
@@ -30,6 +31,7 @@ clap = { version = "4.6", features = ["derive"] }
 crossterm = "0.29"
 directories = "6"
 fastrand = "2"
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 jiff = { version = "1.1", features = ["serde"] }
 keyring = "4.2"
 pulldown-cmark = { version = "0.13.6", default-features = false }
@@ -42,7 +44,7 @@ rusqlite_migration = "2.9"
 rustix = { version = "1", features = ["fs", "process", "termios", "time"] }
 saphyr-parser = "0.4"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
 signal-hook = "0.4"
 strsim = "0.11"
 tempfile = "3"

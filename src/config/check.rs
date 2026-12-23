@@ -1,6 +1,7 @@
 //! Turns the text of a settings file into [`Config`], collecting every mistake.
 
 mod repo;
+mod templates;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
