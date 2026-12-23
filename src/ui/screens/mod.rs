@@ -10,6 +10,7 @@ pub mod detail;
 pub(super) mod help;
 mod list;
 mod log;
+pub(super) mod new_story;
 mod pipelines;
 pub(super) mod prompt;
 mod table;

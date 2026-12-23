@@ -44,8 +44,20 @@ pub enum Target {
     Row(RowId, Option<usize>),
     /// The option of a dialog with this ID.
     Choice(String),
+    /// A row of the form for a new story, of whose value `limit` columns are
+    /// visible.
+    Field { row: usize, limit: usize },
+    /// Does this with a story that Jira doesn't show.
+    Unsaved(Uuid, StoryStep),
     /// A part that the wheel can scroll.
     Pane(Pane),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoryStep {
+    LookAgain,
+    CreateAnyway,
+    Drop,
 }
 
 /// What a command would send, and from where the stories would leave.

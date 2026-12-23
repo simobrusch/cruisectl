@@ -139,7 +139,7 @@ fn while_the_old_engine_does_not_stop_the_ui_can_be_used_and_closed() {
     ui.wait_for(&["Waiting for the engine..."]);
 
     ui.press("?");
-    ui.wait_for(&["Go to the top", "Waiting for the engine..."]);
+    ui.wait_for(&["Move left", "Waiting for the engine..."]);
     let start = Instant::now();
     ui.quit();
 

@@ -2,6 +2,7 @@
 
 use crate::domain::{Person, Story};
 use crate::ui::text::clean;
+use crate::ui::unsaved::filter_text;
 
 /// Before the name of a person, or before `me`.
 const PERSON: char = '@';
@@ -53,8 +54,8 @@ impl<'a> Filter<'a> {
 
     /// Whether the key, title or person contains the text.
     fn has_text(&self, story: &Story) -> bool {
-        let person = story.assignee.as_ref().map(|person| &person.name);
-        [Some(&story.key.0), Some(&story.title), person]
+        let person = story.assignee.as_ref().map(|person| &*person.name);
+        [Some(filter_text(&story.key)), Some(&story.title), person]
             .into_iter()
             .flatten()
             .any(|text| clean(text).to_lowercase().contains(&self.text))

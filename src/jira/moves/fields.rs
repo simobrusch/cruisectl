@@ -67,7 +67,7 @@ fn kind(id: &str, field: &Value) -> Kind {
     }
 }
 
-fn options(allowed: &Value) -> Vec<Choice> {
+pub(in crate::jira) fn options(allowed: &Value) -> Vec<Choice> {
     let allowed = allowed.as_array().into_iter().flatten();
     let allowed = allowed.filter(|option| option["disabled"] != true);
     let options = allowed.filter_map(|option| {

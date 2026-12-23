@@ -15,6 +15,7 @@ mod criteria;
 mod details;
 mod entries;
 mod merging;
+mod new_story;
 mod plain;
 mod pr;
 mod ready;
@@ -26,6 +27,7 @@ mod session;
 mod snapshot;
 mod spot;
 mod story;
+mod unsaved;
 
 #[cfg(test)]
 pub(crate) mod fixtures;
@@ -49,6 +51,7 @@ pub use entries::{Entries, valid_line, valid_row};
 pub use merging::{
     MergeBlock, MergeFacts, MergeQueue, MergeState, MergeStatus, ReviewDecision, Rule, merge_state,
 };
+pub use new_story::{Created, FormField, FormKind, NewStory, StoryForm, cannot_fill_in, is_empty};
 pub use plain::{line as plain_line, plain, row as plain_row};
 pub use pr::{FileChange, Pr, PrId, Review, Verdict};
 pub use ready::{Fingerprint, LeftOut, ReadyAnswer, ReadyBy, ReadyRecord};
@@ -64,6 +67,10 @@ pub use snapshot::{
 };
 pub use spot::{Spot, ranked};
 pub use story::{Comment, IssueId, Person, Readiness, Status, StatusId, Story, StoryKey};
+pub use unsaved::{
+    FoundText, StoryAnswer, StoryInput, StoryPage, StoryRequest, Typing, Unsaved, UnsavedStage,
+    start_of,
+};
 
 // What the readers of GitHub's texts give.
 mod finding;

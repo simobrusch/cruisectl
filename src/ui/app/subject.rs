@@ -6,6 +6,7 @@ use crate::ui::Cmd;
 use crate::ui::hits::{Plan, RowId, Target};
 use crate::ui::screens::detail::{Detail, Tab};
 use crate::ui::text::clean;
+use crate::ui::unsaved::is_unsaved;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Subject {
@@ -33,6 +34,7 @@ impl Subject {
     pub fn name(&self) -> Option<String> {
         match (&self.detail, &self.selected[..]) {
             _ if self.has_help => None,
+            (None, [story]) if is_unsaved(story) => Some("This new story".into()),
             (None, [story]) => Some(clean(&story.0)),
             (None, stories @ [_, _, ..]) => Some(format!("{} selected stories", stories.len())),
             (detail, _) => match detail
@@ -40,6 +42,7 @@ impl Subject {
                 .map(|(item, ..)| item)
                 .or(self.current.as_ref())?
             {
+                ItemRef::Story(key) if is_unsaved(key) => Some("This new story".into()),
                 ItemRef::Story(key) => Some(clean(&key.0)),
                 ItemRef::Pr(id) => Some(clean(&id.to_string())),
                 ItemRef::Run(_) => Some("This run".into()),

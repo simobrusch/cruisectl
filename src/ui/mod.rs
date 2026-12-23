@@ -5,6 +5,7 @@ pub mod app;
 mod browser;
 pub mod client;
 pub mod command;
+pub mod editor;
 pub mod hits;
 pub mod key;
 pub mod keymap;
@@ -15,5 +16,6 @@ mod suggest;
 pub mod terminal;
 pub mod text;
 pub mod theme;
+mod unsaved;
 
 pub use command::{Cmd, ScreenId};

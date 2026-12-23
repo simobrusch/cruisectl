@@ -101,7 +101,8 @@ impl Link {
             Effect::Send(message) => Order::Send(message),
             Effect::RestartEngine => Order::Restart,
             Effect::Browse(address) => return self.browse(address),
-            Effect::Quit => return,
+            // These are for the terminal.
+            Effect::Quit | Effect::Edit(_) => return,
         };
         // The thread only ends early by a panic, which ends the program.
         let _ = self.orders.send(order);

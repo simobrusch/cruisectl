@@ -1,7 +1,7 @@
 //! A box that asks for what Jira needs to make a change: one of several ways,
 //! or the values of some fields, one after another.
 
-pub(super) mod list;
+pub(in crate::ui) mod list;
 mod page;
 
 use std::collections::VecDeque;

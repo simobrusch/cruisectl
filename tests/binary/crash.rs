@@ -9,7 +9,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 use std::{env, fs, io, thread};
 
+use cruisectl::paths::{Paths, Profile};
 use cruisectl::ui::app::{App, Effect};
+use cruisectl::ui::editor::Editor;
 use cruisectl::ui::keymap::KeyMap;
 use cruisectl::ui::terminal::{self, Input};
 
@@ -27,7 +29,15 @@ fn run_ui(
     on_effect: impl FnMut(Effect),
 ) -> io::Result<()> {
     terminal::end_on_panic();
-    terminal::run(App::new(KeyMap::default()), sender, inputs, on_effect)
+    let paths = Paths::for_profile(&Profile::demo()).expect("paths");
+    let editor = Editor::of_user(&paths, |_| None);
+    terminal::run(
+        App::new(KeyMap::default()),
+        sender,
+        inputs,
+        &editor,
+        on_effect,
+    )
 }
 
 /// `:sync` starts a thread that panics once the file `panic` is there.

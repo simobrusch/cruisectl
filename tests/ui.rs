@@ -33,6 +33,9 @@ mod ui {
     mod lists;
     mod log;
     mod looks;
+    mod new_story;
+    mod new_story_care;
+    mod new_story_support;
     mod opening;
     mod other_keys;
     mod pauses;
@@ -51,6 +54,7 @@ mod ui {
     mod support;
     mod totals;
     mod trouble;
+    mod unsaved;
     mod way_back;
     mod wheel;
     mod work;

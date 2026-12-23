@@ -23,19 +23,27 @@ impl App {
 
     /// Call this after every change and at least once a second.
     pub fn on_tick(&mut self, now: Timestamp) -> Vec<Effect> {
+        let kept = self.keep_story(now);
+        kept.into_iter().chain(self.ask_for_details(now)).collect()
+    }
+
+    /// Call this before the program ends.
+    pub fn on_end(&mut self) -> Vec<Effect> {
+        self.keep_now().into_iter().collect()
+    }
+
+    fn ask_for_details(&mut self, now: Timestamp) -> Option<Effect> {
         let detail = self.detail.as_mut();
         let reading = detail.and_then(|detail| detail.reading_mut());
         let due = reading.filter(|reading| reading.is_due(now));
-        let Some(reading) = due.filter(|_| self.engine == Engine::Connected) else {
-            return Vec::new();
-        };
+        let reading = due.filter(|_| self.engine == Engine::Connected)?;
         self.last_ask += 1;
         let known_comments = reading.ask(self.last_ask, now);
-        vec![Effect::Send(ToEngine::Details {
+        Some(Effect::Send(ToEngine::Details {
             ask: self.last_ask,
             key: reading.key().clone(),
             known_comments,
-        })]
+        }))
     }
 
     pub(super) fn on_details(

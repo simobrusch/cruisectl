@@ -333,6 +333,27 @@ fn a_draft_with_an_unknown_stage_is_unreadable() {
     assert!(unreadable(&store).1.starts_with("It is damaged"));
 }
 
+/// Its version number says that it lacks what drafts have by now.
+#[test]
+fn a_draft_that_an_older_cruisectl_created_can_be_read() {
+    let home = Home::new();
+    let store = home.store("work");
+    let saved = save(&store, &draft("a"));
+    let path = file(&store, &saved);
+
+    rewrite(&path, |json| {
+        assert_eq!(json["version"], 2);
+        json["version"] = 1.into();
+        let draft = json["draft"].as_object_mut().expect("a draft");
+        for new in ["version", "names", "account", "estimate", "sprint"] {
+            draft.remove(new);
+        }
+    });
+
+    let drafts = store.all().expect("reads").drafts;
+    assert_eq!((drafts.len(), &*drafts[0].text), (1, "a"));
+}
+
 #[test]
 fn a_draft_from_a_newer_version_is_kept_and_named() {
     let home = Home::new();
@@ -340,7 +361,7 @@ fn a_draft_from_a_newer_version_is_kept_and_named() {
     let saved = save(&store, &draft("a"));
     let path = file(&store, &saved);
     let newer = rewrite(&path, |json| {
-        json["version"] = 2.into();
+        json["version"] = 3.into();
         json["draft"] = "something new".into();
     });
 

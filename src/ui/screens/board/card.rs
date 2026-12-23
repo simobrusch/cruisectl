@@ -20,13 +20,14 @@ const GAP: &str = "  ";
 /// The lines of a card, each at most `room` wide.
 pub(super) fn lines(
     story: &Story,
+    key: &str,
     is_pending: bool,
     facts: &Facts,
     theme: Theme,
     room: usize,
 ) -> Vec<Line<'static>> {
     let pending = if is_pending { PENDING } else { "" };
-    let key = fit(&clean(&story.key.0), room.saturating_sub(width(pending)));
+    let key = fit(&clean(key), room.saturating_sub(width(pending)));
     let indent = width(&key) + width(pending) + width(GAP);
     let numbers = numbers(story, facts, room.saturating_sub(indent));
     let middle = room.saturating_sub(indent + width(&numbers));

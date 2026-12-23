@@ -5,7 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::{JiraAccount, Person, Pr, Run, Session, Shell, StatusId, Story, StoryKey};
+use super::{JiraAccount, Person, Pr, Run, Session, Shell, StatusId, Story, StoryKey, Unsaved};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sprint {
@@ -91,6 +91,10 @@ pub struct Snapshot {
     /// Board columns from left to right.
     pub columns: Vec<Column>,
     pub stories: Vec<Story>,
+    /// Those of the user that aren't in Jira yet, or not on the board.
+    pub unsaved: Vec<Unsaved>,
+    /// How many more there are of another account or board.
+    pub elsewhere: usize,
     /// Empty as long as nobody knows.
     pub denied: Vec<Denied>,
     pub prs: Vec<Pr>,

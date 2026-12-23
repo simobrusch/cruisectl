@@ -27,6 +27,10 @@ pub enum Source {
     /// The sessions that cruisectl started itself.
     OwnSessions,
     SavedLog,
+    /// Stories in the making.
+    Drafts,
+    /// Texts that were still in the user's editor.
+    Editor,
 }
 
 #[derive(Default)]

@@ -1,6 +1,6 @@
 //! The engine: the lock around the state, and the way of an action.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -12,6 +12,7 @@ use uuid::Uuid;
 use super::board::Step;
 use super::call::{Call, Reply};
 use super::change::Progress;
+use super::create::Desk;
 use super::failure::Failure;
 use super::pace::MIN_PAUSE;
 use super::sessions::Terminals;
@@ -54,6 +55,8 @@ struct Shared {
     terminals: Terminals,
     /// When a snapshot may have the next news of the sessions.
     next_news: tokio::sync::Mutex<Instant>,
+    /// Where drafts are. Without it, nobody can write new stories.
+    desk: OnceLock<Arc<Desk>>,
 }
 
 impl Engine {
@@ -77,6 +80,7 @@ impl Engine {
                 logins: watch::Sender::new(1),
                 terminals: Terminals::default(),
                 next_news: tokio::sync::Mutex::new(Instant::now()),
+                desk: OnceLock::new(),
             }),
         }
     }
@@ -328,6 +332,15 @@ impl Engine {
 
     pub(super) fn ports(&self) -> &Ports {
         &self.shared.ports
+    }
+
+    pub(super) fn desk(&self) -> Option<Arc<Desk>> {
+        self.shared.desk.get().cloned()
+    }
+
+    /// Fails if there is one already.
+    pub(super) fn set_desk(&self, desk: Desk) -> Result<(), Arc<Desk>> {
+        self.shared.desk.set(Arc::new(desk))
     }
 
     pub(super) fn sources(&self) -> &Sources {

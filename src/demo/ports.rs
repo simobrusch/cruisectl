@@ -5,11 +5,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use jiff::Timestamp;
+use uuid::Uuid;
 
 use super::agents::agents;
-use super::data;
+use super::{create, data};
 use crate::domain::{
-    Choice, FieldAsk, Session, Spot, Status, Story, StoryDetails, StoryKey, ranked,
+    Choice, Created, FieldAsk, IssueId, NewStory, Session, Spot, Status, Story, StoryDetails,
+    StoryForm, StoryKey, ranked,
 };
 use crate::ports::{
     Agents, Ask, DemoAgent, Fetched, GitHub, GitHubData, Jira, JiraData, Moving, Place, PortError,
@@ -32,6 +34,7 @@ pub fn ports(now: Timestamp) -> Ports {
         jira: Mutex::new(data::jira(now)),
         github: data::github(now),
         sessions: data::sessions(now),
+        made: Mutex::default(),
     });
     Ports {
         jira: demo.clone(),
@@ -45,6 +48,8 @@ struct Demo {
     jira: Mutex<JiraData>,
     github: GitHubData,
     sessions: Vec<Session>,
+    /// New stories by their marks.
+    made: Mutex<Vec<(Uuid, Created)>>,
 }
 
 impl Demo {
@@ -79,6 +84,31 @@ impl Jira for Demo {
 
     async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, Unplanned> {
         Ok(set_sprint(&mut self.lock(), change)?)
+    }
+
+    async fn form(&self, _: Option<&str>, kind: Option<&str>) -> Result<StoryForm, PortError> {
+        create::form(kind)
+    }
+
+    async fn create(&self, story: &NewStory) -> Result<Created, PortError> {
+        let created = create::create(&mut self.lock(), story)?;
+        let mut made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
+        made.push((story.mark, created.clone()));
+        Ok(created)
+    }
+
+    async fn estimate(&self, id: &IssueId, points: f32) -> Result<(), PortError> {
+        create::estimate(&mut self.lock(), id, points)
+    }
+
+    async fn find_created(
+        &self,
+        _: &str,
+        marks: &[Uuid],
+        _: Timestamp,
+    ) -> Result<Option<(Uuid, Created)>, PortError> {
+        let made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(create::find(&made, marks))
     }
 }
 

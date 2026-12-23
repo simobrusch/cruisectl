@@ -160,7 +160,8 @@ impl Screen for Work {
     }
 
     fn available(&self, _: &Snapshot) -> Vec<Cmd> {
-        self.list.hints()
+        let new = [Cmd::NewStory].into_iter();
+        self.list.hints().into_iter().chain(new).collect()
     }
 
     fn select(&mut self, spot: &Spot, snapshot: &Snapshot) -> bool {

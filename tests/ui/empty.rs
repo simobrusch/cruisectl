@@ -31,7 +31,7 @@ fn every_empty_screen_says_why() {
             ":work",
             "No active sprint. Start one in Jira, or open :backlog.",
         ),
-        (":backlog", "No stories yet. Create the first one in Jira."),
+        (":backlog", "No stories yet. Write the first one with :new."),
         (
             ":pipelines",
             "No pipeline runs yet. Runs of GitHub Actions show up here.",

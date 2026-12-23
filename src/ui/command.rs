@@ -56,6 +56,7 @@ pub enum Cmd {
     SendToTeam,
     Browser,
     Undo,
+    NewStory,
     Redraw,
     Show(ScreenId),
     Sync,
@@ -117,6 +118,7 @@ impl Cmd {
                 | Cmd::Help
                 | Cmd::Reload
                 | Cmd::Browser
+                | Cmd::NewStory
                 | Cmd::Redraw
                 | Cmd::Show(_)
                 | Cmd::Sync
@@ -143,7 +145,7 @@ const COMMANDS: &[(&str, Cmd)] = &[
     ("log", Cmd::Show(ScreenId::Log)),
     ("log-time", Cmd::NotReady("log-time")),
     ("merge", Cmd::NotReady("merge")),
-    ("new", Cmd::NotReady("new")),
+    ("new", Cmd::NewStory),
     ("pipelines", Cmd::Show(ScreenId::Pipelines)),
     ("pr", Cmd::NotReady("pr")),
     ("q", Cmd::Quit),
@@ -205,6 +207,7 @@ mod tests {
             (":log", Cmd::Show(ScreenId::Log)),
             (":help", Cmd::Help),
             (":sync", Cmd::Sync),
+            (":new", Cmd::NewStory),
             (":q", Cmd::Quit),
             (":quit", Cmd::Quit),
             (":shutdown", Cmd::Shutdown),
@@ -241,7 +244,6 @@ mod tests {
             "merge",
             "run",
             "pr",
-            "new",
             "sprint start",
             "sprint close",
             "log-time",
@@ -275,6 +277,7 @@ mod tests {
                 "board",
                 "help",
                 "log",
+                "new",
                 "pipelines",
                 "q",
                 "quit",

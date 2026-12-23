@@ -18,7 +18,7 @@ const MORE: &str = "…";
 
 /// A key and what it does.
 #[derive(Debug, Clone)]
-pub(super) struct Hint {
+pub(in crate::ui) struct Hint {
     pub keys: String,
     pub what: &'static str,
     /// What a click does. A hint for several keys has nothing to offer.
@@ -61,7 +61,7 @@ impl Hint {
 }
 
 /// Makes hints clickable that are drawn from the start of the row.
-pub(super) fn place<'a>(hits: &Hits, row: Rect, hints: impl IntoIterator<Item = &'a Hint>) {
+pub(in crate::ui) fn place<'a>(hits: &Hits, row: Rect, hints: impl IntoIterator<Item = &'a Hint>) {
     let parts = hints
         .into_iter()
         .flat_map(|hint| [(hint.width(), hint.target.clone()), (GAP.len(), None)]);

@@ -10,6 +10,7 @@ use crate::domain::{
 };
 use crate::ui::text::clean;
 use crate::ui::theme::Theme;
+use crate::ui::unsaved::is_unsaved;
 
 const PUTTING_BACK: &str = "being put back";
 
@@ -91,7 +92,7 @@ impl<'a> Facts<'a> {
         let column = self.snapshot.column_of(story);
         let column = column.and_then(|index| self.snapshot.columns.get(index));
         let is_clear = column.is_some_and(|column| column.statuses.len() < 2);
-        (!is_clear).then_some(story.status.name.as_str())
+        (!is_clear || is_unsaved(&story.key)).then_some(story.status.name.as_str())
     }
 
     fn open_prs(&self, key: &StoryKey) -> impl Iterator<Item = &'a Pr> {

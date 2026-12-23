@@ -9,6 +9,7 @@ use crate::ui::screens::table::Group;
 use crate::ui::screens::words::{count, story_key, story_title};
 use crate::ui::text::clean;
 use crate::ui::theme::Theme;
+use crate::ui::unsaved::is_unsaved;
 
 pub(super) struct Row<'a> {
     pub story: &'a Story,
@@ -40,10 +41,13 @@ impl Entry for Row<'_> {
     }
 }
 
-/// The rows of the sprint or backlog that the story is in.
+/// The rows of the sprint or backlog that the story is in, as far as Jira has
+/// them.
 pub(super) fn section_of<'a>(s: &'a Snapshot, key: &StoryKey) -> Option<Vec<Row<'a>>> {
     let story = s.stories.iter().find(|story| story.key == *key)?;
-    Some(rows(s, |other| other.sprint == story.sprint))
+    Some(rows(s, |other| {
+        other.sprint == story.sprint && !is_unsaved(&other.key)
+    }))
 }
 
 /// The active sprints, the future ones, and the stories without a sprint. No

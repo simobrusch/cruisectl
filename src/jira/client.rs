@@ -71,6 +71,7 @@ pub(super) struct Question(&'static str);
 
 impl Question {
     pub const STORIES: Self = Self("/rest/api/3/issue/bulkfetch");
+    pub const SEARCH: Self = Self("/rest/api/3/search/jql");
 }
 
 /// A failed read, with the status of the answer if there was one.
@@ -208,7 +209,7 @@ impl Client {
     ) -> Result<Answer, PortError> {
         let limit = Limit::start();
         let turn = self.turn(limit).await?;
-        let sent = self.change(turn, method, path, body, limit).await;
+        let sent = self.change(turn, (method, path, &[]), body, limit).await;
         sent.map_err(|failure| failure.error)
     }
 
@@ -221,12 +222,11 @@ impl Client {
     pub(super) async fn change(
         &self,
         turn: SemaphorePermit<'_>,
-        method: Method,
-        path: &str,
+        (method, path, query): (Method, &str, &[(&str, &str)]),
         body: &Value,
         limit: Limit,
     ) -> Result<Answer, NotDone> {
-        let url = address(&self.base, path, &[])?;
+        let url = address(&self.base, path, query)?;
         let mut request = with_body(method.clone(), url, body);
         *request.timeout_mut() = Some(limit.left());
         let reply = self.exchange(turn, request, path, write_failed);

@@ -4,7 +4,7 @@ expression: ui.text()
 ---
   DEMO    Sprint 42   4 days left            5 need you   2 working   1 waiting
  My work  Board  Backlog  Pipelines  Agents  Log                 synced 20s ago
- / Filter   : Type a command   ? All keys
+ / Filter   w New story   : Type a command   ? All keys
 ────────────────────────────────────────────────────────────────────────────────
  ← 1 more column                                                1 more column →
  Ready 3    In Progress 3    In Review 3    Testing 0    Waiting for release 0

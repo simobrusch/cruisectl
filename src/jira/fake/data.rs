@@ -8,6 +8,7 @@ use jiff::Timestamp;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
+use super::create::Forms;
 use super::writes::{RANK_FIELD, Writes};
 use super::{Reply, Seen};
 
@@ -49,6 +50,8 @@ pub(crate) struct Issue {
     pub(crate) sprint: Option<u64>,
     pub(crate) fields: Value,
     pub(crate) updated: Timestamp,
+    pub(crate) created: Timestamp,
+    pub(crate) properties: serde_json::Map<String, Value>,
 }
 
 /// One board with its stories.
@@ -83,6 +86,7 @@ pub(crate) struct Data {
     pub(crate) ids_have_keys: bool,
     pub(crate) clock: TestClock,
     pub(crate) writes: Writes,
+    pub(crate) forms: Forms,
 }
 
 impl Data {
@@ -117,6 +121,7 @@ impl Data {
             ids_have_keys: false,
             clock: TestClock::new(),
             writes: Writes::new(),
+            forms: Forms::new(),
         };
         for (number, sprint) in [(1, Some(1)), (2, Some(1)), (3, Some(2)), (4, None)] {
             data.add(number, sprint);
@@ -152,6 +157,8 @@ impl Data {
                 "status": {"id": "1", "name": "To Do"},
             }),
             updated: self.clock.now(),
+            created: self.clock.now(),
+            properties: serde_json::Map::new(),
         });
     }
 
@@ -190,6 +197,9 @@ impl Data {
         }
         if (&*seen.method, path) == ("POST", "/rest/api/3/issue/bulkfetch") {
             return Some(self.bulk(seen));
+        }
+        if let Some(reply) = self.answer_new(seen) {
+            return Some(reply);
         }
         if let Some(reply) = self.write(seen) {
             return Some(reply);
@@ -372,7 +382,8 @@ impl Data {
 
     fn visible(&self, seen: &Seen) -> Vec<Issue> {
         let Some(lagging) = &self.lagging else {
-            return self.issues.clone();
+            let known = self.issues.iter().filter(|issue| !self.is_too_new(issue));
+            return known.cloned().collect();
         };
         let named = seen.url.query_pairs();
         let named: HashSet<u64> = named

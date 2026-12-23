@@ -23,6 +23,7 @@ One program, two processes. The engine in the background owns all state and talk
 | `src/engine` | Syncs, applies actions and undoes them |
 | `src/protocol` | Messages between the UI and the engine |
 | `src/store` | The database: a cache and the action log |
+| `src/story_draft` | Templates and drafts of new stories, on disk until Jira has them |
 | `src/ports` | What we need from Jira, GitHub and agents, as traits |
 | `src/jira`, `src/github` | The services behind these traits |
 | `src/http` | What the clients of Jira and GitHub share |

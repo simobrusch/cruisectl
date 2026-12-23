@@ -1,0 +1,215 @@
+//! The files in which the user's editor changes a text.
+//!
+//! What was written there may never reach a draft: the window can be closed while
+//! the editor is still open. So a file stays until its text is in a draft on
+//! disk, and beside it is what the text belongs to. The window holds a lock on
+//! that, so a file without one was left behind.
+
+use std::fs::{self, DirEntry, File, OpenOptions};
+use std::io::{self, ErrorKind, Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::domain::{JiraAccount, StoryInput};
+use crate::paths::{Paths, create_private_dir};
+
+/// More than Jira would ever take.
+const LONGEST: u64 = 4 << 20;
+/// What a text belongs to.
+const ABOUT: &str = "json";
+/// Many editors show Markdown better if the file is called so.
+const TEXT: &str = "md";
+
+/// The folder for these files.
+#[derive(Clone, Debug)]
+pub struct EditorFiles {
+    folder: PathBuf,
+}
+
+/// Which text of which story this is.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EditedText {
+    pub draft: Uuid,
+    pub account: Option<JiraAccount>,
+    /// The ID of its field, `None` for the description.
+    pub field: Option<String>,
+    /// All of the story, as it was before the editor started.
+    pub input: StoryInput,
+}
+
+impl EditedText {
+    /// The text as it is in this story.
+    pub fn text_in<'a>(&self, input: &'a StoryInput) -> &'a str {
+        match &self.field {
+            None => &input.text,
+            Some(id) => input.fields.get(id).and_then(|x| x.as_str()).unwrap_or(""),
+        }
+    }
+
+    /// The story with this text.
+    pub fn with_text(&self, text: &str) -> StoryInput {
+        let mut input = self.input.clone();
+        match &self.field {
+            None => input.text = text.into(),
+            Some(id) => {
+                input.fields.insert(id.clone(), text.into());
+            }
+        }
+        input
+    }
+}
+
+/// A file that belongs to a window. Dropping this doesn't delete it, but then
+/// others may take its text.
+#[derive(Debug)]
+pub struct EditorFile {
+    pub id: Uuid,
+    path: PathBuf,
+    /// Ends with the program, whatever happens to it.
+    _lock: File,
+}
+
+impl EditorFile {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn read(&self) -> io::Result<String> {
+        read(&self.path)
+    }
+}
+
+/// A text whose window is gone.
+#[derive(Debug, PartialEq)]
+pub struct LeftText {
+    pub file: Uuid,
+    pub about: EditedText,
+    pub text: String,
+}
+
+#[derive(Debug, Default)]
+pub struct LeftTexts {
+    /// The oldest one first.
+    pub texts: Vec<LeftText>,
+    /// Those that can't be read, or that belong to nothing.
+    pub unreadable: Vec<PathBuf>,
+}
+
+impl EditorFiles {
+    pub fn new(paths: &Paths) -> Self {
+        Self {
+            folder: paths.data_dir.join("editing"),
+        }
+    }
+
+    /// Removes everything, for the demo.
+    pub fn clear(&self) -> io::Result<()> {
+        match fs::remove_dir_all(&self.folder) {
+            Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+
+    /// A new file with this text, which only the user can read.
+    pub fn lend(&self, about: &EditedText, text: &str) -> io::Result<EditorFile> {
+        create_private_dir(&self.folder)?;
+        let id = Uuid::new_v4();
+        let mut lock = create(&self.path(id, ABOUT))?;
+        lock.try_lock()?;
+        lock.write_all(&serde_json::to_vec(about)?)?;
+        let path = self.path(id, TEXT);
+        create(&path)?.write_all(text.as_bytes())?;
+        Ok(EditorFile {
+            id,
+            path,
+            _lock: lock,
+        })
+    }
+
+    /// Call this once the text is safe, or if there is nothing new in it.
+    pub fn remove(&self, id: Uuid) {
+        // The text first: without it, the other one means nothing.
+        for end in [TEXT, ABOUT] {
+            match fs::remove_file(self.path(id, end)) {
+                Err(error) if error.kind() != ErrorKind::NotFound => {
+                    tracing::warn!("could not remove the file of an editor: {}", error.kind());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The texts that no window has any more. Blocks.
+    pub fn left(&self) -> LeftTexts {
+        let mut left = LeftTexts::default();
+        let entries = fs::read_dir(&self.folder).into_iter().flatten().flatten();
+        let has_end = |entry: &DirEntry, end: &str| entry.path().extension() == Some(end.as_ref());
+        let entries = entries.filter(|entry| has_end(entry, ABOUT) || has_end(entry, TEXT));
+        let (mut files, texts): (Vec<DirEntry>, Vec<_>) =
+            entries.partition(|entry| has_end(entry, ABOUT));
+        files.sort_by_key(|entry| entry.metadata().and_then(|x| x.modified()).ok());
+        for entry in files {
+            let path = entry.path();
+            let stem = path.file_stem().and_then(|stem| stem.to_str());
+            let id = stem.and_then(|stem| Uuid::parse_str(stem).ok());
+            if let Some(id) = id.filter(|_| is_left(&path)) {
+                self.take(id, &mut left);
+            }
+        }
+        let alone = texts.iter().map(DirEntry::path);
+        left.unreadable.extend(alone.filter(|path| is_alone(path)));
+        left
+    }
+
+    fn take(&self, id: Uuid, left: &mut LeftTexts) {
+        let path = self.path(id, TEXT);
+        let about = read(&self.path(id, ABOUT)).ok();
+        let about = about.and_then(|about| serde_json::from_str(&about).ok());
+        match (read(&path), about) {
+            // A crash came before there was a text, or while it was removed.
+            (Err(error), _) if error.kind() == ErrorKind::NotFound => self.remove(id),
+            (Ok(text), Some(about)) => left.texts.push(LeftText {
+                file: id,
+                about,
+                text,
+            }),
+            _ => left.unreadable.push(path),
+        }
+    }
+
+    fn path(&self, id: Uuid, end: &str) -> PathBuf {
+        self.folder.join(format!("{id}.{end}"))
+    }
+}
+
+/// Whether an editor saved this after cruisectl was done with it. The order
+/// matters: a file on its way in or out never looks like that.
+fn is_alone(text: &Path) -> bool {
+    let is_there = |path: &Path| path.try_exists().unwrap_or(true);
+    let stem = text.file_stem().and_then(|stem| stem.to_str());
+    let is_ours = stem.is_some_and(|stem| Uuid::parse_str(stem).is_ok());
+    is_ours && !is_there(&text.with_extension(ABOUT)) && is_there(text)
+}
+
+fn is_left(path: &Path) -> bool {
+    File::open(path).is_ok_and(|file| file.try_lock().is_ok())
+}
+
+/// Only the user can read it.
+fn create(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true).mode(0o600).open(path)
+}
+
+fn read(path: &Path) -> io::Result<String> {
+    let mut text = String::new();
+    let file = File::open(path)?;
+    file.take(LONGEST + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > LONGEST {
+        return Err(io::Error::other("too long"));
+    }
+    Ok(text)
+}

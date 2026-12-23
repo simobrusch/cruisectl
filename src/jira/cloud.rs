@@ -5,19 +5,23 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use jiff::Timestamp;
 use tokio::sync::Mutex;
+use uuid::Uuid;
 
 use super::board::Board;
 use super::client::Client;
 use super::clock::{Clock, Moment, since_start};
-use super::details;
 use super::limit::Limit;
 use super::lists::{Known, List};
 use super::memory::Memory;
 use super::outline::Outline;
 use super::round::Round;
 use super::writer::Writer;
-use crate::domain::{IssueId, Person, Sprint, Status, StoryDetails, StoryKey};
+use super::{create, details};
+use crate::domain::{
+    Created, IssueId, NewStory, Person, Sprint, Status, StoryDetails, StoryForm, StoryKey,
+};
 use crate::ports::{
     Ask, Fetched, Jira, JiraData, Part, PortError, RankMove, Refusal, SprintMove, StatusMove,
     Unplanned,
@@ -87,6 +91,7 @@ impl JiraCloud {
     pub(crate) fn writer(&self, limit: Limit) -> Writer<'_> {
         Writer {
             client: &self.client,
+            me: &self.me.id,
             board: self.board,
             clock: &self.clock,
             limit,
@@ -133,5 +138,30 @@ impl Jira for JiraCloud {
 
     async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, Unplanned> {
         self.writer(Limit::start()).set_sprint(change).await
+    }
+
+    async fn form(
+        &self,
+        project: Option<&str>,
+        kind: Option<&str>,
+    ) -> Result<StoryForm, PortError> {
+        self.writer(Limit::start()).form(project, kind).await
+    }
+
+    async fn create(&self, story: &NewStory) -> Result<Created, PortError> {
+        self.writer(Limit::start()).create(story).await
+    }
+
+    async fn estimate(&self, id: &IssueId, points: f32) -> Result<(), PortError> {
+        self.writer(Limit::start()).estimate(id, points).await
+    }
+
+    async fn find_created(
+        &self,
+        project: &str,
+        marks: &[Uuid],
+        since: Timestamp,
+    ) -> Result<Option<(Uuid, Created)>, PortError> {
+        create::find(&self.client, project, marks, since).await
     }
 }

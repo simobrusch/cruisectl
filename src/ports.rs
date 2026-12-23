@@ -8,10 +8,12 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use jiff::Timestamp;
+use uuid::Uuid;
 
 use crate::domain::{
-    BoardKind, Choice, Column, Denied, FieldAnswer, FieldAsk, IssueId, JiraAccount, Person, Pr,
-    Run, Session, Spot, Sprint, Status, StatusId, Story, StoryDetails, StoryKey, list_name,
+    BoardKind, Choice, Column, Created, Denied, FieldAnswer, FieldAsk, IssueId, JiraAccount,
+    NewStory, Person, Pr, Run, Session, Spot, Sprint, Status, StatusId, Story, StoryDetails,
+    StoryForm, StoryKey, list_name,
 };
 use crate::paths::with_profile;
 use crate::pty::Launch;
@@ -219,6 +221,36 @@ pub trait Jira: Send + Sync {
     /// moved, what stops the rest is a refusal of those.
     async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, Unplanned>;
 
+    /// What to fill in for a new story. Without a project it's the one of the
+    /// board, and without a work type the usual one.
+    async fn form(&self, _: Option<&str>, _: Option<&str>) -> Result<StoryForm, PortError> {
+        Err(cannot_create())
+    }
+
+    /// Creates the story. Nothing is sent if Jira wants something that the
+    /// story lacks. Call this once for a mark: Jira would take the same story
+    /// twice.
+    async fn create(&self, _: &NewStory) -> Result<Created, PortError> {
+        Err(cannot_create())
+    }
+
+    /// Gives a story its estimate in points.
+    async fn estimate(&self, _: &IssueId, _: f32) -> Result<(), PortError> {
+        Err(cannot_create())
+    }
+
+    /// Looks for a story of ours with one of these marks, among those created
+    /// `since` then. Jira's search lags behind, so `None` proves nothing for the
+    /// first minutes.
+    async fn find_created(
+        &self,
+        _project: &str,
+        _marks: &[Uuid],
+        _since: Timestamp,
+    ) -> Result<Option<(Uuid, Created)>, PortError> {
+        Err(cannot_create())
+    }
+
     /// The login that counts now. Whoever talks about data of an account uses
     /// this one, so that nothing goes to another one that takes its place.
     fn current(&self) -> Current {
@@ -412,6 +444,10 @@ impl PortError {
     }
 }
 
+fn cannot_create() -> PortError {
+    PortError::NotSent("Stories can't be created here.".into())
+}
+
 /// How every message about a service that is not set up begins.
 pub fn no_connection(service: &str) -> String {
     format!("No connection to {service} yet.")
@@ -462,6 +498,27 @@ impl Jira for NotConnected {
     }
 
     async fn set_sprint(&self, _: &SprintMove) -> Result<Vec<Refusal>, Unplanned> {
+        Self::refuse("Jira")
+    }
+
+    async fn form(&self, _: Option<&str>, _: Option<&str>) -> Result<StoryForm, PortError> {
+        Self::refuse("Jira")
+    }
+
+    async fn create(&self, _: &NewStory) -> Result<Created, PortError> {
+        Self::refuse("Jira")
+    }
+
+    async fn estimate(&self, _: &IssueId, _: f32) -> Result<(), PortError> {
+        Self::refuse("Jira")
+    }
+
+    async fn find_created(
+        &self,
+        _: &str,
+        _: &[Uuid],
+        _: Timestamp,
+    ) -> Result<Option<(Uuid, Created)>, PortError> {
         Self::refuse("Jira")
     }
 }

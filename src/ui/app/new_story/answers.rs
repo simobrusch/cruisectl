@@ -1,0 +1,184 @@
+//! What the engine says about new stories, and what if it says nothing any more.
+
+use uuid::Uuid;
+
+use super::{App, Dialog, Engine, Form, KEPT, UNKNOWN, What, Writing, Yes};
+use crate::domain::{StoryAnswer, StoryPage};
+use crate::ui::app::questions::Question;
+use crate::ui::text::fit;
+
+/// Columns for a title in a message.
+const NAME: usize = 30;
+
+impl App {
+    pub(in crate::ui::app) fn on_story_answer(&mut self, ask: u64, answer: StoryAnswer) {
+        let at = self.asked.iter().position(|asked| asked.ask == ask);
+        let Some(asked) = at.map(|at| self.asked.remove(at)) else {
+            return;
+        };
+        let is_awaited = self
+            .writing()
+            .is_some_and(|writing| writing.waits_for.take_if(|x| *x == ask).is_some());
+        match (answer, asked.what) {
+            (StoryAnswer::Page(page), _) if is_awaited => self.show_page(*page),
+            // The user has closed the form meanwhile.
+            (StoryAnswer::Page(_), _) => {}
+            (StoryAnswer::Kept { id, remarks, moved }, _) => {
+                self.on_kept(ask, id, remarks, moved);
+            }
+            (StoryAnswer::NeedsAgreement(problems), _) if is_awaited => {
+                let text = format!("{}\nCreate the story anyway?", problems.join("\n"));
+                let question = Question::story(&text, Yes::Agree);
+                self.dialogs.push_front(question.into());
+            }
+            (StoryAnswer::NeedsConfirmation(text), _) if is_awaited => {
+                let question = Question::story(&text, Yes::Confirm);
+                self.dialogs.push_front(question.into());
+            }
+            (StoryAnswer::NeedsConfirmation(text), What::Anyway(id)) => {
+                let question = Question::story(&text, Yes::CreateAnyway(id));
+                self.dialogs.push_front(question.into());
+            }
+            (StoryAnswer::NeedsConfirmation(text), What::Drop(id)) => {
+                self.messages.forget_news();
+                let question = Question::story(&text, Yes::Drop(id));
+                self.dialogs.push_front(question.into());
+            }
+            (StoryAnswer::NeedsAgreement(_) | StoryAnswer::NeedsConfirmation(_), _) => {
+                self.messages.inform(KEPT);
+            }
+            (StoryAnswer::NotSent { id, why }, what) => {
+                self.on_not_sent(ask, id, &why, is_awaited, what, &asked.name);
+            }
+            (StoryAnswer::Done(text), what) => {
+                self.end_send(what, is_awaited);
+                self.messages.inform(&text);
+            }
+            (StoryAnswer::Failed(why), What::Page) if is_awaited => {
+                let form = self.writing().and_then(|writing| writing.form.as_mut());
+                match form {
+                    Some(form) => form.problem = Some(why),
+                    None => {
+                        self.close_writing();
+                        self.messages.fail(&why);
+                    }
+                }
+            }
+            (StoryAnswer::Failed(why), what) => {
+                self.end_send(what, is_awaited);
+                self.messages.forget_news();
+                self.messages.fail(&why);
+            }
+        }
+    }
+
+    fn end_send(&mut self, what: What, is_awaited: bool) {
+        if what == What::Send && is_awaited {
+            self.close_writing();
+        }
+    }
+
+    fn show_page(&mut self, mut page: StoryPage) {
+        let found = page.found.take();
+        let snapshot = self.snapshot.take();
+        if let Some(writing) = self.writing() {
+            writing.seen = vec![page.version];
+            writing.form = Some(match writing.form.take() {
+                Some(form) => {
+                    // The engine has it only in memory so far.
+                    writing.is_dirty = writing.is_typed;
+                    form.with_page(page, snapshot.as_ref())
+                }
+                None => Form::new(page, snapshot.as_ref()),
+            });
+        }
+        self.snapshot = snapshot;
+        if let Some(found) = found {
+            self.offer_found(found);
+        }
+    }
+
+    fn on_kept(&mut self, ask: u64, id: Uuid, remarks: Vec<String>, moved: Option<String>) {
+        let writing = self.writing();
+        let kept = writing.and_then(|writing| {
+            let kept = writing.keeping.take_if(|keeping| keeping.ask == ask)?;
+            Some((writing, kept))
+        });
+        let Some((writing, kept)) = kept else {
+            // The form was closed meanwhile.
+            if let Some(why) = moved {
+                self.messages.fail(&why);
+            }
+            return;
+        };
+        writing.note_kept(kept);
+        writing.is_agreed = writing.is_agreed && moved.is_none();
+        if let Some(form) = &mut writing.form {
+            form.id = id;
+            form.remarks = remarks;
+            form.tell(moved);
+        }
+    }
+
+    /// The text is still there: in the form, or as a draft.
+    fn on_not_sent(
+        &mut self,
+        ask: u64,
+        id: Uuid,
+        why: &str,
+        is_awaited: bool,
+        what: What,
+        name: &str,
+    ) {
+        let writing = self.writing();
+        let has_failed =
+            |writing: &Writing| writing.keeping.is_some_and(|keeping| keeping.ask == ask);
+        let writing = writing.filter(|writing| is_awaited || has_failed(writing));
+        if let Some(writing) = writing {
+            writing.keeping = writing.keeping.filter(|keeping| keeping.ask != ask);
+            // The next save may work.
+            writing.is_dirty = writing.is_typed;
+            if let Some(form) = &mut writing.form {
+                form.id = id;
+                form.problem = Some(why.into());
+            }
+            return;
+        }
+        // The news first: a long title would push it out of a small window.
+        let name = match name {
+            "" => String::new(),
+            name => format!(" ({})", fit(name, NAME)),
+        };
+        let text = match what {
+            What::Keep => format!("Not saved: {why}{name}"),
+            // An earlier try may have worked, so it says only what is known.
+            What::Anyway(_) => why.into(),
+            _ => format!("Not created: {why}{name}"),
+        };
+        self.messages.fail(&text);
+    }
+
+    /// The forms stay without an engine, with a word about what is unknown.
+    pub(in crate::ui::app) fn lose_story_answers(&mut self) {
+        let mut asked = self.asked.iter();
+        let is_unknown = asked.any(|x| matches!(x.what, What::Send | What::Anyway(_)));
+        self.asked.clear();
+        self.dialogs.retain_mut(|dialog| match dialog {
+            Dialog::Story(writing) => writing.lose_engine(),
+            _ => false,
+        });
+        if is_unknown {
+            self.messages.fail(UNKNOWN);
+        }
+    }
+
+    pub(in crate::ui::app) fn find_engine(&mut self) {
+        let is_connected = self.engine == Engine::Connected;
+        if let Some(form) = self.writing().and_then(|writing| writing.form.as_mut()) {
+            form.is_alone = !is_connected;
+            if is_connected {
+                form.problem = None;
+            }
+        }
+    }
+}

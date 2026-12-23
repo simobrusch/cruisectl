@@ -1,0 +1,228 @@
+//! Texts that were in the user's editor when the window was closed.
+
+use super::*;
+use crate::story_draft::{EditedText, EditorFile};
+
+/// The user saves this text in their editor.
+pub fn edit(w: &Writer, page: &StoryPage, text: &str) -> EditorFile {
+    let store = drafts(&w.t.dir);
+    let about = EditedText {
+        draft: page.id,
+        account: None,
+        field: None,
+        input: page.input.clone(),
+    };
+    let file = store
+        .editing()
+        .lend(&about, &page.input.text)
+        .expect("a file");
+    std::fs::write(file.path(), text).expect("written");
+    file
+}
+
+pub fn left(w: &Writer) -> usize {
+    drafts(&w.t.dir).editing().left().texts.len()
+}
+
+/// A new window comes.
+async fn connect(w: &Writer) {
+    w.t.engine.gather_texts().await;
+    w.t.engine.saved().await;
+}
+
+async fn found(w: &Writer, page: &StoryPage) -> Option<String> {
+    let window = Window::open(w, page.id).await;
+    window.page.found.map(|found| found.text)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_text_from_a_closed_window_is_offered_until_it_is_in_the_draft() {
+    let w = writer().await;
+    let page = w.written(None).await;
+    w.ask(keep(&page)).await;
+    let file = edit(&w, &page, "From the editor");
+    // Its window still lives.
+    connect(&w).await;
+    assert_eq!(found(&w, &page).await, None);
+    let id = file.id;
+    drop(file);
+
+    connect(&w).await;
+    assert_eq!(found(&w, &page).await.as_deref(), Some("From the editor"));
+    // Nobody said yes yet.
+    assert_eq!(found(&w, &page).await.as_deref(), Some("From the editor"));
+    assert_eq!(w.texts(), ["Customers ask for it."]);
+
+    let mut window = Window::open(&w, page.id).await;
+    window.page.input.text = "From the editor".into();
+    let typing = Typing {
+        edited: vec![id],
+        ..window.typing()
+    };
+    let request = StoryRequest::Keep {
+        id: page.id,
+        typing,
+        input: window.page.input.clone(),
+    };
+    w.ask(request).await;
+    assert_eq!((left(&w), w.texts()), (0, vec!["From the editor".into()]));
+    assert_eq!(found(&w, &page).await, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_text_without_a_draft_becomes_one() {
+    let w = writer().await;
+    // Nothing was kept so far.
+    let page = w.written(None).await;
+    drop(edit(&w, &page, "From the editor"));
+    connect(&w).await;
+    assert_eq!((left(&w), w.texts()), (0, vec!["From the editor".into()]));
+    assert_eq!(w.stages(), [UnsavedStage::Writing]);
+    assert_eq!(w.on_disk()[0].title, TITLE);
+
+    // The same after a crash of everything.
+    let w = writer().await;
+    let page = w.written(None).await;
+    drop(edit(&w, &page, "From the editor"));
+    let w = w.restarted().await;
+    assert_eq!((left(&w), w.texts()), (0, vec!["From the editor".into()]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_text_outlives_the_end_of_its_story_but_not_the_users_no() {
+    let w = writer().await;
+    let page = w.written(None).await;
+    w.ask(keep(&page)).await;
+    drop(edit(&w, &page, "From the editor"));
+    // Another window sends the story without it.
+    assert_eq!(w.send(&page).await, done("Created PAY-201."));
+    assert_eq!((left(&w), w.texts()), (0, vec!["From the editor".into()]));
+
+    let w = writer().await;
+    let page = w.written(None).await;
+    w.ask(keep(&page)).await;
+    drop(edit(&w, &page, "From the editor"));
+    w.ask(drop_it(page.id)).await;
+    connect(&w).await;
+    assert_eq!((left(&w), w.on_disk()), (0, vec![]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_nobody_can_read_is_named_and_stays() {
+    let w = writer().await;
+    let page = w.written(None).await;
+    w.ask(keep(&page)).await;
+    let file = edit(&w, &page, "");
+    std::fs::write(file.path(), [0xff]).expect("written");
+    let path = file.path().to_path_buf();
+    drop(file);
+
+    connect(&w).await;
+    connect(&w).await;
+
+    let problems = w.t.now().problems.clone();
+    let named = problems.iter().filter(|x| x.contains("an editor saved"));
+    assert_eq!(named.count(), 1, "{problems:?}");
+    assert!(path.exists());
+}
+
+/// The editor has a window of its own and was used after ours was closed.
+#[tokio::test(start_paused = true)]
+async fn a_text_that_an_editor_saved_too_late_is_named() {
+    let w = writer().await;
+    let page = w.written(None).await;
+    w.ask(keep(&page)).await;
+    let file = edit(&w, &page, "From the editor");
+    let path = file.path().to_path_buf();
+    // cruisectl was done with it.
+    drafts(&w.t.dir).editing().remove(file.id);
+    drop(file);
+    std::fs::write(&path, "Much more").expect("saved again");
+
+    connect(&w).await;
+    let problems = || w.t.now().problems.clone();
+    let text = format!(
+        "cruisectl couldn't take over what an editor saved for a story. It's in {}.",
+        path.display()
+    );
+    assert!(problems().contains(&text), "{:?}", problems());
+    assert!(path.exists());
+
+    std::fs::remove_file(&path).expect("removed by the user");
+    connect(&w).await;
+    assert!(!problems().contains(&text));
+}
+
+/// Its draft appears without a word, so the reason has to last.
+#[tokio::test(start_paused = true)]
+async fn the_reason_for_a_moved_text_outlives_the_engine() {
+    let w = writer().await;
+    let page = w.written(None).await;
+    w.ask(keep(&page)).await;
+    drop(edit(&w, &page, "From the editor"));
+    w.send(&page).await;
+    let w = w.restarted().await;
+    let id = w.unsaved()[0].id;
+
+    let mut window = Window::open(&w, id).await;
+
+    let text = "PAY-201 was created from this story already.";
+    assert_eq!(window.page.notes, [text]);
+    let answer = w.ask(window.send(false, true)).await;
+    assert_eq!(answer, StoryAnswer::NeedsAgreement(vec![text.into()]));
+    assert_eq!(w.count("create"), 1);
+    assert_eq!(
+        w.ask(window.send(true, true)).await,
+        done("Created PAY-202.")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_text_becomes_one_draft_even_if_the_disk_fails() {
+    let w = writer().await;
+    let page = w.written(None).await;
+    let file = edit(&w, &page, "From the editor");
+    let (id, folder) = (file.id, file.path().parent().expect("a folder"));
+    let folder = folder.with_file_name("drafts");
+    drop(file);
+    // Nothing can be saved there.
+    std::fs::remove_dir_all(&folder).ok();
+    std::fs::write(&folder, "").expect("in the way");
+
+    connect(&w).await;
+    connect(&w).await;
+
+    assert_eq!((w.unsaved().len(), left(&w)), (1, 1));
+    let problems = w.t.now().problems.clone();
+    let text = "A text from your editor isn't saved as a draft yet:";
+    let told = problems.iter().filter(|x| x.starts_with(text));
+    assert_eq!(told.count(), 1, "{problems:?}");
+
+    std::fs::remove_file(&folder).expect("removed");
+    connect(&w).await;
+    assert_eq!((left(&w), w.texts()), (0, vec!["From the editor".into()]));
+    assert_eq!(w.unsaved()[0].id, id);
+    assert!(w.t.now().problems.iter().all(|x| !x.starts_with(text)));
+}
+
+/// It ended after the draft was saved and before the file was gone.
+#[tokio::test(start_paused = true)]
+async fn a_crash_between_the_draft_and_its_file_makes_no_second_draft() {
+    let w = writer().await;
+    let page = w.written(None).await;
+    let file = edit(&w, &page, "From the editor");
+    let (id, path) = (file.id, file.path().to_path_buf());
+    let about = path.with_extension("json");
+    let copies = [&path, &about].map(|path| std::fs::read(path).expect("read"));
+    drop(file);
+    connect(&w).await;
+    assert_eq!((left(&w), w.texts().len()), (0, 1));
+
+    for (path, copy) in [&path, &about].into_iter().zip(copies) {
+        std::fs::write(path, copy).expect("written");
+    }
+    let w = w.restarted().await;
+
+    assert_eq!((left(&w), w.texts()), (0, vec!["From the editor".into()]));
+    assert_eq!(w.unsaved()[0].id, id);
+}

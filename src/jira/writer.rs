@@ -41,6 +41,8 @@ impl Rounds {
 /// Makes one change.
 pub(crate) struct Writer<'a> {
     pub(super) client: &'a Client,
+    /// The ID of the user.
+    pub(super) me: &'a str,
     pub(super) board: u64,
     pub(super) clock: &'a Clock,
     /// For all requests of the change.
@@ -97,7 +99,9 @@ impl Writer<'_> {
             return Ok(None);
         }
         self.own.note(ids, self.now());
-        let sent = self.client.change(turn, method, path, body, self.limit);
+        let sent = self
+            .client
+            .change(turn, (method, path, &[]), body, self.limit);
         sent.await.map(Some)
     }
 

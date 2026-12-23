@@ -4,6 +4,8 @@
 mod crash;
 #[path = "binary/demo.rs"]
 mod demo;
+#[path = "binary/editor.rs"]
+mod editor;
 #[path = "binary/home.rs"]
 mod home;
 #[path = "binary/no_network.rs"]

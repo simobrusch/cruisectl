@@ -9,6 +9,7 @@ use super::address::Address;
 use super::choices::{Choices, Reaction};
 use super::keys::is_plain;
 use super::menu::{Menu, Picked};
+use super::new_story::Writing;
 use super::questions::{Answer, Question};
 use super::{App, Effect};
 use crate::domain::Action;
@@ -35,6 +36,8 @@ pub(super) enum Dialog {
     Address(Address),
     /// What can be done with an item.
     Menu(Menu),
+    /// A new story that is being written.
+    Story(Box<Writing>),
 }
 
 /// An action that the engine has not answered yet.
@@ -84,6 +87,7 @@ impl Dialog {
             Self::Choices(choices) => choices.draw(frame, body, theme, now, waiting, hits),
             Self::Address(address) => address.draw(frame, body, theme, now, waiting, hits),
             Self::Menu(menu) => menu.draw(frame, body, theme, now, hits),
+            Self::Story(writing) => writing.draw(frame, body, theme, now, waiting, hits),
         }
     }
 
@@ -94,12 +98,21 @@ impl Dialog {
             Self::Choices(choices) => choices.takes_answers(now),
             Self::Address(address) => address.takes_answers(now),
             Self::Menu(menu) => menu.takes_answers(now),
+            Self::Story(writing) => writing.takes_answers(now),
         }
+    }
+
+    pub fn is_restart(&self) -> bool {
+        matches!(self, Self::Question(question) if matches!(question.yes, Answer::Restart(_)))
     }
 
     pub fn is_about_story(&self) -> bool {
         match self {
-            Self::Question(question) => matches!(question.yes, Answer::Act(..)),
+            Self::Question(question) => {
+                matches!(question.yes, Answer::Act(..) | Answer::Story(_))
+            }
+            // It knows its account, and nobody wants to lose a text.
+            Self::Story(_) => false,
             Self::Choices(_) | Self::Address(_) | Self::Menu(_) => true,
         }
     }
@@ -109,7 +122,7 @@ impl Dialog {
         match self {
             Self::Question(question) => Self::Question(question.again()),
             Self::Choices(choices) => Self::Choices(choices.again()),
-            other @ (Self::Address(_) | Self::Menu(_)) => other,
+            other @ (Self::Address(_) | Self::Menu(_) | Self::Story(_)) => other,
         }
     }
 }
@@ -184,6 +197,7 @@ impl App {
                     self.on_chosen(target, &subject)
                 }
             },
+            Some(Dialog::Story(_)) => self.on_story_key(event),
             None => Vec::new(),
         }
     }
@@ -260,6 +274,7 @@ impl App {
                 vec![Effect::Send(ToEngine::Shutdown)]
             }
             Answer::Restart(_) => self.restart_engine(),
+            Answer::Story(yes) => self.on_yes(yes),
         }
     }
 

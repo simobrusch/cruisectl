@@ -39,13 +39,13 @@ fn the_keys_for_switching_stand_next_to_the_pull_request() {
     ui.keys("1");
     assert!(!ui.shows("to switch"));
 
-    let own = [("move_left", "z"), ("move_right", "w")];
+    let own = [("move_left", "z"), ("move_right", "Z")];
     let own = own.map(|(name, key)| (name.to_string(), vec![key.to_string()]));
     let keymap = KeyMap::with(&own.into()).expect("valid keys");
     let mut ui = list_with(keymap, s, &[story(142)]);
     ui.key(ENTER);
     ui.keys("4");
-    assert!(ui.shows("1 of 2, z/w to switch"), "{}", ui.text());
+    assert!(ui.shows("1 of 2, z/Z to switch"), "{}", ui.text());
 
     let mut ui = detail(snapshot(), story(142));
     ui.keys("4");

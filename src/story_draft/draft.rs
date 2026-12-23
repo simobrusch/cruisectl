@@ -9,10 +9,11 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::hints::{TextProblem, plain};
-use super::plan::CopyReason;
+use super::plan::{CopyReason, apart};
 use super::sections::{Section, empty};
 use super::stage::{DraftStage, SEARCH_DELAY, Try};
 use super::template::Template;
+use crate::domain::JiraAccount;
 
 /// Holds what the user typed, letter by letter: clean it before showing.
 ///
@@ -29,7 +30,28 @@ pub struct Draft {
     /// Markdown with hints. Send [`Draft::text_to_send`] instead.
     pub text: String,
     /// Other fields by their ID in Jira, with values as Jira takes them.
+    /// Only long texts stay Markdown until the story is sent.
     pub fields: BTreeMap<String, Value>,
+    /// In points, for after the story was created.
+    #[serde(default)]
+    pub estimate: Option<f32>,
+    /// Where the story goes then, `None` for the backlog.
+    #[serde(default)]
+    pub sprint: Option<u64>,
+    /// Names what was typed, so that a window with an older text is noticed. The
+    /// window that changes it gives it a new one.
+    #[serde(default)]
+    pub version: Uuid,
+    /// How Jira calls the fields, by ID, also those that another work type has.
+    #[serde(default)]
+    pub names: BTreeMap<String, String>,
+    /// Who writes it. Nobody else may see it or send it.
+    #[serde(default)]
+    pub account: Option<JiraAccount>,
+    /// What the user has to know before this is sent, such as that a part of it is
+    /// a story already.
+    #[serde(default)]
+    pub doubt: Option<String>,
     /// Goes to Jira with the story, to find it again if the answer gets lost.
     /// Search for [`Draft::marks`], which has the earlier ones too.
     pub mark: Uuid,
@@ -97,6 +119,12 @@ impl Draft {
             title: template.title_prefix.clone(),
             text: template.text.clone(),
             fields: fields.into_iter().filter_map(filled).collect(),
+            estimate: None,
+            sprint: None,
+            version: Uuid::new_v4(),
+            names: BTreeMap::new(),
+            account: None,
+            doubt: None,
             mark: Uuid::new_v4(),
             stage: DraftStage::Writing,
             sections: template.sections.clone(),
@@ -169,6 +197,11 @@ impl Draft {
         self.tries.iter().map(|one| one.at).max()
     }
 
+    /// When it was sent first. A search has to go back that far.
+    pub fn first_sent_at(&self) -> Option<Timestamp> {
+        self.tries.iter().map(|one| one.at).min()
+    }
+
     /// Whether a search that starts `now` and finds none of the [`Draft::marks`]
     /// proves that there is no story: only [`SEARCH_DELAY`] after the last
     /// try. Until then, or if the clock was set back, leave the draft at
@@ -178,13 +211,35 @@ impl Draft {
         sent_at.is_some_and(|sent_at| now.duration_since(sent_at) >= SEARCH_DELAY)
     }
 
+    /// Whether an earlier try may be a story, although this text isn't on its way.
+    /// Then only the user decides whether to send it.
+    pub fn may_be_a_story(&self) -> bool {
+        let is_open = matches!(self.stage, DraftStage::Writing | DraftStage::Missing);
+        is_open && !self.tries.is_empty()
+    }
+
+    /// The same text as a draft of its own. If an earlier try may be a story, the
+    /// copy knows that too.
+    #[must_use]
+    pub fn copy(&self) -> Self {
+        let is_over = matches!(self.stage, DraftStage::Refused(_));
+        let tries = if is_over { &[] } else { &self.tries[..] };
+        Self {
+            tries: tries.into(),
+            last: None,
+            ..apart(self, Uuid::new_v4())
+        }
+    }
+
     /// Whether the user would see no difference.
-    pub(super) fn has_content_of(&self, other: &Self) -> bool {
+    pub fn has_content_of(&self, other: &Self) -> bool {
         self.project == other.project
             && self.kind == other.kind
             && self.title == other.title
             && self.text == other.text
             && self.fields == other.fields
+            && self.estimate == other.estimate
+            && self.sprint == other.sprint
     }
 
     /// Whether the other one has this content and all marks of this one. A mark
@@ -203,6 +258,8 @@ impl Draft {
             &self.title,
             &self.text,
             &self.fields,
+            self.estimate.map(f32::to_bits),
+            self.sprint,
         ))
     }
 
@@ -215,6 +272,11 @@ impl Draft {
     /// Whether this asks for the first save as sent, before a request.
     pub(super) fn is_to_be_sent(&self) -> bool {
         self.stage == DraftStage::Sent && self.last_stage() != Some(&DraftStage::Sent)
+    }
+
+    /// Whether it was ever saved, or came from the disk.
+    pub fn is_on_disk(&self) -> bool {
+        self.last.is_some()
     }
 
     pub(super) fn last_stage(&self) -> Option<&DraftStage> {
@@ -251,6 +313,9 @@ impl Draft {
             title: typed.title.clone(),
             text: typed.text.clone(),
             fields: typed.fields.clone(),
+            estimate: typed.estimate,
+            sprint: typed.sprint,
+            version: typed.version,
             ..self.clone()
         }
     }

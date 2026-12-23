@@ -16,12 +16,13 @@ pub use frame::{FrameError, MAX_FRAME, read_frame, write_frame};
 pub use terminal::{HISTORY_PAGE, Input, MAX_INPUT, Signal};
 
 use crate::domain::{
-    Action, Choice, FieldAsk, JiraAccount, Snapshot, StoryDetails, StoryKey, Unread,
+    Action, Choice, FieldAsk, JiraAccount, Snapshot, StoryAnswer, StoryDetails, StoryKey,
+    StoryRequest, Unread,
 };
 use crate::terminal::{Changes, Colors, Page, Size};
 
 /// Grows whenever another message changes shape, which a stored sample checks.
-pub const PROTOCOL: u32 = 8;
+pub const PROTOCOL: u32 = 9;
 
 /// What became of an action, in words for the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +66,14 @@ pub enum ToEngine {
         /// The `comment_total` of the comments that the client has. As long as
         /// it is the same, the answer may have only the newest ones.
         known_comments: Option<u64>,
+    },
+    /// Something about a story that Jira doesn't have yet. Every one gets an answer
+    /// with the same number.
+    NewStory {
+        ask: u64,
+        /// As in [`ToEngine::Act`].
+        account: Option<JiraAccount>,
+        request: Box<StoryRequest>,
     },
     Sync,
     /// The login or the account has changed. The engine reads both anew, so that
@@ -170,6 +179,10 @@ pub enum ToUi {
     Signal {
         session: Uuid,
         signal: Signal,
+    },
+    NewStory {
+        ask: u64,
+        answer: StoryAnswer,
     },
     Bye,
 }

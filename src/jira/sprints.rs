@@ -79,7 +79,8 @@ struct Reply {
 
 impl Writer<'_> {
     pub async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, Unplanned> {
-        let outline = self.limit.prepare(self.outline()).await?;
+        // On the heap, since it lives through all of this.
+        let outline = Box::new(self.limit.prepare(self.outline()).await?);
         if !outline.has_sprints() {
             let text = "This board has no sprints, so stories can't be planned here.";
             return Err(PortError::Refused(text.into()).into());

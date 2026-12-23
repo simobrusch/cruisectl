@@ -17,6 +17,7 @@ mod keys;
 mod menu;
 mod messages;
 mod mouse;
+mod new_story;
 mod pauses;
 mod questions;
 mod reading;
@@ -24,6 +25,10 @@ mod right_click;
 mod shown;
 mod subject;
 mod way;
+
+pub(super) use choices::list::List;
+pub(super) use hints::{Hint, place};
+pub(super) use questions::{AROUND, draw_box};
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -40,8 +45,10 @@ use super::screens::help::Help;
 use super::screens::prompt::{Kind, Prompt};
 use super::screens::{self, Page};
 use super::theme::Theme;
+use super::unsaved::among_others;
 use crate::domain::{Action, ItemRef, Snapshot};
 use crate::protocol::{ToEngine, ToUi};
+use crate::story_draft::EditedText;
 use dialogs::{Dialog, Sent};
 use engine::Engine;
 use messages::Messages;
@@ -61,6 +68,9 @@ pub enum Effect {
     /// Open this address in the browser. It is safe to do so. Tell
     /// [`App::on_no_browser`] if there is none.
     Browse(String),
+    /// Let the user change this text in an editor of their own, and tell
+    /// [`App::on_edited`] what became of it.
+    Edit(Box<EditedText>),
 }
 
 impl Effect {
@@ -146,6 +156,10 @@ pub struct App {
     last_id: u64,
     /// The number of the last question about a story.
     last_ask: u64,
+    /// How many drafts of other accounts the user has heard of.
+    elsewhere: usize,
+    /// What the engine hasn't answered about new stories.
+    asked: Vec<new_story::Asked>,
     /// The host name of Jira.
     site: Option<String>,
     /// How often the user asked to draw everything anew.
@@ -203,6 +217,8 @@ impl App {
             sent: Vec::new(),
             last_id: 0,
             last_ask: 0,
+            elsewhere: 0,
+            asked: Vec::new(),
             site: None,
             redraws: 0,
             too_small: Cell::new(false),
@@ -283,11 +299,14 @@ impl App {
                 let before = self.snapshot.as_ref();
                 if before.is_some_and(|before| snapshot.has_other_owner(before)) {
                     self.forget_account();
+                    self.elsewhere = 0;
                 }
-                self.snapshot = Some(*snapshot);
+                self.snapshot = Some(among_others(*snapshot));
                 self.snapshots += 1;
                 self.busy = None;
                 self.leave_missing_item();
+                self.follow_unsaved();
+                self.tell_elsewhere();
             }
             ToUi::Synced { at } => {
                 if let Some(snapshot) = &mut self.snapshot {
@@ -300,6 +319,10 @@ impl App {
                 if self.dialogs.len() != before {
                     self.last_click = None;
                 }
+            }
+            ToUi::NewStory { ask, answer } => {
+                self.last_click = None;
+                self.on_story_answer(ask, answer);
             }
             ToUi::Details { ask, key, answer } => self.on_details(ask, &key, answer),
             ToUi::Bye => self.on_disconnect(),

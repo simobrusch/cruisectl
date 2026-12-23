@@ -13,6 +13,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::dialogs::{SKIP, STILL_FIRST};
 use super::hints::{Hint, place};
+use super::new_story::Yes;
 use super::shown::Shown;
 use crate::domain::Action;
 use crate::ui::hits::{Hits, Pane, Target};
@@ -26,7 +27,7 @@ const SIDES: u16 = 4;
 /// Columns for text.
 pub(super) const INNER: usize = (WIDTH - SIDES) as usize;
 /// Rows for the border, a blank line and the answers.
-pub(super) const AROUND: u16 = 4;
+pub(in crate::ui) const AROUND: u16 = 4;
 
 /// What a yes leads to.
 #[derive(Debug, Clone)]
@@ -36,6 +37,8 @@ pub(super) enum Answer {
     /// This many working agents stop with the engine, as the question says.
     Shutdown(Running),
     Restart(Running),
+    /// About the new story that is open.
+    Story(Yes),
 }
 
 #[derive(Debug)]
@@ -80,6 +83,12 @@ impl Question {
             after_no: is_undo.then_some(STILL_FIRST),
             ..Self::new(paragraphs, Answer::Act(id, action))
         }
+    }
+
+    /// About the new story that is open.
+    pub fn story(text: &str, yes: Yes) -> Self {
+        let paragraphs = text.lines().map(clean).collect();
+        Self::new(paragraphs, Answer::Story(yes))
     }
 
     pub fn shutdown(running: Running) -> Self {
@@ -217,7 +226,7 @@ impl Question {
 
 /// A box in the middle of `body`, with `foot` in its lower border. Returns the
 /// area of the lines.
-pub(super) fn draw_box(
+pub(in crate::ui) fn draw_box(
     frame: &mut Frame,
     body: Rect,
     theme: Theme,

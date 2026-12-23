@@ -10,16 +10,17 @@ use rustix::process::Signal;
 use tokio::runtime::Builder;
 use tokio::signal::unix::{SignalKind, signal};
 
-use super::Engine;
 use super::lock::{Lock, LockError};
 use super::log::{self, Hidden};
 use super::server::Server;
 use super::socket::Socket;
+use super::{Desk, Engine};
 use crate::cli::Service;
 use crate::paths::{Paths, Profile, SocketTooLong};
 use crate::ports::Ports;
 use crate::secrets::{encoded_forms, from_env};
 use crate::store::{Store, StoreError};
+use crate::story_draft::DraftStore;
 
 /// How long one call may take that blocks its thread, such as one to the
 /// database, the keyring or to Git.
@@ -114,6 +115,12 @@ async fn serve(paths: &Paths, lock: &Lock, ports: Ports, demo: bool) -> Result<(
     }
     let store = Store::open(&paths.database)?;
     let engine = Engine::new(ports, store, demo);
+    let drafts = DraftStore::new(paths);
+    if demo {
+        drafts.clear().map_err(file_error(&paths.data_dir))?;
+    }
+    let settings = (!demo).then(|| paths.config_file.clone());
+    engine.keep_drafts(Desk::new(drafts, settings)).await;
     let server = Server::new(engine.clone());
     let mut socket = Socket::open(paths, lock).map_err(file_error(&paths.runtime_dir))?;
     if demo && let Some(folder) = paths.database.parent() {

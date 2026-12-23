@@ -10,6 +10,7 @@ mod call;
 mod captured;
 mod change;
 mod core;
+mod create;
 mod details;
 mod disk;
 mod ending;
@@ -39,4 +40,5 @@ mod undoing;
 mod wish;
 
 pub use self::core::Engine;
+pub use self::create::Desk;
 pub(crate) use self::server::LONGEST_STOP;

@@ -1,0 +1,27 @@
+---
+source: tests/ui/new_story.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                 synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────
+ ┌ New story in PAY ──────────────────────────────────────────────────────────┐
+ │  Type             Story                                                    │
+ │  Title*           Pay by invoice today                                     │
+ │  Description      7 lines                                                  │
+ │  Estimate                                                                  │
+ │ ▌Sprint           Backlog                                                  │
+ │  Priori┌ Sprint ──────────────────────────────────────────────────┐        │
+ │  Due da│ ▌1  Backlog                                              │        │
+ │        │  2  Sprint 42 (active)                                   │        │
+ │ ## Why │  3  Sprint 43                                            │        │
+ │        │                                                          │        │
+ │ Shops r│ Enter Choose   j Down   k Up   Esc Cancel                │        │
+ │        └──────────────────────────────────────────────────────────┘        │
+ │ ## Acceptance criteria                                                     │
+ │                                                                            │
+ │ - [ ] It works                                                             │
+ │                                                                            │
+ │ Tab Next   Enter Choose   Ctrl+s Create   Esc Close   Ctrl+x Throw away    │
+ └────────────────────────────────────────────────────────────────────────────┘

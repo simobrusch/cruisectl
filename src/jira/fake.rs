@@ -8,6 +8,7 @@ use crate::http::fake::Service;
 
 pub(crate) use crate::http::fake::{Reply, Seen};
 
+pub(crate) mod create;
 pub(crate) mod data;
 mod whole;
 pub(crate) mod writes;

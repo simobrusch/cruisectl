@@ -51,6 +51,8 @@ pub fn snapshot() -> Snapshot {
         sprints: jira.sprints,
         columns: jira.columns,
         stories: jira.stories,
+        unsaved: Vec::new(),
+        elsewhere: 0,
         denied: jira.denied,
         prs: github.prs,
         runs: github.runs,

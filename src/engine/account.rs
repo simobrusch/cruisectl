@@ -6,12 +6,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
+use jiff::Timestamp;
 use tokio::sync::Mutex;
+use uuid::Uuid;
 
 use super::log::Hidden;
 use crate::cli::Service;
 use crate::config::{Config, JiraConfig, explain};
-use crate::domain::{JiraAccount, Status, StoryDetails, StoryKey};
+use crate::domain::{
+    Created, IssueId, JiraAccount, NewStory, Status, StoryDetails, StoryForm, StoryKey,
+};
 use crate::jira::{JiraCloud, Limit, Memory, Web, Writer, connect_over, secret_forms};
 use crate::ports::{
     AccountNow, Ask, Current, Fetched, Jira, LoginProblem, PortError, RankMove, Refusal,
@@ -306,6 +310,34 @@ impl Jira for Login {
         let result = Box::pin(self.change(plan)).await;
         result.map_err(|error| Unplanned { error, refused })
     }
+
+    async fn form(
+        &self,
+        project: Option<&str>,
+        kind: Option<&str>,
+    ) -> Result<StoryForm, PortError> {
+        self.change(async |jira| jira.form(project, kind).await)
+            .await
+    }
+
+    async fn create(&self, story: &NewStory) -> Result<Created, PortError> {
+        self.change(async |jira| jira.create(story).await).await
+    }
+
+    async fn estimate(&self, id: &IssueId, points: f32) -> Result<(), PortError> {
+        self.change(async |jira| jira.estimate(id, points).await)
+            .await
+    }
+
+    async fn find_created(
+        &self,
+        project: &str,
+        marks: &[Uuid],
+        since: Timestamp,
+    ) -> Result<Option<(Uuid, Created)>, PortError> {
+        self.read(async |jira| jira.find_created(project, marks, since).await)
+            .await
+    }
 }
 
 #[async_trait]
@@ -328,6 +360,31 @@ impl Jira for Account {
 
     async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, Unplanned> {
         self.login_now().set_sprint(change).await
+    }
+
+    async fn form(
+        &self,
+        project: Option<&str>,
+        kind: Option<&str>,
+    ) -> Result<StoryForm, PortError> {
+        self.login_now().form(project, kind).await
+    }
+
+    async fn create(&self, story: &NewStory) -> Result<Created, PortError> {
+        self.login_now().create(story).await
+    }
+
+    async fn estimate(&self, id: &IssueId, points: f32) -> Result<(), PortError> {
+        self.login_now().estimate(id, points).await
+    }
+
+    async fn find_created(
+        &self,
+        project: &str,
+        marks: &[Uuid],
+        since: Timestamp,
+    ) -> Result<Option<(Uuid, Created)>, PortError> {
+        self.login_now().find_created(project, marks, since).await
     }
 
     fn current(&self) -> Current {

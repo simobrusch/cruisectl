@@ -20,7 +20,7 @@ const NUMBERED: usize = 9;
 const BEFORE: usize = 4;
 
 #[derive(Debug)]
-pub(in crate::ui::app) struct List {
+pub(in crate::ui) struct List {
     options: Vec<Choice>,
     /// Nothing is selected at first, so that a stray `Enter` picks nothing.
     cursor: Option<usize>,

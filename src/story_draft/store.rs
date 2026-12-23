@@ -18,6 +18,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use super::draft::{Draft, Saved};
+use super::editing::EditorFiles;
 use super::hints::TextProblem;
 use super::keep::{copy_id, discard};
 use super::plan::{OnDisk, plan};
@@ -38,7 +39,18 @@ pub(super) const PARTIAL: &str = ".partial";
 pub struct DraftStore {
     pub(super) folder: PathBuf,
     pub(super) profile: String,
+    editing: EditorFiles,
     disk: Disk,
+    /// How many seconds the clock runs ahead.
+    #[cfg(test)]
+    pub(crate) ahead: std::sync::Arc<std::sync::atomic::AtomicI64>,
+    /// How many seconds pass whenever someone looks at the clock.
+    #[cfg(test)]
+    pub(crate) pace: std::sync::Arc<std::sync::atomic::AtomicI64>,
+    /// If a test sets this to 1, the next save waits until it's 0 again. With 2,
+    /// it is the one after that.
+    #[cfg(test)]
+    pub(crate) held: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// What a save needs from the computer, so that tests can let it fail.
@@ -130,13 +142,46 @@ impl DraftStore {
         Self {
             folder: paths.data_dir.join("drafts"),
             profile: paths.profile.name().into(),
+            editing: EditorFiles::new(paths),
             disk: Disk {
                 write: write_through,
                 rename: |from, to| fs::rename(from, to),
                 sync: |folder| File::open(folder)?.sync_all(),
                 now: Timestamp::now,
             },
+            #[cfg(test)]
+            ahead: std::sync::Arc::default(),
+            #[cfg(test)]
+            pace: std::sync::Arc::default(),
+            #[cfg(test)]
+            held: std::sync::Arc::default(),
         }
+    }
+
+    /// The texts on their way from the user's editor into a draft.
+    pub fn editing(&self) -> &EditorFiles {
+        &self.editing
+    }
+
+    /// Removes everything, for the demo.
+    pub fn clear(&self) -> io::Result<()> {
+        self.editing.clear()?;
+        match fs::remove_dir_all(&self.folder) {
+            Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+
+    /// The time that counts for the tries of a draft.
+    pub fn now(&self) -> Timestamp {
+        let now = (self.disk.now)();
+        #[cfg(test)]
+        let now = {
+            use std::sync::atomic::Ordering::Relaxed;
+            let ahead = self.ahead.fetch_add(self.pace.load(Relaxed), Relaxed);
+            now + jiff::SignedDuration::from_secs(ahead)
+        };
+        now
     }
 
     /// Saves a draft. If the one on disk was changed or removed by another
@@ -153,18 +198,32 @@ impl DraftStore {
     /// Blocks, for up to two seconds if another window is busy. After an error
     /// the old draft is still there. After a panic, save the same draft again.
     pub fn save(&self, draft: &Draft) -> Result<Saved, DraftError> {
+        #[cfg(test)]
+        self.wait_for_test();
         if draft.is_to_be_sent() {
             draft.text_to_send().map_err(DraftError::Problem)?;
         }
         let lock = self.lock()?;
         let rest = self.recover_before(draft, &lock);
         let on_disk = self.on_disk(draft.id);
-        let Some(saved) = plan(draft, &on_disk, copy_id(rest.as_ref()), (self.disk.now)()) else {
+        let Some(saved) = plan(draft, &on_disk, copy_id(rest.as_ref()), self.now()) else {
             return Err(self.stop(draft, on_disk, rest, &lock));
         };
         self.put(draft.after(&saved), saved.revision, &lock)?;
         discard(rest);
         Ok(saved)
+    }
+
+    #[cfg(test)]
+    fn wait_for_test(&self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        if self.held.load(SeqCst) > 1 {
+            self.held.fetch_sub(1, SeqCst);
+            return;
+        }
+        while self.held.load(SeqCst) == 1 {
+            sleep(LOCK_PAUSE);
+        }
     }
 
     /// All drafts of this profile, also those of saves that crashed. Blocks.
@@ -175,7 +234,7 @@ impl DraftStore {
         if let Some(lock) = &lock {
             self.recover(lock);
         }
-        let now = (self.disk.now)();
+        let now = self.now();
         let entries = match fs::read_dir(&self.folder) {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Drafts::default()),
             entries => entries.map_err(folder_error)?,
@@ -248,7 +307,7 @@ impl DraftStore {
     /// Writes a draft into its own file. Needs the lock.
     pub(super) fn put(&self, draft: Draft, revision: Uuid, lock: &File) -> Result<(), DraftError> {
         let id = draft.id;
-        let saved_at = next_time(lock, (self.disk.now)());
+        let saved_at = next_time(lock, self.now());
         let bytes = encode(&self.profile, draft, revision, saved_at)?;
         if bytes.len() as u64 > LARGEST {
             return Err(DraftError::TooLarge);
@@ -262,17 +321,31 @@ impl DraftStore {
         // One that a crash left must not be in the way.
         let unique = Uuid::new_v4().simple();
         let partial = self.folder.join(format!(".{id}.{unique}{PARTIAL}"));
+        self.write_as(&target, &partial, bytes)
+    }
+
+    /// Writes a file that may be lost in a crash, but never half written.
+    /// `partial` is always the same one, so this needs the lock.
+    pub(super) fn replace(&self, target: &Path, partial: &Path, bytes: &[u8]) -> io::Result<()> {
+        match fs::remove_file(partial) {
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        self.write_as(target, partial, bytes)
+    }
+
+    fn write_as(&self, target: &Path, partial: &Path, bytes: &[u8]) -> io::Result<()> {
         let mut options = OpenOptions::new();
         options.write(true).create_new(true).mode(0o600);
-        let mut file = options.open(&partial)?;
+        let mut file = options.open(partial)?;
         // The umask may have taken away the owner's rights too.
         let written = file
             .set_permissions(Permissions::from_mode(0o600))
             .and_then(|()| (self.disk.write)(&mut file, bytes))
-            .and_then(|()| (self.disk.rename)(&partial, &target));
+            .and_then(|()| (self.disk.rename)(partial, target));
         if written.is_err() {
             // The error of the save is the one the user needs.
-            let _ = fs::remove_file(&partial);
+            let _ = fs::remove_file(partial);
             return written;
         }
         self.sync(&self.folder);

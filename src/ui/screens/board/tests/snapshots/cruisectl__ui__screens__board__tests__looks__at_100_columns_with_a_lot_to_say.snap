@@ -4,7 +4,7 @@ expression: "Ui::showing(snapshot, (100, 30)).text()"
 ---
   DEMO    Sprint 42   4 days left                                7 need you   1 working   1 waiting
  My work  Board  Backlog  Pipelines  Agents  Log                                     synced 20s ago
- L Card right   / Filter   Enter Open   : Type a command   ? All keys
+ L Card right   / Filter   Enter Open   w New story   : Type a command   ? All keys
 ────────────────────────────────────────────────────────────────────────────────────────────────────
  To Do                 3  In Progress           3  In Review             3  Done                  1
  ━━━━━━━━━━━━━━━━━━━━━━━  ───────────────────────  ───────────────────────  ───────────────────────

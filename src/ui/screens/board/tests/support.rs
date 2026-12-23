@@ -95,6 +95,8 @@ pub fn nothing() -> Snapshot {
         sprints: Vec::new(),
         columns: Vec::new(),
         stories: Vec::new(),
+        unsaved: Vec::new(),
+        elsewhere: 0,
         denied: Vec::new(),
         prs: Vec::new(),
         runs: Vec::new(),

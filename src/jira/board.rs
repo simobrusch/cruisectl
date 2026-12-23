@@ -33,6 +33,8 @@ pub(super) struct Board {
     pub denied: Vec<Denied>,
     /// The number of the field with the order. Without it, Jira takes its own.
     pub rank_field: Option<u64>,
+    /// The key of its project. A board can also belong to a person.
+    pub project: Option<String>,
     kind: Value,
     estimate: Option<String>,
 }
@@ -79,11 +81,12 @@ impl Board {
             problem: old.and_then(|old| old.problem.clone()),
             denied: old.map(|old| old.denied.clone()).unwrap_or_default(),
             rank_field: number(&found["ranking"]["rankCustomFieldId"]),
+            project: project(&found["location"]),
             kind: kind.clone(),
             estimate: estimate(&found["estimation"]),
         };
         board.update_parts(client, id).await?;
-        if let Some((problem, denied)) = limits(client, &found["location"]).await? {
+        if let Some((problem, denied)) = limits(client, board.project.as_deref()).await? {
             board.problem = problem;
             board.denied = denied;
         }
@@ -206,18 +209,21 @@ fn state<'a>(features: &'a [Value], name: &str) -> Option<&'a Value> {
     features.iter().find(is_it).map(|x| &x["state"])
 }
 
+fn project(location: &Value) -> Option<String> {
+    let names = ["key", "projectKey", "projectKeyOrId"];
+    names.iter().find_map(|name| text(&location[*name]))
+}
+
 /// The problem to show, if there is one, and what the user may not do.
 type Limits = (Option<String>, Vec<Denied>);
 
 /// Jira doesn't refuse lists of stories that the user may not see, they are
 /// just empty. So this asks. `None` if it stays unknown.
-async fn limits(client: &Client, location: &Value) -> Result<Option<Limits>, PortError> {
-    let names = ["key", "projectKey", "projectKeyOrId"];
-    // A board can also belong to a person instead of a project.
-    let Some(project) = names.iter().find_map(|name| text(&location[*name])) else {
+async fn limits(client: &Client, project: Option<&str>) -> Result<Option<Limits>, PortError> {
+    let Some(project) = project else {
         return Ok(Some((None, Vec::new())));
     };
-    let Rights { can_see, denied } = match rights(client, &project).await {
+    let Rights { can_see, denied } = match rights(client, project).await {
         Ok(rights) => rights,
         Err(error) if ends_all(&error) => return Err(error),
         Err(error) => {
@@ -232,7 +238,7 @@ async fn limits(client: &Client, location: &Value) -> Result<Option<Limits>, Por
         )
     });
     let denied = denied.into_iter().map(|right| Denied {
-        project: project.clone(),
+        project: project.into(),
         right,
     });
     Ok(Some((problem, denied.collect())))

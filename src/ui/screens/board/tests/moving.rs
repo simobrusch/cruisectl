@@ -246,16 +246,22 @@ fn the_top_lists_only_moves_that_are_possible() {
     let snapshot = three_columns();
     let mut board = board();
     let filter = Cmd::Filter;
-    assert_eq!(board.available(&snapshot), [Cmd::CardRight, filter]);
+    assert_eq!(
+        board.available(&snapshot),
+        [Cmd::CardRight, filter, Cmd::NewStory]
+    );
 
     board.on_cmd(Cmd::MoveRight, &snapshot);
     assert_eq!(
         board.available(&snapshot),
-        [Cmd::CardRight, filter, Cmd::CardLeft]
+        [Cmd::CardRight, filter, Cmd::CardLeft, Cmd::NewStory]
     );
     board.on_cmd(Cmd::MoveRight, &snapshot);
-    assert_eq!(board.available(&snapshot), [filter, Cmd::CardLeft]);
-    assert_eq!(board.available(&nothing()), [filter]);
+    assert_eq!(
+        board.available(&snapshot),
+        [filter, Cmd::CardLeft, Cmd::NewStory]
+    );
+    assert_eq!(board.available(&nothing()), [filter, Cmd::NewStory]);
 }
 
 #[test]
@@ -265,14 +271,20 @@ fn the_top_says_how_to_clear_a_filter() {
     board.set_filter("PAY-1");
     assert_eq!(
         board.available(&snapshot),
-        [Cmd::CardRight, Cmd::Filter, Cmd::Back]
+        [Cmd::CardRight, Cmd::Filter, Cmd::Back, Cmd::NewStory]
     );
 
     // Also where the filter hides every card.
     board.on_cmd(Cmd::MoveRight, &snapshot);
-    assert_eq!(board.available(&snapshot), [Cmd::Filter, Cmd::Back]);
+    assert_eq!(
+        board.available(&snapshot),
+        [Cmd::Filter, Cmd::Back, Cmd::NewStory]
+    );
     board.set_filter("nobody");
-    assert_eq!(board.available(&snapshot), [Cmd::Filter, Cmd::Back]);
+    assert_eq!(
+        board.available(&snapshot),
+        [Cmd::Filter, Cmd::Back, Cmd::NewStory]
+    );
 }
 
 #[test]
@@ -311,7 +323,7 @@ fn actions_without_permission_are_not_offered() {
     }];
     let mut screen = board();
     screen.on_cmd(Cmd::MoveRight, &snapshot);
-    assert_eq!(screen.available(&snapshot), [Cmd::Filter]);
+    assert_eq!(screen.available(&snapshot), [Cmd::Filter, Cmd::NewStory]);
 
     let mut ui = Ui::showing(snapshot.clone(), LARGE);
     ui.keys("l");
@@ -325,5 +337,5 @@ fn actions_without_permission_are_not_offered() {
 
     // The board also shows stories of a project where it's allowed.
     snapshot.denied[0].project = "PA".into();
-    assert_eq!(screen.available(&snapshot).len(), 3);
+    assert_eq!(screen.available(&snapshot).len(), 4);
 }

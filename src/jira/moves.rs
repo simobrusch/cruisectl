@@ -7,6 +7,7 @@ use std::slice;
 use reqwest::Method;
 use serde_json::{Map, Value, json};
 
+pub(super) use self::fields::options;
 use self::fields::{Field, fields, fill, is_field_id};
 use super::client::NotDone;
 use super::wire::{list, text};

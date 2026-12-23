@@ -4,6 +4,7 @@
 mod terminal;
 
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use super::*;
 use crate::domain::samples::*;
@@ -15,6 +16,46 @@ const WHAT_TO_DO: &str = "The format of the messages changed, so other versions 
 
 /// Fails to compile when a variant is added. Then add it to the sample too.
 fn check_that_the_sample_has_all_variants() {
+    let _ = |request: StoryRequest, answer: StoryAnswer, stage: UnsavedStage, kind: FormKind| {
+        match request {
+            StoryRequest::Start { .. }
+            | StoryRequest::Kind { .. }
+            | StoryRequest::Open { .. }
+            | StoryRequest::Keep { .. }
+            | StoryRequest::Send { .. }
+            | StoryRequest::LookAgain { .. }
+            | StoryRequest::CreateAnyway { .. }
+            | StoryRequest::Drop { .. } => {}
+        }
+        match answer {
+            StoryAnswer::Page(_)
+            | StoryAnswer::Kept { .. }
+            | StoryAnswer::NeedsAgreement(_)
+            | StoryAnswer::NeedsConfirmation(_)
+            | StoryAnswer::NotSent { .. }
+            | StoryAnswer::Done(_)
+            | StoryAnswer::Failed(_) => {}
+        }
+        match stage {
+            UnsavedStage::Writing
+            | UnsavedStage::Saving
+            | UnsavedStage::Unclear
+            | UnsavedStage::NotFound
+            | UnsavedStage::Refused(_)
+            | UnsavedStage::Created(_) => {}
+        }
+        match kind {
+            FormKind::Text
+            | FormKind::LongText
+            | FormKind::Number
+            | FormKind::Date
+            | FormKind::One(_)
+            | FormKind::Many(_)
+            | FormKind::Person(_)
+            | FormKind::Labels
+            | FormKind::Parent => {}
+        }
+    };
     let _ = |action: Action, outcome: ActionOutcome, block: Block| {
         match block {
             Block::Paragraph(_)
@@ -60,6 +101,8 @@ fn snapshot() -> Snapshot {
             column("Closed", &["Done", "Released"]),
         ],
         stories: stories(),
+        unsaved: unsaved(),
+        elsewhere: 1,
         denied: [Right::Move, Right::Rank, Right::Plan]
             .map(|right| Denied {
                 project: "PAY".into(),
@@ -77,6 +120,150 @@ fn snapshot() -> Snapshot {
         problems: vec!["You're offline.".into()],
         pauses: [Some(at(8)), None].map(pause).into(),
     }
+}
+
+fn unsaved() -> Vec<Unsaved> {
+    let stages = [
+        UnsavedStage::Writing,
+        UnsavedStage::Saving,
+        UnsavedStage::Unclear,
+        UnsavedStage::NotFound,
+        UnsavedStage::Refused("No.".into()),
+        UnsavedStage::Created(key()),
+    ];
+    let story = |stage| Unsaved {
+        id: Uuid::from_u128(1),
+        project: "PAY".into(),
+        kind: "Story".into(),
+        title: "Pay by card".into(),
+        sprint: Some(1),
+        estimate: Some(2.5),
+        stage,
+        sought_until: Some(at(8)),
+    };
+    stages.map(story).into()
+}
+
+fn input() -> StoryInput {
+    StoryInput {
+        project: "PAY".into(),
+        kind: "Story".into(),
+        title: "Pay by card".into(),
+        text: "## Why".into(),
+        fields: [("labels".to_string(), json!(["cards"]))].into(),
+        estimate: Some(2.5),
+        sprint: Some(1),
+    }
+}
+
+fn typing() -> Typing {
+    Typing {
+        seen: vec![Uuid::from_u128(2)],
+        now: Uuid::from_u128(3),
+        edited: vec![Uuid::from_u128(4)],
+    }
+}
+
+fn story_requests() -> [StoryRequest; 8] {
+    let id = Uuid::from_u128(1);
+    let input = input();
+    [
+        StoryRequest::Start { sprint: Some(1) },
+        StoryRequest::Kind {
+            id,
+            typing: typing(),
+            input: input.clone(),
+            kind: "Bug".into(),
+        },
+        StoryRequest::Open { id },
+        StoryRequest::Keep {
+            id,
+            typing: typing(),
+            input: input.clone(),
+        },
+        StoryRequest::Send {
+            id,
+            typing: typing(),
+            input,
+            agreed: true,
+            confirmed: false,
+        },
+        StoryRequest::LookAgain { id },
+        StoryRequest::CreateAnyway {
+            id,
+            confirmed: true,
+        },
+        StoryRequest::Drop {
+            id,
+            seen: Some(vec![id]),
+            confirmed: true,
+        },
+    ]
+}
+
+fn story_answers() -> [StoryAnswer; 7] {
+    let id = Uuid::from_u128(1);
+    let options = || {
+        vec![Choice {
+            via: "1".into(),
+            label: "Cards".into(),
+        }]
+    };
+    let kinds = [
+        FormKind::Text,
+        FormKind::LongText,
+        FormKind::Number,
+        FormKind::Date,
+        FormKind::One(options()),
+        FormKind::Many(options()),
+        FormKind::Person(options()),
+        FormKind::Labels,
+        FormKind::Parent,
+    ];
+    let field = |kind| FormField {
+        id: "customfield_1".into(),
+        name: "Team".into(),
+        kind,
+        is_required: true,
+    };
+    let form = StoryForm {
+        project: "PAY".into(),
+        kinds: vec!["Story".into()],
+        kind: "Story".into(),
+        fields: kinds.map(field).into(),
+        cannot: vec!["Region".into()],
+        text: Some("## Why".into()),
+        has_estimate: true,
+    };
+    let page = StoryPage {
+        id,
+        version: Uuid::from_u128(2),
+        form,
+        input: input(),
+        notes: vec!["A note.".into()],
+        found: Some(FoundText {
+            file: Uuid::from_u128(4),
+            field: Some("customfield_1".into()),
+            text: "Found".into(),
+        }),
+    };
+    let texts = || vec!["Still empty: Why.".to_string()];
+    [
+        StoryAnswer::Page(Box::new(page)),
+        StoryAnswer::Kept {
+            id,
+            remarks: texts(),
+            moved: Some("Why.".into()),
+        },
+        StoryAnswer::NeedsAgreement(texts()),
+        StoryAnswer::NeedsConfirmation("Create it?".into()),
+        StoryAnswer::NotSent {
+            id,
+            why: "No.".into(),
+        },
+        StoryAnswer::Done("Created PAY-1.".into()),
+        StoryAnswer::Failed("No.".into()),
+    ]
 }
 
 fn actions() -> [Action; 5] {
@@ -155,6 +342,11 @@ fn a_changed_format_needs_a_new_protocol_number() {
         "to_engine": [
             json!(acts),
             json!(ask),
+            json!(story_requests().map(|request| ToEngine::NewStory {
+                ask: 1,
+                account: Some(account()),
+                request: Box::new(request),
+            })),
             json!(ToEngine::Sync),
             json!(ToEngine::LoginChanged),
             json!(ToEngine::LoggedOut),
@@ -166,6 +358,7 @@ fn a_changed_format_needs_a_new_protocol_number() {
             json!(outcomes),
             json!(answers),
             json!(terminal::to_ui()),
+            json!(story_answers().map(|answer| ToUi::NewStory { ask: 1, answer })),
         ],
     });
 

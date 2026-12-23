@@ -21,6 +21,7 @@ const COMMANDS: &[(&str, &str)] = &[
     (":pipelines", "Open the pipelines"),
     (":agents", "Open the agents"),
     (":log", "Open the log"),
+    (":new", "Write a new story"),
     (":sync", "Get the newest data now"),
     (":help", "All keys"),
     (":q, :quit", "Close, engine keeps running"),

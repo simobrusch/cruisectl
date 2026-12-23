@@ -47,6 +47,7 @@ impl App {
         } else {
             Engine::OtherVersion
         };
+        self.find_engine();
         self.busy = Some(busy);
         self.engine_version = version.into();
         self.note = self.note.filter(|note| *note != Note::NoEngine);
@@ -59,7 +60,7 @@ impl App {
     /// became of the changes on their way.
     fn lose_engine(&mut self, engine: Engine) {
         self.engine = engine;
-        self.dialogs.clear();
+        self.lose_story_answers();
         match self.sent.len() {
             0 => {}
             1 => self.messages.fail(UNKNOWN_RESULT),
@@ -93,7 +94,10 @@ impl App {
     pub(super) fn on_restart_key(&mut self) -> Vec<Effect> {
         let running = self.sessions_to_lose();
         if self.engine == Engine::OtherVersion && !running.is_empty() {
+            // Once, and before what is open.
+            self.dialogs.retain(|dialog| !dialog.is_restart());
             self.ask_for_restart(running);
+            self.dialogs.rotate_right(1);
             return Vec::new();
         }
         self.restart_engine()

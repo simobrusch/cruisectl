@@ -149,8 +149,9 @@ impl Prompt {
     /// The matching commands, unless the only one is already there.
     fn other_matches(&self) -> Vec<&'static str> {
         let mut matches = self.matches();
-        // The list just fits without the short form of "quit".
-        matches.retain(|name| *name != "q");
+        // The whole list just fits with the short form of "quit" alone.
+        let twin = if self.text().is_empty() { "quit" } else { "q" };
+        matches.retain(|name| *name != twin);
         if matches == [self.text()] {
             return Vec::new();
         }

@@ -1,0 +1,216 @@
+//! Stories in the making, and what the UI and the engine say about them.
+
+use std::collections::BTreeMap;
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
+
+use super::{StoryForm, StoryKey};
+
+/// A story of the user that Jira doesn't have, or that the board doesn't show yet.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Unsaved {
+    /// That of its draft.
+    pub id: Uuid,
+    pub project: String,
+    pub kind: String,
+    pub title: String,
+    /// Where it goes, `None` for the backlog.
+    pub sprint: Option<u64>,
+    pub estimate: Option<f32>,
+    pub stage: UnsavedStage,
+    /// When the search for an unclear one ends at the latest, if it goes on now.
+    pub sought_until: Option<Timestamp>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UnsavedStage {
+    /// Nobody sent it yet.
+    Writing,
+    /// On its way to Jira.
+    Saving,
+    /// Jira's answer got lost, and nobody knows yet if there is a story.
+    Unclear,
+    /// No search found it, although that would be possible by now. Only the user
+    /// decides whether to send it again.
+    NotFound,
+    /// Why Jira didn't take it.
+    Refused(String),
+    /// Jira has it. The board follows soon.
+    Created(StoryKey),
+}
+
+impl Unsaved {
+    /// What to call it, as long as there is no key.
+    pub fn name(&self) -> &str {
+        let title = self.title.trim();
+        if title.is_empty() {
+            "(no title)"
+        } else {
+            title
+        }
+    }
+}
+
+/// What the user typed for a story.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StoryInput {
+    pub project: String,
+    /// The name of the work type.
+    pub kind: String,
+    pub title: String,
+    /// Markdown, perhaps with hints of the template.
+    pub text: String,
+    /// By ID, as [`FormField::value`](super::FormField::value) makes them.
+    pub fields: BTreeMap<String, Value>,
+    pub estimate: Option<f32>,
+    pub sprint: Option<u64>,
+}
+
+/// What a window knows about the text that it sends. Several can have the same
+/// draft open, and none may write over what it hasn't seen.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Typing {
+    /// The versions that this window saw or wrote, the newest last. The draft has
+    /// to be at one of them. There are several, since an answer can be on its way
+    /// or lost.
+    pub seen: Vec<Uuid>,
+    /// Names the version with this text from now on.
+    pub now: Uuid,
+    /// The files of the user's editor whose text is part of this one. They go once
+    /// it is on disk.
+    pub edited: Vec<Uuid>,
+}
+
+/// A text that nobody saved: it was still in the user's editor when its window was
+/// closed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundText {
+    /// For [`Typing::edited`], if the user wants it.
+    pub file: Uuid,
+    /// The ID of its field, `None` for the description.
+    pub field: Option<String>,
+    pub text: String,
+}
+
+impl FoundText {
+    /// How it starts, or that there is nothing in it.
+    pub fn start(&self) -> String {
+        start_of(&self.text)
+    }
+}
+
+/// The first lines of a text, to know it again.
+pub fn start_of(text: &str) -> String {
+    const LINES: usize = 3;
+    const LENGTH: usize = 50;
+    let cut = |line: &str| {
+        let start: String = line.chars().take(LENGTH).collect();
+        let is_all = start.len() == line.len();
+        if is_all { start } else { start + "…" }
+    };
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let mut start: Vec<String> = lines.by_ref().take(LINES).map(cut).collect();
+    if start.is_empty() {
+        return "It is empty.".into();
+    }
+    start.extend(lines.next().map(|_| "…".into()));
+    start.join("\n")
+}
+
+/// A story that is open for writing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StoryPage {
+    pub id: Uuid,
+    /// For [`Typing::seen`].
+    pub version: Uuid,
+    pub form: StoryForm,
+    pub input: StoryInput,
+    /// What the user should know, such as a mistake in a template.
+    pub notes: Vec<String>,
+    pub found: Option<FoundText>,
+}
+
+/// What the UI wants from the engine for a new story.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum StoryRequest {
+    /// A new draft with the template of this work type, or of the usual one.
+    /// It isn't kept before the first [`StoryRequest::Keep`].
+    Start { sprint: Option<u64> },
+    /// The same draft with another work type.
+    Kind {
+        id: Uuid,
+        typing: Typing,
+        input: StoryInput,
+        kind: String,
+    },
+    /// Goes on with a draft.
+    Open { id: Uuid },
+    /// Saves what was typed on this computer.
+    Keep {
+        id: Uuid,
+        typing: Typing,
+        input: StoryInput,
+    },
+    /// Creates the story. `agreed` means that the user knows the problems of the
+    /// text, and `confirmed` that the whole team may see it.
+    Send {
+        id: Uuid,
+        typing: Typing,
+        input: StoryInput,
+        agreed: bool,
+        confirmed: bool,
+    },
+    /// Looks for the story of a lost answer.
+    LookAgain { id: Uuid },
+    /// Sends a story again that wasn't found. `confirmed` as for
+    /// [`StoryRequest::Send`].
+    CreateAnyway { id: Uuid, confirmed: bool },
+    /// Throws the draft away. A window with its form names what it saw of the
+    /// text, as in [`Typing::seen`], and has asked the user. Without the form, the
+    /// user has to know first what goes with it: `confirmed`.
+    Drop {
+        id: Uuid,
+        seen: Option<Vec<Uuid>>,
+        confirmed: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum StoryAnswer {
+    Page(Box<StoryPage>),
+    /// The draft is on disk. It can have got another ID. The remarks are about
+    /// its text.
+    Kept {
+        id: Uuid,
+        remarks: Vec<String>,
+        /// Why the text is a draft of its own now, if it is.
+        moved: Option<String>,
+    },
+    /// Nothing was sent: the user has to know these problems of the text first.
+    NeedsAgreement(Vec<String>),
+    /// Nothing was sent: the whole team would see it.
+    NeedsConfirmation(String),
+    /// Nothing was sent, and the text is still open for writing.
+    NotSent {
+        id: Uuid,
+        why: String,
+    },
+    Done(String),
+    Failed(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_is_known_by_its_first_lines() {
+        assert_eq!(start_of("\n One\n\nTwo\n"), "One\nTwo");
+        assert_eq!(start_of("1\n2\n3\n\n4\n5"), "1\n2\n3\n…");
+        assert_eq!(start_of(&"ü".repeat(51)), "ü".repeat(50) + "…");
+        assert_eq!(start_of(" \n\t"), "It is empty.");
+    }
+}

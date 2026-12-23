@@ -1,10 +1,13 @@
 //! Runs the [`App`] in the real terminal, and puts the terminal back in order
 //! however it ends.
 
+mod editing;
+
 use std::ffi::OsStr;
 use std::io::{self, Write, stdout};
+use std::ops::RangeInclusive;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use std::{env, iter, panic, process, thread};
 
@@ -26,8 +29,11 @@ use signal_hook::iterator::Signals;
 use signal_hook::low_level::emulate_default_handler;
 
 use super::app::{App, Effect, Scene};
+use super::editor::{Edited, Editor};
 use super::theme::Theme;
 use crate::protocol::ToUi;
+use crate::story_draft::EditedText;
+use editing::{Gate, LOAN};
 
 /// The age of the data changes even if nothing else does.
 const REDRAW: Duration = Duration::from_secs(1);
@@ -35,6 +41,9 @@ const REDRAW: Duration = Duration::from_secs(1);
 /// Asks for clicks and the wheel, also far to the right in a wide window.
 /// `EnableMouseCapture` would ask for every move as well.
 const CLICKS_ON: &str = "\x1b[?1000h\x1b[?1006h";
+
+/// How soon the keys are left to an editor that starts.
+const POLL: Duration = Duration::from_millis(100);
 
 const ISSUES: &str = "https://github.com/simobrusch/cruisectl/issues";
 
@@ -70,6 +79,7 @@ pub fn run(
     app: App,
     sender: Sender<Input>,
     inputs: &Receiver<Input>,
+    editor: &Editor,
     on_effect: impl FnMut(Effect),
 ) -> io::Result<()> {
     let mut app = app
@@ -80,11 +90,14 @@ pub fn run(
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
     // After `terminal`, so that it ends first: `terminal` writes when it is
     // dropped, which can hang.
-    let _session = Session::start(app.uses_mouse())?;
-    read_events(sender);
+    let mouse = app.uses_mouse();
+    let _session = Session::start(mouse)?;
+    let gate = Arc::new(Gate::default());
+    read_events(sender, gate.clone());
     let mut drawn = None;
     let draw = |app: &App| draw(&mut terminal, app, &mut drawn);
-    event_loop(&mut app, inputs, draw, on_effect)
+    let edit = |about: &EditedText| editing::edit(editor, about, &gate, mouse);
+    event_loop(&mut app, inputs, draw, edit, on_effect)
 }
 
 /// Usually only what has changed is written. Another scene is written in full,
@@ -117,8 +130,11 @@ fn event_loop(
     app: &mut App,
     inputs: &Receiver<Input>,
     mut draw: impl FnMut(&App) -> io::Result<()>,
+    mut edit: impl FnMut(&EditedText) -> io::Result<Edited>,
     mut on_effect: impl FnMut(Effect),
 ) -> io::Result<()> {
+    // When the editor had the keys, which then were for it.
+    let mut away = None;
     loop {
         app.on_tick(Timestamp::now())
             .into_iter()
@@ -131,14 +147,29 @@ fn event_loop(
         };
         // Everything that waits already is handled before the next drawing.
         for input in iter::once(first).chain(inputs.try_iter()) {
+            if is_for_editor(&input, away.as_ref()) {
+                continue;
+            }
             for effect in handle(app, input)? {
-                if effect == Effect::Quit {
-                    return Ok(());
+                match effect {
+                    Effect::Quit => return Ok(()),
+                    Effect::Edit(about) => {
+                        let start = Timestamp::now();
+                        app.on_edited(edit(&about)?);
+                        away = Some(start..=Timestamp::now());
+                    }
+                    effect => on_effect(effect),
                 }
-                on_effect(effect);
             }
         }
     }
+}
+
+fn is_for_editor(input: &Input, away: Option<&RangeInclusive<Timestamp>>) -> bool {
+    let Input::Terminal(Event::Key(_) | Event::Mouse(_) | Event::Paste(_), at) = input else {
+        return false;
+    };
+    away.is_some_and(|away| away.contains(at))
 }
 
 /// Waits for something to do, until it is time to draw again.
@@ -182,21 +213,30 @@ pub(super) fn handle(app: &mut App, input: Input) -> io::Result<Vec<Effect>> {
         Input::NotRestarted(why) => app.on_failed_restart(&why),
         Input::NoBrowser(address) => app.on_no_browser(&address),
         Input::Broken(error) => return Err(error),
-        Input::Ended => return Ok(vec![Effect::Quit]),
+        Input::Ended => {
+            let last = app.on_end().into_iter();
+            return Ok(last.chain([Effect::Quit]).collect());
+        }
     }
     Ok(Vec::new())
 }
 
 /// Passes on what the terminal sends, until nobody listens any more.
-fn read_events(sender: Sender<Input>) {
+fn read_events(sender: Sender<Input>, gate: Arc<Gate>) {
     thread::spawn(move || {
         loop {
-            let input = match event::read() {
-                Ok(event) => Input::Terminal(event, Timestamp::now()),
+            gate.pass();
+            // Without a limit, it would read the first key of an editor.
+            let input = match event::poll(POLL)
+                .and_then(|is_there| is_there.then(event::read).transpose())
+            {
+                Ok(None) => continue,
+                Ok(Some(event)) => Input::Terminal(event, Timestamp::now()),
                 Err(error) => Input::Broken(error),
             };
             let broken = matches!(input, Input::Broken(_));
             if sender.send(input).is_err() || broken {
+                gate.close();
                 return;
             }
         }
@@ -206,8 +246,13 @@ fn read_events(sender: Sender<Input>) {
 /// Ends the UI in the normal way when it is told to stop or its terminal is
 /// closed. `end` has to end the program if that is not enough.
 fn listen_for_signals(sender: Sender<Input>, end: impl Fn(i32) + Send + 'static) -> io::Result<()> {
+    LOAN.watch()?;
     let mut signals = Signals::new([SIGINT, SIGTERM, SIGHUP])?;
-    thread::spawn(move || on_signals(signals.forever(), &sender, end));
+    thread::spawn(move || {
+        // Some editors leave Ctrl+C to the terminal, which tells all programs.
+        let is_meant = |signal: &i32| *signal != SIGINT || !LOAN.is_for_editor();
+        on_signals(signals.forever().filter(is_meant), &sender, end);
+    });
     Ok(())
 }
 

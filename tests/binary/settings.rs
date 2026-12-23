@@ -56,7 +56,7 @@ fn a_profile_has_its_own_settings_and_engine() {
 
     ui.press("z");
 
-    ui.wait_for(&["Go to the top"]);
+    ui.wait_for(&["Move left"]);
     assert!(home.engine_command().contains("--profile work"));
     ui.quit();
 }

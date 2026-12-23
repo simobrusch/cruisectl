@@ -11,6 +11,7 @@ use uuid::Uuid;
 use super::action_log::ActionLog;
 use super::board::{Step, find};
 use super::change::Change;
+use super::create::Entries;
 use super::disk::Disk;
 use super::login::Whose;
 use super::order::Orders;
@@ -23,7 +24,7 @@ use super::text::NO_DATA;
 use super::trouble::{Source, Trouble};
 use super::undo::Undo;
 use super::wish::Wish;
-use crate::domain::{BoardKind, Person, Session, Snapshot, Story};
+use crate::domain::{BoardKind, Person, Session, Snapshot, Story, StoryKey};
 use crate::ports::{AccountNow, Ask, Fetched, GitHubData, JiraData, Part, PortError};
 use crate::store::{Copies, Loaded, Meta, Store, StoreError};
 
@@ -79,6 +80,8 @@ pub struct State {
     pub settled: Vec<Step>,
     pub orders: Orders,
     pub recent: Recent,
+    /// Stories that aren't in Jira yet.
+    pub new_stories: Entries,
     pub stop: Stop,
     pub undo: HashMap<Uuid, Vec<Undo>>,
     /// Set by an offline error, until Jira answers anything again.
@@ -117,6 +120,7 @@ impl State {
             settled: Vec::new(),
             orders: Orders::default(),
             recent: Recent::default(),
+            new_stories: Entries::default(),
             stop: Stop::default(),
             undo: HashMap::new(),
             offline: false,
@@ -196,7 +200,12 @@ impl State {
     }
 
     pub fn snapshot(&self) -> Snapshot {
+        let stories = self.shown_stories();
+        let account = self.whose.account.as_ref();
+        let has = |key: &StoryKey| find(&stories, key).is_some();
         Snapshot {
+            unsaved: self.new_stories.shown(account, has),
+            elsewhere: self.new_stories.elsewhere(account),
             revision: self.revision,
             demo: self.demo,
             account: self.whose.account.clone(),
@@ -204,7 +213,7 @@ impl State {
             board: self.board.board,
             sprints: self.board.sprints.clone(),
             columns: self.board.columns.clone(),
-            stories: self.shown_stories(),
+            stories,
             denied: self.board.denied.clone(),
             prs: self.github.prs.clone(),
             runs: self.github.runs.clone(),

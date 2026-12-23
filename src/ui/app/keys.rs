@@ -5,7 +5,7 @@ use jiff::Timestamp;
 
 use super::dialogs::Dialog;
 use super::{App, Effect, Engine, Note, Unseen};
-use crate::domain::Action;
+use crate::domain::{Action, ItemRef, Snapshot, Unsaved};
 use crate::protocol::ToEngine;
 use crate::ui::command::{self, Cmd, ScreenId};
 use crate::ui::hits::Target;
@@ -14,9 +14,12 @@ use crate::ui::keymap::Press;
 use crate::ui::screens::detail::Detail;
 use crate::ui::screens::help::Help;
 use crate::ui::screens::prompt::{Kind, Prompt, Typed};
+use crate::ui::unsaved::behind;
 
 /// Restarts a stopped engine if the action "Run again" has no key.
 const RESTART_KEY: char = 'r';
+/// Does the same everywhere, also where letters are text.
+const RESTART_ANYWHERE: &str = "Ctrl+r";
 
 impl App {
     /// `now` is when the key was pressed.
@@ -36,6 +39,10 @@ impl App {
             self.forget_keys();
             self.note = Some(Note::HowToQuit);
             return Vec::new();
+        }
+        if self.can_restart() && self.is_restart_anywhere(event) {
+            self.forget_keys();
+            return self.on_restart_key();
         }
         if let Some(prompt) = &mut self.prompt {
             let typed = prompt.on_key(event);
@@ -122,6 +129,18 @@ impl App {
         is_ctrl_c(event) && !bound
     }
 
+    /// The user can give this key another meaning on the screens, but not in the
+    /// prompt and in questions.
+    fn is_restart_anywhere(&self, event: KeyEvent) -> bool {
+        let is_it = event.code == KeyCode::Char('r') && event.modifiers == KeyModifiers::CONTROL;
+        is_it && (self.takes_all_keys() || self.press(&[], event) == Press::Nothing)
+    }
+
+    /// Whether the keys of the screens don't work now.
+    fn takes_all_keys(&self) -> bool {
+        self.prompt.is_some() || !self.dialogs.is_empty()
+    }
+
     fn is_restart_key(&self, event: KeyEvent) -> bool {
         match self.keys_for(Cmd::Rerun) {
             Some(_) => self.press(&[], event) == Press::Run(Cmd::Rerun),
@@ -141,8 +160,14 @@ impl App {
         if let Some(prompt) = &mut self.prompt {
             prompt.insert(text);
             self.on_typed(Typed::Changed);
-        } else if let Some(Dialog::Choices(choices)) = self.dialogs.front_mut() {
-            choices.on_paste(text);
+            return;
+        }
+        match self.dialogs.front_mut() {
+            Some(Dialog::Choices(choices)) => choices.on_paste(text),
+            Some(Dialog::Story(_)) => {
+                self.on_form(|form| form.on_paste(text));
+            }
+            _ => {}
         }
     }
 
@@ -183,6 +208,9 @@ impl App {
     }
 
     pub(super) fn restart_key(&self) -> String {
+        if self.takes_all_keys() {
+            return RESTART_ANYWHERE.into();
+        }
         self.keys_for(Cmd::Rerun)
             .unwrap_or_else(|| RESTART_KEY.to_string())
     }
@@ -279,6 +307,7 @@ impl App {
                 return self.dispatch(vec![Effect::Send(ToEngine::Sync)]);
             }
             Cmd::Redraw => self.redraws += 1,
+            Cmd::NewStory if self.help.is_none() => return self.write_story(),
             Cmd::Quit => return vec![Effect::Quit],
             Cmd::Shutdown => return self.shut_down(false),
             Cmd::NotReady(_) => self.messages.inform(&cmd.notice().unwrap_or_default()),
@@ -341,6 +370,10 @@ impl App {
             Some(detail) => (detail.on_cmd(cmd, snapshot), detail.take_notice()),
             None => {
                 let item = page.screen.current(snapshot).filter(|_| cmd == Cmd::Open);
+                if let Some(story) = item.as_ref().and_then(|item| unsaved_in(item, snapshot)) {
+                    let story = story.clone();
+                    return self.open_unsaved(&story);
+                }
                 if let Some(item) = item {
                     match Detail::open(&item, snapshot) {
                         Ok(detail) => self.detail = Some(detail),
@@ -357,6 +390,14 @@ impl App {
             self.messages.inform_with(&text, offer);
         }
         self.dispatch(effects)
+    }
+}
+
+/// The story behind an item that isn't in Jira yet.
+fn unsaved_in<'a>(item: &ItemRef, s: &'a Snapshot) -> Option<&'a Unsaved> {
+    match item {
+        ItemRef::Story(key) => behind(key, s),
+        _ => None,
     }
 }
 

@@ -41,6 +41,8 @@ async fn snapshot(ports: &Ports) -> Snapshot {
         board: jira.board,
         sprints: jira.sprints,
         columns: jira.columns,
+        unsaved: Vec::new(),
+        elsewhere: 0,
         denied: Vec::new(),
         stories: jira.stories,
         prs: github.prs,

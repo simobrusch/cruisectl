@@ -2,6 +2,7 @@
 
 mod details;
 mod login;
+mod new_stories;
 mod pace;
 mod slow_disk;
 mod stopping;
@@ -25,7 +26,7 @@ use super::connection::{ConnectionError, OPEN_ACTIONS};
 use super::*;
 use crate::demo;
 use crate::domain::samples::status;
-use crate::domain::{Action, SessionState, Snapshot, Status, StoryDetails, StoryKey};
+use crate::domain::{Action, SessionState, Snapshot, Status, StoryDetails, StoryForm, StoryKey};
 use crate::ports::{
     Ask, Fetched, GitHub, GitHubData, Jira, PortError, Ports, RankMove, Refusal, SprintMove,
     StatusMove, Unplanned,
@@ -100,6 +101,14 @@ impl Jira for Watched {
 
     async fn rank(&self, change: &RankMove) -> Result<(), PortError> {
         self.demo.jira.rank(change).await
+    }
+
+    async fn form(
+        &self,
+        project: Option<&str>,
+        kind: Option<&str>,
+    ) -> Result<StoryForm, PortError> {
+        self.demo.jira.form(project, kind).await
     }
 
     async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, Unplanned> {

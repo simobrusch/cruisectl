@@ -7,6 +7,7 @@ use super::typing::leave_signals_to_ui;
 use super::{Context, connect, is_missing};
 use crate::config::{Config, ConfigProblem, explain};
 use crate::ui::app::App;
+use crate::ui::editor::Editor;
 use crate::ui::keymap::{KeyMap, KeyProblem};
 use crate::ui::link::Link;
 use crate::ui::terminal::{self, Input};
@@ -38,7 +39,9 @@ pub(super) fn start(context: &mut Context, demo: bool) -> Result<(), String> {
         .with_mouse(settings.config.mouse)
         .with_warnings(settings.config.warnings);
     leave_signals_to_ui();
-    let result = terminal::run(app, sender, &inputs, |effect| link.on_effect(effect));
+    let editor = Editor::of_user(context.paths, |name| std::env::var_os(name));
+    let on_effect = |effect| link.on_effect(effect);
+    let result = terminal::run(app, sender, &inputs, &editor, on_effect);
     link.close();
     result.map_err(|error| format!("Could not use this terminal: {}. Try again.", error.kind()))
 }

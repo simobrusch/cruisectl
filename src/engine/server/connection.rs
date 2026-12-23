@@ -86,6 +86,9 @@ impl Server {
             return self.only_stop(reader, writer).await;
         }
         let presence = Presence::new(self);
+        let engine = self.engine.clone();
+        // The window before this one may have been closed with an open editor.
+        self.begin(async move { engine.gather_texts().await }).await;
         let (outcomes, mut queue) = mpsc::channel(OPEN_ACTIONS);
         // A place for one answer is enough: only the last one counts.
         let (answers, mut told) = mpsc::channel(1);
@@ -155,6 +158,20 @@ impl Server {
                     self.act((client, id, account), action, confirmed, outcome)
                         .await;
                 }
+                Some(ToEngine::NewStory {
+                    ask,
+                    account,
+                    request,
+                }) => {
+                    let place = outcomes.clone().try_reserve_owned();
+                    let place = place.map_err(|_| ConnectionError::TooSlow)?;
+                    let engine = self.engine.clone();
+                    self.begin(async move {
+                        let answer = engine.new_story(account, *request).await;
+                        place.send(ToUi::NewStory { ask, answer });
+                    })
+                    .await;
+                }
                 Some(ToEngine::Details {
                     ask,
                     key,
@@ -191,11 +208,17 @@ impl Server {
         place: mpsc::OwnedPermit<ToUi>,
     ) {
         let engine = self.engine.clone();
-        let mut acting = Box::pin(async move {
+        self.begin(async move {
             let act = engine.act_for(account.as_ref(), client, id, action, confirmed);
             let outcome = act.await;
             place.send(ToUi::Outcome { id, outcome });
-        });
+        })
+        .await;
+    }
+
+    /// Goes as far as it can at once, and with the rest on its own.
+    async fn begin(&self, work: impl Future<Output = ()> + Send + 'static) {
+        let mut acting = Box::pin(work);
         let begun = poll_fn(|context| Poll::Ready(acting.as_mut().poll(context))).await;
         if begun.is_pending() {
             self.actions.spawn(acting);

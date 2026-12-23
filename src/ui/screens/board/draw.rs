@@ -18,6 +18,7 @@ use crate::domain::{BoardKind, ItemRef, StoryKey};
 use crate::ui::hits::{Pane, Spot, Target};
 use crate::ui::screens::View;
 use crate::ui::text::{clean, fit, width};
+use crate::ui::unsaved::{is_saving, key_text};
 
 const WITH_BACKLOG: &str = "The stories of the backlog are in these columns too.";
 
@@ -258,8 +259,11 @@ impl Painter<'_> {
         let card = |index: usize| {
             cards[index].get_or_init(|| {
                 let story = column.cards[index];
-                let is_pending = self.view.snapshot.pending.contains(&story.key);
-                card::lines(story, is_pending, &self.facts, self.view.theme, room)
+                let snapshot = self.view.snapshot;
+                let is_pending = is_saving(&story.key, snapshot);
+                let is_pending = is_pending || snapshot.pending.contains(&story.key);
+                let key = key_text(&story.key, snapshot);
+                card::lines(story, key, is_pending, &self.facts, self.view.theme, room)
             })
         };
         let size = |index| card(index).len();

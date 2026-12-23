@@ -114,7 +114,7 @@ impl Data {
         }
     }
 
-    fn make(&mut self, change: impl FnOnce(&mut Self) -> Reply) -> Reply {
+    pub(super) fn make(&mut self, change: impl FnOnce(&mut Self) -> Reply) -> Reply {
         let loss = self.writes.loss.take();
         if loss == Some(Loss::BeforeIt) {
             return Reply::text(204, "").lost();
@@ -230,6 +230,10 @@ impl Data {
         if sprint["state"] == "closed" {
             return Reply::error(400, "Issues can only be moved to open or active sprints.");
         }
+        let is_new = |x: &&Issue| ids.contains(&x.id) && self.is_too_new(x);
+        if let Some(issue) = self.issues.iter().find(is_new) {
+            return super::create::unknown_to_the_board(issue);
+        }
         let locked = self.leave(&ids, Some(id));
         self.placed(&ids, place);
         if locked {
@@ -325,7 +329,7 @@ impl Data {
 }
 
 /// The body of a change, which may have only these parts.
-fn body(seen: &Seen, names: &[&str]) -> Result<Value, Reply> {
+pub(super) fn body(seen: &Seen, names: &[&str]) -> Result<Value, Reply> {
     assert_eq!(seen.headers["content-type"], "application/json");
     let body: Value = serde_json::from_slice(&seen.body).expect("JSON");
     let mut parts = body.as_object().expect("an object").keys();

@@ -33,7 +33,7 @@ const PAUSE: Duration = Duration::from_secs(20);
 pub(super) struct Reader {
     pub(super) fake: Fake,
     pub(super) jira: JiraCloud,
-    clock: TestClock,
+    pub(super) clock: TestClock,
 }
 
 impl Reader {

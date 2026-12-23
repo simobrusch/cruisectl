@@ -56,6 +56,7 @@ fn run_with(
             on_frame(frames.len(), &sender);
             Ok(())
         },
+        |about| Ok(Edited::failed(format!("{} and more", about.input.text))),
         |effect| effects.push(effect),
     );
     (result, effects, frames)
@@ -198,7 +199,13 @@ fn a_broken_terminal_ends_the_loop_with_its_error() {
 fn a_failed_drawing_ends_the_loop() {
     let (_sender, receiver) = channel();
     let mut app = App::new(KeyMap::default());
-    let result = event_loop(&mut app, &receiver, |_| Err(io::Error::other("no")), |_| {});
+    let result = event_loop(
+        &mut app,
+        &receiver,
+        |_| Err(io::Error::other("no")),
+        |_| Ok(Edited::default()),
+        |_| {},
+    );
 
     assert!(result.is_err());
 }
@@ -294,7 +301,7 @@ fn an_event_keeps_the_time_when_it_was_read() {
         };
         let at = Timestamp::UNIX_EPOCH - jiff::SignedDuration::from_millis(early);
         handle(&mut app, Input::Terminal(event, at)).expect("no error");
-        assert_eq!(screen(&app).contains("Go to the top"), shows_help);
+        assert_eq!(screen(&app).contains("Move left"), shows_help);
     }
 }
 
@@ -309,7 +316,7 @@ fn a_click_reaches_the_app() {
         }
         _ => type_command(inputs, ":q"),
     });
-    assert!(frames[1].contains("Go to the top"), "{}", frames[1]);
+    assert!(frames[1].contains("Move left"), "{}", frames[1]);
 }
 
 #[test]

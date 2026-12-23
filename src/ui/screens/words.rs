@@ -9,6 +9,7 @@ use crate::ports::no_connection;
 use crate::ui::Cmd;
 use crate::ui::text::clean;
 use crate::ui::theme::Theme;
+use crate::ui::unsaved::{is_saving, is_unsaved, key_text};
 
 pub const LOADING: &str = "Loading...";
 pub const LOADING_STORY: &str = "Loading the whole story...";
@@ -37,8 +38,12 @@ pub fn duration(seconds: u32) -> String {
 
 /// The key, with `…` while a change of the story is on its way.
 pub fn story_key(key: &StoryKey, s: &Snapshot) -> String {
-    let mark = if s.pending.contains(key) { " …" } else { "" };
-    clean(&key.0) + mark
+    let mark = if is_saving(key, s) || s.pending.contains(key) {
+        " …"
+    } else {
+        ""
+    };
+    clean(key_text(key, s)) + mark
 }
 
 /// The title, with a mark if it is only a part of another story.
@@ -199,6 +204,9 @@ pub fn misses(problem: &str, service: &str) -> bool {
 
 /// Why Jira would refuse a change of these stories, if that's for sure.
 pub fn denied(s: &Snapshot, right: Right, stories: &[StoryKey]) -> Option<String> {
+    if stories.iter().any(is_unsaved) {
+        return Some("This story isn't in Jira yet. Open it to go on.".into());
+    }
     let project = stories.iter().find_map(|story| s.denies(right, story))?;
     let what = match right {
         Right::Move => "move",

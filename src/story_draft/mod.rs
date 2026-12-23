@@ -5,13 +5,16 @@
 //!
 //! These functions read or write files, so they block. Async code runs them in
 //! `spawn_blocking`: [`Template::load`], [`DraftStore::save`],
-//! [`DraftStore::all`], [`DraftStore::created`], [`DraftStore::remove`] and
-//! [`DraftStore::discard_unreadable`]. The rest only computes.
+//! [`DraftStore::all`], [`DraftStore::created`], [`DraftStore::remove`],
+//! [`DraftStore::discard_unreadable`], [`DraftStore::finished`] and
+//! [`DraftStore::remember`]. The rest only computes.
 //!
 //! Drafts hold what the user typed, letter by letter. Clean it before showing.
 
 mod draft;
+mod editing;
 mod file;
+mod finished;
 mod head;
 mod hints;
 mod keep;
@@ -25,7 +28,9 @@ mod store;
 mod template;
 
 pub use draft::{Draft, Saved};
+pub use editing::{EditedText, EditorFile, EditorFiles, LeftText, LeftTexts};
 pub use file::{TemplateFile, TemplateProblem};
+pub use finished::Finished;
 pub use hints::TextProblem;
 pub use plan::CopyReason;
 pub use remove::Removal;

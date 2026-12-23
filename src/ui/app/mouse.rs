@@ -218,6 +218,12 @@ impl App {
                 choices.point(text, *limit, column(hit, place));
                 Vec::new()
             }
+            (Target::Field { row, limit }, Some(Dialog::Story(_))) => {
+                self.on_form(|form| form.on_click(*row, *limit, column(hit, place)))
+            }
+            (Target::Choice(id), Some(Dialog::Story(_))) => {
+                self.on_form(|form| form.on_choice(id, is_double))
+            }
             (Target::Choice(id), Some(Dialog::Choices(choices))) => {
                 if choices.select(id) && is_double {
                     return self.on_dialog_key(KeyCode::Enter.into(), now);
@@ -262,6 +268,7 @@ impl App {
                 }
                 Vec::new()
             }
+            Target::Unsaved(id, step) => self.on_step(id, step),
             Target::Row(row, link) => self.on_row(&row, link.filter(|_| is_double), is_double),
             _ => Vec::new(),
         }

@@ -1,16 +1,19 @@
 //! The demo ports with delays and errors that a test chooses.
 
-use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use jiff::Timestamp;
 use tokio::time::{Instant, sleep};
+use uuid::Uuid;
 
 use crate::demo;
 use crate::domain::samples::status;
-use crate::domain::{IssueId, Session, Status, StatusId, Story, StoryDetails, StoryKey};
+use crate::domain::{
+    Created, IssueId, NewStory, Session, Status, StatusId, Story, StoryDetails, StoryForm, StoryKey,
+};
 use crate::engine::call::Call;
 use crate::ports::{
     Agents, Ask, Fetched, GitHub, GitHubData, Jira, JiraData, Moving, Part, Place, PortError,
@@ -114,6 +117,13 @@ pub struct Fake {
     stories: Mutex<Reply>,
     github: Mutex<Reply>,
     agents: Mutex<Reply>,
+    creations: Mutex<Reply>,
+    searches: Mutex<Reply>,
+    estimates: Mutex<Reply>,
+    /// Whether Jira takes no estimate with a new story.
+    no_estimate: AtomicBool,
+    /// Whether the search doesn't show new stories yet.
+    hides_new: AtomicBool,
     /// How often Jira's data was read, and the last read that was answered.
     reads: AtomicUsize,
     answered: AtomicUsize,
@@ -135,6 +145,11 @@ impl Fake {
             stories: Mutex::default(),
             github: Mutex::default(),
             agents: Mutex::default(),
+            creations: Mutex::default(),
+            searches: Mutex::default(),
+            estimates: Mutex::default(),
+            no_estimate: AtomicBool::default(),
+            hides_new: AtomicBool::default(),
             reads: AtomicUsize::default(),
             answered: AtomicUsize::default(),
         })
@@ -154,6 +169,26 @@ impl Fake {
 
     pub fn on_change(&self, reply: Reply) {
         *self.changes.lock().expect("lock") = reply;
+    }
+
+    /// For new stories.
+    pub fn on_create(&self, reply: Reply) {
+        *self.creations.lock().expect("lock") = reply;
+    }
+
+    /// For the search for a story of an earlier try.
+    pub fn on_find(&self, reply: Reply) {
+        *self.searches.lock().expect("lock") = reply;
+    }
+
+    /// Jira takes estimates only once a story is there, and answers like this.
+    pub fn on_estimate(&self, reply: Reply) {
+        self.no_estimate.store(true, SeqCst);
+        *self.estimates.lock().expect("lock") = reply;
+    }
+
+    pub fn hide_new(&self, hides: bool) {
+        self.hides_new.store(hides, SeqCst);
     }
 
     pub fn on_fetch(&self, reply: Reply) {
@@ -468,6 +503,49 @@ impl Jira for Fake {
         };
         let call = Call::Sprint(change.clone());
         Ok(self.answered(call, planning, names).await?)
+    }
+
+    async fn form(
+        &self,
+        project: Option<&str>,
+        kind: Option<&str>,
+    ) -> Result<StoryForm, PortError> {
+        self.world.jira.form(project, kind).await
+    }
+
+    async fn create(&self, story: &NewStory) -> Result<Created, PortError> {
+        self.note(format!("create {}", story.title));
+        let reply = self.creations.lock().expect("lock").clone();
+        sleep(reply.wait).await;
+        let mut story = story.clone();
+        story.estimate = story.estimate.filter(|_| !self.no_estimate.load(SeqCst));
+        let created = if reply.takes_all() {
+            self.world.jira.create(&story).await
+        } else {
+            Err(PortError::Other("Jira didn't create it.".into()))
+        };
+        reply.end(created).await?
+    }
+
+    async fn estimate(&self, id: &IssueId, points: f32) -> Result<(), PortError> {
+        self.note(format!("estimate {id}: {points}"));
+        answer(&self.estimates, ()).await?;
+        self.world.jira.estimate(id, points).await
+    }
+
+    async fn find_created(
+        &self,
+        project: &str,
+        marks: &[Uuid],
+        since: Timestamp,
+    ) -> Result<Option<(Uuid, Created)>, PortError> {
+        self.note("find".into());
+        let found = if self.hides_new.load(SeqCst) {
+            None
+        } else {
+            self.world.jira.find_created(project, marks, since).await?
+        };
+        answer(&self.searches, found).await
     }
 }
 

@@ -243,6 +243,9 @@ impl Engine {
         };
         let round = Round::of(&answer);
         if self.take_jira(login, answer) {
+            if round == Round::Worked {
+                self.seek_again();
+            }
             round
         } else {
             Round::Failed

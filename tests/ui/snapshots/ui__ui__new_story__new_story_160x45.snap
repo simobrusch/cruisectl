@@ -1,0 +1,48 @@
+---
+source: tests/ui/new_story.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left                                                                                            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                                                                                                 synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ┌ New story in PAY ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+ │  Type             Story                                                                                                                                    │
+ │ ▌Title*           Pay by invoice today                                                                                                                     │
+ │  Description      7 lines                                                                                                                                  │
+ │  Estimate                                                                                                                                                  │
+ │  Sprint           Backlog                                                                                                                                  │
+ │  Priority*                                                                                                                                                 │
+ │  Due date                                                                                                                                                  │
+ │                                                                                                                                                            │
+ │ ## Why                                                                                                                                                     │
+ │                                                                                                                                                            │
+ │ Shops really want it.                                                                                                                                      │
+ │                                                                                                                                                            │
+ │ ## Acceptance criteria                                                                                                                                     │
+ │                                                                                                                                                            │
+ │ - [ ] It works                                                                                                                                             │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │ Tab Next   Enter Go on   Ctrl+s Create   Esc Close   Ctrl+x Throw away                                                                                     │
+ └────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘

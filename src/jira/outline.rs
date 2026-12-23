@@ -14,6 +14,10 @@ pub(super) struct Outline {
     parts: Parts,
     kind: BoardKind,
     pub rank_field: Option<u64>,
+    /// The key of the project of the board, if it belongs to one.
+    pub project: Option<String>,
+    /// The ID of the field with the estimates, if the board has one.
+    pub estimate: Option<String>,
     columns: Vec<Column>,
     sprints: Vec<Sprint>,
     statuses: HashMap<StatusId, String>,
@@ -25,6 +29,8 @@ impl Outline {
             parts: board.parts,
             kind: board.kind(),
             rank_field: board.rank_field,
+            project: board.project.clone(),
+            estimate: board.estimate().map(String::from),
             columns: board.columns.clone(),
             sprints,
             statuses: HashMap::new(),

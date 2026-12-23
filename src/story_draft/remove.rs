@@ -173,7 +173,7 @@ impl DraftStore {
 }
 
 /// What was sent with this mark.
-fn content_of(draft: &Draft, mark: Uuid) -> Option<u64> {
+pub(super) fn content_of(draft: &Draft, mark: Uuid) -> Option<u64> {
     let found = draft.tries.iter().find(|one| one.mark == mark);
     found.map(|found| found.content)
 }
