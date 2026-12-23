@@ -1,7 +1,5 @@
 //! The whole story: its formatted text, what belongs to it and what was said.
 
-use std::collections::HashSet;
-
 use ratatui::style::Style;
 use ratatui::text::Span;
 
@@ -9,11 +7,12 @@ use super::doc::{Doc, GAP, Link};
 use super::shorten::{Long, name};
 use super::words::age;
 use super::{Context, rich, story};
-use crate::domain::{Attachment, Block, Linked, Story, StoryDetails};
+use crate::domain::{Attachment, Linked, Story, StoryDetails, read_criteria};
 use crate::ui::text::{clean, fit, pad, width};
 
 /// The widest relation, such as `is blocked by`.
 const MAX_RELATION: usize = 20;
+const NONE_READ: &str = "None could be read.";
 
 pub fn draw(doc: &mut Doc, short: &Story, details: &StoryDetails, context: &Context) {
     story::draw_readiness(doc, short, context);
@@ -26,36 +25,35 @@ pub fn draw(doc: &mut Doc, short: &Story, details: &StoryDetails, context: &Cont
     rich::draw(doc, 0, &details.description);
     doc.gap();
 
-    if details.criteria.is_empty() || !has_all(&details.description, &details.criteria) {
-        story::draw_criteria(doc, &details.criteria);
-    }
+    draw_criteria(doc, details);
     draw_stories(doc, "Subtasks", &details.subtasks);
     draw_stories(doc, "Links", &details.links);
     draw_attachments(doc, &details.attachments);
     draw_comments(doc, details, context);
 }
 
-/// Whether the description lists all of them, so that nobody has to read them
-/// twice.
-fn has_all(description: &[Block], criteria: &[String]) -> bool {
-    let mut entries = Vec::new();
-    collect_entries(description, &mut entries);
-    // Both can be long, so no search for each of them.
-    let entries: HashSet<&str> = entries.iter().map(|entry| entry.trim()).collect();
-    criteria.iter().all(|text| entries.contains(text.trim()))
-}
-
-fn collect_entries(blocks: &[Block], entries: &mut Vec<String>) {
-    for block in blocks {
-        match block {
-            Block::Item { spans, .. } => {
-                entries.push(spans.iter().map(|span| span.text.as_str()).collect());
-            }
-            Block::Quote(inner)
-            | Block::Panel { blocks: inner, .. }
-            | Block::Expand { blocks: inner, .. } => collect_entries(inner, entries),
-            _ => {}
-        }
+/// Those in the description aren't shown a second time, but what was not read as
+/// one is named.
+fn draw_criteria(doc: &mut Doc, details: &StoryDetails) {
+    let found = read_criteria(&details.description);
+    let names = found.unread.iter().chain(&found.remarks);
+    let names: Vec<_> = names.map(|name| format!("“{name}”")).collect();
+    let mut note = String::new();
+    if !names.is_empty() {
+        note = clean(&format!("Not read as a criterion: {}.", names.join(", ")));
+    }
+    if details.criteria.is_empty() {
+        let none = if names.is_empty() {
+            story::NO_CRITERIA.into()
+        } else {
+            format!("{NONE_READ} {note}")
+        };
+        return story::draw_criteria(doc, &[], &none);
+    }
+    let is_shown = details.has_criteria_in_description();
+    let criteria = if is_shown { &[] } else { &details.criteria[..] };
+    if !(criteria.is_empty() && note.is_empty()) {
+        story::draw_criteria(doc, criteria, &note);
     }
 }
 

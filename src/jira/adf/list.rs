@@ -4,9 +4,9 @@ use std::slice;
 
 use serde_json::Value;
 
-use super::node::{attr, attr_text, children, is_inline, is_list, kind};
+use super::node::{attr, attr_text, children, is_inline, is_list, kind, missing};
 use super::{MAX_DEPTH, Reader};
-use crate::domain::{Block, Span};
+use crate::domain::{Block, Missing, Span};
 
 /// The entry that is being read.
 struct Entry {
@@ -64,6 +64,8 @@ impl Reader {
         };
         let parts = match children(item) {
             _ if depth > MAX_DEPTH => slice::from_ref(item),
+            // It can't be read as an entry.
+            _ if missing(item) == Some(Missing::Unknown) => slice::from_ref(item),
             [] => slice::from_ref(item),
             parts => parts,
         };
@@ -92,7 +94,7 @@ impl Reader {
                 self.marker_alone(entry, out);
                 return self.list(list, depth, out);
             }
-            // The entry itself, when it is a bare node or too deep.
+            // The entry itself, when it is a bare node, unknown or too deep.
             [node] if std::ptr::eq(node, item) => self.gathered(node),
             _ => self.blocks(group, depth),
         };

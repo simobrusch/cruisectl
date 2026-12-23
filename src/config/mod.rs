@@ -15,10 +15,9 @@ use std::path::{Path, PathBuf};
 
 use icu_normalizer::ComposingNormalizerBorrowed;
 
+pub(crate) use crate::domain::cloud_site;
 use crate::paths::with_profile;
 
-/// The end of every address of Jira Cloud.
-const CLOUD: &str = ".atlassian.net";
 pub const DEFAULT_BRANCH: &str = "{type}/{key}-{title}";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,18 +132,6 @@ pub fn explain(file: &Path, problems: &[ConfigProblem], flags: &str) -> String {
         }
     };
     with_profile(&text, flags)
-}
-
-/// The host name of a site in Jira Cloud, in small letters. The login goes there,
-/// so nothing else is one: no address, no other domain, and no letters that only
-/// look like others.
-pub(crate) fn cloud_site(site: &str) -> Option<String> {
-    let site = site.to_ascii_lowercase();
-    let name = site.strip_suffix(CLOUD)?;
-    let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
-    let is_name = !name.is_empty() && name.chars().all(is_plain);
-    let is_odd = name.starts_with('-') || name.ends_with('-') || name.starts_with("xn--");
-    (is_name && !is_odd).then_some(site)
 }
 
 /// Whether this can be the email of an account. Only Jira knows if it is one.

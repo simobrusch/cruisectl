@@ -334,6 +334,7 @@ pub fn blocks() -> Vec<Block> {
         code: true,
         strike: true,
         link: Some("https://docs.example/cards".into()),
+        kind: super::SpanKind::Text,
     };
     vec![
         Block::Heading(2, vec![text("Goal")]),

@@ -12,11 +12,10 @@ use std::slice;
 
 use serde_json::Value;
 
-use crate::domain::{Block, Span};
+use crate::domain::{Block, CUT_NOTE, FILE, IMAGE, Missing, Span};
 
 mod align;
 mod build;
-mod criteria;
 mod definitions;
 mod edit;
 mod escape;
@@ -40,7 +39,7 @@ mod table;
 mod tree;
 mod write;
 
-pub use criteria::criteria;
+pub use crate::domain::criteria;
 pub use edit::{Editable, NotEditable, open};
 use node::{attr, attr_text, children, is_inline, is_list, kind};
 pub use placeholder::Placeholder;
@@ -50,7 +49,6 @@ pub use write::from_markdown;
 const MAX_DEPTH: usize = 20;
 /// Spans, and also things without text such as rules and empty cells.
 const MAX_SPANS: usize = 20_000;
-const CUT_NOTE: &str = "Too long to show here: the rest is left out.";
 
 /// The document as blocks. A plain string is read as one paragraph.
 pub fn read(document: &Value) -> Vec<Block> {
@@ -139,14 +137,22 @@ impl Reader {
                 self.stray_item(node, depth, out);
             }
             "expand" | "nestedExpand" => self.expand(node, below, out),
-            "doc" | "caption" | "layoutSection" | "layoutColumn" | "bodiedExtension"
-            | "bodiedSyncBlock" => out.extend(self.blocks(inner, below)),
+            "doc" | "caption" | "layoutSection" | "layoutColumn" => {
+                out.extend(self.blocks(inner, below));
+            }
+            "bodiedExtension" | "bodiedSyncBlock" => {
+                let blocks = self.blocks(inner, below);
+                if blocks.is_empty() {
+                    self.label(node, out);
+                }
+                out.extend(blocks);
+            }
             "media" | "mediaSingle" | "mediaGroup" => self.media(node, below, out),
             "blockCard" | "embedCard" => self.paragraph(slice::from_ref(node), out),
-            "syncBlock" => self.label("[synced block]", out),
+            "syncBlock" => self.label(node, out),
             "extension" => match attr_text(node, "text") {
                 Some(text) => self.text_inside(text, out),
-                None => self.label("[extension]", out),
+                None => self.label(node, out),
             },
             _ => self.unknown(node, out),
         }
@@ -170,6 +176,10 @@ impl Reader {
             language: language.map(crate::clean::clean).filter(|l| !l.is_empty()),
             text: inline::code_text(node),
         });
+        // It holds only text, so this isn't a document of Jira.
+        if children(node).iter().any(node::holds_missing) {
+            self.label_unknown(out);
+        }
     }
 
     fn panel(&mut self, node: &Value, depth: usize, out: &mut Vec<Block>) {
@@ -210,14 +220,23 @@ impl Reader {
                 "mediaGroup" => false,
                 _ => form == Some("external"),
             };
-            let name = if image { "[image]" } else { "[file]" };
+            let name = if image { IMAGE } else { FILE };
             out.extend(self.span(name).map(|span| Block::Paragraph(vec![span])));
         }
     }
 
     /// Something we can only name, in our words.
-    fn label(&mut self, name: &str, out: &mut Vec<Block>) {
-        out.extend(self.span(name).map(|span| Block::Label(span.text)));
+    fn label(&mut self, node: &Value, out: &mut Vec<Block>) {
+        let missing = node::missing(node).unwrap_or(Missing::Unknown);
+        out.extend(
+            self.span(missing.label())
+                .map(|span| Block::Label(span.text)),
+        );
+    }
+
+    fn label_unknown(&mut self, out: &mut Vec<Block>) {
+        let label = self.span(Missing::Unknown.label());
+        out.extend(label.map(|span| Block::Label(span.text)));
     }
 
     /// Text of the document that we can't draw as what it is.
@@ -226,15 +245,19 @@ impl Reader {
     }
 
     fn unknown(&mut self, node: &Value, out: &mut Vec<Block>) {
-        self.text_inside(&inline::gather(node), out);
+        let text = inline::gather(node);
+        if text.trim().is_empty() && node::holds_missing(node) {
+            self.label_unknown(out);
+        } else {
+            self.text_inside(&text, out);
+        }
     }
 
     /// All text of a node as one paragraph.
     fn gathered(&mut self, node: &Value) -> Vec<Block> {
-        let span = self.span(&inline::gather(node));
-        span.map(|span| Block::Paragraph(vec![span]))
-            .into_iter()
-            .collect()
+        let mut blocks = Vec::new();
+        self.paragraph(slice::from_ref(node), &mut blocks);
+        blocks
     }
 
     fn table(&mut self, table: &Value, depth: usize, out: &mut Vec<Block>) {
@@ -264,7 +287,11 @@ impl Reader {
         }
         let content = content_of(cell, &["tableCell", "tableHeader"]);
         let blocks = self.blocks(content, depth);
-        let spans = self.one_text(blocks);
+        let mut spans = self.one_text(blocks);
+        // As in Jira. It also tells which row holds the titles.
+        for span in &mut spans {
+            span.bold |= kind(cell) == "tableHeader";
+        }
         (!spans.is_empty() || self.take()).then_some(spans)
     }
 }

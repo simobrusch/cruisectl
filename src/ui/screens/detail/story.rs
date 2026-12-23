@@ -20,6 +20,8 @@ pub fn times(story: Option<&Story>, details: Option<&StoryDetails>, now: Timesta
     times.map(|at| age(now, at)).collect()
 }
 
+pub const NO_CRITERIA: &str = "None written yet.";
+
 pub fn draw(doc: &mut Doc, story: &Story, context: &Context) {
     draw_readiness(doc, story, context);
 
@@ -31,7 +33,9 @@ pub fn draw(doc: &mut Doc, story: &Story, context: &Context) {
     doc.prose(0, &story.description);
     doc.gap();
 
-    draw_criteria(doc, &story.criteria);
+    let is_empty = story.criteria.is_empty();
+    let note = if is_empty { NO_CRITERIA } else { "" };
+    draw_criteria(doc, &story.criteria, note);
 
     doc.part("comments");
     if story.comments.is_empty() {
@@ -64,16 +68,18 @@ pub fn draw_readiness(doc: &mut Doc, story: &Story, context: &Context) {
     doc.gap();
 }
 
-pub fn draw_criteria(doc: &mut Doc, criteria: &[String]) {
+/// `note` says what is missing.
+pub fn draw_criteria(doc: &mut Doc, criteria: &[String], note: &str) {
     doc.part("criteria");
     doc.heading("Acceptance criteria", "");
-    if criteria.is_empty() {
-        doc.note("None written yet.");
-    }
     let digits = criteria.len().to_string().len();
     for (number, text) in (1..).zip(criteria) {
         let number = doc.dim(format!("{number:>digits$}  "));
         doc.wrapped(number, text, Style::new());
+    }
+    if !note.is_empty() {
+        let style = doc.theme.dim();
+        doc.wrapped(Span::raw(""), note, style);
     }
     doc.gap();
 }

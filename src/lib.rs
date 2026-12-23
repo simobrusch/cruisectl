@@ -16,6 +16,7 @@ pub mod paths;
 pub mod ports;
 pub mod protocol;
 pub mod pty;
+pub mod ready;
 pub mod secrets;
 pub mod store;
 pub mod story_draft;

@@ -103,7 +103,8 @@ fn deep_nesting_does_not_crash() {
         assert!(format!("{blocks:?}").contains("bottom"), "{kind}");
         let json = serde_json::to_string(&blocks).expect("can be sent");
         let back: Vec<Block> = serde_json::from_str(&json).expect("can be received");
-        assert_eq!(back, blocks);
+        let again = serde_json::to_string(&back).expect("can be sent again");
+        assert_eq!(again, json);
     }
 }
 

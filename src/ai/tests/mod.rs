@@ -2,7 +2,7 @@
 
 mod addresses;
 mod answers;
-mod fake;
+pub(crate) mod fake;
 mod hidden;
 mod isolation;
 mod privacy;

@@ -3,6 +3,7 @@
 use cruisectl::domain::*;
 
 use super::detail_support::*;
+use super::reading::{paragraph, plain, told, whole};
 use super::support::*;
 
 #[test]
@@ -29,6 +30,65 @@ fn the_story_tab_says_what_is_missing() {
     assert!(ui.shows("Two imports exist: customers and invoices."));
     assert!(ui.shows("None written yet."));
     assert!(ui.shows("No comments."));
+}
+
+#[test]
+fn criteria_that_nobody_can_read_are_not_called_missing() {
+    let shown = |below: &str| {
+        told(StoryDetails {
+            description: vec![
+                Block::Heading(2, vec![plain("Acceptance criteria")]),
+                paragraph(below),
+            ],
+            criteria: Vec::new(),
+            ..whole(142)
+        })
+    };
+    let text = shown("[image]");
+    assert!(text.contains("None could be read"), "{text}");
+    assert!(!text.contains("None written yet."), "{text}");
+    assert!(shown("TBD").contains("None written yet."));
+}
+
+#[test]
+fn parts_that_were_not_read_as_criteria_are_named_below_them() {
+    let bold = |words: &str| {
+        Block::Paragraph(vec![Span {
+            bold: true,
+            ..plain(words)
+        }])
+    };
+    let shown = |start: &str, title: &str, criteria: &[&str]| {
+        let entry = Block::Item {
+            depth: 0,
+            marker: "•".into(),
+            spans: vec![plain("Money comes back")],
+        };
+        told(StoryDetails {
+            description: vec![
+                bold("Acceptance criteria"),
+                paragraph(start),
+                bold(title),
+                entry,
+            ],
+            criteria: criteria.iter().map(|&text| text.into()).collect(),
+            ..whole(142)
+        })
+    };
+    let named = "Not read as a criterion: “Refunds”.";
+    // Whether the criteria are shown a second time or not.
+    for criteria in [["Visa works"], ["Amex works"]] {
+        let text = shown("Visa works", "Refunds", &criteria);
+        assert!(text.contains(named), "{text}");
+    }
+    // One that stops no story too.
+    let text = shown("Visa works", "Notes", &["Visa works"]);
+    assert!(text.contains("Not read as a criterion: “Notes”."), "{text}");
+    let text = shown("Visa works", "Out of scope", &["Visa works"]);
+    assert!(!text.contains("Not read"), "{text}");
+    let text = shown("TBD", "Questions", &[]);
+    assert!(text.contains("None could be read."), "{text}");
+    assert!(text.contains("Not read as a criterion: “Questions”."));
 }
 
 #[test]

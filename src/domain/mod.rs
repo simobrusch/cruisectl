@@ -11,9 +11,13 @@ mod action;
 mod attention;
 mod checks;
 mod clean;
+mod criteria;
 mod details;
+mod entries;
 mod merging;
+mod plain;
 mod pr;
+mod ready;
 mod rich;
 mod run;
 mod run_index;
@@ -29,6 +33,7 @@ pub(crate) mod fixtures;
 pub(crate) mod samples;
 
 pub use account::JiraAccount;
+pub(crate) use account::cloud_site;
 pub use action::{Action, Choice, FieldAnswer, FieldAsk, confirmation, sprint_question};
 pub use attention::{
     ItemRef, WorkItem, WorkList, is_done, is_mergeable, is_unstarted, newest_sessions, work_list,
@@ -38,12 +43,19 @@ pub use clean::{
     AiRemark, Answered, Cleanliness, Evidence, Flaw, Gap, NextStep, RemarkId, RemarkKind,
     cleanliness,
 };
+pub use criteria::{CriteriaReading, criteria, has_definition_of_done, pieces, read_criteria};
 pub use details::{Attachment, Linked, RichComment, StoryDetails, Unread};
+pub use entries::{Entries, valid_line, valid_row};
 pub use merging::{
     MergeBlock, MergeFacts, MergeQueue, MergeState, MergeStatus, ReviewDecision, Rule, merge_state,
 };
+pub use plain::{line as plain_line, plain, row as plain_row};
 pub use pr::{FileChange, Pr, PrId, Review, Verdict};
-pub use rich::{Block, Span};
+pub use ready::{Fingerprint, LeftOut, ReadyAnswer, ReadyBy, ReadyRecord};
+pub use rich::{
+    Block, CUT_NOTE, FILE, IMAGE, LINK, Missing, Span, SpanKind, address_beside, is_cut, missing,
+    short_address,
+};
 pub use run::{Job, Run, RunState};
 pub use run_index::RunIndex;
 pub use session::{How, Session, SessionState, Shell, Wants, Why};

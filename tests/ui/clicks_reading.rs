@@ -5,7 +5,7 @@ use cruisectl::ui::app::Effect;
 
 use super::clicks::SIZES;
 use super::detail_support::*;
-use super::reading::*;
+use super::reading::{plain, *};
 use super::support::*;
 
 const PAGE: &str = "https://shop.example/browse/PAY-1";

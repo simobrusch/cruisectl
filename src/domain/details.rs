@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::{Block, Person, StoryKey};
+use super::{Block, Entries, Person, StoryKey, criteria, pieces, valid_line, valid_row};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoryDetails {
@@ -31,6 +31,18 @@ pub struct StoryDetails {
 }
 
 impl StoryDetails {
+    /// Whether the description has all criteria, so that nobody has to read them
+    /// twice.
+    pub fn has_criteria_in_description(&self) -> bool {
+        let mut lines = Entries::default();
+        add_lines(&self.description, &mut lines);
+        let lines: HashSet<_> = lines.into_texts().collect();
+        // Both can be long, so no search for each of them.
+        self.criteria.iter().all(|text| lines.contains(text.trim()))
+            // The lines of a scenario can be anywhere in it.
+            || criteria(&self.description) == self.criteria
+    }
+
     /// These are only the newest comments. The older ones come from `old`.
     #[must_use]
     pub fn with_older_of(self, old: &Self) -> Self {
@@ -56,6 +68,30 @@ impl StoryDetails {
             },
             comments,
             ..self
+        }
+    }
+}
+
+fn add_lines(blocks: &[Block], lines: &mut Entries) {
+    for block in blocks {
+        match block {
+            Block::Item {
+                depth,
+                marker,
+                spans,
+            } => lines.add_item(*depth, marker, spans),
+            Block::Paragraph(spans) => {
+                lines.add(&valid_line(spans));
+                for piece in pieces(spans) {
+                    lines.add(&valid_line(&piece.spans));
+                }
+            }
+            Block::Table(rows) => rows.iter().for_each(|row| lines.add(&valid_row(row))),
+            Block::Code { text, .. } => lines.add(text),
+            Block::Quote(inner)
+            | Block::Panel { blocks: inner, .. }
+            | Block::Expand { blocks: inner, .. } => add_lines(inner, lines),
+            _ => {}
         }
     }
 }
@@ -108,6 +144,7 @@ pub struct Attachment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::Span;
     use crate::domain::samples::{alex, details};
 
     fn thread(seconds: &[i64], older: u64, problem: Option<&str>) -> StoryDetails {
@@ -149,6 +186,31 @@ mod tests {
         let read = thread(&[3, 5, 6], 2, None).with_older_of(&old);
 
         assert_eq!(read, thread(&[1, 2, 3, 5, 6], 0, None));
+    }
+
+    #[test]
+    fn criteria_of_every_form_are_not_shown_twice() {
+        let text = |text: &str, strike| Span {
+            text: text.into(),
+            strike,
+            ..Span::default()
+        };
+        let description = [
+            Block::Paragraph(vec![text("Visa ", false), text("and Amex", true)]),
+            Block::Table(vec![vec![
+                vec![text("1", false)],
+                vec![text("Fast", false)],
+            ]]),
+        ];
+        let criteria = ["Visa ~~and Amex~~", "1 | Fast"].map(String::from);
+
+        let with = |criteria: Vec<String>| StoryDetails {
+            description: description.to_vec(),
+            criteria,
+            ..details()
+        };
+        assert!(with(criteria.to_vec()).has_criteria_in_description());
+        assert!(!with(vec!["Slow".into()]).has_criteria_in_description());
     }
 
     #[test]

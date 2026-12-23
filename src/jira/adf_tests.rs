@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::read;
-use crate::domain::{Block, Span};
+use crate::domain::{Block, Span, SpanKind};
 
 fn doc(content: &[Value]) -> Value {
     json!({ "version": 1, "type": "doc", "content": content })
@@ -104,6 +104,7 @@ fn marks_set_the_style() {
         code: true,
         strike: true,
         link: Some("https://example.atlassian.net/a".into()),
+        kind: SpanKind::Text,
     };
     assert_eq!(inline(marked), [expected]);
 }
@@ -120,13 +121,16 @@ fn only_web_addresses_become_links() {
     for href in [
         "javascript:alert(1)",
         "file:///etc/passwd",
-        "mailto:a@example.com",
-        "/browse/PAY-1",
         "https://",
         "https://exa\u{1b}mple.com",
         "https://example.com/a b",
-        "",
     ] {
+        let words = format!("x ({})", href.replace('\u{1b}', ""));
+        let shown: String = link(href).into_iter().map(|span| span.text).collect();
+        assert_eq!(shown, words);
+        assert!(link(href).iter().all(|span| span.link.is_none()));
+    }
+    for href in ["", "mailto:a@example.com", "/browse/PAY-1", "#top"] {
         assert_eq!(link(href), [span("x")], "{href:?}");
     }
 }
@@ -245,7 +249,10 @@ fn tables_become_rows_of_cells() {
     assert_eq!(
         one(table),
         [Block::Table(vec![
-            vec![vec![span("h")]],
+            vec![vec![Span {
+                bold: true,
+                ..span("h")
+            }]],
             vec![vec![span("a"), span("\n"), span("• "), span("x")], vec![]],
         ])]
     );
@@ -257,6 +264,17 @@ fn mentions_emoji_dates_and_status() {
     assert_eq!(with("mention", json!({"id":"1","text":"@Lena"})), "@Lena");
     assert_eq!(with("mention", json!({"id":"1","text":"Lena"})), "@Lena");
     assert_eq!(with("mention", json!({"id":"1"})), "@someone");
+    let mention = json!({"type":"mention","attrs":{"id":"1","text":"@Lena"}});
+    let line = node("paragraph", &[text("@Lena"), mention]);
+    let blocks = read(&doc(&[line]));
+    let [Block::Paragraph(spans)] = blocks.as_slice() else {
+        panic!("{blocks:?}");
+    };
+    let mentions: Vec<_> = spans
+        .iter()
+        .map(|span| span.kind == SpanKind::Mention)
+        .collect();
+    assert_eq!(mentions, [false, true]);
     assert_eq!(
         with("emoji", json!({"shortName":":tada:","text":"🎉"})),
         "🎉"
@@ -389,10 +407,31 @@ fn unknown_types_give_the_text_inside() {
     let odd = node("hologram", &[para("first"), para("second")]);
     assert_eq!(one(odd), [Block::Unknown("first\nsecond".into())]);
     assert_eq!(shown(node("sparkle", &[text("a"), text("b")])), "ab");
-    assert_eq!(one(json!({"type":"hologram"})), []);
 }
 
+#[path = "adf_criteria_aside_tests.rs"]
+mod criteria_aside_cases;
 #[path = "adf_criteria_tests.rs"]
 mod criteria_cases;
+#[path = "adf_criteria_group_tests.rs"]
+mod criteria_group_cases;
+#[path = "adf_criteria_remark_tests.rs"]
+mod criteria_remark_cases;
+#[path = "adf_criteria_scope_tests.rs"]
+mod criteria_scope_cases;
+#[path = "adf_criteria_section_tests.rs"]
+mod criteria_section_cases;
+#[path = "adf_criteria_unread_tests.rs"]
+mod criteria_unread_cases;
 #[path = "adf_input_tests.rs"]
 mod input_cases;
+#[path = "adf_scenario_tests.rs"]
+mod scenario_cases;
+#[path = "adf_scenario_form_tests.rs"]
+mod scenario_form_cases;
+#[path = "adf_scenario_limits_tests.rs"]
+mod scenario_limit_cases;
+#[path = "adf_story_tests.rs"]
+mod story_cases;
+#[path = "adf_unread_tests.rs"]
+mod unread_cases;

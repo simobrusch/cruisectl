@@ -7,7 +7,7 @@ use ratatui::text::Span;
 use super::doc::{Doc, Join, Link, MAX_PROSE, code, pieces};
 use super::flow::{Lead, Piece, flow};
 use super::table;
-use crate::domain::{Block, Span as Text};
+use crate::domain::{Block, Span as Text, address_beside};
 use crate::ui::text::{clean, fit};
 use crate::ui::theme::Theme;
 
@@ -228,11 +228,33 @@ fn styled(spans: &[Text], base: Style, theme: Theme) -> Vec<Piece> {
             ..Piece::new(text, style)
         };
         all.push(piece(text, style));
-        let address = span.link.as_deref().map(clean);
-        let is_shown = |address: &String| address.trim() != span.text.trim();
-        if let Some(address) = address.filter(is_shown) {
+        let address = span.link.as_deref();
+        if let Some(address) = address.and_then(|link| address_beside(&span.text, link)) {
             all.push(piece(format!(" ({address})"), theme.dim()));
         }
     }
     all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_address_is_shown_short_and_opened_whole() {
+        let address = format!("https://docs.example/{}", "a".repeat(5_000));
+        let span = Text {
+            text: "docs".into(),
+            link: Some(address.clone()),
+            ..Text::default()
+        };
+
+        let pieces = styled(&[span], Style::new(), Theme::default());
+
+        let texts: Vec<_> = pieces.iter().map(|piece| piece.text.as_str()).collect();
+        assert_eq!(texts[0], "docs");
+        assert_eq!(texts[1].chars().count(), " ()".len() + 200);
+        let link = Some(Link::Web(address));
+        assert!(pieces.iter().all(|piece| piece.link == link));
+    }
 }

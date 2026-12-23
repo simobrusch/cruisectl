@@ -2,6 +2,8 @@
 
 use serde_json::Value;
 
+use crate::domain::Missing;
+
 /// The type of the node, or nothing.
 pub(super) fn kind(node: &Value) -> &str {
     node.get("type").and_then(Value::as_str).unwrap_or("")
@@ -31,6 +33,63 @@ pub(super) fn is_list(kind: &str) -> bool {
         kind,
         "bulletList" | "orderedList" | "taskList" | "decisionList"
     )
+}
+
+/// Whether we know what a node of this kind is. One without a kind is no part of
+/// a document, so nothing is missing there.
+fn is_known(node: &Value) -> bool {
+    let kind = kind(node);
+    let others = [
+        "",
+        "doc",
+        "paragraph",
+        "heading",
+        "codeBlock",
+        "rule",
+        "blockquote",
+        "panel",
+        "table",
+        "tableRow",
+        "tableCell",
+        "tableHeader",
+        "listItem",
+        "taskItem",
+        "blockTaskItem",
+        "decisionItem",
+        "expand",
+        "nestedExpand",
+        "caption",
+        "layoutSection",
+        "layoutColumn",
+        "media",
+        "mediaSingle",
+        "mediaGroup",
+        "blockCard",
+        "embedCard",
+    ];
+    is_inline(node) || is_list(kind) || others.contains(&kind)
+}
+
+/// What can't be read of this node itself.
+pub(super) fn missing(node: &Value) -> Option<Missing> {
+    match kind(node) {
+        "syncBlock" | "bodiedSyncBlock" => Some(Missing::SyncedBlock),
+        "extension" | "bodiedExtension" | "inlineExtension" => Some(Missing::Extension),
+        _ => (!is_known(node)).then_some(Missing::Unknown),
+    }
+}
+
+/// Whether anything in the node or below it can't be read. It doesn't recurse,
+/// so any depth is fine.
+pub(super) fn holds_missing(node: &Value) -> bool {
+    let mut waiting = vec![node];
+    while let Some(node) = waiting.pop() {
+        if missing(node).is_some() {
+            return true;
+        }
+        waiting.extend(children(node));
+    }
+    false
 }
 
 /// Whether the node stands inside a line. A bare string or a node with text and

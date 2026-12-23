@@ -6,9 +6,9 @@ use jiff::tz::TimeZone;
 use serde_json::Value;
 
 use super::Reader;
-use super::node::{attr, attr_text, children, is_inline, kind};
+use super::node::{attr, attr_text, children, holds_missing, is_inline, kind, missing};
 use crate::clean::clean_lines;
-use crate::domain::{Block, Span};
+use crate::domain::{Block, FILE, IMAGE, LINK, Missing, Span, SpanKind, short_address};
 
 impl Reader {
     /// A span without style, unless there is no text or no room for it.
@@ -22,16 +22,38 @@ impl Reader {
 
     pub(super) fn spans(&mut self, nodes: &[Value]) -> Vec<Span> {
         let mut spans = Vec::new();
-        for node in nodes {
+        for (at, node) in nodes.iter().enumerate() {
             if self.cut {
                 break;
             }
             // A node that doesn't belong in a line gives the text inside it.
             let alone = children(node).is_empty();
             let text = leaf(node).filter(|_| alone);
-            let text = text.unwrap_or_else(|| gather(node));
-            if let Some(span) = self.span(&text) {
-                spans.push(styled(span, node));
+            let mut text = text.unwrap_or_else(|| gather(node));
+            // What stands below a piece of text doesn't say what is missing in it.
+            let is_lost = !alone && holds_missing(node);
+            let missing = missing(node).or(is_lost.then_some(Missing::Unknown));
+            if let Some(missing) = missing.filter(|_| text.trim().is_empty()) {
+                text = missing.label().into();
+            }
+            if card_url(node).is_some_and(|url| url == text) {
+                text = short_address(&text);
+            }
+            let Some(span) = self.span(&text) else {
+                continue;
+            };
+            let kind = missing.map_or_else(|| kind_of(node), SpanKind::Missing);
+            spans.push(styled(Span { kind, ..span }, node));
+            let address = closed_address(&nodes[..=at], nodes.get(at + 1));
+            let address = address.and_then(|address| self.span(&format!(" ({address})")));
+            if let Some(Span { text, .. }) = address {
+                let style = styled(Span::default(), node);
+                let kind = SpanKind::Address;
+                spans.push(Span {
+                    text,
+                    kind,
+                    ..style
+                });
             }
         }
         spans
@@ -62,10 +84,10 @@ fn styled(mut span: Span, node: &Value) -> Span {
             "em" => span.italic = true,
             "code" => span.code = true,
             "strike" => span.strike = true,
-            "link" => {
-                let href = attr(mark, "href").and_then(Value::as_str);
-                span.link = href.and_then(web_address);
-            }
+            // Without a sign, 10² would become 102.
+            "subsup" if attr_text(mark, "type") == Some("sup") => span.text.insert(0, '^'),
+            "subsup" => span.text.insert(0, '_'),
+            "link" => span.link = href(mark).and_then(web_address),
             _ => {}
         }
     }
@@ -73,6 +95,53 @@ fn styled(mut span: Span, node: &Value) -> Span {
         span.link = card_url(node).and_then(web_address);
     }
     span
+}
+
+fn kind_of(node: &Value) -> SpanKind {
+    match kind(node) {
+        "mention" => SpanKind::Mention,
+        "placeholder" => SpanKind::Placeholder,
+        _ => SpanKind::Text,
+    }
+}
+
+fn href(mark: &Value) -> Option<&str> {
+    (kind(mark) == "link").then(|| attr_text(mark, "href"))?
+}
+
+/// The address of a link that nobody can open here, to show it behind the last
+/// piece of the link. `nodes` ends with that piece. There is none if it tells
+/// nothing new.
+fn closed_address(nodes: &[Value], next: Option<&Value>) -> Option<String> {
+    fn of(node: &Value) -> Option<&str> {
+        let marks = node.get("marks")?.as_array()?;
+        marks.iter().find_map(href)
+    }
+    let address = nodes.last().and_then(of)?;
+    if web_address(address).is_some() || next.and_then(of) == Some(address) {
+        return None;
+    }
+    let pieces = nodes.iter().rev();
+    let pieces = pieces.take_while(|node| of(node) == Some(address));
+    let mut pieces: Vec<_> = pieces.filter_map(leaf).collect();
+    pieces.reverse();
+    let shown = short_address(address);
+    let is_new = !shown.is_empty() && !is_known(address, &pieces.concat());
+    is_new.then_some(shown)
+}
+
+/// Whether the address tells nothing new: it is for a mail, leads into the
+/// user's own Jira site, or is what the text says.
+fn is_known(address: &str, text: &str) -> bool {
+    let start = |scheme: &str| address.get(..scheme.len());
+    let has = |scheme: &str| start(scheme).is_some_and(|start| start.eq_ignore_ascii_case(scheme));
+    let compact = |text: &str| text.split_whitespace().collect::<String>().to_lowercase();
+    // With two of them, it is another site.
+    let is_own = address.starts_with(['/', '#'])
+        && !(address.starts_with("//") || address.starts_with("/\\"));
+    let number = if has("tel:") { &address[4..] } else { address };
+    let text = compact(text);
+    has("mailto:") || is_own || text == compact(address) || text == compact(number)
 }
 
 /// Only `http` and `https` addresses may be opened. One that cleaning would
@@ -107,12 +176,12 @@ pub(super) fn leaf(node: &Value) -> Option<String> {
             .and_then(date)
             .unwrap_or_else(|| "[date]".into()),
         "status" => format!("[{}]", text("text").unwrap_or("status").to_uppercase()),
-        "inlineCard" | "blockCard" | "embedCard" => card_url(node).unwrap_or("[link]").into(),
+        "inlineCard" | "blockCard" | "embedCard" => card_url(node).unwrap_or(LINK).into(),
         "placeholder" => text("text").unwrap_or("").into(),
-        "inlineExtension" => text("text").unwrap_or("[extension]").into(),
-        "mediaInline" if text("type") == Some("image") => "[image]".into(),
-        "media" if text("type") == Some("external") => "[image]".into(),
-        "media" | "mediaInline" => "[file]".into(),
+        "inlineExtension" => text("text").unwrap_or(Missing::Extension.label()).into(),
+        "mediaInline" if text("type") == Some("image") => IMAGE.into(),
+        "media" if text("type") == Some("external") => IMAGE.into(),
+        "media" | "mediaInline" => FILE.into(),
         _ => return None,
     };
     Some(shown)
@@ -208,7 +277,17 @@ fn flatten(blocks: Vec<Block>, added: &mut usize) -> Vec<Span> {
                 lines
             }
             Block::Table(rows) => rows.into_iter().flatten().flatten().collect(),
-            Block::Unknown(text) | Block::Label(text) => vec![plain(text)],
+            Block::Unknown(text) => vec![Span {
+                kind: SpanKind::Missing(Missing::Unknown),
+                ..plain(text)
+            }],
+            Block::Label(text) => {
+                let missing = Missing::ALL.into_iter().find(|one| one.label() == text);
+                vec![Span {
+                    kind: missing.map_or(SpanKind::Text, SpanKind::Missing),
+                    ..plain(text)
+                }]
+            }
             Block::Rule => Vec::new(),
         };
         if !spans.is_empty() && !line.is_empty() {
