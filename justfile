@@ -36,10 +36,12 @@ test: (need "cargo-nextest" "cargo install --locked cargo-nextest")
 
 # Some tests kill the engine, which can leave a half-written profile;
 # `--failure-mode all` skips it. Lost data only lowers the coverage.
+# Nextest runs each test in a process of its own. In a shared one, a test that
+# starts a program holds the locked files of the others for a moment.
 
 # Run the tests and measure how many lines they reach
-coverage: (need "cargo-llvm-cov" "cargo install --locked cargo-llvm-cov")
-    cargo llvm-cov --locked --failure-mode all --fail-under-lines 90 --ignore-filename-regex 'src/main\.rs$'
+coverage: (need "cargo-llvm-cov" "cargo install --locked cargo-llvm-cov") (need "cargo-nextest" "cargo install --locked cargo-nextest")
+    cargo llvm-cov nextest --locked --no-tests=fail --failure-mode all --fail-under-lines 90 --ignore-filename-regex 'src/main\.rs$'
 
 # If cargo-machete cannot read a manifest, it only prints that and is content.
 
