@@ -35,18 +35,19 @@ impl Ends {
     pub fn check(&mut self, t: &Setup, elsewhere: &HashMap<String, usize>, when: &str) {
         let all = t.fake.misplaced();
         for wrong in &all[self.seen..] {
-            let is_known = |name: &String| {
+            let is_known = |name: &String, misled: Option<&usize>| {
                 let told = self.unclear.get(name);
                 // What was already waiting then was asked for without knowing.
                 let told = told.filter(|(_, at)| *at <= wrong.sent_at);
                 let read = elsewhere.get(name).max(told.map(|(read, _)| read));
-                let read = read.max(self.misled.get(name));
+                let read = read.max(misled);
                 let mut clear = self.clear.iter().filter(|at| **at <= wrong.answered);
                 read.is_none_or(|read| clear.any(|at| at > read))
             };
             let behind = wrong.list.iter().rev();
             let mut behind = behind.take_while(|name| **name != wrong.last);
-            let is_ours = is_known(&wrong.last) && behind.any(is_known);
+            let is_last_known = is_known(&wrong.last, self.misled.get(&wrong.last));
+            let is_ours = is_last_known && behind.any(|name| is_known(name, None));
             assert!(
                 !is_ours,
                 "{when}: {} is not at the end: {wrong:?}",

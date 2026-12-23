@@ -144,6 +144,8 @@ impl State {
         let id = change.id;
         self.touch_orders(&change);
         self.log_start(id, &change.label);
+        #[cfg(test)]
+        self.started_from.insert(id, self.board.stories.clone());
         self.changes.push(change);
         id
     }

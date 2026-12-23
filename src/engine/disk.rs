@@ -106,6 +106,11 @@ impl Disk {
         self.queue().add_part(Part { source, name, save });
     }
 
+    /// See [`SaveQueue::lacks`].
+    pub fn lacks(&self, source: Source) -> bool {
+        self.queue().lacks(source)
+    }
+
     /// Whether the caller has to call [`Disk::save_waiting`] now, and then
     /// [`Disk::end`]. Only one at a time gets a yes.
     pub fn begin(&self) -> bool {

@@ -150,6 +150,12 @@ impl SaveQueue {
         self.unsaved.remove(&source);
     }
 
+    /// Whether the last data of this source is not saved: it waits, is on its way
+    /// or failed.
+    pub fn lacks(&self, source: Source) -> bool {
+        self.parts.contains_key(&source) || self.unsaved.contains_key(&source)
+    }
+
     pub fn is_closed(&self) -> bool {
         self.is_closed
     }

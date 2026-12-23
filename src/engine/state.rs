@@ -67,6 +67,9 @@ pub struct State {
     pub trouble: Trouble,
     pub store: Disk,
     last_id: u64,
+    /// The stories on the board when each change began.
+    #[cfg(test)]
+    pub started_from: HashMap<u64, Vec<Story>>,
 }
 
 impl State {
@@ -108,6 +111,8 @@ impl State {
             trouble: Trouble::default(),
             store: Disk::new(store),
             last_id: 0,
+            #[cfg(test)]
+            started_from: HashMap::new(),
         };
         state.load_saved();
         state
@@ -303,8 +308,14 @@ impl State {
         self.saved_age = Some((self.synced_at, Instant::now()));
     }
 
-    /// Does nothing if the store has it already, or soon will.
+    /// Does nothing if the store has it already. If the store lacks the board, it
+    /// gets all of it: with a new age, the old stories there would look new. A
+    /// board that could not be read is still there and stays.
     pub fn save_age(&mut self) {
+        if self.store.lacks(Source::SavedBoard) {
+            self.save_board();
+            return;
+        }
         if self.saved_age.is_some_and(|(age, _)| age == self.synced_at) {
             return;
         }

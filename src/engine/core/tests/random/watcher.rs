@@ -41,15 +41,6 @@ fn planned(t: &Setup, id: u64) -> Vec<String> {
     steps.iter().map(expected::call).collect()
 }
 
-/// A sync may have moved the story since the change began, up to a millisecond
-/// ago. `Places` checks the old status.
-fn from_where_it_started(t: &Setup, id: u64, board: &mut [Story]) {
-    if let Step::Move { key, from, .. } = first_step(t, id) {
-        let story = board.iter_mut().find(|story| story.key == key);
-        story.expect("known story").status = from;
-    }
-}
-
 fn are_alone(names: &[String], board: &[Story]) -> bool {
     let is_alone = |name: &String| {
         let list = sprint_of(board, name);
@@ -230,10 +221,11 @@ impl Watcher {
                     continue;
                 }
                 let sent = state.changes.iter().find(|change| change.id == id);
-                let board = || state.board.stories.clone();
+                // Others may have ended in the same moment, right after it began.
+                let board = || state.started_from[&id].clone();
                 sent.map(|change| (change.undoes, change.keys.clone(), board()))
             };
-            let Some((undoes, keys, mut board)) = sent else {
+            let Some((undoes, keys, board)) = sent else {
                 let running = &mut self.running[at];
                 running.waits = None;
                 let board = t.engine.lock().board.stories.clone();
@@ -249,10 +241,7 @@ impl Watcher {
             let action = self.running[at].action.clone();
             let calls = match undoes {
                 Some(undone) => self.expect_waited_undo(t, at, undone, &keys, &board).await,
-                None => {
-                    from_where_it_started(t, id, &mut board);
-                    expected::calls(&action, &board)
-                }
+                None => expected::calls(&action, &board),
             };
             self.sent(t, at, id, calls, board);
         }

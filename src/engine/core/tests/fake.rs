@@ -114,8 +114,6 @@ pub struct Fake {
     /// How often Jira's data was read, and the last read that was answered.
     reads: AtomicUsize,
     answered: AtomicUsize,
-    /// When the last answer came, if each one needs a millisecond of its own.
-    spaced: Mutex<Option<Instant>>,
 }
 
 impl Fake {
@@ -134,7 +132,6 @@ impl Fake {
             agents: Mutex::default(),
             reads: AtomicUsize::default(),
             answered: AtomicUsize::default(),
-            spaced: Mutex::default(),
         })
     }
 
@@ -278,28 +275,9 @@ impl Fake {
             got.len() - 1
         };
         let answer = change.await;
-        self.wait_for_own_moment().await;
         let known = answer.as_ref().map(refused).map_err(Clone::clone);
         self.got.lock().expect("lock")[at].1 = Some(known);
         answer
-    }
-
-    /// From now on, no two answers of Jira come in the same millisecond. So who
-    /// looks once in each sees the board that a waiting change started from.
-    pub fn space_answers(&self) {
-        *self.spaced.lock().expect("lock") = Some(Instant::now());
-    }
-
-    async fn wait_for_own_moment(&self) {
-        let moment = Duration::from_millis(1);
-        let wait = {
-            let mut last = self.spaced.lock().expect("lock");
-            let Some(last) = last.as_mut() else { return };
-            let now = Instant::now();
-            *last = now.max(*last + moment);
-            *last - now
-        };
-        sleep(wait).await;
     }
 
     /// Waits until Jira changes its data.
@@ -416,9 +394,7 @@ impl Jira for Fake {
         let data = self.world.jira.fetch(ask).await?;
         let data = self.only_news(ask, reply.leave_out(data, &self.last_stories()));
         let read = self.reads.fetch_add(1, SeqCst) + 1;
-        let data = answer(&self.fetches, data).await;
-        self.wait_for_own_moment().await;
-        let data = data?;
+        let data = answer(&self.fetches, data).await?;
         if data.missing.is_empty() {
             self.answered.store(read, SeqCst);
         }

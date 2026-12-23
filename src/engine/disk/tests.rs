@@ -79,6 +79,25 @@ fn a_board_makes_up_for_an_age_that_could_not_be_saved() {
 }
 
 #[test]
+fn the_disk_lacks_a_board_until_it_is_saved() {
+    let (_dir, disk) = temp_disk();
+    assert!(!disk.lacks(Source::SavedBoard));
+    disk.save(Source::SavedBoard, "board", |_| Err(StoreError::Newer));
+    assert!(disk.lacks(Source::SavedBoard), "it waits");
+    disk.save_waiting();
+    assert!(disk.lacks(Source::SavedBoard), "it failed");
+    let again = disk.clone();
+    disk.save(Source::SavedBoard, "board", move |_| {
+        assert!(again.lacks(Source::SavedBoard), "it is on its way");
+        Ok(())
+    });
+
+    disk.save_waiting();
+
+    assert!(!disk.lacks(Source::SavedBoard));
+}
+
+#[test]
 fn a_newer_board_is_saved_after_the_one_that_is_just_saved() {
     let (_dir, disk) = temp_disk();
     let (note, noted) = channel();

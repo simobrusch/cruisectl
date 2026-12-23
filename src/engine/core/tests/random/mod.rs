@@ -201,7 +201,6 @@ impl Game {
         } else {
             synced_engine().await
         };
-        t.fake.space_answers();
         Self {
             t,
             random: Random(SEED ^ (round + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15)),

@@ -4,6 +4,7 @@ mod actions;
 mod dropped;
 mod fake;
 mod last;
+mod last_save;
 mod log;
 mod long_log;
 mod missing;
