@@ -7,6 +7,7 @@ mod account;
 mod address;
 mod before;
 mod choices;
+mod count;
 mod dialogs;
 mod engine;
 mod frame;
@@ -127,6 +128,8 @@ pub struct App {
     busy: Option<usize>,
     /// The keys of an unfinished sequence.
     pending: Vec<Key>,
+    /// The number typed before a key.
+    count: Option<usize>,
     prompt: Option<Prompt>,
     /// What was typed in this session, oldest first.
     typed_commands: Vec<String>,
@@ -188,6 +191,7 @@ impl App {
             engine_version: String::new(),
             busy: None,
             pending: Vec::new(),
+            count: None,
             prompt: None,
             typed_commands: Vec::new(),
             typed_filters: Vec::new(),

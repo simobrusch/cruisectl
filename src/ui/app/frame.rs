@@ -164,7 +164,8 @@ impl App {
             let note = self.note.map(|note| self.note_text(note));
             return prompt.draw(frame, area, self.theme, note.as_deref(), Some(&self.hits));
         }
-        let pending = display(&self.pending);
+        let count = self.count.map(|count| count.to_string());
+        let pending = count.unwrap_or_default() + &display(&self.pending);
         let room = usize::from(area.width).saturating_sub(width(&pending) + 1);
         if let Some(Message {
             text,

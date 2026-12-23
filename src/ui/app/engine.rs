@@ -77,7 +77,7 @@ impl App {
             snapshot.pending.clear();
             snapshot.putting_back.clear();
         }
-        self.pending.clear();
+        self.forget_keys();
         self.messages.drop_seen();
     }
 

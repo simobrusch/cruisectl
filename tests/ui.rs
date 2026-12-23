@@ -16,6 +16,7 @@ mod ui {
     mod clicks_reading;
     mod clicks_screens;
     mod clicks_timing;
+    mod counts;
     mod detail;
     mod detail_long;
     mod detail_looks;

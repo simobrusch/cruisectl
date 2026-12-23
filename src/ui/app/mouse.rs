@@ -162,7 +162,7 @@ impl App {
     pub(super) fn take_hit(&mut self, place: Position) -> Option<Hit> {
         let hit = self.hits.at(place)?;
         self.note = None;
-        self.pending.clear();
+        self.forget_keys();
         self.messages.drop_seen();
         Some(hit)
     }

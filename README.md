@@ -75,6 +75,8 @@ The most important ones. Press `?` in cruisectl for all of them.
 | `:` | Type a command |
 | `?` | All keys |
 
+A number before a key repeats a move: `7j` goes down 7 times, and `7G` goes to line 7.
+
 On the board, `/@lena` shows the cards of one person and `/@me` your own. More words after the name search in these cards.
 
 In a story, `Enter` also opens the link in the selected row, and `Esc` then goes back to the story before.

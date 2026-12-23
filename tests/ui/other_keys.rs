@@ -213,8 +213,6 @@ fn keys_without_a_use_here_say_why() {
     let details = " Use this in the details of an item.";
     for command in SCREENS {
         for (keys, text) in [
-            ("1", details),
-            ("6", details),
             ("Tab", details),
             ("] c", details),
             ("[ c", details),

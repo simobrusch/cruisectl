@@ -32,7 +32,7 @@ fn numbers_do_not_change_the_screen() {
 
     ui.keys("2");
 
-    assert!(ui.shows("last=Some(Tab(2))"), "{}", ui.text());
+    assert!(ui.shows("last=None"), "{}", ui.text());
     assert!(ui.shows("Start an agent"));
 }
 

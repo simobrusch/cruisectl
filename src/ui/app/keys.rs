@@ -27,13 +27,13 @@ impl App {
         self.note = None;
         self.last_click = None;
         if self.too_small.get() {
-            self.pending.clear();
+            self.forget_keys();
             return self.on_unseen_key(event);
         }
         self.unseen = Unseen::default();
         self.messages.drop_seen();
         if self.is_free_ctrl_c(event) {
-            self.pending.clear();
+            self.forget_keys();
             self.note = Some(Note::HowToQuit);
             return Vec::new();
         }
@@ -42,7 +42,7 @@ impl App {
             return self.on_typed(typed);
         }
         if !self.dialogs.is_empty() {
-            self.pending.clear();
+            self.forget_keys();
             return self.on_dialog_key(event, now);
         }
         self.on_bound_key(event)
@@ -54,9 +54,16 @@ impl App {
         if restarts && self.keys_for(Cmd::Rerun).is_none() {
             return self.on_restart_key();
         }
+        if self.takes_digit(event) {
+            return Vec::new();
+        }
         let pending = std::mem::take(&mut self.pending);
-        match self.press(&pending, event) {
-            Press::Run(cmd) => self.run(cmd),
+        let press = self.press(&pending, event);
+        if press == Press::Nothing {
+            self.count = None;
+        }
+        match press {
+            Press::Run(cmd) => self.run_counted(cmd),
             Press::Wait(keys) => {
                 self.pending = keys;
                 Vec::new()
@@ -122,7 +129,7 @@ impl App {
         }
     }
 
-    fn press(&self, pending: &[Key], event: KeyEvent) -> Press {
+    pub(super) fn press(&self, pending: &[Key], event: KeyEvent) -> Press {
         Key::from_event(event).map_or(Press::Nothing, |key| self.keymap.press(pending, key))
     }
 
