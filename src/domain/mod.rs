@@ -45,3 +45,12 @@ pub use session::{Session, SessionState};
 pub use snapshot::{Actor, Column, LogEntry, Pause, Snapshot, Sprint, Stage};
 pub use spot::{Spot, ranked};
 pub use story::{Comment, IssueId, Person, Readiness, Status, StatusId, Story, StoryKey};
+
+// What the readers of GitHub's texts give.
+mod finding;
+mod hunk;
+mod input;
+
+pub use finding::{FilePlace, Finding, LineKind, LogLine, Source};
+pub use hunk::{Hunk, Row, RowKind};
+pub use input::{Given, Input, InputKind};
