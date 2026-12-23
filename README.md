@@ -13,6 +13,12 @@ cargo install --locked --git https://github.com/simobrusch/cruisectl
 cruisectl --demo
 ```
 
+With [Nix](https://nixos.org), you can try it without installing it:
+
+```
+nix run github:simobrusch/cruisectl -- --demo
+```
+
 The demo needs no login and no network. Type `:board`, move a card with `L`, and take it back with `u`. To see a refused change, go to `PAY-133` in the column In Review, with `l` twice and `j` once, and move it to Done with `L`. Quit with `:q`.
 
 ## Connect Jira
