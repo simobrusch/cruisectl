@@ -100,6 +100,11 @@ pub enum Limits {
         /// The agent's own Git folder, which is shown in place of that one. The
         /// agent can change all of it, so never use it outside of a sandbox.
         git: PathBuf,
+        /// Folders in the work folder that are shown empty and can't be changed,
+        /// such as those of submodules. One that is missing is made. The agent
+        /// can't rename or delete a folder above them either, and to move
+        /// something into or out of such a folder, it has to copy it.
+        covered: Vec<PathBuf>,
         /// What else can be read, such as the folder with the objects that the
         /// Git folder borrows.
         reads: Vec<PathBuf>,

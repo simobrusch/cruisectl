@@ -154,6 +154,7 @@ fn plan(question: Question, bwrap: Option<&Path>, deadline: Instant) -> Result<P
         folder: &question.folder,
         git: question.git.as_deref(),
         temp: None,
+        covered: &[],
         reads: &question.reads,
         logins: &[],
     });

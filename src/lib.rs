@@ -8,6 +8,7 @@ pub mod domain;
 pub mod engine;
 mod family;
 mod files;
+pub mod git;
 pub mod github;
 pub mod http;
 pub mod jira;

@@ -8,11 +8,11 @@ use std::path::Path;
 use uuid::Uuid;
 
 /// Fails if there is one already.
-pub fn create(file: &Path, text: &str) -> io::Result<()> {
+pub fn create(file: &Path, text: impl AsRef<[u8]>) -> io::Result<()> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true).mode(0o600);
     let created = options.open(file)?;
-    if let Err(error) = write(created, text) {
+    if let Err(error) = write(created, text.as_ref()) {
         // Half a file helps nobody, and the first error says more.
         let _ = fs::remove_file(file);
         return Err(error);
@@ -22,7 +22,7 @@ pub fn create(file: &Path, text: &str) -> io::Result<()> {
 }
 
 /// Puts a new file in the place of the old one, if there is one.
-pub fn replace(file: &Path, text: &str) -> io::Result<()> {
+pub fn replace(file: &Path, text: impl AsRef<[u8]>) -> io::Result<()> {
     let new = file.with_extension(format!("{}.new", Uuid::new_v4()));
     create(&new, text)?;
     if let Err(error) = fs::rename(&new, file) {
@@ -33,10 +33,10 @@ pub fn replace(file: &Path, text: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn write(mut file: File, text: &str) -> io::Result<()> {
+fn write(mut file: File, text: &[u8]) -> io::Result<()> {
     // The umask may have taken away the owner's rights too.
     file.set_permissions(Permissions::from_mode(0o600))?;
-    file.write_all(text.as_bytes())?;
+    file.write_all(text)?;
     file.sync_all()
 }
 

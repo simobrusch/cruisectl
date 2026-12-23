@@ -228,6 +228,7 @@ impl Fake {
         Limits::Agent {
             folder: self.folder.clone(),
             git: self.git.clone(),
+            covered: Vec::new(),
             reads: vec![self.objects()],
             own_login: self.logins.clone(),
             temp: self.temp.clone(),

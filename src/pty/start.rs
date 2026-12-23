@@ -119,6 +119,7 @@ fn for_agent(
     let Limits::Agent {
         folder: work_folder,
         git,
+        covered,
         reads,
         own_login,
         temp,
@@ -134,10 +135,12 @@ fn for_agent(
         folder: work_folder,
         git: Some(git),
         temp: Some(temp),
+        covered,
         reads,
         logins: own_login,
     });
     let places = places.map_err(StartError::Unsafe)?;
+    places.make_covered()?;
     let folder = folder.canonicalize()?;
     let mut open = [Some(&places.folder), places.temp.as_ref()]
         .into_iter()

@@ -144,6 +144,15 @@ impl Sandbox {
         if let Some(git) = &places.git {
             self.show(how, git, &places.folder.join(".git"));
         }
+        // A folder that something is mounted on can't be renamed. Otherwise the
+        // cover would move along, and leave its place free.
+        for path in places.above_covered() {
+            self.bind(how, path, path);
+        }
+        for path in &places.covered {
+            self.memory(path);
+            self.add([OsStr::new("--remount-ro"), path.as_os_str()]);
+        }
         if let Some(temp) = &places.temp {
             self.show("--bind", temp, temp);
         }

@@ -1,0 +1,33 @@
+//! Real Git in temporary folders, with a bare repo as the remote.
+
+mod address;
+mod agent;
+mod attacks;
+mod create;
+mod engine_sandbox;
+mod entries;
+mod hidden;
+mod import;
+mod kills;
+mod kinds;
+mod lost;
+mod names;
+mod nested;
+mod plain;
+mod program;
+mod push;
+mod remove;
+mod repack;
+mod rescue;
+mod rewritten;
+mod run;
+mod sizes;
+mod staged;
+mod state;
+mod status;
+mod submodules;
+mod switch;
+mod traps;
+mod trash;
+mod users;
+mod world;

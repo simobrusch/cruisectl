@@ -2,6 +2,7 @@
 
 mod agent;
 mod attacks;
+mod covered;
 mod ending;
 mod engine_end;
 mod escapes;

@@ -1,6 +1,8 @@
 //! Checks the folders that a program in the sandbox gets, before anything is
 //! opened to it.
 
+use std::collections::BTreeSet;
+use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 
@@ -17,6 +19,8 @@ pub(super) struct Places {
     /// What is shown as `.git` in the folder.
     pub git: Option<PathBuf>,
     pub temp: Option<PathBuf>,
+    /// What is shown as an empty folder. None of them is in another one.
+    pub covered: Vec<PathBuf>,
     /// What can be read, but not changed.
     pub reads: Vec<PathBuf>,
     pub logins: Vec<Place>,
@@ -29,6 +33,7 @@ pub(super) struct Wanted<'a> {
     pub folder: &'a Path,
     pub git: Option<&'a Path>,
     pub temp: Option<&'a Path>,
+    pub covered: &'a [PathBuf],
     pub reads: &'a [PathBuf],
     pub logins: &'a [PathBuf],
 }
@@ -50,6 +55,8 @@ impl Places {
             written.push(one);
         }
         check_place_for_git(&folder, git.is_some())?;
+        let covered = wanted.covered.iter().map(|path| cover(path, &folder));
+        let covered = outermost(covered.collect::<Result<_, _>>()?);
         let mut reads = Vec::new();
         for path in wanted.reads {
             let place = place(path, &homes)?;
@@ -73,10 +80,32 @@ impl Places {
             folder,
             git,
             temp,
+            covered,
             reads,
             logins,
         })
     }
+
+    /// Makes the covered folders that are missing. Those above have to be there
+    /// before the sandbox is set up.
+    pub fn make_covered(&self) -> io::Result<()> {
+        self.covered.iter().try_for_each(fs::create_dir_all)
+    }
+
+    /// All folders between the work folder and the covered ones, each before
+    /// those that are in it.
+    pub fn above_covered(&self) -> BTreeSet<&Path> {
+        let is_inside = |path: &&Path| *path != self.folder;
+        let above = |path| Path::ancestors(path).skip(1).take_while(is_inside);
+        self.covered.iter().flat_map(|path| above(path)).collect()
+    }
+}
+
+/// The others are hidden with them, and there would be no place to cover.
+fn outermost(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    paths.sort();
+    paths.dedup_by(|inner, outer| inner.starts_with(outer));
+    paths
 }
 
 fn home(path: &str) -> Result<PathBuf, String> {
@@ -105,6 +134,29 @@ fn check_place_for_git(folder: &Path, has_own: bool) -> Result<(), String> {
         Err(_) if has_own => Err(none),
         Err(_) => Ok(()),
     }
+}
+
+/// A place in the folder that nothing leads away from.
+fn cover(path: &Path, folder: &Path) -> Result<PathBuf, String> {
+    let path = plain(path)?;
+    let name = path.display();
+    let inside = path.strip_prefix(folder);
+    let first = inside.ok().and_then(|inside| inside.components().next());
+    if first.is_none_or(|first| first.as_os_str() == ".git") {
+        return Err(format!("{name} can't be covered."));
+    }
+    for part in path.ancestors().take_while(|part| *part != folder) {
+        match part.symlink_metadata() {
+            Ok(data) if data.is_dir() => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Ok(_) => return Err(format!("{} is no folder.", part.display())),
+            Err(error) => {
+                let part = part.display();
+                return Err(format!("{part} can't be read: {}.", error.kind()));
+            }
+        }
+    }
+    Ok(path)
 }
 
 /// A full path without `..`, which could lead anywhere after a link.
