@@ -1,0 +1,283 @@
+//! A program and its children, which end as a whole, even if this process is
+//! killed.
+//!
+//! The program leads a session of its own, so it has no terminal. A child that
+//! leaves its group is found as well, but only on Linux, and only if it kept
+//! our mark in its environment or its parents still run. If this process is
+//! killed, the guard does the same, but only knows the mark. It ends the group
+//! if one of it has the mark. Where nobody can see that, as on macOS, it trusts
+//! the number that the program has written into our private folder.
+
+use std::io;
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
+
+use process_wrap::tokio::{ChildWrapper, CommandWrap, ProcessSession};
+use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
+use tokio::process::{Child, Command};
+use tokio::task::spawn_blocking;
+use tokio::time::{sleep, timeout};
+
+use super::Limits;
+use super::family::Family;
+use super::folder::RunFolder;
+
+/// Waits until its input closes. That happens when this process ends, however
+/// it ends. Moving the folder decides a race: a program that has not written
+/// its number yet can't start any more. What it has begun to write follows soon.
+const GUARD: &str = r#"trap '' INT TERM HUP
+read -r _
+mark=$1
+shift
+folder=$1
+mv -- "$1" "$1.old" && folder=$1.old
+shift
+tries=0
+while [ -e "$folder/pid" ] && [ ! -s "$folder/pid" ] && [ "$tries" -lt 100 ]; do
+    sleep 0.01
+    tries=$((tries + 1))
+done
+# Others could have this number by now, and 0 and 1 stand for many groups.
+id=$(cat "$folder/pid")
+case $id in 0* | 1 | *[!0-9]*) id= ;; esac
+[ -e /proc/self/environ ] || [ -z "$id" ] || kill -s KILL -- "-$id"
+group_of() {
+    stat=$(cat "/proc/$1/stat")
+    # The name before it may contain anything.
+    set -- ${stat##*) }
+    echo "$3"
+}
+# A line in the value of another variable is no match, so the ends of lines go.
+mark=$(printf %s "$mark" | tr '\n' '\1')
+for try in 1 2 3; do
+    for file in $(grep -lF -- "$mark" /proc/[0-9]*/environ); do
+        tr '\n\0' '\1\n' <"$file" | grep -Fxq -- "$mark" || continue
+        one=${file#/proc/}
+        one=${one%/environ}
+        [ -n "$id" ] && [ "$(group_of "$one")" = "$id" ] && kill -s KILL -- "-$id"
+        kill -s KILL "$one"
+    done
+done
+rm -rf -- "$folder" "$@" || { sleep 1; rm -rf -- "$folder" "$@"; }"#;
+/// Tells the guard its number, then becomes the program.
+const START: &str = r#"echo "$$" >"$1" || exit 126
+shift
+exec "$@""#;
+/// How long a killed process may take to disappear.
+const LAST_WAIT: Duration = Duration::from_secs(2);
+const PAUSE: Duration = Duration::from_millis(10);
+/// How many pauses to wait before the next search for processes.
+const PAUSES: usize = 10;
+
+pub(super) struct Group {
+    guard: Child,
+    pub child: Box<dyn ChildWrapper>,
+    id: Pid,
+    family: Family,
+    is_over: bool,
+}
+
+impl Group {
+    /// Starts `file` with what `prepare` adds, in the folder of this run.
+    pub fn start(
+        folder: &RunFolder,
+        file: &Path,
+        prepare: impl FnOnce(&mut Command),
+    ) -> io::Result<Self> {
+        let guard = guard(folder)?;
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", START, "sh"]).arg(folder.pid_file());
+        command.arg(file).current_dir(folder.work());
+        prepare(&mut command);
+        command
+            .env(Family::VARIABLE, folder.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut command = CommandWrap::from(command);
+        // What it wraps waits for the group in a way we don't need.
+        let child = command.wrap(ProcessSession).spawn()?.into_inner();
+        let id = child.id().and_then(|id| i32::try_from(id).ok());
+        let id = id.and_then(Pid::from_raw);
+        let id = id.ok_or_else(|| io::Error::other("the program has no id"))?;
+        Ok(Self {
+            guard,
+            child,
+            id,
+            family: Family::new(id, folder.path()),
+            is_over: false,
+        })
+    }
+
+    /// Ends everything at once.
+    pub async fn kill(&mut self) {
+        // First those that would be harder to find without their parents.
+        self.look().await;
+        self.kill_known();
+    }
+
+    fn kill_known(&self) {
+        self.signal(Signal::KILL);
+        self.family.kill();
+    }
+
+    async fn look(&mut self) {
+        let mut family = self.family.clone();
+        let looking = spawn_blocking(move || {
+            family.look();
+            family
+        });
+        match looking.await {
+            Ok(family) => self.family = family,
+            Err(_) => tracing::warn!("could not look for the processes of an AI program"),
+        }
+    }
+
+    /// It only fails if everything has ended already. As long as anything of
+    /// the group is there, its number can't belong to another one.
+    fn signal(&self, signal: Signal) {
+        let _ = kill_process_group(self.id, signal);
+    }
+
+    /// Gives the program the time to end by itself.
+    pub async fn ask_to_end(&mut self, limits: &Limits) {
+        let steps = [
+            (Signal::INT, limits.interrupt),
+            (Signal::TERM, limits.terminate),
+        ];
+        for (signal, patience) in steps {
+            // Later, its children may have lost their parents.
+            self.look().await;
+            self.signal(signal);
+            if timeout(patience, self.child.wait()).await.is_ok() {
+                return;
+            }
+        }
+    }
+
+    /// Ends what is left, and waits until it is gone.
+    pub async fn end(&mut self) {
+        let ending = async {
+            loop {
+                self.kill().await;
+                // A search that finds nothing is the last one.
+                if self.is_gone() {
+                    break;
+                }
+                let _ = self.child.wait().await;
+                for _ in 0..PAUSES {
+                    sleep(PAUSE).await;
+                    if self.is_gone() {
+                        break;
+                    }
+                }
+            }
+        };
+        if timeout(LAST_WAIT, ending).await.is_err() {
+            tracing::warn!("a stopped AI program has not ended yet");
+        }
+        self.is_over = true;
+        let _ = self.guard.kill().await;
+    }
+
+    fn is_gone(&self) -> bool {
+        test_kill_process_group(self.id).is_err() && self.family.is_gone()
+    }
+}
+
+/// For a run that is given up in the middle. There is no time for a search
+/// here, but the guard does one.
+impl Drop for Group {
+    fn drop(&mut self) {
+        if !self.is_over {
+            self.kill_known();
+        }
+    }
+}
+
+/// It writes nothing, so its output can hold the lock of the run: the next run
+/// waits until the guard is done.
+fn guard(folder: &RunFolder) -> io::Result<Child> {
+    let lock = folder.lock()?.map_or_else(Stdio::null, Stdio::from);
+    Command::new("/bin/sh")
+        .args(["-c", GUARD, "sh"])
+        .arg(Family::mark(folder.path()))
+        .arg(folder.path())
+        .args(folder.traces())
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("LC_ALL", "C")
+        .current_dir("/")
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .stdout(lock)
+        .stderr(Stdio::null())
+        .spawn()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    use super::*;
+
+    /// Runs the guard with a `kill` that only writes down what it would do. A
+    /// real one could end everything of this user if a safeguard is missing.
+    fn killed(number: &str, mark: &str) -> Vec<String> {
+        let parent = tempfile::tempdir().expect("temp dir");
+        let (run, log) = (parent.path().join("run"), parent.path().join("log"));
+        fs::create_dir(&run).expect("create");
+        fs::write(run.join("pid"), format!("{number}\n")).expect("write");
+        fs::write(&log, "").expect("write");
+        let script = format!("kill() {{ echo \"$*\" >>'{}'; }}\n{GUARD}", log.display());
+        let status = Command::new("/bin/sh")
+            .args(["-c", &script, "sh", mark])
+            .arg(&run)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        assert!(status.expect("should run").success());
+        let log = fs::read_to_string(log).expect("read");
+        log.lines().map(String::from).collect()
+    }
+
+    #[test]
+    fn the_guard_only_ends_a_group_with_our_mark() {
+        let folder = tempfile::tempdir().expect("temp dir");
+        let mark = Family::mark(folder.path()).into_string().expect("text");
+        let mut other = Command::new("sleep");
+        let other = other.arg("1000").process_group(0);
+        let mut other = other.spawn().expect("should start");
+        let mut ours = Command::new("sleep");
+        let ours = ours.arg("1000").process_group(0);
+        let ours = ours.env(Family::VARIABLE, folder.path());
+        let mut ours = ours.spawn().expect("should start");
+        let (id, group) = (ours.id().to_string(), format!("-s KILL -- -{}", ours.id()));
+
+        let wrong = [
+            &other.id().to_string(),
+            "1",
+            "0",
+            "-1",
+            "01",
+            "x",
+            "1 1",
+            "",
+        ];
+        let wrong = wrong.map(|number| killed(number, &mark));
+        let right = killed(&id, &mark);
+
+        for child in [&mut other, &mut ours] {
+            child.kill().expect("should kill");
+            child.wait().expect("should end");
+        }
+        for log in wrong {
+            let is_single = |line: &String| *line == format!("-s KILL {id}");
+            assert!(!log.is_empty() && log.iter().all(is_single), "{log:?}");
+        }
+        assert!(right.contains(&group), "{right:?}");
+    }
+}
