@@ -5,7 +5,7 @@ use super::*;
 use crate::domain::{Choice, Person};
 use crate::engine::call::Call;
 
-const REQUEST: u64 = 7;
+pub const REQUEST: u64 = 7;
 
 fn ways() -> Vec<Choice> {
     vec![Choice {
@@ -15,7 +15,7 @@ fn ways() -> Vec<Choice> {
 }
 
 /// The move that the user wants, or its answer.
-fn finish(via: Option<&str>) -> Action {
+pub fn finish(via: Option<&str>) -> Action {
     Action::MoveStory {
         key: key("PAY-142"),
         to: status("Done").id,
@@ -24,19 +24,19 @@ fn finish(via: Option<&str>) -> Action {
     }
 }
 
-fn undo_via(via: &str) -> Action {
+pub fn undo_via(via: &str) -> Action {
     Action::Undo {
         via: Some(via.into()),
         fields: Vec::new(),
     }
 }
 
-async fn ask(t: &Setup, action: Action, confirmed: bool) -> ActionOutcome {
+pub async fn ask(t: &Setup, action: Action, confirmed: bool) -> ActionOutcome {
     t.engine.act(t.me, REQUEST, action, confirmed).await
 }
 
 /// Jira wants to know the way for this action.
-async fn choosing(t: &Setup, action: Action, confirmed: bool) {
+pub async fn choosing(t: &Setup, action: Action, confirmed: bool) {
     t.fake.on_change(failing(PortError::Choose(ways())));
     let outcome = ask(t, action, confirmed).await;
     assert!(
@@ -73,7 +73,7 @@ fn whose(name: &str) -> ActionOutcome {
     asks(&format!("PAY-142 is {name}'s story. Move it anyway?"))
 }
 
-fn last_via(t: &Setup) -> Option<String> {
+pub fn last_via(t: &Setup) -> Option<String> {
     match t.fake.sent().last() {
         Some(Call::Move(change)) => change.via.clone(),
         other => panic!("{other:?}"),

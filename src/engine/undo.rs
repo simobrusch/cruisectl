@@ -1,7 +1,7 @@
 //! The way back from a change.
 
 use super::board::{Step, Target, find, followers};
-use super::text::{OLD_PLACES, OTHER_PLACE, missing, moved_by_someone, sprint_name};
+use super::text::{OLD_PLACES, missing, moved_between};
 use crate::domain::{Spot, Status, StatusId, Story, StoryKey, ranked};
 use crate::ports::JiraData;
 
@@ -201,12 +201,8 @@ fn rank_back(old: &Place, ours: &Spot, board: &JiraData) -> Result<(String, Vec<
     if let Some(now) = &now
         && !ours.is_same_place(now)
     {
-        let name = if ours.sprint == now.sprint {
-            OTHER_PLACE.into()
-        } else {
-            sprint_name(now.sprint, &board.sprints)
-        };
-        return Err(moved_by_someone(&old.key, &name));
+        let [was, now] = [ours, now].map(|spot| spot.name(&board.list_name(spot.sprint)));
+        return Err(moved_between(&old.key, &was, &now));
     }
     let step = old.rank(&board.stories);
     Ok((rank_place(&step), vec![step]))
@@ -223,6 +219,22 @@ pub fn rank_place(step: &Step) -> String {
     }
 }
 
+/// Where each story is when its turn to be ranked comes.
+pub fn places_to_leave<'a>(
+    steps: impl IntoIterator<Item = &'a Step>,
+    stories: &[Story],
+) -> Vec<(StoryKey, Spot)> {
+    let mut stories = stories.to_vec();
+    let mut places = Vec::new();
+    for step in steps {
+        if let Step::Rank { key, .. } = step {
+            places.extend(Spot::of(&stories, key).map(|spot| (key.clone(), spot)));
+        }
+        step.apply(&mut stories);
+    }
+    places
+}
+
 /// `ours` is the sprint that the change put the stories into.
 fn sprint_back(
     places: &[Place],
@@ -234,18 +246,19 @@ fn sprint_back(
         .filter_map(|place| find(&board.stories, &place.key))
         .find(|story| story.sprint != ours);
     if let Some(story) = moved {
-        let name = sprint_name(story.sprint, &board.sprints);
-        return Err(moved_by_someone(&story.key, &name));
+        let [was, now] = [ours, story.sprint].map(|sprint| board.list_name(sprint));
+        return Err(moved_between(&story.key, &was, &now));
     }
     let groups: Vec<&[Place]> = places.chunk_by(|a, b| a.sprint == b.sprint).collect();
     let place = match groups.as_slice() {
-        [group] => format!("to {}", sprint_name(group[0].sprint, &board.sprints)),
+        [group] => format!("to {}", board.list_name(group[0].sprint)),
         _ => format!("to {OLD_PLACES}"),
     };
     Ok((place, groups_back(&groups, &board.stories)))
 }
 
 /// Jira puts stories at the end of a sprint, so each one is ranked afterwards.
+/// First all go back to their lists, since a rank can fail.
 fn groups_back(groups: &[&[Place]], stories: &[Story]) -> Vec<Step> {
     let mut stories = stories.to_vec();
     let mut steps = Vec::new();
@@ -254,6 +267,8 @@ fn groups_back(groups: &[&[Place]], stories: &[Story]) -> Vec<Step> {
         let sprint = Step::sprint(&stories, keys, group[0].sprint);
         sprint.apply(&mut stories);
         steps.push(sprint);
+    }
+    for group in groups {
         // The last one first: it can mark the place of those before it.
         for place in group.iter().rev() {
             let rank = place.rank(&stories);

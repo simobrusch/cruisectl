@@ -1,6 +1,7 @@
 //! What the tests of the engine share: an engine on made-up data.
 
 mod actions;
+mod answers;
 mod crossing;
 mod dropped;
 mod fake;
@@ -13,6 +14,7 @@ mod login;
 mod long_log;
 mod missing;
 mod news;
+mod not_yet;
 mod noted;
 mod noted_anyway;
 mod old_stories;

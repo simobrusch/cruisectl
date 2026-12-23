@@ -49,7 +49,7 @@ pub struct FieldAnswer {
 /// One of several ways to make a change, or of the values of a field.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Choice {
-    /// Jira's ID of it, to send back.
+    /// How the service calls it, to send back as it is.
     pub via: String,
     pub label: String,
 }

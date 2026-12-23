@@ -9,7 +9,9 @@ use rusqlite::Connection;
 use super::fake::{Reply, after, failing};
 use super::*;
 use crate::domain::{LogEntry, Stage, StoryDetails};
-use crate::ports::{Ask, Fetched, Jira, PortError, Ports, RankMove, Refusal, SprintMove};
+use crate::ports::{
+    Ask, Fetched, Jira, PortError, Ports, RankMove, Refusal, SprintMove, Unplanned,
+};
 
 pub const UNKNOWN: &str = "cruisectl ended before it could save the result, so it's unclear whether \
     this worked. After the next sync, the board shows what Jira says.";
@@ -85,7 +87,7 @@ impl Jira for Witness {
         self.fake.rank(change).await
     }
 
-    async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, PortError> {
+    async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, Unplanned> {
         self.look();
         self.fake.set_sprint(change).await
     }

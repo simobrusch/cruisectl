@@ -11,7 +11,9 @@ use super::login::other_site;
 use super::*;
 use crate::domain::StoryDetails;
 use crate::domain::samples::account;
-use crate::ports::{AccountNow, Ask, Current, Fetched, Jira, Ports, RankMove, Refusal, SprintMove};
+use crate::ports::{
+    AccountNow, Ask, Current, Fetched, Jira, Ports, RankMove, Refusal, SprintMove, Unplanned,
+};
 
 /// During its first fetch the user logs in or out. Then it wants a pause.
 struct Crossing {
@@ -50,8 +52,8 @@ impl Jira for Crossing {
         Err(PortError::Offline)
     }
 
-    async fn set_sprint(&self, _: &SprintMove) -> Result<Vec<Refusal>, PortError> {
-        Err(PortError::Offline)
+    async fn set_sprint(&self, _: &SprintMove) -> Result<Vec<Refusal>, Unplanned> {
+        Err(PortError::Offline.into())
     }
 
     fn current(&self) -> Current {

@@ -38,7 +38,7 @@ async fn changed_story_keeps_theirs() {
 
     let outcome = t.act(move_to("PAY-142", "In Review")).await;
 
-    let text = "PAY-142 is now in Done. Someone else moved it.";
+    let text = "PAY-142 was in In Progress and is now in Done. Someone else moved it.";
     assert_eq!(outcome, failed(text));
     assert_eq!(t.column("PAY-142"), "Done");
 }
@@ -52,7 +52,8 @@ async fn a_changed_rank_loads_the_new_place() {
 
     let outcome = t.act(rank("PAY-160", None)).await;
 
-    let text = "PAY-160 is now in To Do. Someone else moved it.";
+    let text = "PAY-160 was in the backlog (before PAY-161) and is now in To Do. \
+                Someone else moved it.";
     assert_eq!(outcome, failed(text));
     assert_eq!(t.ranked(None), ["PAY-161", "PAY-160"]);
 }

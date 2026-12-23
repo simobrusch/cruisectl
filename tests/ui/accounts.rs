@@ -1,7 +1,7 @@
 //! What goes away when another Jira account counts.
 
 use cruisectl::domain::*;
-use cruisectl::protocol::ActionOutcome;
+use cruisectl::protocol::{ActionOutcome, ToEngine};
 use cruisectl::ui::app::Effect;
 
 use super::backlog::backlog;
@@ -155,4 +155,30 @@ fn a_page_opens_on_the_site_of_the_data() {
 
     let page = "https://other.example/browse/PAY-142";
     assert_eq!(ui.keys("o"), [Effect::Browse(page.into())]);
+}
+
+/// The engine may have another one by the time it gets the action.
+#[test]
+fn every_action_says_for_which_account_it_is() {
+    let mut ui = Ui::probes();
+    show(&mut ui, of("shop.example"));
+
+    let mut sent = ui.keys("L");
+    ui.app.on_message(needs(1, vec![field("Reason", &[])]));
+    ui.keys("Too slow");
+    ui.text();
+    sent.extend(ui.key(ENTER));
+    ui.keys("L");
+    ui.app.on_message(ways(2, &["Done", "Won't do"]));
+    ui.text();
+    sent.extend(ui.keys("1"));
+
+    let accounts: Vec<_> = sent
+        .into_iter()
+        .map(|effect| match effect {
+            Effect::Send(ToEngine::Act { account, .. }) => account,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(accounts, vec![Some(account("shop.example")); 3]);
 }

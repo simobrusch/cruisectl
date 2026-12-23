@@ -89,7 +89,7 @@ async fn undo_after_someone_else_moved_the_story_is_refused() {
 
         let outcome = t.undo().await;
 
-        let text = "PAY-142 is now in In Review, so this can't be undone.";
+        let text = "PAY-142 was in Done and is now in In Review, so this can't be undone.";
         assert_eq!(outcome, failed(text));
         assert_eq!(t.column("PAY-142"), "In Review");
         assert_eq!(t.undo().await, failed(NOTHING_TO_UNDO));
@@ -109,9 +109,10 @@ async fn undo_keeps_the_rank_or_sprint_that_someone_else_chose() {
     let rank = t.undo().await;
     let sprint = t.undo().await;
 
-    let text = "PAY-151 is now in another place. Someone else moved it.";
+    let text = "PAY-151 was in Sprint 42 (before PAY-155) and is now in Sprint 42 (before PAY-160). \
+                Someone else moved it.";
     assert_eq!(rank, failed(text));
-    let text = "PAY-160 is now in Sprint 42. Someone else moved it.";
+    let text = "PAY-160 was in Sprint 43 and is now in Sprint 42. Someone else moved it.";
     assert_eq!(sprint, failed(text));
     assert_eq!(t.fake.changes().len(), sent);
 }

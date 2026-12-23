@@ -11,9 +11,9 @@ async fn ranking() -> (Setup, JoinHandle<ActionOutcome>) {
     (t, running)
 }
 
-fn theirs(place: &str) -> ActionOutcome {
+fn theirs(was: &str, place: &str) -> ActionOutcome {
     failed(&format!(
-        "PAY-155 is now in {place}. Someone else moved it."
+        "PAY-155 was in {was} and is now in {place}. Someone else moved it."
     ))
 }
 
@@ -28,7 +28,7 @@ async fn a_waiting_move_does_not_overwrite_the_move_of_a_colleague() {
 
     let outcomes = all(vec![first, second, builds_on]).await;
 
-    assert_eq!(outcomes[1], theirs("Done"));
+    assert_eq!(outcomes[1], theirs("To Do", "Done"));
     assert!(matches!(&outcomes[2], Failed(text) if text.contains("wasn't sent")));
     assert_eq!(t.fake.changes().len(), 1);
     assert_eq!(t.column("PAY-155"), "Done");
@@ -45,7 +45,7 @@ async fn another_press_does_not_hide_the_move_of_a_colleague() {
 
     let outcomes = all(vec![first, second, third]).await;
 
-    assert_eq!(outcomes[1..], [done(""), theirs("Done")]);
+    assert_eq!(outcomes[1..], [done(""), theirs("To Do", "Done")]);
     assert_eq!(t.fake.changes().len(), 1);
     assert_eq!(t.column("PAY-155"), "Done");
 }
@@ -62,7 +62,10 @@ async fn a_waiting_sprint_change_does_not_overwrite_that_of_a_colleague() {
 
     let outcomes = all(vec![first, second, third]).await;
 
-    assert_eq!(outcomes[1..], [done(""), theirs("the backlog")]);
+    assert_eq!(
+        outcomes[1..],
+        [done(""), theirs("Sprint 42", "the backlog")]
+    );
     assert_eq!(t.fake.changes().len(), 1);
     t.assert_order_as_in_jira("at the end").await;
 }
@@ -101,7 +104,7 @@ async fn a_waiting_rank_does_not_follow_the_story_into_another_list() {
 
     let outcomes = all(vec![first, second]).await;
 
-    assert_eq!(outcomes[1], theirs("Sprint 43"));
+    assert_eq!(outcomes[1], theirs("Sprint 42", "Sprint 43"));
     assert_eq!(t.fake.changes().len(), 1);
     t.assert_order_as_in_jira("at the end").await;
 }

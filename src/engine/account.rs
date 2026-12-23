@@ -12,10 +12,10 @@ use super::log::Hidden;
 use crate::cli::Service;
 use crate::config::{Config, JiraConfig, explain};
 use crate::domain::{JiraAccount, Status, StoryDetails, StoryKey};
-use crate::jira::{JiraCloud, Web, connect_over, secret_forms};
+use crate::jira::{JiraCloud, Limit, Memory, Web, Writer, connect_over, secret_forms};
 use crate::ports::{
     AccountNow, Ask, Current, Fetched, Jira, LoginProblem, PortError, RankMove, Refusal,
-    SprintMove, StatusMove,
+    SprintMove, StatusMove, Unplanned,
 };
 use crate::secrets::jira::{JiraToken, token_for};
 use crate::secrets::{Reading, Secret, SecretStore, or_variable};
@@ -72,7 +72,8 @@ pub struct Account {
 impl Account {
     pub fn new(access: Access) -> Self {
         let access = Arc::new(access);
-        let login = StdMutex::new(Login::new(&access));
+        let settings = access.settings();
+        let login = StdMutex::new(Login::new(&access, settings, Arc::default()));
         Self { access, login }
     }
 
@@ -104,24 +105,44 @@ struct Login {
     reading: StdMutex<Option<Arc<Reading>>>,
     /// Whether the keyring has a token, but for another account.
     is_foreign: AtomicBool,
+    /// Shared with the logins of the same account.
+    memory: Arc<Memory>,
     /// The connection, or why Jira doesn't take this login.
     jira: Mutex<Option<Result<Arc<JiraCloud>, PortError>>>,
 }
 
 impl Login {
-    fn new(access: &Arc<Access>) -> Arc<Self> {
+    fn new(access: &Arc<Access>, settings: Settings, memory: Arc<Memory>) -> Arc<Self> {
         Arc::new(Self {
-            settings: access.settings(),
+            settings,
             access: access.clone(),
             reading: StdMutex::default(),
             is_foreign: AtomicBool::default(),
+            memory,
             jira: Mutex::default(),
         })
+    }
+
+    /// A new one, which asks the keyring again.
+    fn next(&self) -> Arc<Self> {
+        let settings = self.access.settings();
+        let memory = self.memory_for(&settings);
+        Self::new(&self.access, settings, memory)
+    }
+
+    /// What the last login knew, unless the account is another one.
+    fn memory_for(&self, settings: &Settings) -> Arc<Memory> {
+        if self.settings.is_ok() && *settings == self.settings {
+            self.memory.clone()
+        } else {
+            Arc::default()
+        }
     }
 
     /// The same for other settings. The keyring isn't asked a second time.
     fn with(&self, settings: Settings) -> Arc<Self> {
         Arc::new(Self {
+            memory: self.memory_for(&settings),
             settings,
             access: self.access.clone(),
             reading: StdMutex::new(self.reading().clone()),
@@ -164,29 +185,41 @@ impl Login {
         }
     }
 
-    /// Does something with Jira. A login that Jira no longer takes is not used
-    /// again, since too many wrong ones block the account.
-    async fn work<T>(
+    /// Reads something from Jira.
+    async fn read<T>(
         &self,
-        work: impl AsyncFnOnce(&JiraCloud) -> Result<T, PortError>,
+        read: impl AsyncFnOnce(&JiraCloud) -> Result<T, PortError>,
     ) -> Result<T, PortError> {
-        let result = self.try_to(work).await;
-        // Whoever shows it doesn't know the profile.
-        result.map_err(|error| error.in_profile(&self.access.flags))
+        let result = match self.connected().await {
+            Ok(jira) => read(&jira).await,
+            Err(error) => Err(error),
+        };
+        self.noted(result).await
     }
 
-    async fn try_to<T>(
+    /// Changes something in Jira. Its time includes that to connect.
+    async fn change<T>(
         &self,
-        work: impl AsyncFnOnce(&JiraCloud) -> Result<T, PortError>,
+        change: impl AsyncFnOnce(Writer<'_>) -> Result<T, PortError>,
     ) -> Result<T, PortError> {
-        let jira = self.connected().await?;
-        let result = work(&jira).await;
+        let limit = Limit::start();
+        let result = match limit.prepare(self.connected()).await {
+            Ok(jira) => change(jira.writer(limit)).await,
+            Err(error) => Err(error),
+        };
+        self.noted(result).await
+    }
+
+    /// A login that Jira no longer takes is not used again, since too many wrong
+    /// ones block the account.
+    async fn noted<T>(&self, result: Result<T, PortError>) -> Result<T, PortError> {
         if let Err(PortError::Login(problem @ (LoginProblem::Rejected | LoginProblem::Blocked))) =
             &result
         {
             *self.jira.lock().await = Some(Err(PortError::Login(problem.clone())));
         }
-        result
+        // Whoever shows it doesn't know the profile.
+        result.map_err(|error| error.in_profile(&self.access.flags))
     }
 
     async fn connected(&self) -> Result<Arc<JiraCloud>, PortError> {
@@ -210,7 +243,13 @@ impl Login {
         let (client, me) = connect_over(web, &jira.site, &jira.email, &token).await?;
         self.reading().take();
         tracing::info!("connected to Jira");
-        Ok(JiraCloud::new(client, &jira.site, me, *board))
+        Ok(JiraCloud::new(
+            client,
+            &jira.site,
+            me,
+            *board,
+            self.memory.clone(),
+        ))
     }
 
     async fn token(&self, jira: &JiraConfig) -> Result<Secret, PortError> {
@@ -227,7 +266,10 @@ impl Login {
                     "{FOREIGN} Run: cruisectl login jira{flags}"
                 )))
             }
-            Ok(JiraToken::Missing) => Err(self.access.not_connected("login jira")),
+            Ok(JiraToken::Missing) => {
+                self.memory.keep_for(None);
+                Err(self.access.not_connected("login jira"))
+            }
             Err(error) => Err(not_connected(or_variable(error, Service::Jira))),
         }
     }
@@ -236,23 +278,33 @@ impl Login {
 #[async_trait]
 impl Jira for Login {
     async fn fetch(&self, ask: &Ask) -> Result<Fetched, PortError> {
-        self.work(async |jira| jira.fetch(ask).await).await
+        self.read(async |jira| jira.fetch(ask).await).await
     }
 
     async fn details(&self, key: &StoryKey, known: Option<u64>) -> Result<StoryDetails, PortError> {
-        self.work(async |jira| jira.details(key, known).await).await
+        self.read(async |jira| jira.details(key, known).await).await
     }
 
     async fn move_story(&self, change: &StatusMove) -> Result<Status, PortError> {
-        self.work(async |jira| jira.move_story(change).await).await
+        self.change(async |jira| jira.move_story(change).await)
+            .await
     }
 
     async fn rank(&self, change: &RankMove) -> Result<(), PortError> {
-        self.work(async |jira| jira.rank(change).await).await
+        self.change(async |jira| jira.rank(change).await).await
     }
 
-    async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, PortError> {
-        self.work(async |jira| jira.set_sprint(change).await).await
+    async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, Unplanned> {
+        let mut refused = Vec::new();
+        let plan = async |jira: Writer<'_>| {
+            let result = jira.set_sprint(change).await;
+            result.map_err(|failed| {
+                refused = failed.refused;
+                failed.error
+            })
+        };
+        let result = Box::pin(self.change(plan)).await;
+        result.map_err(|error| Unplanned { error, refused })
     }
 }
 
@@ -274,7 +326,7 @@ impl Jira for Account {
         self.login_now().rank(change).await
     }
 
-    async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, PortError> {
+    async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, Unplanned> {
         self.login_now().set_sprint(change).await
     }
 
@@ -287,7 +339,8 @@ impl Jira for Account {
     }
 
     fn login_changed(&self) {
-        *self.login() = Login::new(&self.access);
+        let mut login = self.login();
+        *login = login.next();
     }
 
     /// A login that works stays, and a keyring that hasn't answered yet isn't
@@ -295,7 +348,7 @@ impl Jira for Account {
     fn try_login_again(&self) {
         let mut login = self.login();
         if login.has_failed() {
-            *login = Login::new(&self.access);
+            *login = login.next();
         }
     }
 }

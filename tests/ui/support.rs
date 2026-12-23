@@ -56,6 +56,7 @@ pub fn snapshot() -> Snapshot {
         runs: github.runs,
         sessions: wait(ports.agents.sessions()).expect("demo agents answer"),
         pending: Vec::new(),
+        putting_back: Vec::new(),
         log: Vec::new(),
         synced_at: Some(now() - SignedDuration::from_secs(20)),
         problems: Vec::new(),
@@ -114,6 +115,7 @@ pub fn status(name: &str) -> Status {
 pub fn act(id: u64, action: Action, confirmed: bool) -> Effect {
     Effect::Send(ToEngine::Act {
         id,
+        account: None,
         action,
         confirmed,
     })

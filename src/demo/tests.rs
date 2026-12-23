@@ -47,6 +47,7 @@ async fn snapshot(ports: &Ports) -> Snapshot {
         runs: github.runs,
         sessions: ports.agents.sessions().await.expect("demo agents answer"),
         pending: Vec::new(),
+        putting_back: Vec::new(),
         log: Vec::new(),
         synced_at: None,
         problems: Vec::new(),

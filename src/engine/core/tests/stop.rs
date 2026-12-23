@@ -122,11 +122,11 @@ async fn steps_after_one_that_jira_took_are_not_done() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_refusal_keeps_its_reason() {
+async fn an_unknown_error_keeps_its_reason() {
     let t = synced_engine().await;
     t.fake.on_change(Reply {
         takes: 1,
-        error: Some(PortError::Refused("PAY-161 is locked.".into())),
+        error: Some(PortError::Other("Jira is confused.".into())),
         ..after(5)
     });
     let two = set_sprint(&["PAY-160", "PAY-161"], Some(43));
@@ -134,7 +134,7 @@ async fn a_refusal_keeps_its_reason() {
 
     let outcome = stopped_during_the_check(&t, task).await;
 
-    let text = "PAY-160, PAY-161: PAY-161 is locked. Some stories may have moved. Sync to check.";
+    let text = "PAY-160, PAY-161: Jira is confused. Some stories may have moved. Sync to check.";
     assert_eq!(outcome, failed(text));
 }
 

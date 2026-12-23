@@ -1,17 +1,61 @@
 //! Which change an undo takes back, and the checks before it starts.
 
 use std::collections::VecDeque;
+use std::time::Duration;
 
+use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
 use super::board::Step;
 use super::change::{Asked, Change, Plan, Progress, Refusal};
+use super::core::Engine;
+use super::failure::Failure;
 use super::questions::nothing_to_undo;
 use super::state::State;
 use super::text::{self, Label};
 use super::undo::Undo;
 use super::wish::overlap;
 use crate::domain::{Action, StoryKey};
+use crate::ports::PortError;
+
+/// How long a half done undo waits in all until Jira's lists agree.
+const PATIENCE: Duration = Duration::from_secs(10);
+/// Every try reads the lists.
+const PAUSE: Duration = Duration::from_secs(2);
+
+/// Until when an undo tries again. It counts from the first time that it had to.
+#[derive(Default)]
+pub struct Patience(Option<Instant>);
+
+impl Patience {
+    fn allows_another_try(&mut self) -> bool {
+        let next = Instant::now() + PAUSE;
+        next <= *self.0.get_or_insert_with(|| Instant::now() + PATIENCE)
+    }
+}
+
+impl Engine {
+    /// Waits for a moment if the rest of an undo may have failed only because
+    /// Jira's lists don't agree yet. An old list can also look like a change of
+    /// someone else. Returns `false` if there is no use in another try.
+    pub(super) async fn waited_for_lists(
+        &self,
+        id: u64,
+        failure: &Failure,
+        patience: &mut Patience,
+    ) -> bool {
+        let is_early = matches!(
+            failure,
+            Failure::Port(PortError::NotYet(_) | PortError::Changed { .. })
+        );
+        if !is_early || !self.lock().is_half_undone(id) || !patience.allows_another_try() {
+            return false;
+        }
+        self.change(|state| state.put_back_later(id));
+        sleep(PAUSE).await;
+        true
+    }
+}
 
 impl State {
     /// Undoes the latest change of the client, also one that is not finished.
@@ -69,6 +113,28 @@ impl State {
         Err(Refusal::No(Label::refused_undo(&keys), why))
     }
 
+    /// The stories of each undo that has to wait until Jira's lists agree.
+    pub fn putting_back(&self) -> Vec<StoryKey> {
+        let waiting = self.changes.iter().filter(|change| change.waits_for_lists);
+        waiting.flat_map(|change| change.keys.clone()).collect()
+    }
+
+    fn is_half_undone(&self, id: u64) -> bool {
+        let change = self.changes.iter().find(|change| change.id == id);
+        change.is_some_and(|change| {
+            let is_rank = matches!(change.steps.front(), Some(Step::Rank { .. }));
+            is_rank && change.undoes.is_some() && !change.done.is_empty()
+        })
+    }
+
+    /// Jira surely didn't make the next step, which is sent once more later.
+    fn put_back_later(&mut self, id: u64) {
+        if let Some(change) = self.changes.iter_mut().find(|change| change.id == id) {
+            change.progress = Progress::NotSent;
+            change.waits_for_lists = true;
+        }
+    }
+
     /// Drops what was not sent, and takes back what is on its way.
     fn undo_unfinished(&mut self, asked: Asked, keys: &[StoryKey]) -> Plan {
         let running = self.running_of(asked.client, keys).cloned();
@@ -120,7 +186,9 @@ impl State {
             progress: Progress::NotSent,
             back: None,
             sent_from: None,
+            expected: Vec::new(),
             refused: Vec::new(),
+            waits_for_lists: false,
             undoes: Some(undo.id),
         };
         self.admit_or_ask(change, asked, None, Some(undo))
@@ -155,7 +223,9 @@ fn waiting_undo(asked: Asked, undone: &Change) -> Change {
         progress: Progress::NotSent,
         back: None,
         sent_from: None,
+        expected: Vec::new(),
         refused: Vec::new(),
+        waits_for_lists: false,
         undoes: Some(undone.id),
     }
 }

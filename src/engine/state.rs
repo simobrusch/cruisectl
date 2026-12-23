@@ -204,6 +204,7 @@ impl State {
             runs: self.github.runs.clone(),
             sessions: self.sessions.clone(),
             pending: self.pending(),
+            putting_back: self.putting_back(),
             log: self.shown_log(),
             synced_at: self.synced_at,
             problems: self.trouble.lines(self.offline),
@@ -247,7 +248,10 @@ impl State {
     pub fn heard<T>(&mut self, answer: &Result<T, PortError>) {
         self.offline &= matches!(
             answer,
-            Err(PortError::Offline | PortError::NoAnswer(_) | PortError::NotConnected { .. })
+            Err(PortError::Offline
+                | PortError::NotSent(_)
+                | PortError::NoAnswer(_)
+                | PortError::NotConnected { .. })
         );
     }
 

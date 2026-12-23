@@ -5,15 +5,20 @@ use std::mem;
 use super::board::{Step, Target};
 use super::call::Reply;
 use super::change::{Change, Progress};
+use super::failure::Failure;
 use super::state::State;
+use super::text;
 use super::wish::Wish;
 use crate::domain::{Status, StoryKey};
-use crate::ports::Refusal;
+use crate::ports::{Refusal, Unplanned};
 
 impl Change {
     /// Jira picked the status of a moved story.
     fn pick(&mut self, picked: &Status) {
         if let Some(Step::Move { to, .. }) = self.steps.front_mut() {
+            if !to.statuses.contains(&picked.id) {
+                self.label.done = text::moved_on(&self.label.done, &picked.name);
+            }
             *to = Target::exactly(picked.clone());
         }
         let back = self.back.take();
@@ -49,6 +54,15 @@ pub fn follow(wishes: &mut [Wish], moved: &StoryKey, shown: &Status, picked: &St
 }
 
 impl State {
+    /// Jira did not make the next step, or perhaps. It surely refused these
+    /// stories, so whatever is found out later is not about them.
+    pub fn not_taken(&mut self, id: u64, failed: Unplanned) -> Failure {
+        if let Some(change) = self.changes.iter_mut().find(|change| change.id == id) {
+            change.leave_out(failed.refused);
+        }
+        Failure::Port(failed.error)
+    }
+
     /// Jira took the next step of the change, perhaps not for every story and
     /// with another status than the board showed. From here on the step is what
     /// Jira made of it. Returns `false` if it made nothing.

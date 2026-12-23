@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::Server;
 use super::details::{Asking, write_details};
 use super::fit::write_snapshot;
-use crate::domain::{Action, Snapshot};
+use crate::domain::{Action, JiraAccount, Snapshot};
 use crate::engine::sync::Feed;
 use crate::protocol::{FrameError, PROTOCOL, ToEngine, ToUi, read_frame, write_frame};
 
@@ -141,12 +141,14 @@ impl Server {
             match message {
                 Some(ToEngine::Act {
                     id,
+                    account,
                     action,
                     confirmed,
                 }) => {
                     let outcome = outcomes.clone().try_reserve_owned();
                     let outcome = outcome.map_err(|_| ConnectionError::TooSlow)?;
-                    self.act(client, id, action, confirmed, outcome).await;
+                    self.act((client, id, account), action, confirmed, outcome)
+                        .await;
                 }
                 Some(ToEngine::Details {
                     ask,
@@ -178,15 +180,15 @@ impl Server {
     /// The rest goes on even if the client leaves.
     async fn act(
         &self,
-        client: Uuid,
-        id: u64,
+        (client, id, account): (Uuid, u64, Option<JiraAccount>),
         action: Action,
         confirmed: bool,
         place: mpsc::OwnedPermit<ToUi>,
     ) {
         let engine = self.engine.clone();
         let mut acting = Box::pin(async move {
-            let outcome = engine.act(client, id, action, confirmed).await;
+            let act = engine.act_for(account.as_ref(), client, id, action, confirmed);
+            let outcome = act.await;
             place.send(ToUi::Outcome { id, outcome });
         });
         let begun = poll_fn(|context| Poll::Ready(acting.as_mut().poll(context))).await;

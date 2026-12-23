@@ -9,7 +9,7 @@ use super::*;
 use crate::domain::samples::account;
 use crate::domain::{JiraAccount, LogEntry, Stage, StoryDetails};
 use crate::ports::{
-    AccountNow, Ask, Current, Fetched, Jira, Part, Ports, RankMove, Refusal, SprintMove,
+    AccountNow, Ask, Current, Fetched, Jira, Part, Ports, RankMove, Refusal, SprintMove, Unplanned,
 };
 use crate::store::wipe_tests::files_hold;
 use jiff::{SignedDuration, Timestamp};
@@ -65,7 +65,7 @@ impl Jira for Switch {
         panic!("{NOT_PINNED}")
     }
 
-    async fn set_sprint(&self, _: &SprintMove) -> Result<Vec<Refusal>, PortError> {
+    async fn set_sprint(&self, _: &SprintMove) -> Result<Vec<Refusal>, Unplanned> {
         panic!("{NOT_PINNED}")
     }
 
@@ -425,4 +425,30 @@ async fn pauses_and_gaps_belong_to_the_old_account() {
     assert_eq!((meta.synced_at, meta.account), (None, Some(other_site())));
     engine.sync().await;
     assert_eq!(two.t.now().stories.len(), 14);
+}
+
+/// The same key can be of a story in both accounts. The user pressed it before
+/// the news of the other one came.
+#[tokio::test(start_paused = true)]
+async fn an_action_for_another_account_does_nothing() {
+    let two = Two::new().await;
+    let (engine, me) = (&two.t.engine, two.t.me);
+    let old = two.t.now().account.clone();
+    two.change();
+    engine.sync().await;
+    let shown = engine.subscribe().borrow().clone();
+    assert_ne!(shown.account, old);
+
+    for action in [move_to("PAY-142", "Done"), Action::undo()] {
+        let outcome = engine.act_for(old.as_ref(), me, 1, action, true).await;
+
+        assert_eq!(outcome, failed(NOT_SENT));
+    }
+
+    assert_eq!(two.other.changes(), [""; 0]);
+    assert_eq!(engine.subscribe().borrow().stories, shown.stories);
+    let action = move_to("PAY-142", "Done");
+    let new = shown.account.as_ref();
+    let outcome = engine.act_for(new, me, 2, action, true).await;
+    assert_eq!(outcome, done("Moved PAY-142 to Done."));
 }

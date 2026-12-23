@@ -158,6 +158,7 @@ fn a_change_right_before_quitting_is_not_lost() {
 
     link.on_effect(Effect::Send(ToEngine::Act {
         id: 1,
+        account: None,
         action: Action::move_story(StoryKey("PAY-155".into()), StatusId("in-progress".into())),
         confirmed: false,
     }));

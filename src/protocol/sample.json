@@ -1,9 +1,14 @@
 {
-  "protocol": 6,
+  "protocol": 7,
   "to_engine": [
     [
       {
         "Act": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
           "action": {
             "MoveStory": {
               "fields": [
@@ -23,6 +28,11 @@
       },
       {
         "Act": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
           "action": {
             "Rank": {
               "before": "PAY-2",
@@ -35,6 +45,11 @@
       },
       {
         "Act": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
           "action": {
             "SetSprint": {
               "keys": [
@@ -49,6 +64,11 @@
       },
       {
         "Act": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
           "action": {
             "Undo": {
               "fields": [],
@@ -61,6 +81,11 @@
       },
       {
         "Act": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
           "action": "SkipUndo",
           "confirmed": true,
           "id": 1
@@ -253,6 +278,9 @@
             "title": "Add card form",
             "updated": "1970-01-01T00:00:03Z"
           }
+        ],
+        "putting_back": [
+          "PAY-1"
         ],
         "revision": 3,
         "runs": [

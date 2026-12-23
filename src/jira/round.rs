@@ -10,6 +10,7 @@ use super::clock::Moment;
 use super::cloud::State;
 use super::cursor::{End, Listed, few_at_once};
 use super::lists::{Extent, List, Mode, Source, have_doubt, name};
+use super::own::Own;
 use super::reading::{Job, path, read};
 use super::stories::fields;
 use super::wire::ends_all;
@@ -197,10 +198,10 @@ impl<'a> Round<'a> {
         let rest = (0..modes.len()).filter(|at| modes[*at] != Mode::Full);
         self.pass(rest.map(|at| (at, Mode::Ids))).await?;
         self.read_unknown().await?;
-        self.find_lost().await?;
+        let is_sure = self.find_lost().await?;
         // While the first lists were read, a story may have moved past us.
         let is_first = self.state.answer.is_none();
-        if !is_first && self.failed_lists().is_empty() {
+        if is_sure && !is_first && self.failed_lists().is_empty() {
             self.state.ids = Some(self.now);
         }
         Ok(())
@@ -286,10 +287,15 @@ impl<'a> Round<'a> {
         board.estimate()
     }
 
-    pub fn finish(self, me: &Person) -> Fetched {
+    pub fn finish(self, me: &Person, own: &Own) -> Fetched {
         let failed = self.failed_lists();
         let problems = self.problems();
         let missing = self.missing();
+        let unread = missing.iter().filter_map(|part| match part {
+            Part::Stories(sprint) => Some(*sprint),
+            Part::Columns | Part::Sprints => None,
+        });
+        let unread: Vec<Option<u64>> = unread.collect();
         let State {
             board,
             sprints,
@@ -314,8 +320,8 @@ impl<'a> Round<'a> {
                 .map_or_else(BoardKind::default, |(x, _)| x.kind()),
             sprints: sprints.clone(),
             columns: board.iter().flat_map(|(x, _)| x.columns.clone()).collect(),
-            stories: known.stories(lists, is_fresh),
             denied: board.iter().flat_map(|(x, _)| x.denied.clone()).collect(),
+            stories: own.arrange_read(known.stories(lists, is_fresh), &unread, self.now),
         };
         let last = answer.replace(data.clone());
         // Without data, the engine takes the same parts for missing as before.

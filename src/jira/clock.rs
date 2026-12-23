@@ -7,7 +7,7 @@ use rustix::time::{ClockId, clock_gettime};
 /// Tells the time since some fixed moment.
 pub(super) type Clock = Box<dyn Fn() -> Duration + Send + Sync>;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Moment(Duration);
 
 impl Moment {

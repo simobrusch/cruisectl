@@ -12,17 +12,19 @@ use crate::ports::PortError;
 impl Round<'_> {
     /// Asks again for stories that are in no list any more: they may have moved
     /// meanwhile, or the lists lag behind. A few are asked for by name. Many
-    /// names would take many requests, so then the lists are only read again.
-    pub(super) async fn find_lost(&mut self) -> Result<(), PortError> {
+    /// names would take many requests, so then the lists are only read again,
+    /// and `false` says that they may still lag behind.
+    pub(super) async fn find_lost(&mut self) -> Result<bool, PortError> {
         let last = self.state.answer.iter().flat_map(|x| &x.stories);
         let mut lost = lost(&self.state.lists, last);
         lost.retain(|id| !self.state.sought.contains(id));
         if lost.is_empty() {
-            return Ok(());
+            return Ok(true);
         }
         // Noted before: if this fetch is given up, the next one goes on.
         self.state.sought.extend(lost.iter().cloned());
-        if lost.len() <= MOST_NAMED {
+        let is_sure = lost.len() <= MOST_NAMED;
+        if is_sure {
             self.named.extend(lost);
         }
         let failed = self.failed_lists();
@@ -30,7 +32,8 @@ impl Round<'_> {
         let lists = lists.filter(|(_, list)| !failed.contains(&list.source));
         let lists: Vec<_> = lists.map(|(at, _)| (at, Mode::Ids)).collect();
         self.pass(lists.into_iter()).await?;
-        self.read_unknown().await
+        self.read_unknown().await?;
+        Ok(is_sure)
     }
 
     /// Reads the stories that only their IDs told about.

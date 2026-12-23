@@ -1,6 +1,7 @@
-//! Keeps the board of one account up to date, with few requests.
+//! Keeps the board of one account up to date, with few requests, and changes it.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -10,11 +11,16 @@ use super::board::Board;
 use super::client::Client;
 use super::clock::{Clock, Moment, since_start};
 use super::details;
+use super::limit::Limit;
 use super::lists::{Known, List};
+use super::memory::Memory;
+use super::outline::Outline;
 use super::round::Round;
+use super::writer::Writer;
 use crate::domain::{IssueId, Person, Sprint, Status, StoryDetails, StoryKey};
 use crate::ports::{
     Ask, Fetched, Jira, JiraData, Part, PortError, RankMove, Refusal, SprintMove, StatusMove,
+    Unplanned,
 };
 
 /// While someone looks, the engine asks more often than this, otherwise less.
@@ -29,6 +35,7 @@ pub struct JiraCloud {
     board: u64,
     clock: Clock,
     state: Mutex<State>,
+    memory: Arc<Memory>,
 }
 
 /// What we know from the fetches so far. A fetch can be given up while it waits
@@ -63,7 +70,8 @@ impl State {
 
 impl JiraCloud {
     /// `me` is the owner of the login, as [`super::connect`] returns it.
-    pub fn new(client: Client, site: &str, me: Person, board: u64) -> Self {
+    pub fn new(client: Client, site: &str, me: Person, board: u64, memory: Arc<Memory>) -> Self {
+        memory.keep_for(Some(&me.id));
         Self {
             client,
             site: site.into(),
@@ -71,6 +79,19 @@ impl JiraCloud {
             board,
             clock: Box::new(since_start),
             state: Mutex::default(),
+            memory,
+        }
+    }
+
+    /// Everything that one change needs.
+    pub(crate) fn writer(&self, limit: Limit) -> Writer<'_> {
+        Writer {
+            client: &self.client,
+            board: self.board,
+            clock: &self.clock,
+            limit,
+            memory: &self.memory,
+            own: &self.memory.own,
         }
     }
 
@@ -86,8 +107,12 @@ impl Jira for JiraCloud {
         let mut state = self.state.lock().await;
         let now = Moment::now(&self.clock);
         let mut round = Round::new(&self.client, self.board, now, ask, &mut state);
-        round.read().await?;
-        Ok(round.finish(&self.me))
+        let read = round.read().await;
+        let fetched = read.map(|()| round.finish(&self.me, &self.memory.own));
+        if let Some(outline) = Outline::of_state(&state) {
+            self.memory.keep_outline(outline);
+        }
+        fetched
     }
 
     async fn details(
@@ -98,20 +123,15 @@ impl Jira for JiraCloud {
         details::read(&self.client, &self.site, key, known_comments).await
     }
 
-    async fn move_story(&self, _: &StatusMove) -> Result<Status, PortError> {
-        not_yet()
+    async fn move_story(&self, change: &StatusMove) -> Result<Status, PortError> {
+        self.writer(Limit::start()).move_story(change).await
     }
 
-    async fn rank(&self, _: &RankMove) -> Result<(), PortError> {
-        not_yet()
+    async fn rank(&self, change: &RankMove) -> Result<(), PortError> {
+        self.writer(Limit::start()).rank(change).await
     }
 
-    async fn set_sprint(&self, _: &SprintMove) -> Result<Vec<Refusal>, PortError> {
-        not_yet()
+    async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, Unplanned> {
+        self.writer(Limit::start()).set_sprint(change).await
     }
-}
-
-fn not_yet<T>() -> Result<T, PortError> {
-    let text = "cruisectl can't change anything in Jira yet. Use your browser for this.";
-    Err(PortError::Refused(text.into()))
 }

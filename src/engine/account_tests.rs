@@ -8,11 +8,11 @@ use tokio::time::Instant;
 
 use super::*;
 use crate::cli::Service;
-use crate::domain::StoryKey;
+use crate::domain::{IssueId, Spot, StatusId, StoryKey};
 use crate::engine::Engine;
 use crate::jira::fake::data::Data;
 use crate::jira::fake::{Fake, Reply, SITE, Seen};
-use crate::ports::{LoginProblem, Ports, not_connected};
+use crate::ports::{LoginProblem, Place, Ports, not_connected};
 use crate::secrets::jira::entry;
 use crate::secrets::tests::{Locked, MemoryStore};
 use crate::secrets::{Secret, SecretStore};
@@ -35,11 +35,11 @@ struct World {
 impl World {
     /// Everything that a connection needs is there.
     fn new() -> Self {
-        Self::after(None)
+        Self::after([])
     }
 
-    /// The same, but the first login gets this answer.
-    fn after(first: Option<Reply>) -> Self {
+    /// The same, but the first logins get these answers.
+    fn after(first: impl IntoIterator<Item = Reply>) -> Self {
         let fake = Fake::start();
         let me = json!({"accountId": "alex-1", "displayName": "Alex"});
         for reply in first.into_iter().chain([Reply::json(200, &me)]) {
@@ -411,4 +411,120 @@ async fn a_whole_story_is_read_with_the_same_login() {
 
     let page = format!("https://example.atlassian.net/browse/{key}");
     assert_eq!((details.url, world.logins()), (page, 1));
+}
+
+/// The engine gives up after a while, and then nobody could tell what became of
+/// a change that is sent only now.
+#[tokio::test]
+async fn the_time_to_connect_counts_for_a_change() {
+    let me = json!({"accountId": "alex-1", "displayName": "Alex"});
+    let slow = Reply::json(200, &me).after(Duration::from_secs(14));
+    let world = World::after([Reply::text(200, "").lost(), slow]);
+    let account = world.account();
+    // The keyring needs no more time than that.
+    problem(&account).await;
+    tokio::time::pause();
+    let start = Instant::now();
+
+    let moved = account.move_story(&to_done()).await;
+
+    let text = "Jira is too slow at the moment. Try again later.";
+    assert_eq!(moved, Err(PortError::NotSent(text.into())));
+    assert!(start.elapsed() < Duration::from_secs(14));
+    let is_write = |seen: &Seen| seen.method != "GET";
+    assert!(!world.fake.seen().iter().any(is_write));
+}
+
+fn to_done() -> StatusMove {
+    StatusMove {
+        id: IssueId("10001".into()),
+        key: StoryKey("PAY-1".into()),
+        expected: StatusId("1".into()),
+        to: vec![StatusId("4".into())],
+        via: None,
+        fields: Vec::new(),
+    }
+}
+
+/// Puts PAY-3 before PAY-2, which the lists don't show yet.
+async fn ranked(world: &World, account: &Account) {
+    world.fake.edit(|data| data.writes.lags = true);
+    let change = RankMove {
+        id: IssueId("10002".into()),
+        key: StoryKey("PAY-2".into()),
+        place: Place::Before(StoryKey("PAY-1".into())),
+        expected: Spot {
+            sprint: Some(1),
+            previous: Some(StoryKey("PAY-1".into())),
+            next: None,
+        },
+    };
+    account.rank(&change).await.expect("should rank");
+}
+
+async fn order(account: &Account) -> Vec<String> {
+    let fetched = account.fetch(&Ask::everything()).await.expect("a board");
+    let stories = fetched.data.expect("data").stories;
+    let keys = crate::domain::ranked(&stories, Some(1));
+    keys.into_iter().map(|key| key.0).collect()
+}
+
+/// Otherwise the card would jump back.
+#[tokio::test]
+async fn our_changes_are_remembered_after_a_new_login() {
+    let world = World::new();
+    let account = world.account();
+    assert_eq!(order(&account).await, ["PAY-1", "PAY-2"]);
+    ranked(&world, &account).await;
+    assert_eq!(order(&account).await, ["PAY-2", "PAY-1"]);
+
+    account.login_changed();
+
+    assert_eq!(order(&account).await, ["PAY-2", "PAY-1"]);
+}
+
+/// Another account can have stories with the same keys.
+#[tokio::test]
+async fn our_changes_are_forgotten_with_the_account() {
+    let someone = json!({"accountId": "sam-1", "displayName": "Sam"});
+    let changes: [fn(&World); 3] = [
+        |world| {
+            let settings = format!("{JIRA}board = 7\n").replace("alex@", "sam@");
+            world.write(&settings);
+            world.save_for(SITE, "sam@example.com", TOKEN);
+        },
+        // The same login, but Jira says that it belongs to someone else now.
+        |_| {},
+        // Logged out in between.
+        |world| {
+            world.store.delete(Service::Jira).expect("should delete");
+        },
+    ];
+    for (number, change) in changes.into_iter().enumerate() {
+        let world = World::new();
+        let account = world.account();
+        order(&account).await;
+        ranked(&world, &account).await;
+
+        change(&world);
+        account.login_changed();
+        match number {
+            1 => {
+                world
+                    .fake
+                    .on("GET", SITE, MYSELF, Reply::json(200, &someone));
+                // The answers come one by one, and this is still the old one.
+                order(&account).await;
+                account.login_changed();
+            }
+            2 => {
+                problem(&account).await;
+                world.save(TOKEN);
+                account.login_changed();
+            }
+            _ => {}
+        }
+
+        assert_eq!(order(&account).await, ["PAY-1", "PAY-2"], "{number}");
+    }
 }

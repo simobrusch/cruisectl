@@ -1,5 +1,6 @@
 //! The client against the fake server. Time is paused, so waiting costs none.
 
+mod changes;
 mod errors;
 mod limits;
 mod login;

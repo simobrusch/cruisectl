@@ -9,7 +9,7 @@ use cruisectl::demo;
 use cruisectl::domain::*;
 use cruisectl::engine::Engine;
 use cruisectl::ports::{
-    Ask, Fetched, Jira, PortError, Ports, RankMove, Refusal, SprintMove, StatusMove,
+    Ask, Fetched, Jira, PortError, Ports, RankMove, Refusal, SprintMove, StatusMove, Unplanned,
 };
 use cruisectl::protocol::{ActionOutcome, ToEngine, ToUi};
 use cruisectl::store::Store;
@@ -24,7 +24,7 @@ use super::support::*;
 /// Takes 700 ms for every change.
 struct SlowJira(Arc<dyn Jira>);
 
-async fn slowly<T>(change: impl Future<Output = Result<T, PortError>>) -> Result<T, PortError> {
+async fn slowly<T>(change: impl Future<Output = T>) -> T {
     sleep(Duration::from_millis(350)).await;
     let answer = change.await;
     sleep(Duration::from_millis(350)).await;
@@ -49,7 +49,7 @@ impl Jira for SlowJira {
         slowly(self.0.rank(change)).await
     }
 
-    async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, PortError> {
+    async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, Unplanned> {
         slowly(self.0.set_sprint(change)).await
     }
 }
@@ -99,6 +99,7 @@ impl World {
         for effect in self.ui.keys(key) {
             let Effect::Send(ToEngine::Act {
                 id,
+                account,
                 action,
                 confirmed,
             }) = effect
@@ -106,7 +107,11 @@ impl World {
                 panic!("{effect:?}");
             };
             let (engine, me) = (self.engine.clone(), self.me);
-            let task = async move { engine.act(me, id, action, confirmed).await };
+            let task = async move {
+                engine
+                    .act_for(account.as_ref(), me, id, action, confirmed)
+                    .await
+            };
             self.sent.push_back((id, tokio::spawn(task)));
         }
         sleep(Duration::from_millis(then)).await;

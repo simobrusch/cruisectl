@@ -60,6 +60,16 @@ pub(super) async fn read(client: &Client, job: &Job) -> Result<Listed, PortError
 }
 
 async fn read_once(client: &Client, job: &Job, named: &[IssueId]) -> Result<Listed, PortError> {
+    read_until(client, job, named, |_| false).await
+}
+
+/// Reads a list page by page. `is_enough` gets each page and can end that.
+pub(super) async fn read_until(
+    client: &Client,
+    job: &Job,
+    named: &[IssueId],
+    is_enough: impl FnMut(&[Value]) -> bool,
+) -> Result<Listed, PortError> {
     let mut query = match job.mode {
         Mode::Ids => vec![("fields", "id"), ("maxResults", IDS_PER_PAGE)],
         Mode::Full | Mode::Changed(_) => vec![
@@ -74,7 +84,7 @@ async fn read_once(client: &Client, job: &Job, named: &[IssueId]) -> Result<List
         query.push(("jql", &jql));
     }
     query.extend(named.iter().map(|id| ("reconcileIssues", id.0.as_str())));
-    issues(client, &job.path, &query).await
+    issues(client, &job.path, &query, is_enough).await
 }
 
 /// The list with the named stories as `newer` has them, each behind the same

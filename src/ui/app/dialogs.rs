@@ -273,6 +273,7 @@ impl App {
         });
         vec![Effect::Send(ToEngine::Act {
             id,
+            account: self.account(),
             action,
             confirmed,
         })]
@@ -286,6 +287,7 @@ impl App {
         });
         vec![Effect::Send(ToEngine::Act {
             id,
+            account: self.account(),
             action: Action::SkipUndo,
             confirmed: false,
         })]

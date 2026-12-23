@@ -60,7 +60,7 @@ async fn a_refused_undo_names_the_story() {
 
     t.undo().await;
 
-    let text = "PAY-160 is now in the backlog. Someone else moved it.";
+    let text = "PAY-160 was in Sprint 43 and is now in the backlog. Someone else moved it.";
     assert_eq!(lines(&t.now().log)[1..], [("undo", Some("PAY-160"), text)]);
 }
 

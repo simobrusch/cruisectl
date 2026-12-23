@@ -47,7 +47,7 @@ pub use run::{Job, Run, RunState};
 pub use run_index::RunIndex;
 pub use session::{Session, SessionState};
 pub use snapshot::{
-    Actor, BoardKind, Column, Denied, LogEntry, Pause, Right, Snapshot, Sprint, Stage,
+    Actor, BoardKind, Column, Denied, LogEntry, Pause, Right, Snapshot, Sprint, Stage, list_name,
 };
 pub use spot::{Spot, ranked};
 pub use story::{Comment, IssueId, Person, Readiness, Status, StatusId, Story, StoryKey};

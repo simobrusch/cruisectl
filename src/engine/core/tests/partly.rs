@@ -17,17 +17,12 @@ fn taking(takes: usize, error: PortError) -> Reply {
 async fn a_half_taken_sprint_change_shows_what_jira_has() {
     let cases = [
         (
-            PortError::Refused("PAY-161 is locked.".into()),
-            "PAY-161 is locked.",
-        ),
-        (
             PortError::Other("Jira is confused.".into()),
             "Jira is confused.",
         ),
-        (PortError::Offline, "You're offline."),
         (
-            PortError::Changed { now: "Done".into() },
-            "It changed in the meantime. It is now in Done.",
+            PortError::NoAnswer("The connection broke.".into()),
+            "The connection broke.",
         ),
     ];
     for (error, why) in cases {
@@ -54,15 +49,49 @@ async fn a_half_taken_sprint_change_shows_what_jira_has() {
     }
 }
 
+/// The port promises that, also for several stories.
+#[tokio::test(start_paused = true)]
+async fn after_any_other_error_nothing_was_changed() {
+    let busy = PortError::Busy {
+        until: "2026-01-02T03:04:00Z".parse().expect("a time"),
+    };
+    let cases = [
+        (
+            PortError::Refused("They are locked.".into()),
+            "They are locked.",
+        ),
+        (
+            PortError::NotSent("Jira is too slow.".into()),
+            "Jira is too slow. Nothing was changed.",
+        ),
+        (
+            busy,
+            "The service is busy. Try again after 03:04 UTC. Nothing was changed.",
+        ),
+        (PortError::Offline, OFFLINE),
+    ];
+    for (error, text) in cases {
+        let t = synced_engine().await;
+        t.fake.on_change(failing(error));
+
+        let outcome = t.act(set_sprint(&TWO, Some(43))).await;
+
+        assert_eq!(outcome, failed(text));
+        assert_eq!(t.ranked(None), TWO);
+        assert_eq!(t.undo().await, failed(NOTHING_TO_UNDO));
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_half_taken_change_without_a_check_asks_to_sync() {
     let t = synced_engine().await;
-    t.fake.on_change(taking(1, PortError::Offline));
+    t.fake
+        .on_change(taking(1, PortError::Other("Jira is confused.".into())));
     t.fake.on_fetch(failing(PortError::Offline));
 
     let outcome = t.act(set_sprint(&TWO, Some(43))).await;
 
-    let text = "PAY-160, PAY-161: You're offline. Some stories may have moved. Sync to check.";
+    let text = "PAY-160, PAY-161: Jira is confused. Some stories may have moved. Sync to check.";
     assert_eq!(outcome, failed(text));
     assert_eq!(t.now().problems, ["You're offline."]);
     assert_eq!(t.act(move_to("PAY-142", "Done")).await, failed(OFFLINE));
@@ -117,8 +146,8 @@ async fn an_undo_that_changed_halfway_says_so() {
 
     let outcome = task.await.expect("act");
 
-    let text = "Only partly undone. PAY-155 is now in Done. Someone else moved it. \
-                Done: PAY-155 to Sprint 42. Not done: PAY-155 before PAY-157.";
+    let text = "Only partly undone. PAY-155 was in Sprint 42 (at the end) and is now in Done. \
+                Someone else moved it. Done: PAY-155 to Sprint 42. Not done: PAY-155 before PAY-157.";
     assert_eq!(outcome, failed(text));
 }
 
@@ -152,8 +181,7 @@ async fn an_undo_refused_at_once_says_only_why() {
 async fn a_half_taken_undo_is_not_tried_again() {
     let t = synced_engine().await;
     t.act(set_sprint(&TWO, Some(43))).await;
-    t.fake
-        .on_change(taking(1, PortError::Refused("No.".into())));
+    t.fake.on_change(taking(1, PortError::Other("No.".into())));
 
     let outcome = t.undo().await;
 

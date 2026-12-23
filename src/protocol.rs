@@ -10,10 +10,12 @@ use serde::{Deserialize, Serialize};
 
 pub use frame::{FrameError, MAX_FRAME, read_frame, write_frame};
 
-use crate::domain::{Action, Choice, FieldAsk, Snapshot, StoryDetails, StoryKey, Unread};
+use crate::domain::{
+    Action, Choice, FieldAsk, JiraAccount, Snapshot, StoryDetails, StoryKey, Unread,
+};
 
 /// Grows whenever another message changes shape, which a stored sample checks.
-pub const PROTOCOL: u32 = 6;
+pub const PROTOCOL: u32 = 7;
 
 /// What became of an action, in words for the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,8 +31,9 @@ pub enum ActionOutcome {
     },
     /// Nothing was changed: the move needs these fields.
     NeedsFields(Vec<FieldAsk>),
-    /// Nothing was changed, because another change of the story is on its way.
-    /// If this was an answer, its question is still open.
+    /// Nothing was changed, but the same can work in a moment: another change of
+    /// the story is on its way, or Jira couldn't be asked. If this was an answer,
+    /// its question is still open.
     Busy(String),
     Failed(String),
 }
@@ -42,6 +45,9 @@ pub enum ToEngine {
     },
     Act {
         id: u64,
+        /// Whose data the user saw, as in the last [`Snapshot`]. If the engine has
+        /// another account by now, it does nothing.
+        account: Option<JiraAccount>,
         action: Action,
         confirmed: bool,
     },

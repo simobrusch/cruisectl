@@ -1,6 +1,7 @@
 //! What goes away when the data is of another Jira account.
 
 use super::App;
+use crate::domain::JiraAccount;
 
 const STORY_CLOSED: &str = "The Jira account changed, so the open story is closed.";
 
@@ -23,6 +24,11 @@ impl App {
         if detail.is_some_and(|detail| detail.reading().is_some()) {
             self.close_detail(STORY_CLOSED);
         }
+    }
+
+    /// Whose data the user sees.
+    pub(super) fn account(&self) -> Option<JiraAccount> {
+        self.snapshot.as_ref()?.account.clone()
     }
 
     /// The site of the data, or else the one in the settings.

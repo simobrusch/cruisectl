@@ -78,6 +78,28 @@ async fn many_lost_stories_are_looked_for_once_more() {
     assert_eq!(reader.next().await.data, None);
 }
 
+/// So many can't be named, so the lists may still lag behind when they are read
+/// once more. The next fetch has another look, and those after it don't.
+#[tokio::test(start_paused = true)]
+async fn after_many_lost_stories_the_next_fetch_checks_the_ids_once() {
+    let reader = with_backlog(60).await;
+    reader.fake.edit(|data| {
+        for issue in &mut data.issues {
+            issue.updated = jiff::Timestamp::UNIX_EPOCH;
+        }
+        for _ in 0..3 {
+            data.once(BACKLOG, page(&[4], None));
+        }
+    });
+    let read = reader.next().await.data.expect("data");
+    assert_eq!(order(&read, None), ["PAY-4"], "nobody can tell yet");
+
+    let read = reader.next().await.data.expect("data");
+
+    assert_eq!(order(&read, None).len(), 61);
+    assert!(!reader.requests_of_next().await.iter().any(is_for_ids));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_fetch_that_was_cut_off_does_not_look_for_the_same_stories_again() {
     for lost in [1, 60] {

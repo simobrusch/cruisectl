@@ -26,7 +26,7 @@ use crate::domain::samples::status;
 use crate::domain::{Action, Snapshot, Status, StoryDetails, StoryKey};
 use crate::ports::{
     Ask, Fetched, GitHub, GitHubData, Jira, PortError, Ports, RankMove, Refusal, SprintMove,
-    StatusMove,
+    StatusMove, Unplanned,
 };
 use crate::protocol::{ActionOutcome, PROTOCOL, ToEngine, ToUi, read_frame, write_frame};
 use crate::store::Store;
@@ -100,7 +100,7 @@ impl Jira for Watched {
         self.demo.jira.rank(change).await
     }
 
-    async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, PortError> {
+    async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, Unplanned> {
         self.demo.jira.set_sprint(change).await
     }
 
@@ -231,6 +231,7 @@ async fn outcome(client: &mut DuplexStream, number: u64) -> (ActionOutcome, usiz
 fn act(id: u64, action: Action) -> ToEngine {
     ToEngine::Act {
         id,
+        account: None,
         action,
         confirmed: true,
     }

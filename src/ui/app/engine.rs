@@ -75,6 +75,7 @@ impl App {
         }
         if let Some(snapshot) = &mut self.snapshot {
             snapshot.pending.clear();
+            snapshot.putting_back.clear();
         }
         self.pending.clear();
         self.messages.drop_seen();

@@ -13,6 +13,7 @@ mod rights;
 mod trouble;
 mod whole;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -29,15 +30,15 @@ const LISTS: &str = "/rest/software/1.0/board/7";
 /// The pause of the engine while someone looks.
 const PAUSE: Duration = Duration::from_secs(20);
 
-struct Reader {
-    fake: Fake,
-    jira: JiraCloud,
+pub(super) struct Reader {
+    pub(super) fake: Fake,
+    pub(super) jira: JiraCloud,
     clock: TestClock,
 }
 
 impl Reader {
     /// Nothing is read yet.
-    fn new(data: Data) -> Self {
+    pub(super) fn new(data: Data) -> Self {
         let clock = data.clock.clone();
         let fake = Fake::start();
         fake.hold(data);
@@ -46,7 +47,7 @@ impl Reader {
             name: "Alex".into(),
         };
         let time = clock.clone();
-        let jira = JiraCloud::new(client(&fake), SITE, me, 7);
+        let jira = JiraCloud::new(client(&fake), SITE, me, 7, Arc::default());
         let jira = jira.with_clock(Box::new(move || time.running()));
         Self { fake, jira, clock }
     }
@@ -59,7 +60,7 @@ impl Reader {
     }
 
     /// Everything is read once.
-    async fn once(data: Data) -> (Self, JiraData) {
+    pub(super) async fn once(data: Data) -> (Self, JiraData) {
         let reader = Self::new(data);
         let fetched = reader.jira.fetch(&Ask::everything()).await;
         let fetched = fetched.expect("should read");
@@ -73,7 +74,7 @@ impl Reader {
     }
 
     /// The next answer of a normal sync.
-    async fn next(&self) -> Fetched {
+    pub(super) async fn next(&self) -> Fetched {
         self.try_next().await.expect("should read")
     }
 

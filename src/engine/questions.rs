@@ -48,7 +48,8 @@ impl State {
         };
         let planned = self.plan_answer(asked, &question, action);
         // The user can send the same answer again.
-        if let (Err(Refusal::Busy(_)), Some(client)) = (&planned, asked.client) {
+        if let (Err(Refusal::Busy(_) | Refusal::Later(..)), Some(client)) = (&planned, asked.client)
+        {
             self.questions.insert((client, asked.request), question);
         }
         (asked, planned)

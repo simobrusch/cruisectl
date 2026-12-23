@@ -1,7 +1,7 @@
 //! One request to Jira, with what we expect to find there, and its answer.
 
 use crate::domain::{Spot, Status, Story, StoryKey, ranked};
-use crate::ports::{Jira, Moving, Place, PortError, RankMove, Refusal, SprintMove, StatusMove};
+use crate::ports::{Jira, Moving, Place, RankMove, Refusal, SprintMove, StatusMove, Unplanned};
 
 use super::board::{Step, find};
 
@@ -61,10 +61,13 @@ impl Call {
         }
     }
 
-    pub async fn send(&self, jira: &dyn Jira) -> Result<Reply, PortError> {
+    pub async fn send(&self, jira: &dyn Jira) -> Result<Reply, Unplanned> {
         match self {
-            Self::Move(change) => jira.move_story(change).await.map(Reply::Moved),
-            Self::Rank(change) => jira.rank(change).await.map(|()| Reply::Ranked),
+            Self::Move(change) => Ok(Reply::Moved(jira.move_story(change).await?)),
+            Self::Rank(change) => {
+                jira.rank(change).await?;
+                Ok(Reply::Ranked)
+            }
             Self::Sprint(change) => jira.set_sprint(change).await.map(Reply::Planned),
             Self::Nothing => Ok(Reply::Ranked),
         }

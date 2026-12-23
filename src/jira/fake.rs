@@ -18,6 +18,7 @@ use tokio::time::{Instant, sleep};
 
 pub(crate) mod data;
 mod whole;
+pub(crate) mod writes;
 
 use data::Data;
 

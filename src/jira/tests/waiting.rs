@@ -175,24 +175,23 @@ async fn new_pauses_do_not_keep_a_request_waiting_for_ever() {
         let slow = asking_for("9").after(Duration::from_secs(seconds));
         fake.on("GET", SITE, path, slow);
     }
-    fake.on("PUT", SITE, STORY, Reply::text(204, ""));
     let client = client(&fake);
     let start = tokio::time::Instant::now();
 
-    let change = async {
+    let last = async {
         tokio::time::sleep(Duration::from_secs(2)).await;
-        let result = client.send(Method::PUT, STORY, &json!({})).await;
+        let result = client.get::<Named>(STORY, &[]).await;
         (result, start.elapsed().as_secs())
     };
     let others = async {
         let [a, b, c] = paths.map(|(_, path)| client.get::<Named>(path, &[]));
         tokio::join!(a, b, c)
     };
-    let ((result, ended), _) = tokio::join!(change, others);
+    let ((result, ended), _) = tokio::join!(last, others);
 
     assert!(matches!(result, Err(PortError::Busy { .. })), "{result:?}");
     assert_eq!(ended, 2 + 15);
-    assert!(fake.seen().iter().all(|seen| seen.method == "GET"));
+    assert!(fake.seen().iter().all(|seen| seen.url.path() != STORY));
 }
 
 #[tokio::test(start_paused = true)]

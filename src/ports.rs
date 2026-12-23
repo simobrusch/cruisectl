@@ -3,15 +3,20 @@
 use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use jiff::Timestamp;
 
 use crate::domain::{
     BoardKind, Choice, Column, Denied, FieldAnswer, FieldAsk, IssueId, JiraAccount, Person, Pr,
-    Run, Session, Spot, Sprint, Status, StatusId, Story, StoryDetails, StoryKey,
+    Run, Session, Spot, Sprint, Status, StatusId, Story, StoryDetails, StoryKey, list_name,
 };
 use crate::paths::with_profile;
+
+/// How long the caller waits for a change. An adapter has to be done before
+/// that: nobody could tell what became of a change that is still on its way.
+pub const CHANGE_LIMIT: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct JiraData {
@@ -119,10 +124,36 @@ pub struct Refusal {
     pub why: String,
 }
 
+/// Why stories could not be planned, or perhaps only some of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unplanned {
+    pub error: PortError,
+    /// The stories that surely did not move, even if the others may have, and
+    /// never all of them. One can be where it should go because someone else
+    /// put it there.
+    pub refused: Vec<Refusal>,
+}
+
+impl From<PortError> for Unplanned {
+    fn from(error: PortError) -> Self {
+        Self {
+            error,
+            refused: Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GitHubData {
     pub prs: Vec<Pr>,
     pub runs: Vec<Run>,
+}
+
+impl JiraData {
+    /// How to call this sprint, or for `None` where the stories without one are.
+    pub fn list_name(&self, sprint: Option<u64>) -> String {
+        list_name(sprint, &self.sprints, self.board)
+    }
 }
 
 /// Whom a call to Jira would be for.
@@ -181,9 +212,10 @@ pub trait Jira: Send + Sync {
     /// Returns the stories that Jira refused, and those that are not in the
     /// expected sprint; the others moved.
     ///
-    /// An error means that nothing moved, or that it is unknown what did:
-    /// some of several stories may have moved.
-    async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, PortError>;
+    /// After [`PortError::NoAnswer`] and [`PortError::Other`], it is unknown
+    /// which of the stories moved. After any other error, none did. Once some
+    /// moved, what stops the rest is a refusal of those.
+    async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, Unplanned>;
 
     /// The login that counts now. Whoever talks about data of an account uses
     /// this one, so that nothing goes to another one that takes its place.
@@ -212,6 +244,8 @@ pub trait Agents: Send + Sync {
     async fn sessions(&self) -> Result<Vec<Session>, PortError>;
 }
 
+/// For a change, only [`PortError::NoAnswer`] and [`PortError::Other`] leave open
+/// whether it was made. All others are certain: nothing was changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PortError {
     /// The service of this name is not set up. `next` says what to do about it,
@@ -223,6 +257,11 @@ pub enum PortError {
     Offline,
     /// The service said no and did not make the change; the text says why.
     Refused(String),
+    /// Something went wrong before the change was sent; the text says what.
+    NotSent(String),
+    /// Nothing was changed, because the lists of the service don't agree yet about
+    /// where a story is. The same can work in a moment. The text says so.
+    NotYet(String),
     /// Someone else changed it first.
     Changed {
         now: String,
@@ -314,7 +353,11 @@ impl fmt::Display for PortError {
                 write!(f, "{}", format!("{text} {next}").trim_end())
             }
             Self::Offline => f.write_str("You're offline."),
-            Self::Refused(text) | Self::NoAnswer(text) | Self::Other(text) => f.write_str(text),
+            Self::Refused(text)
+            | Self::NotSent(text)
+            | Self::NotYet(text)
+            | Self::NoAnswer(text)
+            | Self::Other(text) => f.write_str(text),
             Self::Changed { now } => {
                 write!(f, "It changed in the meantime. It is now in {now}.")
             }
@@ -379,9 +422,9 @@ pub fn not_connected() -> Ports {
 struct NotConnected;
 
 impl NotConnected {
-    fn refuse<T>(service: &'static str) -> Result<T, PortError> {
+    fn refuse<T, E: From<PortError>>(service: &'static str) -> Result<T, E> {
         let next = String::new();
-        Err(PortError::NotConnected { service, next })
+        Err(PortError::NotConnected { service, next }.into())
     }
 }
 
@@ -403,7 +446,7 @@ impl Jira for NotConnected {
         Self::refuse("Jira")
     }
 
-    async fn set_sprint(&self, _: &SprintMove) -> Result<Vec<Refusal>, PortError> {
+    async fn set_sprint(&self, _: &SprintMove) -> Result<Vec<Refusal>, Unplanned> {
         Self::refuse("Jira")
     }
 }

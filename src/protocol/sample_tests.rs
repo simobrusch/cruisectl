@@ -67,6 +67,7 @@ fn snapshot() -> Snapshot {
         runs: vec![run()],
         sessions: sessions(),
         pending: vec![key()],
+        putting_back: vec![key()],
         log: [vec![sent_entry(), entry_elsewhere()], log()].concat(),
         synced_at: Some(at(7)),
         problems: vec!["You're offline.".into()],
@@ -106,6 +107,7 @@ fn a_changed_format_needs_a_new_protocol_number() {
     check_that_the_sample_has_all_variants();
     let acts = actions().map(|action| ToEngine::Act {
         id: 1,
+        account: Some(account()),
         action,
         confirmed: true,
     });

@@ -12,7 +12,7 @@ use tokio::sync::oneshot::{Receiver, Sender, channel};
 use uuid::Uuid;
 
 use super::board::Step;
-use super::change::{Asked, Change};
+use super::change::{Asked, Change, Refusal};
 use super::state::State;
 use super::text::{self, Label};
 use super::undo::Undo;
@@ -146,6 +146,9 @@ impl State {
                 }
                 Ok(None) => Turn::End(nothing_to_tell()),
                 Err(refusal) => {
+                    if matches!(refusal, Refusal::Later(..)) {
+                        self.await_answer(&wish.change);
+                    }
                     self.drop_after(&keys);
                     Turn::End(self.refuse(refusal))
                 }

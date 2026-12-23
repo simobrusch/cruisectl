@@ -36,6 +36,21 @@ impl BoardKind {
     }
 }
 
+/// How to call a sprint, or for `None` where the stories without one are: a
+/// board without any sprints has only one list.
+pub fn list_name(sprint: Option<u64>, sprints: &[Sprint], board: BoardKind) -> String {
+    let Some(id) = sprint else {
+        let name = if board.has_sprints() {
+            "backlog"
+        } else {
+            "board"
+        };
+        return format!("the {name}");
+    };
+    let sprint = sprints.iter().find(|sprint| sprint.id == id);
+    sprint.map_or_else(|| format!("sprint {id}"), |sprint| sprint.name.clone())
+}
+
 /// A column of the board. It shows the stories of all its statuses, and can
 /// be without any.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +97,9 @@ pub struct Snapshot {
     pub runs: Vec<Run>,
     pub sessions: Vec<Session>,
     pub pending: Vec<StoryKey>,
+    /// Those of them whose undo is half done. The rest has to wait until Jira's
+    /// lists agree.
+    pub putting_back: Vec<StoryKey>,
     /// One entry for each action.
     pub log: Vec<LogEntry>,
     /// When Jira last answered.
@@ -346,6 +364,21 @@ mod tests {
         let (board, story) = self::board(vec![column("Open", &[])], "To Do");
         assert_eq!(board.done_column(), None);
         assert!(!is_done(&board, &story));
+    }
+
+    #[test]
+    fn a_list_has_a_name_on_every_board() {
+        let sprints = [samples::sprint()];
+
+        let name = |sprint| list_name(sprint, &sprints, BoardKind::Sprints);
+
+        assert_eq!(name(None), "the backlog");
+        assert_eq!(name(Some(1)), "Sprint 1");
+        assert_eq!(name(Some(7)), "sprint 7");
+        assert_eq!(list_name(None, &[], BoardKind::Sprints), "the backlog");
+        for board in [BoardKind::Columns, BoardKind::ColumnsAndBacklog] {
+            assert_eq!(list_name(None, &[], board), "the board");
+        }
     }
 
     #[test]

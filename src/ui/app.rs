@@ -63,11 +63,12 @@ pub enum Effect {
 }
 
 impl Effect {
-    /// Asks the engine for a change. The ID is always 0 here, because the app
-    /// gives every change its own when it sends it.
+    /// Asks the engine for a change. The ID and the account are not yet known
+    /// here: the app fills them in when it sends the change.
     pub fn act(action: Action) -> Self {
         Self::Send(ToEngine::Act {
             id: 0,
+            account: None,
             action,
             confirmed: false,
         })
@@ -323,6 +324,7 @@ impl App {
     /// hears why.
     fn dispatch(&mut self, effects: Vec<Effect>) -> Vec<Effect> {
         let connected = self.engine == Engine::Connected;
+        let account = self.account();
         if !connected && effects.iter().any(|e| matches!(e, Effect::Send(_))) {
             self.note = Some(Note::NoEngine);
         }
@@ -337,6 +339,7 @@ impl App {
                     self.sent.push(Sent::new(self.last_id, action.clone()));
                     Effect::Send(ToEngine::Act {
                         id: self.last_id,
+                        account: account.clone(),
                         action,
                         confirmed,
                     })

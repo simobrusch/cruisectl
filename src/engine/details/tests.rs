@@ -11,7 +11,7 @@ use crate::demo;
 use crate::domain::Status;
 use crate::domain::samples::{details, key};
 use crate::ports::{
-    Ask, Fetched, Jira, PortError, Ports, RankMove, Refusal, SprintMove, StatusMove,
+    Ask, Fetched, Jira, PortError, Ports, RankMove, Refusal, SprintMove, StatusMove, Unplanned,
 };
 use crate::store::Store;
 
@@ -26,8 +26,8 @@ enum Answer {
 /// Can do nothing but tell about a story.
 struct Teller(Answer);
 
-fn refuse<T>() -> Result<T, PortError> {
-    Err(PortError::Offline)
+fn refuse<T, E: From<PortError>>() -> Result<T, E> {
+    Err(PortError::Offline.into())
 }
 
 #[async_trait]
@@ -59,7 +59,7 @@ impl Jira for Teller {
         refuse()
     }
 
-    async fn set_sprint(&self, _: &SprintMove) -> Result<Vec<Refusal>, PortError> {
+    async fn set_sprint(&self, _: &SprintMove) -> Result<Vec<Refusal>, Unplanned> {
         refuse()
     }
 }

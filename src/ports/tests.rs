@@ -32,12 +32,13 @@ async fn nothing_is_connected() {
     };
     let jira = Err(not_there("Jira"));
 
+    let planned = ports.jira.set_sprint(&to_backlog).await;
     assert_eq!(ports.jira.fetch(&Ask::everything()).await.map(|_| ()), jira);
     let details = ports.jira.details(&to_done.key, None).await;
     assert_eq!(details.map(|_| ()), jira);
     assert_eq!(ports.jira.move_story(&to_done).await.map(|_| ()), jira);
     assert_eq!(ports.jira.rank(&first).await, jira);
-    assert_eq!(ports.jira.set_sprint(&to_backlog).await.map(|_| ()), jira);
+    assert_eq!(planned.map(|_| ()).map_err(|failed| failed.error), jira);
     assert_eq!(
         ports.github.fetch().await.map(|_| ()),
         Err(not_there("GitHub"))
@@ -71,6 +72,7 @@ fn errors_read_as_plain_english() {
         ),
         (PortError::Offline, "You're offline."),
         (PortError::Refused("Not allowed.".into()), "Not allowed."),
+        (PortError::NotSent("Too slow.".into()), "Too slow."),
         (
             PortError::Changed { now: "Done".into() },
             "It changed in the meantime. It is now in Done.",

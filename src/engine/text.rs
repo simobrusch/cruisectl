@@ -1,6 +1,6 @@
 //! What the engine tells the user.
 
-use crate::domain::{Sprint, StoryKey};
+use crate::domain::StoryKey;
 use crate::ports::{PortError, Refusal};
 use crate::protocol::ActionOutcome;
 
@@ -16,7 +16,6 @@ pub const OVERTAKEN: &str = "Someone else moved a story in the meantime.";
 pub const NO_STORY: &str = "No story was chosen.";
 pub const OLD_PLACES: &str = "where they were";
 pub const NO_DATA: &str = "Jira sent no data. Sync again.";
-pub const OTHER_PLACE: &str = "another place";
 
 pub const REPORT: &str = "Something went wrong in cruisectl. Please report this.";
 
@@ -107,9 +106,14 @@ pub fn moved(key: &StoryKey, place: &str) -> String {
     format!("{key} is now in {place}.")
 }
 
+/// Like [`moved_by_someone`], if the place that we took it from is known too.
+pub fn moved_between(key: &StoryKey, was: &str, now: &str) -> String {
+    format!("{key} was in {was} and is now in {now}. Someone else moved it.")
+}
+
 /// For an undo of a move, if the story is not where that move put it.
-pub fn not_undoable(key: &StoryKey, place: &str) -> String {
-    format!("{key} is now in {place}, so this can't be undone.")
+pub fn not_undoable(key: &StoryKey, was: &str, now: &str) -> String {
+    format!("{key} was in {was} and is now in {now}, so this can't be undone.")
 }
 
 pub fn no_answer(service: &str) -> String {
@@ -132,6 +136,12 @@ pub fn not_logged(why: &str) -> String {
     format!("The action log couldn't be saved, so this wasn't sent to Jira. {why}")
 }
 
+/// For a story that is not where the move put it.
+pub fn moved_on(done: &str, place: &str) -> String {
+    let done = done.trim_end_matches('.');
+    one_line(&format!("{done}, but it is now in {place}."))
+}
+
 pub fn unchanged(why: &str) -> String {
     format!("{why} Nothing was changed.")
 }
@@ -151,20 +161,21 @@ pub fn other_list(key: &StoryKey) -> String {
     format!("{key} is in another list.")
 }
 
+/// What to say after a change that may not have worked.
+pub const NOT_CHECKED: &str = "Sync to check.";
+pub const CHECKED: &str = "The board shows what Jira says now.";
+/// Jira's lists can show an old order for a while.
+pub const RANK_CHECKED: &str = "If it did, the board shows it soon.";
+
 /// For a change that Jira may or may not have made, as a whole or in part.
-/// Without an `error`, Jira did not answer. `checked` if a sync came after it.
-pub fn unclear(target: &str, error: Option<&PortError>, in_part: bool, checked: bool) -> String {
+/// Without an `error`, Jira did not answer. `next` tells what the board shows.
+pub fn unclear(target: &str, error: Option<&PortError>, in_part: bool, next: &str) -> String {
     let error = error.map(|error| one_line(&error.to_string()));
     let what = match (error, in_part) {
         (None, false) => "Jira didn't answer, so it's unclear whether this worked.".into(),
         (None, true) => "Jira didn't answer. Some stories may have moved.".into(),
         (Some(error), false) => format!("{error} It's unclear whether this worked."),
         (Some(error), true) => format!("{error} Some stories may have moved."),
-    };
-    let next = if checked {
-        "The board shows what Jira says now."
-    } else {
-        "Sync to check."
     };
     format!("{target}: {what} {next}")
 }
@@ -209,14 +220,6 @@ pub fn result(outcome: &ActionOutcome) -> String {
         }
         ActionOutcome::Done(_) | ActionOutcome::NeedsConfirmation(_) => "ok".into(),
     }
-}
-
-pub fn sprint_name(id: Option<u64>, sprints: &[Sprint]) -> String {
-    let Some(id) = id else {
-        return "the backlog".into();
-    };
-    let sprint = sprints.iter().find(|sprint| sprint.id == id);
-    sprint.map_or_else(|| format!("sprint {id}"), |sprint| sprint.name.clone())
 }
 
 /// Makes a text from outside safe to show and to log: one line, not endless.
@@ -282,12 +285,6 @@ impl Label {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_sprint_without_a_name_shows_its_number() {
-        assert_eq!(sprint_name(Some(7), &[]), "sprint 7");
-        assert_eq!(sprint_name(None, &[]), "the backlog");
-    }
 
     #[test]
     fn long_texts_are_cut_between_characters() {

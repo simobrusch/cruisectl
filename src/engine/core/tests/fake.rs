@@ -14,7 +14,7 @@ use crate::domain::{IssueId, Session, Status, StatusId, Story, StoryDetails, Sto
 use crate::engine::call::Call;
 use crate::ports::{
     Agents, Ask, Fetched, GitHub, GitHubData, Jira, JiraData, Moving, Part, Place, PortError,
-    Ports, RankMove, Refusal, SprintMove, StatusMove,
+    Ports, RankMove, Refusal, SprintMove, StatusMove, Unplanned,
 };
 
 /// The statuses of the demo.
@@ -331,8 +331,7 @@ impl Reply {
     fn takes_all(&self) -> bool {
         match self.error {
             None => !self.panics,
-            Some(PortError::Other(_) | PortError::NoAnswer(_)) => self.takes > 0,
-            Some(_) => false,
+            Some(_) => self.is_unknown() && self.takes > 0,
         }
     }
 
@@ -349,6 +348,14 @@ impl Reply {
         }
         let missing = self.missing.iter().copied().map(Part::Stories).collect();
         Fetched { missing, ..fetched }
+    }
+
+    /// After any other error, nothing was changed.
+    fn is_unknown(&self) -> bool {
+        matches!(
+            self.error,
+            Some(PortError::Other(_) | PortError::NoAnswer(_))
+        )
     }
 
     async fn end<T>(self, done: T) -> Result<T, PortError> {
@@ -369,13 +376,10 @@ impl Reply {
 
     /// The stories that Jira moves, and those that it refuses.
     fn split(&self, change: &SprintMove) -> (SprintMove, Vec<Refusal>) {
-        // Of a single story, only an unknown error leaves open what happened.
-        let count = if change.stories.len() == 1 && !self.takes_all() {
-            0
-        } else if self.error.is_some() {
-            self.takes
-        } else {
-            change.stories.len()
+        let count = match self.error {
+            None => change.stories.len(),
+            Some(_) if self.is_unknown() => self.takes,
+            Some(_) => 0,
         };
         let is_refused = |story: &Moving| self.refuses.contains(&story.key.0.as_str());
         let taken = change.stories.iter().take(count).cloned();
@@ -450,19 +454,20 @@ impl Jira for Fake {
             .await
     }
 
-    async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, PortError> {
+    async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, Unplanned> {
         let planning = async {
             let reply = self.begin().await;
             let (taken, mut refused) = reply.split(change);
-            refused.extend(self.world.jira.set_sprint(&taken).await?);
+            let planned = self.world.jira.set_sprint(&taken).await;
+            refused.extend(planned.map_err(|failed| failed.error)?);
             reply.end(refused).await
         };
         let names = |refused: &Vec<Refusal>| {
             let names = refused.iter().map(|story| story.key.0.clone());
             names.collect()
         };
-        self.answered(Call::Sprint(change.clone()), planning, names)
-            .await
+        let call = Call::Sprint(change.clone());
+        Ok(self.answered(call, planning, names).await?)
     }
 }
 

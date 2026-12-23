@@ -219,6 +219,7 @@ pub async fn snapshot(client: &mut Client, fits: impl Fn(&Snapshot) -> bool) -> 
 pub async fn act(client: &mut Client, number: u64, action: Action) -> ActionOutcome {
     let message = ToEngine::Act {
         id: number,
+        account: None,
         action,
         confirmed: true,
     };

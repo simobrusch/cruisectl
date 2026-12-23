@@ -11,6 +11,8 @@ use crate::domain::{
 use crate::ui::text::clean;
 use crate::ui::theme::Theme;
 
+const PUTTING_BACK: &str = "being put back";
+
 /// A short text on a card.
 #[derive(Clone)]
 pub(super) struct Fact {
@@ -69,8 +71,11 @@ impl<'a> Facts<'a> {
         let status = status.map(|text| fact(text, theme.dim(), true));
         let reasons = reasons.into_iter();
         let reasons = reasons.map(|text| fact(text, theme.warning(), true));
+        let half_undone = self.snapshot.putting_back.contains(key);
+        let half_undone = half_undone.then(|| fact(PUTTING_BACK.into(), theme.active(), true));
         status
             .into_iter()
+            .chain(half_undone)
             .chain(reasons)
             .chain(failed.map(|text| fact(text, theme.danger(), true)))
             .chain(

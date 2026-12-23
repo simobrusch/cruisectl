@@ -26,10 +26,12 @@ pub(super) enum End {
 }
 
 /// Reads a list of stories. An error means that nothing else has to be asked.
+/// `is_enough` gets each page as soon as it's there, and can end the reading.
 pub(super) async fn issues(
     client: &Client,
     path: &str,
     query: &[(&str, &str)],
+    mut is_enough: impl FnMut(&[Value]) -> bool,
 ) -> Result<Listed, PortError> {
     let mut items = Vec::new();
     let mut tokens = HashSet::new();
@@ -50,11 +52,15 @@ pub(super) async fn issues(
                 return Ok(Listed { items, end });
             }
         };
+        let is_enough = is_enough(&found);
         items.extend(found);
         let Some(next) = next.filter(|next| !next.is_empty()) else {
             let end = End::Complete;
             return Ok(Listed { items, end });
         };
+        if is_enough {
+            break;
+        }
         if !tokens.insert(next.clone()) {
             let text = "Jira sent the same page again and again. Try again later.";
             let end = End::Failed(PortError::Other(text.into()).into());

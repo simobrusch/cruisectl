@@ -12,7 +12,7 @@ use super::failure::Failure;
 use super::state::State;
 use super::sync::Round;
 use super::text::{self, Label};
-use super::undo::{Undo, rank_place};
+use super::undo::{Undo, places_to_leave, rank_place};
 use crate::domain::StoryKey;
 use crate::ports::PortError;
 use crate::protocol::ActionOutcome;
@@ -45,7 +45,18 @@ impl State {
         // After a stop there is no change any more.
         let change = self.changes.iter_mut().find(|change| change.id == id);
         let change = change.ok_or(Failure::NotSent)?;
-        let call = call.ok_or(Failure::Overtaken)?;
+        let mut call = call.ok_or(Failure::Overtaken)?;
+        if let Call::Rank(rank) = &mut call
+            && change.undoes.is_some()
+        {
+            if change.expected.is_empty() {
+                change.expected = places_to_leave(&change.steps, &self.board.stories);
+            }
+            let mut expected = change.expected.iter();
+            if let Some((_, spot)) = expected.find(|(key, _)| *key == rank.key) {
+                rank.expected = spot.clone();
+            }
+        }
         change.progress = Progress::OnItsWay;
         change.sent_from = match &call {
             Call::Rank(rank) => Some(rank.expected.clone()),
@@ -98,7 +109,7 @@ impl State {
     pub fn finish(&mut self, id: u64, check: Round) -> ActionOutcome {
         let checked = check == Round::Worked;
         let Some(at) = self.changes.iter().position(|change| change.id == id) else {
-            let why = text::unclear("Your change", None, false, false);
+            let why = text::unclear("Your change", None, false, text::NOT_CHECKED);
             return ActionOutcome::Failed(why);
         };
         let mut change = self.changes.remove(at);
@@ -134,9 +145,7 @@ impl State {
 
     /// Whether nobody could see what became of the next step.
     fn is_unseen(&self, change: &Change, failure: &Failure, checked: bool) -> bool {
-        let step = change.steps.front();
-        let is_unclear = step.is_some_and(|step| failure.is_unclear(step));
-        is_unclear && (!checked || self.is_in_doubt(change))
+        failure.is_unclear() && (!checked || self.is_in_doubt(change))
     }
 
     /// Jira made every step, though it may have refused some of the stories.
@@ -157,8 +166,7 @@ impl State {
     /// answer.
     fn worked(&self, change: &Change, failure: &Failure, checked: bool) -> bool {
         let checked = checked && !self.is_in_doubt(change);
-        let step = change.steps.front();
-        let unclear = step.is_some_and(|step| failure.is_unclear(step));
+        let unclear = failure.is_unclear();
         let stories = &self.board.stories;
         unclear && checked && change.steps.iter().all(|step| step.holds(stories))
     }
@@ -169,7 +177,7 @@ impl State {
         let worked = self.worked(change, failure, checked);
         let checked = checked && !self.is_in_doubt(change);
         let step = change.steps.front();
-        let unclear = step.is_some_and(|step| failure.is_unclear(step));
+        let unclear = failure.is_unclear();
         let stories = &self.board.stories;
         let found = change.back.clone().filter(|_| unclear && checked);
         let made = found.and_then(|back| back.made(stories));
@@ -201,6 +209,10 @@ impl State {
         {
             self.await_answer(change);
             return question;
+        }
+        if failure.is_for_now() && change.is_answer() {
+            self.await_answer(change);
+            return ActionOutcome::Busy(why);
         }
         let why = if change.done.is_empty() {
             why
@@ -247,10 +259,11 @@ impl State {
             Failure::Port(error) => Some(error),
         };
         let why = match error {
-            Some(PortError::Changed { now }) if !unclear => {
-                theirs(step, now, change.undoes.is_some())
-            }
+            Some(PortError::Changed { now }) if !unclear => self.theirs(change, step, now),
             Some(PortError::Offline) if !unclear && change.done.is_empty() => text::OFFLINE.into(),
+            Some(error @ (PortError::NotSent(_) | PortError::Busy { .. })) => {
+                return self.with_rest(&text::one_line(&error.to_string()), change, 0);
+            }
             Some(error) if !unclear => text::one_line(&error.to_string()),
             _ => return self.unclear(change, step, error, checked),
         };
@@ -258,6 +271,28 @@ impl State {
             return why;
         }
         self.with_rest(&why, change, 0)
+    }
+
+    /// The story is somewhere else, where the check shows it. A move that an
+    /// undo builds on may be missing because an undo before it was dropped, so
+    /// that is nobody's fault.
+    fn theirs(&self, change: &Change, step: &Step, now: &str) -> String {
+        let was = match step {
+            Step::Move { from, .. } => Some(from.name.clone()),
+            Step::Rank { .. } => change
+                .sent_from
+                .as_ref()
+                .map(|spot| spot.name(&self.board.list_name(spot.sprint))),
+            Step::Sprint { .. } => None,
+        };
+        let why = step.keys().first().map(|key| match (step, was) {
+            (Step::Move { from, .. }, _) if change.undoes.is_some() => {
+                text::not_undoable(key, &from.name, now)
+            }
+            (_, Some(was)) => text::moved_between(key, &was, now),
+            (_, None) => text::moved_by_someone(key, now),
+        });
+        text::one_line(&why.unwrap_or_default())
     }
 
     /// Names the step that Jira may have made, and leaves it out of the rest.
@@ -274,7 +309,12 @@ impl State {
         } else {
             self.name(step)
         };
-        let why = text::unclear(&target, error, step.is_divisible(), checked);
+        let next = match step {
+            _ if !checked => text::NOT_CHECKED,
+            Step::Rank { .. } => text::RANK_CHECKED,
+            _ => text::CHECKED,
+        };
+        let why = text::unclear(&target, error, step.is_divisible(), next);
         self.with_rest(&why, change, 1)
     }
 
@@ -306,7 +346,7 @@ impl State {
             Step::Move { to, .. } => format!("to {}", to.name),
             Step::Rank { .. } => rank_place(step),
             Step::Sprint { sprint, .. } => {
-                format!("to {}", text::sprint_name(*sprint, &self.board.sprints))
+                format!("to {}", self.board.list_name(*sprint))
             }
         };
         text::one_line(&format!("{} {place}", text::who(step.keys())))
@@ -358,16 +398,4 @@ fn question(error: &PortError, key: &StoryKey, to: &Target) -> Option<ActionOutc
         PortError::NeedsFields(fields) => Some(ActionOutcome::NeedsFields(fields.clone())),
         _ => None,
     }
-}
-
-/// The story is somewhere else, where the check shows it. A move that an undo
-/// builds on may be missing because an undo before it was dropped, so that is
-/// nobody's fault.
-fn theirs(step: &Step, now: &str, is_undo: bool) -> String {
-    let key = step.keys().first();
-    let why = key.map(|key| match step {
-        Step::Move { .. } if is_undo => text::not_undoable(key, now),
-        _ => text::moved_by_someone(key, now),
-    });
-    text::one_line(&why.unwrap_or_default())
 }

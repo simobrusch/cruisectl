@@ -27,6 +27,14 @@ impl Spot {
     pub fn is_same_place(&self, now: &Self) -> bool {
         self.sprint == now.sprint && (self.previous == now.previous || self.next == now.next)
     }
+
+    /// The place for the user, such as `Sprint 1 (before PAY-2)`.
+    pub fn name(&self, list: &str) -> String {
+        match &self.next {
+            Some(next) => format!("{list} (before {next})"),
+            None => format!("{list} (at the end)"),
+        }
+    }
 }
 
 /// The keys of a sprint, or of the backlog, in rank order.

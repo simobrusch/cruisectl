@@ -8,10 +8,12 @@ use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use reqwest::{Method, Request, Url};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use tokio::sync::SemaphorePermit;
 use tokio::task::spawn_blocking;
 use tokio::time::sleep;
 
 use super::error::{Failure, explain, login_problem, presentable};
+use super::limit::Limit;
 use super::login::{basic, secret_forms};
 use super::wait::{self, Next, Turns};
 use super::web::{Reply, Web, address};
@@ -40,6 +42,22 @@ pub struct Answer {
     /// 207 means that some of several stories may have failed.
     pub status: u16,
     pub body: Option<Value>,
+}
+
+/// A change that failed, with the status of the answer if there was one.
+#[derive(Clone, Debug)]
+pub(super) struct NotDone {
+    pub status: Option<u16>,
+    pub error: PortError,
+}
+
+impl From<PortError> for NotDone {
+    fn from(error: PortError) -> Self {
+        Self {
+            status: None,
+            error,
+        }
+    }
 }
 
 /// A question that Jira only takes by POST. It's asked again like any other
@@ -143,7 +161,9 @@ impl Client {
     ) -> Result<T, NotRead> {
         let mut tries = 0;
         let reply = loop {
-            let reply = self.exchange(request(), path, Failure::of_read).await?;
+            let turn = self.turns.next().await?;
+            let reply = self.exchange(turn, request(), path, Failure::of_read);
+            let reply = reply.await?;
             if !matches!(reply.status, 429 | 503) {
                 break reply;
             }
@@ -179,15 +199,42 @@ impl Client {
         path: &str,
         body: &Value,
     ) -> Result<Answer, PortError> {
+        let limit = Limit::start();
+        let turn = self.turn(limit).await?;
+        let sent = self.change(turn, method, path, body, limit).await;
+        sent.map_err(|failure| failure.error)
+    }
+
+    /// Waits until a change may be sent. If that is too late, it's an error.
+    pub(super) async fn turn(&self, limit: Limit) -> Result<SemaphorePermit<'_>, PortError> {
+        limit.prepare(self.turns.next()).await
+    }
+
+    /// Like [`Client::send`], for one of several requests with a common limit.
+    pub(super) async fn change(
+        &self,
+        turn: SemaphorePermit<'_>,
+        method: Method,
+        path: &str,
+        body: &Value,
+        limit: Limit,
+    ) -> Result<Answer, NotDone> {
         let url = address(&self.base, path, &[])?;
-        let request = with_body(method.clone(), url, body);
-        let reply = self.exchange(request, path, Failure::of_write).await?;
+        let mut request = with_body(method.clone(), url, body);
+        *request.timeout_mut() = Some(limit.left());
+        let reply = self.exchange(turn, request, path, Failure::of_write);
+        let reply = reply.await?;
+        let failed = |error| NotDone {
+            status: Some(reply.status),
+            error,
+        };
         if let Some(pause) = wait::after_refusal(&reply) {
             self.turns.pause(&reply, pause);
-            return Err(wait::busy_for(pause));
+            return Err(failed(wait::busy_for(pause)));
         }
         if !reply.is_success() {
-            return Err(explain(&method, path, &reply, &self.secrets));
+            let error = explain(&method, path, &reply, &self.secrets);
+            return Err(failed(error));
         }
         let status = reply.status;
         if reply.body.is_empty() {
@@ -202,9 +249,15 @@ impl Client {
         })
     }
 
-    /// Sends one request with the login, when it's its turn and Jira isn't busy.
+    /// Text from an answer, safe to show.
+    pub(super) fn presentable(&self, text: &str) -> String {
+        presentable(text, &self.secrets)
+    }
+
+    /// Sends one request with the login. Its turn lasts until the answer is here.
     async fn exchange(
         &self,
+        _turn: SemaphorePermit<'_>,
         mut request: Request,
         path: &str,
         failed: fn(Failure) -> PortError,
@@ -213,7 +266,6 @@ impl Client {
         request.headers_mut().insert(ACCEPT, JSON);
         let login = self.login.clone();
         request.headers_mut().insert(AUTHORIZATION, login);
-        let _turn = self.turns.next().await?;
         let reply = self.web.send(request).await.map_err(failed)?;
         self.note_outdated(&method, path, &reply);
         Ok(reply)

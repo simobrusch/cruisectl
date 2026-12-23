@@ -44,6 +44,27 @@ fn a_card_shows_what_matters_now() {
     }
 }
 
+/// Its story is already back in the sprint, but not in its old place.
+#[test]
+fn a_card_says_that_its_undo_is_not_finished() {
+    let half_done = |name: &str, width| {
+        let snapshot = Snapshot {
+            pending: vec![key(name)],
+            putting_back: vec![key(name)],
+            ..demo_sprint()
+        };
+        alone(snapshot, name, width)
+    };
+
+    assert_eq!(
+        half_done("PAY-151", 160),
+        "PAY-151 … 3 pts / Add rate limit / Alex · being put back · claude works"
+    );
+    // It stays when it gets narrow.
+    let narrow = half_done("PAY-148", 80);
+    assert!(narrow.contains("being put back"), "{narrow}");
+}
+
 #[test]
 fn at_100_columns_the_status_still_fits() {
     assert_eq!(

@@ -31,6 +31,8 @@ pub(super) struct Board {
     pub is_guess: bool,
     pub problem: Option<String>,
     pub denied: Vec<Denied>,
+    /// The number of the field with the order. Without it, Jira takes its own.
+    pub rank_field: Option<u64>,
     kind: Value,
     estimate: Option<String>,
 }
@@ -76,6 +78,7 @@ impl Board {
             is_guess: told.is_none(),
             problem: old.and_then(|old| old.problem.clone()),
             denied: old.map(|old| old.denied.clone()).unwrap_or_default(),
+            rank_field: number(&found["ranking"]["rankCustomFieldId"]),
             kind: kind.clone(),
             estimate: estimate(&found["estimation"]),
         };

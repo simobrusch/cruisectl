@@ -15,15 +15,20 @@ use super::failure::Failure;
 use super::pace::MIN_PAUSE;
 use super::state::State;
 use super::sync::{Round, Sources, ask};
-use super::text::STOPPING;
+use super::text::{ACCOUNT_CHANGED, STOPPING};
+use super::undoing::Patience;
 use super::wish::Turn;
-use crate::domain::{Action, Snapshot};
-use crate::ports::Ports;
+use crate::domain::{Action, JiraAccount, Snapshot};
+use crate::ports::{CHANGE_LIMIT, Ports};
 use crate::protocol::ActionOutcome;
 use crate::store::Store;
 
 /// How long a change may take, and also the check after it.
-pub(super) const CALL_LIMIT: Duration = Duration::from_secs(20);
+pub(super) const CALL_LIMIT: Duration = CHANGE_LIMIT;
+
+/// The number of a change and what it waits for, if anything, or how it ended
+/// already.
+type Begun = Result<(u64, Option<Receiver<Turn>>), ActionOutcome>;
 
 /// A handle to the engine. Clones share the same state.
 #[derive(Clone)]
@@ -88,7 +93,32 @@ impl Engine {
         action: Action,
         confirmed: bool,
     ) -> ActionOutcome {
-        let (id, turn) = match self.begin(client, request, action, confirmed) {
+        let begun = self.begin(&mut self.lock(), client, request, action, confirmed);
+        self.follow(begun).await
+    }
+
+    /// The same for an action that is only meant for this account. If another one
+    /// counts by now, nothing happens.
+    pub async fn act_for(
+        &self,
+        account: Option<&JiraAccount>,
+        client: Uuid,
+        request: u64,
+        action: Action,
+        confirmed: bool,
+    ) -> ActionOutcome {
+        let begun = {
+            let mut state = self.lock();
+            if state.whose.account.as_ref() != account {
+                return ActionOutcome::Failed(ACCOUNT_CHANGED.into());
+            }
+            self.begin(&mut state, client, request, action, confirmed)
+        };
+        self.follow(begun).await
+    }
+
+    async fn follow(&self, begun: Begun) -> ActionOutcome {
+        let (id, turn) = match begun {
             Ok(begun) => begun,
             Err(outcome) => return outcome,
         };
@@ -118,19 +148,18 @@ impl Engine {
         self.lock().busy_sessions()
     }
 
-    /// The number of the change and what it waits for, if anything. Publishes
-    /// nothing if it only asks the user.
+    /// Publishes nothing if it only asks the user.
     fn begin(
         &self,
+        state: &mut State,
         client: Uuid,
         request: u64,
         action: Action,
         confirmed: bool,
-    ) -> Result<(u64, Option<Receiver<Turn>>), ActionOutcome> {
-        let mut state = self.lock();
+    ) -> Begun {
         let begun = state.begin(client, request, action, confirmed);
         if !matches!(begun, Err(ActionOutcome::NeedsConfirmation(_))) {
-            self.publish(&mut state);
+            self.publish(state);
         }
         begun.map(|id| (id, state.turn_of(id)))
     }
@@ -150,11 +179,13 @@ impl Engine {
     }
 
     async fn send(&self, id: u64) -> ActionOutcome {
+        let mut patience = Patience::default();
         while let Some(step) = self.next_step(id) {
             match self.call(id, &step).await {
                 Ok(reply) => self.taken(id, &step, reply).await,
+                Err(failure) if self.waited_for_lists(id, &failure, &mut patience).await => {}
                 Err(failure) => {
-                    let needs_check = failure.needs_check(&step);
+                    let needs_check = failure.needs_check();
                     self.lock().answered(id, Progress::Failed(failure));
                     let check = if needs_check {
                         self.check_jira().await
@@ -183,8 +214,9 @@ impl Engine {
         }
         match ask(CALL_LIMIT, async move { call.send(&*jira).await }).await {
             Ok(answer) => {
-                self.lock().heard(&answer);
-                answer.map_err(Failure::Port)
+                let mut state = self.lock();
+                state.heard(&answer.as_ref().map_err(|failed| failed.error.clone()));
+                answer.map_err(|failed| state.not_taken(id, failed))
             }
             Err(_) => Err(Failure::NoAnswer),
         }

@@ -33,8 +33,13 @@ pub struct Change {
     pub done: Vec<Step>,
     /// Where the last call told Jira that its story is, if it was a rank.
     pub sent_from: Option<Spot>,
+    /// Where an undo found its stories before it ranked the first one. If someone
+    /// else moves one while it waits, the board shows that, but this doesn't.
+    pub expected: Vec<(StoryKey, Spot)>,
     /// The stories that Jira refused, while others moved.
     pub refused: Vec<ports::Refusal>,
+    /// Whether an undo is half done and goes on once Jira's lists agree.
+    pub waits_for_lists: bool,
     /// Where the first of `steps` stands.
     pub progress: Progress,
     /// The way back; `None` for an undo, which is not undoable.
@@ -68,6 +73,15 @@ impl Change {
         matches!(self.progress, Progress::OnItsWay)
     }
 
+    /// Whether the user chose a way or filled in fields for it.
+    pub fn is_answer(&self) -> bool {
+        let is_answer = |step: &Step| match step {
+            Step::Move { via, fields, .. } => via.is_some() || !fields.is_empty(),
+            Step::Rank { .. } | Step::Sprint { .. } => false,
+        };
+        self.steps.front().is_some_and(is_answer)
+    }
+
     pub fn refused_keys(&self) -> Vec<StoryKey> {
         self.refused.iter().map(|story| story.key.clone()).collect()
     }
@@ -99,6 +113,8 @@ pub enum Refusal {
     /// Is not logged: it can come with every key press, and says nothing new.
     Busy(StoryKey),
     No(Label, String),
+    /// Like `No`, but the same answer to a question can work in a moment.
+    Later(Label, String),
 }
 
 /// The story that a rank step puts another one before.
@@ -163,6 +179,10 @@ impl State {
                 self.log_action(&label, &why);
                 ActionOutcome::Failed(why)
             }
+            Refusal::Later(label, why) => {
+                self.log_action(&label, &why);
+                ActionOutcome::Busy(why)
+            }
         }
     }
 
@@ -220,11 +240,18 @@ impl State {
     }
 
     fn moved_by_someone(&self, step: &Step, story: &Story) -> String {
-        let place = match step {
-            Step::Move { .. } => story.status.name.clone(),
-            _ => text::sprint_name(story.sprint, &self.board.sprints),
+        let list = |sprint| self.board.list_name(sprint);
+        let (was, now) = match step {
+            Step::Move { from, .. } => (from.name.clone(), story.status.name.clone()),
+            Step::Rank { from, .. } => (list(*from), list(story.sprint)),
+            Step::Sprint { keys, from, .. } => {
+                let mut places = keys.iter().zip(from);
+                let place = places.find(|(key, _)| **key == story.key);
+                let was = place.and_then(|(_, from)| *from);
+                (list(was), list(story.sprint))
+            }
         };
-        text::moved_by_someone(&story.key, &place)
+        text::moved_between(&story.key, &was, &now)
     }
 
     fn prepare(&self, asked: Asked, action: &Action, stories: &[Story]) -> Result<Change, Refusal> {
@@ -255,7 +282,9 @@ impl State {
             progress: Progress::NotSent,
             back,
             sent_from: None,
+            expected: Vec::new(),
             refused: Vec::new(),
+            waits_for_lists: false,
             undoes: None,
         })
     }
@@ -287,7 +316,7 @@ impl State {
                 (step, place)
             }
             Action::SetSprint { keys, sprint } => {
-                let name = text::sprint_name(sprint, &self.board.sprints);
+                let name = self.board.list_name(sprint);
                 let mut unique: Vec<StoryKey> = Vec::new();
                 for key in keys {
                     if !unique.contains(&key) {
@@ -317,7 +346,12 @@ impl State {
             return Err(Refusal::No(change.label, text::STOPPING.into()));
         }
         if self.offline {
-            return Err(Refusal::No(change.label, text::OFFLINE.into()));
+            let refuse = if change.is_answer() {
+                Refusal::Later
+            } else {
+                Refusal::No
+            };
+            return Err(refuse(change.label, text::OFFLINE.into()));
         }
         if let Some(key) = self.key_in_use(&change) {
             return Err(Refusal::Busy(key.clone()));

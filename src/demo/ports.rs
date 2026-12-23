@@ -11,7 +11,7 @@ use crate::domain::{
 };
 use crate::ports::{
     Agents, Ask, Fetched, GitHub, GitHubData, Jira, JiraData, Moving, Place, PortError, Ports,
-    RankMove, Refusal, SprintMove, StatusMove,
+    RankMove, Refusal, SprintMove, StatusMove, Unplanned,
 };
 
 /// The story that the demo never lets into the last column, to show a refusal.
@@ -75,8 +75,8 @@ impl Jira for Demo {
         rank(&mut self.lock(), change)
     }
 
-    async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, PortError> {
-        set_sprint(&mut self.lock(), change)
+    async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, Unplanned> {
+        Ok(set_sprint(&mut self.lock(), change)?)
     }
 }
 

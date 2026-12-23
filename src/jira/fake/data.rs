@@ -8,6 +8,7 @@ use jiff::Timestamp;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
+use super::writes::{RANK_FIELD, Writes};
 use super::{Reply, Seen};
 
 /// The time in this Jira and on the computer of the user.
@@ -81,6 +82,7 @@ pub(crate) struct Data {
     /// Whether the lists of IDs come with keys.
     pub(crate) ids_have_keys: bool,
     pub(crate) clock: TestClock,
+    pub(crate) writes: Writes,
 }
 
 impl Data {
@@ -114,6 +116,7 @@ impl Data {
             once: HashMap::new(),
             ids_have_keys: false,
             clock: TestClock::new(),
+            writes: Writes::new(),
         };
         for (number, sprint) in [(1, Some(1)), (2, Some(1)), (3, Some(2)), (4, None)] {
             data.add(number, sprint);
@@ -187,6 +190,9 @@ impl Data {
         }
         if (&*seen.method, path) == ("POST", "/rest/api/3/issue/bulkfetch") {
             return Some(self.bulk(seen));
+        }
+        if let Some(reply) = self.write(seen) {
+            return Some(reply);
         }
         if seen.method != "GET" {
             return None;
@@ -284,6 +290,7 @@ impl Data {
                     "location": {"type": "project", "key": "PAY"},
                     "columnConfig": {"columns": self.columns},
                     "estimation": self.estimation,
+                    "ranking": {"rankCustomFieldId": RANK_FIELD},
                 }),
             )),
             "features" => {
@@ -372,6 +379,9 @@ impl Data {
             .filter(|(name, _)| name == "reconcileIssues")
             .map(|(_, id)| id.parse().expect("an ID"))
             .collect();
+        if self.writes.lags {
+            return self.in_old_order(lagging, &named);
+        }
         let old = lagging.iter().filter(|x| !named.contains(&x.id));
         let mut all: Vec<Issue> = old.cloned().collect();
         for (at, issue) in self.issues.iter().enumerate() {

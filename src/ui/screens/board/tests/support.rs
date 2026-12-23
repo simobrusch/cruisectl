@@ -100,6 +100,7 @@ pub fn nothing() -> Snapshot {
         runs: Vec::new(),
         sessions: Vec::new(),
         pending: Vec::new(),
+        putting_back: Vec::new(),
         log: Vec::new(),
         synced_at: None,
         problems: Vec::new(),
@@ -205,6 +206,7 @@ pub fn without(snapshot: Snapshot, name: &str) -> Snapshot {
 pub fn move_to(id: u64, name: &str, to: &str, confirmed: bool) -> Effect {
     Effect::Send(ToEngine::Act {
         id,
+        account: None,
         action: Action::move_story(key(name), samples::status(to).id),
         confirmed,
     })

@@ -76,7 +76,8 @@ async fn set_sprint(
         expected: sprint(name),
     };
     let stories = names.iter().map(moving).collect();
-    ports.jira.set_sprint(&SprintMove { stories, to }).await
+    let set = ports.jira.set_sprint(&SprintMove { stories, to }).await;
+    set.map_err(|failed| failed.error)
 }
 
 #[tokio::test]
