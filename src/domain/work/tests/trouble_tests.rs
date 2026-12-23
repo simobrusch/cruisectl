@@ -1,0 +1,223 @@
+//! Steps that don't end as they should.
+
+use super::support::*;
+use crate::domain::Sha;
+use crate::domain::work::*;
+
+fn failed(again: bool) -> StepEnd {
+    StepEnd::Failed {
+        why: "the disk is full".into(),
+        again,
+    }
+}
+
+#[test]
+fn giving_up_never_moves_on() {
+    for step in [Step::Plan, Step::Build, Step::Test, Step::Review] {
+        let work = until(queued(), step);
+        let next = send(&work, &ends(&work, StepEnd::GaveUp("Can't be done".into())));
+
+        assert_eq!(need(&next.work), &Need::GaveUp("Can't be done".into()));
+        assert_eq!(next.order, None);
+        assert_eq!(next.work.phase, Phase::Doing(step), "it stays where it is");
+    }
+}
+
+#[test]
+fn the_end_of_a_program_alone_proves_nothing() {
+    for step in [Step::Plan, Step::Build, Step::Review] {
+        let work = until(queued(), step);
+        let next = send(&work, &ends(&work, StepEnd::Done(Yield::Nothing)));
+
+        assert_eq!(need(&next.work), &Need::StepUnclear(step));
+        assert_eq!(looks(&wish(&next.work, Wish::Go)), step);
+    }
+}
+
+#[test]
+fn a_step_is_tried_three_times_at_most() {
+    let mut work = until(queued(), Step::Commit);
+    for attempt in 2..=3 {
+        let next = send(&work, &ends(&work, failed(true)));
+        assert_eq!(does(&next), Step::Commit);
+        work = next.work;
+        assert_eq!(work.step.as_ref().map(|step| step.attempt), Some(attempt));
+    }
+    let work = send(&work, &ends(&work, failed(true))).work;
+
+    let why = "the disk is full".into();
+    let step = Step::Commit;
+    assert_eq!(need(&work), &Need::StepFailed { step, why });
+    assert_eq!(does(&wish(&work, Wish::Go)), Step::Commit);
+}
+
+#[test]
+fn a_step_that_can_not_work_is_not_repeated() {
+    let work = until(queued(), Step::Folder);
+    let next = send(&work, &ends(&work, failed(false)));
+
+    assert!(matches!(need(&next.work), Need::StepFailed { .. }));
+}
+
+#[test]
+fn a_push_that_failed_is_looked_up_before_it_is_repeated() {
+    let looked = until(queued(), Step::Push);
+    let work = send(&looked, &finds(&looked, Found::NotDone)).work;
+    let next = send(&work, &ends(&work, failed(true)));
+    assert_eq!(next.order, None, "GitHub gets a moment");
+
+    let next = send_at(&next.work, &Event::Time, minutes(1));
+    assert_eq!(looks(&next), Step::Push);
+}
+
+#[test]
+fn a_stalled_agent_gets_another_try_and_then_the_user_is_asked() {
+    let mut work = until(queued(), Step::Build);
+    for _ in 0..2 {
+        let next = looked(send(&work, &ends(&work, StepEnd::Stalled)));
+        assert!(next.work.waits_for_agent());
+        work = send(&next.work, &Event::Start).work;
+    }
+    let work = send(&work, &ends(&work, StepEnd::Stalled)).work;
+
+    assert_eq!(need(&work), &Need::Stalled(Step::Build));
+}
+
+#[test]
+fn limits_and_logins_are_questions() {
+    let work = until(queued(), Step::Build);
+    let limit = send(&work, &ends(&work, StepEnd::Limit(LimitKind::Time))).work;
+    let login = send(&work, &ends(&work, StepEnd::Login("claude login".into()))).work;
+
+    let (step, kind) = (Step::Build, LimitKind::Time);
+    assert_eq!(need(&limit), &Need::StepLimit { step, kind });
+    assert_eq!(need(&login), &Need::Login("claude login".into()));
+    assert!(looked(wish(&login, Wish::Go)).work.waits_for_agent());
+}
+
+#[test]
+fn a_work_that_used_too_much_asks_before_the_next_agent() {
+    let spent = |seconds, micro_dollars| Spent {
+        seconds,
+        micro_dollars: Some(micro_dollars),
+        ..Spent::default()
+    };
+    let cases = [
+        (spent(4 * 60 * 60, 0), LimitKind::Time),
+        (spent(1, 20_000_000), LimitKind::Price),
+    ];
+    for (spent, kind) in cases {
+        let work = until(queued(), Step::Plan);
+        let (step, end) = (
+            work.step.as_ref().expect("a step").id,
+            StepEnd::Done(good(&work)),
+        );
+        let work = send(&work, &Event::Ended { step, end, spent }).work;
+        assert_eq!(work.spent, spent);
+        assert_eq!(need(&work), &Need::WorkLimit(kind));
+
+        let more = wish(&work, Wish::Go).work;
+        assert!(more.waits_for_agent());
+        assert_eq!(more.spent, spent, "what was used stays visible");
+    }
+}
+
+#[test]
+fn red_tests_go_back_to_the_agent_three_times_and_are_no_round() {
+    let mut work = until(queued(), Step::Test);
+    let red = |work: &Work| {
+        let tree = last_files(work);
+        ends(
+            work,
+            StepEnd::Done(Yield::Tested {
+                tree,
+                passed: false,
+            }),
+        )
+    };
+    for _ in 0..2 {
+        work = send(&work, &red(&work)).work;
+        assert_eq!(work.phase, Phase::Doing(Step::Build));
+        work = until(work, Step::Test);
+    }
+    work = send(&work, &red(&work)).work;
+
+    assert_eq!(need(&work), &Need::TestsRed);
+    assert_eq!(work.round, 0);
+    let more = wish(&work, Wish::Go).work;
+    assert_eq!(more.phase, Phase::Doing(Step::Build));
+}
+
+#[test]
+fn nothing_built_is_a_question_and_never_a_pr() {
+    let work = until(queued(), Step::Commit);
+    let work = send(&work, &ends(&work, StepEnd::Done(Yield::Commit(None)))).work;
+
+    assert_eq!(need(&work), &Need::NoChange);
+    let again = wish(&work, Wish::Go).work;
+    assert_eq!(again.phase, Phase::Doing(Step::Build));
+}
+
+#[test]
+fn weakened_checks_hold_before_the_push() {
+    let work = until(queued(), Step::Inspect);
+    let ids = vec![WeakId("a".into()), WeakId("b".into())];
+    let end = StepEnd::Done(Yield::Inspected(ids.clone()));
+    let held = send(&work, &ends(&work, end));
+
+    assert_eq!(held.order, None);
+    assert_eq!(held.work.hold, Some(Hold::Weakened(ids.clone())));
+    assert_eq!(
+        wish(&held.work, Wish::Go),
+        Next::rest(held.work.clone()),
+        "a yes needs a reason"
+    );
+
+    let one = wish(&held.work, Wish::Accept(vec![ids[0].clone()]));
+    assert_eq!(one.work.hold, Some(Hold::Weakened(vec![ids[1].clone()])));
+    let both = wish(&one.work, Wish::Accept(vec![ids[1].clone()]));
+    assert_eq!(looks(&both), Step::Push);
+}
+
+#[test]
+fn weakened_checks_sent_back_are_no_round() {
+    let work = until(queued(), Step::Inspect);
+    let id = WeakId("a".into());
+    let end = StepEnd::Done(Yield::Inspected(vec![id.clone()]));
+    let held = send(&work, &ends(&work, end)).work;
+    let back = wish(&held, Wish::Undo).work;
+
+    assert_eq!(back.phase, Phase::Doing(Step::Build));
+    assert_eq!(
+        back.open,
+        [Open::Undo {
+            id: OrderId(1),
+            check: id
+        }]
+    );
+    assert_eq!(back.round, 0);
+}
+
+#[test]
+fn a_foreign_commit_and_a_closed_pr_are_questions() {
+    let push = until(queued(), Step::Push);
+    let work = send(&push, &finds(&push, Found::ForeignCommit)).work;
+    assert_eq!(need(&work), &Need::ForeignCommit);
+    assert_eq!(looks(&wish(&work, Wish::Go)), Step::Push);
+
+    let open = until(queued(), Step::Open);
+    let pr = crate::domain::fixtures::pr_id(9);
+    let work = send(&open, &finds(&open, Found::ClosedPr(pr.clone()))).work;
+    assert_eq!(need(&work), &Need::PrClosed(pr));
+    assert_eq!(looks(&wish(&work, Wish::Go)), Step::Open);
+}
+
+#[test]
+fn a_push_of_another_commit_proves_nothing() {
+    let work = until(queued(), Step::Push);
+    let other = Found::Done(Yield::Pushed(Sha("other".into())));
+    let work = send(&work, &finds(&work, other)).work;
+
+    assert_eq!(need(&work), &Need::StepUnclear(Step::Push));
+    assert_eq!(work.pushed, None);
+}

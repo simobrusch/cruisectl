@@ -1,0 +1,186 @@
+{
+  "id": "11112222-3333-4444-8555-666677778888",
+  "story": "PAY-1",
+  "repo": "shop/pay",
+  "branch": "feat/pay-1",
+  "phase": {
+    "Doing": "Fix"
+  },
+  "round": 1,
+  "hold": {
+    "Needs": {
+      "NotFinished": {
+        "left": {
+          "orders": [
+            {
+              "Wish": {
+                "id": 1,
+                "text": "rename x"
+              }
+            }
+          ],
+          "done": [
+            {
+              "Undo": {
+                "id": 2,
+                "check": "w"
+              }
+            }
+          ],
+          "commit": "commit 5",
+          "change": "Yes"
+        },
+        "points": [
+          {
+            "Check": {
+              "name": "lint",
+              "run": 1,
+              "job": 1
+            }
+          }
+        ]
+      }
+    }
+  },
+  "step": {
+    "id": "11112222-3333-4444-8555-5dfcbd778884",
+    "step": "Fix",
+    "attempt": 1,
+    "before": {
+      "head": "commit 5",
+      "tree": "tree 3",
+      "conversation": {
+        "id": "11112222-3333-4444-8555-5dfcbd778889",
+        "is_started": true
+      },
+      "told": [
+        {
+          "Wish": {
+            "id": 1,
+            "text": "rename x"
+          }
+        }
+      ]
+    },
+    "began": "1970-01-12T13:46:40Z",
+    "is_left": false,
+    "is_stopped": false,
+    "is_counted": false,
+    "is_gone": false
+  },
+  "conversation": {
+    "id": "11112222-3333-4444-8555-5dfcbd778889",
+    "is_started": true
+  },
+  "base": "base",
+  "head": "commit 5",
+  "pushed": "commit 5",
+  "reviewed": "commit 5",
+  "pr": {
+    "repo": "shop/pay",
+    "number": 1
+  },
+  "is_ready": false,
+  "is_finishing": false,
+  "open": [
+    {
+      "Wish": {
+        "id": 1,
+        "text": "rename x"
+      }
+    },
+    {
+      "Check": {
+        "name": "lint",
+        "run": 1,
+        "job": 1
+      }
+    },
+    {
+      "Remark": "r"
+    }
+  ],
+  "carried_out": [
+    {
+      "Undo": {
+        "id": 2,
+        "check": "w"
+      }
+    }
+  ],
+  "begun": [
+    1
+  ],
+  "next_order": 3,
+  "rejected": [
+    {
+      "point": {
+        "Remark": "r"
+      },
+      "reason": "It is meant so"
+    }
+  ],
+  "past": [
+    {
+      "tree": "tree 3",
+      "failures": [
+        {
+          "check": "lint",
+          "error": "bad"
+        }
+      ],
+      "has_fix": true
+    }
+  ],
+  "reruns": [
+    {
+      "run": 7,
+      "times": 1,
+      "attempt": 2
+    }
+  ],
+  "spent": {
+    "seconds": 0,
+    "turns": null,
+    "tokens": null,
+    "micro_dollars": 0,
+    "is_price_complete": true
+  },
+  "since": "1970-01-12T13:46:40Z",
+  "files": {
+    "folder": {
+      "Unread": {
+        "told": [
+          1
+        ]
+      }
+    },
+    "trees": [
+      "tree 3"
+    ],
+    "committed": "tree 3",
+    "has_gap": false
+  },
+  "described": "commit 5",
+  "wait": {
+    "why": "StepUnclear",
+    "since": "1970-01-12T13:46:40Z",
+    "until": "1970-01-12T13:51:40Z"
+  },
+  "waited": [
+    {
+      "why": "StepUnclear",
+      "seconds": 60,
+      "looked": "1970-01-12T13:46:40Z"
+    }
+  ],
+  "counts": {
+    "steps": 13,
+    "failed": 0,
+    "red": 0,
+    "merges": 0,
+    "reviews": 0,
+    "is_merged": false,
+    "more": 0
+  }
+}
