@@ -2,7 +2,7 @@
 
 A terminal UI for your sprint: Jira stories, GitHub pull requests, pipelines and coding agents in one place.
 
-> **Early development.** The demo works, with a made-up sprint. With your own Jira you can look at your board and backlog, but not change them yet. GitHub is not connected yet, and coding agents cannot be started yet. Linux only.
+> **Early development.** The demo works, with a made-up sprint. With your own Jira you can look at your board and backlog, and move, rank and plan stories. GitHub is not connected yet, and coding agents cannot be started yet. Linux only.
 
 ## Try it
 
