@@ -32,7 +32,7 @@ fn stages(t: &Setup) -> Vec<Stage> {
     rows(t).iter().map(|entry| entry.stage).collect()
 }
 
-fn run_sql(t: &Setup, sql: &str) {
+pub fn run_sql(t: &Setup, sql: &str) {
     let other = Connection::open(database(&t.dir)).expect("open");
     other.execute_batch(sql).expect(sql);
 }

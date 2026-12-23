@@ -99,7 +99,7 @@ fn a_session_that_i_stopped_leaves_the_story_to_me() {
 #[test]
 fn an_open_comment_on_my_pr_needs_you() {
     let list = with_pr(Pr {
-        comments: vec![comment(lena(), 7)],
+        remarks: Some(vec![remark(lena(), 7)]),
         ..pr(1)
     });
 
@@ -109,35 +109,35 @@ fn an_open_comment_on_my_pr_needs_you() {
 
 #[test]
 fn some_comments_do_not_need_you() {
-    let ai = Comment {
+    let ai = RemarkHead {
         from_ai: true,
-        ..comment(lena(), 7)
+        ..remark(lena(), 7)
     };
-    let resolved = Comment {
-        resolved: true,
-        ..comment(lena(), 7)
+    let answered = RemarkHead {
+        open: false,
+        ..remark(lena(), 7)
     };
     let cases = [
         Pr {
-            comments: vec![ai],
+            remarks: Some(vec![ai]),
             ..pr(1)
         },
         Pr {
-            comments: vec![resolved],
+            remarks: Some(vec![answered]),
             ..pr(1)
         },
         Pr {
-            comments: vec![comment(alex(), 7)],
+            remarks: Some(vec![remark(alex(), 7)]),
             ..pr(1)
         },
         Pr {
             author: jonas(),
-            comments: vec![comment(lena(), 7)],
+            remarks: Some(vec![remark(lena(), 7)]),
             ..pr(1)
         },
         Pr {
-            merged: true,
-            comments: vec![comment(lena(), 7)],
+            state: PrState::Merged(at(9)),
+            remarks: Some(vec![remark(lena(), 7)]),
             ..pr(1)
         },
     ];
@@ -173,7 +173,7 @@ fn a_given_or_merged_review_does_not_need_you() {
         },
         Pr {
             author: lena(),
-            merged: true,
+            state: PrState::Merged(at(9)),
             reviewers: vec![review(alex(), 9)],
             ..pr(2)
         },
@@ -182,6 +182,39 @@ fn a_given_or_merged_review_does_not_need_you() {
     for case in cases {
         assert_eq!(with_pr(case).needs_you, []);
     }
+}
+
+/// Jira and GitHub have IDs of their own for the same person.
+#[test]
+fn my_github_name_is_me_too() {
+    let me = Person {
+        id: "MDQ6VXNlcjE=".into(),
+        name: "alex-on-github".into(),
+    };
+    let mine = Pr {
+        author: me.clone(),
+        remarks: Some(vec![remark(me.clone(), 4), remark(lena(), 7)]),
+        ..pr(1)
+    };
+    let to_review = Pr {
+        author: lena(),
+        reviewers: vec![review(me.clone(), 9)],
+        ..pr(2)
+    };
+    let list = |github_me| {
+        work_list(&Snapshot {
+            github_me,
+            prs: vec![mine.clone(), to_review.clone()],
+            ..snapshot()
+        })
+    };
+
+    let expected = [
+        work_item(ItemRef::Pr(pr_id(1)), "Lena commented", at(7)),
+        work_item(ItemRef::Pr(pr_id(2)), "your review", at(9)),
+    ];
+    assert_eq!(list(Some(me)).needs_you, expected);
+    assert_eq!(list(None), WorkList::default());
 }
 
 #[test]

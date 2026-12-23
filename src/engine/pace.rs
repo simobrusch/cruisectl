@@ -9,7 +9,7 @@ use tokio::sync::{Mutex, Notify};
 use tokio::time::{Instant, sleep, sleep_until};
 
 use super::sync::Round;
-use crate::ports::{LoginProblem, PortError};
+use crate::ports::PortError;
 
 /// The least time between two fetches of a source.
 pub const MIN_PAUSE: Duration = Duration::from_secs(2);
@@ -65,7 +65,7 @@ struct Pace {
     busy: Option<Busy>,
     /// When the login was last rejected, and why. More tries with it can lock the
     /// account, so only a fetch with data ends this.
-    rejected: Option<(Instant, LoginProblem)>,
+    rejected: Option<(Instant, PortError)>,
     /// Whether the running fetch began with an older login.
     is_outdated: bool,
 }
@@ -80,10 +80,9 @@ impl Pace {
     fn end<T>(&mut self, answer: &Result<T, PortError>, now: Timestamp) {
         let ended = Instant::now();
         self.last = Some(ended);
-        self.busy = None;
         match answer {
             Ok(_) => self.rejected = None,
-            Err(PortError::Login(why)) => self.rejected = Some((ended, why.clone())),
+            Err(why @ PortError::Login { .. }) => self.rejected = Some((ended, why.clone())),
             Err(PortError::Busy { until }) => self.busy = Some(Busy::new(*until, now)),
             Err(_) => {}
         }
@@ -172,7 +171,7 @@ impl Turns {
     ) -> Result<T, PortError> {
         self.pace().begin();
         let answer = call.await.map_err(|error| match error {
-            PortError::Login(_) if self.pace().is_outdated => {
+            PortError::Login { .. } if self.pace().is_outdated => {
                 PortError::NoAnswer("The login changed during the sync.".into())
             }
             error => error,
@@ -184,15 +183,28 @@ impl Turns {
         answer
     }
 
-    /// Why the login is not let in. Only the user can want another try with it.
-    pub fn rejection(&self) -> Option<LoginProblem> {
-        self.pace().rejected.as_ref().map(|(_, why)| why.clone())
+    /// Why nobody may ask now: the login is not let in, or the service wants no
+    /// requests yet. Only the user can want another try with such a login.
+    pub fn closed(&self) -> Option<PortError> {
+        let now = (self.clock)();
+        let pace = self.pace();
+        let rejection = pace.rejected.as_ref().map(|(_, why)| why.clone());
+        let busy = pace.busy.as_ref().filter(|busy| busy.left(now).is_some());
+        rejection.or_else(|| busy.map(|busy| PortError::Busy { until: busy.until }))
     }
 
-    /// Something else than a fetch has found out that the login is not let in.
-    pub fn reject(&self, why: LoginProblem) {
-        // If a fetch was first, a sync by hand may have been asked for since.
-        self.pace().rejected.get_or_insert((Instant::now(), why));
+    /// Something else than a fetch has found out that nobody may ask.
+    pub fn close(&self, why: PortError) {
+        match why {
+            PortError::Busy { until } => {
+                self.pace().busy = Some(Busy::new(until, (self.clock)()));
+                self.became_busy.notify_one();
+            }
+            // If a fetch was first, a sync by hand may have been asked for since.
+            why => {
+                self.pace().rejected.get_or_insert((Instant::now(), why));
+            }
+        }
     }
 
     /// The next fetch has a new login.

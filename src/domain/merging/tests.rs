@@ -51,10 +51,27 @@ fn unknown(gap: Gap) -> MergeState {
 #[test]
 fn a_pr_that_github_would_merge_is_ready() {
     use MergeStatus::*;
-    for status in [Clean, HasHooks, Unstable] {
+    for status in [Clean, HasHooks] {
         let f = MergeFacts { status, ..ready() };
         assert_eq!(merge_state(&f), MergeState::Ready, "{status:?}");
     }
+}
+
+#[test]
+fn an_unstable_pr_without_an_open_check_is_doubtful() {
+    let with = |checks| MergeFacts {
+        status: MergeStatus::Unstable,
+        checks,
+        ..ready()
+    };
+    let passed = check("build", CheckState::Passed);
+
+    let state = merge_state(&with(vec![passed.clone()]));
+    assert_eq!(state, unknown(Gap::MergeStateUnclear));
+
+    let running = check("lint", CheckState::Running);
+    let state = merge_state(&with(vec![passed, running]));
+    assert_eq!(state, MergeState::Ready, "it says why");
 }
 
 #[test]

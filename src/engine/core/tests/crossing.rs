@@ -31,10 +31,10 @@ impl Jira for Crossing {
         }
         let engine = self.engine.get().expect("an engine");
         if self.is_logout {
-            engine.logged_out();
+            engine.logged_out(Service::Jira);
         } else {
             *self.account.lock().expect("lock") = AccountNow::Known(other_site());
-            engine.login_changed();
+            engine.login_changed(Service::Jira);
         }
         let until = Timestamp::now() + SignedDuration::from_secs(600);
         Err(PortError::Busy { until })

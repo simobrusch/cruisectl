@@ -3,6 +3,7 @@
 use std::ffi::OsString;
 
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum, error::ErrorKind};
+use serde::{Deserialize, Serialize};
 
 /// Jira stories, GitHub pull requests, pipelines and coding agents in one place.
 #[derive(Debug, Parser)]
@@ -65,7 +66,7 @@ pub enum Command {
     Logout { service: Service },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
 pub enum Service {
     Jira,
     Github,

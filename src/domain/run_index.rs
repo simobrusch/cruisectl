@@ -41,7 +41,7 @@ impl<'a> RunIndex<'a> {
                     branches.entry(&run.branch).or_default().push(run);
                 }
             }
-            let is_finished = matches!(run.state, RunState::Passed | RunState::Failed);
+            let is_finished = run.state == RunState::Passed || run.state.has_failed();
             let newest = index.newest.entry(workflow(run)).or_insert(Newest {
                 of_all: age(run),
                 finished: None,
@@ -66,18 +66,12 @@ impl<'a> RunIndex<'a> {
     /// until the workflow has come to an end again.
     pub fn is_superseded(&self, run: &Run) -> bool {
         self.newest.get(&workflow(run)).is_some_and(|newest| {
-            if run.state == RunState::Failed {
+            if run.state.has_failed() {
                 newest.finished > Some(age(run))
             } else {
                 newest.of_all > age(run)
             }
         })
-    }
-
-    /// Whether every run that counts has passed. That is also true without any.
-    pub fn has_passed(&self, pr: &Pr) -> bool {
-        let mut current = self.runs_of(pr).filter(|run| !self.is_superseded(run));
-        current.all(|run| run.state == RunState::Passed)
     }
 }
 
@@ -134,6 +128,10 @@ mod tests {
             (Failed, Cancelled, false),
             (Failed, Passed, true),
             (Failed, Failed, true),
+            (Failed, Skipped, false),
+            (Failed, TimedOut, true),
+            (TimedOut, ActionRequired, false),
+            (StartupFailure, Passed, true),
             (Passed, Running, true),
             (Running, Queued, true),
         ] {

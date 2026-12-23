@@ -69,6 +69,6 @@ fn item_of_session(s: &Index, session: &Session) -> ItemRef {
     }
     s.prs_of(&session.story)
         .iter()
-        .max_by_key(|pr| (pr.author.id == s.me.id, !pr.merged, pr.updated))
+        .max_by_key(|pr| (s.is_me(&pr.author), pr.is_open(), pr.updated))
         .map_or(by_key, |pr| ItemRef::Pr(pr.id.clone()))
 }

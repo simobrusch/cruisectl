@@ -7,6 +7,7 @@ use super::fake::{Reply, after, failing};
 use super::noted::{rows, watched_engine};
 use super::*;
 use crate::domain::{LogEntry, Stage};
+use crate::jira::refused;
 use crate::ports::LoginProblem;
 
 fn busy() -> Reply {
@@ -26,8 +27,7 @@ async fn a_change_is_noted_first_whatever_became_of_the_syncs() {
     expected.push(("move to Done", "PAY-142"));
 
     wait_ms(61_000).await;
-    t.fake
-        .on_fetch(failing(PortError::Login(LoginProblem::Rejected)));
+    t.fake.on_fetch(failing(refused(LoginProblem::Rejected)));
     t.sync_by_hand().await;
     t.engine.forget_rejection(Feed::Jira);
     t.act(move_to("PAY-151", "Done")).await;

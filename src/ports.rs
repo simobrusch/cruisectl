@@ -1,7 +1,5 @@
 //! What cruisectl needs from Jira, GitHub and the coding agents.
 
-use std::error::Error;
-use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,12 +9,21 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::domain::{
-    BoardKind, Choice, Column, Created, Denied, FieldAnswer, FieldAsk, IssueId, JiraAccount,
-    NewStory, Person, Pr, Run, Session, Spot, Sprint, Status, StatusId, Story, StoryDetails,
-    StoryForm, StoryKey, list_name,
+    BoardKind, Column, Created, Denied, FieldAnswer, IssueId, JiraAccount, NewStory, Person,
+    Session, Spot, Sprint, Status, StatusId, Story, StoryDetails, StoryForm, StoryKey, list_name,
 };
-use crate::paths::with_profile;
 use crate::pty::Launch;
+
+mod error;
+mod github;
+mod not_connected;
+
+pub use error::{LoginProblem, PortError, no_connection};
+pub use github::{
+    Found, GitHub, GitHubAsk, GitHubData, GitHubFetched, GitHubHands, GitHubItem, GitHubPart, RunId,
+};
+use not_connected::NotConnected;
+pub use not_connected::not_connected;
 
 /// How long the caller waits for a change. An adapter has to be done before
 /// that: nobody could tell what became of a change that is still on its way.
@@ -147,12 +154,6 @@ impl From<PortError> for Unplanned {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GitHubData {
-    pub prs: Vec<Pr>,
-    pub runs: Vec<Run>,
-}
-
 impl JiraData {
     /// How to call this sprint, or for `None` where the stories without one are.
     pub fn list_name(&self, sprint: Option<u64>) -> String {
@@ -269,11 +270,6 @@ pub trait Jira: Send + Sync {
 }
 
 #[async_trait]
-pub trait GitHub: Send + Sync {
-    async fn fetch(&self) -> Result<GitHubData, PortError>;
-}
-
-#[async_trait]
 pub trait Agents: Send + Sync {
     async fn sessions(&self) -> Result<Vec<Session>, PortError>;
 
@@ -291,166 +287,8 @@ pub struct DemoAgent {
     pub launch: Launch,
 }
 
-/// For a change, only [`PortError::NoAnswer`] and [`PortError::Other`] leave open
-/// whether it was made. All others are certain: nothing was changed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PortError {
-    /// The service of this name is not set up. `next` says what to do about it,
-    /// if there is something.
-    NotConnected {
-        service: &'static str,
-        next: String,
-    },
-    Offline,
-    /// The service said no and did not make the change; the text says why.
-    Refused(String),
-    /// Something went wrong before the change was sent; the text says what.
-    NotSent(String),
-    /// Nothing was changed, because the lists of the service don't agree yet about
-    /// where a story is. The same can work in a moment. The text says so.
-    NotYet(String),
-    /// Someone else changed it first.
-    Changed {
-        now: String,
-    },
-    /// The service wants no requests before this time.
-    Busy {
-        until: Timestamp,
-    },
-    Login(LoginProblem),
-    /// There are several ways to make the change, and the user has to pick one.
-    Choose(Vec<Choice>),
-    /// The change needs these fields.
-    NeedsFields(Vec<FieldAsk>),
-    /// The service gave no answer of its own, for example because the time was
-    /// up, the connection broke off after the request was sent, or the service
-    /// has a problem. The text only says why. For a change, it is
-    /// unknown whether it was made. [`PortError::Offline`] is only for requests
-    /// that surely did not reach the service.
-    NoAnswer(String),
-    /// Anything else, such as an answer that makes no sense. It is unknown
-    /// whether the change was made.
-    Other(String),
-}
-
-/// Why a service does not let us in.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LoginProblem {
-    Rejected,
-    MissingScope,
-    Blocked,
-    NoLicense,
-    /// One of the others, in words that fit the profile.
-    Told(Box<Self>, String),
-}
-
-impl LoginProblem {
-    /// Whether the login itself is no good, so that one more try with it can lock
-    /// the account. Otherwise it only may not do everything.
-    pub fn is_refused(&self) -> bool {
-        match self {
-            Self::Rejected | Self::Blocked => true,
-            Self::MissingScope | Self::NoLicense => false,
-            Self::Told(problem, _) => problem.is_refused(),
-        }
-    }
-
-    /// Whether the token lacks a permission.
-    pub fn lacks_scope(&self) -> bool {
-        match self {
-            Self::MissingScope => true,
-            Self::Told(problem, _) => problem.lacks_scope(),
-            _ => false,
-        }
-    }
-}
-
-impl fmt::Display for LoginProblem {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Rejected => {
-                "Jira didn't accept this login. The token may be wrong or expired. \
-                 Create a new one at \
-                 https://id.atlassian.com/manage-profile/security/api-tokens, \
-                 then run: cruisectl login jira"
-            }
-            Self::MissingScope => {
-                "Your Jira token lacks a scope. Create one without scopes at \
-                 https://id.atlassian.com/manage-profile/security/api-tokens, \
-                 then run: cruisectl login jira"
-            }
-            Self::Blocked => {
-                "Jira blocked this login after too many wrong ones. \
-                 Log in to Jira in your browser once, then try again."
-            }
-            Self::NoLicense => {
-                "Your account can't use Jira Software. \
-                 Ask your Jira administrator for access to it."
-            }
-            Self::Told(_, text) => text,
-        })
-    }
-}
-
-impl fmt::Display for PortError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotConnected { service, next } => {
-                let text = no_connection(service);
-                write!(f, "{}", format!("{text} {next}").trim_end())
-            }
-            Self::Offline => f.write_str("You're offline."),
-            Self::Refused(text)
-            | Self::NotSent(text)
-            | Self::NotYet(text)
-            | Self::NoAnswer(text)
-            | Self::Other(text) => f.write_str(text),
-            Self::Changed { now } => {
-                write!(f, "It changed in the meantime. It is now in {now}.")
-            }
-            Self::Busy { until } => {
-                let until = until.strftime("%H:%M");
-                write!(f, "The service is busy. Try again after {until} UTC.")
-            }
-            Self::Login(problem) => problem.fmt(f),
-            Self::Choose(options) => {
-                let options: Vec<&str> = options.iter().map(|x| x.label.as_str()).collect();
-                write!(f, "Jira knows several ways: {}.", options.join(", "))
-            }
-            Self::NeedsFields(fields) => {
-                let names: Vec<&str> = fields.iter().map(|x| x.name.as_str()).collect();
-                write!(f, "Jira needs more for this: {}.", names.join(", "))
-            }
-        }
-    }
-}
-
-impl Error for PortError {}
-
-impl PortError {
-    /// The same for a profile, whose option belongs to the commands in messages.
-    #[must_use]
-    pub fn in_profile(self, flags: &str) -> Self {
-        let Self::Login(problem) = self else {
-            return self;
-        };
-        let text = problem.to_string();
-        let full = with_profile(&text, flags);
-        Self::Login(if full == text {
-            problem
-        } else {
-            LoginProblem::Told(Box::new(problem), full)
-        })
-    }
-}
-
 fn cannot_create() -> PortError {
     PortError::NotSent("Stories can't be created here.".into())
-}
-
-/// How every message about a service that is not set up begins.
-pub fn no_connection(service: &str) -> String {
-    format!("No connection to {service} yet.")
 }
 
 /// The services cruisectl talks to.
@@ -458,83 +296,9 @@ pub fn no_connection(service: &str) -> String {
 pub struct Ports {
     pub jira: Arc<dyn Jira>,
     pub github: Arc<dyn GitHub>,
+    /// Only for what the user does. Never hand this on to code of an agent.
+    pub hands: Arc<dyn GitHubHands>,
     pub agents: Arc<dyn Agents>,
-}
-
-/// Ports that answer every call with [`PortError::NotConnected`].
-pub fn not_connected() -> Ports {
-    Ports {
-        jira: Arc::new(NotConnected),
-        github: Arc::new(NotConnected),
-        agents: Arc::new(NotConnected),
-    }
-}
-
-struct NotConnected;
-
-impl NotConnected {
-    fn refuse<T, E: From<PortError>>(service: &'static str) -> Result<T, E> {
-        let next = String::new();
-        Err(PortError::NotConnected { service, next }.into())
-    }
-}
-
-#[async_trait]
-impl Jira for NotConnected {
-    async fn fetch(&self, _: &Ask) -> Result<Fetched, PortError> {
-        Self::refuse("Jira")
-    }
-
-    async fn details(&self, _: &StoryKey, _: Option<u64>) -> Result<StoryDetails, PortError> {
-        Self::refuse("Jira")
-    }
-
-    async fn move_story(&self, _: &StatusMove) -> Result<Status, PortError> {
-        Self::refuse("Jira")
-    }
-
-    async fn rank(&self, _: &RankMove) -> Result<(), PortError> {
-        Self::refuse("Jira")
-    }
-
-    async fn set_sprint(&self, _: &SprintMove) -> Result<Vec<Refusal>, Unplanned> {
-        Self::refuse("Jira")
-    }
-
-    async fn form(&self, _: Option<&str>, _: Option<&str>) -> Result<StoryForm, PortError> {
-        Self::refuse("Jira")
-    }
-
-    async fn create(&self, _: &NewStory) -> Result<Created, PortError> {
-        Self::refuse("Jira")
-    }
-
-    async fn estimate(&self, _: &IssueId, _: f32) -> Result<(), PortError> {
-        Self::refuse("Jira")
-    }
-
-    async fn find_created(
-        &self,
-        _: &str,
-        _: &[Uuid],
-        _: Timestamp,
-    ) -> Result<Option<(Uuid, Created)>, PortError> {
-        Self::refuse("Jira")
-    }
-}
-
-#[async_trait]
-impl GitHub for NotConnected {
-    async fn fetch(&self) -> Result<GitHubData, PortError> {
-        Self::refuse("GitHub")
-    }
-}
-
-#[async_trait]
-impl Agents for NotConnected {
-    async fn sessions(&self) -> Result<Vec<Session>, PortError> {
-        Self::refuse("any agent")
-    }
 }
 
 #[cfg(test)]

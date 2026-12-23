@@ -105,7 +105,7 @@ impl RunTitle {
         let version = if is_waiting { &run.branch } else { "" };
         Self {
             workflow: clean(&run.workflow),
-            repo: clean(&run.repo),
+            repo: clean(repo_name(&run.repo)),
             version: clean(version),
         }
     }
@@ -296,9 +296,14 @@ fn row(found: &Items, work: &WorkItem, kind: Kind) -> Row {
     row
 }
 
+/// Without the owner, who is mostly the same for all of them.
+fn repo_name(id: &str) -> &str {
+    id.rsplit('/').next().unwrap_or_default()
+}
+
 /// The number alone could mean one of several repos. It is never cut.
 fn pr_key(id: &PrId) -> String {
-    let repo = id.repo.rsplit('/').next().unwrap_or_default();
+    let repo = repo_name(&id.repo);
     let number = format!("#{}", id.number);
     let room = PR_KEY_AT_MOST.saturating_sub(width(&number));
     fit(&clean(repo), room) + &number

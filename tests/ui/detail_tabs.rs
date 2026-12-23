@@ -145,7 +145,7 @@ fn moving_down_at_the_end_keeps_following() {
 fn a_waiting_deployment_says_what_it_waits_for() {
     let ui = detail(snapshot(), ItemRef::Run(3));
 
-    assert!(body(&ui)[0].contains("Deploy production  billing-api  v2.14.0"));
+    assert!(body(&ui)[0].contains("Deploy production  shop/billing-api  v2.14.0"));
     assert!(body(&ui)[0].ends_with("! waiting for approval"));
     assert!(cursor(&ui).contains("! Deploy production"), "{}", ui.text());
     assert!(ui.shows("Waits for your approval to run deploy production."));
@@ -161,7 +161,8 @@ fn a_waiting_deployment_of_a_pull_request_is_clear_too() {
         let mut runs = s.runs.iter_mut();
         let run = runs.find(|run| run.id == 3).expect("a deployment");
         run.pr = Some(pr_id(90));
-        run.jobs.retain(|job| job.state == RunState::Passed);
+        let jobs = run.jobs.as_mut().expect("jobs");
+        jobs.retain(|job| job.state == RunState::Passed);
     });
     let ui = detail(s, ItemRef::Run(3));
 
@@ -237,8 +238,8 @@ fn empty_tabs_say_what_is_missing() {
     }
     assert!(tab(snapshot(), story(133), "6").shows("No checks ran yet."));
     assert!(tab(snapshot(), story(148), "5").shows("No comments."));
-    let without_files = with(|s| pr_in(s, 88).files.clear());
-    assert!(tab(without_files, story(142), "4").shows("No changed files."));
+    let without_files = tab_with(snapshot(), story(142), "4", files(Vec::clear));
+    assert!(without_files.shows("No changed files."));
 }
 
 #[test]
@@ -271,13 +272,16 @@ fn long_lines_of_code_are_cut() {
 
 #[test]
 fn odd_patches_are_shown_as_far_as_possible() {
-    let s = with(|s| {
-        let files = &mut pr_in(s, 88).files;
-        files[0].patch = String::new();
-        files[1].patch = "@@ nonsense @@\n+new\n\\ No newline at end of file\n".into();
-        files[2].patch = "@@ -1 +1 @@\n+\tkey\u{1b}[31m = 1\n".into();
+    let odd = files(|files| {
+        files[0].body = ChangeBody::NoPatch;
+        let end = "\\ No newline at end of file";
+        files[1].body = rows(&[
+            (RowKind::Added, None, "new"),
+            (RowKind::NoNewline, None, end),
+        ]);
+        files[2].body = rows(&[(RowKind::Added, Some(1), "\tkey\u{1b}[31m = 1")]);
     });
-    let ui = tab(s, story(142), "4");
+    let ui = tab_with(snapshot(), story(142), "4", odd);
 
     assert!(ui.shows("No preview. The file is binary or too large."));
     assert!(ui.shows("     + new"), "{}", ui.text());
@@ -286,9 +290,45 @@ fn odd_patches_are_shown_as_far_as_possible() {
 }
 
 #[test]
+fn a_file_without_rows_says_why() {
+    let reasons = [
+        (ChangeBody::OnlyRenamed, "Only the name changed."),
+        (ChangeBody::TooLarge, "The change is too large."),
+        (ChangeBody::Binary, "The file is binary."),
+        (
+            ChangeBody::Unreadable,
+            "The answer of GitHub can't be read.",
+        ),
+    ];
+    for (body, why) in reasons {
+        let change = files(|files| {
+            files[0].body = body.clone();
+            files[0].old_path = Some("src/old.rs".into());
+        });
+        let ui = tab_with(snapshot(), story(142), "4", change);
+        assert!(ui.shows(why), "{}", ui.text());
+        assert!(ui.shows("Before: src/old.rs"), "{}", ui.text());
+    }
+}
+
+#[test]
+fn a_list_that_is_cut_says_so() {
+    let cut = |content: &mut Content| match content {
+        Content::Changes(changes) => changes.is_cut = true,
+        Content::Talk(talk) => talk.is_cut = true,
+        _ => {}
+    };
+
+    let changes = tab_with(snapshot(), story(142), "4", cut);
+    assert!(changes.shows("There are more files."), "{}", changes.text());
+    let review = tab_with(snapshot(), story(142), "5", cut);
+    assert!(review.shows("There are more comments"), "{}", review.text());
+}
+
+#[test]
 fn the_review_groups_comments() {
-    let s = with(|s| pr_in(s, 85).comments[1].resolved = true);
-    let ui = tab(s, story(139), "5");
+    let resolved = threads(|threads| threads[1].is_resolved = true);
+    let ui = tab_with(snapshot(), story(139), "5", resolved);
     let text = ui.text();
 
     let at = |part: &str| text.find(part).unwrap_or_else(|| panic!("{part}\n{text}"));
@@ -319,7 +359,6 @@ fn failed_runs_and_jobs_come_first_with_their_log() {
             workflow: workflow.into(),
             state,
             at: ago(minutes),
-            log_excerpt: String::new(),
             ..failed.clone()
         };
         s.runs.insert(0, other(50, "Docs", RunState::Passed, 1));
@@ -339,11 +378,8 @@ fn failed_runs_and_jobs_come_first_with_their_log() {
 
 #[test]
 fn only_the_end_of_a_long_log_is_shown() {
-    let s = with(|s| {
-        let lines = (1..=100).map(|line| format!("log line {line}\n"));
-        s.runs[0].log_excerpt = lines.collect();
-    });
-    let ui = tab(s, story(148), "6");
+    let lines = (1..=100).map(|line| format!("log line {line}"));
+    let ui = tab_with(snapshot(), story(148), "6", log_of(lines.collect()));
 
     assert!(ui.shows("log line 100") && ui.shows("log line 81"));
     assert!(!ui.shows("log line 80"), "{}", ui.text());
@@ -364,12 +400,6 @@ fn texts_from_outside_are_cleaned_everywhere() {
         for pr in &mut s.prs {
             pr.title = bad.into();
             pr.author.name = bad.into();
-            pr.files[0].path = bad.into();
-            for comment in &mut pr.comments {
-                comment.author.name = bad.into();
-                comment.text = bad.into();
-                comment.place = Some(bad.into());
-            }
         }
         for session in &mut s.sessions {
             session.agent = bad.into();
@@ -378,15 +408,35 @@ fn texts_from_outside_are_cleaned_everywhere() {
         }
         for run in &mut s.runs {
             run.workflow = bad.into();
-            run.jobs[0].name = bad.into();
-            run.log_excerpt = bad.into();
+            run.jobs.as_mut().expect("jobs")[0].name = bad.into();
         }
     });
+    let dirty = |content: &mut Content| match content {
+        Content::Changes(changes) => changes.files[0].path = bad.into(),
+        Content::Talk(talk) => {
+            let remarks = talk.threads.iter_mut().flat_map(|x| &mut x.remarks);
+            for remark in remarks {
+                remark.author.name = bad.into();
+                remark.text = bad.into();
+            }
+        }
+        other => log_of(vec![bad.into()])(other),
+    };
     for number in [142, 148] {
         for key in ["1", "2", "3", "4", "5", "6"] {
-            let text = tab(s.clone(), story(number), key).text();
+            let text = tab_with(s.clone(), story(number), key, dirty).text();
             assert!(!text.contains(['\u{1b}', '\u{7}', '\u{202e}']), "{text}");
             assert!(text.contains("a]0;titlebc"), "{key}: {text}");
         }
     }
+}
+
+#[test]
+fn the_checks_tab_says_if_nobody_has_read_the_jobs() {
+    let mut data = snapshot();
+    data.runs.iter_mut().for_each(|run| run.jobs = None);
+
+    let ui = tab(data, story(148), "6");
+
+    assert!(ui.shows("Jobs not read yet."), "{}", ui.text());
 }

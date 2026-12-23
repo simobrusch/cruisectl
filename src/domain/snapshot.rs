@@ -5,7 +5,10 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::{JiraAccount, Person, Pr, Run, Session, Shell, StatusId, Story, StoryKey, Unsaved};
+use super::{
+    ItemRef, JiraAccount, Person, Pr, Repo, Review, Run, Session, Shell, StatusId, Story, StoryKey,
+    Unsaved, Verdict,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sprint {
@@ -86,6 +89,8 @@ pub struct Snapshot {
     /// Whose data from Jira this is, as far as it is known.
     pub account: Option<JiraAccount>,
     pub me: Person,
+    /// The same user on GitHub, as far as that is known.
+    pub github_me: Option<Person>,
     pub board: BoardKind,
     pub sprints: Vec<Sprint>,
     /// Board columns from left to right.
@@ -97,6 +102,9 @@ pub struct Snapshot {
     pub elsewhere: usize,
     /// Empty as long as nobody knows.
     pub denied: Vec<Denied>,
+    /// The repos that the pull requests and runs are from.
+    pub repos: Vec<Repo>,
+    /// The open ones, and for a while those that were merged or closed.
     pub prs: Vec<Pr>,
     pub runs: Vec<Run>,
     pub sessions: Vec<Session>,
@@ -106,6 +114,8 @@ pub struct Snapshot {
     /// Those of them whose undo is half done. The rest has to wait until Jira's
     /// lists agree.
     pub putting_back: Vec<StoryKey>,
+    /// Pull requests and runs that something is being done to on GitHub.
+    pub under_way: Vec<ItemRef>,
     /// One entry for each action.
     pub log: Vec<LogEntry>,
     /// When Jira last answered.
@@ -126,21 +136,64 @@ pub struct Pause {
     pub is_shortened: bool,
 }
 
+/// When the services last answered. This changes all the time, so it can be told
+/// without the rest of a snapshot.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ages {
+    pub jira: Option<Timestamp>,
+    /// By the ID of the repo.
+    pub repos: Vec<(String, Option<Timestamp>)>,
+}
+
 impl Snapshot {
-    /// Whether nothing differs but the age and the revision.
+    /// Whether nothing differs but the ages and the revision.
     pub fn shows_the_same(&self, other: &Self) -> bool {
-        let same_time = Self {
+        let mut same_time = Self {
             revision: other.revision,
-            synced_at: other.synced_at,
             ..self.clone()
         };
+        same_time.take_ages(&other.ages());
         same_time == *other
+    }
+
+    pub fn ages(&self) -> Ages {
+        let repos = self.repos.iter();
+        Ages {
+            jira: self.synced_at,
+            repos: repos
+                .map(|repo| (repo.id.clone(), repo.synced_at))
+                .collect(),
+        }
+    }
+
+    pub fn take_ages(&mut self, ages: &Ages) {
+        self.synced_at = ages.jira;
+        for repo in &mut self.repos {
+            let mut known = ages.repos.iter();
+            if let Some((_, at)) = known.find(|(id, _)| *id == repo.id) {
+                repo.synced_at = *at;
+            }
+        }
+    }
+
+    /// Whether this is about a review that the user has not given yet. A team
+    /// can be answered by anybody in it, and nobody knows who that is.
+    pub fn waits_for_my_review(&self, review: &Review) -> bool {
+        let is_open = review.verdict == Verdict::Waiting;
+        is_open && !review.is_team && self.is_me(&review.person)
     }
 
     /// Whether the data from Jira is not of the same account or person any more.
     /// After a logout it is nobody's.
     pub fn has_other_owner(&self, before: &Self) -> bool {
         self.account != before.account || self.me.id != before.me.id
+    }
+
+    /// Whether this is the user. Jira and GitHub have IDs of their own for the
+    /// same person.
+    pub fn is_me(&self, person: &Person) -> bool {
+        let on_github = self.github_me.as_ref();
+        self.me.id == person.id || on_github.is_some_and(|me| me.id == person.id)
     }
 
     /// Whether a service did not answer as it should.
@@ -236,160 +289,4 @@ fn actor_or_unknown<'de, D: Deserializer<'de>>(source: D) -> Result<Actor, D::Er
 }
 
 #[cfg(test)]
-mod tests {
-    use crate::domain::fixtures::*;
-    use crate::domain::samples::{column, pause};
-    use crate::domain::*;
-
-    fn sprint() -> Sprint {
-        Sprint {
-            id: 1,
-            name: "Sprint 1".into(),
-            goal: "Cards".into(),
-            ends: Some(jiff::civil::date(2026, 12, 31)),
-            active: true,
-        }
-    }
-
-    fn reviewed_pr() -> Pr {
-        let file = FileChange {
-            path: "src/card.rs".into(),
-            added: 2,
-            removed: 1,
-            patch: "+a".into(),
-        };
-        Pr {
-            reviewers: vec![review(jonas(), 3)],
-            files: vec![file],
-            ..pr(1)
-        }
-    }
-
-    fn built_run() -> Run {
-        let job = Job {
-            name: "build".into(),
-            state: RunState::Passed,
-            seconds: Some(40),
-        };
-        Run {
-            jobs: vec![job],
-            ..run(1, RunState::Queued)
-        }
-    }
-
-    fn log_entry() -> LogEntry {
-        LogEntry {
-            at: at(5),
-            actor: Actor::Agent("claude".into()),
-            what: "opened a pull request".into(),
-            target: None,
-            result: "ok".into(),
-            id: None,
-            stage: Stage::Finished,
-            site: None,
-        }
-    }
-
-    #[test]
-    fn a_snapshot_survives_serialization() {
-        let story = Story {
-            comments: vec![comment(lena(), 2)],
-            readiness: Readiness::TooBig("split it".into()),
-            ..story("PAY-1")
-        };
-        let asking = SessionState::Waiting(Why::asks("Which?"));
-        let original = Snapshot {
-            sprints: vec![sprint()],
-            stories: vec![story],
-            denied: vec![Denied {
-                project: "PAY".into(),
-                right: Right::Plan,
-            }],
-            prs: vec![reviewed_pr()],
-            runs: vec![built_run()],
-            sessions: vec![session("PAY-1", asking, 4)],
-            pending: vec![key("PAY-1")],
-            log: vec![log_entry()],
-            synced_at: Some(at(6)),
-            problems: vec!["GitHub is slow".into()],
-            pauses: vec![pause(Some(at(9)))],
-            ..snapshot()
-        };
-
-        let json = serde_json::to_string(&original).expect("should serialize");
-        let copy: Snapshot = serde_json::from_str(&json).expect("should deserialize");
-
-        assert_eq!(copy, original);
-    }
-
-    fn board(columns: Vec<Column>, status: &str) -> (Snapshot, Story) {
-        let story = Story {
-            status: samples::status(status),
-            ..story("PAY-1")
-        };
-        let stories = vec![story.clone()];
-        let board = Snapshot {
-            columns,
-            stories,
-            ..snapshot()
-        };
-        (board, story)
-    }
-
-    #[test]
-    fn a_column_holds_stories_of_all_its_statuses() {
-        let columns = vec![
-            column("Open", &["To Do"]),
-            column("Doing", &["Coding", "Blocked"]),
-        ];
-
-        for (status, expected) in [("To Do", 0), ("Coding", 1), ("Blocked", 1)] {
-            let (board, story) = board(columns.clone(), status);
-            assert_eq!(board.column_of(&story), Some(expected), "{status}");
-        }
-        // The name of a column says nothing about its statuses.
-        let (board, story) = board(columns, "Doing");
-        assert_eq!(board.column_of(&story), None);
-    }
-
-    #[test]
-    fn done_is_the_last_column_with_a_status() {
-        let columns = vec![
-            column("Archive", &[]),
-            column("Open", &["To Do"]),
-            column("Closed", &["Done"]),
-            column("Someday", &[]),
-        ];
-
-        let (board, story) = board(columns, "Done");
-
-        assert_eq!(board.done_column(), Some(2));
-        assert!(is_done(&board, &story));
-        let (board, story) = self::board(board.columns, "To Do");
-        assert!(is_unstarted(&board, &story) && !is_done(&board, &story));
-        let (board, story) = self::board(vec![column("Open", &[])], "To Do");
-        assert_eq!(board.done_column(), None);
-        assert!(!is_done(&board, &story));
-    }
-
-    #[test]
-    fn a_list_has_a_name_on_every_board() {
-        let sprints = [samples::sprint()];
-
-        let name = |sprint| list_name(sprint, &sprints, BoardKind::Sprints);
-
-        assert_eq!(name(None), "the backlog");
-        assert_eq!(name(Some(1)), "Sprint 1");
-        assert_eq!(name(Some(7)), "sprint 7");
-        assert_eq!(list_name(None, &[], BoardKind::Sprints), "the backlog");
-        for board in [BoardKind::Columns, BoardKind::ColumnsAndBacklog] {
-            assert_eq!(list_name(None, &[], board), "the board");
-        }
-    }
-
-    #[test]
-    fn keys_display_as_people_write_them() {
-        assert_eq!(key("PAY-1").to_string(), "PAY-1");
-        assert_eq!(pr_id(12).to_string(), "shop/pay#12");
-    }
-}
+mod tests;

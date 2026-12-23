@@ -12,6 +12,7 @@ use crate::domain::{IssueId, Spot, StatusId, StoryKey};
 use crate::engine::Engine;
 use crate::jira::fake::data::Data;
 use crate::jira::fake::{Fake, Reply, SITE, Seen};
+use crate::jira::refused;
 use crate::ports::{LoginProblem, Place, Ports, not_connected};
 use crate::secrets::jira::entry;
 use crate::secrets::tests::{Locked, MemoryStore};
@@ -127,7 +128,7 @@ async fn stories(account: &Account) -> Result<Vec<StoryKey>, PortError> {
 }
 
 fn is_rejected(error: &PortError) -> bool {
-    let rejected = PortError::Login(LoginProblem::Rejected);
+    let rejected = refused(LoginProblem::Rejected);
     *error == rejected.in_profile(" --profile work")
 }
 
@@ -370,7 +371,7 @@ async fn after_a_change_of_the_site_nothing_of_the_old_one_is_left() {
 
     let settings = format!("{JIRA}board = 7\n").replace(SITE, OTHER);
     world.write(&settings);
-    engine.login_changed();
+    engine.login_changed(Service::Jira);
     let now = engine.subscribe().borrow().clone();
     assert!(now.stories.is_empty() && now.me.id.is_empty());
     engine.sync().await;
@@ -388,7 +389,7 @@ async fn after_a_change_of_the_site_nothing_of_the_old_one_is_left() {
     let me = json!({"accountId": "alex-2", "displayName": "Alex"});
     world.fake.on("GET", OTHER, MYSELF, Reply::json(200, &me));
     world.save_for(OTHER, "alex@example.com", "other-token");
-    engine.login_changed();
+    engine.login_changed(Service::Jira);
     engine.sync().await;
 
     let logins: Vec<_> = world.fake.seen()[before..]

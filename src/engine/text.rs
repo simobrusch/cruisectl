@@ -218,7 +218,9 @@ pub fn result(outcome: &ActionOutcome) -> String {
             let error = PortError::NeedsFields(fields.clone());
             one_line(&unchanged(&error.to_string()))
         }
-        ActionOutcome::Done(_) | ActionOutcome::NeedsConfirmation(_) => "ok".into(),
+        ActionOutcome::Done(_)
+        | ActionOutcome::NeedsConfirmation(_)
+        | ActionOutcome::NeedsTyped { .. } => "ok".into(),
     }
 }
 

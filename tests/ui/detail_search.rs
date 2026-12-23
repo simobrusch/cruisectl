@@ -2,6 +2,8 @@
 
 use ratatui::style::Modifier;
 
+use cruisectl::domain::RowKind;
+
 use super::detail_support::*;
 use super::support::*;
 
@@ -20,7 +22,9 @@ fn marked(ui: &Ui) -> String {
 #[test]
 fn changes_are_jumped_to_one_after_another() {
     let mut ui = detail(snapshot(), story(142));
-    ui.keys("4]c");
+    ui.keys("4");
+    ui.read();
+    ui.keys("]c");
     assert!(cursor(&ui).contains("- ") && cursor(&ui).contains("self.send(&hook).await"));
     ui.keys("]c");
     assert!(cursor(&ui).ends_with('+'), "{}", cursor(&ui));
@@ -38,7 +42,9 @@ fn changes_are_jumped_to_one_after_another() {
 #[test]
 fn a_change_is_shown_with_its_lines_below() {
     let mut ui = detail(snapshot(), story(142));
-    ui.keys("4]c]c");
+    ui.keys("4");
+    ui.read();
+    ui.keys("]c]c");
     let lines = body(&ui);
     let at = lines.iter().position(|line| line.starts_with('▌'));
 
@@ -49,7 +55,9 @@ fn a_change_is_shown_with_its_lines_below() {
 #[test]
 fn a_search_marks_the_matches_and_jumps() {
     let mut ui = detail(snapshot(), story(142));
-    ui.keys("4/ATTEMPT");
+    ui.keys("4");
+    ui.read();
+    ui.keys("/ATTEMPT");
     ui.key(ENTER);
     assert!(cursor(&ui).contains("for attempt in"), "{}", ui.text());
     assert_eq!(marked(&ui), "attemptattempt");
@@ -67,7 +75,9 @@ fn a_search_marks_the_matches_and_jumps() {
 #[test]
 fn a_search_that_is_given_up_changes_nothing() {
     let mut ui = detail(snapshot(), story(142));
-    ui.keys("4jj");
+    ui.keys("4");
+    ui.read();
+    ui.keys("jj");
     let before = ui.text();
     ui.keys("/timeout");
     assert!(cursor(&ui).contains("timeout_seconds"));
@@ -79,7 +89,9 @@ fn a_search_that_is_given_up_changes_nothing() {
 #[test]
 fn a_second_search_that_is_given_up_returns_to_the_first_match() {
     let mut ui = detail(snapshot(), story(142));
-    ui.keys("4/attempt");
+    ui.keys("4");
+    ui.read();
+    ui.keys("/attempt");
     ui.key(ENTER);
     let found = cursor(&ui);
     assert!(found.contains("for attempt in"), "{found}");
@@ -104,7 +116,9 @@ fn the_top_speaks_of_a_search() {
 #[test]
 fn a_search_without_a_match_says_so_and_stays() {
     let mut ui = detail(snapshot(), story(142));
-    ui.keys("4jj");
+    ui.keys("4");
+    ui.read();
+    ui.keys("jj");
     let before = cursor(&ui);
     ui.keys("/nowhere");
     ui.key(ENTER);
@@ -136,12 +150,13 @@ fn a_match_across_wrapped_lines_is_found() {
 
 #[test]
 fn a_match_in_the_cut_part_of_a_line_is_found() {
-    let long = with(|s| {
-        let end = format!("+{} needle\n", "x".repeat(200));
-        pr_in(s, 88).files[0].patch = format!("@@ -1,0 +1 @@\n{end}");
-    });
-    let mut ui = detail(long, story(142));
-    ui.keys("4/needle");
+    let end = format!("{} needle", "x".repeat(200));
+    let mut ui = detail(snapshot(), story(142));
+    ui.keys("4");
+    ui.read_changed(files(|files| {
+        files[0].body = rows(&[(RowKind::Added, Some(1), &end)]);
+    }));
+    ui.keys("/needle");
     ui.key(ENTER);
 
     assert!(cursor(&ui).contains("xxx"), "{}", ui.text());
@@ -151,7 +166,9 @@ fn a_match_in_the_cut_part_of_a_line_is_found() {
 #[test]
 fn a_search_follows_to_the_other_tabs() {
     let mut ui = detail(snapshot(), story(142));
-    ui.keys("4/alert");
+    ui.keys("4");
+    ui.read();
+    ui.keys("/alert");
     ui.key(ENTER);
     ui.keys("2");
     assert!(ui.shows("Search: alert"), "{}", ui.text());
@@ -170,7 +187,9 @@ fn the_search_is_cleaned_before_it_is_shown() {
 #[test]
 fn esc_ends_a_kept_search_before_it_closes_the_details() {
     let mut ui = detail(snapshot(), story(142));
-    ui.keys("4/timeout");
+    ui.keys("4");
+    ui.read();
+    ui.keys("/timeout");
     ui.key(ENTER);
     let found = cursor(&ui);
 

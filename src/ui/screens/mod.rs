@@ -10,6 +10,7 @@ pub mod detail;
 pub(super) mod help;
 mod list;
 mod log;
+pub mod looks;
 pub(super) mod new_story;
 mod pipelines;
 pub(super) mod prompt;
@@ -28,13 +29,16 @@ use super::app::Effect;
 use super::hits::{Hits, Pane, Spot};
 use super::theme::Theme;
 use super::{Cmd, ScreenId};
-use crate::domain::{Action, ItemRef, Snapshot, StoryKey, WorkList};
+use crate::domain::{Action, ItemRef, Snapshot, StoryKey, Subject, WorkList};
+use looks::Looks;
 
 /// What a screen needs to draw itself.
 pub struct View<'a> {
     pub snapshot: &'a Snapshot,
     /// What the snapshot asks of the user.
     pub work: &'a WorkList,
+    /// What [`Screen::looks_at`] named, as far as it is here.
+    pub looks: &'a Looks,
     pub now: Timestamp,
     /// For dates and times of day.
     pub time_zone: &'a TimeZone,
@@ -99,6 +103,11 @@ pub trait Screen {
     /// The story, pull request or run under the cursor, which `Enter` opens.
     fn current(&self, _snapshot: &Snapshot) -> Option<ItemRef> {
         None
+    }
+
+    /// What it shows that is too long for a snapshot. The app reads it.
+    fn looks_at(&self, _snapshot: &Snapshot) -> Vec<Subject> {
+        Vec::new()
     }
 
     /// Whether the screen says that a service is not connected, so that the

@@ -1,6 +1,6 @@
 //! The age of the data, and services that are not asked for a while.
 
-use cruisectl::domain::{Pause, Snapshot};
+use cruisectl::domain::{Ages, Pause, Snapshot};
 use cruisectl::protocol::{ToEngine, ToUi};
 use cruisectl::ui::app::{App, Effect};
 use cruisectl::ui::keymap::KeyMap;
@@ -40,6 +40,13 @@ fn showing(snapshot: Snapshot) -> Ui {
     ui
 }
 
+fn ages(jira: Timestamp) -> Ages {
+    Ages {
+        jira: Some(jira),
+        ..Ages::default()
+    }
+}
+
 #[test]
 fn a_new_age_leaves_the_rest_as_it_is() {
     let mut ui = Ui::demo();
@@ -48,7 +55,7 @@ fn a_new_age_leaves_the_rest_as_it_is() {
     assert!(before.contains("synced 20s ago"), "{before}");
 
     let at = now() - SignedDuration::from_secs(3);
-    ui.app.on_message(ToUi::Synced { at });
+    ui.app.on_message(ToUi::Synced(ages(at)));
 
     let after = ui.text();
     assert!(after.contains("synced 3s ago"), "{after}");
@@ -61,7 +68,7 @@ fn an_age_before_the_first_snapshot_does_no_harm() {
     let mut ui = Ui::fresh();
     ui.app.on_message(same_version());
 
-    ui.app.on_message(ToUi::Synced { at: now() });
+    ui.app.on_message(ToUi::Synced(ages(now())));
 
     assert!(ui.shows("Loading..."));
 }

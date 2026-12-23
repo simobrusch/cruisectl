@@ -7,43 +7,37 @@ use uuid::Uuid;
 use super::*;
 use crate::store::{Program, SavedSession};
 
+mod contents;
+mod deeds;
+mod every_variant;
+mod github;
+
+pub use contents::*;
+pub use deeds::*;
+pub use github::*;
+
 /// Fails to compile when a variant is added. Then add it below, and also to the
 /// samples of the messages and of the saved rows.
-const _: fn(SessionState, Readiness, Verdict, RunState, Actor, Stage) =
-    |session, readiness, verdict, run, actor, stage| {
-        match session {
-            SessionState::Working
-            | SessionState::Running { .. }
-            | SessionState::Waiting(_)
-            | SessionState::Ended(How::Stopped | How::EngineStopped | How::EngineLost)
-            | SessionState::Finished
-            | SessionState::Failed(_)
-            | SessionState::Stalled => {}
-        }
-        match readiness {
-            Readiness::Unknown
-            | Readiness::Ready
-            | Readiness::Unclear(_)
-            | Readiness::TooBig(_) => {}
-        }
-        match verdict {
-            Verdict::Waiting | Verdict::Approved | Verdict::ChangesRequested => {}
-        }
-        match run {
-            RunState::Queued
-            | RunState::Running
-            | RunState::Passed
-            | RunState::Failed
-            | RunState::WaitingForApproval
-            | RunState::Cancelled => {}
-        }
-        match stage {
-            Stage::Sent | Stage::Finished => {}
-        }
-        match actor {
-            Actor::Me | Actor::Engine | Actor::Agent(_) => {}
-        }
-    };
+const _: fn(SessionState, Readiness, Actor, Stage) = |session, readiness, actor, stage| {
+    match session {
+        SessionState::Working
+        | SessionState::Running { .. }
+        | SessionState::Waiting(_)
+        | SessionState::Ended(How::Stopped | How::EngineStopped | How::EngineLost)
+        | SessionState::Finished
+        | SessionState::Failed(_)
+        | SessionState::Stalled => {}
+    }
+    match readiness {
+        Readiness::Unknown | Readiness::Ready | Readiness::Unclear(_) | Readiness::TooBig(_) => {}
+    }
+    match stage {
+        Stage::Sent | Stage::Finished => {}
+    }
+    match actor {
+        Actor::Me | Actor::Engine | Actor::Agent(_) => {}
+    }
+};
 
 pub fn at(second: i64) -> jiff::Timestamp {
     jiff::Timestamp::from_second(second).expect("valid")
@@ -131,65 +125,6 @@ pub fn stories() -> Vec<Story> {
         readiness,
     };
     readiness.map(story).into()
-}
-
-pub fn pr() -> Pr {
-    let verdicts = [
-        Verdict::Waiting,
-        Verdict::Approved,
-        Verdict::ChangesRequested,
-    ];
-    let review = |verdict| Review {
-        person: alex(),
-        verdict,
-        asked: at(2),
-    };
-    let file = FileChange {
-        path: "src/card.rs".into(),
-        added: 2,
-        removed: 1,
-        patch: "+a".into(),
-    };
-    Pr {
-        id: pr_id(),
-        story: Some(key()),
-        title: "Add card form".into(),
-        branch: "feat/card".into(),
-        author: alex(),
-        draft: true,
-        merged: false,
-        reviewers: verdicts.map(review).into(),
-        comments: vec![comment()],
-        files: vec![file],
-        updated: at(3),
-    }
-}
-
-pub fn run() -> Run {
-    let states = [
-        RunState::Queued,
-        RunState::Running,
-        RunState::Passed,
-        RunState::Failed,
-        RunState::WaitingForApproval,
-        RunState::Cancelled,
-    ];
-    let job = |state| Job {
-        name: "build".into(),
-        state,
-        seconds: Some(40),
-    };
-    Run {
-        id: 7,
-        repo: "shop/pay".into(),
-        workflow: "deploy".into(),
-        branch: "main".into(),
-        pr: Some(pr_id()),
-        state: RunState::Failed,
-        jobs: states.map(job).into(),
-        at: at(4),
-        log_excerpt: "error".into(),
-    }
 }
 
 pub fn sessions() -> Vec<Session> {

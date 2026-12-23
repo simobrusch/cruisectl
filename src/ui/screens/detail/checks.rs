@@ -7,7 +7,8 @@ use super::Context;
 use super::doc::{Doc, GAP};
 use super::shorten::Long;
 use super::words::{age, count, duration, run_mark};
-use crate::domain::{Job, Run, RunState};
+use crate::domain::{Failure, Job, Run, RunState};
+use crate::ui::screens::looks::{Looks, failure_of, lines_of, notes_of};
 use crate::ui::text::{clean, pad, width};
 
 /// How much of a log is shown.
@@ -18,29 +19,36 @@ pub fn part(id: u64) -> String {
     format!("run {id}")
 }
 
-pub fn draw(doc: &mut Doc, (current, earlier): (Vec<&Run>, Vec<&Run>), context: &Context) {
+pub fn draw(
+    doc: &mut Doc,
+    (current, earlier): (Vec<&Run>, Vec<&Run>),
+    looks: &Looks,
+    context: &Context,
+) {
     if current.is_empty() {
         doc.note("No checks ran yet.");
         return;
     }
-    draw_runs(doc, current, context);
+    draw_runs(doc, current, Some(looks), context);
     if !earlier.is_empty() {
         doc.gap();
         doc.part("earlier");
         doc.heading("Earlier runs", "");
-        draw_runs(doc, earlier, context);
+        // Nobody needs their logs any more, so nobody reads them.
+        draw_runs(doc, earlier, None, context);
     }
 }
 
-fn draw_runs(doc: &mut Doc, mut runs: Vec<&Run>, context: &Context) {
+fn draw_runs(doc: &mut Doc, mut runs: Vec<&Run>, looks: Option<&Looks>, context: &Context) {
     runs.sort_by_key(|run| urgency(run.state));
     for run in runs {
         doc.gap();
-        draw_run(doc, run, context);
+        draw_run(doc, run, looks, context);
     }
 }
 
-pub fn draw_run(doc: &mut Doc, run: &Run, context: &Context) {
+/// Without `looks`, nothing is said about the log.
+pub fn draw_run(doc: &mut Doc, run: &Run, looks: Option<&Looks>, context: &Context) {
     doc.part(part(run.id));
     let mark = run_mark(run.state, context.theme);
     let symbol = Span::styled(format!("{} ", mark.symbol), mark.style);
@@ -52,16 +60,21 @@ pub fn draw_run(doc: &mut Doc, run: &Run, context: &Context) {
         draw_approval(doc, run);
     }
 
-    let mut jobs: Vec<&Job> = run.jobs.iter().collect();
+    if run.jobs.is_none() {
+        doc.line(vec![doc.dim("  Jobs not read yet.")]);
+    }
+    let mut jobs: Vec<&Job> = run.known_jobs().iter().collect();
     jobs.sort_by_key(|job| urgency(job.state));
-    let failed = jobs.partition_point(|job| job.state == RunState::Failed);
+    let failed = jobs.partition_point(|job| job.state.has_failed());
     let names = jobs.iter().map(|job| width(&clean(&job.name)));
     let names = names.max().unwrap_or(0).min(context.width / 2);
     let (failed, others) = jobs.split_at(failed);
     for job in failed {
         draw_job(doc, job, names);
     }
-    draw_log(doc, &run.log_excerpt);
+    if let Some(looks) = looks.filter(|_| run.state.has_failed()) {
+        draw_failure(doc, run, looks, context);
+    }
     for job in others {
         draw_job(doc, job, names);
     }
@@ -69,7 +82,7 @@ pub fn draw_run(doc: &mut Doc, run: &Run, context: &Context) {
 
 /// What goes on once you agree.
 fn draw_approval(doc: &mut Doc, run: &Run) {
-    let waiting = run.jobs.iter();
+    let waiting = run.known_jobs().iter();
     let waiting = waiting.filter(|job| job.state == RunState::WaitingForApproval);
     let names: Vec<_> = waiting.map(|job| job.name.as_str()).collect();
     let text = if names.is_empty() {
@@ -96,17 +109,36 @@ fn draw_job(doc: &mut Doc, job: &Job, names: usize) {
     ]);
 }
 
+fn draw_failure(doc: &mut Doc, run: &Run, looks: &Looks, context: &Context) {
+    if let Some((state, style)) = looks.state(&failure_of(run), context.now, context.theme) {
+        doc.gap();
+        doc.wrapped(Span::raw("    "), &state, style);
+        doc.gap();
+    }
+    if let Some(failure) = looks.failure(run) {
+        draw_log(doc, failure);
+        for note in notes_of(failure) {
+            doc.wrapped(Span::raw("    "), &note, context.theme.warning());
+        }
+        doc.gap();
+    }
+}
+
 /// The end of the log, right below the jobs that failed.
-fn draw_log(doc: &mut Doc, log: &str) {
-    let lines: Vec<&str> = log.trim_end().lines().collect();
+fn draw_log(doc: &mut Doc, failure: &Failure) {
+    let lines = lines_of(failure);
     if lines.is_empty() {
         return;
     }
     doc.gap();
     let hidden = lines.len().saturating_sub(LOG_LINES);
-    let before = match hidden {
+    let before: u64 = failure.jobs.iter().filter_map(|job| job.log.before).sum();
+    let before = match before.saturating_add(hidden as u64) {
         0 => String::new(),
-        hidden => format!("{} before", count(hidden, "line", "lines")),
+        before => {
+            let before = usize::try_from(before).unwrap_or(usize::MAX);
+            format!("{} before", count(before, "line", "lines"))
+        }
     };
     doc.line(vec![
         Span::styled("    End of the log", doc.theme.title()),
@@ -118,11 +150,12 @@ fn draw_log(doc: &mut Doc, log: &str) {
 
 fn urgency(state: RunState) -> u8 {
     match state {
-        RunState::Failed => 0,
-        RunState::WaitingForApproval => 1,
+        RunState::Failed | RunState::TimedOut | RunState::StartupFailure => 0,
+        RunState::WaitingForApproval | RunState::ActionRequired | RunState::Other => 1,
         RunState::Running => 2,
         RunState::Queued => 3,
-        RunState::Cancelled => 4,
+        RunState::Cancelled | RunState::Stale => 4,
         RunState::Passed => 5,
+        RunState::Skipped | RunState::Neutral => 6,
     }
 }

@@ -1,6 +1,7 @@
 //! What happens to started stories, open pull requests and older runs.
 
 use super::*;
+use crate::domain::checks::tests::check;
 use crate::domain::fixtures::*;
 use crate::domain::*;
 
@@ -24,7 +25,11 @@ fn linked(number: u32, reviewers: Vec<Review>) -> Pr {
 }
 
 fn approved(number: u32) -> Pr {
-    linked(number, vec![verdict(lena(), Verdict::Approved)])
+    Pr {
+        merge: MergeState::Ready,
+        clean: Cleanliness::Clean(Sha("c01".into())),
+        ..linked(number, vec![verdict(lena(), Verdict::Approved)])
+    }
 }
 
 fn changes_requested(number: u32) -> Pr {
@@ -33,13 +38,21 @@ fn changes_requested(number: u32) -> Pr {
 
 fn merged(number: u32) -> Pr {
     Pr {
-        merged: true,
+        state: PrState::Merged(at(9)),
         ..approved(number)
     }
 }
 
 fn draft(pr: Pr) -> Pr {
-    Pr { draft: true, ..pr }
+    let merge = MergeState::Blocked {
+        by: vec![MergeBlock::Draft],
+        gaps: Vec::new(),
+    };
+    Pr {
+        draft: true,
+        merge,
+        ..pr
+    }
 }
 
 fn storyless(pr: Pr) -> Pr {
@@ -76,39 +89,70 @@ fn an_approved_pr_is_ready_to_merge() {
     assert!(list.todo.is_empty());
 }
 
+/// GitHub's word counts, and a check that nobody requires can still have failed.
 #[test]
-fn an_approved_pr_is_ready_only_once_its_checks_passed() {
-    use RunState::*;
-    for (states, is_ready) in [
-        (&[Passed][..], true),
-        (&[Failed, Passed], true),
-        (&[Passed, Running], false),
-        (&[Queued], false),
-        (&[Cancelled], false),
-        (&[Failed], false),
-    ] {
-        let runs = (1..).zip(states).map(|(id, state)| Run {
-            pr: Some(pr_id(1)),
-            branch: "feat/card-1".into(),
-            ..run(id, *state)
-        });
-        let list = work_list(&Snapshot {
-            stories: vec![started("PAY-1")],
-            prs: vec![approved(1)],
-            runs: runs.collect(),
-            ..snapshot()
-        });
+fn a_pr_is_ready_only_if_nothing_speaks_against_it() {
+    let ready = approved(1);
+    let with_check = |state| Pr {
+        checks: vec![check("build", state)],
+        ..ready.clone()
+    };
+    let one_more = |verdict| Pr {
+        reviewers: [
+            ready.reviewers.clone(),
+            vec![self::verdict(jonas(), verdict)],
+        ]
+        .concat(),
+        ..ready.clone()
+    };
+    let with_merge = |merge| Pr {
+        merge,
+        ..ready.clone()
+    };
+    let doubtful = |gap| Pr {
+        clean: Cleanliness::Unknown(vec![gap]),
+        ..ready.clone()
+    };
+    let cases = [
+        (with_check(CheckState::Passed), true),
+        (with_check(CheckState::Failed), false),
+        (with_check(CheckState::Cancelled), false),
+        (with_check(CheckState::Skipped), true),
+        (with_check(CheckState::Running), false),
+        (with_check(CheckState::Stale), false),
+        (with_check(CheckState::Other), false),
+        (doubtful(Gap::NotReadYet), false),
+        (doubtful(Gap::ChecksNotReadable), false),
+        (doubtful(Gap::SourceFailed("the rules".into())), false),
+        (doubtful(Gap::MoreThanWeRead("checks".into())), false),
+        (doubtful(Gap::NoCheckRan), true),
+        (one_more(Verdict::Commented), true),
+        (one_more(Verdict::Dismissed), true),
+        (one_more(Verdict::Waiting), false),
+        (linked(1, Vec::new()), false),
+        (
+            with_merge(MergeState::Unknown(vec![Gap::QueueUnknown])),
+            false,
+        ),
+        (draft(ready.clone()), false),
+    ];
 
-        assert_eq!(list.needs_you.len(), usize::from(is_ready), "{states:?}");
+    for (pr, is_ready) in cases {
+        assert_eq!(is_mergeable(&pr), is_ready, "{pr:?}");
+        let list = with_prs(vec![pr.clone()]);
+        let reasons = summary(&list.needs_you);
+        let is_listed = reasons.contains(&(pay_1(), "ready to merge", at(UPDATED)));
+        assert_eq!(is_listed, is_ready, "{pr:?}");
         // The story is still listed somewhere.
-        assert_eq!(list.todo.len(), usize::from(!is_ready), "{states:?}");
+        let groups = [list.needs_you, list.waiting, list.todo];
+        assert_eq!(groups.concat().len(), 1, "{pr:?}");
     }
 }
 
 #[test]
 fn ready_to_merge_gives_way_to_any_other_reason() {
     let commented = Pr {
-        comments: vec![comment(jonas(), UPDATED + 1)],
+        remarks: Some(vec![remark(jonas(), UPDATED + 1)]),
         ..approved(1)
     };
 

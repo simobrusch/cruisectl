@@ -4,14 +4,14 @@ use std::cmp::Reverse;
 
 use super::tab::Tab;
 use crate::domain::{
-    ItemRef, Pr, PrId, Run, RunIndex, RunState, Session, Snapshot, Story, StoryKey, is_done,
+    ItemRef, Person, Pr, PrId, Run, RunIndex, Session, Snapshot, Story, StoryKey, is_done,
     is_unstarted, newest_sessions,
 };
 
 pub struct Subject<'a> {
     pub snapshot: &'a Snapshot,
     pub story: Option<&'a Story>,
-    /// Unmerged ones first, then the newest.
+    /// Open ones first, then the newest.
     pub prs: Vec<&'a Pr>,
     /// Oldest first; the last one is the newest as the domain sees it.
     pub sessions: Vec<&'a Session>,
@@ -31,7 +31,7 @@ impl<'a> Subject<'a> {
                     .iter()
                     .filter(|pr| pr.story.as_ref() == Some(key))
                     .collect();
-                prs.sort_by_key(|pr| (pr.merged, Reverse(pr.updated)));
+                prs.sort_by_key(|pr| (!pr.is_open(), Reverse(pr.updated)));
                 Some(Self::new(s, Some(story), prs, Some(key)))
             }
             ItemRef::Pr(id) => {
@@ -93,8 +93,8 @@ impl<'a> Subject<'a> {
             .is_some_and(|session| session.state.is_active())
     }
 
-    pub fn is_me(&self, person: &str) -> bool {
-        self.snapshot.me.id == person
+    pub fn is_me(&self, person: &Person) -> bool {
+        self.snapshot.is_me(person)
     }
 
     /// Whether the story is in the last column of the board.
@@ -120,7 +120,7 @@ impl<'a> Subject<'a> {
 
     pub fn has_failed_run(&self, pr: &Pr) -> bool {
         let (current, _) = self.runs_of(pr);
-        current.iter().any(|run| run.state == RunState::Failed)
+        current.iter().any(|run| run.state.has_failed())
     }
 }
 

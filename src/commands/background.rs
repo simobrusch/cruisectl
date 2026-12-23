@@ -10,6 +10,7 @@ use tokio::time::{sleep, timeout};
 
 use super::{Context, is_missing, say};
 use crate::clean::clean;
+use crate::cli::Service;
 use crate::demo;
 use crate::engine::account::{Access, Account};
 use crate::engine::lifecycle::{EngineError, run_engine};
@@ -68,7 +69,7 @@ pub(super) fn engine(context: &mut Context, demo: bool) -> Result<(), String> {
 /// Lets a running engine log in anew. It reads the token itself, so none is
 /// sent. What the user did is done already, so a failure is only a note.
 pub(super) fn tell_of_login(context: &mut Context) -> Result<Told, String> {
-    let told = tell_engine(context, ToEngine::LoginChanged)?;
+    let told = tell_engine(context, ToEngine::LoginChanged(Service::Jira))?;
     if told == Told::Stranger {
         let flags = &context.flags;
         let text = "The running engine doesn't use this yet. To stop it, run: cruisectl stop";
@@ -86,7 +87,7 @@ pub(super) fn tell_of_logout(context: &mut Context) -> Result<Told, String> {
         // fails, it matters whether this worked, and then the user hears it.
         let _ = store::mark(&paths.database);
     }
-    let told = tell_engine(context, ToEngine::LoggedOut)?;
+    let told = tell_engine(context, ToEngine::LoggedOut(Service::Jira))?;
     if told != Told::Leaving {
         return Ok(told);
     }
@@ -101,7 +102,7 @@ pub(super) fn tell_of_logout(context: &mut Context) -> Result<Told, String> {
 async fn tell_the_next(paths: &Paths) -> Told {
     loop {
         sleep(ASK_AGAIN).await;
-        match tell(paths, ToEngine::LoggedOut).await {
+        match tell(paths, ToEngine::LoggedOut(Service::Jira)).await {
             Ok(Told::Leaving) => {}
             told => return told.unwrap_or(Told::Stranger),
         }

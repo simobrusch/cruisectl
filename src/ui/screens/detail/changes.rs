@@ -3,37 +3,57 @@
 use ratatui::style::Style;
 use ratatui::text::Span;
 
+use super::Context;
 use super::doc::{Doc, code, removed};
 use super::shorten::{Long, fit_path};
 use super::words::count;
-use crate::domain::{FileChange, Pr};
+use crate::domain::{ChangeBody, Changes, FileChange, Hunk, Pr, Row, RowKind, Subject};
+use crate::ui::screens::looks::Looks;
 use crate::ui::text::{clean, width};
 
 /// The columns of a line number.
 const NUMBER: usize = 4;
 const INDENT: &str = "  ";
 
-pub fn draw(doc: &mut Doc, pr: &Pr) {
-    if pr.files.is_empty() {
+pub fn draw(doc: &mut Doc, pr: &Pr, looks: &Looks, context: &Context) {
+    let at = Subject::Changes(pr.id.clone());
+    if let Some((state, style)) = looks.state(&at, context.now, context.theme) {
+        doc.wrapped(Span::raw(""), &state, style);
+        doc.gap();
+    }
+    if let Some(changes) = looks.changes(&pr.id) {
+        draw_files(doc, changes);
+    }
+}
+
+fn draw_files(doc: &mut Doc, changes: &Changes) {
+    let files = &changes.files;
+    if files.is_empty() {
         doc.note("No changed files.");
         return;
     }
-    let sum = |lines: fn(&FileChange) -> u32| pr.files.iter().map(lines).sum::<u32>();
+    let sum = |lines: fn(&FileChange) -> u32| files.iter().map(lines).sum::<u32>();
     let mut total = vec![Span::styled(
-        count(pr.files.len(), "file", "files"),
+        count(files.len(), "file", "files"),
         doc.theme.title(),
     )];
     total.extend(sizes(doc, sum(|file| file.added), sum(|file| file.removed)));
     doc.line(total);
-    if pr.files.len() > 1 {
-        draw_list(doc, &pr.files);
+    if changes.is_cut {
+        doc.note("There are more files. GitHub doesn't list them all.");
     }
-    for file in &pr.files {
+    if files.len() > 1 {
+        draw_list(doc, files);
+    }
+    for file in files {
         doc.gap();
         doc.part(format!("file {}", file.path));
         let path = Span::styled(clean(&file.path), doc.theme.title());
         doc.line_with(Vec::new(), Long::path(path), Vec::new());
-        draw_patch(doc, &file.patch);
+        if let Some(old) = &file.old_path {
+            doc.note(&format!("Before: {}", clean(old)));
+        }
+        draw_body(doc, &file.body);
     }
 }
 
@@ -66,71 +86,49 @@ fn sizes(doc: &Doc, added: u32, removed_lines: u32) -> [Span<'static>; 2] {
     ]
 }
 
-/// The numbers of the next lines in the old and the new file.
-#[derive(Default)]
-struct Numbers {
-    old: Option<u32>,
-    new: Option<u32>,
-}
-
-impl Numbers {
-    /// From a header such as `@@ -38,3 +38,10 @@ fn send()`.
-    fn of_hunk(header: &str) -> Self {
-        let number = |sign| {
-            let ranges = header.split("@@").nth(1)?;
-            let range = ranges.split_whitespace().find_map(|r| r.strip_prefix(sign));
-            range?.split(',').next()?.parse().ok()
-        };
-        Self {
-            old: number('-'),
-            new: number('+'),
+fn draw_body(doc: &mut Doc, body: &ChangeBody) {
+    let why = match body {
+        ChangeBody::Rows(hunks) if !hunks.is_empty() => {
+            for hunk in hunks {
+                draw_hunk(doc, hunk);
+            }
+            return;
         }
-    }
+        ChangeBody::OnlyRenamed => "Only the name changed.",
+        ChangeBody::TooLarge => "No preview. The change is too large.",
+        ChangeBody::Binary => "No preview. The file is binary.",
+        ChangeBody::Rows(_) | ChangeBody::NoPatch => "No preview. The file is binary or too large.",
+        ChangeBody::Unreadable => "No preview. The answer of GitHub can't be read.",
+    };
+    doc.note(why);
 }
 
-fn take(number: &mut Option<u32>) -> Option<u32> {
-    let taken = *number;
-    *number = taken.and_then(|number| number.checked_add(1));
-    taken
-}
-
-fn draw_patch(doc: &mut Doc, patch: &str) {
-    if patch.trim().is_empty() {
-        doc.note("No preview. The file is binary or too large.");
-        return;
-    }
-    let mut numbers = Numbers::default();
+fn draw_hunk(doc: &mut Doc, hunk: &Hunk) {
+    doc.note(&code(&hunk.header));
     let mut was_change = false;
-    for line in patch.lines() {
-        let is_change = line.starts_with(['+', '-']);
-        if line.starts_with("@@") {
-            numbers = Numbers::of_hunk(line);
-            doc.note(&code(line));
-        } else if line.starts_with('\\') {
-            doc.note(&format!("{}{}", " ".repeat(NUMBER + 1), code(line)));
-        } else {
-            draw_line(doc, line, &mut numbers);
-        }
-        if let Some(row) = doc.rows.last_mut() {
-            row.starts_change = is_change && !was_change;
+    for row in &hunk.lines {
+        draw_row(doc, row);
+        let is_change = matches!(row.kind, RowKind::Added | RowKind::Removed);
+        if let Some(drawn) = doc.rows.last_mut() {
+            drawn.starts_change = is_change && !was_change;
         }
         was_change = is_change;
     }
 }
 
-fn draw_line(doc: &mut Doc, line: &str, numbers: &mut Numbers) {
-    let (sign, style, number) = match line.chars().next() {
-        Some('+') => ('+', doc.theme.good(), take(&mut numbers.new)),
-        Some('-') => ('-', removed(doc.theme), take(&mut numbers.old)),
-        _ => {
-            take(&mut numbers.old);
-            (' ', Style::new(), take(&mut numbers.new))
+fn draw_row(doc: &mut Doc, row: &Row) {
+    let (sign, style, number) = match row.kind {
+        RowKind::Added => ('+', doc.theme.good(), row.new),
+        RowKind::Removed => ('-', removed(doc.theme), row.old),
+        RowKind::Same => (' ', Style::new(), row.new),
+        RowKind::NoNewline | RowKind::Cut => {
+            doc.note(&format!("{}{}", " ".repeat(NUMBER + 1), code(&row.text)));
+            return;
         }
     };
-    let text = line.strip_prefix(sign).unwrap_or(line);
     let number = number.map(|number| number.to_string()).unwrap_or_default();
     doc.line(vec![
         doc.dim(format!("{number:>NUMBER$} ")),
-        Span::styled(format!("{sign} {}", code(text)), style),
+        Span::styled(format!("{sign} {}", code(&row.text)), style),
     ]);
 }

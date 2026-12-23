@@ -111,7 +111,13 @@ fn a_pull_request_shows_the_whole_story_it_belongs_to() {
     assert_eq!(ui.app.on_tick(now()), asks(1, 142));
 
     let mut ui = detail(snapshot(), ItemRef::Run(2));
-    assert_eq!(ui.app.on_tick(now()), [], "a run without a story");
+    let looks = Subject::Failure {
+        repo: "shop/billing-api".into(),
+        run: 2,
+        attempt: 1,
+    };
+    let looks = Effect::Send(ToEngine::Look { ask: 1, at: looks });
+    assert_eq!(ui.app.on_tick(now()), [looks], "a run without a story");
 }
 
 #[test]

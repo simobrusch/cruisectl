@@ -125,7 +125,7 @@ impl Two {
     /// The user logs in to the other site.
     pub fn change(&self) {
         self.edit_settings();
-        self.t.engine.login_changed();
+        self.t.engine.login_changed(Service::Jira);
     }
 
     /// A new engine on the same data.
@@ -309,7 +309,7 @@ async fn a_new_login_of_the_same_account_keeps_the_board_and_the_changes() {
     two.t.fake.on_fetch(after(10));
     let sync = two.t.start_sync().await;
 
-    two.t.engine.login_changed();
+    two.t.engine.login_changed(Service::Jira);
     wait_ms(1).await;
 
     assert!(sync.is_finished());
@@ -368,7 +368,7 @@ async fn after_a_logout_only_the_log_is_left() {
     let two = Two::new().await;
     two.t.act(move_to("PAY-142", "Done")).await;
 
-    two.t.engine.logged_out();
+    two.t.engine.logged_out(Service::Jira);
 
     assert_empty(&two.t.now());
     assert_eq!(two.t.now().log.len(), 1);

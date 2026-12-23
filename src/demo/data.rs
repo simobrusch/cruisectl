@@ -1,20 +1,16 @@
 //! The made-up sprint of a small billing team. All times count back from `now`.
 
 mod details;
-mod diffs;
-mod prs;
-mod runs;
 mod sessions;
 mod stories;
 
 use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date, tz::TimeZone};
 
 pub(super) use details::details;
-pub(super) use prs::prs;
 pub(super) use sessions::sessions;
 
 use crate::domain::{BoardKind, Column, Person, Sprint, Status, StatusId, StoryKey};
-use crate::ports::{GitHubData, JiraData};
+use crate::ports::JiraData;
 
 const REPO: &str = "billing-api";
 const TO_DO: &str = "To Do";
@@ -43,13 +39,6 @@ pub(super) fn jira(now: Timestamp) -> JiraData {
     }
 }
 
-pub(super) fn github(now: Timestamp) -> GitHubData {
-    GitHubData {
-        prs: prs(now),
-        runs: runs::runs(now),
-    }
-}
-
 fn sprints(now: Timestamp) -> Vec<Sprint> {
     let today = now.to_zoned_datetime(TimeZone::UTC).date();
     let sprint = |id: u64, goal: &str, days: i64, active| Sprint {
@@ -75,7 +64,7 @@ fn in_days(today: Date, days: i64) -> Option<Date> {
 }
 
 /// The moment `minutes` before `now`.
-fn ago(now: Timestamp, minutes: i64) -> Timestamp {
+pub(super) fn ago(now: Timestamp, minutes: i64) -> Timestamp {
     let span = SignedDuration::from_mins(minutes);
     now.checked_sub(span).unwrap_or(Timestamp::MIN)
 }
@@ -101,7 +90,7 @@ pub(super) fn status_of(id: &StatusId) -> Option<Status> {
     statuses.find(|status| status.id == *id)
 }
 
-fn key(number: u32) -> StoryKey {
+pub(super) fn key(number: u32) -> StoryKey {
     StoryKey(format!("PAY-{number}"))
 }
 

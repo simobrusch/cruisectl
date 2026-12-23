@@ -70,25 +70,28 @@ fn tab_of_prs<'a>(subject: &Subject<'a>) -> Option<(Tab, &'a Pr)> {
     let s = subject.snapshot;
     let waits_for_me = |pr: &Pr| {
         let mut reviewers = pr.reviewers.iter();
-        reviewers.any(|r| r.person.id == s.me.id && r.verdict == Verdict::Waiting)
+        reviewers.any(|review| s.waits_for_my_review(review))
     };
     let rules: [(Tab, Rule); 3] = [
         (Tab::Checks, &|pr| subject.has_failed_run(pr)),
         (Tab::Changes, &waits_for_me),
         (Tab::Review, &|pr| is_discussed(pr, s)),
     ];
-    let open = || subject.prs.iter().copied().filter(|pr| !pr.merged);
+    let open = || subject.prs.iter().copied().filter(|pr| pr.is_open());
     rules
         .iter()
         .find_map(|(tab, applies)| Some((*tab, open().find(|pr| applies(pr))?)))
 }
 
-/// Whether a colleague commented, wants changes or was asked for a review.
+/// Whether a colleague commented, wants changes or was asked for a review. Open
+/// threads that nobody has read count too.
 fn is_discussed(pr: &Pr, s: &Snapshot) -> bool {
-    let mut comments = pr.comments.iter();
+    let mut remarks = pr.remarks.iter().flatten();
     let mut reviewers = pr.reviewers.iter();
-    comments.any(|c| !c.from_ai && !c.resolved && c.author.id != s.me.id)
-        || reviewers.any(|r| r.person.id != s.me.id && r.verdict != Verdict::Approved)
+    let has_to_answer = |verdict| matches!(verdict, Verdict::Waiting | Verdict::ChangesRequested);
+    remarks.any(|c| !c.from_ai && c.open && !s.is_me(&c.author))
+        || pr.unread_threads().is_some()
+        || reviewers.any(|r| (r.is_team || !s.is_me(&r.person)) && has_to_answer(r.verdict))
 }
 
 fn tab_without_prs(subject: &Subject) -> Tab {

@@ -333,8 +333,8 @@ impl Engine {
             }
             (jira, *self.logins().borrow())
         };
-        if let Some(why) = turns.rejection() {
-            return Err(PortError::Login(why));
+        if let Some(why) = turns.closed() {
+            return Err(why);
         }
         let answer = tokio::select! {
             biased;
@@ -343,11 +343,11 @@ impl Engine {
             answer = fetch(CALL_LIMIT, "Jira", call(jira)) => answer,
         };
         self.lock().heard(&answer);
-        if let Err(PortError::Login(why)) = &answer
-            && why.is_refused()
-            && self.take_jira(login, Err(PortError::Login(why.clone())))
+        if let Err(why) = &answer
+            && why.closes_service()
+            && self.take_jira(login, Err(why.clone()))
         {
-            turns.reject(why.clone());
+            turns.close(why.clone());
         }
         answer
     }

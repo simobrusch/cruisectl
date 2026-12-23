@@ -50,6 +50,6 @@ pub(super) fn unexpected() -> PortError {
 pub(super) fn ends_all(error: &PortError) -> bool {
     matches!(
         error,
-        PortError::Login(_) | PortError::Busy { .. } | PortError::Offline
+        PortError::Login { .. } | PortError::Busy { .. } | PortError::Offline
     )
 }

@@ -81,6 +81,7 @@ fn check_that_the_sample_has_all_variants() {
             ActionOutcome::Done(_)
             | ActionOutcome::Failed(_)
             | ActionOutcome::NeedsConfirmation(_)
+            | ActionOutcome::NeedsTyped { .. }
             | ActionOutcome::Choose { .. }
             | ActionOutcome::NeedsFields(_)
             | ActionOutcome::Busy(_) => {}
@@ -109,12 +110,15 @@ fn snapshot() -> Snapshot {
                 right,
             })
             .into(),
-        prs: vec![pr()],
-        runs: vec![run()],
+        github_me: Some(alex()),
+        repos: repos(),
+        prs: prs(),
+        runs: runs(),
         sessions: sessions(),
         shells: vec![shell()],
         pending: vec![key()],
         putting_back: vec![key()],
+        under_way: vec![ItemRef::Pr(pr_id()), ItemRef::Run(7), ItemRef::Story(key())],
         log: [vec![sent_entry(), entry_elsewhere()], log()].concat(),
         synced_at: Some(at(7)),
         problems: vec!["You're offline.".into()],
@@ -314,6 +318,10 @@ fn a_changed_format_needs_a_new_protocol_number() {
     let outcomes = [
         ActionOutcome::Done("Moved.".into()),
         ActionOutcome::NeedsConfirmation("Move it?".into()),
+        ActionOutcome::NeedsTyped {
+            question: "Go to production?".into(),
+            word: "production".into(),
+        },
         ActionOutcome::Choose {
             question: "Which way?".into(),
             options: vec![option],
@@ -337,6 +345,26 @@ fn a_changed_format_needs_a_new_protocol_number() {
         key: key(),
         known_comments: Some(4),
     };
+    let consents = consents().into_iter().cycle();
+    let does = deeds().into_iter().zip(consents);
+    let does = does.map(|(deed, consent)| ToEngine::Do {
+        id: 1,
+        me: Some(alex().id),
+        deed,
+        consent,
+    });
+    let does: Vec<_> = does.collect();
+    let screens = [Some(ItemRef::Pr(pr_id())), None].map(ToEngine::OnScreen);
+    let look = |at| ToEngine::Look { ask: 1, at };
+    let looks: Vec<_> = subjects().into_iter().map(look).collect();
+    let contents = contents().into_iter().map(|content| Ok(Box::new(content)));
+    let contents = contents.chain([Err("You're offline.".into())]);
+    let seen = contents.map(|answer| ToUi::Look {
+        ask: 1,
+        at: Subject::Talk(pr_id()),
+        answer,
+    });
+    let seen: Vec<_> = seen.collect();
     let now = json!({
         "protocol": PROTOCOL,
         "to_engine": [
@@ -347,16 +375,20 @@ fn a_changed_format_needs_a_new_protocol_number() {
                 account: Some(account()),
                 request: Box::new(request),
             })),
+            json!(looks),
+            json!(does),
+            json!(screens),
             json!(ToEngine::Sync),
-            json!(ToEngine::LoginChanged),
-            json!(ToEngine::LoggedOut),
+            json!([Service::Jira, Service::Github].map(ToEngine::LoginChanged)),
+            json!([Service::Jira, Service::Github].map(ToEngine::LoggedOut)),
             json!(terminal::to_engine()),
         ],
         "to_ui": [
             json!(ToUi::Snapshot(Box::new(snapshot()))),
-            json!(ToUi::Synced { at: at(9) }),
+            json!(ToUi::Synced(snapshot().ages())),
             json!(outcomes),
             json!(answers),
+            json!(seen),
             json!(terminal::to_ui()),
             json!(story_answers().map(|answer| ToUi::NewStory { ask: 1, answer })),
         ],

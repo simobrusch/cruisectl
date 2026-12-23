@@ -13,7 +13,7 @@ use ratatui::layout::Rect;
 
 use super::support::*;
 
-pub const REPO: &str = "billing-api";
+pub const REPO: &str = "shop/billing-api";
 
 pub fn story(number: u32) -> ItemRef {
     ItemRef::Story(StoryKey(format!("PAY-{number}")))
@@ -75,13 +75,7 @@ pub fn two_prs() -> Snapshot {
         s.prs.push(Pr {
             id: pr_id(77),
             title: "Prepare the webhook queue".into(),
-            comments: Vec::new(),
-            files: vec![FileChange {
-                path: "src/queue.rs".into(),
-                added: 1,
-                removed: 0,
-                patch: "@@ -1 +1,2 @@\n use std::queue;\n+use crate::hook;\n".into(),
-            }],
+            remarks: Some(Vec::new()),
             updated: ago(600),
             ..first
         });
@@ -204,8 +198,81 @@ pub fn open_tab(ui: &Ui) -> String {
 
 /// A tab in a window high enough for all of it.
 pub fn tab(s: Snapshot, item: ItemRef, number: &str) -> Ui {
+    tab_with(s, item, number, |_| {})
+}
+
+/// The same, but GitHub has something else than in the demo.
+pub fn tab_with(s: Snapshot, item: ItemRef, number: &str, change: impl Fn(&mut Content)) -> Ui {
     let mut ui = detail(s, item);
     ui.size = (80, 90);
     ui.keys(number);
+    ui.read_changed(change);
     ui
+}
+
+/// Answers the question about the changes of the older one of [`two_prs`].
+pub fn read_older(ui: &mut Ui) {
+    let (ask, at) = ui.looks_for(now()).expect("a question");
+    assert_eq!(at, Subject::Changes(pr_id(77)));
+    let file = FileChange {
+        path: "src/queue.rs".into(),
+        old_path: None,
+        kind: ChangeKind::Modified,
+        added: 1,
+        removed: 0,
+        body: rows(&[(RowKind::Added, Some(2), "use crate::hook;")]),
+    };
+    let changes = Changes {
+        head: Sha("0123abc".into()),
+        files: vec![file],
+        is_cut: false,
+    };
+    let answer = Ok(Box::new(Content::Changes(changes)));
+    ui.app.on_message(ToUi::Look { ask, at, answer });
+}
+
+/// Changes the files of a pull request, but nothing else.
+pub fn files(change: impl Fn(&mut Vec<FileChange>)) -> impl Fn(&mut Content) {
+    move |content| {
+        if let Content::Changes(changes) = content {
+            change(&mut changes.files);
+        }
+    }
+}
+
+/// Changes the threads of a pull request, but nothing else.
+pub fn threads(change: impl Fn(&mut Vec<Thread>)) -> impl Fn(&mut Content) {
+    move |content| {
+        if let Content::Talk(talk) = content {
+            change(&mut talk.threads);
+        }
+    }
+}
+
+/// Another log of the first job that failed.
+pub fn log_of(lines: Vec<String>) -> impl Fn(&mut Content) {
+    move |content| {
+        if let Content::Failure(failure) = content {
+            let line = |text: &String| LogLine {
+                at: None,
+                kind: LineKind::Plain,
+                text: text.clone(),
+            };
+            failure.jobs[0].log.lines = lines.iter().map(line).collect();
+        }
+    }
+}
+
+/// A change with one place and these rows.
+pub fn rows(rows: &[(RowKind, Option<u32>, &str)]) -> ChangeBody {
+    let row = |(kind, line, text): &(RowKind, Option<u32>, &str)| Row {
+        kind: *kind,
+        old: *line,
+        new: *line,
+        text: (*text).into(),
+    };
+    ChangeBody::Rows(vec![Hunk {
+        header: "@@ -1 +1 @@".into(),
+        lines: rows.iter().map(row).collect(),
+    }])
 }

@@ -12,13 +12,16 @@ mod attention;
 mod checks;
 mod clean;
 mod criteria;
+mod deed;
 mod details;
+mod draft;
 mod entries;
 mod merging;
 mod new_story;
 mod plain;
 mod pr;
 mod ready;
+mod repo;
 mod rich;
 mod run;
 mod run_index;
@@ -27,6 +30,7 @@ mod session;
 mod snapshot;
 mod spot;
 mod story;
+mod subject;
 mod unsaved;
 pub mod weakened;
 pub mod work;
@@ -45,30 +49,39 @@ pub use attention::{
 pub use checks::{Check, CheckState, Need, Required, Sha, newest};
 pub use clean::{
     AiRemark, Answered, Cleanliness, Evidence, Flaw, Gap, NextStep, RemarkId, RemarkKind,
-    cleanliness,
+    cleanliness, settles,
 };
 pub use criteria::{CriteriaReading, criteria, has_definition_of_done, pieces, read_criteria};
+pub use deed::{Ask, Consent, Deed, Effort, Made, PartHash, RerunWhat, question};
 pub use details::{Attachment, Linked, RichComment, StoryDetails, Unread};
+pub use draft::{LineRemark, ReviewDraft, ReviewKind, Side};
 pub use entries::{Entries, valid_line, valid_row};
 pub use merging::{
     MergeBlock, MergeFacts, MergeQueue, MergeState, MergeStatus, ReviewDecision, Rule, merge_state,
 };
 pub use new_story::{Created, FormField, FormKind, NewStory, StoryForm, cannot_fill_in, is_empty};
 pub use plain::{line as plain_line, plain, row as plain_row};
-pub use pr::{FileChange, Pr, PrId, Review, Verdict};
+pub use pr::{AiReview, Link, Pr, PrId, PrState, RemarkHead, Review, Verdict};
 pub use ready::{Fingerprint, LeftOut, ReadyAnswer, ReadyBy, ReadyRecord};
+pub use repo::{Repo, RepoRight};
 pub use rich::{
     Block, CUT_NOTE, FILE, IMAGE, LINK, Missing, Span, SpanKind, address_beside, is_cut, missing,
     short_address,
 };
-pub use run::{Job, Run, RunState};
+pub use run::{Job, Run, RunState, StepState};
 pub use run_index::RunIndex;
 pub use session::{How, Session, SessionState, Shell, Wants, Why};
 pub use snapshot::{
-    Actor, BoardKind, Column, Denied, LogEntry, Pause, Right, Snapshot, Sprint, Stage, list_name,
+    Actor, Ages, BoardKind, Column, Denied, LogEntry, Pause, Right, Snapshot, Sprint, Stage,
+    list_name,
 };
 pub use spot::{Spot, ranked};
 pub use story::{Comment, IssueId, Person, Readiness, Status, StatusId, Story, StoryKey};
+pub use subject::{
+    ChangeBody, ChangeKind, Changes, Content, Deployment, Deployments, FailedJob, Failure,
+    FileChange, Inputs, Log, MergeMethod, MergePlan, MergeWay, NewPr, NoLog, Remark, Subject, Talk,
+    Thread, ThreadId, ThreadKind, ThreadRights, Workflow, Workflows,
+};
 pub use unsaved::{
     FoundText, StoryAnswer, StoryInput, StoryPage, StoryRequest, Typing, Unsaved, UnsavedStage,
     start_of,

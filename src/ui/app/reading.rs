@@ -6,7 +6,7 @@ use super::address::Address;
 use super::dialogs::Dialog;
 use super::menu::Menu;
 use super::{App, Effect, Engine, Note};
-use crate::domain::{StoryDetails, StoryKey, Unread};
+use crate::domain::{Content, StoryDetails, StoryKey, Unread};
 use crate::ports::no_connection;
 use crate::protocol::ToEngine;
 use crate::ui::browser;
@@ -24,7 +24,7 @@ impl App {
     /// Call this after every change and at least once a second.
     pub fn on_tick(&mut self, now: Timestamp) -> Vec<Effect> {
         let kept = self.keep_story(now);
-        kept.into_iter().chain(self.ask_for_details(now)).collect()
+        kept.into_iter().chain(self.ask_engine(now)).collect()
     }
 
     /// Call this before the program ends.
@@ -32,11 +32,19 @@ impl App {
         self.keep_now().into_iter().collect()
     }
 
-    fn ask_for_details(&mut self, now: Timestamp) -> Option<Effect> {
-        let detail = self.detail.as_mut();
-        let reading = detail.and_then(|detail| detail.reading_mut());
-        let due = reading.filter(|reading| reading.is_due(now));
-        let reading = due.filter(|_| self.engine == Engine::Connected)?;
+    fn ask_engine(&mut self, now: Timestamp) -> Vec<Effect> {
+        if self.engine != Engine::Connected {
+            return Vec::new();
+        }
+        let story = self.ask_for_story(now);
+        story.into_iter().chain(self.ask_for_look(now)).collect()
+    }
+
+    fn ask_for_story(&mut self, now: Timestamp) -> Option<Effect> {
+        let reading = self.detail.as_mut()?.reading_mut()?;
+        if !reading.is_due(now) {
+            return None;
+        }
         self.last_ask += 1;
         let known_comments = reading.ask(self.last_ask, now);
         Some(Effect::Send(ToEngine::Details {
@@ -44,6 +52,37 @@ impl App {
             key: reading.key().clone(),
             known_comments,
         }))
+    }
+
+    /// What the user sees counts, so the screen behind the detail view waits.
+    fn ask_for_look(&mut self, now: Timestamp) -> Option<Effect> {
+        let snapshot = self.snapshot.as_ref()?;
+        let (wanted, looks) = match &mut self.detail {
+            Some(detail) => (detail.looks_at(snapshot), detail.looks_mut()),
+            None => {
+                let screen = &self.pages[self.open].screen;
+                (screen.looks_at(snapshot), &mut self.looks)
+            }
+        };
+        let at = looks.due(wanted, now)?;
+        self.last_ask += 1;
+        looks.ask(self.last_ask, at.clone(), now);
+        Some(Effect::Send(ToEngine::Look {
+            ask: self.last_ask,
+            at,
+        }))
+    }
+
+    /// The question may be from the detail view or from the screen behind it.
+    pub(super) fn on_look(&mut self, ask: u64, answer: Result<Box<Content>, String>) {
+        let detail = self.detail.as_mut();
+        let is_new = match detail.filter(|detail| detail.looks().waits_for(ask)) {
+            Some(detail) => detail.take_look(ask, answer),
+            None => self.looks.answer(ask, answer),
+        };
+        if is_new {
+            self.last_click = None;
+        }
     }
 
     pub(super) fn on_details(

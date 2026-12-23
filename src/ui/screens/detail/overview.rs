@@ -9,7 +9,7 @@ use super::doc::{Doc, GAP, LABEL};
 use super::shorten::{Long, name};
 use super::subject::Subject;
 use super::waiting::waits;
-use super::words::{age, pr_state, run_mark, verdict_mark};
+use super::words::{age, open_threads, pr_state, run_mark, verdict_mark};
 use crate::domain::{Pr, Readiness, Run, RunState, Story};
 use crate::ui::text::{clean, pad, width};
 use crate::ui::theme::Theme;
@@ -88,7 +88,7 @@ fn draw_story(doc: &mut Doc, subject: &Subject, story: &Story) {
         (None, None) => "None, in the backlog".into(),
     };
     let person = match &story.assignee {
-        Some(person) if subject.is_me(&person.id) => format!("{} (you)", clean(&person.name)),
+        Some(person) if subject.is_me(person) => format!("{} (you)", clean(&person.name)),
         Some(person) => clean(&person.name),
         None => "Nobody yet".into(),
     };
@@ -121,7 +121,7 @@ fn draw_pr(doc: &mut Doc, subject: &Subject, pr: &Pr) {
     let title = format!("#{} {}", pr.id.number, clean(&pr.title));
     let state = doc.dim(format!("{GAP}{}", pr_state(pr)));
     doc.field_with("Pull request", Long::text(Span::raw(title)), vec![state]);
-    if !subject.is_me(&pr.author.id) {
+    if !subject.is_me(&pr.author) {
         doc.field("Author", vec![Span::raw(clean(&pr.author.name))]);
     }
     let (current, _) = subject.runs_of(pr);
@@ -136,7 +136,7 @@ fn checks(runs: &[&Run], theme: Theme) -> Vec<Span<'static>> {
     let states: Vec<RunState> = runs
         .iter()
         .flat_map(|run| {
-            let jobs: Vec<_> = run.jobs.iter().map(|job| job.state).collect();
+            let jobs: Vec<_> = run.known_jobs().iter().map(|job| job.state).collect();
             if jobs.is_empty() {
                 vec![run.state]
             } else {
@@ -148,11 +148,18 @@ fn checks(runs: &[&Run], theme: Theme) -> Vec<Span<'static>> {
     let mut worst = None;
     for state in [
         RunState::Failed,
+        RunState::TimedOut,
+        RunState::StartupFailure,
         RunState::WaitingForApproval,
+        RunState::ActionRequired,
+        RunState::Other,
         RunState::Running,
         RunState::Queued,
         RunState::Cancelled,
+        RunState::Stale,
         RunState::Passed,
+        RunState::Neutral,
+        RunState::Skipped,
     ] {
         let number = states.iter().filter(|other| **other == state).count();
         if number > 0 {
@@ -176,20 +183,22 @@ fn reviews(pr: &Pr, theme: Theme) -> Vec<Span<'static>> {
     }
     let review = |review: &crate::domain::Review| {
         let mark = verdict_mark(review.verdict, theme);
-        let text = format!(
-            "{} {} {}",
-            mark.symbol,
-            name(&review.person.name),
-            mark.word
-        );
+        let text = format!("{} {} {}", mark.symbol, name(&review.name()), mark.word);
         Span::styled(text, mark.style)
     };
     pr.reviewers.iter().map(review).collect()
 }
 
 fn comments(pr: &Pr) -> String {
-    let open = pr.comments.iter().filter(|c| !c.resolved).count();
-    match (open, pr.comments.len() - open) {
+    let Some(remarks) = &pr.remarks else {
+        return match pr.open_threads {
+            None => "Not read yet".into(),
+            Some(0) => "No open threads, the rest is not read yet".into(),
+            Some(number) => format!("{}, not read yet", open_threads(number)),
+        };
+    };
+    let open = remarks.iter().filter(|c| c.open).count();
+    match (open, remarks.len() - open) {
         (0, 0) => "None".into(),
         (0, resolved) => format!("{resolved} resolved"),
         (open, 0) => format!("{open} open"),

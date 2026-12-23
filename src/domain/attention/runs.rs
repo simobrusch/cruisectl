@@ -17,7 +17,7 @@ pub(super) fn run_reasons(s: &Index) -> impl Iterator<Item = WorkItem> {
 fn run_reason(s: &Index, run: &Run) -> Option<WorkItem> {
     let reason = match run.state {
         RunState::WaitingForApproval => "deployment waits".to_string(),
-        RunState::Failed if run.branch == MAIN_BRANCH && !agent_works_on(s, run) => {
+        state if state.has_failed() && run.branch == MAIN_BRANCH && !agent_works_on(s, run) => {
             format!("{} failed on {MAIN_BRANCH}", run.workflow)
         }
         _ => return None,

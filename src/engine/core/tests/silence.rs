@@ -5,6 +5,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::fake::{Reply, after, failing, panicking};
 use super::*;
+use crate::jira::refused;
 use crate::ports::LoginProblem;
 
 fn broken_off() -> PortError {
@@ -92,7 +93,7 @@ async fn without_an_answer_to_change_and_check_nothing_more_is_sent() {
     let busy = PortError::Busy {
         until: Timestamp::UNIX_EPOCH,
     };
-    let login = PortError::Login(LoginProblem::Rejected);
+    let login = refused(LoginProblem::Rejected);
     let cases = [
         (after(60), failing(broken_off())),
         (failing(broken_off()), after(60)),
@@ -132,7 +133,7 @@ async fn without_a_check_that_worked_nothing_goes_to_the_same_place() {
     for (change, text) in [(broken_off(), silent), (odd(), other)] {
         for check in [
             failing(PortError::Busy { until }),
-            failing(PortError::Login(LoginProblem::Rejected)),
+            failing(refused(LoginProblem::Rejected)),
             failing(PortError::Offline),
             failing(broken_off()),
             failing(odd()),

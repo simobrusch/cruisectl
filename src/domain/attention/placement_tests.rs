@@ -54,7 +54,7 @@ fn needs_you_is_oldest_first_with_unclear_stories_last_by_rank() {
 #[test]
 fn an_item_with_several_reasons_appears_once_with_the_oldest() {
     let mine = Pr {
-        comments: vec![comment(lena(), 30), comment(jonas(), 8)],
+        remarks: Some(vec![remark(lena(), 30), remark(jonas(), 8)]),
         ..linked(1, "PAY-1")
     };
 
@@ -177,7 +177,7 @@ fn done_stories_appear_nowhere() {
         ..story("PAY-1")
     };
     let mine = Pr {
-        comments: vec![comment(lena(), 4)],
+        remarks: Some(vec![remark(lena(), 4)]),
         reviewers: vec![review(lena(), 3)],
         ..linked(1, "PAY-1")
     };

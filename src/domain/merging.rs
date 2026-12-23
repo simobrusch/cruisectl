@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::checks::{Outcome, Presence, Weighed, has_read_all, in_order, weigh};
+use super::checks::{Outcome, Presence, Weighed, has_open, has_read_all, in_order, weigh};
 use super::clean::maybe_replaced;
 use super::{Check, Gap, Need, Required};
 
@@ -255,10 +255,13 @@ fn doubts(f: &MergeFacts) -> Vec<Gap> {
     let is_pending = f.status == MergeStatus::Calculating || f.conflict.is_none();
     let pending = is_pending && !has_conflict(f);
     let given = f.gaps.iter().filter(|gap| bearing(gap) == Bearing::Answer);
+    // It says that a check failed or runs, and there has to be one.
+    let is_unexplained = f.status == MergeStatus::Unstable && !has_open(&f.checks);
+    let is_unclear = f.status == MergeStatus::Other || is_unexplained;
     given
         .cloned()
         .chain(pending.then_some(Gap::MergeStatePending))
-        .chain((f.status == MergeStatus::Other).then_some(Gap::MergeStateUnclear))
+        .chain(is_unclear.then_some(Gap::MergeStateUnclear))
         .chain(f.may_merge.is_none().then_some(Gap::RightUnknown))
         .chain(f.queue.is_none().then_some(Gap::QueueUnknown))
         .collect()

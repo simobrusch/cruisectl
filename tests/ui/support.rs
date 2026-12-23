@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use cruisectl::demo;
-use cruisectl::domain::{Action, Snapshot, Status, StatusId, StoryKey};
-use cruisectl::ports::Ask;
+use cruisectl::domain::{Action, Content, Snapshot, Status, StatusId, StoryKey, Subject};
+use cruisectl::ports::{Ask, GitHubAsk};
 use cruisectl::protocol::{ActionOutcome, PROTOCOL, ToEngine, ToUi};
 use cruisectl::ui::app::{App, Effect};
 use cruisectl::ui::hits::{Pane, Spot};
@@ -41,7 +41,8 @@ pub fn snapshot() -> Snapshot {
     let ports = demo::ports(now());
     let jira = wait(ports.jira.fetch(&Ask::everything())).expect("demo Jira answers");
     let jira = jira.data.expect("data");
-    let github = wait(ports.github.fetch()).expect("demo GitHub answers");
+    let github = wait(ports.github.fetch(&GitHubAsk::default()));
+    let github = github.expect("demo GitHub answers").data.expect("data");
     Snapshot {
         revision: 1,
         demo: true,
@@ -54,12 +55,15 @@ pub fn snapshot() -> Snapshot {
         unsaved: Vec::new(),
         elsewhere: 0,
         denied: jira.denied,
+        github_me: github.me,
+        repos: github.repos,
         prs: github.prs,
         runs: github.runs,
         sessions: wait(ports.agents.sessions()).expect("demo agents answer"),
         shells: Vec::new(),
         pending: Vec::new(),
         putting_back: Vec::new(),
+        under_way: Vec::new(),
         log: Vec::new(),
         synced_at: Some(now() - SignedDuration::from_secs(20)),
         problems: Vec::new(),
@@ -241,6 +245,35 @@ impl Ui {
         self.buffer();
         self.clicks += 1;
         self.blind_mouse(kind, place, self.clicks * 1000)
+    }
+
+    /// Lets the open view read from GitHub what it shows.
+    pub fn read(&mut self) {
+        self.read_changed(|_| {});
+    }
+
+    /// The same, but GitHub has something else than in the demo.
+    pub fn read_changed(&mut self, change: impl Fn(&mut Content)) {
+        let github = demo::ports(now()).github;
+        while let Some((ask, at)) = self.looks_for(now()) {
+            let answer = wait(github.look(&at));
+            let answer = answer.map(|mut content| {
+                change(&mut content);
+                Box::new(content)
+            });
+            let answer = answer.map_err(|error| error.to_string());
+            self.app.on_message(ToUi::Look { ask, at, answer });
+        }
+    }
+
+    /// The question that the open view asks now.
+    pub fn looks_for(&mut self, at: Timestamp) -> Option<(u64, Subject)> {
+        self.buffer();
+        let mut looks = self.app.on_tick(at).into_iter().filter_map(|x| match x {
+            Effect::Send(ToEngine::Look { ask, at }) => Some((ask, at)),
+            _ => None,
+        });
+        looks.next_back()
     }
 
     /// Clicks on the first place with this text.

@@ -15,7 +15,7 @@ use uuid::Uuid;
 use super::save_queue::{Job, Part, SaveQueue};
 use super::trouble::Source;
 use crate::domain::{JiraAccount, LogEntry};
-use crate::store::{self, Cached, Loaded, Meta, SavedSession, Store, StoreError};
+use crate::store::{self, Cached, Loaded, Meta, RemarkAnswer, SavedSession, Store, StoreError};
 
 /// How long to try while another program has locked the database.
 const LOCKED_LIMIT: Duration = Duration::from_secs(5);
@@ -63,6 +63,10 @@ impl Disk {
 
     pub fn load<T: Cached>(&self) -> Result<Loaded<T>, StoreError> {
         lock(&self.0.store).load()
+    }
+
+    pub fn answers(&self) -> Result<Loaded<RemarkAnswer>, StoreError> {
+        lock(&self.0.store).answers()
     }
 
     pub fn load_sessions(&self) -> Result<Loaded<SavedSession>, StoreError> {

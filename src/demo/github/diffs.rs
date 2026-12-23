@@ -1,6 +1,6 @@
 //! The patches of the pull requests, as GitHub sends them.
 
-pub(super) const AUDIT: &str = "\
+pub const AUDIT: &str = "\
 @@ -12,3 +12,8 @@ pub fn routes() -> Router {
      Router::new()
          .route(\"/invoices\", get(list_invoices))
@@ -12,7 +12,7 @@ pub(super) const AUDIT: &str = "\
 +}
 ";
 
-pub(super) const EXPORT: &str = "\
+pub const EXPORT: &str = "\
 @@ -51,5 +51,5 @@ fn write_header(out: &mut Writer) -> Result<()> {
      let header = [
 -        \"customer\",
@@ -22,7 +22,7 @@ pub(super) const EXPORT: &str = "\
      ];
 ";
 
-pub(super) const EXPORT_TEST: &str = "\
+pub const EXPORT_TEST: &str = "\
 @@ -12,3 +12,3 @@ fn the_header_of_the_export_names_every_column_like_the_api() {
      let header = export_header();
 -    assert_eq!(header[0], \"customer\");
@@ -30,7 +30,7 @@ pub(super) const EXPORT_TEST: &str = "\
  }
 ";
 
-pub(super) const RETRY: &str = "\
+pub const RETRY: &str = "\
 @@ -38,3 +38,10 @@ impl Sender {
      async fn deliver(&self, hook: Hook) -> Result<()> {
 -        self.send(&hook).await
@@ -45,7 +45,7 @@ pub(super) const RETRY: &str = "\
      }
 ";
 
-pub(super) const RETRY_TEST: &str = "\
+pub const RETRY_TEST: &str = "\
 @@ -38 +38,8 @@ mod support;
  use support::{hook, sender, FlakyServer};
 +
@@ -57,14 +57,14 @@ pub(super) const RETRY_TEST: &str = "\
 +}
 ";
 
-pub(super) const SHARED_CONFIG: &str = "\
+pub const SHARED_CONFIG: &str = "\
 @@ -4 +4,2 @@ [http]
 -timeout_seconds = 10
 +timeout_seconds = 30
 +max_retries = 5
 ";
 
-pub(super) const DATE: &str = "\
+pub const DATE: &str = "\
 @@ -21,3 +21,3 @@ pub fn parse_date(text: &str, zone: &TimeZone) -> Result<Timestamp> {
      let local: DateTime = text.parse()?;
 -    Ok(local.to_timestamp(zone.offset_now())?)
@@ -72,7 +72,7 @@ pub(super) const DATE: &str = "\
  }
 ";
 
-pub(super) const TOKEN: &str = "\
+pub const TOKEN: &str = "\
 @@ -63,3 +63,6 @@ impl TokenStore {
      async fn refresh(&self) -> Result<Token> {
 -        self.client.renew().await

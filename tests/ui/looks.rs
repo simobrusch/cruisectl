@@ -15,6 +15,7 @@ fn check(screen: &str, keys: &str) {
         ui.size = size;
         ui.buffer();
         ui.keys(keys);
+        ui.read();
         let name = format!("{screen}_{}x{}", size.0, size.1);
         insta::assert_snapshot!(name, ui.text());
     }
@@ -46,6 +47,7 @@ fn pipeline_details_in_a_small_window() {
     ui.buffer();
     ui.ctrl('w');
     ui.keys("l");
+    ui.read();
     insta::assert_snapshot!("pipeline_details_80x24", ui.text());
 }
 
@@ -66,5 +68,6 @@ fn work_with_long_titles_and_a_filter() {
 fn pipelines_at_100_columns() {
     let mut ui = open(":pipelines", snapshot());
     ui.size = (100, 24);
+    ui.read();
     insta::assert_snapshot!("pipelines_100x24", ui.text());
 }

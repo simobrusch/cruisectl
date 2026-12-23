@@ -110,7 +110,11 @@ fn an_agent_can_wait_for_an_answer_or_for_help() {
 
 #[test]
 fn my_approved_pull_request_waits_for_its_merge() {
-    let s = with(|s| pr_in(s, 83).reviewers.retain(|r| r.person.name == "Jonas"));
+    let s = with(|s| {
+        let pr = pr_in(s, 83);
+        pr.reviewers.retain(|r| r.person.name == "Jonas");
+        pr.merge = MergeState::Ready;
+    });
 
     let ui = tab(s, story(133), "1");
     assert!(value(&ui, "You").starts_with("Merge #83"), "{}", ui.text());
@@ -118,7 +122,7 @@ fn my_approved_pull_request_waits_for_its_merge() {
 
 #[test]
 fn a_story_with_only_merged_work_waits_to_be_moved() {
-    let s = with(|s| pr_in(s, 85).merged = true);
+    let s = with(|s| pr_in(s, 85).state = PrState::Merged(now()));
 
     let ui = tab(s, story(139), "1");
     assert_eq!(value(&ui, "You"), "Move the story to Done");
@@ -156,7 +160,15 @@ fn a_deployment_waits_for_my_approval() {
 fn a_merge_waits_for_the_checks() {
     let approved = |states: &[RunState]| {
         let s = with(|s| {
-            pr_in(s, 83).reviewers.retain(|r| r.person.name == "Jonas");
+            let pr = pr_in(s, 83);
+            pr.reviewers.retain(|r| r.person.name == "Jonas");
+            pr.merge = MergeState::Ready;
+            if states.iter().any(|state| *state != RunState::Passed) {
+                pr.merge = MergeState::Blocked {
+                    by: vec![MergeBlock::CheckMissing("CI 101".into())],
+                    gaps: Vec::new(),
+                };
+            }
             let passed = s.runs[4].clone();
             for (id, state) in (100..).zip(states) {
                 s.runs.push(Run {
@@ -194,7 +206,10 @@ fn failed_checks_and_requested_changes_wait_for_the_author() {
         pr_in(s, 90).reviewers = vec![Review {
             person: person("Lena"),
             verdict: Verdict::ChangesRequested,
-            asked: ago(60),
+            asked: Some(ago(60)),
+            is_team: false,
+            commit: None,
+            ai: None,
         }];
     });
     let ui = tab(s, story(148), "1");
@@ -232,4 +247,50 @@ fn a_story_on_a_board_without_columns_can_be_started() {
     let ui = tab(with(|s| s.columns.clear()), story(155), "1");
 
     assert_eq!(value(&ui, "You"), "Start the story");
+}
+
+/// The overview after this change to #85, which Alex opened.
+fn with_pr(change: impl FnOnce(&mut Pr)) -> Ui {
+    let mut data = snapshot();
+    let pr = data.prs.iter_mut().find(|pr| pr.id.number == 85);
+    change(pr.expect("#85"));
+    tab(data, story(139), "1")
+}
+
+#[test]
+fn comments_that_nobody_has_read_are_not_shown_as_none() {
+    for (open, text) in [
+        (None, "Not read yet"),
+        (Some(0), "No open threads, the rest is not read yet"),
+        (Some(1), "1 open thread, not read yet"),
+        (Some(3), "3 open threads, not read yet"),
+    ] {
+        let ui = with_pr(|pr| {
+            pr.remarks = None;
+            pr.open_threads = open;
+        });
+        assert_eq!(value(&ui, "Comments"), text);
+        let waits = open.is_some_and(|open| open > 0);
+        assert_eq!(ui.shows("Look at"), waits, "{}", ui.text());
+    }
+}
+
+#[test]
+fn a_team_is_marked_and_needs_no_time() {
+    let ui = with_pr(|pr| {
+        pr.reviewers = vec![Review {
+            person: pr.author.clone(),
+            is_team: true,
+            verdict: Verdict::Waiting,
+            asked: None,
+            commit: None,
+            ai: None,
+        }];
+    });
+
+    assert_eq!(value(&ui, "Reviews"), "● Alex (team) waiting");
+    let lines = body(&ui);
+    let row = lines.iter().find(|line| line.contains("Review #85"));
+    let row = row.expect("somebody has to review");
+    assert!(row.contains("Alex (team)"), "{row}");
 }

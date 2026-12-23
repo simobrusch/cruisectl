@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use ratatui::style::Style;
 
 use crate::domain::{
-    ItemRef, Person, Pr, RunIndex, RunState, SessionState, Snapshot, Story, StoryKey, Verdict,
-    WorkItem, WorkList,
+    ItemRef, Pr, Review, RunIndex, SessionState, Snapshot, Story, StoryKey, Verdict, WorkItem,
+    WorkList,
 };
 use crate::ui::text::clean;
 use crate::ui::theme::Theme;
@@ -34,7 +34,7 @@ pub(super) struct Facts<'a> {
 impl<'a> Facts<'a> {
     pub fn new(snapshot: &'a Snapshot, work: &'a WorkList) -> Self {
         let mut prs: HashMap<_, Vec<_>> = HashMap::new();
-        for pr in snapshot.prs.iter().filter(|pr| !pr.merged) {
+        for pr in snapshot.prs.iter().filter(|pr| pr.is_open()) {
             if let Some(key) = &pr.story {
                 prs.entry(key).or_default().push(pr);
             }
@@ -133,19 +133,22 @@ impl<'a> Facts<'a> {
 
     fn waiting_for(&self, key: &StoryKey) -> Option<String> {
         let reviews = self.open_prs(key).flat_map(|pr| &pr.reviewers);
-        let mut people: Vec<&Person> = Vec::new();
+        let mut asked: Vec<&Review> = Vec::new();
         for review in reviews.filter(|review| review.verdict == Verdict::Waiting) {
-            if people.iter().all(|person| person.id != review.person.id) {
-                people.push(&review.person);
+            if asked
+                .iter()
+                .all(|other| other.person.id != review.person.id)
+            {
+                asked.push(review);
             }
         }
-        let names: Vec<&str> = people.iter().map(|person| person.name.as_str()).collect();
+        let names: Vec<String> = asked.iter().map(|review| review.name()).collect();
         (!names.is_empty()).then(|| format!("waiting for {}", names.join(", ")))
     }
 
     fn checks_failed(&self, key: &StoryKey) -> bool {
         self.open_prs(key)
             .flat_map(|pr| self.runs.runs_of(pr))
-            .any(|run| run.state == RunState::Failed && !self.runs.is_superseded(run))
+            .any(|run| run.state.has_failed() && !self.runs.is_superseded(run))
     }
 }

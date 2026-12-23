@@ -1,6 +1,7 @@
 //! When a part doesn't work.
 
 use super::*;
+use crate::jira::refused;
 use crate::ports::LoginProblem;
 
 #[tokio::test(start_paused = true)]
@@ -91,7 +92,7 @@ async fn a_rejected_login_or_a_busy_jira_ends_the_fetch() {
 
             match error {
                 PortError::Busy { .. } => assert!(is_busy, "{path}"),
-                error => assert_eq!(error, PortError::Login(LoginProblem::Rejected), "{path}"),
+                error => assert_eq!(error, refused(LoginProblem::Rejected), "{path}"),
             }
         }
     }

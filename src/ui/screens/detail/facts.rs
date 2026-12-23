@@ -14,6 +14,7 @@ pub struct Facts {
     /// Of each pull request: those that count, and those that were replaced.
     runs: Vec<(Vec<Run>, Vec<Run>)>,
     me: Person,
+    github_me: Option<Person>,
     board: BoardKind,
     columns: Vec<Column>,
     sprints: Vec<Sprint>,
@@ -33,6 +34,7 @@ impl Facts {
             run: subject.run.cloned(),
             runs: runs.collect(),
             me: snapshot.me.clone(),
+            github_me: snapshot.github_me.clone(),
             board: snapshot.board,
             columns: snapshot.columns.clone(),
             sprints: snapshot.sprints.clone(),
@@ -102,7 +104,7 @@ mod tests {
 
     #[test]
     fn news_about_the_item_change_the_rows() {
-        let changes: [fn(&mut Snapshot); 8] = [
+        let changes: [fn(&mut Snapshot); 9] = [
             |s| {
                 s.stories[0] = Story {
                     title: "New".into(),
@@ -114,6 +116,7 @@ mod tests {
             |s| s.sessions[0].since = at(7),
             |s| s.runs[0].state = RunState::Passed,
             |s| s.me = lena(),
+            |s| s.github_me = Some(lena()),
             |s| s.columns.clear(),
             |s| s.sprints.clear(),
         ];

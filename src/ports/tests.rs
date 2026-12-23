@@ -1,5 +1,6 @@
 use super::*;
-use crate::domain::samples::{at, status};
+use crate::domain::samples::{at, deeds, status};
+use crate::domain::{Choice, FieldAsk};
 
 fn not_there(service: &'static str) -> PortError {
     PortError::NotConnected {
@@ -40,9 +41,13 @@ async fn nothing_is_connected() {
     assert_eq!(ports.jira.rank(&first).await, jira);
     assert_eq!(planned.map(|_| ()).map_err(|failed| failed.error), jira);
     assert_eq!(
-        ports.github.fetch().await.map(|_| ()),
+        ports.github.fetch(&GitHubAsk::default()).await.map(|_| ()),
         Err(not_there("GitHub"))
     );
+    for deed in deeds() {
+        let answer = ports.hands.make("anybody", &deed).await;
+        assert_eq!(answer, Err(not_there("GitHub")), "{deed:?}");
+    }
     assert_eq!(
         ports.agents.sessions().await.map(|_| ()),
         Err(not_there("any agent"))
@@ -98,22 +103,5 @@ fn errors_read_as_plain_english() {
 
     for (error, text) in cases {
         assert_eq!(error.to_string(), text);
-    }
-}
-
-#[test]
-fn a_problem_with_the_login_says_what_to_do() {
-    for (problem, advice) in [
-        (
-            LoginProblem::Rejected,
-            "Create a new one at https://id.atlassian.com/manage-profile/security/api-tokens, \
-             then run: cruisectl login jira",
-        ),
-        (LoginProblem::MissingScope, "then run: cruisectl login jira"),
-        (LoginProblem::Blocked, "in your browser"),
-        (LoginProblem::NoLicense, "Ask your Jira administrator"),
-    ] {
-        let text = PortError::Login(problem).to_string();
-        assert!(text.contains(advice), "{text}");
     }
 }

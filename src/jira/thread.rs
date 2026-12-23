@@ -51,7 +51,7 @@ pub(super) async fn read(
         let page = page.await;
         match page.unwrap_or_else(|_| Err(PortError::NoAnswer(TOO_SLOW.into()))) {
             Ok(page) => reading.add(page),
-            Err(error @ PortError::Login(_)) => return Err(error),
+            Err(error @ PortError::Login { .. }) => return Err(error),
             Err(error) => {
                 problem = Some(error.to_string());
                 break;

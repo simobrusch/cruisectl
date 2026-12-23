@@ -1,13 +1,13 @@
 use jiff::{SignedDuration, Timestamp, civil::date};
 
 use super::ports;
-use crate::domain::{
-    ItemRef, PrId, SessionState, Snapshot, StoryKey, WorkItem, WorkList, work_list,
-};
-use crate::ports::{Ask, GitHubData, JiraData, Ports};
+use crate::domain::samples::deeds;
+use crate::domain::{ItemRef, SessionState, Snapshot, StoryKey, WorkItem, WorkList, work_list};
+use crate::ports::{Ask, Found, GitHubAsk, GitHubData, JiraData, PortError, Ports};
 
 mod changes;
 mod details;
+mod github;
 
 fn now() -> Timestamp {
     "2026-03-10T12:00:00Z".parse().expect("valid timestamp")
@@ -27,7 +27,8 @@ async fn jira(ports: &Ports) -> JiraData {
 }
 
 async fn github(ports: &Ports) -> GitHubData {
-    ports.github.fetch().await.expect("demo GitHub answers")
+    let fetched = ports.github.fetch(&GitHubAsk::default()).await;
+    fetched.expect("demo GitHub answers").data.expect("data")
 }
 
 async fn snapshot(ports: &Ports) -> Snapshot {
@@ -45,12 +46,15 @@ async fn snapshot(ports: &Ports) -> Snapshot {
         elsewhere: 0,
         denied: Vec::new(),
         stories: jira.stories,
+        github_me: github.me,
+        repos: github.repos,
         prs: github.prs,
         runs: github.runs,
         sessions: ports.agents.sessions().await.expect("demo agents answer"),
         shells: Vec::new(),
         pending: Vec::new(),
         putting_back: Vec::new(),
+        under_way: Vec::new(),
         log: Vec::new(),
         synced_at: None,
         problems: Vec::new(),
@@ -135,10 +139,12 @@ async fn demo_is_the_same_every_time() {
 /// Every moment in the demo, in a fixed order.
 fn moments(s: &Snapshot) -> Vec<Timestamp> {
     let story_comments = s.stories.iter().flat_map(|x| &x.comments);
-    let pr_comments = s.prs.iter().flat_map(|x| &x.comments);
-    let comments = story_comments.chain(pr_comments).map(|x| x.at);
+    let remarks = s.prs.iter().flat_map(|x| &x.remarks);
+    let remarks = remarks.flatten().map(|x| x.at);
+    let comments = story_comments.map(|x| x.at).chain(remarks);
     let updates = s.prs.iter().map(|x| x.updated);
-    let reviews = s.prs.iter().flat_map(|x| &x.reviewers).map(|x| x.asked);
+    let reviews = s.prs.iter().flat_map(|x| &x.reviewers);
+    let reviews = reviews.map(|x| x.asked.expect("the demo knows it"));
     let runs = s.runs.iter().map(|x| x.at);
     let sessions = s.sessions.iter().map(|x| x.since);
     comments
@@ -179,9 +185,9 @@ async fn demo_has_the_whole_cast() {
     let mut numbers: Vec<u32> = s.prs.iter().map(|pr| pr.id.number).collect();
     numbers.sort_unstable();
     assert_eq!(numbers, [83, 85, 88, 90, 91]);
-    assert!(s.prs.iter().all(|pr| pr.id.repo == "billing-api"));
+    assert!(s.prs.iter().all(|pr| pr.id.repo == "shop/billing-api"));
     assert_eq!(s.runs.len(), 6);
-    assert!(s.runs.iter().all(|run| !run.jobs.is_empty()));
+    assert!(s.runs.iter().all(|run| !run.known_jobs().is_empty()));
     let sessions: Vec<_> = s
         .sessions
         .iter()
@@ -225,42 +231,6 @@ async fn demo_sprints_hold_the_board_and_the_backlog() {
     );
 }
 
-/// The old and new line counts that the `@@ -a,b +c,d @@` header announces.
-fn announced(patch: &str) -> Vec<usize> {
-    let header = patch.lines().next().unwrap_or_default();
-    let ranges = header.split(' ').skip(1).take(2);
-    ranges
-        .map(|range| {
-            let count = range.split_once(',').map_or("1", |(_, count)| count);
-            count.parse().expect("a line count")
-        })
-        .collect()
-}
-
-#[tokio::test]
-async fn demo_diffs_add_up() {
-    let prs = github(&ports(now())).await.prs;
-
-    for file in prs.iter().flat_map(|pr| &pr.files) {
-        let count = |sign| file.patch.lines().filter(|l| l.starts_with(sign)).count();
-        let lines = [count(' ') + count('-'), count(' ') + count('+')];
-        assert!(file.patch.starts_with("@@ "), "{}", file.path);
-        assert_eq!(announced(&file.patch), lines, "{}", file.path);
-        assert_eq!(file.added as usize, count('+'), "{}", file.path);
-        assert_eq!(file.removed as usize, count('-'), "{}", file.path);
-    }
-    let lena = prs.iter().find(|pr| {
-        pr.id
-            == PrId {
-                repo: "billing-api".into(),
-                number: 91,
-            }
-    });
-    let lena = lena.expect("PR #91 exists");
-    assert_eq!(lena.author.name, "Lena");
-    assert_eq!(lena.story, Some(key("PAY-129")));
-}
-
 /// Only cruisectl itself pushes.
 #[tokio::test]
 async fn no_agent_pushes() {
@@ -269,5 +239,29 @@ async fn no_agent_pushes() {
     for session in sessions.expect("demo agents answer") {
         let output = session.output.to_lowercase();
         assert!(!output.contains("push"), "{output}");
+    }
+}
+
+/// Nobody may believe that something went to GitHub.
+#[tokio::test]
+async fn the_demo_does_nothing_on_github() {
+    let ports = ports(now());
+    let hands = ports.hands;
+    let data = ports.github.fetch(&GitHubAsk::default()).await;
+    let me = data.expect("GitHub").data.and_then(|data| data.me);
+    let me = me.expect("a login").id;
+    for deed in deeds() {
+        let answer = hands.make(&me, &deed).await;
+        assert!(matches!(answer, Err(PortError::Refused(_))), "{deed:?}");
+        let found = hands.find_out(&me, &deed, Timestamp::UNIX_EPOCH).await;
+        assert_eq!(found, Ok(Found::NotMade(None)));
+
+        let answer = hands.make("somebody-else", &deed).await;
+        assert!(matches!(answer, Err(PortError::NotSent(_))), "{deed:?}");
+        let found = hands.find_out("somebody-else", &deed, Timestamp::UNIX_EPOCH);
+        assert!(
+            matches!(found.await, Err(PortError::NotSent(_))),
+            "{deed:?}"
+        );
     }
 }

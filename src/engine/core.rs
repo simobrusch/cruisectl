@@ -3,7 +3,6 @@
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-use jiff::Timestamp;
 use tokio::sync::oneshot::Receiver;
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -21,7 +20,7 @@ use super::sync::{Round, Sources, ask};
 use super::text::{ACCOUNT_CHANGED, STOPPING};
 use super::undoing::Patience;
 use super::wish::Turn;
-use crate::domain::{Action, JiraAccount, Snapshot};
+use crate::domain::{Action, Ages, ItemRef, JiraAccount, Snapshot};
 use crate::ports::{CHANGE_LIMIT, Ports};
 use crate::protocol::ActionOutcome;
 use crate::store::Store;
@@ -45,13 +44,15 @@ struct Shared {
     /// Never locked across an await.
     state: Mutex<State>,
     updates: watch::Sender<Arc<Snapshot>>,
-    /// When Jira last answered, if that is all there is to tell.
-    ages: watch::Sender<Option<Timestamp>>,
+    /// When the services last answered, if that is all there is to tell.
+    ages: watch::Sender<Ages>,
     /// Wakes the callers that wait for Jira.
     stopped: watch::Sender<bool>,
     /// The number of the login that counts. Only changed under the lock of the
     /// state.
     logins: watch::Sender<u64>,
+    /// The same for GitHub, which has a login of its own.
+    github_logins: watch::Sender<u64>,
     terminals: Terminals,
     /// When a snapshot may have the next news of the sessions.
     next_news: tokio::sync::Mutex<Instant>,
@@ -75,9 +76,10 @@ impl Engine {
                 sources: Sources::new(min_pause),
                 state: Mutex::new(state),
                 updates,
-                ages: watch::Sender::new(None),
+                ages: watch::Sender::default(),
                 stopped: watch::Sender::new(false),
                 logins: watch::Sender::new(1),
+                github_logins: watch::Sender::new(1),
                 terminals: Terminals::default(),
                 next_news: tokio::sync::Mutex::new(Instant::now()),
                 desk: OnceLock::new(),
@@ -89,8 +91,8 @@ impl Engine {
         self.shared.updates.subscribe()
     }
 
-    /// Tells when Jira answered without news. Snapshots have their own age.
-    pub(super) fn subscribe_ages(&self) -> watch::Receiver<Option<Timestamp>> {
+    /// Tells when the services answered without news. Snapshots have their own ages.
+    pub(super) fn subscribe_ages(&self) -> watch::Receiver<Ages> {
         self.shared.ages.subscribe()
     }
 
@@ -149,9 +151,17 @@ impl Engine {
             .unwrap_or_else(|_| self.finish(id, Round::default()))
     }
 
-    /// Drops what this client could undo.
+    /// What this client has in front of it, or nothing certain. Also tells that
+    /// it is there.
+    pub fn show_client(&self, client: Uuid, item: Option<ItemRef>) {
+        self.lock().github.show(client, item);
+    }
+
+    /// Drops what this client could undo, and what it looked at.
     pub fn forget_client(&self, client: Uuid) {
-        self.lock().forget_client(client);
+        let mut state = self.lock();
+        state.forget_client(client);
+        state.github.forget_client(client);
     }
 
     /// How many sessions a stop of the engine would end.
@@ -291,17 +301,16 @@ impl Engine {
         self.save(&state.store);
     }
 
-    /// The last snapshot gets the new age too, for clients that come later.
-    pub(super) fn publish_age(&self, state: &State) {
-        let synced_at = state.synced_at();
-        if self.updates().borrow().synced_at == synced_at {
+    /// The last snapshot gets the new ages too, for clients that come later.
+    pub(super) fn publish_ages(&self, ages: Ages) {
+        if self.updates().borrow().ages() == ages {
             return;
         }
         self.updates().send_if_modified(|snapshot| {
-            Arc::make_mut(snapshot).synced_at = synced_at;
+            Arc::make_mut(snapshot).take_ages(&ages);
             false
         });
-        self.shared.ages.send_replace(synced_at);
+        self.shared.ages.send_replace(ages);
     }
 
     pub(super) fn updates(&self) -> &watch::Sender<Arc<Snapshot>> {
@@ -320,6 +329,10 @@ impl Engine {
 
     pub(super) fn logins(&self) -> &watch::Sender<u64> {
         &self.shared.logins
+    }
+
+    pub(super) fn github_logins(&self) -> &watch::Sender<u64> {
+        &self.shared.github_logins
     }
 
     pub(super) fn terminals(&self) -> &Terminals {

@@ -18,6 +18,7 @@ use super::fake::Reply;
 use super::*;
 use crate::domain::Story;
 use crate::engine::board::Step;
+use crate::jira::refused;
 use crate::ports::{LoginProblem, Place, PortError};
 
 const SEED: u64 = 0x1a2b_3c4d_5e6f_7081;
@@ -110,7 +111,7 @@ impl Random {
             0 => Some(PortError::Other("Lost.".into())),
             1 => Some(PortError::Offline),
             2 => Some(PortError::NoAnswer("Broken off.".into())),
-            3 => Some(PortError::Login(LoginProblem::Rejected)),
+            3 => Some(refused(LoginProblem::Rejected)),
             4 => {
                 let milliseconds = i64::try_from(self.below(8_000)).expect("small");
                 let until = Timestamp::now() + SignedDuration::from_millis(milliseconds);

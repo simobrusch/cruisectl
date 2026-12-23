@@ -2,6 +2,7 @@
 
 use cruisectl::domain::{Snapshot, work_list};
 use cruisectl::ui::hits::{Hits, Pane, Spot, Target};
+use cruisectl::ui::screens::looks::Looks;
 use cruisectl::ui::screens::{self, Page, View};
 use cruisectl::ui::theme::Theme;
 use jiff::tz::TimeZone;
@@ -17,9 +18,11 @@ use super::support::*;
 fn draw(page: &Page, data: &Snapshot, (width, height): (u16, u16)) -> (Buffer, Hits) {
     let hits = Hits::default();
     let work = work_list(data);
+    let looks = Looks::default();
     let view = View {
         snapshot: data,
         work: &work,
+        looks: &looks,
         now: now(),
         time_zone: &TimeZone::UTC,
         theme: Theme::default(),

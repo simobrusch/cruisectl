@@ -4,6 +4,7 @@ use super::*;
 use crate::domain::Person;
 use crate::jira::fake::API;
 use crate::jira::login::connect_over;
+use crate::jira::refused;
 use crate::ports::LoginProblem;
 
 const MYSELF: &str = "/rest/api/3/myself";
@@ -94,7 +95,7 @@ async fn a_wrong_token_is_rejected_at_both_addresses() {
 
     let error = connect_error(&fake).await;
 
-    assert_eq!(error, PortError::Login(LoginProblem::Rejected));
+    assert_eq!(error, refused(LoginProblem::Rejected));
     assert_eq!(fake.seen().len(), 3, "more tries could lock the account");
 }
 
@@ -106,7 +107,7 @@ async fn a_blocked_login_is_not_tried_elsewhere() {
 
     let error = connect_error(&fake).await;
 
-    assert_eq!(error, PortError::Login(LoginProblem::Blocked));
+    assert_eq!(error, refused(LoginProblem::Blocked));
     assert_eq!(fake.seen().len(), 1);
 }
 
@@ -123,7 +124,7 @@ async fn a_cloud_id_cannot_change_the_address() {
 
         let error = connect_error(&fake).await;
 
-        assert_eq!(error, PortError::Login(LoginProblem::Rejected));
+        assert_eq!(error, refused(LoginProblem::Rejected));
         assert_eq!(fake.seen().len(), 2);
     }
 }

@@ -236,7 +236,10 @@ fn a_logout_leaves_a_note_for_the_next_start() {
     let outcome = world.run(&["logout", "jira"], "");
 
     assert_eq!(outcome.result, Ok(()));
-    assert_eq!(engine.join().expect("engine"), Some(ToEngine::LoggedOut));
+    assert_eq!(
+        engine.join().expect("engine"),
+        Some(ToEngine::LoggedOut(Service::Jira))
+    );
     assert!(is_marked(&world.paths().database));
 }
 

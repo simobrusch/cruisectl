@@ -23,6 +23,8 @@ pub enum Source {
     /// are saved in this order.
     SavedAge,
     SavedPrs,
+    /// What the user said to remarks.
+    SavedAnswers,
     SavedSessions,
     /// The sessions that cruisectl started itself.
     OwnSessions,
@@ -111,7 +113,7 @@ impl Trouble {
                 let (until, is_earlier) = asked_again(until, Timestamp::now());
                 self.pauses.insert(source, pause(Some(until), is_earlier));
             }
-            PortError::Login(_) => {
+            PortError::Login { .. } => {
                 let line = one_line(&format!("{service}: {error}"));
                 self.logins.insert(source, (pause(None, false), line));
             }

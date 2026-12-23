@@ -10,7 +10,7 @@ use runs::run_reasons;
 pub use sessions::newest_sessions;
 use sessions::{agents_working, stopped_sessions};
 
-use super::{Pr, PrId, Readiness, RunIndex, Snapshot, Story, StoryKey, Verdict};
+use super::{MergeState, Pr, PrId, Readiness, Review, Snapshot, Story, StoryKey, Verdict, checks};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ItemRef {
@@ -24,7 +24,8 @@ pub struct WorkItem {
     pub item: ItemRef,
     pub reason: String,
     /// When the reason arose. `Timestamp::MAX` if it has no time of its own,
-    /// which is the case for unclear stories and for the to-do list.
+    /// which is the case for unclear stories, for the to-do list, and for a review
+    /// if GitHub doesn't say when it was asked for.
     pub since: Timestamp,
 }
 
@@ -73,7 +74,7 @@ fn oldest_first(s: &Index, mut items: Vec<WorkItem>) -> Vec<WorkItem> {
 
 fn needs_you(s: &Index) -> Vec<WorkItem> {
     let stopped = stopped_sessions(s);
-    let prs = s.prs.iter().filter(|pr| !pr.merged);
+    let prs = s.prs.iter().filter(|pr| pr.is_open());
     let comments = prs.clone().flat_map(|pr| open_comments(s, pr));
     let reviews = prs.filter_map(|pr| my_open_review(s, pr));
     let changes = my_turn_prs(s).flat_map(|(item, pr)| requested_changes(s, &item, pr));
@@ -94,7 +95,7 @@ fn needs_you(s: &Index) -> Vec<WorkItem> {
 fn followed_prs<'a>(s: &'a Index) -> impl Iterator<Item = (ItemRef, &'a Pr)> {
     s.prs
         .iter()
-        .filter(|pr| !pr.merged && pr.author.id == s.me.id)
+        .filter(|pr| pr.is_open() && s.is_me(&pr.author))
         .map(|pr| (item_of_pr(s, pr), pr))
 }
 
@@ -107,7 +108,7 @@ fn my_turn_prs<'a>(s: &'a Index) -> impl Iterator<Item = (ItemRef, &'a Pr)> {
 fn requested_changes(s: &Index, item: &ItemRef, pr: &Pr) -> Vec<WorkItem> {
     pr.reviewers
         .iter()
-        .filter(|r| r.verdict == Verdict::ChangesRequested && r.person.id != s.me.id)
+        .filter(|r| r.verdict == Verdict::ChangesRequested && !s.is_me(&r.person))
         .map(|r| {
             let reason = format!("{} wants changes", r.person.name);
             work_item(item.clone(), reason, pr.updated)
@@ -115,32 +116,45 @@ fn requested_changes(s: &Index, item: &ItemRef, pr: &Pr) -> Vec<WorkItem> {
         .collect()
 }
 
-/// Whether everybody approved the pull request and its checks passed.
-pub fn is_mergeable(pr: &Pr, runs: &RunIndex) -> bool {
-    !pr.draft && is_approved(pr) && runs.has_passed(pr)
+/// Whether nothing speaks against a merge: GitHub would do it, every check that
+/// ran is fine, also one that isn't required, none is hidden from us, and nobody
+/// still has to answer.
+pub fn is_mergeable(pr: &Pr) -> bool {
+    pr.is_open()
+        && pr.merge == MergeState::Ready
+        && !checks::has_open(&pr.checks)
+        && !pr.clean.hides_checks()
+        && !pr.reviewers.iter().any(|r| r.verdict == Verdict::Waiting)
 }
 
+/// Whether somebody approved and nobody has another opinion.
 fn is_approved(pr: &Pr) -> bool {
-    !pr.reviewers.is_empty() && pr.reviewers.iter().all(|r| r.verdict == Verdict::Approved)
+    let has = |verdict| pr.reviewers.iter().any(|r| r.verdict == verdict);
+    has(Verdict::Approved) && !has(Verdict::Waiting) && !has(Verdict::ChangesRequested)
 }
 
-/// Approved pull requests of items that need me for nothing else.
+/// Mergeable pull requests of items that need me for nothing else.
 fn ready_to_merge(s: &Index, other_reasons: &[WorkItem]) -> Vec<WorkItem> {
     my_turn_prs(s)
-        .filter(|(_, pr)| is_mergeable(pr, &s.run_index))
+        .filter(|(_, pr)| is_mergeable(pr))
         .filter(|(item, _)| !other_reasons.iter().any(|w| w.item == *item))
         .map(|(item, pr)| work_item(item, "ready to merge", pr.updated))
         .collect()
 }
 
-/// Comments of colleagues on my pull request that nobody has resolved.
+/// Remarks of colleagues on my pull request that still wait for an answer.
 fn open_comments(s: &Index, pr: &Pr) -> Vec<WorkItem> {
-    if pr.author.id != s.me.id {
+    if !s.is_me(&pr.author) {
         return Vec::new();
     }
-    pr.comments
-        .iter()
-        .filter(|c| !c.from_ai && !c.resolved && c.author.id != s.me.id)
+    if let Some(count) = pr.unread_threads() {
+        let threads = if count == 1 { "thread" } else { "threads" };
+        let reason = format!("{count} open {threads}");
+        return vec![work_item(item_of_pr(s, pr), reason, pr.updated)];
+    }
+    let remarks = pr.remarks.iter().flatten();
+    remarks
+        .filter(|c| !c.from_ai && c.open && !s.is_me(&c.author))
         .map(|c| {
             let reason = format!("{} commented", c.author.name);
             work_item(item_of_pr(s, pr), reason, c.at)
@@ -152,8 +166,13 @@ fn my_open_review(s: &Index, pr: &Pr) -> Option<WorkItem> {
     let review = pr
         .reviewers
         .iter()
-        .find(|r| r.person.id == s.me.id && r.verdict == Verdict::Waiting)?;
-    Some(work_item(item_of_pr(s, pr), "your review", review.asked))
+        .find(|review| s.waits_for_my_review(review))?;
+    Some(work_item(item_of_pr(s, pr), "your review", since(review)))
+}
+
+/// GitHub doesn't always tell when somebody was asked.
+fn since(review: &Review) -> Timestamp {
+    review.asked.unwrap_or(Timestamp::MAX)
 }
 
 fn unclear_stories(s: &Index) -> impl Iterator<Item = WorkItem> {
@@ -171,8 +190,8 @@ fn waiting(s: &Index) -> Vec<WorkItem> {
                 .iter()
                 .filter(|r| r.verdict == Verdict::Waiting)
                 .map(move |r| {
-                    let reason = format!("waiting for {}", r.person.name);
-                    work_item(item.clone(), reason, r.asked)
+                    let reason = format!("waiting for {}", r.name());
+                    work_item(item.clone(), reason, since(r))
                 })
         })
         .collect()
@@ -196,7 +215,7 @@ fn todo(s: &Index) -> Vec<WorkItem> {
 
 fn idle_story(s: &Index, story: &Story) -> WorkItem {
     let prs = s.prs_of(&story.key);
-    let all_merged = !prs.is_empty() && prs.iter().all(|pr| pr.merged);
+    let all_merged = prs.iter().any(|pr| pr.is_merged()) && !prs.iter().any(|pr| pr.is_open());
     let reason = if all_merged {
         "merged, not done yet"
     } else {
@@ -245,7 +264,7 @@ fn my_stories<'a>(s: &'a Index) -> impl Iterator<Item = &'a Story> {
 }
 
 fn is_mine(s: &Index, story: &Story) -> bool {
-    story.assignee.as_ref().is_some_and(|a| a.id == s.me.id)
+    story.assignee.as_ref().is_some_and(|a| s.is_me(a))
 }
 
 /// Whether nobody has begun with the story, so that it is in the first column
@@ -266,7 +285,7 @@ pub fn is_done(s: &Snapshot, story: &Story) -> bool {
 /// one on a story that is not mine is shown as itself.
 fn item_of_pr(s: &Index, pr: &Pr) -> ItemRef {
     match pr.story.as_ref().and_then(|key| s.story(key)) {
-        Some(story) if is_mine(s, story) || pr.author.id != s.me.id => {
+        Some(story) if is_mine(s, story) || !s.is_me(&pr.author) => {
             ItemRef::Story(story.key.clone())
         }
         _ => ItemRef::Pr(pr.id.clone()),

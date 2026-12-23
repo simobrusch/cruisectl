@@ -15,7 +15,9 @@ use super::core::Engine;
 use super::order::Orders;
 use super::recent::Recent;
 use super::state::State;
+use super::sync::Feed;
 use super::text::{ACCOUNT_CHANGED, ACCOUNT_CHANGED_MEANWHILE};
+use crate::cli::Service;
 use crate::domain::{JiraAccount, LogEntry};
 use crate::ports::{AccountNow, Fetched, Jira, PortError};
 use crate::protocol::ActionOutcome;
@@ -121,7 +123,7 @@ impl Engine {
 
     fn start_over(&self, state: &mut State, account: Option<JiraAccount>, for_good: bool) {
         state.change_account(account, for_good);
-        self.sources().forget_account();
+        self.sources().forget_account(Feed::Jira);
         self.count_login();
         self.publish(state);
     }
@@ -133,27 +135,55 @@ impl Engine {
     }
 
     /// The user logged in or out while the engine runs. If the account is still
-    /// the same, the board and the changes stay.
-    pub(super) fn login_changed(&self) {
+    /// the same, its data and the changes stay.
+    pub(super) fn login_changed(&self, service: Service) {
+        match service {
+            Service::Jira => self.jira_login_changed(),
+            Service::Github => self.github_login_changed(&mut self.lock()),
+        }
+    }
+
+    fn jira_login_changed(&self) {
         let mut state = self.lock();
         self.ports().jira.login_changed();
         self.count_login();
         self.jira_now(&mut state);
     }
 
+    /// Whoever is logged in now, only an answer of GitHub can tell.
+    fn github_login_changed(&self, state: &mut State) {
+        self.ports().github.login_changed();
+        self.github_logins().send_modify(|number| *number += 1);
+        state.github.login_changed();
+    }
+
     /// The user logged out, so nothing of the account may stay.
-    pub(super) fn logged_out(&self) {
-        self.login_changed();
-        let mut state = self.lock();
-        if !state.stop.is_on {
-            let account = state.whose.account.clone();
-            self.start_over(&mut state, account, true);
+    pub(super) fn logged_out(&self, service: Service) {
+        match service {
+            Service::Jira => {
+                self.jira_login_changed();
+                let mut state = self.lock();
+                if !state.stop.is_on {
+                    let account = state.whose.account.clone();
+                    self.start_over(&mut state, account, true);
+                }
+            }
+            Service::Github => {
+                let mut state = self.lock();
+                self.github_login_changed(&mut state);
+                if !state.stop.is_on {
+                    self.sources().forget_account(Feed::GitHub);
+                    state.empty_github();
+                    self.publish(&mut state);
+                }
+            }
         }
     }
 
     /// The user wants a sync now.
     pub(super) fn try_login_again(&self) {
         self.ports().jira.try_login_again();
+        self.ports().github.try_login_again();
     }
 
     /// Takes the answer of a fetch, unless there was a new login since. Returns
@@ -175,9 +205,11 @@ impl Engine {
 
     /// Returns once another login than this one counts.
     pub(super) async fn until_other_login(&self, login: u64) {
-        let mut logins: watch::Receiver<u64> = self.logins().subscribe();
-        // An error would mean that the engine is gone, but `self` holds it.
-        let _ = logins.wait_for(|now| *now != login).await;
+        until_other(self.logins(), login).await;
+    }
+
+    pub(super) async fn until_other_github_login(&self, login: u64) {
+        until_other(self.github_logins(), login).await;
     }
 
     /// Returns once the change has ended because the account changed.
@@ -193,4 +225,10 @@ impl Engine {
             }
         }
     }
+}
+
+async fn until_other(logins: &watch::Sender<u64>, login: u64) {
+    let mut logins = logins.subscribe();
+    // An error would mean that the engine is gone, but the caller holds it.
+    let _ = logins.wait_for(|now| *now != login).await;
 }

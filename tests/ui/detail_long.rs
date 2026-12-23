@@ -11,6 +11,13 @@ const DEEP: &str =
 const LONG: &str =
     "Retry failed webhooks with a growing delay and raise an alert once all retries are used up";
 
+fn place(path: &str) -> FilePlace {
+    FilePlace {
+        path: path.into(),
+        line: Some(52),
+    }
+}
+
 /// The line with this text.
 fn line(ui: &Ui, text: &str) -> String {
     let found = body(ui).into_iter().find(|line| line.contains(text));
@@ -54,8 +61,8 @@ fn the_keys_for_switching_stand_next_to_the_pull_request() {
 
 #[test]
 fn long_paths_lose_their_start_in_the_changes() {
-    let s = with(|s| pr_in(s, 88).files[0].path = DEEP.into());
-    let ui = tab(s, story(142), "4");
+    let deep = files(|files| files[0].path = DEEP.into());
+    let ui = tab_with(snapshot(), story(142), "4", deep);
 
     let listed = line(&ui, "+8 -1");
     assert!(listed.contains("…/"), "{listed}");
@@ -75,13 +82,14 @@ fn column(line: &str, text: &str) -> usize {
 
 #[test]
 fn long_places_and_names_keep_line_author_and_age() {
-    let s = with(|s| {
-        let comment = &mut pr_in(s, 85).comments[0];
-        comment.place = Some(format!("{DEEP}:52"));
-        comment.author.name = "Maximiliana Alexandra von Hohenstein-Winterfeld".into();
-        comment.from_ai = true;
+    let long = threads(|threads| {
+        let thread = &mut threads[0];
+        thread.place = Some(place(DEEP));
+        let remark = &mut thread.remarks[0];
+        remark.author.name = "Maximiliana Alexandra von Hohenstein-Winterfeld".into();
+        remark.from_ai = true;
     });
-    let ui = tab(s, story(139), "5");
+    let ui = tab_with(snapshot(), story(139), "5", long);
 
     let line = line(&ui, "retry.rs:52");
     assert!(line.contains("…/"), "{line}");
@@ -92,17 +100,18 @@ fn long_places_and_names_keep_line_author_and_age() {
 #[test]
 fn a_file_name_that_does_not_fit_shows_its_end() {
     let name = format!("{}_end.rs", "x".repeat(200));
-    let s = with(|s| pr_in(s, 85).comments[0].place = Some(format!("{name}:52")));
-    let ui = tab(s, story(139), "5");
+    let long = threads(|threads| threads[0].place = Some(place(&name)));
+    let ui = tab_with(snapshot(), story(139), "5", long);
 
     assert!(ui.shows("xx_end.rs:52   Jonas   8m"), "{}", ui.text());
 }
 
 #[test]
 fn what_is_cut_from_a_path_can_be_found() {
-    let s = with(|s| pr_in(s, 88).files[0].path = DEEP.into());
-    let mut ui = detail(s, story(142));
-    ui.keys("4/services/bill");
+    let mut ui = detail(snapshot(), story(142));
+    ui.keys("4");
+    ui.read_changed(files(|files| files[0].path = DEEP.into()));
+    ui.keys("/services/bill");
     ui.key(ENTER);
 
     assert!(ui.shows("1 of 2"), "{}", ui.text());
@@ -207,7 +216,10 @@ fn many_reviewers_take_several_rows() {
         let review = |name: &&str| Review {
             person: person(name),
             verdict: Verdict::ChangesRequested,
-            asked: ago(9),
+            asked: Some(ago(9)),
+            is_team: false,
+            commit: None,
+            ai: None,
         };
         pr_in(s, 85).reviewers = names.iter().map(review).collect();
     });
@@ -228,13 +240,13 @@ fn many_reviewers_take_several_rows() {
 #[test]
 fn a_huge_line_can_be_searched() {
     let huge = "ab".repeat(500_000);
-    let s = with(|s| {
-        session_in(s, 142).output = huge.clone();
-        pr_in(s, 88).files[0].patch = format!("@@ -1,0 +1 @@\n+{huge}\n");
-    });
+    let s = with(|s| session_in(s, 142).output = huge.clone());
     let mut ui = detail(s, story(142));
     for number in ["3", "4"] {
         ui.keys(number);
+        ui.read_changed(files(|files| {
+            files[0].body = rows(&[(RowKind::Added, Some(1), &huge)]);
+        }));
         ui.keys("/a");
         ui.key(ENTER);
         assert!(ui.shows("Search: a "), "{}", ui.text());

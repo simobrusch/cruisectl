@@ -5,6 +5,7 @@ use rusqlite::Connection;
 
 use super::fake::{Reply, after, failing, panicking};
 use super::*;
+use crate::jira::refused;
 use crate::ports::{LoginProblem, PortError};
 
 const UNCLEAR: &str = "PAY-142: Jira didn't answer, so it's unclear whether this worked. The board shows what Jira says now.";
@@ -53,7 +54,7 @@ async fn an_offline_sync_refuses_changes_until_jira_answers() {
 
 #[tokio::test(start_paused = true)]
 async fn any_answer_of_jira_ends_being_offline() {
-    let login = PortError::Login(LoginProblem::Rejected);
+    let login = refused(LoginProblem::Rejected);
     let until = Timestamp::now() + SignedDuration::from_secs(60);
     for (error, problems) in [
         (PortError::Busy { until }, vec![]),

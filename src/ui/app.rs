@@ -42,6 +42,7 @@ use super::key::Key;
 use super::keymap::KeyMap;
 use super::screens::detail::{Detail, Tab};
 use super::screens::help::Help;
+use super::screens::looks::Looks;
 use super::screens::prompt::{Kind, Prompt};
 use super::screens::{self, Page};
 use super::theme::Theme;
@@ -154,12 +155,14 @@ pub struct App {
     /// Actions without a final outcome, by the ID they were sent with.
     sent: Vec<Sent>,
     last_id: u64,
-    /// The number of the last question about a story.
+    /// The number of the last question about a story or something on GitHub.
     last_ask: u64,
     /// How many drafts of other accounts the user has heard of.
     elsewhere: usize,
     /// What the engine hasn't answered about new stories.
     asked: Vec<new_story::Asked>,
+    /// What the screens show from GitHub. The detail view has its own.
+    looks: Looks,
     /// The host name of Jira.
     site: Option<String>,
     /// How often the user asked to draw everything anew.
@@ -219,6 +222,7 @@ impl App {
             last_ask: 0,
             elsewhere: 0,
             asked: Vec::new(),
+            looks: Looks::default(),
             site: None,
             redraws: 0,
             too_small: Cell::new(false),
@@ -308,9 +312,9 @@ impl App {
                 self.follow_unsaved();
                 self.tell_elsewhere();
             }
-            ToUi::Synced { at } => {
+            ToUi::Synced(ages) => {
                 if let Some(snapshot) = &mut self.snapshot {
-                    snapshot.synced_at = Some(at);
+                    snapshot.take_ages(&ages);
                 }
             }
             ToUi::Outcome { id, outcome } => {
@@ -325,6 +329,7 @@ impl App {
                 self.on_story_answer(ask, answer);
             }
             ToUi::Details { ask, key, answer } => self.on_details(ask, &key, answer),
+            ToUi::Look { ask, answer, .. } => self.on_look(ask, answer),
             ToUi::Bye => self.on_disconnect(),
             // Nothing asks for these yet.
             ToUi::Started { .. }

@@ -4,9 +4,13 @@ use jiff::SignedDuration;
 
 use super::*;
 use crate::domain::{IssueId, Pause};
+use crate::jira::refused;
 use crate::ports::LoginProblem;
 
-pub const REJECTED: PortError = PortError::Login(LoginProblem::Rejected);
+/// Jira refuses the login.
+pub fn rejected() -> PortError {
+    refused(LoginProblem::Rejected)
+}
 
 /// A server that syncs, with one client and an answer of Jira to every fetch.
 pub struct Syncing {
@@ -137,7 +141,7 @@ async fn a_sync_by_hand_waits_too_and_says_until_when() {
 
 #[tokio::test(start_paused = true)]
 async fn a_rejected_login_is_not_tried_again_by_itself() {
-    let syncing = Syncing::with(Some(REJECTED)).await;
+    let syncing = Syncing::with(Some(rejected())).await;
 
     seconds(10 * 60).await;
 
@@ -145,12 +149,12 @@ async fn a_rejected_login_is_not_tried_again_by_itself() {
     assert!(syncing.github_fetches() > 25, "GitHub goes on");
     let now = syncing.now();
     assert_eq!(now.pauses, jira_pauses(None));
-    assert_eq!(now.problems, [format!("Jira: {REJECTED}")]);
+    assert_eq!(now.problems, [format!("Jira: {}", rejected())]);
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_sync_by_hand_tries_a_rejected_login_once() {
-    let mut syncing = Syncing::with(Some(REJECTED)).await;
+    let mut syncing = Syncing::with(Some(rejected())).await;
     seconds(60).await;
 
     syncing.sync().await;
@@ -213,9 +217,10 @@ async fn without_news_a_client_only_hears_of_the_age() {
 
     for _ in 0..3 {
         let message = read(&mut syncing.client).await;
-        let Some(ToUi::Synced { at }) = message else {
+        let Some(ToUi::Synced(ages)) = message else {
             panic!("unexpected: {message:?}");
         };
+        let at = ages.jira.expect("an age");
         assert!(Some(at) > shown.synced_at);
         assert_eq!(syncing.now().synced_at, Some(at), "for the next client");
     }
@@ -247,7 +252,7 @@ async fn a_slow_client_never_gets_an_older_age() {
     while last.as_ref() != Some(&newest.revision) {
         match read(&mut slow).await {
             Some(ToUi::Snapshot(shown)) => last = Some(shown.revision),
-            Some(ToUi::Synced { .. }) => {}
+            Some(ToUi::Synced(_)) => {}
             other => panic!("unexpected: {other:?}"),
         }
     }

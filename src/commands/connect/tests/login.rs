@@ -137,9 +137,9 @@ fn without_a_terminal_the_token_comes_from_the_environment() {
 #[test]
 fn a_running_engine_hears_of_a_new_login() {
     let commands: [(&[&str], ToEngine); 3] = [
-        (&["setup"], ToEngine::LoginChanged),
-        (&["login", "jira"], ToEngine::LoginChanged),
-        (&["logout", "jira"], ToEngine::LoggedOut),
+        (&["setup"], ToEngine::LoginChanged(Service::Jira)),
+        (&["login", "jira"], ToEngine::LoginChanged(Service::Jira)),
+        (&["logout", "jira"], ToEngine::LoggedOut(Service::Jira)),
     ];
     for (command, news) in commands {
         let world = with_settings(JIRA);

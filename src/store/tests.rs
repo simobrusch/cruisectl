@@ -77,30 +77,16 @@ fn pr() -> Pr {
             repo: "shop/pay".into(),
             number: 7,
         },
-        story: None,
-        title: "Add card form".into(),
-        branch: "feat/card".into(),
         author: lena(),
-        draft: false,
-        merged: false,
-        reviewers: Vec::new(),
-        comments: Vec::new(),
-        files: Vec::new(),
-        updated: at(1),
+        ..samples::pr()
     }
 }
 
 fn run() -> Run {
     Run {
         id: 41,
-        repo: "shop/pay".into(),
-        workflow: "deploy".into(),
-        branch: "main".into(),
         pr: Some(pr().id),
-        state: RunState::Failed,
-        jobs: Vec::new(),
-        at: at(2),
-        log_excerpt: "one test failed".into(),
+        ..samples::run()
     }
 }
 

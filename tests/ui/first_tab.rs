@@ -69,19 +69,19 @@ fn only_the_newest_result_of_a_workflow_counts() {
 
 #[test]
 fn comments_that_need_no_answer_do_not_count() {
-    let change = |change: fn(&mut Comment)| {
+    let change = |change: fn(&mut RemarkHead)| {
         let s = quiet(|s| {
             let pr = pr_in(s, 85);
             pr.reviewers.clear();
-            pr.comments.iter_mut().for_each(change);
+            pr.remarks.iter_mut().flatten().for_each(change);
         });
         first_tab(&story(139), &s)
     };
 
     assert_eq!(change(|_| {}), "Review");
-    assert_eq!(change(|c| c.resolved = true), "Overview");
+    assert_eq!(change(|c| c.open = false), "Overview");
     assert_eq!(change(|c| c.from_ai = true), "Overview");
-    assert_eq!(change(|c| c.author = person("Alex")), "Overview");
+    assert_eq!(change(|c| c.author.id = "github-alex".into()), "Overview");
 }
 
 #[test]
@@ -97,7 +97,7 @@ fn requested_changes_open_the_review() {
 
 #[test]
 fn a_merged_pull_request_asks_for_nothing() {
-    let s = quiet(|s| pr_in(s, 85).merged = true);
+    let s = quiet(|s| pr_in(s, 85).state = PrState::Merged(now()));
 
     assert_eq!(first_tab(&story(139), &s), "Overview");
 }

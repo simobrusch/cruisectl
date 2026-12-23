@@ -8,14 +8,15 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::agents::agents;
-use super::{create, data};
+use super::{create, data, github};
 use crate::domain::{
-    Choice, Created, FieldAsk, IssueId, NewStory, Session, Spot, Status, Story, StoryDetails,
-    StoryForm, StoryKey, ranked,
+    Choice, Content, Created, Deed, FieldAsk, IssueId, Made, NewStory, Session, Spot, Status,
+    Story, StoryDetails, StoryForm, StoryKey, Subject, ranked,
 };
 use crate::ports::{
-    Agents, Ask, DemoAgent, Fetched, GitHub, GitHubData, Jira, JiraData, Moving, Place, PortError,
-    Ports, RankMove, Refusal, SprintMove, StatusMove, Unplanned,
+    Agents, Ask, DemoAgent, Fetched, Found, GitHub, GitHubAsk, GitHubData, GitHubFetched,
+    GitHubHands, Jira, JiraData, Moving, Place, PortError, Ports, RankMove, Refusal, SprintMove,
+    StatusMove, Unplanned,
 };
 
 /// The story that the demo never lets into the last column, to show a refusal.
@@ -32,13 +33,14 @@ pub fn ports(now: Timestamp) -> Ports {
     let demo = Arc::new(Demo {
         now,
         jira: Mutex::new(data::jira(now)),
-        github: data::github(now),
+        github: github::github(now),
         sessions: data::sessions(now),
         made: Mutex::default(),
     });
     Ports {
         jira: demo.clone(),
         github: demo.clone(),
+        hands: demo.clone(),
         agents: demo,
     }
 }
@@ -56,6 +58,15 @@ impl Demo {
     fn lock(&self) -> MutexGuard<'_, JiraData> {
         // Every change is checked before it is written, so the data stays whole.
         self.jira.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn check_login(&self, me: &str) -> Result<(), PortError> {
+        let now = self.github.me.as_ref();
+        if now.is_some_and(|now| now.id == me) {
+            return Ok(());
+        }
+        let text = "Nothing was sent. The demo is logged in to GitHub as somebody else.";
+        Err(PortError::NotSent(text.into()))
     }
 }
 
@@ -114,8 +125,32 @@ impl Jira for Demo {
 
 #[async_trait]
 impl GitHub for Demo {
-    async fn fetch(&self) -> Result<GitHubData, PortError> {
-        Ok(self.github.clone())
+    async fn fetch(&self, _: &GitHubAsk) -> Result<GitHubFetched, PortError> {
+        Ok(GitHubFetched {
+            data: Some(self.github.clone()),
+            missing: Vec::new(),
+            cut: Vec::new(),
+            gone: Vec::new(),
+            problems: Vec::new(),
+        })
+    }
+
+    async fn look(&self, at: &Subject) -> Result<Content, PortError> {
+        github::look(at, &self.github, self.now)
+    }
+}
+
+#[async_trait]
+impl GitHubHands for Demo {
+    async fn make(&self, me: &str, _: &Deed) -> Result<Made, PortError> {
+        self.check_login(me)?;
+        let text = "Nothing was changed. The demo can't do this yet.";
+        Err(PortError::Refused(text.into()))
+    }
+
+    async fn find_out(&self, me: &str, _: &Deed, _: Timestamp) -> Result<Found, PortError> {
+        self.check_login(me)?;
+        Ok(Found::NotMade(None))
     }
 }
 

@@ -149,6 +149,17 @@ impl Required {
     }
 }
 
+/// Whether a check that may still count ended in another way than well, or not
+/// yet.
+pub(super) fn has_open(checks: &[Check]) -> bool {
+    let checks = newest(checks.to_vec());
+    let is_fine = |check: &Check| {
+        let outcome = check.state.outcome();
+        matches!(outcome, Outcome::Passed | Outcome::NothingToDo)
+    };
+    !checks.iter().all(is_fine)
+}
+
 /// Whether something that we can't see is really not there.
 pub(super) fn has_read_all(gaps: &[Gap]) -> bool {
     !gaps.iter().any(|gap| {

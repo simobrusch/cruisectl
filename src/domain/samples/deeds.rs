@@ -1,0 +1,176 @@
+//! Every deed on GitHub.
+
+use super::{key, pr_id, review_draft, sha};
+use crate::domain::*;
+
+/// Fails to compile when a variant is added. Then add it below.
+const _: fn(Deed, RerunWhat, Effort, Consent) = |deed, rerun, effort, consent| {
+    match deed {
+        Deed::Link { .. }
+        | Deed::ForgetLink { .. }
+        | Deed::Answer { .. }
+        | Deed::Comment { .. }
+        | Deed::Reply { .. }
+        | Deed::Resolve { .. }
+        | Deed::Review { .. }
+        | Deed::Open { .. }
+        | Deed::SetDraft { .. }
+        | Deed::AskReviewers { .. }
+        | Deed::AskCopilot { .. }
+        | Deed::Describe { .. }
+        | Deed::Merge { .. }
+        | Deed::Rerun { .. }
+        | Deed::Cancel { .. }
+        | Deed::Start { .. }
+        | Deed::Deploy { .. } => {}
+    }
+    match rerun {
+        RerunWhat::All | RerunWhat::Failed | RerunWhat::Job(_) => {}
+    }
+    match effort {
+        Effort::Lite | Effort::Balanced | Effort::Max => {}
+    }
+    match consent {
+        Consent::None | Consent::Yes | Consent::Typed(_) => {}
+    }
+};
+
+pub fn consents() -> [Consent; 3] {
+    [
+        Consent::None,
+        Consent::Yes,
+        Consent::Typed("production".into()),
+    ]
+}
+
+pub fn deeds() -> Vec<Deed> {
+    [on_this_computer(), talk(), changes_of_the_pr(), runs()].concat()
+}
+
+fn on_this_computer() -> Vec<Deed> {
+    vec![
+        Deed::Link {
+            pr: pr_id(),
+            story: Some(key()),
+        },
+        Deed::ForgetLink { pr: pr_id() },
+        Deed::Answer {
+            pr: pr_id(),
+            remark: RemarkId("IC_1".into()),
+            answer: Answered::Seen,
+        },
+    ]
+}
+
+fn talk() -> Vec<Deed> {
+    let thread = || ThreadId("PRRT_1".into());
+    let kinds = [
+        ReviewKind::Approve,
+        ReviewKind::RequestChanges,
+        ReviewKind::Comment,
+    ];
+    let reviews = kinds.map(|verdict| Deed::Review {
+        pr: pr_id(),
+        head: sha(),
+        verdict,
+        body: "Almost there.".into(),
+        lines: review_draft().lines,
+    });
+    let others = [
+        Deed::Comment {
+            pr: pr_id(),
+            body: "Thanks!".into(),
+        },
+        Deed::Reply {
+            pr: pr_id(),
+            thread: thread(),
+            body: "Done.".into(),
+        },
+        Deed::Resolve {
+            pr: pr_id(),
+            thread: thread(),
+            resolved: true,
+        },
+    ];
+    others.into_iter().chain(reviews).collect()
+}
+
+fn changes_of_the_pr() -> Vec<Deed> {
+    let copilot = [Effort::Lite, Effort::Balanced, Effort::Max];
+    let copilot = copilot.map(|effort| Deed::AskCopilot {
+        pr: pr_id(),
+        head: sha(),
+        effort,
+    });
+    let drafts = [true, false].map(|draft| Deed::SetDraft {
+        pr: pr_id(),
+        head: sha(),
+        draft,
+    });
+    let others = [
+        Deed::Open {
+            repo: "shop/pay".into(),
+            branch: "feat/card".into(),
+            base: "main".into(),
+            title: "Add card form".into(),
+            body: "## Why".into(),
+            draft: true,
+        },
+        Deed::AskReviewers {
+            pr: pr_id(),
+            head: sha(),
+            people: vec!["lena".into()],
+        },
+        Deed::Describe {
+            pr: pr_id(),
+            part: "How to test it".into(),
+            was: PartHash(Some("9f8e".into())),
+        },
+        Deed::Merge {
+            pr: pr_id(),
+            head: sha(),
+            method: MergeMethod::Squash,
+            title: "Add card form (#12)".into(),
+            body: "Closes PAY-1".into(),
+        },
+    ];
+    others.into_iter().chain(copilot).chain(drafts).collect()
+}
+
+fn runs() -> Vec<Deed> {
+    let repo = || "shop/pay".to_string();
+    let reruns = [RerunWhat::All, RerunWhat::Failed, RerunWhat::Job(9)];
+    let reruns = reruns.map(|what| Deed::Rerun {
+        repo: repo(),
+        run: 7,
+        attempt: 2,
+        what,
+    });
+    let deployments = [true, false].map(|approve| Deed::Deploy {
+        repo: repo(),
+        run: 7,
+        attempt: 2,
+        head: sha(),
+        environments: vec![(5, "production".into())],
+        approve,
+        comment: "Go".into(),
+    });
+    let others = [
+        Deed::Cancel {
+            repo: repo(),
+            run: 7,
+            attempt: 2,
+        },
+        Deed::Start {
+            repo: "shop/pay".into(),
+            workflow: 3,
+            branch: "main".into(),
+            inputs: vec![("target".into(), "staging".into())],
+        },
+    ];
+    others
+        .into_iter()
+        .chain(reruns)
+        .chain(deployments)
+        .collect()
+}

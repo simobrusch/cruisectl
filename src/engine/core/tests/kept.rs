@@ -30,7 +30,7 @@ async fn a_board_in_a_locked_database_goes_at_the_next_start() {
     let other = Connection::open(database(&two.t.dir)).expect("open");
     other.execute_batch("BEGIN IMMEDIATE").expect("lock");
 
-    two.t.engine.logged_out();
+    two.t.engine.logged_out(Service::Jira);
     two.t.engine.give_up_running();
     two.t.engine.save_rest(Duration::from_millis(100)).await;
     let disk = two.t.engine.lock().store.clone();
@@ -47,7 +47,7 @@ async fn a_board_on_a_slow_disk_goes_at_the_next_start() {
     let title = two.t.story(NOT_IN_A_PULL_REQUEST).title;
     two.t.engine.lock().store.be_slow(Duration::from_secs(60));
 
-    two.t.engine.logged_out();
+    two.t.engine.logged_out(Service::Jira);
     two.t.engine.give_up_running();
     two.t.engine.save_rest(Duration::from_secs(2)).await;
 
@@ -64,15 +64,15 @@ async fn an_upgrade_keeps_its_copy_until_the_account_changes() {
         let ports = two.switch.ports();
         let engine = Engine::with_pause(ports, store, false, Duration::ZERO);
         engine.saved().await;
-        let copy = folder.join("data.db.before-v6");
+        let copy = folder.join("data.db.before-v7");
         assert!(copy.exists() && files_hold(folder, &title));
         assert!(engine.subscribe().borrow().stories.is_empty());
 
         if is_logout {
-            engine.logged_out();
+            engine.logged_out(Service::Jira);
         } else {
             two.change();
-            engine.login_changed();
+            engine.login_changed(Service::Jira);
         }
         engine.saved().await;
 
@@ -93,10 +93,10 @@ async fn the_first_start_with_accounts_keeps_the_copy_without_its_board() {
     engine.saved().await;
 
     assert!(!files_hold(dir.path(), TITLE));
-    let copy = dir.path().join("data.db.before-v5");
+    let copy = dir.path().join("data.db.before-v6");
     assert!(copy.exists());
 
-    engine.logged_out();
+    engine.logged_out(Service::Jira);
     engine.saved().await;
     assert!(!copy.exists());
 }

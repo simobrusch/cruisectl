@@ -3,21 +3,41 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::PrId;
+use super::{PrId, Sha};
 
+/// A run at its newest attempt. Its logs are a [`Subject`](super::Subject) of
+/// their own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
+    /// Stays the same when the run is started again.
     pub id: u64,
+    /// Starts at 1.
+    pub attempt: u32,
+    /// With its owner, such as `shop/pay`.
     pub repo: String,
     pub workflow: String,
     pub branch: String,
+    /// The commit that it is about.
+    pub head: Sha,
+    /// What started it, such as `push` or `workflow_dispatch`.
+    pub event: String,
+    /// Its page on GitHub.
+    pub url: String,
     pub pr: Option<PrId>,
     pub state: RunState,
-    pub jobs: Vec<Job>,
+    /// `None` if nobody has read them. Empty if none has started yet.
+    pub jobs: Option<Vec<Job>>,
     pub at: Timestamp,
-    pub log_excerpt: String,
 }
 
+impl Run {
+    /// The jobs as far as they were read.
+    pub fn known_jobs(&self) -> &[Job] {
+        self.jobs.as_deref().unwrap_or_default()
+    }
+}
+
+/// The state of a run, a job or a step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RunState {
     Queued,
@@ -26,11 +46,66 @@ pub enum RunState {
     Failed,
     WaitingForApproval,
     Cancelled,
+    /// Nothing of it ran, because of a condition.
+    Skipped,
+    TimedOut,
+    /// Somebody has to do something on GitHub first.
+    ActionRequired,
+    /// It could not even start, mostly because of a broken workflow file.
+    StartupFailure,
+    /// It ended, and says itself that this is neither good nor bad.
+    Neutral,
+    /// GitHub stopped waiting for its end.
+    Stale,
+    /// A state that cruisectl doesn't know.
+    Other,
+}
+
+impl RunState {
+    /// Whether it ended badly by itself. One that was cancelled proves nothing,
+    /// and neither does a state that says nothing about the outcome.
+    pub fn has_failed(self) -> bool {
+        matches!(self, Self::Failed | Self::TimedOut | Self::StartupFailure)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Job {
+    /// Also the ID of its check.
+    pub id: u64,
     pub name: String,
     pub state: RunState,
     pub seconds: Option<u32>,
+    /// Empty as long as nobody asked for them.
+    pub steps: Vec<StepState>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StepState {
+    /// Starts at 1. The log of a step is asked for with it.
+    pub number: u32,
+    pub name: String,
+    pub state: RunState,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_state_that_proves_nothing_is_no_failure() {
+        for state in [
+            RunState::Neutral,
+            RunState::Stale,
+            RunState::Other,
+            RunState::Cancelled,
+            RunState::Skipped,
+        ] {
+            assert!(
+                !state.has_failed() && state != RunState::Passed,
+                "{state:?}"
+            );
+        }
+        assert!(RunState::StartupFailure.has_failed());
+    }
 }

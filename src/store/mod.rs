@@ -4,7 +4,10 @@
 //! removed from texts before they get here.
 
 mod cache;
+mod drafts;
+mod links;
 mod log;
+mod remarks;
 mod sessions;
 mod wipe;
 
@@ -30,6 +33,8 @@ use rusqlite_migration::{M, Migrations};
 use thiserror::Error;
 
 pub use cache::{Cached, Loaded, Meta};
+pub use links::PrLink;
+pub use remarks::RemarkAnswer;
 pub use sessions::{Program, SavedSession};
 pub use wipe::{Copies, is_marked, mark};
 
@@ -72,6 +77,31 @@ const MIGRATIONS: &[&str] = &[
     CREATE TABLE session (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
         json TEXT NOT NULL
+    );
+",
+    // Pull requests and runs got the shape that GitHub gives them. The new tables
+    // are the user's own: nothing can bring their rows back, so no migration may
+    // ever empty them.
+    "
+    DELETE FROM cache WHERE kind <> 'account';
+    CREATE TABLE pr_links (
+        repo TEXT NOT NULL,
+        number INTEGER NOT NULL,
+        json TEXT NOT NULL,
+        PRIMARY KEY (repo, number)
+    );
+    CREATE TABLE remark_answers (
+        repo TEXT NOT NULL,
+        number INTEGER NOT NULL,
+        remark TEXT NOT NULL,
+        json TEXT NOT NULL,
+        PRIMARY KEY (repo, number, remark)
+    );
+    CREATE TABLE review_drafts (
+        repo TEXT NOT NULL,
+        number INTEGER NOT NULL,
+        json TEXT NOT NULL,
+        PRIMARY KEY (repo, number)
     );
 ",
 ];

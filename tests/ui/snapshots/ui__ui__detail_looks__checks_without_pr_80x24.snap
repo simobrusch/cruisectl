@@ -6,7 +6,7 @@ expression: ui.text()
  My work  Board                                                  synced 20s ago
  Esc Back   / Search   : Type a command   ? All keys
 ────────────────────────────────────────────────────────────────────────────────
- Nightly e2e  billing-api  main                                        ✗ failed
+ Nightly e2e  shop/billing-api  main                                   ✗ failed
  6 Checks
 
 ▌✗ Nightly e2e   failed   6h

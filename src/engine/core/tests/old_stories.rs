@@ -30,8 +30,8 @@ async fn a_story_is_read_with_the_login_that_counts() {
 async fn nothing_of_a_story_is_told_after_a_new_login() {
     let changes: [fn(&Two); 3] = [
         Two::change,
-        |two| two.t.engine.logged_out(),
-        |two| two.t.engine.login_changed(),
+        |two| two.t.engine.logged_out(Service::Jira),
+        |two| two.t.engine.login_changed(Service::Jira),
     ];
     for change in changes {
         let two = Two::new().await;
@@ -72,6 +72,6 @@ async fn clients_hear_whose_data_it_is() {
 
     two.t.engine.sync().await;
     let third = two.t.now();
-    two.t.engine.logged_out();
+    two.t.engine.logged_out(Service::Jira);
     assert!(two.t.now().has_other_owner(&third), "it's nobody's");
 }

@@ -1,9 +1,10 @@
 //! Pipelines: what failed, waits, runs and passed today.
 
-use cruisectl::domain::{Job, Run, RunState};
+use cruisectl::domain::{Content, Job, Run, RunState};
 use jiff::tz::{Offset, TimeZone};
 use ratatui::style::Color;
 
+use super::detail_support::log_of;
 use super::lists::*;
 use super::support::*;
 
@@ -11,8 +12,14 @@ fn pipelines() -> Ui {
     open(":pipelines", snapshot())
 }
 
-fn wide(mut ui: Ui) -> Ui {
+fn wide(ui: Ui) -> Ui {
+    wide_with(ui, |_| {})
+}
+
+/// The same, but GitHub has something else than in the demo.
+fn wide_with(mut ui: Ui, change: impl Fn(&mut Content)) -> Ui {
     ui.size = (100, 24);
+    ui.read_changed(change);
     ui
 }
 
@@ -57,7 +64,7 @@ fn a_row_names_the_job_that_matters_and_the_age() {
 fn queued_runs_count_as_running_and_cancelled_ones_are_left_out() {
     let mut data = snapshot();
     data.runs[3].state = RunState::Queued;
-    data.runs[3].jobs.clear();
+    data.runs[3].jobs = Some(Vec::new());
     data.runs[0].state = RunState::Cancelled;
 
     let ui = open(":pipelines", data);
@@ -110,7 +117,7 @@ fn jobs_and_log_lines_are_beside_the_list_from_100_columns() {
     assert_shows(
         &ui,
         &[
-            "billing-api",
+            "shop/billing-api",
             "Fix date parsing",
             "Jobs  2 of 4 passed",
             "✓  build        2m 10s",
@@ -127,6 +134,7 @@ fn the_details_follow_the_cursor() {
     let mut ui = wide(pipelines());
 
     ui.keys("j");
+    ui.read();
 
     assert_shows(&ui, &["Timed out waiting for #pay-button"]);
     ui.keys("j");
@@ -141,9 +149,11 @@ fn in_a_narrow_window_the_panes_take_turns() {
 
     ui.ctrl('w');
     ui.keys("l");
+    ui.read();
     assert_shows(&ui, &["parse_date_utc FAILED", "Ctrl+w h Left pane"]);
     assert!(!ui.shows("Nightly e2e"), "{}", ui.text());
     ui.keys("j");
+    ui.read();
     assert_shows(&ui, &["Timed out waiting for #pay-button"]);
 
     ui.ctrl('w');
@@ -158,19 +168,21 @@ fn in_a_narrow_window_the_panes_take_turns() {
 #[test]
 fn details_that_do_not_fit_show_what_went_wrong() {
     let mut data = snapshot();
-    let passed = data.runs[4].jobs.clone();
+    let passed = data.runs[4].known_jobs().to_vec();
     let failed = Job {
+        id: 900,
         name: "end to end".into(),
         state: RunState::Failed,
         seconds: None,
+        steps: Vec::new(),
     };
     data.runs = vec![Run {
-        jobs: passed.into_iter().chain([failed]).collect(),
-        log_excerpt: "line\n".repeat(99) + "the end",
+        jobs: Some(passed.into_iter().chain([failed]).collect()),
         ..data.runs[0].clone()
     }];
 
-    let ui = wide(open(":pipelines", data));
+    let lines = [vec!["line".into(); 99], vec!["the end".into()]].concat();
+    let ui = wide_with(open(":pipelines", data), log_of(lines));
 
     assert_shows(&ui, &["✗  end to end", "14 more passed", "the end"]);
     assert!(!ui.shows("coverage"), "{}", ui.text());
@@ -179,11 +191,12 @@ fn details_that_do_not_fit_show_what_went_wrong() {
 #[test]
 fn a_run_without_jobs_says_so() {
     let mut data = snapshot();
-    data.runs[0].jobs.clear();
+    data.runs[0].jobs = Some(Vec::new());
 
     assert_shows(&wide(open(":pipelines", data.clone())), &["No jobs yet."]);
-    data.runs[0].log_excerpt = "line\n".repeat(99);
-    assert_shows(&wide(open(":pipelines", data)), &["No jobs yet.", "Log"]);
+    let long = log_of(vec!["line".into(); 99]);
+    let ui = wide_with(open(":pipelines", data), long);
+    assert_shows(&ui, &["No jobs yet.", "Log"]);
 }
 
 #[test]
@@ -235,12 +248,13 @@ fn long_run() -> Ui {
     let mut data = snapshot();
     let run = &mut data.runs[0];
     run.branch = "PAY-148-fix-date-parsing-around-the-change-to-summer-time-in-spring".into();
-    run.jobs[2].name = "unit tests on every supported version of the database server".into();
-    run.log_excerpt = "FAILED\n    expected the invoice to be dated 2026-03-29 \
-                       but the parser returned the day before it"
-        .into();
+    run.jobs.as_mut().expect("jobs")[2].name =
+        "unit tests on every supported version of the database server".into();
     data.prs[3].title = "Fix date parsing for invoices written on the last Sunday in March".into();
-    wide(open(":pipelines", data))
+    let log = "    expected the invoice to be dated 2026-03-29 \
+               but the parser returned the day before it";
+    let log = log_of(vec!["FAILED".into(), log.into()]);
+    wide_with(open(":pipelines", data), log)
 }
 
 #[test]
@@ -252,7 +266,7 @@ fn long_details_are_cut_with_a_mark_and_keep_what_matters() {
         details.trim().to_string()
     };
 
-    let origin = details("billing-api   ");
+    let origin = details("shop/billing-api   ");
     assert!(
         origin.contains("…") && origin.ends_with("4m ago"),
         "{origin}"
@@ -287,13 +301,15 @@ fn long_log_lines_wrap_and_keep_their_indent() {
 fn many_cancelled_jobs_leave_room_for_the_log() {
     let mut data = snapshot();
     let job = |name: String, state| Job {
+        id: 900,
         name,
         state,
         seconds: None,
+        steps: Vec::new(),
     };
     let cancelled = (0..30).map(|n| job(format!("skipped {n}"), RunState::Cancelled));
     let failed = job("lint".into(), RunState::Failed);
-    data.runs[0].jobs = cancelled.chain([failed]).collect();
+    data.runs[0].jobs = Some(cancelled.chain([failed]).collect());
     let ui = wide(open(":pipelines", data.clone()));
     assert_shows(
         &ui,
@@ -302,7 +318,7 @@ fn many_cancelled_jobs_leave_room_for_the_log() {
 
     // Jobs that cannot be summed up are counted at least.
     let failed = (0..30).map(|n| job(format!("shard {n}"), RunState::Failed));
-    data.runs[0].jobs = failed.collect();
+    data.runs[0].jobs = Some(failed.collect());
     let ui = wide(open(":pipelines", data));
     assert_shows(&ui, &["✗  shard 0", " more jobs", "parse_date_utc FAILED"]);
 }
@@ -314,6 +330,7 @@ fn the_kept_filter_shows_in_the_narrow_details_too() {
     ui.key(ENTER);
     ui.ctrl('w');
     ui.keys("l");
+    ui.read();
 
     assert_shows(&ui, &["parse_date_utc FAILED", "Filter: ci", "1 of 3"]);
 }
@@ -334,4 +351,15 @@ fn a_failure_that_a_newer_run_replaced_is_left_out() {
     // One that is still running proves nothing.
     data.runs.last_mut().expect("the newer run").state = RunState::Running;
     assert_shows(&open(":pipelines", data), &["Failed  2"]);
+}
+
+#[test]
+fn jobs_that_nobody_has_read_are_not_shown_as_none() {
+    let mut data = snapshot();
+    data.runs[0].jobs = None;
+
+    let ui = wide(open(":pipelines", data));
+
+    assert!(ui.shows("Jobs not read yet."), "{}", ui.text());
+    assert!(!ui.shows("No jobs yet."), "{}", ui.text());
 }

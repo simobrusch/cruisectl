@@ -146,6 +146,8 @@ impl App {
                 self.messages.fail(&text);
                 self.dialogs.extend(question.map(Dialog::again));
             }
+            // Only a deed gets this, and the UI has no form for one yet.
+            ActionOutcome::NeedsTyped { question, .. } => self.messages.fail(&question),
             ActionOutcome::Choose { .. }
             | ActionOutcome::NeedsFields(_)
             | ActionOutcome::NeedsConfirmation(_)

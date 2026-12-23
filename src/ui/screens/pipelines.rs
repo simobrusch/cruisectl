@@ -11,13 +11,14 @@ use ratatui::text::Span;
 use ratatui::widgets::{Block, Borders, Padding, Paragraph};
 
 use super::list::{Entry, ListState};
+use super::looks::failure_of;
 use super::table::{Column, Group, Table, draw_footer};
 use super::words::{
     LOADING, TO_THE_LEFT, TO_THE_RIGHT, age, count, not_connected, notice, run_mark, run_word,
     story_key,
 };
 use super::{Screen, View};
-use crate::domain::{Action, ItemRef, Pr, Run, RunIndex, RunState, Snapshot};
+use crate::domain::{Action, ItemRef, Pr, Run, RunIndex, RunState, Snapshot, Subject};
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
 use crate::ui::hits::{Pane, Spot, Target};
@@ -178,6 +179,16 @@ impl Screen for Pipelines {
         self.list.current().map(ItemRef::Run)
     }
 
+    fn looks_at(&self, snapshot: &Snapshot) -> Vec<Subject> {
+        self.update(snapshot);
+        let current = self.list.current();
+        let is_shown = self.is_wide.get() || self.shows_details;
+        let mut runs = snapshot.runs.iter();
+        let run = runs.find(|run| Some(run.id) == current);
+        let failed = run.filter(|run| is_shown && run.state.has_failed());
+        failed.map(failure_of).into_iter().collect()
+    }
+
     fn says_not_connected(&self, snapshot: &Snapshot) -> bool {
         self.update(snapshot);
         let is_empty = !self.list.is_filtered() && self.list.current().is_none();
@@ -252,10 +263,11 @@ fn groups(s: &Snapshot, midnight: Timestamp) -> Vec<Group<Row<'_>>> {
     let is_running = |run: &Run| matches!(run.state, RunState::Running | RunState::Queued);
     vec![
         group("Failed", "Nothing failed.", &|run| {
-            run.state == RunState::Failed && !index.is_superseded(run)
+            run.state.has_failed() && !index.is_superseded(run)
         }),
         group("Waiting for approval", "Nothing is waiting.", &|run| {
-            run.state == RunState::WaitingForApproval
+            let waits = [RunState::WaitingForApproval, RunState::ActionRequired];
+            waits.contains(&run.state)
         }),
         group("Running", "Nothing is running.", &is_running),
         group("Passed today", "Nothing passed yet.", &|run| {
@@ -282,10 +294,10 @@ fn row<'a>(s: &'a Snapshot, run: &'a Run) -> Row<'a> {
 
 /// The jobs that explain the state of the run.
 fn jobs(run: &Run) -> String {
-    if run.state == RunState::Passed {
-        return count(run.jobs.len(), "job", "jobs");
+    if run.state == RunState::Passed && run.jobs.is_some() {
+        return count(run.known_jobs().len(), "job", "jobs");
     }
-    let jobs = run.jobs.iter().filter(|job| job.state == run.state);
+    let jobs = run.known_jobs().iter().filter(|job| job.state == run.state);
     let names: Vec<String> = jobs.map(|job| clean(&job.name)).collect();
     if names.is_empty() {
         run_word(run.state).into()

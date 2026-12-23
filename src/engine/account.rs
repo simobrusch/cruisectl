@@ -18,8 +18,8 @@ use crate::domain::{
 };
 use crate::jira::{JiraCloud, Limit, Memory, Web, Writer, connect_over, secret_forms};
 use crate::ports::{
-    AccountNow, Ask, Current, Fetched, Jira, LoginProblem, PortError, RankMove, Refusal,
-    SprintMove, StatusMove, Unplanned,
+    AccountNow, Ask, Current, Fetched, Jira, PortError, RankMove, Refusal, SprintMove, StatusMove,
+    Unplanned,
 };
 use crate::secrets::jira::{JiraToken, token_for};
 use crate::secrets::{Reading, Secret, SecretStore, or_variable};
@@ -217,10 +217,10 @@ impl Login {
     /// A login that Jira no longer takes is not used again, since too many wrong
     /// ones block the account.
     async fn noted<T>(&self, result: Result<T, PortError>) -> Result<T, PortError> {
-        if let Err(PortError::Login(problem @ (LoginProblem::Rejected | LoginProblem::Blocked))) =
-            &result
+        if let Err(error @ PortError::Login { problem, .. }) = &result
+            && problem.is_refused()
         {
-            *self.jira.lock().await = Some(Err(PortError::Login(problem.clone())));
+            *self.jira.lock().await = Some(Err(error.clone()));
         }
         // Whoever shows it doesn't know the profile.
         result.map_err(|error| error.in_profile(&self.access.flags))
@@ -233,7 +233,7 @@ impl Login {
         }
         let jira = self.connect().await.map(Arc::new);
         // Everything else can be better the next time.
-        if matches!(jira, Ok(_) | Err(PortError::Login(_))) {
+        if matches!(jira, Ok(_) | Err(PortError::Login { .. })) {
             *known = Some(jira.clone());
         }
         jira

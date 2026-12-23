@@ -6,6 +6,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use super::super::View;
+use super::super::looks::{failure_of, lines_of, notes_of};
 use super::super::words::{age, duration, run_mark, run_word};
 use super::Row;
 use crate::domain::{Job, Run, RunState};
@@ -19,20 +20,28 @@ const SYMBOL_WIDTH: usize = 5;
 /// The log keeps this many lines, however many jobs there are.
 const LEAST_LOG: usize = 5;
 /// States that one line sums up if the jobs do not all fit.
-const DULL: [RunState; 2] = [RunState::Passed, RunState::Cancelled];
+const DULL: [RunState; 4] = [
+    RunState::Passed,
+    RunState::Cancelled,
+    RunState::Skipped,
+    RunState::Neutral,
+];
 
-/// What fits into the area. If there is more, the jobs that passed or were
-/// cancelled become one line each, and the log shows its end.
+/// What fits into the area. If there is more, the jobs that passed, were
+/// cancelled or skipped become one line each, and the log shows its end.
 pub fn lines(row: &Row, view: &View, area: Rect) -> Vec<Line<'static>> {
     let theme = view.theme;
     let [columns, height] = [area.width, area.height].map(usize::from);
     let mut lines = head(row, view, columns);
-    let log = end_of_log(row.run, columns, height);
+    let log = log(row.run, view);
+    let log = end_of_log(&log, columns, height);
     // A blank line and the heading come before the log.
     let extra = if log.is_empty() { 0 } else { 2 };
     let room = height.saturating_sub(lines.len() + extra);
-    let jobs = &row.run.jobs;
-    lines.extend(if jobs.is_empty() || jobs.len() + log.len() <= room {
+    let jobs = row.run.known_jobs();
+    lines.extend(if row.run.jobs.is_none() {
+        vec![Line::styled("  Jobs not read yet.", theme.dim())]
+    } else if jobs.is_empty() || jobs.len() + log.len() <= room {
         all_jobs(jobs, columns, theme)
     } else {
         let room = room.saturating_sub(log.len().min(LEAST_LOG));
@@ -57,11 +66,12 @@ fn head(row: &Row, view: &View, columns: usize) -> Vec<Line<'static>> {
         let text = format!("{}{GAP}{}", row.place, clean(&pr.title));
         lines.push(Line::raw(fit(&text, columns)));
     }
-    let passed = run.jobs.iter().filter(|job| job.state == RunState::Passed);
-    let note = if run.jobs.is_empty() {
+    let jobs = run.known_jobs();
+    let passed = jobs.iter().filter(|job| job.state == RunState::Passed);
+    let note = if jobs.is_empty() {
         String::new()
     } else {
-        format!("  {} of {} passed", passed.count(), run.jobs.len())
+        format!("  {} of {} passed", passed.count(), jobs.len())
     };
     let jobs = Line::from(vec![
         Span::styled("Jobs", theme.title()),
@@ -96,7 +106,7 @@ fn all_jobs(jobs: &[Job], columns: usize, theme: Theme) -> Vec<Line<'static>> {
 fn some_jobs(jobs: &[Job], columns: usize, room: usize, theme: Theme) -> Vec<Line<'static>> {
     let is_dull = |job: &&Job| DULL.contains(&job.state);
     let mut shown: Vec<&Job> = jobs.iter().filter(|job| !is_dull(job)).collect();
-    shown.sort_by_key(|job| job.state != RunState::Failed);
+    shown.sort_by_key(|job| !job.state.has_failed());
     let more = if shown.is_empty() { "" } else { "more " };
     let sums: Vec<Line> = DULL
         .into_iter()
@@ -150,14 +160,27 @@ fn symbol(state: RunState, theme: Theme) -> Span<'static> {
     Span::styled(format!("  {}  ", mark.symbol), mark.style)
 }
 
+/// Why the run failed, or what is in the way of knowing it.
+fn log(run: &Run, view: &View) -> Vec<String> {
+    if !run.state.has_failed() {
+        return Vec::new();
+    }
+    let state = view.looks.state(&failure_of(run), view.now, view.theme);
+    let failure = view.looks.failure(run);
+    // The end is what fits, so what to know about the log comes after it.
+    let lines = failure.map(|failure| [lines_of(failure), notes_of(failure)].concat());
+    let state = state.map(|(text, _)| text).into_iter();
+    state.chain(lines.into_iter().flatten()).collect()
+}
+
 /// The last rows of the log, more than `height` only if there is more to it.
 /// The rest of a long log is not looked at, because that takes a while.
 ///
 /// Line by line, because the space at the start of a line means something.
 /// Lines that are too long continue below with the same space.
-fn end_of_log(run: &Run, columns: usize, height: usize) -> Vec<String> {
+fn end_of_log(log: &[String], columns: usize, height: usize) -> Vec<String> {
     let mut rows = VecDeque::new();
-    for line in run.log_excerpt.trim_end().lines().rev() {
+    for line in log.iter().rev() {
         for row in log_line(&clean(line), columns).into_iter().rev() {
             rows.push_front(row);
         }
@@ -195,26 +218,15 @@ mod tests {
 
     #[test]
     fn only_the_end_of_a_long_log_is_prepared() {
-        let lines = |count: usize| -> String {
-            let line = |n| format!("line {n} with a text that needs two rows\n");
+        let lines = |count: usize| -> Vec<String> {
+            let line = |n| format!("line {n} with a text that needs two rows");
             (1..=count).map(line).collect()
         };
-        let run = |log_excerpt| Run {
-            id: 1,
-            repo: "shop/api".into(),
-            workflow: "CI".into(),
-            branch: "main".into(),
-            pr: None,
-            state: RunState::Failed,
-            jobs: Vec::new(),
-            at: jiff::Timestamp::UNIX_EPOCH,
-            log_excerpt,
-        };
 
-        let whole = end_of_log(&run(lines(5000)), 30, usize::MAX);
-        let end = end_of_log(&run(lines(5000)), 30, 9);
+        let whole = end_of_log(&lines(5000), 30, usize::MAX);
+        let end = end_of_log(&lines(5000), 30, 9);
         assert_eq!(whole.len(), 10_000);
         assert_eq!(end, whole[whole.len() - 10..]);
-        assert_eq!(end_of_log(&run(lines(4)), 30, 9).len(), 8);
+        assert_eq!(end_of_log(&lines(4), 30, 9).len(), 8);
     }
 }

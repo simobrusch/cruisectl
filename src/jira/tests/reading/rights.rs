@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::domain::{Denied, Right};
+use crate::jira::refused;
 use crate::jira::{Rights, rights};
 use crate::ports::LoginProblem;
 
@@ -58,7 +59,7 @@ async fn a_wrong_login_is_not_a_hidden_project() {
 
     let error = rights(&client(&fake), "PAY").await.expect_err("fails");
 
-    assert_eq!(error, PortError::Login(LoginProblem::Rejected));
+    assert_eq!(error, refused(LoginProblem::Rejected));
 }
 
 #[tokio::test(start_paused = true)]

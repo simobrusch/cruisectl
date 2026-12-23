@@ -166,7 +166,9 @@ fn connect(
 /// Whether other answers could help.
 fn may_be_a_mistake(error: &PortError, has_account: bool) -> bool {
     match error {
-        PortError::Login(LoginProblem::Rejected | LoginProblem::MissingScope) => true,
+        PortError::Login { problem, .. } => {
+            matches!(problem, LoginProblem::Rejected | LoginProblem::MissingScope)
+        }
         // Such as a site that doesn't exist.
         PortError::Refused(_) => !has_account,
         _ => false,

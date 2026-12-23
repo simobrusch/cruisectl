@@ -1,0 +1,125 @@
+//! What GitHub has in the demo. All times count back from `now`.
+
+mod changes;
+mod deployments;
+mod diffs;
+mod failures;
+mod plans;
+mod prs;
+mod runs;
+mod talk;
+mod workflows;
+
+use jiff::Timestamp;
+
+use super::data::{ago, key};
+use crate::domain::{Content, Job, Person, PrId, Repo, RepoRight, Run, Subject};
+use crate::ports::{GitHubData, PortError};
+
+const REPO: &str = "shop/billing-api";
+const MAIN: &str = "main";
+const PAGE: &str = "https://github.com/shop/billing-api";
+/// GitHub's own app, which reports the jobs of GitHub Actions as checks.
+const ACTIONS: u64 = 15368;
+
+pub(super) fn github(now: Timestamp) -> GitHubData {
+    let runs = runs::runs(now);
+    GitHubData {
+        me: Some(alex()),
+        repos: vec![Repo {
+            id: REPO.into(),
+            default_branch: Some(MAIN.into()),
+            right: RepoRight::Write,
+            synced_at: Some(now),
+        }],
+        prs: prs::prs(now, &runs),
+        runs,
+    }
+}
+
+/// What a click on the subject shows. It knows only what is in `data`.
+pub(super) fn look(at: &Subject, data: &GitHubData, now: Timestamp) -> Result<Content, PortError> {
+    let content = match at {
+        Subject::Changes(pr) => {
+            find(data, pr).and_then(|pr| Some(Content::Changes(changes::of(pr)?)))
+        }
+        Subject::Talk(pr) => find(data, pr).map(|pr| Content::Talk(talk::of(pr.id.number, now))),
+        Subject::MergePlan(pr) => find(data, pr).map(|pr| Content::MergePlan(plans::merge(pr))),
+        Subject::NewPr { repo, branch } => {
+            is_ours(repo).then(|| Content::NewPr(plans::new_pr(branch, &data.prs)))
+        }
+        Subject::Failure { repo, run, attempt } => {
+            let run = find_run(data, repo, *run).filter(|run| run.attempt == *attempt);
+            run.map(|run| Content::Failure(failures::of(run)))
+        }
+        Subject::Log {
+            repo,
+            run,
+            job,
+            step,
+        } => {
+            let run = find_run(data, repo, *run);
+            let mut jobs = run.into_iter().flat_map(Run::known_jobs);
+            let job = jobs.find(|known| known.id == *job);
+            let has_step = |job: &&Job| {
+                step.is_none_or(|number| job.steps.iter().any(|step| step.number == number))
+            };
+            let job = job.filter(has_step);
+            job.map(|job| Content::Log(failures::log(job)))
+        }
+        Subject::Workflows { repo } => is_ours(repo).then(|| Content::Workflows(workflows::all())),
+        Subject::Inputs { repo, workflow, .. } => {
+            let inputs = workflows::inputs(*workflow).filter(|_| is_ours(repo));
+            inputs.map(Content::Inputs)
+        }
+        Subject::Deployments { repo, run } => {
+            let run = find_run(data, repo, *run);
+            run.map(|run| Content::Deployments(deployments::of(run)))
+        }
+    };
+    content.ok_or_else(|| PortError::Refused("The demo doesn't have this.".into()))
+}
+
+fn find<'a>(data: &'a GitHubData, id: &PrId) -> Option<&'a crate::domain::Pr> {
+    data.prs.iter().find(|pr| pr.id == *id)
+}
+
+fn find_run<'a>(data: &'a GitHubData, repo: &str, id: u64) -> Option<&'a Run> {
+    let mut runs = data.runs.iter();
+    runs.find(|run| run.repo == repo && run.id == id)
+}
+
+fn is_ours(repo: &str) -> bool {
+    repo == REPO
+}
+
+fn pr_id(number: u32) -> PrId {
+    PrId {
+        repo: REPO.into(),
+        number,
+    }
+}
+
+/// GitHub knows the team by other IDs than Jira.
+fn person(login: &str, name: &str) -> Person {
+    Person {
+        id: format!("github-{login}"),
+        name: name.into(),
+    }
+}
+
+fn alex() -> Person {
+    person("alex", "Alex")
+}
+
+fn lena() -> Person {
+    person("lena", "Lena")
+}
+
+fn jonas() -> Person {
+    person("jonas", "Jonas")
+}
+
+fn copilot() -> Person {
+    person("copilot", "Copilot")
+}

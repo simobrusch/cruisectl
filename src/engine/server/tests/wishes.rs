@@ -2,7 +2,7 @@
 
 use crate::engine::sync::Feed;
 
-use super::pace::{REJECTED, Syncing, in_seconds, jira_pauses, seconds};
+use super::pace::{Syncing, in_seconds, jira_pauses, rejected, seconds};
 use super::*;
 
 impl Syncing {
@@ -30,7 +30,7 @@ async fn a_rejected_login_stays_rejected_whatever_comes_after_it() {
         until: in_seconds(5),
     };
     for error in [PortError::Offline, busy, PortError::Other("Lost.".into())] {
-        let mut syncing = Syncing::with(Some(REJECTED)).await;
+        let mut syncing = Syncing::with(Some(rejected())).await;
         seconds(60).await;
 
         syncing.setup.answer(Some(error.clone()));
@@ -40,7 +40,7 @@ async fn a_rejected_login_stays_rejected_whatever_comes_after_it() {
         assert_eq!(syncing.setup.fetches(), 2, "after {error:?}");
         let now = syncing.now();
         assert_eq!(now.pauses, jira_pauses(None), "after {error:?}");
-        let line = format!("Jira: {REJECTED}");
+        let line = format!("Jira: {}", rejected());
         assert!(now.problems.contains(&line), "{:?}", now.problems);
 
         syncing.setup.answer(None);
@@ -54,7 +54,7 @@ async fn a_rejected_login_stays_rejected_whatever_comes_after_it() {
 
 #[tokio::test(start_paused = true)]
 async fn after_a_rejection_a_busy_service_still_says_until_when() {
-    let mut syncing = Syncing::with(Some(REJECTED)).await;
+    let mut syncing = Syncing::with(Some(rejected())).await;
     seconds(60).await;
     let until = in_seconds(50);
     syncing.setup.answer(Some(PortError::Busy { until }));
@@ -90,7 +90,7 @@ async fn syncs_from_before_a_rejection_are_no_new_try() {
     for by_hand in [true, false] {
         let mut syncing = Syncing::with(None).await;
         let (mut other, _served) = syncing.setup.connect(1 << 20).await;
-        syncing.slowly(5, REJECTED);
+        syncing.slowly(5, rejected());
         if by_hand {
             syncing.sync().await;
         } else {
@@ -148,9 +148,9 @@ async fn a_pause_from_a_check_ends_on_time_too() {
 
 #[tokio::test(start_paused = true)]
 async fn a_new_login_is_tried_at_once() {
-    let syncing = Syncing::with(Some(REJECTED)).await;
+    let syncing = Syncing::with(Some(rejected())).await;
     seconds(60).await;
-    syncing.slowly(5, REJECTED);
+    syncing.slowly(5, rejected());
 
     syncing.setup.server.logged_in(Feed::Jira);
     seconds(1).await;
@@ -167,8 +167,8 @@ async fn a_new_login_is_tried_at_once() {
 /// Without that, the new login would never be tried.
 #[tokio::test(start_paused = true)]
 async fn a_late_answer_to_the_old_login_does_not_reject_the_new_one() {
-    let mut syncing = Syncing::with(Some(REJECTED)).await;
-    syncing.slowly(5, REJECTED);
+    let mut syncing = Syncing::with(Some(rejected())).await;
+    syncing.slowly(5, rejected());
     seconds(3).await;
     syncing.sync().await;
     seconds(2).await;
@@ -195,8 +195,8 @@ async fn a_late_answer_to_the_old_login_does_not_reject_the_new_one() {
 #[tokio::test(start_paused = true)]
 async fn a_new_login_for_one_service_leaves_the_other_one_alone() {
     for feed in [Feed::Jira, Feed::GitHub] {
-        let mut syncing = Syncing::with(Some(REJECTED)).await;
-        *syncing.setup.jira.github_error.lock().expect("lock") = Some(REJECTED);
+        let mut syncing = Syncing::with(Some(rejected())).await;
+        *syncing.setup.jira.github_error.lock().expect("lock") = Some(rejected());
         // This tries both.
         syncing.sync().await;
         seconds(60).await;

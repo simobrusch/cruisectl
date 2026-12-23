@@ -32,6 +32,7 @@ mod ui {
     mod kanban;
     mod lists;
     mod log;
+    mod looking;
     mod looks;
     mod new_story;
     mod new_story_care;

@@ -1,6 +1,7 @@
 //! What each answer of Jira means for the user.
 
 use super::*;
+use crate::jira::refused as login_refused;
 use crate::ports::LoginProblem;
 
 fn refused(text: &str) -> PortError {
@@ -29,7 +30,7 @@ async fn an_answer_is_read() {
 async fn a_wrong_or_expired_token_is_a_rejected_login() {
     let error = read_error(STORY, Reply::text(401, "Unauthorized")).await;
 
-    assert_eq!(error, PortError::Login(LoginProblem::Rejected));
+    assert_eq!(error, login_refused(LoginProblem::Rejected));
 }
 
 #[tokio::test(start_paused = true)]
@@ -39,7 +40,7 @@ async fn a_missing_story_can_be_a_rejected_login() {
 
     let error = read_error(STORY, reply).await;
 
-    assert_eq!(error, PortError::Login(LoginProblem::Rejected));
+    assert_eq!(error, login_refused(LoginProblem::Rejected));
 }
 
 /// Jira may answer as if nobody was logged in, with less data.
@@ -47,7 +48,7 @@ async fn a_missing_story_can_be_a_rejected_login() {
 async fn an_answer_for_strangers_is_a_rejected_login() {
     let error = read_error(STORY, named("Alex").header(REASON, "AUTHENTICATED_FAILED")).await;
 
-    assert_eq!(error, PortError::Login(LoginProblem::Rejected));
+    assert_eq!(error, login_refused(LoginProblem::Rejected));
 }
 
 #[tokio::test(start_paused = true)]
@@ -57,7 +58,7 @@ async fn a_captcha_is_a_blocked_login() {
 
         let error = read_error(STORY, reply).await;
 
-        assert_eq!(error, PortError::Login(LoginProblem::Blocked), "{status}");
+        assert_eq!(error, login_refused(LoginProblem::Blocked), "{status}");
     }
 }
 
@@ -67,14 +68,14 @@ async fn a_missing_scope_is_named() {
 
     let error = read_error(STORY, Reply::json(401, &body)).await;
 
-    assert_eq!(error, PortError::Login(LoginProblem::MissingScope));
+    assert_eq!(error, login_refused(LoginProblem::MissingScope));
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_closed_board_means_no_license() {
     let error = read_error(BOARD, Reply::error(403, "Forbidden")).await;
 
-    assert_eq!(error, PortError::Login(LoginProblem::NoLicense));
+    assert_eq!(error, login_refused(LoginProblem::NoLicense));
 }
 
 #[tokio::test(start_paused = true)]

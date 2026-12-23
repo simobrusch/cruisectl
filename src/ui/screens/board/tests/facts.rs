@@ -3,7 +3,9 @@
 use jiff::SignedDuration;
 
 use super::support::*;
-use crate::domain::{Pr, PrId, Review, Run, RunState, SessionState, Snapshot, Story, Verdict, Why};
+use crate::domain::{
+    Pr, PrId, PrState, Review, Run, RunState, SessionState, Snapshot, Story, Verdict, Why,
+};
 
 #[test]
 fn what_needs_attention_never_disappears() {
@@ -74,8 +76,11 @@ fn a_colleagues_card_names_the_reviewers() {
     let snapshot = demo_sprint();
     let reviewers = ["Priya", "Jonas"].map(|name| Review {
         person: person(name),
+        is_team: false,
         verdict: Verdict::Waiting,
-        asked: now(),
+        asked: Some(now()),
+        commit: None,
+        ai: None,
     });
     let prs = snapshot.prs.iter().cloned().map(|pr| Pr {
         reviewers: reviewers.to_vec(),
@@ -132,7 +137,12 @@ fn a_merged_pr_says_nothing() {
     let snapshot = demo_sprint();
     let prs = snapshot.prs.iter().cloned();
     let snapshot = Snapshot {
-        prs: prs.map(|pr| Pr { merged: true, ..pr }).collect(),
+        prs: prs
+            .map(|pr| Pr {
+                state: PrState::Merged(now()),
+                ..pr
+            })
+            .collect(),
         sessions: Vec::new(),
         ..snapshot
     };

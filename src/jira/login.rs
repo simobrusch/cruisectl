@@ -56,7 +56,12 @@ pub(crate) async fn connect_over(
     let client = Client::new(web.clone(), base.clone(), email, token);
     let rejected = match who(&client).await {
         Ok(me) => return Ok((client, me)),
-        Err(error @ PortError::Login(LoginProblem::Rejected | LoginProblem::MissingScope)) => error,
+        Err(
+            error @ PortError::Login {
+                problem: LoginProblem::Rejected | LoginProblem::MissingScope,
+                ..
+            },
+        ) => error,
         Err(error) => return Err(error),
     };
     let tenant = Request::new(Method::GET, address(&base, TENANT, &[])?);

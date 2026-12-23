@@ -283,8 +283,8 @@ fn control_characters_never_reach_the_screen() {
     }
     for run in &mut data.runs {
         run.workflow = evil.into();
-        run.log_excerpt = evil.into();
-        run.jobs.iter_mut().for_each(|job| job.name = evil.into());
+        let jobs = run.jobs.iter_mut().flatten();
+        jobs.for_each(|job| job.name = evil.into());
     }
     for entry in &mut data.log {
         entry.what = evil.into();
@@ -293,6 +293,7 @@ fn control_characters_never_reach_the_screen() {
     for command in [":work", ":backlog", ":pipelines", ":log"] {
         let mut ui = open(command, data.clone());
         ui.size = (120, 30);
+        ui.read_changed(super::detail_support::log_of(vec![evil.into()]));
         assert_shows(&ui, &["[31mred"]);
         assert!(!ui.shows("\u{1b}") && !ui.shows("\u{202e}"), "{command}");
     }

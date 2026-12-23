@@ -12,12 +12,13 @@ use uuid::Uuid;
 use crate::demo;
 use crate::domain::samples::status;
 use crate::domain::{
-    Created, IssueId, NewStory, Session, Status, StatusId, Story, StoryDetails, StoryForm, StoryKey,
+    Content, Created, IssueId, NewStory, Session, Status, StatusId, Story, StoryDetails, StoryForm,
+    StoryKey, Subject,
 };
 use crate::engine::call::Call;
 use crate::ports::{
-    Agents, Ask, Fetched, GitHub, GitHubData, Jira, JiraData, Moving, Part, Place, PortError,
-    Ports, RankMove, Refusal, SprintMove, StatusMove, Unplanned,
+    Agents, Ask, Fetched, GitHub, GitHubAsk, GitHubFetched, Jira, JiraData, Moving, Part, Place,
+    PortError, Ports, RankMove, Refusal, SprintMove, StatusMove, Unplanned,
 };
 
 /// The statuses of the demo.
@@ -116,6 +117,8 @@ pub struct Fake {
     fetches: Mutex<Reply>,
     stories: Mutex<Reply>,
     github: Mutex<Reply>,
+    /// Told instead of what the demo has.
+    github_news: Mutex<Option<GitHubFetched>>,
     agents: Mutex<Reply>,
     creations: Mutex<Reply>,
     searches: Mutex<Reply>,
@@ -144,6 +147,7 @@ impl Fake {
             fetches: Mutex::default(),
             stories: Mutex::default(),
             github: Mutex::default(),
+            github_news: Mutex::default(),
             agents: Mutex::default(),
             creations: Mutex::default(),
             searches: Mutex::default(),
@@ -159,6 +163,7 @@ impl Fake {
         Ports {
             jira: self.clone(),
             github: self.clone(),
+            hands: self.world.hands.clone(),
             agents: self.clone(),
         }
     }
@@ -202,6 +207,10 @@ impl Fake {
 
     pub fn on_github(&self, reply: Reply) {
         *self.github.lock().expect("lock") = reply;
+    }
+
+    pub fn tell_github(&self, news: GitHubFetched) {
+        *self.github_news.lock().expect("lock") = Some(news);
     }
 
     pub fn on_agents(&self, reply: Reply) {
@@ -551,9 +560,17 @@ impl Jira for Fake {
 
 #[async_trait]
 impl GitHub for Fake {
-    async fn fetch(&self) -> Result<GitHubData, PortError> {
-        let data = self.world.github.fetch().await?;
-        answer(&self.github, data).await
+    async fn fetch(&self, ask: &GitHubAsk) -> Result<GitHubFetched, PortError> {
+        let news = self.github_news.lock().expect("lock").clone();
+        let fetched = match news {
+            Some(news) => news,
+            None => self.world.github.fetch(ask).await?,
+        };
+        answer(&self.github, fetched).await
+    }
+
+    async fn look(&self, at: &Subject) -> Result<Content, PortError> {
+        self.world.github.look(at).await
     }
 }
 

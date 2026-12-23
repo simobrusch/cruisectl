@@ -5,79 +5,109 @@
 
 use tokio::io::AsyncWrite;
 
-use crate::domain::Snapshot;
+use crate::domain::{Gap, Pr, Run, Session, Snapshot};
 use crate::protocol::{FrameError, ToUi, write_frame};
 
 const LEFT_OUT: &str = "Some details are too large to show.";
+const NO_GITHUB: &str = "The pull requests and pipelines are too large to show.";
 const TOO_MUCH: &str = "There is too much data to show.";
 
-/// Sends the snapshot. If it is too long, long details are left out, the
-/// biggest kind first, until it fits.
+/// What goes if a snapshot is too long, until it fits.
+const STEPS: [fn(Snapshot) -> Snapshot; 4] =
+    [without_outputs, without_checks, without_github, bare];
+
+/// Sends the snapshot, as much of it as fits.
 pub(super) async fn write_snapshot(
     writer: &mut (impl AsyncWrite + Unpin),
     snapshot: Snapshot,
 ) -> Result<(), FrameError> {
     let mut message = ToUi::Snapshot(Box::new(snapshot));
-    loop {
+    for step in STEPS {
         let written = write_frame(writer, &message).await;
         message = match (written, message) {
             // Nothing was written, so the connection is still fine.
-            (Err(FrameError::TooLong(_)), ToUi::Snapshot(snapshot)) if !is_bare(&snapshot) => {
-                ToUi::Snapshot(Box::new(smaller(*snapshot)))
+            (Err(FrameError::TooLong(_)), ToUi::Snapshot(snapshot)) => {
+                ToUi::Snapshot(Box::new(step(*snapshot)))
             }
             (written, _) => return written,
         };
     }
+    write_frame(writer, &message).await
 }
 
-/// Long texts that the user can do without.
-#[derive(Clone, Copy)]
-enum Detail {
-    Patches,
-    Logs,
-    Outputs,
-}
-
-/// Without the biggest kind of detail, or without anything once all are gone.
-fn smaller(snapshot: Snapshot) -> Snapshot {
-    let kinds = [Detail::Patches, Detail::Logs, Detail::Outputs];
-    let sizes = kinds.map(|kind| (size(&snapshot, kind), kind));
-    match sizes.into_iter().max_by_key(|(size, _)| *size) {
-        Some((1.., kind)) => without(snapshot, kind),
-        _ => bare(snapshot),
+/// Without what the agents said.
+fn without_outputs(snapshot: Snapshot) -> Snapshot {
+    if snapshot.sessions.iter().all(|x| x.output.is_empty()) {
+        return snapshot;
     }
+    let sessions = snapshot.sessions.into_iter().map(|session| Session {
+        output: String::new(),
+        ..session
+    });
+    let sessions = sessions.collect();
+    with_problem(
+        Snapshot {
+            sessions,
+            ..snapshot
+        },
+        LEFT_OUT,
+    )
 }
 
-fn size(snapshot: &Snapshot, kind: Detail) -> usize {
-    match kind {
-        Detail::Patches => {
-            let files = snapshot.prs.iter().flat_map(|pr| &pr.files);
-            files.map(|file| file.patch.len()).sum()
+/// Without the checks and jobs. Nothing may look ready because of that.
+fn without_checks(snapshot: Snapshot) -> Snapshot {
+    let has_checks = snapshot.prs.iter().any(|pr| !pr.checks.is_empty());
+    let has_jobs = snapshot.runs.iter().any(|run| !run.known_jobs().is_empty());
+    if !has_checks && !has_jobs {
+        return snapshot;
+    }
+    let prs = snapshot.prs.into_iter().map(|pr| {
+        if pr.checks.is_empty() {
+            return pr;
         }
-        Detail::Logs => snapshot.runs.iter().map(|r| r.log_excerpt.len()).sum(),
-        Detail::Outputs => snapshot.sessions.iter().map(|s| s.output.len()).sum(),
-    }
+        Pr {
+            checks: Vec::new(),
+            clean: pr.clean.with_gap(Gap::MoreThanWeRead("checks".into())),
+            ..pr
+        }
+    });
+    let runs = snapshot
+        .runs
+        .into_iter()
+        .map(|run| Run { jobs: None, ..run });
+    let (prs, runs) = (prs.collect(), runs.collect());
+    with_problem(
+        Snapshot {
+            prs,
+            runs,
+            ..snapshot
+        },
+        LEFT_OUT,
+    )
 }
 
-fn without(mut snapshot: Snapshot, kind: Detail) -> Snapshot {
-    match kind {
-        Detail::Patches => {
-            let files = snapshot.prs.iter_mut().flat_map(|pr| &mut pr.files);
-            files.for_each(|file| file.patch.clear());
-        }
-        Detail::Logs => snapshot
-            .runs
-            .iter_mut()
-            .for_each(|run| run.log_excerpt.clear()),
-        Detail::Outputs => snapshot
-            .sessions
-            .iter_mut()
-            .for_each(|session| session.output.clear()),
+/// Without the pull requests and pipelines, so that the stories are still there.
+fn without_github(snapshot: Snapshot) -> Snapshot {
+    if snapshot.prs.is_empty() && snapshot.runs.is_empty() {
+        return snapshot;
     }
-    if !snapshot.problems.iter().any(|line| line == LEFT_OUT) {
-        snapshot.problems.push(LEFT_OUT.to_string());
+    let (prs, runs) = (Vec::new(), Vec::new());
+    with_problem(
+        Snapshot {
+            prs,
+            runs,
+            ..snapshot
+        },
+        NO_GITHUB,
+    )
+}
+
+fn with_problem(snapshot: Snapshot, problem: &str) -> Snapshot {
+    let old = snapshot.problems.into_iter().filter(|old| old != problem);
+    Snapshot {
+        problems: old.chain([problem.into()]).collect(),
+        ..snapshot
     }
-    snapshot
 }
 
 /// Only what never grows. The user can still quit and stop the engine.
@@ -86,16 +116,14 @@ fn bare(snapshot: Snapshot) -> Snapshot {
         sprints: Vec::new(),
         columns: Vec::new(),
         stories: Vec::new(),
+        repos: Vec::new(),
         prs: Vec::new(),
         runs: Vec::new(),
         sessions: Vec::new(),
         pending: Vec::new(),
+        under_way: Vec::new(),
         log: Vec::new(),
         problems: vec![TOO_MUCH.to_string()],
         ..snapshot
     }
-}
-
-fn is_bare(snapshot: &Snapshot) -> bool {
-    snapshot.problems == [TOO_MUCH]
 }

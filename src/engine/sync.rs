@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use jiff::Timestamp;
 use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout};
 
@@ -54,7 +55,7 @@ impl Round {
                 PortError::NoAnswer(_)
                 | PortError::Offline
                 | PortError::Busy { .. }
-                | PortError::Login(_),
+                | PortError::Login { .. },
             ) => Self::Silent,
             Err(_) => Self::Failed,
         }
@@ -77,9 +78,9 @@ impl Sources {
         }
     }
 
-    /// There is another account at Jira, which nobody has asked to wait.
-    pub(super) fn forget_account(&self) {
-        self.jira.forget_pauses();
+    /// There is another account, which nobody has asked to wait.
+    pub(super) fn forget_account(&self, feed: Feed) {
+        self.turns(feed).forget_pauses();
     }
 
     pub(super) fn turns(&self, feed: Feed) -> &Turns {
@@ -259,10 +260,31 @@ impl Engine {
                 return None;
             }
             let github = self.ports().github.clone();
-            let call = fetch(FETCH_LIMIT, "GitHub", async move { github.fetch().await });
-            let answer = turns.follow(call).await;
+            let (login, ask) = {
+                let mut state = self.lock();
+                (
+                    *self.github_logins().borrow(),
+                    state.github.next_ask(Timestamp::now()),
+                )
+            };
+            let asked = ask.clone();
+            let call = fetch(
+                FETCH_LIMIT,
+                "GitHub",
+                async move { github.fetch(&asked).await },
+            );
+            let answer = tokio::select! {
+                // First, for the same reason as with Jira.
+                biased;
+                () = self.until_other_github_login(login) => return Some(Round::Failed),
+                answer = turns.follow(call) => answer,
+            };
             let round = Round::of(&answer);
-            self.take_in(|state| state.take_github(answer));
+            self.take_in(|state| {
+                if *self.github_logins().borrow() == login {
+                    state.take_github(&ask, answer);
+                }
+            });
             Some(round)
         };
         turns.take(by, fetch).await;
@@ -298,11 +320,12 @@ impl Engine {
         self.publish_news(&mut state);
     }
 
-    /// If nothing changed but the age of the data, clients only hear of that.
+    /// If nothing changed but the ages of the data, clients only hear of them.
     pub(super) fn publish_news(&self, state: &mut State) {
-        let is_known = state.snapshot().shows_the_same(&self.updates().borrow());
+        let snapshot = state.snapshot();
+        let is_known = snapshot.shows_the_same(&self.updates().borrow());
         if is_known {
-            self.publish_age(state);
+            self.publish_ages(snapshot.ages());
         } else {
             self.publish(state);
         }

@@ -73,6 +73,7 @@ impl App {
         let view = view.map(|(snapshot, work)| View {
             snapshot,
             work,
+            looks: &self.looks,
             now,
             time_zone: &self.time_zone,
             theme: self.theme,

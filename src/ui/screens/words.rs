@@ -4,7 +4,9 @@ use jiff::Timestamp;
 use ratatui::style::Style;
 use ratatui::text::Span;
 
-use crate::domain::{Pr, Right, RunState, SessionState, Snapshot, Story, StoryKey, Verdict, Wants};
+use crate::domain::{
+    Pr, PrState, Right, RunState, SessionState, Snapshot, Story, StoryKey, Verdict, Wants,
+};
 use crate::ports::no_connection;
 use crate::ui::Cmd;
 use crate::ui::text::clean;
@@ -62,6 +64,11 @@ pub fn count(number: usize, one: &str, many: &str) -> String {
     format!("{number} {word}")
 }
 
+pub fn open_threads(number: u32) -> String {
+    let word = if number == 1 { "thread" } else { "threads" };
+    format!("{number} open {word}")
+}
+
 /// A symbol, a word and a color, so that no state depends on color alone.
 #[derive(Clone, Copy)]
 pub struct Mark {
@@ -82,9 +89,12 @@ pub fn run_mark(state: RunState, theme: Theme) -> Mark {
         RunState::Queued => ("○", theme.dim()),
         RunState::Running => ("●", theme.active()),
         RunState::Passed => ("✓", theme.good()),
-        RunState::Failed => ("✗", theme.danger()),
-        RunState::WaitingForApproval => ("!", theme.warning()),
-        RunState::Cancelled => ("–", theme.dim()),
+        RunState::Failed | RunState::TimedOut | RunState::StartupFailure => ("✗", theme.danger()),
+        RunState::WaitingForApproval | RunState::ActionRequired => ("!", theme.warning()),
+        RunState::Cancelled | RunState::Skipped | RunState::Neutral | RunState::Stale => {
+            ("–", theme.dim())
+        }
+        RunState::Other => ("?", theme.warning()),
     };
     Mark {
         symbol,
@@ -101,6 +111,13 @@ pub fn run_word(state: RunState) -> &'static str {
         RunState::Failed => "failed",
         RunState::WaitingForApproval => "waiting for approval",
         RunState::Cancelled => "cancelled",
+        RunState::Skipped => "skipped",
+        RunState::TimedOut => "timed out",
+        RunState::ActionRequired => "needs you on GitHub",
+        RunState::StartupFailure => "could not start",
+        RunState::Neutral => "neutral",
+        RunState::Stale => "never ended",
+        RunState::Other => "unknown",
     }
 }
 
@@ -130,6 +147,8 @@ pub fn verdict_mark(verdict: Verdict, theme: Theme) -> Mark {
         Verdict::Waiting => ("●", "waiting", theme.warning()),
         Verdict::Approved => ("✓", "approved", theme.good()),
         Verdict::ChangesRequested => ("✗", "wants changes", theme.danger()),
+        Verdict::Commented => ("○", "commented", theme.dim()),
+        Verdict::Dismissed => ("–", "dismissed", theme.dim()),
     };
     Mark {
         symbol,
@@ -139,10 +158,11 @@ pub fn verdict_mark(verdict: Verdict, theme: Theme) -> Mark {
 }
 
 pub fn pr_state(pr: &Pr) -> &'static str {
-    match (pr.merged, pr.draft) {
-        (true, _) => "merged",
-        (false, true) => "draft",
-        (false, false) => "open",
+    match (pr.state, pr.draft) {
+        (PrState::Merged(_), _) => "merged",
+        (PrState::Closed(_), _) => "closed",
+        (PrState::Open, true) => "draft",
+        (PrState::Open, false) => "open",
     }
 }
 

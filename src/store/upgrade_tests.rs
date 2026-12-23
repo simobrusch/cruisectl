@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use super::tests::{entry, mode, open_version_one, stories, story, version_one};
 use super::*;
+use crate::domain::{Answered, RemarkId, samples};
 
 /// Another migration, as a later version might add it.
 const NEXT: &str = "CREATE TABLE extra (id INTEGER)";
@@ -44,6 +45,41 @@ fn version_two_empties_the_cache_but_not_the_log() {
 
     assert!(stories(&store).is_empty());
     assert_eq!(store.recent_log(5).expect("log").items, [entry("moved")]);
+}
+
+/// Nobody else has them, so nothing could bring them back.
+#[test]
+fn links_and_drafts_survive_the_migration() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("data.db");
+    let link = PrLink {
+        pr: samples::pr_id(),
+        story: None,
+    };
+    let answer = RemarkAnswer {
+        pr: samples::pr_id(),
+        remark: RemarkId("IC_1".into()),
+        answer: Answered::Seen,
+        at: samples::at(5),
+    };
+    let draft = samples::review_draft();
+    let mut store = Store::open(&path).expect("open");
+    store.replace(&[story("PAY-1")]).expect("stories");
+    store.save_link(&link).expect("link");
+    store.save_answer(&answer).expect("answer");
+    store.save_draft(&draft).expect("draft");
+    // A logout is about Jira.
+    store.forget_board(Copies::Delete).expect("forget");
+    store.replace(&[story("PAY-1")]).expect("stories");
+    drop(store);
+
+    let next = [MIGRATIONS, &["DELETE FROM cache WHERE kind <> 'account'"]].concat();
+    let store = Store::open_with(&path, &next).expect("upgrade");
+
+    assert_eq!(stories(&store), []);
+    assert_eq!(store.links().expect("links").items, [link]);
+    assert_eq!(store.answers().expect("answers").items, [answer]);
+    assert_eq!(store.drafts().expect("drafts").items, [draft]);
 }
 
 #[test]

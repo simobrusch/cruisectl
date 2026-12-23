@@ -8,10 +8,10 @@ use ratatui::buffer::Buffer;
 
 use crate::demo;
 use crate::domain::{
-    Action, BoardKind, Comment, IssueId, Person, Pr, Readiness, Snapshot, Sprint, Story, StoryKey,
-    samples,
+    Action, BoardKind, IssueId, Person, Pr, Readiness, RemarkHead, RemarkId, RemarkKind, Snapshot,
+    Sprint, Story, StoryKey, samples,
 };
-use crate::ports::Ask;
+use crate::ports::{Ask, GitHubAsk};
 use crate::protocol::{ActionOutcome, PROTOCOL, ToEngine, ToUi};
 use crate::ui::ScreenId;
 use crate::ui::app::{App, Effect};
@@ -38,13 +38,16 @@ pub fn demo_sprint() -> Snapshot {
     let ports = demo::ports(now());
     let jira = wait(ports.jira.fetch(&Ask::everything())).expect("demo Jira answers");
     let jira = jira.data.expect("data");
-    let github = wait(ports.github.fetch()).expect("demo GitHub answers");
+    let github = wait(ports.github.fetch(&GitHubAsk::default()));
+    let github = github.expect("demo GitHub answers").data.expect("data");
     Snapshot {
         me: jira.me,
         board: jira.board,
         sprints: jira.sprints,
         columns: jira.columns,
         stories: jira.stories,
+        github_me: github.me,
+        repos: github.repos,
         prs: github.prs,
         runs: github.runs,
         sessions: wait(ports.agents.sessions()).expect("demo agents answer"),
@@ -64,19 +67,20 @@ pub fn alarming_sprint(name: &str, commenter: &str) -> Snapshot {
         ..story
     });
     let prs = demo.prs.iter().cloned().map(|pr| {
-        let comments = if pr.id.number == 90 {
-            vec![Comment {
+        let remarks = if pr.id.number == 90 {
+            Some(vec![RemarkHead {
+                id: RemarkId("IC_1".into()),
                 author: person(commenter),
                 from_ai: false,
+                kind: RemarkKind::Thread,
                 at: now(),
-                text: "Please look at this.".into(),
                 place: None,
-                resolved: false,
-            }]
+                open: true,
+            }])
         } else {
-            pr.comments.clone()
+            pr.remarks.clone()
         };
-        Pr { comments, ..pr }
+        Pr { remarks, ..pr }
     });
     Snapshot {
         prs: prs.collect(),
@@ -98,12 +102,15 @@ pub fn nothing() -> Snapshot {
         unsaved: Vec::new(),
         elsewhere: 0,
         denied: Vec::new(),
+        github_me: None,
+        repos: Vec::new(),
         prs: Vec::new(),
         runs: Vec::new(),
         sessions: Vec::new(),
         shells: Vec::new(),
         pending: Vec::new(),
         putting_back: Vec::new(),
+        under_way: Vec::new(),
         log: Vec::new(),
         synced_at: None,
         problems: Vec::new(),

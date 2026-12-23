@@ -5,7 +5,9 @@ use rusqlite::{Connection, ErrorCode, OptionalExtension, Rows, types::ValueRef};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::{Store, StoreError};
-use crate::domain::{BoardKind, Column, JiraAccount, Person, Pr, Run, Session, Sprint, Story};
+use crate::domain::{
+    BoardKind, Column, JiraAccount, Person, Pr, Repo, Run, Session, Sprint, Story,
+};
 
 /// A type that can be saved in the cache.
 ///
@@ -35,6 +37,14 @@ macro_rules! cached {
 }
 
 cached!(Story, "story", id, ["saved story", "saved stories"]);
+cached!(Repo, "repo", id, ["saved repo", "saved repos"]);
+// The user, whom Jira knows by another ID.
+cached!(
+    Person,
+    "github_me",
+    id,
+    ["saved GitHub account", "saved GitHub accounts"]
+);
 cached!(Pr, "pr", id, ["saved pull request", "saved pull requests"]);
 cached!(
     Run,

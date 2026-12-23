@@ -6,7 +6,7 @@ expression: ui.text()
  My work  Board                                                  synced 20s ago
  Esc Back   / Search   : Type a command   ? All keys
 ────────────────────────────────────────────────────────────────────────────────
- Deploy production  billing-api  v2.14.0                 ! waiting for approval
+ Deploy production  shop/billing-api  v2.14.0            ! waiting for approval
  6 Checks
 
 ▌! Deploy production   waiting for approval   25m

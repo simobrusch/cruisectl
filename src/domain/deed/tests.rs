@@ -1,0 +1,173 @@
+use super::*;
+use crate::domain::fixtures::{pr, run, snapshot};
+use crate::domain::samples::deeds;
+use crate::domain::{Cleanliness, Gap, Pr, Run, RunState, Snapshot};
+
+/// The snapshot knows the pull request and the run of all the sample deeds.
+fn known(change: impl FnOnce(Pr) -> Pr) -> Snapshot {
+    let deed_pr = crate::domain::samples::pr();
+    let deed_run = crate::domain::samples::run();
+    Snapshot {
+        prs: vec![change(Pr {
+            title: "Add card form".into(),
+            head: Sha("a1b2c3d4e5".into()),
+            base: "main".into(),
+            id: deed_pr.id.clone(),
+            ..pr(1)
+        })],
+        runs: vec![Run {
+            id: deed_run.id,
+            repo: deed_run.repo,
+            workflow: "deploy".into(),
+            branch: "main".into(),
+            ..run(1, RunState::Failed)
+        }],
+        ..snapshot()
+    }
+}
+
+fn merge(head: &str) -> Deed {
+    Deed::Merge {
+        pr: crate::domain::samples::pr_id(),
+        head: Sha(head.into()),
+        method: MergeMethod::Squash,
+        title: String::new(),
+        body: String::new(),
+    }
+}
+
+fn text(deed: &Deed, s: &Snapshot) -> String {
+    match question(deed, s) {
+        Some(Ask::Yes(text) | Ask::Word { question: text, .. }) => text,
+        None => String::new(),
+    }
+}
+
+/// Also reviewing, deploying, and all else that is a judgment about a commit.
+#[test]
+fn merging_always_names_a_head() {
+    for deed in deeds() {
+        let is_about_a_commit = matches!(
+            deed,
+            Deed::Merge { .. }
+                | Deed::Review { .. }
+                | Deed::Deploy { .. }
+                | Deed::SetDraft { .. }
+                | Deed::AskReviewers { .. }
+                | Deed::AskCopilot { .. }
+        );
+        assert_eq!(deed.head().is_some(), is_about_a_commit, "{deed:?}");
+        let is_only_a_draft = matches!(deed, Deed::SetDraft { draft: true, .. });
+        if let Some(head) = deed.head().filter(|_| !is_only_a_draft) {
+            let text = text(&deed, &known(|pr| pr));
+            assert!(text.contains(&head.0), "{text}");
+        }
+    }
+}
+
+#[test]
+fn every_deed_that_others_see_asks_first() {
+    for s in [snapshot(), known(|pr| pr)] {
+        for deed in deeds() {
+            let is_local = matches!(
+                deed,
+                Deed::Link { .. } | Deed::ForgetLink { .. } | Deed::Answer { .. }
+            );
+            let ask = question(&deed, &s);
+            assert_eq!(ask.is_none(), is_local, "{deed:?}");
+            let is_met = |consent| ask.as_ref().is_none_or(|ask| ask.is_met_by(&consent));
+            assert_eq!(is_met(Consent::None), is_local, "{deed:?}");
+        }
+    }
+}
+
+#[test]
+fn a_deployment_needs_the_typed_name() {
+    let deed = |approve| Deed::Deploy {
+        repo: crate::domain::samples::run().repo,
+        run: 7,
+        attempt: 1,
+        head: Sha("a1b2c3d4e5".into()),
+        environments: vec![(5, "production".into())],
+        approve,
+        comment: String::new(),
+    };
+    let s = known(|pr| pr);
+
+    let ask = question(&deed(true), &s).expect("a question");
+    let question_text = "Let deploy on main at a1b2c3d go to production? Type production to go on.";
+    let expected = Ask::Word {
+        question: question_text.into(),
+        word: "production".into(),
+    };
+    assert_eq!(ask, expected);
+    assert!(!ask.is_met_by(&Consent::Yes));
+    assert!(!ask.is_met_by(&Consent::Typed("Production".into())));
+    assert!(!ask.is_met_by(&Consent::Typed(String::new())));
+    assert!(ask.is_met_by(&Consent::Typed(" production ".into())));
+
+    let ask = question(&deed(false), &s).expect("a question");
+    assert!(ask.is_met_by(&Consent::Yes));
+    assert!(!ask.is_met_by(&Consent::Typed("production".into())));
+}
+
+#[test]
+fn an_empty_name_never_counts_as_typed() {
+    let nothing = Ask::Word {
+        question: "Go to nowhere?".into(),
+        word: String::new(),
+    };
+
+    assert!(!nothing.is_met_by(&Consent::Typed(String::new())));
+}
+
+#[test]
+fn a_merge_says_what_speaks_against_it() {
+    let head = "a1b2c3d4e5";
+    let with = |clean| known(|pr| Pr { clean, ..pr });
+    let clean = |sha: &str| Cleanliness::Clean(Sha(sha.into()));
+    let start = "Merge shop/pay#12 \"Add card form\" at a1b2c3d into main as one commit?";
+    for (clean, doubt) in [
+        (clean(head), ""),
+        (clean("0ld"), " Nobody knows whether it is clean."),
+        (
+            Cleanliness::Unknown(vec![Gap::NoCheckRan]),
+            " Nobody knows whether it is clean.",
+        ),
+        (
+            Cleanliness::NotClean {
+                flaws: Vec::new(),
+                gaps: Vec::new(),
+            },
+            " It isn't clean.",
+        ),
+    ] {
+        assert_eq!(text(&merge(head), &with(clean)), format!("{start}{doubt}"));
+    }
+
+    let older = text(&merge("0ld"), &with(clean(head)));
+    assert!(older.ends_with(" It has newer commits."), "{older}");
+    // Nothing is known about it.
+    let unknown = text(&merge(head), &snapshot());
+    let start = "Merge shop/pay#12 at a1b2c3d as one commit?";
+    assert_eq!(
+        unknown,
+        format!("{start} Nobody knows whether it is clean.")
+    );
+}
+
+/// The numbers of runs are only unique in a repo as far as we know.
+#[test]
+fn a_question_never_names_the_run_of_another_repo() {
+    let deed = |repo: &str| Deed::Cancel {
+        repo: repo.into(),
+        run: 7,
+        attempt: 1,
+    };
+    let s = known(|pr| pr);
+    let ours = crate::domain::samples::run().repo;
+
+    assert_eq!(text(&deed(&ours), &s), "Cancel deploy on main?");
+    let other = text(&deed("shop/other"), &s);
+    assert_eq!(other, "Cancel run 7 of shop/other?");
+}

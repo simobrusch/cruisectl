@@ -1,7 +1,9 @@
 //! Talks over pipes in memory, with a clock that only moves when all wait.
 
+mod deeds;
 mod details;
 mod login;
+mod look;
 mod new_stories;
 mod pace;
 mod slow_disk;
@@ -24,12 +26,15 @@ use uuid::Uuid;
 
 use super::connection::{ConnectionError, OPEN_ACTIONS};
 use super::*;
+use crate::cli::Service;
 use crate::demo;
 use crate::domain::samples::status;
-use crate::domain::{Action, SessionState, Snapshot, Status, StoryDetails, StoryForm, StoryKey};
+use crate::domain::{
+    Action, Content, SessionState, Snapshot, Status, StoryDetails, StoryForm, StoryKey, Subject,
+};
 use crate::ports::{
-    Ask, Fetched, GitHub, GitHubData, Jira, PortError, Ports, RankMove, Refusal, SprintMove,
-    StatusMove, Unplanned,
+    Ask, Fetched, GitHub, GitHubAsk, GitHubFetched, Jira, PortError, Ports, RankMove, Refusal,
+    SprintMove, StatusMove, Unplanned,
 };
 use crate::protocol::{ActionOutcome, PROTOCOL, ToEngine, ToUi, read_frame, write_frame};
 use crate::store::{Program, SavedSession, Store};
@@ -50,8 +55,13 @@ struct Watched {
     /// How long every fetch takes.
     takes: Mutex<Duration>,
     github_fetches: AtomicUsize,
+    /// The last question for all that GitHub has.
+    github_ask: Mutex<GitHubAsk>,
     /// What GitHub says instead of an answer.
     github_error: Mutex<Option<PortError>>,
+    /// No fetch of GitHub is answered any more.
+    github_hangs: AtomicBool,
+    github_logins: AtomicUsize,
     moves: Semaphore,
     logins: AtomicUsize,
     tries: AtomicUsize,
@@ -60,8 +70,15 @@ struct Watched {
     stories: Semaphore,
     /// What Jira says instead of a whole story.
     story_error: Mutex<Option<PortError>>,
+    forms: AtomicUsize,
+    /// What Jira says instead of the form of a new story.
+    form_error: Mutex<Option<PortError>>,
     /// Told instead of the real story.
     large: Mutex<Option<StoryDetails>>,
+    /// Each question about GitHub takes one.
+    looks: Semaphore,
+    /// Told instead of what GitHub has.
+    large_look: Mutex<Option<Content>>,
 }
 
 #[async_trait]
@@ -108,6 +125,10 @@ impl Jira for Watched {
         project: Option<&str>,
         kind: Option<&str>,
     ) -> Result<StoryForm, PortError> {
+        self.forms.fetch_add(1, Ordering::SeqCst);
+        if let Some(error) = self.form_error.lock().expect("lock").clone() {
+            return Err(error);
+        }
         self.demo.jira.form(project, kind).await
     }
 
@@ -126,12 +147,38 @@ impl Jira for Watched {
 
 #[async_trait]
 impl GitHub for Watched {
-    async fn fetch(&self) -> Result<GitHubData, PortError> {
+    async fn fetch(&self, ask: &GitHubAsk) -> Result<GitHubFetched, PortError> {
         self.github_fetches.fetch_add(1, Ordering::SeqCst);
+        self.github_ask.lock().expect("lock").clone_from(ask);
+        if self.github_hangs.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         if let Some(error) = self.github_error.lock().expect("lock").clone() {
             return Err(error);
         }
-        self.demo.github.fetch().await
+        self.demo.github.fetch(ask).await
+    }
+
+    async fn look(&self, at: &Subject) -> Result<Content, PortError> {
+        self.looks.acquire().await.expect("open").forget();
+        if let Some(error) = self.github_error.lock().expect("lock").clone() {
+            return Err(error);
+        }
+        let large = self.large_look.lock().expect("lock").clone();
+        match large {
+            Some(large) => Ok(large),
+            None => self.demo.github.look(at).await,
+        }
+    }
+
+    fn login_changed(&self) {
+        self.github_logins.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+impl Watched {
+    fn github_asked(&self) -> GitHubAsk {
+        self.github_ask.lock().expect("lock").clone()
     }
 }
 
@@ -156,14 +203,21 @@ impl Setup {
             error: Mutex::default(),
             takes: Mutex::default(),
             github_fetches: AtomicUsize::new(0),
+            github_ask: Mutex::default(),
             github_error: Mutex::default(),
+            github_hangs: AtomicBool::new(false),
+            github_logins: AtomicUsize::new(0),
             moves: Semaphore::new(0),
             logins: AtomicUsize::new(0),
             tries: AtomicUsize::new(0),
             story_asks: AtomicUsize::new(0),
             stories: Semaphore::new(0),
             story_error: Mutex::default(),
+            forms: AtomicUsize::new(0),
+            form_error: Mutex::default(),
             large: Mutex::default(),
+            looks: Semaphore::new(0),
+            large_look: Mutex::default(),
         });
         let ports = Ports {
             jira: jira.clone(),
@@ -202,6 +256,10 @@ impl Setup {
         let welcome = read(&mut client).await;
         assert!(matches!(welcome, Some(ToUi::Welcome { busy: 0, .. })));
         (client, served)
+    }
+
+    fn now(&self) -> Arc<Snapshot> {
+        self.server.engine.subscribe().borrow().clone()
     }
 
     fn fetches(&self) -> usize {
@@ -415,7 +473,7 @@ async fn a_new_login_is_used_at_once() {
         (count(&setup.jira.logins), count(&setup.jira.tries))
     };
 
-    send(&mut client, ToEngine::LoginChanged).await;
+    send(&mut client, ToEngine::LoginChanged(Service::Jira)).await;
     sleep(Duration::from_secs(3)).await;
     assert_eq!((setup.fetches(), counts()), (before + 1, (1, 0)));
 

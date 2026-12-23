@@ -11,6 +11,8 @@ fn judged(verdict: Verdict) -> Pr {
             verdict,
             ..review(lena(), 3)
         }],
+        merge: MergeState::Ready,
+        clean: Cleanliness::Clean(Sha("c01".into())),
         ..pr(1)
     }
 }
@@ -68,7 +70,7 @@ fn a_colleagues_pr_on_my_story_is_not_mine_to_follow() {
 #[test]
 fn a_merged_pr_of_a_colleague_counts_for_my_story() {
     let merged = Pr {
-        merged: true,
+        state: PrState::Merged(at(9)),
         ..by_jonas(judged(Verdict::Approved))
     };
 
@@ -223,7 +225,7 @@ fn an_agent_on_a_colleagues_story_covers_my_judged_pr() {
 #[test]
 fn a_comment_or_review_still_shows_next_to_that_agent() {
     let commented = Pr {
-        comments: vec![comment(lena(), 7)],
+        remarks: Some(vec![remark(lena(), 7)]),
         ..judged(Verdict::Approved)
     };
     let to_review = by_jonas(Pr {
@@ -331,10 +333,14 @@ fn waiting_and_agents_working_are_oldest_first() {
 
 #[test]
 fn a_session_of_an_unknown_story_prefers_my_pr_then_an_unmerged_one() {
-    let of = |number, author, merged, updated| Pr {
+    let of = |number, author, is_merged, updated| Pr {
         story: Some(key("PAY-1")),
         author,
-        merged,
+        state: if is_merged {
+            PrState::Merged(at(9))
+        } else {
+            PrState::Open
+        },
         updated: at(updated),
         ..pr(number)
     };

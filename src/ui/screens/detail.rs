@@ -10,6 +10,7 @@ pub(super) mod doc;
 mod facts;
 mod flow;
 pub(super) mod frame;
+mod look;
 mod mouse;
 mod overview;
 pub(super) mod pager;
@@ -31,8 +32,9 @@ use std::rc::Rc;
 
 use jiff::Timestamp;
 
+use super::looks::Looks;
 use super::{View, words};
-use crate::domain::{ItemRef, Pr, PrId, Snapshot, StoryDetails, StoryKey, Unread};
+use crate::domain::{self, ItemRef, Pr, PrId, Snapshot, StoryDetails, StoryKey, Unread};
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
 use crate::ui::text::clean;
@@ -72,6 +74,8 @@ pub struct Detail {
     drawn: Cell<Context>,
     /// The whole story of the item, if it has one.
     reading: Option<Reading>,
+    /// What the tabs show from GitHub.
+    looks: Looks,
     /// The rows for the present data.
     prepared: Prepared,
     /// That data, without the whole story.
@@ -96,6 +100,7 @@ impl Detail {
                 theme: Theme::default(),
             }),
             reading: None,
+            looks: Looks::default(),
             prepared: Prepared::default(),
             facts: None,
         };
@@ -121,6 +126,7 @@ impl Detail {
         if let Some(reading) = self.reading.as_mut().filter(|reading| reading.is_waiting()) {
             reading.forget_question();
         }
+        self.looks.forget_question();
     }
 
     /// The item, the open tab and the pull request that is shown.
@@ -361,7 +367,11 @@ impl Detail {
     fn prepared_text(&self, subject: &Subject, context: &Context) -> Rc<Doc> {
         let times = match self.tab {
             // These can be long, so they are kept as long as they look the same.
-            Tab::Changes => Vec::new(),
+            Tab::Changes => {
+                let at = self.pr.clone().map(domain::Subject::Changes);
+                let state = at.and_then(|at| self.looks.state(&at, context.now, context.theme));
+                state.map(|(text, _)| text).into_iter().collect()
+            }
             Tab::Story => story::times(subject.story, self.details(), context.now),
             Tab::Agent => {
                 let sessions = subject.sessions.iter();
@@ -395,13 +405,13 @@ impl Detail {
                 }
             }
             (Tab::Agent, _) => agent::draw(&mut doc, &subject.sessions, context),
-            (Tab::Changes, Some(pr)) => changes::draw(&mut doc, pr),
-            (Tab::Review, Some(pr)) => review::draw(&mut doc, pr, context),
+            (Tab::Changes, Some(pr)) => changes::draw(&mut doc, pr, &self.looks, context),
+            (Tab::Review, Some(pr)) => review::draw(&mut doc, pr, &self.looks, context),
             (Tab::Checks, Some(pr)) => {
-                checks::draw(&mut doc, subject.runs_of(pr), context);
+                checks::draw(&mut doc, subject.runs_of(pr), &self.looks, context);
             }
             (_, None) => match subject.run {
-                Some(run) => checks::draw_run(&mut doc, run, context),
+                Some(run) => checks::draw_run(&mut doc, run, Some(&self.looks), context),
                 None => doc.note("No pull request yet."),
             },
         }

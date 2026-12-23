@@ -47,6 +47,7 @@ pub fn snapshot() -> Snapshot {
         revision: 1,
         demo: true,
         me: alex(),
+        github_me: None,
         board: BoardKind::Sprints,
         sprints: Vec::new(),
         columns: columns(&["To Do", "In Progress", "Done"]),
@@ -54,12 +55,14 @@ pub fn snapshot() -> Snapshot {
         unsaved: Vec::new(),
         elsewhere: 0,
         denied: Vec::new(),
+        repos: Vec::new(),
         prs: Vec::new(),
         runs: Vec::new(),
         sessions: Vec::new(),
         shells: Vec::new(),
         pending: Vec::new(),
         putting_back: Vec::new(),
+        under_way: Vec::new(),
         log: Vec::new(),
         synced_at: None,
         problems: Vec::new(),
@@ -95,28 +98,52 @@ pub fn started(name: &str) -> Story {
     }
 }
 
-/// An open pull request of Alex without reviewers or comments.
+/// An open pull request of Alex that nothing is known about but its names.
 pub fn pr(number: u32) -> Pr {
     Pr {
         id: pr_id(number),
+        url: format!("https://github.com/shop/pay/pull/{number}"),
         story: None,
+        link: Link::None,
+        also: Vec::new(),
         title: "Add card form".into(),
         branch: format!("feat/card-{number}"),
+        head: Sha(format!("c0{number}")),
+        base: "main".into(),
         author: alex(),
         draft: false,
-        merged: false,
+        state: PrState::Open,
         reviewers: Vec::new(),
-        comments: Vec::new(),
-        files: Vec::new(),
+        checks: Vec::new(),
+        clean: Cleanliness::Unknown(vec![Gap::NotReadYet]),
+        merge: MergeState::Unknown(vec![Gap::NotReadYet]),
+        remarks: None,
+        open_threads: None,
         updated: at(1),
+    }
+}
+
+/// An open remark of a person.
+pub fn remark(author: Person, second: i64) -> RemarkHead {
+    RemarkHead {
+        id: RemarkId(format!("{} {second}", author.id)),
+        author,
+        from_ai: false,
+        kind: RemarkKind::Thread,
+        at: at(second),
+        place: None,
+        open: true,
     }
 }
 
 pub fn review(person: Person, asked: i64) -> Review {
     Review {
         person,
+        is_team: false,
         verdict: Verdict::Waiting,
-        asked: at(asked),
+        asked: Some(at(asked)),
+        commit: None,
+        ai: None,
     }
 }
 
@@ -134,14 +161,17 @@ pub fn comment(author: Person, second: i64) -> Comment {
 pub fn run(id: u64, state: RunState) -> Run {
     Run {
         id,
+        attempt: 1,
         repo: "shop/pay".into(),
         workflow: "deploy".into(),
         branch: "main".into(),
+        head: Sha("c0".into()),
+        event: "push".into(),
+        url: format!("https://github.com/shop/pay/actions/runs/{id}"),
         pr: None,
         state,
-        jobs: Vec::new(),
+        jobs: None,
         at: at(1),
-        log_excerpt: String::new(),
     }
 }
 

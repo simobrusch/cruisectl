@@ -24,7 +24,7 @@ use crate::domain::{Actor, LogEntry, Stage};
 const MAX_LINES: usize = 100;
 /// How long an action waits for its entry. A locked database fails earlier, but
 /// a disk can also hang.
-const NOTE_LIMIT: Duration = Duration::from_secs(15);
+pub(super) const NOTE_LIMIT: Duration = Duration::from_secs(15);
 
 #[derive(Default)]
 pub struct ActionLog {

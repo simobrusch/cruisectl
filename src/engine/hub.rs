@@ -1,0 +1,255 @@
+//! What GitHub has, as far as anybody knows: the last answer, and older data for
+//! what it lacks.
+
+mod names;
+
+use std::collections::{HashMap, HashSet};
+use std::mem;
+
+use jiff::{SignedDuration, Timestamp};
+use uuid::Uuid;
+
+use self::names::{Names, may_go_on, name};
+use super::parts::once;
+use crate::domain::{
+    Answered, Content, ItemRef, Pr, PrId, RemarkId, Repo, RepoRight, Run, Subject,
+};
+use crate::ports::{GitHubAsk, GitHubData, GitHubFetched, GitHubItem, GitHubPart, PortError};
+
+/// How long a merged or closed pull request stays, and a run that is over and may
+/// just be too old for the list.
+const KEPT: SignedDuration = SignedDuration::from_hours(14 * 24);
+const NO_DATA: &str = "GitHub sent no data. Sync again.";
+
+#[derive(Default)]
+pub struct Hub {
+    /// As GitHub told it, without the user's answers.
+    pub data: GitHubData,
+    /// Who is logged in, as far as an answer has told since the last login. A
+    /// saved name may be of an older one.
+    pub me_now: Option<String>,
+    /// Whether the last answer was taken, so that "nothing changed" is about it.
+    has_answer: bool,
+    /// What to ask for by name.
+    names: Names,
+    /// What each client has in front of it, the newest last.
+    clients: Vec<(Uuid, Option<ItemRef>)>,
+    /// What the user said to remarks, which GitHub doesn't know.
+    answers: HashMap<(PrId, RemarkId), Answered>,
+}
+
+impl Hub {
+    pub fn of_saved(data: GitHubData) -> Self {
+        Self {
+            data,
+            ..Self::default()
+        }
+    }
+
+    /// The client is there, and shows this.
+    pub fn show(&mut self, client: Uuid, item: Option<ItemRef>) {
+        self.forget_client(client);
+        self.clients.push((client, item));
+    }
+
+    pub fn forget_client(&mut self, client: Uuid) {
+        self.clients.retain(|(known, _)| *known != client);
+    }
+
+    /// Nobody knows any more who is logged in, so the next fetch asks for all.
+    pub fn login_changed(&mut self) {
+        self.me_now = None;
+        self.has_answer = false;
+    }
+
+    /// The user logged out. What they said here themselves stays.
+    pub fn empty(&mut self) {
+        self.login_changed();
+        self.data = GitHubData::default();
+        self.names = Names::default();
+    }
+
+    /// What the next fetch has to ask for. Until its answer is taken, it counts
+    /// as lost.
+    pub fn next_ask(&mut self, now: Timestamp) -> GitHubAsk {
+        let (changed, runs) = self.names.next(now);
+        let mut items = self.clients.iter().rev().map(|(_, item)| item);
+        GitHubAsk {
+            watched: !self.clients.is_empty(),
+            on_screen: items.find_map(Option::clone),
+            changed,
+            runs,
+            whole: !mem::replace(&mut self.has_answer, false),
+        }
+    }
+
+    /// Takes the answer to this question, and returns what went wrong.
+    pub fn take(
+        &mut self,
+        ask: &GitHubAsk,
+        fetched: GitHubFetched,
+        now: Timestamp,
+    ) -> Result<Vec<String>, PortError> {
+        match &fetched.data {
+            Some(data) => {
+                let me = data.me.as_ref().map(|me| me.id.clone());
+                let old = mem::take(&mut self.data);
+                let old = if is_of_other_person(&old, data) {
+                    GitHubData::default()
+                } else {
+                    old
+                };
+                self.data = whole(&fetched, data, old, now);
+                self.names.take(&fetched, data, &self.data, now);
+                self.me_now = me.or(self.me_now.take());
+            }
+            None if ask.whole => return Err(PortError::Other(NO_DATA.into())),
+            None => self.unchanged(ask, &fetched.gone, now),
+        }
+        self.has_answer = true;
+        Ok(fetched.problems)
+    }
+
+    /// Nothing is new but that these are gone.
+    fn unchanged(&mut self, ask: &GitHubAsk, gone: &[GitHubItem], now: Timestamp) {
+        let prs = ask.changed.iter().cloned().map(GitHubItem::Pr);
+        let runs = ask.runs.iter().cloned().map(GitHubItem::Run);
+        self.names.unchanged(prs.chain(runs), now);
+        self.names.forget(gone);
+        let is_gone = |item: GitHubItem| gone.contains(&item);
+        self.data
+            .prs
+            .retain(|pr| !is_gone(GitHubItem::Pr(pr.id.clone())));
+        self.data
+            .runs
+            .retain(|run| !is_gone(GitHubItem::Run(name(run))));
+    }
+
+    pub fn load_answers(&mut self, answers: impl IntoIterator<Item = (PrId, RemarkId, Answered)>) {
+        let answers = answers.into_iter();
+        self.answers
+            .extend(answers.map(|(pr, remark, answer)| ((pr, remark), answer)));
+    }
+
+    /// Whether a person wrote this remark, as far as anybody knows.
+    pub fn is_of_person(&self, pr: &PrId, remark: &RemarkId) -> bool {
+        let mut prs = self.data.prs.iter();
+        let remarks = prs.find(|known| known.id == *pr);
+        let mut remarks = remarks
+            .and_then(|pr| pr.remarks.as_ref())
+            .into_iter()
+            .flatten();
+        remarks.any(|known| known.id == *remark && !known.from_ai)
+    }
+
+    fn answer_to<'a>(&'a self, pr: &PrId) -> impl Fn(&RemarkId) -> Option<&'a Answered> {
+        let pr = pr.clone();
+        move |remark| self.answers.get(&(pr.clone(), remark.clone()))
+    }
+
+    /// The pull requests with what the user said to the remarks of an AI.
+    pub fn shown_prs(&self) -> Vec<Pr> {
+        let shown = |pr: &Pr| pr.clone().with_answers(self.answer_to(&pr.id));
+        self.data.prs.iter().map(shown).collect()
+    }
+
+    /// The same for something that somebody looks at.
+    pub fn with_answers(&self, at: &Subject, content: Content) -> Content {
+        let (Subject::Talk(id) | Subject::MergePlan(id)) = at else {
+            return content;
+        };
+        let Some(pr) = self.data.prs.iter().find(|pr| pr.id == *id) else {
+            return content;
+        };
+        match content {
+            Content::Talk(talk) => Content::Talk(talk.with_answers(&pr.head, self.answer_to(id))),
+            Content::MergePlan(mut plan) => {
+                let remarks = pr.remarks.as_deref().unwrap_or_default();
+                plan.clean = plan
+                    .clean
+                    .with_answers(&plan.head, remarks, self.answer_to(id));
+                Content::MergePlan(plan)
+            }
+            other => other,
+        }
+    }
+}
+
+fn is_of_other_person(old: &GitHubData, new: &GitHubData) -> bool {
+    let ids = old.me.as_ref().zip(new.me.as_ref());
+    ids.is_some_and(|(old, new)| old.id != new.id)
+}
+
+/// The new data with the old one for all that is missing.
+fn whole(fetched: &GitHubFetched, new: &GitHubData, old: GitHubData, now: Timestamp) -> GitHubData {
+    let lacks = |part: GitHubPart| fetched.missing.contains(&part);
+    let is_gone = |item: GitHubItem| fetched.gone.contains(&item);
+    let is_missing =
+        |id: &str| lacks(GitHubPart::Prs(id.into())) || lacks(GitHubPart::Runs(id.into()));
+
+    let of_old = |repo: Repo| {
+        let known = old.repos.iter().find(|known| known.id == repo.id);
+        match known.filter(|_| is_missing(&repo.id)) {
+            Some(known) => with_old(repo, known),
+            None => repo,
+        }
+    };
+    let read: HashSet<&str> = new.repos.iter().map(|repo| repo.id.as_str()).collect();
+    let kept = old.repos.iter();
+    let kept = kept.filter(|repo| !read.contains(repo.id.as_str()) && is_missing(&repo.id));
+    let repos = once(new.repos.clone()).into_iter().map(of_old);
+    let repos: Vec<Repo> = repos.chain(kept.cloned()).collect();
+    let is_watched = |id: &str| repos.iter().any(|repo| repo.id == id);
+
+    let runs = kept_runs(fetched, new, old.runs, now);
+    let runs = runs.into_iter();
+    let runs = runs.filter(|run| is_watched(&run.repo) && !is_gone(GitHubItem::Run(name(run))));
+    let runs = once(new.runs.clone()).into_iter().chain(runs).collect();
+
+    let read: HashSet<&PrId> = new.prs.iter().map(|pr| &pr.id).collect();
+    let is_kept = |pr: &Pr| {
+        !read.contains(&pr.id) && is_watched(&pr.id.repo) && !is_gone(GitHubItem::Pr(pr.id.clone()))
+    };
+    let kept = old.prs.into_iter().filter(is_kept);
+    let is_recent = |pr: &Pr| {
+        let ended = pr.state.ended();
+        ended.is_none_or(|at| now.duration_since(at) < KEPT)
+    };
+    let prs = once(new.prs.clone()).into_iter().chain(kept);
+    GitHubData {
+        me: new.me.clone().or(old.me),
+        prs: prs.filter(is_recent).collect(),
+        repos,
+        runs,
+    }
+}
+
+/// A repo of which a part is missing, with what was known about it. Its age is
+/// that of the oldest part.
+fn with_old(new: Repo, old: &Repo) -> Repo {
+    Repo {
+        default_branch: new.default_branch.or_else(|| old.default_branch.clone()),
+        right: match new.right {
+            RepoRight::Unknown => old.right,
+            known => known,
+        },
+        synced_at: old.synced_at,
+        ..new
+    }
+}
+
+/// The old runs that the new list lacks for a reason that says nothing about them.
+/// A cut list doesn't say where it ends: other runs than its own can be in the data.
+fn kept_runs(fetched: &GitHubFetched, new: &GitHubData, old: Vec<Run>, now: Timestamp) -> Vec<Run> {
+    let read: HashSet<u64> = new.runs.iter().map(|run| run.id).collect();
+    let is_kept = |run: &Run| {
+        let part = GitHubPart::Runs(run.repo.clone());
+        let is_recent = may_go_on(run.state) || now.duration_since(run.at) < KEPT;
+        let is_open = fetched.missing.contains(&part) || (fetched.cut.contains(&part) && is_recent);
+        is_open && !read.contains(&run.id)
+    };
+    old.into_iter().filter(is_kept).collect()
+}
+
+#[cfg(test)]
+mod tests;

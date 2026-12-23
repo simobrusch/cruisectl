@@ -70,12 +70,12 @@ impl App {
         }
         self.sent.clear();
         let details = self.way.iter_mut().chain(&mut self.detail);
-        for reading in details.filter_map(Detail::reading_mut) {
-            reading.forget_question();
-        }
+        details.for_each(Detail::forget_questions);
+        self.looks.forget_question();
         if let Some(snapshot) = &mut self.snapshot {
             snapshot.pending.clear();
             snapshot.putting_back.clear();
+            snapshot.under_way.clear();
         }
         self.forget_keys();
         self.messages.drop_seen();

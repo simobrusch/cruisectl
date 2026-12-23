@@ -9,12 +9,13 @@ use super::*;
 use crate::domain::samples::*;
 use crate::domain::*;
 
-const SAMPLES: [&str; 5] = [
+const SAMPLES: [&str; 6] = [
     include_str!("sample_v1.json"),
     include_str!("sample_v2.json"),
     include_str!("sample_v3.json"),
     include_str!("sample_v4.json"),
     include_str!("sample_v5.json"),
+    include_str!("sample_v6.json"),
 ];
 
 const WHAT_TO_DO: &str = "Rows from an earlier version can no longer be read. \
@@ -51,14 +52,37 @@ fn log_of(version: usize) -> Vec<LogEntry> {
 fn current() -> Value {
     json!({
         "story": stories(),
-        "pr": [pr()],
-        "run": [run()],
+        "repo": repos(),
+        "github_me": [alex()],
+        "pr": prs(),
+        "run": runs(),
         "session": sessions(),
         "sprint": [sprint()],
         "meta": [board()],
         "account": [account()],
+        "pr_link": links(),
+        "remark_answer": answers(),
+        "review_draft": [review_draft()],
         "action_log": log_of(SAMPLES.len()),
         "own_session": saved_sessions(),
+    })
+}
+
+fn links() -> [PrLink; 2] {
+    [Some(key()), None].map(|story| PrLink { pr: pr_id(), story })
+}
+
+fn answers() -> [RemarkAnswer; 4] {
+    let fixed = Answered::Fixed {
+        commit: sha(),
+        in_branch: Some(true),
+    };
+    let rejected = Answered::Rejected("It is on purpose.".into());
+    [Answered::Resolved, fixed, rejected, Answered::Seen].map(|answer| RemarkAnswer {
+        pr: pr_id(),
+        remark: RemarkId("IC_1".into()),
+        answer,
+        at: at(5),
     })
 }
 
@@ -81,6 +105,18 @@ fn database(path: &Path, version: usize, sample: &Value) {
                     let sql = "INSERT INTO session (json) VALUES (?1)";
                     store.conn.execute(sql, [json])
                 }
+                "pr_link" => {
+                    let sql = "INSERT INTO pr_links VALUES ('shop/pay', ?1, ?2)";
+                    store.conn.execute(sql, [&id, &json])
+                }
+                "remark_answer" => {
+                    let sql = "INSERT INTO remark_answers VALUES ('shop/pay', 12, ?1, ?2)";
+                    store.conn.execute(sql, [&id, &json])
+                }
+                "review_draft" => {
+                    let sql = "INSERT INTO review_drafts VALUES ('shop/pay', ?1, ?2)";
+                    store.conn.execute(sql, [&id, &json])
+                }
                 _ => {
                     let sql = "INSERT INTO cache (kind, id, json) VALUES (?1, ?2, ?3)";
                     store.conn.execute(sql, [kind, &id, &json])
@@ -102,19 +138,28 @@ fn assert_reads<T: Cached + PartialEq>(store: &Store, expected: &[T]) {
     );
 }
 
+/// These are never emptied, so all rows of the sample have to be there.
+fn assert_keeps<T: PartialEq>(loaded: &Result<Loaded<T>, StoreError>, all: &[T], sample: &Value) {
+    let loaded = loaded.as_ref().expect("load");
+    let count = sample.as_array().map_or(0, Vec::len);
+    assert!(loaded.items == all[..count], "{WHAT_TO_DO}");
+}
+
 #[test]
 fn rows_of_every_version_can_be_read() {
     for (index, sample) in SAMPLES.iter().enumerate() {
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("data.db");
-        let sample = serde_json::from_str(sample).expect("JSON");
+        let sample: Value = serde_json::from_str(sample).expect("JSON");
         database(&path, index + 1, &sample);
 
         let store = Store::open(&path).expect("upgrade");
 
         assert_reads(&store, &stories());
-        assert_reads(&store, &[pr()]);
-        assert_reads(&store, &[run()]);
+        assert_reads(&store, &repos());
+        assert_reads(&store, &[alex()]);
+        assert_reads(&store, &prs());
+        assert_reads(&store, &runs());
         assert_reads(&store, &sessions());
         assert_reads(&store, &[sprint()]);
         let meta = store.load_meta().expect(WHAT_TO_DO);
@@ -132,6 +177,27 @@ fn rows_of_every_version_can_be_read() {
         let mut entries = store.recent_log(100).expect("log").items;
         entries.reverse();
         assert!(entries == log_of(index + 1), "action log: {WHAT_TO_DO}");
+        assert_keeps(&store.links(), &links(), &sample["pr_link"]);
+        assert_keeps(&store.answers(), &answers(), &sample["remark_answer"]);
+        assert_keeps(&store.drafts(), &[review_draft()], &sample["review_draft"]);
+    }
+}
+
+/// Older versions of the log stay readable whatever happens to the cache.
+#[test]
+fn old_log_entries_still_show() {
+    for (index, sample) in SAMPLES.iter().enumerate() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("data.db");
+        let sample: Value = serde_json::from_str(sample).expect("JSON");
+        database(&path, index + 1, &sample);
+
+        let store = Store::open(&path).expect("upgrade");
+
+        let log = store.recent_log(100).expect("log");
+        let count = sample["action_log"].as_array().map(Vec::len);
+        assert_eq!(Some(log.items.len()), count, "version {}", index + 1);
+        assert_eq!(log.problems, Vec::<String>::new());
     }
 }
 

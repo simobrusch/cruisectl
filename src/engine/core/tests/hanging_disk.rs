@@ -13,7 +13,7 @@ use crate::engine::trouble::Source;
 const TOO_LONG: Duration = Duration::from_secs(16);
 
 /// The disk does nothing until the sender is dropped.
-async fn hang(t: &Setup) -> Sender<()> {
+pub async fn hang(t: &Setup) -> Sender<()> {
     let (release, released) = channel();
     let disk = t.engine.lock().store.clone();
     disk.save(Source::SavedPrs, "the pull requests", move |_| {

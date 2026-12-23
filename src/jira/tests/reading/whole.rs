@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::domain::{Attachment, Block, Linked, Span, StoryDetails, StoryKey};
+use crate::jira::refused;
 use crate::ports::LoginProblem;
 
 const THREAD: &str = "/rest/api/3/issue/PAY-1/comment";
@@ -229,7 +230,7 @@ async fn a_login_that_is_rejected_on_a_later_page_is_no_missing_comment() {
     data.once(THREAD, Reply::json(200, &first));
     data.once(THREAD, Reply::text(401, ""));
 
-    let expected = PortError::Login(LoginProblem::Rejected);
+    let expected = refused(LoginProblem::Rejected);
     assert_eq!(read(data).await.1, Err(expected));
 }
 
@@ -329,7 +330,7 @@ async fn failures_say_why() {
     for path in ["/rest/api/3/issue/PAY-1", THREAD] {
         let mut data = Data::scrum();
         data.broken.insert(path.into(), Reply::text(401, ""));
-        let expected = PortError::Login(LoginProblem::Rejected);
+        let expected = refused(LoginProblem::Rejected);
         assert_eq!(read(data).await.1, Err(expected), "{path}");
     }
     let mut data = Data::scrum();

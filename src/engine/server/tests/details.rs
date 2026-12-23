@@ -1,10 +1,11 @@
 //! Questions about whole stories, and how their answers travel.
 
-use super::pace::{REJECTED, Syncing, jira_pauses, seconds};
+use super::pace::{Syncing, in_seconds, jira_pauses, rejected, seconds};
 use super::*;
 use crate::domain::samples::details;
 use crate::domain::{StoryDetails, Unread};
 use crate::engine::sync::Feed;
+use crate::jira::refused;
 use crate::ports::LoginProblem;
 
 fn ask(number: u64, name: &str) -> ToEngine {
@@ -119,12 +120,12 @@ impl Syncing {
 /// Every try could be the one that locks the account.
 #[tokio::test(start_paused = true)]
 async fn an_open_story_does_not_try_a_rejected_login() {
-    let mut syncing = Syncing::with(Some(REJECTED)).await;
+    let mut syncing = Syncing::with(Some(rejected())).await;
     syncing.setup.jira.stories.add_permits(100);
 
     assert_eq!(
         syncing.read_on(10).await,
-        Err(Unread::for_now(REJECTED.to_string()))
+        Err(Unread::for_now(rejected().to_string()))
     );
     assert_eq!(syncing.story_asks(), 0);
 
@@ -139,18 +140,18 @@ async fn an_open_story_does_not_try_a_rejected_login() {
 async fn a_story_with_a_rejected_login_stops_the_sync_too() {
     let mut syncing = Syncing::with(None).await;
     syncing.setup.jira.stories.add_permits(100);
-    syncing.story_answer(Some(REJECTED));
+    syncing.story_answer(Some(rejected()));
 
     assert_eq!(
         syncing.read_on(10).await,
-        Err(Unread::for_now(REJECTED.to_string()))
+        Err(Unread::for_now(rejected().to_string()))
     );
 
     assert_eq!(syncing.story_asks(), 1);
     assert_eq!(syncing.setup.fetches(), 1);
     let now = syncing.now();
     assert_eq!(now.pauses, jira_pauses(None));
-    assert_eq!(now.problems, [format!("Jira: {REJECTED}")]);
+    assert_eq!(now.problems, [format!("Jira: {}", rejected())]);
 
     syncing.story_answer(None);
     syncing.setup.server.logged_in(Feed::Jira);
@@ -161,14 +162,36 @@ async fn a_story_with_a_rejected_login_stops_the_sync_too() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_story_that_jira_puts_off_stops_the_sync_too() {
+    let mut syncing = Syncing::with(None).await;
+    syncing.setup.jira.stories.add_permits(100);
+    let until = in_seconds(600);
+    let busy = PortError::Busy { until };
+    syncing.story_answer(Some(busy.clone()));
+
+    let unread = syncing.read_on(10).await.expect_err("busy");
+
+    assert_eq!(unread, Unread::for_now(busy.to_string()));
+    assert_eq!(syncing.story_asks(), 1);
+    assert_eq!(syncing.setup.fetches(), 1);
+    assert_eq!(syncing.now().pauses, jira_pauses(Some(until)));
+
+    syncing.story_answer(None);
+    seconds(410).await;
+    assert_eq!(syncing.now().pauses, []);
+    assert!(syncing.setup.fetches() > 1);
+    assert_eq!(syncing.read_on(1).await, Ok(()));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_story_asked_with_the_old_login_does_not_reject_the_new_one() {
     let mut syncing = Syncing::with(None).await;
-    syncing.story_answer(Some(REJECTED));
+    syncing.story_answer(Some(rejected()));
     send(&mut syncing.client, ask(1, STORY)).await;
     seconds(1).await;
     assert_eq!(syncing.story_asks(), 1, "with the old login");
 
-    send(&mut syncing.client, ToEngine::LoginChanged).await;
+    send(&mut syncing.client, ToEngine::LoginChanged(Service::Jira)).await;
     seconds(1).await;
     syncing.setup.jira.stories.add_permits(100);
 
@@ -189,7 +212,7 @@ async fn a_token_that_may_not_read_stories_leaves_the_board_alone() {
     for flags in ["", " --profile work"] {
         let mut syncing = Syncing::with(None).await;
         syncing.setup.jira.stories.add_permits(100);
-        let error = PortError::Login(LoginProblem::MissingScope).in_profile(flags);
+        let error = refused(LoginProblem::MissingScope).in_profile(flags);
         syncing.story_answer(Some(error));
 
         let unread = syncing.read_on(1).await.expect_err("not allowed");
@@ -211,7 +234,7 @@ async fn a_token_that_may_not_read_stories_leaves_the_board_alone() {
 async fn a_rejected_login_of_a_profile_stops_everything_too() {
     let mut syncing = Syncing::with(None).await;
     syncing.setup.jira.stories.add_permits(100);
-    syncing.story_answer(Some(REJECTED.in_profile(" --profile work")));
+    syncing.story_answer(Some(rejected().in_profile(" --profile work")));
 
     let unread = syncing.read_on(10).await.expect_err("rejected");
 

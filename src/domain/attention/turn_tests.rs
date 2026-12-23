@@ -13,10 +13,15 @@ fn linked(reviewers: Vec<Review>) -> Pr {
 }
 
 fn judged(verdict: Verdict) -> Pr {
-    linked(vec![Review {
+    let review = Review {
         verdict,
         ..review(lena(), 3)
-    }])
+    };
+    Pr {
+        merge: MergeState::Ready,
+        clean: Cleanliness::Clean(Sha("c01".into())),
+        ..linked(vec![review])
+    }
 }
 
 fn summary(items: &[WorkItem]) -> Vec<(ItemRef, &str)> {
@@ -55,7 +60,7 @@ fn a_working_agent_takes_over_requested_changes_and_merging() {
 #[test]
 fn comments_and_reviews_need_you_while_an_agent_works() {
     let commented = Pr {
-        comments: vec![comment(lena(), 7)],
+        remarks: Some(vec![remark(lena(), 7)]),
         ..linked(Vec::new())
     };
     let to_review = Pr {
@@ -124,7 +129,7 @@ fn on_colleagues_story(pr: Pr, column: &str) -> WorkList {
 #[test]
 fn my_pr_on_a_colleagues_story_appears_as_itself() {
     let commented = Pr {
-        comments: vec![comment(jonas(), 7)],
+        remarks: Some(vec![remark(jonas(), 7)]),
         ..linked(Vec::new())
     };
     let needs = [
@@ -154,7 +159,7 @@ fn my_pr_on_a_colleagues_story_appears_as_itself() {
 #[test]
 fn my_merged_pr_on_a_colleagues_story_is_not_listed() {
     let merged = Pr {
-        merged: true,
+        state: PrState::Merged(at(9)),
         ..judged(Verdict::Approved)
     };
 

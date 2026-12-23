@@ -4,14 +4,14 @@ use super::Engine;
 use super::core::CALL_LIMIT;
 use super::sync::{Feed, fetch};
 use crate::domain::{StoryDetails, StoryKey, Unread};
-use crate::ports::PortError;
+use crate::ports::{LoginProblem, PortError};
 
 const NEEDS_SCOPE: &str = "Reading whole stories needs the scope read:jira-work.";
 const LOGIN_CHANGED: &str = "The login changed meanwhile.";
 
 impl Engine {
     /// Asks Jira, but not as long as for a sync: somebody waits for it. Nothing of
-    /// it is kept, except that the login is refused: an open story asks again and
+    /// it is kept, except that nobody may ask now: an open story asks again and
     /// again, and that could lock the account.
     pub async fn details(
         &self,
@@ -24,8 +24,8 @@ impl Engine {
             let jira = self.jira_now(&mut state);
             (jira, *self.logins().borrow())
         };
-        if let Some(why) = turns.rejection() {
-            return Err(unread(&PortError::Login(why)));
+        if let Some(why) = turns.closed() {
+            return Err(unread(&why));
         }
         let ask = async move { jira.details(&key, known_comments).await };
         let answer = tokio::select! {
@@ -34,11 +34,11 @@ impl Engine {
             () = self.until_other_login(login) => return Err(Unread::for_now(LOGIN_CHANGED)),
             answer = fetch(CALL_LIMIT, "Jira", ask) => answer,
         };
-        if let Err(PortError::Login(why)) = &answer
-            && why.is_refused()
-            && self.take_jira(login, Err(PortError::Login(why.clone())))
+        if let Err(why) = &answer
+            && why.closes_service()
+            && self.take_jira(login, Err(why.clone()))
         {
-            turns.reject(why.clone());
+            turns.close(why.clone());
         }
         answer.map(Box::new).map_err(|error| unread(&error))
     }
@@ -48,7 +48,10 @@ impl Engine {
 /// do stays as it is.
 fn unread(error: &PortError) -> Unread {
     let (is_final, lacks_scope) = match error {
-        PortError::Login(why) => (!why.is_refused(), why.lacks_scope()),
+        PortError::Login { problem, .. } => (
+            !problem.is_refused(),
+            *problem == LoginProblem::MissingScope,
+        ),
         _ => (false, false),
     };
     let why = if lacks_scope {

@@ -1,6 +1,8 @@
 //! Opening, moving in and leaving the detail view.
 
 use cruisectl::domain::*;
+use cruisectl::protocol::ToUi;
+use jiff::SignedDuration;
 
 use super::detail_support::*;
 use super::support::*;
@@ -108,6 +110,7 @@ fn a_pull_request_of_a_story_opens_with_everything() {
 
     assert!(body(&ui)[0].starts_with(" PAY-142"), "{}", ui.text());
     ui.keys("4");
+    read_older(&mut ui);
     assert!(ui.shows("#77"), "{}", ui.text());
     assert!(ui.shows("src/queue.rs"));
 }
@@ -143,6 +146,7 @@ fn a_run_without_a_pull_request_has_only_checks() {
 
     assert!(body(&ui)[0].starts_with(" Nightly e2e"), "{}", ui.text());
     assert_eq!(body(&ui)[1].trim(), "6 Checks");
+    ui.read();
     assert!(ui.shows("Timed out waiting for #pay-button"));
     let before = body(&ui);
     ui.keys("12345");
@@ -157,6 +161,7 @@ fn left_and_right_switch_between_pull_requests() {
     assert!(ui.shows("#88") && ui.shows("1 of 2"), "{}", ui.text());
     ui.keys("l");
     assert!(ui.shows("#77") && ui.shows("2 of 2"), "{}", ui.text());
+    read_older(&mut ui);
     assert!(ui.shows("src/queue.rs"));
     ui.keys("l");
     assert!(ui.shows("#77"));
@@ -282,23 +287,28 @@ fn a_change_on_its_way_is_marked_in_the_title() {
 #[test]
 fn new_data_keeps_the_tab_and_the_position() {
     let mut ui = detail(snapshot(), story(142));
-    ui.keys("4jjjjjjjjjj");
+    ui.keys("4");
+    ui.read();
+    ui.keys("jjjjjjjjjj");
     let before = cursor(&ui);
     assert!(!before.trim_matches(['▌', ' ']).is_empty(), "{}", ui.text());
 
     // A file more above, and another item first.
-    show(
-        &mut ui,
-        with(|s| {
-            let pr = pr_in(s, 88);
-            let first = FileChange {
-                path: "README.md".into(),
-                ..pr.files[2].clone()
-            };
-            pr.files.insert(0, first);
-            s.stories.reverse();
-        }),
-    );
+    show(&mut ui, with(|s| s.stories.reverse()));
+    let (ask, at) = ui
+        .looks_for(now() + SignedDuration::from_secs(20))
+        .expect("a new question");
+    let answer = wait(cruisectl::demo::ports(now()).github.look(&at));
+    let mut content = answer.expect("the changes");
+    files(|files| {
+        let first = FileChange {
+            path: "README.md".into(),
+            ..files[2].clone()
+        };
+        files.insert(0, first);
+    })(&mut content);
+    let answer = Ok(Box::new(content));
+    ui.app.on_message(ToUi::Look { ask, at, answer });
 
     assert_eq!(open_tab(&ui), "4 Changes");
     assert_eq!(cursor(&ui), before);
@@ -321,7 +331,9 @@ fn a_resized_window_keeps_the_position() {
 #[test]
 fn every_tab_keeps_its_own_position() {
     let mut ui = detail(snapshot(), story(142));
-    ui.keys("4jjj");
+    ui.keys("4");
+    ui.read();
+    ui.keys("jjj");
     let before = ui.text();
     ui.keys("2G4");
 
@@ -332,6 +344,7 @@ fn every_tab_keeps_its_own_position() {
 fn moving_scrolls_and_stops_at_both_ends() {
     let mut ui = detail(snapshot(), story(142));
     ui.keys("4");
+    ui.read();
     let top = ui.text();
     ui.keys("k");
     assert_eq!(ui.text(), top);
@@ -361,6 +374,7 @@ fn the_top_lists_the_keys_that_work() {
 
     ui.size = (160, 45);
     ui.keys("4");
+    ui.read();
     assert!(hints(&ui).contains("Next change"), "{}", hints(&ui));
     let ui = detail(snapshot(), ItemRef::Run(2));
     assert!(!hints(&ui).contains("Next tab"), "{}", hints(&ui));

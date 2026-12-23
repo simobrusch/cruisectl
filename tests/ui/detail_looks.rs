@@ -13,6 +13,11 @@ use super::support::*;
 const SIZES: [(u16, u16); 2] = [(80, 24), (160, 45)];
 
 fn check(name: &str, item: ItemRef, keys: &str) {
+    check_moved(name, item, keys, "");
+}
+
+/// The second keys are pressed once everything is read.
+fn check_moved(name: &str, item: ItemRef, keys: &str, then: &str) {
     let items = [item];
     for size in SIZES {
         let mut ui = list(snapshot(), &items);
@@ -20,6 +25,11 @@ fn check(name: &str, item: ItemRef, keys: &str) {
         ui.size = size;
         ui.key(ENTER);
         ui.keys(keys);
+        // The story has its own looks for the time before all of it is read.
+        if keys != "2" {
+            ui.read();
+        }
+        ui.keys(then);
         save(name, &ui);
     }
 }
@@ -48,7 +58,7 @@ fn agent() {
 
 #[test]
 fn changes() {
-    check("changes", story(142), "4]c");
+    check_moved("changes", story(142), "4", "]c");
 }
 
 #[test]

@@ -4,9 +4,9 @@ use jiff::Timestamp;
 
 use super::shorten::name as short;
 use super::subject::Subject;
-use super::words::count;
+use super::words::{count, open_threads};
 use crate::domain::{
-    Person, Pr, Readiness, RunState, Session, SessionState, Verdict, Wants, is_mergeable,
+    Person, Pr, Readiness, Run, RunState, Session, SessionState, Verdict, Wants, is_mergeable,
 };
 use crate::ui::text::clean;
 
@@ -43,7 +43,7 @@ pub fn waits(subject: &Subject) -> Vec<Wait> {
         .map(wait_for_agent)
         .into_iter()
         .collect();
-    for pr in subject.prs.iter().filter(|pr| !pr.merged) {
+    for pr in subject.prs.iter().filter(|pr| pr.is_open()) {
         waits.extend(wait_for_author(subject, pr));
         waits.extend(waits_for_reviewers(subject, pr));
         waits.extend(waits_for_runs(subject, pr));
@@ -88,23 +88,27 @@ fn wait_for_author(subject: &Subject, pr: &Pr) -> Vec<Wait> {
     let number = pr.id.number;
     let wait = |what: String, since| Wait::new(author.clone(), what, Some(since));
     let mut waits = Vec::new();
-    let open: Vec<_> = pr
-        .comments
-        .iter()
-        .filter(|c| !c.from_ai && !c.resolved && c.author.id != pr.author.id)
+    let remarks = pr.remarks.iter().flatten();
+    let open: Vec<_> = remarks
+        .filter(|c| !c.from_ai && c.open && c.author.id != pr.author.id)
         .collect();
     if let Some(oldest) = open.iter().map(|comment| comment.at).min() {
         let comments = count(open.len(), "comment", "comments");
         waits.push(wait(format!("Answer {comments} on #{number}"), oldest));
     }
+    if let Some(open) = pr.unread_threads() {
+        let what = format!("Look at {} on #{number}", open_threads(open));
+        waits.push(wait(what, pr.updated));
+    }
     if subject.is_agent_working() {
         return waits;
     }
     let (runs, _) = subject.runs_of(pr);
-    if let Some(run) = runs.iter().find(|run| run.state == RunState::Failed) {
+    if let Some(run) = runs.iter().find(|run| run.state.has_failed()) {
         waits.push(wait(format!("Fix the checks of #{number}"), run.at));
     }
-    for run in runs.iter().filter(|run| run.state == RunState::Cancelled) {
+    let is_cut_off = |run: &&&Run| matches!(run.state, RunState::Cancelled | RunState::Stale);
+    for run in runs.iter().filter(is_cut_off) {
         let workflow = short(&run.workflow);
         waits.push(wait(format!("Run again for #{number}: {workflow}"), run.at));
     }
@@ -116,7 +120,7 @@ fn wait_for_author(subject: &Subject, pr: &Pr) -> Vec<Wait> {
             waits.push(wait(what, pr.updated));
         }
     }
-    if waits.is_empty() && is_mergeable(pr, &subject.run_index) {
+    if waits.is_empty() && is_mergeable(pr) {
         waits.push(wait(format!("Merge #{number}"), pr.updated));
     }
     waits
@@ -129,7 +133,12 @@ fn waits_for_reviewers(subject: &Subject, pr: &Pr) -> Vec<Wait> {
         .filter(|r| r.verdict == Verdict::Waiting);
     let wait = |review: &crate::domain::Review| {
         let what = format!("Review #{}", pr.id.number);
-        Wait::new(name(subject, &review.person), what, Some(review.asked))
+        let who = if review.is_team {
+            short(&review.name())
+        } else {
+            name(subject, &review.person)
+        };
+        Wait::new(who, what, review.asked)
     };
     waiting.map(wait).collect()
 }
@@ -142,6 +151,9 @@ fn waits_for_runs(subject: &Subject, pr: &Pr) -> Vec<Wait> {
             RunState::Running => (workflow, format!("Runs for #{}", pr.id.number)),
             RunState::Queued => (workflow, format!("Waits to start for #{}", pr.id.number)),
             RunState::WaitingForApproval => (YOU.into(), format!("Approve {workflow}")),
+            RunState::ActionRequired | RunState::Other => {
+                (YOU.into(), format!("Look at {workflow} on GitHub"))
+            }
             _ => return None,
         };
         Some(Wait::new(who, what, Some(run.at)))
@@ -152,11 +164,12 @@ fn waits_for_runs(subject: &Subject, pr: &Pr) -> Vec<Wait> {
 /// The next step where nothing is going on.
 fn next_step(subject: &Subject) -> Option<Wait> {
     let Some(story) = subject.story else {
-        let pr = subject.prs.iter().find(|pr| !pr.merged)?;
+        let pr = subject.prs.iter().find(|pr| pr.is_open())?;
         let what = format!("Go on with #{}", pr.id.number);
         return Some(Wait::new(name(subject, &pr.author), what, None));
     };
-    let all_merged = !subject.prs.is_empty() && subject.prs.iter().all(|pr| pr.merged);
+    let mut prs = subject.prs.iter();
+    let all_merged = prs.clone().any(|pr| pr.is_merged()) && !prs.any(|pr| pr.is_open());
     let done = subject.snapshot.done_column();
     let done = done.and_then(|at| subject.snapshot.columns.get(at));
     let what = match (&story.readiness, done) {
@@ -173,7 +186,7 @@ fn next_step(subject: &Subject) -> Option<Wait> {
 }
 
 fn name(subject: &Subject, person: &Person) -> String {
-    if subject.is_me(&person.id) {
+    if subject.is_me(person) {
         YOU.into()
     } else {
         short(&person.name)

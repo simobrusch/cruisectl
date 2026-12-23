@@ -8,21 +8,21 @@ mod terminal;
 
 use std::path::PathBuf;
 
-use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub use frame::{FrameError, MAX_FRAME, read_frame, write_frame};
 pub use terminal::{HISTORY_PAGE, Input, MAX_INPUT, Signal};
 
+use crate::cli::Service;
 use crate::domain::{
-    Action, Choice, FieldAsk, JiraAccount, Snapshot, StoryAnswer, StoryDetails, StoryKey,
-    StoryRequest, Unread,
+    Action, Ages, Choice, Consent, Content, Deed, FieldAsk, ItemRef, JiraAccount, Snapshot,
+    StoryAnswer, StoryDetails, StoryKey, StoryRequest, Subject, Unread,
 };
 use crate::terminal::{Changes, Colors, Page, Size};
 
 /// Grows whenever another message changes shape, which a stored sample checks.
-pub const PROTOCOL: u32 = 9;
+pub const PROTOCOL: u32 = 10;
 
 /// What became of an action, in words for the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +31,11 @@ pub enum ActionOutcome {
     /// the place of this one before it was sent, or another one says it all.
     Done(String),
     NeedsConfirmation(String),
+    /// Nothing was changed: the user first has to type this word.
+    NeedsTyped {
+        question: String,
+        word: String,
+    },
     /// Nothing was changed: there are several ways, and the user has to pick one.
     Choose {
         question: String,
@@ -75,12 +80,30 @@ pub enum ToEngine {
         account: Option<JiraAccount>,
         request: Box<StoryRequest>,
     },
+    /// Asks for something that is too long for a snapshot. The answer has the same
+    /// number. Only the last question of a client is sure to get one.
+    Look {
+        ask: u64,
+        at: Subject,
+    },
+    /// Something on GitHub in the user's name. It is no [`Action`]: it moves no
+    /// card and has no undo. Its answer is an [`ToUi::Outcome`] too.
+    Do {
+        id: u64,
+        /// The ID of the GitHub login that the user saw, as in the last
+        /// [`Snapshot`]. If the engine has another one by now, it does nothing.
+        me: Option<String>,
+        deed: Deed,
+        consent: Consent,
+    },
+    /// What the user has in front of them now, so that it is kept new.
+    OnScreen(Option<ItemRef>),
     Sync,
-    /// The login or the account has changed. The engine reads both anew, so that
-    /// no message ever holds a token.
-    LoginChanged,
-    /// The user logged out, so nothing of the account may stay.
-    LoggedOut,
+    /// The login or the account at this service has changed. The engine reads both
+    /// anew, so that no message ever holds a token.
+    LoginChanged(Service),
+    /// The user logged out there, so nothing of the account may stay.
+    LoggedOut(Service),
     /// Starts the user's shell in this folder. The answer has the same number.
     StartShell {
         ask: u64,
@@ -129,10 +152,9 @@ pub enum ToUi {
         busy: usize,
     },
     Snapshot(Box<Snapshot>),
-    /// Jira answered at this time, and nothing changed since the last snapshot.
-    Synced {
-        at: Timestamp,
-    },
+    /// The services answered at these times, and nothing else changed since the last
+    /// snapshot.
+    Synced(Ages),
     Outcome {
         id: u64,
         outcome: ActionOutcome,
@@ -183,6 +205,12 @@ pub enum ToUi {
     NewStory {
         ask: u64,
         answer: StoryAnswer,
+    },
+    Look {
+        ask: u64,
+        at: Subject,
+        /// The error is for the user.
+        answer: Result<Box<Content>, String>,
     },
     Bye,
 }

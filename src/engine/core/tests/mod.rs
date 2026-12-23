@@ -6,6 +6,7 @@ mod create;
 mod crossing;
 mod dropped;
 mod fake;
+mod github;
 mod hanging_disk;
 mod kept;
 mod last;
@@ -48,6 +49,7 @@ use uuid::Uuid;
 
 use self::fake::Fake;
 use super::Engine;
+use crate::cli::Service;
 use crate::domain::samples::status;
 use crate::domain::{Action, IssueId, Snapshot, Status, Story, StoryKey};
 use crate::engine::board::Step;

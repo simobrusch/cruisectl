@@ -144,7 +144,7 @@ fn of_a_copy_only_the_board_can_go() {
 
     assert!(!files_hold(dir.path(), TITLE));
     assert!(!suffixed(&path, ".before-v2").exists(), "it helps nobody");
-    let copy = suffixed(&path, ".before-v5");
+    let copy = suffixed(&path, &format!(".before-v{}", MIGRATIONS.len()));
     let old = Store::open_with(&copy, &MIGRATIONS[..3]).expect("open the copy");
     assert_eq!(old.recent_log(9).expect("log").items, [entry("moved")]);
 }

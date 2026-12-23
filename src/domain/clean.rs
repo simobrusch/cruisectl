@@ -8,6 +8,7 @@ use super::checks::{Outcome, Presence, Weighed, has_read_all, in_order, weigh};
 use super::{Check, CheckState, Need, Required, Sha};
 use crate::clean::clean;
 
+pub use answers::settles;
 pub(super) use runs::maybe_replaced;
 use runs::runs_to_explain;
 
@@ -166,12 +167,16 @@ pub fn cleanliness(e: &Evidence) -> Cleanliness {
     let runs = runs_to_explain(e, &checks);
     let flaws = in_order(flaws(e, &checks, &runs));
     let gaps = in_order(gaps(e, &checks, &runs));
+    judged(flaws, gaps, &e.head)
+}
+
+fn judged(flaws: Vec<Flaw>, gaps: Vec<Gap>, head: &Sha) -> Cleanliness {
     if !flaws.is_empty() {
         Cleanliness::NotClean { flaws, gaps }
     } else if !gaps.is_empty() {
         Cleanliness::Unknown(gaps)
     } else {
-        Cleanliness::Clean(e.head.clone())
+        Cleanliness::Clean(head.clone())
     }
 }
 
@@ -221,12 +226,16 @@ enum Standing {
 }
 
 fn standing(remark: &AiRemark) -> Standing {
-    let is_settled = match &remark.answer {
-        None => false,
-        Some(Answered::Resolved) => true,
-        Some(Answered::Seen) => remark.kind == RemarkKind::Summary,
-        Some(Answered::Rejected(reason)) => !is_blank(reason),
-        Some(Answered::Fixed { commit, in_branch }) => match in_branch {
+    let answer = remark.answer.as_ref();
+    answer.map_or(Standing::Open, |answer| standing_after(remark.kind, answer))
+}
+
+fn standing_after(kind: RemarkKind, answer: &Answered) -> Standing {
+    let is_settled = match answer {
+        Answered::Resolved => true,
+        Answered::Seen => kind == RemarkKind::Summary,
+        Answered::Rejected(reason) => !is_blank(reason),
+        Answered::Fixed { commit, in_branch } => match in_branch {
             None if !is_blank(&commit.0) => return Standing::Unconfirmed,
             is_in => *is_in == Some(true) && !is_blank(&commit.0),
         },
@@ -329,9 +338,12 @@ impl Gap {
     }
 }
 
+mod answers;
 mod runs;
 mod text;
 
+#[cfg(test)]
+mod answer_tests;
 #[cfg(test)]
 mod hidden_tests;
 #[cfg(test)]

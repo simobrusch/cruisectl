@@ -15,6 +15,7 @@ use super::Server;
 use super::details::{Asking, write_details};
 use super::fit::write_snapshot;
 use super::looking::Looking;
+use crate::cli::Service;
 use crate::domain::{Action, JiraAccount, Snapshot};
 use crate::engine::sessions::Desk;
 use crate::engine::sync::Feed;
@@ -46,10 +47,9 @@ struct Presence<'a> {
 impl<'a> Presence<'a> {
     fn new(server: &'a Server) -> Self {
         server.clients.send_modify(|clients| *clients += 1);
-        Self {
-            server,
-            client: Uuid::new_v4(),
-        }
+        let client = Uuid::new_v4();
+        server.engine.show_client(client, None);
+        Self { server, client }
     }
 }
 
@@ -177,17 +177,29 @@ impl Server {
                     key,
                     known_comments,
                 }) => asking.ask(ask, key, known_comments),
+                Some(ToEngine::Look { ask, at }) => asking.look(ask, at),
+                Some(ToEngine::Do { id, me, deed, .. }) => {
+                    let place = outcomes.clone().try_reserve_owned();
+                    let place = place.map_err(|_| ConnectionError::TooSlow)?;
+                    let engine = self.engine.clone();
+                    self.begin(async move {
+                        let outcome = engine.act_on_github(me.as_deref(), deed).await;
+                        place.send(ToUi::Outcome { id, outcome });
+                    })
+                    .await;
+                }
+                Some(ToEngine::OnScreen(item)) => self.engine.show_client(client, item),
                 Some(ToEngine::Sync) => {
                     self.engine.try_login_again();
                     self.asked.for_all();
                 }
-                Some(ToEngine::LoginChanged) => {
-                    self.engine.login_changed();
-                    self.logged_in(Feed::Jira);
+                Some(ToEngine::LoginChanged(service)) => {
+                    self.engine.login_changed(service);
+                    self.logged_in(feed_of(service));
                 }
-                Some(ToEngine::LoggedOut) => {
-                    self.engine.logged_out();
-                    self.logged_in(Feed::Jira);
+                Some(ToEngine::LoggedOut(service)) => {
+                    self.engine.logged_out(service);
+                    self.logged_in(feed_of(service));
                 }
                 Some(ToEngine::Shutdown) => self.stop.cancel(),
                 Some(message) => looking.take(message, &outcomes, &self.actions).await?,
@@ -271,10 +283,8 @@ impl Server {
                 ages.mark_unchanged();
                 write_snapshot(&mut writer, newest(&mut updates)).await?;
             } else if ages.has_changed().unwrap_or(false) {
-                let at = *ages.borrow_and_update();
-                if let Some(at) = at {
-                    write_frame(&mut writer, &ToUi::Synced { at }).await?;
-                }
+                let ages = ages.borrow_and_update().clone();
+                write_frame(&mut writer, &ToUi::Synced(ages)).await?;
             }
             if let Some(outcome) = outcome {
                 write_frame(&mut writer, &outcome).await?;
@@ -285,6 +295,13 @@ impl Server {
             write_frame(&mut writer, &news).await?;
         }
         Ok(write_frame(&mut writer, &ToUi::Bye).await?)
+    }
+}
+
+fn feed_of(service: Service) -> Feed {
+    match service {
+        Service::Jira => Feed::Jira,
+        Service::Github => Feed::GitHub,
     }
 }
 

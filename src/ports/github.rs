@@ -1,0 +1,148 @@
+//! What cruisectl needs from GitHub. Reading and acting are two ports, so that
+//! code that only reads can't change anything.
+
+use async_trait::async_trait;
+use jiff::Timestamp;
+
+use super::{NotConnected, PortError};
+use crate::domain::{Content, Deed, ItemRef, Made, Person, Pr, PrId, Repo, Run, Subject};
+
+/// A run by its name, so that it can be asked for without a list.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct RunId {
+    /// With its owner, such as `shop/pay`.
+    pub repo: String,
+    pub id: u64,
+}
+
+/// Something that can be asked for by its name.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum GitHubItem {
+    Pr(PrId),
+    Run(RunId),
+}
+
+/// A PR's `story` is only what GitHub's texts suggest. The engine decides.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GitHubData {
+    pub me: Option<Person>,
+    /// Every repo that is watched, also one of which a part is missing. What it
+    /// doesn't say about itself then stays as it was.
+    pub repos: Vec<Repo>,
+    /// The open ones, and those that the caller named.
+    pub prs: Vec<Pr>,
+    /// The newest ones, and those that the caller named.
+    pub runs: Vec<Run>,
+}
+
+/// What a fetch has to look at.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GitHubAsk {
+    /// Whether anybody has cruisectl open. If not, less is enough.
+    pub watched: bool,
+    /// What the user has in front of them, so it has to be new.
+    pub on_screen: Option<ItemRef>,
+    /// Pull requests to read each by itself, whatever state they are in: they
+    /// are not in the open list, or we changed them. With `runs`, they are never
+    /// many.
+    pub changed: Vec<PrId>,
+    /// Runs to read each by itself: the list doesn't reach down to them, and their
+    /// state can still change.
+    pub runs: Vec<RunId>,
+    /// The caller does not have the last answer, so it needs all data.
+    pub whole: bool,
+}
+
+/// The answer to a fetch.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GitHubFetched {
+    /// `None` if nothing changed since the last answer. Only allowed without
+    /// [`GitHubAsk::whole`]. What was asked for by name is as it was then too,
+    /// unless it is in `gone`.
+    pub data: Option<GitHubData>,
+    /// What couldn't be read. `data` has only what was really read now, and the
+    /// caller keeps the rest as it was.
+    pub missing: Vec<GitHubPart>,
+    /// What there is more of than we read. Something that `data` lacks may be there
+    /// or not, so the caller asks for it by name.
+    pub cut: Vec<GitHubPart>,
+    /// What was asked for by name and GitHub doesn't have. It counts without `data`
+    /// too. Something that is neither here nor in `data` stays as it was, and is
+    /// asked for again.
+    pub gone: Vec<GitHubItem>,
+    /// What went wrong, for the user.
+    pub problems: Vec<String>,
+}
+
+/// A part of [`GitHubData`] that can fail alone, with the ID of its repo.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GitHubPart {
+    Prs(String),
+    Runs(String),
+}
+
+/// What became of a deed whose answer got lost.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Found {
+    Made(Made),
+    /// With the reason for the user, if GitHub gave one. This is also for a deed
+    /// that GitHub took first, see [`Made::Pending`].
+    NotMade(Option<String>),
+    /// Only the user can tell, so nobody may send it again without asking.
+    Unclear,
+}
+
+#[async_trait]
+pub trait GitHub: Send + Sync {
+    async fn fetch(&self, ask: &GitHubAsk) -> Result<GitHubFetched, PortError>;
+
+    /// Reads something that is too long for a fetch, because somebody looks at it.
+    async fn look(&self, at: &Subject) -> Result<Content, PortError>;
+
+    /// The user logged in or out, or changed the settings, so the next call needs
+    /// the login that is there now.
+    fn login_changed(&self) {}
+
+    /// The user asked for a sync, so a login that failed deserves another try.
+    fn try_login_again(&self) {}
+}
+
+/// Acts in the user's name. Never give this to code that runs for an agent.
+///
+/// `me` is the ID of the person whom the user saw as logged in. The login can be
+/// another one by now without anybody telling us. So whoever implements this has
+/// to find out whose the very token is that the request goes out with, and answers
+/// [`PortError::NotSent`] if it isn't that of `me`, or if nobody knows.
+#[async_trait]
+pub trait GitHubHands: Send + Sync {
+    /// Sends the deed once and never again. If the pull request has another head
+    /// than the deed names, nothing happens. [`PortError::NoAnswer`] means that
+    /// nobody knows what became of it.
+    async fn make(&self, me: &str, deed: &Deed) -> Result<Made, PortError>;
+
+    /// Looks for a deed that was sent at `since` and got no answer. An error only
+    /// means that nobody could look, and says nothing about the deed.
+    async fn find_out(&self, me: &str, deed: &Deed, since: Timestamp) -> Result<Found, PortError>;
+}
+
+#[async_trait]
+impl GitHub for NotConnected {
+    async fn fetch(&self, _: &GitHubAsk) -> Result<GitHubFetched, PortError> {
+        Self::refuse("GitHub")
+    }
+
+    async fn look(&self, _: &Subject) -> Result<Content, PortError> {
+        Self::refuse("GitHub")
+    }
+}
+
+#[async_trait]
+impl GitHubHands for NotConnected {
+    async fn make(&self, _: &str, _: &Deed) -> Result<Made, PortError> {
+        Self::refuse("GitHub")
+    }
+
+    async fn find_out(&self, _: &str, _: &Deed, _: Timestamp) -> Result<Found, PortError> {
+        Self::refuse("GitHub")
+    }
+}
