@@ -1,10 +1,10 @@
 //! What every screen has to make clickable, whatever it shows.
 
-use jiff::tz::TimeZone;
 use cruisectl::domain::{Snapshot, work_list};
 use cruisectl::ui::hits::{Hits, Pane, Spot, Target};
 use cruisectl::ui::screens::{self, Page, View};
 use cruisectl::ui::theme::Theme;
+use jiff::tz::TimeZone;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;

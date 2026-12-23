@@ -1,6 +1,5 @@
 //! A form for a new story, and stories that Jira doesn't have yet.
 
-use jiff::SignedDuration;
 use cruisectl::domain::{
     Choice, FormField, FormKind, Snapshot, StoryAnswer, StoryForm, StoryInput, StoryPage,
     StoryRequest, Unsaved, UnsavedStage,
@@ -8,6 +7,7 @@ use cruisectl::domain::{
 use cruisectl::protocol::{ToEngine, ToUi};
 use cruisectl::ui::app::Effect;
 use cruisectl::ui::editor::Edited;
+use jiff::SignedDuration;
 use uuid::Uuid;
 
 use super::support::*;

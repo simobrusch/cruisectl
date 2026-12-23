@@ -1,7 +1,7 @@
 //! Pipelines: what failed, waits, runs and passed today.
 
-use jiff::tz::{Offset, TimeZone};
 use cruisectl::domain::{Job, Run, RunState};
+use jiff::tz::{Offset, TimeZone};
 use ratatui::style::Color;
 
 use super::lists::*;

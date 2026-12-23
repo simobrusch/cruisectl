@@ -1,10 +1,10 @@
 //! The age of the data, and services that are not asked for a while.
 
-use jiff::{SignedDuration, Timestamp, tz};
 use cruisectl::domain::{Pause, Snapshot};
 use cruisectl::protocol::{ToEngine, ToUi};
 use cruisectl::ui::app::{App, Effect};
 use cruisectl::ui::keymap::KeyMap;
+use jiff::{SignedDuration, Timestamp, tz};
 
 use super::lists::without_data;
 use super::support::*;

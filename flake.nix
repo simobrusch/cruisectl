@@ -1,5 +1,5 @@
 {
-  description = "A terminal UI for your sprint";
+  description = "A terminal UI for Jira stories, GitHub pull requests, pipelines and coding agents in one place";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 

@@ -1,7 +1,7 @@
 //! Totals of estimates.
 
-use insta::assert_snapshot;
 use cruisectl::domain::{Snapshot, Story};
+use insta::assert_snapshot;
 
 use super::lists::*;
 use super::support::*;

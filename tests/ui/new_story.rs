@@ -1,11 +1,11 @@
 //! Writing a new story.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use jiff::SignedDuration;
 use cruisectl::domain::{JiraAccount, StoryAnswer, StoryInput, StoryRequest, UnsavedStage};
 use cruisectl::protocol::{ToEngine, ToUi};
 use cruisectl::ui::app::Effect;
 use cruisectl::ui::editor::Edited;
+use jiff::SignedDuration;
 use uuid::Uuid;
 
 use super::new_story_support::*;

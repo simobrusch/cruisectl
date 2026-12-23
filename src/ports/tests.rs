@@ -109,10 +109,7 @@ fn a_problem_with_the_login_says_what_to_do() {
             "Create a new one at https://id.atlassian.com/manage-profile/security/api-tokens, \
              then run: cruisectl login jira",
         ),
-        (
-            LoginProblem::MissingScope,
-            "then run: cruisectl login jira",
-        ),
+        (LoginProblem::MissingScope, "then run: cruisectl login jira"),
         (LoginProblem::Blocked, "in your browser"),
         (LoginProblem::NoLicense, "Ask your Jira administrator"),
     ] {

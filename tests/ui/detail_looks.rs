@@ -4,8 +4,8 @@
 //! After a wanted change, run the tests with `INSTA_UPDATE=always` and look at
 //! the changed files.
 
-use jiff::tz::TimeZone;
 use cruisectl::domain::ItemRef;
+use jiff::tz::TimeZone;
 
 use super::detail_support::*;
 use super::support::*;

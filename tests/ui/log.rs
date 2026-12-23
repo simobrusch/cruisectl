@@ -1,7 +1,7 @@
 //! Log: everything that was done, newest first.
 
-use jiff::tz::{Offset, TimeZone};
 use cruisectl::domain::{Actor, Snapshot, Stage};
+use jiff::tz::{Offset, TimeZone};
 
 use super::lists::*;
 use super::support::*;

@@ -1,6 +1,5 @@
 //! A list that names what is under its cursor, and changes to the demo sprint.
 
-use jiff::{SignedDuration, Timestamp};
 use cruisectl::domain::*;
 use cruisectl::protocol::ToUi;
 use cruisectl::ui::app::{App, Effect};
@@ -8,6 +7,7 @@ use cruisectl::ui::hits::{Pane, Spot};
 use cruisectl::ui::keymap::KeyMap;
 use cruisectl::ui::screens::{Page, Screen, View};
 use cruisectl::ui::{Cmd, ScreenId};
+use jiff::{SignedDuration, Timestamp};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 

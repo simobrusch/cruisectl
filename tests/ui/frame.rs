@@ -1,11 +1,11 @@
 //! What the frame around the screens shows.
 
-use jiff::{SignedDuration, Timestamp, civil::date, tz};
 use cruisectl::domain::{Readiness, Snapshot, Sprint};
 use cruisectl::protocol::ActionOutcome;
 use cruisectl::ui::app::App;
 use cruisectl::ui::keymap::KeyMap;
 use cruisectl::ui::theme::Theme;
+use jiff::{SignedDuration, Timestamp, civil::date, tz};
 use ratatui::style::{Color, Modifier};
 
 use super::lists::without_data;

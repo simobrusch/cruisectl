@@ -1,10 +1,10 @@
 //! Clicks that come too soon, too late or twice.
 
 use crossterm::event::MouseEvent;
-use jiff::{SignedDuration, Timestamp};
 use cruisectl::domain::*;
 use cruisectl::protocol::{ActionOutcome, ToEngine};
 use cruisectl::ui::app::Effect;
+use jiff::{SignedDuration, Timestamp};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 

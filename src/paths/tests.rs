@@ -72,10 +72,7 @@ fn each_file_has_its_place() {
     assert_eq!(paths.config_file, folders.config.join("work.toml"));
     assert_eq!(paths.data_dir, folders.data.join("work"));
     assert_eq!(paths.database, paths.data_dir.join("cruisectl.db"));
-    assert_eq!(
-        paths.runtime_dir,
-        Path::new("/run/user/501/cruisectl/work")
-    );
+    assert_eq!(paths.runtime_dir, Path::new("/run/user/501/cruisectl/work"));
     assert_eq!(paths.socket.parent(), Some(&*paths.runtime_dir));
     assert_eq!(paths.lock, paths.data_dir.join("engine.lock"));
 }
@@ -97,7 +94,7 @@ fn profiles_share_no_path() {
         let two = Paths::in_folders(&folders, 501, &Profile::demo());
 
         for path in all(&one) {
-            assert!(!all(&two).contains(&path), "{path:?}");
+            assert!(!all(&two).contains(&path));
         }
     }
 }
@@ -165,9 +162,8 @@ fn created_folders_are_private() {
     made.expect("should create");
 
     let config = paths.config_file.parent().expect("has a parent");
-    for folder in [config, &paths.data_dir, &paths.log_dir, &paths.runtime_dir] {
-        assert_eq!(mode(folder), 0o700, "{folder:?}");
-    }
+    let folders = [config, &paths.data_dir, &paths.log_dir, &paths.runtime_dir];
+    assert_eq!(folders.map(mode), [0o700; 4]);
 }
 
 #[test]

@@ -4,7 +4,6 @@ use std::future::Future;
 use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use jiff::{SignedDuration, Timestamp};
 use cruisectl::demo;
 use cruisectl::domain::{Action, Snapshot, Status, StatusId, StoryKey};
 use cruisectl::ports::Ask;
@@ -15,6 +14,7 @@ use cruisectl::ui::keymap::KeyMap;
 use cruisectl::ui::screens::{Page, Screen, View};
 use cruisectl::ui::text::width;
 use cruisectl::ui::{Cmd, ScreenId};
+use jiff::{SignedDuration, Timestamp};
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;

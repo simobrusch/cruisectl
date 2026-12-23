@@ -268,9 +268,7 @@ fn logout_without_a_keyring_still_mentions_the_variable() {
 
     assert!(outcome.result.is_err());
     assert!(
-        outcome
-            .output
-            .contains("CRUISECTL_JIRA_TOKEN is still set"),
+        outcome.output.contains("CRUISECTL_JIRA_TOKEN is still set"),
         "{}",
         outcome.output
     );

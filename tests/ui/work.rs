@@ -1,7 +1,7 @@
 //! My work: what needs you, what agents do, what waits and what is next.
 
-use jiff::SignedDuration;
 use cruisectl::domain::{Session, SessionState, Snapshot};
+use jiff::SignedDuration;
 
 use super::lists::*;
 use super::support::*;

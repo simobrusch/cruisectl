@@ -1,6 +1,6 @@
 # cruisectl
 
-A terminal UI for your sprint: Jira stories, GitHub pull requests, pipelines and coding agents in one place.
+A terminal UI for Jira stories, GitHub pull requests, pipelines and coding agents in one place. You set the direction, the agents do the work.
 
 > **Early development.** The demo works, with a made-up sprint. With your own Jira you can look at your board and backlog, and move, rank and plan stories. GitHub is not connected yet, and coding agents cannot be started yet. Linux only.
 
@@ -156,7 +156,7 @@ The profile is `default` unless you choose one with `--profile`; the demo uses `
 
 Working on a story means switching between Jira, GitHub, CI logs and a terminal full of coding agents. cruisectl is meant to bring them together:
 
-- **Sprint:** see your board and backlog, move stories and plan the sprint
+- **Stories:** see your board and backlog, move stories and plan what comes next
 - **Pull requests:** follow reviews and new comments, and reply to them
 - **Pipelines:** watch GitHub Actions runs and jump to the lines that failed
 - **Agents:** hand a story to a coding agent and follow its work, from the first commit to a clean draft PR

@@ -7,13 +7,13 @@ expression: ui.text()
  / Filter   Enter Open   : Type a command   ? All keys
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  Today
-   11:57    You           Move to Done        PAY-133    PAY-133 needs one more approval first.
-   11:25    claude        Finish the work     PAY-142    Done
+   11:57    You          Move to Done        PAY-133    PAY-133 needs one more approval first.
+   11:25    claude       Finish the work     PAY-142    Done
    11:24    cruisectl    Push the branch     PAY-142    Done
-   10:25    You           Add to Sprint 42    PAY-158    Done
+   10:25    You          Add to Sprint 42    PAY-158    Done
 
  Yesterday
-   10:00    claude        Start the story     PAY-142    Done
+   10:00    claude       Start the story     PAY-142    Done
 
  Thu 5 March
-   12:00    You           Move up             PAY-160    Done
+   12:00    You          Move up             PAY-160    Done

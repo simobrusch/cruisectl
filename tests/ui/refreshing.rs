@@ -1,9 +1,9 @@
 //! How much of an open story is read again, and how the parts come together.
 
-use jiff::Timestamp;
 use cruisectl::domain::*;
 use cruisectl::protocol::ToUi;
 use cruisectl::ui::app::Effect;
+use jiff::Timestamp;
 
 use super::detail_support::*;
 use super::reading::*;

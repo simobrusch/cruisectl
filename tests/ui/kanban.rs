@@ -1,7 +1,7 @@
 //! Boards without sprints, such as Kanban boards.
 
-use insta::assert_snapshot;
 use cruisectl::domain::{BoardKind, Snapshot, Story};
+use insta::assert_snapshot;
 
 use super::detail_support::*;
 use super::lists::*;
