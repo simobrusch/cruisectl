@@ -7,6 +7,7 @@ pub mod client;
 pub mod command;
 pub mod key;
 pub mod keymap;
+pub mod layout;
 pub mod link;
 pub mod screens;
 mod suggest;
