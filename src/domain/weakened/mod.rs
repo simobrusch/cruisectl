@@ -1,0 +1,228 @@
+//! Changes that make checks pass by weakening them: a deleted or skipped test,
+//! a lint rule that is off, code that the coverage no longer counts.
+//!
+//! Everything comes from the files before and after. Whole files are compared,
+//! by the names of their tests and by their markers. Code that moves together
+//! with its marker is no finding. If the files can't tell a harmless change from
+//! a harmful one, there is a note, which stops nothing.
+//!
+//! The files come from an agent and may try to hide something. Hence the scan
+//! takes time and memory in line with their size, uses no recursion, and says
+//! [`WeakKind::Unreadable`] when it can't follow.
+//!
+//! # What this doesn't see
+//!
+//! No finding is no proof. A review has to read every change of a test, above
+//! all for these:
+//!
+//! - Other assertions. As many new ones as lost ones in a test are a note,
+//!   whatever they compare: with another expected value, with a value that the
+//!   test sets itself, or a copy of one that stays. Only one that asks for
+//!   hardly anything, such as `toBeDefined()`, is known to be weaker.
+//! - An expected value in a variable or a table that changed, and a table with
+//!   fewer or easier cases. Only one without any is found: in Go one written as
+//!   `[]T{}`, as long as nothing in its file may fill it. For a table of the
+//!   package it is a note, if the file didn't have its cases before; that
+//!   another file emptied it, or no longer fills it, nobody says.
+//! - Assertions that come too late: in `setTimeout`, in a `go func()`, behind
+//!   `assert.rejects(...)` without an `await`.
+//! - That a block keeps an assertion from running is a note, and only for the
+//!   usual ones: `if`, loops, `try`, functions that nobody calls. An error can
+//!   be swallowed in other ways, such as `.catch(() => {})`.
+//! - A helper that checks less than before.
+//! - A skip that goes from one test to another with the same name and group.
+//! - The tests that a Python class left out with `__test__ = False` had from a
+//!   base class in another file: that is a note.
+//! - Code under test that knows its tests and gives them what they want.
+//! - Markers under another name: own annotations and decorators, helpers from
+//!   another file, names put together when the test runs, options in a variable.
+//!   `const later = it.skip` in the same file is found, but not `it = xit`.
+//! - Tests made or left out by own macros, by `include!` or by a loop.
+//! - A return behind a condition that is always true but doesn't look fixed, in
+//!   a `match` or `switch` with only one way, in a loop such as `for _ in 0..1`,
+//!   or in a `try` behind another call.
+//! - Tests of JavaScript that no code reaches, other than behind a fixed
+//!   condition or in an unused function: in an exported function that nobody
+//!   calls, behind a `throw` in `describe`, after the process ended itself.
+//! - An example in the documentation of Rust that is indented and has no fence,
+//!   or is in a `#[doc = "..."]`.
+//! - A function that moves into code where a rule is off already.
+//! - Skips in helpers outside of the folders for tests.
+//! - Other languages, and snapshots inside the code. A changed test file in
+//!   another language is a note.
+//! - Whether a runner looks into a file. The usual names and folders are known,
+//!   but not the settings of a project, nor a file of Rust that no `mod` ever
+//!   named. If its `mod` is gone and the file did not change, that is a note.
+//! - What `@generated` hides in a file that had it before: findings in it are
+//!   notes. A caller that knows `.gitattributes` can say more.
+
+mod aliases;
+mod along;
+mod bases;
+mod blocks;
+mod body;
+mod call;
+mod chain;
+mod change;
+mod checks;
+mod choices;
+mod code;
+mod collector;
+mod comments;
+mod count;
+mod differ;
+mod digest;
+mod doc_tests;
+mod doubt;
+mod ends;
+mod examples;
+mod generated;
+mod given_skip;
+mod go;
+mod go_functions;
+mod go_main;
+mod go_scopes;
+mod go_steps;
+mod go_tables;
+mod groups;
+mod helpers;
+mod hidden;
+mod java;
+mod java_annotation;
+mod kept;
+mod leaves;
+mod lex;
+mod marks;
+mod modules;
+mod moved;
+mod names;
+mod other_tests;
+mod prints;
+mod python;
+mod python_lines;
+mod python_skip;
+mod ranges;
+mod reading;
+mod renamed;
+mod rust;
+mod rust_attribute;
+mod rust_item;
+mod scan;
+mod script;
+mod sides;
+mod snapshots;
+mod statements;
+mod strength;
+mod truth;
+mod unreached;
+mod whole;
+mod words;
+mod work;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashMap;
+
+pub use change::{FilePair, Judged, Note, NoteKind, Text, WeakId, WeakKind, Weakened};
+
+use code::Code;
+use generated::is_generated;
+use other_tests::OtherTests;
+use snapshots::Snapshots;
+
+/// How many findings of one file are named one by one.
+const MAX_FINDINGS: usize = 100;
+/// The same for notes.
+const MAX_NOTES: usize = 20;
+
+/// Rules for one sort of files.
+pub(crate) trait Rules {
+    /// Whether they judge a file with this path, before or after the change.
+    fn applies(&self, path: &str) -> bool;
+    fn judge(&self, file: &FilePair, all: &[FilePair]) -> Judged;
+}
+
+/// Judges all changed files of a branch. The findings are in the order of the
+/// files, and in each file in the order of the lines.
+pub fn weakened(files: &[FilePair]) -> Judged {
+    let code = Code::new(files);
+    let rules: [&dyn Rules; 3] = [&code, &Snapshots, &OtherTests];
+    files
+        .iter()
+        .map(|file| judge(&rules, file, files))
+        .fold(Judged::default(), Judged::and)
+}
+
+fn judge(rules: &[&dyn Rules], file: &FilePair, all: &[FilePair]) -> Judged {
+    let judged = rules
+        .iter()
+        .filter(|rules| rules.applies(&file.path) || rules.applies(file.path_before()))
+        .map(|rules| rules.judge(file, all))
+        .fold(Judged::default(), Judged::and);
+    let mut weakened = judged.weakened;
+    weakened.sort_by_key(|weak| weak.line);
+    let weakened = few(with_own_ids(weakened));
+    let mut notes = judged.notes;
+    if is_generated(file) {
+        notes.extend(weakened.into_iter().map(words::in_generated));
+        return Judged {
+            notes: few_notes(notes),
+            ..Judged::default()
+        };
+    }
+    Judged {
+        weakened,
+        notes: few_notes(notes),
+    }
+}
+
+/// The same as [`few`] for notes. What may be weaker comes first then.
+fn few_notes(mut notes: Vec<Note>) -> Vec<Note> {
+    if notes.len() <= MAX_NOTES {
+        return notes;
+    }
+    notes.sort_by_key(|note| (note.kind.rank(), note.line.is_none()));
+    let rest = notes.split_off(MAX_NOTES);
+    notes.extend(
+        rest.first()
+            .map(|first| words::more_notes(first, rest.len())),
+    );
+    notes
+}
+
+/// To accept a change must not accept a second one that looks the same.
+fn with_own_ids(weakened: Vec<Weakened>) -> Vec<Weakened> {
+    let mut seen: HashMap<WeakId, usize> = HashMap::new();
+    let own = |weak: Weakened| {
+        let times = seen.entry(weak.id.clone()).or_default();
+        *times += 1;
+        let id = match *times {
+            1 => weak.id,
+            times => weak.id.again(times),
+        };
+        Weakened { id, ..weak }
+    };
+    weakened.into_iter().map(own).collect()
+}
+
+/// Nobody reads hundreds of findings, so the last one stands for the rest. The
+/// tests come first then, so that nothing can hide them.
+fn few(mut weakened: Vec<Weakened>) -> Vec<Weakened> {
+    if weakened.len() <= MAX_FINDINGS {
+        return weakened;
+    }
+    // The kinds are declared in the order of their weight.
+    weakened.sort_by_key(|weak| weak.kind);
+    let rest = weakened.split_off(MAX_FINDINGS);
+    let ids: Vec<_> = rest.iter().map(|weak| weak.id.0.as_str()).collect();
+    let mut kinds: Vec<_> = rest.iter().map(|weak| weak.kind).collect();
+    kinds.dedup();
+    let more = rest.first().map(|first| {
+        Weakened::new(first.kind, &first.path, ["", ""], &ids.join("\n"))
+            .at(first.line)
+            .saying(words::too_many(rest.len(), &kinds))
+    });
+    weakened.extend(more);
+    weakened
+}

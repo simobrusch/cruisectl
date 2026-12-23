@@ -28,6 +28,7 @@ mod snapshot;
 mod spot;
 mod story;
 mod unsaved;
+pub mod weakened;
 
 #[cfg(test)]
 pub(crate) mod fixtures;
