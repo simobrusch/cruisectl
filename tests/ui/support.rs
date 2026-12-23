@@ -1,6 +1,7 @@
 //! A shell with made-up data, and a screen that shows what reaches it.
 
 use std::future::Future;
+use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use jiff::{SignedDuration, Timestamp};
@@ -42,7 +43,9 @@ pub fn snapshot() -> Snapshot {
     Snapshot {
         revision: 1,
         demo: true,
+        account: None,
         me: jira.me,
+        board: jira.board,
         sprints: jira.sprints,
         columns: jira.columns,
         stories: jira.stories,
@@ -126,7 +129,7 @@ pub fn two_on_their_way() -> Ui {
         ui.keys("Lu"),
         [
             act(1, move_story("PAY-129"), false),
-            act(2, Action::Undo, false)
+            act(2, Action::undo(), false)
         ]
     );
     ui
@@ -188,13 +191,24 @@ impl Ui {
 
     /// Presses a key before the newest state was drawn.
     pub fn blind_key(&mut self, code: KeyCode) -> Vec<Effect> {
-        self.app.on_key(KeyEvent::new(code, KeyModifiers::NONE))
+        self.press(KeyEvent::from(code), Duration::from_secs(1))
+    }
+
+    /// Presses a key this soon after the first look at the screen.
+    pub fn key_after(&mut self, milliseconds: u64, code: KeyCode) -> Vec<Effect> {
+        self.buffer();
+        self.press(KeyEvent::from(code), Duration::from_millis(milliseconds))
+    }
+
+    /// The screen is always drawn at the same time.
+    fn press(&mut self, event: KeyEvent, after: Duration) -> Vec<Effect> {
+        self.app.on_key(event, now() + after)
     }
 
     pub fn ctrl(&mut self, c: char) -> Vec<Effect> {
         self.buffer();
         let event = KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
-        self.app.on_key(event)
+        self.press(event, Duration::from_secs(1))
     }
 
     /// Presses one key per character and returns all effects.

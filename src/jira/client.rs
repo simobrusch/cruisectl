@@ -1,12 +1,14 @@
 //! Asks Jira and changes things there, with the login of one account.
 
 use std::collections::HashSet;
+use std::panic::resume_unwind;
 use std::sync::{Mutex, PoisonError};
 
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use reqwest::{Method, Request, Url};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use tokio::task::spawn_blocking;
 use tokio::time::sleep;
 
 use super::error::{Failure, explain, login_problem, presentable};
@@ -18,6 +20,8 @@ use crate::secrets::Secret;
 
 /// The limits of Jira count for a whole company, so one person takes little.
 const MOST_AT_ONCE: usize = 4;
+/// In bytes. The engine has one thread, which larger answers would hold up.
+const LARGE: usize = 1024 * 1024;
 const JSON: HeaderValue = HeaderValue::from_static("application/json");
 
 pub struct Client {
@@ -89,7 +93,7 @@ impl Client {
     }
 
     /// Reads something. While Jira is busy, this waits and asks again.
-    pub async fn get<T: DeserializeOwned>(
+    pub async fn get<T: DeserializeOwned + Send + 'static>(
         &self,
         path: &str,
         query: &[(&str, &str)],
@@ -98,31 +102,44 @@ impl Client {
     }
 
     /// Like [`Client::get`], for callers that need the status of a failure.
-    pub(super) async fn read<T: DeserializeOwned>(
+    pub(super) async fn read<T: DeserializeOwned + Send + 'static>(
         &self,
         path: &str,
         query: &[(&str, &str)],
     ) -> Result<T, NotRead> {
         let url = address(&self.base, path, query)?;
-        self.ask(path, || Request::new(Method::GET, url.clone()))
+        self.ask(path, || Request::new(Method::GET, url.clone()), Ok)
             .await
     }
 
+    /// Like [`Client::read`], and turns the answer into something else.
+    pub(super) async fn read_as<T: Send + 'static>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+        turn: impl FnOnce(Value) -> Result<T, PortError> + Send + 'static,
+    ) -> Result<T, NotRead> {
+        let url = address(&self.base, path, query)?;
+        let request = || Request::new(Method::GET, url.clone());
+        self.ask(path, request, turn).await
+    }
+
     /// Like [`Client::read`], for a question that is too long for an address.
-    pub(super) async fn read_by_post<T: DeserializeOwned>(
+    pub(super) async fn read_by_post<T: DeserializeOwned + Send + 'static>(
         &self,
         Question(path): Question,
         body: &Value,
     ) -> Result<T, NotRead> {
         let url = address(&self.base, path, &[])?;
-        self.ask(path, || with_body(Method::POST, url.clone(), body))
+        self.ask(path, || with_body(Method::POST, url.clone(), body), Ok)
             .await
     }
 
-    async fn ask<T: DeserializeOwned>(
+    async fn ask<A: DeserializeOwned, T: Send + 'static>(
         &self,
         path: &str,
         request: impl Fn() -> Request + Send + Sync,
+        turn: impl FnOnce(A) -> Result<T, PortError> + Send + 'static,
     ) -> Result<T, NotRead> {
         let mut tries = 0;
         let reply = loop {
@@ -147,18 +164,10 @@ impl Client {
                 error: explain(&Method::GET, path, &reply, &self.secrets),
             });
         }
-        serde_json::from_slice(&reply.body).map_err(|error| {
-            // The text of the error can quote the answer, so it's left out.
-            let (kind, line, column) = (error.classify(), error.line(), error.column());
-            let path = shape(path);
-            tracing::warn!("unexpected answer from {path}: {kind:?} at {line}:{column}");
-            PortError::Other(
-                "Jira's answer couldn't be read. Something else may have answered, \
-                 such as a proxy."
-                    .into(),
-            )
-            .into()
-        })
+        let path = shape(path);
+        let is_large = reply.body.len() > LARGE;
+        let work = move || turn(parse(&path, &reply.body)?);
+        Ok(if is_large { aside(work).await } else { work() }?)
     }
 
     /// Changes something. It's sent once: Jira can't tell a repeated change
@@ -234,6 +243,30 @@ impl Client {
             tracing::warn!("Jira will remove {address}: deprecated {since}, end {end}");
         }
     }
+}
+
+fn parse<T: DeserializeOwned>(path: &str, body: &[u8]) -> Result<T, PortError> {
+    serde_json::from_slice(body).map_err(|error| {
+        // The text of the error can quote the answer, so it's left out.
+        let (kind, line, column) = (error.classify(), error.line(), error.column());
+        tracing::warn!("unexpected answer from {path}: {kind:?} at {line}:{column}");
+        PortError::Other(
+            "Jira's answer couldn't be read. Something else may have answered, \
+             such as a proxy."
+                .into(),
+        )
+    })
+}
+
+/// Does this on another thread. A panic goes on here.
+async fn aside<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, PortError> + Send + 'static,
+) -> Result<T, PortError> {
+    let done = spawn_blocking(work).await;
+    done.unwrap_or_else(|lost| match lost.try_into_panic() {
+        Ok(panic) => resume_unwind(panic),
+        Err(_) => Err(PortError::Other("cruisectl is stopping.".into())),
+    })
 }
 
 /// The path without IDs and keys. The first three parts name the API and its

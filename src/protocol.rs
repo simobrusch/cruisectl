@@ -10,10 +10,10 @@ use serde::{Deserialize, Serialize};
 
 pub use frame::{FrameError, MAX_FRAME, read_frame, write_frame};
 
-use crate::domain::{Action, Choice, FieldAsk, Snapshot};
+use crate::domain::{Action, Choice, FieldAsk, Snapshot, StoryDetails, StoryKey, Unread};
 
 /// Grows whenever another message changes shape, which a stored sample checks.
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 6;
 
 /// What became of an action, in words for the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +29,9 @@ pub enum ActionOutcome {
     },
     /// Nothing was changed: the move needs these fields.
     NeedsFields(Vec<FieldAsk>),
+    /// Nothing was changed, because another change of the story is on its way.
+    /// If this was an answer, its question is still open.
+    Busy(String),
     Failed(String),
 }
 
@@ -41,6 +44,15 @@ pub enum ToEngine {
         id: u64,
         action: Action,
         confirmed: bool,
+    },
+    /// Asks for everything about a story. The answer has the same number. Only
+    /// the last question of a client is sure to get one.
+    Details {
+        ask: u64,
+        key: StoryKey,
+        /// The `comment_total` of the comments that the client has. As long as
+        /// it is the same, the answer may have only the newest ones.
+        known_comments: Option<u64>,
     },
     Sync,
     /// The login or the account has changed. The engine reads both anew, so that
@@ -66,6 +78,11 @@ pub enum ToUi {
     Outcome {
         id: u64,
         outcome: ActionOutcome,
+    },
+    Details {
+        ask: u64,
+        key: StoryKey,
+        answer: Result<Box<StoryDetails>, Unread>,
     },
     Bye,
 }

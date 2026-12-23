@@ -5,12 +5,16 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use super::doc::{Doc, GAP};
+use super::reading::Reading;
 use super::shorten::{LEAST, Long, fit_line, fit_with};
 use super::subject::Subject;
 use super::{Context, Detail, Tab, View, agent, search, words};
 use crate::domain::Run;
-use crate::ui::text::{clean, fit, width};
+use crate::ui::text::{clean, fit, width, wrap};
 use crate::ui::theme::Theme;
+
+/// Rows for what is wrong with the text.
+const MAX_STATE: usize = 3;
 
 impl Detail {
     /// `switch` are the keys that lead from one pull request to another.
@@ -36,6 +40,11 @@ impl Detail {
             // screens do.
             let row = if index == 1 { with_margin(row) } else { row };
             frame.render_widget(line, row);
+            let is_updating = self.reading().is_some_and(Reading::is_updating);
+            if index == 1 && self.tab == Tab::Story && is_updating {
+                let note = Line::styled("Updating...", view.theme.dim());
+                frame.render_widget(note.right_aligned(), row);
+            }
         }
         let below = Rect {
             y: area.y + height.min(area.height),
@@ -91,8 +100,24 @@ impl Detail {
         Line::from(spans)
     }
 
+    /// Says that the text is still loading or old, and why.
+    fn state_of_story(&self, context: &Context) -> Vec<Line<'static>> {
+        let state = self
+            .reading()
+            .and_then(|r| r.state(context.now, context.theme));
+        let Some((text, style)) = state else {
+            return Vec::new();
+        };
+        let rows = wrap(&text, context.width).into_iter().take(MAX_STATE);
+        let rows = rows.map(|row| Line::styled(row, style));
+        rows.chain([Line::default()]).collect()
+    }
+
     /// What stays above the text while it scrolls.
     fn pinned(&self, subject: &Subject, context: &Context, switch: &str) -> Vec<Line<'static>> {
+        if self.tab == Tab::Story {
+            return self.state_of_story(context);
+        }
         if self.tab == Tab::Agent {
             let newest = subject.newest_session();
             return newest.map_or(Vec::new(), |newest| agent::pinned(newest, context));

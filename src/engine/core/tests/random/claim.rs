@@ -32,7 +32,7 @@ impl Claim {
                 let before = before.as_ref().map(|before| before.0.as_str());
                 Self::rank(&key.0, before, stories).into_iter().collect()
             }
-            Action::Undo => Vec::new(),
+            Action::Undo { .. } | Action::SkipUndo => Vec::new(),
         }
     }
 

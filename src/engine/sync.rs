@@ -82,7 +82,7 @@ impl Sources {
         self.jira.forget_pauses();
     }
 
-    fn turns(&self, feed: Feed) -> &Turns {
+    pub(super) fn turns(&self, feed: Feed) -> &Turns {
         match feed {
             Feed::Jira => &self.jira,
             Feed::GitHub => &self.github,
@@ -112,12 +112,13 @@ pub async fn ask<T: Send + 'static>(
     }
 }
 
-/// Asks for new data. No answer is a problem like any other.
-async fn fetch<T: Send + 'static>(
+/// Asks for data. No answer is a problem like any other.
+pub(super) async fn fetch<T: Send + 'static>(
+    limit: Duration,
     service: &str,
     call: impl Future<Output = Result<T, PortError>> + Send + 'static,
 ) -> Result<T, PortError> {
-    ask(FETCH_LIMIT, call).await.unwrap_or_else(|lost| {
+    ask(limit, call).await.unwrap_or_else(|lost| {
         Err(PortError::NoAnswer(match lost {
             Lost::TooLate => no_answer(service),
             Lost::Panicked => broken(service),
@@ -232,7 +233,7 @@ impl Engine {
             state.begin_fetch();
             (jira, *self.logins().borrow(), state.next_ask())
         };
-        let call = fetch("Jira", async move { jira.fetch(&ask).await });
+        let call = fetch(FETCH_LIMIT, "Jira", async move { jira.fetch(&ask).await });
         let answer = tokio::select! {
             // First, so that an answer for the old login never sets the pace of
             // the new one, even if both come at once.
@@ -255,7 +256,7 @@ impl Engine {
                 return None;
             }
             let github = self.ports().github.clone();
-            let call = fetch("GitHub", async move { github.fetch().await });
+            let call = fetch(FETCH_LIMIT, "GitHub", async move { github.fetch().await });
             let answer = turns.follow(call).await;
             let round = Round::of(&answer);
             self.take_in(|state| state.take_github(answer));
@@ -271,7 +272,11 @@ impl Engine {
                 return None;
             }
             let agents = self.ports().agents.clone();
-            let call = fetch("The agents", async move { agents.sessions().await });
+            let call = fetch(
+                FETCH_LIMIT,
+                "The agents",
+                async move { agents.sessions().await },
+            );
             let answer = turns.follow(call).await;
             let round = Round::of(&answer);
             self.take_in(|state| state.take_sessions(answer));

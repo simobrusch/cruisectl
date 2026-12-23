@@ -36,14 +36,6 @@ impl Failure {
         matches!(self, Self::NoAnswer | Self::Port(PortError::NoAnswer(_)))
     }
 
-    /// Whether the user has to decide something first.
-    pub fn is_question(&self) -> bool {
-        matches!(
-            self,
-            Self::Port(PortError::Choose(_) | PortError::NeedsFields(_))
-        )
-    }
-
     pub fn is_changed(&self) -> bool {
         matches!(self, Self::Port(PortError::Changed { .. }))
     }

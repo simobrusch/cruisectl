@@ -11,7 +11,7 @@ fn sorted(mut log: Vec<LogEntry>) -> Vec<LogEntry> {
 
 fn is_line_of(line: &LogEntry, change: &Change) -> bool {
     let is_undo = line.what.starts_with("undo");
-    if change.action == Action::Undo {
+    if change.action == Action::undo() {
         return is_undo;
     }
     !is_undo && line.target == Some(expected::names(&change.action).join(", "))

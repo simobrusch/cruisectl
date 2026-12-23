@@ -1,10 +1,10 @@
 //! Undos of which Jira refuses stories, or about which it has a question.
 
-use super::fake::Reply;
+use super::fake::{Reply, after, failing};
 use super::shape::refusing;
 use super::*;
-use crate::domain::FieldAnswer;
-use crate::ports::StatusMove;
+use crate::domain::{Choice, FieldAnswer, FieldAsk};
+use crate::engine::call::Call;
 
 const TWO: [&str; 2] = ["PAY-160", "PAY-161"];
 
@@ -70,7 +70,7 @@ async fn an_undo_that_waits_takes_back_what_was_not_refused() {
     });
     let both = t.start(set_sprint(&TWO, Some(43))).await;
     t.fake.on_change(Reply::default());
-    let undo = t.start(Action::Undo).await;
+    let undo = t.start(Action::undo()).await;
 
     both.await.expect("act");
 
@@ -80,43 +80,131 @@ async fn an_undo_that_waits_takes_back_what_was_not_refused() {
     t.assert_order_as_in_jira("after the undo").await;
 }
 
-#[tokio::test(start_paused = true)]
-async fn an_undo_that_needs_an_answer_is_dropped_and_says_what_to_do() {
-    let t = synced_engine().await;
-    t.act(set_sprint(&["PAY-160"], Some(43))).await;
-    move_out_of_done(&t).await;
-
-    let text = "Jira needs more for this: Resolution. An undo can't ask you for that, \
-        so move PAY-148 to Done in Jira. Nothing was changed.";
-    assert_eq!(t.undo().await, failed(text));
-    assert_eq!(t.now().log[0].result, text);
-    assert_eq!(t.status("PAY-148"), "To Do");
-
-    // The older ones have their turn. The next one would need that move first.
-    let text = "PAY-148 is now in To Do, so this can't be undone.";
-    assert_eq!(t.undo().await, failed(text));
-    assert!(matches!(t.undo().await, Done(_)));
-    assert_eq!(t.ranked(None), TWO);
+/// What the demo asks for on the way to Done.
+fn resolution() -> ActionOutcome {
+    let option = |via: &str, label: &str| Choice {
+        via: via.into(),
+        label: label.into(),
+    };
+    ActionOutcome::NeedsFields(vec![FieldAsk {
+        id: "resolution".into(),
+        name: "Resolution".into(),
+        options: vec![option("1", "Fixed"), option("2", "Cannot reproduce")],
+    }])
 }
 
-/// The older undo was fine all along: it only needs that move first.
+fn answered(via: Option<&str>, fields: Vec<FieldAnswer>) -> Action {
+    Action::Undo {
+        via: via.map(Into::into),
+        fields,
+    }
+}
+
+async fn ask(t: &Setup, request: u64, action: Action, confirmed: bool) -> ActionOutcome {
+    t.engine.act(t.me, request, action, confirmed).await
+}
+
 #[tokio::test(start_paused = true)]
-async fn an_older_undo_works_after_the_move_in_jira() {
+async fn an_undo_that_needs_a_field_can_be_answered() {
     let t = synced_engine().await;
     move_out_of_done(&t).await;
-    assert!(matches!(t.undo().await, Failed(_)));
 
-    let in_jira = StatusMove {
-        id: issue("PAY-148"),
+    let asked = ask(&t, 7, Action::undo(), false).await;
+
+    assert_eq!(asked, resolution());
+    assert_eq!(t.status("PAY-148"), "To Do");
+    let logged = "Jira needs more for this: Resolution. Nothing was changed.";
+    assert_eq!(t.now().log[0].result, logged);
+
+    let undone = ask(&t, 7, answered(None, vec![fixed()]), true).await;
+
+    assert_eq!(undone, done("Undone: moved PAY-148 to Done."));
+    assert_eq!(t.status("PAY-148"), "Done");
+    // Now the change before it has its turn.
+    let next = "Undone: moved PAY-148 to In Progress.";
+    assert_eq!(t.undo().await, done(next));
+}
+
+/// Something else changed while the user was thinking.
+#[tokio::test(start_paused = true)]
+async fn the_answers_are_for_the_undo_that_asked() {
+    let t = synced_engine().await;
+    move_out_of_done(&t).await;
+    ask(&t, 7, Action::undo(), false).await;
+    t.act(move_to("PAY-142", "Done")).await;
+
+    let undone = ask(&t, 7, answered(None, vec![fixed()]), true).await;
+
+    assert_eq!(undone, done("Undone: moved PAY-148 to Done."));
+    assert_eq!(t.column("PAY-142"), "Done");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_undo_without_an_answer_can_be_tried_again() {
+    let t = synced_engine().await;
+    move_out_of_done(&t).await;
+
+    assert_eq!(ask(&t, 7, Action::undo(), false).await, resolution());
+    assert_eq!(ask(&t, 8, Action::undo(), false).await, resolution());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_way_that_was_chosen_for_an_undo_reaches_jira() {
+    let t = synced_engine().await;
+    t.act(move_to("PAY-142", "Done")).await;
+    let options = vec![Choice {
+        via: "51".into(),
+        label: "Reopen".into(),
+    }];
+    t.fake
+        .on_change(failing(PortError::Choose(options.clone())));
+    let asked = ask(&t, 7, Action::undo(), false).await;
+    let question = "Which way should PAY-142 go to In Progress?".into();
+    assert_eq!(asked, ActionOutcome::Choose { question, options });
+    t.fake.on_change(Reply::default());
+
+    let undone = ask(&t, 7, answered(Some("51"), Vec::new()), true).await;
+
+    assert_eq!(undone, done("Undone: moved PAY-142 to In Progress."));
+    let sent = t.fake.sent();
+    let Some(Call::Move(change)) = sent.last() else {
+        panic!("{sent:?}")
+    };
+    assert_eq!(change.via.as_deref(), Some("51"));
+}
+
+/// The undo waits for another change of the story, and only then asks.
+#[tokio::test(start_paused = true)]
+async fn an_undo_that_had_to_wait_can_be_answered_too() {
+    let t = synced_engine().await;
+    let done_with = Action::MoveStory {
         key: key("PAY-148"),
-        expected: status("To Do").id,
-        to: vec![status("Done").id],
+        to: status("Done").id,
         via: None,
         fields: vec![fixed()],
     };
-    let moved = t.fake.world.jira.move_story(&in_jira).await;
-    assert!(moved.is_ok(), "{moved:?}");
-    let undone = t.undo().await;
+    t.act(done_with).await;
+    t.fake.on_change(after(5));
+    let first = t.start(move_to("PAY-148", "To Do")).await;
+    let (engine, me) = (t.engine.clone(), t.me);
+    let undo = tokio::spawn(async move { engine.act(me, 7, Action::undo(), false).await });
+    wait_ms(1).await;
+    first.await.expect("act");
+    assert_eq!(undo.await.expect("act"), resolution());
 
-    assert_eq!(undone, done("Undone: moved PAY-148 to In Progress."));
+    let undone = ask(&t, 7, answered(None, vec![fixed()]), true).await;
+
+    assert_eq!(undone, done("Undone: moved PAY-148 to Done."));
+}
+
+/// They must not be used for the latest change instead.
+#[tokio::test(start_paused = true)]
+async fn answers_without_a_question_undo_nothing() {
+    let t = synced_engine().await;
+    t.act(move_to("PAY-142", "Done")).await;
+
+    let outcome = ask(&t, 7, answered(None, vec![fixed()]), true).await;
+
+    assert_eq!(outcome, failed(NOTHING_TO_UNDO));
+    assert_eq!(t.column("PAY-142"), "Done");
 }

@@ -101,6 +101,13 @@ impl Ui {
         self.keys.flush().expect("should type");
     }
 
+    /// Answers a question that is on the screen. A key that comes too soon after
+    /// it does not count.
+    pub fn answer(&mut self, keys: &str) {
+        thread::sleep(Duration::from_millis(600));
+        self.press(keys);
+    }
+
     /// Types a command such as `:board`.
     pub fn command(&mut self, command: &str) {
         self.press(&format!("{command}\r"));

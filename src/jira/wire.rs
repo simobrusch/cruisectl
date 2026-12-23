@@ -34,12 +34,16 @@ pub(super) fn issue_id(issue: &Value) -> Option<IssueId> {
 pub(super) fn list(answer: &mut Value, place: &str) -> Result<Vec<Value>, PortError> {
     match answer.pointer_mut(place).map(Value::take) {
         Some(Value::Array(list)) => Ok(list),
-        _ => Err(PortError::Other(
-            "Jira's answer has an unexpected form. Try again later, \
-             or look for a newer version of cruisectl."
-                .into(),
-        )),
+        _ => Err(unexpected()),
     }
+}
+
+pub(super) fn unexpected() -> PortError {
+    PortError::Other(
+        "Jira's answer has an unexpected form. Try again later, \
+         or look for a newer version of cruisectl."
+            .into(),
+    )
 }
 
 /// Whether nothing else has to be asked after this error.

@@ -1,7 +1,7 @@
 //! Which card is in which column.
 
+use super::filter::Filter;
 use crate::domain::{Snapshot, StatusId, Story, StoryKey};
-use crate::ui::text::clean;
 
 /// For stories with a status that no column has.
 const OTHER: &str = "Other";
@@ -23,17 +23,18 @@ pub(super) struct Board<'a> {
 impl<'a> Board<'a> {
     pub fn new(s: &'a Snapshot, filter: &str) -> Self {
         let is_active = |id| s.sprints.iter().any(|x| x.active && Some(x.id) == id);
-        let mut stories: Vec<&Story> = s.stories.iter().filter(|x| is_active(x.sprint)).collect();
+        let is_here = |story: &&Story| !s.board.has_sprints() || is_active(story.sprint);
+        let mut stories: Vec<&Story> = s.stories.iter().filter(is_here).collect();
         stories.sort_by_key(|story| (story.rank, &story.key));
 
-        let filter = filter.to_lowercase();
+        let filter = Filter::new(filter, &s.me);
         let column = |name, target, stories: Vec<&'a Story>| Column {
             name,
             target,
             total: stories.len(),
             cards: stories
                 .into_iter()
-                .filter(|story| matches(story, &filter))
+                .filter(|story| filter.matches(story))
                 .collect(),
         };
         let mut columns: Vec<Column> = Vec::new();
@@ -74,13 +75,4 @@ impl<'a> Board<'a> {
     fn is_open(&self, index: usize) -> bool {
         self.columns[index].target.is_some()
     }
-}
-
-/// Whether the key, title or person contains the filter, which is lowercase.
-fn matches(story: &Story, filter: &str) -> bool {
-    let person = story.assignee.as_ref().map(|person| &person.name);
-    [Some(&story.key.0), Some(&story.title), person]
-        .into_iter()
-        .flatten()
-        .any(|text| clean(text).to_lowercase().contains(filter))
 }

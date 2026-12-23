@@ -39,7 +39,7 @@ fn open_any(screen: &str, data: Snapshot) -> Ui {
 #[test]
 fn letters_that_come_later_say_so() {
     for screen in everywhere() {
-        for letter in "saxcemrtpoV".chars() {
+        for letter in "saxcemrtpV".chars() {
             let mut ui = open_any(screen, snapshot());
             assert_eq!(ui.keys(&letter.to_string()), []);
             assert_eq!(ui.bottom(), " Not available yet.", "{screen} {letter}");
@@ -137,7 +137,7 @@ fn shift_tab_goes_to_the_tab_before() {
 fn u_undoes_from_everywhere() {
     for screen in everywhere() {
         let mut ui = open_any(screen, snapshot());
-        assert_eq!(ui.keys("u"), [act(1, Action::Undo, false)], "{screen}");
+        assert_eq!(ui.keys("u"), [act(1, Action::undo(), false)], "{screen}");
         ui.keys("?G");
         assert!(ui.shows("Undo"), "{}", ui.text());
         assert_eq!(ui.keys("u"), [], "the help is only for reading");

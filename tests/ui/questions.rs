@@ -1,7 +1,7 @@
 //! Questions from the engine, and their answers.
 
 use crossterm::event::KeyCode;
-use cruisectl::domain::{Action, Choice, FieldAsk, StoryKey};
+use cruisectl::domain::{Action, StoryKey};
 use cruisectl::protocol::{ActionOutcome, ToUi};
 
 use super::support::*;
@@ -116,9 +116,33 @@ fn questions_are_asked_one_after_the_other() {
     ui.app.on_message(asks(1));
 
     assert!(ui.shows("Question 2?"));
-    assert_eq!(ui.keys("y"), [act(2, Action::Undo, true)]);
+    assert_eq!(ui.keys("y"), [act(2, Action::undo(), true)]);
     assert!(ui.shows("Question 1?"));
     assert_eq!(ui.keys("y"), [act(1, move_story("PAY-129"), true)]);
+}
+
+/// A held or doubled `y` is no answer to a question that just came up.
+#[test]
+fn a_yes_counts_only_after_a_moment() {
+    let y = KeyCode::Char('y');
+    let mut ui = two_on_their_way();
+    ui.app.on_message(asks(2));
+    ui.app.on_message(asks(1));
+    assert_eq!(ui.keys("y"), [act(2, Action::undo(), true)]);
+
+    for soon in [0, 1, 399] {
+        assert_eq!(ui.key_after(soon, y), [], "after {soon} ms");
+        assert!(ui.shows("Question 1?"), "after {soon} ms");
+    }
+
+    let yes = [act(1, move_story("PAY-129"), true)];
+    assert_eq!(ui.key_after(400, y), yes);
+    for no in [KeyCode::Char('n'), ESC] {
+        ui.app = two_on_their_way().app;
+        ui.app.on_message(asks(1));
+        assert_eq!(ui.key_after(0, no), []);
+        assert!(!ui.shows("Question 1?"), "a no changes nothing");
+    }
 }
 
 #[test]
@@ -146,7 +170,7 @@ fn a_doubled_y_confirms_only_the_question_that_was_shown() {
     }
     assert!(ui.shows("Question 2?"));
     assert!(!ui.shows("more)"));
-    assert_eq!(ui.keys("y"), [act(2, Action::Undo, true)]);
+    assert_eq!(ui.keys("y"), [act(2, Action::undo(), true)]);
 }
 
 #[test]
@@ -183,39 +207,4 @@ fn a_failure_that_was_seen_makes_room_for_the_end_of_the_engine() {
     assert_eq!(ui.bottom().trim(), "Second.", "nobody has seen it yet");
     ui.app.on_message(ToUi::Bye);
     assert!(ui.bottom().contains("The engine stopped."), "{}", ui.text());
-}
-
-/// Until there is a dialog for it, the line says what is missing and where to
-/// add it.
-#[test]
-fn a_move_with_something_to_decide_says_what() {
-    let option = |label: &str| Choice {
-        via: "31".into(),
-        label: label.into(),
-    };
-    let field = |name: &str, options| FieldAsk {
-        id: "x".into(),
-        name: name.into(),
-        options,
-    };
-    let two = vec![option("Approve"), option("Skip\u{1b}[31m")];
-    let cases = [
-        (
-            ActionOutcome::Choose {
-                question: "Which way should PAY-142 go to Done?".into(),
-                options: two.clone(),
-            },
-            " Not moved. Which way should PAY-142 go to Done? Approve or Skip[31m. Choose it in Jira.",
-        ),
-        (
-            ActionOutcome::NeedsFields(vec![field("Reason", two), field("Team", Vec::new())]),
-            " Not moved. Jira needs Reason (Approve or Skip[31m), Team. Fill it in there.",
-        ),
-    ];
-    for (answer, text) in cases {
-        let mut ui = two_on_their_way();
-        ui.size = (120, 24);
-        ui.app.on_message(outcome(1, answer));
-        assert_eq!(ui.bottom(), text);
-    }
 }

@@ -13,7 +13,7 @@ use super::lists::{Extent, List, Mode, Source, have_doubt, name};
 use super::reading::{Job, path, read};
 use super::stories::fields;
 use super::wire::ends_all;
-use crate::domain::{IssueId, Person};
+use crate::domain::{BoardKind, IssueId, Person};
 use crate::ports::{Ask, Fetched, JiraData, Part, PortError};
 
 /// After so many requests without any answer, Jira is taken for silent. That is
@@ -309,6 +309,9 @@ impl<'a> Round<'a> {
         sought.clear();
         let data = JiraData {
             me: me.clone(),
+            board: board
+                .as_ref()
+                .map_or_else(BoardKind::default, |(x, _)| x.kind()),
             sprints: sprints.clone(),
             columns: board.iter().flat_map(|(x, _)| x.columns.clone()).collect(),
             stories: known.stories(lists, is_fresh),

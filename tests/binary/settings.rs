@@ -42,7 +42,7 @@ fn a_missing_repo_folder_is_shown_but_does_not_stop_the_start() {
     ui.command(":agents");
     ui.wait_for(&[
         "No connection to Jira yet. Could not reach your keyring.",
-        "(3 more)",
+        "(2 more)",
     ]);
     ui.quit();
 }

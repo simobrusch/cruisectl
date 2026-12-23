@@ -69,9 +69,13 @@ The most important ones. Press `?` in cruisectl for all of them.
 | `L` | Card right |
 | `J` | Rank down |
 | `K` | Rank up |
+| `o` | Open in the browser |
+| `R` | Read the story again |
 | `u` | Undo |
 | `:` | Type a command |
 | `?` | All keys |
+
+On the board, `/@lena` shows the cards of one person and `/@me` your own. More words after the name search in these cards.
 
 | Command | What it does |
 |---|---|

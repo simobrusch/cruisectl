@@ -1,5 +1,6 @@
 //! The made-up sprint of a small billing team. All times count back from `now`.
 
+mod details;
 mod diffs;
 mod prs;
 mod runs;
@@ -8,10 +9,11 @@ mod stories;
 
 use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date, tz::TimeZone};
 
+pub(super) use details::details;
 pub(super) use prs::prs;
 pub(super) use sessions::sessions;
 
-use crate::domain::{Column, Person, Sprint, Status, StatusId, StoryKey};
+use crate::domain::{BoardKind, Column, Person, Sprint, Status, StatusId, StoryKey};
 use crate::ports::{GitHubData, JiraData};
 
 const REPO: &str = "billing-api";
@@ -33,6 +35,7 @@ const NEXT_SPRINT: u64 = 43;
 pub(super) fn jira(now: Timestamp) -> JiraData {
     JiraData {
         me: alex(),
+        board: BoardKind::Sprints,
         sprints: sprints(now),
         columns: COLUMNS.map(column).to_vec(),
         stories: stories::stories(now),

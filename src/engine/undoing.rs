@@ -4,21 +4,21 @@ use std::collections::VecDeque;
 
 use uuid::Uuid;
 
+use super::board::Step;
 use super::change::{Asked, Change, Plan, Progress, Refusal};
+use super::questions::nothing_to_undo;
 use super::state::State;
 use super::text::{self, Label};
 use super::undo::Undo;
 use super::wish::overlap;
-use crate::domain::StoryKey;
+use crate::domain::{Action, StoryKey};
 
 impl State {
     /// Undoes the latest change of the client, also one that is not finished.
-    /// After a yes, it is the change that the question was about.
-    pub fn plan_undo(&mut self, asked: Asked) -> Result<Plan, Refusal> {
-        let question = asked.client.map(|client| (client, asked.request));
-        let meant = question.and_then(|question| self.questions.remove(&question));
-        if let Some(meant) = meant.filter(|_| asked.confirmed) {
-            return self.undo_meant(asked, &meant);
+    pub fn plan_undo(&mut self, asked: Asked, action: &Action) -> Result<Plan, Refusal> {
+        if *action != Action::undo() {
+            // They must not go to another change than the one they are for.
+            return Err(nothing_to_undo(text::NOTHING_TO_UNDO));
         }
         let waiting = self.wishes.iter().map(|wish| &wish.change);
         let unfinished = self.changes.iter().chain(waiting);
@@ -34,14 +34,18 @@ impl State {
         }
         let undone = asked.client.and_then(|client| self.undo.get(&client));
         let Some(undo) = undone.and_then(|list| list.last()).cloned() else {
-            let label = Label::refused_undo(&[]);
-            return Err(Refusal::No(label, text::NOTHING_TO_UNDO.into()));
+            return Err(nothing_to_undo(text::NOTHING_TO_UNDO));
         };
-        self.start_undo(asked, &undo)
+        self.start_undo(asked, &undo, action)
     }
 
-    fn start_undo(&mut self, asked: Asked, undo: &Undo) -> Result<Plan, Refusal> {
-        let change = self.undo_change(asked, undo)?;
+    pub fn start_undo(
+        &mut self,
+        asked: Asked,
+        undo: &Undo,
+        action: &Action,
+    ) -> Result<Plan, Refusal> {
+        let change = self.undo_change(asked, undo, action)?;
         Ok(if self.has_to_wait(&change.steps, 0) {
             Plan::Wait(change)
         } else {
@@ -49,10 +53,16 @@ impl State {
         })
     }
 
-    fn undo_meant(&mut self, asked: Asked, meant: &Undo) -> Result<Plan, Refusal> {
+    /// The change that a question was about.
+    pub fn undo_meant(
+        &mut self,
+        asked: Asked,
+        meant: &Undo,
+        action: &Action,
+    ) -> Result<Plan, Refusal> {
         let list = asked.client.and_then(|client| self.undo.get(&client));
         if list.is_some_and(|list| list.iter().any(|undo| undo.id == meant.id)) {
-            return self.start_undo(asked, meant);
+            return self.start_undo(asked, meant, action);
         }
         let keys = meant.back.keys();
         let why = text::too_late_to_undo(&keys);
@@ -81,7 +91,13 @@ impl State {
         changes.max_by_key(|change| change.id)
     }
 
-    pub fn undo_change(&mut self, asked: Asked, undo: &Undo) -> Result<Change, Refusal> {
+    /// `action` has the answers of the user, if Jira had a question.
+    pub fn undo_change(
+        &mut self,
+        asked: Asked,
+        undo: &Undo,
+        action: &Action,
+    ) -> Result<Change, Refusal> {
         let way = undo.back.way_back(&self.board).map_err(|why| {
             if let Some(client) = asked.client {
                 self.forget_undo(client, undo.id);
@@ -91,10 +107,15 @@ impl State {
         let change = Change {
             id: asked.id,
             client: asked.client,
+            request: asked.request,
             label: Label::undo(&way.keys, &way.place),
             place: way.place,
             keys: way.keys,
-            steps: way.steps.into(),
+            steps: way
+                .steps
+                .into_iter()
+                .map(|step| answered(step, action))
+                .collect(),
             done: Vec::new(),
             progress: Progress::NotSent,
             back: None,
@@ -102,12 +123,21 @@ impl State {
             refused: Vec::new(),
             undoes: Some(undo.id),
         };
-        let admitted = self.admit(change, asked, &self.board.stories);
-        if let (Err(Refusal::Ask(_)), Some(client)) = (&admitted, asked.client) {
-            let question = (client, asked.request);
-            self.questions.insert(question, undo.clone());
-        }
-        admitted
+        self.admit_or_ask(change, asked, None, Some(undo))
+    }
+}
+
+/// The step with what the user chose and filled in.
+fn answered(step: Step, action: &Action) -> Step {
+    match (step, action) {
+        (Step::Move { key, from, to, .. }, Action::Undo { via, fields }) => Step::Move {
+            key,
+            from,
+            to,
+            via: via.clone(),
+            fields: fields.clone(),
+        },
+        (step, _) => step,
     }
 }
 
@@ -116,6 +146,7 @@ fn waiting_undo(asked: Asked, undone: &Change) -> Change {
     Change {
         id: asked.id,
         client: asked.client,
+        request: asked.request,
         label: Label::refused_undo(&undone.keys),
         place: String::new(),
         keys: undone.keys.clone(),

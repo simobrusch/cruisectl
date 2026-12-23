@@ -91,7 +91,7 @@ async fn an_undo_to_the_end_waits_for_a_sprint_change_of_the_list() {
     let comes = tokio::spawn(async move { engine.act(other, 0, action, true).await });
     wait_ms(1).await;
 
-    let undo = t.start(Action::Undo).await;
+    let undo = t.start(Action::undo()).await;
 
     assert_eq!(t.fake.changes().len(), 2, "it waits");
     assert_eq!(
@@ -202,7 +202,7 @@ async fn a_waiting_undo_goes_before_other_ranks_of_the_list() {
     }
     t.start(move_to(&order[1], "Done")).await;
 
-    tasks.push(t.start(Action::Undo).await);
+    tasks.push(t.start(Action::undo()).await);
 
     for task in tasks {
         let outcome = task.await.expect("act");
@@ -254,7 +254,7 @@ async fn waiting_undos_are_shown_in_the_order_in_which_they_go() {
         wait_ms(1).await;
     }
 
-    tasks.push(t.start(Action::Undo).await);
+    tasks.push(t.start(Action::undo()).await);
 
     let shown = t.ranked(Some(42));
     for task in tasks {

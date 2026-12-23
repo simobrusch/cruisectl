@@ -18,8 +18,8 @@ const ERASE_LINE: &str = "\x1b[2K";
 /// Shows the UI until the user quits. Starts the engine if none runs, but only
 /// after everything else is known to be fine.
 pub(super) fn start(context: &mut Context, demo: bool) -> Result<(), String> {
-    let (keymap, config) = if demo {
-        (KeyMap::default(), Config::default())
+    let settings = if demo {
+        Settings::default()
     } else {
         read_settings(&context.paths.config_file, &context.flags)?
     };
@@ -27,14 +27,15 @@ pub(super) fn start(context: &mut Context, demo: bool) -> Result<(), String> {
         return Err(NEEDS_TERMINAL.to_string());
     }
     if !demo {
-        connect::offer(context, &config)?;
+        connect::offer(context, &settings.config)?;
     }
     terminal::end_on_panic();
     let (sender, inputs) = channel();
     let link = open_link(context, demo, sender.clone())?;
-    let app = App::new(keymap)
+    let app = App::new(settings.keymap)
         .for_demo(demo)
-        .with_warnings(config.warnings);
+        .with_site(settings.site)
+        .with_warnings(settings.config.warnings);
     leave_signals_to_ui();
     let result = terminal::run(app, sender, &inputs, |effect| link.on_effect(effect));
     link.close();
@@ -56,10 +57,20 @@ fn open_link(context: &mut Context, demo: bool, inputs: Sender<Input>) -> Result
     link.map_err(|error| error.to_string())
 }
 
-/// Without a file, everything is as usual.
-fn read_settings(file: &Path, flags: &str) -> Result<(KeyMap, Config), String> {
+/// What the UI needs of the settings.
+#[derive(Default)]
+struct Settings {
+    keymap: KeyMap,
+    /// The host name of Jira.
+    site: Option<String>,
+    config: Config,
+}
+
+/// Checks all the settings, also those that the UI doesn't need. Without a file,
+/// everything is as usual.
+fn read_settings(file: &Path, flags: &str) -> Result<Settings, String> {
     if is_missing(file) {
-        return Ok((KeyMap::default(), Config::default()));
+        return Ok(Settings::default());
     }
     let config = Config::load(file).map_err(|problems| explain(file, &problems, flags))?;
     let keymap = KeyMap::with(&config.keys).map_err(|problems| {
@@ -71,5 +82,26 @@ fn read_settings(file: &Path, flags: &str) -> Result<(KeyMap, Config), String> {
         problems.sort_by_key(|problem| problem.line);
         explain(file, &problems, flags)
     })?;
-    Ok((keymap, config))
+    Ok(Settings {
+        keymap,
+        site: config.jira.as_ref().map(|jira| jira.site.clone()),
+        config,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ui_gets_the_site_of_jira_from_the_settings() {
+        let folder = tempfile::tempdir().expect("temp dir");
+        let file = folder.path().join("config.toml");
+        let text = "[jira]\nsite = \"example.atlassian.net\"\nemail = \"me@shop.example\"\n";
+        std::fs::write(&file, text).expect("write");
+
+        let settings = read_settings(&file, "").expect("valid settings");
+
+        assert_eq!(settings.site.as_deref(), Some("example.atlassian.net"));
+    }
 }

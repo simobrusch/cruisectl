@@ -28,7 +28,15 @@ pub enum Action {
         keys: Vec<StoryKey>,
         sprint: Option<u64>,
     },
-    Undo,
+    /// Takes back the latest change. Jira may have a question about a move back
+    /// as well, so it can have the same answers.
+    Undo {
+        via: Option<String>,
+        fields: Vec<FieldAnswer>,
+    },
+    /// Answers the question about an undo: leaves that change as it is and takes
+    /// back the one before it.
+    SkipUndo,
 }
 
 /// The value of a field that a move needs.
@@ -56,6 +64,14 @@ pub struct FieldAsk {
 }
 
 impl Action {
+    /// An undo with nothing to choose or to fill in yet.
+    pub fn undo() -> Self {
+        Self::Undo {
+            via: None,
+            fields: Vec::new(),
+        }
+    }
+
     /// A move with nothing to choose or to fill in yet.
     pub fn move_story(key: StoryKey, to: StatusId) -> Self {
         Self::MoveStory {
@@ -72,7 +88,7 @@ pub fn confirmation(action: &Action, s: &Snapshot) -> Option<String> {
     match action {
         Action::MoveStory { key, .. } => move_question(key, s),
         Action::SetSprint { keys, sprint } => sprint_question(&[(keys, *sprint)], false, s),
-        Action::Rank { .. } | Action::Undo => None,
+        Action::Rank { .. } | Action::Undo { .. } | Action::SkipUndo => None,
     }
 }
 
@@ -344,7 +360,7 @@ mod tests {
                 key: key("PAY-129"),
                 before: None,
             },
-            Action::Undo,
+            Action::undo(),
         ];
 
         for action in cases {

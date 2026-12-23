@@ -11,7 +11,7 @@ use tokio::sync::Mutex;
 use super::log::Hidden;
 use crate::cli::Service;
 use crate::config::{Config, JiraConfig, explain};
-use crate::domain::{JiraAccount, Status};
+use crate::domain::{JiraAccount, Status, StoryDetails, StoryKey};
 use crate::jira::{JiraCloud, Web, connect_over, secret_forms};
 use crate::ports::{
     AccountNow, Ask, Current, Fetched, Jira, LoginProblem, PortError, RankMove, Refusal,
@@ -210,7 +210,7 @@ impl Login {
         let (client, me) = connect_over(web, &jira.site, &jira.email, &token).await?;
         self.reading().take();
         tracing::info!("connected to Jira");
-        Ok(JiraCloud::new(client, me, *board))
+        Ok(JiraCloud::new(client, &jira.site, me, *board))
     }
 
     async fn token(&self, jira: &JiraConfig) -> Result<Secret, PortError> {
@@ -239,6 +239,10 @@ impl Jira for Login {
         self.work(async |jira| jira.fetch(ask).await).await
     }
 
+    async fn details(&self, key: &StoryKey, known: Option<u64>) -> Result<StoryDetails, PortError> {
+        self.work(async |jira| jira.details(key, known).await).await
+    }
+
     async fn move_story(&self, change: &StatusMove) -> Result<Status, PortError> {
         self.work(async |jira| jira.move_story(change).await).await
     }
@@ -256,6 +260,10 @@ impl Jira for Login {
 impl Jira for Account {
     async fn fetch(&self, ask: &Ask) -> Result<Fetched, PortError> {
         self.login_now().fetch(ask).await
+    }
+
+    async fn details(&self, key: &StoryKey, known: Option<u64>) -> Result<StoryDetails, PortError> {
+        self.login_now().details(key, known).await
     }
 
     async fn move_story(&self, change: &StatusMove) -> Result<Status, PortError> {

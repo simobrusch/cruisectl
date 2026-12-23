@@ -1,0 +1,22 @@
+---
+source: tests/ui/choosing_looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                 synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────
+ To Do 3    In Progress 3    In Review 3    Done 1
+ ━━━━━━━───────────────────────────────────────────────────────────────────────
+ ┃ PAY-155  Cache customer lookup                                         3 pts
+ ┃ Alex
+
+ │ PAY-157  Improve errors                                                5 pts
+ │ Alex · ┌ Choose a way ────────────────────────────────────────────┐
+          │ Which way should PAY-129 go to Done?                     │
+ │ PAY-158│                                                          │    2 pts
+ │ Unassig│ ▌1  Reopen                                               │
+          │  2  Back to work                                         │
+          │                                                          │
+          │ Enter Choose   j Down   k Up   u Skip   Esc Cancel       │
+          └──────────────────────────────────────────────────────────┘

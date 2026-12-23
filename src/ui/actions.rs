@@ -78,5 +78,6 @@ pub(super) const ACTIONS: &[Action] = &[
     action(Cmd::TakeOver, "take_over", "Take over", "Actions", &["t"]),
     action(Cmd::SendToTeam, "send_to_team", "Send to the team", "Actions", &["p"]),
     action(Cmd::Browser, "browser", "Open in the browser", "Actions", &["o"]),
+    action(Cmd::Reload, "reload", "Read the story again", "Actions", &["R"]),
     action(Cmd::Undo, "undo", "Undo", "Actions", &["u"]),
 ];

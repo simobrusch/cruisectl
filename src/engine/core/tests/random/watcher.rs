@@ -116,7 +116,7 @@ impl Watcher {
         let board = t.engine.lock().board.stories.clone();
         let shown = t.now().stories.clone();
         let pending = t.pending();
-        let (names, calls, mut claims) = if action == Action::Undo {
+        let (names, calls, mut claims) = if action == Action::undo() {
             self.expect_undo(t, &board)
         } else {
             let calls = expected::calls(&action, &board);
@@ -130,12 +130,12 @@ impl Watcher {
         let (started, waits) = self.begun_after(t, last);
         match &waits {
             // It undoes a change on its way, not the last one that is done.
-            Some((_, keys)) if action == Action::Undo => {
+            Some((_, keys)) if action == Action::undo() => {
                 self.touches.add(keys.iter().map(|key| &key.0));
             }
             _ => self.touches.add(&names),
         }
-        if action == Action::Undo && started.is_none() {
+        if action == Action::undo() && started.is_none() {
             // It waits, or it only dropped what waited.
             claims.clear();
         }
@@ -383,7 +383,7 @@ impl Watcher {
                 }
                 _ => continue,
             };
-            self.undone += usize::from(change.action == Action::Undo);
+            self.undone += usize::from(change.action == Action::undo());
             for claim in claims {
                 if self.touches.of(&claim.0) == claim.1 {
                     let is_true = claim.0.holds(jira);

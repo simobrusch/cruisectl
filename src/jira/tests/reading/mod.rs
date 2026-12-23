@@ -11,6 +11,7 @@ mod pages;
 mod rhythm;
 mod rights;
 mod trouble;
+mod whole;
 
 use std::time::Duration;
 
@@ -45,7 +46,7 @@ impl Reader {
             name: "Alex".into(),
         };
         let time = clock.clone();
-        let jira = JiraCloud::new(client(&fake), me, 7);
+        let jira = JiraCloud::new(client(&fake), SITE, me, 7);
         let jira = jira.with_clock(Box::new(move || time.running()));
         Self { fake, jira, clock }
     }

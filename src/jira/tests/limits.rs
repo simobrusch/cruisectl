@@ -199,3 +199,22 @@ fn only_a_plain_https_site_is_used() {
         assert!(error.contains("isn't valid"), "{error}");
     }
 }
+
+/// The engine has one thread for everything, so a large answer would hold it up.
+#[tokio::test]
+async fn a_very_large_answer_is_read_on_another_thread() {
+    for (size, is_here) in [(1000, true), (1_100_000, false)] {
+        let fake = Fake::start();
+        fake.on("GET", SITE, STORY, named(&"x".repeat(size)));
+
+        let turn = move |answer: serde_json::Value| {
+            let name = answer["name"].as_str().map(str::len);
+            Ok((name, std::thread::current().id()))
+        };
+        let read = client(&fake).read_as(STORY, &[], turn).await;
+
+        let (name, thread) = read.expect("should read");
+        assert_eq!(name, Some(size));
+        assert_eq!(thread == std::thread::current().id(), is_here, "{size}");
+    }
+}

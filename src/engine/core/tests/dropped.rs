@@ -56,14 +56,11 @@ async fn an_undo_drops_what_waits_and_takes_back_what_was_done() {
     let jump = place(&t, "PAY-155");
     assert_eq!(jump, 2);
 
-    let undo = t.start(Action::Undo).await;
+    let undo = t.start(Action::undo()).await;
 
     assert_eq!(t.ranked(Some(42)), before, "shown at once");
     let again = t.undo().await;
-    assert_eq!(
-        again,
-        failed("PAY-155 is still being changed. Try again in a moment.")
-    );
+    assert_eq!(again, busy("PAY-155"));
     tasks.push(undo);
     let outcomes = all(tasks).await;
     assert_eq!(outcomes[1], done(""));
@@ -98,7 +95,7 @@ async fn an_undo_only_drops_what_waits_behind_the_change_of_someone_else() {
 async fn an_undo_that_waits_works_after_its_client_left() {
     let t = slow_engine().await;
     let first = t.start(move_to("PAY-155", "In Progress")).await;
-    let undo = t.start(Action::Undo).await;
+    let undo = t.start(Action::undo()).await;
     t.engine.forget_client(t.me);
 
     all(vec![first, undo]).await;

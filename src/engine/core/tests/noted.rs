@@ -8,7 +8,7 @@ use rusqlite::Connection;
 
 use super::fake::{Reply, after, failing};
 use super::*;
-use crate::domain::{LogEntry, Stage};
+use crate::domain::{LogEntry, Stage, StoryDetails};
 use crate::ports::{Ask, Fetched, Jira, PortError, Ports, RankMove, Refusal, SprintMove};
 
 pub const UNKNOWN: &str = "cruisectl ended before it could save the result, so it's unclear whether \
@@ -69,6 +69,10 @@ impl Witness {
 impl Jira for Witness {
     async fn fetch(&self, ask: &Ask) -> Result<Fetched, PortError> {
         Jira::fetch(&*self.fake, ask).await
+    }
+
+    async fn details(&self, key: &StoryKey, known: Option<u64>) -> Result<StoryDetails, PortError> {
+        self.fake.details(key, known).await
     }
 
     async fn move_story(&self, change: &StatusMove) -> Result<Status, PortError> {
@@ -304,7 +308,7 @@ async fn an_undo_that_a_crash_cut_off_is_unknown() {
     let t = synced_engine().await;
     t.act(set_sprint(&["PAY-155", "PAY-157"], Some(43))).await;
     t.fake.on_change(after(1));
-    t.start(Action::Undo).await;
+    t.start(Action::undo()).await;
     wait_ms(1_500).await;
     let calls = t.fake.changes().len();
     assert_eq!(calls, 3, "in the second step");

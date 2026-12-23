@@ -94,7 +94,7 @@ fn esc_leaves_the_prompt_without_running_it() {
 #[test]
 fn backspace_removes_whole_characters_and_then_leaves() {
     let mut ui = Ui::probes();
-    ui.app.on_key(KeyEvent::from(KeyCode::Char('/')));
+    ui.app.on_key(KeyEvent::from(KeyCode::Char('/')), now());
     ui.app.on_paste("ae\u{301}");
     ui.key(BACKSPACE);
 
@@ -137,9 +137,12 @@ fn every_character_is_text_in_a_prompt() {
 
     // AltGr arrives as Ctrl+Alt, and Shift may come with a lowercase letter.
     let alt_gr = KeyModifiers::CONTROL | KeyModifiers::ALT;
-    ui.app.on_key(KeyEvent::new(KeyCode::Char('@'), alt_gr));
     ui.app
-        .on_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::SHIFT));
+        .on_key(KeyEvent::new(KeyCode::Char('@'), alt_gr), now());
+    ui.app.on_key(
+        KeyEvent::new(KeyCode::Char('a'), KeyModifiers::SHIFT),
+        now(),
+    );
     ui.ctrl('d');
     assert!(ui.shows("filter=<j?:q@A>"), "{}", ui.text());
     assert!(ui.shows("cursor=0"));

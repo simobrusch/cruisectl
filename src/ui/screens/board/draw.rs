@@ -14,8 +14,11 @@ use super::columns::{Board, Column};
 use super::cursor::Cursor;
 use super::facts::Facts;
 use super::window::window;
+use crate::domain::BoardKind;
 use crate::ui::screens::View;
 use crate::ui::text::{clean, fit, width};
+
+const WITH_BACKLOG: &str = "The stories of the backlog are in these columns too.";
 
 /// The room in a window of 100 columns. With less there is one column.
 const SIDE_BY_SIDE: u16 = 98;
@@ -69,6 +72,10 @@ impl Painter<'_> {
         if !self.filter.is_empty() {
             let text = fit(&format!("Filter: {}", self.filter), usize::from(area.width));
             let line = styled(text, self.view.theme.warning());
+            frame.render_widget(line, take_top(&mut area));
+        }
+        if self.view.snapshot.board == BoardKind::ColumnsAndBacklog {
+            let line = styled(WITH_BACKLOG, self.view.theme.dim());
             frame.render_widget(line, take_top(&mut area));
         }
         if area.width < SIDE_BY_SIDE {

@@ -1,7 +1,7 @@
 //! Boards of all kinds, and odd stories on them.
 
 use super::*;
-use crate::domain::{StatusId, StoryKey};
+use crate::domain::{BoardKind, StatusId, StoryKey};
 use crate::jira::{BoardChoice, boards};
 
 fn simple(features: &[&'static str]) -> Data {
@@ -62,6 +62,42 @@ async fn a_kanban_board_has_no_sprints() {
         assert_eq!(asked("/backlog"), has_backlog);
         assert_eq!(reader.next().await.data, None);
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_says_where_the_stories_are() {
+    use BoardKind::{Columns, ColumnsAndBacklog, Sprints};
+    let kanban = |features: &[&'static str]| Data {
+        features: features.to_vec(),
+        ..Data::kanban()
+    };
+    let between_sprints = Data {
+        sprints: Vec::new(),
+        ..Data::scrum()
+    };
+    let team = |features: &[&'static str]| Data {
+        kind: "simple",
+        ..kanban(features)
+    };
+    for (data, expected) in [
+        (Data::scrum(), Sprints),
+        (between_sprints, Sprints),
+        (simple(&["SPRINTS", "BACKLOG"]), Sprints),
+        (kanban(&[]), Columns),
+        (kanban(&["BACKLOG"]), ColumnsAndBacklog),
+        (team(&[]), Columns),
+        (team(&["BACKLOG"]), ColumnsAndBacklog),
+    ] {
+        let name = format!("{} {:?}", data.kind, data.features);
+        let (_reader, read) = Reader::with(data).await;
+        assert_eq!(read.board, expected, "{name}");
+    }
+    // As long as Jira does not tell, there may be a backlog.
+    let mut data = kanban(&[]);
+    let path = "/rest/agile/1.0/board/7/features";
+    data.broken.insert(path.into(), trouble());
+    let (_reader, read) = Reader::with(data).await;
+    assert_eq!(read.board, ColumnsAndBacklog);
 }
 
 /// Then only the refusal of the sprints tells that there are none.

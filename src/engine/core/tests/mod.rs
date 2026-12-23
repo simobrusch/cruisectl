@@ -15,10 +15,12 @@ mod missing;
 mod news;
 mod noted;
 mod noted_anyway;
+mod old_stories;
 mod order;
 mod overtaken;
 mod pace;
 mod partly;
+mod questions;
 mod races;
 mod random;
 mod refused_undo;
@@ -115,7 +117,7 @@ impl Setup {
     }
 
     async fn undo(&self) -> ActionOutcome {
-        self.act(Action::Undo).await
+        self.act(Action::undo()).await
     }
 
     /// Starts the action and returns once it waits for Jira.
@@ -264,6 +266,12 @@ fn done(text: &str) -> ActionOutcome {
 
 fn failed(text: &str) -> ActionOutcome {
     Failed(text.into())
+}
+
+/// The story with this key is in the way.
+fn busy(name: &str) -> ActionOutcome {
+    let text = format!("{name} is still being changed. Try again in a moment.");
+    ActionOutcome::Busy(text)
 }
 
 fn asks(text: &str) -> ActionOutcome {

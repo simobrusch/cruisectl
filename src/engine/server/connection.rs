@@ -12,6 +12,7 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::Server;
+use super::details::{Asking, write_details};
 use super::fit::write_snapshot;
 use crate::domain::{Action, Snapshot};
 use crate::engine::sync::Feed;
@@ -84,10 +85,13 @@ impl Server {
         }
         let presence = Presence::new(self);
         let (outcomes, mut queue) = mpsc::channel(OPEN_ACTIONS);
-        let mut listening = pin!(self.listen(reader, presence.client, outcomes));
+        // A place for one answer is enough: only the last one counts.
+        let (answers, mut told) = mpsc::channel(1);
+        let asking = Asking::new(self.engine.clone(), answers);
+        let mut listening = pin!(self.listen(reader, presence.client, outcomes, asking));
         let reported = tokio::select! {
             result = &mut listening => return result,
-            result = self.report(writer, &mut queue) => result,
+            result = self.report(writer, &mut queue, &mut told) => result,
         };
         if reported.is_err() {
             // A client that takes nothing may still ask to stop.
@@ -118,13 +122,14 @@ impl Server {
     }
 
     /// Takes messages until the client leaves. When the engine stops, it takes
-    /// no more, lets go of the queue and never returns: the other half still
+    /// no more, lets go of the queues and never returns: the other half still
     /// has to say goodbye.
     async fn listen(
         &self,
         mut reader: impl AsyncRead + Unpin,
         client: Uuid,
         outcomes: mpsc::Sender<ToUi>,
+        mut asking: Asking,
     ) -> Result<(), ConnectionError> {
         loop {
             let message = tokio::select! {
@@ -143,6 +148,11 @@ impl Server {
                     let outcome = outcome.map_err(|_| ConnectionError::TooSlow)?;
                     self.act(client, id, action, confirmed, outcome).await;
                 }
+                Some(ToEngine::Details {
+                    ask,
+                    key,
+                    known_comments,
+                }) => asking.ask(ask, key, known_comments),
                 Some(ToEngine::Sync) => {
                     self.engine.try_login_again();
                     self.asked.for_all();
@@ -160,7 +170,7 @@ impl Server {
                 None => return Ok(()),
             }
         }
-        drop(outcomes);
+        drop((outcomes, asking));
         pending().await
     }
 
@@ -192,6 +202,7 @@ impl Server {
         &self,
         mut writer: impl AsyncWrite + Unpin,
         queue: &mut mpsc::Receiver<ToUi>,
+        told: &mut mpsc::Receiver<ToUi>,
     ) -> Result<(), ConnectionError> {
         let mut updates = self.engine.subscribe();
         let mut ages = self.engine.subscribe_ages();
@@ -213,6 +224,10 @@ impl Server {
                 // The same goes for this one.
                 _ = ages.changed() => {
                     ages.mark_changed();
+                    None
+                }
+                Some(details) = told.recv() => {
+                    write_details(&mut writer, details).await?;
                     None
                 }
                 () = self.farewell.cancelled(), if !more_outcomes => break,

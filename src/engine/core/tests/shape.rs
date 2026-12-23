@@ -57,7 +57,7 @@ async fn a_lost_answer_does_not_hide_a_refusal() {
         delay: Duration::from_secs(5),
         ..refusing(&["PAY-157"])
     });
-    let undo = t.start(Action::Undo).await;
+    let undo = t.start(Action::undo()).await;
     wait_ms(1).await;
     t.fake.on_change(after(60));
 
@@ -77,7 +77,7 @@ async fn a_later_failure_does_not_hide_a_refusal() {
         delay: Duration::from_secs(5),
         ..refusing(&["PAY-157"])
     });
-    let undo = t.start(Action::Undo).await;
+    let undo = t.start(Action::undo()).await;
     wait_ms(1).await;
     t.fake
         .on_change(failing(PortError::Refused("Not allowed.".into())));

@@ -1,0 +1,22 @@
+---
+source: src/ui/screens/board/tests/people.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left                                                                                            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                                                                                                 synced 20s ago
+ Esc Back   L Card right   / Filter   Enter Open   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Filter: @me
+ To Do                           2 of 3  In Progress                     3 of 3  In Review                       2 of 3  Done                            0 of 1
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ──────────────────────────────────────  ──────────────────────────────────────  ──────────────────────────────────────
+ ┃ PAY-155                        3 pts  │ PAY-142                   #88  5 pts  │ PAY-139                   #85  2 pts
+ ┃ Cache customer lookup                 │ Retry failed webhooks                 │ Rename export columns
+ ┃ Alex                                  │ Alex · your check                     │ Alex · Jonas commented
+
+ │ PAY-157                        5 pts  │ PAY-151                        3 pts  │ PAY-133                   #83  5 pts
+ │ Improve errors                        │ Add rate limit                        │ Audit log endpoint
+ │ Alex · unclear                        │ Alex · claude works                   │ Alex · waiting for Lena
+
+                                         │ PAY-148                   #90  2 pts
+                                         │ Fix date parsing
+                                         │ Alex · checks failed · copilot works

@@ -45,6 +45,8 @@ pub enum Input {
     NewEngine,
     /// The engine could not be restarted, and why, for the user.
     NotRestarted(String),
+    /// This address could not be opened.
+    NoBrowser(String),
     /// The terminal can no longer be read.
     Broken(io::Error),
     /// The program was asked to end by a signal.
@@ -110,6 +112,9 @@ fn event_loop(
     mut on_effect: impl FnMut(Effect),
 ) -> io::Result<()> {
     loop {
+        app.on_tick(Timestamp::now())
+            .into_iter()
+            .for_each(&mut on_effect);
         draw(app)?;
         let first = match inputs.recv_timeout(REDRAW) {
             Ok(input) => input,
@@ -128,9 +133,10 @@ fn event_loop(
     }
 }
 
-fn handle(app: &mut App, input: Input) -> io::Result<Vec<Effect>> {
+/// Tells the app and returns what it wants done.
+pub(super) fn handle(app: &mut App, input: Input) -> io::Result<Vec<Effect>> {
     match input {
-        Input::Terminal(Event::Key(key)) => return Ok(app.on_key(key)),
+        Input::Terminal(Event::Key(key)) => return Ok(app.on_key(key, Timestamp::now())),
         Input::Terminal(Event::Paste(text)) => app.on_paste(&text),
         // A new size only needs the drawing that follows.
         Input::Terminal(_) => {}
@@ -138,6 +144,7 @@ fn handle(app: &mut App, input: Input) -> io::Result<Vec<Effect>> {
         Input::Disconnected => app.on_disconnect(),
         Input::NewEngine => app.on_new_engine(),
         Input::NotRestarted(why) => app.on_failed_restart(&why),
+        Input::NoBrowser(address) => app.on_no_browser(&address),
         Input::Broken(error) => return Err(error),
         Input::Ended => return Ok(vec![Effect::Quit]),
     }

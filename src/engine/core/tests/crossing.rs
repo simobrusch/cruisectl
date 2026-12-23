@@ -9,6 +9,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::login::other_site;
 use super::*;
+use crate::domain::StoryDetails;
 use crate::domain::samples::account;
 use crate::ports::{AccountNow, Ask, Current, Fetched, Jira, Ports, RankMove, Refusal, SprintMove};
 
@@ -35,6 +36,10 @@ impl Jira for Crossing {
         }
         let until = Timestamp::now() + SignedDuration::from_secs(600);
         Err(PortError::Busy { until })
+    }
+
+    async fn details(&self, _: &StoryKey, _: Option<u64>) -> Result<StoryDetails, PortError> {
+        Err(PortError::Offline)
     }
 
     async fn move_story(&self, _: &StatusMove) -> Result<Status, PortError> {

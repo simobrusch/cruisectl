@@ -126,8 +126,7 @@ async fn only_what_touches_a_changing_story_is_held_up() {
     let neighbor = t.act(rank("PAY-151", Some("PAY-142"))).await;
     let other_story = t.act(move_to("PAY-151", "Done")).await;
 
-    let busy = failed("PAY-142 is still being changed. Try again in a moment.");
-    assert_eq!(neighbor, busy);
+    assert_eq!(neighbor, busy("PAY-142"));
     assert_eq!(other_story, done("Moved PAY-151 to Done."));
     assert!(!first.is_finished());
     assert_eq!(first.await.expect("act"), done("Moved PAY-142 to Done."));

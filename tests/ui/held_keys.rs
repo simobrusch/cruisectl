@@ -37,6 +37,10 @@ impl Jira for SlowJira {
         self.0.fetch(ask).await
     }
 
+    async fn details(&self, key: &StoryKey, known: Option<u64>) -> Result<StoryDetails, PortError> {
+        self.0.details(key, known).await
+    }
+
     async fn move_story(&self, change: &StatusMove) -> Result<Status, PortError> {
         slowly(self.0.move_story(change)).await
     }

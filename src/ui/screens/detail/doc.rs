@@ -11,7 +11,7 @@ use crate::ui::text::{clean, pad, width, wrap};
 use crate::ui::theme::Theme;
 
 /// Longer lines of prose are hard to read.
-const MAX_PROSE: usize = 100;
+pub const MAX_PROSE: usize = 100;
 /// The columns of a label.
 pub const LABEL: usize = 14;
 /// Between two texts of a row.
@@ -205,7 +205,8 @@ impl Doc {
         Span::styled(text.into(), self.theme.dim())
     }
 
-    fn push(&mut self, line: Line<'static>, lead: usize, join: Join) {
+    /// A row whose first `lead` bytes are not part of the text.
+    pub fn push(&mut self, line: Line<'static>, lead: usize, join: Join) {
         self.rows.push(Row {
             line,
             lead,
@@ -228,7 +229,7 @@ pub fn removed(theme: Theme) -> Style {
 }
 
 /// The text in pieces of at most `limit` columns, at least one.
-fn pieces(text: &str, limit: usize) -> Vec<String> {
+pub fn pieces(text: &str, limit: usize) -> Vec<String> {
     let mut pieces = vec![String::new()];
     let mut used = 0;
     for grapheme in text.graphemes(true) {

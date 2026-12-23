@@ -1,5 +1,5 @@
 {
-  "protocol": 5,
+  "protocol": 6,
   "to_engine": [
     [
       {
@@ -49,12 +49,31 @@
       },
       {
         "Act": {
-          "action": "Undo",
+          "action": {
+            "Undo": {
+              "fields": [],
+              "via": "41"
+            }
+          },
+          "confirmed": true,
+          "id": 1
+        }
+      },
+      {
+        "Act": {
+          "action": "SkipUndo",
           "confirmed": true,
           "id": 1
         }
       }
     ],
+    {
+      "Details": {
+        "ask": 1,
+        "key": "PAY-1",
+        "known_comments": 4
+      }
+    },
     "Sync",
     "LoginChanged",
     "LoggedOut"
@@ -62,6 +81,12 @@
   "to_ui": [
     {
       "Snapshot": {
+        "account": {
+          "board": 7,
+          "email": "alex@example.com",
+          "site": "example.atlassian.net"
+        },
+        "board": "Columns",
         "columns": [
           {
             "name": "To Do",
@@ -107,10 +132,10 @@
             "at": "1970-01-01T00:00:06Z",
             "id": null,
             "result": "ok",
+            "site": "other.atlassian.net",
             "stage": "Finished",
             "target": "PAY-1",
-            "what": "moved",
-            "site": "other.atlassian.net"
+            "what": "moved"
           },
           {
             "actor": "Me",
@@ -551,8 +576,209 @@
         "Outcome": {
           "id": 1,
           "outcome": {
+            "Busy": "Try again."
+          }
+        }
+      },
+      {
+        "Outcome": {
+          "id": 1,
+          "outcome": {
             "Failed": "No."
           }
+        }
+      }
+    ],
+    [
+      {
+        "Details": {
+          "answer": {
+            "Ok": {
+              "attachments": [
+                {
+                  "name": "form.png",
+                  "size": 2048
+                }
+              ],
+              "comment_total": 4,
+              "comments": [
+                {
+                  "at": "1970-01-01T00:00:08Z",
+                  "author": {
+                    "id": "a1",
+                    "name": "Alex"
+                  },
+                  "id": "10001",
+                  "text": [
+                    {
+                      "Paragraph": [
+                        {
+                          "bold": false,
+                          "code": false,
+                          "italic": false,
+                          "link": null,
+                          "strike": false,
+                          "text": "Done?"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "comments_problem": "You're offline.",
+              "criteria": [
+                "Visa works"
+              ],
+              "description": [
+                {
+                  "Heading": [
+                    2,
+                    [
+                      {
+                        "bold": false,
+                        "code": false,
+                        "italic": false,
+                        "link": null,
+                        "strike": false,
+                        "text": "Goal"
+                      }
+                    ]
+                  ]
+                },
+                {
+                  "Paragraph": [
+                    {
+                      "bold": false,
+                      "code": false,
+                      "italic": false,
+                      "link": null,
+                      "strike": false,
+                      "text": "See "
+                    },
+                    {
+                      "bold": true,
+                      "code": true,
+                      "italic": true,
+                      "link": "https://docs.example/cards",
+                      "strike": true,
+                      "text": "the docs"
+                    }
+                  ]
+                },
+                {
+                  "Item": {
+                    "depth": 1,
+                    "marker": "•",
+                    "spans": [
+                      {
+                        "bold": false,
+                        "code": false,
+                        "italic": false,
+                        "link": null,
+                        "strike": false,
+                        "text": "Visa"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "Code": {
+                    "language": "rust",
+                    "text": "let a = 1;"
+                  }
+                },
+                {
+                  "Quote": [
+                    {
+                      "Paragraph": [
+                        {
+                          "bold": false,
+                          "code": false,
+                          "italic": false,
+                          "link": null,
+                          "strike": false,
+                          "text": "Hurry"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "Table": [
+                    [
+                      [
+                        {
+                          "bold": false,
+                          "code": false,
+                          "italic": false,
+                          "link": null,
+                          "strike": false,
+                          "text": "Card"
+                        }
+                      ],
+                      []
+                    ]
+                  ]
+                },
+                {
+                  "Expand": {
+                    "blocks": [
+                      "Rule"
+                    ],
+                    "title": "More"
+                  }
+                },
+                {
+                  "Panel": {
+                    "blocks": [
+                      "Rule"
+                    ],
+                    "kind": "warning"
+                  }
+                },
+                "Rule",
+                {
+                  "Unknown": "A chart"
+                },
+                {
+                  "Label": "[picture]"
+                }
+              ],
+              "key": "PAY-1",
+              "links": [
+                {
+                  "key": "PAY-2",
+                  "relation": "blocks",
+                  "status": "To Do",
+                  "title": "Pay by invoice"
+                }
+              ],
+              "older_comments": 3,
+              "subtasks": [
+                {
+                  "key": "PAY-2",
+                  "relation": "",
+                  "status": "To Do",
+                  "title": "Pay by invoice"
+                }
+              ],
+              "url": "https://shop.example/browse/PAY-1"
+            }
+          },
+          "ask": 1,
+          "key": "PAY-1"
+        }
+      },
+      {
+        "Details": {
+          "answer": {
+            "Err": {
+              "is_final": false,
+              "why": "You're offline."
+            }
+          },
+          "ask": 1,
+          "key": "PAY-1"
         }
       }
     ]

@@ -108,7 +108,7 @@ fn the_restart_works_from_the_help_and_before_the_first_data() {
 
 #[test]
 fn the_restart_uses_your_own_key() {
-    for (keys, shown, press) in [(vec!["R"], "Press R to", "R"), (vec![], STOPPED, "r")] {
+    for (keys, shown, press) in [(vec!["X"], "Press X to", "X"), (vec![], STOPPED, "r")] {
         let keys = keys.into_iter().map(String::from).collect();
         let own = BTreeMap::from([("rerun".to_string(), keys)]);
         let mut ui = Ui::with(App::new(KeyMap::with(&own).expect("valid keys")));
@@ -212,7 +212,7 @@ fn a_kept_engine_without_real_work_is_restarted_at_once() {
 
 #[test]
 fn a_kept_engine_asks_with_your_own_keys_too() {
-    for keys in [vec!["R".to_string()], Vec::new()] {
+    for keys in [vec!["X".to_string()], Vec::new()] {
         let press = keys.first().cloned().unwrap_or("r".into());
         let own = BTreeMap::from([("rerun".to_string(), keys)]);
         let mut ui = Ui::with(App::new(KeyMap::with(&own).expect("valid keys")));

@@ -8,14 +8,15 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 
 use crate::domain::{
-    Choice, Column, Denied, FieldAnswer, FieldAsk, IssueId, JiraAccount, Person, Pr, Run, Session,
-    Spot, Sprint, Status, StatusId, Story, StoryKey,
+    BoardKind, Choice, Column, Denied, FieldAnswer, FieldAsk, IssueId, JiraAccount, Person, Pr,
+    Run, Session, Spot, Sprint, Status, StatusId, Story, StoryDetails, StoryKey,
 };
 use crate::paths::with_profile;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct JiraData {
     pub me: Person,
+    pub board: BoardKind,
     pub sprints: Vec<Sprint>,
     /// Board columns from left to right.
     pub columns: Vec<Column>,
@@ -154,6 +155,14 @@ pub struct Current {
 pub trait Jira: Send + Sync {
     async fn fetch(&self, ask: &Ask) -> Result<Fetched, PortError>;
 
+    /// Everything there is to read about the story. If it still has
+    /// `known_comments` comments, only the newest ones have to be there.
+    async fn details(
+        &self,
+        key: &StoryKey,
+        known_comments: Option<u64>,
+    ) -> Result<StoryDetails, PortError>;
+
     /// Moves the story and returns the status it has now.
     ///
     /// The expected status is checked first. Any other one is
@@ -246,7 +255,28 @@ pub enum LoginProblem {
     Blocked,
     NoLicense,
     /// One of the others, in words that fit the profile.
-    Told(String),
+    Told(Box<Self>, String),
+}
+
+impl LoginProblem {
+    /// Whether the login itself is no good, so that one more try with it can lock
+    /// the account. Otherwise it only may not do everything.
+    pub fn is_refused(&self) -> bool {
+        match self {
+            Self::Rejected | Self::Blocked => true,
+            Self::MissingScope | Self::NoLicense => false,
+            Self::Told(problem, _) => problem.is_refused(),
+        }
+    }
+
+    /// Whether the token lacks a permission.
+    pub fn lacks_scope(&self) -> bool {
+        match self {
+            Self::MissingScope => true,
+            Self::Told(problem, _) => problem.lacks_scope(),
+            _ => false,
+        }
+    }
 }
 
 impl fmt::Display for LoginProblem {
@@ -271,7 +301,7 @@ impl fmt::Display for LoginProblem {
                 "Your account can't use Jira Software. \
                  Ask your Jira administrator for access to it."
             }
-            Self::Told(text) => text,
+            Self::Told(_, text) => text,
         })
     }
 }
@@ -319,7 +349,7 @@ impl PortError {
         Self::Login(if full == text {
             problem
         } else {
-            LoginProblem::Told(full)
+            LoginProblem::Told(Box::new(problem), full)
         })
     }
 }
@@ -358,6 +388,10 @@ impl NotConnected {
 #[async_trait]
 impl Jira for NotConnected {
     async fn fetch(&self, _: &Ask) -> Result<Fetched, PortError> {
+        Self::refuse("Jira")
+    }
+
+    async fn details(&self, _: &StoryKey, _: Option<u64>) -> Result<StoryDetails, PortError> {
         Self::refuse("Jira")
     }
 

@@ -67,6 +67,8 @@ pub(crate) struct Data {
     pub(crate) issues: Vec<Issue>,
     /// The lists still show this, except for stories that are named.
     pub(crate) lagging: Option<Vec<Issue>>,
+    /// By the ID of the story, oldest first.
+    pub(crate) comments: HashMap<u64, Vec<Value>>,
     pub(crate) can_see: bool,
     /// Names of permissions that the user lacks.
     pub(crate) denied: Vec<&'static str>,
@@ -104,6 +106,7 @@ impl Data {
             ],
             issues: Vec::new(),
             lagging: None,
+            comments: HashMap::new(),
             can_see: true,
             denied: Vec::new(),
             page: 100,
@@ -203,6 +206,9 @@ impl Data {
         if path == "/rest/agile/1.0/board" {
             let board = json!({"id": self.board, "name": "Payments", "type": self.kind});
             return Some(self.counted(&[board], seen));
+        }
+        if let Some(reply) = self.whole(seen) {
+            return Some(reply);
         }
         let board = self.board;
         if let Some(part) = path.strip_prefix(&format!("/rest/agile/1.0/board/{board}/")) {
@@ -377,7 +383,7 @@ impl Data {
 }
 
 /// A story with only the fields that were asked for.
-fn shown(issue: &Issue, asked: &str) -> Value {
+pub(super) fn shown(issue: &Issue, asked: &str) -> Value {
     let fields = issue.fields.as_object().into_iter().flatten();
     let fields: serde_json::Map<_, _> = fields
         .filter(|(name, _)| asked.split(',').any(|x| x == *name))
@@ -392,7 +398,7 @@ fn minutes(jql: &str) -> Option<u64> {
     minutes.strip_suffix("m\"")?.parse().ok()
 }
 
-fn param(seen: &Seen, name: &str) -> Option<String> {
+pub(super) fn param(seen: &Seen, name: &str) -> Option<String> {
     let mut pairs = seen.url.query_pairs();
     let (_, value) = pairs.find(|(other, _)| other == name)?;
     Some(value.into_owned())

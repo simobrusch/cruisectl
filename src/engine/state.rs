@@ -15,13 +15,14 @@ use super::disk::Disk;
 use super::login::Whose;
 use super::order::Orders;
 use super::parts::{Unread, fill_in, once};
+use super::questions::Question;
 use super::recent::Recent;
 use super::stop::Stop;
 use super::text::NO_DATA;
 use super::trouble::{Source, Trouble};
 use super::undo::Undo;
 use super::wish::Wish;
-use crate::domain::{Person, Session, SessionState, Snapshot, Story};
+use crate::domain::{BoardKind, Person, Session, SessionState, Snapshot, Story};
 use crate::ports::{AccountNow, Ask, Fetched, GitHubData, JiraData, Part, PortError};
 use crate::store::{Copies, Loaded, Meta, Store, StoreError};
 
@@ -38,6 +39,7 @@ pub const NO_BOARD: JiraData = JiraData {
         id: String::new(),
         name: String::new(),
     },
+    board: BoardKind::Sprints,
     sprints: Vec::new(),
     columns: Vec::new(),
     stories: Vec::new(),
@@ -65,8 +67,8 @@ pub struct State {
     github: GitHubData,
     sessions: Vec<Session>,
     pub changes: Vec<Change>,
-    /// What each question about an undo was about, by client and request.
-    pub questions: HashMap<(Uuid, u64), Undo>,
+    /// What the open questions are about, by client and request.
+    pub questions: HashMap<(Uuid, u64), Question>,
     /// What waits for one of them, oldest first.
     pub wishes: Vec<Wish>,
     /// Moves that Jira took since the last sync with it began.
@@ -129,6 +131,7 @@ impl State {
         match self.store.load_meta() {
             Ok(Some(meta)) => {
                 self.board.me = meta.me;
+                self.board.board = meta.board;
                 self.board.columns = meta.columns;
                 self.synced_at = meta.synced_at;
             }
@@ -190,7 +193,9 @@ impl State {
         Snapshot {
             revision: self.revision,
             demo: self.demo,
+            account: self.whose.account.clone(),
             me: self.board.me.clone(),
+            board: self.board.board,
             sprints: self.board.sprints.clone(),
             columns: self.board.columns.clone(),
             stories: self.shown_stories(),
@@ -366,6 +371,7 @@ impl State {
         Meta {
             columns: self.board.columns.clone(),
             me: self.board.me.clone(),
+            board: self.board.board,
             synced_at: self.synced_at,
             account: self.whose.account.clone(),
         }

@@ -306,9 +306,9 @@ fn style(kind: Kind, theme: Theme) -> Style {
     }
 }
 
-/// With an active sprint, four empty groups are good news and stay visible.
+/// Four empty groups are good news and stay visible, unless a sprint is missing.
 fn empty_text(s: &Snapshot) -> Option<String> {
-    let has_sprint = s.sprints.iter().any(|sprint| sprint.active);
+    let has_sprint = !s.board.has_sprints() || s.sprints.iter().any(|sprint| sprint.active);
     let no_sprint = || (!has_sprint).then_some(NO_SPRINT);
     not_connected(s, "Jira").or_else(|| before_jira(s).or_else(no_sprint).map(String::from))
 }

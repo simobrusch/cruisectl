@@ -121,7 +121,7 @@ fn an_engine_of_another_version_can_be_replaced() {
         "y Yes",
     ]);
 
-    ui.press("y");
+    ui.answer("y");
 
     ui.wait_for(&["DEMO", "PAY-155"]);
     engine.join().expect("the old engine should stop");
@@ -135,7 +135,7 @@ fn while_the_old_engine_does_not_stop_the_ui_can_be_used_and_closed() {
     let engine = old_engine(&home.paths(&Profile::demo()), When::Never);
     let mut ui = home.open(&["--demo"]);
     ui.wait_for(&["y Yes"]);
-    ui.press("y");
+    ui.answer("y");
     ui.wait_for(&["Waiting for the engine..."]);
 
     ui.press("?");

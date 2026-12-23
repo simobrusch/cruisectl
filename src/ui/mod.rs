@@ -2,6 +2,7 @@
 
 mod actions;
 pub mod app;
+mod browser;
 pub mod client;
 pub mod command;
 pub mod key;

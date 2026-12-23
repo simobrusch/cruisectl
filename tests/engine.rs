@@ -117,7 +117,7 @@ async fn two_clients_see_the_same_change() {
     let both = |s: &_| [MINE, FREE].map(|key| column(s, key)) == [Some("In Progress"); 2];
     snapshot(&mut a, both).await;
 
-    act(&mut b, 2, Action::Undo).await;
+    act(&mut b, 2, Action::undo()).await;
 
     let undone = snapshot(&mut a, |s| column(s, FREE) == Some("To Do")).await;
     assert_eq!(column(&undone, MINE), Some("In Progress"));

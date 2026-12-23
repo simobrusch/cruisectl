@@ -11,6 +11,7 @@ mod action;
 mod attention;
 mod checks;
 mod clean;
+mod details;
 mod merging;
 mod pr;
 mod rich;
@@ -22,7 +23,7 @@ mod spot;
 mod story;
 
 #[cfg(test)]
-mod fixtures;
+pub(crate) mod fixtures;
 #[cfg(test)]
 pub(crate) mod samples;
 
@@ -36,6 +37,7 @@ pub use clean::{
     AiRemark, Answered, Cleanliness, Evidence, Flaw, Gap, NextStep, RemarkId, RemarkKind,
     cleanliness,
 };
+pub use details::{Attachment, Linked, RichComment, StoryDetails, Unread};
 pub use merging::{
     MergeBlock, MergeFacts, MergeQueue, MergeState, MergeStatus, ReviewDecision, Rule, merge_state,
 };
@@ -44,7 +46,9 @@ pub use rich::{Block, Span};
 pub use run::{Job, Run, RunState};
 pub use run_index::RunIndex;
 pub use session::{Session, SessionState};
-pub use snapshot::{Actor, Column, Denied, LogEntry, Pause, Right, Snapshot, Sprint, Stage};
+pub use snapshot::{
+    Actor, BoardKind, Column, Denied, LogEntry, Pause, Right, Snapshot, Sprint, Stage,
+};
 pub use spot::{Spot, ranked};
 pub use story::{Comment, IssueId, Person, Readiness, Status, StatusId, Story, StoryKey};
 

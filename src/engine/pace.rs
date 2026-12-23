@@ -9,7 +9,7 @@ use tokio::sync::{Mutex, Notify};
 use tokio::time::{Instant, sleep, sleep_until};
 
 use super::sync::Round;
-use crate::ports::PortError;
+use crate::ports::{LoginProblem, PortError};
 
 /// The least time between two fetches of a source.
 pub const MIN_PAUSE: Duration = Duration::from_secs(2);
@@ -63,9 +63,9 @@ struct Pace {
     /// The last beginning or end of a fetch: one that was given up has no end.
     last: Option<Instant>,
     busy: Option<Busy>,
-    /// When the login was last rejected. More tries with it can lock the
-    /// account, so only an answer with data ends this.
-    rejected: Option<Instant>,
+    /// When the login was last rejected, and why. More tries with it can lock the
+    /// account, so only a fetch with data ends this.
+    rejected: Option<(Instant, LoginProblem)>,
     /// Whether the running fetch began with an older login.
     is_outdated: bool,
 }
@@ -78,11 +78,12 @@ impl Pace {
     }
 
     fn end<T>(&mut self, answer: &Result<T, PortError>, now: Timestamp) {
-        self.last = Some(Instant::now());
+        let ended = Instant::now();
+        self.last = Some(ended);
         self.busy = None;
         match answer {
             Ok(_) => self.rejected = None,
-            Err(PortError::Login(_)) => self.rejected = self.last,
+            Err(PortError::Login(why)) => self.rejected = Some((ended, why.clone())),
             Err(PortError::Busy { until }) => self.busy = Some(Busy::new(*until, now)),
             Err(_) => {}
         }
@@ -93,10 +94,10 @@ impl Pace {
     }
 
     fn allows(&self, by: By, now: Timestamp) -> bool {
-        let is_let_in = self.rejected.is_none_or(|rejected| match by {
+        let is_let_in = self.rejected.as_ref().is_none_or(|(rejected, _)| match by {
             By::Engine => false,
             // Who asked before that did not know of it.
-            By::User(asked) => asked > rejected,
+            By::User(asked) => asked > *rejected,
         });
         is_let_in && !self.is_busy(now)
     }
@@ -183,6 +184,17 @@ impl Turns {
         answer
     }
 
+    /// Why the login is not let in. Only the user can want another try with it.
+    pub fn rejection(&self) -> Option<LoginProblem> {
+        self.pace().rejected.as_ref().map(|(_, why)| why.clone())
+    }
+
+    /// Something else than a fetch has found out that the login is not let in.
+    pub fn reject(&self, why: LoginProblem) {
+        // If a fetch was first, a sync by hand may have been asked for since.
+        self.pace().rejected.get_or_insert((Instant::now(), why));
+    }
+
     /// The next fetch has a new login.
     pub fn forget_rejection(&self) {
         let mut pace = self.pace();
@@ -214,7 +226,7 @@ impl Turns {
     /// ends that too.
     pub fn owes(&self, asked: Instant) -> bool {
         let pace = self.pace();
-        Some(asked) > pace.began.max(pace.rejected)
+        Some(asked) > pace.began.max(pace.rejected.as_ref().map(|(at, _)| *at))
     }
 
     /// Waits until the service wants to be asked again. A rejected login is

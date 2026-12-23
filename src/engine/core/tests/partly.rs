@@ -111,7 +111,7 @@ async fn an_undo_that_changed_halfway_says_so() {
     let t = synced_engine().await;
     t.act(set_sprint(&["PAY-155"], Some(43))).await;
     t.fake.on_change(after(5));
-    let task = t.start(Action::Undo).await;
+    let task = t.start(Action::undo()).await;
     let now = "Done".into();
     t.fake.on_change(failing(PortError::Changed { now }));
 
@@ -127,7 +127,7 @@ async fn a_refused_undo_says_what_was_done() {
     let t = synced_engine().await;
     t.act(set_sprint(&["PAY-155", "PAY-157"], Some(43))).await;
     t.fake.on_change(after(5));
-    let task = t.start(Action::Undo).await;
+    let task = t.start(Action::undo()).await;
     let locked = PortError::Refused("PAY-157 is locked.".into());
     t.fake.on_change(failing(locked));
 

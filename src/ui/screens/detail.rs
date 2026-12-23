@@ -7,17 +7,23 @@ pub(super) mod agent;
 mod changes;
 mod checks;
 pub(super) mod doc;
+mod facts;
+mod flow;
 pub(super) mod frame;
 mod overview;
 pub(super) mod pager;
 mod prepared;
+mod reading;
 mod review;
+mod rich;
 mod search;
 pub(super) mod shorten;
 mod story;
 mod subject;
 mod tab;
+mod table;
 mod waiting;
+mod whole;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -25,14 +31,16 @@ use std::rc::Rc;
 use jiff::Timestamp;
 
 use super::{View, words};
-use crate::domain::{ItemRef, Pr, PrId, Snapshot};
+use crate::domain::{ItemRef, Pr, PrId, Snapshot, StoryDetails, StoryKey, Unread};
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
 use crate::ui::text::clean;
 use crate::ui::theme::Theme;
 use doc::Doc;
+use facts::Facts;
 use pager::Pager;
 use prepared::{Basis, Prepared};
+use reading::Reading;
 use subject::{Subject, home};
 use tab::first_place;
 
@@ -60,8 +68,12 @@ pub struct Detail {
     notice: Option<String>,
     /// How it was drawn last.
     drawn: Cell<Context>,
+    /// The whole story of the item, if it has one.
+    reading: Option<Reading>,
     /// The rows for the present data.
     prepared: Prepared,
+    /// That data, without the whole story.
+    facts: Option<Facts>,
 }
 
 impl Detail {
@@ -81,7 +93,9 @@ impl Detail {
                 now: Timestamp::UNIX_EPOCH,
                 theme: Theme::default(),
             }),
+            reading: None,
             prepared: Prepared::default(),
+            facts: None,
         };
         if let ItemRef::Run(id) = item {
             detail.pagers[Tab::Checks.index()] = Pager::at_part(checks::part(*id));
@@ -97,14 +111,22 @@ impl Detail {
 
     /// Finds the item in new data. The error is what to say if it is gone.
     pub fn follow(&mut self, s: &Snapshot) -> Result<(), String> {
-        self.prepared = Prepared::default();
         if let Some(subject) = Subject::find(&self.item, s) {
+            let facts = Some(Facts::of(&subject));
+            if self.facts != facts {
+                self.facts = facts;
+                self.prepared = Prepared::default();
+            }
             let tabs = subject.tabs();
             if !tabs.contains(&self.tab) {
                 self.tab = *tabs.first().unwrap_or(&self.tab);
             }
             // A newer pull request must not push away the one that is shown.
             self.pr = self.shown_pr(&subject).map(|(_, pr)| pr.id.clone());
+            let key = subject.story.map(|story| &story.key);
+            if self.reading.as_ref().map(Reading::key) != key {
+                self.reading = key.cloned().map(Reading::of);
+            }
             return Ok(());
         }
         let name = match &self.item {
@@ -115,7 +137,23 @@ impl Detail {
         Err(format!("{name} isn't there any more."))
     }
 
-    /// Runs any command but `Back` and `Undo`, which are for the app.
+    pub(in crate::ui) fn reading(&self) -> Option<&Reading> {
+        self.reading.as_ref()
+    }
+
+    pub(in crate::ui) fn reading_mut(&mut self) -> Option<&mut Reading> {
+        self.reading.as_mut()
+    }
+
+    /// Takes what the engine says about a story.
+    pub fn read(&mut self, ask: u64, key: &StoryKey, answer: Result<Box<StoryDetails>, Unread>) {
+        let reading = self.reading.as_mut();
+        if reading.is_some_and(|reading| reading.answer(ask, key, answer)) {
+            self.prepared = Prepared::default();
+        }
+    }
+
+    /// Runs any command but `Back`, `Browser` and `Undo`, which are for the app.
     pub fn on_cmd(&mut self, cmd: Cmd, s: &Snapshot) -> Vec<Effect> {
         self.before_search = None;
         let Some(subject) = Subject::find(&self.item, s) else {
@@ -246,10 +284,12 @@ impl Detail {
         let has_changes = || self.doc(&subject).rows.iter().any(|row| row.starts_change);
         [
             (Cmd::Back, true),
+            (Cmd::Reload, self.reading().is_some_and(Reading::lacks_text)),
             (Cmd::NextTab, subject.tabs().len() > 1),
             (Cmd::NextMatch, !self.search.is_empty()),
             (Cmd::NextChange, self.tab == Tab::Changes && has_changes()),
             (Cmd::Filter, true),
+            (Cmd::Browser, subject.story.is_some()),
         ]
         .into_iter()
         .filter_map(|(cmd, works)| works.then_some(cmd))
@@ -277,6 +317,10 @@ impl Detail {
         subject.prs.get(index).map(|pr| pr.id.clone())
     }
 
+    fn details(&self) -> Option<&StoryDetails> {
+        self.reading.as_ref().and_then(Reading::details)
+    }
+
     /// The text of the open tab as it was drawn last.
     fn doc(&self, subject: &Subject) -> Rc<Doc> {
         self.prepared_text(subject, &self.drawn.get())
@@ -286,6 +330,7 @@ impl Detail {
         let times = match self.tab {
             // These can be long, so they are kept as long as they look the same.
             Tab::Changes => Vec::new(),
+            Tab::Story => story::times(subject.story, self.details(), context.now),
             Tab::Agent => {
                 let sessions = subject.sessions.iter();
                 sessions
@@ -311,7 +356,10 @@ impl Detail {
             (Tab::Overview, _) => overview::draw(&mut doc, subject, context),
             (Tab::Story, _) => {
                 if let Some(story) = subject.story {
-                    story::draw(&mut doc, story, context);
+                    match self.details() {
+                        Some(details) => whole::draw(&mut doc, story, details, context),
+                        None => story::draw(&mut doc, story, context),
+                    }
                 }
             }
             (Tab::Agent, _) => agent::draw(&mut doc, &subject.sessions, context),

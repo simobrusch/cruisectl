@@ -3,6 +3,10 @@
 //! [`App`] does no I/O and reads no clock. Keys and messages go in; effects
 //! and a drawn frame come out.
 
+mod account;
+mod address;
+mod choices;
+mod dialogs;
 mod engine;
 mod frame;
 mod header;
@@ -10,6 +14,8 @@ mod keys;
 mod messages;
 mod pauses;
 mod questions;
+mod reading;
+mod shown;
 
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -25,10 +31,10 @@ use super::screens::prompt::{Kind, Prompt};
 use super::screens::{self, Page};
 use super::theme::Theme;
 use crate::domain::{Action, ItemRef, Snapshot};
-use crate::protocol::{ActionOutcome, ToEngine, ToUi};
+use crate::protocol::{ToEngine, ToUi};
+use dialogs::{Dialog, Sent};
 use engine::Engine;
 use messages::Messages;
-use questions::{Answer, Question};
 
 /// What the caller of [`App`] has to do.
 #[derive(Debug, Clone, PartialEq)]
@@ -40,6 +46,9 @@ pub enum Effect {
     /// The end of the old connection is not worth an [`App::on_disconnect`],
     /// but tell [`App::on_failed_restart`] if it does not work.
     RestartEngine,
+    /// Open this address in the browser. It is safe to do so. Tell
+    /// [`App::on_no_browser`] if there is none.
+    Browse(String),
 }
 
 impl Effect {
@@ -111,11 +120,16 @@ pub struct App {
     unseen: Unseen,
     note: Option<Note>,
     help: Option<Help>,
-    questions: VecDeque<Question>,
+    /// The first one is open.
+    dialogs: VecDeque<Dialog>,
     messages: Messages,
     /// Actions without a final outcome, by the ID they were sent with.
-    sent: Vec<(u64, Action)>,
+    sent: Vec<Sent>,
     last_id: u64,
+    /// The number of the last question about a story.
+    last_ask: u64,
+    /// The host name of Jira.
+    site: Option<String>,
     /// How often the user asked to draw everything anew.
     redraws: usize,
     /// Whether the last frame had no room for anything but a hint.
@@ -152,10 +166,12 @@ impl App {
             unseen: Unseen::default(),
             note: None,
             help: None,
-            questions: VecDeque::new(),
+            dialogs: VecDeque::new(),
             messages: Messages::default(),
             sent: Vec::new(),
             last_id: 0,
+            last_ask: 0,
+            site: None,
             redraws: 0,
             too_small: Cell::new(false),
             drawn_at: Cell::new(Timestamp::UNIX_EPOCH),
@@ -209,6 +225,10 @@ impl App {
             // Revisions cannot tell, as they may start again with the engine.
             ToUi::Snapshot(mut snapshot) => {
                 snapshot.problems.extend(self.warnings.iter().cloned());
+                let before = self.snapshot.as_ref();
+                if before.is_some_and(|before| snapshot.has_other_owner(before)) {
+                    self.forget_account();
+                }
                 self.snapshot = Some(*snapshot);
                 self.busy = None;
                 self.leave_missing_item();
@@ -219,6 +239,7 @@ impl App {
                 }
             }
             ToUi::Outcome { id, outcome } => self.on_outcome(id, outcome),
+            ToUi::Details { ask, key, answer } => self.on_details(ask, &key, answer),
             ToUi::Bye => self.on_disconnect(),
         }
     }
@@ -230,48 +251,15 @@ impl App {
             return;
         };
         if let Err(text) = detail.follow(snapshot) {
-            self.messages.inform(&text);
-            self.detail = None;
-            self.fell_back.set(true);
-            self.prompt.take_if(|prompt| prompt.kind == Kind::Filter);
+            self.close_detail(&text);
         }
     }
 
-    fn on_outcome(&mut self, id: u64, outcome: ActionOutcome) {
-        let Some(index) = self.sent.iter().position(|(sent, _)| *sent == id) else {
-            return;
-        };
-        let (_, action) = self.sent.remove(index);
-        match outcome {
-            ActionOutcome::Done(text) if text.is_empty() => {}
-            ActionOutcome::Done(text) => self.messages.inform(&text),
-            ActionOutcome::Failed(text) => self.messages.fail(&text),
-            ActionOutcome::Choose { question, options } => {
-                self.messages.fail(&messages::choose(&question, &options));
-            }
-            ActionOutcome::NeedsFields(fields) => {
-                self.messages.fail(&messages::needs_fields(&fields));
-            }
-            ActionOutcome::NeedsConfirmation(text) => {
-                self.questions
-                    .push_back(Question::action(&text, id, action));
-            }
-        }
-    }
-
-    fn settle(&mut self, answer: Answer) -> Vec<Effect> {
-        match answer {
-            Answer::Act(id, action) => {
-                self.sent.push((id, action.clone()));
-                vec![Effect::Send(ToEngine::Act {
-                    id,
-                    action,
-                    confirmed: true,
-                })]
-            }
-            Answer::Shutdown => vec![Effect::Send(ToEngine::Shutdown)],
-            Answer::Restart => self.restart_engine(),
-        }
+    fn close_detail(&mut self, why: &str) {
+        self.messages.inform(why);
+        self.detail = None;
+        self.fell_back.set(true);
+        self.prompt.take_if(|prompt| prompt.kind == Kind::Filter);
     }
 
     /// Gives actions their IDs. Without an engine nothing is sent, and the user
@@ -289,7 +277,7 @@ impl App {
                     action, confirmed, ..
                 }) => {
                     self.last_id += 1;
-                    self.sent.push((self.last_id, action.clone()));
+                    self.sent.push(Sent::new(self.last_id, action.clone()));
                     Effect::Send(ToEngine::Act {
                         id: self.last_id,
                         action,

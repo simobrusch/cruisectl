@@ -1,10 +1,12 @@
-//! The active sprint on the columns of the Jira board.
+//! The active sprint on the columns of the board, or all its stories if it has
+//! no sprints.
 
 mod card;
 mod columns;
 mod cursor;
 mod draw;
 mod facts;
+mod filter;
 mod status;
 mod window;
 
@@ -154,7 +156,7 @@ impl BoardScreen {
                 return why;
             }
         }
-        if !s.sprints.iter().any(|sprint| sprint.active) {
+        if s.board.has_sprints() && !s.sprints.iter().any(|sprint| sprint.active) {
             return Some("No active sprint. Start one in Jira, or open :backlog.".into());
         }
         if board.columns.is_empty() {

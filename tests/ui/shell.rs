@@ -90,9 +90,9 @@ fn released_keys_do_nothing() {
     let release =
         |c| KeyEvent::new_with_kind(KeyCode::Char(c), KeyModifiers::NONE, KeyEventKind::Release);
 
-    ui.app.on_key(release('j'));
+    ui.app.on_key(release('j'), now());
     ui.keys(":");
-    ui.app.on_key(release(':'));
+    ui.app.on_key(release(':'), now());
 
     assert!(ui.bottom().trim().starts_with(':'));
     assert!(!ui.shows("::"), "{}", ui.bottom());

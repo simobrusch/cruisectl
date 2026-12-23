@@ -142,7 +142,7 @@ impl Random {
                 let key = self.pick(&keys);
                 set_sprint(&[&key.0], self.pick(&LISTS))
             }
-            Action::Undo => waiting,
+            Action::Undo { .. } | Action::SkipUndo => waiting,
         }
     }
 
@@ -181,7 +181,7 @@ impl Random {
 fn first_waiting(t: &Setup) -> Option<Action> {
     let state = t.engine.lock();
     let mut waiting = state.wishes.iter().map(|wish| wish.action.clone());
-    waiting.find(|action| *action != Action::Undo)
+    waiting.find(|action| *action != Action::undo())
 }
 
 /// One engine with random changes, a colleague, and syncs.
@@ -229,7 +229,7 @@ impl Game {
                 let action = random.action(&t.now().stories, &t.now().pending);
                 watcher.start(t, action).await;
             }
-            4 | 5 | 9 => watcher.start(t, Action::Undo).await,
+            4 | 5 | 9 => watcher.start(t, Action::undo()).await,
             what @ (6 | 10 | 11) => {
                 let jira = t.fake.stories().await;
                 let aimed = first_waiting(t).map(|waiting| random.against(waiting));
@@ -287,7 +287,7 @@ impl Game {
         watcher.start(t, set_sprint(&names, Some(43))).await;
         watcher.pass(t, 1_000).await;
 
-        watcher.start(t, Action::Undo).await;
+        watcher.start(t, Action::undo()).await;
         watcher.pass(t, random.below(1_500)).await;
         if let Some(neighbor) = a_neighbor(t) {
             t.elsewhere(set_sprint(&[&neighbor], None)).await;

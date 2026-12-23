@@ -4,6 +4,7 @@ use super::questions::Question;
 use super::{App, Effect, Note};
 use crate::domain::SessionState;
 use crate::protocol::{PROTOCOL, ToEngine};
+use crate::ui::screens::detail::Detail;
 
 const UNKNOWN_RESULT: &str = "The result of a change is unknown. The next sync will show it.";
 const AFRESH: &str = "The demo started afresh, so your changes are gone.";
@@ -59,7 +60,7 @@ impl App {
     /// became of the changes on their way.
     fn lose_engine(&mut self, engine: Engine) {
         self.engine = engine;
-        self.questions.clear();
+        self.dialogs.clear();
         match self.sent.len() {
             0 => {}
             1 => self.messages.fail(UNKNOWN_RESULT),
@@ -68,6 +69,9 @@ impl App {
             )),
         }
         self.sent.clear();
+        if let Some(reading) = self.detail.as_mut().and_then(Detail::reading_mut) {
+            reading.forget_question();
+        }
         if let Some(snapshot) = &mut self.snapshot {
             snapshot.pending.clear();
         }
@@ -81,7 +85,7 @@ impl App {
             // The message line says what to do as long as it is there.
             question.after_no = None;
         }
-        self.questions.push_back(question);
+        self.dialogs.push_back(question.into());
     }
 
     /// For the key: asks first if that would stop working agents.
@@ -106,7 +110,7 @@ impl App {
         }
         let busy = self.agents_to_lose();
         if busy > 0 {
-            self.questions.push_back(Question::shutdown(busy));
+            self.dialogs.push_back(Question::shutdown(busy).into());
             return Vec::new();
         }
         shutdown

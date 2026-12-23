@@ -17,6 +17,7 @@ use tokio::task::AbortHandle;
 use tokio::time::{Instant, sleep};
 
 pub(crate) mod data;
+mod whole;
 
 use data::Data;
 

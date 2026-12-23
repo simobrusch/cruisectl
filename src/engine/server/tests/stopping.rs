@@ -29,7 +29,7 @@ async fn rest(client: &mut DuplexStream) -> (Snapshot, Vec<ActionOutcome>, bool)
         match message {
             ToUi::Snapshot(snapshot) => last = Some(*snapshot),
             ToUi::Outcome { outcome, .. } => outcomes.push(outcome),
-            ToUi::Synced { .. } => {}
+            ToUi::Synced { .. } | ToUi::Details { .. } => {}
             ToUi::Bye => bye = true,
             other @ ToUi::Welcome { .. } => panic!("unexpected: {other:?}"),
         }

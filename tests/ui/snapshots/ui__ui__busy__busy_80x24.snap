@@ -1,0 +1,28 @@
+---
+source: tests/ui/busy.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board                                                  synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────
+ cursor=0 filter=<> last=Some(CardRight) stories=14
+
+
+
+
+
+          ┌ Choose a way ────────────────────────────────────────────┐
+          │ Which way should PAY-129 go to Done?                     │
+          │                                                          │
+          │  1  Approve                                              │
+          │ ▌2  Skip the review                                      │
+          │                                                          │
+          │ Enter Choose   j Down   k Up   Esc Cancel                │
+          └──────────────────────────────────────────────────────────┘
+
+
+
+
+
+ PAY-129 is still being changed. Try again in a moment.

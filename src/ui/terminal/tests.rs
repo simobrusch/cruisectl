@@ -285,13 +285,16 @@ fn a_new_screen_leaves_nothing_of_the_last_one() {
         let place = std::iter::once((70, 20, &leftover));
         terminal.backend_mut().draw(place).expect("draw");
         for code in keys {
-            app.on_key(KeyEvent::from(*code));
+            app.on_key(KeyEvent::from(*code), jiff::Timestamp::UNIX_EPOCH);
         }
         draw(&mut terminal, &app, &mut drawn).expect("draw");
         assert_eq!(has_leftover(&terminal), !is_new, "{keys:?}");
     }
 
-    app.on_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
+    app.on_key(
+        KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL),
+        jiff::Timestamp::UNIX_EPOCH,
+    );
     draw(&mut terminal, &app, &mut drawn).expect("draw");
     assert!(!has_leftover(&terminal), "Ctrl+l draws everything anew");
 }

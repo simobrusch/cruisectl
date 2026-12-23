@@ -1,6 +1,8 @@
 //! The demo, from the first start to the last key.
 
 use std::sync::mpsc::channel;
+use std::thread::sleep;
+use std::time::Duration;
 
 use cruisectl::domain::{Action, StatusId, StoryKey};
 use cruisectl::paths::Profile;
@@ -194,14 +196,14 @@ fn several_stories_move_at_once_and_come_back() {
     ui.wait_for(&["2 selected"]);
     ui.press("b");
     ui.wait_for(&["Move PAY-155 and PAY-157 to the backlog?"]);
-    ui.press("y");
+    ui.answer("y");
     ui.wait_for(&["active, 8 stories", "Backlog  4 stories"]);
     // From another screen.
     ui.command(":work");
     ui.wait_for(&["Needs you"]);
     ui.press("u");
     ui.wait_for(&["Undo: move PAY-155 and PAY-157 back to Sprint 42?", "y Yes"]);
-    ui.press("y");
+    ui.answer("y");
     ui.wait_for(&["Undone"]);
 
     ui.command(":backlog");
@@ -233,6 +235,46 @@ fn a_refused_change_goes_back() {
 
     ui.wait_for(&["PAY-133 needs one more approval first."]);
     wait_for_column(&ui, "PAY-133", "In Review");
+}
+
+#[test]
+fn a_move_with_several_ways_asks_which_one() {
+    let home = Home::new();
+    let mut ui = board(&home);
+    ui.press("/PAY-139\r");
+    ui.wait_until("filter", |screen| !screen.contains("PAY-155"));
+
+    ui.press("L");
+    ui.wait_for(&["Which way should PAY-139 go to Done?", "1  Approve"]);
+    ui.press("\x1b");
+    ui.wait_for(&["Nothing was changed."]);
+    wait_for_column(&ui, "PAY-139", "In Review");
+
+    ui.press("L");
+    ui.wait_for(&["Which way should PAY-139 go to Done?"]);
+    // A key that comes too soon was meant for the board.
+    let a_moment = Duration::from_millis(600);
+    sleep(a_moment);
+    ui.press("2");
+    ui.wait_for(&["Jira needs this field: Reason"]);
+    sleep(a_moment);
+    ui.press("Only names changed.\r");
+    ui.wait_for(&["Moved PAY-139 to Done."]);
+    wait_for_column(&ui, "PAY-139", "Done");
+}
+
+#[test]
+fn a_whole_story_can_be_read() {
+    let home = Home::new();
+    let mut ui = demo(&home);
+    ui.command(":work");
+    ui.wait_for(&["PAY-142"]);
+    ui.press("/PAY-142\r\r2");
+
+    ui.wait_for(&["How it should work", "1. Store the webhook"]);
+
+    ui.press("o");
+    ui.wait_for(&["The stories of the demo have no page."]);
 }
 
 #[test]

@@ -9,9 +9,10 @@ use tokio::sync::Mutex;
 use super::board::Board;
 use super::client::Client;
 use super::clock::{Clock, Moment, since_start};
+use super::details;
 use super::lists::{Known, List};
 use super::round::Round;
-use crate::domain::{IssueId, Person, Sprint, Status};
+use crate::domain::{IssueId, Person, Sprint, Status, StoryDetails, StoryKey};
 use crate::ports::{
     Ask, Fetched, Jira, JiraData, Part, PortError, RankMove, Refusal, SprintMove, StatusMove,
 };
@@ -22,6 +23,8 @@ const BOARD_EVERY: Duration = Duration::from_secs(60 * 60);
 
 pub struct JiraCloud {
     client: Client,
+    /// The host name of Jira, for addresses that people open.
+    site: String,
     me: Person,
     board: u64,
     clock: Clock,
@@ -60,9 +63,10 @@ impl State {
 
 impl JiraCloud {
     /// `me` is the owner of the login, as [`super::connect`] returns it.
-    pub fn new(client: Client, me: Person, board: u64) -> Self {
+    pub fn new(client: Client, site: &str, me: Person, board: u64) -> Self {
         Self {
             client,
+            site: site.into(),
             me,
             board,
             clock: Box::new(since_start),
@@ -84,6 +88,14 @@ impl Jira for JiraCloud {
         let mut round = Round::new(&self.client, self.board, now, ask, &mut state);
         round.read().await?;
         Ok(round.finish(&self.me))
+    }
+
+    async fn details(
+        &self,
+        key: &StoryKey,
+        known_comments: Option<u64>,
+    ) -> Result<StoryDetails, PortError> {
+        details::read(&self.client, &self.site, key, known_comments).await
     }
 
     async fn move_story(&self, _: &StatusMove) -> Result<Status, PortError> {

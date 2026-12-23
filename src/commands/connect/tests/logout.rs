@@ -12,8 +12,8 @@ use tokio::net::UnixStream;
 use super::super::super::background::runtime;
 use super::super::super::background::tests::engine_of;
 use super::*;
-use crate::domain::Story;
 use crate::domain::samples::{account, alex, log, stories};
+use crate::domain::{BoardKind, Story};
 use crate::engine::lock::Lock;
 use crate::protocol::{PROTOCOL, ToEngine, ToUi, read_frame, write_frame};
 use crate::secrets::tests::MemoryStore;
@@ -45,6 +45,7 @@ fn a_logout_without_an_engine_deletes_the_saved_board_but_not_the_log() {
     let meta = Meta {
         columns: Vec::new(),
         me: alex(),
+        board: BoardKind::default(),
         synced_at: None,
         account: Some(account()),
     };

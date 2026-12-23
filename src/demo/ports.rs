@@ -6,7 +6,9 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 
 use super::data;
-use crate::domain::{Choice, FieldAsk, Session, Spot, Status, Story, StoryKey, ranked};
+use crate::domain::{
+    Choice, FieldAsk, Session, Spot, Status, Story, StoryDetails, StoryKey, ranked,
+};
 use crate::ports::{
     Agents, Ask, Fetched, GitHub, GitHubData, Jira, JiraData, Moving, Place, PortError, Ports,
     RankMove, Refusal, SprintMove, StatusMove,
@@ -17,9 +19,14 @@ const NEEDS_APPROVAL: &str = "PAY-133";
 /// The story that only gets there with a resolution.
 const NEEDS_RESOLUTION: &str = "PAY-148";
 
+/// The story with two ways to get there. One of them needs a reason.
+const HAS_TWO_WAYS: &str = "PAY-139";
+const SHORT_WAY: &str = "41";
+
 /// Ports with a made-up sprint as it looks at `now`. Changes are kept in memory.
 pub fn ports(now: Timestamp) -> Ports {
     let demo = Arc::new(Demo {
+        now,
         jira: Mutex::new(data::jira(now)),
         github: data::github(now),
         sessions: data::sessions(now),
@@ -32,6 +39,7 @@ pub fn ports(now: Timestamp) -> Ports {
 }
 
 struct Demo {
+    now: Timestamp,
     jira: Mutex<JiraData>,
     github: GitHubData,
     sessions: Vec<Session>,
@@ -52,6 +60,11 @@ impl Jira for Demo {
             missing: Vec::new(),
             problems: Vec::new(),
         })
+    }
+
+    async fn details(&self, key: &StoryKey, _: Option<u64>) -> Result<StoryDetails, PortError> {
+        let stories = &self.lock().stories;
+        data::details(key, stories, self.now).ok_or_else(|| missing(key))
     }
 
     async fn move_story(&self, change: &StatusMove) -> Result<Status, PortError> {
@@ -85,7 +98,11 @@ fn find<'a>(data: &'a JiraData, key: &StoryKey) -> Result<&'a Story, PortError> 
     data.stories
         .iter()
         .find(|story| story.key == *key)
-        .ok_or_else(|| PortError::Refused(format!("{key} doesn't exist.")))
+        .ok_or_else(|| missing(key))
+}
+
+fn missing(key: &StoryKey) -> PortError {
+    PortError::Refused(format!("{key} doesn't exist."))
 }
 
 fn move_story(data: &mut JiraData, change: &StatusMove) -> Result<Status, PortError> {
@@ -113,35 +130,70 @@ fn move_story(data: &mut JiraData, change: &StatusMove) -> Result<Status, PortEr
     Ok(target)
 }
 
-/// What two stories need before they can be done.
+/// What some stories need before they can be done.
 fn may_be_done(change: &StatusMove) -> Result<(), PortError> {
     let key = &change.key;
     if key.0 == NEEDS_APPROVAL {
         let why = format!("{key} needs one more approval first.");
         return Err(PortError::Refused(why));
     }
-    let resolution = resolution();
-    let is_answered = change.fields.iter().any(|answer| {
-        let mut options = resolution.options.iter();
-        answer.id == resolution.id && options.any(|option| option.via == answer.value)
-    });
-    if key.0 == NEEDS_RESOLUTION && !is_answered {
-        return Err(PortError::NeedsFields(vec![resolution]));
+    match key.0.as_str() {
+        NEEDS_RESOLUTION => needs(resolution(), change),
+        HAS_TWO_WAYS => {
+            let ways = ways();
+            let chosen = ways
+                .iter()
+                .find(|way| Some(&way.via) == change.via.as_ref());
+            match chosen.map(|way| way.via.as_str()) {
+                None => Err(PortError::Choose(ways)),
+                Some(SHORT_WAY) => needs(reason(), change),
+                Some(_) => Ok(()),
+            }
+        }
+        _ => Ok(()),
     }
-    Ok(())
+}
+
+/// Whether the change has a value for the field that Jira could take.
+fn needs(field: FieldAsk, change: &StatusMove) -> Result<(), PortError> {
+    let is_possible = |value: &str| match field.options.as_slice() {
+        [] => !value.trim().is_empty(),
+        options => options.iter().any(|option| option.via == value),
+    };
+    let mut answers = change.fields.iter();
+    if answers.any(|answer| answer.id == field.id && is_possible(&answer.value)) {
+        return Ok(());
+    }
+    Err(PortError::NeedsFields(vec![field]))
+}
+
+fn choice(via: &str, label: &str) -> Choice {
+    Choice {
+        via: via.into(),
+        label: label.into(),
+    }
+}
+
+fn ways() -> Vec<Choice> {
+    vec![
+        choice("31", "Approve"),
+        choice(SHORT_WAY, "Approve without a second review"),
+    ]
+}
+
+fn reason() -> FieldAsk {
+    FieldAsk {
+        id: "reason".into(),
+        name: "Reason".into(),
+        options: Vec::new(),
+    }
 }
 
 fn resolution() -> FieldAsk {
-    let option = |(via, label): (&str, &str)| Choice {
-        via: via.into(),
-        label: label.into(),
-    };
     FieldAsk {
         id: "resolution".into(),
         name: "Resolution".into(),
-        options: [("1", "Fixed"), ("2", "Cannot reproduce")]
-            .map(option)
-            .into(),
+        options: vec![choice("1", "Fixed"), choice("2", "Cannot reproduce")],
     }
 }
 

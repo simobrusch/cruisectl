@@ -25,7 +25,7 @@ pub fn names(action: &Action) -> Vec<String> {
     match action {
         Action::MoveStory { key, .. } | Action::Rank { key, .. } => vec![key.0.clone()],
         Action::SetSprint { keys, .. } => keys.iter().map(|key| key.0.clone()).collect(),
-        Action::Undo => Vec::new(),
+        Action::Undo { .. } | Action::SkipUndo => Vec::new(),
     }
 }
 
@@ -41,7 +41,7 @@ pub fn calls(action: &Action, stories: &[Story]) -> Vec<String> {
             vec![rank_call(&key.0, before)]
         }
         Action::SetSprint { sprint, .. } => vec![sprint_call(&names(action), *sprint)],
-        Action::Undo => Vec::new(),
+        Action::Undo { .. } | Action::SkipUndo => Vec::new(),
     }
 }
 
@@ -95,7 +95,7 @@ impl Change {
                 }
             }
             Action::SetSprint { .. } => self.reverse_sprint(moved, now),
-            Action::Undo => Reverse::default(),
+            Action::Undo { .. } | Action::SkipUndo => Reverse::default(),
         }
     }
 

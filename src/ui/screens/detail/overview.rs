@@ -94,12 +94,14 @@ fn draw_story(doc: &mut Doc, subject: &Subject, story: &Story) {
     };
     let points = story.points.map(|points| points.to_string());
     let points = points.unwrap_or_else(|| "Not estimated".into());
-    for (label, value) in [
+    let has_sprints = subject.snapshot.board.has_sprints();
+    let rows = [
         ("Status", clean(&story.status.name)),
         ("Person", person),
         ("Points", points),
-        ("Sprint", sprint),
-    ] {
+    ];
+    let sprint = has_sprints.then_some(("Sprint", sprint));
+    for (label, value) in rows.into_iter().chain(sprint) {
         doc.field(label, vec![Span::raw(value)]);
     }
     let (text, style) = readiness(&story.readiness, doc.theme);

@@ -1,8 +1,10 @@
 use serde_json::{Value, json};
 
 use super::{doc, node, one, para, plain_block, shown, span, text};
+use crate::domain::samples;
 use crate::domain::{Block, Span};
 use crate::jira::adf::read;
+use crate::protocol::{ToUi, read_frame, write_frame};
 
 #[test]
 fn broken_documents_give_what_is_readable() {
@@ -210,4 +212,33 @@ fn an_expand_in_a_cell_shows_its_title_and_content() {
         one(node("table", &[node("tableRow", &[cell])])),
         [Block::Table(vec![vec![lines]])]
     );
+}
+
+/// The reader of messages follows nesting only so far, and it would give up the
+/// whole story. So nobody may raise the limit of this reader alone.
+#[tokio::test]
+async fn the_deepest_result_reaches_the_ui() {
+    let nested = |kind: &str| {
+        (0..200).fold(para("x"), |inner, _| {
+            let attrs = json!({"title": "t", "panelType": "info"});
+            json!({"type": kind, "attrs": attrs, "content": [inner]})
+        })
+    };
+    for kind in ["blockquote", "panel", "expand", "nestedExpand"] {
+        let blocks = read(&doc(&[nested(kind)]));
+        let mut details = samples::details();
+        details.comments[0].text.clone_from(&blocks);
+        details.description = blocks;
+        let sent = ToUi::Details {
+            ask: 1,
+            key: details.key.clone(),
+            answer: Ok(Box::new(details)),
+        };
+        let mut wire = Vec::new();
+        write_frame(&mut wire, &sent).await.expect("should write");
+
+        let got = read_frame(&mut wire.as_slice()).await;
+
+        assert_eq!(got.expect("should read"), Some(sent), "{kind}");
+    }
 }

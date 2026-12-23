@@ -1,0 +1,48 @@
+---
+source: tests/ui/reading_looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left                                                                                            6 need you   2 working   1 waiting
+ My work  Board                                                                                                                                  synced 20s ago
+ Esc Back   Tab Next tab   / Search   o Browser   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ PAY-142  Retry failed webhooks                                                                                                                     In Progress
+ 1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks
+
+
+ Alex   1d
+   It stays as it is. Some people read them by number.
+
+ Lena   1d
+   Can we add the currency while we are at it?
+
+ Priya   1d
+   Not here, please. That is a story of its own.
+
+ Jonas   22h
+   The tests compare whole files. They all need new ones.
+
+ Alex   19h
+   I'm on it. There are fewer than it looks.
+
+ Lena   17h
+   Two customers asked for this again today.
+
+ Priya   14h
+   Tell them it comes with the next release.
+
+ Jonas   11h
+   The names are in, and the import reads both.
+
+ Alex   8h
+   Looks good to me. The totals still have the old name.
+
+ Lena   5h
+   Fixed. Can somebody look at the last row?
+
+ Priya   2h
+   The last row is fine.
+
+ Build robot   1h
+▌  The preview of the export is ready.
+                                                                                                                                                    49-84 of 84

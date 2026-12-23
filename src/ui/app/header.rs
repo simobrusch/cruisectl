@@ -61,7 +61,7 @@ fn counters(view: &View) -> Line<'static> {
 fn sprint(s: &Snapshot, now: Timestamp) -> (String, Option<String>) {
     let Some(sprint) = s.sprints.iter().find(|sprint| sprint.active) else {
         // Without a sync nobody knows.
-        let name = if s.synced_at.is_some() {
+        let name = if s.synced_at.is_some() && s.board.has_sprints() {
             "No active sprint"
         } else {
             ""

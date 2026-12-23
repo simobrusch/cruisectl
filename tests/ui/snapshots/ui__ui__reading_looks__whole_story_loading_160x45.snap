@@ -1,0 +1,24 @@
+---
+source: tests/ui/reading_looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left                                                                                            6 need you   2 working   1 waiting
+ My work  Board                                                                                                                                  synced 20s ago
+ Esc Back   Tab Next tab   / Search   o Browser   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ PAY-142  Retry failed webhooks                                                                                                                     In Progress
+ 1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks
+
+ Loading the whole story...
+
+▌Description
+ As a payment operator I want failed webhooks retried so that customers don't miss events.
+
+ Acceptance criteria
+ 1  Retry up to 5 times
+ 2  Wait longer after each failure
+ 3  Alert when all retries fail
+
+ Comments  1
+ Priya   1d
+   Please use the existing alert channel.

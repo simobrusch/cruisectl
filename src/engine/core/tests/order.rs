@@ -61,9 +61,8 @@ async fn the_neighbor_of_a_pending_rank_is_busy() {
     // Another story can go to the same place.
     let same_place = t.start(rank("PAY-142", Some("PAY-157"))).await;
 
-    let busy = "PAY-157 is still being changed. Try again in a moment.";
     for outcome in [neighbor, first, last] {
-        assert_eq!(outcome, failed(busy));
+        assert_eq!(outcome, busy("PAY-157"));
     }
     task.await.expect("act");
     assert_eq!(
@@ -82,8 +81,7 @@ async fn a_story_on_its_way_to_the_list_is_busy() {
     let neighbor = t.act(rank("PAY-163", Some("PAY-160"))).await;
     let moving = t.start(rank("PAY-160", Some("PAY-163"))).await;
 
-    let busy = "PAY-160 is still being changed. Try again in a moment.";
-    assert_eq!(neighbor, failed(busy));
+    assert_eq!(neighbor, busy("PAY-160"));
     task.await.expect("act");
     let moved = moving.await.expect("act");
     assert_eq!(moved, done("Moved PAY-160 before PAY-163."));

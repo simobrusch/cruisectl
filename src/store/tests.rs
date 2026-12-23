@@ -52,6 +52,7 @@ pub fn meta() -> Meta {
     Meta {
         columns: samples::columns(&["To Do", "Done"]),
         me: lena(),
+        board: BoardKind::ColumnsAndBacklog,
         synced_at: Some(at(9)),
         account: Some(samples::account()),
     }

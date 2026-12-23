@@ -12,19 +12,34 @@ const WHAT_TO_DO: &str = "The format of the messages changed, so other versions 
 
 /// Fails to compile when a variant is added. Then add it to the sample too.
 fn check_that_the_sample_has_all_variants() {
-    let _ = |action: Action, outcome: ActionOutcome| {
+    let _ = |action: Action, outcome: ActionOutcome, block: Block| {
+        match block {
+            Block::Paragraph(_)
+            | Block::Heading(..)
+            | Block::Item { .. }
+            | Block::Code { .. }
+            | Block::Quote(_)
+            | Block::Table(_)
+            | Block::Expand { .. }
+            | Block::Panel { .. }
+            | Block::Rule
+            | Block::Unknown(_)
+            | Block::Label(_) => {}
+        }
         match action {
             Action::MoveStory { .. }
             | Action::Rank { .. }
             | Action::SetSprint { .. }
-            | Action::Undo => {}
+            | Action::Undo { .. }
+            | Action::SkipUndo => {}
         }
         match outcome {
             ActionOutcome::Done(_)
             | ActionOutcome::Failed(_)
             | ActionOutcome::NeedsConfirmation(_)
             | ActionOutcome::Choose { .. }
-            | ActionOutcome::NeedsFields(_) => {}
+            | ActionOutcome::NeedsFields(_)
+            | ActionOutcome::Busy(_) => {}
         }
     };
 }
@@ -33,7 +48,9 @@ fn snapshot() -> Snapshot {
     Snapshot {
         revision: 3,
         demo: true,
+        account: Some(account()),
         me: alex(),
+        board: BoardKind::Columns,
         sprints: vec![sprint()],
         columns: vec![
             column("To Do", &["To Do"]),
@@ -57,7 +74,7 @@ fn snapshot() -> Snapshot {
     }
 }
 
-fn actions() -> [Action; 4] {
+fn actions() -> [Action; 5] {
     [
         Action::MoveStory {
             key: key(),
@@ -76,7 +93,11 @@ fn actions() -> [Action; 4] {
             keys: vec![key()],
             sprint: Some(1),
         },
-        Action::Undo,
+        Action::Undo {
+            via: Some("41".into()),
+            fields: Vec::new(),
+        },
+        Action::SkipUndo,
     ]
 }
 
@@ -105,13 +126,29 @@ fn a_changed_format_needs_a_new_protocol_number() {
             options: vec![option],
         },
         ActionOutcome::NeedsFields(vec![field]),
+        ActionOutcome::Busy("Try again.".into()),
         ActionOutcome::Failed("No.".into()),
     ];
     let outcomes = outcomes.map(|outcome| ToUi::Outcome { id: 1, outcome });
+    let answers = [
+        Ok(Box::new(details())),
+        Err(Unread::for_now("You're offline.")),
+    ];
+    let answers = answers.map(|answer| ToUi::Details {
+        ask: 1,
+        key: key(),
+        answer,
+    });
+    let ask = ToEngine::Details {
+        ask: 1,
+        key: key(),
+        known_comments: Some(4),
+    };
     let now = json!({
         "protocol": PROTOCOL,
         "to_engine": [
             json!(acts),
+            json!(ask),
             json!(ToEngine::Sync),
             json!(ToEngine::LoginChanged),
             json!(ToEngine::LoggedOut),
@@ -120,6 +157,7 @@ fn a_changed_format_needs_a_new_protocol_number() {
             json!(ToUi::Snapshot(Box::new(snapshot()))),
             json!(ToUi::Synced { at: at(9) }),
             json!(outcomes),
+            json!(answers),
         ],
     });
 

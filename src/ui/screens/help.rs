@@ -53,9 +53,10 @@ pub struct Help {
 }
 
 impl Help {
-    pub fn new(keymap: &KeyMap) -> Self {
+    /// Leaves out the keys for sprints if the board has none.
+    pub fn new(keymap: &KeyMap, has_sprints: bool) -> Self {
         Self {
-            groups: groups(keymap),
+            groups: groups(keymap, has_sprints),
             offset: 0,
             size: Cell::default(),
         }
@@ -134,14 +135,15 @@ fn place(action: &Action) -> (&'static str, &'static str) {
 
 /// The commands, because `:q` is what people look for first, and then the
 /// groups in the order in which they are first used.
-fn groups(keymap: &KeyMap) -> Vec<Group> {
+fn groups(keymap: &KeyMap, has_sprints: bool) -> Vec<Group> {
     let commands = COMMANDS.iter();
     let commands = commands.map(|(name, what)| (name.to_string(), what.to_string()));
     let mut groups = vec![Group {
         name: "Commands",
         entries: commands.collect(),
     }];
-    for binding in keymap.bindings() {
+    let bindings = keymap.bindings().iter();
+    for binding in bindings.filter(|x| has_sprints || x.action.cmd != Cmd::ToggleSprint) {
         let keys: Vec<_> = binding.keys.iter().map(|keys| display(keys)).collect();
         let keys = if keys.is_empty() {
             "no key".to_string()
@@ -254,13 +256,13 @@ mod tests {
 
     #[test]
     fn keys_without_a_use_so_far_are_under_later() {
-        let groups = groups(&KeyMap::default());
+        let groups = groups(&KeyMap::default(), true);
 
         let last = groups.last().expect("a group");
         assert_eq!(last.name, "Later");
         let mut keys: Vec<_> = last.entries.iter().map(|(keys, _)| keys.as_str()).collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["V", "a", "c", "e", "m", "o", "p", "s", "t", "x"]);
+        assert_eq!(keys, ["V", "a", "c", "e", "m", "p", "s", "t", "x"]);
         // This is all that `r` does so far.
         let mut entries = groups.iter().flat_map(|group| &group.entries);
         let restart = ("r".to_string(), "Restart stopped engine".to_string());
@@ -269,7 +271,7 @@ mod tests {
 
     #[test]
     fn more_room_gives_more_columns() {
-        let groups = groups(&KeyMap::default());
+        let groups = groups(&KeyMap::default(), true);
 
         for (width, columns) in [(40, 1), (78, 2), (118, 3)] {
             assert_eq!(arrange(&groups, width).len(), columns, "{width}");

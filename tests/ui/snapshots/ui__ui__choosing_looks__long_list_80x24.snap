@@ -1,0 +1,27 @@
+---
+source: tests/ui/choosing_looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                 synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────
+ To Do 3  ┌ Fill in ─────────────────────────────────────────────────┐
+ ━━━━━━━──│ Jira needs this field: Fix version                       │─────────
+ ┃ PAY-155│                                                          │    3 pts
+ ┃ Alex   │  1  Release 2.1                                          │
+          │  2  Release 2.2                                          │
+ │ PAY-157│  3  Release 2.3                                          │    5 pts
+ │ Alex · │  4  Release 2.4                                          │
+          │  5  Release 2.5                                          │
+ │ PAY-158│  6  Release 2.6                                          │    2 pts
+ │ Unassig│ ▌7  Release 2.7                                          │
+          │  8  Release 2.8                                          │
+          │  9  Release 2.9                                          │
+          │     Release 2.10                                         │
+          │     Release 2.11                                         │
+          │     Release 2.12                                         │
+          │     Release 2.13                                         │
+          │                                                          │
+          │ Enter Choose   j Down   k Up   Esc Cancel                │
+          └────────────────────────────────────────────── 1-13 of 40 ┘

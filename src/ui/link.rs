@@ -16,6 +16,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::timeout;
 
 use super::app::Effect;
+use super::browser::Browser;
 use super::client::{Client, ClientError, connect_or_start};
 use super::terminal::Input;
 use crate::paths::Paths;
@@ -47,8 +48,10 @@ enum Order {
 /// The way from the UI to the engine.
 pub struct Link {
     orders: UnboundedSender<Order>,
+    inputs: Sender<Input>,
     /// Closed once the thread has ended.
     ended: Receiver<()>,
+    browser: Browser,
 }
 
 impl Link {
@@ -65,7 +68,7 @@ impl Link {
         let worker = Worker {
             paths: paths.clone(),
             demo,
-            inputs,
+            inputs: inputs.clone(),
         };
         let client = runtime.block_on(async {
             let mut connected = pin!(worker.connect());
@@ -83,18 +86,35 @@ impl Link {
             let _end: Sender<()> = end;
             runtime.block_on(worker.run(client, to_do));
         });
-        Ok(Self { orders, ended })
+        Ok(Self {
+            orders,
+            inputs,
+            ended,
+            browser: Browser::of_system(|name| std::env::var_os(name)),
+        })
     }
 
-    /// Never blocks.
+    /// Never blocks. A page is opened in a thread of its own, which ends with the
+    /// program.
     pub fn on_effect(&self, effect: Effect) {
         let order = match effect {
             Effect::Send(message) => Order::Send(message),
             Effect::RestartEngine => Order::Restart,
+            Effect::Browse(address) => return self.browse(address),
             Effect::Quit => return,
         };
         // The thread only ends early by a panic, which ends the program.
         let _ = self.orders.send(order);
+    }
+
+    fn browse(&self, address: String) {
+        let (inputs, browser) = (self.inputs.clone(), self.browser.clone());
+        thread::spawn(move || {
+            if browser.open(&address).is_err() {
+                // If the UI has closed, nobody needs to know.
+                let _ = inputs.send(Input::NoBrowser(address));
+            }
+        });
     }
 
     /// Lets the last orders reach the engine, which keeps running.
@@ -212,3 +232,7 @@ fn program() -> Result<PathBuf, LinkError> {
         Err(LinkError::Replaced)
     }
 }
+
+#[cfg(test)]
+#[path = "link_tests.rs"]
+mod tests;

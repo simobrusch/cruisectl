@@ -18,7 +18,7 @@ fn crowded(random: &mut Random, t: &Setup) -> Action {
             rank(&list[place], Some(&before))
         }
         4 => set_sprint(&[&random.pick(&now.stories).key.0], Some(42)),
-        5 => Action::Undo,
+        5 => Action::undo(),
         _ => random.action(&now.stories, &now.pending),
     }
 }

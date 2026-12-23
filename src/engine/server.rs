@@ -1,6 +1,7 @@
 //! Lets clients on the socket use the engine.
 
 mod connection;
+mod details;
 mod fit;
 mod rhythm;
 

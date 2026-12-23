@@ -1,0 +1,27 @@
+---
+source: tests/ui/reading_looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board                                                  synced 20s ago
+ Esc Back   Tab Next tab   / Search   o Browser   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────
+ PAY-142  Retry failed webhooks                                     In Progress
+ 1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks
+
+ Subtasks  2
+ PAY-143  Store failed webhooks   Done
+ PAY-144  Retry with a growing delay   In Progress
+
+ Links  2
+ blocks       PAY-160  Refund webhook event   To Do
+ relates to   PAY-157  Improve errors   To Do
+
+ Attachments  2
+ retry-flow.png   144 KB
+ failed-webhooks.csv   2.2 MB
+
+ Comments  1
+ Priya   1d
+▌  Please use the existing alert channel.
+                                                                    51-65 of 65

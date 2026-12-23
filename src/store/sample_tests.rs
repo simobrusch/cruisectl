@@ -32,6 +32,8 @@ fn board() -> Meta {
             column("Closed", &["Done", "Released"]),
         ],
         me: alex(),
+        // As in rows that do not say so yet.
+        board: BoardKind::Sprints,
         synced_at: Some(at(7)),
         account: Some(account()),
     }

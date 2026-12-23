@@ -51,6 +51,7 @@ pub enum Cmd {
     Edit,
     Status,
     Rerun,
+    Reload,
     TakeOver,
     SendToTeam,
     Browser,
@@ -80,7 +81,6 @@ impl Cmd {
                 | Cmd::Rerun
                 | Cmd::TakeOver
                 | Cmd::SendToTeam
-                | Cmd::Browser
         )
     }
 

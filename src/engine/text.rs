@@ -6,6 +6,7 @@ use crate::protocol::ActionOutcome;
 
 pub const OFFLINE: &str = "You're offline. Nothing was changed.";
 pub const NOTHING_TO_UNDO: &str = "Nothing to undo.";
+pub const NOTHING_OLDER: &str = "There is no older change to undo.";
 pub const STOPPING: &str = "The engine is stopping.";
 pub const NOT_SENT: &str = "This wasn't sent to Jira.";
 pub const ACCOUNT_CHANGED: &str = "This wasn't sent to Jira, because the account changed.";
@@ -98,7 +99,12 @@ pub fn too_late_to_undo(keys: &[StoryKey]) -> String {
 }
 
 pub fn moved_by_someone(key: &StoryKey, place: &str) -> String {
-    format!("{key} is now in {place}. Someone else moved it.")
+    format!("{} Someone else moved it.", moved(key, place))
+}
+
+/// For a story that moved, if it's unknown who did it.
+pub fn moved(key: &StoryKey, place: &str) -> String {
+    format!("{key} is now in {place}.")
 }
 
 /// For an undo of a move, if the story is not where that move put it.
@@ -189,16 +195,10 @@ pub fn which_way(key: &StoryKey, place: &str) -> String {
     one_line(&format!("Which way should {key} go to {place}?"))
 }
 
-/// For an undo that Jira has a question about.
-pub fn undo_in_jira(error: &PortError, key: &StoryKey, place: &str) -> String {
-    let why = format!("{error} An undo can't ask you for that, so move {key} to {place} in Jira.");
-    one_line(&unchanged(&why))
-}
-
 /// How an outcome reads in the log.
 pub fn result(outcome: &ActionOutcome) -> String {
     match outcome {
-        ActionOutcome::Failed(why) => why.clone(),
+        ActionOutcome::Failed(why) | ActionOutcome::Busy(why) => why.clone(),
         ActionOutcome::Choose { options, .. } => {
             let error = PortError::Choose(options.clone());
             one_line(&unchanged(&error.to_string()))

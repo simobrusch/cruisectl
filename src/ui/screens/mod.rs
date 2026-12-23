@@ -16,7 +16,7 @@ mod table;
 mod words;
 mod work;
 
-pub(super) use words::is_about_connection;
+pub(super) use words::{AGENTS, GITHUB, is_about_connection, misses};
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -70,6 +70,10 @@ pub trait Screen {
     /// Called with every character typed after `/`, and with an empty text to
     /// clear the filter. The screen shows which filter is on.
     fn set_filter(&mut self, filter: &str);
+
+    /// The next stories are of another account, even if their keys are the same.
+    /// Drop what is chosen for a change.
+    fn forget_items(&mut self) {}
 
     /// The story, pull request or run under the cursor, which `Enter` opens.
     fn current(&self, _snapshot: &Snapshot) -> Option<ItemRef> {

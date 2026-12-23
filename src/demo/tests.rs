@@ -7,6 +7,7 @@ use crate::domain::{
 use crate::ports::{Ask, GitHubData, JiraData, Ports};
 
 mod changes;
+mod details;
 
 fn now() -> Timestamp {
     "2026-03-10T12:00:00Z".parse().expect("valid timestamp")
@@ -33,9 +34,11 @@ async fn snapshot(ports: &Ports) -> Snapshot {
     let jira = jira(ports).await;
     let github = github(ports).await;
     Snapshot {
+        account: None,
         revision: 1,
         demo: true,
         me: jira.me,
+        board: jira.board,
         sprints: jira.sprints,
         columns: jira.columns,
         denied: Vec::new(),

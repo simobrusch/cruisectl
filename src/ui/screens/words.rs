@@ -11,6 +11,7 @@ use crate::ui::text::clean;
 use crate::ui::theme::Theme;
 
 pub const LOADING: &str = "Loading...";
+pub const LOADING_STORY: &str = "Loading the whole story...";
 pub const NOTHING_MATCHES: &str = "Nothing matches.";
 
 /// How long ago something was, in the largest unit: `8m`, `2h` or `3d`.
@@ -164,6 +165,7 @@ pub fn notice(cmd: Cmd, is_filtered: bool) -> Option<String> {
         Cmd::Tab(_) | Cmd::NextTab | Cmd::PreviousTab | Cmd::NextChange | Cmd::PreviousChange => {
             "Use this in the details of an item."
         }
+        Cmd::Browser | Cmd::Reload => "Use this in the details of a story.",
         // With a filter, they have no use only if there is no match.
         Cmd::NextMatch | Cmd::PreviousMatch if is_filtered => NOTHING_MATCHES,
         Cmd::NextMatch | Cmd::PreviousMatch => "No filter is on.",
@@ -177,9 +179,16 @@ pub fn notice(cmd: Cmd, is_filtered: bool) -> Option<String> {
 
 /// Whether a problem of the engine is a service that is not set up.
 pub fn is_about_connection(problem: &str) -> bool {
-    ["Jira", "GitHub", "any agent"]
-        .into_iter()
-        .any(|service| problem.contains(&no_connection(service)))
+    let services = ["Jira", GITHUB, AGENTS];
+    services.iter().any(|service| misses(problem, service))
+}
+
+pub const GITHUB: &str = "GitHub";
+pub const AGENTS: &str = "any agent";
+
+/// Whether the problem is that this service is not set up.
+pub fn misses(problem: &str, service: &str) -> bool {
+    problem.contains(&no_connection(service))
 }
 
 /// Why Jira would refuse a change of these stories, if that's for sure.

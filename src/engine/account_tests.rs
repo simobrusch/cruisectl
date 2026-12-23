@@ -400,3 +400,15 @@ async fn after_a_change_of_the_site_nothing_of_the_old_one_is_left() {
     assert!(logins.iter().all(is_right), "{logins:?}");
     assert!(logins[0].starts_with(OTHER));
 }
+
+#[tokio::test]
+async fn a_whole_story_is_read_with_the_same_login() {
+    let world = World::new();
+    let account = world.account();
+    let key = stories(&account).await.expect("should read").remove(0);
+
+    let details = account.details(&key, None).await.expect("should read");
+
+    let page = format!("https://example.atlassian.net/browse/{key}");
+    assert_eq!((details.url, world.logins()), (page, 1));
+}

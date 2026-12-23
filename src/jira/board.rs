@@ -8,7 +8,7 @@ use super::client::{Client, NotRead};
 use super::cursor::{few_at_once, values};
 use super::rights::{Rights, rights};
 use super::wire::{ends_all, list, number, text};
-use crate::domain::{Column, Denied, Sprint, StatusId};
+use crate::domain::{BoardKind, Column, Denied, Sprint, StatusId};
 use crate::ports::PortError;
 
 const BOARDS: &str = "/rest/agile/1.0/board";
@@ -104,6 +104,17 @@ impl Board {
             }
         }
         Ok(())
+    }
+
+    /// Where its stories are. While Jira hasn't told, there may be a backlog.
+    pub fn kind(&self) -> BoardKind {
+        if self.parts.sprints {
+            BoardKind::Sprints
+        } else if self.parts.backlog || self.is_guess {
+            BoardKind::ColumnsAndBacklog
+        } else {
+            BoardKind::Columns
+        }
     }
 
     /// The field with the estimate in points, if the board has one.

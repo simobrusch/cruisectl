@@ -1,8 +1,8 @@
 //! The line for typing a command or a filter.
 
-mod input;
+pub(in crate::ui) mod input;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 use ratatui::text::{Line, Span};
@@ -68,24 +68,12 @@ impl Prompt {
             KeyCode::Enter => return Typed::Submitted,
             KeyCode::Esc => return Typed::Cancelled,
             KeyCode::Backspace if self.text().is_empty() => return Typed::Cancelled,
-            KeyCode::Backspace => self.edit(Input::delete_character),
             KeyCode::Left => self.input.move_left(),
             KeyCode::Right => self.input.move_right(),
             KeyCode::Up => self.recall(self.recalled.checked_sub(1)),
             KeyCode::Down => self.recall(Some(self.recalled + 1)),
             KeyCode::Tab => self.complete(),
-            KeyCode::Char('w') if event.modifiers == KeyModifiers::CONTROL => {
-                self.edit(Input::delete_word);
-            }
-            KeyCode::Char('u') if event.modifiers == KeyModifiers::CONTROL => {
-                self.edit(Input::delete_to_start);
-            }
-            KeyCode::Char(c) => {
-                if let Some(c) = typed_character(c, event.modifiers) {
-                    self.insert(&c.to_string());
-                }
-            }
-            _ => {}
+            _ => self.edit(|input| input.on_key(event)),
         }
         Typed::Changed
     }
@@ -176,19 +164,4 @@ impl Prompt {
         let x = area.x + u16::try_from(1 + width(before)).unwrap_or(0);
         frame.set_cursor_position(Position::new(x, area.y));
     }
-}
-
-/// The character that was typed, or `None` for a shortcut such as `Ctrl+d`.
-fn typed_character(c: char, modifiers: KeyModifiers) -> Option<char> {
-    let ctrl = modifiers.contains(KeyModifiers::CONTROL);
-    let alt = modifiers.contains(KeyModifiers::ALT);
-    // Some terminals report AltGr as Ctrl+Alt.
-    let alt_gr = ctrl && alt && !c.is_ascii_alphanumeric();
-    if (ctrl || alt) && !alt_gr {
-        return None;
-    }
-    if modifiers.contains(KeyModifiers::SHIFT) {
-        return c.to_uppercase().next();
-    }
-    Some(c)
 }

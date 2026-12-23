@@ -8,14 +8,15 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Wrap};
 
 use super::{App, Engine, Note, header};
-use crate::domain::work_list;
-use crate::ui::Cmd;
+use crate::domain::{ItemRef, work_list};
 use crate::ui::key::display;
 use crate::ui::screens::View;
-use crate::ui::screens::is_about_connection;
+use crate::ui::screens::detail::Tab;
 use crate::ui::screens::prompt::Kind;
+use crate::ui::screens::{AGENTS, GITHUB, is_about_connection, misses};
 use crate::ui::text::{clean, fit, width};
 use crate::ui::theme::Theme;
+use crate::ui::{Cmd, ScreenId};
 
 const MIN_WIDTH: u16 = 80;
 const MIN_HEIGHT: u16 = 24;
@@ -63,9 +64,9 @@ impl App {
         // A screen may offer other keys in a window of another size.
         frame.render_widget(self.hint_line(usize::from(hints.width)), hints);
         self.draw_bottom(frame, bottom);
-        if let Some(question) = self.questions.front().filter(|_| self.prompt.is_none()) {
-            let waiting = self.questions.len() - 1;
-            question.draw(frame, body, self.theme, waiting);
+        if let Some(dialog) = self.dialogs.front().filter(|_| self.prompt.is_none()) {
+            let waiting = self.dialogs.len() - 1;
+            dialog.draw(frame, body, self.theme, now, waiting);
         }
     }
 
@@ -167,13 +168,18 @@ impl App {
                     Some(_) => "Keep the search",
                     None => "Keep the filter",
                 };
-                return fixed(&[("Enter", keep), ("Esc", "Clear it")]);
+                let mut hints = vec![("Enter", keep), ("Esc", "Clear it")];
+                let page = self.pages.get(self.open).filter(|_| self.detail.is_none());
+                if page.is_some_and(|page| page.id == ScreenId::Board) {
+                    hints.extend([("@name", "One person"), ("@me", "Mine")]);
+                }
+                return fixed(&hints);
             }
             Some(_) => {
                 return fixed(&[("Enter", "Run"), ("Tab", "Complete"), ("Esc", "Cancel")]);
             }
             // The question shows its own keys.
-            None if !self.questions.is_empty() => return (Vec::new(), Vec::new()),
+            None if !self.dialogs.is_empty() => return (Vec::new(), Vec::new()),
             None => {}
         }
         if self.help.is_some() {
@@ -207,6 +213,8 @@ impl App {
             let what = match cmd {
                 Cmd::Filter if self.detail.is_some() => "Search",
                 Cmd::Filter => "Filter",
+                Cmd::Browser => "Browser",
+                Cmd::Reload => "Reload",
                 _ => binding.action.description,
             };
             Some((display(binding.keys.first()?), what))
@@ -261,7 +269,7 @@ impl App {
                 return Some(("Waiting for the engine...".into(), 0, self.theme.active()));
             }
             // The question about it says the same.
-            Engine::OtherVersion if self.questions.is_empty() => {
+            Engine::OtherVersion if self.dialogs.is_empty() => {
                 return Some((self.other_version(), 0, self.theme.danger()));
             }
             Engine::OtherVersion | Engine::Connected => {}
@@ -283,9 +291,34 @@ impl App {
         let is_covered = self.help.is_some() || self.detail.is_some();
         let page = self.pages.get(self.open).filter(|_| !is_covered);
         let is_said = page.is_some_and(|page| page.screen.says_not_connected(snapshot));
+        let is_jira = page.is_some_and(|page| {
+            matches!(
+                page.id,
+                ScreenId::Work | ScreenId::Board | ScreenId::Backlog
+            )
+        });
+        let is_github = self.shows_github();
+        // Where a service has no place, nobody misses it.
+        let is_needless = |problem: &str| {
+            (is_said && is_about_connection(problem))
+                || (!is_github && misses(problem, GITHUB))
+                || (is_jira && misses(problem, AGENTS))
+        };
         let problems = snapshot.problems.iter();
-        let problems = problems.filter(|problem| !(is_said && is_about_connection(problem)));
+        let problems = problems.filter(|problem| !is_needless(problem));
         self.pauses().into_iter().chain(problems.cloned()).collect()
+    }
+
+    /// Whether pull requests, reviews or runs belong to what is open.
+    fn shows_github(&self) -> bool {
+        let Some(detail) = &self.detail else {
+            let page = self.pages.get(self.open);
+            return page.is_some_and(|page| page.id == ScreenId::Pipelines);
+        };
+        match detail.scene() {
+            (ItemRef::Pr(_) | ItemRef::Run(_), _) => true,
+            (ItemRef::Story(_), tab) => matches!(tab, Tab::Changes | Tab::Review | Tab::Checks),
+        }
     }
 }
 

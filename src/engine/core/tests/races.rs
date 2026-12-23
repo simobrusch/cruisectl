@@ -118,7 +118,7 @@ async fn an_older_sync_does_not_take_back_the_steps_after_it() {
     t.act(set_sprint(&["PAY-161", "PAY-155"], Some(43))).await;
     let jira = &t.fake.world.jira;
     let state = || t.engine.lock();
-    let id = state().begin(t.me, 0, Action::Undo, true).expect("begin");
+    let id = state().begin(t.me, 0, Action::undo(), true).expect("begin");
     let mut old = None;
     let mut count = 0;
     while let Some(step) = t.engine.next_step(id) {

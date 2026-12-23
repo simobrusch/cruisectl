@@ -261,3 +261,78 @@ pub fn sprint() -> Sprint {
         active: true,
     }
 }
+
+fn text(text: &str) -> Span {
+    Span {
+        text: text.into(),
+        ..Span::default()
+    }
+}
+
+/// One block of every kind.
+pub fn blocks() -> Vec<Block> {
+    let styled = Span {
+        text: "the docs".into(),
+        bold: true,
+        italic: true,
+        code: true,
+        strike: true,
+        link: Some("https://docs.example/cards".into()),
+    };
+    vec![
+        Block::Heading(2, vec![text("Goal")]),
+        Block::Paragraph(vec![text("See "), styled]),
+        Block::Item {
+            depth: 1,
+            marker: "•".into(),
+            spans: vec![text("Visa")],
+        },
+        Block::Code {
+            language: Some("rust".into()),
+            text: "let a = 1;".into(),
+        },
+        Block::Quote(vec![Block::Paragraph(vec![text("Hurry")])]),
+        Block::Table(vec![vec![vec![text("Card")], Vec::new()]]),
+        Block::Expand {
+            title: "More".into(),
+            blocks: vec![Block::Rule],
+        },
+        Block::Panel {
+            kind: "warning".into(),
+            blocks: vec![Block::Rule],
+        },
+        Block::Rule,
+        Block::Unknown("A chart".into()),
+        Block::Label("[picture]".into()),
+    ]
+}
+
+pub fn details() -> StoryDetails {
+    let linked = |relation: &str| Linked {
+        relation: relation.into(),
+        key: StoryKey("PAY-2".into()),
+        title: "Pay by invoice".into(),
+        status: "To Do".into(),
+    };
+    StoryDetails {
+        key: key(),
+        description: blocks(),
+        criteria: vec!["Visa works".into()],
+        comments: vec![RichComment {
+            id: "10001".into(),
+            author: alex(),
+            at: at(8),
+            text: vec![Block::Paragraph(vec![text("Done?")])],
+        }],
+        older_comments: 3,
+        comment_total: 4,
+        comments_problem: Some("You're offline.".into()),
+        subtasks: vec![linked("")],
+        links: vec![linked("blocks")],
+        attachments: vec![Attachment {
+            name: "form.png".into(),
+            size: 2048,
+        }],
+        url: "https://shop.example/browse/PAY-1".into(),
+    }
+}

@@ -175,11 +175,8 @@ impl State {
         let made = found.and_then(|back| back.made(stories));
         let in_part = checked && step.is_some_and(|step| step.holds_for_any(stories));
         // After a plain refusal, the user may try the same undo again.
-        let spent = worked
-            || failure.is_changed()
-            || failure.is_question()
-            || !change.done.is_empty()
-            || (unclear && in_part);
+        let spent =
+            worked || failure.is_changed() || !change.done.is_empty() || (unclear && in_part);
         self.update_undo(
             change,
             made.map(|back| Undo {
@@ -202,11 +199,8 @@ impl State {
         if let (Failure::Port(error), Some(Step::Move { key, to, .. })) = (failure, step)
             && let Some(question) = question(error, key, to)
         {
-            // There is no way to answer it for an undo.
-            return match change.undoes {
-                Some(_) => ActionOutcome::Failed(text::undo_in_jira(error, key, &to.name)),
-                None => question,
-            };
+            self.await_answer(change);
+            return question;
         }
         let why = if change.done.is_empty() {
             why

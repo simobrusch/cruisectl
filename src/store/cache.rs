@@ -5,7 +5,7 @@ use rusqlite::{Connection, ErrorCode, OptionalExtension, Rows, types::ValueRef};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::{Store, StoreError};
-use crate::domain::{Column, JiraAccount, Person, Pr, Run, Session, Sprint, Story};
+use crate::domain::{BoardKind, Column, JiraAccount, Person, Pr, Run, Session, Sprint, Story};
 
 /// A type that can be saved in the cache.
 ///
@@ -117,6 +117,9 @@ pub struct Meta {
     /// Board columns from left to right.
     pub columns: Vec<Column>,
     pub me: Person,
+    /// Missing in rows of older versions.
+    #[serde(default)]
+    pub board: BoardKind,
     pub synced_at: Option<Timestamp>,
     /// Whose data this is.
     pub account: Option<JiraAccount>,

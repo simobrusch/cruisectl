@@ -1,7 +1,9 @@
 //! Where a key press goes: the prompt, a question, the help or the screen.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use jiff::Timestamp;
 
+use super::dialogs::Dialog;
 use super::{App, Effect, Engine, Note, Unseen};
 use crate::domain::Action;
 use crate::protocol::ToEngine;
@@ -16,7 +18,8 @@ use crate::ui::screens::prompt::{Kind, Prompt, Typed};
 const RESTART_KEY: char = 'r';
 
 impl App {
-    pub fn on_key(&mut self, event: KeyEvent) -> Vec<Effect> {
+    /// `now` is when the key was pressed.
+    pub fn on_key(&mut self, event: KeyEvent, now: Timestamp) -> Vec<Effect> {
         if event.kind == KeyEventKind::Release {
             return Vec::new();
         }
@@ -36,9 +39,9 @@ impl App {
             let typed = prompt.on_key(event);
             return self.on_typed(typed);
         }
-        if !self.questions.is_empty() {
+        if !self.dialogs.is_empty() {
             self.pending.clear();
-            return self.on_answer(event);
+            return self.on_dialog_key(event, now);
         }
         self.on_bound_key(event)
     }
@@ -103,7 +106,7 @@ impl App {
     /// and in questions no key has a meaning of its own.
     fn is_free_ctrl_c(&self, event: KeyEvent) -> bool {
         let bound = self.prompt.is_none()
-            && self.questions.is_empty()
+            && self.dialogs.is_empty()
             && [self.pending.as_slice(), &[]]
                 .iter()
                 .any(|pending| self.press(pending, event) != Press::Nothing);
@@ -129,6 +132,8 @@ impl App {
         if let Some(prompt) = &mut self.prompt {
             prompt.insert(text);
             self.on_typed(Typed::Changed);
+        } else if let Some(Dialog::Choices(choices)) = self.dialogs.front_mut() {
+            choices.on_paste(text);
         }
     }
 
@@ -230,36 +235,6 @@ impl App {
         }
     }
 
-    /// Every key except the answers and those for scrolling is ignored. Nothing
-    /// counts before the question was drawn, and a yes only after its end was.
-    fn on_answer(&mut self, event: KeyEvent) -> Vec<Effect> {
-        let Some(question) = self.questions.front_mut().filter(|q| q.was_drawn()) else {
-            return Vec::new();
-        };
-        let yes = is_plain(event, 'y') && question.was_read();
-        let no = is_plain(event, 'n') || event.code == KeyCode::Esc;
-        if !(yes || no) {
-            match event.code {
-                KeyCode::Down => question.scroll_down(),
-                KeyCode::Up => question.scroll_up(),
-                _ if is_plain(event, 'j') => question.scroll_down(),
-                _ if is_plain(event, 'k') => question.scroll_up(),
-                _ => {}
-            }
-            return Vec::new();
-        }
-        match self.questions.pop_front() {
-            Some(question) if yes => self.settle(question.yes),
-            Some(question) => {
-                if let Some(text) = question.after_no {
-                    self.messages.inform(text);
-                }
-                Vec::new()
-            }
-            None => Vec::new(),
-        }
-    }
-
     fn run(&mut self, cmd: Cmd) -> Vec<Effect> {
         match cmd {
             Cmd::Rerun if self.can_restart() => return self.on_restart_key(),
@@ -277,9 +252,11 @@ impl App {
             Cmd::Shutdown => return self.shut_down(),
             Cmd::NotReady(_) => self.messages.inform(&cmd.notice().unwrap_or_default()),
             Cmd::Help => {
+                let snapshot = self.snapshot.as_ref();
+                let has_sprints = snapshot.is_none_or(|s| s.board.has_sprints());
                 self.help = match self.help {
                     Some(_) => None,
-                    None => Some(Help::new(&self.keymap)),
+                    None => Some(Help::new(&self.keymap, has_sprints)),
                 }
             }
             Cmd::Back if self.help.is_some() => self.help = None,
@@ -313,13 +290,18 @@ impl App {
             return Vec::new();
         }
         if cmd == Cmd::Undo {
-            return self.dispatch(vec![Effect::act(Action::Undo)]);
+            return self.dispatch(vec![Effect::act(Action::undo())]);
         }
         let (effects, notice) = match &mut self.detail {
             Some(detail) if cmd == Cmd::Back => {
                 if !detail.end_search() {
                     self.detail = None;
                 }
+                return Vec::new();
+            }
+            Some(_) if cmd == Cmd::Browser => return self.open_page(),
+            Some(_) if cmd == Cmd::Reload => {
+                self.read_again();
                 return Vec::new();
             }
             Some(detail) => (detail.on_cmd(cmd, snapshot), detail.take_notice()),
@@ -342,7 +324,7 @@ impl App {
     }
 }
 
-fn is_plain(event: KeyEvent, c: char) -> bool {
+pub(super) fn is_plain(event: KeyEvent, c: char) -> bool {
     event.code == KeyCode::Char(c) && event.modifiers == KeyModifiers::NONE
 }
 

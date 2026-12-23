@@ -8,7 +8,8 @@ use ratatui::buffer::Buffer;
 
 use crate::demo;
 use crate::domain::{
-    Action, Comment, IssueId, Person, Pr, Readiness, Snapshot, Sprint, Story, StoryKey, samples,
+    Action, BoardKind, Comment, IssueId, Person, Pr, Readiness, Snapshot, Sprint, Story, StoryKey,
+    samples,
 };
 use crate::ports::Ask;
 use crate::protocol::{ActionOutcome, PROTOCOL, ToEngine, ToUi};
@@ -40,6 +41,7 @@ pub fn demo_sprint() -> Snapshot {
     let github = wait(ports.github.fetch()).expect("demo GitHub answers");
     Snapshot {
         me: jira.me,
+        board: jira.board,
         sprints: jira.sprints,
         columns: jira.columns,
         stories: jira.stories,
@@ -85,9 +87,11 @@ pub fn alarming_sprint(name: &str, commenter: &str) -> Snapshot {
 /// Before anything was ever fetched.
 pub fn nothing() -> Snapshot {
     Snapshot {
+        account: None,
         revision: 1,
         demo: true,
         me: person("Alex"),
+        board: BoardKind::Sprints,
         sprints: Vec::new(),
         columns: Vec::new(),
         stories: Vec::new(),
@@ -254,7 +258,7 @@ impl Ui {
     }
 
     fn press(&mut self, event: KeyEvent) -> Vec<Effect> {
-        let effects = self.app.on_key(event);
+        let effects = self.app.on_key(event, jiff::Timestamp::UNIX_EPOCH);
         self.buffer();
         effects
     }

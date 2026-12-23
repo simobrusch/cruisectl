@@ -35,7 +35,10 @@ fn a_card_shows_what_matters_now() {
             "PAY-129 #91 3 pts / Token refresh / Lena · your review",
         ),
         ("PAY-158", "PAY-158 2 pts / Update API docs / Unassigned"),
-        ("PAY-130", "PAY-130 1 pt / Clean up old jobs / Jonas"),
+        (
+            "PAY-130",
+            "PAY-130 1 pt / Clean up old jobs / Jonas · Released",
+        ),
     ] {
         assert_eq!(demo_card(name, 160), text);
     }

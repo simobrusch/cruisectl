@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use ratatui::style::Style;
 
 use crate::domain::{
-    ItemRef, Person, Pr, RunIndex, RunState, Session, SessionState, Snapshot, Story, StoryKey,
-    Verdict, WorkItem, WorkList,
+    ItemRef, Person, Pr, RunIndex, RunState, SessionState, Snapshot, Story, StoryKey, Verdict,
+    WorkItem, WorkList,
 };
 use crate::ui::text::clean;
 use crate::ui::theme::Theme;
@@ -23,7 +23,7 @@ pub(super) struct Fact {
 pub(super) struct Facts<'a> {
     /// The open pull requests of each story.
     prs: HashMap<&'a StoryKey, Vec<&'a Pr>>,
-    sessions: &'a [Session],
+    snapshot: &'a Snapshot,
     needs_you: &'a [WorkItem],
     runs: RunIndex<'a>,
 }
@@ -38,7 +38,7 @@ impl<'a> Facts<'a> {
         }
         Self {
             prs,
-            sessions: &snapshot.sessions,
+            snapshot,
             needs_you: &work.needs_you,
             runs: RunIndex::new(snapshot),
         }
@@ -53,7 +53,7 @@ impl<'a> Facts<'a> {
         Some(numbers.join(" ")).filter(|text| !text.is_empty())
     }
 
-    /// Most important first.
+    /// The status, then the most important first.
     pub fn about(&self, story: &Story, theme: Theme) -> Vec<Fact> {
         let key = &story.key;
         let fact = |text: String, style, needs_attention| Fact {
@@ -65,9 +65,13 @@ impl<'a> Facts<'a> {
         // With a reason to act, it is not the others who are waited for.
         let waiting = self.waiting_for(key).filter(|_| reasons.is_empty());
         let failed = self.checks_failed(key).then(|| "checks failed".into());
+        let status = self.status(story).map(String::from);
+        let status = status.map(|text| fact(text, theme.dim(), true));
         let reasons = reasons.into_iter();
-        reasons
-            .map(|text| fact(text, theme.warning(), true))
+        let reasons = reasons.map(|text| fact(text, theme.warning(), true));
+        status
+            .into_iter()
+            .chain(reasons)
             .chain(failed.map(|text| fact(text, theme.danger(), true)))
             .chain(
                 self.working_agent(key)
@@ -75,6 +79,14 @@ impl<'a> Facts<'a> {
             )
             .chain(waiting.map(|text| fact(text, theme.dim(), false)))
             .collect()
+    }
+
+    /// The name of the status, if the column does not already say it.
+    fn status(&self, story: &'a Story) -> Option<&'a str> {
+        let column = self.snapshot.column_of(story);
+        let column = column.and_then(|index| self.snapshot.columns.get(index));
+        let is_clear = column.is_some_and(|column| column.statuses.len() < 2);
+        (!is_clear).then_some(story.status.name.as_str())
     }
 
     fn open_prs(&self, key: &StoryKey) -> impl Iterator<Item = &'a Pr> {
@@ -102,7 +114,7 @@ impl<'a> Facts<'a> {
 
     /// The agent, if the newest session of the story is at work.
     fn working_agent(&self, key: &StoryKey) -> Option<String> {
-        let sessions = self.sessions.iter();
+        let sessions = self.snapshot.sessions.iter();
         let newest = sessions
             .filter(|session| session.story == *key)
             .max_by_key(|session| session.since)?;

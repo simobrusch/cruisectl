@@ -1,0 +1,48 @@
+---
+source: tests/ui/reading_looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left                                                                                            6 need you   2 working   1 waiting
+ My work  Board                                                                                                                                  synced 20s ago
+ Esc Back   Tab Next tab   / Search   o Browser   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ PAY-142  Retry failed webhooks                                                                                                                     In Progress
+ 1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks
+
+ ┃ Two retries of the same webhook must never run at once.
+
+ > We lost 40 payments last week because our server was down for a minute.
+
+ Please also update the guide for customers (https://docs.example/webhooks). Lena knows who writes
+ it.
+
+ ▾ Why not a queue?
+   We looked at it. One table is enough for the 2,000 webhooks a day that we send.
+
+ ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Failed webhooks per day: 12, 9, 31, 14
+
+ [extension]
+
+ Acceptance criteria
+ 1  Retry up to 5 times
+ 2  Wait longer after each failure
+ 3  Alert when all retries fail
+
+ Subtasks  2
+ PAY-143  Store failed webhooks   Done
+ PAY-144  Retry with a growing delay   In Progress
+
+ Links  2
+ blocks       PAY-160  Refund webhook event   To Do
+ relates to   PAY-157  Improve errors   To Do
+
+ Attachments  2
+ retry-flow.png   144 KB
+ failed-webhooks.csv   2.2 MB
+
+ Comments  1
+ Priya   1d
+▌  Please use the existing alert channel.
+                                                                                                                                                    28-63 of 63

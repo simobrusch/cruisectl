@@ -5,7 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::{Person, Pr, Run, Session, StatusId, Story, StoryKey};
+use super::{JiraAccount, Person, Pr, Run, Session, StatusId, Story, StoryKey};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sprint {
@@ -15,6 +15,25 @@ pub struct Sprint {
     /// The last day, as a date in UTC.
     pub ends: Option<Date>,
     pub active: bool,
+}
+
+/// Where a board has its stories.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BoardKind {
+    /// In sprints and in a backlog.
+    #[default]
+    Sprints,
+    /// All of them are in the columns, as on a Kanban board.
+    Columns,
+    /// In the columns, and some of them only in a backlog. Which ones is not
+    /// known.
+    ColumnsAndBacklog,
+}
+
+impl BoardKind {
+    pub fn has_sprints(self) -> bool {
+        self == Self::Sprints
+    }
 }
 
 /// A column of the board. It shows the stories of all its statuses, and can
@@ -49,7 +68,10 @@ pub struct Denied {
 pub struct Snapshot {
     pub revision: u64,
     pub demo: bool,
+    /// Whose data from Jira this is, as far as it is known.
+    pub account: Option<JiraAccount>,
     pub me: Person,
+    pub board: BoardKind,
     pub sprints: Vec<Sprint>,
     /// Board columns from left to right.
     pub columns: Vec<Column>,
@@ -89,6 +111,12 @@ impl Snapshot {
             ..self.clone()
         };
         same_time == *other
+    }
+
+    /// Whether the data from Jira is not of the same account or person any more.
+    /// After a logout it is nobody's.
+    pub fn has_other_owner(&self, before: &Self) -> bool {
+        self.account != before.account || self.me.id != before.me.id
     }
 
     /// Whether a service did not answer as it should.

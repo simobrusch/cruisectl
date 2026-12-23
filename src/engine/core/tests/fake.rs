@@ -10,7 +10,7 @@ use tokio::time::{Instant, sleep};
 
 use crate::demo;
 use crate::domain::samples::status;
-use crate::domain::{IssueId, Session, Status, StatusId, Story};
+use crate::domain::{IssueId, Session, Status, StatusId, Story, StoryDetails, StoryKey};
 use crate::engine::call::Call;
 use crate::ports::{
     Agents, Ask, Fetched, GitHub, GitHubData, Jira, JiraData, Moving, Part, Place, PortError,
@@ -111,6 +111,7 @@ pub struct Fake {
     got: Mutex<Vec<(String, Answer)>>,
     changes: Mutex<Reply>,
     fetches: Mutex<Reply>,
+    stories: Mutex<Reply>,
     github: Mutex<Reply>,
     agents: Mutex<Reply>,
     /// How often Jira's data was read, and the last read that was answered.
@@ -131,6 +132,7 @@ impl Fake {
             got: Mutex::default(),
             changes: Mutex::default(),
             fetches: Mutex::default(),
+            stories: Mutex::default(),
             github: Mutex::default(),
             agents: Mutex::default(),
             reads: AtomicUsize::default(),
@@ -156,6 +158,11 @@ impl Fake {
 
     pub fn on_fetch(&self, reply: Reply) {
         *self.fetches.lock().expect("lock") = reply;
+    }
+
+    /// For whole stories.
+    pub fn on_story(&self, reply: Reply) {
+        *self.stories.lock().expect("lock") = reply;
     }
 
     pub fn on_github(&self, reply: Reply) {
@@ -409,6 +416,11 @@ impl Jira for Fake {
             self.answered.store(read, SeqCst);
         }
         Ok(data)
+    }
+
+    async fn details(&self, key: &StoryKey, known: Option<u64>) -> Result<StoryDetails, PortError> {
+        let details = self.world.jira.details(key, known).await?;
+        answer(&self.stories, details).await
     }
 
     async fn move_story(&self, change: &StatusMove) -> Result<Status, PortError> {

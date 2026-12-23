@@ -261,8 +261,7 @@ async fn the_neighbor_of_a_waiting_rank_is_busy() {
 
     let neighbor = t.act(rank("PAY-142", None)).await;
 
-    let busy = "PAY-142 is still being changed. Try again in a moment.";
-    assert_eq!(neighbor, failed(busy));
+    assert_eq!(neighbor, busy("PAY-142"));
     assert_eq!(t.now().log.len(), logged, "such a refusal is not logged");
     all(vec![first, second]).await;
     t.assert_order_as_in_jira("at the end").await;

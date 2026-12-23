@@ -1,4 +1,4 @@
-//! Sprints and backlog in rank order.
+//! Sprints and backlog in rank order, or the whole board if it has no sprints.
 
 use std::cell::RefCell;
 
@@ -11,7 +11,7 @@ use super::table::{Column, Group, Table};
 use super::words::{before_jira, count, denied, not_connected, notice, story_key, story_title};
 use super::{Screen, View};
 use crate::domain::{
-    Action, ItemRef, Readiness, Right, Snapshot, Sprint, Story, StoryKey, is_unstarted,
+    Action, BoardKind, ItemRef, Readiness, Right, Snapshot, Sprint, Story, StoryKey, is_unstarted,
 };
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
@@ -26,6 +26,7 @@ const COLUMNS: [Column; 5] = [
     Column::Right,
 ];
 const NO_STORIES: &str = "No stories yet. Create the first one in Jira.";
+const HAS_NO_SPRINTS: &str = "This board has no sprints.";
 const NO_SPRINT: &str = "No active sprint. Start one in Jira first.";
 
 pub(super) fn screen() -> Box<dyn Screen> {
@@ -104,6 +105,11 @@ impl Screen for Backlog {
         table.draw(frame, area, view.theme, |row| cells(row, view.theme));
     }
 
+    fn forget_items(&mut self) {
+        self.list.clear_selection();
+        *self.sent.get_mut() = None;
+    }
+
     fn on_cmd(&mut self, cmd: Cmd, snapshot: &Snapshot) -> Vec<Effect> {
         self.update(snapshot);
         let selected = self.list.selected();
@@ -161,7 +167,8 @@ impl Screen for Backlog {
             ),
             (Cmd::RankDown, self.rank_down(snapshot).is_some()),
             (Cmd::RankUp, self.rank_up(snapshot).is_some()),
-            (Cmd::Select, has_story),
+            // Only sprints take several at once.
+            (Cmd::Select, has_story && snapshot.board.has_sprints()),
         ];
         let own = own
             .into_iter()
@@ -257,7 +264,13 @@ impl Backlog {
         let has_selection = !self.list.selected().is_empty();
         let keys = self.targets();
         let Some(active) = active_sprint(s) else {
-            self.notice = Some(NO_SPRINT.into());
+            let has_sprints = s.board.has_sprints();
+            let why = if has_sprints {
+                NO_SPRINT
+            } else {
+                HAS_NO_SPRINTS
+            };
+            self.notice = Some(why.into());
             return None;
         };
         let mut stories = s.stories.iter().filter(|x| keys.contains(&x.key));
@@ -298,11 +311,20 @@ fn groups(s: &Snapshot) -> Vec<Group<Row<'_>>> {
         }
     });
     let rest = rows(s, |story| story.sprint.is_none());
+    let name = match s.board {
+        BoardKind::Sprints => "Backlog",
+        BoardKind::Columns => "All stories",
+        BoardKind::ColumnsAndBacklog => "Board and backlog",
+    };
     let backlog = Group {
-        name: "Backlog".into(),
+        name: name.into(),
         note: total(&rest),
         entries: rest,
-        empty: "No stories in the backlog.",
+        empty: if s.board.has_sprints() {
+            "No stories in the backlog."
+        } else {
+            "No stories."
+        },
     };
     let is_known = |id| s.sprints.iter().any(|sprint| sprint.id == id);
     let others = rows(s, |story| story.sprint.is_some_and(|id| !is_known(id)));
@@ -338,13 +360,21 @@ fn state(s: &Snapshot, story: &Story) -> String {
     clean(text)
 }
 
-/// Such as `3 stories, 8 points`.
+/// Such as `3 stories, 8 points, 1 without an estimate`. Sub-tasks are left out,
+/// because the story carries the estimate.
 fn total(rows: &[Row]) -> String {
-    let stories = count(rows.len(), "story", "stories");
-    let points: f32 = rows.iter().filter_map(|row| row.story.points).sum();
+    let stories = rows.iter().map(|row| row.story);
+    let stories: Vec<&Story> = stories.filter(|x| x.sub_task_of.is_none()).collect();
+    let number_of = count(stories.len(), "story", "stories");
+    let points: f32 = stories.iter().filter_map(|story| story.points).sum();
     #[expect(clippy::float_cmp, reason = "only exactly one is singular")]
     let word = if points == 1.0 { "point" } else { "points" };
-    format!("{stories}, {} {word}", number(points))
+    let total = format!("{number_of}, {} {word}", number(points));
+    let open = stories.iter().filter(|x| x.points.is_none()).count();
+    if open == 0 {
+        return total;
+    }
+    format!("{total}, {open} without an estimate")
 }
 
 /// Such as `3 pts`. The spaces keep the numbers below each other.

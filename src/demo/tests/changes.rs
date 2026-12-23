@@ -158,6 +158,40 @@ async fn pay_148_needs_a_resolution_to_be_done() {
 }
 
 #[tokio::test]
+async fn pay_139_has_two_ways_to_be_done() {
+    let ports = ports(now());
+    let through = |via: &str, fields: Vec<FieldAnswer>| StatusMove {
+        via: Some(via.into()),
+        fields,
+        ..to_status("PAY-139", "In Review", "Done")
+    };
+
+    let asked = move_story(&ports, "PAY-139", "In Review", "Done").await;
+
+    let Err(PortError::Choose(ways)) = asked else {
+        panic!("{asked:?}")
+    };
+    let names: Vec<&str> = ways.iter().map(|way| way.label.as_str()).collect();
+    assert_eq!(names, ["Approve", "Approve without a second review"]);
+    let unknown = ports.jira.move_story(&through("9", Vec::new())).await;
+    assert!(matches!(unknown, Err(PortError::Choose(_))), "{unknown:?}");
+
+    let short = &ways[1].via;
+    let asked = ports.jira.move_story(&through(short, Vec::new())).await;
+    let Err(PortError::NeedsFields(fields)) = asked else {
+        panic!("{asked:?}")
+    };
+    assert_eq!(fields[0].name, "Reason");
+    assert!(fields[0].options.is_empty(), "any text will do");
+    let reason = FieldAnswer {
+        id: fields[0].id.clone(),
+        value: "Only names changed.".into(),
+    };
+    let moved = ports.jira.move_story(&through(short, vec![reason])).await;
+    assert_eq!(moved, Ok(status("Done")));
+}
+
+#[tokio::test]
 async fn moving_to_an_unknown_place_is_refused() {
     let ports = ports(now());
 

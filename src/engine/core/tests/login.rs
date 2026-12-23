@@ -7,7 +7,7 @@ use super::fake::{Reply, after, failing};
 use super::noted::rows;
 use super::*;
 use crate::domain::samples::account;
-use crate::domain::{JiraAccount, LogEntry, Stage};
+use crate::domain::{JiraAccount, LogEntry, Stage, StoryDetails};
 use crate::ports::{
     AccountNow, Ask, Current, Fetched, Jira, Part, Ports, RankMove, Refusal, SprintMove,
 };
@@ -50,6 +50,10 @@ impl Switch {
 #[async_trait]
 impl Jira for Switch {
     async fn fetch(&self, _: &Ask) -> Result<Fetched, PortError> {
+        panic!("{NOT_PINNED}")
+    }
+
+    async fn details(&self, _: &StoryKey, _: Option<u64>) -> Result<StoryDetails, PortError> {
         panic!("{NOT_PINNED}")
     }
 
@@ -113,9 +117,14 @@ impl Two {
         Self { t, switch, other }
     }
 
+    /// Nobody tells the engine.
+    pub fn edit_settings(&self) {
+        self.switch.to(AccountNow::Known(other_site()), &self.other);
+    }
+
     /// The user logs in to the other site.
     pub fn change(&self) {
-        self.switch.to(AccountNow::Known(other_site()), &self.other);
+        self.edit_settings();
         self.t.engine.login_changed();
     }
 

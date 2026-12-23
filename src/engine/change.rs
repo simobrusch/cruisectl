@@ -21,6 +21,8 @@ pub struct Change {
     pub id: u64,
     /// `None` once the client has left.
     pub client: Option<Uuid>,
+    /// The number that the client gave it.
+    pub request: u64,
     pub label: Label,
     /// Where the stories go, such as `to Done`.
     pub place: String,
@@ -123,10 +125,7 @@ impl State {
             request,
             confirmed,
         };
-        let planned = match &action {
-            Action::Undo => self.plan_undo(asked),
-            action => self.plan(asked, action),
-        };
+        let (asked, planned) = self.plan_any(asked, &action);
         let planned = match planned {
             Err(Refusal::No(label, _)) if self.stop.is_on => {
                 Err(Refusal::No(label, text::STOPPING.into()))
@@ -158,7 +157,7 @@ impl State {
     pub fn refuse(&mut self, refusal: Refusal) -> ActionOutcome {
         match refusal {
             Refusal::Ask(question) => ActionOutcome::NeedsConfirmation(question),
-            Refusal::Busy(key) => ActionOutcome::Failed(text::one_line(&text::busy(&key))),
+            Refusal::Busy(key) => ActionOutcome::Busy(text::one_line(&text::busy(&key))),
             Refusal::No(label, why) => {
                 let why = text::one_line(&why);
                 self.log_action(&label, &why);
@@ -167,7 +166,7 @@ impl State {
         }
     }
 
-    fn plan(&self, asked: Asked, action: &Action) -> Result<Plan, Refusal> {
+    pub fn plan(&mut self, asked: Asked, action: &Action) -> Result<Plan, Refusal> {
         let keys = action_keys(action);
         let is_undo = |wish: &&Wish| wish.change.undoes.is_some();
         let undos = self.wishes.iter().filter(is_undo);
@@ -179,16 +178,16 @@ impl State {
             return Err(Refusal::Busy(key.clone()));
         }
         if !self.is_busy(keys) {
-            let stories = &self.board.stories;
-            let change = self.prepare(asked, action, stories)?;
+            let change = self.prepare(asked, action, &self.board.stories)?;
             if !self.has_to_wait(&change.steps, self.wishes.len()) {
-                return Ok(Plan::Start(self.admit(change, asked, stories)?));
+                return Ok(Plan::Start(self.admit_or_ask(change, asked, None, None)?));
             }
         }
         // It builds on what the board shows, not on what Jira has.
         let shown = self.shown_stories();
         let change = self.prepare(asked, action, &shown)?;
-        Ok(Plan::Wait(self.admit(change, asked, &shown)?))
+        let change = self.admit_or_ask(change, asked, Some(&shown), None)?;
+        Ok(Plan::Wait(change))
     }
 
     /// The change behind a wish, now that all before it is done. `None` if
@@ -203,7 +202,7 @@ impl State {
         if wish.change.undoes.is_some() {
             let nothing = || Refusal::No(wish.change.label.clone(), text::NOTHING_TO_UNDO.into());
             let undo = wish.undo.as_ref().ok_or_else(nothing)?;
-            return self.undo_change(asked, undo).map(Some);
+            return self.undo_change(asked, undo, &wish.action).map(Some);
         }
         let stories = &self.board.stories;
         let change = self.prepare(asked, &wish.action, stories)?;
@@ -217,7 +216,7 @@ impl State {
                 return Err(Refusal::No(change.label, why));
             }
         }
-        self.admit(change, asked, stories).map(Some)
+        self.admit_or_ask(change, asked, None, None).map(Some)
     }
 
     fn moved_by_someone(&self, step: &Step, story: &Story) -> String {
@@ -247,6 +246,7 @@ impl State {
         Ok(Change {
             id: asked.id,
             client: asked.client,
+            request: asked.request,
             label,
             place,
             keys: step.keys().to_vec(),
@@ -298,7 +298,7 @@ impl State {
                 (step, format!("to {name}"))
             }
             // `begin` sends an undo elsewhere; without stories it is refused.
-            Action::Undo => {
+            Action::Undo { .. } | Action::SkipUndo => {
                 let nothing = Step::sprint(&[], Vec::new(), None);
                 (nothing, String::new())
             }
@@ -378,6 +378,6 @@ fn action_keys(action: &Action) -> &[StoryKey] {
     match action {
         Action::MoveStory { key, .. } | Action::Rank { key, .. } => slice::from_ref(key),
         Action::SetSprint { keys, .. } => keys,
-        Action::Undo => &[],
+        Action::Undo { .. } | Action::SkipUndo => &[],
     }
 }

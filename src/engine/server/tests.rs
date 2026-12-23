@@ -1,5 +1,6 @@
 //! Talks over pipes in memory, with a clock that only moves when all wait.
 
+mod details;
 mod login;
 mod pace;
 mod slow_disk;
@@ -22,7 +23,7 @@ use super::connection::{ConnectionError, OPEN_ACTIONS};
 use super::*;
 use crate::demo;
 use crate::domain::samples::status;
-use crate::domain::{Action, Snapshot, Status, StoryKey};
+use crate::domain::{Action, Snapshot, Status, StoryDetails, StoryKey};
 use crate::ports::{
     Ask, Fetched, GitHub, GitHubData, Jira, PortError, Ports, RankMove, Refusal, SprintMove,
     StatusMove,
@@ -51,6 +52,13 @@ struct Watched {
     moves: Semaphore,
     logins: AtomicUsize,
     tries: AtomicUsize,
+    story_asks: AtomicUsize,
+    /// How many whole stories it may still tell.
+    stories: Semaphore,
+    /// What Jira says instead of a whole story.
+    story_error: Mutex<Option<PortError>>,
+    /// Told instead of the real story.
+    large: Mutex<Option<StoryDetails>>,
 }
 
 #[async_trait]
@@ -67,6 +75,19 @@ impl Jira for Watched {
             return Err(error);
         }
         self.demo.jira.fetch(ask).await
+    }
+
+    async fn details(&self, key: &StoryKey, known: Option<u64>) -> Result<StoryDetails, PortError> {
+        self.story_asks.fetch_add(1, Ordering::SeqCst);
+        self.stories.acquire().await.expect("open").forget();
+        if let Some(error) = self.story_error.lock().expect("lock").clone() {
+            return Err(error);
+        }
+        let large = self.large.lock().expect("lock").clone();
+        match large {
+            Some(large) => Ok(large),
+            None => self.demo.jira.details(key, known).await,
+        }
     }
 
     async fn move_story(&self, change: &StatusMove) -> Result<Status, PortError> {
@@ -128,6 +149,10 @@ impl Setup {
             moves: Semaphore::new(0),
             logins: AtomicUsize::new(0),
             tries: AtomicUsize::new(0),
+            story_asks: AtomicUsize::new(0),
+            stories: Semaphore::new(0),
+            story_error: Mutex::default(),
+            large: Mutex::default(),
         });
         let ports = Ports {
             jira: jira.clone(),
@@ -270,7 +295,7 @@ async fn a_client_that_ignores_its_outcomes_is_disconnected() {
 
     let flood = async {
         for id in 0.. {
-            let message = act(id, Action::Undo);
+            let message = act(id, Action::undo());
             if write_frame(&mut client, &message).await.is_err() {
                 return id;
             }

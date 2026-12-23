@@ -43,9 +43,11 @@ pub fn pr_id(number: u32) -> PrId {
 /// An empty snapshot of Alex with three columns.
 pub fn snapshot() -> Snapshot {
     Snapshot {
+        account: None,
         revision: 1,
         demo: true,
         me: alex(),
+        board: BoardKind::Sprints,
         sprints: Vec::new(),
         columns: columns(&["To Do", "In Progress", "Done"]),
         stories: Vec::new(),

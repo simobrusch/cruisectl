@@ -108,6 +108,7 @@ const DEFAULTS: &[(&str, &str, Cmd)] = &[
     ("take_over", "t", Cmd::TakeOver),
     ("send_to_team", "p", Cmd::SendToTeam),
     ("browser", "o", Cmd::Browser),
+    ("reload", "R", Cmd::Reload),
     ("undo", "u", Cmd::Undo),
 ];
 

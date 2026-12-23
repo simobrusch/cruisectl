@@ -219,7 +219,7 @@ impl<Id: Clone + PartialEq> ListState<Id> {
         self.place.borrow().selected.clone()
     }
 
-    fn clear_selection(&mut self) {
+    pub fn clear_selection(&mut self) {
         self.place.get_mut().selected.clear();
     }
 

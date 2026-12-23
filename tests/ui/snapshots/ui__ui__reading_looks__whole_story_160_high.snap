@@ -1,0 +1,74 @@
+---
+source: tests/ui/reading_looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left                                                                                            6 need you   2 working   1 waiting
+ My work  Board                                                                                                                                  synced 20s ago
+ Esc Back   Tab Next tab   / Search   o Browser   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ PAY-142  Retry failed webhooks                                                                                                                     In Progress
+ 1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks
+
+▌Description
+ As a payment operator I want failed webhooks retried so that customers don't miss events.
+
+ How it should work
+
+ 1. Store the webhook before the first try
+ 2. Retry on `5xx` and on a timeout
+    • never on `4xx`, the customer has to fix those
+    • ~ask the customer first~
+ 3. Raise an alert after the last try
+    Use the channel that Priya set up.
+
+ Delays
+
+ Try    │ Wait before it      │ What the customer sees
+ ───────┼─────────────────────┼──────────────────────────────────────────────
+ 1      │ none                │ nothing
+ 2 to 4 │ 1, 5 and 30 minutes │ "Delivery is late" on the status page
+ 5      │ 2 hours             │ an email with the last answer of their server
+
+ │ rust
+ │ let delay = BASE * 5_u32.pow(attempt);
+ │ if attempt == LAST {
+ │     alert(&webhook);
+ │ }
+
+ ┃ ! Warning
+ ┃ Two retries of the same webhook must never run at once.
+
+ > We lost 40 payments last week because our server was down for a minute.
+
+ Please also update the guide for customers (https://docs.example/webhooks). Lena knows who writes
+ it.
+
+ ▾ Why not a queue?
+   We looked at it. One table is enough for the 2,000 webhooks a day that we send.
+
+ ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Failed webhooks per day: 12, 9, 31, 14
+
+ [extension]
+
+ Acceptance criteria
+ 1  Retry up to 5 times
+ 2  Wait longer after each failure
+ 3  Alert when all retries fail
+
+ Subtasks  2
+ PAY-143  Store failed webhooks   Done
+ PAY-144  Retry with a growing delay   In Progress
+
+ Links  2
+ blocks       PAY-160  Refund webhook event   To Do
+ relates to   PAY-157  Improve errors   To Do
+
+ Attachments  2
+ retry-flow.png   144 KB
+ failed-webhooks.csv   2.2 MB
+
+ Comments  1
+ Priya   1d
+   Please use the existing alert channel.

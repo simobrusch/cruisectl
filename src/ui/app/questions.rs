@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 
+use jiff::Timestamp;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Rect};
@@ -9,7 +10,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Padding, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
+use super::dialogs::STILL_FIRST;
 use super::frame::{Hint, draw_hint};
+use super::shown::Shown;
 use crate::domain::Action;
 use crate::ui::text::{clean, wrap};
 use crate::ui::theme::Theme;
@@ -18,11 +21,13 @@ const NO_TEXT: &str = "This needs your OK. Go ahead?";
 const WIDTH: u16 = 60;
 /// Columns for the border and the padding.
 const SIDES: u16 = 4;
+/// Columns for text.
+pub(super) const INNER: usize = (WIDTH - SIDES) as usize;
 /// Rows for the border, a blank line and the answers.
-const AROUND: u16 = 4;
+pub(super) const AROUND: u16 = 4;
 
 /// What a yes leads to.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) enum Answer {
     /// Send this action again, confirmed.
     Act(u64, Action),
@@ -43,6 +48,7 @@ pub(super) struct Question {
     last_offset: Cell<Option<usize>>,
     /// Whether the end of the text was drawn.
     read: Cell<bool>,
+    shown: Shown,
 }
 
 impl Question {
@@ -54,6 +60,7 @@ impl Question {
             offset: 0,
             last_offset: Cell::new(None),
             read: Cell::new(false),
+            shown: Shown::default(),
         }
     }
 
@@ -65,7 +72,11 @@ impl Question {
         } else {
             paragraphs
         };
-        Self::new(paragraphs, Answer::Act(id, action))
+        let is_undo = matches!(action, Action::Undo { .. });
+        Self {
+            after_no: is_undo.then_some(STILL_FIRST),
+            ..Self::new(paragraphs, Answer::Act(id, action))
+        }
     }
 
     pub fn shutdown(busy: usize) -> Self {
@@ -92,8 +103,28 @@ impl Question {
         }
     }
 
+    /// As if it was never shown.
+    pub fn again(self) -> Self {
+        Self {
+            after_no: self.after_no,
+            ..Self::new(self.paragraphs, self.yes)
+        }
+    }
+
     pub fn was_drawn(&self) -> bool {
-        self.last_offset.get().is_some()
+        self.shown.was_drawn()
+    }
+
+    pub fn takes_answers(&self, now: Timestamp) -> bool {
+        self.shown.takes_answers(now)
+    }
+
+    /// The number of the undo that it is about.
+    pub fn undo(&self) -> Option<u64> {
+        match self.yes {
+            Answer::Act(id, Action::Undo { .. }) => Some(id),
+            _ => None,
+        }
     }
 
     pub fn was_read(&self) -> bool {
@@ -112,7 +143,15 @@ impl Question {
     }
 
     /// Draws a box in the middle of `body`. `waiting` more questions follow.
-    pub fn draw(&self, frame: &mut Frame, body: Rect, theme: Theme, waiting: usize) {
+    pub fn draw(
+        &self,
+        frame: &mut Frame,
+        body: Rect,
+        theme: Theme,
+        now: Timestamp,
+        waiting: usize,
+    ) {
+        self.shown.note(now);
         let rows = self.rows();
         let room = body.height - AROUND;
         let shown_rows = u16::try_from(rows.len()).map_or(room, |rows| rows.min(room));
@@ -128,25 +167,17 @@ impl Question {
         lines.push(Line::default());
         lines.push(self.answers(theme, last > 0));
 
-        let height = Constraint::Length(body.height.min(AROUND + shown_rows));
-        let area = body.centered(Constraint::Length(WIDTH), height);
         let title = match waiting {
-            0 => " Please confirm ".to_string(),
-            more => format!(" Please confirm ({more} more) "),
+            0 => "Please confirm".to_string(),
+            more => format!("Please confirm ({more} more)"),
         };
-        let block = Block::bordered()
-            .title(Span::styled(title, theme.title()))
-            .border_style(theme.warning())
-            .padding(Padding::horizontal(1));
-        clear_half_characters(frame.buffer_mut(), area);
-        frame.render_widget(Clear, area);
-        frame.render_widget(Paragraph::new(lines).block(block), area);
+        draw_box(frame, body, theme, &title, "", lines);
     }
 
     /// The text in rows that fit into the box, with its blank lines.
     fn rows(&self) -> Vec<String> {
         let rows = self.paragraphs.iter().flat_map(|paragraph| {
-            let rows = wrap(paragraph, usize::from(WIDTH - SIDES));
+            let rows = wrap(paragraph, INNER);
             if rows.is_empty() {
                 vec![String::new()]
             } else {
@@ -161,6 +192,7 @@ impl Question {
         let hints = [
             (self.was_read(), "y", "Yes"),
             (true, "n", "No"),
+            (self.undo().is_some(), "u", "Skip"),
             (scrolls, "j", "Read on"),
             (scrolls, "k", "Back up"),
         ];
@@ -168,6 +200,33 @@ impl Question {
         let hint = |(_, key, what): (bool, &str, &'static str)| -> Hint { (key.into(), what) };
         shown.flat_map(|h| draw_hint(&hint(h), theme)).collect()
     }
+}
+
+/// A box in the middle of `body`, with `foot` in its lower border. Returns the
+/// area of the lines.
+pub(super) fn draw_box(
+    frame: &mut Frame,
+    body: Rect,
+    theme: Theme,
+    title: &str,
+    foot: &str,
+    lines: Vec<Line>,
+) -> Rect {
+    let rows = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX);
+    let height = Constraint::Length(body.height.min(rows));
+    let area = body.centered(Constraint::Length(WIDTH), height);
+    let mut block = Block::bordered()
+        .title(Span::styled(format!(" {title} "), theme.title()))
+        .border_style(theme.warning())
+        .padding(Padding::horizontal(1));
+    if !foot.is_empty() {
+        block = block.title_bottom(Line::raw(format!(" {foot} ")).right_aligned());
+    }
+    let inside = block.inner(area);
+    clear_half_characters(frame.buffer_mut(), area);
+    frame.render_widget(Clear, area);
+    frame.render_widget(Paragraph::new(lines).block(block), area);
+    inside
 }
 
 fn will_stop(busy: usize) -> Vec<String> {

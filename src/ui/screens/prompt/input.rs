@@ -1,11 +1,12 @@
 //! A line of text with a cursor in it.
 
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::ui::text::{clean, width};
 
 #[derive(Debug, Default)]
-pub(super) struct Input {
+pub(in crate::ui) struct Input {
     text: String,
     /// The byte that the cursor is on, always between two characters.
     cursor: usize,
@@ -20,6 +21,24 @@ impl Input {
     pub fn set(&mut self, text: String) {
         self.cursor = text.len();
         self.text = text;
+    }
+
+    /// Every character is text here, whatever it is bound to elsewhere.
+    pub fn on_key(&mut self, event: KeyEvent) {
+        let is_ctrl = event.modifiers == KeyModifiers::CONTROL;
+        match event.code {
+            KeyCode::Backspace => self.delete_character(),
+            KeyCode::Left => self.move_left(),
+            KeyCode::Right => self.move_right(),
+            KeyCode::Char('w') if is_ctrl => self.delete_word(),
+            KeyCode::Char('u') if is_ctrl => self.delete_to_start(),
+            KeyCode::Char(c) => {
+                if let Some(c) = typed_character(c, event.modifiers) {
+                    self.insert(&c.to_string());
+                }
+            }
+            _ => {}
+        }
     }
 
     pub fn insert(&mut self, text: &str) {
@@ -69,6 +88,21 @@ impl Input {
         let before = end(before, limit);
         (before, start(after, limit - width(before)))
     }
+}
+
+/// The character that was typed, or `None` for a shortcut such as `Ctrl+d`.
+fn typed_character(c: char, modifiers: KeyModifiers) -> Option<char> {
+    let ctrl = modifiers.contains(KeyModifiers::CONTROL);
+    let alt = modifiers.contains(KeyModifiers::ALT);
+    // Some terminals report AltGr as Ctrl+Alt.
+    let alt_gr = ctrl && alt && !c.is_ascii_alphanumeric();
+    if (ctrl || alt) && !alt_gr {
+        return None;
+    }
+    if modifiers.contains(KeyModifiers::SHIFT) {
+        return c.to_uppercase().next();
+    }
+    Some(c)
 }
 
 /// The longest start of the text that fits.
