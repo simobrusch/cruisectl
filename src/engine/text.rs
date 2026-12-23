@@ -14,9 +14,6 @@ pub const OLD_PLACES: &str = "where they were";
 pub const NO_DATA: &str = "Jira sent no data. Sync again.";
 pub const OTHER_PLACE: &str = "another place";
 
-/// For a change of which the last engine did not save the result.
-pub const UNKNOWN: &str = "cruisectl ended before it could save the result, so it's unclear \
-    whether this worked. After the next sync, the board shows what Jira says.";
 pub const REPORT: &str = "Something went wrong in cruisectl. Please report this.";
 
 const MAX_CHARS: usize = 300;
@@ -117,6 +114,8 @@ pub fn broken(service: &str) -> String {
 pub fn before_itself(key: &StoryKey) -> String {
     format!("Can't rank {key} before itself.")
 }
+
+pub const SLOW_DISK: &str = "The disk took too long.";
 
 /// For a change that must not be sent without its log entry.
 pub fn not_logged(why: &str) -> String {

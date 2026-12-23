@@ -3,6 +3,7 @@
 mod actions;
 mod dropped;
 mod fake;
+mod hanging_disk;
 mod last;
 mod last_save;
 mod log;

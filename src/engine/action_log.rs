@@ -5,12 +5,15 @@
 //! may have made it.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use jiff::Timestamp;
 use tokio::sync::oneshot::Receiver;
+use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::core::Engine;
+use super::disk::Disk;
 use super::failure::Failure;
 use super::state::State;
 use super::text::{self, Label};
@@ -19,6 +22,9 @@ use crate::domain::{Actor, LogEntry, Stage};
 
 /// How many actions a snapshot shows.
 const MAX_LINES: usize = 100;
+/// How long an action waits for its entry. A locked database fails earlier, but
+/// a disk can also hang.
+const NOTE_LIMIT: Duration = Duration::from_secs(15);
 
 #[derive(Default)]
 pub struct ActionLog {
@@ -31,17 +37,8 @@ pub struct ActionLog {
 struct Running {
     entry: LogEntry,
     id: Uuid,
-    noted: Noted,
-}
-
-/// Whether the disk knows that a change is sent.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Noted {
-    NotYet,
-    /// Or it will soon.
-    Once,
-    /// It could not be saved.
-    Refused,
+    /// Whether the entry that it is sent was given to the disk.
+    is_noted: bool,
 }
 
 impl Running {
@@ -59,11 +56,11 @@ impl ActionLog {
         &self.lines
     }
 
-    /// Cuts off the oldest line that is finished.
+    /// Cuts off the oldest lines that are finished.
     fn add(&mut self, entry: LogEntry) {
         self.lines.insert(0, entry);
         let is_finished = |line: &LogEntry| line.stage == Stage::Finished;
-        if self.lines.len() > MAX_LINES
+        while self.lines.len() > MAX_LINES
             && let Some(last) = self.lines.iter().rposition(is_finished)
         {
             self.lines.remove(last);
@@ -75,12 +72,6 @@ impl ActionLog {
         let is_same = |line: &&mut LogEntry| line.id == Some(id);
         if let Some(line) = self.lines.iter_mut().find(is_same) {
             *line = entry;
-        }
-    }
-
-    fn refuse(&mut self, change: u64) {
-        if let Some(running) = self.running.get_mut(&change) {
-            running.noted = Noted::Refused;
         }
     }
 }
@@ -120,7 +111,7 @@ impl State {
         let running = Running {
             entry: entry(label),
             id: Uuid::new_v4(),
-            noted: Noted::NotYet,
+            is_noted: false,
         };
         self.log.add(running.sent());
         self.log.running.insert(change, running);
@@ -130,19 +121,18 @@ impl State {
         let Some(running) = self.log.running.remove(&change) else {
             return self.log_action(label, result);
         };
-        let Running { entry, id, noted } = running;
+        let Running {
+            entry,
+            id,
+            is_noted,
+        } = running;
         let entry = LogEntry {
             // Otherwise it is the only entry.
-            id: (noted == Noted::Once).then_some(id),
+            id: is_noted.then_some(id),
             ..finished(entry, result)
         };
         self.log.finish(id, entry.clone());
-        if noted == Noted::Refused {
-            // The disk has just failed, so it gets some time.
-            self.store.add_quietly(entry);
-        } else {
-            self.store.add_entry(entry);
-        }
+        self.store.add_entry(entry);
     }
 
     /// Saves what could not be saved before.
@@ -153,7 +143,7 @@ impl State {
     /// Also closes what was sent before the engine ended, for good.
     pub fn load_log(&mut self) {
         let close = |entry: LogEntry| match entry.stage {
-            Stage::Sent => finished(entry, text::UNKNOWN),
+            Stage::Sent => finished(entry, LogEntry::UNKNOWN),
             Stage::Finished => entry,
         };
         let open = self.store.open_log().unwrap_or_else(|error| {
@@ -172,16 +162,22 @@ impl State {
         self.log.lines = lines.into_iter().map(close).collect();
     }
 
+    /// Under which ID the log has a change that is not finished.
+    #[cfg(test)]
+    pub fn log_id(&self, change: u64) -> Option<Uuid> {
+        self.log.running.get(&change).map(|running| running.id)
+    }
+
     /// Its later steps need no entry of their own.
     fn next_note(&mut self, change: u64) -> Note {
         let Some(running) = self.log.running.get_mut(&change) else {
             return Note::Missing;
         };
-        if running.noted != Noted::NotYet {
+        if running.is_noted {
             return Note::Saved;
         }
-        running.noted = Noted::Once;
-        Note::Waits(self.store.add_sent(running.sent()))
+        running.is_noted = true;
+        Note::Waits(running.id, self.store.add_sent(running.sent()))
     }
 }
 
@@ -190,28 +186,47 @@ enum Note {
     /// The change has ended.
     Missing,
     Saved,
-    Waits(Receiver<Result<(), String>>),
+    Waits(Uuid, Receiver<Result<(), String>>),
 }
 
 impl Engine {
     /// Returns once it is on disk that the change is sent. Otherwise it must
     /// not be sent.
     pub(super) async fn note(&self, change: u64) -> Result<(), Failure> {
-        let saved = {
+        let (disk, id, saved) = {
             let mut state = self.lock();
-            let saved = match state.next_note(change) {
+            let (id, saved) = match state.next_note(change) {
                 Note::Missing => return Err(Failure::NotSent),
                 Note::Saved => return Ok(()),
-                Note::Waits(saved) => saved,
+                Note::Waits(id, saved) => (id, saved),
             };
             self.save(&state.store);
-            saved
+            (state.store.clone(), id, saved)
         };
-        // Without an answer, the save panicked.
-        let saved = saved.await.unwrap_or_else(|_| Err(text::REPORT.into()));
-        saved.map_err(|why| {
-            self.lock().log.refuse(change);
-            Failure::NotLogged(why)
-        })
+        until_noted(&disk, id, saved)
+            .await
+            .map_err(Failure::NotLogged)
     }
 }
+
+async fn until_noted(
+    disk: &Disk,
+    id: Uuid,
+    mut saved: Receiver<Result<(), String>>,
+) -> Result<(), String> {
+    match timeout(NOTE_LIMIT, &mut saved).await {
+        Ok(Ok(saved)) => saved,
+        // Without an answer, the save panicked.
+        Ok(Err(_)) => Err(text::REPORT.into()),
+        Err(_) => {
+            disk.give_up_sent(id);
+            // The answer may have come just before that.
+            saved
+                .try_recv()
+                .unwrap_or_else(|_| Err(text::SLOW_DISK.into()))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

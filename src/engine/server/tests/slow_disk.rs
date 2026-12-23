@@ -5,6 +5,41 @@ use rusqlite::Connection;
 
 use super::*;
 use crate::engine::captured::Captured;
+use crate::engine::trouble::Source;
+
+/// The line about what may be missing.
+fn missing(captured: &Captured) -> String {
+    let log = captured.text();
+    let line = log.lines().find(|line| line.contains("may not be saved"));
+    line.unwrap_or_else(|| panic!("nothing is named in {log:?}"))
+        .into()
+}
+
+#[tokio::test]
+async fn a_stop_with_a_disk_that_hangs_ends_in_time_and_names_what_may_be_missing() {
+    let captured = Captured::start();
+    let setup = Setup::synced().await;
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let disk = setup.server.engine.lock().store.clone();
+    disk.save(Source::SavedSessions, "the agent sessions", move |_| {
+        // It only ends because the sender is gone.
+        let _ = released.recv();
+        Ok(())
+    });
+    setup.server.engine.save(&disk);
+    while !disk.is_in_use() {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    let start = Instant::now();
+
+    setup.server.close().await;
+
+    let elapsed = start.elapsed();
+    assert!(elapsed <= FAREWELL + Duration::from_secs(1), "{elapsed:?}");
+    let line = missing(&captured);
+    assert!(line.contains("the agent sessions"), "{line}");
+    drop(release);
+}
 
 #[tokio::test]
 async fn a_stop_with_a_locked_database_ends_in_time_and_names_what_is_lost() {
@@ -19,9 +54,7 @@ async fn a_stop_with_a_locked_database_ends_in_time_and_names_what_is_lost() {
 
     let elapsed = start.elapsed();
     assert!(elapsed <= FAREWELL + Duration::from_secs(1), "{elapsed:?}");
-    let log = captured.text();
-    let line = log.lines().find(|line| line.contains("could not save"));
-    let line = line.unwrap_or_else(|| panic!("nothing is named in {log:?}"));
+    let line = missing(&captured);
     assert!(line.contains("the board"), "{line}");
     // Nothing goes on in the background.
     tokio::time::sleep(Duration::from_secs(1)).await;

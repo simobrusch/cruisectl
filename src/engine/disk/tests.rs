@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 
 use uuid::Uuid;
@@ -119,17 +120,19 @@ fn a_newer_board_is_saved_after_the_one_that_is_just_saved() {
 #[test]
 fn one_saver_works_at_a_time() {
     let (_dir, disk) = temp_disk();
-    assert!(!disk.begin(), "nothing waits");
+    assert!(disk.begin().is_none(), "nothing waits");
     let _old = add_board(&disk, "old");
 
-    assert!(disk.begin());
-    assert!(!disk.begin());
-    assert!(!disk.end(), "the board still waits");
+    let mut saving = disk.begin().expect("the board waits");
+    assert!(disk.begin().is_none());
+    assert!(!saving.end(), "the board still waits");
     disk.save_waiting();
-    assert!(disk.end());
+    assert!(saving.end());
 
     let _new = add_board(&disk, "new");
-    assert!(disk.begin());
+    let _next = disk.begin().expect("the new board waits");
+    drop(saving);
+    assert!(disk.begin().is_none(), "the next one still works");
 }
 
 /// All wait behind the first one, so the order would be wrong otherwise.
@@ -167,5 +170,120 @@ fn if_the_log_fails_no_action_may_be_sent_and_no_result_is_lost() {
     disk.save_waiting();
     let entries = disk.recent_log(9).expect("log").items;
     assert_eq!(entries, [log()[0].clone(), log()[1].clone()]);
+    assert!(disk.close().is_empty());
+}
+
+/// As if another program had locked the database.
+fn locked() -> StoreError {
+    let busy = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY);
+    StoreError::Database(rusqlite::Error::SqliteFailure(busy, None))
+}
+
+#[test]
+fn a_locked_board_lets_a_log_entry_go_first() {
+    let (_dir, disk) = temp_disk();
+    let (again, tries) = (disk.clone(), AtomicUsize::new(0));
+    disk.save(Source::SavedBoard, "the board", move |_| {
+        if tries.fetch_add(1, Ordering::SeqCst) > 0 {
+            return Ok(());
+        }
+        again.add_entry(log()[0].clone());
+        Err(locked())
+    });
+
+    let reports = disk.save_waiting();
+
+    let order: Vec<_> = reports.iter().map(|report| report.name).collect();
+    assert_eq!(order, ["the action log", "the board"]);
+    assert!(reports.iter().all(|report| report.saved.is_ok()));
+    assert!(disk.close().is_empty());
+}
+
+#[test]
+fn a_locked_board_does_not_come_back_if_there_is_a_newer_one() {
+    let (_dir, disk) = temp_disk();
+    let (again, tries) = (disk.clone(), Arc::new(AtomicUsize::new(0)));
+    let old = tries.clone();
+    let (note, noted) = channel();
+    disk.save(Source::SavedBoard, "the board", move |_| {
+        old.fetch_add(1, Ordering::SeqCst);
+        let note = note.clone();
+        again.save(Source::SavedBoard, "the board", move |_| {
+            note.send("new").expect("send");
+            Ok(())
+        });
+        again.add_entry(log()[0].clone());
+        Err(locked())
+    });
+
+    disk.save_waiting();
+
+    assert_eq!(noted.try_recv(), Ok("new"));
+    assert_eq!(tries.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_saver_that_panics_makes_room_for_the_next_one() {
+    let (_dir, disk) = temp_disk();
+    let _board = add_board(&disk, "board");
+    let saver = disk.clone();
+    let saving = std::thread::spawn(move || {
+        let _saving = saver.begin();
+        panic!("the task of the saver panics on purpose");
+    });
+    assert!(saving.join().is_err());
+
+    assert!(disk.begin().is_some());
+}
+
+/// The engine hears later that the entry was not saved, and may have ended the
+/// action until then.
+#[test]
+fn a_late_result_of_an_action_that_was_not_sent_stands_alone() {
+    let (dir, disk) = temp_disk();
+    let id = Some(Uuid::from_u128(1));
+    let sent = LogEntry {
+        id,
+        stage: Stage::Sent,
+        ..log()[0].clone()
+    };
+    let result = LogEntry {
+        id,
+        ..log()[0].clone()
+    };
+    let breaker = rusqlite::Connection::open(dir.path().join("data.db")).expect("open");
+    let rename = |sql: &str| breaker.execute_batch(sql).expect("rename");
+    rename("ALTER TABLE action_log RENAME TO gone");
+    let _saved = disk.add_sent(sent);
+    disk.save_waiting();
+
+    disk.add_entry(result);
+
+    rename("ALTER TABLE gone RENAME TO action_log");
+    assert!(disk.save_waiting().is_empty(), "the disk gets some time");
+    disk.retry_log();
+    disk.save_waiting();
+    disk.add_entry(log()[1].clone());
+    disk.save_waiting();
+    let entries = disk.recent_log(9).expect("log").items;
+    assert_eq!(entries, [log()[1].clone(), log()[0].clone()]);
+}
+
+#[test]
+fn a_locked_age_does_not_come_back_if_there_is_a_newer_board() {
+    let (_dir, disk) = temp_disk();
+    let (again, tries) = (disk.clone(), Arc::new(AtomicUsize::new(0)));
+    let old = tries.clone();
+    disk.save(Source::SavedAge, "the age of the board", move |_| {
+        if old.fetch_add(1, Ordering::SeqCst) == 0 {
+            again.save(Source::SavedBoard, "the board", |_| Ok(()));
+            again.add_entry(log()[0].clone());
+        }
+        Err(locked())
+    });
+
+    disk.save_waiting();
+
+    assert_eq!(tries.load(Ordering::SeqCst), 1);
     assert!(disk.close().is_empty());
 }

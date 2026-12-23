@@ -1,6 +1,6 @@
 //! What still has to be saved, and in which order.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use tokio::sync::oneshot::{Receiver, Sender, channel};
 use uuid::Uuid;
@@ -39,6 +39,11 @@ pub struct SaveQueue {
     log: VecDeque<Waiting>,
     /// Whether to try to save the log. After a failure, that needs a reason.
     is_log_due: bool,
+    /// Whether the first entry is on its way to the disk.
+    is_saving_entry: bool,
+    /// Actions that were not sent, since their entry was not saved. Their
+    /// results are still to come.
+    not_sent: HashSet<Uuid>,
     parts: BTreeMap<Source, Part>,
     /// The names of what was tried, but is not saved: it failed or still runs.
     unsaved: BTreeMap<Source, &'static str>,
@@ -46,14 +51,16 @@ pub struct SaveQueue {
 }
 
 impl SaveQueue {
+    /// Without the entry that it was sent, the result of an action stands alone.
+    /// It waits for the next save then, since the disk has just failed.
     pub fn add_entry(&mut self, entry: LogEntry) {
-        self.add_quietly(entry);
-        self.is_log_due = true;
-    }
-
-    /// Leaves it to the next save of the log.
-    pub fn add_quietly(&mut self, entry: LogEntry) {
+        let stands_alone = entry.id.is_some_and(|id| self.not_sent.remove(&id));
+        let entry = LogEntry {
+            id: entry.id.filter(|_| !stands_alone),
+            ..entry
+        };
         self.log.push_back(Waiting { entry, tell: None });
+        self.is_log_due |= !stands_alone;
     }
 
     /// The receiver hears whether the entry of an action was saved. If not, it
@@ -64,6 +71,29 @@ impl SaveQueue {
         self.log.push_back(Waiting { entry, tell });
         self.is_log_due = true;
         saved
+    }
+
+    /// Nobody waits for the entry of this action any more, so it is not sent. If
+    /// the entry is on its way to the disk, only its result can correct it.
+    pub fn give_up_sent(&mut self, id: Uuid) {
+        let first = usize::from(self.is_saving_entry);
+        let is_it = |waiting: &Waiting| waiting.is_sent() && waiting.entry.id == Some(id);
+        let at = self.log.iter().skip(first).position(is_it);
+        if let Some(at) = at {
+            self.log.remove(first + at);
+            self.not_sent(id);
+        }
+    }
+
+    /// The entry is gone, so the result has to stand alone.
+    fn not_sent(&mut self, id: Uuid) {
+        let is_it = |waiting: &&mut Waiting| waiting.entry.id == Some(id);
+        match self.log.iter_mut().find(is_it) {
+            Some(result) => result.entry.id = None,
+            None => {
+                self.not_sent.insert(id);
+            }
+        }
     }
 
     pub fn retry_log(&mut self) {
@@ -81,7 +111,16 @@ impl SaveQueue {
     }
 
     pub fn has_work(&self) -> bool {
-        !self.is_closed && (self.is_log_due || !self.parts.is_empty())
+        !self.is_closed && (self.has_due_entry() || !self.parts.is_empty())
+    }
+
+    fn has_due_entry(&self) -> bool {
+        self.is_log_due && !self.log.is_empty()
+    }
+
+    /// Whether to stop trying to save a part, since something else is urgent.
+    pub fn is_urgent(&self) -> bool {
+        self.is_closed || self.has_due_entry()
     }
 
     /// The log goes first, since actions wait for it.
@@ -90,7 +129,10 @@ impl SaveQueue {
             return None;
         }
         match self.log.front().filter(|_| self.is_log_due) {
-            Some(first) => Some(Job::Entry(first.entry.clone())),
+            Some(first) => {
+                self.is_saving_entry = true;
+                Some(Job::Entry(first.entry.clone()))
+            }
             None => self.next_part().map(Job::Part),
         }
     }
@@ -116,6 +158,7 @@ impl SaveQueue {
 
     fn entry_saved(&mut self) {
         self.unsaved.remove(&Source::SavedLog);
+        self.is_saving_entry = false;
         let first = self.log.pop_front();
         self.is_log_due = !self.log.is_empty();
         if let Some(tell) = first.and_then(|first| first.tell) {
@@ -128,26 +171,47 @@ impl SaveQueue {
     /// order stays right.
     pub fn log_failed(&mut self, why: &str) {
         self.unsaved.insert(Source::SavedLog, LOG);
+        self.is_saving_entry = false;
         self.is_log_due = false;
         let waiting = std::mem::take(&mut self.log);
         let (sent, others): (Vec<_>, Vec<_>) = waiting.into_iter().partition(Waiting::is_sent);
-        let dropped: Vec<Option<Uuid>> = sent.iter().map(|waiting| waiting.entry.id).collect();
-        for tell in sent.into_iter().filter_map(|waiting| waiting.tell) {
-            let _ = tell.send(Err(why.into()));
+        self.log = others.into();
+        for waiting in sent {
+            if let Some(id) = waiting.entry.id {
+                self.not_sent(id);
+            }
+            if let Some(tell) = waiting.tell {
+                let _ = tell.send(Err(why.into()));
+            }
         }
-        // What is left of an action after a stop is its only entry now.
-        let alone = |waiting: Waiting| Waiting {
-            entry: LogEntry {
-                id: waiting.entry.id.filter(|id| !dropped.contains(&Some(*id))),
-                ..waiting.entry
-            },
-            ..waiting
-        };
-        self.log = others.into_iter().map(alone).collect();
     }
 
-    pub fn part_saved(&mut self, source: Source) {
-        self.unsaved.remove(&source);
+    /// What became of a part. A locked one that made room for the log waits
+    /// again, unless there is newer data. Only then there is no report.
+    pub fn part_done(&mut self, part: Part, saved: Result<(), StoreError>) -> Option<Report> {
+        let is_locked = matches!(&saved, Err(error) if error.is_locked());
+        if is_locked && self.has_due_entry() {
+            self.give_back(part);
+            return None;
+        }
+        if saved.is_ok() {
+            self.unsaved.remove(&part.source);
+        }
+        Some(Report {
+            source: part.source,
+            name: part.name,
+            saved,
+        })
+    }
+
+    /// Newer data stays. A board that waits is newer than this age, since it would
+    /// have been saved first otherwise.
+    fn give_back(&mut self, part: Part) {
+        let has_newer_age =
+            part.source == Source::SavedAge && self.parts.contains_key(&Source::SavedBoard);
+        if !has_newer_age {
+            self.parts.entry(part.source).or_insert(part);
+        }
     }
 
     /// Whether the last data of this source is not saved: it waits, is on its way

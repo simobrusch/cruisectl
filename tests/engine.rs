@@ -199,7 +199,7 @@ async fn a_demo_stops_although_its_agents_are_working() {
 
     assert_stopped(&output);
     assert!(says_bye(&mut client).await);
-    assert!(world.running().is_empty());
+    world.until_ended().await;
 }
 
 #[tokio::test]
@@ -247,7 +247,7 @@ async fn signals_stop_it_cleanly() {
 
         assert!(says_bye(&mut client).await, "{signal:?}");
         assert!(!world.paths.socket.exists());
-        until("the engine ends", || world.running().is_empty()).await;
+        world.until_ended().await;
     }
 }
 
@@ -277,7 +277,7 @@ async fn a_second_signal_neither_cuts_the_end_short_nor_makes_it_longer() {
     world.signal(Signal::TERM);
     assert!(says_bye(&mut client).await);
     world.signal(Signal::TERM);
-    until("the engine ends", || world.running().is_empty()).await;
+    world.until_ended().await;
 
     let took = start.elapsed().as_secs_f32();
     assert!((2.5..15.0).contains(&took), "{took}");
@@ -333,6 +333,7 @@ async fn a_demo_starts_afresh_and_leaves_no_story_in_the_log() {
     act(&mut client, 1, move_story(MINE, "In Progress")).await;
     client.send(ToEngine::Shutdown).expect("should send");
     assert!(says_bye(&mut client).await);
+    world.until_ended().await;
 
     let log = world.log();
     assert!(log.contains("started"), "{log}");
@@ -347,6 +348,7 @@ async fn tokens_never_reach_the_log() {
     let mut client = world.connect().await;
     client.send(ToEngine::Shutdown).expect("should send");
     assert!(says_bye(&mut client).await);
+    world.until_ended().await;
 
     let log = world.log();
     assert!(log.contains("***"), "{log}");

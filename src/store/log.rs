@@ -62,16 +62,34 @@ struct Actions {
 impl Actions {
     /// An entry without an ID is an action of its own.
     fn add(&mut self, entry: LogEntry) {
-        if entry.id.is_some() && entry.stage == Stage::Finished {
-            self.results.push(entry);
-            return;
+        if entry.id.is_none() {
+            self.lines.push(entry);
+        } else if entry.stage == Stage::Finished {
+            self.add_result(entry);
+        } else {
+            self.add_start(entry);
         }
-        let is_same = |result: &LogEntry| entry.id.is_some() && result.id == entry.id;
-        let line = match self.results.iter().position(is_same) {
-            Some(at) => self.results.remove(at),
-            None => entry,
-        };
-        self.lines.push(line);
+    }
+
+    /// The newest result counts. But an old engine can save the true one while
+    /// the next engine gives it up, so that one wins whichever came first.
+    fn add_result(&mut self, entry: LogEntry) {
+        let mut known = self.lines.iter_mut().chain(&mut self.results);
+        match known.find(|known| known.id == entry.id) {
+            Some(known) if known.stage == Stage::Sent || known.is_unknown() => *known = entry,
+            Some(_) => {}
+            None => self.results.push(entry),
+        }
+    }
+
+    /// Here is the place of the action.
+    fn add_start(&mut self, entry: LogEntry) {
+        let is_same = |other: &LogEntry| other.id == entry.id;
+        if let Some(at) = self.results.iter().position(is_same) {
+            self.lines.push(self.results.remove(at));
+        } else if !self.lines.iter().any(is_same) {
+            self.lines.push(entry);
+        }
     }
 
     /// If there are fewer lines, the beginning of a result is damaged.

@@ -142,6 +142,12 @@ impl World {
             .collect()
     }
 
+    /// An engine lets go of its lock and says goodbye before its process ends. So
+    /// for a moment after a stop, it still runs and can still write to its log.
+    pub async fn until_ended(&self) {
+        until("the engine ends", || self.running().is_empty()).await;
+    }
+
     /// The number may belong to another process by now. An ended process that
     /// nobody has waited for has no command line.
     fn is_ours(&self, pid: &str) -> bool {

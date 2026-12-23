@@ -31,6 +31,60 @@ fn a_late_result_does_not_come_before_newer_actions() {
     assert_eq!(all[5], part(1, Stage::Finished));
 }
 
+fn result(id: u128, result: &str) -> LogEntry {
+    LogEntry {
+        result: result.into(),
+        ..part(id, Stage::Finished)
+    }
+}
+
+/// An old engine can still save the true result after the next one gave it up.
+#[test]
+fn an_action_with_two_results_has_one_line_with_the_true_one() {
+    let unknown = result(1, LogEntry::UNKNOWN);
+    for results in [
+        [unknown.clone(), result(1, "ok")],
+        [result(1, "ok"), unknown.clone()],
+    ] {
+        let (_dir, mut store) = temp_store();
+        store.append_log(&part(1, Stage::Sent)).expect("append");
+        for entry in &results {
+            store.append_log(entry).expect("append");
+            store.append_log(&self::entry("other")).expect("append");
+        }
+
+        let log = store.recent_log(9).expect("log").items;
+
+        assert_eq!(log, [entry("other"), entry("other"), result(1, "ok")]);
+    }
+}
+
+#[test]
+fn the_newest_of_two_true_results_counts() {
+    let (_dir, mut store) = temp_store();
+    store.append_log(&part(1, Stage::Sent)).expect("append");
+    for text in ["first", "second"] {
+        store.append_log(&result(1, text)).expect("append");
+    }
+
+    let log = store.recent_log(9).expect("log").items;
+
+    assert_eq!(log, [result(1, "second")]);
+}
+
+#[test]
+fn a_result_from_before_the_line_is_complete_does_not_add_a_line() {
+    let (_dir, mut store) = temp_store();
+    store.append_log(&result(1, "ok")).expect("append");
+    store.append_log(&part(1, Stage::Sent)).expect("append");
+    let unknown = result(1, LogEntry::UNKNOWN);
+    store.append_log(&unknown).expect("append");
+
+    let log = store.recent_log(9).expect("log").items;
+
+    assert_eq!(log, [result(1, "ok")]);
+}
+
 #[test]
 fn open_entries_are_found_however_old() {
     let (_dir, mut store) = temp_store();

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::oneshot::Receiver;
 use tokio::sync::watch;
+use uuid::Uuid;
 
 use super::save_queue::{Job, Part, SaveQueue};
 use super::trouble::Source;
@@ -79,14 +80,14 @@ impl Disk {
         self.queue().add_entry(entry);
     }
 
-    /// Leaves it to the next save of the log.
-    pub fn add_quietly(&self, entry: LogEntry) {
-        self.queue().add_quietly(entry);
-    }
-
     /// See [`SaveQueue::add_sent`].
     pub fn add_sent(&self, entry: LogEntry) -> Receiver<Result<(), String>> {
         self.queue().add_sent(entry)
+    }
+
+    /// See [`SaveQueue::give_up_sent`].
+    pub fn give_up_sent(&self, id: Uuid) {
+        self.queue().give_up_sent(id);
     }
 
     /// Tries again to save what the log lacks.
@@ -111,25 +112,18 @@ impl Disk {
         self.queue().lacks(source)
     }
 
-    /// Whether the caller has to call [`Disk::save_waiting`] now, and then
-    /// [`Disk::end`]. Only one at a time gets a yes.
-    pub fn begin(&self) -> bool {
+    /// If something waits and nobody saves it, the caller has to call
+    /// [`Disk::save_waiting`] now, and then [`Saving::end`].
+    pub fn begin(&self) -> Option<Saving> {
         let queue = self.queue();
         let begins = queue.has_work() && !*self.0.is_saving.borrow();
-        if begins {
+        begins.then(|| {
             self.0.is_saving.send_replace(true);
-        }
-        begins
-    }
-
-    /// Whether everything is saved. If not, the caller has to go on.
-    pub fn end(&self) -> bool {
-        let queue = self.queue();
-        let ends = !queue.has_work();
-        if ends {
-            self.0.is_saving.send_replace(false);
-        }
-        ends
+            Saving {
+                disk: self.clone(),
+                has_ended: false,
+            }
+        })
     }
 
     /// Returns once nobody saves anything.
@@ -143,7 +137,7 @@ impl Disk {
     pub fn save_waiting(&self) -> Vec<Report> {
         let mut reports = Vec::new();
         while let Some(job) = self.next_job() {
-            reports.push(self.run(job));
+            reports.extend(self.run(job));
         }
         reports
     }
@@ -152,38 +146,33 @@ impl Disk {
         self.queue().next()
     }
 
-    fn run(&self, job: Job) -> Report {
+    fn run(&self, job: Job) -> Option<Report> {
         match job {
             Job::Entry(entry) => {
-                let saved = self.patiently(|store| store.append_log(&entry));
-                self.queue().log_done(saved)
+                let append = |store: &mut Store| store.append_log(&entry);
+                let saved = self.patiently(append, SaveQueue::is_closed);
+                Some(self.queue().log_done(saved))
             }
-            Job::Part(Part { source, name, save }) => {
-                let saved = self.patiently(save);
-                if saved.is_ok() {
-                    self.queue().part_saved(source);
-                }
-                Report {
-                    source,
-                    name,
-                    saved,
-                }
+            Job::Part(part) => {
+                let saved = self.patiently(&part.save, SaveQueue::is_urgent);
+                self.queue().part_done(part, saved)
             }
         }
     }
 
-    /// SQLite itself waits only for a moment, so that a stop does not have to
-    /// wait for a locked database.
+    /// SQLite itself waits only for a moment, so that nothing urgent has to wait
+    /// for a locked database.
     fn patiently(
         &self,
         save: impl Fn(&mut Store) -> Result<(), StoreError>,
+        must_stop: impl Fn(&SaveQueue) -> bool,
     ) -> Result<(), StoreError> {
         let mut store = lock(&self.0.store);
         let start = Instant::now();
         loop {
             let saved = save(&mut store);
             let is_locked = matches!(&saved, Err(error) if error.is_locked());
-            if !is_locked || start.elapsed() >= LOCKED_LIMIT || self.queue().is_closed() {
+            if !is_locked || start.elapsed() >= LOCKED_LIMIT || must_stop(&self.queue()) {
                 return saved;
             }
         }
@@ -215,6 +204,34 @@ impl Disk {
     #[cfg(test)]
     pub fn is_in_use(&self) -> bool {
         self.0.store.try_lock().is_err()
+    }
+}
+
+/// Only one at a time exists for a disk. If its task ends early, for example with
+/// a panic, the next one can begin.
+pub struct Saving {
+    disk: Disk,
+    has_ended: bool,
+}
+
+impl Saving {
+    /// Whether everything is saved. If not, the caller has to go on.
+    pub fn end(&mut self) -> bool {
+        let queue = self.disk.queue();
+        self.has_ended = !queue.has_work();
+        if self.has_ended {
+            self.disk.0.is_saving.send_replace(false);
+        }
+        self.has_ended
+    }
+}
+
+impl Drop for Saving {
+    fn drop(&mut self) {
+        // Otherwise the next one may have begun already.
+        if !self.has_ended {
+            self.disk.0.is_saving.send_replace(false);
+        }
     }
 }
 

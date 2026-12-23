@@ -283,7 +283,8 @@ fn shutdown_and_stop_end_the_engine() {
     demo(&home).quit();
     let output = home.run(&["stop", "--demo"]);
     assert_eq!(output.stdout, b"Stopped.\n");
-    assert!(home.engines().is_empty());
+    // Its process ends just after it lets go of the lock.
+    until("the engine ends", || home.engines().is_empty());
 }
 
 #[test]

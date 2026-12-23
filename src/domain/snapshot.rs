@@ -116,6 +116,18 @@ pub struct LogEntry {
     pub stage: Stage,
 }
 
+impl LogEntry {
+    /// The result of an action of which the last engine did not save the true
+    /// one. The log finds these entries by this text, so a new text has to keep
+    /// the old one known.
+    pub const UNKNOWN: &str = "cruisectl ended before it could save the result, so it's unclear \
+        whether this worked. After the next sync, the board shows what Jira says.";
+
+    pub fn is_unknown(&self) -> bool {
+        self.result == Self::UNKNOWN
+    }
+}
+
 /// How far the action of a log entry got.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Stage {

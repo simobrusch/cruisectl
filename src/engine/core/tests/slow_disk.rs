@@ -12,13 +12,13 @@ use crate::engine::trouble::Source;
 use crate::ports::PortError;
 use crate::store::Meta;
 
-const NOT_LOGGED: &str = "The action log couldn't be saved, so this wasn't sent to Jira.";
+pub const NOT_LOGGED: &str = "The action log couldn't be saved, so this wasn't sent to Jira.";
 /// Much less than a save waits for a locked database, and enough for a computer
 /// that is busy.
 const AT_ONCE: Duration = Duration::from_secs(1);
 
 /// Returns once a save waits for the locked database.
-async fn until_saving(t: &Setup) {
+pub async fn until_saving(t: &Setup) {
     let start = Instant::now();
     while !t.engine.lock().store.is_in_use() {
         assert!(
@@ -43,7 +43,7 @@ async fn longest_pause<T>(task: &JoinHandle<T>) -> Duration {
     longest
 }
 
-fn unlock(other: &Connection) {
+pub fn unlock(other: &Connection) {
     other.execute_batch("ROLLBACK").expect("unlock");
 }
 

@@ -1,10 +1,11 @@
 //! What the next engine knows after the last one ended without a word.
 
+use uuid::Uuid;
+
 use super::super::*;
 use super::{Game, rounds};
 use crate::domain::{LogEntry, Stage};
 use crate::engine::change::{Change, Progress};
-use crate::engine::text::UNKNOWN;
 
 fn may_be_in_jira(change: &Change) -> bool {
     !change.done.is_empty() || !matches!(change.progress, Progress::NotSent)
@@ -23,12 +24,20 @@ async fn crash(t: &Setup) -> Vec<LogEntry> {
     open_store(&t.dir).recent_log(100).expect("log").items
 }
 
+/// The only line of this action.
+fn line_of(id: Option<Uuid>, log: &[LogEntry], when: &str) -> LogEntry {
+    let lines: Vec<_> = log.iter().filter(|line| line.id == id).collect();
+    assert_eq!(lines.len(), 1, "{when}: {id:?} in {log:?}");
+    lines[0].clone()
+}
+
 /// Returns how many changes were on their way.
 async fn assert_unknown_after_a_crash(t: &Setup, when: &str) -> usize {
     let (shown, sent) = {
         let state = t.engine.lock();
         let sent = state.changes.iter().filter(|change| may_be_in_jira(change));
-        (state.log.lines().to_vec(), sent.count())
+        let ids: Vec<_> = sent.map(|change| state.log_id(change.id)).collect();
+        (state.log.lines().to_vec(), ids)
     };
     let saved = crash(t).await;
 
@@ -41,13 +50,12 @@ async fn assert_unknown_after_a_crash(t: &Setup, when: &str) -> usize {
         .iter()
         .filter(|line| !is_open(line) && line.id.is_some())
     {
-        let same: Vec<_> = log.iter().filter(|other| other.id == line.id).collect();
-        assert_eq!(same.len(), 1, "{when}: {line:?}, {same:?}");
-        let is_known = same[0] == line || same[0].result == UNKNOWN;
-        assert!(is_known, "{when}: {line:?}, {same:?}");
+        let after = line_of(line.id, &log, when);
+        let is_true = after == *line || after.is_unknown();
+        assert!(is_true, "{when}: {line:?}, {after:?}");
     }
     for (after, before) in log.iter().zip(&saved) {
-        let is_unknown = after.id == before.id && after.result == UNKNOWN;
+        let is_unknown = after.id == before.id && after.is_unknown();
         assert!(
             if is_open(before) {
                 is_unknown
@@ -58,10 +66,20 @@ async fn assert_unknown_after_a_crash(t: &Setup, when: &str) -> usize {
         );
     }
     assert_eq!(log.len(), saved.len(), "{when}");
-    let unknown = log.iter().filter(|line| line.result == UNKNOWN).count();
-    assert!(unknown >= sent, "{when}: {sent} sent, {log:?}");
+    for id in &sent {
+        assert!(id.is_some(), "{when}: a sent change is not on the log");
+        let after = line_of(*id, &log, when);
+        assert!(after.is_unknown(), "{when}: {after:?}");
+    }
+    // Some of them were not sent yet, and may not even be on the disk.
+    for line in shown.iter().filter(|line| is_open(line)) {
+        let after = log.iter().filter(|after| after.id == line.id);
+        for after in after {
+            assert!(after.is_unknown(), "{when}: {after:?}");
+        }
+    }
     assert_eq!(log_after_a_start(t), log, "{when}: the second start");
-    sent
+    sent.len()
 }
 
 /// The engine ends after a random number of ticks, without a word.
