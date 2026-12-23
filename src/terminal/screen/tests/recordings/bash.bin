@@ -1,0 +1,7 @@
+[?2004h$ ls --color=always -F
+[?2004lnotes.txt  [0m[01;34mshop[0m/
+[?2004h$ for i in 1 2 3; do echo -e "\e[3${i}mcolor $i\e[m"; done
+[?2004l[31mcolor 1[m
+[32mcolor 2[m
+[33mcolor 3[m
+[?2004h$ echo 12456[1@9[1P[1@3[C[C[C[C[C[C[C[C[C[C[C[C[C # 世界

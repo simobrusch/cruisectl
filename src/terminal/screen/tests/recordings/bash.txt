@@ -1,0 +1,7 @@
+$ ls --color=always -F
+notes.txt  shop/
+$ for i in 1 2 3; do echo -e "\e[3${i}mcolor $i\e[m"; done
+color 1
+color 2
+color 3
+$ echo 123456 # 世界

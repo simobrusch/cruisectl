@@ -1,0 +1,12 @@
+| |
+| |     fix: round prices
+| |
+* | commit 5c0fb821ccb4ab3bc4ca33fd976123bffe7a60fb
+|/  Author: Ada <ada@example.com>
+|   Date:   Sat Jan 3 10:00:00 2026 +0000
+|
+|       docs: explain the cart
+|
+* commit 0b623866ab19b79952d8d85bb16d6c7c77f4ab83
+  Author: Ada <ada@example.com>
+:

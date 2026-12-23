@@ -1,0 +1,12 @@
+60810] on linux
+Type "help", "copyright", "credits" or "license" for more in
+formation.
+>>> sum(range(10))
+45
+>>> 1/0
+Traceback (most recent call last):
+  File "<python-input-1>", line 1, in <module>
+    1/0
+    ~^~
+ZeroDivisionError: division by zero
+>>>

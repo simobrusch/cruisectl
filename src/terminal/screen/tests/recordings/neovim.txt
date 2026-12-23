@@ -1,0 +1,12 @@
+Line 36: bread, cheese and 世界 for everyone
+Line 37: bread, cheese and 世界 for everyone
+Line 38: bread, cheese and 世界 for everyone
+Line 39: bread, cheese and 世界 for everyone
+Line 40: bread, cheese and 世界 for everyone
+notes.txt                                 42,10          Bot
+
+import math
+# Unknown items cost nothing.
+    return sum(PRICES.get(item, 0) for item in items)
+shop/cart.py [+]                          7,1            50%
+/bread                                  [40/40]

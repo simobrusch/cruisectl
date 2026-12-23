@@ -1,0 +1,22 @@
+[?1h=*   [33mcommit 64c6f26cd549d4bc4c9dd22810ebac3fe3a24671[m[33m ([m[1;36mHEAD[m[33m ->[m [33m[m[33m[m[1;36m[m[33m [m[1;32mmain[m[33m)[m[m
+[31m|[m[32m\[m  Merge: 5c0fb82 44f954b[m
+[31m|[m [32m|[m Author: Ada <ada@example.com>[m
+[31m|[m [32m|[m Date:   Sun Jan 4 10:00:00 2026 +0000[m
+[31m|[m [32m|[m [m
+[31m|[m [32m|[m     Merge branch 'fix'[m
+[31m|[m [32m|[m [m
+[31m|[m * [33mcommit 44f954b30231704e20ddac3c7069d19020c034eb[m[33m ([m[1;32mfix[m[33m)[m[m
+[31m|[m [32m|[m Author: Ada <ada@example.com>[m
+[31m|[m [32m|[m Date:   Fri Jan 2 10:00:00 2026 +0000[m
+:[K[K[31m|[m [32m|[m [m
+[31m|[m [32m|[m     fix: round prices[m
+[31m|[m [32m|[m [m
+* [32m|[m [33mcommit 5c0fb821ccb4ab3bc4ca33fd976123bffe7a60fb[m[m
+[32m|[m[32m/[m  Author: Ada <ada@example.com>[m
+[32m|[m   Date:   Sat Jan 3 10:00:00 2026 +0000[m
+[32m|[m   [m
+[32m|[m       docs: explain the cart[m
+[32m|[m [m
+* [33mcommit 0b623866ab19b79952d8d85bb16d6c7c77f4ab83[m[m
+  Author: Ada <ada@example.com>[m
+:[K

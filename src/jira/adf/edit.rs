@@ -240,7 +240,7 @@ fn flat_tables(page: &Page, edited: &[Edited<'_>], matches: &Matches) -> Vec<usi
     let new = edited.iter().zip(&matches.same);
     let new = new.filter(|(_, same)| same.is_none());
     let new: Vec<_> = new.map(|(edited, _)| &edited.range).collect();
-    let is_new = |start: &&usize| new.iter().any(|range| range.contains(start));
+    let is_new = |start: &&usize| new.iter().any(|range| range.contains(*start));
     let line = |start: &usize| page.text[..*start].matches('\n').count() + 1;
     page.flat_tables.iter().filter(is_new).map(line).collect()
 }

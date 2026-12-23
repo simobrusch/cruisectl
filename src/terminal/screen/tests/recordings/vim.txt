@@ -1,0 +1,12 @@
+  1 Grüezi mitenand           |  4
+  2                           |  5
+  3 Line 1: bread, cheese and |  6 def total(items):
+    世界 for everyone         |  7 def total(items):
+  4 Line 2: bread, cheese and |  8     # Unknown items cost
+    世界 for everyone         |    nothing.
+  5 Line 3: bread, cheese and |  9     return sum(PRICES.get
+    世界 for everyone         |    (item, 0) for item in ite
+  6 Line 4: bread, cheese and |    ms)
+    世界 for everyone         | 10
+notes.txt      1,1         Top <p/cart.py [+] 7,1        50%
+"notes.txt" 42L, 1889B
