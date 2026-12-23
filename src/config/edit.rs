@@ -38,7 +38,9 @@ fn try_complete(file: &Path, home: Option<&Path>, jira: &JiraConfig) -> Result<(
     // There are several ways to write a table. Only what reads as wanted counts.
     let is_right = |new: &String| {
         Config::parse(new, home).is_ok_and(|new| {
-            new.jira.as_ref() == Some(jira) && new.repos == old.repos && new.keys == old.keys
+            let others =
+                |config: &Config| (config.repos.clone(), config.mouse, config.keys.clone());
+            new.jira.as_ref() == Some(jira) && others(&new) == others(&old)
         })
     };
     let new = candidates(&text, jira).into_iter().find(is_right);

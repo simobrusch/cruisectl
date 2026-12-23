@@ -5,12 +5,15 @@ use std::ffi::OsStr;
 use std::io::{self, Write, stdout};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{env, iter, panic, process, thread};
 
 use crossterm::cursor::Show;
-use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event};
+use crossterm::event::{
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, Event, MouseEventKind,
+};
 use crossterm::execute;
+use crossterm::style::Print;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
@@ -18,7 +21,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use ratatui::Terminal;
 use ratatui::backend::{Backend, CrosstermBackend};
-use signal_hook::consts::{SIGHUP, SIGTERM};
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 use signal_hook::low_level::emulate_default_handler;
 
@@ -29,6 +32,10 @@ use crate::protocol::ToUi;
 /// The age of the data changes even if nothing else does.
 const REDRAW: Duration = Duration::from_secs(1);
 
+/// Asks for clicks and the wheel, also far to the right in a wide window.
+/// `EnableMouseCapture` would ask for every move as well.
+const CLICKS_ON: &str = "\x1b[?1000h\x1b[?1006h";
+
 const ISSUES: &str = "https://github.com/simobrusch/cruisectl/issues";
 
 /// How long a stuck terminal may keep the program from ending.
@@ -37,7 +44,8 @@ const PATIENCE: Duration = Duration::from_millis(500);
 /// Whatever makes the UI do something.
 #[derive(Debug)]
 pub enum Input {
-    Terminal(Event),
+    /// What the terminal sent, and when.
+    Terminal(Event, Timestamp),
     Message(ToUi),
     /// The engine is gone.
     Disconnected,
@@ -72,7 +80,7 @@ pub fn run(
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
     // After `terminal`, so that it ends first: `terminal` writes when it is
     // dropped, which can hang.
-    let _session = Session::start()?;
+    let _session = Session::start(app.uses_mouse())?;
     read_events(sender);
     let mut drawn = None;
     let draw = |app: &App| draw(&mut terminal, app, &mut drawn);
@@ -116,7 +124,7 @@ fn event_loop(
             .into_iter()
             .for_each(&mut on_effect);
         draw(app)?;
-        let first = match inputs.recv_timeout(REDRAW) {
+        let first = match next(inputs) {
             Ok(input) => input,
             Err(RecvTimeoutError::Timeout) => continue,
             Err(error @ RecvTimeoutError::Disconnected) => return Err(io::Error::other(error)),
@@ -133,13 +141,41 @@ fn event_loop(
     }
 }
 
+/// Waits for something to do, until it is time to draw again.
+fn next(inputs: &Receiver<Input>) -> Result<Input, RecvTimeoutError> {
+    let end = Instant::now() + REDRAW;
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        let input = inputs.recv_timeout(left)?;
+        if !is_idle(&input) {
+            return Ok(input);
+        }
+        // More may wait already, and then nobody would look at the time.
+        if left.is_zero() {
+            return Err(RecvTimeoutError::Timeout);
+        }
+    }
+}
+
+/// Whether nothing comes of it: some terminals report every move of the mouse.
+fn is_idle(input: &Input) -> bool {
+    let Input::Terminal(Event::Mouse(event), _) = input else {
+        return false;
+    };
+    matches!(
+        event.kind,
+        MouseEventKind::Moved | MouseEventKind::Drag(_) | MouseEventKind::Up(_)
+    )
+}
+
 /// Tells the app and returns what it wants done.
 pub(super) fn handle(app: &mut App, input: Input) -> io::Result<Vec<Effect>> {
     match input {
-        Input::Terminal(Event::Key(key)) => return Ok(app.on_key(key, Timestamp::now())),
-        Input::Terminal(Event::Paste(text)) => app.on_paste(&text),
-        // A new size only needs the drawing that follows.
-        Input::Terminal(_) => {}
+        Input::Terminal(Event::Key(key), at) => return Ok(app.on_key(key, at)),
+        Input::Terminal(Event::Mouse(event), at) => return Ok(app.on_mouse(event, at)),
+        Input::Terminal(Event::Paste(text), _) => app.on_paste(&text),
+        Input::Terminal(Event::Resize(..), _) => app.on_resize(),
+        Input::Terminal(..) => {}
         Input::Message(message) => app.on_message(message),
         Input::Disconnected => app.on_disconnect(),
         Input::NewEngine => app.on_new_engine(),
@@ -155,7 +191,10 @@ pub(super) fn handle(app: &mut App, input: Input) -> io::Result<Vec<Effect>> {
 fn read_events(sender: Sender<Input>) {
     thread::spawn(move || {
         loop {
-            let input = event::read().map_or_else(Input::Broken, Input::Terminal);
+            let input = match event::read() {
+                Ok(event) => Input::Terminal(event, Timestamp::now()),
+                Err(error) => Input::Broken(error),
+            };
             let broken = matches!(input, Input::Broken(_));
             if sender.send(input).is_err() || broken {
                 return;
@@ -167,7 +206,7 @@ fn read_events(sender: Sender<Input>) {
 /// Ends the UI in the normal way when it is told to stop or its terminal is
 /// closed. `end` has to end the program if that is not enough.
 fn listen_for_signals(sender: Sender<Input>, end: impl Fn(i32) + Send + 'static) -> io::Result<()> {
-    let mut signals = Signals::new([SIGTERM, SIGHUP])?;
+    let mut signals = Signals::new([SIGINT, SIGTERM, SIGHUP])?;
     thread::spawn(move || on_signals(signals.forever(), &sender, end));
     Ok(())
 }
@@ -217,13 +256,14 @@ fn active() -> MutexGuard<'static, bool> {
 struct Session;
 
 impl Session {
-    fn start() -> io::Result<Self> {
+    /// `mouse` is whether the terminal should send clicks.
+    fn start(mouse: bool) -> io::Result<Self> {
         let mut active = active();
         enable_raw_mode()?;
         *active = true;
         drop(active);
         let session = Self;
-        enter(&mut stdout())?;
+        enter(&mut stdout(), mouse)?;
         Ok(session)
     }
 }
@@ -253,12 +293,23 @@ fn take_back_keys(active: &mut bool) -> bool {
     was_active
 }
 
-fn enter(out: &mut impl Write) -> io::Result<()> {
-    execute!(out, EnterAlternateScreen, EnableBracketedPaste)
+fn enter(out: &mut impl Write, mouse: bool) -> io::Result<()> {
+    execute!(out, EnterAlternateScreen, EnableBracketedPaste)?;
+    if mouse {
+        execute!(out, Print(CLICKS_ON))?;
+    }
+    Ok(())
 }
 
 fn leave(out: &mut impl Write) -> io::Result<()> {
-    execute!(out, DisableBracketedPaste, LeaveAlternateScreen, Show)
+    // The mouse too if it was never on, which does no harm.
+    execute!(
+        out,
+        DisableMouseCapture,
+        DisableBracketedPaste,
+        LeaveAlternateScreen,
+        Show
+    )
 }
 
 /// From now on, a panic in any thread gives the terminal back, says where it

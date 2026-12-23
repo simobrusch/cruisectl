@@ -3,10 +3,13 @@
 use std::cell::Cell;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use super::INNER;
 use crate::domain::Choice;
+use crate::ui::app::hints::Hint;
+use crate::ui::hits::{Hits, Target};
 use crate::ui::text::{clean, fit};
 use crate::ui::theme::Theme;
 
@@ -17,7 +20,7 @@ const NUMBERED: usize = 9;
 const BEFORE: usize = 4;
 
 #[derive(Debug)]
-pub(super) struct List {
+pub(in crate::ui::app) struct List {
     options: Vec<Choice>,
     /// Nothing is selected at first, so that a stray `Enter` picks nothing.
     cursor: Option<usize>,
@@ -69,12 +72,36 @@ impl List {
         None
     }
 
-    /// Such as `1-3`, until `Enter` has something to choose.
-    pub fn keys_to_choose(&self) -> String {
-        match (self.cursor, self.options.len()) {
-            (Some(_), _) => "Enter".into(),
-            (None, 1) => "1".into(),
-            (None, count) => format!("1-{}", count.min(NUMBERED)),
+    /// The keys that work now. The first one is such as `1-3` until `Enter` has
+    /// something to choose.
+    pub fn hints(&self) -> Vec<Hint> {
+        let key = |keys: &str, what, code| Hint::new(keys, what, Target::key(code));
+        let choose = match (self.cursor, self.options.len()) {
+            (Some(_), _) => key("Enter", "Choose", KeyCode::Enter),
+            (None, 1) => key("1", "Choose", KeyCode::Char('1')),
+            // A click has to say which one.
+            (None, count) => Hint {
+                keys: format!("1-{}", count.min(NUMBERED)),
+                what: "Choose",
+                target: None,
+            },
+        };
+        let down = key("j", "Down", KeyCode::Char('j'));
+        vec![choose, down, key("k", "Up", KeyCode::Char('k'))]
+    }
+
+    /// Puts the cursor on the entry with this ID. `false` if there is none.
+    pub fn select(&mut self, id: &str) -> bool {
+        let index = self.options.iter().position(|option| option.via == id);
+        self.cursor = index.or(self.cursor);
+        index.is_some()
+    }
+
+    /// Makes the entries clickable that were drawn in these rows.
+    pub fn place(&self, hits: &Hits, rows: impl Iterator<Item = Rect>) {
+        let shown = self.options.iter().skip(self.top.get());
+        for (option, row) in shown.zip(rows) {
+            hits.add(row, Target::Choice(option.via.clone()));
         }
     }
 
@@ -128,6 +155,11 @@ impl List {
             Span::styled(number, theme.key()),
             Span::raw(label),
         ])
+    }
+
+    /// How many entries were drawn.
+    pub fn visible(&self) -> usize {
+        self.visible.get()
     }
 
     /// Which entries are visible, or nothing if all are.

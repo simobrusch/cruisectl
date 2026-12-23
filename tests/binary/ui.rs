@@ -13,7 +13,7 @@ use portable_pty::{Child, CommandBuilder, PtyPair, PtySize, native_pty_system};
 use rustix::fs::OFlags;
 use rustix::process::{Pid, Signal, kill_process};
 use rustix::termios::{Action, tcflow};
-use vt100::Parser;
+use vt100::{MouseProtocolMode, Parser};
 
 use super::home::{PATIENCE, until};
 
@@ -101,6 +101,23 @@ impl Ui {
         self.keys.flush().expect("should type");
     }
 
+    /// Clicks on the first place that shows the text, as terminals report it.
+    pub fn click(&mut self, text: &str) {
+        let screen = self.text();
+        let mut lines = screen.lines().zip(1..);
+        let place = lines.find_map(|(line, row)| {
+            let start = line.find(text)?;
+            Some((line[..start].chars().count() + 1, row))
+        });
+        let (column, row) = place.unwrap_or_else(|| panic!("no {text:?} in:\n{screen}"));
+        self.press(&format!("\x1b[<0;{column};{row}M\x1b[<0;{column};{row}m"));
+    }
+
+    /// Whether the terminal was asked to send clicks.
+    pub fn has_mouse(&self) -> bool {
+        self.screen().screen().mouse_protocol_mode() != MouseProtocolMode::None
+    }
+
     /// Answers a question that is on the screen. A key that comes too soon after
     /// it does not count.
     pub fn answer(&mut self, keys: &str) {
@@ -165,7 +182,9 @@ impl Ui {
         self.assert_normal_keys();
         let is_normal = |parser: &Parser| {
             let screen = parser.screen();
-            !screen.alternate_screen() && !screen.bracketed_paste() && !screen.hide_cursor()
+            let has_mouse = screen.mouse_protocol_mode() != MouseProtocolMode::None;
+            let is_changed = screen.alternate_screen() || screen.bracketed_paste();
+            !(is_changed || has_mouse || screen.hide_cursor())
         };
         // The last output may still be on its way.
         until("the terminal is normal", || is_normal(&self.screen()));

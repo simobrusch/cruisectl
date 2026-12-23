@@ -5,24 +5,33 @@
 
 mod account;
 mod address;
+mod before;
 mod choices;
 mod dialogs;
 mod engine;
 mod frame;
 mod header;
+mod hints;
 mod keys;
+mod menu;
 mod messages;
+mod mouse;
 mod pauses;
 mod questions;
 mod reading;
+mod right_click;
 mod shown;
+mod subject;
+mod way;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
+use super::Cmd;
+use super::hits::Hits;
 use super::key::Key;
 use super::keymap::KeyMap;
 use super::screens::detail::{Detail, Tab};
@@ -35,6 +44,8 @@ use crate::protocol::{ToEngine, ToUi};
 use dialogs::{Dialog, Sent};
 use engine::Engine;
 use messages::Messages;
+use mouse::Click;
+use subject::Seen;
 
 /// What the caller of [`App`] has to do.
 #[derive(Debug, Clone, PartialEq)]
@@ -94,11 +105,14 @@ pub struct App {
     theme: Theme,
     time_zone: TimeZone,
     demo: bool,
+    mouse: bool,
     pages: Vec<Page>,
     /// Index of the open screen in `pages`.
     open: usize,
     /// Lies on top of the open screen, which stays as it is.
     detail: Option<Detail>,
+    /// The stories whose links led to the open one, oldest first.
+    way: Vec<Detail>,
     /// Whether the detail view closed by itself and nobody has seen it yet.
     fell_back: Cell<bool>,
     snapshot: Option<Snapshot>,
@@ -136,6 +150,17 @@ pub struct App {
     too_small: Cell<bool>,
     /// When the last frame was drawn.
     drawn_at: Cell<Timestamp>,
+    /// The frame before it, for clicks that were meant for that one.
+    before: RefCell<Option<before::Before>>,
+    /// What the last frame offers for a click, and what it was about.
+    hits: Hits,
+    seen: RefCell<Option<Seen>>,
+    /// How many snapshots have come.
+    snapshots: u64,
+    /// The last click, for a second one.
+    last_click: Option<Click>,
+    /// The last command that a click ran and that should not run twice.
+    last_run: Option<(Cmd, Timestamp)>,
 }
 
 impl App {
@@ -150,9 +175,11 @@ impl App {
             theme: Theme::default(),
             time_zone: TimeZone::UTC,
             demo: false,
+            mouse: true,
             pages,
             open: 0,
             detail: None,
+            way: Vec::new(),
             fell_back: Cell::new(false),
             snapshot: None,
             warnings: Vec::new(),
@@ -175,6 +202,12 @@ impl App {
             redraws: 0,
             too_small: Cell::new(false),
             drawn_at: Cell::new(Timestamp::UNIX_EPOCH),
+            before: RefCell::new(None),
+            hits: Hits::default(),
+            seen: RefCell::new(None),
+            snapshots: 0,
+            last_click: None,
+            last_run: None,
         }
     }
 
@@ -187,6 +220,16 @@ impl App {
     #[must_use]
     pub fn for_demo(self, demo: bool) -> Self {
         Self { demo, ..self }
+    }
+
+    /// Whether the terminal sends clicks, which then can't select text there.
+    #[must_use]
+    pub fn with_mouse(self, mouse: bool) -> Self {
+        Self { mouse, ..self }
+    }
+
+    pub fn uses_mouse(&self) -> bool {
+        self.mouse
     }
 
     /// For dates and times of day; without it they are in UTC.
@@ -215,6 +258,13 @@ impl App {
     }
 
     pub fn on_message(&mut self, message: ToUi) {
+        // The others say themselves whether something else is there now.
+        if matches!(
+            message,
+            ToUi::Welcome { .. } | ToUi::Snapshot(_) | ToUi::Bye
+        ) {
+            self.last_click = None;
+        }
         match message {
             ToUi::Welcome {
                 protocol,
@@ -230,6 +280,7 @@ impl App {
                     self.forget_account();
                 }
                 self.snapshot = Some(*snapshot);
+                self.snapshots += 1;
                 self.busy = None;
                 self.leave_missing_item();
             }
@@ -238,7 +289,13 @@ impl App {
                     snapshot.synced_at = Some(at);
                 }
             }
-            ToUi::Outcome { id, outcome } => self.on_outcome(id, outcome),
+            ToUi::Outcome { id, outcome } => {
+                let before = self.dialogs.len();
+                self.on_outcome(id, outcome);
+                if self.dialogs.len() != before {
+                    self.last_click = None;
+                }
+            }
             ToUi::Details { ask, key, answer } => self.on_details(ask, &key, answer),
             ToUi::Bye => self.on_disconnect(),
         }
@@ -257,7 +314,7 @@ impl App {
 
     fn close_detail(&mut self, why: &str) {
         self.messages.inform(why);
-        self.detail = None;
+        self.leave_stories();
         self.fell_back.set(true);
         self.prompt.take_if(|prompt| prompt.kind == Kind::Filter);
     }

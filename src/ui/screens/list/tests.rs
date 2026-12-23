@@ -10,6 +10,10 @@ impl Entry for Item {
         self.0
     }
 
+    fn spot(&self) -> Spot {
+        Spot::Session(uuid::Uuid::nil())
+    }
+
     fn texts(&self) -> Vec<&str> {
         vec![self.0, self.1, self.2]
     }

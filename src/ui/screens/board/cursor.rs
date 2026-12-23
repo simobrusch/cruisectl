@@ -102,12 +102,18 @@ impl Cursor {
         Some(self.at(board, column, row, row))
     }
 
-    fn in_column(&self, board: &Board, column: usize) -> Self {
+    /// The cursor on this card, or `None` if it is gone.
+    pub fn on(&self, board: &Board, key: &StoryKey) -> Option<Self> {
+        let (column, row) = board.place_of(key)?;
+        Some(self.at(board, column, row, row))
+    }
+
+    pub fn in_column(&self, board: &Board, column: usize) -> Self {
         let last = board.columns.len().saturating_sub(1);
         self.at(board, column.min(last), self.wanted_row, self.wanted_row)
     }
 
-    fn in_row(&self, board: &Board, row: usize) -> Self {
+    pub fn in_row(&self, board: &Board, row: usize) -> Self {
         if self.story.is_none() {
             return self.clone();
         }

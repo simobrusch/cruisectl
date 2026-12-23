@@ -11,7 +11,8 @@ fn a_column_scrolls_and_counts_what_is_hidden() {
 
     ui.keys("jjjjj");
     assert_eq!(ui.card().as_deref(), Some("PAY-6"));
-    assert!(ui.shows("↑ 1 above   ↓ 4 below"), "{}", ui.text());
+    assert!(ui.shows("↑ 1 above "), "{}", ui.text());
+    assert!(ui.shows(" ↓ 4 below"), "{}", ui.text());
     ui.keys("G");
     assert!(ui.shows("↑ 5 above"));
     assert!(!ui.shows("below"));

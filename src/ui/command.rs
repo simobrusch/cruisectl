@@ -84,6 +84,46 @@ impl Cmd {
         )
     }
 
+    /// Whether it changes nothing but what the user sees. Everything else must
+    /// not be run for data that the user hasn't seen, so new commands are not in
+    /// this list by themselves.
+    pub fn only_looks(self) -> bool {
+        matches!(
+            self,
+            Cmd::MoveLeft
+                | Cmd::MoveDown
+                | Cmd::MoveUp
+                | Cmd::MoveRight
+                | Cmd::Top
+                | Cmd::Bottom
+                | Cmd::HalfDown
+                | Cmd::HalfUp
+                | Cmd::Open
+                | Cmd::Back
+                | Cmd::CommandPrompt
+                | Cmd::Filter
+                | Cmd::NextMatch
+                | Cmd::PreviousMatch
+                | Cmd::Tab(_)
+                | Cmd::NextTab
+                | Cmd::PreviousTab
+                | Cmd::Select
+                | Cmd::PaneLeft
+                | Cmd::PaneDown
+                | Cmd::PaneUp
+                | Cmd::PaneRight
+                | Cmd::NextChange
+                | Cmd::PreviousChange
+                | Cmd::Help
+                | Cmd::Reload
+                | Cmd::Browser
+                | Cmd::Redraw
+                | Cmd::Show(_)
+                | Cmd::Sync
+                | Cmd::Quit
+        )
+    }
+
     /// What to tell the user instead of running a command that comes later.
     pub fn notice(self) -> Option<String> {
         match self {

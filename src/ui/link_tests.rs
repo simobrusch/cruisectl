@@ -67,7 +67,7 @@ fn open_story(program: PathBuf) -> (App, Link, Receiver<Input>) {
 
 fn press(app: &mut App, code: KeyCode) -> Vec<Effect> {
     screen(app);
-    let event = Input::Terminal(Event::Key(KeyEvent::from(code)));
+    let event = Input::Terminal(Event::Key(KeyEvent::from(code)), Timestamp::now());
     handle(app, event).expect("should work")
 }
 

@@ -149,3 +149,10 @@ fn a_file_that_has_changed_since_is_not_overwritten() {
         assert_eq!(settings.text(), text);
     }
 }
+
+#[test]
+fn a_mouse_that_is_off_stays_off() {
+    let after = completed("mouse = false\n");
+    let config = Config::parse(&after, None).expect("valid");
+    assert!(!config.mouse, "{after}");
+}

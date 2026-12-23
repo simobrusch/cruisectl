@@ -77,6 +77,8 @@ The most important ones. Press `?` in cruisectl for all of them.
 
 On the board, `/@lena` shows the cards of one person and `/@me` your own. More words after the name search in these cards.
 
+In a story, `Enter` also opens the link in the selected row, and `Esc` then goes back to the story before.
+
 | Command | What it does |
 |---|---|
 | `:work` | What needs you, and what is next |
@@ -88,6 +90,14 @@ On the board, `/@lena` shows the cards of one person and `/@me` your own. More w
 | `:sync` | Get new data now |
 | `:q` | Close cruisectl; the engine keeps running |
 | `:shutdown` | Stop the engine |
+
+### The mouse
+
+Everything on the screen can be clicked, and nothing needs a mouse. A click selects and a double click opens. A right click lists what you can do with a story, or with all selected ones, and the wheel scrolls what is under the pointer. To select text, hold `Shift`; in some terminals it is another key. To turn the mouse off, put this at the top of your settings file:
+
+```
+mouse = false
+```
 
 ### Your own keys
 

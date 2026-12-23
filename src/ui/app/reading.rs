@@ -4,11 +4,14 @@ use jiff::Timestamp;
 
 use super::address::Address;
 use super::dialogs::Dialog;
+use super::menu::Menu;
 use super::{App, Effect, Engine, Note};
 use crate::domain::{StoryDetails, StoryKey, Unread};
 use crate::ports::no_connection;
 use crate::protocol::ToEngine;
 use crate::ui::browser;
+use crate::ui::hits::{RowId, Target};
+use crate::ui::screens::detail::Link;
 use crate::ui::text::clean;
 
 impl App {
@@ -41,8 +44,9 @@ impl App {
         key: &StoryKey,
         answer: Result<Box<StoryDetails>, Unread>,
     ) {
-        if let Some(detail) = &mut self.detail {
-            detail.read(ask, key, answer);
+        let detail = self.detail.as_mut();
+        if detail.is_some_and(|detail| detail.read(ask, key, answer)) {
+            self.last_click = None;
         }
     }
 
@@ -71,12 +75,7 @@ impl App {
             return Vec::new();
         };
         let Some(site) = self.jira_site().map(String::from) else {
-            let text = if self.demo {
-                "The stories of the demo have no page.".into()
-            } else {
-                no_connection("Jira")
-            };
-            self.messages.inform(&text);
+            self.say_no_site();
             return Vec::new();
         };
         let key = reading.key();
@@ -95,11 +94,77 @@ impl App {
         vec![Effect::Browse(page)]
     }
 
+    fn say_no_site(&mut self) {
+        let text = if self.demo {
+            "The stories of the demo have no page.".into()
+        } else {
+            no_connection("Jira")
+        };
+        self.messages.inform(&text);
+    }
+
+    /// The links in the row with the cursor, each with its text.
+    pub(super) fn links_at_cursor(&self) -> Option<(RowId, Vec<(String, Link)>)> {
+        let detail = self.detail.as_ref();
+        detail?.links(self.snapshot.as_ref()?)
+    }
+
+    pub(super) fn has_link_at_cursor(&self) -> bool {
+        let found = self.links_at_cursor();
+        found.is_some_and(|(_, links)| !links.is_empty())
+    }
+
+    /// Opens the link in the row with the cursor. With several, the user says
+    /// which one.
+    pub(super) fn open_links(&mut self) -> Vec<Effect> {
+        let Some((row, links)) = self.links_at_cursor() else {
+            return Vec::new();
+        };
+        if let [(_, link)] = &links[..] {
+            return self.open_link(link);
+        }
+        let entry = |(number, (text, link)): (usize, (String, Link))| {
+            let text = match link {
+                Link::Web(address) if !text.contains(&clean(&address)) => {
+                    format!("{text} ({})", clean(&address))
+                }
+                _ => text,
+            };
+            (text, Target::Row(row.clone(), Some(number)))
+        };
+        let entries = links.into_iter().enumerate().map(entry).collect();
+        let menu = Menu::new("Which link?", entries, self.subject());
+        self.dialogs.extend(menu.map(Dialog::Menu));
+        Vec::new()
+    }
+
+    /// Addresses come from outside, so only pages of Jira are opened.
+    pub(super) fn open_link(&mut self, link: &Link) -> Vec<Effect> {
+        if matches!(link, Link::Story(key) if self.open_linked(key)) {
+            return Vec::new();
+        }
+        let Some(site) = self.jira_site().map(String::from) else {
+            self.say_no_site();
+            return Vec::new();
+        };
+        let page = match link {
+            Link::Web(address) => browser::address(address, &site),
+            Link::Story(key) => browser::page_of(key, &site),
+        };
+        let Some(page) = page else {
+            let text = format!("This link isn't on {site}, so it wasn't opened.");
+            self.messages.inform(&text);
+            return Vec::new();
+        };
+        self.messages.inform("Opening the link in the browser.");
+        vec![Effect::Browse(page)]
+    }
+
     /// Shows the address, so that the user can take it elsewhere.
     pub fn on_no_browser(&mut self, address: &str) {
         // Such as that the page is opening.
         self.messages.forget_news();
         self.dialogs
-            .push_back(Dialog::Address(Address::new(address)));
+            .push_back(Dialog::Address(Address::new(address, self.mouse)));
     }
 }

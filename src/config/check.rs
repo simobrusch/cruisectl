@@ -124,13 +124,14 @@ impl Checker<'_> {
     }
 
     fn config(&mut self, document: &DeTable<'_>) -> Config {
-        self.unknown_fields(document, &["jira", "repos", "keys"]);
+        self.unknown_fields(document, &["jira", "repos", "mouse", "keys"]);
         let keys = document.get("keys");
         Config {
             jira: document.get("jira").and_then(|value| self.jira(value)),
             repos: document
                 .get("repos")
                 .map_or_else(Vec::new, |value| self.repos(value)),
+            mouse: self.flag(document, "mouse", true),
             keys: keys.map_or_else(BTreeMap::new, |value| self.keys(value)),
             key_lines: keys.map_or_else(BTreeMap::new, |value| self.key_lines(value)),
             warnings: Vec::new(),

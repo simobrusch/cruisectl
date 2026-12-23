@@ -151,3 +151,13 @@ fn without_a_terminal_nothing_starts() {
         assert!(home.engines().is_empty(), "{args:?}");
     }
 }
+
+#[test]
+fn the_mouse_can_be_turned_off() {
+    let home = Home::new();
+    home.write_settings("default", &format!("mouse = false\n{JIRA}"));
+    let ui = home.open(&[]);
+    ui.wait_for(&[NO_JIRA]);
+    assert!(!ui.has_mouse());
+    ui.quit();
+}

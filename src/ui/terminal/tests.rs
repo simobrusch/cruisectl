@@ -5,7 +5,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread;
 use std::time::Instant;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Cell;
@@ -16,7 +16,7 @@ use crate::protocol::{PROTOCOL, ToEngine};
 use crate::ui::keymap::KeyMap;
 
 fn key(code: KeyCode) -> Input {
-    Input::Terminal(Event::Key(KeyEvent::from(code)))
+    Input::Terminal(Event::Key(KeyEvent::from(code)), Timestamp::now())
 }
 
 fn type_command(inputs: &Sender<Input>, text: &str) {
@@ -77,7 +77,7 @@ fn quitting_ends_the_loop_after_the_earlier_effects() {
 fn many_inputs_are_drawn_at_once() {
     let (_, _, frames) = run_with(|_, inputs| {
         inputs
-            .send(Input::Terminal(Event::Resize(90, 30)))
+            .send(Input::Terminal(Event::Resize(90, 30), Timestamp::now()))
             .expect("send");
         type_command(inputs, ":board");
         type_command(inputs, ":q");
@@ -102,7 +102,9 @@ fn every_kind_of_input_reaches_the_app() {
         3 => {
             inputs.send(key(KeyCode::Char(':'))).expect("send");
             let paste = Event::Paste("quit".into());
-            inputs.send(Input::Terminal(paste)).expect("send");
+            inputs
+                .send(Input::Terminal(paste, Timestamp::now()))
+                .expect("send");
         }
         _ => inputs.send(key(KeyCode::Enter)).expect("send"),
     });
@@ -201,17 +203,121 @@ fn a_failed_drawing_ends_the_loop() {
     assert!(result.is_err());
 }
 
+fn written(write: impl Fn(&mut Vec<u8>) -> io::Result<()>) -> String {
+    let mut out = Vec::new();
+    write(&mut out).expect("write");
+    String::from_utf8(out).expect("UTF-8")
+}
+
+/// Then the terminal selects text as it always does.
+#[test]
+fn without_the_mouse_the_terminal_keeps_it() {
+    let entered = written(|out| enter(out, false));
+    assert!(entered.contains("?1049h"), "{entered:?}");
+    for mode in ["?1000", "?1002", "?1003", "?1006"] {
+        assert!(!entered.contains(mode), "{entered:?}");
+    }
+    // Moving alone is never asked for.
+    let entered = written(|out| enter(out, true));
+    for mode in ["?1002", "?1003"] {
+        assert!(!entered.contains(mode), "{entered:?}");
+    }
+}
+
+fn mouse(kind: MouseEventKind, (column, row): (u16, u16)) -> Input {
+    let event = MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    Input::Terminal(Event::Mouse(event), Timestamp::now())
+}
+
+/// Some terminals send them although nobody asked.
+#[test]
+fn moving_the_mouse_draws_nothing() {
+    let start = Instant::now();
+    let left = MouseButton::Left;
+    let (_, _, frames) = run_with(|frame, inputs| {
+        if frame == 1 {
+            for kind in [
+                MouseEventKind::Moved,
+                MouseEventKind::Drag(left),
+                MouseEventKind::Up(left),
+            ] {
+                inputs.send(mouse(kind, (3, 1))).expect("send");
+            }
+        } else {
+            type_command(inputs, ":q");
+        }
+    });
+    assert_eq!(frames.len(), 2);
+    assert!(start.elapsed() >= REDRAW, "the second one is of the clock");
+}
+
+/// Otherwise the age of the data would stand still under a moving pointer.
+#[test]
+fn a_mouse_that_never_rests_does_not_stop_the_clock() {
+    let (stop, stopped) = channel::<()>();
+    let stop = RefCell::new(Some(stop));
+    let mover = RefCell::new(Some(stopped));
+    let (_, _, frames) = run_with(|frame, inputs| {
+        if let Some(stopped) = mover.borrow_mut().take() {
+            let inputs = inputs.clone();
+            thread::spawn(move || {
+                let pause = Duration::from_millis(20);
+                while stopped.recv_timeout(pause) == Err(RecvTimeoutError::Timeout) {
+                    let _ = inputs.send(mouse(MouseEventKind::Moved, (3, 1)));
+                }
+            });
+        }
+        if frame == 2 {
+            stop.take();
+            type_command(inputs, ":q");
+        }
+    });
+    assert_eq!(frames.len(), 2);
+}
+
+/// A click can wait behind the message that brings what it would hit.
+#[test]
+fn an_event_keeps_the_time_when_it_was_read() {
+    for (early, shows_help) in [(1, false), (0, true)] {
+        let mut app = App::new(KeyMap::default());
+        // Drawn at the start of the epoch.
+        screen(&app);
+        let help = u16::try_from("   : Type a command   ".len()).expect("a column");
+        let Input::Terminal(event, _) = mouse(MouseEventKind::Down(MouseButton::Left), (help, 2))
+        else {
+            panic!("a click")
+        };
+        let at = Timestamp::UNIX_EPOCH - jiff::SignedDuration::from_millis(early);
+        handle(&mut app, Input::Terminal(event, at)).expect("no error");
+        assert_eq!(screen(&app).contains("Go to the top"), shows_help);
+    }
+}
+
+#[test]
+fn a_click_reaches_the_app() {
+    let (_, _, frames) = run_with(|frame, inputs| match frame {
+        1 => {
+            let click = MouseEventKind::Down(MouseButton::Left);
+            let help = "   : Type a command   ".len();
+            let column = u16::try_from(help).expect("a column");
+            inputs.send(mouse(click, (column, 2))).expect("send");
+        }
+        _ => type_command(inputs, ":q"),
+    });
+    assert!(frames[1].contains("Go to the top"), "{}", frames[1]);
+}
+
 #[test]
 fn leaving_undoes_what_entering_did() {
-    let written = |write: fn(&mut Vec<u8>) -> io::Result<()>| {
-        let mut out = Vec::new();
-        write(&mut out).expect("write");
-        String::from_utf8(out).expect("UTF-8")
-    };
-    let (entered, left) = (written(enter), written(leave));
+    let (entered, left) = (written(|out| enter(out, true)), written(leave));
 
-    // The other screen and pasting in one piece, both turned on and off again.
-    for mode in ["?1049", "?2004"] {
+    // The other screen, pasting in one piece, clicks and their form.
+    for mode in ["?1049", "?2004", "?1000", "?1006"] {
         assert!(entered.contains(&format!("{mode}h")), "{entered:?}");
         assert!(left.contains(&format!("{mode}l")), "{left:?}");
     }

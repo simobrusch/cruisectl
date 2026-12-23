@@ -10,6 +10,7 @@ pub(super) mod doc;
 mod facts;
 mod flow;
 pub(super) mod frame;
+mod mouse;
 mod overview;
 pub(super) mod pager;
 mod prepared;
@@ -44,6 +45,7 @@ use reading::Reading;
 use subject::{Subject, home};
 use tab::first_place;
 
+pub use doc::Link;
 pub use tab::Tab;
 
 /// What the texts of the tabs depend on besides the item.
@@ -109,6 +111,23 @@ impl Detail {
         (self.item.clone(), self.tab)
     }
 
+    pub fn is_about(&self, item: &ItemRef) -> bool {
+        self.item == *item
+    }
+
+    /// Another story opens. Nobody will take the answer to a question that is
+    /// on its way, so it is asked again after the return.
+    pub fn leave(&mut self) {
+        if let Some(reading) = self.reading.as_mut().filter(|reading| reading.is_waiting()) {
+            reading.forget_question();
+        }
+    }
+
+    /// The item, the open tab and the pull request that is shown.
+    pub fn place(&self) -> (ItemRef, Tab, Option<PrId>) {
+        (self.item.clone(), self.tab, self.pr.clone())
+    }
+
     /// Finds the item in new data. The error is what to say if it is gone.
     pub fn follow(&mut self, s: &Snapshot) -> Result<(), String> {
         if let Some(subject) = Subject::find(&self.item, s) {
@@ -145,12 +164,24 @@ impl Detail {
         self.reading.as_mut()
     }
 
-    /// Takes what the engine says about a story.
-    pub fn read(&mut self, ask: u64, key: &StoryKey, answer: Result<Box<StoryDetails>, Unread>) {
-        let reading = self.reading.as_mut();
-        if reading.is_some_and(|reading| reading.answer(ask, key, answer)) {
+    /// Takes what the engine says about a story, and says whether the page
+    /// reads differently now.
+    pub fn read(
+        &mut self,
+        ask: u64,
+        key: &StoryKey,
+        answer: Result<Box<StoryDetails>, Unread>,
+    ) -> bool {
+        let Some(reading) = &mut self.reading else {
+            return false;
+        };
+        let problem = reading.problem().map(String::from);
+        let is_new = reading.answer(ask, key, answer);
+        let has_moved = reading.problem() != problem.as_deref();
+        if is_new {
             self.prepared = Prepared::default();
         }
+        is_new || has_moved
     }
 
     /// Runs any command but `Back`, `Browser` and `Undo`, which are for the app.
@@ -284,6 +315,7 @@ impl Detail {
         let has_changes = || self.doc(&subject).rows.iter().any(|row| row.starts_change);
         [
             (Cmd::Back, true),
+            (Cmd::Open, self.has_link(&subject)),
             (Cmd::Reload, self.reading().is_some_and(Reading::lacks_text)),
             (Cmd::NextTab, subject.tabs().len() > 1),
             (Cmd::NextMatch, !self.search.is_empty()),

@@ -1,10 +1,9 @@
 //! Tables that fit the width.
 
-use ratatui::style::Style;
-use ratatui::text::{Line, Span};
+use ratatui::text::Span;
 
-use super::doc::{Doc, Join};
-use super::flow::{Lead, flow};
+use super::doc::{Doc, Join, Links, Row};
+use super::flow::{Lead, Piece, flow, shifted};
 use crate::ui::text::{clean, width};
 
 const BORDER: &str = " │ ";
@@ -13,7 +12,7 @@ const CROSSING: &str = "─┼─";
 const LEAST: usize = 8;
 
 /// The text of a cell with its styles.
-pub type Cell = Vec<(String, Style)>;
+pub type Cell = Vec<Piece>;
 
 /// Draws the rows. The first one gets a line below it, because it mostly holds
 /// the names. A table with too many columns becomes a list of its cells.
@@ -28,7 +27,7 @@ pub fn draw(doc: &mut Doc, lead: &Lead, rows: &[Vec<Cell>]) {
         return as_list(doc, lead, rows);
     }
     let widths = share(room, &natural_widths(rows, count));
-    let cells: Vec<Vec<Vec<Line>>> = rows.iter().map(|row| wrapped(doc, row, &widths)).collect();
+    let cells: Vec<Vec<Vec<Row>>> = rows.iter().map(|row| wrapped(doc, row, &widths)).collect();
     // Without lines, nobody could tell which rows belong together.
     let is_wrapped = cells.iter().flatten().any(|cell| cell.len() > 1);
     let last = cells.len() - 1;
@@ -37,7 +36,7 @@ pub fn draw(doc: &mut Doc, lead: &Lead, rows: &[Vec<Cell>]) {
         if number < last && (number == 0 || is_wrapped) {
             let parts: Vec<String> = widths.iter().map(|width| "─".repeat(*width)).collect();
             let line = doc.dim(parts.join(CROSSING));
-            push(doc, lead, vec![line]);
+            push(doc, lead, vec![line], Vec::new());
         }
     }
 }
@@ -47,7 +46,7 @@ const BORDER_WIDTH: usize = 3;
 /// The columns that each column needs for its longest line.
 fn natural_widths(rows: &[Vec<Cell>], count: usize) -> Vec<usize> {
     let cell_width = |cell: &Cell| {
-        let text: String = cell.iter().map(|(text, _)| text.as_str()).collect();
+        let text: String = cell.iter().map(|piece| piece.text.as_str()).collect();
         let lines = text.split('\n').map(|line| width(&clean(line)));
         lines.max().unwrap_or(0)
     };
@@ -74,46 +73,54 @@ fn share(room: usize, needs: &[usize]) -> Vec<usize> {
 }
 
 /// The lines of each cell. Missing cells have none.
-fn wrapped(doc: &Doc, row: &[Cell], widths: &[usize]) -> Vec<Vec<Line<'static>>> {
+fn wrapped(doc: &Doc, row: &[Cell], widths: &[usize]) -> Vec<Vec<Row>> {
     let cells = widths.iter().enumerate().map(|(column, width)| {
         let mut cell = Doc::new(*width, doc.theme);
         if let Some(text) = row.get(column) {
             flow(&mut cell, &Lead::default(), text, *width);
         }
-        cell.rows.into_iter().map(|row| row.line).collect()
+        cell.rows
     });
     cells.collect()
 }
 
-fn draw_row(doc: &mut Doc, lead: &Lead, cells: &[Vec<Line<'static>>], widths: &[usize]) {
+fn draw_row(doc: &mut Doc, lead: &Lead, cells: &[Vec<Row>], widths: &[usize]) {
     let height = cells.iter().map(Vec::len).max().unwrap_or(0).max(1);
     for y in 0..height {
-        let mut spans = Vec::new();
+        let (mut spans, mut links) = (Vec::new(), Vec::new());
+        let mut start = 0;
         for (column, (cell, width)) in cells.iter().zip(widths).enumerate() {
             if column > 0 {
                 spans.push(doc.dim(BORDER));
             }
-            let line = cell.get(y).cloned().unwrap_or_default();
+            let row = cell.get(y);
+            let line = row.map(|row| row.line.clone()).unwrap_or_default();
+            let here = row.map(|row| row.links.clone()).unwrap_or_default();
+            links.extend(shifted(here, start));
+            start += width + BORDER_WIDTH;
             let missing = width.saturating_sub(line.width());
             spans.extend(line.spans);
             if column + 1 < widths.len() {
                 spans.push(Span::raw(" ".repeat(missing)));
             }
         }
-        push(doc, lead, spans);
+        push(doc, lead, spans, links);
     }
 }
 
-fn push(doc: &mut Doc, lead: &Lead, spans: Vec<Span<'static>>) {
+/// `links` are in columns behind the lead.
+fn push(doc: &mut Doc, lead: &Lead, spans: Vec<Span<'static>>, links: Links) {
     let bytes = lead.others.iter().map(|span| span.content.len()).sum();
     let line = lead.others.iter().cloned().chain(spans).collect();
     doc.push(line, bytes, Join::None);
+    let indent = lead.others.iter().map(Span::width).sum();
+    doc.link(shifted(links, indent));
 }
 
 fn as_list(doc: &mut Doc, lead: &Lead, rows: &[Vec<Cell>]) {
     for (number, row) in rows.iter().enumerate() {
         if number > 0 {
-            push(doc, lead, Vec::new());
+            push(doc, lead, Vec::new(), Vec::new());
         }
         let bar = doc.dim("│ ");
         let lead = lead.and(bar.clone(), bar);
@@ -124,11 +131,13 @@ fn as_list(doc: &mut Doc, lead: &Lead, rows: &[Vec<Cell>]) {
 
 #[cfg(test)]
 mod tests {
+    use ratatui::style::Style;
+
     use super::*;
     use crate::ui::theme::Theme;
 
     fn drawn(width: usize, rows: &[&[&str]]) -> Vec<String> {
-        let cell = |text: &&str| vec![((*text).to_string(), Style::new())];
+        let cell = |text: &&str| vec![Piece::new(*text, Style::new())];
         let rows: Vec<Vec<Cell>> = rows
             .iter()
             .map(|row| row.iter().map(cell).collect())

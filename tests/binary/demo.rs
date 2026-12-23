@@ -302,8 +302,9 @@ fn quitting_and_signals_leave_a_normal_terminal() {
     let home = Home::new();
     demo(&home).quit();
 
-    for signal in [Signal::TERM, Signal::HUP] {
+    for signal in [Signal::INT, Signal::TERM, Signal::HUP] {
         let mut ui = demo(&home);
+        until("the mouse is on", || ui.has_mouse());
         ui.signal(signal);
         assert_eq!(ui.ended(), 0, "{signal:?}");
         ui.assert_normal_terminal();
@@ -373,4 +374,21 @@ fn a_token_stays_out_of_the_error_when_the_engine_does_not_start() {
     ui.wait_for(&["The engine did not start.", "***"]);
     assert!(!ui.shows("cruisectl.db"), "{}", ui.text());
     ui.assert_normal_terminal();
+}
+
+#[test]
+fn it_can_be_used_with_the_mouse() {
+    let home = Home::new();
+    let mut ui = demo(&home);
+    until("the mouse is on", || ui.has_mouse());
+
+    ui.click("Backlog");
+    ui.wait_for(&["Sprint 43"]);
+    ui.click("PAY-151");
+    ui.click("PAY-151");
+    ui.wait_for(&["1 Overview"]);
+    ui.click("Esc Back");
+    ui.wait_for(&["Sprint 43"]);
+
+    ui.quit();
 }

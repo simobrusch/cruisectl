@@ -1,11 +1,17 @@
 //! Draws a list in groups, with aligned columns and one row per item.
 
+mod cells;
+
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 
+use cells::{pad_left, widths, wrapped};
+
+use super::View;
 use super::list::{Entry, ListState};
-use crate::ui::text::{clean, fit, pad, width, wrap};
+use crate::ui::hits::{Pane, Spot, Target};
+use crate::ui::text::{clean, fit, pad, width};
 use crate::ui::theme::Theme;
 
 /// The start of a selected row. Other rows have spaces there.
@@ -62,15 +68,44 @@ enum Row<'a, E> {
     Entry(&'a E),
 }
 
+impl<E: Entry> Row<'_, E> {
+    /// What a click on it selects. A heading leads to its first entry.
+    fn spot(&self, list: &ListState<E::Id>) -> Option<Spot> {
+        match self {
+            Row::Blank | Row::Empty(_) => None,
+            Row::Heading(group, _) => {
+                let mut entries = group.entries.iter();
+                let first = entries.find(|entry| list.matches(*entry))?;
+                Some(first.spot().near())
+            }
+            Row::Entry(entry) => Some(entry.spot()),
+        }
+    }
+}
+
+/// The row under the cursor, with its lines.
+struct Current {
+    row: usize,
+    lines: Vec<Line<'static>>,
+}
+
+impl Current {
+    /// How many lines it takes more than other rows.
+    fn extra(&self) -> usize {
+        self.lines.len() - 1
+    }
+}
+
 impl<E: Entry> Table<'_, E> {
     /// `cells` makes the cells of an entry, one per column, from clean text.
     pub fn draw(
         &self,
         frame: &mut Frame,
         area: Rect,
-        theme: Theme,
+        view: &View,
         cells: impl Fn(&E) -> Vec<Span<'static>>,
     ) {
+        let theme = view.theme;
         self.list.update(self.entries());
         if let Some(text) = self.instead() {
             if !self.list.selected().is_empty() {
@@ -78,15 +113,14 @@ impl<E: Entry> Table<'_, E> {
             }
             return frame.render_widget(fit(&text, usize::from(area.width)), area);
         }
-        let look = self.look(area, theme, &cells);
+        let mut look = self.look(area, theme, &cells);
         let rows = self.rows();
-        let is_current = |row: &Row<E>| match row {
-            Row::Entry(entry) => Some(entry.id()) == look.current,
-            _ => false,
-        };
-        let cursor = rows.iter().position(is_current).unwrap_or(0);
-        let lines_at_cursor = self.lines(&rows[cursor], &look, &cells);
-        let extra = lines_at_cursor.len() - 1;
+        let mut current = self.at_cursor(&rows, &look, &cells);
+        if self.follow_wheel(&rows, &current, usize::from(area.height)) {
+            look.current = self.list.current();
+            current = self.at_cursor(&rows, &look, &cells);
+        }
+        let (cursor, extra) = (current.row, current.extra());
         let is_cut = rows.len() + extra > usize::from(area.height);
         let area = draw_footer(frame, area, theme, self.list, is_cut);
         let first = self.first_line(&rows, cursor, extra, usize::from(area.height));
@@ -94,18 +128,65 @@ impl<E: Entry> Table<'_, E> {
         // Only the rows in view are worth making lines of.
         let above = rows[..cursor].iter().skip(first);
         let below = rows[cursor + 1..].iter();
-        let one = |row: &Row<E>| self.lines(row, &look, &cells);
+        let one = |row: &Row<E>| {
+            let spot = row.spot(self.list);
+            let lines = self.lines(row, &look, &cells).into_iter();
+            lines.map(move |line| (line, spot.clone()))
+        };
+        let spot = rows[cursor].spot(self.list);
+        let at_cursor = current.lines.into_iter().map(|line| (line, spot.clone()));
         let visible = above
             .flat_map(one)
-            .chain(
-                lines_at_cursor
-                    .into_iter()
-                    .skip(first.saturating_sub(cursor)),
-            )
+            .chain(at_cursor.skip(first.saturating_sub(cursor)))
             .chain(below.flat_map(one));
-        for (line, place) in visible.zip(area.rows()) {
+        view.hits.add(area, Target::Pane(Pane::List));
+        for ((line, spot), place) in visible.zip(area.rows()) {
+            if let Some(spot) = spot {
+                view.hits.add(place, Target::Spot(spot));
+            }
             frame.render_widget(line, place);
         }
+    }
+
+    fn at_cursor(
+        &self,
+        rows: &[Row<E>],
+        look: &Look<E::Id>,
+        cells: impl Fn(&E) -> Vec<Span<'static>>,
+    ) -> Current {
+        let is_current = |row: &Row<E>| match row {
+            Row::Entry(entry) => Some(entry.id()) == look.current,
+            _ => false,
+        };
+        let row = rows.iter().position(is_current).unwrap_or(0);
+        let lines = self.lines(&rows[row], look, cells);
+        Current { row, lines }
+    }
+
+    /// Scrolls if the wheel was turned. `true` if the cursor had to come along.
+    fn follow_wheel(&self, rows: &[Row<E>], current: &Current, height: usize) -> bool {
+        let (cursor, extra) = (current.row, current.extra());
+        let total = rows.len() + extra;
+        // A list that is cut has a footer.
+        let height = height.saturating_sub(usize::from(total > height));
+        let Some(view) = self.list.take_wheel(total, height) else {
+            return false;
+        };
+        let entry = |row: usize| match &rows[row] {
+            Row::Entry(entry) => Some(entry.id()),
+            _ => None,
+        };
+        let target = if cursor < view.start {
+            // Its further lines go away with the cursor.
+            let first = view.start.saturating_sub(extra).max(cursor + 1);
+            self.list.hold(first);
+            (first..rows.len()).find_map(entry)
+        } else if cursor + extra >= view.end {
+            (0..view.end.min(cursor)).rev().find_map(entry)
+        } else {
+            None
+        };
+        target.is_some_and(|id| self.list.go_to(&id))
     }
 
     fn look(
@@ -245,28 +326,6 @@ impl<E: Entry> Table<'_, E> {
     }
 }
 
-/// The cells of one row as those of several, with nothing cut.
-fn wrapped(cells: Vec<Span<'static>>, widths: &[usize]) -> Vec<Vec<Span<'static>>> {
-    let cells = cells.into_iter().zip(widths);
-    let columns: Vec<Vec<String>> = cells
-        .map(|(cell, limit)| {
-            if width(&cell.content) <= *limit {
-                vec![cell.content.into_owned()]
-            } else {
-                wrap(&cell.content, *limit)
-            }
-        })
-        .collect();
-    let height = columns.iter().map(Vec::len).max().unwrap_or(1);
-    let part = |index: usize| {
-        let texts = columns.iter().map(|lines| lines.get(index).cloned());
-        texts
-            .map(|text| Span::raw(text.unwrap_or_default()))
-            .collect()
-    };
-    (0..height).map(part).collect()
-}
-
 /// Uses the last row, if there is something to say: how many are selected and
 /// which filter is on, and on the right the position. Returns the rest.
 pub fn draw_footer<Id: Clone + PartialEq>(
@@ -309,37 +368,4 @@ fn heading<E>(group: &Group<E>, shown: Option<usize>, theme: Theme) -> Line<'sta
 fn highlighted(line: Line<'static>, theme: Theme) -> Line<'static> {
     let texts = line.spans.into_iter().map(|span| Span::raw(span.content));
     Line::from_iter(texts).style(theme.selected())
-}
-
-fn pad_left(text: &str, columns: usize) -> String {
-    let fitted = fit(text, columns);
-    " ".repeat(columns.saturating_sub(width(&fitted))) + &fitted
-}
-
-/// As wide as the content, but together at most `room`. Titles give way first,
-/// then whichever column is the widest.
-fn widths(
-    columns: &[Column],
-    rows: impl Iterator<Item = Vec<Span<'static>>>,
-    room: usize,
-    gap: usize,
-) -> Vec<usize> {
-    let mut widths = vec![0; columns.len()];
-    for row in rows {
-        for (widest, cell) in widths.iter_mut().zip(row) {
-            *widest = width(&cell.content).min(room).max(*widest);
-        }
-    }
-    let used = widths.iter().filter(|width| **width > 0).count();
-    let room = room.saturating_sub(gap * used.saturating_sub(1));
-    while widths.iter().sum::<usize>() > room {
-        let title = (0..widths.len())
-            .find(|index| columns[*index] == Column::Title && widths[*index] > MIN_TITLE);
-        let widest = title.or_else(|| (0..widths.len()).max_by_key(|index| widths[*index]));
-        match widest {
-            Some(index) if widths[index] > 1 => widths[index] -= 1,
-            _ => break,
-        }
-    }
-    widths
 }

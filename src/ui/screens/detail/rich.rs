@@ -4,8 +4,8 @@
 use ratatui::style::Style;
 use ratatui::text::Span;
 
-use super::doc::{Doc, Join, MAX_PROSE, code, pieces};
-use super::flow::{Lead, flow};
+use super::doc::{Doc, Join, Link, MAX_PROSE, code, pieces};
+use super::flow::{Lead, Piece, flow};
 use super::table;
 use crate::domain::{Block, Span as Text};
 use crate::ui::text::{clean, fit};
@@ -83,28 +83,35 @@ fn draw_block(doc: &mut Doc, lead: &Lead, block: &Block) {
         }
         Block::Expand { title, blocks } => {
             let title = or(title, "More");
-            prose(doc, lead, &[(format!("▾ {title}"), theme.title())]);
+            prose(
+                doc,
+                lead,
+                &[Piece::new(format!("▾ {title}"), theme.title())],
+            );
             inside(doc, lead, Span::raw("  "), blocks);
         }
         Block::Panel { kind, blocks } => {
             let (name, style) = panel(kind, theme);
             let edge = Span::styled("┃ ", style.not_bold());
             let framed = lead.and(edge.clone(), edge.clone());
-            prose(doc, &framed, &[(name, style)]);
+            prose(doc, &framed, &[Piece::new(name, style)]);
             inside(doc, lead, edge, blocks);
         }
         Block::Rule => {
             let limit = doc.width.min(MAX_PROSE).saturating_sub(lead.width());
-            prose(doc, lead, &[("─".repeat(limit), theme.dim())]);
+            prose(doc, lead, &[Piece::new("─".repeat(limit), theme.dim())]);
         }
-        Block::Unknown(text) => prose(doc, lead, &[(text.clone(), Style::new())]),
-        Block::Label(text) => prose(doc, lead, &[(text.clone(), theme.dim())]),
+        Block::Unknown(text) => prose(doc, lead, &[Piece::new(text, Style::new())]),
+        Block::Label(text) => prose(doc, lead, &[Piece::new(text, theme.dim())]),
     }
 }
 
 /// Leaves out what would be an empty row.
-fn prose(doc: &mut Doc, lead: &Lead, text: &[(String, Style)]) {
-    if text.iter().any(|(text, _)| !clean(text).trim().is_empty()) {
+fn prose(doc: &mut Doc, lead: &Lead, text: &[Piece]) {
+    if text
+        .iter()
+        .any(|piece| !clean(&piece.text).trim().is_empty())
+    {
         flow(doc, lead, text, doc.width.min(MAX_PROSE));
     }
 }
@@ -162,7 +169,7 @@ fn draw_code(doc: &mut Doc, lead: &Lead, language: Option<&str>, text: &str) {
     let edge = doc.dim("│ ");
     let framed = again(lead).and(edge.clone(), edge);
     if let Some(language) = language {
-        prose(doc, &framed, &[(language.into(), doc.theme.dim())]);
+        prose(doc, &framed, &[Piece::new(language, doc.theme.dim())]);
     }
     let limit = doc.width.saturating_sub(framed.width()).max(1);
     let bytes = framed.others.iter().map(|span| span.content.len()).sum();
@@ -197,7 +204,7 @@ fn or<'a>(text: &'a str, other: &'a str) -> &'a str {
 
 /// The text with its styles. Marks around code and struck text and the address
 /// of a link are for terminals that show no such styles.
-fn styled(spans: &[Text], base: Style, theme: Theme) -> Vec<(String, Style)> {
+fn styled(spans: &[Text], base: Style, theme: Theme) -> Vec<Piece> {
     let mut all = Vec::new();
     for span in spans {
         let mut style = base;
@@ -215,11 +222,16 @@ fn styled(spans: &[Text], base: Style, theme: Theme) -> Vec<(String, Style)> {
             (true, true) => format!("~`{}`~", span.text),
             (false, false) => span.text.clone(),
         };
-        all.push((text, style));
+        let link = span.link.clone().map(Link::Web);
+        let piece = |text, style| Piece {
+            link: link.clone(),
+            ..Piece::new(text, style)
+        };
+        all.push(piece(text, style));
         let address = span.link.as_deref().map(clean);
         let is_shown = |address: &String| address.trim() != span.text.trim();
         if let Some(address) = address.filter(is_shown) {
-            all.push((format!(" ({address})"), theme.dim()));
+            all.push(piece(format!(" ({address})"), theme.dim()));
         }
     }
     all

@@ -13,7 +13,7 @@ expression: ui.text()
  As a payment operator I want failed webhooks retried so that customers don't
  miss events.
  ─ No browser could be started ────────────────────────────────────────────────
- Copy the address and open it yourself:
+ Copy the address and open it yourself. Hold Shift to select it:
 
  https://a-company-with-a-name-of-forty-letters-x.atlassian.net/browse/PAY-142
 

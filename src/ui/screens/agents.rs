@@ -15,9 +15,10 @@ use super::detail::pager::Pager;
 use super::detail::{Context, agent};
 use super::words::{NOTHING_MATCHES, TO_THE_LEFT, TO_THE_RIGHT, notice, session_mark, story_title};
 use super::{Screen, View};
-use crate::domain::{ItemRef, Session, Snapshot, Story};
+use crate::domain::{Action, ItemRef, Session, Snapshot, Story};
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
+use crate::ui::hits::{Pane as Scrolled, Spot, Target};
 use crate::ui::text::{clean, fit, width};
 use crate::ui::theme::Theme;
 
@@ -38,7 +39,8 @@ struct Agents {
     /// The session that the keys are for, and its place in case it ends.
     chosen: Option<Uuid>,
     index: usize,
-    pagers: HashMap<Uuid, Pager>,
+    /// Drawing adds one for each pane, so that the wheel knows what is visible.
+    pagers: RefCell<HashMap<Uuid, Pager>>,
     filter: String,
     notice: Option<String>,
     /// The columns for text in a pane and the theme, as drawn last.
@@ -126,9 +128,15 @@ impl Agents {
             ..area
         };
         let doc = self.doc(session, context.width, context.theme);
-        let new = Pager::default();
-        let pager = self.pagers.get(&session.id).unwrap_or(&new);
-        pager.draw(frame, output, &doc, (pane.is_chosen, &[]));
+        let hits = pane.view.hits;
+        hits.add(area, Target::Pane(Scrolled::Session(session.id)));
+        hits.add(area, Target::Spot(Spot::Session(session.id)));
+        let mut pagers = self.pagers.borrow_mut();
+        let pager = pagers.entry(session.id).or_default();
+        let visible = pager.draw(frame, output, &doc, (pane.is_chosen, &[]));
+        Pager::place(hits, output, &doc, visible, |row, _| {
+            Target::Spot(Spot::Output(session.id, row))
+        });
     }
 
     fn draw_footer(&self, frame: &mut Frame, area: Rect, theme: Theme, place: &str) {
@@ -237,13 +245,17 @@ impl Screen for Agents {
         self.chosen = Some(session.id);
         self.index = chosen;
         let is_there = |id: &Uuid| snapshot.sessions.iter().any(|x| x.id == *id);
-        self.pagers.retain(|id, _| is_there(id));
+        self.pagers.get_mut().retain(|id, _| is_there(id));
         self.prepared.get_mut().retain(|id, _| is_there(id));
         let (width, theme) = self.drawn.get();
         let doc = self.doc(session, width, theme);
-        let pager = self.pagers.entry(session.id).or_default();
+        let pager = self.pagers.get_mut().entry(session.id).or_default();
         pager.on_cmd(cmd, &doc);
         Vec::new()
+    }
+
+    fn plan(&self, _: Cmd, _: &Snapshot) -> Option<Action> {
+        None
     }
 
     fn available(&self, snapshot: &Snapshot) -> Vec<Cmd> {
@@ -257,6 +269,44 @@ impl Screen for Agents {
         .into_iter()
         .filter_map(|(cmd, works)| works.then_some(cmd))
         .collect()
+    }
+
+    fn select(&mut self, spot: &Spot, snapshot: &Snapshot) -> bool {
+        let (Spot::Session(id) | Spot::Output(id, _)) = spot else {
+            return false;
+        };
+        let (sessions, _) = self.sessions(snapshot);
+        let Some(index) = sessions.iter().position(|session| session.id == *id) else {
+            return false;
+        };
+        if let Spot::Output(_, row) = spot {
+            let (width, theme) = self.drawn.get();
+            let doc = self.doc(sessions[index], width, theme);
+            let Some(row) = doc.find(row) else {
+                return false;
+            };
+            self.pagers
+                .get_mut()
+                .entry(*id)
+                .or_default()
+                .go_to(&doc, row);
+        }
+        self.chosen = Some(*id);
+        self.index = index;
+        true
+    }
+
+    fn wheel(&mut self, pane: &Scrolled, lines: isize, snapshot: &Snapshot) {
+        let Scrolled::Session(id) = pane else {
+            return;
+        };
+        let (sessions, _) = self.sessions(snapshot);
+        if let Some(session) = sessions.iter().find(|session| session.id == *id) {
+            let (width, theme) = self.drawn.get();
+            let doc = self.doc(session, width, theme);
+            let pager = self.pagers.get_mut().entry(*id).or_default();
+            pager.wheel(&doc, lines);
+        }
     }
 
     fn set_filter(&mut self, filter: &str) {

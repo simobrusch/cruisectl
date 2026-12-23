@@ -5,6 +5,7 @@ pub mod app;
 mod browser;
 pub mod client;
 pub mod command;
+pub mod hits;
 pub mod key;
 pub mod keymap;
 pub mod layout;

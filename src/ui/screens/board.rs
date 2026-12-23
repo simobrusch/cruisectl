@@ -20,6 +20,7 @@ use super::{Screen, View};
 use crate::domain::{Action, ItemRef, Right, Snapshot};
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
+use crate::ui::hits::{Pane, Spot};
 use crate::ui::text::{clean, fit};
 use columns::Board;
 use cursor::Cursor;
@@ -58,6 +59,10 @@ impl Screen for BoardScreen {
             facts: Facts::new(view.snapshot, view.work),
         };
         painter.draw(frame, area);
+        let cursor = match self.scroll.take_dragged() {
+            Some(row) => cursor.in_row(&board, row),
+            None => cursor,
+        };
         self.cursor.replace(cursor);
     }
 
@@ -65,12 +70,7 @@ impl Screen for BoardScreen {
         let board = Board::new(snapshot, &self.filter);
         let cursor = self.cursor.borrow().settled(&board);
         let refused = refused(snapshot, &cursor);
-        let action = match cmd {
-            _ if refused.is_some() => None,
-            Cmd::CardLeft => move_card(&board, &cursor, board.before(cursor.column)),
-            Cmd::CardRight => move_card(&board, &cursor, board.after(cursor.column)),
-            _ => None,
-        };
+        let action = self.plan(cmd, snapshot);
         if action.is_some() {
             self.unfiltered = None;
         }
@@ -101,25 +101,57 @@ impl Screen for BoardScreen {
         action.map(Effect::act).into_iter().collect()
     }
 
-    fn available(&self, snapshot: &Snapshot) -> Vec<Cmd> {
+    fn plan(&self, cmd: Cmd, snapshot: &Snapshot) -> Option<Action> {
         let board = Board::new(snapshot, &self.filter);
         let cursor = self.cursor.borrow().settled(&board);
-        let can_move = cursor.story.is_some() && refused(snapshot, &cursor).is_none();
+        let to = match cmd {
+            _ if cursor.story.is_none() || refused(snapshot, &cursor).is_some() => None,
+            Cmd::CardLeft => board.before(cursor.column),
+            Cmd::CardRight => board.after(cursor.column),
+            _ => None,
+        };
+        move_card(&board, &cursor, to)
+    }
+
+    fn available(&self, snapshot: &Snapshot) -> Vec<Cmd> {
+        let plans = |cmd| self.plan(cmd, snapshot).is_some();
         [
-            (
-                Cmd::CardRight,
-                can_move && board.after(cursor.column).is_some(),
-            ),
+            (Cmd::CardRight, plans(Cmd::CardRight)),
             (Cmd::Filter, true),
-            (
-                Cmd::CardLeft,
-                can_move && board.before(cursor.column).is_some(),
-            ),
+            (Cmd::CardLeft, plans(Cmd::CardLeft)),
             (Cmd::Back, !self.filter.is_empty()),
         ]
         .into_iter()
         .filter_map(|(cmd, works)| works.then_some(cmd))
         .collect()
+    }
+
+    fn select(&mut self, spot: &Spot, snapshot: &Snapshot) -> bool {
+        let board = Board::new(snapshot, &self.filter);
+        let cursor = self.cursor.borrow().settled(&board);
+        let selected = match spot {
+            Spot::Item(ItemRef::Story(key)) => cursor.on(&board, key),
+            Spot::Column(id) => board.find(id).map(|index| cursor.in_column(&board, index)),
+            _ => None,
+        };
+        let Some(selected) = selected else {
+            return false;
+        };
+        self.cursor.replace(selected);
+        self.unfiltered = None;
+        true
+    }
+
+    /// Cards have several lines, so it goes by one card.
+    fn wheel(&mut self, pane: &Pane, lines: isize, snapshot: &Snapshot) {
+        let board = Board::new(snapshot, &self.filter);
+        let cursor = self.cursor.borrow().settled(&board);
+        if let Pane::Column(id) = pane
+            && let Some(index) = board.find(id)
+        {
+            self.scroll
+                .turn_wheel(index, lines.signum(), index == cursor.column);
+        }
     }
 
     /// Finds the first match on the way, and returns to the card from before

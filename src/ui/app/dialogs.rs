@@ -8,10 +8,12 @@ use ratatui::layout::Rect;
 use super::address::Address;
 use super::choices::{Choices, Reaction};
 use super::keys::is_plain;
+use super::menu::{Menu, Picked};
 use super::questions::{Answer, Question};
 use super::{App, Effect};
 use crate::domain::Action;
 use crate::protocol::{ActionOutcome, ToEngine};
+use crate::ui::hits::Hits;
 use crate::ui::theme::Theme;
 
 const UNCHANGED: &str = "Nothing was changed.";
@@ -31,6 +33,8 @@ pub(super) enum Dialog {
     Choices(Choices),
     /// Only to be read.
     Address(Address),
+    /// What can be done with an item.
+    Menu(Menu),
 }
 
 /// An action that the engine has not answered yet.
@@ -73,18 +77,30 @@ impl Dialog {
         theme: Theme,
         now: Timestamp,
         waiting: usize,
+        hits: &Hits,
     ) {
         match self {
-            Self::Question(question) => question.draw(frame, body, theme, now, waiting),
-            Self::Choices(choices) => choices.draw(frame, body, theme, now, waiting),
-            Self::Address(address) => address.draw(frame, body, theme, waiting),
+            Self::Question(question) => question.draw(frame, body, theme, now, waiting, hits),
+            Self::Choices(choices) => choices.draw(frame, body, theme, now, waiting, hits),
+            Self::Address(address) => address.draw(frame, body, theme, now, waiting, hits),
+            Self::Menu(menu) => menu.draw(frame, body, theme, now, hits),
+        }
+    }
+
+    /// Whether it was there long enough for a click to be meant for it.
+    pub fn takes_answers(&self, now: Timestamp) -> bool {
+        match self {
+            Self::Question(question) => question.takes_answers(now),
+            Self::Choices(choices) => choices.takes_answers(now),
+            Self::Address(address) => address.takes_answers(now),
+            Self::Menu(menu) => menu.takes_answers(now),
         }
     }
 
     pub fn is_about_story(&self) -> bool {
         match self {
             Self::Question(question) => matches!(question.yes, Answer::Act(..)),
-            Self::Choices(_) | Self::Address(_) => true,
+            Self::Choices(_) | Self::Address(_) | Self::Menu(_) => true,
         }
     }
 
@@ -93,7 +109,7 @@ impl Dialog {
         match self {
             Self::Question(question) => Self::Question(question.again()),
             Self::Choices(choices) => Self::Choices(choices.again()),
-            address @ Self::Address(_) => address,
+            other @ (Self::Address(_) | Self::Menu(_)) => other,
         }
     }
 }
@@ -157,6 +173,17 @@ impl App {
                 }
                 Vec::new()
             }
+            Some(Dialog::Menu(menu)) => match menu.on_key(event, now) {
+                Picked::Nothing => Vec::new(),
+                Picked::Closed => {
+                    self.dialogs.pop_front();
+                    Vec::new()
+                }
+                Picked::Target(target, subject) => {
+                    self.dialogs.pop_front();
+                    self.on_chosen(target, &subject)
+                }
+            },
             None => Vec::new(),
         }
     }
@@ -217,11 +244,22 @@ impl App {
     fn settle(&mut self, answer: Answer) -> Vec<Effect> {
         match answer {
             Answer::Act(id, action) => self.act_again(id, action, true),
-            Answer::Shutdown => {
+            // By now it would stop more than the user has read.
+            Answer::Shutdown(named) if self.agents_to_lose() > named => {
+                self.dialogs.pop_front();
+                self.ask_for_shutdown();
+                Vec::new()
+            }
+            Answer::Restart(named) if self.agents_to_lose() > named => {
+                self.dialogs.pop_front();
+                self.ask_for_restart(self.agents_to_lose());
+                Vec::new()
+            }
+            Answer::Shutdown(_) => {
                 self.dialogs.pop_front();
                 vec![Effect::Send(ToEngine::Shutdown)]
             }
-            Answer::Restart => self.restart_engine(),
+            Answer::Restart(_) => self.restart_engine(),
         }
     }
 

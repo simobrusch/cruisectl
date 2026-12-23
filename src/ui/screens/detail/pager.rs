@@ -9,6 +9,7 @@ use ratatui::text::Line;
 use super::doc::Doc;
 use super::search::Match;
 use crate::ui::Cmd;
+use crate::ui::hits::{Hits, RowId, Target};
 
 const CURSOR: &str = "▌";
 
@@ -76,6 +77,57 @@ impl Pager {
             Cmd::Bottom if doc.follows => self.place = None,
             Cmd::Bottom => self.set(doc, last, last),
             _ => {}
+        }
+    }
+
+    /// Puts the cursor on a visible row without moving the text.
+    pub fn go_to(&mut self, doc: &Doc, index: usize) {
+        let top = self.index(doc).saturating_sub(self.row.get());
+        if doc.follows && index + 1 == doc.rows.len() {
+            self.place = None;
+        } else {
+            self.set(doc, index, index.saturating_sub(top));
+        }
+    }
+
+    /// Scrolls so many lines down, or up if negative. The cursor comes along
+    /// only if it would leave the view.
+    pub fn wheel(&mut self, doc: &Doc, lines: isize) {
+        let height = self.height.get();
+        let (index, end) = (self.index(doc), doc.rows.len().saturating_sub(height));
+        let top = index.saturating_sub(self.row.get()).min(end);
+        let target = top.saturating_add_signed(lines).min(end);
+        if doc.follows && target == end && lines > 0 {
+            self.place = None;
+        } else if target != top {
+            let last = target + height.saturating_sub(1);
+            let index = index.clamp(target, last);
+            self.set(doc, index, index - target);
+        }
+    }
+
+    /// Makes visible rows and their links clickable. The area is that of
+    /// [`draw`](Self::draw); `target` gets the row and the number of a link.
+    pub fn place(
+        hits: &Hits,
+        area: Rect,
+        doc: &Doc,
+        (top, bottom): (usize, usize),
+        target: impl Fn(RowId, Option<usize>) -> Target,
+    ) {
+        for (index, place) in (top..bottom).zip(area.rows()) {
+            let (Some(id), Some(row)) = (doc.row_id(index), doc.rows.get(index)) else {
+                continue;
+            };
+            hits.add(place, target(id.clone(), None));
+            for (number, (columns, _)) in row.links.iter().enumerate() {
+                // The cursor has the first column.
+                let parts = [
+                    (columns.start + 1, None),
+                    (columns.len(), Some(target(id.clone(), Some(number)))),
+                ];
+                hits.add_row(place, parts);
+            }
         }
     }
 

@@ -35,6 +35,7 @@ pub(super) fn start(context: &mut Context, demo: bool) -> Result<(), String> {
     let app = App::new(settings.keymap)
         .for_demo(demo)
         .with_site(settings.site)
+        .with_mouse(settings.config.mouse)
         .with_warnings(settings.config.warnings);
     leave_signals_to_ui();
     let result = terminal::run(app, sender, &inputs, |effect| link.on_effect(effect));

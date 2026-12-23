@@ -52,7 +52,7 @@ impl Checker<'_> {
             reviewer,
             branch: branch.unwrap_or_else(|| DEFAULT_BRANCH.to_string()),
             test: self.text(table, "test").map(|(test, _)| test),
-            ask_before_push: self.flag(table, "ask_before_push"),
+            ask_before_push: self.flag(table, "ask_before_push", false),
             templates: self.templates(table),
             agents,
             path: path?,
@@ -130,16 +130,16 @@ impl Checker<'_> {
         Some(name)
     }
 
-    fn flag(&mut self, table: &DeTable<'_>, key: &str) -> bool {
+    pub(super) fn flag(&mut self, table: &DeTable<'_>, key: &str, default: bool) -> bool {
         let Some(value) = table.get(key) else {
-            return false;
+            return default;
         };
         value.get_ref().as_bool().unwrap_or_else(|| {
             self.report(
                 value.span().start,
                 format!("\"{key}\" must be true or false."),
             );
-            false
+            default
         })
     }
 }

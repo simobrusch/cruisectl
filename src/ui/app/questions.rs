@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 
+use crossterm::event::KeyCode;
 use jiff::Timestamp;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -10,10 +11,11 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Padding, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
-use super::dialogs::STILL_FIRST;
-use super::frame::{Hint, draw_hint};
+use super::dialogs::{SKIP, STILL_FIRST};
+use super::hints::{Hint, place};
 use super::shown::Shown;
 use crate::domain::Action;
+use crate::ui::hits::{Hits, Pane, Target};
 use crate::ui::text::{clean, wrap};
 use crate::ui::theme::Theme;
 
@@ -31,8 +33,9 @@ pub(super) const AROUND: u16 = 4;
 pub(super) enum Answer {
     /// Send this action again, confirmed.
     Act(u64, Action),
-    Shutdown,
-    Restart,
+    /// This many working agents stop with the engine, as the question says.
+    Shutdown(usize),
+    Restart(usize),
 }
 
 #[derive(Debug)]
@@ -82,7 +85,7 @@ impl Question {
     pub fn shutdown(busy: usize) -> Self {
         let mut paragraphs = will_stop(busy);
         paragraphs.push("Stop the engine?".into());
-        Self::new(paragraphs, Answer::Shutdown)
+        Self::new(paragraphs, Answer::Shutdown(busy))
     }
 
     /// For an engine of another version, or with another protocol.
@@ -99,7 +102,7 @@ impl Question {
         paragraphs.push("Restart it?".into());
         Self {
             after_no: Some("Kept the engine. To restart it later, stop it with :shutdown."),
-            ..Self::new(paragraphs, Answer::Restart)
+            ..Self::new(paragraphs, Answer::Restart(busy))
         }
     }
 
@@ -150,6 +153,7 @@ impl Question {
         theme: Theme,
         now: Timestamp,
         waiting: usize,
+        hits: &Hits,
     ) {
         self.shown.note(now);
         let rows = self.rows();
@@ -165,13 +169,19 @@ impl Question {
         let shown = rows.into_iter().skip(offset).take(visible);
         let mut lines: Vec<Line> = shown.map(Line::raw).collect();
         lines.push(Line::default());
-        lines.push(self.answers(theme, last > 0));
+        let answers = self.answers(last > 0);
+        lines.push(answers.iter().flat_map(|hint| hint.draw(theme)).collect());
+        let row = lines.len() - 1;
 
         let title = match waiting {
             0 => "Please confirm".to_string(),
             more => format!("Please confirm ({more} more)"),
         };
-        draw_box(frame, body, theme, &title, "", lines);
+        let inside = draw_box(frame, body, theme, &title, "", lines);
+        hits.add(inside, Target::Pane(Pane::Dialog));
+        if let Some(row) = inside.rows().nth(row) {
+            place(hits, row, &answers);
+        }
     }
 
     /// The text in rows that fit into the box, with its blank lines.
@@ -188,17 +198,20 @@ impl Question {
     }
 
     /// The keys that work now.
-    fn answers(&self, theme: Theme, scrolls: bool) -> Line<'static> {
+    fn answers(&self, scrolls: bool) -> Vec<Hint> {
         let hints = [
-            (self.was_read(), "y", "Yes"),
-            (true, "n", "No"),
-            (self.undo().is_some(), "u", "Skip"),
-            (scrolls, "j", "Read on"),
-            (scrolls, "k", "Back up"),
+            (self.was_read(), 'y', "Yes"),
+            (true, 'n', "No"),
+            (self.undo().is_some(), SKIP, "Skip"),
+            (scrolls, 'j', "Read on"),
+            (scrolls, 'k', "Back up"),
         ];
         let shown = hints.into_iter().filter(|(works, ..)| *works);
-        let hint = |(_, key, what): (bool, &str, &'static str)| -> Hint { (key.into(), what) };
-        shown.flat_map(|h| draw_hint(&hint(h), theme)).collect()
+        let hint = |(_, key, what)| {
+            let target = Target::key(KeyCode::Char(key));
+            Hint::new(key, what, target)
+        };
+        shown.map(hint).collect()
     }
 }
 

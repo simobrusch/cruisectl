@@ -3,15 +3,17 @@
 use std::future::Future;
 use std::time::Duration;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use jiff::{SignedDuration, Timestamp};
 use cruisectl::demo;
 use cruisectl::domain::{Action, Snapshot, Status, StatusId, StoryKey};
 use cruisectl::ports::Ask;
 use cruisectl::protocol::{ActionOutcome, PROTOCOL, ToEngine, ToUi};
 use cruisectl::ui::app::{App, Effect};
+use cruisectl::ui::hits::{Pane, Spot};
 use cruisectl::ui::keymap::KeyMap;
 use cruisectl::ui::screens::{Page, Screen, View};
+use cruisectl::ui::text::width;
 use cruisectl::ui::{Cmd, ScreenId};
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
@@ -138,13 +140,19 @@ pub fn two_on_their_way() -> Ui {
 pub struct Ui {
     pub app: App,
     pub size: (u16, u16),
+    /// How often the mouse was used, so that every click has its own time.
+    clicks: u64,
 }
+
+pub const LEFT: MouseEventKind = MouseEventKind::Down(MouseButton::Left);
+pub const RIGHT: MouseEventKind = MouseEventKind::Down(MouseButton::Right);
 
 impl Ui {
     pub fn with(app: App) -> Self {
         Self {
             app,
             size: (80, 24),
+            clicks: 0,
         }
     }
 
@@ -205,6 +213,69 @@ impl Ui {
         self.app.on_key(event, now() + after)
     }
 
+    /// Uses the mouse this long after the first look, without looking again.
+    pub fn blind_mouse(
+        &mut self,
+        kind: MouseEventKind,
+        (column, row): (u16, u16),
+        milliseconds: u64,
+    ) -> Vec<Effect> {
+        let modifiers = KeyModifiers::NONE;
+        let event = MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers,
+        };
+        let after = Duration::from_millis(milliseconds);
+        self.app.on_mouse(event, now() + after)
+    }
+
+    /// Looks, and uses the mouse long after the last time.
+    pub fn mouse(&mut self, kind: MouseEventKind, place: (u16, u16)) -> Vec<Effect> {
+        self.buffer();
+        self.clicks += 1;
+        self.blind_mouse(kind, place, self.clicks * 1000)
+    }
+
+    /// Clicks on the first place with this text.
+    pub fn click(&mut self, text: &str) -> Vec<Effect> {
+        self.mouse(LEFT, self.place_of(text))
+    }
+
+    /// Two clicks on the same place, 100 ms apart.
+    pub fn double_click(&mut self, text: &str) -> Vec<Effect> {
+        let place = self.place_of(text);
+        let mut effects = self.mouse(LEFT, place);
+        self.buffer();
+        effects.extend(self.blind_mouse(LEFT, place, self.clicks * 1000 + 100));
+        effects
+    }
+
+    pub fn right_click(&mut self, text: &str) -> Vec<Effect> {
+        self.mouse(RIGHT, self.place_of(text))
+    }
+
+    /// Where the text starts on the screen.
+    pub fn place_of(&self, text: &str) -> (u16, u16) {
+        self.places_of(text)
+            .first()
+            .copied()
+            .unwrap_or_else(|| panic!("no {text:?} in\n{}", self.text()))
+    }
+
+    /// Every place where the text starts, from the top.
+    pub fn places_of(&self, text: &str) -> Vec<(u16, u16)> {
+        let buffer = self.buffer();
+        let rows = 0..buffer.area.height;
+        rows.flat_map(|y| {
+            let (row, columns) = row_with_columns(&buffer, y);
+            let starts = row.match_indices(text).map(|(at, _)| (columns[at], y));
+            starts.collect::<Vec<_>>()
+        })
+        .collect()
+    }
+
     pub fn ctrl(&mut self, c: char) -> Vec<Effect> {
         self.buffer();
         let event = KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
@@ -252,6 +323,19 @@ impl Ui {
     }
 }
 
+/// The text of a row, and the column of each of its bytes. A wide character
+/// takes two columns, but is there only once.
+fn row_with_columns(buffer: &Buffer, y: u16) -> (String, Vec<u16>) {
+    let (mut text, mut columns, mut x) = (String::new(), Vec::new(), 0);
+    while x < buffer.area.width {
+        let symbol = buffer[(x, y)].symbol();
+        text.push_str(symbol);
+        columns.resize(text.len(), x);
+        x += u16::try_from(width(symbol)).expect("narrow").max(1);
+    }
+    (text, columns)
+}
+
 pub fn lines(buffer: &Buffer) -> Vec<String> {
     let area = buffer.area;
     let line = |y| {
@@ -294,6 +378,16 @@ impl Screen for Probe {
         Vec::new()
     }
 
+    fn plan(&self, cmd: Cmd, _: &Snapshot) -> Option<Action> {
+        (cmd == Cmd::CardRight).then(|| move_story("PAY-129"))
+    }
+
+    fn select(&mut self, _: &Spot, _: &Snapshot) -> bool {
+        false
+    }
+
+    fn wheel(&mut self, _: &Pane, _: isize, _: &Snapshot) {}
+
     fn available(&self, _: &Snapshot) -> Vec<Cmd> {
         self.available.clone()
     }
@@ -318,4 +412,18 @@ pub fn probe_pages() -> Vec<Page> {
         Page::new(ScreenId::Work, "My work", probe(&[Cmd::StartAgent])),
         Page::new(ScreenId::Board, "Board", probe(&[Cmd::CardRight])),
     ]
+}
+
+/// With more stories than fit into a window.
+pub fn long() -> Snapshot {
+    let mut data = snapshot();
+    let first = data.stories.iter().find(|s| s.key.0 == "PAY-155").cloned();
+    let first = first.expect("a story");
+    data.stories
+        .extend((1..=30).map(|n| cruisectl::domain::Story {
+            key: StoryKey(format!("PAY-9{n:02}")),
+            rank: 1000 + n,
+            ..first.clone()
+        }));
+    data
 }

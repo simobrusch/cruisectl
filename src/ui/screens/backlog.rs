@@ -1,22 +1,21 @@
 //! Sprints and backlog in rank order, or the whole board if it has no sprints.
 
+mod rows;
+
 use std::cell::RefCell;
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::text::Span;
 
-use super::list::{Entry, ListState};
-use super::table::{Column, Group, Table};
-use super::words::{before_jira, count, denied, not_connected, notice, story_key, story_title};
+use super::list::ListState;
+use super::table::{Column, Table};
+use super::words::{before_jira, denied, not_connected, notice};
 use super::{Screen, View};
-use crate::domain::{
-    Action, BoardKind, ItemRef, Readiness, Right, Snapshot, Sprint, Story, StoryKey, is_unstarted,
-};
+use crate::domain::{Action, ItemRef, Right, Snapshot, Sprint, StoryKey};
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
-use crate::ui::text::clean;
-use crate::ui::theme::Theme;
+use crate::ui::hits::{Pane, Spot};
+use rows::{cells, groups, section_of};
 
 const COLUMNS: [Column; 5] = [
     Column::Left,
@@ -63,32 +62,6 @@ impl Sent {
     }
 }
 
-struct Row<'a> {
-    story: &'a Story,
-    /// The key with a mark while a change is on its way.
-    key: String,
-    /// The readiness of an unstarted story, otherwise its column.
-    state: String,
-}
-
-impl Entry for Row<'_> {
-    type Id = StoryKey;
-
-    fn id(&self) -> StoryKey {
-        self.story.key.clone()
-    }
-
-    fn texts(&self) -> Vec<&str> {
-        let person = self.story.assignee.as_ref().map(|p| p.name.as_str());
-        let texts = [&self.key, &self.story.title, &self.state];
-        texts
-            .map(String::as_str)
-            .into_iter()
-            .chain(person)
-            .collect()
-    }
-}
-
 impl Screen for Backlog {
     fn draw(&self, frame: &mut Frame, area: Rect, view: &View) {
         let s = view.snapshot;
@@ -102,7 +75,7 @@ impl Screen for Backlog {
             empty: Some(&empty),
             wraps: false,
         };
-        table.draw(frame, area, view.theme, |row| cells(row, view.theme));
+        table.draw(frame, area, view, |row| cells(row, view.theme));
     }
 
     fn forget_items(&mut self) {
@@ -124,56 +97,52 @@ impl Screen for Backlog {
         if is_done {
             return Vec::new();
         }
-        let has_target = match cmd {
-            Cmd::ToggleSprint => self.has_target(),
-            Cmd::Select | Cmd::RankDown | Cmd::RankUp => self.list.current().is_some(),
-            _ => true,
-        };
-        if !has_target {
-            self.notice = Some("There is no story here.".into());
-            return Vec::new();
+        let action = self.plan(cmd, snapshot);
+        match &action {
+            Some(action) if cmd == Cmd::ToggleSprint => {
+                *self.sent.get_mut() = self.sent(action, snapshot);
+            }
+            Some(_) => {}
+            None => self.notice = self.why_not(cmd, snapshot),
         }
-        let refused = self.refused(cmd, snapshot);
-        let action = match cmd {
-            _ if refused.is_some() => {
-                self.notice = refused;
-                None
-            }
-            Cmd::Select => None,
-            Cmd::RankDown => self.rank_down(snapshot).or_else(|| {
-                self.notice = Some("Already last.".into());
-                None
-            }),
-            Cmd::RankUp => self.rank_up(snapshot).or_else(|| {
-                self.notice = Some("Already first.".into());
-                None
-            }),
-            Cmd::ToggleSprint => self.toggle_sprint(snapshot),
-            _ => {
-                self.notice = notice(cmd, self.list.is_filtered());
-                None
-            }
-        };
         action.map(Effect::act).into_iter().collect()
+    }
+
+    fn plan(&self, cmd: Cmd, snapshot: &Snapshot) -> Option<Action> {
+        self.update(snapshot);
+        if self.refused(cmd, snapshot).is_some() {
+            return None;
+        }
+        match cmd {
+            Cmd::RankDown => self.rank_down(snapshot),
+            Cmd::RankUp => self.rank_up(snapshot),
+            Cmd::ToggleSprint => self.toggle_sprint(snapshot),
+            _ => None,
+        }
+    }
+
+    fn selected(&self, snapshot: &Snapshot) -> Vec<StoryKey> {
+        self.update(snapshot);
+        self.list.selected()
     }
 
     fn available(&self, snapshot: &Snapshot) -> Vec<Cmd> {
         self.update(snapshot);
         let has_story = self.list.current().is_some();
-        let own = [
-            (
-                Cmd::ToggleSprint,
-                self.has_target() && active_sprint(snapshot).is_some(),
-            ),
-            (Cmd::RankDown, self.rank_down(snapshot).is_some()),
-            (Cmd::RankUp, self.rank_up(snapshot).is_some()),
-            // Only sprints take several at once.
-            (Cmd::Select, has_story && snapshot.board.has_sprints()),
-        ];
-        let own = own
-            .into_iter()
-            .filter(|(cmd, works)| *works && self.refused(*cmd, snapshot).is_none());
-        own.map(|(cmd, _)| cmd).chain(self.list.hints()).collect()
+        let changes = [Cmd::ToggleSprint, Cmd::RankDown, Cmd::RankUp].into_iter();
+        let changes = changes.filter(|cmd| self.plan(*cmd, snapshot).is_some());
+        // Only sprints take several at once.
+        let select = (has_story && snapshot.board.has_sprints()).then_some(Cmd::Select);
+        changes.chain(select).chain(self.list.hints()).collect()
+    }
+
+    fn select(&mut self, spot: &Spot, snapshot: &Snapshot) -> bool {
+        self.update(snapshot);
+        matches!(spot, Spot::Item(ItemRef::Story(key)) if self.list.go_to(key))
+    }
+
+    fn wheel(&mut self, _: &Pane, lines: isize, _: &Snapshot) {
+        self.list.turn_wheel(lines);
     }
 
     fn set_filter(&mut self, filter: &str) {
@@ -260,151 +229,49 @@ impl Backlog {
 
     /// Puts the selected stories into the active sprint, or takes them out if
     /// all of them are in it.
-    fn toggle_sprint(&mut self, s: &Snapshot) -> Option<Action> {
-        let has_selection = !self.list.selected().is_empty();
+    fn toggle_sprint(&self, s: &Snapshot) -> Option<Action> {
         let keys = self.targets();
-        let Some(active) = active_sprint(s) else {
-            let has_sprints = s.board.has_sprints();
-            let why = if has_sprints {
-                NO_SPRINT
-            } else {
-                HAS_NO_SPRINTS
-            };
-            self.notice = Some(why.into());
-            return None;
-        };
+        let active = active_sprint(s).filter(|_| !keys.is_empty())?;
         let mut stories = s.stories.iter().filter(|x| keys.contains(&x.key));
         let all_in = stories.all(|story| story.sprint == Some(active.id));
         let sprint = (!all_in).then_some(active.id);
-        *self.sent.get_mut() = has_selection.then(|| Sent {
-            keys: keys.clone(),
-            sprint,
-            were_pending: s.pending.clone(),
-        });
         Some(Action::SetSprint { keys, sprint })
+    }
+
+    /// What to wait for after this action, if it is for the selection.
+    fn sent(&self, action: &Action, s: &Snapshot) -> Option<Sent> {
+        let Action::SetSprint { keys, sprint } = action else {
+            return None;
+        };
+        (!self.list.selected().is_empty()).then(|| Sent {
+            keys: keys.clone(),
+            sprint: *sprint,
+            were_pending: s.pending.clone(),
+        })
+    }
+
+    /// What to say about a command that sends nothing.
+    fn why_not(&self, cmd: Cmd, s: &Snapshot) -> Option<String> {
+        let has_target = match cmd {
+            Cmd::ToggleSprint => self.has_target(),
+            Cmd::Select | Cmd::RankDown | Cmd::RankUp => self.list.current().is_some(),
+            _ => true,
+        };
+        if !has_target {
+            return Some("There is no story here.".into());
+        }
+        let text = match cmd {
+            Cmd::Select => return None,
+            Cmd::RankDown => "Already last.",
+            Cmd::RankUp => "Already first.",
+            Cmd::ToggleSprint if s.board.has_sprints() => NO_SPRINT,
+            Cmd::ToggleSprint => HAS_NO_SPRINTS,
+            _ => return notice(cmd, self.list.is_filtered()),
+        };
+        self.refused(cmd, s).or_else(|| Some(text.into()))
     }
 }
 
 fn active_sprint(s: &Snapshot) -> Option<&Sprint> {
     s.sprints.iter().find(|sprint| sprint.active)
-}
-
-/// The rows of the sprint or backlog that the story is in.
-fn section_of<'a>(s: &'a Snapshot, key: &StoryKey) -> Option<Vec<Row<'a>>> {
-    let story = s.stories.iter().find(|story| story.key == *key)?;
-    Some(rows(s, |other| other.sprint == story.sprint))
-}
-
-/// The active sprints, the future ones, and the stories without a sprint. No
-/// story is left out: those of a sprint that Jira did not name come last.
-fn groups(s: &Snapshot) -> Vec<Group<Row<'_>>> {
-    let (active, future): (Vec<_>, Vec<_>) = s.sprints.iter().partition(|sprint| sprint.active);
-    let sprints = active.into_iter().chain(future);
-    let sprints = sprints.map(|sprint| {
-        let rows = rows(s, |story| story.sprint == Some(sprint.id));
-        let active = if sprint.active { "active, " } else { "" };
-        Group {
-            name: clean(&sprint.name),
-            note: active.to_string() + &total(&rows),
-            entries: rows,
-            empty: "No stories in this sprint.",
-        }
-    });
-    let rest = rows(s, |story| story.sprint.is_none());
-    let name = match s.board {
-        BoardKind::Sprints => "Backlog",
-        BoardKind::Columns => "All stories",
-        BoardKind::ColumnsAndBacklog => "Board and backlog",
-    };
-    let backlog = Group {
-        name: name.into(),
-        note: total(&rest),
-        entries: rest,
-        empty: if s.board.has_sprints() {
-            "No stories in the backlog."
-        } else {
-            "No stories."
-        },
-    };
-    let is_known = |id| s.sprints.iter().any(|sprint| sprint.id == id);
-    let others = rows(s, |story| story.sprint.is_some_and(|id| !is_known(id)));
-    let others = (!others.is_empty()).then(|| Group {
-        name: "Other sprints".into(),
-        note: total(&others),
-        entries: others,
-        empty: "",
-    });
-    sprints.chain([backlog]).chain(others).collect()
-}
-
-fn rows(s: &Snapshot, belongs: impl Fn(&Story) -> bool) -> Vec<Row<'_>> {
-    let stories = s.stories.iter().filter(|story| belongs(story));
-    let mut stories: Vec<&Story> = stories.collect();
-    stories.sort_by_key(|story| (story.sprint, story.rank, &story.key));
-    let row = |story| Row {
-        story,
-        key: story_key(&story.key, s),
-        state: state(s, story),
-    };
-    stories.into_iter().map(row).collect()
-}
-
-fn state(s: &Snapshot, story: &Story) -> String {
-    let is_unstarted = is_unstarted(s, story);
-    let text = match story.readiness {
-        Readiness::Ready if is_unstarted => "ready",
-        Readiness::Unclear(_) if is_unstarted => "unclear",
-        Readiness::TooBig(_) if is_unstarted => "too big",
-        _ => &story.status.name,
-    };
-    clean(text)
-}
-
-/// Such as `3 stories, 8 points, 1 without an estimate`. Sub-tasks are left out,
-/// because the story carries the estimate.
-fn total(rows: &[Row]) -> String {
-    let stories = rows.iter().map(|row| row.story);
-    let stories: Vec<&Story> = stories.filter(|x| x.sub_task_of.is_none()).collect();
-    let number_of = count(stories.len(), "story", "stories");
-    let points: f32 = stories.iter().filter_map(|story| story.points).sum();
-    #[expect(clippy::float_cmp, reason = "only exactly one is singular")]
-    let word = if points == 1.0 { "point" } else { "points" };
-    let total = format!("{number_of}, {} {word}", number(points));
-    let open = stories.iter().filter(|x| x.points.is_none()).count();
-    if open == 0 {
-        return total;
-    }
-    format!("{total}, {open} without an estimate")
-}
-
-/// Such as `3 pts`. The spaces keep the numbers below each other.
-fn points(story: &Story) -> String {
-    match story.points.map(number) {
-        Some(1.0) => "1 pt ".into(),
-        Some(points) => format!("{points} pts"),
-        None => "–    ".into(),
-    }
-}
-
-/// Without the small errors of adding fractions.
-fn number(points: f32) -> f32 {
-    (points * 100.0).round() / 100.0
-}
-
-fn cells(row: &Row, theme: Theme) -> Vec<Span<'static>> {
-    let story = row.story;
-    let person = story.assignee.as_ref().map(|p| clean(&p.name));
-    let state = match story.readiness {
-        Readiness::Unclear(_) | Readiness::TooBig(_) if row.state != clean(&story.status.name) => {
-            theme.warning()
-        }
-        _ => theme.dim(),
-    };
-    vec![
-        Span::raw(row.key.clone()),
-        Span::raw(story_title(story)),
-        Span::raw(person.unwrap_or_default()),
-        Span::styled(row.state.clone(), state),
-        Span::raw(points(story)),
-    ]
 }

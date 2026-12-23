@@ -14,7 +14,8 @@ use super::columns::{Board, Column};
 use super::cursor::Cursor;
 use super::facts::Facts;
 use super::window::window;
-use crate::domain::BoardKind;
+use crate::domain::{BoardKind, ItemRef, StoryKey};
+use crate::ui::hits::{Pane, Spot, Target};
 use crate::ui::screens::View;
 use crate::ui::text::{clean, fit, width};
 
@@ -37,11 +38,34 @@ pub(super) struct Scroll {
     first_cards: RefCell<Vec<usize>>,
     /// The number of visible cards in the column with the cursor.
     page: Cell<usize>,
+    /// Whether the wheel was turned over the column with the cursor, and the
+    /// row that the cursor went to so that it stays in view.
+    is_turned: Cell<bool>,
+    dragged: Cell<Option<usize>>,
 }
 
 impl Scroll {
     pub fn half_page(&self) -> usize {
         (self.page.get() / 2).max(1)
+    }
+
+    /// Scrolls by one card with the next frame.
+    pub fn turn_wheel(&self, column: usize, step: isize, has_cursor: bool) {
+        let first = self.first_card(column).saturating_add_signed(step);
+        self.set_first_card(column, first);
+        self.is_turned.set(self.is_turned.get() || has_cursor);
+    }
+
+    pub fn take_dragged(&self) -> Option<usize> {
+        self.dragged.take()
+    }
+
+    /// The row of the cursor among the visible ones.
+    fn drag(&self, row: usize, visible: &Range<usize>) -> usize {
+        let last = visible.end.saturating_sub(1).max(visible.start);
+        let dragged = row.clamp(visible.start, last);
+        self.dragged.set(Some(dragged));
+        dragged
     }
 
     fn first_card(&self, column: usize) -> usize {
@@ -96,6 +120,9 @@ impl Painter<'_> {
             .split(area);
         for (index, place) in visible.zip(places.iter()) {
             let mut place = *place;
+            self.view
+                .hits
+                .add(place, Target::Spot(Spot::Column(self.board.id(index))));
             self.heading(frame, &mut place, index);
             self.cards(frame, place, index);
         }
@@ -129,6 +156,14 @@ impl Painter<'_> {
         self.hidden_columns(frame, area, &visible);
 
         let (mut names, mut rule) = (Vec::new(), Vec::new());
+        let parts = visible.clone().flat_map(|index| {
+            let column = Target::Spot(Spot::Column(self.board.id(index)));
+            [(sizes[index], Some(column)), (NAME_GAP, None)]
+        });
+        let parts: Vec<_> = parts.collect();
+        for row in area.rows().take(2) {
+            self.view.hits.add_row(row, parts.clone());
+        }
         for index in visible {
             let [name, count] = labels[index].clone();
             let (name_style, symbol, line_style) = if index == self.cursor.column {
@@ -188,21 +223,34 @@ impl Painter<'_> {
         let line = take_top(area);
         if left > 0 {
             let text = format!("← {}", more(left));
+            let next = Spot::Column(self.board.id(visible.start - 1)).near();
+            let part = (width(&text), Some(Target::Spot(next)));
+            self.view.hits.add_row(line, [part]);
             frame.render_widget(styled(text, dim), line);
         }
         if right > 0 {
             let text = format!("{} →", more(right));
+            let next = Spot::Column(self.board.id(visible.end)).near();
+            let before = usize::from(line.width).saturating_sub(width(&text));
+            let part = (width(&text), Some(Target::Spot(next)));
+            self.view.hits.add_row(line, [(before, None), part]);
             frame.render_widget(styled(text, dim).right_aligned(), line);
         }
     }
 
     fn cards(&self, frame: &mut Frame, area: Rect, index: usize) {
         let column = &self.board.columns[index];
+        let id = self.board.id(index);
+        self.view
+            .hits
+            .add(area, Target::Pane(Pane::Column(id.clone())));
+        self.view.hits.add(area, Target::Spot(Spot::Column(id)));
         if column.total == 0 {
             let text = styled("No cards", self.view.theme.dim());
             frame.render_widget(text, area);
         }
-        let row = (index == self.cursor.column).then_some(self.cursor.row);
+        let mut row = (index == self.cursor.column).then_some(self.cursor.row);
+        let is_turned = row.is_some() && self.scroll.is_turned.take();
         let room = usize::from(area.width.saturating_sub(EDGE_WIDTH));
         let count = column.cards.len();
         // Only cards near the visible ones are made.
@@ -222,13 +270,24 @@ impl Painter<'_> {
             all
         } else {
             // The last row says how many are hidden.
-            window(count, size, CARD_GAP, height.saturating_sub(1), first, row)
+            let wanted = row.filter(|_| !is_turned);
+            window(
+                count,
+                size,
+                CARD_GAP,
+                height.saturating_sub(1),
+                first,
+                wanted,
+            )
         };
+        if let Some(row) = row.as_mut().filter(|_| is_turned) {
+            *row = self.scroll.drag(*row, &visible);
+        }
         self.scroll.set_first_card(index, visible.start);
         if row.is_some() {
             self.scroll.page.set(visible.len());
         }
-        self.hidden_cards(frame, area, &visible, count);
+        self.hidden_cards(frame, area, &visible, column);
         // A single card can be taller than the column.
         let has_count = visible.len() < count;
         let room = Rect {
@@ -240,6 +299,7 @@ impl Painter<'_> {
             let lines = card(index);
             let height = cells(lines.len());
             let place = Rect { y, height, ..area }.intersection(room);
+            self.view.hits.add(place, on_card(&column.cards[index].key));
             self.card(frame, place, lines, row == Some(index));
             y += height + cells(CARD_GAP);
         }
@@ -268,16 +328,36 @@ impl Painter<'_> {
         }
     }
 
-    fn hidden_cards(&self, frame: &mut Frame, area: Rect, visible: &Range<usize>, total: usize) {
-        let (above, below) = (visible.start, total - visible.end);
-        let above = (above > 0).then(|| format!("↑ {above} above"));
-        let below = (below > 0).then(|| format!("↓ {below} below"));
-        let texts: Vec<String> = above.into_iter().chain(below).collect();
-        if let (false, Some(row)) = (texts.is_empty(), area.rows().next_back()) {
-            let line = styled(texts.join("   "), self.view.theme.dim());
-            frame.render_widget(line, row);
+    /// Says how many there are, and leads to the nearest one of them.
+    fn hidden_cards(&self, frame: &mut Frame, area: Rect, visible: &Range<usize>, column: &Column) {
+        let (above, below) = (visible.start, column.cards.len() - visible.end);
+        let near = |index: usize| {
+            let story = ItemRef::Story(column.cards[index].key.clone());
+            Target::Spot(Spot::Item(story).near())
+        };
+        let Some(row) = area.rows().next_back() else {
+            return;
+        };
+        let (hits, dim) = (self.view.hits, self.view.theme.dim());
+        // Each has its own side, so that neither comes to lie under a pointer
+        // that was on the other one.
+        if below > 0 {
+            let text = format!("↓ {below} below");
+            let before = usize::from(row.width).saturating_sub(width(&text));
+            let part = (width(&text), Some(near(visible.end)));
+            hits.add_row(row, [(before, None), part]);
+            frame.render_widget(styled(text, dim).right_aligned(), row);
+        }
+        if above > 0 {
+            let text = format!("↑ {above} above");
+            hits.add_row(row, [(width(&text), Some(near(above - 1)))]);
+            frame.render_widget(styled(text, dim), row);
         }
     }
+}
+
+fn on_card(key: &StoryKey) -> Target {
+    Target::item(ItemRef::Story(key.clone()))
 }
 
 /// A line that styles only its text. `Line::styled` would style the whole area.

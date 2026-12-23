@@ -2,6 +2,7 @@
 
 use super::filter::Filter;
 use crate::domain::{Snapshot, StatusId, Story, StoryKey};
+use crate::ui::hits::ColumnId;
 
 /// For stories with a status that no column has.
 const OTHER: &str = "Other";
@@ -48,6 +49,20 @@ impl<'a> Board<'a> {
             columns.push(column(OTHER, None, stories));
         }
         Self { columns }
+    }
+
+    /// Names can repeat.
+    pub fn id(&self, index: usize) -> ColumnId {
+        let name = self.columns[index].name;
+        let before = self.columns[..index].iter();
+        let same = before.filter(|column| column.name == name).count();
+        ColumnId(name.into(), same)
+    }
+
+    pub fn find(&self, ColumnId(name, same): &ColumnId) -> Option<usize> {
+        let columns = self.columns.iter().enumerate();
+        let mut named = columns.filter(|(_, column)| column.name == name);
+        named.nth(*same).map(|(index, _)| index)
     }
 
     pub fn has_no_cards(&self) -> bool {

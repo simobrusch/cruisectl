@@ -4,6 +4,7 @@ use jiff::{SignedDuration, Timestamp};
 use cruisectl::domain::*;
 use cruisectl::protocol::ToUi;
 use cruisectl::ui::app::{App, Effect};
+use cruisectl::ui::hits::{Pane, Spot};
 use cruisectl::ui::keymap::KeyMap;
 use cruisectl::ui::screens::{Page, Screen, View};
 use cruisectl::ui::{Cmd, ScreenId};
@@ -105,6 +106,16 @@ impl Screen for List {
         }
         Vec::new()
     }
+
+    fn plan(&self, cmd: Cmd, _: &Snapshot) -> Option<Action> {
+        (cmd == Cmd::CardRight).then(|| move_story("PAY-129"))
+    }
+
+    fn select(&mut self, _: &Spot, _: &Snapshot) -> bool {
+        false
+    }
+
+    fn wheel(&mut self, _: &Pane, _: isize, _: &Snapshot) {}
 
     fn available(&self, _: &Snapshot) -> Vec<Cmd> {
         vec![Cmd::StartAgent]

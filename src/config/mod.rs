@@ -21,10 +21,12 @@ use crate::paths::with_profile;
 const CLOUD: &str = ".atlassian.net";
 pub const DEFAULT_BRANCH: &str = "{type}/{key}-{title}";
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub jira: Option<JiraConfig>,
     pub repos: Vec<RepoConfig>,
+    /// Whether cruisectl reacts to clicks.
+    pub mouse: bool,
     /// Keys the user changed, by action name.
     pub keys: BTreeMap<String, Vec<String>>,
     /// The line of each of these actions, to report mistakes in their keys.
@@ -75,6 +77,19 @@ pub struct ConfigProblem {
 impl fmt::Display for ConfigProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "line {}: {}", self.line, self.message)
+    }
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            jira: None,
+            repos: Vec::new(),
+            mouse: true,
+            keys: BTreeMap::new(),
+            key_lines: BTreeMap::new(),
+            warnings: Vec::new(),
+        }
     }
 }
 

@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::ops::Range;
 
 use crate::ui::Cmd;
+use crate::ui::hits::Spot;
 use crate::ui::text::clean;
 
 /// Something that a list shows in a row of its own.
@@ -11,6 +12,9 @@ pub trait Entry {
     type Id: Clone + PartialEq;
 
     fn id(&self) -> Self::Id;
+
+    /// What a click on its row selects.
+    fn spot(&self) -> Spot;
 
     /// What the filter looks through.
     fn texts(&self) -> Vec<&str>;
@@ -37,6 +41,11 @@ pub struct ListState<Id> {
     /// how many can be.
     inside: Cell<usize>,
     most_inside: Cell<usize>,
+    /// Whether the view stays where it is as long as the cursor is in it. The
+    /// keys end that.
+    is_held: Cell<bool>,
+    /// Lines that the wheel wants to scroll with the next frame.
+    wheel: Cell<isize>,
 }
 
 struct Place<Id> {
@@ -65,6 +74,8 @@ impl<Id: Clone + PartialEq> ListState<Id> {
             height: Cell::new(0),
             inside: Cell::new(0),
             most_inside: Cell::new(0),
+            is_held: Cell::new(false),
+            wheel: Cell::new(0),
         }
     }
 
@@ -132,6 +143,7 @@ impl<Id: Clone + PartialEq> ListState<Id> {
 
     /// Goes down, or up if `steps` is negative, and stops at the ends.
     pub fn move_by(&mut self, steps: isize) {
+        self.is_held.set(false);
         let place = self.place.get_mut();
         let last = place.shown.len().saturating_sub(1);
         if let Some(index) = place.index() {
@@ -142,6 +154,52 @@ impl<Id: Clone + PartialEq> ListState<Id> {
             place.cursor = place.shown.get(target).cloned();
             place.is_first = target == 0;
         }
+    }
+
+    /// Puts the cursor on an item without moving the view. `false` if the item
+    /// is not shown.
+    pub fn go_to(&self, id: &Id) -> bool {
+        let mut place = self.place.borrow_mut();
+        let Some(index) = place.shown.iter().position(|shown| shown == id) else {
+            return false;
+        };
+        if place.cursor.as_ref() != Some(id) {
+            self.inside.set(0);
+        }
+        place.cursor = Some(id.clone());
+        place.is_first = index == 0;
+        self.is_held.set(true);
+        true
+    }
+
+    /// Scrolls with the next frame, which knows how many lines there are. An
+    /// item too tall for the screen is scrolled to its end first.
+    pub fn turn_wheel(&mut self, lines: isize) {
+        let inside = self.inside.get().saturating_add_signed(lines);
+        let inside = inside.min(self.most_inside.get());
+        if inside == self.inside.get() {
+            self.wheel.set(self.wheel.get() + lines);
+        }
+        self.inside.set(inside);
+    }
+
+    /// The lines in view after the wheel, if it was used. From then on the view
+    /// is held.
+    pub fn take_wheel(&self, total: usize, height: usize) -> Option<Range<usize>> {
+        let lines = self.wheel.take();
+        if lines == 0 {
+            return None;
+        }
+        let last = total.saturating_sub(height);
+        let first = self.offset.get().saturating_add_signed(lines).min(last);
+        self.hold(first);
+        Some(first..first + height)
+    }
+
+    /// Keeps the view at this line as long as the cursor is in it.
+    pub fn hold(&self, first: usize) {
+        self.offset.set(first);
+        self.is_held.set(true);
     }
 
     pub fn top(&mut self) {
@@ -156,6 +214,7 @@ impl<Id: Clone + PartialEq> ListState<Id> {
     /// Goes half a page down, or up if `direction` is -1. An item too tall for
     /// the screen is scrolled to its end first.
     pub fn half_page(&mut self, direction: isize) {
+        self.is_held.set(false);
         let half = isize::try_from(self.height.get() / 2).unwrap_or(1).max(1);
         let steps = direction * half;
         let inside = self.inside.get();
@@ -261,6 +320,15 @@ impl<Id: Clone + PartialEq> ListState<Id> {
         total: usize,
         height: usize,
     ) -> usize {
+        let last = total.saturating_sub(height);
+        let held = self.offset.get().min(last);
+        if self.is_held.get() && held <= cursor.start && cursor.end <= held + height {
+            self.inside.set(0);
+            self.most_inside.set(0);
+            self.offset.set(held);
+            self.height.set(height);
+            return held;
+        }
         let sees_cursor = see.start + height > cursor.start;
         let start = if sees_cursor { see.start } else { cursor.start };
         let most_inside = cursor.end.saturating_sub(start + height);
@@ -273,7 +341,7 @@ impl<Id: Clone + PartialEq> ListState<Id> {
                 .max(see.end.saturating_sub(height))
                 .min(see.start)
                 .max(cursor.end.saturating_sub(height))
-                .min(total.saturating_sub(height))
+                .min(last)
         };
         self.inside.set(inside);
         self.most_inside.set(most_inside);

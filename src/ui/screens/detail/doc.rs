@@ -7,6 +7,8 @@ use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::shorten::{Long, fit_line, fit_with};
+use crate::domain::StoryKey;
+use crate::ui::hits::RowId;
 use crate::ui::text::{clean, pad, width, wrap};
 use crate::ui::theme::Theme;
 
@@ -30,6 +32,17 @@ pub enum Join {
     Direct,
 }
 
+/// Where a click on a text leads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Link {
+    /// An address from outside.
+    Web(String),
+    Story(StoryKey),
+}
+
+/// The columns of a row that are a link.
+pub type Links = Vec<(Range<usize>, Link)>;
+
 #[derive(Debug, Clone)]
 pub struct Row {
     pub line: Line<'static>,
@@ -42,6 +55,7 @@ pub struct Row {
     pub starts_change: bool,
     /// Which part of the text it belongs to.
     pub part: String,
+    pub links: Links,
 }
 
 /// A `…` stands for the hidden bytes of the whole text.
@@ -214,7 +228,34 @@ impl Doc {
             cut: None,
             starts_change: false,
             part: self.part.clone(),
+            links: Vec::new(),
         });
+    }
+
+    /// Makes parts of the last row links.
+    pub fn link(&mut self, links: Links) {
+        if let Some(row) = self.rows.last_mut() {
+            row.links = links;
+        }
+    }
+
+    /// Describes the row so that a click finds the same one in newer data.
+    pub fn row_id(&self, index: usize) -> Option<RowId> {
+        let row = self.rows.get(index)?;
+        let start = self.rows.iter().position(|other| other.part == row.part)?;
+        Some(RowId {
+            part: row.part.clone(),
+            offset: index.saturating_sub(start),
+            text: row.line.to_string(),
+        })
+    }
+
+    /// The row, if it still says the same at the same place.
+    pub fn find(&self, id: &RowId) -> Option<usize> {
+        let start = self.rows.iter().position(|row| row.part == id.part)?;
+        let index = start + id.offset;
+        let row = self.rows.get(index)?;
+        (row.part == id.part && row.line.to_string() == id.text).then_some(index)
     }
 }
 

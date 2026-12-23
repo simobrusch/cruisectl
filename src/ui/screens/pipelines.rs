@@ -17,9 +17,10 @@ use super::words::{
     story_key,
 };
 use super::{Screen, View};
-use crate::domain::{ItemRef, Pr, Run, RunIndex, RunState, Snapshot};
+use crate::domain::{Action, ItemRef, Pr, Run, RunIndex, RunState, Snapshot};
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
+use crate::ui::hits::{Pane, Spot, Target};
 use crate::ui::text::clean;
 
 /// From this window width on, the details are beside the list.
@@ -66,6 +67,10 @@ impl Entry for Row<'_> {
 
     fn id(&self) -> u64 {
         self.run.id
+    }
+
+    fn spot(&self) -> Spot {
+        Spot::Item(ItemRef::Run(self.run.id))
     }
 
     fn texts(&self) -> Vec<&str> {
@@ -140,6 +145,10 @@ impl Screen for Pipelines {
         Vec::new()
     }
 
+    fn plan(&self, _: Cmd, _: &Snapshot) -> Option<Action> {
+        None
+    }
+
     fn available(&self, snapshot: &Snapshot) -> Vec<Cmd> {
         self.update(snapshot);
         let has_panes = !self.is_wide.get() && self.list.current().is_some();
@@ -149,6 +158,15 @@ impl Screen for Pipelines {
             Cmd::PaneRight
         });
         pane.into_iter().chain(self.list.hints()).collect()
+    }
+
+    fn select(&mut self, spot: &Spot, snapshot: &Snapshot) -> bool {
+        self.update(snapshot);
+        matches!(spot, Spot::Item(ItemRef::Run(id)) if self.list.go_to(id))
+    }
+
+    fn wheel(&mut self, _: &Pane, lines: isize, _: &Snapshot) {
+        self.list.turn_wheel(lines);
     }
 
     fn set_filter(&mut self, filter: &str) {
@@ -187,7 +205,7 @@ impl Pipelines {
             wraps: false,
         };
         let is_wide = self.is_wide.get();
-        table.draw(frame, area, view.theme, |row| {
+        table.draw(frame, area, view, |row| {
             let run = row.run;
             // In a wide window the details name the jobs.
             let jobs = if is_wide { String::new() } else { jobs(run) };
@@ -204,6 +222,7 @@ impl Pipelines {
 }
 
 fn draw_details(frame: &mut Frame, area: Rect, view: &View, row: &Row) {
+    view.hits.add(area, Target::Spot(row.spot()));
     let lines = details::lines(row, view, area);
     frame.render_widget(Paragraph::new(lines), area);
 }

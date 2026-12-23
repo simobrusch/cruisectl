@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use ratatui::style::Style;
 use ratatui::text::Span;
 
-use super::doc::{Doc, GAP};
+use super::doc::{Doc, GAP, Link};
 use super::shorten::{Long, name};
 use super::words::age;
 use super::{Context, rich, story};
@@ -83,6 +83,8 @@ fn draw_stories(doc: &mut Doc, title: &str, stories: &[Linked]) {
         let status = format!("{GAP}{}", name(&story.status));
         let status = Span::styled(status, Style::new());
         doc.line_with(before, title, vec![status]);
+        let columns = doc.rows.last().map_or(0, |row| row.line.width());
+        doc.link(vec![(0..columns, Link::Story(story.key.clone()))]);
     }
     doc.gap();
 }

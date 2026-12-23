@@ -13,10 +13,12 @@ use super::table::{Column, Group, Table};
 use super::words::{age, before_jira, not_connected, notice, story_key, story_title};
 use super::{Screen, View};
 use crate::domain::{
-    ItemRef, Pr, PrId, Run, RunState, Snapshot, Story, StoryKey, WorkItem, WorkList, work_list,
+    Action, ItemRef, Pr, PrId, Run, RunState, Snapshot, Story, StoryKey, WorkItem, WorkList,
+    work_list,
 };
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
+use crate::ui::hits::{Pane, Spot};
 use crate::ui::text::{clean, fit, width};
 use crate::ui::theme::Theme;
 
@@ -68,6 +70,10 @@ impl Entry for Row {
 
     fn id(&self) -> ItemRef {
         self.item.clone()
+    }
+
+    fn spot(&self) -> Spot {
+        Spot::Item(self.item.clone())
     }
 
     fn texts(&self) -> Vec<&str> {
@@ -135,7 +141,7 @@ impl Screen for Work {
             empty: empty.as_deref(),
             wraps: false,
         };
-        table.draw(frame, area, view.theme, |row| cells(row, view));
+        table.draw(frame, area, view, |row| cells(row, view));
     }
 
     fn on_cmd(&mut self, cmd: Cmd, snapshot: &Snapshot) -> Vec<Effect> {
@@ -149,8 +155,21 @@ impl Screen for Work {
         Vec::new()
     }
 
+    fn plan(&self, _: Cmd, _: &Snapshot) -> Option<Action> {
+        None
+    }
+
     fn available(&self, _: &Snapshot) -> Vec<Cmd> {
         self.list.hints()
+    }
+
+    fn select(&mut self, spot: &Spot, snapshot: &Snapshot) -> bool {
+        self.update(snapshot);
+        matches!(spot, Spot::Item(item) if self.list.go_to(item))
+    }
+
+    fn wheel(&mut self, _: &Pane, lines: isize, _: &Snapshot) {
+        self.list.turn_wheel(lines);
     }
 
     fn set_filter(&mut self, filter: &str) {

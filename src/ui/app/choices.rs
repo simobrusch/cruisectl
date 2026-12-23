@@ -1,30 +1,22 @@
 //! A box that asks for what Jira needs to make a change: one of several ways,
 //! or the values of some fields, one after another.
 
-mod list;
+pub(super) mod list;
+mod page;
 
 use std::collections::VecDeque;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use jiff::Timestamp;
 use ratatui::Frame;
-use ratatui::layout::{Position, Rect};
-use ratatui::text::{Line, Span};
+use ratatui::layout::Rect;
 
-use super::dialogs::SKIP;
-use super::frame::{Hint, draw_hint};
-use super::keys::is_plain;
-use super::questions::{AROUND, INNER, draw_box};
-use super::shown::Shown;
+use super::questions::INNER;
 use crate::domain::{Action, Choice, FieldAnswer, FieldAsk};
-use crate::ui::screens::prompt::input::Input;
-use crate::ui::text::{clean, width, wrap};
+use crate::ui::hits::Hits;
 use crate::ui::theme::Theme;
 use list::List;
-
-/// The rows for the question. The list below needs the others.
-const MOST_ROWS: usize = 4;
-const EMPTY: &str = "! Please type something.";
+use page::{Asks, Entry, Page};
 
 /// What a key did to the box.
 pub(super) enum Reaction {
@@ -48,34 +40,6 @@ pub(super) struct Choices {
     pages: VecDeque<Page>,
     /// How many have no answer yet.
     open: usize,
-}
-
-/// One thing to answer.
-#[derive(Debug)]
-struct Page {
-    asks: Asks,
-    title: &'static str,
-    question: String,
-    entry: Entry,
-    /// Nothing counts before.
-    shown: Shown,
-}
-
-#[derive(Debug)]
-enum Asks {
-    Way,
-    /// For the field with this ID.
-    Field(String),
-}
-
-#[derive(Debug)]
-enum Entry {
-    List(List),
-    /// `is_missing` after `Enter` without a text.
-    Text {
-        input: Input,
-        is_missing: bool,
-    },
 }
 
 impl Choices {
@@ -108,13 +72,9 @@ impl Choices {
 
     /// From the first page on. Each still has its answer, ready to be sent.
     pub fn again(self) -> Self {
-        let fresh = |page: Page| Page {
-            shown: Shown::default(),
-            ..page
-        };
         Self {
             open: self.pages.len(),
-            pages: self.pages.into_iter().map(fresh).collect(),
+            pages: self.pages.into_iter().map(Page::again).collect(),
             ..self
         }
     }
@@ -151,16 +111,42 @@ impl Choices {
         Reaction::Open
     }
 
+    pub fn takes_answers(&self, now: Timestamp) -> bool {
+        let page = self.pages.front();
+        page.is_some_and(|page| page.shown.takes_answers(now))
+    }
+
     fn is_undo(&self) -> bool {
         matches!(self.action, Action::Undo { .. })
     }
 
     pub fn on_paste(&mut self, text: &str) {
-        let page = self.pages.front_mut();
-        let page = page.filter(|page| page.shown.was_drawn());
-        if let Some(Entry::Text { input, is_missing }) = page.map(|page| &mut page.entry) {
+        let entry = self.seen_page().map(|page| &mut page.entry);
+        if let Some(Entry::Text { input, is_missing }) = entry {
             input.insert(text);
             *is_missing = false;
+        }
+    }
+
+    /// The open page, once somebody has seen it.
+    fn seen_page(&mut self) -> Option<&mut Page> {
+        let page = self.pages.front_mut();
+        page.filter(|page| page.shown.was_drawn())
+    }
+
+    /// Puts the cursor on the option with this ID, as the keys for moving do.
+    /// `false` if the open page has none.
+    pub fn select(&mut self, id: &str) -> bool {
+        match self.seen_page().map(|page| &mut page.entry) {
+            Some(Entry::List(list)) => list.select(id),
+            _ => false,
+        }
+    }
+
+    /// Puts the cursor into the text at a visible column.
+    pub fn point(&mut self, text: &str, limit: usize, column: usize) {
+        if let Some(Entry::Text { input, .. }) = self.seen_page().map(|page| &mut page.entry) {
+            input.point(text, limit, column);
         }
     }
 
@@ -172,6 +158,7 @@ impl Choices {
         theme: Theme,
         now: Timestamp,
         waiting: usize,
+        hits: &Hits,
     ) {
         let Some(page) = self.pages.front() else {
             return;
@@ -187,124 +174,8 @@ impl Choices {
             title = format!("{title} ({waiting} more)");
         }
         let hints = page.entry.hints(self.is_undo());
-        page.draw(frame, body, theme, &title, &hints);
-    }
-}
-
-impl Page {
-    fn new(asks: Asks, title: &'static str, question: &str, entry: Entry) -> Self {
-        Self {
-            asks,
-            title,
-            question: clean(question.trim()),
-            entry,
-            shown: Shown::default(),
-        }
-    }
-
-    fn draw(&self, frame: &mut Frame, body: Rect, theme: Theme, title: &str, hints: &[Hint]) {
-        let mut lines = self.question_rows();
-        lines.push(Line::default());
-        let above = lines.len();
-        let room = usize::from(body.height.saturating_sub(AROUND)).saturating_sub(above);
-        let mut foot = String::new();
-        let mut cursor = None;
-        match &self.entry {
-            Entry::List(list) => {
-                lines.extend(list.lines(room, theme));
-                foot = list.position();
-            }
-            Entry::Text { input, is_missing } => {
-                let (before, after) = input.visible(INNER - 3);
-                cursor = Some(2 + width(before));
-                let sign = Span::styled("> ", theme.key());
-                lines.push(Line::from(vec![
-                    sign,
-                    Span::raw(format!("{before}{after}")),
-                ]));
-                if *is_missing {
-                    lines.push(Line::styled(EMPTY, theme.warning()));
-                }
-            }
-        }
-        lines.push(Line::default());
-        lines.push(hints.iter().flat_map(|h| draw_hint(h, theme)).collect());
-        let inside = draw_box(frame, body, theme, title, &foot, lines);
-        if let Some(column) = cursor {
-            let [x, y] = [column, above].map(|cells| u16::try_from(cells).unwrap_or(0));
-            frame.set_cursor_position(Position::new(inside.x + x, inside.y + y));
-        }
-    }
-
-    /// A question that is too long ends with a sign for that.
-    fn question_rows(&self) -> Vec<Line<'static>> {
-        let mut rows = wrap(&self.question, INNER);
-        if rows.len() > MOST_ROWS {
-            rows.truncate(MOST_ROWS - 1);
-            rows.push("…".into());
-        }
-        rows.into_iter().map(Line::raw).collect()
-    }
-}
-
-impl Entry {
-    fn text() -> Self {
-        Self::Text {
-            input: Input::default(),
-            is_missing: false,
-        }
-    }
-
-    /// The answer, once there is one.
-    fn on_key(&mut self, event: KeyEvent) -> Option<String> {
-        match self {
-            Self::List(list) => list.on_key(event),
-            Self::Text { input, is_missing } => {
-                if event.code != KeyCode::Enter {
-                    *is_missing = false;
-                    input.on_key(event);
-                    return None;
-                }
-                let text = input.text().trim();
-                *is_missing = text.is_empty();
-                (!*is_missing).then(|| text.to_string())
-            }
-        }
-    }
-
-    /// Whether this key would answer or say that something is missing.
-    fn is_answer(&self, event: KeyEvent) -> bool {
-        let is_digit = matches!(event.code, KeyCode::Char(c) if c.is_ascii_digit());
-        event.code == KeyCode::Enter || (is_digit && matches!(self, Self::List(_)))
-    }
-
-    /// In a text, the usual key is a letter, and the other one deletes the text.
-    fn is_skip(&self, event: KeyEvent) -> bool {
-        match self {
-            Self::List(_) => is_plain(event, SKIP),
-            Self::Text { input, .. } => {
-                let is_ctrl = event.modifiers == KeyModifiers::CONTROL;
-                is_ctrl && event.code == KeyCode::Char(SKIP) && input.text().is_empty()
-            }
-        }
-    }
-
-    /// The keys that work now.
-    fn hints(&self, is_undo: bool) -> Vec<Hint> {
-        let (keys, skip) = match self {
-            Self::List(list) => {
-                let choose = (list.keys_to_choose(), "Choose");
-                let keys = vec![choose, ("j".into(), "Down"), ("k".into(), "Up")];
-                (keys, Some("u"))
-            }
-            Self::Text { input, .. } => {
-                let skip = input.text().is_empty().then_some("Ctrl+u");
-                (vec![("Enter".into(), "Go on")], skip)
-            }
-        };
-        let skip = skip.filter(|_| is_undo).map(|key| (key.into(), "Skip"));
-        let cancel = ("Esc".into(), "Cancel");
-        keys.into_iter().chain(skip).chain([cancel]).collect()
+        let inside = page.draw(frame, body, theme, &title, &hints);
+        page.place(hits, inside, &hints);
     }
 }
 

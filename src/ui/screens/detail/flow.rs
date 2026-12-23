@@ -4,7 +4,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::doc::{Doc, Join};
+use super::doc::{Doc, Join, Link, Links};
 use crate::ui::text::{clean, width};
 
 /// What stands before the first row of a text and before the others.
@@ -35,16 +35,42 @@ fn columns(spans: &[Span]) -> usize {
     spans.iter().map(|span| width(&span.content)).sum()
 }
 
+/// A text that looks the same everywhere and leads to one place, if any.
+#[derive(Debug, Clone, Default)]
+pub struct Piece {
+    pub text: String,
+    pub style: Style,
+    pub link: Option<Link>,
+}
+
+impl Piece {
+    pub fn new(text: impl Into<String>, style: Style) -> Self {
+        Self {
+            text: text.into(),
+            style,
+            link: None,
+        }
+    }
+
+    /// Another text that looks the same.
+    fn with(&self, text: &str) -> Self {
+        Self {
+            text: text.into(),
+            ..self.clone()
+        }
+    }
+}
+
 /// Letters without a space between them, in one or more styles.
 #[derive(Default)]
 struct Word {
-    pieces: Vec<(String, Style)>,
-    /// The style of the space before it.
-    space: Style,
+    pieces: Vec<Piece>,
+    /// The space before it.
+    space: Piece,
 }
 
 /// Writes the text with its own line breaks. `limit` is for the whole row.
-pub fn flow(doc: &mut Doc, lead: &Lead, text: &[(String, Style)], limit: usize) {
+pub fn flow(doc: &mut Doc, lead: &Lead, text: &[Piece], limit: usize) {
     let mut row = Row::new(lead, limit);
     for (number, words) in lines(text).into_iter().enumerate() {
         if number > 0 {
@@ -58,13 +84,13 @@ pub fn flow(doc: &mut Doc, lead: &Lead, text: &[(String, Style)], limit: usize) 
 }
 
 /// The words of every line.
-fn lines(text: &[(String, Style)]) -> Vec<Vec<Word>> {
+fn lines(text: &[Piece]) -> Vec<Vec<Word>> {
     let mut lines = vec![Vec::new()];
     // Whether the next letter belongs to the last word.
     let mut in_word = false;
-    let mut space = Style::new();
-    for (text, style) in text {
-        for (number, part) in text.replace("\r\n", "\n").split('\n').enumerate() {
+    let mut space = Piece::default();
+    for whole in text {
+        for (number, part) in whole.text.replace("\r\n", "\n").split('\n').enumerate() {
             if number > 0 {
                 lines.push(Vec::new());
                 in_word = false;
@@ -74,7 +100,7 @@ fn lines(text: &[(String, Style)]) -> Vec<Vec<Word>> {
                 let letters = piece.trim_matches(char::is_whitespace);
                 if piece.starts_with(char::is_whitespace) {
                     in_word = false;
-                    space = *style;
+                    space = whole.with(" ");
                 }
                 if !letters.is_empty() {
                     let Some(words) = lines.last_mut() else {
@@ -83,17 +109,17 @@ fn lines(text: &[(String, Style)]) -> Vec<Vec<Word>> {
                     if !in_word {
                         words.push(Word {
                             pieces: Vec::new(),
-                            space,
+                            space: space.clone(),
                         });
                     }
                     if let Some(word) = words.last_mut() {
-                        word.pieces.push((letters.into(), *style));
+                        word.pieces.push(whole.with(letters));
                     }
                     in_word = true;
                 }
                 if piece.ends_with(char::is_whitespace) {
                     in_word = false;
-                    space = *style;
+                    space = whole.with(" ");
                 }
             }
         }
@@ -109,6 +135,8 @@ struct Row<'a> {
     /// How this row goes on from the one above.
     join: Join,
     spans: Vec<Span<'static>>,
+    /// In columns behind the lead.
+    links: Links,
     used: usize,
 }
 
@@ -120,36 +148,47 @@ impl<'a> Row<'a> {
             is_first: true,
             join: Join::None,
             spans: Vec::new(),
+            links: Vec::new(),
             used: 0,
         }
     }
 
     fn word(&mut self, doc: &mut Doc, word: Word) {
-        let columns: usize = word.pieces.iter().map(|(text, _)| width(text)).sum();
+        let columns: usize = word.pieces.iter().map(|piece| width(&piece.text)).sum();
         if self.used > 0 && self.used + 1 + columns > self.room {
             self.end(doc, Join::Space);
         } else if self.used > 0 {
-            self.put(" ", word.space);
+            self.put(" ", &word.space);
         }
-        for (text, style) in word.pieces {
-            if self.used + width(&text) <= self.room {
-                self.put(&text, style);
+        for piece in word.pieces {
+            if self.used + width(&piece.text) <= self.room {
+                self.put(&piece.text, &piece);
                 continue;
             }
-            for letter in text.graphemes(true) {
+            for letter in piece.text.graphemes(true) {
                 if self.used > 0 && self.used + width(letter) > self.room {
                     self.end(doc, Join::Direct);
                 }
-                self.put(letter, style);
+                self.put(letter, &piece);
             }
         }
     }
 
-    fn put(&mut self, text: &str, style: Style) {
+    /// Writes a text with the look and the link of the piece.
+    fn put(&mut self, text: &str, piece: &Piece) {
+        let start = self.used;
         self.used += width(text);
-        match self.spans.last_mut().filter(|last| last.style == style) {
+        if let Some(link) = &piece.link {
+            let last = self.links.last_mut();
+            match last.filter(|(columns, known)| columns.end == start && known == link) {
+                Some((columns, _)) => columns.end = self.used,
+                None => self.links.push((start..self.used, link.clone())),
+            }
+        }
+        let last = self.spans.last_mut();
+        match last.filter(|last| last.style == piece.style) {
             Some(last) => last.content.to_mut().push_str(text),
-            None => self.spans.push(Span::styled(text.to_string(), style)),
+            None => self.spans.push(Span::styled(text.to_string(), piece.style)),
         }
     }
 
@@ -160,12 +199,22 @@ impl<'a> Row<'a> {
         } else {
             &self.lead.others
         };
+        let indent = columns(lead);
         let bytes = lead.iter().map(|span| span.content.len()).sum();
         let text = std::mem::take(&mut self.spans);
         let line: Line = lead.iter().cloned().chain(text).collect();
         doc.push(line, bytes, std::mem::replace(&mut self.join, next));
+        doc.link(shifted(std::mem::take(&mut self.links), indent));
         self.used = 0;
     }
+}
+
+/// The same links so many columns further to the right.
+pub fn shifted(links: Links, by: usize) -> Links {
+    let links = links.into_iter();
+    links
+        .map(|(columns, link)| (columns.start + by..columns.end + by, link))
+        .collect()
 }
 
 #[cfg(test)]
@@ -176,7 +225,7 @@ mod tests {
     fn rows(text: &[(&str, Style)], limit: usize) -> Vec<(String, Join)> {
         let mut doc = Doc::new(80, Theme::default());
         let lead = Lead::default().and(Span::raw("- "), Span::raw("  "));
-        let text: Vec<_> = text.iter().map(|(text, s)| ((*text).into(), *s)).collect();
+        let text: Vec<_> = text.iter().map(|(text, s)| Piece::new(*text, *s)).collect();
         flow(&mut doc, &lead, &text, limit);
         let rows = doc.rows.iter();
         rows.map(|row| (row.line.to_string(), row.join)).collect()
@@ -212,10 +261,32 @@ mod tests {
     fn a_style_ends_with_its_words() {
         let mut doc = Doc::new(80, Theme::default());
         let bold = Style::new().bold();
-        let text = [("a b".into(), bold), (" c".into(), Style::new())];
+        let text = [Piece::new("a b", bold), Piece::new(" c", Style::new())];
         flow(&mut doc, &Lead::default(), &text, 80);
 
         let line = &doc.rows[0].line;
         assert_eq!(line.spans, [Span::styled("a b", bold), Span::raw(" c")]);
+    }
+
+    #[test]
+    fn a_link_keeps_its_columns() {
+        let link = |name: &str| Link::Web(name.into());
+        let piece = |text, name: &str| Piece {
+            link: Some(link(name)),
+            ..Piece::new(text, Style::new())
+        };
+        let text = [
+            Piece::new("日本 ", Style::new()),
+            piece("one two", "a"),
+            piece(" (a)", "a"),
+            piece("x", "b"),
+        ];
+        let mut doc = Doc::new(80, Theme::default());
+        let lead = Lead::default().and(Span::raw("- "), Span::raw("  "));
+        flow(&mut doc, &lead, &text, 14);
+
+        assert_eq!(doc.rows[0].line.to_string(), "- 日本 one two");
+        assert_eq!(doc.rows[0].links, [(7..14, link("a"))]);
+        assert_eq!(doc.rows[1].links, [(2..5, link("a")), (5..6, link("b"))]);
     }
 }

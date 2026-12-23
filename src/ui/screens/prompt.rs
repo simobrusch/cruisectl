@@ -8,9 +8,13 @@ use ratatui::layout::{Position, Rect};
 use ratatui::text::{Line, Span};
 
 use crate::ui::command::complete;
+use crate::ui::hits::{Hits, Target};
 use crate::ui::text::{fit, width};
 use crate::ui::theme::Theme;
 use input::Input;
+
+/// The gap between two commands beside the text.
+const BETWEEN: &str = "  ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -30,6 +34,8 @@ pub enum Typed {
 #[derive(Debug)]
 pub struct Prompt {
     pub kind: Kind,
+    /// Whether a click wrote a part of the text or runs it.
+    pub is_clicked: bool,
     input: Input,
     completion: Option<Completion>,
     /// Earlier texts of this kind, oldest first, and then the one that is
@@ -51,6 +57,7 @@ impl Prompt {
     pub fn new(kind: Kind, history: &[String]) -> Self {
         Self {
             kind,
+            is_clicked: false,
             input: Input::default(),
             completion: None,
             history: [history, &[String::new()]].concat(),
@@ -117,6 +124,16 @@ impl Prompt {
         self.completion = Some(Completion { typed, index });
     }
 
+    /// Takes a command from the list beside the text.
+    pub fn fill_in(&mut self, name: &str) {
+        self.edit(|input| input.set(name.into()));
+    }
+
+    /// Puts the cursor into the text at a visible column.
+    pub fn point(&mut self, text: &str, limit: usize, column: usize) {
+        self.input.point(text, limit, column);
+    }
+
     fn typed(&self) -> &str {
         let completion = self.completion.as_ref();
         completion.map_or(self.text(), |completion| &completion.typed)
@@ -130,18 +147,26 @@ impl Prompt {
     }
 
     /// The matching commands, unless the only one is already there.
-    fn other_matches(&self) -> String {
+    fn other_matches(&self) -> Vec<&'static str> {
         let mut matches = self.matches();
         // The list just fits without the short form of "quit".
         matches.retain(|name| *name != "q");
         if matches == [self.text()] {
-            return String::new();
+            return Vec::new();
         }
-        matches.join("  ")
+        matches
     }
 
-    /// A `note` takes the place of the matching commands.
-    pub fn draw(&self, frame: &mut Frame, area: Rect, theme: Theme, note: Option<&str>) {
+    /// A `note` takes the place of the matching commands. Without `hits`,
+    /// nothing can be clicked.
+    pub fn draw(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        theme: Theme,
+        note: Option<&str>,
+        hits: Option<&Hits>,
+    ) {
         if area.is_empty() {
             return;
         }
@@ -151,11 +176,16 @@ impl Prompt {
         };
         let columns = usize::from(area.width);
         // One column for the sign and one for the cursor.
-        let (before, after) = self.input.visible(columns.saturating_sub(2));
+        let limit = columns.saturating_sub(2);
+        let (before, after) = self.input.visible(limit);
         let shown = format!("{before}{after}");
         let used = 1 + width(&shown);
         let mut spans = vec![Span::styled(sign, theme.key()), Span::raw(shown)];
-        let beside = note.map_or_else(|| self.other_matches(), String::from);
+        let matches = note.map_or_else(|| self.other_matches(), |_| Vec::new());
+        let beside = note.map_or_else(|| matches.join(BETWEEN), String::from);
+        if let Some(hits) = hits {
+            self.place(hits, area, (used, limit), &matches);
+        }
         if !beside.is_empty() {
             let beside = fit(&format!("   {beside}"), columns.saturating_sub(used));
             spans.push(Span::styled(beside, theme.dim()));
@@ -163,5 +193,27 @@ impl Prompt {
         frame.render_widget(Line::from(spans), area);
         let x = area.x + u16::try_from(1 + width(before)).unwrap_or(0);
         frame.set_cursor_position(Position::new(x, area.y));
+    }
+
+    /// Makes the commands clickable, and the text with everything behind it.
+    /// `used` are the columns of the sign and the text.
+    fn place(
+        &self,
+        hits: &Hits,
+        area: Rect,
+        (used, limit): (usize, usize),
+        matches: &[&'static str],
+    ) {
+        let text = Target::Input {
+            text: self.text().into(),
+            limit,
+        };
+        hits.add_row(area, [(1, None), (usize::from(area.width), Some(text))]);
+        let mut parts = vec![(used + 3, None)];
+        for name in matches {
+            let name_part = (width(name), Some(Target::Completion(name)));
+            parts.extend([name_part, (BETWEEN.len(), None)]);
+        }
+        hits.add_row(area, parts);
     }
 }

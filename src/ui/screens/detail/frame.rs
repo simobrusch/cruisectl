@@ -5,20 +5,26 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use super::doc::{Doc, GAP};
+use super::pager::Pager;
 use super::reading::Reading;
 use super::shorten::{LEAST, Long, fit_line, fit_with};
 use super::subject::Subject;
 use super::{Context, Detail, Tab, View, agent, search, words};
 use crate::domain::Run;
+use crate::ui::Cmd;
+use crate::ui::hits::{Hits, Pane, Target};
 use crate::ui::text::{clean, fit, width, wrap};
 use crate::ui::theme::Theme;
 
+/// Between the keys that switch the pull request, and what follows them.
+const BETWEEN_KEYS: &str = "/";
+const TO_SWITCH: &str = " to switch";
 /// Rows for what is wrong with the text.
 const MAX_STATE: usize = 3;
 
 impl Detail {
     /// `switch` are the keys that lead from one pull request to another.
-    pub fn draw(&self, frame: &mut Frame, area: Rect, view: &View, switch: &str) {
+    pub fn draw(&self, frame: &mut Frame, area: Rect, view: &View, switch: &[(String, Cmd)]) {
         let Some(subject) = Subject::find(&self.item, view.snapshot) else {
             return;
         };
@@ -33,12 +39,21 @@ impl Detail {
             self.tabs(&subject, view.theme),
             Line::default(),
         ];
-        head.extend(self.pinned(&subject, &context, switch));
+        let keys: Vec<&str> = switch.iter().map(|(key, _)| key.as_str()).collect();
+        let keys = keys.join(BETWEEN_KEYS);
+        let pinned = self.pinned(&subject, &context, &keys);
+        if let (Some(line), Some(row)) = (pinned.first(), area.rows().nth(head.len())) {
+            place_switch(view.hits, row, line, switch);
+        }
+        head.extend(pinned);
         let height = u16::try_from(head.len()).unwrap_or(area.height);
         for (index, (line, row)) in head.into_iter().zip(area.rows()).enumerate() {
             // The names of the tabs bring their own padding, as those of the
             // screens do.
             let row = if index == 1 { with_margin(row) } else { row };
+            if index == 1 {
+                place_tabs(view.hits, row, &subject);
+            }
             frame.render_widget(line, row);
             let is_updating = self.reading().is_some_and(Reading::is_updating);
             if index == 1 && self.tab == Tab::Story && is_updating {
@@ -51,11 +66,12 @@ impl Detail {
             height: area.height.saturating_sub(height),
             ..area
         };
-        self.draw_text(frame, below, &self.prepared_text(&subject, &context));
+        let doc = self.prepared_text(&subject, &context);
+        self.draw_text(frame, below, &doc, view.hits);
     }
 
     /// The text, and below it the search and the place if there is a need.
-    fn draw_text(&self, frame: &mut Frame, area: Rect, doc: &Doc) {
+    fn draw_text(&self, frame: &mut Frame, area: Rect, doc: &Doc, hits: &Hits) {
         let is_cut = doc.rows.len() > usize::from(area.height);
         let has_footer = is_cut || !self.search.is_empty();
         let text = Rect {
@@ -64,7 +80,10 @@ impl Detail {
         };
         let matches = self.prepared.matches(doc, &self.search);
         let pager = &self.pagers[self.tab.index()];
-        let (top, bottom) = pager.draw(frame, with_margin(text), doc, (true, &matches));
+        let text = with_margin(text);
+        let (top, bottom) = pager.draw(frame, text, doc, (true, &matches));
+        hits.add(text, Target::Pane(Pane::Text));
+        Pager::place(hits, text, doc, (top, bottom), Target::Row);
         let Some(footer) = area.rows().next_back().filter(|_| has_footer) else {
             return;
         };
@@ -89,7 +108,7 @@ impl Detail {
     fn tabs(&self, subject: &Subject, theme: Theme) -> Line<'static> {
         let mut spans = Vec::new();
         for tab in subject.tabs() {
-            let text = format!(" {} {} ", tab.index() + 1, tab.name());
+            let text = tab_text(tab);
             let style = if tab == self.tab {
                 theme.selected()
             } else {
@@ -131,7 +150,7 @@ impl Detail {
         let place = match subject.prs.len() {
             1 => String::new(),
             all if switch.is_empty() => format!("{GAP}{} of {all}", index + 1),
-            all => format!("{GAP}{} of {all}, {switch} to switch", index + 1),
+            all => format!("{GAP}{} of {all}, {switch}{TO_SWITCH}", index + 1),
         };
         let state = format!("   {}{place}", words::pr_state(pr));
         let title = format!("#{} {}", pr.id.number, clean(&pr.title));
@@ -140,6 +159,36 @@ impl Detail {
         let (line, _) = fit_with(Vec::new(), title, vec![state], context.width);
         vec![line, Line::default()]
     }
+}
+
+fn place_tabs(hits: &Hits, row: Rect, subject: &Subject) {
+    let tabs = subject.tabs().into_iter();
+    let parts = tabs.filter_map(|tab| {
+        let number = u8::try_from(tab.index() + 1).ok()?;
+        let name = (width(&tab_text(tab)), Some(Target::Cmd(Cmd::Tab(number))));
+        Some([name, (1, None)])
+    });
+    hits.add_row(row, parts.flatten());
+}
+
+fn tab_text(tab: Tab) -> String {
+    format!(" {} {} ", tab.index() + 1, tab.name())
+}
+
+/// Makes the keys clickable that stand at the end of the line, if they are not
+/// cut off.
+fn place_switch(hits: &Hits, row: Rect, line: &Line, switch: &[(String, Cmd)]) {
+    let keys: Vec<&str> = switch.iter().map(|(key, _)| key.as_str()).collect();
+    let end = keys.join(BETWEEN_KEYS) + TO_SWITCH;
+    if switch.is_empty() || !line.to_string().ends_with(&format!(", {end}")) {
+        return;
+    }
+    let before = (line.width() - width(&end), None);
+    let keys = switch.iter().flat_map(|(key, cmd)| {
+        let key = (width(key), Some(Target::Cmd(*cmd)));
+        [key, (BETWEEN_KEYS.len(), None)]
+    });
+    hits.add_row(row, [before].into_iter().chain(keys));
 }
 
 /// The name of the item on the left and its state on the right.

@@ -3,11 +3,19 @@
 mod ui {
     mod accounts;
     mod agents;
+    mod areas;
     mod backlog;
     mod browser;
     mod busy;
     mod choosing;
     mod choosing_looks;
+    mod clicks;
+    mod clicks_dialogs;
+    mod clicks_early;
+    mod clicks_menu;
+    mod clicks_reading;
+    mod clicks_screens;
+    mod clicks_timing;
     mod detail;
     mod detail_long;
     mod detail_looks;
@@ -42,5 +50,7 @@ mod ui {
     mod support;
     mod totals;
     mod trouble;
+    mod way_back;
+    mod wheel;
     mod work;
 }

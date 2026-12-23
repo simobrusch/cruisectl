@@ -398,3 +398,16 @@ fn a_problem_reads_well() {
 
     assert_eq!(problem.to_string(), "line 3: Oops.");
 }
+
+#[test]
+fn the_mouse_can_be_turned_off() {
+    let mouse = |text: &str| parse(text).expect("valid").mouse;
+    assert!(mouse(""));
+    assert!(mouse(EXAMPLE));
+    assert!(mouse("mouse = true"));
+    assert!(!mouse(&format!("mouse = false\n{EXAMPLE}")));
+    assert_eq!(
+        problems("\nmouse = \"off\""),
+        [(2, "\"mouse\" must be true or false.".to_string())]
+    );
+}

@@ -82,6 +82,19 @@ impl Input {
         before.next_back().map_or(0, |(index, _)| index)
     }
 
+    /// Puts the cursor on the character in a column, where `limit` columns are
+    /// visible, or behind the last one. Nothing happens if the text isn't the
+    /// one that was clicked.
+    pub fn point(&mut self, text: &str, limit: usize, column: usize) {
+        if self.text != text {
+            return;
+        }
+        let (before, after) = self.visible(limit);
+        let first = self.cursor - before.len();
+        let shown = &self.text[first..self.cursor + after.len()];
+        self.cursor = first + start(shown, column).len();
+    }
+
     /// What fits into `limit` columns before and after the cursor.
     pub fn visible(&self, limit: usize) -> (&str, &str) {
         let (before, after) = self.text.split_at(self.cursor);

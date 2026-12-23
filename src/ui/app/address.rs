@@ -1,37 +1,66 @@
 //! An address for the user to copy, where no browser can be started.
 
+use crossterm::event::KeyCode;
+use jiff::Timestamp;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 
-use super::frame::{Hint, draw_hint};
+use super::hints::{Hint, place};
+use super::shown::Shown;
+use crate::ui::hits::{Hits, Target};
 use crate::ui::text::{clean, wrap};
 use crate::ui::theme::Theme;
 
 const TITLE: &str = "No browser could be started";
 const WHAT_TO_DO: &str = "Copy the address and open it yourself:";
+/// For terminals that send clicks to the program.
+const WITH_MOUSE: &str = "Copy the address and open it yourself. Hold Shift to select it:";
 /// Rows for both borders, the text, the key and the blank lines.
 const AROUND: u16 = 6;
 
 #[derive(Debug)]
-pub(super) struct Address(String);
+pub(super) struct Address {
+    text: String,
+    what_to_do: &'static str,
+    shown: Shown,
+}
 
 impl Address {
-    pub fn new(address: &str) -> Self {
-        Self(clean(address))
+    /// `mouse` is whether the terminal needs help to select text.
+    pub fn new(address: &str, mouse: bool) -> Self {
+        Self {
+            text: clean(address),
+            what_to_do: if mouse { WITH_MOUSE } else { WHAT_TO_DO },
+            shown: Shown::default(),
+        }
+    }
+
+    pub fn takes_answers(&self, now: Timestamp) -> bool {
+        self.shown.takes_answers(now)
     }
 
     /// As wide as `body` and without borders at the sides, so that a mouse
     /// selects nothing but the address.
-    pub fn draw(&self, frame: &mut Frame, body: Rect, theme: Theme, waiting: usize) {
-        let mut rows = wrap(&self.0, usize::from(body.width));
+    pub fn draw(
+        &self,
+        frame: &mut Frame,
+        body: Rect,
+        theme: Theme,
+        now: Timestamp,
+        waiting: usize,
+        hits: &Hits,
+    ) {
+        self.shown.note(now);
+        let mut rows = wrap(&self.text, usize::from(body.width));
         rows.truncate(usize::from(body.height.saturating_sub(AROUND)));
-        let close: Hint = ("Esc".into(), "Close");
-        let mut lines = vec![Line::raw(WHAT_TO_DO), Line::default()];
+        let close = [Hint::new("Esc", "Close", Target::key(KeyCode::Esc))];
+        let mut lines = vec![Line::raw(self.what_to_do), Line::default()];
         lines.extend(rows.into_iter().map(Line::raw));
         lines.push(Line::default());
-        lines.push(Line::from_iter(draw_hint(&close, theme)));
+        lines.push(close.iter().flat_map(|hint| hint.draw(theme)).collect());
+        let last = lines.len() - 1;
 
         let title = match waiting {
             0 => format!("─ {TITLE} "),
@@ -44,6 +73,9 @@ impl Address {
             .borders(Borders::TOP | Borders::BOTTOM)
             .title(Span::styled(title, theme.title()))
             .border_style(theme.warning());
+        if let Some(row) = block.inner(area).rows().nth(last) {
+            place(hits, row, &close);
+        }
         frame.render_widget(Clear, area);
         frame.render_widget(Paragraph::new(lines).block(block), area);
     }

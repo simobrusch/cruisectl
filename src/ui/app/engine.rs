@@ -69,7 +69,8 @@ impl App {
             )),
         }
         self.sent.clear();
-        if let Some(reading) = self.detail.as_mut().and_then(Detail::reading_mut) {
+        let details = self.way.iter_mut().chain(&mut self.detail);
+        for reading in details.filter_map(Detail::reading_mut) {
             reading.forget_question();
         }
         if let Some(snapshot) = &mut self.snapshot {
@@ -79,7 +80,7 @@ impl App {
         self.messages.drop_seen();
     }
 
-    fn ask_for_restart(&mut self, busy: usize) {
+    pub(super) fn ask_for_restart(&mut self, busy: usize) {
         let mut question = Question::restart(&self.engine_version, busy);
         if self.engine == Engine::OtherVersion {
             // The message line says what to do as long as it is there.
@@ -103,17 +104,22 @@ impl App {
         vec![Effect::RestartEngine]
     }
 
-    pub(super) fn shut_down(&mut self) -> Vec<Effect> {
+    /// `asks` is whether to ask even if nobody is working.
+    pub(super) fn shut_down(&mut self, asks: bool) -> Vec<Effect> {
         let shutdown = vec![Effect::Send(ToEngine::Shutdown)];
         if !matches!(self.engine, Engine::Connected | Engine::OtherVersion) {
             return self.dispatch(shutdown);
         }
-        let busy = self.agents_to_lose();
-        if busy > 0 {
-            self.dialogs.push_back(Question::shutdown(busy).into());
+        if asks || self.agents_to_lose() > 0 {
+            self.ask_for_shutdown();
             return Vec::new();
         }
         shutdown
+    }
+
+    pub(super) fn ask_for_shutdown(&mut self) {
+        let question = Question::shutdown(self.agents_to_lose());
+        self.dialogs.push_back(question.into());
     }
 
     /// Whether the key for a restart of the engine works.
@@ -127,7 +133,7 @@ impl App {
     }
 
     /// The working agents that the end of the engine would stop.
-    fn agents_to_lose(&self) -> usize {
+    pub(super) fn agents_to_lose(&self) -> usize {
         // Those of a demo are made up.
         if self.demo {
             return 0;

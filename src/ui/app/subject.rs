@@ -1,0 +1,164 @@
+//! What a frame was about, to notice when that is something else.
+
+use super::App;
+use crate::domain::{Action, ItemRef, PrId, StoryKey};
+use crate::ui::Cmd;
+use crate::ui::hits::{Plan, RowId, Target};
+use crate::ui::screens::detail::{Detail, Tab};
+use crate::ui::text::clean;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Subject {
+    page: usize,
+    detail: Option<(ItemRef, Tab, Option<PrId>)>,
+    /// The row with the cursor in the detail view.
+    row: Option<RowId>,
+    has_help: bool,
+    /// The item under the cursor.
+    current: Option<ItemRef>,
+    /// What some actions are for instead.
+    selected: Vec<StoryKey>,
+}
+
+/// What the user has seen last.
+#[derive(Debug)]
+pub(super) struct Seen {
+    pub subject: Subject,
+    /// How many snapshots had come.
+    pub snapshots: u64,
+}
+
+impl Subject {
+    /// What the actions are for, in a few words.
+    pub fn name(&self) -> Option<String> {
+        match (&self.detail, &self.selected[..]) {
+            _ if self.has_help => None,
+            (None, [story]) => Some(clean(&story.0)),
+            (None, stories @ [_, _, ..]) => Some(format!("{} selected stories", stories.len())),
+            (detail, _) => match detail
+                .as_ref()
+                .map(|(item, ..)| item)
+                .or(self.current.as_ref())?
+            {
+                ItemRef::Story(key) => Some(clean(&key.0)),
+                ItemRef::Pr(id) => Some(clean(&id.to_string())),
+                ItemRef::Run(_) => Some("This run".into()),
+            },
+        }
+    }
+
+    /// Whether the target is for all that [`name`](Self::name) says. With a
+    /// selection, some actions are still for the item under the cursor.
+    pub fn is_meant_by(&self, target: &Target) -> bool {
+        let is_current = || match (&self.selected[..], &self.current) {
+            ([story], Some(ItemRef::Story(key))) => story == key,
+            (stories, _) => stories.is_empty(),
+        };
+        match target {
+            Target::Change(_, plan) => match &plan.action {
+                Action::SetSprint { keys, .. } if !self.selected.is_empty() => {
+                    *keys == self.selected
+                }
+                _ => is_current(),
+            },
+            Target::Cmd(Cmd::Open | Cmd::Select) => is_current(),
+            _ => true,
+        }
+    }
+
+    /// Whether the target still means the same. The row matters only for what
+    /// is done with it.
+    pub fn is_same_for(&self, target: &Target, now: &Self) -> bool {
+        if matches!(target, Target::Row(..) | Target::Cmd(Cmd::Open)) {
+            return self == now;
+        }
+        *self
+            == Self {
+                row: self.row.clone(),
+                ..now.clone()
+            }
+    }
+
+    /// Whether the same screen is open, with the same item on top of it.
+    pub fn is_same_place(&self, now: &Self) -> bool {
+        (self.page, self.has_help, &self.detail) == (now.page, now.has_help, &now.detail)
+    }
+
+    /// Whether the cursor is on something that is not selected.
+    fn is_beside_selection(&self) -> bool {
+        let is_selected = |item: &ItemRef| match item {
+            ItemRef::Story(key) => self.selected.contains(key),
+            _ => false,
+        };
+        !self.selected.is_empty() && !self.current.as_ref().is_some_and(is_selected)
+    }
+}
+
+impl App {
+    /// Call this at the end of a frame.
+    pub(super) fn remember_frame(&self) {
+        self.seen.replace(Some(Seen {
+            subject: self.subject(),
+            snapshots: self.snapshots,
+        }));
+    }
+
+    pub(super) fn subject(&self) -> Subject {
+        let page = self.pages.get(self.open).filter(|_| self.detail.is_none());
+        let both = page.zip(self.snapshot.as_ref());
+        let detail = self.detail.as_ref().zip(self.snapshot.as_ref());
+        Subject {
+            page: self.open,
+            detail: self.detail.as_ref().map(Detail::place),
+            row: detail.and_then(|(detail, s)| detail.row(s)),
+            has_help: self.help.is_some(),
+            current: both.and_then(|(page, s)| page.screen.current(s)),
+            selected: both.map_or(Vec::new(), |(page, s)| page.screen.selected(s)),
+        }
+    }
+
+    /// Whether the same screen is open as in the last frame.
+    pub(super) fn is_same_place(&self) -> bool {
+        let seen = self.seen.borrow();
+        seen.as_ref()
+            .is_some_and(|seen| seen.subject.is_same_place(&self.subject()))
+    }
+
+    /// Whether the command would still do what the frame offered. For a change
+    /// that nobody has planned, not even the data may be newer.
+    pub(super) fn is_still_meant(&self, cmd: Cmd) -> bool {
+        let is_new = |seen: &Seen| {
+            let is_same = seen.subject.is_same_for(&Target::Cmd(cmd), &self.subject());
+            is_same && (cmd.only_looks() || seen.snapshots == self.snapshots)
+        };
+        matches!(cmd, Cmd::Show(_)) || self.seen.borrow().as_ref().is_some_and(is_new)
+    }
+
+    /// What the command would send now.
+    pub(super) fn plan(&self, cmd: Cmd) -> Option<Plan> {
+        if self.help.is_some() || self.detail.is_some() {
+            return None;
+        }
+        let page = self.pages.get(self.open)?;
+        let snapshot = self.snapshot.as_ref()?;
+        let action = page.screen.plan(cmd, snapshot)?;
+        Some(Plan::new(action, snapshot))
+    }
+
+    /// For a click on the command. A change keeps what it is about to do.
+    pub(super) fn offer(&self, cmd: Cmd) -> Target {
+        match self.plan(cmd) {
+            Some(plan) => Target::Change(cmd, Box::new(plan)),
+            None => Target::Cmd(cmd),
+        }
+    }
+
+    /// The cursor has gone to another story, which is now the only one meant.
+    pub(super) fn leave_selection(&mut self) {
+        if self.subject().is_beside_selection()
+            && let Some(page) = self.pages.get_mut(self.open)
+        {
+            page.screen.forget_items();
+        }
+    }
+}

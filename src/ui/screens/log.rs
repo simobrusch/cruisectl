@@ -10,9 +10,10 @@ use super::list::{Entry, ListState};
 use super::table::{Column, Group, Table};
 use super::words::notice;
 use super::{Screen, View};
-use crate::domain::{Actor, ItemRef, LogEntry, Snapshot, Stage};
+use crate::domain::{Action, Actor, ItemRef, LogEntry, Snapshot, Stage};
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
+use crate::ui::hits::{Pane, Spot};
 use crate::ui::text::clean;
 
 const COLUMNS: [Column; 5] = [
@@ -52,6 +53,10 @@ impl Entry for Row<'_> {
         self.id
     }
 
+    fn spot(&self) -> Spot {
+        Spot::Entry(self.id.0, self.id.1)
+    }
+
     fn texts(&self) -> Vec<&str> {
         let entry = self.entry;
         let texts = [actor(&entry.actor), &entry.what, result(entry)];
@@ -70,7 +75,7 @@ impl Screen for Log {
             // Here a long result has its only place.
             wraps: true,
         };
-        table.draw(frame, area, view.theme, |row| cells(row, view));
+        table.draw(frame, area, view, |row| cells(row, view));
     }
 
     fn on_cmd(&mut self, cmd: Cmd, snapshot: &Snapshot) -> Vec<Effect> {
@@ -84,8 +89,21 @@ impl Screen for Log {
         Vec::new()
     }
 
+    fn plan(&self, _: Cmd, _: &Snapshot) -> Option<Action> {
+        None
+    }
+
     fn available(&self, _: &Snapshot) -> Vec<Cmd> {
         self.list.hints()
+    }
+
+    fn select(&mut self, spot: &Spot, snapshot: &Snapshot) -> bool {
+        self.list.update(&rows(snapshot));
+        matches!(spot, Spot::Entry(at, older) if self.list.go_to(&(*at, *older)))
+    }
+
+    fn wheel(&mut self, _: &Pane, lines: isize, _: &Snapshot) {
+        self.list.turn_wheel(lines);
     }
 
     fn set_filter(&mut self, filter: &str) {

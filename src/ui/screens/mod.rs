@@ -24,9 +24,10 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 
 use super::app::Effect;
+use super::hits::{Hits, Pane, Spot};
 use super::theme::Theme;
 use super::{Cmd, ScreenId};
-use crate::domain::{ItemRef, Snapshot, WorkList};
+use crate::domain::{Action, ItemRef, Snapshot, StoryKey, WorkList};
 
 /// What a screen needs to draw itself.
 pub struct View<'a> {
@@ -37,6 +38,8 @@ pub struct View<'a> {
     /// For dates and times of day.
     pub time_zone: &'a TimeZone,
     pub theme: Theme,
+    /// Add here what can be clicked.
+    pub hits: &'a Hits,
 }
 
 /// The part between the header and the message line.
@@ -63,6 +66,15 @@ pub trait Screen {
     /// leave [`notice`](words::notice) as the answer.
     fn on_cmd(&mut self, cmd: Cmd, snapshot: &Snapshot) -> Vec<Effect>;
 
+    /// The action that the command would send now, and `None` if none. A click
+    /// on the command counts only as long as this stays the same.
+    fn plan(&self, cmd: Cmd, snapshot: &Snapshot) -> Option<Action>;
+
+    /// The stories that are selected for an action on all of them.
+    fn selected(&self, _snapshot: &Snapshot) -> Vec<StoryKey> {
+        Vec::new()
+    }
+
     /// The actions to list at the top, most important first. The app puts `Back`
     /// before them, and `Open` behind `Filter` if there is an item to open.
     fn available(&self, snapshot: &Snapshot) -> Vec<Cmd>;
@@ -71,9 +83,17 @@ pub trait Screen {
     /// clear the filter. The screen shows which filter is on.
     fn set_filter(&mut self, filter: &str);
 
-    /// The next stories are of another account, even if their keys are the same.
-    /// Drop what is chosen for a change.
+    /// Drop what is chosen for a change: the user turned to another story, or the
+    /// next stories are of another account, even if their keys are the same.
     fn forget_items(&mut self) {}
+
+    /// Puts the cursor on something that `draw` made clickable. `false` if it
+    /// is gone, and for what this screen does not have. The view stays as it is.
+    fn select(&mut self, spot: &Spot, snapshot: &Snapshot) -> bool;
+
+    /// Scrolls so many lines down, or up if negative. Only a cursor that would
+    /// leave the view comes along.
+    fn wheel(&mut self, pane: &Pane, lines: isize, snapshot: &Snapshot);
 
     /// The story, pull request or run under the cursor, which `Enter` opens.
     fn current(&self, _snapshot: &Snapshot) -> Option<ItemRef> {

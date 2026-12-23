@@ -7,6 +7,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use crate::ui::Cmd;
+use crate::ui::hits::{Hits, Pane, Target};
 use crate::ui::key::display;
 use crate::ui::keymap::{Action, KeyMap};
 use crate::ui::text::{pad, width};
@@ -34,8 +35,14 @@ const GAP: usize = 3;
 /// A heading with its keys or commands.
 struct Group {
     name: &'static str,
-    /// Keys or commands and what they do.
-    entries: Vec<(String, String)>,
+    entries: Vec<Entry>,
+}
+
+struct Entry {
+    /// Keys or commands.
+    keys: String,
+    what: String,
+    target: Target,
 }
 
 impl Group {
@@ -62,6 +69,14 @@ impl Help {
         }
     }
 
+    /// For the wheel: so many lines down, or up if negative.
+    pub fn scroll(&mut self, lines: isize) {
+        let (visible, total) = self.size.get();
+        let last = total.saturating_sub(visible);
+        let offset = self.offset.min(last);
+        self.offset = offset.saturating_add_signed(lines).min(last);
+    }
+
     pub fn on_cmd(&mut self, cmd: Cmd) {
         let (visible, total) = self.size.get();
         let last = total.saturating_sub(visible);
@@ -80,7 +95,8 @@ impl Help {
         .min(last);
     }
 
-    pub fn draw(&self, frame: &mut Frame, area: Rect, theme: Theme) {
+    pub fn draw(&self, frame: &mut Frame, area: Rect, theme: Theme, hits: &Hits) {
+        hits.add(area, Target::Pane(Pane::Help));
         let columns = arrange(&self.groups, usize::from(area.width));
         let heights = columns.iter().map(|column| column.lines(theme).len());
         let total = heights.max().unwrap_or(0);
@@ -98,8 +114,10 @@ impl Help {
         for column in &columns {
             let lines = column.lines(theme).into_iter().skip(offset).take(visible);
             let columns_left = area.right().saturating_sub(x);
-            for (y, line) in (area.y..).zip(lines) {
-                frame.render_widget(line, Rect::new(x, y, columns_left, 1));
+            for (y, (line, target)) in (area.y..).zip(lines) {
+                let row = Rect::new(x, y, columns_left, 1);
+                hits.add_row(row, [(line.width(), target)]);
+                frame.render_widget(line, row);
             }
             let step = u16::try_from(column.width() + GAP).unwrap_or(area.width);
             x = x.saturating_add(step).min(area.right());
@@ -137,7 +155,12 @@ fn place(action: &Action) -> (&'static str, &'static str) {
 /// groups in the order in which they are first used.
 fn groups(keymap: &KeyMap, has_sprints: bool) -> Vec<Group> {
     let commands = COMMANDS.iter();
-    let commands = commands.map(|(name, what)| (name.to_string(), what.to_string()));
+    let commands = commands.map(|(names, what)| Entry {
+        keys: names.to_string(),
+        what: what.to_string(),
+        // Several names are the same command.
+        target: Target::Typed(names.split(',').next().unwrap_or(names)),
+    });
     let mut groups = vec![Group {
         name: "Commands",
         entries: commands.collect(),
@@ -151,7 +174,11 @@ fn groups(keymap: &KeyMap, has_sprints: bool) -> Vec<Group> {
             keys.join(", ")
         };
         let (name, what) = place(binding.action);
-        let entry = (keys, what.to_string());
+        let entry = Entry {
+            keys,
+            what: what.to_string(),
+            target: Target::Cmd(binding.action.cmd),
+        };
         match groups.iter_mut().find(|group| group.name == name) {
             Some(group) => group.entries.push(entry),
             None => groups.push(Group {
@@ -170,30 +197,32 @@ struct Column<'a>(&'a [Group]);
 
 impl Column<'_> {
     fn keys_width(&self) -> usize {
-        let keys = self.entries().map(|(keys, _)| width(keys));
+        let keys = self.entries().map(|entry| width(&entry.keys));
         keys.max().unwrap_or(0)
     }
 
     fn width(&self) -> usize {
-        let texts = self.entries().map(|(_, what)| width(what));
+        let texts = self.entries().map(|entry| width(&entry.what));
         self.keys_width() + 2 + texts.max().unwrap_or(0)
     }
 
-    fn entries(&self) -> impl Iterator<Item = &(String, String)> {
+    fn entries(&self) -> impl Iterator<Item = &Entry> {
         self.0.iter().flat_map(|group| &group.entries)
     }
 
-    fn lines(&self, theme: Theme) -> Vec<Line<'static>> {
+    /// Each with what a click on it does.
+    fn lines(&self, theme: Theme) -> Vec<(Line<'static>, Option<Target>)> {
         let keys_width = self.keys_width();
         let mut lines = Vec::new();
         for group in self.0 {
             if !lines.is_empty() {
-                lines.push(Line::default());
+                lines.push((Line::default(), None));
             }
-            lines.push(Line::styled(group.name, theme.title()));
-            for (keys, what) in &group.entries {
-                let keys = Span::styled(pad(keys, keys_width), theme.key());
-                lines.push(Line::from(vec![keys, Span::raw(format!("  {what}"))]));
+            lines.push((Line::styled(group.name, theme.title()), None));
+            for entry in &group.entries {
+                let keys = Span::styled(pad(&entry.keys, keys_width), theme.key());
+                let line = Line::from(vec![keys, Span::raw(format!("  {}", entry.what))]);
+                lines.push((line, Some(entry.target.clone())));
             }
         }
         lines
@@ -260,13 +289,17 @@ mod tests {
 
         let last = groups.last().expect("a group");
         assert_eq!(last.name, "Later");
-        let mut keys: Vec<_> = last.entries.iter().map(|(keys, _)| keys.as_str()).collect();
+        let mut keys: Vec<_> = last
+            .entries
+            .iter()
+            .map(|entry| entry.keys.as_str())
+            .collect();
         keys.sort_unstable();
         assert_eq!(keys, ["V", "a", "c", "e", "m", "p", "s", "t", "x"]);
         // This is all that `r` does so far.
         let mut entries = groups.iter().flat_map(|group| &group.entries);
-        let restart = ("r".to_string(), "Restart stopped engine".to_string());
-        assert!(entries.any(|entry| *entry == restart));
+        let is_restart = |entry: &Entry| entry.what == "Restart stopped engine";
+        assert!(entries.any(|entry| entry.keys == "r" && is_restart(entry)));
     }
 
     #[test]

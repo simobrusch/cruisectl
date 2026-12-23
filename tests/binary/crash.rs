@@ -111,6 +111,19 @@ fn a_panic_in_the_background_ends_the_program() {
 }
 
 #[test]
+fn the_mouse_is_off_after_a_crash() {
+    let home = home_of_this_program();
+    let mut ui = open(&home, "ui_with_a_panic_in_the_background");
+    until("the mouse is on", || ui.has_mouse());
+    fs::write(home.path().join("panic"), "").expect("write");
+
+    ui.command(":sync");
+
+    assert_eq!(ui.ended(), 1);
+    until("the mouse is off", || !ui.has_mouse());
+}
+
+#[test]
 fn a_panic_with_paused_output_still_gives_the_keys_back() {
     let home = home_of_this_program();
     let mut ui = open(&home, "ui_with_a_panic_in_the_background");

@@ -6,6 +6,9 @@ use jiff::{SignedDuration, Timestamp};
 
 /// Until then, a key was meant for what the screen showed before.
 const TOO_SOON: SignedDuration = SignedDuration::from_millis(400);
+/// Nothing waits longer than this between the terminal and here. A time from
+/// before that means that the clock was set back.
+const LONGEST_WAIT: SignedDuration = SignedDuration::from_secs(10);
 
 #[derive(Debug, Default)]
 pub(super) struct Shown(Cell<Option<Timestamp>>);
@@ -22,9 +25,14 @@ impl Shown {
     /// Whether a key can be an answer to it.
     pub fn takes_answers(&self, now: Timestamp) -> bool {
         self.0.get().is_some_and(|since| {
-            let elapsed = now.duration_since(since);
-            // The clock may have been set back.
-            elapsed.is_negative() || elapsed >= TOO_SOON
+            !was_before(now, since)
+                && !(SignedDuration::ZERO..TOO_SOON).contains(&now.duration_since(since))
         })
     }
+}
+
+/// Whether something happened before the frame, but is handled only now.
+pub(super) fn was_before(now: Timestamp, frame: Timestamp) -> bool {
+    let early = frame.duration_since(now);
+    early.is_positive() && early <= LONGEST_WAIT
 }

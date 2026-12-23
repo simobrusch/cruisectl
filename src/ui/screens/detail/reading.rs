@@ -69,6 +69,11 @@ impl Reading {
         self.details.as_deref()
     }
 
+    /// Why the last question brought no text.
+    pub fn problem(&self) -> Option<&str> {
+        self.problem.as_deref()
+    }
+
     /// Whether it is time for a question. A clock that was set back must not
     /// put it off.
     pub fn is_due(&self, now: Timestamp) -> bool {
@@ -196,7 +201,7 @@ impl Reading {
         self.is_waiting() && (self.details.is_some() || self.problem.is_some())
     }
 
-    fn is_waiting(&self) -> bool {
+    pub fn is_waiting(&self) -> bool {
         self.asked.is_some_and(|asked| asked.is_open)
     }
 }
