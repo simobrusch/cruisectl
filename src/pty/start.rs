@@ -1,0 +1,218 @@
+//! Puts the parts together.
+
+use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use pty_process::Command;
+use rustix::fs::{Access, access};
+use rustix::pty::ptsname;
+use tokio::process::Child;
+use tokio::runtime::Handle;
+use uuid::Uuid;
+
+use super::child::Running;
+use super::crew::{Crew, Send};
+use super::environment::{CAREFUL_GIT, Variables, get, passed, with_login};
+use super::helper::id_of;
+use super::places::{Places, Wanted};
+use super::program::{check_interpreter, find};
+use super::sandbox::{self, MOST_TIME, Sandbox};
+use super::starter::on_lasting_thread;
+use super::stop::Session;
+use super::{Launch, Limits, Size, StartError};
+use crate::family::Process;
+
+/// Everything in a sandbox inherits this variable, so it can be found. A shell
+/// doesn't get it: an engine that is started in one is none of its children.
+const VARIABLE: &str = "CRUISECTL_SESSION";
+
+/// Everything is decided, and only the start is left.
+pub(super) struct Plan {
+    pub program: PathBuf,
+    pub arguments: Vec<OsString>,
+    pub folder: PathBuf,
+    pub variables: Variables,
+    /// The variable that marks everything in the sandbox, as `NAME=value`.
+    pub mark: Option<OsString>,
+}
+
+/// `bwrap` is its path, if there is one.
+pub(super) fn start_with(launch: Launch, bwrap: Option<&Path>) -> Result<Running, StartError> {
+    start_sending(launch, bwrap, Process::send)
+}
+
+/// `send` ends the programs of a shell. A test can pretend that it may not.
+pub(super) fn start_sending(
+    launch: Launch,
+    bwrap: Option<&Path>,
+    send: Send,
+) -> Result<Running, StartError> {
+    let runtime = Handle::try_current().map_err(io::Error::other)?;
+    let size = launch.size;
+    let is_agent = matches!(launch.limits, Limits::Agent { .. });
+    let left_out = if is_agent {
+        with_login(&launch.env)
+    } else {
+        Vec::new()
+    };
+    let plan = plan(launch, bwrap, &left_out)?;
+    // For a moment, our side of the terminal has no mark against being
+    // inherited: the library sets it after opening, and takes over a handle of
+    // our own only in unsafe code. On this thread no other program starts
+    // meanwhile, and a sandbox closes all handles that it doesn't know. But runs
+    // of `crate::ai` start theirs on other threads, so one of those could get it.
+    let started = on_lasting_thread(move || {
+        let _runtime = runtime.enter();
+        open(plan, size, left_out, send)
+    });
+    started?.map_err(StartError::from)
+}
+
+fn plan(launch: Launch, bwrap: Option<&Path>, left_out: &[String]) -> Result<Plan, StartError> {
+    let Launch {
+        program,
+        args,
+        folder,
+        mut env,
+        limits,
+        ..
+    } = launch;
+    let folder = std::path::absolute(&folder)?;
+    if !folder.is_dir() || access(&folder, Access::EXEC_OK).is_err() {
+        return Err(StartError::NoFolder(folder));
+    }
+    env.retain(|(name, _)| !left_out.contains(name));
+    let is_agent = matches!(limits, Limits::Agent { .. });
+    let mut variables = passed(env, is_agent);
+    let program = find(&program, get(&variables, "PATH"), &folder)?;
+    let sandbox = match limits {
+        Limits::CleanUpOnly { in_work_folder } => {
+            let careful = CAREFUL_GIT.iter().filter(|_| in_work_folder);
+            let careful = careful.map(|(name, value)| ((*name).into(), (*value).into()));
+            variables.extend(careful);
+            None
+        }
+        Limits::Agent { .. } => Some(for_agent(&limits, &folder, bwrap, &mut variables)?),
+    };
+    let mut plan = Plan {
+        program,
+        arguments: args,
+        folder,
+        variables,
+        mark: None,
+    };
+    match sandbox {
+        Some(sandbox) => plan.enter(sandbox, Instant::now() + MOST_TIME)?,
+        None => plan.check(&|_| true, false)?,
+    }
+    Ok(plan)
+}
+
+fn for_agent(
+    limits: &Limits,
+    folder: &Path,
+    bwrap: Option<&Path>,
+    variables: &mut Variables,
+) -> Result<Sandbox, StartError> {
+    let Limits::Agent {
+        folder: work_folder,
+        git,
+        reads,
+        own_login,
+        temp,
+    } = limits
+    else {
+        return Err(StartError::Unsafe("there are none.".into()));
+    };
+    let bwrap = bwrap.ok_or_else(|| StartError::NoSandbox(sandbox::missing()))?;
+    let home = get(variables, "HOME");
+    let home = home.ok_or_else(|| StartError::Unsafe("the variable HOME is missing.".into()))?;
+    let places = Places::check(Wanted {
+        home: Some(home),
+        folder: work_folder,
+        git: Some(git),
+        temp: Some(temp),
+        reads,
+        logins: own_login,
+    });
+    let places = places.map_err(StartError::Unsafe)?;
+    let folder = folder.canonicalize()?;
+    let mut open = [Some(&places.folder), places.temp.as_ref()]
+        .into_iter()
+        .flatten();
+    if !open.any(|open| folder.starts_with(open)) {
+        let text = format!("{} is outside of its work folder.", folder.display());
+        return Err(StartError::Unsafe(text));
+    }
+    let temp = places.temp.as_deref().and_then(Path::to_str);
+    variables.push(("TMPDIR".into(), temp.unwrap_or("/tmp").into()));
+    let mut sandbox = Sandbox::for_agent(bwrap, &places);
+    sandbox.go_to(&folder);
+    Ok(sandbox)
+}
+
+impl Plan {
+    /// Puts the sandbox around the program, and tries it out until the deadline.
+    pub fn enter(&mut self, mut sandbox: Sandbox, deadline: Instant) -> Result<(), StartError> {
+        self.program = sandbox.show_program(&self.program);
+        self.check(&|file| sandbox.sees(file), true)?;
+        sandbox.try_out(deadline).map_err(StartError::NoSandbox)?;
+        let (file, mut arguments) = sandbox.command().map_err(StartError::NoSandbox)?;
+        arguments.push(self.program.clone().into());
+        arguments.append(&mut self.arguments);
+        (self.program, self.arguments) = (file, arguments);
+        // The paths of the sandbox are full ones, and it goes there itself.
+        self.folder = "/".into();
+        // No other program has this value.
+        let value = Uuid::new_v4().to_string();
+        self.mark = Some([VARIABLE, "=", &value].concat().into());
+        self.variables.push((VARIABLE.into(), value));
+        Ok(())
+    }
+
+    fn check(&self, sees: &dyn Fn(&Path) -> bool, in_sandbox: bool) -> Result<(), StartError> {
+        let path = get(&self.variables, "PATH");
+        let checked = check_interpreter(&self.program, path, sees);
+        checked.map_err(|interpreter| StartError::NoInterpreter {
+            program: self.program.clone(),
+            interpreter,
+            in_sandbox,
+        })
+    }
+}
+
+/// Needs a runtime, and a thread that lives as long as the program.
+fn open(plan: Plan, size: Size, left_out: Vec<String>, send: Send) -> io::Result<Running> {
+    let (pty, pts) = pty_process::open().map_err(plain)?;
+    let name = ptsname(&pty, Vec::new())?.to_string_lossy().into_owned();
+    pty.resize(pty_process::Size::new(
+        size.rows.max(1),
+        size.columns.max(1),
+    ))
+    .map_err(plain)?;
+    let command = Command::new(plan.program)
+        .args(plan.arguments)
+        .current_dir(plan.folder)
+        .env_clear()
+        .envs(plan.variables)
+        // A shell is not killed but hung up, see `Session`.
+        .kill_on_drop(plan.mark.is_some());
+    let child: Child = command.spawn(pts).map_err(plain)?;
+    let id = id_of(child.id().unwrap_or_default())?;
+    let is_shell = plan.mark.is_none();
+    let crew = match plan.mark {
+        Some(mark) => Crew::in_sandbox(id, mark),
+        None => Crew::in_terminal(id, name.into(), send),
+    };
+    Running::new(pty, Session::new(child, crew)?, is_shell, left_out)
+}
+
+fn plain(error: pty_process::Error) -> io::Error {
+    match error {
+        pty_process::Error::Io(error) => error,
+        pty_process::Error::Rustix(error) => error.into(),
+        error => io::Error::other(error.to_string()),
+    }
+}

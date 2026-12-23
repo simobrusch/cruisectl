@@ -7,7 +7,6 @@ mod copilot;
 mod environment;
 mod error;
 mod events;
-mod family;
 mod folder;
 mod group;
 mod open_code;

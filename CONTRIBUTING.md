@@ -28,6 +28,8 @@ just coverage
 
 `just check` covers the format, Clippy, the oldest supported Rust version, tests, dependencies, spelling and secrets. If a tool is missing, it tells you how to install it. `just coverage` runs the tests again and fails if they reach less than 90 % of the lines. `just` lists the single checks, such as `just lint`.
 
+The tests for agents run in a sandbox. They need Linux, bubblewrap 0.8 or newer, and Perl, and are skipped where the sandbox doesn't work. `just sandbox` tells you whether it does.
+
 GitHub runs the same recipes. It also makes a release build, checks the workflows and scans the code with CodeQL.
 
 ## AI tools

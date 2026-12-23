@@ -1,0 +1,110 @@
+//! What a program gets to see of the user's environment: only what is named
+//! here. The variables of the outer terminal are not, since they would make
+//! programs talk to the wrong one.
+
+/// Where things are, the language, and the way to the network.
+const COMMON: [&str; 27] = [
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "PATH",
+    "SHELL",
+    "LANG",
+    "LANGUAGE",
+    "TZ",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_CACHE_HOME",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "NODE_EXTRA_CA_CERTS",
+    "NODE_USE_SYSTEM_CA",
+    "CLAUDE_CONFIG_DIR",
+    "COPILOT_CACHE_HOME",
+    "COPILOT_HOME",
+];
+/// Who commits.
+const NAMES: [&str; 4] = [
+    "GIT_AUTHOR_NAME",
+    "GIT_AUTHOR_EMAIL",
+    "GIT_COMMITTER_NAME",
+    "GIT_COMMITTER_EMAIL",
+];
+/// The way to the desktop, to keys and to logins. Only for the user's own shell.
+const SHELL: [&str; 22] = [
+    "TMPDIR",
+    "EDITOR",
+    "VISUAL",
+    "PAGER",
+    "BROWSER",
+    "MANPATH",
+    "INFOPATH",
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XAUTHORITY",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "SSH_AUTH_SOCK",
+    "XDG_RUNTIME_DIR",
+    "XDG_CONFIG_DIRS",
+    "XDG_DATA_DIRS",
+    "XDG_CURRENT_DESKTOP",
+    "XDG_SESSION_CLASS",
+    "XDG_SESSION_DESKTOP",
+    "XDG_SESSION_ID",
+    "XDG_SESSION_TYPE",
+    "XDG_SEAT",
+    "XDG_VTNR",
+];
+/// What our own terminal is.
+const OURS: [(&str, &str); 3] = [
+    ("TERM", "xterm-256color"),
+    ("COLORTERM", "truecolor"),
+    ("TERM_PROGRAM", "cruisectl"),
+];
+
+/// Settings of Git for a shell in a folder where an agent worked. A repo that the
+/// agent left in there can't name a monitor then, and a bare one isn't used by
+/// accident. That is all: Git still runs what such a repo names as `filter.*`,
+/// `diff.external` or `core.pager`.
+pub(super) const CAREFUL_GIT: [(&str, &str); 5] = [
+    ("GIT_CONFIG_COUNT", "2"),
+    ("GIT_CONFIG_KEY_0", "safe.bareRepository"),
+    ("GIT_CONFIG_VALUE_0", "explicit"),
+    ("GIT_CONFIG_KEY_1", "core.fsmonitor"),
+    ("GIT_CONFIG_VALUE_1", "false"),
+];
+
+pub(super) type Variables = Vec<(String, String)>;
+
+/// What of these a program gets.
+pub(super) fn passed(all: Variables, is_agent: bool) -> Variables {
+    let more: &[&str] = if is_agent { &NAMES } else { &SHELL };
+    let may_pass =
+        |name: &str| name.starts_with("LC_") || COMMON.contains(&name) || more.contains(&name);
+    let passed = all.into_iter().filter(|(name, _)| may_pass(name));
+    let ours = OURS.map(|(name, value)| (name.into(), value.into()));
+    passed.chain(ours).collect()
+}
+
+/// The names of those whose address holds a login. An agent may not have it.
+pub(super) fn with_login(all: &[(String, String)]) -> Vec<String> {
+    let is_address = |name: &str| name.to_ascii_lowercase().ends_with("_proxy");
+    // Without a login, no address of a proxy has this sign.
+    let found = all.iter();
+    let found = found.filter(|(name, value)| is_address(name) && value.contains('@'));
+    found.map(|(name, _)| name.clone()).collect()
+}
+
+pub(super) fn get<'a>(variables: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    let found = variables.iter().find(|(key, _)| key == name);
+    found.map(|(_, value)| value.as_str())
+}

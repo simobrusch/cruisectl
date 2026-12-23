@@ -37,12 +37,13 @@ jiff = { version = "1.1", features = ["serde"] }
 keyring = "4.2"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 process-wrap = { version = "11.1", default-features = false, features = ["process-session", "tokio1"] }
+pty-process = { version = "0.5.4", features = ["async"] }
 ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "socks"] }
 rpassword = "7"
 rusqlite = { version = "0.43", features = ["backup", "bundled"] }
 rusqlite_migration = "2.9"
-rustix = { version = "1", features = ["fs", "process", "termios", "time"] }
+rustix = { version = "1", features = ["fs", "process", "pty", "termios", "time"] }
 saphyr-parser = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }

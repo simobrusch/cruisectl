@@ -34,6 +34,15 @@ test: (need "cargo-nextest" "cargo install --locked cargo-nextest")
     cargo nextest run --locked --no-tests=fail
     cargo test --doc --locked
 
+# With `CI` set, the tests for agents fail without a sandbox instead of being
+# skipped. This says why before they run.
+
+# Show the version of bubblewrap and run a tiny sandbox
+sandbox: (need "bwrap" "the package bubblewrap")
+    bwrap --version
+    bwrap --unshare-user --unshare-pid --disable-userns --ro-bind / / --proc /proc --dev /dev true \
+        || { echo "bubblewrap can't make a sandbox here. On Ubuntu, AppArmor may forbid it: see kernel.apparmor_restrict_unprivileged_userns."; exit 1; }
+
 # Some tests kill the engine, which can leave a half-written profile;
 # `--failure-mode all` skips it. Lost data only lowers the coverage.
 # Nextest runs each test in a process of its own. In a shared one, a test that

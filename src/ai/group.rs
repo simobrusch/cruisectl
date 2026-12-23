@@ -8,6 +8,7 @@
 //! if one of it has the mark. Where nobody can see that, as on macOS, it trusts
 //! the number that the program has written into our private folder.
 
+use std::ffi::OsString;
 use std::io;
 use std::path::Path;
 use std::process::Stdio;
@@ -16,12 +17,14 @@ use std::time::Duration;
 use process_wrap::tokio::{ChildWrapper, CommandWrap, ProcessSession};
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use tokio::process::{Child, Command};
-use tokio::task::spawn_blocking;
 use tokio::time::{sleep, timeout};
 
 use super::Limits;
-use super::family::Family;
 use super::folder::RunFolder;
+use crate::family::Family;
+
+/// Children inherit this variable from the program.
+const VARIABLE: &str = "CRUISECTL_AI_RUN";
 
 /// Waits until its input closes. That happens when this process ends, however
 /// it ends. Moving the folder decides a race: a program that has not written
@@ -70,6 +73,13 @@ const PAUSE: Duration = Duration::from_millis(10);
 /// How many pauses to wait before the next search for processes.
 const PAUSES: usize = 10;
 
+/// How our variable looks in `/proc`. The name of the folder is random, so
+/// nothing else has it.
+fn mark(folder: &Path) -> OsString {
+    let start = [VARIABLE, "="].concat();
+    [start.as_ref(), folder.as_os_str()].into_iter().collect()
+}
+
 pub(super) struct Group {
     guard: Child,
     pub child: Box<dyn ChildWrapper>,
@@ -91,7 +101,7 @@ impl Group {
         command.arg(file).current_dir(folder.work());
         prepare(&mut command);
         command
-            .env(Family::VARIABLE, folder.path())
+            .env(VARIABLE, folder.path())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -105,7 +115,7 @@ impl Group {
             guard,
             child,
             id,
-            family: Family::new(id, folder.path()),
+            family: Family::new(id, mark(folder.path())),
             is_over: false,
         })
     }
@@ -113,25 +123,13 @@ impl Group {
     /// Ends everything at once.
     pub async fn kill(&mut self) {
         // First those that would be harder to find without their parents.
-        self.look().await;
+        self.family.look_aside().await;
         self.kill_known();
     }
 
     fn kill_known(&self) {
         self.signal(Signal::KILL);
         self.family.kill();
-    }
-
-    async fn look(&mut self) {
-        let mut family = self.family.clone();
-        let looking = spawn_blocking(move || {
-            family.look();
-            family
-        });
-        match looking.await {
-            Ok(family) => self.family = family,
-            Err(_) => tracing::warn!("could not look for the processes of an AI program"),
-        }
     }
 
     /// It only fails if everything has ended already. As long as anything of
@@ -148,7 +146,7 @@ impl Group {
         ];
         for (signal, patience) in steps {
             // Later, its children may have lost their parents.
-            self.look().await;
+            self.family.look_aside().await;
             self.signal(signal);
             if timeout(patience, self.child.wait()).await.is_ok() {
                 return;
@@ -202,7 +200,7 @@ fn guard(folder: &RunFolder) -> io::Result<Child> {
     let lock = folder.lock()?.map_or_else(Stdio::null, Stdio::from);
     Command::new("/bin/sh")
         .args(["-c", GUARD, "sh"])
-        .arg(Family::mark(folder.path()))
+        .arg(mark(folder.path()))
         .arg(folder.path())
         .args(folder.traces())
         .env_clear()
@@ -247,13 +245,13 @@ mod tests {
     #[test]
     fn the_guard_only_ends_a_group_with_our_mark() {
         let folder = tempfile::tempdir().expect("temp dir");
-        let mark = Family::mark(folder.path()).into_string().expect("text");
+        let mark = mark(folder.path()).into_string().expect("text");
         let mut other = Command::new("sleep");
         let other = other.arg("1000").process_group(0);
         let mut other = other.spawn().expect("should start");
         let mut ours = Command::new("sleep");
         let ours = ours.arg("1000").process_group(0);
-        let ours = ours.env(Family::VARIABLE, folder.path());
+        let ours = ours.env(VARIABLE, folder.path());
         let mut ours = ours.spawn().expect("should start");
         let (id, group) = (ours.id().to_string(), format!("-s KILL -- -{}", ours.id()));
 
