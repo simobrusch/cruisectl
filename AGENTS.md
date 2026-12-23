@@ -1,6 +1,17 @@
 # Guide for coding agents
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) first: it has the build, the quality gates, branch names and PR titles. This file only has what the code doesn't show at once.
+## Commands
+
+```
+cargo run -- --demo          # try it, without an account
+cargo run -- stop --demo     # end the engine of the demo
+cargo nextest run <name>     # run some tests
+just lint                    # run Clippy
+cargo fmt                    # format the code
+just check                   # every gate, before you finish
+```
+
+Branch names, PR titles and the other gates are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## How it fits together
 
@@ -24,22 +35,24 @@ One program, two processes. The engine in the background owns all state and talk
 - A token never gets into a file, a log, an error or `Debug`. See `src/secrets.rs`.
 - Before a change in Jira, check that nobody else changed the same thing. If that isn't clear, change nothing and say so.
 - Never show something we couldn't read as empty or as fine.
-- If a message between the UI and the engine changes, raise `PROTOCOL`.
-- Never change a released migration, add a new one. Old entries of the action log must stay readable.
-- Every action works with a key and with the mouse. Keys are in `src/ui/actions.rs`; a test compares them with the README.
+- Every action works with a key and with the mouse.
 - Messages for users are short, plain and say what to do next.
+
+## Easy to get wrong
+
+- The engine keeps running after the UI closes. Stop it before you try a new build.
+- If a message between the UI and the engine changes, raise `PROTOCOL`.
+- Never change an existing migration, add a new one. Old entries of the action log must stay readable.
+- Keys are in `src/ui/actions.rs`, and a test compares the README with them.
+- The ruleset on `main` knows the CI jobs by name. Don't rename them, and add a new one to the `needs` of Quality gate.
+- Without bubblewrap, the tests for agents are skipped, not failed. `just sandbox` tells you whether it works.
 
 ## Tests
 
 - Write the test first and see it fail. Its name says what happens: `a_change_happens_only_once`.
-- Run a part with `cargo nextest run <name>`, and `just check` at the end.
-- Tests never talk to the real Jira or GitHub, never start a real AI program, and never touch the user's settings or keyring.
+- Tests never talk to the real Jira or GitHub, never start a real AI program, and never touch the user's settings, keyring or running engine.
 - Screens have snapshots. Look at every changed one before you accept it with `cargo insta review`.
 - Don't weaken a test or silence a lint to get a green check.
-
-## Try it
-
-`cargo run -- --demo` needs no account. `cargo run -- stop --demo` ends its engine. Leave the user's own engine alone.
 
 ## Leave out
 
