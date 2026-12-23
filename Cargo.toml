@@ -32,6 +32,7 @@ directories = "6"
 fastrand = "2"
 jiff = { version = "1.1", features = ["serde"] }
 keyring = "4.2"
+pulldown-cmark = { version = "0.13.6", default-features = false }
 ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "socks"] }
 rpassword = "7"

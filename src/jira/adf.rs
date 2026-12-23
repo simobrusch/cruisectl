@@ -1,8 +1,11 @@
 //! Reads the Atlassian Document Format, the JSON in which Jira keeps
-//! descriptions and comments.
+//! descriptions and comments, and writes it from Markdown.
 //!
-//! The input is untrusted and may be anything. Nesting is followed only to
-//! [`MAX_DEPTH`], below which just the text is kept, and the result is cut
+//! [`read`] turns a document into blocks to look at, [`open`] into Markdown to
+//! edit, and [`from_markdown`] makes a new one.
+//!
+//! The input is untrusted and may be anything. [`read`] follows nesting only to
+//! [`MAX_DEPTH`], below which just the text is kept, and its result is cut
 //! after [`MAX_SPANS`].
 
 use std::slice;
@@ -11,13 +14,38 @@ use serde_json::Value;
 
 use crate::domain::{Block, Span};
 
+mod align;
+mod build;
 mod criteria;
+mod definitions;
+mod edit;
+mod escape;
+mod ids;
 mod inline;
+mod line;
 mod list;
+mod markdown;
+mod matching;
 mod node;
+mod outline;
+mod parts;
+mod pieces;
+mod place;
+mod placeholder;
+mod plain_table;
+mod problem;
+mod render;
+mod spell;
+mod table;
+mod tree;
+mod write;
 
 pub use criteria::criteria;
+pub use edit::{Editable, NotEditable, open};
 use node::{attr, attr_text, children, is_inline, is_list, kind};
+pub use placeholder::Placeholder;
+pub use problem::EditProblem;
+pub use write::from_markdown;
 
 const MAX_DEPTH: usize = 20;
 /// Spans, and also things without text such as rules and empty cells.
@@ -251,6 +279,15 @@ fn content_of<'a>(node: &'a Value, expected: &[&str]) -> &'a [Value] {
     }
 }
 
+#[cfg(test)]
+#[path = "adf/random_tests.rs"]
+mod random_tests;
+#[cfg(test)]
+#[path = "adf/sample_tests.rs"]
+mod sample_tests;
+#[cfg(test)]
+#[path = "adf/schema_tests.rs"]
+mod schema_tests;
 #[cfg(test)]
 #[path = "adf_tests.rs"]
 mod tests;

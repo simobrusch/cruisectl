@@ -1,17 +1,33 @@
 //! Makes text from outside safe for the terminal. Names of folders, stories and
 //! branches may hold anything, also codes that a terminal obeys.
 
+/// The flags of England, Scotland and Wales: a black flag, the region in tag
+/// characters and the end tag. These are all that Unicode recommends. Any other
+/// tags could hide a text.
+const FLAGS: [&str; 3] = [
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073}\u{e007f}",
+];
+
 /// The text in one line, without anything that could control the terminal or
 /// hide and reorder what is shown.
 pub fn clean(text: &str) -> String {
-    text.replace("\r\n", "\n")
-        .chars()
-        .filter_map(|c| match c {
-            '\t' | '\n' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}' => Some(' '),
-            c if c.is_control() || is_hidden(c) => None,
-            c => Some(c),
-        })
-        .collect()
+    let text = text.replace("\r\n", "\n");
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(c) = rest.chars().next() {
+        let flag = FLAGS.iter().find(|flag| rest.starts_with(**flag));
+        let length = flag.map_or(c.len_utf8(), |flag| flag.len());
+        match c {
+            _ if flag.is_some() => out.push_str(&rest[..length]),
+            '\t' | '\n' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}' => out.push(' '),
+            c if c.is_control() || is_hidden(c) => {}
+            c => out.push(c),
+        }
+        rest = &rest[length..];
+    }
+    out
 }
 
 /// The same for text of several lines, which stay separate.

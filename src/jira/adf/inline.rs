@@ -90,7 +90,7 @@ fn card_url(node: &Value) -> Option<&str> {
 }
 
 /// What a node without children shows, or `None` for a type we don't know.
-fn leaf(node: &Value) -> Option<String> {
+pub(super) fn leaf(node: &Value) -> Option<String> {
     let text = |name: &str| attr_text(node, name);
     let shown = match kind(node) {
         "text" | "" => {

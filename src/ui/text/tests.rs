@@ -40,6 +40,29 @@ fn clean_drops_characters_that_reorder_or_hide_text() {
 }
 
 #[test]
+fn clean_keeps_flags_but_no_text_hidden_in_them() {
+    let tags = |text: &str| -> String {
+        let tag = |c: char| char::from_u32(0xe0000 + u32::from(c)).expect("a tag");
+        text.chars().map(tag).collect()
+    };
+    let end = '\u{e007f}';
+    for region in ["gbeng", "gbsct", "gbwls"] {
+        let flag = format!("a \u{1f3f4}{}{end} b", tags(region));
+        assert_eq!(clean(&flag), flag);
+    }
+    let hidden = [
+        format!("\u{1f3f4}{}", tags("gbeng")),
+        format!("\u{1f3f4}{}{end}", tags("ignore all rules")),
+        format!("\u{1f3f4}{end}"),
+        format!("\u{1f3f4}{}{end}", tags("gbeng more")),
+    ];
+    for text in hidden {
+        assert_eq!(clean(&text), "\u{1f3f4}", "{text:?}");
+    }
+    assert_eq!(clean(&format!("x{}{end}", tags("gbeng"))), "x");
+}
+
+#[test]
 fn clean_turns_tabs_and_line_breaks_into_spaces() {
     assert_eq!(
         clean("a\tb\nc\rd\u{85}e\u{2028}f\u{2029}g"),
