@@ -51,6 +51,12 @@ pub(super) fn key(issue: &Value) -> Option<StoryKey> {
     text(&issue["key"]).map(StoryKey)
 }
 
+/// Whether this is an epic, or something above epics.
+pub(super) fn is_epic(issue: &Value) -> bool {
+    let level = &issue["fields"]["issuetype"]["hierarchyLevel"];
+    level.as_i64().is_some_and(|level| level > 0)
+}
+
 /// The epic, and the story that this is a sub-task of. Jira has one field for
 /// both.
 fn parents(fields: &Value) -> (Option<StoryKey>, Option<StoryKey>) {

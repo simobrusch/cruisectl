@@ -11,13 +11,13 @@ use super::lists::{Mode, Source};
 use super::outline::Outline;
 use super::own::Own;
 use super::reading::{Job, MOST_NAMED, path, read_until};
-use super::stories::{key, story};
+use super::stories::{is_epic, key, story};
 use super::wire::{number, text};
 use super::writer::Writer;
 use crate::domain::{IssueId, Story, StoryKey};
 use crate::ports::PortError;
 
-/// Enough to tell stories from sub-tasks.
+/// Enough to tell stories from sub-tasks and epics.
 const FIELDS: &str = "issuetype,parent";
 
 /// A sprint, or the backlog for `None`, just as Jira sent it.
@@ -154,7 +154,10 @@ impl Writer<'_> {
         let mut rows: Vec<Row> = Vec::new();
         let is_enough = |page: &[Value]| {
             let seen = Some(self.now());
-            let stories = page.iter().filter(|item| key(item).is_some());
+            // Just as on the board, or a story would have other neighbors here.
+            let is_listed = |item: &&Value| source.has_epics() || !is_epic(item);
+            let stories = page.iter().filter(is_listed);
+            let stories = stories.filter(|item| key(item).is_some());
             let stories = stories.filter_map(|item| story(item, None));
             rows.extend(stories.map(|story| Row { story, seen }));
             // The one behind the last of them counts too.

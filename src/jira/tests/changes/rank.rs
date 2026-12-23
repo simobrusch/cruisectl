@@ -249,3 +249,18 @@ async fn a_story_that_a_board_without_sprints_lacks_is_no_conflict() {
     let text = "Jira's list of the board doesn't show PAY-4, so it can't be ranked.";
     assert_eq!(ranked, refused(text));
 }
+
+/// The board leaves epics out, so they can't count as neighbors.
+#[tokio::test(start_paused = true)]
+async fn epics_around_a_story_are_no_change_of_someone_else() {
+    let mut data = backlog(Data::scrum());
+    let epic = json!({"name": "Epic", "subtask": false, "hierarchyLevel": 1});
+    data.issue(5).fields["issuetype"] = epic.clone();
+    data.issue(7).fields["issuetype"] = epic;
+    let (reader, _) = Reader::once(data).await;
+
+    let up = to_place(6, Place::Before(key(4)), None, (Some(4), None));
+    reader.jira.rank(&up).await.expect("should rank");
+
+    assert_eq!(reader.really(None), ["PAY-6", "PAY-4", "PAY-5", "PAY-7"]);
+}

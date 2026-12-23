@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::clock::Moment;
 use super::reading::BATCH;
-use super::stories::{key, story};
+use super::stories::{is_epic, key, story};
 use super::wire::issue_id;
 use crate::domain::{IssueId, Sprint, Story};
 
@@ -28,6 +28,14 @@ pub(super) enum Source {
     Backlog,
     /// All stories of a board without sprints.
     Board,
+}
+
+impl Source {
+    /// Whether epics are listed like stories. Jira's sprints and backlog leave
+    /// them out, but a board can show them as cards.
+    pub fn has_epics(self) -> bool {
+        self == Self::Board
+    }
 }
 
 /// How to read a list.
@@ -123,6 +131,8 @@ pub(super) enum Extent {
 #[derive(Default)]
 pub(super) struct Known {
     stories: HashMap<IssueId, Story>,
+    /// Which of them are epics.
+    epics: HashSet<IssueId>,
     /// Jira left out their keys.
     keyless: HashSet<IssueId>,
     /// Whether the log says that some stories have no ID.
@@ -146,6 +156,11 @@ impl Known {
                 story.key = old.key.clone();
             } else {
                 self.keyless.insert(id.clone());
+            }
+            if is_epic(item) {
+                self.epics.insert(id.clone());
+            } else {
+                self.epics.remove(&id);
             }
             self.stories.insert(id.clone(), story);
             ids.push(id);
@@ -258,8 +273,11 @@ impl Known {
             }
         }
         let ids = lists.iter().flat_map(|list| {
-            let is_home = |id: &&IssueId| home[id] == list.source;
-            list.ids.iter().filter(is_home).map(|id| (id, list.source))
+            let is_shown = |id: &&IssueId| {
+                let is_hidden = !list.source.has_epics() && self.epics.contains(id);
+                home[id] == list.source && !is_hidden
+            };
+            list.ids.iter().filter(is_shown).map(|id| (id, list.source))
         });
         let stories = ids.filter_map(|(id, source)| {
             let sprint = match source {
@@ -274,6 +292,7 @@ impl Known {
             .map(|(rank, story)| Story { rank, ..story })
             .collect();
         self.stories.retain(|id, _| home.contains_key(id));
+        self.epics.retain(|id| home.contains_key(id));
         self.keyless.retain(|id| home.contains_key(id));
         stories
     }

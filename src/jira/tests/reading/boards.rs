@@ -313,3 +313,47 @@ async fn all_boards_of_a_project_can_be_picked() {
     let first = &fake.seen()[0];
     assert_eq!(param(first, "projectKeyOrId"), ["PAY"]);
 }
+
+/// Jira's backlog has them in a panel of their own.
+#[tokio::test(start_paused = true)]
+async fn epics_are_not_listed_among_the_stories() {
+    let epic = json!({"name": "Epic", "subtask": false, "hierarchyLevel": 1});
+    for mut data in [simple(&["SPRINTS", "BACKLOG"]), Data::scrum()] {
+        for (number, sprint) in [(5, None), (6, None), (7, Some(1))] {
+            data.add(number, sprint);
+        }
+        data.set(5, "issuetype", epic.clone());
+        data.set(7, "issuetype", epic.clone());
+
+        let (reader, read) = Reader::with(data).await;
+
+        assert_eq!(order(&read, None), ["PAY-4", "PAY-6"]);
+        assert_eq!(order(&read, Some(1)), ["PAY-1", "PAY-2"]);
+        let ranks: Vec<_> = read.stories.iter().map(|x| x.rank).collect();
+        assert_eq!(ranks, [0, 1, 2, 3, 4]);
+
+        // A story can become an epic, and the other way round.
+        let story = json!({"name": "Story", "subtask": false, "hierarchyLevel": 0});
+        reader.fake.edit(|data| {
+            data.set(5, "issuetype", story);
+            data.set(6, "issuetype", epic.clone());
+        });
+        let read = reader.next().await.data.expect("news");
+        assert_eq!(order(&read, None), ["PAY-4", "PAY-5"]);
+    }
+}
+
+/// A board without sprints can show epics as cards.
+#[tokio::test(start_paused = true)]
+async fn epics_stay_on_a_board_without_sprints() {
+    let mut data = Data::kanban();
+    let epic = json!({"name": "Epic", "subtask": false, "hierarchyLevel": 1});
+    data.set(2, "issuetype", epic);
+
+    let (_reader, read) = Reader::with(data).await;
+
+    assert!(
+        order(&read, None).contains(&"PAY-2".to_string()),
+        "{read:?}"
+    );
+}
