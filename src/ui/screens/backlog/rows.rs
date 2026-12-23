@@ -139,7 +139,8 @@ fn points(story: &Story) -> String {
 
 /// Without the small errors of adding fractions.
 fn number(points: f32) -> f32 {
-    (points * 100.0).round() / 100.0
+    // The sum of nothing is -0.
+    (points * 100.0).round() / 100.0 + 0.0
 }
 
 pub(super) fn cells(row: &Row, theme: Theme) -> Vec<Span<'static>> {

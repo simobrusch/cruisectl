@@ -56,6 +56,25 @@ fn the_backlog_adds_up_without_sprints() {
     assert_shows(&ui, &["No active sprint. Start one in Jira first."]);
 }
 
+#[test]
+fn without_any_estimate_there_are_no_points() {
+    let data = snapshot();
+    let stories = data.stories.into_iter().map(|story| Story {
+        points: None,
+        ..story
+    });
+    let ui = open(
+        ":backlog",
+        Snapshot {
+            stories: stories.collect(),
+            ..data
+        },
+    );
+
+    let total = "Sprint 42  active, 10 stories, 0 points, 10 without an estimate";
+    assert_shows(&ui, &[total]);
+}
+
 /// The story has the estimate, as in Jira.
 #[test]
 fn sub_tasks_are_no_stories_of_their_own() {

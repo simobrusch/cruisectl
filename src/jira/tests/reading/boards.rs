@@ -100,6 +100,39 @@ async fn it_says_where_the_stories_are() {
     assert_eq!(read.board, ColumnsAndBacklog);
 }
 
+/// Jira's documentation has other names than its answers.
+#[tokio::test(start_paused = true)]
+async fn features_have_two_kinds_of_names() {
+    use BoardKind::{Columns, ColumnsAndBacklog, Sprints};
+    let on = |field: &str, name: &str| json!({field: name, "state": "ENABLED"});
+    let off = |field: &str, name: &str| json!({field: name, "state": "DISABLED"});
+    for (features, expected) in [
+        (json!([on("feature", "jsw.agility.sprints")]), Sprints),
+        (json!([on("boardFeature", "SPRINTS")]), Sprints),
+        (json!([off("feature", "jsw.agility.sprints")]), Columns),
+        (json!([off("boardFeature", "SPRINTS")]), Columns),
+        (
+            json!([
+                off("feature", "jsw.agility.sprints"),
+                on("feature", "jsw.agility.backlog")
+            ]),
+            ColumnsAndBacklog,
+        ),
+        // Without a name that we know, sprints are likely.
+        (json!([on("feature", "jsw.new.sprints")]), Sprints),
+        (json!([]), Sprints),
+    ] {
+        let mut data = simple(&["SPRINTS"]);
+        let path = "/rest/agile/1.0/board/7/features";
+        let reply = Reply::json(200, &json!({ "features": features }));
+        data.broken.insert(path.into(), reply);
+
+        let (_reader, read) = Reader::with(data).await;
+
+        assert_eq!(read.board, expected, "{features}");
+    }
+}
+
 /// Then only the refusal of the sprints tells that there are none.
 #[tokio::test(start_paused = true)]
 async fn a_board_with_unknown_features_is_read() {

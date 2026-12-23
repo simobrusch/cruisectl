@@ -291,7 +291,8 @@ impl Data {
                 let features = all.map(|name| {
                     let is_on = self.features.contains(&name);
                     let state = if is_on { "ENABLED" } else { "DISABLED" };
-                    json!({"boardFeature": name, "state": state})
+                    let name = format!("jsw.agility.{}", name.to_lowercase());
+                    json!({"boardId": self.board, "feature": name, "state": state})
                 });
                 Some(Reply::json(200, &json!({ "features": features })))
             }

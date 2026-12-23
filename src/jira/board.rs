@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::client::{Client, NotRead};
 use super::cursor::{few_at_once, values};
 use super::rights::{Rights, rights};
-use super::wire::{ends_all, list, number, text};
+use super::wire::{ends_all, list, number, text, unexpected};
 use crate::domain::{BoardKind, Column, Denied, Sprint, StatusId};
 use crate::ports::PortError;
 
@@ -185,15 +185,22 @@ async fn parts(client: &Client, id: u64, kind: &Value) -> Result<Parts, PortErro
     let path = format!("{BOARDS}/{id}/features");
     let mut found: Value = client.get(&path, &[]).await?;
     let features = list(&mut found, "/features")?;
-    let has = |name: &str| {
-        let is_on = |x: &Value| x["boardFeature"] == name && x["state"] == "ENABLED";
-        features.iter().any(is_on)
-    };
+    let has = |name| state(&features, name).map(|state| state == "ENABLED");
     Ok(Parts {
-        sprints: has("SPRINTS"),
-        backlog: has("BACKLOG"),
-        estimates: has("ESTIMATION"),
+        // Without a name that we know, the answer doesn't mean "no".
+        sprints: has("sprints").ok_or_else(unexpected)?,
+        backlog: has("backlog").unwrap_or_default(),
+        estimates: has("estimation").unwrap_or_default(),
     })
+}
+
+/// Whether a feature is on. The documentation calls it `SPRINTS` in one field,
+/// and Jira answers with `jsw.agility.sprints` in another.
+fn state<'a>(features: &'a [Value], name: &str) -> Option<&'a Value> {
+    let documented = name.to_uppercase();
+    let real = format!("jsw.agility.{name}");
+    let is_it = |x: &&Value| x["feature"] == *real || x["boardFeature"] == *documented;
+    features.iter().find(is_it).map(|x| &x["state"])
 }
 
 /// The problem to show, if there is one, and what the user may not do.
