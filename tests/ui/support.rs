@@ -46,6 +46,7 @@ pub fn snapshot() -> Snapshot {
         sprints: jira.sprints,
         columns: jira.columns,
         stories: jira.stories,
+        denied: jira.denied,
         prs: github.prs,
         runs: github.runs,
         sessions: wait(ports.agents.sessions()).expect("demo agents answer"),

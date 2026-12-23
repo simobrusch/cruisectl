@@ -3,6 +3,8 @@
 //! A database can be slow or locked. So only one thread uses it, which is not
 //! the one of the engine, and the engine just adds to the queue.
 
+use std::io;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -12,8 +14,8 @@ use uuid::Uuid;
 
 use super::save_queue::{Job, Part, SaveQueue};
 use super::trouble::Source;
-use crate::domain::LogEntry;
-use crate::store::{Cached, Loaded, Meta, Store, StoreError};
+use crate::domain::{JiraAccount, LogEntry};
+use crate::store::{self, Cached, Loaded, Meta, Store, StoreError};
 
 /// How long to try while another program has locked the database.
 const LOCKED_LIMIT: Duration = Duration::from_secs(5);
@@ -25,6 +27,8 @@ pub struct Disk(Arc<Shared>);
 struct Shared {
     /// Only for the start and for [`Disk::save_waiting`]: it can take long.
     store: Mutex<Store>,
+    /// Where the store is, for when it is in use.
+    database: PathBuf,
     /// Never locked for longer than a look.
     queue: Mutex<SaveQueue>,
     is_saving: watch::Sender<bool>,
@@ -48,6 +52,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Disk {
     pub fn new(store: Store) -> Self {
         Self(Arc::new(Shared {
+            database: store.path().to_path_buf(),
             store: Mutex::new(store),
             queue: Mutex::default(),
             is_saving: watch::Sender::new(false),
@@ -62,6 +67,20 @@ impl Disk {
 
     pub fn load_meta(&self) -> Result<Option<Meta>, StoreError> {
         lock(&self.0.store).load_meta()
+    }
+
+    pub fn load_account(&self) -> Result<Option<JiraAccount>, StoreError> {
+        lock(&self.0.store).load_account()
+    }
+
+    /// Whether the last run left a board that has to go.
+    pub fn is_marked(&self) -> bool {
+        store::is_marked(&self.0.database)
+    }
+
+    /// Leaves the board to the next start. Blocks, but not for the store.
+    pub fn mark(&self) -> io::Result<()> {
+        store::mark(&self.0.database)
     }
 
     pub fn recent_log(&self, limit: usize) -> Result<Loaded<LogEntry>, StoreError> {

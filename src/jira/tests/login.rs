@@ -174,8 +174,13 @@ async fn a_site_without_jira_is_named() {
 
 #[tokio::test]
 async fn a_wrong_site_is_refused_before_anything_is_sent() {
-    let result = crate::jira::connect("alex@example.com", EMAIL, Secret::new(TOKEN)).await;
+    for site in ["alex@example.com", "jira.example.com", "a.b.atlassian.net"] {
+        let fake = Fake::start();
+        let web = Web::to_fake(&fake);
+        let result = connect_over(web, site, EMAIL, &Secret::new(TOKEN)).await;
 
-    let error = result.err().expect("should fail").to_string();
-    assert!(error.contains("isn't valid"), "{error}");
+        let error = result.err().expect("should fail").to_string();
+        assert!(error.contains("isn't valid"), "{error}");
+        assert!(fake.seen().is_empty(), "{site}");
+    }
 }

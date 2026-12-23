@@ -1,4 +1,5 @@
-//! The demo needs no network, so it must not open one.
+//! The demo needs no network, so it must not open one. With an account, the
+//! engine does.
 
 use std::collections::HashSet;
 use std::fs::{read_dir, read_link, read_to_string};
@@ -219,4 +220,25 @@ fn use_the_demo(home: &Home, trap: &Trap) {
     for (name, address) in trap.env() {
         assert!(engine.contains(&format!("{name}={address}\0")), "{name}");
     }
+}
+
+#[test]
+fn with_an_account_the_engine_asks_jira_through_the_proxy() {
+    let token = "made-up-token";
+    let home = Home::new().with_token(token);
+    let trap = Trap::new();
+    // Names can't be this long, so the site exists nowhere.
+    let site = "a".repeat(64);
+    let jira =
+        format!("[jira]\nsite = \"{site}.atlassian.net\"\nemail = \"a@example.com\"\nboard = 7\n");
+    home.write_settings("default", &jira);
+    let env = [home.env(), trap.env()].concat();
+    let program = Path::new(env!("CARGO_BIN_EXE_cruisectl"));
+    let ui = Ui::start(program, &[], &env, 80, 24);
+
+    until("the engine asks", || trap.caught_someone());
+
+    ui.wait_for(&["My work"]);
+    ui.quit();
+    assert!(!home.stored().contains(token));
 }

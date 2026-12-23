@@ -16,6 +16,8 @@ pub enum Source {
     Jira,
     GitHub,
     Agents,
+    /// The board of another account, which has to go before the next one is saved.
+    OldBoard,
     SavedBoard,
     /// If nothing else of the board is new. Comes after the board, since things
     /// are saved in this order.
@@ -44,6 +46,13 @@ impl Trouble {
     /// an answer for that.
     pub fn clear(&mut self, source: Source) {
         self.problems.remove(&source);
+    }
+
+    /// Nothing is known about this source any more, not even a pause.
+    pub fn forget(&mut self, source: Source) {
+        self.clear(source);
+        self.end_rejection(source);
+        self.end_pause(source);
     }
 
     pub fn is_in(&self, source: Source) -> bool {

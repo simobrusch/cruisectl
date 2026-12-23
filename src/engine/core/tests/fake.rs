@@ -103,6 +103,8 @@ pub struct Fake {
     asked: Mutex<Vec<Ask>>,
     /// The last answer to a fetch, also if it got lost.
     last: Mutex<(Option<JiraData>, Vec<Part>)>,
+    /// The ID of the user, if it is not the one of the demo.
+    person: Mutex<Option<&'static str>>,
     /// Stories that should be last, but went behind another one.
     misplaced: Mutex<Vec<Misplaced>>,
     /// Every change that Jira got, and its answer once it is on its way back.
@@ -124,6 +126,7 @@ impl Fake {
             sent: Mutex::default(),
             asked: Mutex::default(),
             last: Mutex::default(),
+            person: Mutex::default(),
             misplaced: Mutex::default(),
             got: Mutex::default(),
             changes: Mutex::default(),
@@ -141,6 +144,10 @@ impl Fake {
             github: self.clone(),
             agents: self.clone(),
         }
+    }
+
+    pub fn become_someone_else(&self, id: &'static str) {
+        *self.person.lock().expect("lock") = Some(id);
     }
 
     pub fn on_change(&self, reply: Reply) {
@@ -391,7 +398,10 @@ impl Jira for Fake {
         self.asked.lock().expect("lock").push(ask.clone());
         let reply = self.fetches.lock().expect("lock").clone();
         sleep(reply.wait).await;
-        let data = self.world.jira.fetch(ask).await?;
+        let mut data = self.world.jira.fetch(ask).await?;
+        if let (Some(id), Some(data)) = (*self.person.lock().expect("lock"), &mut data.data) {
+            data.me.id = id.into();
+        }
         let data = self.only_news(ask, reply.leave_out(data, &self.last_stories()));
         let read = self.reads.fetch_add(1, SeqCst) + 1;
         let data = answer(&self.fetches, data).await?;

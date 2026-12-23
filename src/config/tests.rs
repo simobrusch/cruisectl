@@ -128,7 +128,7 @@ fn an_unknown_field_is_named_with_a_suggestion() {
         )
     );
     assert_eq!(
-        problems("[jira]\nsite = \"a.example.com\"\nemail = \"a@example.com\"\nzzz = 1\n"),
+        problems("[jira]\nsite = \"a.atlassian.net\"\nemail = \"a@example.com\"\nzzz = 1\n"),
         one(4, "\"zzz\" is not a setting. Remove it.")
     );
     assert_eq!(
@@ -242,28 +242,53 @@ fn the_same_repo_twice_is_reported() {
     );
 }
 
+fn with_site(site: &str) -> String {
+    format!("[jira]\nsite = \"{site}\"\nemail = \"a@example.com\"\n")
+}
+
+/// The token goes there, so it can only be a site of Jira Cloud.
 #[test]
-fn a_site_is_a_plain_host_name() {
+fn a_site_is_one_of_jira_cloud() {
     for site in [
-        "https://a.example.com",
-        "a.example.com/jira",
-        "alex@a.example.com",
-        "a.example.com:443",
+        "https://a.atlassian.net",
+        "a.atlassian.net/jira",
+        "alex@a.atlassian.net",
+        "a.atlassian.net:443",
+        "a.atlassian.net?x",
+        "a.atlassian.net.",
+        " a.atlassian.net",
         "10.0.0.1",
-        "a.example.com?x",
-        "zürich.example.com",
+        "zürich.atlassian.net",
+        "xn--zrich-kva.atlassian.net",
+        "XN--zrich-kva.atlassian.net",
+        "a.b.atlassian.net",
+        "-a.atlassian.net",
+        "a-.atlassian.net",
+        ".atlassian.net",
+        "atlassian.net",
+        "aatlassian.net",
+        "a.atlassian.net.example.com",
+        "a.atlassian.com",
+        "jira.example.com",
         "",
     ] {
-        let text = format!("[jira]\nsite = \"{site}\"\nemail = \"a@example.com\"\n");
-
         assert_eq!(
-            problems(&text),
+            problems(&with_site(site)),
             one(
                 2,
-                "Write \"site\" without https://, like example.atlassian.net."
-            )
+                "Write the address of your site in Jira Cloud, like example.atlassian.net. \
+                 It's what your browser shows after https:// when Jira is open."
+            ),
+            "{site}"
         );
     }
+}
+
+#[test]
+fn a_site_is_kept_in_small_letters() {
+    let config = Config::parse(&with_site("My-Site2.Atlassian.NET"), None).expect("fine");
+
+    assert_eq!(config.jira.expect("jira").site, "my-site2.atlassian.net");
 }
 
 #[test]
@@ -287,7 +312,7 @@ fn tokens_are_refused_and_never_echoed() {
     let cases = [
         ("token = \"s3cret\"\n", 1),
         (
-            "[jira]\nsite = \"a.example.com\"\nemail = \"a@example.com\"\npassword = \"s3cret\"\n",
+            "[jira]\nsite = \"a.atlassian.net\"\nemail = \"a@example.com\"\npassword = \"s3cret\"\n",
             4,
         ),
         (

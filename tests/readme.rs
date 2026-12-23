@@ -49,10 +49,10 @@ fn the_commands_exist() {
     }
 }
 
-/// The code block below a heading.
+/// The first settings below a heading.
 fn example(heading: &str) -> String {
     let lines = README.lines().skip_while(|line| *line != heading);
-    let block = lines.skip_while(|line| !line.starts_with("```")).skip(1);
+    let block = lines.skip_while(|line| *line != "```toml").skip(1);
     let block = block.take_while(|line| !line.starts_with("```"));
     block.flat_map(|line| [line, "\n"]).collect()
 }
@@ -69,6 +69,12 @@ fn the_example_for_own_keys_works() {
     for name in config.keys.keys() {
         assert!(actions.contains(&format!("\"{name}\"")), "{name}");
     }
+}
+
+#[test]
+fn the_example_for_jira_works() {
+    let config = Config::parse(&example("## Connect Jira"), None).expect("valid settings");
+    assert_eq!(config.jira.expect("an account").board, Some(42));
 }
 
 #[test]

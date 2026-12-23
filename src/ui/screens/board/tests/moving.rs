@@ -1,7 +1,7 @@
 //! Moving the cursor and the cards.
 
 use super::support::*;
-use crate::domain::{ItemRef, Snapshot, samples};
+use crate::domain::{Denied, ItemRef, Right, Snapshot, samples};
 use crate::protocol::ActionOutcome;
 use crate::ui::Cmd;
 
@@ -300,4 +300,30 @@ fn the_current_item_is_the_card_under_the_cursor() {
     let current = board.current(&snapshot);
     assert_eq!(current, Some(ItemRef::Story(key("PAY-2"))));
     assert_eq!(board.current(&nothing()), None);
+}
+
+#[test]
+fn actions_without_permission_are_not_offered() {
+    let mut snapshot = three_columns();
+    snapshot.denied = vec![Denied {
+        project: "PAY".into(),
+        right: Right::Move,
+    }];
+    let mut screen = board();
+    screen.on_cmd(Cmd::MoveRight, &snapshot);
+    assert_eq!(screen.available(&snapshot), [Cmd::Filter]);
+
+    let mut ui = Ui::showing(snapshot.clone(), LARGE);
+    ui.keys("l");
+    for key in ["L", "H"] {
+        assert_eq!(ui.keys(key), []);
+        assert_eq!(
+            ui.bottom(),
+            "Your Jira account may not move stories of PAY. Ask a Jira administrator."
+        );
+    }
+
+    // The board also shows stories of a project where it's allowed.
+    snapshot.denied[0].project = "PA".into();
+    assert_eq!(screen.available(&snapshot).len(), 3);
 }

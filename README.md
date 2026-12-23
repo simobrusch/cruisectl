@@ -2,7 +2,7 @@
 
 A terminal UI for your sprint: Jira stories, GitHub pull requests, pipelines and coding agents in one place.
 
-> **Early development.** The demo works, with a made-up sprint. Jira and GitHub are not connected yet, and coding agents cannot be started yet. Linux only.
+> **Early development.** The demo works, with a made-up sprint. With your own Jira you can look at your board and backlog, but not change them yet. GitHub is not connected yet, and coding agents cannot be started yet. Linux only.
 
 ## Try it
 
@@ -14,6 +14,41 @@ cruisectl --demo
 ```
 
 The demo needs no login and no network. Type `:board`, move a card with `L`, and take it back with `u`. To see a refused change, go to `PAY-133` in the column In Review, with `l` twice and `j` once, and move it to Done with `L`. Quit with `:q`.
+
+## Connect Jira
+
+You need a site in Jira Cloud, whose address ends with `.atlassian.net`, and an [API token](https://id.atlassian.com/manage-profile/security/api-tokens). Then run:
+
+```
+cruisectl setup
+```
+
+It asks for your site, your email, the token and your project, tests them, and finds your board. The token goes into the keyring of your system, never into a file. The rest goes into your settings:
+
+```toml
+[jira]
+site = "example.atlassian.net"
+email = "alex@example.com"
+board = 42
+```
+
+The first start offers this too, but only once. If you have settings already, `cruisectl setup` only adds what is missing. To use a new token later, run `cruisectl login jira`; `cruisectl logout jira` removes it, and the saved board with it. A token belongs to the site and email it was saved for: if you change them in the settings, log in again.
+
+A password manager can hand over the token:
+
+```
+password-manager show jira | cruisectl login jira --token-stdin
+```
+
+Without a keyring, put the token into the variable `CRUISECTL_JIRA_TOKEN`. The keyring goes first if it has a token for this account too. An engine that runs already only knows the variable if it was started with it; `cruisectl stop` ends it.
+
+A normal token works without choosing any scopes. If you want a limited one, these are the scopes that [Atlassian's documentation](https://developer.atlassian.com/cloud/jira/software/scopes-for-oauth-2-3LO-and-forge-apps/) names for what cruisectl asks:
+
+- `read:jira-user` and `read:jira-work`
+- `read:board-scope:jira-software`, `read:board-scope.admin:jira-software` and `read:sprint:jira-software`
+- `read:project:jira`, `read:issue-details:jira` and `read:jql:jira`
+
+cruisectl reads the board, its sprints and its stories, your name, and what you may do in the project. It sends your token only to your site and to `api.atlassian.com`.
 
 ## Keys
 
@@ -75,7 +110,7 @@ The engine of the demo also ends on its own, 10 minutes after you close the UI. 
 
 ## Proxies
 
-Requests to Jira will use the proxy in `HTTPS_PROXY` or `ALL_PROXY`. For a SOCKS proxy that should also look up names, write `socks5h://` instead of `socks5://`.
+Requests to Jira use the proxy in `HTTPS_PROXY` or `ALL_PROXY`. For a SOCKS proxy that should also look up names, write `socks5h://` instead of `socks5://`.
 
 ## Files
 

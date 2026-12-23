@@ -1,23 +1,34 @@
 //! The commands that run and stop the engine.
 
 use std::io;
+use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
 use tokio::runtime::{Builder, Runtime};
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
-use super::{Context, say};
+use super::{Context, is_missing, say};
 use crate::demo;
+use crate::engine::account::{Access, Account};
 use crate::engine::lifecycle::{EngineError, run_engine};
-use crate::ports::not_connected;
-use crate::protocol::ToUi;
+use crate::engine::lock::Lock;
+use crate::engine::log::Hidden;
+use crate::jira::Web;
+use crate::paths::Paths;
+use crate::ports::{Ports, not_connected};
+use crate::protocol::{PROTOCOL, ToEngine, ToUi};
+use crate::store::{self, Copies, Store};
 use crate::ui::client::{self, ClientError};
 
+pub(super) const TELL_LIMIT: Duration = Duration::from_secs(5);
+/// How long it may take to stop.
+pub(super) const LEAVE_LIMIT: Duration = client::STOP_PATIENCE;
+const ASK_AGAIN: Duration = Duration::from_millis(50);
 /// A wait that is longer than this needs an explanation.
 const NOTICE_AFTER: Duration = Duration::from_secs(1);
 
-fn runtime() -> Result<Runtime, String> {
+pub(super) fn runtime() -> Result<Runtime, String> {
     let runtime = Builder::new_current_thread().enable_all().build();
     runtime.map_err(|error| format!("Could not start: {}. Try again.", error.kind()))
 }
@@ -27,10 +38,23 @@ pub(super) fn engine(context: &mut Context, demo: bool) -> Result<(), String> {
     // Leaves the terminal, so that closing it does not reach the engine. This
     // fails if a shell started it as a job of its own, and is not needed then.
     let _ = rustix::process::setsid();
-    let ports = if demo {
-        demo::ports(Timestamp::now())
-    } else {
-        not_connected()
+    let ports = |hidden: &Hidden| {
+        if demo {
+            demo::ports(Timestamp::now())
+        } else {
+            let access = Access {
+                settings: context.paths.config_file.clone(),
+                flags: context.flags.clone(),
+                store: context.store.clone(),
+                env: Box::new(|name| std::env::var(name).ok()),
+                web: Box::new(Web::new),
+                hidden: hidden.clone(),
+            };
+            Ports {
+                jira: Arc::new(Account::new(access)),
+                ..not_connected()
+            }
+        }
     };
     match run_engine(context.paths, ports, demo) {
         Ok(()) => Ok(()),
@@ -40,8 +64,121 @@ pub(super) fn engine(context: &mut Context, demo: bool) -> Result<(), String> {
     }
 }
 
+/// Lets a running engine log in anew. It reads the token itself, so none is
+/// sent. What the user did is done already, so a failure is only a note.
+pub(super) fn tell_of_login(context: &mut Context) -> Result<Told, String> {
+    let told = tell_engine(context, ToEngine::LoginChanged)?;
+    if told == Told::Stranger {
+        let flags = &context.flags;
+        let text = "The running engine doesn't use this yet. To stop it, run: cruisectl stop";
+        say(context, &format!("{text}{flags}"))?;
+    }
+    Ok(told)
+}
+
+/// Lets a running engine forget the account and all of its data. One that is
+/// about to end may not have heard it, so this waits for its end.
+pub(super) fn tell_of_logout(context: &mut Context) -> Result<Told, String> {
+    let paths = context.paths;
+    if !is_missing(&paths.database) {
+        // Whatever happens to the engine, the next start knows. Only if all else
+        // fails, it matters whether this worked, and then the user hears it.
+        let _ = store::mark(&paths.database);
+    }
+    let told = tell_engine(context, ToEngine::LoggedOut)?;
+    if told != Told::Leaving {
+        return Ok(told);
+    }
+    let limit = context.leave_limit;
+    let waiting = async { timeout(limit, tell_the_next(paths)).await };
+    let notice = || say(context, "Waiting for the engine to finish...");
+    let told = runtime()?.block_on(with_notice(waiting, notice))?;
+    Ok(told.unwrap_or(Told::Stranger))
+}
+
+/// Usually there is none once the old engine has ended.
+async fn tell_the_next(paths: &Paths) -> Told {
+    loop {
+        sleep(ASK_AGAIN).await;
+        match tell(paths, ToEngine::LoggedOut).await {
+            Ok(Told::Leaving) => {}
+            told => return told.unwrap_or(Told::Stranger),
+        }
+    }
+}
+
+/// Deletes the board in the database, which only an engine or this may use. So
+/// no engine may be running. The error says what is left and what is next.
+pub(super) fn forget_board(context: &Context) -> Result<(), String> {
+    if is_missing(&context.paths.database) {
+        return Ok(());
+    }
+    let flags = &context.flags;
+    let result = delete_board(context.paths);
+    let why = match result {
+        Ok(true) => return Ok(()),
+        Ok(false) => "The engine starts or stops just now.".to_string(),
+        Err(error) => error.to_string(),
+    };
+    let next = if store::is_marked(&context.paths.database) {
+        "The next start of cruisectl deletes it. To do it now, run"
+    } else {
+        "To delete it, run"
+    };
+    Err(format!(
+        "the saved board is still on the disk: {why} {next}: cruisectl logout jira{flags}"
+    ))
+}
+
+/// Returns whether it could: an engine that has the lock may use the database.
+fn delete_board(paths: &Paths) -> Result<bool, EngineError> {
+    let Some(_lock) = Lock::take(&paths.lock)? else {
+        return Ok(false);
+    };
+    Store::open(&paths.database)?.forget_board(Copies::Delete)?;
+    Ok(true)
+}
+
+fn tell_engine(context: &Context, news: ToEngine) -> Result<Told, String> {
+    let telling = async { timeout(context.tell_limit, tell(context.paths, news)).await };
+    let told = runtime()?.block_on(telling);
+    // It is there, but gave no answer in time or not one that this knows.
+    Ok(told.ok().and_then(Result::ok).unwrap_or(Told::Stranger))
+}
+
+/// Who heard of a new login.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Told {
+    Engine,
+    /// None is running.
+    Nobody,
+    /// The engine is about to end, and may not have heard it.
+    Leaving,
+    /// The engine is of another version or gave no answer.
+    Stranger,
+}
+
+async fn tell(paths: &Paths, news: ToEngine) -> Result<Told, ClientError> {
+    let Some(mut client) = client::connect(paths).await? else {
+        return Ok(Told::Nobody);
+    };
+    let welcome = client.next().await;
+    let speaks_the_same =
+        matches!(welcome, Some(ToUi::Welcome { protocol, .. }) if protocol == PROTOCOL);
+    if !speaks_the_same {
+        return Ok(Told::Stranger);
+    }
+    client.send(news)?;
+    let is_leaving = client.leave().await;
+    Ok(if is_leaving {
+        Told::Leaving
+    } else {
+        Told::Engine
+    })
+}
+
 /// Stops the engine, but asks first if agents are working.
-pub(super) fn stop(context: &mut Context, force: bool, flags: &str) -> Result<(), String> {
+pub(super) fn stop(context: &mut Context, force: bool) -> Result<(), String> {
     let runtime = runtime()?;
     let connecting = client::connect(context.paths);
     let waiting = || say(context, "Waiting for the engine...");
@@ -52,7 +189,7 @@ pub(super) fn stop(context: &mut Context, force: bool, flags: &str) -> Result<()
     let Some(ToUi::Welcome { busy, .. }) = runtime.block_on(client.next()) else {
         return Err(ClientError::NoAnswer.to_string());
     };
-    if busy > 0 && !force && !may_interrupt(context, busy, flags)? {
+    if busy > 0 && !force && !may_interrupt(context, busy)? {
         return say(context, "Nothing was stopped.");
     }
     let stopping = client.shut_down(context.paths);
@@ -75,12 +212,13 @@ async fn with_notice<T>(
     Ok(work.await)
 }
 
-fn may_interrupt(context: &mut Context, busy: usize, flags: &str) -> Result<bool, String> {
+fn may_interrupt(context: &mut Context, busy: usize) -> Result<bool, String> {
     let agents = match busy {
         1 => "1 agent is working.".to_string(),
         _ => format!("{busy} agents are working."),
     };
     if !context.interactive {
+        let flags = &context.flags;
         return Err(format!(
             "{agents} To stop anyway, run: cruisectl stop --force{flags}"
         ));
@@ -90,7 +228,7 @@ fn may_interrupt(context: &mut Context, busy: usize, flags: &str) -> Result<bool
     Ok(["y", "yes"].contains(&answer.trim().to_lowercase().as_str()))
 }
 
-fn ask(context: &mut Context, question: &str) -> io::Result<String> {
+pub(super) fn ask(context: &mut Context, question: &str) -> io::Result<String> {
     write!(context.output, "{question}")?;
     context.output.flush()?;
     let mut answer = String::new();
@@ -99,4 +237,4 @@ fn ask(context: &mut Context, question: &str) -> io::Result<String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

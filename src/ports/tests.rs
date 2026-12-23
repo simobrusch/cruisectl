@@ -1,6 +1,13 @@
 use super::*;
 use crate::domain::samples::{at, status};
 
+fn not_there(service: &'static str) -> PortError {
+    PortError::NotConnected {
+        service,
+        next: String::new(),
+    }
+}
+
 #[tokio::test]
 async fn nothing_is_connected() {
     let ports = not_connected();
@@ -23,7 +30,7 @@ async fn nothing_is_connected() {
         stories: Vec::new(),
         to: None,
     };
-    let jira = Err(PortError::NotConnected("Jira"));
+    let jira = Err(not_there("Jira"));
 
     assert_eq!(ports.jira.fetch(&Ask::everything()).await.map(|_| ()), jira);
     assert_eq!(ports.jira.move_story(&to_done).await.map(|_| ()), jira);
@@ -31,11 +38,11 @@ async fn nothing_is_connected() {
     assert_eq!(ports.jira.set_sprint(&to_backlog).await.map(|_| ()), jira);
     assert_eq!(
         ports.github.fetch().await.map(|_| ()),
-        Err(PortError::NotConnected("GitHub"))
+        Err(not_there("GitHub"))
     );
     assert_eq!(
         ports.agents.sessions().await.map(|_| ()),
-        Err(PortError::NotConnected("any agent"))
+        Err(not_there("any agent"))
     );
 }
 
@@ -51,13 +58,14 @@ fn errors_read_as_plain_english() {
         options: Vec::new(),
     };
     let cases = [
+        (not_there("Jira"), "No connection to Jira yet."),
+        (not_there("any agent"), "No connection to any agent yet."),
         (
-            PortError::NotConnected("Jira"),
-            "No connection to Jira yet.",
-        ),
-        (
-            PortError::NotConnected("any agent"),
-            "No connection to any agent yet.",
+            PortError::NotConnected {
+                service: "Jira",
+                next: "Run: cruisectl setup".into(),
+            },
+            "No connection to Jira yet. Run: cruisectl setup",
         ),
         (PortError::Offline, "You're offline."),
         (PortError::Refused("Not allowed.".into()), "Not allowed."),
@@ -92,10 +100,17 @@ fn errors_read_as_plain_english() {
 #[test]
 fn a_problem_with_the_login_says_what_to_do() {
     for (problem, advice) in [
-        (LoginProblem::Rejected, "Create a new one"),
-        (LoginProblem::MissingScope, "more permissions"),
-        (LoginProblem::Blocked, "with your browser"),
-        (LoginProblem::NoLicense, "Ask an administrator"),
+        (
+            LoginProblem::Rejected,
+            "Create a new one at https://id.atlassian.com/manage-profile/security/api-tokens, \
+             then run: cruisectl login jira",
+        ),
+        (
+            LoginProblem::MissingScope,
+            "then run: cruisectl login jira",
+        ),
+        (LoginProblem::Blocked, "in your browser"),
+        (LoginProblem::NoLicense, "Ask your Jira administrator"),
     ] {
         let text = PortError::Login(problem).to_string();
         assert!(text.contains(advice), "{text}");

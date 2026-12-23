@@ -10,6 +10,8 @@ use super::client::Client;
 use super::error::{Failure, explain};
 use super::wait;
 use super::web::{Web, address};
+use zeroize::Zeroizing;
+
 use crate::clean::clean;
 use crate::domain::Person;
 use crate::ports::{LoginProblem, PortError};
@@ -43,7 +45,7 @@ pub async fn connect(
 /// A token doesn't show whether it has scopes, and Jira takes those with scopes
 /// only at another address. After too many wrong logins Jira blocks the account,
 /// so each address is tried once.
-pub(super) async fn connect_over(
+pub(crate) async fn connect_over(
     web: Web,
     site: &str,
     email: &str,
@@ -83,15 +85,16 @@ async fn who(client: &Client) -> Result<Person, PortError> {
 
 /// The login as Jira wants it in every request.
 pub(super) fn basic(email: &str, token: &Secret) -> HeaderValue {
-    let login = BASE64_STANDARD.encode(format!("{email}:{}", token.expose()));
-    let mut value = HeaderValue::try_from(format!("Basic {login}")).expect("Base64 is plain text");
+    let login = Zeroizing::new(format!("{email}:{}", token.expose()));
+    let header = Zeroizing::new(format!("Basic {}", BASE64_STANDARD.encode(&*login)));
+    let mut value = HeaderValue::from_str(&header).expect("Base64 is plain text");
     value.set_sensitive(true);
     value
 }
 
 /// The token and the login, in every form that can turn up. All of them must stay hidden.
 pub fn secret_forms(email: &str, token: &Secret) -> Vec<Secret> {
-    let login = Secret::new(&format!("{email}:{}", token.expose()));
+    let login = Secret::from(format!("{email}:{}", token.expose()));
     let encoded = encoded_forms(&login).into_iter().skip(1);
     encoded_forms(token).into_iter().chain(encoded).collect()
 }

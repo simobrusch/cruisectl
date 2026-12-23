@@ -1,5 +1,5 @@
 {
-  "protocol": 4,
+  "protocol": 5,
   "to_engine": [
     [
       {
@@ -55,7 +55,9 @@
         }
       }
     ],
-    "Sync"
+    "Sync",
+    "LoginChanged",
+    "LoggedOut"
   ],
   "to_ui": [
     {
@@ -76,6 +78,20 @@
           }
         ],
         "demo": true,
+        "denied": [
+          {
+            "project": "PAY",
+            "right": "Move"
+          },
+          {
+            "project": "PAY",
+            "right": "Rank"
+          },
+          {
+            "project": "PAY",
+            "right": "Plan"
+          }
+        ],
         "log": [
           {
             "actor": "Me",
@@ -85,6 +101,16 @@
             "stage": "Sent",
             "target": "PAY-1",
             "what": "moved"
+          },
+          {
+            "actor": "Me",
+            "at": "1970-01-01T00:00:06Z",
+            "id": null,
+            "result": "ok",
+            "stage": "Finished",
+            "target": "PAY-1",
+            "what": "moved",
+            "site": "other.atlassian.net"
           },
           {
             "actor": "Me",

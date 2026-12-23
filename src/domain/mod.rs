@@ -6,6 +6,7 @@
 //! unreadable, a migration has to empty the cache, which is only a copy. The
 //! action log is never emptied, so [`LogEntry`] must always read old entries.
 
+mod account;
 mod action;
 mod attention;
 mod checks;
@@ -25,6 +26,7 @@ mod fixtures;
 #[cfg(test)]
 pub(crate) mod samples;
 
+pub use account::JiraAccount;
 pub use action::{Action, Choice, FieldAnswer, FieldAsk, confirmation, sprint_question};
 pub use attention::{
     ItemRef, WorkItem, WorkList, is_done, is_mergeable, is_unstarted, newest_sessions, work_list,
@@ -42,7 +44,7 @@ pub use rich::{Block, Span};
 pub use run::{Job, Run, RunState};
 pub use run_index::RunIndex;
 pub use session::{Session, SessionState};
-pub use snapshot::{Actor, Column, LogEntry, Pause, Snapshot, Sprint, Stage};
+pub use snapshot::{Actor, Column, Denied, LogEntry, Pause, Right, Snapshot, Sprint, Stage};
 pub use spot::{Spot, ranked};
 pub use story::{Comment, IssueId, Person, Readiness, Status, StatusId, Story, StoryKey};
 

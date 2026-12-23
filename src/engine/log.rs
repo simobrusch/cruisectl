@@ -4,7 +4,7 @@ use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use tracing::Level;
@@ -18,10 +18,35 @@ const SUFFIX: &str = ".log";
 const TAIL_BYTES: u64 = 4096;
 const TAIL_LINES: usize = 10;
 
+/// What the log blacks out. Clones share the same list, so that a token which
+/// turns up later can be added before anyone uses it.
+#[derive(Clone, Default)]
+pub struct Hidden(Arc<Mutex<Vec<Secret>>>);
+
+impl Hidden {
+    /// Nothing is ever taken away, since an old token may still be valid.
+    pub fn add(&self, forms: Vec<Secret>) {
+        let mut hidden = self.list();
+        for form in forms {
+            if hidden.iter().all(|known| known.expose() != form.expose()) {
+                hidden.push(form);
+            }
+        }
+    }
+
+    pub(super) fn redact(&self, text: &str) -> String {
+        redact(text, &self.list())
+    }
+
+    fn list(&self) -> MutexGuard<'_, Vec<Secret>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 /// Sends everything the program logs from now on to files in `folder`, which
-/// must exist. `secrets` are blacked out.
-pub fn start(folder: &Path, secrets: Vec<Secret>) -> io::Result<()> {
-    let log = DailyLog::open(folder, secrets, today)?;
+/// must exist.
+pub fn start(folder: &Path, hidden: Hidden) -> io::Result<()> {
+    let log = DailyLog::open(folder, hidden, today)?;
     let subscriber = tracing_subscriber::fmt()
         .with_ansi(false)
         .with_target(false)
@@ -40,19 +65,19 @@ fn today() -> Date {
 
 struct DailyLog {
     folder: PathBuf,
-    secrets: Vec<Secret>,
+    hidden: Hidden,
     today: fn() -> Date,
     day: Date,
     file: File,
 }
 
 impl DailyLog {
-    fn open(folder: &Path, secrets: Vec<Secret>, today: fn() -> Date) -> io::Result<Self> {
+    fn open(folder: &Path, hidden: Hidden, today: fn() -> Date) -> io::Result<Self> {
         let day = today();
         let file = open_day(folder, day)?;
         Ok(Self {
             folder: folder.to_path_buf(),
-            secrets,
+            hidden,
             today,
             day,
             file,
@@ -72,7 +97,7 @@ impl Write for DailyLog {
             self.file = file;
             self.day = day;
         }
-        let clean = redact(&String::from_utf8_lossy(entry), &self.secrets);
+        let clean = self.hidden.redact(&String::from_utf8_lossy(entry));
         self.file.write_all(clean.as_bytes())?;
         Ok(entry.len())
     }
@@ -179,8 +204,8 @@ mod tests {
         date(2026, 12, DAY.get())
     }
 
-    fn open(folder: &TempDir, secrets: Vec<Secret>) -> DailyLog {
-        DailyLog::open(folder.path(), secrets, test_day).expect("should open")
+    fn open(folder: &TempDir) -> DailyLog {
+        DailyLog::open(folder.path(), Hidden::default(), test_day).expect("should open")
     }
 
     fn names(folder: &TempDir) -> Vec<String> {
@@ -194,7 +219,7 @@ mod tests {
         let folder = TempDir::new().expect("temp dir");
         let other = folder.path().join("engine-notes.log");
         fs::write(&other, "mine").expect("write");
-        let mut log = open(&folder, Vec::new());
+        let mut log = open(&folder);
 
         for day in 1..=9 {
             DAY.set(day);
@@ -219,7 +244,7 @@ mod tests {
             let name = format!("engine-2026-11-0{day}.log");
             fs::create_dir(folder.path().join(name)).expect("create");
         }
-        let mut log = open(&folder, Vec::new());
+        let mut log = open(&folder);
 
         for day in 1..=9 {
             DAY.set(day);
@@ -238,7 +263,7 @@ mod tests {
         let folder = TempDir::new().expect("temp dir");
         let first = folder.path().join("engine-2026-12-01.log");
         let second = folder.path().join("engine-2026-12-02.log");
-        let mut log = open(&folder, Vec::new());
+        let mut log = open(&folder);
         fs::create_dir(&second).expect("create");
         DAY.set(2);
 
@@ -257,7 +282,7 @@ mod tests {
         fs::write(&file, "before\n").expect("write");
         fs::set_permissions(&file, Permissions::from_mode(0o644)).expect("chmod");
 
-        writeln!(open(&folder, Vec::new()), "after").expect("should write");
+        writeln!(open(&folder), "after").expect("should write");
 
         assert_eq!(fs::read_to_string(&file).expect("read"), "before\nafter\n");
         let mode = file.metadata().expect("metadata").permissions().mode();
@@ -267,13 +292,19 @@ mod tests {
     #[test]
     fn tokens_are_blacked_out() {
         let folder = TempDir::new().expect("temp dir");
-        let mut log = open(&folder, vec![Secret::new("abc123")]);
+        let hidden = Hidden::default();
+        hidden.add(vec![Secret::new("abc123")]);
+        let mut log = DailyLog::open(folder.path(), hidden.clone(), test_day).expect("should open");
 
         log.write_all(b"login with abc123 failed\n").expect("write");
+        // As after a new login while the engine runs.
+        hidden.add(vec![Secret::new("new-one"), Secret::new("abc123")]);
+        log.write_all(b"abc123, new-one\n").expect("write");
 
         let file = folder.path().join("engine-2026-12-01.log");
         let text = fs::read_to_string(file).expect("read");
-        assert_eq!(text, "login with *** failed\n");
+        assert_eq!(text, "login with *** failed\n***, ***\n");
+        assert_eq!(hidden.list().len(), 2);
     }
 
     #[test]
@@ -281,7 +312,7 @@ mod tests {
         let folder = TempDir::new().expect("temp dir");
         let nothing = Mark::now(folder.path());
         assert_eq!(nothing.new_lines(folder.path()).expect("read"), "");
-        let mut log = open(&folder, Vec::new());
+        let mut log = open(&folder);
         writeln!(log, "old").expect("write");
         let mark = Mark::now(folder.path());
 

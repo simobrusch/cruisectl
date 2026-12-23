@@ -4,8 +4,8 @@ use jiff::Timestamp;
 use ratatui::style::Style;
 use ratatui::text::Span;
 
-use crate::domain::{Pr, RunState, SessionState, Snapshot, Story, StoryKey, Verdict};
-use crate::ports::PortError;
+use crate::domain::{Pr, Right, RunState, SessionState, Snapshot, Story, StoryKey, Verdict};
+use crate::ports::no_connection;
 use crate::ui::Cmd;
 use crate::ui::text::clean;
 use crate::ui::theme::Theme;
@@ -179,14 +179,33 @@ pub fn notice(cmd: Cmd, is_filtered: bool) -> Option<String> {
 pub fn is_about_connection(problem: &str) -> bool {
     ["Jira", "GitHub", "any agent"]
         .into_iter()
-        .any(|service| problem.contains(&PortError::NotConnected(service).to_string()))
+        .any(|service| problem.contains(&no_connection(service)))
+}
+
+/// Why Jira would refuse a change of these stories, if that's for sure.
+pub fn denied(s: &Snapshot, right: Right, stories: &[StoryKey]) -> Option<String> {
+    let project = stories.iter().find_map(|story| s.denies(right, story))?;
+    let what = match right {
+        Right::Move => "move",
+        Right::Rank => "rank",
+        Right::Plan => "plan",
+    };
+    Some(format!(
+        "Your Jira account may not {what} stories of {}. Ask a Jira administrator.",
+        clean(project)
+    ))
 }
 
 /// What an empty screen says if its service, such as `Jira`, is not set up.
 pub fn not_connected(s: &Snapshot, service: &'static str) -> Option<String> {
-    let text = PortError::NotConnected(service).to_string();
-    let is_reported = s.problems.iter().any(|problem| problem.contains(&text));
-    is_reported.then(|| format!("{text} Try: cruisectl --demo"))
+    let text = no_connection(service);
+    let problem = s.problems.iter().find(|problem| problem.contains(&text))?;
+    let has_advice = !problem.ends_with(&text);
+    Some(if has_advice {
+        clean(problem)
+    } else {
+        format!("{text} Try: cruisectl --demo")
+    })
 }
 
 #[cfg(test)]

@@ -12,6 +12,7 @@ use super::action_log::ActionLog;
 use super::board::{Step, find};
 use super::change::Change;
 use super::disk::Disk;
+use super::login::Whose;
 use super::order::Orders;
 use super::parts::{Unread, fill_in, once};
 use super::recent::Recent;
@@ -21,8 +22,8 @@ use super::trouble::{Source, Trouble};
 use super::undo::Undo;
 use super::wish::Wish;
 use crate::domain::{Person, Session, SessionState, Snapshot, Story};
-use crate::ports::{Ask, Fetched, GitHubData, JiraData, Part, PortError};
-use crate::store::{Loaded, Meta, Store, StoreError};
+use crate::ports::{AccountNow, Ask, Fetched, GitHubData, JiraData, Part, PortError};
+use crate::store::{Copies, Loaded, Meta, Store, StoreError};
 
 /// Without news, only the age of the data changes. If the last one gets lost, the
 /// next start shows an older one, and syncs at once.
@@ -31,10 +32,23 @@ const SAVE_AGE: Duration = Duration::from_secs(5 * 60);
 /// The last data from Jira exactly as it came, and what it lacks.
 type Answer = (JiraData, Vec<Part>);
 
+/// Before anything is known.
+pub const NO_BOARD: JiraData = JiraData {
+    me: Person {
+        id: String::new(),
+        name: String::new(),
+    },
+    sprints: Vec::new(),
+    columns: Vec::new(),
+    stories: Vec::new(),
+    denied: Vec::new(),
+};
+
 pub struct State {
     /// Grows with every snapshot.
     pub revision: u64,
     demo: bool,
+    pub whose: Whose,
     /// What Jira is known to have, without the unfinished changes.
     pub board: JiraData,
     /// `board` can differ from it where a fetch overlapped with our own changes,
@@ -73,21 +87,13 @@ pub struct State {
 }
 
 impl State {
-    /// Starts with the last saved data.
-    pub fn load(store: Store, demo: bool) -> Self {
-        let nobody = Person {
-            id: String::new(),
-            name: String::new(),
-        };
+    /// Starts with the last saved data, if it is of this account.
+    pub fn load(store: Store, demo: bool, now: &AccountNow) -> Self {
         let mut state = Self {
             revision: 1,
             demo,
-            board: JiraData {
-                me: nobody,
-                sprints: Vec::new(),
-                columns: Vec::new(),
-                stories: Vec::new(),
-            },
+            whose: Whose::default(),
+            board: NO_BOARD,
             fetched: None,
             unread: Unread::default(),
             lacks_answer: true,
@@ -114,11 +120,12 @@ impl State {
             #[cfg(test)]
             started_from: HashMap::new(),
         };
-        state.load_saved();
+        state.load_board(now);
+        state.load_others();
         state
     }
 
-    fn load_saved(&mut self) {
+    fn load_board(&mut self, now: &AccountNow) {
         match self.store.load_meta() {
             Ok(Some(meta)) => {
                 self.board.me = meta.me;
@@ -128,8 +135,33 @@ impl State {
             Ok(None) => {}
             Err(error) => self.trouble.add(Source::SavedBoard, [error.to_string()]),
         }
+        match self.store.load_account() {
+            Ok(account) => self.whose.account = account,
+            Err(error) => self.trouble.add(Source::SavedBoard, [error.to_string()]),
+        }
+        let has_to_go = self.store.is_marked();
+        if has_to_go || self.is_foreign(now) {
+            return self.change_account(now.known(), has_to_go);
+        }
         self.board.sprints = self.loaded(Source::SavedBoard, self.store.load());
         self.board.stories = self.loaded(Source::SavedBoard, self.store.load());
+    }
+
+    /// Forgets all data from Jira, also that it lacked something, and what is
+    /// wrong there.
+    pub fn empty_board(&mut self) {
+        self.board = NO_BOARD;
+        self.fetched = None;
+        self.unread = Unread::default();
+        self.lacks_answer = true;
+        self.synced_at = None;
+        self.offline = false;
+        for source in [Source::Jira, Source::SavedBoard, Source::SavedAge] {
+            self.trouble.forget(source);
+        }
+    }
+
+    fn load_others(&mut self) {
         self.github.prs = self.loaded(Source::SavedPrs, self.store.load());
         self.github.runs = self.loaded(Source::SavedPrs, self.store.load());
         self.sessions = self.loaded(Source::SavedSessions, self.store.load());
@@ -162,11 +194,12 @@ impl State {
             sprints: self.board.sprints.clone(),
             columns: self.board.columns.clone(),
             stories: self.shown_stories(),
+            denied: self.board.denied.clone(),
             prs: self.github.prs.clone(),
             runs: self.github.runs.clone(),
             sessions: self.sessions.clone(),
             pending: self.pending(),
-            log: self.log.lines().to_vec(),
+            log: self.shown_log(),
             synced_at: self.synced_at,
             problems: self.trouble.lines(self.offline),
             pauses: self.trouble.pauses(),
@@ -209,7 +242,7 @@ impl State {
     pub fn heard<T>(&mut self, answer: &Result<T, PortError>) {
         self.offline &= matches!(
             answer,
-            Err(PortError::Offline | PortError::NoAnswer(_) | PortError::NotConnected(_))
+            Err(PortError::Offline | PortError::NoAnswer(_) | PortError::NotConnected { .. })
         );
     }
 
@@ -295,15 +328,18 @@ impl State {
         self.synced_at
     }
 
+    /// Deletes the board on the disk, even if a new one is about to be saved.
+    pub fn delete_board(&mut self, copies: Copies) {
+        let delete = move |store: &mut Store| store.forget_board(copies);
+        self.store
+            .save(Source::OldBoard, "that the old board is gone", delete);
+    }
+
     pub fn save_board(&mut self) {
         let meta = self.meta();
         let sprints = self.board.sprints.clone();
         let stories = self.board.stories.clone();
-        let save = move |store: &mut Store| {
-            store.replace(&sprints)?;
-            store.replace(&stories)?;
-            store.save_meta(&meta)
-        };
+        let save = move |store: &mut Store| store.save_board(&meta, &sprints, &stories);
         self.store.save(Source::SavedBoard, "the board", save);
         self.saved_age = Some((self.synced_at, Instant::now()));
     }
@@ -331,6 +367,7 @@ impl State {
             columns: self.board.columns.clone(),
             me: self.board.me.clone(),
             synced_at: self.synced_at,
+            account: self.whose.account.clone(),
         }
     }
 
@@ -338,8 +375,9 @@ impl State {
     pub fn note_saved(&mut self, source: Source, what: &str, saved: Result<(), StoreError>) {
         self.trouble.clear(source);
         if source == Source::SavedBoard {
-            // It has its age with it.
+            // It has its age with it, and tries again to clean up.
             self.trouble.clear(Source::SavedAge);
+            self.trouble.clear(Source::OldBoard);
         }
         if saved.is_err() && matches!(source, Source::SavedBoard | Source::SavedAge) {
             self.saved_age = None;

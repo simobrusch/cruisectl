@@ -14,6 +14,7 @@ use uuid::Uuid;
 use super::Server;
 use super::fit::write_snapshot;
 use crate::domain::{Action, Snapshot};
+use crate::engine::sync::Feed;
 use crate::protocol::{FrameError, PROTOCOL, ToEngine, ToUi, read_frame, write_frame};
 
 const HELLO_LIMIT: Duration = Duration::from_secs(5);
@@ -143,7 +144,16 @@ impl Server {
                     self.act(client, id, action, confirmed, outcome).await;
                 }
                 Some(ToEngine::Sync) => {
+                    self.engine.try_login_again();
                     self.asked.for_all();
+                }
+                Some(ToEngine::LoginChanged) => {
+                    self.engine.login_changed();
+                    self.logged_in(Feed::Jira);
+                }
+                Some(ToEngine::LoggedOut) => {
+                    self.engine.logged_out();
+                    self.logged_in(Feed::Jira);
                 }
                 Some(ToEngine::Shutdown) => self.stop.cancel(),
                 Some(ToEngine::Hello { .. }) => return Err(ConnectionError::Unexpected),

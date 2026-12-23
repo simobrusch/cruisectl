@@ -8,10 +8,15 @@ use std::path::{Path, PathBuf};
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
-use super::{Config, ConfigProblem, JiraConfig, is_host_name};
+use super::{Config, ConfigProblem, JiraConfig, cloud_site, is_email};
 
 const TOKEN_MESSAGE: &str = "Tokens don't belong in this file. Run: cruisectl login jira";
-const SITE_MESSAGE: &str = "Write \"site\" without https://, like example.atlassian.net.";
+const SITE_MESSAGE: &str = "Write the address of your site in Jira Cloud, like \
+    example.atlassian.net. It's what your browser shows after https:// when Jira is open.";
+
+const EMAIL_MESSAGE: &str = "Write the email of your Jira account, like alex@example.com.";
+const BOARD_MESSAGE: &str = "\"board\" must be the number of a board, like 42. To pick one from \
+    a list, remove this line and run: cruisectl setup";
 
 type Value<'a> = Spanned<DeValue<'a>>;
 
@@ -136,19 +141,38 @@ impl Checker<'_> {
             self.report(value.span().start, "\"jira\" must be a table, like [jira].");
             return None;
         };
-        self.unknown_fields(table, &["site", "email"]);
+        self.unknown_fields(table, &["site", "email", "board"]);
         let at = value.span().start;
         let site = self.required(table, "site", at);
-        if let Some((site, at)) = &site
-            && !is_host_name(site)
-        {
-            self.report(*at, SITE_MESSAGE);
-        }
+        let site = site.map(|(site, at)| {
+            cloud_site(&site).unwrap_or_else(|| {
+                self.report(at, SITE_MESSAGE);
+                site
+            })
+        });
         let email = self.required(table, "email", at);
+        if let Some((email, at)) = &email
+            && !is_email(email)
+        {
+            self.report(*at, EMAIL_MESSAGE);
+        }
+        let board = self.board(table);
         Some(JiraConfig {
-            site: site?.0,
+            site: site?,
             email: email?.0,
+            board,
         })
+    }
+
+    fn board(&mut self, table: &DeTable<'_>) -> Option<u64> {
+        let value = table.get("board")?;
+        let number = value.get_ref().as_integer();
+        let number = number.and_then(|x| u64::from_str_radix(x.as_str(), x.radix()).ok());
+        let board = number.filter(|board| *board > 0);
+        if board.is_none() {
+            self.report(value.span().start, BOARD_MESSAGE);
+        }
+        board
     }
 
     fn keys(&mut self, value: &Value<'_>) -> BTreeMap<String, Vec<String>> {

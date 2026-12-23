@@ -41,6 +41,9 @@ struct Shared {
     ages: watch::Sender<Option<Timestamp>>,
     /// Wakes the callers that wait for Jira.
     stopped: watch::Sender<bool>,
+    /// The number of the login that counts. Only changed under the lock of the
+    /// state.
+    logins: watch::Sender<u64>,
 }
 
 impl Engine {
@@ -51,7 +54,7 @@ impl Engine {
 
     /// `min_pause` lies between two fetches of a source.
     fn with_pause(ports: Ports, store: Store, demo: bool, min_pause: Duration) -> Self {
-        let state = State::load(store, demo);
+        let state = State::load(store, demo, &ports.jira.current().account);
         let updates = watch::Sender::new(Arc::new(state.snapshot()));
         Self {
             shared: Arc::new(Shared {
@@ -61,6 +64,7 @@ impl Engine {
                 updates,
                 ages: watch::Sender::new(None),
                 stopped: watch::Sender::new(false),
+                logins: watch::Sender::new(1),
             }),
         }
     }
@@ -134,6 +138,7 @@ impl Engine {
     async fn run(&self, id: u64) -> ActionOutcome {
         let outcome = tokio::select! {
             outcome = self.send(id) => outcome,
+            outcome = self.until_account_changed(id) => outcome,
             () = self.wait_for_stop() => self.lock().stop.outcome(id),
         };
         if self.lock().has_doubts() {
@@ -168,11 +173,14 @@ impl Engine {
             return Ok(Reply::Ranked);
         }
         self.note(id).await?;
-        let call = self.lock().send_off(id, step)?;
+        let (jira, call) = {
+            let mut state = self.lock();
+            let jira = self.jira_now(&mut state);
+            (jira, state.send_off(id, step)?)
+        };
         if call == Call::Nothing {
             return Ok(Reply::Ranked);
         }
-        let jira = self.ports().jira.clone();
         match ask(CALL_LIMIT, async move { call.send(&*jira).await }).await {
             Ok(answer) => {
                 self.lock().heard(&answer);
@@ -211,6 +219,9 @@ impl Engine {
 
     fn finish(&self, id: u64, check: Round) -> ActionOutcome {
         let mut state = self.lock();
+        if let Some(outcome) = state.ended(id) {
+            return outcome;
+        }
         if state.stop.is_on {
             return state.stop.outcome(id);
         }
@@ -262,6 +273,10 @@ impl Engine {
 
     pub(super) fn stopped(&self) -> &watch::Sender<bool> {
         &self.shared.stopped
+    }
+
+    pub(super) fn logins(&self) -> &watch::Sender<u64> {
+        &self.shared.logins
     }
 
     pub(super) fn ports(&self) -> &Ports {

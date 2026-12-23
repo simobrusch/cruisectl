@@ -359,7 +359,7 @@ async fn tokens_never_reach_the_log() {
 fn a_demo_never_opens_real_data() {
     let world = World::new(&Profile::default());
 
-    let error = run_engine(&world.paths, not_connected(), true).expect_err("fails");
+    let error = run_engine(&world.paths, |_| not_connected(), true).expect_err("fails");
 
     assert!(matches!(error, EngineError::NotTheDemo), "{error}");
     assert!(!world.paths.data_dir.exists());

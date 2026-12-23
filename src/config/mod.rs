@@ -1,6 +1,9 @@
 //! The settings file of a profile. It never holds a token.
 
+#[cfg(test)]
+mod account_tests;
 mod check;
+pub mod edit;
 pub mod setup;
 #[cfg(test)]
 mod tests;
@@ -10,8 +13,10 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use reqwest::Url;
+use crate::paths::with_profile;
 
+/// The end of every address of Jira Cloud.
+const CLOUD: &str = ".atlassian.net";
 pub const DEFAULT_BRANCH: &str = "{type}/{key}-{title}";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -31,6 +36,8 @@ pub struct JiraConfig {
     /// A host name such as `example.atlassian.net`.
     pub site: String,
     pub email: String,
+    /// Jira's number of the board to show. The setup asks for it if it is missing.
+    pub board: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,17 +92,47 @@ impl Config {
     }
 }
 
-/// Whether a site is a bare host name, without `https://`, a path or a login.
-/// The login goes there, so nothing is left to interpretation: whoever parses
-/// the address has to find the same host.
-pub(crate) fn is_host_name(site: &str) -> bool {
+/// The mistakes in a settings file as one text. `flags` name the profile in the
+/// commands that it suggests.
+pub fn explain(file: &Path, problems: &[ConfigProblem], flags: &str) -> String {
+    let file = file.display();
+    let text = match problems {
+        // It names the file itself.
+        [problem] if problem.line == 0 => problem.message.clone(),
+        [problem] => format!("There is a mistake in {file}, {problem}"),
+        _ => {
+            let lines: Vec<_> = problems
+                .iter()
+                .map(|problem| format!("\n{problem}"))
+                .collect();
+            format!(
+                "There are {} mistakes in {file}:{}",
+                problems.len(),
+                lines.concat()
+            )
+        }
+    };
+    with_profile(&text, flags)
+}
+
+/// The host name of a site in Jira Cloud, in small letters. The login goes there,
+/// so nothing else is one: no address, no other domain, and no letters that only
+/// look like others.
+pub(crate) fn cloud_site(site: &str) -> Option<String> {
+    let site = site.to_ascii_lowercase();
+    let name = site.strip_suffix(CLOUD)?;
     let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
-    let labels_are_fine = site
-        .split('.')
-        .all(|x| !x.is_empty() && x.chars().all(is_plain));
-    // `domain` is empty for IP addresses, of which `127.1` is one too.
-    let same_host = |url: Url| url.domain() == Some(site.to_lowercase().as_str());
-    labels_are_fine && Url::parse(&format!("https://{site}")).is_ok_and(same_host)
+    let is_name = !name.is_empty() && name.chars().all(is_plain);
+    let is_odd = name.starts_with('-') || name.ends_with('-') || name.starts_with("xn--");
+    (is_name && !is_odd).then_some(site)
+}
+
+/// Whether this can be the email of an account. Only Jira knows if it is one.
+/// A `:` is not possible, as it ends the email in a login.
+pub(crate) fn is_email(email: &str) -> bool {
+    let is_odd = |c: char| c.is_whitespace() || c.is_control() || c == ':';
+    let parts = email.split_once('@').filter(|_| !email.contains(is_odd));
+    parts.is_some_and(|(name, host)| !(name.is_empty() || host.is_empty() || host.contains('@')))
 }
 
 fn expand_home(path: &str, home: Option<&Path>) -> PathBuf {

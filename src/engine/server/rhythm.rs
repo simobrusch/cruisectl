@@ -68,7 +68,6 @@ impl Server {
 
     /// Call this when the user has a new login and the client of the service
     /// already uses it: it is tried at once, whatever became of the old one.
-    #[cfg_attr(not(test), expect(dead_code, reason = "nothing changes a login yet"))]
     pub(super) fn logged_in(&self, feed: Feed) {
         self.engine.forget_rejection(feed);
         self.asked.now(feed);

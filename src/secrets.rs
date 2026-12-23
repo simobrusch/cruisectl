@@ -1,29 +1,47 @@
 //! Tokens: kept in the keyring or the environment, and never shown.
 
+pub mod jira;
+
 use std::collections::HashSet;
 use std::fmt;
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
 
 use base64::Engine;
 use base64::prelude::{BASE64_STANDARD_NO_PAD, BASE64_URL_SAFE_NO_PAD};
+use tokio::sync::watch;
+use tokio::time::{Instant, timeout_at};
+use zeroize::Zeroizing;
 
 use crate::cli::Service;
+use crate::engine::blocking;
 
 const KEYRING_NAME: &str = "cruisectl";
 /// A part of something shorter could be a part of any word.
 const SHORTEST_PART: usize = 8;
+/// A locked keyring waits for its owner, who may not be there.
+pub const KEYRING_LIMIT: Duration = Duration::from_secs(10);
 
-/// A token. It cannot be printed or saved by accident.
+/// A token. It cannot be printed or saved by accident, and its memory is wiped
+/// in the end.
 #[derive(Clone)]
-pub struct Secret(String);
+pub struct Secret(Zeroizing<String>);
 
 impl Secret {
     pub fn new(token: &str) -> Self {
-        Self(token.to_string())
+        Self::from(token.to_string())
     }
 
     /// The token itself, only for handing it to the service it belongs to.
     pub fn expose(&self) -> &str {
         &self.0
+    }
+}
+
+impl From<String> for Secret {
+    fn from(token: String) -> Self {
+        Self(Zeroizing::new(token))
     }
 }
 
@@ -33,13 +51,18 @@ impl fmt::Debug for Secret {
     }
 }
 
-/// The keyring is missing, locked or failing. The cause is left out, since
-/// keyring errors can carry stored data.
+/// Why the keyring gave no answer. The cause is left out, since keyring errors
+/// can carry stored data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("Could not reach your keyring. Start or unlock your keyring and try again.")]
-pub struct SecretError;
+pub enum SecretError {
+    /// It is missing, locked or failing.
+    #[error("Could not reach your keyring. Start or unlock your keyring and try again.")]
+    Unreachable,
+    #[error("Your keyring didn't answer in {} seconds. Unlock it and try again.", KEYRING_LIMIT.as_secs())]
+    TooSlow,
+}
 
-pub trait SecretStore {
+pub trait SecretStore: Send + Sync {
     fn get(&self, service: Service) -> Result<Option<Secret>, SecretError>;
     fn set(&self, service: Service, secret: &Secret) -> Result<(), SecretError>;
     /// Returns whether there was a token to delete.
@@ -64,31 +87,80 @@ impl Keyring {
             Service::Github => "github",
         };
         let user = format!("{}/{kind}", self.profile);
-        keyring::Entry::new(KEYRING_NAME, &user).map_err(|_| SecretError)
+        keyring::Entry::new(KEYRING_NAME, &user).map_err(|_| SecretError::Unreachable)
     }
 }
 
 impl SecretStore for Keyring {
     fn get(&self, service: Service) -> Result<Option<Secret>, SecretError> {
         match self.entry(service)?.get_password() {
-            Ok(token) => Ok(Some(Secret(token))),
+            Ok(token) => Ok(Some(token.into())),
             Err(keyring::Error::NoEntry) => Ok(None),
-            Err(_) => Err(SecretError),
+            Err(_) => Err(SecretError::Unreachable),
         }
     }
 
     fn set(&self, service: Service, secret: &Secret) -> Result<(), SecretError> {
         let entry = self.entry(service)?;
-        entry.set_password(secret.expose()).map_err(|_| SecretError)
+        entry
+            .set_password(secret.expose())
+            .map_err(|_| SecretError::Unreachable)
     }
 
     fn delete(&self, service: Service) -> Result<bool, SecretError> {
         match self.entry(service)?.delete_credential() {
             Ok(()) => Ok(true),
             Err(keyring::Error::NoEntry) => Ok(false),
-            Err(_) => Err(SecretError),
+            Err(_) => Err(SecretError::Unreachable),
         }
     }
+}
+
+/// One question to the keyring. It is asked only once, however many wait for the
+/// answer, because a locked keyring bothers its owner each time.
+pub struct Reading {
+    answer: watch::Receiver<Option<Result<Option<Secret>, SecretError>>>,
+    ends: Instant,
+}
+
+impl Reading {
+    /// The keyring blocks, so it gets a thread of its own. Nothing waits for
+    /// that at the end of the program.
+    pub fn start(store: Arc<dyn SecretStore>, service: Service) -> Self {
+        let (sender, answer) = watch::channel(None);
+        thread::spawn(move || sender.send_replace(Some(store.get(service))));
+        Self {
+            answer,
+            ends: Instant::now() + KEYRING_LIMIT,
+        }
+    }
+
+    /// Waits for the answer, up to the limit. One that comes later still counts
+    /// for those who ask then.
+    pub async fn answer(&self) -> Result<Option<Secret>, SecretError> {
+        let mut answer = self.answer.clone();
+        let waiting = answer.wait_for(Option::is_some);
+        let answer = timeout_at(self.ends, waiting).await;
+        match answer.map_err(|_| SecretError::TooSlow)? {
+            Ok(answer) => answer.clone().unwrap_or(Err(SecretError::Unreachable)),
+            Err(_) => Err(SecretError::Unreachable),
+        }
+    }
+
+    /// Whether asking again could help: this one ended without a token.
+    pub fn found_nothing(&self) -> bool {
+        matches!(*self.answer.borrow(), Some(Ok(None) | Err(_)))
+    }
+}
+
+/// Lets the keyring save or delete something, but doesn't wait forever for it.
+pub fn within<T: Send + 'static>(
+    limit: Duration,
+    work: impl FnOnce() -> Result<T, SecretError> + Send + 'static,
+) -> Result<T, SecretError> {
+    // Without an answer, nobody knows what the keyring did.
+    let done = blocking::within(limit, work);
+    done.unwrap_or(Err(SecretError::TooSlow))
 }
 
 /// The variable that is used when the keyring has no token.
@@ -99,21 +171,26 @@ pub fn variable(service: Service) -> &'static str {
     }
 }
 
+/// The error with the other way to give a token.
+pub fn or_variable(error: SecretError, service: Service) -> String {
+    let variable = variable(service);
+    format!("{error} Without a keyring, set {variable} instead.")
+}
+
 /// The token in the environment, without the spaces and line ends around it.
 /// A blank variable counts as not set.
 pub fn from_env(service: Service, env: &dyn Fn(&str) -> Option<String>) -> Option<Secret> {
-    let value = env(variable(service))?;
+    let value = Zeroizing::new(env(variable(service))?);
     let token = value.trim();
     (!token.is_empty()).then(|| Secret::new(token))
 }
 
-/// Finds a token: in the keyring first, then in the environment.
-pub fn lookup(
-    store: &dyn SecretStore,
+/// The token to use: the one from the keyring, then the one in the environment.
+pub fn choose(
+    stored: Result<Option<Secret>, SecretError>,
     service: Service,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Option<Secret>, SecretError> {
-    let stored = store.get(service);
     if let Ok(Some(secret)) = stored {
         return Ok(Some(secret));
     }
@@ -126,9 +203,9 @@ pub fn lookup(
 /// The secret and the other forms it can have in a text, for [`redact`]. Those in
 /// Base64 have no `=` at the end, so that they are found with and without it.
 pub fn encoded_forms(secret: &Secret) -> Vec<Secret> {
-    let plain = &secret.0;
+    let plain = secret.expose();
     let mut forms = vec![
-        plain.clone(),
+        plain.to_string(),
         BASE64_STANDARD_NO_PAD.encode(plain),
         BASE64_URL_SAFE_NO_PAD.encode(plain),
     ];
@@ -141,7 +218,7 @@ pub fn encoded_forms(secret: &Secret) -> Vec<Secret> {
     forms.extend(escaped);
     let mut known = HashSet::new();
     forms.retain(|form| known.insert(form.clone()));
-    forms.into_iter().map(Secret).collect()
+    forms.into_iter().map(Secret::from).collect()
 }
 
 /// How the secret looks in the Base64 of a longer text, such as a login whose
@@ -187,7 +264,7 @@ fn hide(text: &str, secrets: &[Secret], is_cut: bool) -> String {
     for secret in secrets.iter().filter(|secret| !secret.0.is_empty()) {
         for (start, _) in text.char_indices() {
             let rest = &text[start..];
-            if rest.starts_with(&secret.0) {
+            if rest.starts_with(secret.expose()) {
                 hidden[start..start + secret.0.len()].fill(true);
             } else if is_cut && secret.0.starts_with(rest) {
                 hidden[start..].fill(true);

@@ -1,36 +1,118 @@
 use std::cell::Cell;
-use std::fs;
 use std::io::Cursor;
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
+use serde_json::{Value, json};
 use tempfile::TempDir;
+use tokio::sync::oneshot;
 
 use super::*;
 use crate::cli::Cli;
+use crate::config::JiraConfig;
+use crate::jira::fake::data::Data;
+use crate::jira::fake::{Fake, Reply, SITE, Seen};
 use crate::paths::{Folders, Profile};
+use crate::secrets::Secret;
+use crate::secrets::jira::entry;
 use crate::secrets::tests::MemoryStore;
 
+pub(super) const MYSELF: &str = "/rest/api/3/myself";
+
 pub(super) struct World {
-    temp: TempDir,
-    store: MemoryStore,
+    pub temp: TempDir,
+    pub store: Arc<MemoryStore>,
+    /// Used instead of `store`.
+    pub keyring: Option<Arc<dyn SecretStore>>,
+    pub keyring_limit: Duration,
+    pub tell_limit: Duration,
+    pub leave_limit: Duration,
     pub interactive: bool,
-    typed: &'static str,
-    env: Option<(&'static str, &'static str)>,
+    /// What is typed without being shown, one after the other. The last one is
+    /// typed again and again.
+    pub typed: Vec<&'static str>,
+    pub env: Option<(&'static str, &'static str)>,
+    pub jira: Server,
+}
+
+/// A Jira that runs beside the commands, which bring their own runtime.
+pub(super) struct Server {
+    pub fake: Arc<Fake>,
+    stop: Option<oneshot::Sender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Server {
+    fn start() -> Self {
+        let (started, fake) = std::sync::mpsc::channel();
+        let (stop, stopped) = oneshot::channel::<()>();
+        let thread = thread::spawn(move || {
+            let runtime = background::runtime().expect("runtime");
+            runtime.block_on(async {
+                started.send(Arc::new(Fake::start())).expect("send");
+                let _ = stopped.await;
+            });
+        });
+        let fake = fake.recv().expect("a server");
+        fake.hold(Data::scrum());
+        Self {
+            fake,
+            stop: Some(stop),
+            thread: Some(thread),
+        }
+    }
+
+    /// The next login gets this answer.
+    pub fn answer_login(&self, reply: Reply) {
+        self.fake.on("GET", SITE, MYSELF, reply);
+    }
+
+    pub fn accept_login(&self) {
+        let me = json!({"accountId": "alex-1", "displayName": "Alex"});
+        self.answer_login(Reply::json(200, &me));
+    }
+
+    /// Every login that arrived, once.
+    pub fn logins(&self) -> Vec<String> {
+        let mut logins: Vec<_> = self.fake.seen().iter().map(Seen::login).collect();
+        logins.dedup();
+        logins
+    }
+
+    pub fn paths(&self) -> Vec<String> {
+        let seen = self.fake.seen();
+        seen.iter().map(|x| x.url.path().to_string()).collect()
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        if let Some(thread) = self.thread.take() {
+            thread.join().expect("should end");
+        }
+    }
 }
 
 pub(super) struct Outcome {
     pub result: Result<(), String>,
     pub output: String,
-    hidden_reads: usize,
+    pub hidden_reads: usize,
 }
 
 impl World {
     pub fn new() -> Self {
         Self {
             temp: TempDir::new().expect("temp dir"),
-            store: MemoryStore::default(),
+            store: Arc::default(),
+            keyring: None,
+            keyring_limit: Duration::from_secs(10),
+            tell_limit: Duration::from_secs(5),
+            leave_limit: Duration::from_secs(20),
             interactive: true,
-            typed: "typed-token",
+            typed: vec!["typed-token"],
             env: None,
+            jira: Server::start(),
         }
     }
 
@@ -47,32 +129,49 @@ impl World {
     pub fn run(&self, args: &[&str], input: &str) -> Outcome {
         let args = std::iter::once("cruisectl").chain(args.iter().copied());
         let cli = Cli::try_parse_checked(args).expect("should parse");
+        let profile = cli.profile.as_deref().map(Profile::parse);
+        let profile = profile.map_or_else(Profile::default, |x| x.expect("a valid name"));
+        let flags = profile_flags(&profile);
+        self.with(flags, input, |context| dispatch(&cli, context))
+    }
+
+    /// Does something with everything that a command gets.
+    pub fn with(
+        &self,
+        flags: String,
+        input: &str,
+        work: impl FnOnce(&mut Context) -> Result<(), String>,
+    ) -> Outcome {
         let mut output = Vec::new();
         let mut input = Cursor::new(input);
         let reads = Cell::new(0);
         let hidden = || {
+            let typed = self.typed.get(reads.get()).or(self.typed.last());
             reads.set(reads.get() + 1);
-            Ok(self.typed.to_string())
+            Ok(typed.expect("something to type").to_string())
         };
         let env = |name: &str| {
             let (key, value) = self.env?;
             (key == name).then(|| value.to_string())
         };
-        let result = dispatch(
-            &cli,
-            &mut Context {
-                paths: &self.paths(),
-                home: Some(self.temp.path()),
-                interactive: self.interactive,
-                // So that no test opens the UI.
-                has_screen: false,
-                input: &mut input,
-                output: &mut output,
-                hidden: &hidden,
-                store: &self.store,
-                env: &env,
-            },
-        );
+        let web = || Ok(Web::to_fake(&self.jira.fake));
+        let result = work(&mut Context {
+            paths: &self.paths(),
+            flags,
+            home: Some(self.temp.path()),
+            interactive: self.interactive,
+            // So that no test opens the UI.
+            has_screen: false,
+            input: &mut input,
+            output: &mut output,
+            hidden: &hidden,
+            store: self.keyring.clone().unwrap_or(self.store.clone()),
+            keyring_limit: self.keyring_limit,
+            tell_limit: self.tell_limit,
+            leave_limit: self.leave_limit,
+            env: &env,
+            web: &web,
+        });
         Outcome {
             result,
             output: String::from_utf8(output).expect("utf-8"),
@@ -80,73 +179,45 @@ impl World {
         }
     }
 
-    fn token(&self, service: Service) -> Option<String> {
-        let found = self.store.get(service).expect("should read");
-        found.map(|secret| secret.expose().to_string())
+    pub fn save(&self, token: &str) {
+        self.save_for("example.atlassian.net", token);
     }
-}
 
-#[test]
-fn login_reads_the_token_hidden_and_saves_it() {
-    let world = World::new();
+    /// A token of another site.
+    pub fn save_for(&self, site: &str, token: &str) {
+        let jira = JiraConfig {
+            site: site.into(),
+            email: "alex@example.com".into(),
+            board: None,
+        };
+        let entry = entry(&jira, &Secret::new(token));
+        self.store.set(Service::Jira, &entry).expect("should save");
+    }
 
-    let outcome = world.run(&["login", "jira"], "");
+    /// Settings with this account.
+    pub fn write(&self, settings: &str) {
+        let file = self.paths().config_file;
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("create");
+        std::fs::write(file, settings).expect("write");
+    }
 
-    assert_eq!(outcome.result, Ok(()));
-    assert_eq!(outcome.hidden_reads, 1);
-    assert_eq!(world.token(Service::Jira).as_deref(), Some("typed-token"));
-    assert!(
-        !outcome.output.contains("typed-token"),
-        "{}",
-        outcome.output
-    );
-}
+    pub fn settings(&self) -> String {
+        std::fs::read_to_string(self.paths().config_file).unwrap_or_default()
+    }
 
-#[test]
-fn login_takes_the_token_from_a_pipe() {
-    let mut world = World::new();
-    world.interactive = false;
-
-    let outcome = world.run(&["login", "github"], "piped-token\n");
-
-    assert_eq!(outcome.result, Ok(()));
-    assert_eq!(outcome.hidden_reads, 0);
-    assert_eq!(world.token(Service::Github).as_deref(), Some("piped-token"));
-}
-
-#[test]
-fn an_empty_token_is_not_saved() {
-    let mut world = World::new();
-    world.typed = "  ";
-
-    let error = world.run(&["login", "jira"], "").result.expect_err("fails");
-
-    assert_eq!(error, "No token was given. Nothing was saved.");
-    assert_eq!(world.token(Service::Jira), None);
-}
-
-#[test]
-fn without_a_keyring_login_names_the_variable() {
-    let mut world = World::new();
-    world.store = MemoryStore::broken();
-
-    let error = world
-        .run(&["login", "github"], "")
-        .result
-        .expect_err("fails");
-
-    assert_eq!(
-        error,
-        "Could not reach your keyring. Start or unlock your keyring and try again. \
-         Without a keyring, set CRUISECTL_GITHUB_TOKEN instead."
-    );
-    assert!(!error.contains("typed-token"), "{error}");
+    pub fn token(&self, service: Service) -> Option<String> {
+        let found = self.store.get(service).expect("should read")?;
+        let text = found.expose();
+        let entry: Option<Value> = serde_json::from_str(text).ok();
+        let token = entry.and_then(|entry| Some(entry["token"].as_str()?.to_string()));
+        token.or(Some(text.to_string()))
+    }
 }
 
 #[test]
 fn logout_removes_the_token() {
     let world = World::new();
-    world.run(&["login", "jira"], "");
+    world.save("old-token");
 
     let first = world.run(&["logout", "jira"], "");
     let second = world.run(&["logout", "jira"], "");
@@ -173,7 +244,7 @@ fn logout_mentions_a_token_that_stays_in_the_environment() {
 #[test]
 fn logout_without_a_keyring_says_so() {
     let mut world = World::new();
-    world.store = MemoryStore::broken();
+    world.store = Arc::new(MemoryStore::broken());
 
     let error = world
         .run(&["logout", "jira"], "")
@@ -183,14 +254,14 @@ fn logout_without_a_keyring_says_so() {
     assert_eq!(
         error,
         "Could not reach your keyring. Start or unlock your keyring and try again. \
-         Nothing was removed."
+         Your token may still be in the keyring."
     );
 }
 
 #[test]
 fn logout_without_a_keyring_still_mentions_the_variable() {
     let mut world = World::new();
-    world.store = MemoryStore::broken();
+    world.store = Arc::new(MemoryStore::broken());
     world.env = Some(("CRUISECTL_JIRA_TOKEN", "env-token"));
 
     let outcome = world.run(&["logout", "jira"], "");
@@ -211,7 +282,7 @@ fn a_failed_logout_does_not_claim_that_unsetting_logs_out() {
     let mut world = World::new();
     world.env = Some(("CRUISECTL_JIRA_TOKEN", "env-token"));
     let worked = world.run(&["logout", "jira"], "").output;
-    world.store = MemoryStore::broken();
+    world.store = Arc::new(MemoryStore::broken());
 
     let failed = world.run(&["logout", "jira"], "").output;
 
@@ -233,21 +304,11 @@ fn logout_ignores_a_blank_variable() {
 }
 
 #[test]
-fn a_first_start_runs_setup() {
-    let world = World::new();
-
-    let outcome = world.run(&[], "a.example.com\na@example.com\n~\n");
-
-    assert_eq!(outcome.result, Ok(()));
-    assert!(world.paths().config_file.exists());
-}
-
-#[test]
 fn a_first_start_without_a_terminal_says_what_to_run() {
     let mut world = World::new();
     world.interactive = false;
 
-    let outcome = world.run(&[], "a.example.com\n");
+    let outcome = world.run(&[], "a.atlassian.net\n");
 
     let error = outcome.result.expect_err("fails");
     assert_eq!(
@@ -256,49 +317,6 @@ fn a_first_start_without_a_terminal_says_what_to_run() {
     );
     assert!(outcome.output.is_empty(), "{}", outcome.output);
     assert!(!world.paths().config_file.exists());
-}
-
-#[test]
-fn setup_can_be_answered_from_a_pipe() {
-    let mut world = World::new();
-    world.interactive = false;
-
-    let outcome = world.run(&["setup"], "a.example.com\na@example.com\n~\n");
-
-    assert_eq!(outcome.result, Ok(()));
-    assert!(world.paths().config_file.exists());
-}
-
-#[test]
-fn a_second_setup_changes_nothing() {
-    let world = World::new();
-    world.run(&["setup"], "a.example.com\na@example.com\n~\n");
-    let before = fs::read_to_string(world.paths().config_file).expect("read");
-
-    let error = world
-        .run(&["setup"], "b.example.com\n")
-        .result
-        .expect_err("fails");
-
-    assert!(error.contains("nothing was changed"), "{error}");
-    let after = fs::read_to_string(world.paths().config_file).expect("read");
-    assert_eq!(after, before);
-}
-
-#[test]
-fn the_ui_needs_a_terminal_for_its_output() {
-    let world = World::new();
-    world.run(&["setup"], "a.example.com\na@example.com\n~\n");
-    let cases: [&[&str]; 2] = [&[], &["--demo"]];
-
-    for args in cases {
-        let error = world.run(args, "").result.expect_err("fails");
-
-        assert_eq!(
-            error, "cruisectl needs a terminal, so run it without a pipe or redirect.",
-            "{args:?}"
-        );
-    }
 }
 
 #[test]
@@ -325,6 +343,8 @@ fn demo_mode_asks_for_nothing() {
 
 #[test]
 fn hints_keep_the_profile() {
-    assert_eq!(profile_flags(None), "");
-    assert_eq!(profile_flags(Some("work")), " --profile work");
+    let work = Profile::parse("work").expect("a valid name");
+    assert_eq!(profile_flags(&work), " --profile work");
+    // The engine always gets its profile as an option.
+    assert_eq!(profile_flags(&Profile::default()), "");
 }

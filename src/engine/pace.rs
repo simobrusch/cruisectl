@@ -113,6 +113,8 @@ pub struct Turns {
     pace: StdMutex<Pace>,
     /// Keeps a call for the one who waits for it next.
     became_busy: Notify,
+    /// Wakes all who wait for the end of a pause that is over early.
+    is_free: Notify,
     started: AtomicU64,
     last: Mutex<Finished>,
 }
@@ -131,6 +133,7 @@ impl Turns {
             clock: Timestamp::now,
             pace: StdMutex::default(),
             became_busy: Notify::new(),
+            is_free: Notify::new(),
             started: AtomicU64::default(),
             last: Mutex::default(),
         }
@@ -187,6 +190,13 @@ impl Turns {
         pace.is_outdated = true;
     }
 
+    /// There is another account, for which no pause of the old one counts.
+    pub fn forget_pauses(&self) {
+        self.forget_rejection();
+        self.pace().busy = None;
+        self.is_free.notify_waiters();
+    }
+
     /// Returns once the service has named a time since the last call of this.
     pub async fn busy_again(&self) {
         self.became_busy.notified().await;
@@ -212,10 +222,14 @@ impl Turns {
     pub async fn wait(&self) {
         loop {
             self.rest().await;
+            let freed = self.is_free.notified();
             let now = (self.clock)();
             let left = self.pace().busy.as_ref().and_then(|x| x.left(now));
             match left {
-                Some(left) => sleep(left.min(LOOK_AGAIN)).await,
+                Some(left) => tokio::select! {
+                    () = sleep(left.min(LOOK_AGAIN)) => {}
+                    () = freed => {}
+                },
                 None => break,
             }
         }

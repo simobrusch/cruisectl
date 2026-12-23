@@ -5,6 +5,7 @@ pub mod config;
 pub mod demo;
 pub mod domain;
 pub mod engine;
+mod files;
 pub mod github;
 pub mod http;
 pub mod jira;

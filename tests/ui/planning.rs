@@ -1,5 +1,7 @@
 //! Backlog: selecting stories and putting them into the sprint.
 
+use cruisectl::domain::{Denied, Right, Snapshot};
+
 use super::backlog::{backlog, set_sprint};
 use super::lists::*;
 use super::support::*;
@@ -122,4 +124,60 @@ fn a_sent_story_that_is_gone_does_not_hold_the_others() {
     receive(&mut ui, data);
 
     assert!(!ui.shows("selected"), "{}", ui.text());
+}
+
+fn denied(right: Right) -> Snapshot {
+    let project = "PAY".into();
+    Snapshot {
+        denied: vec![Denied { project, right }],
+        ..snapshot()
+    }
+}
+
+#[test]
+fn actions_without_permission_are_not_offered() {
+    let cases = [
+        (Right::Rank, &["J", "K"][..], "rank", "J Rank down"),
+        (Right::Plan, &["b"][..], "plan", "b Toggle sprint"),
+    ];
+    for (right, keys, what, hint) in cases {
+        for (data, is_offered) in [(snapshot(), true), (denied(right), false)] {
+            let mut ui = open(":backlog", data);
+            ui.size = (200, 24);
+            go_to(&mut ui, "PAY-160");
+            let hints = ui.lines().swap_remove(2);
+            assert_eq!(hints.contains(hint), is_offered, "{hints}");
+        }
+
+        let mut ui = open(":backlog", denied(right));
+        go_to(&mut ui, "PAY-160");
+        for key in keys {
+            assert_eq!(ui.keys(key), [], "{key}");
+            assert_eq!(
+                ui.bottom().trim(),
+                format!(
+                    "Your Jira account may not {what} stories of PAY. Ask a Jira administrator."
+                )
+            );
+        }
+    }
+}
+
+/// A selection goes to the sprint as one, so one story is enough.
+#[test]
+fn a_selection_with_a_story_of_a_denied_project_stays() {
+    let mut data = denied(Right::Plan);
+    for story in &mut data.stories {
+        if story.key.0 == "PAY-160" {
+            story.key.0 = "WEB-160".into();
+        }
+    }
+    let mut ui = open(":backlog", data);
+    go_to(&mut ui, "PAY-161");
+    ui.keys("v");
+    go_to(&mut ui, "WEB-160");
+
+    assert_eq!(ui.keys("b"), []);
+
+    assert_shows(&ui, &["may not plan stories of PAY", "1 selected"]);
 }

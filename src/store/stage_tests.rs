@@ -113,7 +113,7 @@ fn a_build_without_stages_refuses_the_database() {
     store.append_log(&entry("moved")).expect("log");
     drop(store);
 
-    let store = Store::open(&path).expect("upgrade");
+    let store = Store::open_with(&path, &MIGRATIONS[..3]).expect("upgrade");
 
     assert_eq!(stories(&store), [story("PAY-1")], "the board stays");
     assert_eq!(store.recent_log(5).expect("log").items, [entry("moved")]);

@@ -6,13 +6,12 @@ use serde_json::Value;
 
 use super::client::{Client, NotRead};
 use super::cursor::{few_at_once, values};
+use super::rights::{Rights, rights};
 use super::wire::{ends_all, list, number, text};
-use crate::domain::{Column, Sprint, StatusId};
+use crate::domain::{Column, Denied, Sprint, StatusId};
 use crate::ports::PortError;
 
 const BOARDS: &str = "/rest/agile/1.0/board";
-const PERMISSIONS: &str = "/rest/api/3/mypermissions";
-const SEE: &str = "BROWSE_PROJECTS";
 
 /// A board that the user can pick.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +30,7 @@ pub(super) struct Board {
     /// Whether Jira never told the parts.
     pub is_guess: bool,
     pub problem: Option<String>,
+    pub denied: Vec<Denied>,
     kind: Value,
     estimate: Option<String>,
 }
@@ -75,12 +75,14 @@ impl Board {
             has_told_parts: was_told,
             is_guess: told.is_none(),
             problem: old.and_then(|old| old.problem.clone()),
+            denied: old.map(|old| old.denied.clone()).unwrap_or_default(),
             kind: kind.clone(),
             estimate: estimate(&found["estimation"]),
         };
         board.update_parts(client, id).await?;
-        if let Some(problem) = hidden(client, &found["location"]).await? {
+        if let Some((problem, denied)) = limits(client, &found["location"]).await? {
             board.problem = problem;
+            board.denied = denied;
         }
         Ok(board)
     }
@@ -183,32 +185,36 @@ async fn parts(client: &Client, id: u64, kind: &Value) -> Result<Parts, PortErro
     })
 }
 
+/// The problem to show, if there is one, and what the user may not do.
+type Limits = (Option<String>, Vec<Denied>);
+
 /// Jira doesn't refuse lists of stories that the user may not see, they are
-/// just empty. So this asks, and returns the problem to show, if there is one.
-/// `None` if it stays unknown.
-async fn hidden(client: &Client, location: &Value) -> Result<Option<Option<String>>, PortError> {
+/// just empty. So this asks. `None` if it stays unknown.
+async fn limits(client: &Client, location: &Value) -> Result<Option<Limits>, PortError> {
     let names = ["key", "projectKey", "projectKeyOrId"];
     // A board can also belong to a person instead of a project.
     let Some(project) = names.iter().find_map(|name| text(&location[*name])) else {
-        return Ok(Some(None));
+        return Ok(Some((None, Vec::new())));
     };
-    let query = [("projectKey", project.as_str()), ("permissions", SEE)];
-    let is_hidden = match client.read::<Value>(PERMISSIONS, &query).await {
-        Ok(found) => found["permissions"][SEE]["havePermission"] == false,
-        Err(failure) if ends_all(&failure.error) => return Err(failure.error),
-        // For Jira, such a project doesn't exist.
-        Err(failure) if failure.status == Some(404) => true,
-        Err(failure) => {
-            tracing::warn!("the permissions are unknown: {}", failure.error);
+    let Rights { can_see, denied } = match rights(client, &project).await {
+        Ok(rights) => rights,
+        Err(error) if ends_all(&error) => return Err(error),
+        Err(error) => {
+            tracing::warn!("the permissions are unknown: {error}");
             return Ok(None);
         }
     };
-    Ok(Some(is_hidden.then(|| {
+    let problem = (!can_see).then(|| {
         format!(
             "Your account can't see the stories of {project} in Jira. \
              Ask an administrator for access."
         )
-    })))
+    });
+    let denied = denied.into_iter().map(|right| Denied {
+        project: project.clone(),
+        right,
+    });
+    Ok(Some((problem, denied.collect())))
 }
 
 /// The active and the future sprints, in Jira's order: active ones first.

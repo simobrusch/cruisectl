@@ -16,6 +16,16 @@ fn engine(world: &World, busy: usize) -> JoinHandle<Option<ToEngine>> {
 
 /// Takes this long to stop.
 fn slow_engine(world: &World, busy: usize, stop: Duration) -> JoinHandle<Option<ToEngine>> {
+    engine_of(world, PROTOCOL + 1, busy, stop)
+}
+
+/// Says that it is of a version with this protocol.
+pub(in crate::commands) fn engine_of(
+    world: &World,
+    protocol: u32,
+    busy: usize,
+    stop: Duration,
+) -> JoinHandle<Option<ToEngine>> {
     let paths = world.paths();
     paths.create_dirs().expect("folders");
     let made = paths.create_socket_dir(&paths.runtime_dir);
@@ -31,7 +41,7 @@ fn slow_engine(world: &World, busy: usize, stop: Duration) -> JoinHandle<Option<
             let mut stream = tokio::net::UnixStream::from_std(stream).expect("stream");
             read_frame::<ToEngine>(&mut stream).await.expect("hello");
             let welcome = ToUi::Welcome {
-                protocol: PROTOCOL + 1,
+                protocol,
                 version: "9.9.9".into(),
                 busy,
             };
@@ -157,4 +167,19 @@ fn it_says_that_it_waits_for_the_end() {
         "Waiting for the engine to finish...\nStopped.\n"
     );
     engine.join().expect("engine");
+}
+
+/// An engine that starts right now may use the database already.
+#[test]
+fn the_board_is_only_deleted_while_nobody_has_the_lock() {
+    let world = World::new();
+    let paths = world.paths();
+    paths.create_dirs().expect("folders");
+    let lock = Lock::take(&paths.lock).expect("try").expect("free");
+
+    assert!(matches!(delete_board(&paths), Ok(false)));
+    assert!(!paths.database.exists());
+
+    drop(lock);
+    assert!(matches!(delete_board(&paths), Ok(true)));
 }

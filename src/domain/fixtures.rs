@@ -49,6 +49,7 @@ pub fn snapshot() -> Snapshot {
         sprints: Vec::new(),
         columns: columns(&["To Do", "In Progress", "Done"]),
         stories: Vec::new(),
+        denied: Vec::new(),
         prs: Vec::new(),
         runs: Vec::new(),
         sessions: Vec::new(),

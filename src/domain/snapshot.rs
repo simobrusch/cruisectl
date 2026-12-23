@@ -25,6 +25,25 @@ pub struct Column {
     pub statuses: Vec<StatusId>,
 }
 
+/// Something that Jira lets only some people do in a project.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Right {
+    /// Into another column.
+    Move,
+    /// Up and down in a list.
+    Rank,
+    /// Into a sprint and out of it.
+    Plan,
+}
+
+/// A right that the user surely lacks for the stories of a project. A board can
+/// show those of others too.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Denied {
+    pub project: String,
+    pub right: Right,
+}
+
 /// The state that the engine sends to the UI.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -35,6 +54,8 @@ pub struct Snapshot {
     /// Board columns from left to right.
     pub columns: Vec<Column>,
     pub stories: Vec<Story>,
+    /// Empty as long as nobody knows.
+    pub denied: Vec<Denied>,
     pub prs: Vec<Pr>,
     pub runs: Vec<Run>,
     pub sessions: Vec<Session>,
@@ -86,6 +107,14 @@ impl Snapshot {
         self.columns.iter().position(has_status)
     }
 
+    /// The project of the story, if the user surely lacks this right there.
+    pub fn denies(&self, right: Right, story: &StoryKey) -> Option<&str> {
+        let (project, _) = story.0.rsplit_once('-')?;
+        let mut denied = self.denied.iter().filter(|denied| denied.right == right);
+        let denied = denied.find(|denied| denied.project == project)?;
+        Some(&denied.project)
+    }
+
     /// The last column that has a status.
     pub fn done_column(&self) -> Option<usize> {
         self.columns.iter().rposition(has_status)
@@ -114,6 +143,9 @@ pub struct LogEntry {
     pub id: Option<Uuid>,
     #[serde(default)]
     pub stage: Stage,
+    /// Where the action went. In a snapshot, only if it isn't the site of now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
 }
 
 impl LogEntry {
@@ -202,6 +234,7 @@ mod tests {
             result: "ok".into(),
             id: None,
             stage: Stage::Finished,
+            site: None,
         }
     }
 
@@ -216,6 +249,10 @@ mod tests {
         let original = Snapshot {
             sprints: vec![sprint()],
             stories: vec![story],
+            denied: vec![Denied {
+                project: "PAY".into(),
+                right: Right::Plan,
+            }],
             prs: vec![reviewed_pr()],
             runs: vec![built_run()],
             sessions: vec![session("PAY-1", asking, 4)],

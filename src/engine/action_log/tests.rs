@@ -9,7 +9,7 @@ fn line(stage: Stage) -> LogEntry {
     LogEntry {
         id: Some(Uuid::new_v4()),
         stage,
-        ..entry(&label)
+        ..entry(&label, None)
     }
 }
 

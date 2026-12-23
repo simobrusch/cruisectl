@@ -9,23 +9,17 @@ use std::time::{Duration, Instant};
 use tokio::runtime::Builder;
 use tokio::signal::unix::{SignalKind, signal};
 
-use super::blocking::within;
+use super::Engine;
 use super::lock::{Lock, LockError};
+use super::log::{self, Hidden};
 use super::server::Server;
 use super::socket::Socket;
-use super::{Engine, log};
 use crate::cli::Service;
-use crate::config::Config;
-use crate::jira::secret_forms;
 use crate::paths::{Paths, Profile, SocketTooLong};
 use crate::ports::Ports;
-use crate::secrets::{Keyring, Secret, SecretStore, encoded_forms, from_env};
+use crate::secrets::{encoded_forms, from_env};
 use crate::store::{Store, StoreError};
 
-const SERVICES: [Service; 2] = [Service::Jira, Service::Github];
-/// A locked keyring can wait for its owner. The start must not, since the UI
-/// gives up on an engine that takes too long.
-const KEYRING_LIMIT: Duration = Duration::from_secs(2);
 /// How long one call may take that blocks its thread, such as one to the
 /// database, the keyring or to Git.
 pub(crate) const BLOCKING_LIMIT: Duration = Duration::from_secs(10);
@@ -56,8 +50,13 @@ fn file_error(path: &Path) -> impl FnOnce(io::Error) -> EngineError {
 }
 
 /// Runs the engine of one profile until someone stops it. Brings its own Tokio
-/// runtime, so it must not be called from another one.
-pub fn run_engine(paths: &Paths, ports: Ports, demo: bool) -> Result<(), EngineError> {
+/// runtime, so it must not be called from another one. The ports hand over all
+/// secrets that they find to keep them out of the log.
+pub fn run_engine(
+    paths: &Paths,
+    ports: impl FnOnce(&Hidden) -> Ports,
+    demo: bool,
+) -> Result<(), EngineError> {
     // A demo deletes its database, so it must never get the paths of real data.
     if demo != (paths.profile == Profile::demo()) {
         return Err(EngineError::NotTheDemo);
@@ -65,10 +64,12 @@ pub fn run_engine(paths: &Paths, ports: Ports, demo: bool) -> Result<(), EngineE
     paths.check_socket()?;
     paths.create_dirs().map_err(EngineError::Folders)?;
     let lock = Lock::take(&paths.lock)?.ok_or(EngineError::AlreadyRunning)?;
-    let tokens = tokens(paths, demo);
-    log::start(&paths.log_dir, hidden(paths, demo, &tokens)).map_err(file_error(&paths.log_dir))?;
+    let hidden = Hidden::default();
+    hide_environment(&hidden);
+    log::start(&paths.log_dir, hidden.clone()).map_err(file_error(&paths.log_dir))?;
     log_panics();
     tracing::info!("engine {} started", env!("CARGO_PKG_VERSION"));
+    let ports = ports(&hidden);
     let result = run_holding(lock, BLOCKING_LIMIT, async |lock| {
         serve(paths, lock, ports, demo).await
     });
@@ -125,57 +126,13 @@ async fn serve(paths: &Paths, lock: &Lock, ports: Ports, demo: bool) -> Result<(
     Ok(())
 }
 
-/// The tokens of this process. This is the only place that asks the keyring, as
-/// it can be slow. A demo leaves it alone.
-fn tokens(paths: &Paths, demo: bool) -> Vec<(Service, Secret)> {
+/// The tokens in the environment, which are known before anyone uses them.
+fn hide_environment(hidden: &Hidden) {
     let env = |name: &str| std::env::var(name).ok();
-    let from_env = |service| Some((service, from_env(service, &env)?));
-    let mut tokens: Vec<_> = SERVICES.into_iter().filter_map(from_env).collect();
-    if !demo {
-        let keyring = Keyring::new(paths.profile.name());
-        tokens.extend(stored(keyring, KEYRING_LIMIT));
+    for service in [Service::Jira, Service::Github] {
+        let token = from_env(service, &env);
+        hidden.add(token.iter().flat_map(encoded_forms).collect());
     }
-    tokens
-}
-
-/// The tokens in all their forms, to keep them out of the log.
-fn hidden(paths: &Paths, demo: bool, tokens: &[(Service, Secret)]) -> Vec<Secret> {
-    all_forms(&jira_email(paths, demo), tokens)
-}
-
-/// Empty for a demo, which leaves the settings alone, and if there is none. The forms of the token still cover the end of every
-/// login then.
-fn jira_email(paths: &Paths, demo: bool) -> String {
-    if demo {
-        return String::new();
-    }
-    // Mistakes in the settings are for others to report.
-    let config = Config::load(&paths.config_file).ok();
-    let jira = config.and_then(|config| config.jira);
-    jira.map_or_else(String::new, |jira| jira.email)
-}
-
-fn all_forms(email: &str, tokens: &[(Service, Secret)]) -> Vec<Secret> {
-    let forms = |(service, token): &(Service, Secret)| match service {
-        Service::Jira => secret_forms(email, token),
-        Service::Github => encoded_forms(token),
-    };
-    tokens.iter().flat_map(forms).collect()
-}
-
-/// The tokens that the store hands out within the time limit for all of them.
-fn stored(store: impl SecretStore + Send + 'static, limit: Duration) -> Vec<(Service, Secret)> {
-    let end = Instant::now() + limit;
-    // Lost once a call hangs, since the next one would hang as well.
-    let mut store = Some(store);
-    let token = |service| {
-        let asked = store.take()?;
-        let left = end.saturating_duration_since(Instant::now());
-        let answer = within(left, move || (asked.get(service), asked)).ok()?;
-        store = Some(answer.1);
-        Some((service, answer.0.ok()??))
-    };
-    SERVICES.into_iter().filter_map(token).collect()
 }
 
 /// Nobody sees the standard error of the engine. The message of a panic is

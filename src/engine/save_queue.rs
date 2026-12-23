@@ -196,6 +196,10 @@ impl SaveQueue {
         }
         if saved.is_ok() {
             self.unsaved.remove(&part.source);
+            if part.source == Source::SavedBoard {
+                // It has also cleaned up what was there before.
+                self.unsaved.remove(&Source::OldBoard);
+            }
         }
         Some(Report {
             source: part.source,

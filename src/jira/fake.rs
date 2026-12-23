@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
 use reqwest::Url;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -111,6 +113,17 @@ pub(crate) struct Seen {
     pub(crate) headers: HashMap<String, String>,
     pub(crate) body: Vec<u8>,
     pub(crate) at: Instant,
+}
+
+impl Seen {
+    /// Where the login went, and what it was, such as `host alex@example.com:token`.
+    pub(crate) fn login(&self) -> String {
+        let header = self.headers.get("authorization").map_or("", |x| x);
+        let login = header.strip_prefix("Basic ").unwrap_or_default();
+        let login = BASE64_STANDARD.decode(login).expect("Base64");
+        let host = self.url.host_str().unwrap_or_default();
+        format!("{host} {}", String::from_utf8_lossy(&login))
+    }
 }
 
 #[derive(Default)]

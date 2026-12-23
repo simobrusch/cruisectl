@@ -8,9 +8,10 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 
 use crate::domain::{
-    Choice, Column, FieldAnswer, FieldAsk, IssueId, Person, Pr, Run, Session, Spot, Sprint, Status,
-    StatusId, Story, StoryKey,
+    Choice, Column, Denied, FieldAnswer, FieldAsk, IssueId, JiraAccount, Person, Pr, Run, Session,
+    Spot, Sprint, Status, StatusId, Story, StoryKey,
 };
+use crate::paths::with_profile;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct JiraData {
@@ -19,6 +20,8 @@ pub struct JiraData {
     /// Board columns from left to right.
     pub columns: Vec<Column>,
     pub stories: Vec<Story>,
+    /// Empty as long as nobody knows.
+    pub denied: Vec<Denied>,
 }
 
 /// What a fetch has to look at.
@@ -121,6 +124,32 @@ pub struct GitHubData {
     pub runs: Vec<Run>,
 }
 
+/// Whom a call to Jira would be for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AccountNow {
+    /// Such as in the demo, or if the settings can't be read.
+    Unknown,
+    /// The settings have none.
+    Nobody,
+    Known(JiraAccount),
+}
+
+impl AccountNow {
+    pub fn known(&self) -> Option<JiraAccount> {
+        match self {
+            Self::Known(account) => Some(account.clone()),
+            Self::Unknown | Self::Nobody => None,
+        }
+    }
+}
+
+/// One login, which never becomes that of another account.
+pub struct Current {
+    pub account: AccountNow,
+    /// `None` if the port has only one.
+    pub jira: Option<Arc<dyn Jira>>,
+}
+
 #[async_trait]
 pub trait Jira: Send + Sync {
     async fn fetch(&self, ask: &Ask) -> Result<Fetched, PortError>;
@@ -146,6 +175,22 @@ pub trait Jira: Send + Sync {
     /// An error means that nothing moved, or that it is unknown what did:
     /// some of several stories may have moved.
     async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, PortError>;
+
+    /// The login that counts now. Whoever talks about data of an account uses
+    /// this one, so that nothing goes to another one that takes its place.
+    fn current(&self) -> Current {
+        Current {
+            account: AccountNow::Unknown,
+            jira: None,
+        }
+    }
+
+    /// The user logged in or out, or changed the account in the settings, so
+    /// the next call needs the login that is there now.
+    fn login_changed(&self) {}
+
+    /// The user asked for a sync, so a login that failed deserves another try.
+    fn try_login_again(&self) {}
 }
 
 #[async_trait]
@@ -160,8 +205,12 @@ pub trait Agents: Send + Sync {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PortError {
-    /// The service of this name is not set up.
-    NotConnected(&'static str),
+    /// The service of this name is not set up. `next` says what to do about it,
+    /// if there is something.
+    NotConnected {
+        service: &'static str,
+        next: String,
+    },
     Offline,
     /// The service said no and did not make the change; the text says why.
     Refused(String),
@@ -190,30 +239,39 @@ pub enum PortError {
 }
 
 /// Why a service does not let us in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoginProblem {
     Rejected,
     MissingScope,
     Blocked,
     NoLicense,
+    /// One of the others, in words that fit the profile.
+    Told(String),
 }
 
 impl fmt::Display for LoginProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Rejected => {
-                "The login was rejected. The token may be wrong or expired. \
-                 Create a new one and log in again."
+                "Jira didn't accept this login. The token may be wrong or expired. \
+                 Create a new one at \
+                 https://id.atlassian.com/manage-profile/security/api-tokens, \
+                 then run: cruisectl login jira"
             }
             Self::MissingScope => {
-                "The token doesn't allow this. Create one with more permissions and log in again."
+                "Your Jira token lacks a scope. Create one without scopes at \
+                 https://id.atlassian.com/manage-profile/security/api-tokens, \
+                 then run: cruisectl login jira"
             }
             Self::Blocked => {
-                "The login is blocked. Log in once with your browser, then sync again."
+                "Jira blocked this login after too many wrong ones. \
+                 Log in to Jira in your browser once, then try again."
             }
             Self::NoLicense => {
-                "Your account has no access to this service. Ask an administrator for it."
+                "Your account can't use Jira Software. \
+                 Ask your Jira administrator for access to it."
             }
+            Self::Told(text) => text,
         })
     }
 }
@@ -221,7 +279,10 @@ impl fmt::Display for LoginProblem {
 impl fmt::Display for PortError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotConnected(service) => write!(f, "No connection to {service} yet."),
+            Self::NotConnected { service, next } => {
+                let text = no_connection(service);
+                write!(f, "{}", format!("{text} {next}").trim_end())
+            }
             Self::Offline => f.write_str("You're offline."),
             Self::Refused(text) | Self::NoAnswer(text) | Self::Other(text) => f.write_str(text),
             Self::Changed { now } => {
@@ -246,6 +307,28 @@ impl fmt::Display for PortError {
 
 impl Error for PortError {}
 
+impl PortError {
+    /// The same for a profile, whose option belongs to the commands in messages.
+    #[must_use]
+    pub fn in_profile(self, flags: &str) -> Self {
+        let Self::Login(problem) = self else {
+            return self;
+        };
+        let text = problem.to_string();
+        let full = with_profile(&text, flags);
+        Self::Login(if full == text {
+            problem
+        } else {
+            LoginProblem::Told(full)
+        })
+    }
+}
+
+/// How every message about a service that is not set up begins.
+pub fn no_connection(service: &str) -> String {
+    format!("No connection to {service} yet.")
+}
+
 /// The services cruisectl talks to.
 #[derive(Clone)]
 pub struct Ports {
@@ -267,7 +350,8 @@ struct NotConnected;
 
 impl NotConnected {
     fn refuse<T>(service: &'static str) -> Result<T, PortError> {
-        Err(PortError::NotConnected(service))
+        let next = String::new();
+        Err(PortError::NotConnected { service, next })
     }
 }
 

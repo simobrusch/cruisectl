@@ -219,6 +219,7 @@ pub fn log() -> Vec<LogEntry> {
         result: "ok".into(),
         id: None,
         stage: Stage::Finished,
+        site: None,
     };
     [Actor::Me, Actor::Engine, Actor::Agent("claude".into())]
         .map(entry)
@@ -232,6 +233,22 @@ pub fn sent_entry() -> LogEntry {
         id: Some(Uuid::from_u128(7)),
         stage: Stage::Sent,
         ..log()[0].clone()
+    }
+}
+
+/// An action from before the account changed.
+pub fn entry_elsewhere() -> LogEntry {
+    LogEntry {
+        site: Some("other.atlassian.net".into()),
+        ..log()[0].clone()
+    }
+}
+
+pub fn account() -> JiraAccount {
+    JiraAccount {
+        site: "example.atlassian.net".into(),
+        email: "alex@example.com".into(),
+        board: 7,
     }
 }
 

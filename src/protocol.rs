@@ -13,7 +13,7 @@ pub use frame::{FrameError, MAX_FRAME, read_frame, write_frame};
 use crate::domain::{Action, Choice, FieldAsk, Snapshot};
 
 /// Grows whenever another message changes shape, which a stored sample checks.
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 
 /// What became of an action, in words for the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +43,11 @@ pub enum ToEngine {
         confirmed: bool,
     },
     Sync,
+    /// The login or the account has changed. The engine reads both anew, so that
+    /// no message ever holds a token.
+    LoginChanged,
+    /// The user logged out, so nothing of the account may stay.
+    LoggedOut,
     Shutdown,
 }
 

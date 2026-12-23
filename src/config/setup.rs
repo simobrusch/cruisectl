@@ -1,16 +1,17 @@
 //! The first start: a few questions, then a settings file.
 
 mod find;
+mod talk;
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 pub use find::{FoundRepo, find_repos};
+pub use talk::Talk;
 
-use super::{JiraConfig, expand_home, is_host_name};
-use crate::clean::clean_lines;
+use super::{JiraConfig, cloud_site, expand_home, is_email};
+use crate::files;
 
 const SEARCH_DEPTH: usize = 3;
 
@@ -30,43 +31,13 @@ pub struct Target<'a> {
     pub home: Option<&'a Path>,
 }
 
-struct Talk<'a> {
-    input: &'a mut dyn BufRead,
-    output: &'a mut dyn Write,
-}
-
-/// Paths may hold anything, so all that is shown gets cleaned.
-impl Talk<'_> {
-    fn say(&mut self, text: &str) -> io::Result<()> {
-        writeln!(self.output, "{}", clean_lines(text))
-    }
-
-    fn ask(&mut self, question: &str) -> Result<String, SetupError> {
-        write!(self.output, "{}: ", clean_lines(question))?;
-        self.output.flush()?;
-        let mut answer = String::new();
-        if self.input.read_line(&mut answer)? == 0 {
-            return Err(SetupError::Cancelled);
-        }
-        Ok(answer.trim().to_string())
-    }
-}
-
-/// Asks for what is needed and writes the settings. Never replaces a file.
-pub fn run(
-    target: &Target,
-    input: &mut dyn BufRead,
-    output: &mut dyn Write,
-) -> Result<(), SetupError> {
+/// Asks for the repos and writes the settings. Never replaces a file.
+pub fn run(target: &Target, jira: &JiraConfig, talk: &mut Talk) -> Result<(), SetupError> {
     if target.file.symlink_metadata().is_ok() {
         return Err(SetupError::Exists(target.file.to_path_buf()));
     }
-    let mut talk = Talk { input, output };
-    talk.say("Jira and GitHub are not connected yet, so there is no login for now.")?;
-    talk.say("This only saves your settings. To look around: cruisectl --demo\n")?;
-    let jira = ask_jira(&mut talk)?;
-    let found = ask_repos(&mut talk, target.home)?;
-    let mut text = render_jira(&jira);
+    let found = ask_repos(talk, target.home)?;
+    let mut text = render_jira(jira);
     for repo in &found {
         let path = shorten(&repo.path, target.home);
         let projects = talk.ask(&format!(
@@ -75,25 +46,35 @@ pub fn run(
         text.push_str(&render_repo(&path, &projects));
     }
     write_new(target.file, &text)?;
-    Ok(finish(&mut talk, target, !found.is_empty())?)
+    Ok(finish(talk, target, !found.is_empty())?)
 }
 
-fn ask_jira(talk: &mut Talk) -> Result<JiraConfig, SetupError> {
+/// Asks for the site and the email. Enter takes the one from `before`.
+pub fn ask_account(talk: &mut Talk, before: Option<&JiraConfig>) -> Result<JiraConfig, SetupError> {
     let site = loop {
-        let site = talk.ask("Your Jira site, such as example.atlassian.net")?;
-        if is_host_name(&site) {
+        let question = "Your Jira site, such as example.atlassian.net";
+        let site = talk.ask_again(question, before.map(|jira| &*jira.site))?;
+        if let Some(site) = cloud_site(&site) {
             break site;
         }
-        talk.say("Type the site without https://, like example.atlassian.net.")?;
+        // Not what was typed: it could be a token.
+        talk.say(
+            "Type the address of your site in Jira Cloud, like example.atlassian.net. \
+             It's what your browser shows after https:// when Jira is open.",
+        )?;
     };
     let email = loop {
-        let email = talk.ask("Your Jira email")?;
-        if !email.is_empty() {
+        let email = talk.ask_again("Your Jira email", before.map(|jira| &*jira.email))?;
+        if is_email(&email) {
             break email;
         }
-        talk.say("Please type your email.")?;
+        talk.say("Please type your email, like alex@example.com.")?;
     };
-    Ok(JiraConfig { site, email })
+    Ok(JiraConfig {
+        site,
+        email,
+        board: None,
+    })
 }
 
 fn ask_repos(talk: &mut Talk, home: Option<&Path>) -> Result<Vec<FoundRepo>, SetupError> {
@@ -132,9 +113,11 @@ fn quoted(text: &str) -> String {
     toml::Value::String(text.to_string()).to_string()
 }
 
-fn render_jira(jira: &JiraConfig) -> String {
+pub(super) fn render_jira(jira: &JiraConfig) -> String {
     let (site, email) = (quoted(&jira.site), quoted(&jira.email));
-    format!("[jira]\nsite = {site}\nemail = {email}\n")
+    let board = jira.board.map(|board| format!("board = {board}\n"));
+    let board = board.unwrap_or_default();
+    format!("[jira]\nsite = {site}\nemail = {email}\n{board}")
 }
 
 fn render_repo(path: &str, projects: &str) -> String {
@@ -154,20 +137,10 @@ fn write_new(file: &Path, text: &str) -> Result<(), SetupError> {
     if let Some(folder) = file.parent() {
         crate::paths::create_private_dir(folder)?;
     }
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true).mode(0o600);
-    let mut created: File = options.open(file).map_err(|error| match error.kind() {
+    files::create(file, text).map_err(|error| match error.kind() {
         io::ErrorKind::AlreadyExists => SetupError::Exists(file.to_path_buf()),
         _ => SetupError::Io(error),
-    })?;
-    // The umask may have taken away the owner's rights too.
-    created.set_permissions(fs::Permissions::from_mode(0o600))?;
-    if let Err(error) = created.write_all(text.as_bytes()) {
-        // Half a file would stop the next setup, so take it away again.
-        let _ = fs::remove_file(file);
-        return Err(error.into());
-    }
-    Ok(())
+    })
 }
 
 fn finish(talk: &mut Talk, target: &Target, has_repos: bool) -> io::Result<()> {
@@ -178,7 +151,7 @@ fn finish(talk: &mut Talk, target: &Target, has_repos: bool) -> io::Result<()> {
     if has_repos {
         talk.say("No agent may see your code yet. List agents for a repo to allow them.")?;
     }
-    talk.say("Look around with sample data: cruisectl --demo")
+    Ok(())
 }
 
 #[cfg(test)]

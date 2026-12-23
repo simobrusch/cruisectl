@@ -8,7 +8,7 @@ use reqwest::{ClientBuilder, Request, Url, redirect, retry};
 
 use super::error::Failure;
 use super::names::{self, Lookup, Names};
-use crate::config::is_host_name;
+use crate::config::cloud_site;
 use crate::ports::PortError;
 
 const CONNECT_LIMIT: Duration = Duration::from_secs(10);
@@ -19,7 +19,7 @@ const LARGEST_ANSWER: usize = 32 * 1024 * 1024;
 const API_HOST: &str = "api.atlassian.com";
 
 #[derive(Clone)]
-pub(super) struct Web {
+pub(crate) struct Web {
     http: reqwest::Client,
     scheme: &'static str,
 }
@@ -73,13 +73,14 @@ impl Web {
         }
     }
 
-    /// The address of a Jira site, which has to be a bare host name.
+    /// The address of a site in Jira Cloud, which has to be a bare host name.
     pub fn site(&self, site: &str) -> Result<Url, PortError> {
-        let url = Url::parse(&format!("{}://{site}", self.scheme)).ok();
-        url.filter(|_| is_host_name(site)).ok_or_else(|| {
+        let site = cloud_site(site);
+        let url = site.and_then(|site| Url::parse(&format!("{}://{site}", self.scheme)).ok());
+        url.ok_or_else(|| {
             PortError::Refused(
                 "The Jira site in your settings isn't valid. \
-                 Write it without https://, like example.atlassian.net."
+                 Write an address of Jira Cloud, like example.atlassian.net."
                     .into(),
             )
         })
@@ -92,7 +93,7 @@ impl Web {
         is_id.then(|| Url::parse(&url).ok()).flatten()
     }
 
-    pub async fn send(&self, request: Request) -> Result<Reply, Failure> {
+    pub(super) async fn send(&self, request: Request) -> Result<Reply, Failure> {
         let mut response = self.http.execute(request).await.map_err(|e| why(&e))?;
         let mut body = Vec::new();
         let announced = response.content_length().unwrap_or(0);

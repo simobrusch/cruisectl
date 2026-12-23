@@ -8,9 +8,11 @@ use ratatui::text::Span;
 
 use super::list::{Entry, ListState};
 use super::table::{Column, Group, Table};
-use super::words::{before_jira, count, not_connected, notice, story_key, story_title};
+use super::words::{before_jira, count, denied, not_connected, notice, story_key, story_title};
 use super::{Screen, View};
-use crate::domain::{Action, ItemRef, Readiness, Snapshot, Sprint, Story, StoryKey, is_unstarted};
+use crate::domain::{
+    Action, ItemRef, Readiness, Right, Snapshot, Sprint, Story, StoryKey, is_unstarted,
+};
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
 use crate::ui::text::clean;
@@ -125,7 +127,12 @@ impl Screen for Backlog {
             self.notice = Some("There is no story here.".into());
             return Vec::new();
         }
+        let refused = self.refused(cmd, snapshot);
         let action = match cmd {
+            _ if refused.is_some() => {
+                self.notice = refused;
+                None
+            }
             Cmd::Select => None,
             Cmd::RankDown => self.rank_down(snapshot).or_else(|| {
                 self.notice = Some("Already last.".into());
@@ -156,7 +163,9 @@ impl Screen for Backlog {
             (Cmd::RankUp, self.rank_up(snapshot).is_some()),
             (Cmd::Select, has_story),
         ];
-        let own = own.into_iter().filter(|(_, works)| *works);
+        let own = own
+            .into_iter()
+            .filter(|(cmd, works)| *works && self.refused(*cmd, snapshot).is_none());
         own.map(|(cmd, _)| cmd).chain(self.list.hints()).collect()
     }
 
@@ -196,9 +205,27 @@ impl Backlog {
         }
     }
 
-    /// Whether there is a story to plan: a selected one or the current one.
     fn has_target(&self) -> bool {
-        self.list.current().is_some() || !self.list.selected().is_empty()
+        !self.targets().is_empty()
+    }
+
+    /// The stories that a command changes: the selected ones or the current one.
+    fn targets(&self) -> Vec<StoryKey> {
+        let selected = self.list.selected();
+        if selected.is_empty() {
+            self.list.current().into_iter().collect()
+        } else {
+            selected
+        }
+    }
+
+    /// Why Jira would not let the user do this.
+    fn refused(&self, cmd: Cmd, s: &Snapshot) -> Option<String> {
+        match cmd {
+            Cmd::ToggleSprint => denied(s, Right::Plan, &self.targets()),
+            Cmd::RankDown | Cmd::RankUp => denied(s, Right::Rank, self.list.current().as_slice()),
+            _ => None,
+        }
     }
 
     /// Behind the next story that the filter shows.
@@ -227,13 +254,8 @@ impl Backlog {
     /// Puts the selected stories into the active sprint, or takes them out if
     /// all of them are in it.
     fn toggle_sprint(&mut self, s: &Snapshot) -> Option<Action> {
-        let selected = self.list.selected();
-        let has_selection = !selected.is_empty();
-        let keys = if has_selection {
-            selected
-        } else {
-            vec![self.list.current()?]
-        };
+        let has_selection = !self.list.selected().is_empty();
+        let keys = self.targets();
         let Some(active) = active_sprint(s) else {
             self.notice = Some(NO_SPRINT.into());
             return None;

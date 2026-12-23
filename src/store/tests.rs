@@ -53,6 +53,7 @@ pub fn meta() -> Meta {
         columns: samples::columns(&["To Do", "Done"]),
         me: lena(),
         synced_at: Some(at(9)),
+        account: Some(samples::account()),
     }
 }
 
@@ -65,6 +66,7 @@ pub fn entry(what: &str) -> LogEntry {
         result: "ok".into(),
         id: None,
         stage: Stage::Finished,
+        site: None,
     }
 }
 

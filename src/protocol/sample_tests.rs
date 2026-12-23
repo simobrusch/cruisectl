@@ -40,11 +40,17 @@ fn snapshot() -> Snapshot {
             column("Closed", &["Done", "Released"]),
         ],
         stories: stories(),
+        denied: [Right::Move, Right::Rank, Right::Plan]
+            .map(|right| Denied {
+                project: "PAY".into(),
+                right,
+            })
+            .into(),
         prs: vec![pr()],
         runs: vec![run()],
         sessions: sessions(),
         pending: vec![key()],
-        log: [vec![sent_entry()], log()].concat(),
+        log: [vec![sent_entry(), entry_elsewhere()], log()].concat(),
         synced_at: Some(at(7)),
         problems: vec!["You're offline.".into()],
         pauses: [Some(at(8)), None].map(pause).into(),
@@ -104,7 +110,12 @@ fn a_changed_format_needs_a_new_protocol_number() {
     let outcomes = outcomes.map(|outcome| ToUi::Outcome { id: 1, outcome });
     let now = json!({
         "protocol": PROTOCOL,
-        "to_engine": [json!(acts), json!(ToEngine::Sync)],
+        "to_engine": [
+            json!(acts),
+            json!(ToEngine::Sync),
+            json!(ToEngine::LoginChanged),
+            json!(ToEngine::LoggedOut),
+        ],
         "to_ui": [
             json!(ToUi::Snapshot(Box::new(snapshot()))),
             json!(ToUi::Synced { at: at(9) }),

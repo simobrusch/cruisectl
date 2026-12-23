@@ -302,3 +302,21 @@ fn spare_socket_folders_are_the_data_folder_and_short_ones() {
         "in use"
     );
 }
+
+#[test]
+fn a_command_at_the_end_of_a_line_gets_the_profile() {
+    let flags = " --profile work";
+    for command in ["cruisectl setup", "cruisectl login jira"] {
+        let message = format!("Run: {command}");
+        assert_eq!(with_profile(&message, flags), format!("{message}{flags}"));
+        assert_eq!(with_profile(&message, ""), message);
+        let more = format!("{message}\nMore.");
+        assert_eq!(
+            with_profile(&more, flags),
+            format!("{message}{flags}\nMore.")
+        );
+    }
+    for other in ["Try: cruisectl --demo", "No.", "cruisectl setup is fine."] {
+        assert_eq!(with_profile(other, flags), other);
+    }
+}

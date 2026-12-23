@@ -112,7 +112,12 @@ impl Home {
             file: &self.file(),
             home: Some(self.home.path()),
         };
-        let result = run(&target, &mut Cursor::new(answers), &mut output);
+        let mut talk = Talk {
+            input: &mut Cursor::new(answers),
+            output: &mut output,
+        };
+        let jira = ask_account(&mut talk, None);
+        let result = jira.and_then(|jira| run(&target, &jira, &mut talk));
         (result, String::from_utf8(output).expect("utf-8"))
     }
 }
@@ -133,10 +138,7 @@ fn setup_writes_settings_that_load() {
     assert_eq!(config.repos[0].jira_projects, ["PAY", "OPS"]);
     assert!(config.repos[1].jira_projects.is_empty());
     assert!(config.repos.iter().all(|repo| repo.agents.is_empty()));
-    let honest = "Jira and GitHub are not connected yet, so there is no login for now.";
-    assert!(output.contains(honest), "{output}");
-    assert!(!output.contains("cruisectl login"), "{output}");
-    assert!(output.contains("cruisectl --demo"), "{output}");
+    assert!(output.contains("Saved your settings to "), "{output}");
 }
 
 #[test]
@@ -160,20 +162,21 @@ fn existing_settings_are_never_overwritten() {
 
     let error = result.expect_err("should refuse");
     assert!(error.to_string().contains("nothing was changed"), "{error}");
-    assert!(output.is_empty(), "{output}");
+    assert!(!output.contains("Folder to search"), "{output}");
     assert_eq!(fs::read_to_string(home.file()).expect("read"), "# mine\n");
 }
 
 #[test]
 fn wrong_answers_are_asked_again() {
     let home = Home::new();
-    let answers = "https://a.example.com\na.example.com\n\na@example.com\n~/nope\n~/work\n\n\n";
+    let answers =
+        "https://a.atlassian.net\na.atlassian.net\n\nalex\na@example.com\n~/nope\n~/work\n\n\n";
 
     let (result, output) = home.run(answers);
 
     result.expect("should succeed");
-    assert!(output.contains("without https://"), "{output}");
-    assert!(output.contains("Please type your email"), "{output}");
+    assert!(output.contains("after https://"), "{output}");
+    assert_eq!(output.matches("Please type your email").count(), 2);
     assert!(output.contains("is not a folder"), "{output}");
 }
 
@@ -182,7 +185,7 @@ fn a_folder_without_repos_still_writes_the_settings() {
     let home = Home::new();
     fs::create_dir(home.home.path().join("empty")).expect("create");
 
-    let (result, output) = home.run("a.example.com\na@example.com\n~/empty\n");
+    let (result, output) = home.run("a.atlassian.net\na@example.com\n~/empty\n");
 
     result.expect("should succeed");
     assert!(output.contains("No GitHub repos found"), "{output}");
@@ -195,7 +198,7 @@ fn a_folder_without_repos_still_writes_the_settings() {
 fn ending_the_input_writes_nothing() {
     let home = Home::new();
 
-    let (result, _) = home.run("a.example.com\n");
+    let (result, _) = home.run("a.atlassian.net\n");
 
     let error = result.expect_err("should stop");
     assert!(error.to_string().contains("Nothing was written"), "{error}");
@@ -206,7 +209,7 @@ fn ending_the_input_writes_nothing() {
 fn quotes_in_answers_stay_text() {
     let home = Home::new();
 
-    home.run("a.example.com\na\"b\\c@example.com\n~/work\n\n\n")
+    home.run("a.atlassian.net\na\"b\\c@example.com\n~/work\n\n\n")
         .0
         .expect("should succeed");
 
@@ -226,7 +229,7 @@ fn a_folder_that_cannot_be_read_is_asked_again() {
         return;
     }
 
-    let (result, output) = home.run("a.example.com\na@example.com\n~/locked\n~/work\n\n\n");
+    let (result, output) = home.run("a.atlassian.net\na@example.com\n~/locked\n~/work\n\n\n");
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).expect("chmod");
 
     result.expect("should succeed");
@@ -282,19 +285,33 @@ fn a_folder_name_cannot_control_the_terminal() {
 }
 
 #[test]
-fn what_does_not_work_yet_is_said_before_the_first_question() {
-    let (_, output) = Home::new().run("");
+fn enter_repeats_an_account_that_did_not_work() {
+    let before = JiraConfig {
+        site: "a.atlassian.net".into(),
+        email: "a@example.com".into(),
+        board: None,
+    };
+    let mut output = Vec::new();
+    let mut talk = Talk {
+        input: &mut Cursor::new("\nb@example.com\n"),
+        output: &mut output,
+    };
 
-    let (before, _) = output.split_once("Your Jira site").expect("a question");
-    assert!(before.contains("not connected yet"), "{output}");
-    assert!(before.contains("cruisectl --demo"), "{output}");
+    let jira = ask_account(&mut talk, Some(&before)).expect("should succeed");
+
+    assert_eq!(
+        (&*jira.site, &*jira.email),
+        ("a.atlassian.net", "b@example.com")
+    );
+    let output = String::from_utf8(output).expect("utf-8");
+    assert!(output.contains("(Enter for a.atlassian.net)"), "{output}");
 }
 
 #[test]
 fn an_empty_answer_skips_the_folder() {
     let home = Home::new();
 
-    let (result, output) = home.run("a.example.com\na@example.com\n\n");
+    let (result, output) = home.run("a.atlassian.net\na@example.com\n\n");
 
     result.expect("should succeed");
     assert!(output.contains("(Enter to skip)"), "{output}");

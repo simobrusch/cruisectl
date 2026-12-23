@@ -1,11 +1,11 @@
 //! The last known data, one JSON row per item.
 
 use jiff::Timestamp;
-use rusqlite::{ErrorCode, OptionalExtension, Rows, types::ValueRef};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Rows, types::ValueRef};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::{Store, StoreError};
-use crate::domain::{Column, Person, Pr, Run, Session, Sprint, Story};
+use crate::domain::{Column, JiraAccount, Person, Pr, Run, Session, Sprint, Story};
 
 /// A type that can be saved in the cache.
 ///
@@ -118,28 +118,67 @@ pub struct Meta {
     pub columns: Vec<Column>,
     pub me: Person,
     pub synced_at: Option<Timestamp>,
+    /// Whose data this is.
+    pub account: Option<JiraAccount>,
 }
 
-const META_KIND: &str = "meta";
+pub(super) const META_KIND: &str = "meta";
+/// The account again, in a row that upgrades keep.
+pub(super) const ACCOUNT_KIND: &str = "account";
 const META_ID: &str = "board";
 const INSERT: &str = "INSERT INTO cache (kind, id, json) VALUES (?1, ?2, ?3)";
+
+fn replace<T: Cached>(conn: &Connection, items: &[T]) -> Result<(), StoreError> {
+    conn.execute("DELETE FROM cache WHERE kind = ?1", [T::KIND])?;
+    let mut insert = conn.prepare(INSERT)?;
+    for item in items {
+        let json = serde_json::to_string(item)?;
+        let id = item.cache_id();
+        if let Err(error) = insert.execute([T::KIND, &id, &json]) {
+            return Err(insert_error::<T>(error, id));
+        }
+    }
+    Ok(())
+}
+
+fn save_meta(conn: &Connection, meta: &Meta) -> Result<(), StoreError> {
+    let json = serde_json::to_string(meta)?;
+    let sql = format!("{INSERT} ON CONFLICT (kind, id) DO UPDATE SET json = ?3");
+    conn.execute(&sql, [META_KIND, META_ID, &json])?;
+    match &meta.account {
+        Some(account) => {
+            let json = serde_json::to_string(account)?;
+            conn.execute(&sql, [ACCOUNT_KIND, META_ID, &json])?;
+        }
+        None => {
+            conn.execute("DELETE FROM cache WHERE kind = ?1", [ACCOUNT_KIND])?;
+        }
+    }
+    Ok(())
+}
 
 impl Store {
     /// Replaces all items of this kind. On an error nothing changes.
     pub fn replace<T: Cached>(&mut self, items: &[T]) -> Result<(), StoreError> {
         let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM cache WHERE kind = ?1", [T::KIND])?;
-        {
-            let mut insert = tx.prepare(INSERT)?;
-            for item in items {
-                let json = serde_json::to_string(item)?;
-                let id = item.cache_id();
-                if let Err(error) = insert.execute([T::KIND, &id, &json]) {
-                    return Err(insert_error::<T>(error, id));
-                }
-            }
-        }
+        replace(&tx, items)?;
         Ok(tx.commit()?)
+    }
+
+    /// Replaces the whole board. On an error nothing changes, so stories never
+    /// stand beside the account of others.
+    pub fn save_board(
+        &mut self,
+        meta: &Meta,
+        sprints: &[Sprint],
+        stories: &[Story],
+    ) -> Result<(), StoreError> {
+        let tx = self.conn.transaction()?;
+        replace(&tx, sprints)?;
+        replace(&tx, stories)?;
+        save_meta(&tx, meta)?;
+        tx.commit()?;
+        self.wipe_rest()
     }
 
     /// Loads all items of this kind in the order they were saved.
@@ -150,10 +189,20 @@ impl Store {
     }
 
     pub fn save_meta(&mut self, meta: &Meta) -> Result<(), StoreError> {
-        let json = serde_json::to_string(meta)?;
-        let sql = format!("{INSERT} ON CONFLICT (kind, id) DO UPDATE SET json = ?3");
-        self.conn.execute(&sql, [META_KIND, META_ID, &json])?;
-        Ok(())
+        let tx = self.conn.transaction()?;
+        save_meta(&tx, meta)?;
+        Ok(tx.commit()?)
+    }
+
+    /// Whose data this is. Known even if an upgrade has just emptied the rest.
+    pub fn load_account(&self) -> Result<Option<JiraAccount>, StoreError> {
+        let sql = "SELECT json FROM cache WHERE kind = ?1";
+        let account = self
+            .conn
+            .query_row(sql, [ACCOUNT_KIND], |row| Ok(parse(row.get_ref(0)?)))
+            .optional()?;
+        // One that cannot be read is nobody's, so the board goes.
+        Ok(account.flatten())
     }
 
     /// `None` until the first save.

@@ -91,6 +91,7 @@ pub fn log_entry(minutes: i64, actor: Actor, what: &str, target: &str, result: &
         result: result.into(),
         id: None,
         stage: Stage::Finished,
+        site: None,
     }
 }
 
@@ -196,6 +197,9 @@ fn enter_opens_the_item_under_the_cursor() {
     let run = current(ScreenId::Pipelines, &data, "", &down);
     assert_eq!(run, Some(ItemRef::Run(2)));
     assert_eq!(current(ScreenId::Log, &data, "", &down), story("PAY-142"));
+    // The same key can be another story there.
+    data.log[1].site = Some("old.atlassian.net".into());
+    assert_eq!(current(ScreenId::Log, &data, "", &down), None);
 
     let pr = data.prs[0].id.clone();
     data.log[0].target = Some(pr.to_string());

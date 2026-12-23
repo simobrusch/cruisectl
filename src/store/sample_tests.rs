@@ -9,16 +9,17 @@ use super::*;
 use crate::domain::samples::*;
 use crate::domain::*;
 
-const SAMPLES: [&str; 3] = [
+const SAMPLES: [&str; 4] = [
     include_str!("sample_v1.json"),
     include_str!("sample_v2.json"),
     include_str!("sample_v3.json"),
+    include_str!("sample_v4.json"),
 ];
 
 const WHAT_TO_DO: &str = "Rows from an earlier version can no longer be read. \
     Give a new field #[serde(default)], and keep the names of old fields and \
     variants. If that is not possible for a type in the cache, add a migration \
-    with DELETE FROM cache to src/store/mod.rs. The action log is never emptied, \
+    as described in src/store/mod.rs. The action log is never emptied, \
     so its types must always read old rows.";
 
 const NO_SAMPLE: &str = "Each version of the database needs a sample. Save this \
@@ -32,13 +33,15 @@ fn board() -> Meta {
         ],
         me: alex(),
         synced_at: Some(at(7)),
+        account: Some(account()),
     }
 }
 
-/// Older versions knew no stages.
+/// Older versions knew no stages, and then no sites.
 fn log_of(version: usize) -> Vec<LogEntry> {
     let sent = (version > 2).then(sent_entry);
-    log().into_iter().chain(sent).collect()
+    let elsewhere = (version > 3).then(entry_elsewhere);
+    log().into_iter().chain(sent).chain(elsewhere).collect()
 }
 
 /// A sample of the rows that this version writes.
@@ -50,6 +53,7 @@ fn current() -> Value {
         "session": sessions(),
         "sprint": [sprint()],
         "meta": [board()],
+        "account": [account()],
         "action_log": log_of(SAMPLES.len()),
     })
 }

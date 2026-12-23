@@ -55,7 +55,12 @@ pub enum Command {
     /// Set up a profile
     Setup,
     /// Log in to a service
-    Login { service: Service },
+    Login {
+        service: Service,
+        /// Read the token from a pipe, such as from a password manager
+        #[arg(long)]
+        token_stdin: bool,
+    },
     /// Log out of a service
     Logout { service: Service },
 }
@@ -106,12 +111,14 @@ mod tests {
                 &["login", "jira"],
                 Command::Login {
                     service: Service::Jira,
+                    token_stdin: false,
                 },
             ),
             (
-                &["login", "github"],
+                &["login", "github", "--token-stdin"],
                 Command::Login {
                     service: Service::Github,
+                    token_stdin: true,
                 },
             ),
             (

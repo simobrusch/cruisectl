@@ -210,5 +210,19 @@ fn create_unlinked_dir(path: &Path) -> io::Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))
 }
 
+/// Commands in messages that depend on the profile.
+const COMMANDS: [&str; 2] = ["cruisectl setup", "cruisectl login jira"];
+
+/// Adds the option of the profile to the commands at the ends of lines. `flags`
+/// is empty for the default profile.
+pub fn with_profile(message: &str, flags: &str) -> String {
+    let lines = message.split('\n').map(|line| {
+        let is_command = COMMANDS.iter().any(|command| line.ends_with(command));
+        let flags = if is_command { flags } else { "" };
+        format!("{line}{flags}")
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
 #[cfg(test)]
 mod tests;

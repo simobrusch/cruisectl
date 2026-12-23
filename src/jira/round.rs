@@ -312,6 +312,7 @@ impl<'a> Round<'a> {
             sprints: sprints.clone(),
             columns: board.iter().flat_map(|(x, _)| x.columns.clone()).collect(),
             stories: known.stories(lists, is_fresh),
+            denied: board.iter().flat_map(|(x, _)| x.denied.clone()).collect(),
         };
         let last = answer.replace(data.clone());
         // Without data, the engine takes the same parts for missing as before.

@@ -9,6 +9,7 @@ mod moves;
 mod odd;
 mod pages;
 mod rhythm;
+mod rights;
 mod trouble;
 
 use std::time::Duration;

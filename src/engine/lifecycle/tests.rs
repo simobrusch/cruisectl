@@ -1,13 +1,12 @@
-use std::sync::{Mutex, mpsc};
+use std::sync::mpsc;
 use std::thread;
 
 use tempfile::TempDir;
 
 use super::*;
 use crate::engine::lock::{holder, wait_until_free};
-use crate::paths::Folders;
-use crate::secrets::SecretError;
-use crate::secrets::tests::MemoryStore;
+use crate::secrets::SecretStore;
+use crate::secrets::tests::Locked;
 
 /// Notes whether the lock was still held when it went away.
 struct Witness {
@@ -47,31 +46,13 @@ fn the_lock_outlives_tasks_that_did_not_end() {
     wait_until_free(&path);
 }
 
-/// A keyring that waits for its owner, who is not there.
-struct Locked(Mutex<mpsc::Receiver<()>>);
-
-impl SecretStore for Locked {
-    fn get(&self, _: Service) -> Result<Option<Secret>, SecretError> {
-        let unlocked = self.0.lock().expect("lock").recv();
-        unlocked.map(|()| None).map_err(|_| SecretError)
-    }
-
-    fn set(&self, _: Service, _: &Secret) -> Result<(), SecretError> {
-        Err(SecretError)
-    }
-
-    fn delete(&self, _: Service) -> Result<bool, SecretError> {
-        Err(SecretError)
-    }
-}
-
 #[test]
 fn a_keyring_that_hangs_does_not_stop_the_engine() {
     let folder = TempDir::new().expect("temp dir");
     let path = folder.path().join("engine.lock");
     let lock = Lock::take(&path).expect("should try").expect("free");
-    let (unlock, unlocked) = mpsc::channel();
-    let keyring = Locked(Mutex::new(unlocked));
+    // The owner is not there.
+    let (keyring, _asked, unlock) = Locked::new();
     let (ended, has_ended) = mpsc::channel();
 
     thread::spawn(move || {
@@ -142,104 +123,4 @@ fn deleting_a_missing_database_is_fine() {
     delete_database(&database).expect("should delete");
 
     assert_eq!(fs::read_dir(folder.path()).expect("list").count(), 0);
-}
-
-fn exposed(secrets: &[Secret]) -> Vec<&str> {
-    secrets.iter().map(Secret::expose).collect()
-}
-
-#[test]
-fn tokens_from_the_keyring_are_hidden_in_all_forms() {
-    let store = MemoryStore::default();
-    let (jira, github) = (Secret::new("jira-token"), Secret::new("github-token"));
-    store.set(Service::Jira, &jira).expect("set");
-    store.set(Service::Github, &github).expect("set");
-
-    let tokens = stored(store, Duration::from_secs(30));
-    let forms = all_forms("alex@example.com", &tokens);
-
-    let forms = exposed(&forms);
-    for form in [
-        "jira-token",
-        "amlyYS10b2tlbg",
-        "YWxleEBleGFtcGxlLmNvbTpqaXJhLXRva2Vu",
-        "github-token",
-        "Z2l0aHViLXRva2Vu",
-    ] {
-        assert!(forms.contains(&form), "{form} is not in {forms:?}");
-    }
-}
-
-#[test]
-fn a_demo_leaves_the_settings_alone() {
-    let folder = TempDir::new().expect("temp dir");
-    let folders = Folders {
-        config: folder.path().join("config"),
-        data: folder.path().join("data"),
-        runtime: None,
-        temp: folder.path().join("temp"),
-    };
-    let paths = Paths::in_folders(&folders, 1, &Profile::demo());
-    let settings = "[jira]\nsite = \"example.atlassian.net\"\nemail = \"alex@example.com\"\n";
-    fs::create_dir_all(&folders.config).expect("create");
-    fs::write(&paths.config_file, settings).expect("write");
-
-    assert_eq!(jira_email(&paths, false), "alex@example.com");
-    assert_eq!(jira_email(&paths, true), "");
-}
-
-/// Notes what it's asked for.
-struct Counting(mpsc::Sender<Service>);
-
-impl SecretStore for Counting {
-    fn get(&self, service: Service) -> Result<Option<Secret>, SecretError> {
-        self.0.send(service).expect("send");
-        Ok(None)
-    }
-
-    fn set(&self, _: Service, _: &Secret) -> Result<(), SecretError> {
-        Err(SecretError)
-    }
-
-    fn delete(&self, _: Service) -> Result<bool, SecretError> {
-        Err(SecretError)
-    }
-}
-
-#[test]
-fn the_keyring_is_asked_once_for_each_token() {
-    let (sender, asked) = mpsc::channel();
-
-    let tokens = stored(Counting(sender), Duration::from_secs(30));
-
-    assert!(tokens.is_empty());
-    assert_eq!(asked.iter().collect::<Vec<_>>(), SERVICES);
-}
-
-/// As when the owner has to unlock it first.
-struct Stuck;
-
-impl SecretStore for Stuck {
-    fn get(&self, service: Service) -> Result<Option<Secret>, SecretError> {
-        if service == Service::Github {
-            thread::sleep(Duration::from_secs(600));
-        }
-        Ok(Some(Secret::new("jira-token")))
-    }
-
-    fn set(&self, _: Service, _: &Secret) -> Result<(), SecretError> {
-        Err(SecretError)
-    }
-
-    fn delete(&self, _: Service) -> Result<bool, SecretError> {
-        Err(SecretError)
-    }
-}
-
-#[test]
-fn a_stuck_keyring_does_not_stop_the_start() {
-    let tokens = stored(Stuck, Duration::from_millis(200));
-
-    assert_eq!(tokens.len(), 1, "what came in time counts");
-    assert_eq!(tokens[0].1.expose(), "jira-token");
 }

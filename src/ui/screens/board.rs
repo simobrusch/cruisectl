@@ -13,9 +13,9 @@ use std::cell::RefCell;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
-use super::words::{before_jira, not_connected, notice};
+use super::words::{before_jira, denied, not_connected, notice};
 use super::{Screen, View};
-use crate::domain::{Action, ItemRef, Snapshot};
+use crate::domain::{Action, ItemRef, Right, Snapshot};
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
 use crate::ui::text::{clean, fit};
@@ -62,7 +62,9 @@ impl Screen for BoardScreen {
     fn on_cmd(&mut self, cmd: Cmd, snapshot: &Snapshot) -> Vec<Effect> {
         let board = Board::new(snapshot, &self.filter);
         let cursor = self.cursor.borrow().settled(&board);
+        let refused = refused(snapshot, &cursor);
         let action = match cmd {
+            _ if refused.is_some() => None,
             Cmd::CardLeft => move_card(&board, &cursor, board.before(cursor.column)),
             Cmd::CardRight => move_card(&board, &cursor, board.after(cursor.column)),
             _ => None,
@@ -73,7 +75,9 @@ impl Screen for BoardScreen {
         match cmd {
             Cmd::Back => self.set_filter(""),
             Cmd::CardLeft | Cmd::CardRight if action.is_some() => {}
-            Cmd::CardLeft | Cmd::CardRight => self.notice = Some(stuck(cmd, &cursor).into()),
+            Cmd::CardLeft | Cmd::CardRight => {
+                self.notice = refused.or_else(|| Some(stuck(cmd, &cursor).into()));
+            }
             _ => {
                 let half_page = self.scroll.half_page();
                 let is_filtered = !self.filter.is_empty();
@@ -98,16 +102,16 @@ impl Screen for BoardScreen {
     fn available(&self, snapshot: &Snapshot) -> Vec<Cmd> {
         let board = Board::new(snapshot, &self.filter);
         let cursor = self.cursor.borrow().settled(&board);
-        let has_card = cursor.story.is_some();
+        let can_move = cursor.story.is_some() && refused(snapshot, &cursor).is_none();
         [
             (
                 Cmd::CardRight,
-                has_card && board.after(cursor.column).is_some(),
+                can_move && board.after(cursor.column).is_some(),
             ),
             (Cmd::Filter, true),
             (
                 Cmd::CardLeft,
-                has_card && board.before(cursor.column).is_some(),
+                can_move && board.before(cursor.column).is_some(),
             ),
             (Cmd::Back, !self.filter.is_empty()),
         ]
@@ -163,6 +167,11 @@ impl BoardScreen {
 
 fn has_nothing(s: &Snapshot) -> bool {
     s.sprints.is_empty() && s.stories.is_empty()
+}
+
+/// Why Jira would not let the card move.
+fn refused(s: &Snapshot, cursor: &Cursor) -> Option<String> {
+    denied(s, Right::Move, cursor.story.as_slice())
 }
 
 /// Why the card does not move.

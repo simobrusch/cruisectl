@@ -57,6 +57,11 @@ impl Change {
         matches!(self.progress, Progress::Taken | Progress::Failed(_))
     }
 
+    /// Whether Jira never got anything of it.
+    pub fn is_untouched(&self) -> bool {
+        self.done.is_empty() && matches!(self.progress, Progress::NotSent)
+    }
+
     pub fn is_on_its_way(&self) -> bool {
         matches!(self.progress, Progress::OnItsWay)
     }

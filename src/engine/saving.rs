@@ -8,6 +8,11 @@ use tokio::time::timeout;
 use super::core::Engine;
 use super::disk::{Disk, Report, Saving};
 use super::text;
+use super::trouble::Source;
+
+/// How long the note for the next start may take. The time for the last save and
+/// this fit into the one that clients have to leave.
+const MARK_LIMIT: Duration = Duration::from_millis(400);
 
 impl Engine {
     /// Call this after something was added to the queue of the disk. It does not
@@ -62,7 +67,14 @@ impl Engine {
         // The rest is named below.
         let _ = timeout(limit, self.saved()).await;
         let disk = self.lock().store.clone();
+        let has_old_board = disk.lacks(Source::OldBoard) && self.lock().whose.left_for_good;
         let lost = disk.close();
+        if has_old_board {
+            let marking = spawn_blocking(move || disk.mark());
+            if !matches!(timeout(MARK_LIMIT, marking).await, Ok(Ok(Ok(())))) {
+                tracing::error!("the board of the old account may be shown again");
+            }
+        }
         if !lost.is_empty() {
             tracing::error!("these may not be saved: {}", lost.join(", "));
         }

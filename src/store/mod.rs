@@ -5,6 +5,7 @@
 
 mod cache;
 mod log;
+mod wipe;
 
 #[cfg(test)]
 mod sample_tests;
@@ -14,6 +15,8 @@ mod stage_tests;
 mod tests;
 #[cfg(test)]
 mod upgrade_tests;
+#[cfg(test)]
+pub(crate) mod wipe_tests;
 
 use std::fs::{self, OpenOptions, Permissions};
 use std::io::{self, ErrorKind};
@@ -26,10 +29,12 @@ use rusqlite_migration::{M, Migrations};
 use thiserror::Error;
 
 pub use cache::{Cached, Loaded, Meta};
+pub use wipe::{Copies, is_marked, mark};
 
 /// One entry per database version, oldest first. Never change a released one.
-/// When a cached type changes, add one with `DELETE FROM cache`. Nothing may
-/// ever remove entries of the action log.
+/// When a cached type changes, add one with `DELETE FROM cache WHERE kind <>
+/// 'account'`: without the account, the next start takes the data for that of
+/// someone else. Nothing may ever remove entries of the action log.
 const MIGRATIONS: &[&str] = &[
     "
     CREATE TABLE cache (
@@ -56,6 +61,8 @@ const MIGRATIONS: &[&str] = &[
     // An action got two entries in the log. Nothing changes in the database, but
     // older versions would show both, so they have to refuse it.
     "SELECT 1",
+    // The board got the account that it belongs to, and the log the site.
+    "DELETE FROM cache",
 ];
 
 #[derive(Debug, Error)]
@@ -92,6 +99,11 @@ pub enum StoreError {
     Duplicate { kind: &'static str, id: String },
     #[error("Could not save data: {0}. Please report this.")]
     Encode(#[from] serde_json::Error),
+    #[error(
+        "Could not delete {}, which still holds an old board: {source}. Delete it yourself.",
+        path.display()
+    )]
+    OldCopy { path: PathBuf, source: io::Error },
     #[error("The saved board settings are damaged. Sync to load them again.")]
     DamagedMeta,
 }
@@ -134,6 +146,9 @@ fn is_damaged(error: &rusqlite::Error) -> bool {
 #[derive(Debug)]
 pub struct Store {
     conn: Connection,
+    path: PathBuf,
+    /// Set while the files may still hold a board that was deleted.
+    rest: Option<Copies>,
 }
 
 impl Store {
@@ -149,6 +164,10 @@ impl Store {
         Self::connect(path, migrations).map_err(|error| error.while_opening(path))
     }
 
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     fn connect(path: &Path, migrations: &[&str]) -> Result<Self, StoreError> {
         make_private(path)?;
         let version = stored_version(path)?;
@@ -162,7 +181,8 @@ impl Store {
             let copy = suffixed(path, &format!(".before-v{latest}"));
             back_up(&conn, &copy, version)?;
         }
-        conn.execute_batch("PRAGMA journal_mode = WAL")?;
+        // Deleted rows are overwritten, not just left out.
+        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA secure_delete = ON")?;
         let steps: Vec<M> = migrations.iter().map(|sql| M::up(sql)).collect();
         Migrations::from_slice(&steps)
             .to_latest(&mut conn)
@@ -171,7 +191,14 @@ impl Store {
                 source,
             })?;
         conn.busy_timeout(BUSY_LIMIT)?;
-        Ok(Self { conn })
+        let store = Self {
+            conn,
+            path: path.to_path_buf(),
+            rest: None,
+        };
+        // An engine that was killed may have left deleted rows there.
+        store.empty_wal()?;
+        Ok(store)
     }
 }
 

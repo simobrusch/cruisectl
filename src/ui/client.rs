@@ -23,7 +23,7 @@ use crate::protocol::{FrameError, PROTOCOL, ToEngine, ToUi, read_frame, write_fr
 /// How long the engine may take to start or to answer.
 const PATIENCE: Duration = Duration::from_secs(5);
 /// Longer than any stop takes, with time for a slow computer.
-const STOP_PATIENCE: Duration = LONGEST_STOP.saturating_add(PATIENCE);
+pub const STOP_PATIENCE: Duration = LONGEST_STOP.saturating_add(PATIENCE);
 const RETRY_PAUSE: Duration = Duration::from_millis(50);
 /// Closes files that the UI got from its own parent, such as a lock of a script
 /// around it. Not every shell can name files above 9. All files that Rust opens
@@ -133,8 +133,9 @@ impl Client {
         Ok(holder(&paths.lock)?.is_some_and(|holder| holder.socket.is_some()))
     }
 
-    /// Sends what is queued and leaves. The engine keeps running.
-    pub async fn leave(self) {
+    /// Sends what is queued and leaves. The engine keeps running. Returns whether
+    /// it said goodbye itself: then it may not have read everything.
+    pub async fn leave(self) -> bool {
         let Self {
             outgoing,
             mut incoming,
@@ -142,7 +143,11 @@ impl Client {
         } = self;
         drop(outgoing);
         // The engine hangs up once it has read everything.
-        while incoming.recv().await.is_some() {}
+        let mut is_leaving = false;
+        while let Some(message) = incoming.recv().await {
+            is_leaving |= message == ToUi::Bye;
+        }
+        is_leaving
     }
 
     /// Stops the engine and waits until another one can start or has started.

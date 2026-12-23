@@ -3,11 +3,11 @@
 use super::NEEDS_TERMINAL;
 use super::home::Home;
 
-const JIRA: &str = "[jira]\nsite = \"a.example.com\"\nemail = \"a@example.com\"\n";
-const NO_JIRA: &str = "No connection to Jira yet. Try: cruisectl --demo";
+const JIRA: &str = "[jira]\nsite = \"a.atlassian.net\"\nemail = \"a@example.com\"\nboard = 7\n";
+const NO_JIRA: &str = "No connection to Jira yet. ";
 
 #[test]
-fn without_a_connection_the_screens_point_to_the_demo() {
+fn without_a_token_the_screens_say_what_to_do() {
     let home = Home::new();
     home.write_settings("default", JIRA);
     let mut ui = home.open(&[]);
@@ -40,7 +40,10 @@ fn a_missing_repo_folder_is_shown_but_does_not_stop_the_start() {
     // It stays, also behind the problems of the engine.
     ui.wait_for(&["The repo folder \"~/usb\" is missing, so it is left out."]);
     ui.command(":agents");
-    ui.wait_for(&["No connection to Jira yet. (3 more)"]);
+    ui.wait_for(&[
+        "No connection to Jira yet. Could not reach your keyring.",
+        "(3 more)",
+    ]);
     ui.quit();
 }
 
@@ -68,7 +71,7 @@ fn mistakes_in_the_settings_name_the_file_and_the_line() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
-        format!("There is a mistake in {file}, line 4: \"zzz\" is not a setting. Remove it.\n")
+        format!("There is a mistake in {file}, line 5: \"zzz\" is not a setting. Remove it.\n")
     );
 
     let keys = "[keys]\ncomment = [\"j\"]\nundoo = [\"z\"]\n";
@@ -79,8 +82,8 @@ fn mistakes_in_the_settings_name_the_file_and_the_line() {
         String::from_utf8_lossy(&output.stderr),
         format!(
             "There are 2 mistakes in {file}:\n\
-             line 5: \"j\" is used for both move_down and comment.\n\
-             line 6: \"undoo\" isn't an action. Did you mean \"undo\"?\n"
+             line 6: \"j\" is used for both move_down and comment.\n\
+             line 7: \"undoo\" isn't an action. Did you mean \"undo\"?\n"
         )
     );
     assert!(home.engines().is_empty());
@@ -95,7 +98,7 @@ fn a_mistake_in_a_key_is_on_the_line_of_its_action() {
     let output = home.run(&[]);
 
     let error = String::from_utf8_lossy(&output.stderr);
-    let start = format!("There is a mistake in {}, line 6: undo: ", file.display());
+    let start = format!("There is a mistake in {}, line 7: undo: ", file.display());
     assert!(error.starts_with(&start), "{error}");
 }
 

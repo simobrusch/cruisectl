@@ -1,8 +1,9 @@
 //! The only owner of the state: it syncs, applies actions and undoes them.
 
+pub(crate) mod account;
 mod action_log;
 mod answer;
-mod blocking;
+pub(crate) mod blocking;
 mod board;
 mod call;
 #[cfg(test)]
@@ -15,6 +16,7 @@ mod failure;
 pub mod lifecycle;
 pub(crate) mod lock;
 pub(crate) mod log;
+mod login;
 mod order;
 mod pace;
 mod parts;

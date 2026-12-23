@@ -8,6 +8,9 @@ pub const OFFLINE: &str = "You're offline. Nothing was changed.";
 pub const NOTHING_TO_UNDO: &str = "Nothing to undo.";
 pub const STOPPING: &str = "The engine is stopping.";
 pub const NOT_SENT: &str = "This wasn't sent to Jira.";
+pub const ACCOUNT_CHANGED: &str = "This wasn't sent to Jira, because the account changed.";
+pub const ACCOUNT_CHANGED_MEANWHILE: &str = "The account changed before Jira had answered, so it's \
+    unclear whether this worked.";
 pub const OVERTAKEN: &str = "Someone else moved a story in the meantime.";
 pub const NO_STORY: &str = "No story was chosen.";
 pub const OLD_PLACES: &str = "where they were";

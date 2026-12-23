@@ -77,6 +77,11 @@ impl Sources {
         }
     }
 
+    /// There is another account at Jira, which nobody has asked to wait.
+    pub(super) fn forget_account(&self) {
+        self.jira.forget_pauses();
+    }
+
     fn turns(&self, feed: Feed) -> &Turns {
         match feed {
             Feed::Jira => &self.jira,
@@ -221,17 +226,26 @@ impl Engine {
         if self.is_stopped() {
             return Round::Failed;
         }
-        let ask = {
+        let (jira, login, ask) = {
             let mut state = self.lock();
+            let jira = self.jira_now(&mut state);
             state.begin_fetch();
-            state.next_ask()
+            (jira, *self.logins().borrow(), state.next_ask())
         };
-        let jira = self.ports().jira.clone();
         let call = fetch("Jira", async move { jira.fetch(&ask).await });
-        let answer = self.sources().jira.follow(call).await;
+        let answer = tokio::select! {
+            // First, so that an answer for the old login never sets the pace of
+            // the new one, even if both come at once.
+            biased;
+            () = self.until_other_login(login) => return Round::Failed,
+            answer = self.sources().jira.follow(call) => answer,
+        };
         let round = Round::of(&answer);
-        self.take_in(|state| state.take_jira(answer));
-        round
+        if self.take_jira(login, answer) {
+            round
+        } else {
+            Round::Failed
+        }
     }
 
     async fn sync_github(&self, by: By) {
@@ -266,19 +280,23 @@ impl Engine {
         turns.take(by, fetch).await;
     }
 
-    /// Takes the answer of a fetch. If nothing changed but the age of the data,
-    /// clients only hear of that.
+    /// Takes the answer of a fetch.
     fn take_in(&self, take: impl FnOnce(&mut State)) {
         let mut state = self.lock();
         if state.stop.is_on {
             return;
         }
         take(&mut state);
+        self.publish_news(&mut state);
+    }
+
+    /// If nothing changed but the age of the data, clients only hear of that.
+    pub(super) fn publish_news(&self, state: &mut State) {
         let is_known = state.snapshot().shows_the_same(&self.updates().borrow());
         if is_known {
-            self.publish_age(&state);
+            self.publish_age(state);
         } else {
-            self.publish(&mut state);
+            self.publish(state);
         }
     }
 }

@@ -55,7 +55,8 @@ impl Entry for Row<'_> {
     fn texts(&self) -> Vec<&str> {
         let entry = self.entry;
         let texts = [actor(&entry.actor), &entry.what, result(entry)];
-        texts.into_iter().chain(entry.target.as_deref()).collect()
+        let others = [&entry.target, &entry.site].into_iter().flatten();
+        texts.into_iter().chain(others.map(|x| &**x)).collect()
     }
 }
 
@@ -97,6 +98,10 @@ impl Screen for Log {
         self.list.update(&rows);
         let id = self.list.current()?;
         let row = rows.into_iter().find(|row| row.id == id)?;
+        if row.entry.site.is_some() {
+            // The same key can be another story there.
+            return None;
+        }
         let target = row.entry.target.as_ref()?;
         let story = snapshot.stories.iter().find(|x| x.key.0 == *target);
         let pr = || snapshot.prs.iter().find(|x| x.id.to_string() == *target);
@@ -182,6 +187,10 @@ fn result(entry: &LogEntry) -> &str {
 
 fn cells(row: &Row, view: &View) -> Vec<Span<'static>> {
     let entry = row.entry;
+    let result = match &entry.site {
+        Some(site) => format!("{} (on {site})", result(entry)),
+        None => result(entry).to_string(),
+    };
     let time = entry.at.to_zoned_datetime(view.time_zone.clone());
     let dim = view.theme.dim();
     vec![
@@ -189,6 +198,6 @@ fn cells(row: &Row, view: &View) -> Vec<Span<'static>> {
         Span::raw(clean(actor(&entry.actor))),
         Span::raw(clean(&entry.what)),
         Span::raw(clean(entry.target.as_deref().unwrap_or_default())),
-        Span::styled(clean(result(entry)), dim),
+        Span::styled(clean(&result), dim),
     ]
 }

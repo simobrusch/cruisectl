@@ -77,7 +77,7 @@ impl ActionLog {
 }
 
 /// Without a result or an ID.
-fn entry(label: &Label) -> LogEntry {
+fn entry(label: &Label, site: Option<String>) -> LogEntry {
     LogEntry {
         at: Timestamp::now(),
         actor: Actor::Me,
@@ -86,6 +86,7 @@ fn entry(label: &Label) -> LogEntry {
         result: String::new(),
         id: None,
         stage: Stage::Finished,
+        site,
     }
 }
 
@@ -99,9 +100,16 @@ fn finished(entry: LogEntry, result: &str) -> LogEntry {
 }
 
 impl State {
+    fn site(&self) -> Option<String> {
+        self.whose
+            .account
+            .as_ref()
+            .map(|account| account.site.clone())
+    }
+
     /// Shows an action that ended before it could be sent.
     pub fn log_action(&mut self, label: &Label, result: &str) {
-        let entry = finished(entry(label), result);
+        let entry = finished(entry(label, self.site()), result);
         self.log.add(entry.clone());
         self.store.add_entry(entry);
     }
@@ -109,7 +117,7 @@ impl State {
     /// Shows the change as in progress. [`Engine::note`] saves that.
     pub fn log_start(&mut self, change: u64, label: &Label) {
         let running = Running {
-            entry: entry(label),
+            entry: entry(label, self.site()),
             id: Uuid::new_v4(),
             is_noted: false,
         };

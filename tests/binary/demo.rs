@@ -288,6 +288,18 @@ fn shutdown_and_stop_end_the_engine() {
 }
 
 #[test]
+fn it_reads_no_settings() {
+    let home = Home::new();
+    for profile in ["demo", "default"] {
+        home.write_settings(profile, "this is wrong");
+    }
+
+    let ui = demo(&home);
+
+    ui.quit();
+}
+
+#[test]
 fn a_token_stays_out_of_everything() {
     let token = "made-up-token-4711";
     let home = Home::new().with_token(token);

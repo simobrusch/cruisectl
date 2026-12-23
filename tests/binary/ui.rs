@@ -141,6 +141,13 @@ impl Ui {
         tcflow(terminal, Action::OOff).expect("should pause");
     }
 
+    /// Waits until the terminal doesn't show what is typed.
+    pub fn wait_until_hidden(&self) {
+        until("typing is hidden", || {
+            settings(&self.terminal) != self.before
+        });
+    }
+
     /// Keys are read and shown as before the program started.
     pub fn assert_normal_keys(&self) {
         assert_eq!(settings(&self.terminal), self.before);

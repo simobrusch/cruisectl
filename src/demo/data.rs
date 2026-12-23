@@ -36,6 +36,7 @@ pub(super) fn jira(now: Timestamp) -> JiraData {
         sprints: sprints(now),
         columns: COLUMNS.map(column).to_vec(),
         stories: stories::stories(now),
+        denied: Vec::new(),
     }
 }
 

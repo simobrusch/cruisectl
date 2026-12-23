@@ -1,5 +1,6 @@
 //! Talks over pipes in memory, with a clock that only moves when all wait.
 
+mod login;
 mod pace;
 mod slow_disk;
 mod stopping;
@@ -48,6 +49,8 @@ struct Watched {
     /// What GitHub says instead of an answer.
     github_error: Mutex<Option<PortError>>,
     moves: Semaphore,
+    logins: AtomicUsize,
+    tries: AtomicUsize,
 }
 
 #[async_trait]
@@ -78,6 +81,14 @@ impl Jira for Watched {
 
     async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, PortError> {
         self.demo.jira.set_sprint(change).await
+    }
+
+    fn login_changed(&self) {
+        self.logins.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn try_login_again(&self) {
+        self.tries.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -115,6 +126,8 @@ impl Setup {
             github_fetches: AtomicUsize::new(0),
             github_error: Mutex::default(),
             moves: Semaphore::new(0),
+            logins: AtomicUsize::new(0),
+            tries: AtomicUsize::new(0),
         });
         let ports = Ports {
             jira: jira.clone(),
@@ -348,6 +361,30 @@ async fn it_syncs_often_with_a_client_and_seldom_without() {
     send(&mut client, ToEngine::Sync).await;
     seconds(2).await;
     assert_eq!(setup.fetches(), 5, "when asked");
+    syncing.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_login_is_used_at_once() {
+    let setup = Setup::new(0);
+    let server = setup.server.clone();
+    let syncing = tokio::spawn(async move { server.keep_synced().await });
+    sleep(Duration::from_secs(3)).await;
+    let (mut client, _served) = setup.connect(1 << 20).await;
+    sleep(Duration::from_secs(3)).await;
+    let before = setup.fetches();
+    let counts = || {
+        let count = |number: &AtomicUsize| number.load(Ordering::SeqCst);
+        (count(&setup.jira.logins), count(&setup.jira.tries))
+    };
+
+    send(&mut client, ToEngine::LoginChanged).await;
+    sleep(Duration::from_secs(3)).await;
+    assert_eq!((setup.fetches(), counts()), (before + 1, (1, 0)));
+
+    send(&mut client, ToEngine::Sync).await;
+    sleep(Duration::from_secs(3)).await;
+    assert_eq!((setup.fetches(), counts()), (before + 2, (1, 1)));
     syncing.abort();
 }
 

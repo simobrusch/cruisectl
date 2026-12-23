@@ -68,6 +68,8 @@ pub(crate) struct Data {
     /// The lists still show this, except for stories that are named.
     pub(crate) lagging: Option<Vec<Issue>>,
     pub(crate) can_see: bool,
+    /// Names of permissions that the user lacks.
+    pub(crate) denied: Vec<&'static str>,
     /// The most stories on a page, whatever was asked for.
     pub(crate) page: usize,
     /// Answers for paths that don't work.
@@ -103,6 +105,7 @@ impl Data {
             issues: Vec::new(),
             lagging: None,
             can_see: true,
+            denied: Vec::new(),
             page: 100,
             broken: HashMap::new(),
             once: HashMap::new(),
@@ -186,8 +189,16 @@ impl Data {
             return None;
         }
         if path == "/rest/api/3/mypermissions" {
-            let see = json!({"BROWSE_PROJECTS": {"havePermission": self.can_see}});
-            return Some(Reply::json(200, &json!({ "permissions": see })));
+            let asked = param(seen, "permissions").unwrap_or_default();
+            let permission = |name: &str| {
+                let has_it = match name {
+                    "BROWSE_PROJECTS" => self.can_see,
+                    name => !self.denied.contains(&name),
+                };
+                (name.to_string(), json!({ "havePermission": has_it }))
+            };
+            let all: serde_json::Map<_, _> = asked.split(',').map(permission).collect();
+            return Some(Reply::json(200, &json!({ "permissions": all })));
         }
         if path == "/rest/agile/1.0/board" {
             let board = json!({"id": self.board, "name": "Payments", "type": self.kind});

@@ -27,6 +27,14 @@ fn every_entry_shows_time_actor_action_and_result() {
 }
 
 #[test]
+fn an_action_on_another_site_names_it() {
+    let mut data = with_log(snapshot());
+    data.log[1].site = Some("old.atlassian.net".into());
+
+    assert_shows(&open(":log", data), &["Done (on old.atlassian.net)"]);
+}
+
+#[test]
 fn the_newest_entries_come_first_under_their_day() {
     let mut data = with_log(snapshot());
     data.log.reverse();

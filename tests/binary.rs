@@ -19,7 +19,25 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+use home::Home;
+use rustix::process::Signal;
 use tempfile::TempDir;
+
+/// Otherwise the shell would go on without showing what is typed.
+#[test]
+fn a_signal_while_a_token_is_typed_gives_the_terminal_back() {
+    let home = Home::new();
+    for signal in [Signal::INT, Signal::TERM, Signal::HUP] {
+        let mut ui = home.open(&["login", "github"]);
+        ui.wait_for(&["GitHub API token"]);
+        ui.wait_until_hidden();
+
+        ui.signal(signal);
+
+        assert_ne!(ui.ended(), 0, "{signal:?}");
+        ui.assert_normal_terminal();
+    }
+}
 
 /// Runs the program with an empty home, so no real settings are read or written.
 /// Never run `login` or `logout` here: they reach the real keyring.
@@ -121,16 +139,22 @@ fn a_first_start_without_a_terminal_does_not_wait() {
 }
 
 #[test]
-fn setup_saves_settings_and_the_next_start_uses_them() {
+fn setup_without_a_terminal_names_what_is_missing() {
     let home = TempDir::new().expect("temp dir");
 
-    let setup = run_in(home.path(), &["setup"], "a.example.com\na@example.com\n~\n");
-    let start = run_in(home.path(), &[], "");
+    let setup = run_in(
+        home.path(),
+        &["setup"],
+        "a.atlassian.net\na@example.com\n~\n",
+    );
 
-    assert_eq!(setup.status.code(), Some(0), "{}", text(&setup.stderr));
-    assert!(text(&setup.stdout).contains("cruisectl --demo"));
-    assert_eq!(start.status.code(), Some(1));
-    assert_eq!(text(&start.stderr), NEEDS_TERMINAL);
+    assert_eq!(setup.status.code(), Some(1));
+    assert_eq!(text(&setup.stdout), "");
+    assert_eq!(
+        text(&setup.stderr),
+        "Setup has to ask for your Jira site, email, token and board. \
+         In a terminal, run: cruisectl setup\n"
+    );
 }
 
 #[test]
