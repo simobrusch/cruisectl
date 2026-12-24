@@ -167,8 +167,15 @@ impl App {
         } = self.sent.remove(index);
         match outcome {
             ActionOutcome::Done(text) if text.is_empty() => {}
-            ActionOutcome::Done(text) => self.messages.inform(&text),
-            ActionOutcome::Failed(text) => self.messages.fail(&text),
+            ActionOutcome::Done(text) => {
+                let offer = self.offer_after(id);
+                self.messages.inform_with(&text, offer);
+            }
+            // Some of the stories may have moved.
+            ActionOutcome::Failed(text) => {
+                let offer = self.offer_after(id);
+                self.messages.fail_with(&text, offer);
+            }
             ActionOutcome::Busy(text) => {
                 self.messages.fail(&text);
                 self.dialogs.extend(question.map(Dialog::again));
@@ -338,11 +345,12 @@ impl App {
         })]
     }
 
-    /// What the engine asks then is about the undo before it.
+    /// What the engine asks then is about the undo before it. It knows from `id`
+    /// which one that is, so nothing has to name the change.
     fn skip_undo(&mut self, id: u64) -> Vec<Effect> {
         self.sent.push(Sent {
             question: self.dialogs.pop_front(),
-            ..Sent::new(id, Action::undo())
+            ..Sent::new(id, Action::undo(0))
         });
         vec![Effect::Send(ToEngine::Act {
             id,

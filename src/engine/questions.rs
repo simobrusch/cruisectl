@@ -59,7 +59,7 @@ impl State {
         let question = self.questions.remove(&(asked.client?, asked.request))?;
         let is_answer = match action {
             Action::Undo { .. } => {
-                question.undo.is_some() && (asked.confirmed || *action != Action::undo())
+                question.undo.is_some() && (asked.confirmed || action.is_answered_undo())
             }
             Action::SkipUndo => question.undo.is_some(),
             Action::MoveStory { key, .. } => {
@@ -126,7 +126,8 @@ impl State {
         let client = asked.client.ok_or_else(nothing)?;
         let mut undos = self.undo.get(&client).into_iter().flatten();
         let older = undos.rfind(|undo| undo.id < skipped).cloned();
-        let planned = self.start_undo(asked, &older.ok_or_else(nothing)?, &Action::undo());
+        let older = older.ok_or_else(nothing)?;
+        let planned = self.start_undo(asked, &older, &Action::undo(older.id));
         if matches!(planned, Ok(_) | Err(Refusal::Ask(_))) {
             self.forget_undo(client, skipped);
         }
