@@ -65,6 +65,7 @@ mod ui {
     mod split_support;
     mod split_tabs;
     mod split_together;
+    mod sprints;
     mod sub_tasks;
     mod support;
     mod terminal_keys;
