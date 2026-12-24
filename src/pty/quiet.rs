@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+use rustix::process::Pid;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::runtime::Handle;
@@ -122,11 +123,12 @@ pub(super) async fn ask_with(
     result.unwrap_or(Err(QuestionError::TooSlow))
 }
 
-struct Started {
-    session: Session,
-    stdin: Option<ChildStdin>,
-    stdout: Option<ChildStdout>,
-    stderr: Option<ChildStderr>,
+/// A program with pipes.
+pub(super) struct Started {
+    pub session: Session,
+    pub stdin: Option<ChildStdin>,
+    pub stdout: Option<ChildStdout>,
+    pub stderr: Option<ChildStderr>,
 }
 
 /// Prepares everything where nobody waits for this thread.
@@ -140,7 +142,7 @@ async fn start(
         let plan = plan(question, bwrap.as_deref(), deadline)?;
         let started = on_lasting_thread(move || {
             let _runtime = runtime.enter();
-            open(plan)
+            open(plan, Crew::in_sandbox)
         });
         started?.map_err(StartError::from)
     });
@@ -156,7 +158,7 @@ fn plan(question: Question, bwrap: Option<&Path>, deadline: Instant) -> Result<P
         temp: None,
         covered: &[],
         reads: &question.reads,
-        logins: &[],
+        agent_home: None,
     });
     let places = places.map_err(StartError::Unsafe)?;
     let access = if question.may_write {
@@ -173,13 +175,14 @@ fn plan(question: Question, bwrap: Option<&Path>, deadline: Instant) -> Result<P
         folder: places.folder,
         variables,
         mark: None,
+        go_ahead: None,
     };
     plan.enter(sandbox, deadline)?;
     Ok(plan)
 }
 
 /// Needs a runtime, and a thread that lives as long as the program.
-fn open(plan: Plan) -> io::Result<Started> {
+pub(super) fn open(plan: Plan, crew: fn(Pid, OsString) -> Crew) -> io::Result<Started> {
     let mut command = Command::new(plan.program);
     command.args(plan.arguments).current_dir(plan.folder);
     command.env_clear().envs(plan.variables).kill_on_drop(true);
@@ -187,7 +190,10 @@ fn open(plan: Plan) -> io::Result<Started> {
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn()?;
     let id = id_of(child.id().unwrap_or_default())?;
-    let crew = Crew::in_sandbox(id, plan.mark.unwrap_or_default());
+    if let Some(go_ahead) = plan.go_ahead {
+        go_ahead.give(id)?;
+    }
+    let crew = crew(id, plan.mark.unwrap_or_default());
     Ok(Started {
         stdin: child.stdin.take(),
         stdout: child.stdout.take(),

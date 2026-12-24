@@ -6,6 +6,8 @@
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Read};
+#[cfg(target_os = "linux")]
+use std::os::fd::AsRawFd;
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
@@ -270,11 +272,29 @@ impl Place {
         Ok(())
     }
 
+    /// Gives its owner all rights to a folder in here that is closed. An agent
+    /// could put a link in its place at any time, and that isn't followed.
+    #[cfg(target_os = "linux")]
+    fn let_owner_in(&self, name: &OsStr) -> io::Result<()> {
+        let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let folder = openat(&self.0, name, flags, Mode::empty())?;
+        // Such a handle can't change the rights itself. This path leads to what it
+        // holds, whatever has the name by now.
+        let held = format!("/proc/self/fd/{}", folder.as_raw_fd());
+        Ok(chmodat(CWD, held, Mode::RWXU, AtFlags::empty())?)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn let_owner_in(&self, name: &OsStr) -> io::Result<()> {
+        let flags = AtFlags::SYMLINK_NOFOLLOW;
+        Ok(chmodat(&self.0, name, Mode::RWXU, flags)?)
+    }
+
     /// Some tools take away the right to change their folders.
     fn open_up(&self, name: &OsStr) -> io::Result<Self> {
         let folder = match Self::enter(&self.0, name) {
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-                chmodat(&self.0, name, Mode::RWXU, AtFlags::empty())?;
+                self.let_owner_in(name)?;
                 Self::enter(&self.0, name)?
             }
             folder => folder?,
@@ -308,9 +328,14 @@ fn entry(path: PathBuf, metadata: &Stat) -> Entry {
 }
 
 /// Deletes a folder and nothing that its links lead to.
-pub(super) fn delete(folder: &Path) -> io::Result<()> {
+pub(crate) fn delete(folder: &Path) -> io::Result<()> {
     let place = match Place::open(folder) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        // Whoever had it may have closed it.
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            let above = Place::open(folder.parent().unwrap_or(Path::new("/")))?;
+            above.open_up(folder.file_name().unwrap_or_default())?
+        }
         place => place?,
     };
     fchmod(&place.0, Mode::RWXU)?;
@@ -319,4 +344,33 @@ pub(super) fn delete(folder: &Path) -> io::Result<()> {
         place.empty(&place, 0)?;
     }
     fs::remove_dir(folder)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    use super::*;
+
+    #[test]
+    fn a_link_changes_no_rights_elsewhere() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let make = |name: &str| {
+            let folder = temp.path().join(name);
+            fs::create_dir(&folder).expect("create");
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).expect("chmod");
+            folder
+        };
+        let mode = |folder: &Path| {
+            let data = folder.symlink_metadata().expect("a folder");
+            data.permissions().mode() & 0o777
+        };
+        let (closed, elsewhere) = (make("closed"), make("elsewhere"));
+        symlink(&elsewhere, temp.path().join("link")).expect("link");
+        let place = Place::open(temp.path()).expect("a folder");
+        let _ = place.let_owner_in(OsStr::new("link"));
+        assert_eq!(mode(&elsewhere), 0);
+        place.let_owner_in(OsStr::new("closed")).expect("chmod");
+        assert_eq!(mode(&closed), 0o700);
+    }
 }

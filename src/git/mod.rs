@@ -143,4 +143,5 @@ pub use store::Store;
 pub use trash::Trashed;
 pub use tree::Tree;
 pub use undo::{KeptChanges, Undone};
+pub(crate) use walk::delete as delete_folder;
 pub use work_folder::{WorkFolder, WorkFolders};
