@@ -22,6 +22,8 @@ use crate::ui::{Cmd, ScreenId};
 
 /// The columns for a name with a number in a title.
 const OWN_NAME: usize = 20;
+/// It has no name before it is in a snapshot.
+pub(super) const NEW_SHELL: &str = "the new shell";
 
 impl App {
     #[must_use]
@@ -251,9 +253,15 @@ impl App {
         format!("{}{number}", fit(own, OWN_NAME))
     }
 
-    /// The same, also if the snapshot doesn't have it, such as a new shell.
-    pub(super) fn name_of(&self, id: Uuid) -> String {
+    /// The same, also for a new shell that the snapshot doesn't have yet.
+    pub(super) fn current_name(&self, id: Uuid) -> Option<String> {
         let named = self.session_name(id).map(|(name, _)| name);
+        named.or_else(|| self.panes.is_new(id).then(|| NEW_SHELL.into()))
+    }
+
+    /// The same, for any session.
+    pub(super) fn name_of(&self, id: Uuid) -> String {
+        let named = self.current_name(id);
         named.unwrap_or_else(|| "a session".into())
     }
 

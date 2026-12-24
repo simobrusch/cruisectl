@@ -235,3 +235,49 @@ fn a_folder_with_a_number_in_its_name_is_not_taken_for_another() {
     let expected = ["shell in api 1", "shell in api 2", "shell in api 1 1"];
     assert_eq!(names, expected);
 }
+
+#[test]
+fn an_open_question_follows_a_changed_name() {
+    let mut ui = Ui::showing(with_folders(&["a/api"]));
+    ui.size = LARGE;
+    let mut split = Split::of(ui);
+    split.key(ENTER);
+    split.window("v");
+    split.window("L");
+    split.keys("x");
+    assert!(split.ui.shows("Stop shell in api?"), "{}", split.ui.text());
+    show_folders(&mut split, &["a/api", "b/api"]);
+    let text = split.ui.text();
+    assert!(text.contains("Stop shell in api 1?"), "{text}");
+    split.keys("n");
+
+    // The same for a paste.
+    show_folders(&mut split, &["a/api"]);
+    split.window("h");
+    split.keys("i");
+    split.ui.app.on_paste("one\ntwo\n");
+    show_folders(&mut split, &["a/api", "a/web"]);
+    show_folders(&mut split, &["a/web", "b/web"]);
+    let text = split.ui.text();
+    assert!(text.contains("into shell in web 1?"), "{text}");
+}
+
+/// It has an ID, but the snapshot doesn't have it yet.
+#[test]
+fn a_shell_that_has_just_started_is_named_in_a_paste() {
+    let mut split = Split::columns(LARGE, &["alpha", "bravo"]);
+    split.window("v");
+    split.told();
+    let effects = split.ui.command(":shell");
+    split.take(effects);
+    let ask = split.told().into_iter().find_map(|message| match message {
+        ToEngine::StartShell { ask, .. } => Some(ask),
+        _ => None,
+    });
+    let session = Ok(uuid::Uuid::from_u128(77));
+    let ask = ask.expect("a new shell");
+    split.ui.app.on_message(ToUi::Started { ask, session });
+    split.ui.app.on_paste("one\ntwo\n");
+    let text = split.ui.text();
+    assert!(text.contains("Paste 2 lines into the new shell?"), "{text}");
+}

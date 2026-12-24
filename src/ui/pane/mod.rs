@@ -41,11 +41,21 @@ enum Way {
     Ended,
 }
 
+/// Whether a snapshot has named the session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listed {
+    /// It may not be there any more.
+    NotYet,
+    /// It has just started here, so one of the next will.
+    Soon,
+    /// It is gone when a later one doesn't.
+    Yes,
+}
+
 #[derive(Debug)]
 pub struct Pane {
     session: Uuid,
-    /// Whether a snapshot has named it, so that it is gone when one doesn't.
-    pub is_known: bool,
+    pub listed: Listed,
     way: Way,
     view: View,
     /// Whether it still has to send one since the last [`ToEngine::Open`].
@@ -87,7 +97,7 @@ impl Pane {
     pub fn new(session: Uuid, size: Size) -> Self {
         Self {
             session,
-            is_known: false,
+            listed: Listed::NotYet,
             way: Way::ToOpen,
             view: View::default(),
             awaits_view: false,
@@ -107,6 +117,7 @@ impl Pane {
     pub fn starting(ask: u64, size: Size) -> Self {
         let mut pane = Self::new(Uuid::nil(), size);
         pane.way = Way::Starting(ask);
+        pane.listed = Listed::Soon;
         pane.typing.begin();
         pane
     }
