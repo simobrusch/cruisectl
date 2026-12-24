@@ -192,7 +192,7 @@ fn a_linked_runtime_folder_is_refused() {
     let made = paths.create_socket_dir(&paths.runtime_dir);
     let error = made.expect_err("should refuse");
 
-    assert!(error.to_string().contains("Remove it"), "{error}");
+    assert!(error.to_string().contains("remove it"), "{error}");
 }
 
 #[test]
@@ -247,7 +247,7 @@ fn a_linked_folder_in_temp_is_refused() {
     let made = paths.create_socket_dir(&paths.runtime_dir);
     let error = made.expect_err("should refuse");
 
-    assert!(error.to_string().contains("Remove it"), "{error}");
+    assert!(error.to_string().contains("remove it"), "{error}");
 }
 
 #[test]
@@ -315,4 +315,42 @@ fn a_command_at_the_end_of_a_line_gets_the_profile() {
     for other in ["Try: cruisectl --demo", "No.", "cruisectl setup is fine."] {
         assert_eq!(with_profile(other, flags), other);
     }
+}
+
+/// Such as one that a program left there.
+#[test]
+fn a_file_in_place_of_a_socket_folder_is_named() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = temp_paths(&temp);
+    let folder = temp.path().join("above/work");
+    let above = temp.path().join("above");
+    let refused = |file: &Path| {
+        let error = paths.create_socket_dir(&folder).expect_err("a file");
+        let name = file.display();
+        let text = format!("{name} is not a folder of yours, so remove it and try again");
+        assert_eq!(error.to_string(), text);
+        fs::remove_file(file).expect("remove");
+    };
+
+    fs::write(&above, "").expect("write");
+    refused(&above);
+    fs::create_dir(&above).expect("create");
+    fs::write(&folder, "").expect("write");
+    refused(&folder);
+
+    paths.create_socket_dir(&folder).expect("free now");
+}
+
+#[test]
+#[should_panic(expected = "Set TMPDIR to a shorter path.")]
+fn no_test_gets_to_the_folder_that_all_share() {
+    let long = "/d".repeat(60);
+    let folders = Folders {
+        data: PathBuf::from(&long),
+        ..folders(None, &long)
+    };
+    let paths = Paths::in_folders(&folders, 501, &profile("work"));
+    assert_eq!(paths.runtime_dir, Path::new("/tmp/cruisectl-501/work"));
+
+    let _ = paths.create_socket_dir(&paths.runtime_dir);
 }

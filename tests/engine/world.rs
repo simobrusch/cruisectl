@@ -54,10 +54,14 @@ impl World {
             config: home.path().join(".config/cruisectl"),
             data: home.path().join(".local/share/cruisectl"),
             runtime,
-            temp: std::env::temp_dir(),
+            temp: home.path().to_path_buf(),
         };
         let uid = rustix::process::getuid().as_raw();
-        Paths::in_folders(&folders, uid, profile)
+        let paths = Paths::in_folders(&folders, uid, profile);
+        // Else the engine would go to a folder that the real one may use.
+        let is_mine = paths.runtime_dir.starts_with(home.path());
+        assert!(is_mine, "Set TMPDIR to a shorter path.");
+        paths
     }
 
     /// The same home, but without `XDG_RUNTIME_DIR`, as in a cron job.

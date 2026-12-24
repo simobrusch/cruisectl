@@ -11,7 +11,7 @@ use std::io::{self, ErrorKind};
 use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use jiff::{Timestamp, ToSpan};
 use thiserror::Error;
@@ -23,14 +23,14 @@ use super::hints::TextProblem;
 use super::keep::{copy_id, discard};
 use super::plan::{OnDisk, plan};
 use super::record::{LARGEST, Unread, encode, read, write_through};
+use super::wait::{Lock, PATIENCE, Wait, show_turn};
 use crate::clean::clean;
 use crate::paths::{Paths, create_private_dir};
 
-/// Others hold the lock only while they write one file.
-const LOCK_TRIES: u32 = 100;
 const LOCK_PAUSE: Duration = Duration::from_millis(20);
 /// Of the time in the lock file, always the same so that it is replaced whole.
 const TIME_LENGTH: usize = 20;
+const LOCK: &str = ".lock";
 /// Of a file that isn't complete yet.
 pub(super) const PARTIAL: &str = ".partial";
 
@@ -41,6 +41,8 @@ pub struct DraftStore {
     pub(super) profile: String,
     editing: EditorFiles,
     disk: Disk,
+    /// How long one change of others may take.
+    patience: Duration,
     /// How many seconds the clock runs ahead.
     #[cfg(test)]
     pub(crate) ahead: std::sync::Arc<std::sync::atomic::AtomicI64>,
@@ -108,8 +110,8 @@ pub enum DraftError {
     )]
     Finished { path: PathBuf, reason: String },
     #[error(
-        "Could not change the draft, because another cruisectl has been busy with one for too \
-         long. Close it if it hangs, then try again."
+        "Could not change the draft, because another change takes too long. The disk may be very \
+         slow, or another cruisectl hangs: close that one. Then try again."
     )]
     Busy,
     /// `other` is what is on disk, `None` if the draft was removed or can't be
@@ -155,6 +157,7 @@ impl DraftStore {
                 sync: |folder| File::open(folder)?.sync_all(),
                 now: Timestamp::now,
             },
+            patience: PATIENCE,
             #[cfg(test)]
             ahead: std::sync::Arc::default(),
             #[cfg(test)]
@@ -201,8 +204,8 @@ impl DraftStore {
     /// A sent draft stays sent until it is saved as refused or missing: ask Jira
     /// first.
     ///
-    /// Blocks, for up to two seconds if another window is busy. After an error
-    /// the old draft is still there. After a panic, save the same draft again.
+    /// Blocks while others change drafts, see [`Wait`]. After an error the old
+    /// draft is still there. After a panic, save the same draft again.
     pub fn save(&self, draft: &Draft) -> Result<Saved, DraftError> {
         #[cfg(test)]
         self.wait_for_test();
@@ -280,31 +283,43 @@ impl DraftStore {
         }
     }
 
-    pub(super) fn lock(&self) -> Result<File, DraftError> {
+    pub(super) fn lock(&self) -> Result<Lock, DraftError> {
         let is_new = !self.folder.exists();
         create_private_dir(&self.folder).map_err(|source| self.folder_error(source))?;
         if let Some(parent) = self.folder.parent().filter(|_| is_new) {
             self.sync(parent);
         }
-        for _ in 0..LOCK_TRIES {
+        let mut wait = Wait::new(self.patience, Instant::now());
+        loop {
             match self.try_lock() {
-                Ok(Some(lock)) => return Ok(lock),
+                Ok(Some(lock)) => {
+                    show_turn(&lock);
+                    return Ok(lock);
+                }
+                Ok(None) if wait.is_over(self.last_turn(), Instant::now()) => {
+                    return Err(DraftError::Busy);
+                }
                 Ok(None) => sleep(LOCK_PAUSE),
                 Err(source) => return Err(self.folder_error(source)),
             }
         }
-        Err(DraftError::Busy)
+    }
+
+    /// When somebody got the lock last.
+    fn last_turn(&self) -> Option<SystemTime> {
+        let file = fs::metadata(self.folder.join(LOCK));
+        file.and_then(|file| file.modified()).ok()
     }
 
     /// `None` if another window has it. The lock lasts as long as the file is
     /// open, also if we crash.
-    fn try_lock(&self) -> io::Result<Option<File>> {
+    fn try_lock(&self) -> io::Result<Option<Lock>> {
         let mut options = OpenOptions::new();
         options.read(true).write(true);
         options.create(true).truncate(false).mode(0o600);
-        let file = options.open(self.folder.join(".lock"))?;
+        let file = options.open(self.folder.join(LOCK))?;
         match file.try_lock() {
-            Ok(()) => Ok(Some(file)),
+            Ok(()) => Ok(Some(Lock(file))),
             Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(error)) => Err(error),
         }

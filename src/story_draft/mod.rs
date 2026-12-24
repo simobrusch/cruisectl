@@ -27,6 +27,7 @@ mod sections;
 mod stage;
 mod store;
 mod template;
+mod wait;
 
 #[cfg(test)]
 pub(crate) use ai::note_hash;

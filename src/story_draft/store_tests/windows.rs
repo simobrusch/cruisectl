@@ -287,11 +287,45 @@ fn many_writers_lose_nothing() {
     assert_eq!(texts(&home.store("work")), expected);
 }
 
+/// Those who wait must see that the others go on.
+#[test]
+fn every_turn_can_be_told_from_the_one_before() {
+    let home = Home::new();
+    let store = home.store("work");
+    let turn = || {
+        let lock = store.lock().expect("a turn");
+        drop(lock);
+        store.last_turn().expect("a time")
+    };
+
+    let turns = [turn(), turn(), turn()];
+
+    assert!(turns.windows(2).all(|two| two[0] != two[1]), "{turns:?}");
+}
+
+/// Such as git or a shell: until it runs, a new program has all files of cruisectl
+/// open.
+#[test]
+fn a_program_that_starts_during_a_save_keeps_nobody_waiting() {
+    let home = Home::new();
+    let store = home.store("work");
+    let lock = store.lock().expect("a turn");
+    let elsewhere = lock.try_clone().expect("the same file");
+
+    drop(lock);
+
+    assert!(store.try_lock().expect("a lock file").is_some());
+    drop(elsewhere);
+}
+
 /// Such as one that was stopped in the middle of a save.
 #[test]
 fn a_window_that_hangs_does_not_block_the_others_forever() {
     let home = Home::new();
-    let store = home.store("work");
+    let store = DraftStore {
+        patience: Duration::from_millis(100),
+        ..home.store("work")
+    };
     let saved = save(&store, &draft("a"));
     let lock = File::open(store.folder.join(".lock")).expect("the lock");
     lock.lock().expect("locks");

@@ -9,9 +9,10 @@ use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rustix::process::{Pid, getpid};
 
@@ -162,44 +163,68 @@ fn the_trap_catches_who_uses_the_network() {
 fn the_demo_opens_no_network_socket() {
     let home = Home::new();
     let trap = Trap::new();
-    let done = AtomicBool::new(false);
+    let watch = Watch::default();
 
-    let (found, most) = thread::scope(|scope| {
-        let watcher = scope.spawn(|| watch(&home, &done));
-        let used = scope.spawn(|| use_the_demo(&home, &trap)).join();
-        // Also after a failure, or the watcher would never end.
-        done.store(true, Ordering::Relaxed);
+    let found = thread::scope(|scope| {
+        scope.spawn(|| watch.search(&home));
+        let looker = scope.spawn(|| watch.look());
+        let used = scope.spawn(|| use_the_demo(&home, &trap, &watch)).join();
+        // Also after a failure, or the others would never end.
+        watch.done.store(true, Ordering::Relaxed);
         used.expect("the demo works");
-        watcher.join().expect("should watch")
+        looker.join().expect("should look")
     });
 
-    assert!(most >= 2, "the engine and the UI were watched");
     assert!(found.is_empty(), "{found:?}");
     assert!(!trap.caught_someone(), "someone wanted to use the network");
 }
 
-/// All network sockets that were open at some moment, and the highest number of
-/// processes. Finding those takes much longer than looking at their sockets.
-fn watch(home: &Home, done: &AtomicBool) -> (Vec<String>, usize) {
-    const EVERY: Duration = Duration::from_millis(50);
-    let (mut found, mut most) = (Vec::new(), 0);
-    while !done.load(Ordering::Relaxed) {
-        let running = home.running();
-        most = most.max(running.len());
-        let looked = Instant::now();
-        while looked.elapsed() < EVERY && !done.load(Ordering::Relaxed) {
-            found.extend(running.iter().copied().flat_map(network_sockets));
-            thread::sleep(Duration::from_micros(200));
-        }
-    }
-    (found, most)
+/// Whose sockets are looked at. Finding the processes can take long: the system
+/// lets us wait for each one that is busy with its memory.
+#[derive(Default)]
+struct Watch {
+    running: Mutex<Vec<Pid>>,
+    /// Those whose sockets were looked at.
+    seen: Mutex<HashSet<Pid>>,
+    done: AtomicBool,
 }
 
-fn use_the_demo(home: &Home, trap: &Trap) {
+impl Watch {
+    fn search(&self, home: &Home) {
+        while !self.done.load(Ordering::Relaxed) {
+            let running = home.running();
+            *self.running.lock().expect("lock") = running;
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// All network sockets that were open at some moment.
+    fn look(&self) -> Vec<String> {
+        let mut found = Vec::new();
+        while !self.done.load(Ordering::Relaxed) {
+            let running = self.running.lock().expect("lock").clone();
+            found.extend(running.iter().copied().flat_map(network_sockets));
+            self.seen.lock().expect("lock").extend(running);
+            thread::sleep(Duration::from_micros(200));
+        }
+        found
+    }
+
+    fn has_seen(&self, pid: Pid) -> bool {
+        self.seen.lock().expect("lock").contains(&pid)
+    }
+}
+
+fn use_the_demo(home: &Home, trap: &Trap, watch: &Watch) {
     let env = [home.env(), trap.env()].concat();
     let program = Path::new(env!("CARGO_BIN_EXE_cruisectl"));
     let mut ui = Ui::start(program, &["--demo"], &env, 160, 45);
     ui.wait_for(&["DEMO", "PAY-155"]);
+    // It takes a moment to find them, and the demo can be used faster than that.
+    let both = [ui.pid(), home.engine()];
+    until("the engine and the UI are watched", || {
+        both.iter().all(|pid| watch.has_seen(*pid))
+    });
     for (command, text) in [
         (":backlog", "pts"),
         (":pipelines", "Running"),

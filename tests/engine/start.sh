@@ -8,7 +8,7 @@ if [ -f "$home/ends-at-once" ]; then
     exit 0
 fi
 unset XDG_CONFIG_HOME XDG_DATA_HOME CRUISECTL_JIRA_TOKEN CRUISECTL_GITHUB_TOKEN
-export HOME="$home" XDG_RUNTIME_DIR="$home/run" SHELL="$home/shell"
+export HOME="$home" TMPDIR="$home" XDG_RUNTIME_DIR="$home/run" SHELL="$home/shell"
 # Leads nowhere, so that no engine finds the real keyring.
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$home/no-keyring"
 case "$0" in

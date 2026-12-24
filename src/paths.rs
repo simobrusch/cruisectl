@@ -166,6 +166,8 @@ impl Paths {
 
     /// Creates the runtime folder or a spare one.
     pub fn create_socket_dir(&self, folder: &Path) -> io::Result<()> {
+        #[cfg(test)]
+        refuse_shared(folder);
         // The socket folder may be under a shared temp folder, where another
         // user could have put a link in its place. The data folder is the
         // user's own, and may be a link.
@@ -195,19 +197,31 @@ pub fn create_private_dir(path: &Path) -> io::Result<()> {
 }
 
 fn create_unlinked_dir(path: &Path) -> io::Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(path)?;
-    let metadata = fs::symlink_metadata(path)?;
-    if !metadata.is_dir() || metadata.uid() != rustix::process::getuid().as_raw() {
+    let mut folder = fs::DirBuilder::new();
+    let created = folder.recursive(true).mode(0o700).create(path);
+    // The system only says that something exists, not what to do about it.
+    if let Ok(there) = fs::symlink_metadata(path)
+        && (!there.is_dir() || there.uid() != rustix::process::getuid().as_raw())
+    {
         let message = format!(
-            "{} is not a folder of yours. Remove it and try again.",
+            "{} is not a folder of yours, so remove it and try again",
             path.display()
         );
         return Err(io::Error::other(message));
     }
+    created?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+}
+
+/// The last folder for a socket belongs to all cruisectls of the user, also to the
+/// real one.
+#[cfg(test)]
+fn refuse_shared(folder: &Path) {
+    let above = folder.ancestors().nth(2);
+    assert!(
+        above != Some(Path::new("/tmp")),
+        "A test would use the shared socket folder. Set TMPDIR to a shorter path."
+    );
 }
 
 /// Commands in messages that depend on the profile.

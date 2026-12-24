@@ -158,10 +158,14 @@ impl Ui {
         self.press(&format!("{command}\r"));
     }
 
-    pub fn signal(&self, signal: Signal) {
+    pub fn pid(&self) -> Pid {
         let pid = self.child.process_id().expect("should run");
         let pid = Pid::from_raw(pid.try_into().expect("a process ID"));
-        kill_process(pid.expect("a process ID"), signal).expect("should signal");
+        pid.expect("a process ID")
+    }
+
+    pub fn signal(&self, signal: Signal) {
+        kill_process(self.pid(), signal).expect("should signal");
     }
 
     /// Waits for the end and returns the exit code.

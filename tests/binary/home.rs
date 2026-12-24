@@ -24,11 +24,14 @@ pub struct Home {
 
 impl Home {
     pub fn new() -> Self {
-        Self {
+        let home = Self {
             folder: TempDir::new().expect("temp dir"),
             program: PROGRAM.into(),
             token: None,
-        }
+        };
+        // Checks that no engine leaves it.
+        home.paths(&Profile::default());
+        home
     }
 
     /// Everything that starts from now on has this Jira token.
@@ -52,10 +55,14 @@ impl Home {
             config: self.path().join(".config/cruisectl"),
             data: self.path().join(".local/share/cruisectl"),
             runtime: Some(self.path().join("run/cruisectl")),
-            temp: std::env::temp_dir(),
+            temp: self.path().to_path_buf(),
         };
         let uid = rustix::process::getuid().as_raw();
-        Paths::in_folders(&folders, uid, profile)
+        let paths = Paths::in_folders(&folders, uid, profile);
+        // Else the engine would go to a folder that the real one may use.
+        let is_mine = paths.runtime_dir.starts_with(self.path());
+        assert!(is_mine, "Set TMPDIR to a shorter path.");
+        paths
     }
 
     /// Writes the settings of a profile and returns where.
@@ -72,6 +79,7 @@ impl Home {
         let home = self.path().display().to_string();
         let mut env = vec![
             ("XDG_RUNTIME_DIR", format!("{home}/run")),
+            ("TMPDIR", home.clone()),
             ("HOME", home),
             ("TERM", "xterm-256color".to_string()),
             // Else the terminal library takes the one of the user.
