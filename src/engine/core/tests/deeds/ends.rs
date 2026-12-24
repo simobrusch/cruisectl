@@ -190,3 +190,28 @@ async fn github_is_read_again_after_a_deed() {
     w.t.engine.sync().await;
     assert!(!w.t.fake.github_asked().changed.contains(&pr.id));
 }
+
+/// Some can stay with GitHub for a day, and they must not hide the others.
+#[tokio::test(start_paused = true)]
+async fn whatever_github_has_taken_gets_its_turn_to_be_looked_for() {
+    let w = World::new().await;
+    let names: Vec<String> = (0..7).map(|number| format!("m{number}")).collect();
+    for (name, request) in names.iter().zip(1..) {
+        w.hands.answer(Ok(Made::Pending(Some(name.clone()))));
+        w.agree(request, &known::saying(&w.pr().id, name)).await;
+    }
+    wait_ms(100).await;
+    w.hands.told.lock().expect("lock").clear();
+
+    for _ in 0..2 {
+        w.t.engine.sync().await;
+        wait_ms(100).await;
+    }
+
+    let told = w.hands.told.lock().expect("lock").clone();
+    let mut asked: Vec<String> = told.into_iter().filter_map(|sent| sent.id).collect();
+    assert_eq!(asked.len(), 10, "a few with each fetch");
+    asked.sort();
+    asked.dedup();
+    assert_eq!(asked, names);
+}

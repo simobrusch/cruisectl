@@ -67,8 +67,10 @@
           "story": "PAY-1"
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": null,
       "id": "00",
+      "is_given_earlier": false,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -87,8 +89,10 @@
           }
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "01",
+      "is_given_earlier": false,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -109,8 +113,10 @@
           "remark": "IC_1"
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "02",
+      "is_given_earlier": true,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -130,8 +136,10 @@
           }
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "03",
+      "is_given_earlier": true,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -152,8 +160,10 @@
           "thread": "PRRT_1"
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "04",
+      "is_given_earlier": true,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -174,8 +184,10 @@
           "thread": "PRRT_1"
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "05",
+      "is_given_earlier": true,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -198,8 +210,10 @@
           "verdict": "Approve"
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "06",
+      "is_given_earlier": true,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -222,8 +236,10 @@
           "verdict": "RequestChanges"
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "07",
+      "is_given_earlier": true,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -246,8 +262,10 @@
           "verdict": "Comment"
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "08",
+      "is_given_earlier": true,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -268,8 +286,10 @@
           "title": ""
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "09",
+      "is_given_earlier": true,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -292,8 +312,10 @@
           }
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "10",
+      "is_given_earlier": true,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -314,8 +336,10 @@
           "was": "9f8e"
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "11",
+      "is_given_earlier": true,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -338,8 +362,10 @@
           "title": ""
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "12",
+      "is_given_earlier": true,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -360,8 +386,10 @@
           }
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "13",
+      "is_given_earlier": true,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -382,8 +410,10 @@
           }
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "14",
+      "is_given_earlier": true,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -404,8 +434,10 @@
           }
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "15",
+      "is_given_earlier": true,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -426,8 +458,10 @@
           }
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "16",
+      "is_given_earlier": true,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -448,8 +482,10 @@
           }
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "17",
+      "is_given_earlier": true,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -470,8 +506,10 @@
           }
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "18",
+      "is_given_earlier": true,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -490,8 +528,10 @@
           "run": 7
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "19",
+      "is_given_earlier": true,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -510,8 +550,10 @@
           "workflow": 3
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "20",
+      "is_given_earlier": true,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -530,8 +572,10 @@
           "what": "All"
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "21",
+      "is_given_earlier": true,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -550,8 +594,10 @@
           "what": "Failed"
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "22",
+      "is_given_earlier": true,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -572,8 +618,10 @@
           }
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "23",
+      "is_given_earlier": true,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -600,8 +648,10 @@
           "run": 7
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "24",
+      "is_given_earlier": true,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",
@@ -628,8 +678,10 @@
           "run": 7
         }
       },
+      "first_sent_at": "1970-01-01T00:00:03Z",
       "given": "77",
       "id": "25",
+      "is_given_earlier": true,
       "me": "a1",
       "name": "Alex",
       "sent_at": "1970-01-01T00:00:05Z",

@@ -89,11 +89,13 @@ impl World {
         Self { t, ..self }
     }
 
-    /// As if the user had waited for so long.
+    /// As if the user had waited for so long. With less than nothing, as if our clock
+    /// was set back.
     fn wait_minutes(&self, minutes: i64) {
         let at = Timestamp::now() - SignedDuration::from_mins(minutes);
         let sql = format!(
-            "UPDATE deeds SET json = json_set(json, '$.sent_at', '{at}', '$.state_at', '{at}')"
+            "UPDATE deeds SET json = json_set(json, '$.sent_at', '{at}', '$.first_sent_at', '{at}', \
+             '$.state_at', '{at}')"
         );
         run_sql(&self.t, &sql);
     }

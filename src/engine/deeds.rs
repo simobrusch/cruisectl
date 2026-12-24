@@ -14,6 +14,7 @@ mod local;
 mod objections;
 mod queue;
 mod texts;
+mod tries;
 mod warning;
 mod words;
 
@@ -21,6 +22,7 @@ use jiff::Timestamp;
 use tokio::time::timeout;
 use uuid::Uuid;
 
+use self::after::Trail;
 pub use self::known::Known;
 pub use self::local::Reviews;
 use self::objections::{objection, objection_to_next};
@@ -297,17 +299,17 @@ impl Engine {
         if let Err(why) = self.until_written(number).await {
             return Some(End::Not(PortError::NotSent(why)));
         }
-        let (sent, is_again) = {
+        let (trail, is_again) = {
             let mut state = self.lock();
             if state.stop.is_on || state.deeds.is_next(number).is_none() {
                 return None;
             }
             state.deeds.send_off(number);
             let saved = state.known.get(&order.id());
-            let sent = saved.map(SavedDeed::sent).unwrap_or_default();
-            (sent, state.deeds.has_old_doubt(number))
+            let is_again = saved.is_some_and(|saved| saved.is_one_of_many(Timestamp::now()));
+            (saved.map(Trail::of).unwrap_or_default(), is_again)
         };
-        Some(self.make(order, sent, is_again).await)
+        Some(self.make(order, trail, is_again).await)
     }
 
     async fn until_written(&self, number: u64) -> Result<(), String> {

@@ -21,10 +21,15 @@ pub struct SavedDeed {
     pub target: String,
     /// When it was sent last, by our clock. The log has the same time.
     pub sent_at: Timestamp,
+    /// When the first of the tries was sent that can have done what is found, by our
+    /// clock. The same as `sent_at` if that is only the last one.
+    pub first_sent_at: Timestamp,
     /// When it was sent first, by the clock of GitHub, if anybody knew that.
     pub since: Option<Timestamp>,
     /// What GitHub named when it took the deed.
     pub given: Option<String>,
+    /// Whether it named an earlier try with that, and not the last one.
+    pub is_given_earlier: bool,
     pub state: DeedState,
     /// Since when it is in this state.
     pub state_at: Timestamp,

@@ -6,19 +6,15 @@ use std::collections::BTreeMap;
 use jiff::{SignedDuration, Timestamp};
 
 use super::Order;
-use super::after::last_look;
 use super::words::{End, label};
 use crate::domain::{Cancelled, Deed, DeedId, Doubt, Ended, Made};
 use crate::engine::state::State;
 use crate::engine::text::{Label, one_line};
 use crate::engine::trouble::Source;
-use crate::ports::Sent;
 use crate::store::{DeedState, SavedDeed, Store};
 
 /// How long the user hears that the same was just done.
 const JUST_NOW: SignedDuration = SignedDuration::from_mins(10);
-/// Only the result of so new a try answers another wish for the same.
-const SAME_TRY: SignedDuration = SignedDuration::from_mins(2);
 /// How long the windows hear how a deed ended.
 const TOLD: SignedDuration = SignedDuration::from_hours(24);
 /// How long a settled deed is remembered.
@@ -42,6 +38,8 @@ pub enum Past {
     JustMade(Timestamp),
     /// It was sent at this time, and only now it came out that it worked.
     Worked(Timestamp),
+    /// One of several tries worked, not long ago, and nobody can tell which.
+    OneWorked,
 }
 
 impl Past {
@@ -55,19 +53,14 @@ impl Past {
 #[derive(Clone)]
 pub struct Before(Option<SavedDeed>);
 
-impl Before {
-    /// Whether nobody knows about a try that is no answer to a new wish any more.
-    pub fn is_old_doubt(&self, now: Timestamp) -> bool {
-        let deed = self.0.as_ref();
-        deed.is_some_and(|deed| is_open(deed) && !deed.is_same_try(now))
-    }
-}
-
 #[derive(Default)]
 pub struct Known {
     deeds: BTreeMap<DeedId, SavedDeed>,
     /// What the disk may lack, `None` for those that have to go.
     unsaved: BTreeMap<DeedId, Option<SavedDeed>>,
+    /// In which turn GitHub was asked last about what it has taken.
+    asked: BTreeMap<DeedId, u64>,
+    turns: u64,
 }
 
 impl Known {
@@ -81,15 +74,22 @@ impl Known {
             .map_or_else(Timestamp::now, |deed| deed.state_at)
     }
 
+    /// `now`, or a moment after what is known if our clock was set back since.
+    pub fn time_after(&self, id: &DeedId, now: Timestamp) -> Timestamp {
+        self.get(id).map_or(now, |deed| later(deed, now))
+    }
+
     pub fn past(&self, id: &DeedId, now: Timestamp) -> Past {
         let Some(deed) = self.get(id) else {
             return Past::None;
         };
         let is_new = |at: Timestamp| now.duration_since(at).abs() < JUST_NOW;
+        let is_told = is_new(deed.sent_at) || is_new(deed.state_at);
         match deed.state {
             // An older try that nobody follows any more.
             DeedState::OnItsWay | DeedState::Unclear => Past::Unclear,
             DeedState::Taken => Past::Taken,
+            DeedState::Made if is_told && deed.has_older_try() => Past::OneWorked,
             DeedState::Made if is_new(deed.sent_at) => Past::JustMade(deed.sent_at),
             DeedState::Made if is_new(deed.state_at) => Past::Worked(deed.sent_at),
             DeedState::Made | DeedState::NotMade => Past::None,
@@ -155,39 +155,27 @@ impl Known {
         cancelled.collect()
     }
 
-    /// What GitHub has taken from this person and may have made by now, the oldest
-    /// first.
-    pub fn taken_from(&self, me: Option<&str>) -> Vec<SavedDeed> {
+    /// So many of those that GitHub has taken from this person and may have made by
+    /// now. First come those that waited longest to be looked for, or some that
+    /// stay open would hide the others.
+    pub fn next_taken_from(&mut self, me: Option<&str>, most: usize) -> Vec<SavedDeed> {
         let deeds = self.deeds.values();
         let taken = deeds.filter(|deed| deed.state == DeedState::Taken && deed.me.as_deref() == me);
         let mut taken: Vec<SavedDeed> = taken.cloned().collect();
-        taken.sort_by_key(|deed| deed.sent_at);
+        taken.sort_by_key(|deed| (self.asked.get(&deed.id).copied(), deed.sent_at));
+        self.turns += 1;
+        // Those that aren't open any more need no turn.
+        self.asked
+            .retain(|id, _| taken.iter().any(|deed| deed.id == *id));
+        taken.truncate(most);
+        let turn = taken.iter().map(|deed| (deed.id.clone(), self.turns));
+        self.asked.extend(turn);
         taken
     }
 }
 
 fn is_open(deed: &SavedDeed) -> bool {
     matches!(deed.state, DeedState::Unclear | DeedState::Taken)
-}
-
-impl SavedDeed {
-    pub fn sent(&self) -> Sent {
-        Sent {
-            since: self.since,
-            id: self.given.clone(),
-        }
-    }
-
-    /// Whether a new wish for the same can still mean this one.
-    pub fn is_same_try(&self, now: Timestamp) -> bool {
-        now.duration_since(self.sent_at).abs() < SAME_TRY
-    }
-
-    /// Whether it was sent so long ago that GitHub would show it by now.
-    pub fn is_shown_by(&self, now: Timestamp) -> bool {
-        let passed = now.duration_since(self.sent_at);
-        passed.unsigned_abs() >= last_look(&self.deed)
-    }
 }
 
 impl State {
@@ -257,6 +245,7 @@ impl State {
         let id = order.id();
         let before = self.known.deeds.get(&id).cloned();
         let first = before.as_ref().filter(|deed| is_open(deed));
+        let state_at = self.known.time_after(&id, at);
         let deed = SavedDeed {
             since: first.map_or(since, |first| first.since),
             id,
@@ -266,10 +255,12 @@ impl State {
             what: label.what.clone(),
             target: label.target.clone().unwrap_or_default(),
             sent_at: at,
+            first_sent_at: first.map_or(at, |first| first.first_sent_at),
             // It may still be the first one that is found.
             given: first.and_then(|first| first.given.clone()),
+            is_given_earlier: first.is_some_and(|first| first.given.is_some()),
             state: DeedState::OnItsWay,
-            state_at: before.as_ref().map_or(at, |before| later(before, at)),
+            state_at,
         };
         self.set_deed(deed);
         Before(before)
@@ -301,14 +292,40 @@ impl State {
                 }
                 DeedState::Taken
             }
-            End::Made(_) | End::OneOf(_) => DeedState::Made,
+            End::Made(_) => return self.is_made_by_last(id),
+            End::OneOf(_) => DeedState::Made,
         };
         self.change_deed(id, state);
     }
 
-    fn name_deed(&mut self, id: &DeedId, given: &str) {
+    /// The last try did it, or one that is as good as that.
+    fn is_made_by_last(&mut self, id: &DeedId) {
         if let Some(deed) = self.known.deeds.get_mut(id) {
+            deed.first_sent_at = deed.sent_at;
+        }
+        self.change_deed(id, DeedState::Made);
+    }
+
+    /// GitHub has answered the last try with this name, so what it says about that
+    /// is about this try. It can be the name of an earlier one too.
+    pub fn name_last_try(&mut self, id: &DeedId, given: &str) {
+        if let Some(deed) = self.known.get(id).cloned() {
+            self.set_deed(SavedDeed {
+                given: Some(given.into()),
+                is_given_earlier: false,
+                ..deed
+            });
+        }
+    }
+
+    /// A look has found this name. If it is the one from before, that is still all
+    /// that is known.
+    fn name_deed(&mut self, id: &DeedId, given: &str) {
+        if let Some(deed) = self.known.deeds.get_mut(id)
+            && deed.given.as_deref() != Some(given)
+        {
             deed.given = Some(given.into());
+            deed.is_given_earlier = false;
         }
     }
 
@@ -341,7 +358,11 @@ impl State {
                 }
                 return false;
             }
-            End::Made(_) | End::OneOf(_) => DeedState::Made,
+            End::Made(_) => {
+                self.is_made_by_last(&saved.id);
+                return true;
+            }
+            End::OneOf(_) => DeedState::Made,
             End::Absent(_) => DeedState::NotMade,
         };
         self.change_deed(&saved.id, state);

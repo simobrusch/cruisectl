@@ -91,8 +91,10 @@ pub(super) fn saved_deeds() -> Vec<SavedDeed> {
         what: "GitHub: comment".into(),
         target: "shop/pay#12".into(),
         sent_at: at(5),
+        first_sent_at: at(3),
         since: (number > 0).then(|| at(4)),
         given: (number > 0).then(|| "77".into()),
+        is_given_earlier: number > 1,
         state: states[number % states.len()],
         state_at: at(6),
     };

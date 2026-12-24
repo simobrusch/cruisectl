@@ -168,3 +168,189 @@ async fn the_second_deed_waits_while_nobody_knows_about_an_earlier_try() {
     let deletes = deletes.filter(|deed| *deed == delete_branch(&w.pr()));
     assert_eq!(deletes.count(), 1);
 }
+
+/// Nobody knows about the first try, and the answer to the second one got lost too.
+async fn two_lost_tries() -> (World, Deed) {
+    let (w, deed) = unclear_since(3 * DAYS).await;
+    w.ask(2, &deed).await;
+    w.hands.answer(Err(lost()));
+    let outcome = w.say(2, &deed, &YES).await;
+    assert!(matches!(outcome, NeedsConfirmation(_)), "{outcome:?}");
+    (w, deed)
+}
+
+/// The second one is new enough to be the answer, but what is there can be from the
+/// first one.
+#[tokio::test(start_paused = true)]
+async fn after_two_lost_answers_the_oldest_try_is_no_answer_either() {
+    let (w, deed) = two_lost_tries().await;
+    w.hands.find(Ok(Found::Made(Made::Done)));
+
+    let question = w.ask(3, &deed).await;
+
+    let start = "One of your tries worked, but nobody knows which one. Post it again?\nPost this";
+    assert!(question.starts_with(start), "{question}");
+    assert_eq!(w.last_line().result, "One of the tries worked.");
+    let sent = w.say(3, &deed, &YES).await;
+    assert!(matches!(sent, ActionOutcome::Made { .. }), "{sent:?}");
+    // This answer is about the last one alone.
+    let question = w.ask(4, &deed).await;
+    let start = "The same comment was posted a moment ago.";
+    assert!(question.starts_with(start), "{question}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_third_try_that_is_found_can_be_the_first_one() {
+    let (w, deed) = two_lost_tries().await;
+    w.ask(3, &deed).await;
+    w.hands.answer(Err(lost()));
+    w.hands.find(Ok(Found::Made(Made::Done)));
+
+    let outcome = w.say(3, &deed, &YES).await;
+
+    let ActionOutcome::Made { text, is_whole, .. } = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert!(!is_whole);
+    assert!(text.starts_with("One of your tries worked"), "{text}");
+}
+
+/// What tells itself by more than its time is there, whichever try did it.
+#[tokio::test(start_paused = true)]
+async fn a_merge_that_is_found_after_two_tries_is_the_answer() {
+    let w = World::new().await;
+    let deed = merge(&w.pr());
+    unclear(&w, 1, &deed).await;
+    w.t.engine.saved().await;
+    w.wait_minutes(5);
+    let w = w.after_a_crash().await;
+    unclear(&w, 2, &deed).await;
+    w.hands.find(Ok(Found::Made(merged())));
+
+    let outcome = w.say(3, &deed, &Consent::None).await;
+
+    assert!(matches!(outcome, ActionOutcome::Made { .. }), "{outcome:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_github_still_works_on_is_the_answer_however_old_it_is() {
+    let w = World::new().await;
+    let deed = merge(&w.pr());
+    unclear(&w, 1, &deed).await;
+    w.t.engine.saved().await;
+    w.wait_minutes(5);
+    let w = w.after_a_crash().await;
+    w.hands
+        .find(Ok(Found::Made(Made::Pending(Some("m7".into())))));
+
+    let outcome = w.say(2, &deed, &Consent::None).await;
+
+    assert!(
+        matches!(outcome, ActionOutcome::Taken { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(w.hands.deeds().len(), 1);
+}
+
+fn refusal() -> Result<Found, PortError> {
+    Ok(Found::NotMade(Some("A check failed.".into())))
+}
+
+/// GitHub named the first try m7, and the user has agreed to send it again.
+async fn sent_again(answer: Result<Made, PortError>) -> (World, Deed) {
+    let w = World::new().await;
+    let deed = merge(&w.pr());
+    w.hands.answer(Ok(Made::Pending(Some("m7".into()))));
+    w.agree(1, &deed).await;
+    w.ask(2, &deed).await;
+    w.hands.answer(answer);
+    (w, deed)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refusal_of_the_first_try_says_nothing_about_the_second() {
+    let (w, deed) = sent_again(Err(lost())).await;
+    for _ in 0..8 {
+        w.hands.find(refusal());
+    }
+
+    let outcome = w.say(2, &deed, &YES).await;
+
+    let NeedsConfirmation(question) = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert!(question.starts_with(UNSURE), "{question}");
+    // The last answer is for this look.
+    assert!(w.ask(3, &deed).await.starts_with(UNSURE));
+    assert_eq!(w.t.now().doubts.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_the_name_of_the_first_try_finds_still_counts() {
+    let (w, deed) = sent_again(Err(lost())).await;
+    w.hands.find(Ok(Found::Made(merged())));
+
+    let outcome = w.say(2, &deed, &YES).await;
+
+    assert!(matches!(outcome, ActionOutcome::Made { .. }), "{outcome:?}");
+}
+
+/// Later looks go by the name that GitHub gave last.
+#[tokio::test(start_paused = true)]
+async fn a_late_refusal_counts_only_for_the_try_that_github_named() {
+    for (name, is_told) in [(None, false), (Some("m7"), true), (Some("m8"), true)] {
+        let (w, deed) = sent_again(Ok(Made::Pending(name.map(Into::into)))).await;
+        let outcome = w.say(2, &deed, &YES).await;
+        assert!(
+            matches!(outcome, ActionOutcome::Taken { .. }),
+            "{outcome:?}"
+        );
+        wait_ms(100).await;
+        w.hands.find(refusal());
+
+        w.t.engine.sync().await;
+        wait_ms(100).await;
+
+        let now = w.t.now();
+        assert_eq!(now.doubts.is_empty(), is_told, "{name:?}");
+        assert_eq!(now.ended.len(), usize::from(is_told), "{name:?}");
+    }
+}
+
+/// A look can name the try too. If that is the old name, nothing more is known.
+#[tokio::test(start_paused = true)]
+async fn a_name_that_a_look_finds_is_that_of_the_last_try_only_if_it_is_new() {
+    for (name, is_told) in [("m7", false), ("m8", true)] {
+        let working = || Ok(Found::Made(Made::Pending(Some(name.into()))));
+        let (w, deed) = sent_again(Err(lost())).await;
+        w.hands.find(working());
+        w.hands.find(refusal());
+        for _ in 0..5 {
+            w.hands.find(working());
+        }
+
+        let outcome = w.say(2, &deed, &YES).await;
+
+        let is_taken = matches!(outcome, ActionOutcome::Taken { .. });
+        assert_eq!(is_taken, !is_told, "{name}: {outcome:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_name_from_the_last_look_is_the_one_that_counts_later() {
+    for (name, is_told) in [("m7", false), ("m8", true)] {
+        let (w, deed) = sent_again(Err(lost())).await;
+        for _ in 0..7 {
+            let working = Made::Pending(Some(name.into()));
+            w.hands.find(Ok(Found::Made(working)));
+        }
+        w.say(2, &deed, &YES).await;
+        wait_ms(100).await;
+        w.hands.find(refusal());
+
+        w.t.engine.sync().await;
+        wait_ms(100).await;
+
+        assert_eq!(w.t.now().doubts.is_empty(), is_told, "{name}");
+    }
+}

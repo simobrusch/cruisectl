@@ -76,6 +76,17 @@ async fn a_look_right_after_the_crash_proves_nothing() {
     assert!(w.ask(1, &deed).await.starts_with(UNSURE));
 }
 
+/// It seems to be sent in an hour, so nobody knows how long ago that was.
+#[tokio::test(start_paused = true)]
+async fn after_the_clock_was_set_back_a_first_look_proves_nothing() {
+    let (w, deed) = crashed().await;
+    w.wait_minutes(-60);
+    let w = w.after_a_crash().await;
+    w.hands.find(Ok(Found::NotMade(None)));
+
+    assert!(w.ask(1, &deed).await.starts_with(UNSURE));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_try_that_was_not_sent_keeps_the_doubt() {
     let w = World::new().await;

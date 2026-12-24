@@ -7,7 +7,7 @@ use uuid::Uuid;
 use super::super::create::support::drafts;
 use super::follow::{merge_and_delete, merged};
 use super::known::{UNSURE, unclear};
-use super::texts::{kept, restarted, world};
+use super::texts::{keep, kept, restarted, world};
 use super::*;
 use crate::domain::{Ended, Snapshot};
 
@@ -130,6 +130,9 @@ async fn what_the_user_saw_there_ends_the_doubt_and_the_text() {
     assert_eq!(ended_after(&w.t.now().ended, since), [true]);
     assert_eq!(w.t.now().doubts, []);
     assert_eq!(w.last_line().result, "You saw it on GitHub.");
+    // Not only hidden, and not only gone with the next start.
+    assert_eq!(drafts(&w.t.dir).texts().expect("read").texts, []);
+    w.t.engine.saved().await;
     let w = restarted(w).await;
     assert_eq!(kept(&w), []);
     assert_eq!(ended_after(&w.t.now().ended, since), [true]);
@@ -188,4 +191,33 @@ async fn a_deed_that_waits_to_be_sent_again_is_not_settled() {
     first.await.expect("no panic");
     let again = again.await.expect("no panic");
     assert!(matches!(again, ActionOutcome::Made { .. }), "{again:?}");
+}
+
+/// A window goes by the newest state, and would wait for this end forever.
+#[tokio::test(start_paused = true)]
+async fn an_end_is_newer_than_the_doubt_even_if_the_clock_was_set_back() {
+    let w = World::new().await;
+    unclear(&w, 1, &comment(&w.pr().id)).await;
+    w.t.engine.saved().await;
+    w.wait_minutes(-60);
+    let w = w.after_a_crash().await;
+    let doubt = w.t.now().doubts[0].clone();
+
+    w.t.engine.settle(&doubt.id, doubt.at, false).await;
+
+    assert_eq!(ended_after(&w.t.now().ended, doubt.since), [false]);
+}
+
+/// A slow window says that it saw the first one.
+#[tokio::test(start_paused = true)]
+async fn a_text_written_again_stays_when_somebody_saw_the_first_one() {
+    let (w, errand, _) = taken().await;
+    let doubt = w.t.now().doubts[0].clone();
+    w.t.engine.settle(&doubt.id, doubt.at, true).await;
+    let id = Uuid::from_u128(8);
+    keep(&w, id, &errand.deed).await;
+
+    w.t.engine.settle(&doubt.id, doubt.at, true).await;
+
+    assert_eq!(kept(&w), [(id, errand.deed)]);
 }

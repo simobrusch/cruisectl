@@ -46,6 +46,9 @@ fn warning(past: Past, deed: &Deed, now: Timestamp) -> Option<String> {
             let ago = ago(now.duration_since(at));
             format!("Your try {ago} did work. {again} again?")
         }
+        Past::OneWorked => {
+            format!("One of your tries worked, but nobody knows which one. {again} again?")
+        }
     })
 }
 

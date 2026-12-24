@@ -101,7 +101,9 @@ impl Engine {
             let mut texts = state.texts.0.iter();
             let is_other = texts.any(|text| text.id == name.id && text.deed != deed);
             let id = if is_other { Uuid::new_v4() } else { name.id };
-            let at = Timestamp::now();
+            // It would seem to be sent already if it was older than that.
+            let its = DeedId::of(me.as_deref(), &deed);
+            let at = state.known.time_after(&its, Timestamp::now());
             let text = KeptText { id, me, deed, at };
             let mut old = state.idle_texts(&name.instead);
             old.retain(|old| *old != id);

@@ -37,6 +37,16 @@ pub(super) fn kept(w: &World) -> Vec<(Uuid, Deed)> {
     texts.map(|text: KeptText| (text.id, text.deed)).collect()
 }
 
+/// The user leaves a form with this text and wants to go on with it later.
+pub(super) async fn keep(w: &World, id: Uuid, deed: &Deed) {
+    let request = DraftRequest::KeepText {
+        text: id.into(),
+        me: Some(w.login()),
+        deed: Box::new(deed.clone()),
+    };
+    assert_eq!(w.t.engine.draft(request).await, Ok(None));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_text_is_on_disk_until_it_is_surely_sent() {
     let w = world().await;
@@ -238,6 +248,24 @@ async fn a_text_that_is_newer_than_the_result_stays() {
     let w = restarted(w).await;
 
     assert_eq!(kept(&w), [(text.id, text.deed)]);
+}
+
+/// It was posted while our clock was an hour ahead.
+#[tokio::test(start_paused = true)]
+async fn a_text_written_again_stays_even_if_the_clock_was_set_back() {
+    let w = world().await;
+    let deed = comment(&w.pr().id);
+    w.agree(1, &deed).await;
+    w.t.engine.saved().await;
+    w.wait_minutes(-60);
+    let w = restarted(w).await;
+    let id = Uuid::from_u128(7);
+
+    keep(&w, id, &deed).await;
+
+    let expected = [(id, deed)];
+    assert_eq!(kept(&w), expected);
+    assert_eq!(kept(&restarted(w).await), expected);
 }
 
 /// The first notes of the demo, for this pull request.
