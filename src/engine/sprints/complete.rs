@@ -86,8 +86,10 @@ impl Engine {
     ) -> Result<(), String> {
         let call = self.ask_jira(account, async move |jira| jira.denied(&projects).await);
         let denied = call.await.map_err(|error| error.to_string())?;
-        let mut stories = report.open.iter().chain(&report.elsewhere);
-        let mut moves = |project: &str| stories.any(|x| x.key.project() == Some(project));
+        let moves = |project: &str| {
+            let mut stories = report.open.iter().chain(&report.elsewhere);
+            stories.any(|story| story.key.project() == Some(project))
+        };
         let missing = denied.iter().find(|denied| match denied.right {
             Right::Sprints => true,
             Right::Plan => moves(&denied.project),

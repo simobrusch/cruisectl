@@ -242,6 +242,21 @@ async fn a_missing_right_in_another_project_stops_the_end_before_anything_moves(
     }
 }
 
+/// Each denied right is compared with all stories.
+#[tokio::test(start_paused = true)]
+async fn a_right_that_doesnt_matter_hides_no_other_one() {
+    let t = synced_engine().await;
+    t.fake.put_beside(story_beside("OPS-7", true));
+    let before = report(&t).await;
+    let denied = ["OPS", "WEB"].map(|project| may_not(project, Right::Plan));
+    t.fake.on_rights(Ok(denied.into()));
+
+    let why = failure(complete(&t, before, Some(43)).await);
+
+    assert!(why.contains("may not plan stories of WEB"), "{why}");
+    assert_eq!(changes(&t), Vec::<String>::new());
+}
+
 #[tokio::test(start_paused = true)]
 async fn only_rights_that_the_end_needs_are_asked_for() {
     let t = synced_engine().await;
