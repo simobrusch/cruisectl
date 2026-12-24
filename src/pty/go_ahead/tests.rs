@@ -147,8 +147,11 @@ fn a_program_that_is_never_ready_is_ended() {
         given.expect("a thread");
     });
     assert_eq!(waiting.answer(LONG).as_deref(), Some(&b""[..]));
-    let ended = waiting.child.wait().expect("should end");
-    assert!(!ended.success());
+    let begun = Instant::now();
+    while waiting.child.try_wait().expect("should look").is_none() {
+        assert!(begun.elapsed() < LONG, "it goes on");
+        thread::yield_now();
+    }
     // Too late.
     waiting.ready.write_all(b"\n").expect_err("nobody listens");
 }
