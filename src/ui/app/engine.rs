@@ -64,6 +64,7 @@ impl App {
     fn lose_engine(&mut self, engine: Engine) {
         self.engine = engine;
         self.lose_story_answers();
+        self.lose_sprint_answers();
         if self.deeds.iter().any(|asked| asked.is_agreed) {
             self.messages.fail(UNKNOWN_DEED);
         }

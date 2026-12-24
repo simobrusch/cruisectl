@@ -4,7 +4,7 @@ expression: ui.text()
 ---
   DEMO    Sprint 42   4 days left                                                                                            6 need you   2 working   1 waiting
  My work  Board  Backlog  Pipelines  Agents  Log                                                                                                 synced 20s ago
- b Toggle sprint   J Rank down   v Select several items   / Filter   Enter Open   w New story   : Type a command   ? All keys
+ b Toggle sprint   J Rank down   v Select several items   / Filter   Enter Open   w New story   B Sprints   : Type a command   ? All keys
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  Sprint 42  active, 10 stories, 24 points, 2 without an estimate
    PAY-155    Cache customer lookup    Alex     ready          3 pts

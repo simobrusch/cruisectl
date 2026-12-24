@@ -108,7 +108,7 @@ fn the_list_does_not_call_everything_a_backlog() {
 #[test]
 fn a_board_with_sprints_still_asks_for_one() {
     let data = kanban(BoardKind::Sprints);
-    let text = "No active sprint. Start one in Jira, or open :backlog.";
+    let text = "No active sprint. Start one with :sprint start, or open :backlog.";
     assert_shows(&open(":board", data.clone()), &[text]);
     assert_shows(&open(":backlog", data), &["No active sprint"]);
 }

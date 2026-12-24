@@ -371,7 +371,7 @@ impl Engine {
     }
 
     /// Calls Jira with the login of this account, or not at all.
-    async fn ask_jira<T, F>(
+    pub(super) async fn ask_jira<T, F>(
         &self,
         account: &Account,
         call: impl FnOnce(Arc<dyn Jira>) -> F,

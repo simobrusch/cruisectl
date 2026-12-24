@@ -15,9 +15,10 @@ expression: ui.text()
  │ Alex · │  2  Filter (/)                                           │
           │  3  Open (Enter)                                         │
  │ PAY-158│  4  New story (w)                                        │    2 pts
- │ Unassig│  5  Undo: PAY-158 to In Progress (u)                     │
-          │  6  Type a command (:)                                   │
-          │  7  All keys (?)                                         │
+ │ Unassig│  5  Sprints (B)                                          │
+          │  6  Undo: PAY-158 to In Progress (u)                     │
+          │  7  Type a command (:)                                   │
+          │  8  All keys (?)                                         │
           │                                                          │
-          │ 1-7 Choose   j Down   k Up   Esc Close                   │
+          │ 1-8 Choose   j Down   k Up   Esc Close                   │
           └──────────────────────────────────────────────────────────┘
