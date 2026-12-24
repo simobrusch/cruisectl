@@ -35,6 +35,7 @@ fn head_test(path: &str, name: &str) -> HeadTest {
 
 fn found(tests: &[HeadTest]) -> HeadTests {
     HeadTests {
+        commit: head(),
         found: tests.to_vec(),
         unread: Vec::new(),
     }
@@ -45,7 +46,15 @@ fn result(end: TestEnd) -> TestResult {
     TestResult {
         path: None,
         name: "takes_visa".into(),
+        case: None,
         end,
+    }
+}
+
+fn case(name: &str, end: TestEnd) -> TestResult {
+    TestResult {
+        case: Some(name.into()),
+        ..result(end)
     }
 }
 
@@ -60,7 +69,16 @@ fn ours(results: &[TestResult]) -> TestRun {
     TestRun {
         commit: head(),
         by: RunBy::Us,
+        is_whole: true,
         results: results.to_vec(),
+    }
+}
+
+/// Its log ends too early.
+fn cut(run: TestRun) -> TestRun {
+    TestRun {
+        is_whole: false,
+        ..run
     }
 }
 
@@ -114,8 +132,12 @@ fn facts() -> ProofFacts {
         criteria: vec![CriterionId::of(VISA)],
         tests: Some(found(&[head_test(PAY, "takes_visa")])),
         runs: vec![ours(&[result(TestEnd::Passed)])],
+        has_all_runs: true,
         changes: Some(changes()),
-        checks: Some(vec![check("build", CheckState::Passed)]),
+        checks: Some(HeadChecks {
+            commit: head(),
+            all: vec![check("build", CheckState::Passed)],
+        }),
     }
 }
 
@@ -133,9 +155,10 @@ fn with_runs(runs: &[TestRun]) -> ProofFacts {
     }
 }
 
-fn with_checks(checks: Vec<Check>) -> ProofFacts {
+fn with_checks(all: Vec<Check>) -> ProofFacts {
+    let commit = head();
     ProofFacts {
-        checks: Some(checks),
+        checks: Some(HeadChecks { commit, all }),
         ..facts()
     }
 }
@@ -151,6 +174,7 @@ fn proposal(target: Target) -> Proposal {
     Proposal {
         criterion: CriterionId::of(VISA),
         commit: head(),
+        answer: Answer::Met,
         target: Some(target),
         dispute: None,
     }
@@ -228,12 +252,26 @@ fn a_made_up_test_is_no_proof() {
 #[test]
 fn a_file_that_could_not_be_read_is_not_called_empty() {
     let unread = HeadTests {
-        found: Vec::new(),
         unread: vec![PAY.into()],
+        ..found(&[])
     };
     let with = |tests| ProofFacts { tests, ..facts() };
 
-    for facts in [with(None), with(Some(unread.clone()))] {
+    // Another one may be in the part that nobody could read.
+    let partly = HeadTests {
+        unread: vec![PAY.into()],
+        ..found(&[head_test(PAY, "takes_visa")])
+    };
+    let of_before = HeadTests {
+        commit: before(),
+        ..found(&[head_test(PAY, "takes_visa")])
+    };
+    for tests in [None, Some(unread.clone()), Some(partly), Some(of_before)] {
+        let runs = vec![ours(&[result_in(PAY, TestEnd::Passed)])];
+        let facts = ProofFacts {
+            runs,
+            ..with(tests)
+        };
         assert_eq!(verify(&takes_visa(), &facts), missing(Why::NotRead));
     }
     // It says nothing about another file.
@@ -287,7 +325,6 @@ fn green_without_names_is_not_seen() {
         vec![],
         vec![in_ci(&[])],
         vec![ours(&[other])],
-        vec![ours(&[result_in("src/card.rs", TestEnd::Passed)])],
         vec![of_before],
     ];
 
@@ -364,13 +401,145 @@ fn a_failure_with_a_file_is_certain() {
     assert_eq!(verify(&takes_visa(), &facts), missing(Why::Failed));
 }
 
-/// Nobody knows whose failure it is, so it doesn't undo what is certain.
 #[test]
-fn a_result_without_a_file_does_not_undo_one_with_it() {
+fn a_failure_that_may_be_of_the_test_stops_the_proof() {
+    let namesake = [
+        head_test(PAY, "takes_visa"),
+        head_test("src/card.rs", "takes_visa"),
+    ];
+    let maybe = HeadTests {
+        unread: vec!["src/card.zig".into()],
+        ..found(&namesake[..1])
+    };
+    let failed_in = |path| result_in(path, TestEnd::Failed);
+    let cases = [
+        (found(&namesake), result(TestEnd::Failed)),
+        (maybe, result(TestEnd::Failed)),
+        // No test of the commit is there, so the name of the file is in doubt.
+        (found(&namesake[..1]), failed_in("./src/pay.rs")),
+        (found(&namesake[..1]), failed_in("pay.rs")),
+        (found(&namesake), failed_in("/home/work/pay/src/pay.rs")),
+    ];
+
+    for (tests, failure) in cases {
+        for ci in [in_ci(&[failure.clone()]), cut(in_ci(&[failure]))] {
+            let facts = ProofFacts {
+                tests: Some(tests.clone()),
+                ..with_runs(&[ci, ours(&[result_in(PAY, TestEnd::Passed)])])
+            };
+            let state = verify(&takes_visa(), &facts);
+            assert_eq!(state, missing(Why::SeveralTests), "{facts:?}");
+        }
+    }
+}
+
+#[test]
+fn what_is_surely_of_another_test_says_nothing() {
+    let tests = HeadTests {
+        unread: vec!["src/card.zig".into()],
+        ..found(&[
+            head_test(PAY, "takes_visa"),
+            head_test("src/card.rs", "takes_visa"),
+        ])
+    };
+    let with = |results: &[TestResult]| ProofFacts {
+        tests: Some(tests.clone()),
+        ..with_runs(&[ours(results)])
+    };
+    let passed = result_in(PAY, TestEnd::Passed);
+
+    for other in ["src/card.rs", "src/card.zig"] {
+        let facts = with(&[passed.clone(), result_in(other, TestEnd::Failed)]);
+        assert_eq!(verify(&takes_visa(), &facts), test_seen(RunBy::Us));
+        let facts = with(&[result_in(other, TestEnd::Passed)]);
+        assert_eq!(verify(&takes_visa(), &facts), missing(Why::NotSeen));
+    }
+}
+
+/// Nobody sees what it leaves out.
+#[test]
+fn a_run_that_was_cut_proves_nothing() {
+    let passed = result(TestEnd::Passed);
+    let whole = |runs: &[TestRun]| with_runs(runs);
+    let without_some = |runs: &[TestRun]| ProofFacts {
+        has_all_runs: false,
+        ..with_runs(runs)
+    };
+    let (passed, skipped) = (&[passed], &[result(TestEnd::Skipped)]);
+    let unread = [
+        whole(&[cut(ours(passed))]),
+        whole(&[cut(ours(&[]))]),
+        // It may have passed in the part that is missing.
+        whole(&[ours(skipped), cut(in_ci(&[]))]),
+        whole(&[cut(in_ci(&[])), ours(&[])]),
+        without_some(&[]),
+        without_some(&[ours(skipped)]),
+        // One of its cases is only in a part.
+        whole(&[
+            ours(&[case("visa", TestEnd::Passed)]),
+            cut(in_ci(&[case("amex", TestEnd::Passed)])),
+        ]),
+    ];
+    for facts in unread {
+        let state = verify(&takes_visa(), &facts);
+        assert_eq!(state, missing(Why::NotRead), "{facts:?}");
+    }
+
+    for facts in [
+        whole(&[cut(in_ci(passed)), ours(passed)]),
+        without_some(&[ours(passed)]),
+    ] {
+        assert_eq!(verify(&takes_visa(), &facts), test_seen(RunBy::Us));
+    }
+    let facts = with_runs(&[cut(in_ci(&[result(TestEnd::Failed)])), ours(passed)]);
+    assert_eq!(verify(&takes_visa(), &facts), missing(Why::Failed));
+}
+
+#[test]
+fn each_case_of_a_test_has_to_pass_somewhere() {
+    let visa = |end| case("visa", end);
+    let amex = |end| case("amex", end);
+    let (passed, skipped) = (TestEnd::Passed, TestEnd::Skipped);
+    let ci = RunBy::Ci(job("test"));
+    let cases = [
+        // One job for each case.
+        (
+            vec![in_ci(&[visa(passed)]), in_ci(&[amex(skipped)])],
+            missing(Why::Skipped),
+        ),
+        (
+            vec![in_ci(&[visa(passed)]), in_ci(&[amex(passed)])],
+            test_seen(ci),
+        ),
+        // The run that has all of them says more.
+        (
+            vec![
+                in_ci(&[visa(passed), amex(skipped)]),
+                ours(&[visa(passed), amex(passed)]),
+            ],
+            test_seen(RunBy::Us),
+        ),
+        (
+            vec![ours(&[visa(passed), visa(skipped)])],
+            missing(Why::Skipped),
+        ),
+        (
+            vec![ours(&[visa(passed), amex(TestEnd::Failed)])],
+            missing(Why::Failed),
+        ),
+    ];
+
+    for (runs, state) in cases {
+        assert_eq!(verify(&takes_visa(), &with_runs(&runs)), state, "{runs:?}");
+    }
+}
+
+#[test]
+fn a_doubtful_name_is_named_before_a_skip() {
     let facts = ProofFacts {
         runs: vec![
-            in_ci(&[result(TestEnd::Failed)]),
-            ours(&[result_in(PAY, TestEnd::Passed)]),
+            ours(&[result_in(PAY, TestEnd::Skipped)]),
+            in_ci(&[result(TestEnd::Passed)]),
         ],
         ..with_tests(&[
             head_test(PAY, "takes_visa"),
@@ -378,7 +547,9 @@ fn a_result_without_a_file_does_not_undo_one_with_it() {
         ])
     };
 
-    assert_eq!(verify(&takes_visa(), &facts), test_seen(RunBy::Us));
+    let state = verify(&takes_visa(), &facts);
+
+    assert_eq!(state, missing(Why::SeveralTests));
 }
 
 #[test]
@@ -388,6 +559,29 @@ fn only_a_changed_line_is_a_proof() {
     for made_up in [line(PAY, 6), line(PAY, 8), line("src/card.rs", 7)] {
         let state = verify(&made_up, &facts());
         assert_eq!(state, missing(Why::NotThere));
+    }
+}
+
+#[test]
+fn an_empty_line_is_no_proof() {
+    for text in ["", " \t", "\u{200b}"] {
+        let added = Row {
+            text: text.into(),
+            ..row(RowKind::Added, None, Some(7))
+        };
+        let hunk = Hunk {
+            header: String::new(),
+            lines: vec![added],
+        };
+        let file = FileChange {
+            body: ChangeBody::Rows(vec![hunk]),
+            ..change(PAY)
+        };
+        let facts = with_changes(Changes {
+            files: vec![file],
+            ..changes()
+        });
+        assert_eq!(verify(&line(PAY, 7), &facts), missing(Why::NotThere));
     }
 }
 
@@ -464,12 +658,15 @@ fn only_a_check_that_passed_is_a_proof() {
 
     let state = verify(&check_named("deploy"), &facts());
     assert_eq!(state, missing(Why::NotThere));
-    let unread = ProofFacts {
-        checks: None,
-        ..facts()
+    let of_before = HeadChecks {
+        commit: before(),
+        all: vec![check("build", CheckState::Passed)],
     };
-    let state = verify(&check_named("build"), &unread);
-    assert_eq!(state, missing(Why::NotRead));
+    for checks in [None, Some(of_before)] {
+        let facts = ProofFacts { checks, ..facts() };
+        let state = verify(&check_named("build"), &facts);
+        assert_eq!(state, missing(Why::NotRead));
+    }
 }
 
 #[test]
@@ -562,7 +759,7 @@ fn a_changed_criterion_loses_its_proof() {
         criterion: changed,
         target: None,
         state: missing(Why::NotReviewed),
-        dispute: None,
+        disputes: Vec::new(),
     };
     assert_eq!(proofs(&[takes_visa()], &facts), [none]);
 }
@@ -587,6 +784,7 @@ fn a_criterion_is_known_by_its_words() {
     for text in others {
         assert_ne!(CriterionId::of(text), id);
     }
+    assert_ne!(CriterionId::of("10 m²"), CriterionId::of("10 m2"));
 }
 
 /// If this test fails, users lose their proofs with the update.
@@ -624,7 +822,7 @@ fn a_dispute_is_shown_with_the_proof() {
             criterion: proposal.criterion.clone(),
             target: proposal.target.clone(),
             state,
-            dispute: words(),
+            disputes: words().into_iter().collect(),
         };
         assert_eq!(proofs(&[proposal], &facts()), [proof]);
     }
@@ -632,21 +830,88 @@ fn a_dispute_is_shown_with_the_proof() {
 
 /// The one that holds must not hide that somebody doubts it.
 #[test]
-fn a_dispute_beside_a_better_proposal_stays() {
-    let disputed = Proposal {
-        dispute: Some("Nobody pays here".into()),
+fn every_dispute_stays_once() {
+    let doubt = |words: &str| Proposal {
+        dispute: Some(words.into()),
         ..check_named("deploy")
     };
+    let proposals = [
+        doubt(""),
+        doubt(" \u{200b}\n"),
+        doubt("Nobody pays here"),
+        takes_visa(),
+        doubt("It never ran"),
+        doubt("Nobody pays here"),
+    ];
 
-    let found = proofs(&[disputed.clone(), takes_visa()], &facts());
+    let found = proofs(&proposals, &facts());
 
     let proof = Proof {
         criterion: CriterionId::of(VISA),
         target: takes_visa().target,
         state: test_seen(RunBy::Us),
-        dispute: disputed.dispute,
+        disputes: vec!["Nobody pays here".into(), "It never ran".into()],
     };
     assert_eq!(found, [proof]);
+}
+
+#[test]
+fn only_a_criterion_that_is_met_has_a_proof() {
+    let with = |answer| Proposal {
+        answer,
+        ..line(PAY, 7)
+    };
+    let cases = [(Answer::NotMet, Why::NotMet), (Answer::Unsure, Why::Unsure)];
+    for (answer, why) in cases {
+        let [with_target, without] = [with(answer).target, None].map(|target| Proposal {
+            target,
+            ..with(answer)
+        });
+        assert_eq!(verify(&with_target, &facts()), missing(why));
+        assert_eq!(verify(&without, &facts()), missing(why));
+    }
+
+    // Whoever says that it isn't met is heard first.
+    let proposals = [
+        takes_visa(),
+        check_named("deploy"),
+        with(Answer::Unsure),
+        with(Answer::NotMet),
+    ];
+    let not_met = Proof {
+        criterion: CriterionId::of(VISA),
+        target: line(PAY, 7).target,
+        state: missing(Why::NotMet),
+        disputes: Vec::new(),
+    };
+    assert_eq!(proofs(&proposals, &facts()), [not_met]);
+    let found = proofs(&[with(Answer::Unsure), takes_visa()], &facts());
+    assert_eq!(found[0].state, test_seen(RunBy::Us));
+}
+
+#[test]
+fn of_old_reviews_only_the_newest_counts() {
+    let of = |commit: &str, proposal: Proposal, words: &str| Proposal {
+        commit: Sha(commit.into()),
+        dispute: Some(words.into()),
+        ..proposal
+    };
+    let proposals = [
+        of("first", line(PAY, 7), "Taken back since"),
+        of("second", takes_visa(), "Still in doubt"),
+        Proposal {
+            criterion: CriterionId::of("Amex works"),
+            ..of("third", takes_visa(), "About something else")
+        },
+    ];
+
+    let proof = Proof {
+        criterion: CriterionId::of(VISA),
+        target: takes_visa().target,
+        state: ProofState::Old,
+        disputes: vec!["Still in doubt".into()],
+    };
+    assert_eq!(proofs(&proposals, &facts()), [proof]);
 }
 
 #[test]
@@ -686,7 +951,7 @@ fn each_criterion_has_one_proof() {
         assert_eq!(ids, facts.criteria.iter().collect::<Vec<_>>());
         assert_eq!(found[0].state, missing(Why::NotReviewed));
         assert_eq!(found[1].state, state);
-        assert!(found[1].dispute.is_none());
+        assert!(found[1].disputes.is_empty());
     }
 }
 
@@ -712,27 +977,75 @@ fn debug_leaves_out_the_words_of_agents() {
     }
 }
 
-/// The database keeps both. If this test fails, a newer version can't read what
+/// The database keeps them. If this test fails, a newer version can't read what
 /// an older one has saved.
 #[test]
 fn saved_proofs_stay_readable() -> serde_json::Result<()> {
-    let saved = r#"{"criterion":"c1","target":{"Test":{"path":"src/pay.rs","name":"takes_visa"}},"state":{"Holds":{"where_seen":{"Test":{"line":12,"by":{"Ci":{"check":"test","job":1,"url":null}}}}}},"dispute":null}"#;
-    let proof = Proof {
-        criterion: CriterionId("c1".into()),
-        target: takes_visa().target,
-        state: test_seen(RunBy::Ci(job("test"))),
-        dispute: None,
+    let id = || CriterionId("c1".into());
+    let proof = |target, state| Proof {
+        criterion: id(),
+        target,
+        state,
+        disputes: vec!["No".into()],
     };
-    assert_eq!(serde_json::to_string(&proof)?, saved);
-    assert_eq!(serde_json::from_str::<Proof>(saved)?, proof);
+    let named = |proposal: Proposal| proposal.target;
+    let in_ci = RunBy::Ci(job("test"));
+    let proofs = vec![
+        proof(named(takes_visa()), test_seen(in_ci)),
+        proof(named(takes_visa()), test_seen(RunBy::Us)),
+        proof(named(line(PAY, 7)), holds(Seen::Change)),
+        proof(
+            named(check_named("build")),
+            holds(Seen::Check(job("build"))),
+        ),
+        proof(None, ProofState::Old),
+    ];
+    let saved = [
+        r#"{"criterion":"c1","target":{"Test":{"path":"src/pay.rs","name":"takes_visa"}},"state":{"Holds":{"where_seen":{"Test":{"line":12,"by":{"Ci":{"check":"test","job":1,"url":null}}}}}},"disputes":["No"]}"#,
+        r#"{"criterion":"c1","target":{"Test":{"path":"src/pay.rs","name":"takes_visa"}},"state":{"Holds":{"where_seen":{"Test":{"line":12,"by":"Us"}}}},"disputes":["No"]}"#,
+        r#"{"criterion":"c1","target":{"Change":{"path":"src/pay.rs","line":7}},"state":{"Holds":{"where_seen":"Change"}},"disputes":["No"]}"#,
+        r#"{"criterion":"c1","target":{"Check":{"name":"build"}},"state":{"Holds":{"where_seen":{"Check":{"check":"build","job":1,"url":null}}}},"disputes":["No"]}"#,
+        r#"{"criterion":"c1","target":null,"state":"Old","disputes":["No"]}"#,
+    ];
+    let saved = format!("[{}]", saved.join(","));
+    assert_eq!(serde_json::to_string(&proofs)?, saved);
+    assert_eq!(serde_json::from_str::<Vec<Proof>>(&saved)?, proofs);
 
-    let saved = r#"{"criterion":"c1","commit":"a1b2c3","target":{"Change":{"path":"src/pay.rs","line":7}},"dispute":"No"}"#;
-    let proposal = Proposal {
-        criterion: CriterionId("c1".into()),
+    let reasons = vec![
+        missing(Why::NotReviewed),
+        missing(Why::NotMet),
+        missing(Why::Unsure),
+        missing(Why::NoTarget),
+        missing(Why::NotThere),
+        missing(Why::Skipped),
+        missing(Why::Failed),
+        missing(Why::NotSeen),
+        missing(Why::SeveralTests),
+        missing(Why::NotRead),
+    ];
+    let saved = r#"[{"Missing":"NotReviewed"},{"Missing":"NotMet"},{"Missing":"Unsure"},{"Missing":"NoTarget"},{"Missing":"NotThere"},{"Missing":"Skipped"},{"Missing":"Failed"},{"Missing":"NotSeen"},{"Missing":"SeveralTests"},{"Missing":"NotRead"}]"#;
+    assert_eq!(serde_json::to_string(&reasons)?, saved);
+    assert_eq!(serde_json::from_str::<Vec<ProofState>>(saved)?, reasons);
+
+    let with = |answer| Proposal {
+        criterion: id(),
+        answer,
+        target: None,
         dispute: Some("No".into()),
-        ..line(PAY, 7)
+        ..takes_visa()
     };
-    assert_eq!(serde_json::to_string(&proposal)?, saved);
-    assert_eq!(serde_json::from_str::<Proposal>(saved)?, proposal);
+    let proposals = vec![
+        with(Answer::Met),
+        with(Answer::NotMet),
+        with(Answer::Unsure),
+    ];
+    let saved = ["Met", "NotMet", "Unsure"].map(|answer| {
+        format!(
+            r#"{{"criterion":"c1","commit":"a1b2c3","answer":"{answer}","target":null,"dispute":"No"}}"#
+        )
+    });
+    let saved = format!("[{}]", saved.join(","));
+    assert_eq!(serde_json::to_string(&proposals)?, saved);
+    assert_eq!(serde_json::from_str::<Vec<Proposal>>(&saved)?, proposals);
     Ok(())
 }

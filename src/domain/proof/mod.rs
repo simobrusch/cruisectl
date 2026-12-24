@@ -56,10 +56,21 @@ pub struct Proposal {
     /// The commit that was reviewed. Take it from the step and not from the
     /// answer of the agent.
     pub commit: Sha,
-    /// `None` if the reviewer names nothing.
+    pub answer: Answer,
+    /// Where to see it, whatever the answer is. `None` if the reviewer names
+    /// nothing.
     pub target: Option<Target>,
-    /// Why somebody doubts that the criterion is met, in the words of an agent.
+    /// Why somebody doubts the answer, in the words of an agent.
     pub dispute: Option<String>,
+}
+
+/// Whether the reviewer says that the criterion is met.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Answer {
+    Met,
+    NotMet,
+    /// The reviewer can't tell.
+    Unsure,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,8 +78,8 @@ pub struct Proof {
     pub criterion: CriterionId,
     pub target: Option<Target>,
     pub state: ProofState,
-    /// It belongs beside the proof, also if that holds.
-    pub dispute: Option<String>,
+    /// All doubts, each once. They belong beside the proof, also if it holds.
+    pub disputes: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,24 +127,29 @@ pub enum Why {
     /// No review has said anything about this criterion, for example because it
     /// is new.
     NotReviewed,
+    /// The review says that the criterion isn't met.
+    NotMet,
+    /// The review can't tell whether it is met.
+    Unsure,
     /// The review names no test, line or check.
     NoTarget,
     /// The commit has no such test or check, or the pull request doesn't change
-    /// this line.
+    /// this line or left it empty.
     NotThere,
     Skipped,
     Failed,
     /// It exists, but nothing shows that it passed on this commit.
     NotSeen,
-    /// Several tests have this name, and nobody can tell which one is meant or
-    /// which one passed.
+    /// The name can be that of several tests, and nobody can tell which one is
+    /// meant, or which one passed or failed.
     SeveralTests,
-    /// What it takes to know could not be read.
+    /// What it takes to know could not be read, or not to its end.
     NotRead,
 }
 
 /// All that proposals are compared with. Whatever is unknown must be `None` or
-/// named as unread. If it is only missing, a real proof looks made up.
+/// named as unread. If it is only missing, a real proof looks made up. What is
+/// of another commit than `head` counts as unread.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProofFacts {
     /// The newest commit of the pull request.
@@ -144,17 +160,26 @@ pub struct ProofFacts {
     /// Also runs of older commits; they don't count. Of each job only the newest
     /// attempt.
     pub runs: Vec<TestRun>,
+    /// Whether `runs` has all runs of `head`, also those that nobody could read.
+    pub has_all_runs: bool,
     /// All changes of the pull request, and not only those of the last push.
     pub changes: Option<Changes>,
-    /// The checks of `head`; older attempts may be among them. `None` if some
-    /// could not be read.
-    pub checks: Option<Vec<Check>>,
+    /// `None` if some could not be read.
+    pub checks: Option<HeadChecks>,
+}
+
+/// The checks of a commit; older attempts may be among them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeadChecks {
+    pub commit: Sha,
+    pub all: Vec<Check>,
 }
 
 /// The tests of a commit that have the name of a proposed one. They count in
 /// whatever file they are, because many runs name no files.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeadTests {
+    pub commit: Sha,
     pub found: Vec<HeadTest>,
     /// The files that may have such a test and could not be read, for example
     /// because they are too large or in an unknown language.
@@ -163,6 +188,7 @@ pub struct HeadTests {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeadTest {
+    /// From the root of the repository, with `/` between the folders.
     pub path: String,
     /// Its own name, without modules, classes or groups around it.
     pub name: String,
@@ -179,6 +205,9 @@ pub struct TestRun {
     /// that GitHub names, although it may have tested a merge of it.
     pub commit: Sha,
     pub by: RunBy,
+    /// Whether it ran to its end and all that it says was read. Otherwise its
+    /// failures count, but no test counts as passed.
+    pub is_whole: bool,
     /// Empty if the run names no tests, however green it is.
     pub results: Vec<TestResult>,
 }
@@ -186,11 +215,14 @@ pub struct TestRun {
 /// What a run says about a test. One with several cases has a result for each.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TestResult {
-    /// The file, if the run leaves no doubt about it.
+    /// The file as in [`HeadTest`], if the run leaves no doubt about it.
     pub path: Option<String>,
     /// As in [`HeadTest`], without the case. Don't cut it out of a longer name
     /// by guessing: `refuses and pays` is not the test `pays`.
     pub name: String,
+    /// Which case it is, such as `amex` in `takes_card[amex]`. Each one that a
+    /// run names has to pass somewhere.
+    pub case: Option<String>,
     pub end: TestEnd,
 }
 
@@ -237,8 +269,7 @@ fn proof(criterion: &CriterionId, states: &[(&Proposal, ProofState)]) -> Proof {
         criterion: criterion.clone(),
         target,
         state,
-        // A doubt stays, even if another proposal holds.
-        dispute: counted.iter().find_map(|(it, _)| it.dispute.clone()),
+        disputes: Vec::new(),
     }
 }
 
@@ -259,20 +290,21 @@ impl fmt::Debug for Proposal {
         f.debug_struct("Proposal")
             .field("criterion", &self.criterion)
             .field("commit", &self.commit)
+            .field("answer", &self.answer)
             .field("target", &self.target)
             .field("is_disputed", &self.dispute.is_some())
             .finish()
     }
 }
 
-/// Leaves out the dispute, because it comes from an agent.
+/// Leaves out the disputes, because they come from an agent.
 impl fmt::Debug for Proof {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Proof")
             .field("criterion", &self.criterion)
             .field("target", &self.target)
             .field("state", &self.state)
-            .field("is_disputed", &self.dispute.is_some())
+            .field("is_disputed", &!self.disputes.is_empty())
             .finish()
     }
 }

@@ -147,7 +147,7 @@ fn bodies<'a>(changes: &'a Changes, path: &str) -> impl Iterator<Item = &'a Chan
 /// Every check of this name has to pass, because nobody can tell which one is
 /// meant.
 fn check(name: &str, facts: &ProofFacts) -> Result<Seen, Why> {
-    let checks = facts.checks.as_ref().ok_or(Why::NotRead)?;
+    let checks = &facts.checks.as_ref().ok_or(Why::NotRead)?.all;
     let named = newest(checks.clone())
         .into_iter()
         .filter(|check| check.name == name);
