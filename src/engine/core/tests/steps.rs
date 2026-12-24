@@ -23,7 +23,7 @@ async fn a_sync_before_the_first_step_does_not_change_the_next_ones() {
     let before = t.ranked(Some(42));
     t.act(set_sprint(&["PAY-155", "PAY-157"], Some(43))).await;
     t.fake.on_change(reading_after(5));
-    let task = t.start(Action::undo()).await;
+    let task = t.start(t.latest_undo()).await;
     // Jira still has both stories in Sprint 43.
     t.engine.sync().await;
     assert_eq!(t.ranked(Some(42)), before);
@@ -43,7 +43,7 @@ async fn a_sync_before_the_first_step_does_not_change_the_next_ones() {
 async fn an_undo_stops_when_someone_took_the_neighbor_away() {
     let t = two_moved_away().await;
     t.fake.on_change(after(5));
-    let task = t.start(Action::undo()).await;
+    let task = t.start(t.latest_undo()).await;
     t.elsewhere(set_sprint(&["PAY-158"], None)).await;
     t.engine.sync().await;
 
@@ -66,7 +66,7 @@ async fn many_steps_are_told_in_short() {
     let names: Vec<&str> = names[..8].iter().map(String::as_str).collect();
     t.act(set_sprint(&names, Some(43))).await;
     t.fake.on_change(after(5));
-    let task = t.start(Action::undo()).await;
+    let task = t.start(t.latest_undo()).await;
     t.elsewhere(set_sprint(&["PAY-129"], None)).await;
     t.engine.sync().await;
 
@@ -129,7 +129,7 @@ async fn an_undo_does_not_take_back_what_someone_else_moved() {
     let t = synced_engine().await;
     t.act(set_sprint(&["PAY-161", "PAY-155"], Some(43))).await;
     t.fake.on_change(after(5));
-    let task = t.start(Action::undo()).await;
+    let task = t.start(t.latest_undo()).await;
     t.elsewhere(set_sprint(&["PAY-155"], None)).await;
     t.engine.sync().await;
 
@@ -171,7 +171,7 @@ impl Setup {
             delay: Duration::from_millis(10),
             ..Reply::default()
         });
-        let task = self.start(Action::undo()).await;
+        let task = self.start(self.latest_undo()).await;
         self.fake.on_change(after(5));
         wait_ms(20).await;
         assert_eq!(sent(self).len(), 2);

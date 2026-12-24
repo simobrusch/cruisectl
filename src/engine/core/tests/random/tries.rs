@@ -70,7 +70,7 @@ async fn play_refused_undo(names: &[&str]) {
         delay: Duration::from_millis(100),
         ..quick()
     });
-    watcher.start(&t, Action::undo()).await;
+    watcher.start(&t, t.latest_undo()).await;
     watcher.pass(&t, 50).await;
     let last = names.last().expect("a story");
     let stories = t.fake.stories().await;

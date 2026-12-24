@@ -3,7 +3,7 @@
 use super::panes::LIST;
 use super::questions::Question;
 use super::{App, Effect, Engine};
-use crate::domain::{Action, Doubt, ItemRef, Snapshot, Unsaved};
+use crate::domain::{Doubt, ItemRef, Snapshot, Unsaved};
 use crate::ui::command::{self, Cmd, ScreenId};
 use crate::ui::hits::Target;
 use crate::ui::key::display;
@@ -157,10 +157,7 @@ impl App {
             return Vec::new();
         };
         if cmd == Cmd::Undo {
-            if let Some(effects) = self.take_back_story() {
-                return effects;
-            }
-            return self.dispatch(vec![Effect::act(Action::undo())]);
+            return self.undo_latest();
         }
         let (effects, notice) = match &mut self.detail {
             Some(detail) if cmd == Cmd::Back => {

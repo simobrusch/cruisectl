@@ -50,6 +50,7 @@ impl App {
             Engine::OtherVersion
         };
         self.find_engine();
+        self.undo = None;
         self.busy = Some(busy);
         self.engine_version = version.into();
         self.note = self.note.filter(|note| *note != Note::NoEngine);
@@ -75,6 +76,7 @@ impl App {
         }
         self.sent.clear();
         self.lose_deeds();
+        self.undo = None;
         self.lose_panes();
         let details = self.way.iter_mut().chain(&mut self.detail);
         details.for_each(Detail::forget_questions);

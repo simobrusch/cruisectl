@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use crossterm::event::KeyCode;
-use cruisectl::domain::{Action, Snapshot};
+use cruisectl::domain::Snapshot;
 use cruisectl::ui::app::App;
 use cruisectl::ui::key::display;
 use cruisectl::ui::keymap::{Binding, KeyMap};
@@ -160,7 +160,8 @@ fn shift_tab_goes_to_the_tab_before() {
 fn u_undoes_from_everywhere() {
     for screen in everywhere() {
         let mut ui = open_any(screen, snapshot());
-        assert_eq!(ui.keys("u"), [act(1, Action::undo(), false)], "{screen}");
+        ui.app.on_message(can_undo(0, "PAY-155 to In Progress"));
+        assert_eq!(ui.keys("u"), [act(1, undo(), false)], "{screen}");
         ui.size = (120, 56);
         ui.keys("?");
         assert!(ui.shows("Undo"), "{}", ui.text());

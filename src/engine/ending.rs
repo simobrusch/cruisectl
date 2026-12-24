@@ -153,10 +153,7 @@ impl State {
     fn complete(&mut self, change: &Change) -> ActionOutcome {
         let stories = &self.board.stories;
         let back = change.back.clone().map(|back| back.after(stories));
-        let undo = back.map(|back| Undo {
-            id: change.id,
-            back,
-        });
+        let undo = back.map(|back| Undo::of(change, back));
         // After a plain refusal, the user may try the same undo again.
         let is_refused = change.done.is_empty() && !change.refused.is_empty();
         self.update_undo(change, undo, !is_refused);
@@ -186,14 +183,7 @@ impl State {
         // After a plain refusal, the user may try the same undo again.
         let spent =
             worked || failure.is_changed() || !change.done.is_empty() || (unclear && in_part);
-        self.update_undo(
-            change,
-            made.map(|back| Undo {
-                id: change.id,
-                back,
-            }),
-            spent,
-        );
+        self.update_undo(change, made.map(|back| Undo::of(change, back)), spent);
         if worked {
             if let Some(Step::Move { key, to, .. }) = step
                 && let Some(story) = find(&self.board.stories, key)
