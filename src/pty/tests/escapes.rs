@@ -134,6 +134,8 @@ async fn a_login_that_would_show_too_much_is_refused() {
     let mut fake = Fake::new();
     let everything = fake.home.join("everything");
     symlink(&fake.home, &everything).expect("link");
+    let linked = fake.home.join("linked");
+    symlink(fake.home.join(".agent"), &linked).expect("link");
     let socket = fake.home.join("socket");
     let _open = UnixListener::bind(&socket).expect("bind");
     for login in [
@@ -143,7 +145,10 @@ async fn a_login_that_would_show_too_much_is_refused() {
         "relative".into(),
         fake.home.join(".agent/../.ssh"),
         everything,
+        linked,
         socket,
+        fake.home.join(".missing"),
+        fake.home.join(".agent/login"),
         fake.folder.join("login"),
         fake.root.join("clones"),
         fake.data(),
@@ -152,7 +157,7 @@ async fn a_login_that_would_show_too_much_is_refused() {
     ] {
         write(&fake.folder.join("login"), "");
         let name = login.display().to_string();
-        fake.logins = vec![login];
+        fake.login = login;
         is_unsafe(&fake, &name);
     }
 }
@@ -179,27 +184,6 @@ async fn a_login_folder_with_a_pipe_or_socket_in_it_is_refused() {
     let _open = UnixListener::bind(&socket).expect("bind");
     let error = fake.refusal().to_string();
     assert!(error.contains("deep/er/socket"), "{error}");
-}
-
-#[tokio::test]
-async fn a_login_behind_a_link_is_shown_at_its_place() {
-    if !has_sandbox() {
-        return;
-    }
-    let mut fake = Fake::new();
-    write(&fake.home.join("dotfiles/agent/login"), "linked login");
-    write(&fake.home.join("dotfiles/secret"), SECRET);
-    symlink("../secret", fake.home.join("dotfiles/agent/out")).expect("link");
-    let link = fake.home.join(".linked");
-    symlink(fake.home.join("dotfiles/agent"), &link).expect("link");
-    fake.logins = vec![link];
-    let script = "cat ~/.linked/login; cat ~/.linked/out; ls -A ~";
-    let (text, _) = fake.as_agent(script).await;
-    assert!(text.contains("linked login"), "{text}");
-    assert!(
-        !text.contains(SECRET) && !text.contains("dotfiles"),
-        "{text}"
-    );
 }
 
 #[tokio::test]

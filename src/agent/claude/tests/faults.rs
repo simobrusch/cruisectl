@@ -193,3 +193,19 @@ fn a_failed_start_is_judged_by_its_reason() {
         assert!(!failure(&start(reason)).0, "{reason}");
     }
 }
+
+/// No limit lasts longer than a week. So something else wrote this line, such as
+/// a command of the agent.
+#[test]
+fn a_limit_that_ends_too_late_has_no_time() {
+    let now = NOW.as_second();
+    let day = 24 * 3600;
+    for (after, is_known) in [(7 * day, true), (8 * day, true), (8 * day + 1, false)] {
+        let mut event = rejected();
+        event["rate_limit_info"]["resetsAt"] = json!(now + after);
+        let until = Timestamp::from_second(now + after)
+            .ok()
+            .filter(|_| is_known);
+        assert_eq!(cut_after(&[event]).end, StepEnd::UsageLimit { until });
+    }
+}
