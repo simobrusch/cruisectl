@@ -138,6 +138,6 @@ async fn a_renewed_login_counts_before_anything_else_is_written() {
     fs::create_dir(&began).expect("create");
     let registry = Arc::clone(&stage.people) as _;
     let keeper = Keeper::new(copy, registry, Arc::default(), Duration::ZERO);
-    assert_eq!(keeper.finish().await.0, Verdict::Renewed);
+    assert_eq!(keeper.finish().await.verdict, Verdict::Renewed);
     assert_eq!(stage.counts(), half_renewed("renewed"));
 }

@@ -123,6 +123,40 @@ async fn a_renewal_is_told_also_if_the_agent_puts_the_old_login_back() {
     assert!(said(&end).is_some_and(|said| said.contains("log in for agents again")));
 }
 
+/// The old one no longer counts then, and the user has to know what does.
+#[tokio::test]
+async fn a_foreign_login_after_a_renewal_tells_to_log_in_again() {
+    if !has_sandbox() {
+        return;
+    }
+    let wait = "until [ -e \"$TMPDIR/taken\" ]; do sleep 0.02; done";
+    let login = a_login("swapped");
+    for (then, words) in [
+        (login.as_str(), "another account"),
+        (&a_login("unknown"), "nobody could confirm"),
+        ("{}", "can't be read"),
+    ] {
+        let mut stage = Stage::playing(&format!(
+            "{}\n{wait}\n{}",
+            renew(&a_login("renewed")),
+            renew(then)
+        ));
+        stage.runner.pause = Duration::from_millis(50);
+        stage.people.belongs("renewed", "sam");
+        stage.people.belongs("swapped", "mallory");
+        let look = async {
+            crate::pty::tests::fake::wait_until(|| stage.counts() == half_renewed("renewed")).await;
+            write(&stage.fake.temp.join("taken"), "");
+        };
+        let (end, ()) = tokio::join!(stage.run(job()), look);
+        let said = said(&end).expect("something");
+        assert!(said.contains(words), "{said}");
+        assert!(said.contains("log in for agents again"), "{said}");
+        assert!(!said.contains("old one was kept"), "{said}");
+        assert_eq!(stage.counts(), half_renewed("renewed"));
+    }
+}
+
 /// It is asked to end first, and can use that moment.
 #[tokio::test]
 async fn a_foreign_login_that_was_put_back_is_still_told() {

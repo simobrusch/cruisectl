@@ -117,8 +117,11 @@ async fn to_host(mut stream: TcpStream, rules: Rules) {
         Err(refusal) => Err(refusal),
     };
     match connected {
-        Ok((host, there)) => {
-            if let Err(refusal) = go_on(stream, there, rest, host, rules.patience).await {
+        Ok((host, mut there)) => {
+            let done = go_on(&mut stream, &mut there, rest, host, rules.patience).await;
+            // Before the connections are closed. The program can end right after that,
+            // and then nobody would ask for the reason any more.
+            if let Err(refusal) = done {
                 rules.refusals.add(&refusal.to_string());
             }
         }
@@ -165,8 +168,8 @@ async fn refuse(stream: &mut TcpStream, refusal: &Refusal, refusals: &Refusals) 
 
 /// Checks the first messages, and then hands on everything.
 async fn go_on(
-    mut here: TcpStream,
-    mut there: TcpStream,
+    here: &mut TcpStream,
+    there: &mut TcpStream,
     mut first: Vec<u8>,
     host: String,
     patience: Duration,
@@ -179,7 +182,7 @@ async fn go_on(
     {
         return Ok(());
     }
-    let Some(size) = read_hello(&mut here, &mut first, &host, deadline).await? else {
+    let Some(size) = read_hello(here, &mut first, &host, deadline).await? else {
         return Ok(());
     };
     // What came too early has to wait until the server has said whether that counts.
@@ -283,16 +286,16 @@ async fn send(there: &mut (impl AsyncWrite + Unpin), bytes: &[u8], deadline: Ins
     sent.is_ok_and(|sent| sent.is_ok())
 }
 
-async fn to_port(here: TcpStream, port: u16, refusals: Refusals) {
+async fn to_port(mut here: TcpStream, port: u16, refusals: Refusals) {
     let places: [SocketAddr; 2] = [
         (Ipv4Addr::LOCALHOST, port).into(),
         (Ipv6Addr::LOCALHOST, port).into(),
     ];
     let there = timeout(PATIENCE, TcpStream::connect(&places[..])).await;
     match there {
-        Ok(Ok(there)) => {
+        Ok(Ok(mut there)) => {
             // Without a beginning nothing is refused.
-            let _ = both_ways(here, there, None).await;
+            let _ = both_ways(&mut here, &mut there, None).await;
         }
         _ => refusals.add(&Refusal::NoLocalPort(port).to_string()),
     }
@@ -302,8 +305,8 @@ async fn to_port(here: TcpStream, port: u16, refusals: Refusals) {
 /// the server says goes on while the beginning is checked, since both could wait for
 /// each other otherwise.
 async fn both_ways(
-    mut here: TcpStream,
-    mut there: TcpStream,
+    here: &mut TcpStream,
+    there: &mut TcpStream,
     begin: Option<Begin>,
 ) -> Result<(), Refusal> {
     let _ = (here.set_nodelay(true), there.set_nodelay(true));

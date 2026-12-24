@@ -20,7 +20,6 @@ use super::owner::{self, Registry};
 use super::passed::without_codes;
 use super::program::Program;
 use super::refusal::Refusal;
-use super::verdict::Verdict;
 use super::watch::{Limit, Watch};
 use super::words::Words;
 use super::{AgentEnd, AgentPlace, Sign, StepJob, StepRunner};
@@ -173,7 +172,7 @@ impl Runner {
         };
         AgentEnd {
             words: Words::of(&refusal.to_string()).text(),
-            about_login: self.about_login(Verdict::Ours),
+            about_login: self.about_login(None),
             ..AgentEnd::only(end)
         }
     }
@@ -232,20 +231,20 @@ impl StepRunner for Runner {
             }
         };
         let followed = followed.await;
-        let (login, is_outdated) = keeper.finish().await;
+        let login = keeper.finish().await;
         if let Some(line) = lines.last() {
             let signs = program.read(&line);
             is_strange |= signs.iter().any(|sign| matches!(sign, Sign::Strange(_)));
         }
         let end = program.end(followed.code, begun.elapsed());
         let how = self.how(end.end, &followed, is_strange, &job);
-        let how = match (how, login.failure()) {
+        let how = match (how, login.verdict.failure()) {
             (how, _) if followed.is_left || stop.is_cancelled() => how,
             (_, Some(why)) => {
                 let why = why.into();
                 StepEnd::Failed { why, again: false }
             }
-            (StepEnd::Login(_), None) if is_outdated => {
+            (StepEnd::Login(_), None) if login.is_outdated => {
                 let why = "The login was renewed elsewhere while the agent worked".into();
                 StepEnd::Failed { why, again: true }
             }
@@ -253,7 +252,7 @@ impl StepRunner for Runner {
         };
         let end = AgentEnd {
             end: how,
-            about_login: self.about_login(login),
+            about_login: self.about_login(login.verdict.text(login.was_renewed)),
             left_out: piped.left_out().to_vec(),
             blocked: piped.blocked(),
             is_memory_open: !piped.has_memory_limit(),
@@ -280,13 +279,13 @@ impl Runner {
     }
 
     /// What the user should know, also about logins that were left before.
-    fn about_login(&self, login: Verdict) -> Option<String> {
+    fn about_login(&self, login: Option<String>) -> Option<String> {
         let mut left = self
             .about_left
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let left = left.take();
-        let all: Vec<_> = left.into_iter().chain(login.text()).collect();
+        let all: Vec<_> = left.map(Into::into).into_iter().chain(login).collect();
         (!all.is_empty()).then(|| all.join(" "))
     }
 

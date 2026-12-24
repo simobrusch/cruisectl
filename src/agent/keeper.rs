@@ -35,6 +35,15 @@ pub(super) struct Keeper {
     is_foreign: bool,
 }
 
+/// What came of the login of a step.
+pub(super) struct Finished {
+    pub verdict: Verdict,
+    /// Whether a renewed one was taken back, whatever came after it.
+    pub was_renewed: bool,
+    /// Whether another one counts by now. So one that didn't work was only an old one.
+    pub is_outdated: bool,
+}
+
 impl Keeper {
     pub fn new(
         copy: StepCopy,
@@ -61,9 +70,8 @@ impl Keeper {
         }
     }
 
-    /// Looks a last time, and says also whether a login that didn't work was only an
-    /// old one. Nothing of the step may run any more.
-    pub async fn finish(mut self) -> (Verdict, bool) {
+    /// Looks a last time. Nothing of the step may run any more.
+    pub async fn finish(mut self) -> Finished {
         let verdict = match self.look(true).await {
             // The agent can have put the old one back.
             Verdict::Ours if self.is_renewed => Verdict::Renewed,
@@ -78,7 +86,11 @@ impl Keeper {
             }
             is_outdated
         });
-        (verdict, is_outdated.await.unwrap_or(false))
+        Finished {
+            verdict,
+            was_renewed: self.is_renewed,
+            is_outdated: is_outdated.await.unwrap_or(false),
+        }
     }
 
     pub(super) async fn look(&mut self, is_last: bool) -> Verdict {
@@ -175,7 +187,7 @@ pub(super) async fn settle(
     for copy in left {
         let (registry, seen) = (Arc::clone(registry), Arc::clone(seen));
         let keeper = Keeper::new(copy, registry, seen, Duration::ZERO);
-        let verdict = keeper.finish().await.0;
+        let verdict = keeper.finish().await.verdict;
         told = verdict.text_of_left().or(told);
         if verdict == Verdict::NoAnswer {
             break;

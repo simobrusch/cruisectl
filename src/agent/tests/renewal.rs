@@ -277,6 +277,6 @@ async fn an_agent_can_not_flood_the_service_with_questions() {
             assert_eq!(keeper.look(false).await, verdict);
         }
     }
-    assert_eq!(keeper.finish().await.0, Verdict::Restless);
+    assert_eq!(keeper.finish().await.verdict, Verdict::Restless);
     assert_eq!(stage.people.asked().len(), 20);
 }
