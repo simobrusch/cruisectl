@@ -133,6 +133,11 @@ impl Dialog {
         matches!(self, Self::Question(question) if is_it(&question.yes))
     }
 
+    pub fn is_about_form(&self) -> bool {
+        let is_it = |yes: &Answer| matches!(yes, Answer::Story(yes) if yes.is_about_form());
+        matches!(self, Self::Question(question) if is_it(&question.yes))
+    }
+
     pub fn is_about_story(&self) -> bool {
         match self {
             Self::Question(question) => {

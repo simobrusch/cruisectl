@@ -40,10 +40,10 @@ const UNCLEAR_STAYS: &str = "It's unclear whether Jira has this change, so it st
                              is known.";
 const MAY_ARRIVE: &str = "Thrown away. Jira's answer to it got lost, so look at the story later: the \
                           change can still arrive, or has by now.";
-/// Without it, nothing in the form says why the story still counts as changed.
-const OLDER_MAY_ARRIVE: &str = "Jira's answer to an older change of this story got lost. That change \
-                                can still arrive, or has by now. Look at the story in Jira, then \
-                                save this or throw it away.";
+/// Without it, nothing in the form says why the story still counts as changed. It
+/// comes after other notes, so it has to fit into the last row of a small window.
+const OLDER_MAY_ARRIVE: &str =
+    "An older change can still arrive in Jira, or has by now. Look there first.";
 
 impl Engine {
     /// Reads the edits from before.

@@ -116,6 +116,16 @@ pub(super) enum Yes {
     TakeBack(Uuid),
 }
 
+impl Yes {
+    /// Whether it does something with the form that is open.
+    pub fn is_about_form(&self) -> bool {
+        matches!(
+            self,
+            Self::Agree | Self::Confirm | Self::ThrowAway | Self::UseText
+        )
+    }
+}
+
 impl Writing {
     fn new(
         account: Option<JiraAccount>,
@@ -196,6 +206,7 @@ impl App {
             self.note = Some(Note::NoEngine);
             return Vec::new();
         }
+        let left = self.leave_form_below();
         let account = self.account();
         let edits = match &request {
             StoryRequest::Edit { key } => Some(key.clone()),
@@ -204,7 +215,23 @@ impl App {
         let effect = self.ask(account.clone(), request, What::Page, name);
         let writing = Writing::new(account, edits, self.last_ask, is_typed);
         self.dialogs.push_front(Dialog::Story(Box::new(writing)));
-        vec![effect]
+        left.into_iter().chain([effect]).collect()
+    }
+
+    /// A question can come over a form, and its answer can open another story. Only
+    /// one form is saved and gets answers, so there is never a second one.
+    fn leave_form_below(&mut self) -> Vec<Effect> {
+        let Some(writing) = self.writing() else {
+            return Vec::new();
+        };
+        let effects = if writing.waits_for.is_some() {
+            self.stop_waiting()
+        } else {
+            self.leave_story()
+        };
+        // They would be about the next form.
+        self.dialogs.retain(|dialog| !dialog.is_about_form());
+        effects
     }
 
     fn ask(

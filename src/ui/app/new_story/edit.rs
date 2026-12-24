@@ -97,6 +97,9 @@ impl App {
 
     pub(super) fn drop_question(&mut self) -> String {
         match self.edited_key() {
+            Some(key) if self.can_older_arrive() => {
+                format!("Throw your change away? An older one of {key} can still arrive in Jira.")
+            }
             Some(key) => format!("Throw your change away? {key} stays as it is in Jira."),
             None => "Throw this story away?".into(),
         }

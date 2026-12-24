@@ -11,6 +11,7 @@ use super::new_story_support::*;
 use super::support::*;
 
 const OTHER: &str = "PAY-139";
+const LATE: &str = "An older change can still arrive in Jira, or has by now. Look there first.";
 const NOT_HERE: &str = "Edit the story in its own account to see it.";
 
 /// A change on its way to Jira.
@@ -144,6 +145,76 @@ fn a_yes_edits_the_story_of_its_own_question() {
     }
 }
 
+/// A new story in which the user types while a change of another one is on its way.
+fn new_story_meanwhile(text: &str) -> (Ui, u64) {
+    let (mut ui, ask) = sent();
+    ui.key(KeyCode::Esc);
+    let (next, _) = asked(&ui.keys("w"));
+    answer(&mut ui, next, StoryAnswer::Page(Box::new(page())));
+    ui.keys(text);
+    (ui, ask)
+}
+
+#[test]
+fn a_yes_saves_the_words_of_the_form_below_and_closes_it() {
+    let (mut ui, ask) = new_story_meanwhile("S");
+    // The engine hasn't answered this save yet.
+    asked(&tick(&mut ui, 0));
+    ui.keys("hops want");
+    answer(&mut ui, ask, replaced("Theirs"));
+    let effects = ui.keys("y");
+    let sent = requests(&effects);
+    let [
+        StoryRequest::Shown { .. },
+        StoryRequest::Keep { input, .. },
+        StoryRequest::Edit { key },
+    ] = sent[..]
+    else {
+        panic!("{sent:?}")
+    };
+    assert_eq!((input.title.as_str(), key.0.as_str()), ("Shops want", KEY));
+    assert!(ui.shows("Kept as a draft"), "{}", ui.text());
+    ui.key(KeyCode::Esc);
+    assert!(!ui.shows("Shops want"), "{}", ui.text());
+}
+
+#[test]
+fn a_story_on_its_way_is_not_called_a_draft() {
+    let (mut ui, ask) = new_story_meanwhile("Shops");
+    ui.click("Priority");
+    ui.double_click("High");
+    let (create, _) = asked(&ui.ctrl('s'));
+    answer(&mut ui, ask, replaced("Theirs"));
+    let effects = ui.keys("y");
+    let sent = requests(&effects);
+    assert!(
+        matches!(
+            sent[..],
+            [StoryRequest::Shown { .. }, StoryRequest::Edit { .. }]
+        ),
+        "{sent:?}"
+    );
+    assert!(!ui.shows("Kept"), "{}", ui.text());
+    answer(
+        &mut ui,
+        create,
+        StoryAnswer::Done("Created PAY-170.".into()),
+    );
+    assert!(ui.shows("Created PAY-170."), "{}", ui.text());
+}
+
+/// It would ask about the wrong form then.
+#[test]
+fn a_question_about_a_form_goes_with_it() {
+    let (mut ui, ask) = new_story_meanwhile("Shops");
+    ui.ctrl('x');
+    assert!(ui.shows("Throw this story away?"), "{}", ui.text());
+    answer(&mut ui, ask, replaced("Theirs"));
+    assert!(edits(&ui.keys("y"), KEY));
+    ui.key(KeyCode::Esc);
+    assert!(!ui.shows("Throw this story away?"), "{}", ui.text());
+}
+
 fn change_the_account(ui: &mut Ui) {
     let mut data = snapshot();
     data.account = Some(JiraAccount {
@@ -195,4 +266,26 @@ fn closing_never_says_that_an_older_change_is_not_in_jira() {
     assert!(!ui.shows("isn't changed in Jira yet"), "{}", ui.text());
     let text = format!("An older change of {} can still arrive", key().0);
     assert!(ui.shows(&text), "{}", ui.text());
+}
+
+/// The usual case after a lost answer, with the words of the engine.
+#[test]
+fn a_late_change_is_told_in_a_small_window() {
+    let mut page = edit_page(&[], true);
+    page.edit.as_mut().expect("an edit").may_arrive = true;
+    page.notes = [
+        "Jira's answer got lost. It doesn't have your change of: “Title”. Save again to send \
+         what is missing.",
+        "These changes are from before and aren't in Jira yet.",
+        LATE,
+    ]
+    .map(String::from)
+    .into();
+    let mut ui = form_of(page);
+    ui.size = (80, 24);
+    assert!(ui.shows(LATE), "{}", ui.text());
+    ui.ctrl('x');
+    assert!(ui.shows("Throw your change away?"), "{}", ui.text());
+    assert!(!ui.shows("stays as it is"), "{}", ui.text());
+    assert!(ui.shows("An older one of PAY-142 can"), "{}", ui.text());
 }

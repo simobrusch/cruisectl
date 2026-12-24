@@ -229,7 +229,9 @@ async fn an_edit_with_only_the_warning_says_it() {
     let e = editor().await;
     let is_warned = |page: &StoryPage| {
         let mut notes = page.notes.iter();
-        notes.any(|note| note.contains("can still arrive"))
+        notes.any(|note| {
+            note == "An older change can still arrive in Jira, or has by now. Look there first."
+        })
     };
     e.t.fake.on_edit(lost(0));
     let page = e.titled("Mine").await;
