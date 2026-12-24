@@ -168,7 +168,10 @@ impl App {
                         in_order(page.screen.available(snapshot), can_open)
                     }
                 };
-                self.key_hints(&available)
+                let has_reload = available.contains(&Cmd::Reload);
+                let again = (!has_reload && self.has_failed_look()).then_some(Cmd::Reload);
+                let all: Vec<Cmd> = available.into_iter().chain(again).collect();
+                self.key_hints(&all)
             }
             _ => Vec::new(),
         };

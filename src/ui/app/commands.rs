@@ -3,7 +3,6 @@
 use super::panes::LIST;
 use super::{App, Effect, Engine};
 use crate::domain::{Action, ItemRef, Snapshot, Unsaved};
-use crate::protocol::ToEngine;
 use crate::ui::command::{self, Cmd, ScreenId};
 use crate::ui::hits::Target;
 use crate::ui::key::display;
@@ -12,6 +11,8 @@ use crate::ui::screens::detail::Detail;
 use crate::ui::screens::help::Help;
 use crate::ui::screens::prompt::{Kind, Prompt};
 use crate::ui::unsaved::behind;
+
+const NOT_HERE: &str = "Close this first.";
 
 impl App {
     pub(super) fn run_typed(&mut self, text: &str) -> Vec<Effect> {
@@ -44,7 +45,7 @@ impl App {
             Cmd::Show(id) => self.show(id),
             Cmd::Sync => {
                 self.say_when_it_syncs();
-                return self.dispatch(vec![Effect::Send(ToEngine::Sync)]);
+                return self.sync();
             }
             Cmd::Redraw => self.redraws += 1,
             Cmd::NewStory if self.help.is_none() => return self.write_story(),
@@ -59,6 +60,11 @@ impl App {
                 self.follow_typing();
             }
             Cmd::NotReady(_) => self.messages.inform(&cmd.notice().unwrap_or_default()),
+            // Their forms take the keys, so there has to be something to look at.
+            Cmd::Link | Cmd::Merge | Cmd::OpenPr | Cmd::StartRun if self.shows_no_item() => {
+                self.messages
+                    .inform(&cmd.notice().unwrap_or(NOT_HERE.into()));
+            }
             Cmd::Help => {
                 let snapshot = self.snapshot.as_ref();
                 let has_sprints = snapshot.is_none_or(|s| s.board.has_sprints());
@@ -127,6 +133,12 @@ impl App {
         }
         if cmd == Cmd::Open && self.has_link_at_cursor() {
             return self.open_links();
+        }
+        if cmd == Cmd::Reload && self.has_failed_look() {
+            return self.look_again();
+        }
+        if let Some(effects) = self.run_on_github(cmd) {
+            return effects;
         }
         let (Some(snapshot), Some(page)) = (&self.snapshot, self.pages.get_mut(self.open)) else {
             return Vec::new();

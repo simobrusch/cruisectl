@@ -61,7 +61,7 @@ impl App {
     fn lose_engine(&mut self, engine: Engine) {
         self.engine = engine;
         self.lose_story_answers();
-        match self.sent.len() {
+        match self.sent.len() + self.deeds.len() {
             0 => {}
             1 => self.messages.fail(UNKNOWN_RESULT),
             many => self.messages.fail(&format!(
@@ -69,6 +69,7 @@ impl App {
             )),
         }
         self.sent.clear();
+        self.lose_deeds();
         self.lose_panes();
         let details = self.way.iter_mut().chain(&mut self.detail);
         details.for_each(Detail::forget_questions);

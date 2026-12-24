@@ -25,24 +25,26 @@ const EMPTY: &str = "! Please type something.";
 
 /// One thing to answer.
 #[derive(Debug)]
-pub(super) struct Page {
+pub(in crate::ui::app) struct Page {
     pub asks: Asks,
     pub title: &'static str,
     question: String,
     pub entry: Entry,
+    /// How many rows of the question are shown.
+    most_rows: usize,
     /// Nothing counts before.
     pub shown: Shown,
 }
 
 #[derive(Debug)]
-pub(super) enum Asks {
+pub(in crate::ui::app) enum Asks {
     Way,
     /// For the field with this ID.
     Field(String),
 }
 
 #[derive(Debug)]
-pub(super) enum Entry {
+pub(in crate::ui::app) enum Entry {
     List(List),
     /// `is_missing` after `Enter` without a text.
     Text {
@@ -58,7 +60,16 @@ impl Page {
             title,
             question: clean(question.trim()),
             entry,
+            most_rows: MOST_ROWS,
             shown: Shown::default(),
+        }
+    }
+
+    /// With all of the question, as far as the box has room for it.
+    pub fn whole(self) -> Self {
+        Self {
+            most_rows: usize::MAX,
+            ..self
         }
     }
 
@@ -137,8 +148,8 @@ impl Page {
     /// A question that is too long ends with a sign for that.
     fn question_rows(&self) -> Vec<Line<'static>> {
         let mut rows = wrap(&self.question, INNER);
-        if rows.len() > MOST_ROWS {
-            rows.truncate(MOST_ROWS - 1);
+        if rows.len() > self.most_rows {
+            rows.truncate(self.most_rows - 1);
             rows.push("…".into());
         }
         rows.into_iter().map(Line::raw).collect()

@@ -252,6 +252,18 @@ impl App {
                 }
                 Vec::new()
             }
+            (Target::Input { text, limit }, Some(Dialog::Typed(typed))) => {
+                typed.point(text, *limit, column(hit, place));
+                Vec::new()
+            }
+            (Target::Input { text, limit }, Some(Dialog::Form(form))) => {
+                form.point(text, *limit, column(hit, place));
+                Vec::new()
+            }
+            (Target::Choice(id), Some(Dialog::Form(form))) => {
+                let step = form.on_choice(id, is_double);
+                self.on_form_step(step)
+            }
             (Target::Choice(id), Some(Dialog::Ideas(ideas))) => {
                 ideas.select(id);
                 Vec::new()

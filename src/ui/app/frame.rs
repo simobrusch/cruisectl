@@ -7,6 +7,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Wrap};
 
+use super::dialogs::Dialog;
 use super::pane_frame::HELD;
 use super::{App, Engine, Note, header};
 use crate::domain::{ItemRef, work_list};
@@ -102,7 +103,10 @@ impl App {
             let waiting = self.dialogs.len() - 1;
             // Only its own keys work, so nothing else can be clicked either.
             self.hits.add(window, Target::Nothing);
-            dialog.draw(frame, body, self.theme, now, waiting, &self.hits);
+            match (dialog, view.as_ref()) {
+                (Dialog::Form(form), Some(view)) => form.draw(frame, body, view),
+                _ => dialog.draw(frame, body, self.theme, now, waiting, &self.hits),
+            }
         }
         self.remember_frame();
     }

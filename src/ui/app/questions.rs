@@ -12,7 +12,8 @@ use ratatui::widgets::{Block, Clear, Padding, Paragraph};
 use unicode_width::UnicodeWidthStr;
 use uuid::Uuid;
 
-use super::dialogs::{SKIP, STILL_FIRST};
+use super::deeds::Asked;
+use super::dialogs::{SKIP, STILL_FIRST, UNCHANGED};
 use super::hints::{Hint, place};
 use super::new_story::Yes;
 use super::pasted::Texts;
@@ -36,6 +37,8 @@ pub(in crate::ui) const AROUND: u16 = 4;
 pub(super) enum Answer {
     /// Send this action again, confirmed.
     Act(u64, Action),
+    /// The same for something on GitHub.
+    Deed(Box<Asked>),
     /// This many working agents stop with the engine, as the question says.
     Shutdown(Running),
     Restart(Running),
@@ -121,6 +124,15 @@ impl Question {
         Self {
             after_no: is_undo.then_some(STILL_FIRST),
             ..Self::new(paragraphs, Answer::Act(id, action))
+        }
+    }
+
+    /// About something on GitHub.
+    pub fn deed(text: &str, asked: Asked) -> Self {
+        let paragraphs = text.trim().lines().map(clean).collect();
+        Self {
+            after_no: Some(UNCHANGED),
+            ..Self::new(paragraphs, Answer::Deed(Box::new(asked)))
         }
     }
 

@@ -9,6 +9,7 @@ mod before;
 mod choices;
 mod commands;
 mod count;
+mod deeds;
 mod dialogs;
 mod engine;
 mod frame;
@@ -42,6 +43,7 @@ mod split_stories;
 mod subject;
 mod terminals;
 mod together;
+mod typed;
 mod way;
 
 pub(super) use choices::list::List;
@@ -69,6 +71,7 @@ use super::{Cmd, ScreenId};
 use crate::domain::{Action, ItemRef, Snapshot};
 use crate::protocol::{ToEngine, ToUi};
 use crate::story_draft::EditedText;
+use deeds::{Asked, OpenForm};
 use dialogs::{Dialog, Sent};
 use engine::Engine;
 use messages::Messages;
@@ -94,6 +97,9 @@ pub enum Effect {
     /// Let the user change this text in an editor of their own, and tell
     /// [`App::on_edited`] what became of it.
     Edit(Box<EditedText>),
+    /// The same for a text that is nowhere on disk. Tell
+    /// [`App::on_edited_text`].
+    EditText(String),
     /// Put this into the clipboard. The user wants it or has agreed.
     Copy(String),
     /// Keep this arrangement of panes for the next time, see
@@ -186,6 +192,10 @@ pub struct App {
     messages: Messages,
     /// Actions without a final outcome, by the ID they were sent with.
     sent: Vec<Sent>,
+    /// The same for what the user does on GitHub.
+    deeds: Vec<Asked>,
+    /// Forms that the user closed while an answer was on its way.
+    aside: Vec<OpenForm>,
     last_id: u64,
     /// The number of the last question about a story or something on GitHub.
     last_ask: u64,
@@ -255,6 +265,8 @@ impl App {
             dialogs: VecDeque::new(),
             messages: Messages::default(),
             sent: Vec::new(),
+            deeds: Vec::new(),
+            aside: Vec::new(),
             last_id: 0,
             last_ask: 0,
             elsewhere: 0,

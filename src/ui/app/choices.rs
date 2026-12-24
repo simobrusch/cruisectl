@@ -2,7 +2,7 @@
 //! or the values of some fields, one after another.
 
 pub(in crate::ui) mod list;
-mod page;
+pub(super) mod page;
 
 use std::collections::VecDeque;
 

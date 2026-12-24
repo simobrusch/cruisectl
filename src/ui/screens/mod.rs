@@ -7,6 +7,7 @@ mod agents;
 mod backlog;
 mod board;
 pub mod detail;
+pub mod failure;
 pub(super) mod help;
 mod list;
 mod log;

@@ -33,7 +33,7 @@ mod wait;
 pub(crate) use ai::note_hash;
 pub use ai::{AiAnswer, AiPart, EPIC};
 pub use draft::{Draft, Saved};
-pub use editing::{EditedText, EditorFile, EditorFiles, LeftText, LeftTexts};
+pub use editing::{EditedText, EditorFile, EditorFiles, LeftText, LeftTexts, LoneFile};
 pub use file::{TemplateFile, TemplateProblem};
 pub use finished::Finished;
 pub use hints::TextProblem;
