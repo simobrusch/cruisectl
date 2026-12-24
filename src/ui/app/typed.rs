@@ -49,7 +49,7 @@ impl TypedWord {
         if event.code == KeyCode::Esc && self.page.shown.was_drawn() {
             return Word::Cancelled;
         }
-        if !self.takes_answers(now) {
+        if !self.takes_answers(now) || self.page.on_scroll_key(event) {
             return Word::Open;
         }
         self.page
@@ -72,11 +72,17 @@ impl TypedWord {
 
     pub fn draw(&self, frame: &mut Frame, body: Rect, theme: Theme, now: Timestamp, hits: &Hits) {
         self.page.shown.note(now);
-        let hints = [
+        let mut hints = vec![
             Hint::new("Enter", "Go on", Target::key(KeyCode::Enter)),
             Hint::new("Esc", "Cancel", Target::key(KeyCode::Esc)),
         ];
+        if self.page.scrolls(body) {
+            hints.extend([
+                Hint::new("\u{2193}", "Read on", Target::key(KeyCode::Down)),
+                Hint::new("\u{2191}", "Back up", Target::key(KeyCode::Up)),
+            ]);
+        }
         let inside = self.page.draw(frame, body, theme, self.page.title, &hints);
-        self.page.place(hits, inside, &hints);
+        self.page.place(hits, body, inside, &hints);
     }
 }

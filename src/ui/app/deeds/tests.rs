@@ -347,3 +347,35 @@ fn a_look_that_failed_can_be_tried_again_at_once() {
     assert_eq!(ui.click("Try again"), sync);
     assert!(ui.asks_to_read(0).is_some());
 }
+
+/// The names in it can be long, and the end says what to type.
+#[test]
+fn a_long_question_leaves_room_for_the_word() {
+    let mut ui = Ui::sent("Go");
+    let names = (1..=60).map(|n| format!("place-number-{n}"));
+    let names = names.collect::<Vec<_>>().join(", ");
+    ui.answer(ActionOutcome::NeedsTyped {
+        question: format!("Go to {names}? Type them all."),
+        word: names,
+    });
+    ui.shows("> ");
+    ui.shows("Cancel");
+    ui.shows("Go to place-number-1,");
+    assert!(!ui.text().contains("them all."));
+
+    for _ in 0..60 {
+        ui.key(KeyCode::Down);
+    }
+    ui.shows("them all.");
+    ui.shows("Cancel");
+    ui.key(KeyCode::Up);
+    assert!(!ui.text().contains("them all."));
+    ui.click("Read on");
+    ui.shows("them all.");
+
+    ui.types("x");
+    assert_eq!(
+        ui.key(KeyCode::Enter),
+        sends(1, "Go", Consent::Typed("x".into()))
+    );
+}
