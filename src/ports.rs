@@ -27,7 +27,8 @@ pub use github::{
 use not_connected::NotConnected;
 pub use not_connected::not_connected;
 pub use post::{
-    CommentEdit, LostPost, NewComment, NewPost, NotPosted, OpenPost, OpenedComment, WorkEntry,
+    CommentEdit, LostPost, NewComment, NewPost, NotPosted, OpenPost, OpenedComment, Posted,
+    WorkEntry,
 };
 
 /// How long the caller waits for a change. An adapter has to be done before
@@ -296,7 +297,7 @@ pub trait Jira: Send + Sync {
     }
 
     /// Sends a comment, a change of one or logged time. Call this once for a mark.
-    async fn post(&self, _: &NewPost) -> Result<(), NotPosted> {
+    async fn post(&self, _: &NewPost) -> Result<Posted, NotPosted> {
         Err(cannot_post().into())
     }
 

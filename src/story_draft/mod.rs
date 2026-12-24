@@ -45,7 +45,7 @@ pub use file::{TemplateFile, TemplateProblem};
 pub use finished::Finished;
 pub use hints::TextProblem;
 pub use plan::CopyReason;
-pub use posts::{PostDraft, PostState, PostStore, SentPost};
+pub use posts::{PostDraft, PostState, PostStore, PostTry};
 pub use remove::Removal;
 pub use sections::Section;
 pub use stage::{DraftStage, SEARCH_DELAY};

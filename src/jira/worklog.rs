@@ -1,8 +1,11 @@
 //! Logs time.
 
+use std::time::Duration;
+
 use jiff::ZonedDateTime;
 use reqwest::Method;
 use serde_json::{Value, json};
+use tokio::time::timeout;
 
 use super::client::Client;
 use super::comment::mark;
@@ -11,10 +14,13 @@ use super::memory::Memory;
 use super::post_text::post_text;
 use super::writer::Writer;
 use crate::domain::WorkDay;
-use crate::ports::{NotPosted, PortError, WorkEntry};
+use crate::ports::{NotPosted, PortError, Posted, WorkEntry};
 
 const CONFIGURATION: &str = "/rest/api/3/configuration";
 pub(super) const TIME_IS_OFF: &str = "Time tracking is turned off in this Jira.";
+
+/// So long at most, a story waits for this.
+const PATIENCE: Duration = Duration::from_secs(1);
 
 /// How this site tracks time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,7 +31,7 @@ pub(super) enum Tracking {
 }
 
 impl Writer<'_> {
-    pub(super) async fn log_work(&self, entry: &WorkEntry) -> Result<(), NotPosted> {
+    pub(super) async fn log_work(&self, entry: &WorkEntry) -> Result<Posted, NotPosted> {
         let path = format!("{}/worklog", path(&entry.key)?);
         let prepared = async {
             let mut body = json!({
@@ -42,7 +48,8 @@ impl Writer<'_> {
         // As in Jira: the time comes off the remaining estimate.
         let query = [("adjustEstimate", "auto")];
         self.send_post(prepared, (Method::POST, &path, &query))
-            .await
+            .await?;
+        Ok(Posted::AsSaid)
     }
 }
 
@@ -51,9 +58,10 @@ pub(super) fn started(at: &ZonedDateTime) -> String {
     at.strftime("%Y-%m-%dT%H:%M:%S.%3f%z").to_string()
 }
 
-/// Asks Jira once for each login.
+/// For somebody who wants to log time. An administrator can turn it on at any
+/// time, so only a yes is remembered.
 pub(super) async fn tracking(client: &Client, memory: &Memory) -> Result<Tracking, PortError> {
-    if let Some(tracking) = memory.tracking() {
+    if let Some(tracking @ Tracking::On(_)) = memory.tracking() {
         return Ok(tracking);
     }
     let found: Value = client.get(CONFIGURATION, &[]).await?;
@@ -62,9 +70,22 @@ pub(super) async fn tracking(client: &Client, memory: &Memory) -> Result<Trackin
     Ok(tracking)
 }
 
+/// Whether time surely can't be logged. Whoever doesn't know it may try. A story
+/// hardly waits for this, and not every story asks.
+pub(super) async fn is_off(client: &Client, memory: &Memory) -> bool {
+    if memory.wants_tracking() {
+        match timeout(PATIENCE, tracking(client, memory)).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(why)) => tracing::warn!("could not ask whether time is tracked: {why}"),
+            Err(_) => tracing::warn!("Jira takes long to say whether time is tracked"),
+        }
+    }
+    memory.tracking() == Some(Tracking::Off)
+}
+
 fn tracking_of(found: &Value) -> Tracking {
     let hours = &found["timeTrackingConfiguration"];
-    if found["timeTrackingEnabled"] == false || !hours.is_object() {
+    if found["timeTrackingEnabled"] == false {
         return Tracking::Off;
     }
     let minutes = |hours: f64| {

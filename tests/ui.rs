@@ -48,6 +48,7 @@ mod ui {
     mod planning;
     mod posts;
     mod posts_care;
+    mod posts_guards;
     mod posts_mouse;
     mod posts_support;
     mod prompt;

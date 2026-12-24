@@ -3,8 +3,9 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use jiff::{Timestamp, ZonedDateTime};
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use tokio::sync::Mutex;
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::Account;
@@ -14,6 +15,9 @@ use crate::story_draft::{PostDraft, PostState};
 
 /// Nobody has more windows with old texts than that.
 const MOST_GONE: usize = 50;
+
+/// A request is over by then, so what Jira doesn't show now was never sent.
+const PROOF: SignedDuration = SignedDuration::from_secs(45);
 
 /// How the day and time of logged work are typed.
 pub(super) const DAY_AND_TIME: &str = "%Y-%m-%d %H:%M";
@@ -41,6 +45,10 @@ pub struct PostEntry {
     pub is_on_disk: bool,
     pub is_sending: bool,
     pub asked: Option<Asked>,
+    /// When the last try left, or when this engine heard of it.
+    pub sent_at: Instant,
+    /// Why Jira doesn't say what became of a try that should be there by now.
+    pub trouble: Option<String>,
     turn: Turn,
 }
 
@@ -53,6 +61,8 @@ impl PostEntry {
             is_on_disk: false,
             is_sending: false,
             asked: None,
+            sent_at: Instant::now(),
+            trouble: None,
             turn: Turn::default(),
         }
     }
@@ -70,11 +80,24 @@ impl PostEntry {
         self.turn.clone()
     }
 
+    /// Whether every try has arrived by now, if it ever does. The clock of the
+    /// day goes on while the computer sleeps, but somebody can turn it.
+    pub fn had_time(&self) -> bool {
+        let last = self.draft.tries.iter().map(|one| one.last).max();
+        let by_day = last.map(|last| Timestamp::now().duration_since(last));
+        let by_engine = SignedDuration::try_from(self.sent_at.elapsed());
+        let ages = [by_day, by_engine.ok()];
+        ages.into_iter().flatten().any(|age| age >= PROOF)
+    }
+
     fn stage(&self) -> PostStage {
         match &self.draft.state {
             _ if self.is_sending => PostStage::Sending,
             PostState::Writing => PostStage::Writing,
-            PostState::Sent => PostStage::Unclear,
+            PostState::Sent => match &self.trouble {
+                Some(why) => PostStage::Unknown(why.clone()),
+                None => PostStage::Unclear,
+            },
             PostState::Missing => PostStage::Missing,
             PostState::Refused(why) => PostStage::Refused(why.clone()),
         }
@@ -144,8 +167,10 @@ impl Posts {
     pub fn unclear(&self, account: Option<&Account>) -> Vec<(Uuid, Account)> {
         let is_open = |entry: &&PostEntry| {
             let is_mine = account.is_none_or(|account| entry.draft.account == *account);
-            let is_unclear = entry.draft.state == PostState::Sent;
-            is_mine && is_unclear && !entry.is_sending && !self.sought.contains(&entry.draft.id)
+            is_mine
+                && entry.draft.is_unclear()
+                && !entry.is_sending
+                && !self.sought.contains(&entry.draft.id)
         };
         let open = self.open.iter().filter(is_open);
         open.map(|entry| (entry.draft.id, entry.draft.account.clone()))
@@ -195,12 +220,14 @@ pub(super) fn new_draft(
         key: key.clone(),
         kind: kind.clone(),
         audience: open.form.audience.clone(),
+        knows_readers: true,
         opened: open.opened.clone(),
         input,
         version: Uuid::new_v4(),
         mark: Uuid::new_v4(),
         state: PostState::Writing,
-        sent: None,
+        tries: Vec::new(),
+        is_from_before: false,
         since: Timestamp::now(),
     }
 }

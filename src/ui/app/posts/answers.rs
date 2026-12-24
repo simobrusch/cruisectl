@@ -33,13 +33,12 @@ impl App {
             PostAnswer::NotSent { id, why } => self.on_unsent(ask, id, &why, is_awaited),
             PostAnswer::Done(text) => {
                 // An older try that Jira has is what the user wanted too.
-                if is_awaited {
-                    self.close_posting();
-                }
+                self.end_post(is_awaited, &what);
                 self.messages.inform(&text);
-                if let What::Send(key) = what {
-                    self.read_after_post(&key);
-                }
+            }
+            PostAnswer::Careful(text) => {
+                self.end_post(is_awaited, &what);
+                self.messages.fail(&text);
             }
             PostAnswer::Failed(why) => {
                 if is_awaited {
@@ -48,6 +47,16 @@ impl App {
                 self.messages.forget_news();
                 self.messages.fail(&why);
             }
+        }
+    }
+
+    /// Jira has it.
+    fn end_post(&mut self, is_awaited: bool, what: &What) {
+        if is_awaited {
+            self.close_posting();
+        }
+        if let What::Send(key) = what {
+            self.read_after_post(key);
         }
     }
 

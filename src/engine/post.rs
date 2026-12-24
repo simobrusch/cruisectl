@@ -29,6 +29,13 @@ const IS_SENT: &str = "This is on its way to Jira. Try again in a moment.";
 const STILL_UNCLEAR: &str = "Jira's answer got lost, and it's too early to say whether Jira has \
                              this. cruisectl goes on looking, and your text stays here.";
 const MISSING: &str = "Jira doesn't show this, so it probably wasn't sent. You can send it again.";
+const MAY_BE_THERE: &str = "Jira may have this already, so it was not thrown away. Open it again \
+                            to decide.";
+const ANSWERED_GONE: &str = "The comment that you answer was deleted in Jira. Yours can still go \
+                             out, for the same people.";
+const NO_READERS: &str = "The comment that you answer was deleted in Jira, and cruisectl doesn't \
+                          know who saw it. Your text stays here. Write a new comment with it.";
+const DELETED: &str = "This comment was deleted in Jira.";
 const CHANGED_ELSEWHERE: &str =
     "This was changed in another window meanwhile, so it was not thrown away.";
 
@@ -60,7 +67,11 @@ impl Engine {
             PostRequest::Open { id } => self.open_post(&account, id).await,
             PostRequest::Keep(typed) => Ok(self.keep_post(&account, &typed).await),
             PostRequest::Send { post, agreed } => Ok(self.send_post(&account, &post, agreed).await),
-            PostRequest::Drop { id, seen } => self.drop_post(&account, id, &seen).await,
+            PostRequest::Drop {
+                id,
+                seen,
+                is_warned,
+            } => self.drop_post(&account, id, (&seen, is_warned)).await,
         };
         result.unwrap_or_else(PostAnswer::Failed)
     }
@@ -79,6 +90,9 @@ impl Engine {
         }
         let open = self.read_post(account, key, kind).await;
         let open = open.map_err(|error| error.to_string())?;
+        if open.is_gone {
+            return Err(DELETED.into());
+        }
         let draft = new_draft(account, key, kind, &open);
         let page = page(&draft, open.form.clone());
         let mut entry = PostEntry::new(draft);
@@ -93,20 +107,20 @@ impl Engine {
         if self.lock().posts.is_sending(id) {
             return Err(IS_SENT.into());
         }
-        if let Some(done) = self.look_at_post(account, id).await {
-            return Ok(PostAnswer::Done(done));
+        let mut notes = Vec::new();
+        match self.look_at_post(account, id).await {
+            Some(found) if found.is_all => return Ok(found.into_answer()),
+            Some(found) => notes.push(found.text),
+            None => {}
         }
         let draft = self.lock().posts.draft(id, account).ok_or(GONE)?;
-        if draft.state == PostState::Sent {
-            return Err(STILL_UNCLEAR.into());
-        }
-        let mut notes = Vec::new();
+        notes.extend(self.doubt(account, &draft));
         match &draft.state {
             PostState::Refused(why) => notes.push(why.clone()),
             PostState::Missing => notes.push(MISSING.into()),
             PostState::Writing | PostState::Sent => {}
         }
-        let form = match self.read_post(account, &draft.key, &draft.kind).await {
+        let form = match self.reread_post(account, &draft).await {
             Ok(open) => self.with_news(account, id, open),
             Err(why) => {
                 notes.push(format!("cruisectl couldn't ask Jira about it: {why}"));
@@ -126,11 +140,30 @@ impl Engine {
         })))
     }
 
+    /// Why it can be read and thrown away, but not sent.
+    fn doubt(&self, account: &Account, draft: &PostDraft) -> Option<String> {
+        if !draft.is_unclear() {
+            return None;
+        }
+        let state = self.lock();
+        let trouble = state.posts.find(draft.id, account)?.trouble.as_ref();
+        Some(trouble.map_or_else(
+            || STILL_UNCLEAR.into(),
+            |why| {
+                format!(
+                    "cruisectl can't find out whether Jira has this. {why} Look at the story in \
+                     your browser. Your text stays here until you throw it away."
+                )
+            },
+        ))
+    }
+
     /// The user gets to see who reads it now. The comment stays as it was opened:
     /// only then is a change of somebody else noticed.
     fn with_news(&self, account: &Account, id: Uuid, open: OpenPost) -> PostForm {
         if let Some(entry) = self.lock().posts.find_mut(id, account) {
             entry.draft.audience.clone_from(&open.form.audience);
+            entry.draft.knows_readers = true;
             entry.form = Some(open.form.clone());
         }
         open.form
@@ -147,18 +180,45 @@ impl Engine {
             .await
     }
 
-    /// `seen` are the versions that the window knows. It has asked the user.
+    /// The same for a draft. If the comment that it answers is gone, only the
+    /// draft still knows for whom it is.
+    pub(super) async fn reread_post(
+        &self,
+        account: &Account,
+        draft: &PostDraft,
+    ) -> Result<OpenPost, String> {
+        let open = self.read_post(account, &draft.key, &draft.kind).await;
+        let open = open.map_err(|error| error.to_string())?;
+        if !open.is_gone {
+            return Ok(open);
+        }
+        if !draft.knows_readers {
+            return Err(NO_READERS.into());
+        }
+        let notes = [ANSWERED_GONE.into()].into_iter().chain(open.form.notes);
+        Ok(OpenPost {
+            form: PostForm {
+                audience: draft.audience.clone(),
+                notes: notes.collect(),
+                ..open.form
+            },
+            ..open
+        })
+    }
+
+    /// `seen` are the versions that the window knows. It has asked the user, and
+    /// has said that Jira may have it if `is_warned`.
     async fn drop_post(
         &self,
         account: &Account,
         id: Uuid,
-        seen: &[Uuid],
+        (seen, is_warned): (&[Uuid], bool),
     ) -> Result<PostAnswer, String> {
         let turn = self.lock().posts.turn(id, account).ok_or(GONE)?;
         let _turn = turn.lock_owned().await;
         let draft = self.lock().posts.draft(id, account).ok_or(GONE)?;
-        if draft.state == PostState::Sent {
-            return Err(IS_SENT.into());
+        if !draft.tries.is_empty() && !is_warned {
+            return Err(MAY_BE_THERE.into());
         }
         if !seen.contains(&draft.version) {
             return Err(CHANGED_ELSEWHERE.into());
@@ -194,6 +254,7 @@ fn page(draft: &PostDraft, form: PostForm) -> PostPage {
         form,
         input: draft.input.clone(),
         is_kept: false,
+        may_be_there: draft.may_be_there(),
         found: None,
     }
 }

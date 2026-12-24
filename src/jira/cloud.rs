@@ -24,7 +24,7 @@ use crate::domain::{
     Status, StoryChange, StoryDetails, StoryForm, StoryKey,
 };
 use crate::ports::{
-    Ask, Fetched, Jira, JiraData, LostPost, NewPost, NotPosted, OpenPost, Part, PortError,
+    Ask, Fetched, Jira, JiraData, LostPost, NewPost, NotPosted, OpenPost, Part, PortError, Posted,
     RankMove, Refusal, SprintMove, StatusMove, Unplanned,
 };
 
@@ -198,7 +198,7 @@ impl Jira for JiraCloud {
         post::open(&self.client, &self.memory, &self.me.id, (key, kind)).await
     }
 
-    async fn post(&self, post: &NewPost) -> Result<(), NotPosted> {
+    async fn post(&self, post: &NewPost) -> Result<Posted, NotPosted> {
         self.writer(Limit::start()).post(post).await
     }
 

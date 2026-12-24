@@ -7,7 +7,7 @@ use uuid::Uuid;
 use super::data;
 use crate::domain::{PostForm, PostKind, RichComment, StoryDetails, StoryKey, WorkDay};
 use crate::jira::{adf, opened, post_text};
-use crate::ports::{LostPost, NewPost, NotPosted, OpenPost, PortError};
+use crate::ports::{LostPost, NewPost, NotPosted, OpenPost, PortError, Posted};
 
 /// Whose first answer gets lost, although the comment arrives.
 const LOSES_AN_ANSWER: &str = "PAY-148";
@@ -74,10 +74,11 @@ impl Posts {
                 notes: Vec::new(),
             },
             opened: edited.transpose().map_err(refused)?,
+            is_gone: false,
         })
     }
 
-    pub fn post(&mut self, story: &StoryDetails, post: &NewPost) -> Result<(), NotPosted> {
+    pub fn post(&mut self, story: &StoryDetails, post: &NewPost) -> Result<Posted, NotPosted> {
         let refused = PortError::Refused;
         let (mark, body, old) = match post {
             NewPost::Time(entry) => {
@@ -85,7 +86,7 @@ impl Posts {
                     post_text(&entry.text, &entry.people, None).map_err(refused)?;
                 }
                 self.marks.push(entry.mark);
-                return Ok(());
+                return Ok(Posted::AsSaid);
             }
             NewPost::Comment(new) => {
                 let text = post_text(&new.text, &new.people, None).map_err(refused)?;
@@ -121,7 +122,7 @@ impl Posts {
             let why = "The demo lost this answer on purpose.";
             return Err(PortError::NoAnswer(why.into()).into());
         }
-        Ok(())
+        Ok(Posted::AsSaid)
     }
 
     pub fn has(&self, lost: &LostPost) -> bool {

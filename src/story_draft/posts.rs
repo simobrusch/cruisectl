@@ -31,16 +31,23 @@ pub struct PostDraft {
     pub kind: PostKind,
     /// Who will see it, as the user was told.
     pub audience: Option<Audience>,
+    /// Whether `audience` came from Jira, so that a `None` means everybody.
+    pub knows_readers: bool,
     /// The comment as it was in Jira when the user began to edit it.
     pub opened: Option<OpenedComment>,
     pub input: PostInput,
     /// Names what was typed, so that a window with an older text is noticed.
     pub version: Uuid,
-    /// Goes with it to Jira, to find it there after a lost answer.
+    /// Goes with it to Jira, to find it there after a lost answer. Other words
+    /// get another one, so that a mark always stands for the same words.
     pub mark: Uuid,
     pub state: PostState,
-    /// The last try whose answer got lost. It stays until Jira surely has it.
-    pub sent: Option<SentPost>,
+    /// Those whose answers got lost, the oldest first. Each stays until Jira
+    /// surely has it.
+    pub tries: Vec<PostTry>,
+    /// Whether it may have been sent although no try is known: the engine that
+    /// would know it ended.
+    pub is_from_before: bool,
     pub since: Timestamp,
 }
 
@@ -57,14 +64,30 @@ pub enum PostState {
     Refused(String),
 }
 
+impl PostDraft {
+    /// Whether nobody can say yet that a try didn't arrive. Until then, nothing
+    /// else is sent.
+    pub fn is_unclear(&self) -> bool {
+        self.tries.iter().any(|one| !one.is_missing)
+    }
+
+    pub fn may_be_there(&self) -> bool {
+        self.is_from_before || !self.tries.is_empty()
+    }
+}
+
+/// The same words, sent once or several times.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SentPost {
+pub struct PostTry {
+    pub mark: Uuid,
     pub input: PostInput,
-    /// When the first of these tries was sent, for the search.
+    /// When it was sent first, for the search.
     pub first: Timestamp,
     pub last: Timestamp,
     /// When the logged work began.
     pub started: Option<Timestamp>,
+    /// Whether Jira didn't show it although it should have been there.
+    pub is_missing: bool,
 }
 
 #[derive(Serialize, Deserialize)]

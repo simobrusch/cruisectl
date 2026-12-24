@@ -9,7 +9,7 @@ use serde_json::Value;
 use tokio::time::{Instant, timeout_at};
 
 use super::client::Client;
-use super::comment::audience;
+use super::comment::shown_audience;
 use super::details::blocks;
 use super::wire::{list, number, text};
 use crate::domain::{Person, RichComment};
@@ -173,6 +173,6 @@ pub(super) fn rich_comment(comment: &Value) -> RichComment {
             .or_else(|| time("updated"))
             .unwrap_or(Timestamp::UNIX_EPOCH),
         text: blocks(&comment["body"]),
-        audience: audience(comment),
+        audience: shown_audience(comment),
     }
 }

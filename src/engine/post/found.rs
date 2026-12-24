@@ -37,8 +37,8 @@ impl Engine {
         }
         if !problems.is_empty() {
             self.change(|state| {
-                state.trouble.clear(Source::Posts);
-                state.trouble.add(Source::Posts, problems);
+                state.trouble.clear(Source::PostEditor);
+                state.trouble.add(Source::PostEditor, problems);
             });
         }
     }
@@ -72,12 +72,14 @@ impl Engine {
                     key: left.about.key.clone(),
                     kind: left.about.kind.clone(),
                     audience: None,
+                    knows_readers: false,
                     opened: None,
                     input,
                     version: Uuid::new_v4(),
                     mark: Uuid::new_v4(),
                     state: PostState::Writing,
-                    sent: None,
+                    tries: Vec::new(),
+                    is_from_before: false,
                     since: jiff::Timestamp::now(),
                 };
                 let mut entry = PostEntry::kept(draft.clone());

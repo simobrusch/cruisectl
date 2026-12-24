@@ -26,12 +26,14 @@ const _: fn(PostRequest, PostAnswer, PostStage, PostKind) = |request, answer, st
         | PostAnswer::Ask { .. }
         | PostAnswer::NotSent { .. }
         | PostAnswer::Done(_)
+        | PostAnswer::Careful(_)
         | PostAnswer::Failed(_) => {}
     }
     match stage {
         PostStage::Writing
         | PostStage::Sending
         | PostStage::Unclear
+        | PostStage::Unknown(_)
         | PostStage::Missing
         | PostStage::Refused(_) => {}
     }
@@ -78,6 +80,7 @@ pub fn unsent() -> Vec<UnsentPost> {
         PostStage::Writing,
         PostStage::Sending,
         PostStage::Unclear,
+        PostStage::Unknown("Busy.".into()),
         PostStage::Missing,
         PostStage::Refused("No.".into()),
     ];
@@ -105,6 +108,7 @@ pub fn to_engine() -> Vec<ToEngine> {
         PostRequest::Drop {
             id: ID,
             seen: vec![Uuid::from_u128(2)],
+            is_warned: true,
         },
     ];
     let all = starts.into_iter().chain(others);
@@ -123,6 +127,7 @@ pub fn to_ui() -> Vec<ToUi> {
         kind: PostKind::Time,
         version: Uuid::from_u128(2),
         is_kept: true,
+        may_be_there: true,
         form: PostForm {
             audience: Some(audience()),
             people: vec![alex()],
@@ -156,6 +161,7 @@ pub fn to_ui() -> Vec<ToUi> {
             why: "No.".into(),
         },
         PostAnswer::Done("Sent.".into()),
+        PostAnswer::Careful("Look at it.".into()),
         PostAnswer::Failed("No.".into()),
     ];
     answers.map(|answer| ToUi::Post { ask: 1, answer }).into()

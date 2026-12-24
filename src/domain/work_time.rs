@@ -18,11 +18,18 @@ pub fn work_minutes(text: &str, day: Option<WorkDay>) -> Result<u32, String> {
     while !rest.is_empty() {
         let end = rest.find(|c: char| !c.is_ascii_digit() && !".,".contains(c));
         let (number, after) = rest.split_at(end.unwrap_or(rest.len()));
-        let number: f64 = number.replace(',', ".").parse().map_err(|_| odd(&text))?;
+        let value: f64 = number.replace(',', ".").parse().map_err(|_| odd(&text))?;
+        // A thousand in one country, and one in another.
+        let behind = number.split_once(['.', ',']);
+        if behind.is_some_and(|(_, digits)| digits.len() >= 3) {
+            return Err(format!(
+                "\"{number}\" can mean two things. Write it without a comma or point, such as 90m."
+            ));
+        }
         let after = after.trim_start();
         let end = after.find(|c: char| !c.is_alphabetic());
         let (unit, next) = after.split_at(end.unwrap_or(after.len()));
-        minutes += number * f64::from(length(unit, day).ok_or_else(|| odd(&text))??);
+        minutes += value * f64::from(length(unit, day).ok_or_else(|| odd(&text))??);
         rest = next.trim_start();
     }
     whole(minutes, day)
@@ -109,6 +116,9 @@ mod tests {
             ("-1h", "is no time"),
             ("1.2.3h", "is no time"),
             ("2 moons", "is no time"),
+            ("1,000m", "can mean two things"),
+            ("1.000h", "can mean two things"),
+            ("1h 1.500m", "can mean two things"),
             ("0m", "no less than a minute"),
             ("0.01h", "whole minutes"),
             ("9999w", "more than a year"),

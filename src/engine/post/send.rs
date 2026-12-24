@@ -1,16 +1,17 @@
 //! The way to Jira: save, check, ask, send.
 
 use jiff::Timestamp;
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::check::{Ready, Why, question, ready};
 use super::desk::Asked;
 use super::{Account, Engine, GONE, STILL_UNCLEAR};
-use crate::domain::{PostAnswer, PostForm, PostKind, TypedPost};
+use crate::domain::{PostAnswer, PostForm, PostKind, TypedPost, readers};
 use crate::engine::failure::Failure;
 use crate::engine::text::{ACCOUNT_CHANGED, OFFLINE, STOPPING, not_logged, one_line};
-use crate::ports::{NewPost, NotPosted, OpenedComment, PortError};
-use crate::story_draft::{PostDraft, PostState, SentPost};
+use crate::ports::{NewPost, NotPosted, OpenedComment, PortError, Posted};
+use crate::story_draft::{PostDraft, PostState, PostTry};
 
 const ASKED: &str = "Not sent: you have to decide something first.";
 const LOST: &str = "Jira's answer got lost, so it's unclear whether it has this. cruisectl looks \
@@ -48,11 +49,11 @@ impl Engine {
             return Err(why.into());
         }
         // The answer to an earlier try got lost: look first.
-        if let Some(done) = self.settle_post(account, id).await? {
-            return Ok(PostAnswer::Done(done));
+        if let Some(found) = self.settle_post(account, id).await? {
+            return Ok(found.into_answer());
         }
         let draft = self.lock().posts.draft(id, account).ok_or(GONE)?;
-        if draft.state == PostState::Sent {
+        if draft.is_unclear() {
             return Err(STILL_UNCLEAR.into());
         }
         let (form, base) = self.form_of_post(account, &draft).await?;
@@ -95,14 +96,9 @@ impl Engine {
         if let Some(form) = known.filter(|_| is_whole) {
             return Ok((form, None));
         }
-        let open = self.read_post(account, &draft.key, &draft.kind).await;
-        let open = open.map_err(|error| error.to_string())?;
+        let open = self.reread_post(account, draft).await?;
         let base = open.opened.clone().filter(|_| !is_whole);
-        if let Some(entry) = self.lock().posts.find_mut(draft.id, account) {
-            entry.draft.audience.clone_from(&open.form.audience);
-            entry.form = Some(open.form.clone());
-        }
-        Ok((open.form, base))
+        Ok((self.with_news(account, draft.id, open), base))
     }
 
     fn ask_to_replace(
@@ -155,18 +151,7 @@ impl Engine {
         ready: Ready,
     ) -> PostAnswer {
         let id = draft.id;
-        let now = Timestamp::now();
-        let sent = SentPost {
-            input: draft.input.clone(),
-            first: draft.sent.as_ref().map_or(now, |sent| sent.first),
-            last: now,
-            started: ready.started(),
-        };
-        let on_its_way = PostDraft {
-            state: PostState::Sent,
-            sent: Some(sent),
-            ..draft.clone()
-        };
+        let on_its_way = with_try(draft, ready.started());
         if let Err(why) = self.save_post(&on_its_way).await {
             return PostAnswer::NotSent { id, why };
         }
@@ -175,6 +160,7 @@ impl Engine {
             if let Some(entry) = state.posts.find_mut(id, account) {
                 entry.draft = on_its_way;
                 (entry.is_sending, entry.is_on_disk) = (true, true);
+                (entry.sent_at, entry.trouble) = (Instant::now(), None);
             }
             let log = state.next_id();
             state.log_start(log, &ready.label);
@@ -183,7 +169,9 @@ impl Engine {
         };
         let result = self.send_noted_post(account, log, &ready.post).await;
         let end = match &result {
-            Ok(()) => "ok".into(),
+            Ok(Posted::AsSaid) => "ok".into(),
+            Ok(Posted::OtherReaders(_)) => "ok, but others see it now".into(),
+            Ok(Posted::UnknownReaders) => "ok, but it's unclear who sees it".into(),
             Err(NotPosted::Audience(_) | NotPosted::Changed(_)) => ASKED.into(),
             Err(NotPosted::Error(PortError::NoAnswer(_) | PortError::Other(_))) => {
                 "Jira's answer got lost".into()
@@ -206,7 +194,7 @@ impl Engine {
         account: &Account,
         log: u64,
         post: &NewPost,
-    ) -> Result<(), NotPosted> {
+    ) -> Result<Posted, NotPosted> {
         match self.note(log).await {
             Ok(()) => {}
             Err(Failure::NotLogged(why)) => {
@@ -229,13 +217,13 @@ impl Engine {
         draft: &PostDraft,
         form: &PostForm,
         ready: &Ready,
-        result: Result<(), NotPosted>,
+        result: Result<Posted, NotPosted>,
     ) -> PostAnswer {
         let id = draft.id;
         let error = match result {
-            Ok(()) => {
+            Ok(posted) => {
                 self.finish_post(id).await;
-                return PostAnswer::Done(ready.label.done.clone());
+                return posted_answer(&ready.label.done, draft, &posted);
             }
             Err(NotPosted::Error(PortError::NoAnswer(_) | PortError::Other(_))) => {
                 self.seek_post(id, account.clone());
@@ -247,7 +235,7 @@ impl Engine {
             NotPosted::Error(error) => PostState::Refused(error.to_string()),
             _ => draft.state.clone(),
         };
-        // An earlier try can still be lost, so `sent` is as before.
+        // An earlier try can still be lost, so `tries` are as before.
         let back = PostDraft {
             state: back,
             ..draft.clone()
@@ -297,6 +285,45 @@ impl Engine {
             self.change(|state| state.posts.remove(id));
         }
     }
+}
+
+/// The draft as it is on its way. The same words again are the same try.
+fn with_try(draft: &PostDraft, started: Option<Timestamp>) -> PostDraft {
+    let now = Timestamp::now();
+    let (same, others): (Vec<_>, Vec<_>) = draft
+        .tries
+        .iter()
+        .cloned()
+        .partition(|one| one.mark == draft.mark);
+    let this = PostTry {
+        mark: draft.mark,
+        input: draft.input.clone(),
+        first: same.first().map_or(now, |one| one.first),
+        last: now,
+        started,
+        is_missing: false,
+    };
+    PostDraft {
+        state: PostState::Sent,
+        tries: others.into_iter().chain([this]).collect(),
+        ..draft.clone()
+    }
+}
+
+/// Jira has it. Who sees it matters more than that it worked.
+fn posted_answer(done: &str, draft: &PostDraft, posted: &Posted) -> PostAnswer {
+    let before = readers(draft.audience.as_ref());
+    let why = match posted {
+        Posted::AsSaid => return PostAnswer::Done(done.into()),
+        Posted::OtherReaders(now) => format!(
+            "But who sees it is different now. Before: {before}. Now: {}.",
+            readers(now.as_ref())
+        ),
+        Posted::UnknownReaders => {
+            format!("But Jira doesn't say who sees it now. Before: {before}.")
+        }
+    };
+    PostAnswer::Careful(format!("{done} {why} Look at it in your browser."))
 }
 
 impl crate::engine::state::State {

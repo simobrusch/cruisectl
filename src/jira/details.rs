@@ -3,11 +3,11 @@
 use serde_json::Value;
 
 use super::client::Client;
-use super::comment::{SERVICE, is_service};
+use super::comment::closed;
 use super::memory::Memory;
 use super::stories::key;
 use super::wire::{number, text};
-use super::worklog::{TIME_IS_OFF, Tracking, tracking};
+use super::worklog::{TIME_IS_OFF, is_off};
 use super::{adf, thread, wire};
 use crate::domain::{Attachment, Block, Closed, Linked, StoryDetails, StoryKey};
 use crate::ports::PortError;
@@ -28,11 +28,9 @@ pub(super) async fn read(
     let query = [("fields", FIELDS)];
     let story = client.read_as(&path, &query, move |issue| story_of(&issue, &story, asked));
     let story = async { story.await.map_err(PortError::from) };
-    let time = async { Ok(tracking(client, memory).await) };
+    let time = async { Ok(is_off(client, memory).await) };
     let thread = thread::read(client, &thread, known);
-    let (story, thread, time) = tokio::try_join!(story, thread, time)?;
-    // Whoever doesn't know it may try.
-    let is_off = matches!(time, Ok(Tracking::Off));
+    let (story, thread, is_off) = tokio::try_join!(story, thread, time)?;
     Ok(StoryDetails {
         closed: Closed {
             time: is_off.then(|| TIME_IS_OFF.into()),
@@ -68,7 +66,7 @@ fn story_of(issue: &Value, pages: &str, asked: StoryKey) -> Result<StoryDetails,
         attachments: each(&fields["attachment"], |file| Some(attachment(file))),
         url: format!("{pages}{key}"),
         closed: Closed {
-            comments: is_service(&fields["project"]).then(|| SERVICE.into()),
+            comments: closed(&fields["project"]).map(String::from),
             time: None,
         },
         key,

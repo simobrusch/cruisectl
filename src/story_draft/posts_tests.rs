@@ -27,6 +27,7 @@ fn post(number: u128, text: &str) -> PostDraft {
         key: key(),
         kind: PostKind::Reply("7".into()),
         audience: Some(audience()),
+        knows_readers: true,
         opened: Some(OpenedComment {
             text: "Before".into(),
             body: serde_json::json!({"type": "doc"}),
@@ -38,12 +39,15 @@ fn post(number: u128, text: &str) -> PostDraft {
         version: Uuid::from_u128(8),
         mark: Uuid::from_u128(9),
         state: PostState::Refused("No.".into()),
-        sent: Some(SentPost {
+        is_from_before: false,
+        tries: vec![PostTry {
+            mark: Uuid::from_u128(9),
+            is_missing: true,
             input: PostInput::default(),
             first: Timestamp::UNIX_EPOCH,
             last: Timestamp::UNIX_EPOCH,
             started: Some(Timestamp::UNIX_EPOCH),
-        }),
+        }],
         since: Timestamp::from_second(i64::try_from(number).expect("small")).expect("a time"),
     }
 }

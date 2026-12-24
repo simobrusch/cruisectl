@@ -19,7 +19,7 @@ use crate::domain::{
 use crate::ports::{
     Agents, Ask, DemoAgent, Fetched, Found, GitHub, GitHubAsk, GitHubData, GitHubFetched,
     GitHubHands, Jira, JiraData, LostPost, Moving, NewPost, NotPosted, OpenPost, Place, PortError,
-    Ports, RankMove, Refusal, SprintMove, StatusMove, Unplanned,
+    Ports, Posted, RankMove, Refusal, SprintMove, StatusMove, Unplanned,
 };
 
 /// The story that the demo never lets into the last column, to show a refusal.
@@ -121,7 +121,7 @@ impl Jira for Demo {
         posts.open(&self.story(key, &posts)?, kind)
     }
 
-    async fn post(&self, post: &NewPost) -> Result<(), NotPosted> {
+    async fn post(&self, post: &NewPost) -> Result<Posted, NotPosted> {
         let mut posts = self.posts();
         let story = self.story(post.key(), &posts)?;
         posts.post(&story, post)

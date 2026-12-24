@@ -1,8 +1,11 @@
 //! Comments and logged time, from the first letter until Jira has them.
 
+mod doubt;
 mod found;
+mod guards;
 mod refused;
 mod support;
+mod tries;
 mod windows;
 
 use super::fake::Reply;

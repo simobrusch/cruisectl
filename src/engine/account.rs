@@ -19,7 +19,7 @@ use crate::domain::{
 use crate::jira::{JiraCloud, Limit, Memory, Web, Writer, connect_over, secret_forms};
 use crate::ports::{
     AccountNow, Ask, Current, Fetched, Jira, LostPost, NewPost, NotPosted, OpenPost, PortError,
-    RankMove, Refusal, SprintMove, StatusMove, Unplanned,
+    Posted, RankMove, Refusal, SprintMove, StatusMove, Unplanned,
 };
 use crate::secrets::jira::{JiraToken, token_for};
 use crate::secrets::{Reading, Secret, SecretStore, or_variable};
@@ -349,7 +349,7 @@ impl Jira for Login {
             .await
     }
 
-    async fn post(&self, post: &NewPost) -> Result<(), NotPosted> {
+    async fn post(&self, post: &NewPost) -> Result<Posted, NotPosted> {
         let sent = self.change(async |jira| match jira.post(post).await {
             Err(NotPosted::Error(error)) => Err(error),
             sent => Ok(sent),
@@ -417,7 +417,7 @@ impl Jira for Account {
         self.login_now().open_post(key, kind).await
     }
 
-    async fn post(&self, post: &NewPost) -> Result<(), NotPosted> {
+    async fn post(&self, post: &NewPost) -> Result<Posted, NotPosted> {
         self.login_now().post(post).await
     }
 

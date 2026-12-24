@@ -2,7 +2,7 @@
 
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
-use jiff::{Timestamp, ZonedDateTime};
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
 use super::desk::{Asked, DAY_AND_TIME};
@@ -14,7 +14,14 @@ use crate::ports::{CommentEdit, NewComment, NewPost, OpenedComment, WorkEntry};
 use crate::story_draft::PostDraft;
 
 const EMPTY: &str = "There is nothing to send yet. Write something first.";
+const TRIED: &str = "An earlier try didn't show up in Jira. If it still does, this is there twice.";
+const FROM_BEFORE: &str = "The engine started anew since you opened this. If you have sent it \
+                           already, this is there twice.";
 const NOTHING_NEW: &str = "Nothing was changed, so nothing was sent.";
+
+/// Nobody logs work of another age. A typing mistake such as 0026 does.
+const PAST: SignedDuration = SignedDuration::from_hours(50 * 365 * 24);
+const FUTURE: SignedDuration = SignedDuration::from_hours(366 * 24);
 
 /// Something that Jira would take, as far as is known.
 pub(super) struct Ready {
@@ -93,7 +100,14 @@ fn begun(typed: &str) -> Result<ZonedDateTime, String> {
         )
     };
     let at = DateTime::strptime(DAY_AND_TIME, typed.trim()).map_err(|_| odd())?;
-    at.to_zoned_datetime(TimeZone::system()).map_err(|_| odd())
+    let at = at.to_zoned_datetime(TimeZone::system());
+    let at = at.map_err(|_| odd())?;
+    let ahead = at.timestamp().duration_since(Timestamp::now());
+    if ahead > FUTURE || ahead < -PAST {
+        let typed = typed.trim();
+        return Err(format!("{typed} is very far away. Check the year."));
+    }
+    Ok(at)
 }
 
 /// The log is kept, so it has none of the words.
@@ -149,15 +163,19 @@ pub(super) fn question(draft: &PostDraft, form: &PostForm, ready: &Ready, why: &
         NewPost::Comment(_) => format!("Send this comment to {key}?"),
     };
     let mut lines = Vec::new();
-    if draft.sent.is_some() {
-        lines.push(
-            "An earlier try didn't show up in Jira. If it still does, this is there twice.".into(),
-        );
+    if !draft.tries.is_empty() {
+        lines.push(TRIED.into());
+    } else if draft.is_from_before && !matches!(draft.kind, PostKind::Edit(_)) {
+        lines.push(FROM_BEFORE.into());
     }
     if let Some(now) = &why.changed {
         lines.push(both(&now.text, &draft.input.text));
     }
     lines.push(first);
+    let begins = ready.started();
+    if begins.is_some_and(|begins| begins > Timestamp::now()) {
+        lines.push("This is in the future.".into());
+    }
     if why.has_other_readers {
         lines.push("Who sees it is different now.".into());
     }

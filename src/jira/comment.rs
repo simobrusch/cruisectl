@@ -11,20 +11,24 @@ use super::post_text::{opened, post_text};
 use super::wire::text;
 use super::writer::Writer;
 use crate::domain::{Audience, AudienceKind, StoryKey};
-use crate::ports::{CHANGE_LIMIT, CommentEdit, NewComment, NewPost, NotPosted, PortError};
+use crate::ports::{CHANGE_LIMIT, CommentEdit, NewComment, NewPost, NotPosted, PortError, Posted};
 
 const DESK: &str = "service_desk";
 pub(super) const SERVICE: &str = "This is a story of a service project, where customers would see \
                                   the comment. Write it in your browser, where you can choose \
                                   who sees it.";
+const UNKNOWN_PROJECT: &str = "Jira doesn't say what kind of project this is, so it's unclear \
+                               whether customers would see the comment. Write it in your browser.";
+const UNKNOWN_READERS: &str = "cruisectl can't read who sees this comment, so it can't be answered \
+                               or changed here. Do it in your browser.";
 const NOT_YOURS: &str = "You can only edit your own comments.";
-const GONE: &str = "This comment was deleted in Jira.";
+pub(super) const GONE: &str = "This comment was deleted in Jira.";
 
 /// What has to be so for a change that is ready to go.
 type Ready = Result<Value, NotPosted>;
 
 impl Writer<'_> {
-    pub async fn post(&self, post: &NewPost) -> Result<(), NotPosted> {
+    pub async fn post(&self, post: &NewPost) -> Result<Posted, NotPosted> {
         match post {
             NewPost::Comment(new) => self.comment(new).await,
             NewPost::Edit(edit) => self.edit_comment(edit).await,
@@ -34,7 +38,7 @@ impl Writer<'_> {
 
     /// Adds the comment. The limits of the one that it answers are read again:
     /// the user has to know who will see this.
-    pub(super) async fn comment(&self, new: &NewComment) -> Result<(), NotPosted> {
+    pub(super) async fn comment(&self, new: &NewComment) -> Result<Posted, NotPosted> {
         let path = format!("{}/comment", path(&new.key)?);
         let prepared = async {
             must_be_open(self.client, &new.key).await?;
@@ -43,10 +47,11 @@ impl Writer<'_> {
                 None => None,
             };
             // Without the other one, the limits that the user saw stay.
-            if let Some(answered) = answered
-                && audience(&answered) != new.audience
-            {
-                return Ok(Err(NotPosted::Audience(audience(&answered))));
+            if let Some(answered) = answered {
+                let now = audience(&answered)?;
+                if now != new.audience {
+                    return Ok(Err(NotPosted::Audience(now)));
+                }
             }
             let text = post_text(&new.text, &new.people, None).map_err(PortError::Refused)?;
             let mut body = json!({"body": text.body, "properties": [mark(new.mark)]});
@@ -55,11 +60,12 @@ impl Writer<'_> {
             }
             Ok(Ok(body))
         };
-        self.send_post(prepared, (Method::POST, &path, &[])).await
+        self.send_post(prepared, (Method::POST, &path, &[])).await?;
+        Ok(Posted::AsSaid)
     }
 
     /// Changes the comment, if it is still as the user opened it.
-    pub(super) async fn edit_comment(&self, edit: &CommentEdit) -> Result<(), NotPosted> {
+    pub(super) async fn edit_comment(&self, edit: &CommentEdit) -> Result<Posted, NotPosted> {
         let path = format!("{}/comment/{}", path(&edit.key)?, digits(&edit.comment)?);
         let prepared = async {
             must_be_open(self.client, &edit.key).await?;
@@ -70,25 +76,34 @@ impl Writer<'_> {
                 let now = opened(&now["body"]).map_err(PortError::Refused)?;
                 return Ok(Err(NotPosted::Changed(now)));
             }
-            if audience(&now) != edit.audience {
-                return Ok(Err(NotPosted::Audience(audience(&now))));
+            let readers = audience(&now)?;
+            if readers != edit.audience {
+                return Ok(Err(NotPosted::Audience(readers)));
             }
             let text = post_text(&edit.text, &edit.people, Some(&edit.opened));
             let text = text.map_err(PortError::Refused)?;
-            // Without `visibility`, who sees it stays as it is.
+            // Jira may refuse a change of `visibility`, so it isn't sent. Whether
+            // it stays then is only known from the answer.
             Ok(Ok(
                 json!({"body": text.body, "properties": [mark(edit.mark)]}),
             ))
         };
-        self.send_post(prepared, (Method::PUT, &path, &[])).await
+        let request = (Method::PUT, path.as_str(), [].as_slice());
+        let changed = self.send_post(prepared, request).await?;
+        Ok(match changed.as_ref().map(audience) {
+            Some(Ok(readers)) if readers == edit.audience => Posted::AsSaid,
+            Some(Ok(readers)) => Posted::OtherReaders(readers),
+            Some(Err(_)) | None => Posted::UnknownReaders,
+        })
     }
 
     /// Sends it once, unless the preparation says that something is different now.
+    /// Returns what Jira has made of it.
     pub(super) async fn send_post(
         &self,
         prepared: impl Future<Output = Result<Ready, PortError>>,
         request: (Method, &str, &[(&str, &str)]),
-    ) -> Result<(), NotPosted> {
+    ) -> Result<Option<Value>, NotPosted> {
         let start = self.now();
         let body = self.limit.prepare(prepared).await??;
         let turn = self.client.turn(self.limit).await?;
@@ -99,8 +114,7 @@ impl Writer<'_> {
             return Err(PortError::NotSent(text.into()).into());
         }
         let sent = self.client.change(turn, request, &body, self.limit).await;
-        sent.map_err(|failure| failure.error)?;
-        Ok(())
+        Ok(sent.map_err(|failure| failure.error)?.body)
     }
 }
 
@@ -134,8 +148,8 @@ pub(super) fn must_be_own(comment: &Value, me: &str) -> Result<(), PortError> {
 /// comment from here to customers.
 pub(super) async fn must_be_open(client: &Client, key: &StoryKey) -> Result<String, PortError> {
     let project = project(client, key).await?;
-    if is_service(&project) {
-        return Err(PortError::Refused(SERVICE.into()));
+    if let Some(why) = closed(&project) {
+        return Err(PortError::Refused(why.into()));
     }
     Ok(text(&project["key"]).unwrap_or_default())
 }
@@ -146,20 +160,45 @@ pub(super) async fn project(client: &Client, key: &StoryKey) -> Result<Value, Po
     Ok(story["fields"]["project"].take())
 }
 
-pub(super) fn is_service(project: &Value) -> bool {
-    project["projectTypeKey"] == DESK
+/// Why nobody writes comments from here in this project.
+pub(super) fn closed(project: &Value) -> Option<&'static str> {
+    match project["projectTypeKey"].as_str() {
+        Some(DESK) => Some(SERVICE),
+        Some(_) => None,
+        None => Some(UNKNOWN_PROJECT),
+    }
 }
 
-pub(super) fn audience(comment: &Value) -> Option<Audience> {
+/// Who sees it, `None` for everybody. An error if Jira names limits that can't be
+/// read: those are never everybody.
+pub(super) fn audience(comment: &Value) -> Result<Option<Audience>, PortError> {
     let given = &comment["visibility"];
-    let id = text(&given["identifier"]);
-    let name = text(&given["value"]).or_else(|| id.clone())?;
-    let kind = if given["type"] == "group" {
-        AudienceKind::Group
-    } else {
-        AudienceKind::Role
+    if given.is_null() {
+        return Ok(None);
+    }
+    let kind = match given["type"].as_str() {
+        Some("group") => Some(AudienceKind::Group),
+        Some("role") => Some(AudienceKind::Role),
+        _ => None,
     };
-    Some(Audience { kind, id, name })
+    let id = text(&given["identifier"]);
+    let name = text(&given["value"]).or_else(|| id.clone());
+    let found = kind.zip(name);
+    let found = found.map(|(kind, name)| Audience { kind, id, name });
+    found
+        .map(Some)
+        .ok_or_else(|| PortError::Refused(UNKNOWN_READERS.into()))
+}
+
+/// The same to show it.
+pub(super) fn shown_audience(comment: &Value) -> Option<Audience> {
+    audience(comment).unwrap_or_else(|_| {
+        Some(Audience {
+            kind: AudienceKind::Group,
+            id: None,
+            name: "that cruisectl can't read".into(),
+        })
+    })
 }
 
 /// By its ID if there is one: a group can get another name.

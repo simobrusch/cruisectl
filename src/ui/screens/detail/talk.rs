@@ -8,7 +8,6 @@ use super::subject::Subject;
 use super::{Detail, Tab};
 use crate::domain::{PostKind, PostStage, RichComment, Snapshot, UnsentPost};
 use crate::ui::app::unsent_stage;
-use crate::ui::text::clean;
 
 impl Detail {
     /// The part of the text with the cursor.
@@ -79,11 +78,9 @@ pub fn draw(doc: &mut Doc, subject: &Subject) {
             Span::styled(what, doc.theme.title()),
             Span::styled(format!("   {state}{lost}"), style),
         ]);
-        for line in post.start.lines() {
-            doc.prose(2, &clean(line));
-        }
-        if let PostStage::Refused(why) = &post.stage {
-            doc.prose(2, &clean(why));
+        doc.prose(2, &post.start);
+        if let PostStage::Refused(why) | PostStage::Unknown(why) = &post.stage {
+            doc.prose(2, why);
         }
     }
 }

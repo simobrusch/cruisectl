@@ -80,6 +80,7 @@ pub fn page(kind: PostKind) -> PostPage {
         },
         input: PostInput::default(),
         is_kept: false,
+        may_be_there: false,
         found: None,
     }
 }

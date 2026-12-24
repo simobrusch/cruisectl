@@ -19,8 +19,8 @@ use crate::domain::{
 use crate::engine::call::Call;
 use crate::ports::{
     Agents, Ask, Fetched, GitHub, GitHubAsk, GitHubFetched, Jira, JiraData, LostPost, Moving,
-    NewPost, NotPosted, OpenPost, Part, Place, PortError, Ports, RankMove, Refusal, SprintMove,
-    StatusMove, Unplanned,
+    NewPost, NotPosted, OpenPost, Part, Place, PortError, Ports, Posted, RankMove, Refusal,
+    SprintMove, StatusMove, Unplanned,
 };
 
 /// The statuses of the demo.
@@ -135,6 +135,10 @@ pub struct Fake {
     post_searches: Mutex<Reply>,
     /// What the next one gets instead of an answer.
     refusal: Mutex<Option<NotPosted>>,
+    /// What Jira has done with the next one, instead of what the demo says.
+    outcome: Mutex<Option<Posted>>,
+    /// Changes what Jira says about a comment that somebody wants to write.
+    openings: Mutex<fn(&mut OpenPost)>,
     /// The name of a field that every new story needs.
     required: Mutex<Option<String>>,
     /// The kind of field that no new story has.
@@ -181,6 +185,8 @@ impl Fake {
             posts: Mutex::default(),
             post_searches: Mutex::default(),
             refusal: Mutex::default(),
+            outcome: Mutex::default(),
+            openings: Mutex::new(|_| ()),
             required: Mutex::default(),
             lacking: Mutex::default(),
             no_forms: AtomicBool::default(),
@@ -253,6 +259,15 @@ impl Fake {
     /// For the next comment only.
     pub fn refuse_post(&self, why: NotPosted) {
         *self.refusal.lock().expect("lock") = Some(why);
+    }
+
+    /// For the next comment only.
+    pub fn post_as(&self, outcome: Posted) {
+        *self.outcome.lock().expect("lock") = Some(outcome);
+    }
+
+    pub fn on_open_post(&self, change: fn(&mut OpenPost)) {
+        *self.openings.lock().expect("lock") = change;
     }
 
     /// For the search for one of an earlier try.
@@ -665,10 +680,12 @@ impl Jira for Fake {
     }
 
     async fn open_post(&self, key: &StoryKey, kind: &PostKind) -> Result<OpenPost, PortError> {
-        self.world.jira.open_post(key, kind).await
+        let mut open = self.world.jira.open_post(key, kind).await?;
+        self.openings.lock().expect("lock")(&mut open);
+        Ok(open)
     }
 
-    async fn post(&self, post: &NewPost) -> Result<(), NotPosted> {
+    async fn post(&self, post: &NewPost) -> Result<Posted, NotPosted> {
         self.note(format!("post {}", post.key()));
         if let Some(why) = self.refusal.lock().expect("lock").take() {
             return Err(why);
@@ -678,7 +695,8 @@ impl Jira for Fake {
         if reply.takes_all() {
             self.world.jira.post(post).await?;
         }
-        Ok(reply.end(()).await?)
+        let outcome = self.outcome.lock().expect("lock").take();
+        Ok(reply.end(outcome.unwrap_or(Posted::AsSaid)).await?)
     }
 
     async fn find_post(&self, lost: &LostPost) -> Result<bool, PortError> {

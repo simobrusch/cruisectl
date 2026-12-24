@@ -7,7 +7,10 @@ const WIDE: (u16, u16) = (140, 50);
 
 /// The text of a story.
 fn story(home: &Home, key: &str) -> Ui {
-    let mut ui = home.open_sized(&["--demo"], WIDE.0, WIDE.1);
+    read(home.open_sized(&["--demo"], WIDE.0, WIDE.1), key)
+}
+
+fn read(mut ui: Ui, key: &str) -> Ui {
     ui.wait_for(&["Needs you"]);
     ui.press("/");
     ui.wait_for(&["/"]);
@@ -85,6 +88,24 @@ fn a_text_is_still_there_after_a_restart() {
     ui.wait_for(&["Comment on PAY-142: Half a thought"]);
     ui.answer("1");
     ui.wait_for(&["Who sees it", "Half a thought"]);
+    ui.press("\x1b");
+    ui.wait_for(&["Kept as a draft"]);
+    ui.quit();
+}
+
+/// The day and time are those of the user, not those of Greenwich.
+#[test]
+fn logged_time_begins_in_the_users_time_zone() {
+    let home = Home::new();
+    let env = [home.env(), vec![("TZ", "Asia/Tokyo".to_string())]].concat();
+    let ui = Ui::start(home.program(), &["--demo"], &env, WIDE.0, WIDE.1);
+    let mut ui = read(ui, "PAY-142");
+    ui.press("T");
+    ui.wait_for(&["Log time on PAY-142", "The remaining estimate goes down"]);
+    ui.press("1h\x13");
+    ui.wait_for(&["Log 1h on"]);
+    assert!(!ui.shows("in the future"), "{}", ui.text());
+    ui.answer("n");
     ui.press("\x1b");
     ui.wait_for(&["Kept as a draft"]);
     ui.quit();

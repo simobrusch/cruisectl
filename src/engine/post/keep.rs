@@ -44,8 +44,8 @@ impl Engine {
         }
     }
 
-    /// Never writes over a text that this window hasn't seen, or that is on its
-    /// way to Jira.
+    /// Never writes over a text that this window hasn't seen, and waits as long as
+    /// it is on its way to Jira.
     pub(super) async fn take_post(
         &self,
         account: &Account,
@@ -84,19 +84,16 @@ impl State {
             let draft = &mut entry.draft;
             let is_same = draft.input == typed.input;
             let is_known = typed.typing.seen.contains(&draft.version);
-            let is_sent = draft.state == PostState::Sent;
-            if !is_same && (!is_known || is_sent) {
+            if !is_same && !is_known {
                 let copy = with_text(draft, typed);
-                let why = if is_sent { GONE_MEANWHILE } else { MOVED };
-                return Some(self.add_post(copy, why));
+                return Some(self.add_post(copy, MOVED));
             }
             // This is the only version that the window goes on with.
             draft.version = typed.typing.now;
             if !is_same {
                 *draft = PostDraft {
                     id: draft.id,
-                    mark: draft.mark,
-                    sent: draft.sent.clone(),
+                    tries: draft.tries.clone(),
                     ..with_text(draft, typed)
                 };
             }
@@ -128,7 +125,7 @@ impl State {
     }
 }
 
-/// One of its own with this text. Jira has never got it.
+/// One of its own with this text. Jira has never got it, so it has a new mark.
 fn with_text(draft: &PostDraft, typed: &TypedPost) -> PostDraft {
     PostDraft {
         id: Uuid::new_v4(),
@@ -136,7 +133,7 @@ fn with_text(draft: &PostDraft, typed: &TypedPost) -> PostDraft {
         input: typed.input.clone(),
         version: typed.typing.now,
         state: PostState::Writing,
-        sent: None,
+        tries: Vec::new(),
         ..draft.clone()
     }
 }
@@ -148,12 +145,14 @@ fn unknown(account: &Account, typed: &TypedPost) -> PostDraft {
         key: typed.key.clone(),
         kind: typed.kind.clone(),
         audience: None,
+        knows_readers: false,
         opened: None,
         input: typed.input.clone(),
         version: typed.typing.now,
         mark: Uuid::new_v4(),
         state: PostState::Writing,
-        sent: None,
+        tries: Vec::new(),
+        is_from_before: true,
         since: Timestamp::now(),
     }
 }

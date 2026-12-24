@@ -39,6 +39,8 @@ pub enum Source {
     Finished,
     /// Texts that were still in the user's editor.
     Editor,
+    /// The same for comments.
+    PostEditor,
 }
 
 #[derive(Default)]

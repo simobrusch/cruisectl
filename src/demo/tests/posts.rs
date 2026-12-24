@@ -6,7 +6,7 @@ use uuid::Uuid;
 use super::*;
 use crate::domain::{Audience, PostKind, StoryDetails, plain};
 use crate::ports::{
-    CommentEdit, LostPost, NewComment, NewPost, NotPosted, OpenPost, PortError, WorkEntry,
+    CommentEdit, LostPost, NewComment, NewPost, NotPosted, OpenPost, PortError, Posted, WorkEntry,
 };
 
 const TALK: &str = "PAY-139";
@@ -49,7 +49,7 @@ async fn a_comment_shows_in_its_story() {
     assert!(form.expect("a form").form.people.len() > 2);
 
     let new = NewPost::Comment(comment("PAY-142", "**Done** now"));
-    assert_eq!(ports.jira.post(&new).await, Ok(()));
+    assert_eq!(ports.jira.post(&new).await, Ok(Posted::AsSaid));
 
     let after = details(&ports, "PAY-142").await;
     assert_eq!(after.comment_total, before.comment_total + 1);
@@ -113,7 +113,7 @@ async fn only_own_comments_change_and_one_changed_meanwhile() {
         panic!("another text")
     };
     assert!(now.text.starts_with(&opened.text) && now.text != opened.text);
-    assert_eq!(ports.jira.post(&edit(now.body)).await, Ok(()));
+    assert_eq!(ports.jira.post(&edit(now.body)).await, Ok(Posted::AsSaid));
 
     let after = details(&ports, TALK).await;
     assert_eq!(after.comments.len(), talk.comments.len());
@@ -136,7 +136,7 @@ async fn one_answer_gets_lost_and_the_comment_is_found() {
     ));
     assert_eq!(ports.jira.find_post(&lost(&new)).await, Ok(true));
     let again = NewPost::Comment(comment("PAY-148", "Once more"));
-    assert_eq!(ports.jira.post(&again).await, Ok(()));
+    assert_eq!(ports.jira.post(&again).await, Ok(Posted::AsSaid));
 }
 
 #[tokio::test]
@@ -156,6 +156,6 @@ async fn time_can_be_logged() {
             people: Vec::new(),
         })
     };
-    assert_eq!(ports.jira.post(&entry("")).await, Ok(()));
-    assert_eq!(ports.jira.post(&entry("Reviews")).await, Ok(()));
+    assert_eq!(ports.jira.post(&entry("")).await, Ok(Posted::AsSaid));
+    assert_eq!(ports.jira.post(&entry("Reviews")).await, Ok(Posted::AsSaid));
 }

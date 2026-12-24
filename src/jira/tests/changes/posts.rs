@@ -1,5 +1,7 @@
 //! Comments and logged time.
 
+mod rules;
+
 use std::time::Duration;
 
 use jiff::tz::{TimeZone, offset};
@@ -10,7 +12,7 @@ use super::*;
 use crate::domain::{Audience, AudienceKind, Person, PostKind, WorkDay, work_minutes};
 use crate::jira::fake::posts::{comment, doc};
 use crate::ports::{
-    CommentEdit, LostPost, NewComment, NewPost, NotPosted, OpenedComment, WorkEntry,
+    CommentEdit, LostPost, NewComment, NewPost, NotPosted, OpenedComment, Posted, WorkEntry,
 };
 
 const COMMENTS: &str = "/rest/api/3/issue/PAY-1/comment";
@@ -93,15 +95,15 @@ fn lost(kind: PostKind, since: Timestamp) -> LostPost {
 }
 
 impl Reader {
-    async fn add(&self, new: NewComment) -> Result<(), NotPosted> {
+    async fn add(&self, new: NewComment) -> Result<Posted, NotPosted> {
         self.jira.post(&NewPost::Comment(new)).await
     }
 
-    async fn change(&self, edit: CommentEdit) -> Result<(), NotPosted> {
+    async fn change(&self, edit: CommentEdit) -> Result<Posted, NotPosted> {
         self.jira.post(&NewPost::Edit(edit)).await
     }
 
-    async fn log(&self, entry: WorkEntry) -> Result<(), NotPosted> {
+    async fn log(&self, entry: WorkEntry) -> Result<Posted, NotPosted> {
         self.jira.post(&NewPost::Time(entry)).await
     }
 
@@ -119,7 +121,7 @@ impl Reader {
     }
 }
 
-fn not_posted(why: &str) -> Result<(), NotPosted> {
+fn not_posted(why: &str) -> Result<Posted, NotPosted> {
     Err(NotPosted::Error(PortError::Refused(why.into())))
 }
 
@@ -127,7 +129,7 @@ fn not_posted(why: &str) -> Result<(), NotPosted> {
 async fn a_comment_goes_to_jira_as_a_document_with_our_mark() {
     let (reader, _) = Reader::once(talked()).await;
 
-    assert_eq!(reader.add(new()).await, Ok(()));
+    assert_eq!(reader.add(new()).await, Ok(Posted::AsSaid));
 
     let body = json!({"type": "doc", "version": 1, "content": [{"type": "paragraph", "content": [
         {"type": "text", "text": "It "},
@@ -150,7 +152,7 @@ async fn a_reply_keeps_the_limits_of_the_comment() {
     let answered = open.form.answered.expect("the other one");
     assert_eq!(answered.audience, Some(staff()));
 
-    assert_eq!(reader.add(answer()).await, Ok(()));
+    assert_eq!(reader.add(answer()).await, Ok(Posted::AsSaid));
 
     let sent = &reader.posted(COMMENTS)[0];
     let limits = json!({"type": "group", "identifier": "7f1a"});
@@ -176,7 +178,7 @@ async fn an_answer_to_a_deleted_comment_keeps_the_limits_that_were_said() {
     let (reader, _) = Reader::once(talked()).await;
     reader.fake.edit(|data| data.comment(1, Vec::new()));
 
-    assert_eq!(reader.add(answer()).await, Ok(()));
+    assert_eq!(reader.add(answer()).await, Ok(Posted::AsSaid));
 
     assert_eq!(reader.posted(COMMENTS)[0]["visibility"]["type"], "group");
 }
@@ -198,7 +200,7 @@ async fn a_service_project_is_refused() {
     assert_eq!(reader.change(edit()).await, not_posted(&why));
     assert_eq!(reader.changes(), [] as [Value; 0]);
     // Customers don't see logged time.
-    assert_eq!(reader.log(work()).await, Ok(()));
+    assert_eq!(reader.log(work()).await, Ok(Posted::AsSaid));
 }
 
 #[tokio::test(start_paused = true)]
@@ -229,7 +231,7 @@ async fn a_lost_comment_is_found_behind_many_newer_ones() {
     data.page = 2;
     let (reader, _) = Reader::once(data).await;
     let since = reader.time();
-    assert_eq!(reader.add(new()).await, Ok(()));
+    assert_eq!(reader.add(new()).await, Ok(Posted::AsSaid));
     let mut other = comment("950", "priya-1", "And?");
     other["created"] = json!(reader.time().to_string());
     reader.fake.edit(|data| {
@@ -276,7 +278,7 @@ async fn an_own_comment_changes_without_its_limits() {
     };
     assert_eq!(open.opened, Some(opened));
 
-    assert_eq!(reader.change(edit()).await, Ok(()));
+    assert_eq!(reader.change(edit()).await, Ok(Posted::AsSaid));
 
     let sent = &reader.posted(&format!("{COMMENTS}/502"))[0];
     assert_eq!(sent["body"], doc("Now."));
@@ -320,7 +322,7 @@ async fn a_comment_that_changed_meanwhile_is_not_written_over() {
 async fn started_has_the_format_jira_wants() {
     let (reader, _) = Reader::once(talked()).await;
 
-    assert_eq!(reader.log(work()).await, Ok(()));
+    assert_eq!(reader.log(work()).await, Ok(Posted::AsSaid));
 
     let sent = &reader.posted(WORK)[0];
     assert_eq!(sent["started"], "2026-12-22T14:05:00.000+0100");

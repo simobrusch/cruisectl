@@ -165,7 +165,11 @@ impl App {
                     Some(detail) => detail.available(snapshot),
                     None => {
                         let can_open = page.screen.current(snapshot).is_some();
-                        in_order(page.screen.available(snapshot), can_open)
+                        let mut cmds = in_order(page.screen.available(snapshot), can_open);
+                        if self.story_to_comment().is_some() {
+                            cmds.extend([Cmd::Comment, Cmd::LogTime]);
+                        }
+                        cmds
                     }
                 };
                 self.key_hints(&available)

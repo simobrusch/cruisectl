@@ -13,6 +13,8 @@ use crate::domain::{Audience, Person, PostForm, PostKind, StoryKey};
 pub struct OpenPost {
     pub form: PostForm,
     pub opened: Option<OpenedComment>,
+    /// The comment to answer was deleted, so nobody knows any more who saw it.
+    pub is_gone: bool,
 }
 
 /// A comment as the user began to edit it.
@@ -90,6 +92,16 @@ pub struct LostPost {
     pub since: Timestamp,
     /// For logged time.
     pub started: Option<Timestamp>,
+}
+
+/// Something that the service has now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Posted {
+    AsSaid,
+    /// Others see it than before.
+    OtherReaders(Option<Audience>),
+    /// The answer doesn't say who sees it.
+    UnknownReaders,
 }
 
 /// Why something wasn't sent, or perhaps wasn't.

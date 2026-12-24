@@ -5,7 +5,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
 
 use super::client::Client;
-use super::comment::{audience, digits, must_be_open, must_be_own, one, project};
+use super::comment::{GONE, audience, digits, must_be_open, must_be_own, one, project};
 use super::create::MARK;
 use super::details::path;
 use super::memory::Memory;
@@ -48,12 +48,13 @@ pub(super) async fn open(
         _ => None,
     };
     let other = match kind {
-        PostKind::Reply(id) | PostKind::Edit(id) => {
-            let gone = || PortError::Refused("This comment was deleted in Jira.".into());
-            Some(one(client, key, id).await?.ok_or_else(gone)?)
-        }
+        PostKind::Reply(id) | PostKind::Edit(id) => one(client, key, id).await?,
         PostKind::Comment | PostKind::Time => None,
     };
+    let is_answer = matches!(kind, PostKind::Reply(_));
+    if other.is_none() && matches!(kind, PostKind::Edit(_)) {
+        return Err(PortError::Refused(GONE.into()));
+    }
     let edited = match (kind, &other) {
         (PostKind::Edit(_), Some(comment)) => {
             must_be_own(comment, me)?;
@@ -68,11 +69,12 @@ pub(super) async fn open(
             Some(format!("Nobody can be mentioned now: {why}")),
         ),
     };
+    let is_gone = is_answer && other.is_none();
     let form = PostForm {
-        audience: other.as_ref().and_then(audience),
+        audience: audience(other.as_ref().unwrap_or(&Value::Null))?,
         people,
         answered: other
-            .filter(|_| matches!(kind, PostKind::Reply(_)))
+            .filter(|_| is_answer)
             .map(|comment| rich_comment(&comment)),
         day,
         notes: note.into_iter().collect(),
@@ -80,6 +82,7 @@ pub(super) async fn open(
     Ok(OpenPost {
         form,
         opened: edited,
+        is_gone,
     })
 }
 
@@ -162,17 +165,17 @@ async fn find_comment(client: &Client, me: &str, lost: &LostPost) -> Result<bool
         ];
         let mut page: Value = client.get(&path, &query).await?;
         let comments = list(&mut page, "/comments")?;
-        for comment in comments.iter().filter(|x| x["author"]["accountId"] == me) {
+        let created = |x: &Value| x["created"].as_str()?.parse::<Timestamp>().ok();
+        let is_older = |x: &Value| created(x).is_some_and(|at| at < oldest);
+        let is_mine = |x: &&Value| x["author"]["accountId"] == me;
+        // Each of them can need a request of its own.
+        for comment in comments.iter().filter(is_mine).filter(|x| !is_older(x)) {
             if is_ours(client, "/rest/api/3/comment", comment, lost).await? {
                 return Ok(true);
             }
         }
         start += comments.len();
-        let created = |x: &Value| x["created"].as_str()?.parse::<Timestamp>().ok();
-        let is_old = comments
-            .last()
-            .and_then(created)
-            .is_some_and(|at| at < oldest);
+        let is_old = comments.last().is_some_and(is_older);
         let is_all = number(&page["total"]).is_some_and(|total| start as u64 >= total);
         if comments.is_empty() || is_old || is_all {
             return Ok(false);

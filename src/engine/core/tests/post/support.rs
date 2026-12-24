@@ -83,6 +83,7 @@ impl Window {
         PostRequest::Drop {
             id: self.page.id,
             seen: self.seen.clone(),
+            is_warned: self.page.may_be_there,
         }
     }
 }

@@ -136,6 +136,8 @@ pub struct PostPage {
     pub input: PostInput,
     /// Whether it is a draft from before.
     pub is_kept: bool,
+    /// Whether Jira may have it already, because an answer got lost.
+    pub may_be_there: bool,
     pub found: Option<FoundText>,
 }
 
@@ -159,6 +161,9 @@ pub enum PostStage {
     Sending,
     /// Jira's answer got lost, and cruisectl looks for it.
     Unclear,
+    /// It should be there by now, but Jira doesn't let cruisectl look for it.
+    /// This says why.
+    Unknown(String),
     /// Jira doesn't show it, although it should by now. Only the user decides
     /// whether to send it again.
     Missing,
@@ -183,8 +188,13 @@ pub enum PostRequest {
         agreed: Option<Uuid>,
     },
     /// Throws it away. The window names what it saw, as in [`Typing::seen`], and
-    /// has asked the user.
-    Drop { id: Uuid, seen: Vec<Uuid> },
+    /// has asked the user. `is_warned` says whether they know that Jira may have
+    /// it already.
+    Drop {
+        id: Uuid,
+        seen: Vec<Uuid>,
+        is_warned: bool,
+    },
 }
 
 /// What a window has, with all that is needed to keep it if nobody else knows it
@@ -218,6 +228,8 @@ pub enum PostAnswer {
         why: String,
     },
     Done(String),
+    /// Jira has it, but not as the user was told. They have to look at it.
+    Careful(String),
     Failed(String),
 }
 

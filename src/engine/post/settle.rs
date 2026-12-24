@@ -2,15 +2,14 @@
 
 use std::time::Duration;
 
-use jiff::{SignedDuration, Timestamp};
 use tokio::time::{Instant, sleep_until};
 use uuid::Uuid;
 
 use super::{Account, Engine, GONE};
-use crate::domain::PostKind;
+use crate::domain::{PostAnswer, PostKind, readers};
 use crate::engine::text::Label;
-use crate::ports::LostPost;
-use crate::story_draft::{PostDraft, PostState};
+use crate::ports::{LostPost, PortError};
+use crate::story_draft::{PostDraft, PostState, PostTry};
 
 /// When to look after the answer got lost. Jira shows a comment at once, but the
 /// request can still be on its way.
@@ -21,8 +20,26 @@ const LOOKS: [Duration; 5] = [
     Duration::from_secs(30),
     Duration::from_secs(60),
 ];
-/// A request is over by then, so what Jira doesn't show now was never sent.
-const PROOF: Duration = Duration::from_secs(45);
+
+/// One that Jira has.
+pub(super) struct Found {
+    /// What to say to the user.
+    pub text: String,
+    /// Whether nothing else is left of the draft.
+    pub is_all: bool,
+    /// Whether the user has to check who sees it.
+    pub is_unchecked: bool,
+}
+
+impl Found {
+    pub fn into_answer(self) -> PostAnswer {
+        if self.is_unchecked {
+            PostAnswer::Careful(self.text)
+        } else {
+            PostAnswer::Done(self.text)
+        }
+    }
+}
 
 impl Engine {
     /// Looks for all of them, after a start.
@@ -54,41 +71,43 @@ impl Engine {
         }
         let engine = self.clone();
         tokio::spawn(async move {
+            let looks = async { while engine.look_often_for_post(&account, id).await {} };
             tokio::select! {
-                () = engine.look_often_for_post(&account, id) => {}
+                () = looks => {}
                 () = engine.wait_for_stop() => {}
             }
             engine.lock().posts.sought.remove(&id);
         });
     }
 
-    async fn look_often_for_post(&self, account: &Account, id: Uuid) {
+    /// Returns whether another try got lost meanwhile, which needs looks of its own.
+    async fn look_often_for_post(&self, account: &Account, id: Uuid) -> bool {
         let start = Instant::now();
         for after in LOOKS {
             sleep_until(start + after).await;
             let turn = self.lock().posts.turn(id, account);
             let Some(turn) = turn else {
-                return;
+                return false;
             };
             let _turn = turn.lock_owned().await;
-            match self.look_for_post(account, id, after >= PROOF).await {
-                Ok(None) => {}
-                Ok(Some(_)) => return,
-                Err(why) => tracing::warn!("could not look for a comment: {why}"),
+            if let Err(why) = self.look_for_post(account, id).await {
+                tracing::warn!("could not look for a comment: {why}");
             }
             let draft = self.lock().posts.draft(id, account);
-            if draft.is_none_or(|draft| draft.state != PostState::Sent) {
-                return;
+            if draft.is_none_or(|draft| !draft.is_unclear()) {
+                return false;
             }
         }
+        let state = self.lock();
+        let entry = state.posts.find(id, account);
+        entry.is_some_and(|entry| entry.sent_at > start)
     }
 
-    /// Looks once, for a user who wants to go on with it. Returns what to say if
-    /// Jira has it.
-    pub(super) async fn look_at_post(&self, account: &Account, id: Uuid) -> Option<String> {
+    /// Looks once, for a user who wants to go on with it.
+    pub(super) async fn look_at_post(&self, account: &Account, id: Uuid) -> Option<Found> {
         let turn = self.lock().posts.turn(id, account)?;
         let _turn = turn.lock_owned().await;
-        let found = self.settle_post(account, id).await;
+        let found = self.look_for_post(account, id).await;
         found.unwrap_or_else(|why| {
             tracing::warn!("could not look for a comment: {why}");
             None
@@ -101,95 +120,142 @@ impl Engine {
         &self,
         account: &Account,
         id: Uuid,
-    ) -> Result<Option<String>, String> {
-        let found = self.look_for_post(account, id, false).await;
+    ) -> Result<Option<Found>, String> {
+        let found = self.look_for_post(account, id).await;
         found.map_err(|why| {
             format!("Nothing was sent, because cruisectl couldn't look for the earlier try. {why}")
         })
     }
 
-    /// If `is_late`, or if it was sent long ago, a look that finds nothing
-    /// settles it too. The caller has the turn.
-    async fn look_for_post(
+    /// Looks for every try. Each look settles only the try it was about: other
+    /// words are still the user's. The caller has the turn.
+    async fn look_for_post(&self, account: &Account, id: Uuid) -> Result<Option<Found>, String> {
+        // Before the look: only what it finds from then on counts.
+        let (draft, had_time) = {
+            let state = self.lock();
+            let entry = state.posts.find(id, account).ok_or(GONE)?;
+            (entry.draft.clone(), entry.had_time())
+        };
+        let (mut there, mut missing, mut trouble) = (Vec::new(), Vec::new(), None);
+        for one in &draft.tries {
+            match self.is_in_jira(account, &draft, one).await {
+                Ok(true) => there.push(one.clone()),
+                Ok(false) if had_time => missing.push(one.mark),
+                Ok(false) => {}
+                Err(why) => {
+                    trouble = Some(why.to_string());
+                    break;
+                }
+            }
+        }
+        self.note_trouble(account, id, trouble.clone().filter(|_| had_time));
+        let left = after_look(&draft, &there, &missing);
+        if !there.is_empty() {
+            return Ok(Some(self.found_in_jira(account, left, &there).await));
+        }
+        if left != draft {
+            self.put_post_back(account, left).await;
+        }
+        trouble.map_or(Ok(None), Err)
+    }
+
+    async fn is_in_jira(
         &self,
         account: &Account,
-        id: Uuid,
-        is_late: bool,
-    ) -> Result<Option<String>, String> {
-        let draft = self.lock().posts.draft(id, account).ok_or(GONE)?;
-        let Some(sent) = &draft.sent else {
-            return Ok(None);
-        };
-        // Before the look: only what it finds from then on counts.
-        let age = Timestamp::now().duration_since(sent.last);
-        let is_proof = is_late || age >= SignedDuration::try_from(PROOF).unwrap_or_default();
+        draft: &PostDraft,
+        one: &PostTry,
+    ) -> Result<bool, PortError> {
         let lost = LostPost {
             key: draft.key.clone(),
             kind: draft.kind.clone(),
-            mark: draft.mark,
-            since: sent.first,
-            started: sent.started,
+            mark: one.mark,
+            since: one.first,
+            started: one.started,
         };
-        let found = self
-            .ask_jira(account, async move |jira| jira.find_post(&lost).await)
+        self.ask_jira(account, async move |jira| jira.find_post(&lost).await)
             .await
-            .map_err(|error| error.to_string())?;
-        if found {
-            return Ok(Some(self.found_in_jira(&draft).await));
-        }
-        if is_proof && draft.state == PostState::Sent {
-            let missing = PostDraft {
-                state: PostState::Missing,
-                ..draft
-            };
-            self.put_post_back(account, missing).await;
-        }
-        Ok(None)
     }
 
-    /// What the user changed since that try stays here, on its own.
-    async fn found_in_jira(&self, draft: &PostDraft) -> String {
+    /// The list of unsent ones says why nobody knows more.
+    fn note_trouble(&self, account: &Account, id: Uuid, trouble: Option<String>) {
+        let is_new = |entry: &super::PostEntry| entry.trouble != trouble;
+        if !self.lock().posts.find(id, account).is_some_and(is_new) {
+            return;
+        }
+        self.change(|state| {
+            if let Some(entry) = state.posts.find_mut(id, account) {
+                entry.trouble = trouble;
+            }
+        });
+    }
+
+    /// `left` is the draft without the tries that are `there`.
+    async fn found_in_jira(&self, account: &Account, left: PostDraft, there: &[PostTry]) -> Found {
         let label = Label {
-            what: format!("look for {}", draft.kind.name()),
-            target: Some(draft.key.to_string()),
+            what: format!("look for {}", left.kind.name()),
+            target: Some(left.key.to_string()),
             done: String::new(),
         };
-        let is_same = |sent: &crate::story_draft::SentPost| sent.input.says_the_same(&draft.input);
-        let is_same = draft.sent.as_ref().is_some_and(is_same);
         self.change(|state| state.log_action(&label, "ok, Jira has it"));
-        let found = format!(
-            "Jira's answer got lost, but {} has {}.",
-            draft.key,
-            match draft.kind {
-                PostKind::Time => "your logged time",
-                PostKind::Edit(_) => "your change",
-                PostKind::Comment | PostKind::Reply(_) => "your comment",
-            }
-        );
-        if is_same {
-            self.finish_post(draft.id).await;
-            return found;
-        }
-        let rest = PostDraft {
-            id: Uuid::new_v4(),
-            mark: Uuid::new_v4(),
-            version: Uuid::new_v4(),
-            state: PostState::Writing,
-            sent: None,
-            ..draft.clone()
+        let is_all = there.iter().any(|x| x.input.says_the_same(&left.input));
+        let found = Found {
+            text: found_text(&left, is_all),
+            is_all,
+            is_unchecked: is_unchecked(&left),
         };
-        let saved = self.save_post(&rest).await;
-        self.change(|state| {
-            let mut entry = super::PostEntry::kept(rest);
-            entry.is_on_disk = saved.is_ok();
-            state.posts.open.push(entry);
-        });
-        // Without the new one on disk, the old one has to stay there.
-        if saved.is_ok() {
-            self.finish_post(draft.id).await;
+        if is_all {
+            self.finish_post(left.id).await;
         } else {
-            self.change(|state| state.posts.remove(draft.id));
+            self.put_post_back(account, left).await;
         }
-        format!("{found} What you changed since is kept on its own.")
+        found
     }
+}
+
+/// What a look has found out.
+fn after_look(draft: &PostDraft, there: &[PostTry], missing: &[Uuid]) -> PostDraft {
+    let is_there = |one: &&PostTry| there.iter().any(|x| x.mark == one.mark);
+    let tries = draft.tries.iter().filter(|one| !is_there(one));
+    let tries = tries.map(|one| PostTry {
+        is_missing: one.is_missing || missing.contains(&one.mark),
+        ..one.clone()
+    });
+    let is_missing = draft.state == PostState::Sent && missing.contains(&draft.mark);
+    PostDraft {
+        tries: tries.collect(),
+        state: if is_missing {
+            PostState::Missing
+        } else {
+            draft.state.clone()
+        },
+        ..draft.clone()
+    }
+}
+
+/// Only the answer to an edit says who sees the comment now, and it got lost.
+fn is_unchecked(draft: &PostDraft) -> bool {
+    matches!(draft.kind, PostKind::Edit(_)) && draft.audience.is_some()
+}
+
+fn found_text(draft: &PostDraft, is_all: bool) -> String {
+    let what = match draft.kind {
+        PostKind::Time => "your logged time",
+        PostKind::Edit(_) => "your change",
+        PostKind::Comment | PostKind::Reply(_) => "your comment",
+    };
+    let mut parts = vec![format!(
+        "Jira's answer got lost, but {} has {what}.",
+        draft.key
+    )];
+    if is_unchecked(draft) {
+        parts.push(format!(
+            "Look at it in your browser: cruisectl doesn't know who sees it now. Before, it was \
+             {}.",
+            readers(draft.audience.as_ref())
+        ));
+    }
+    if !is_all {
+        parts.push("What you changed since is kept on its own.".into());
+    }
+    parts.join(" ")
 }

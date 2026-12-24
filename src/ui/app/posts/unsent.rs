@@ -46,7 +46,10 @@ impl App {
     pub(in crate::ui::app) fn tell_unsent(&mut self) {
         let is_open = |post: &&UnsentPost| {
             // The user has just written these.
-            matches!(post.stage, PostStage::Missing | PostStage::Refused(_))
+            matches!(
+                post.stage,
+                PostStage::Missing | PostStage::Refused(_) | PostStage::Unknown(_)
+            )
         };
         let count = |s: &Snapshot| match self.posts.told {
             // The first snapshot tells about all.
@@ -81,6 +84,7 @@ pub(in crate::ui) fn stage(stage: &PostStage) -> Option<&'static str> {
         PostStage::Writing => None,
         PostStage::Sending => Some("on its way"),
         PostStage::Unclear => Some("looking for it in Jira"),
+        PostStage::Unknown(_) => Some("unclear whether Jira has it"),
         PostStage::Missing => Some("probably not sent"),
         PostStage::Refused(_) => Some("Jira refused it"),
     }
