@@ -191,7 +191,7 @@ async fn demo_has_the_whole_cast() {
     numbers.sort_unstable();
     assert_eq!(numbers, [83, 85, 88, 90, 91]);
     assert!(s.prs.iter().all(|pr| pr.id.repo == "shop/billing-api"));
-    assert_eq!(s.runs.len(), 6);
+    assert_eq!(s.runs.len(), 8);
     assert!(s.runs.iter().all(|run| !run.known_jobs().is_empty()));
     let sessions: Vec<_> = s
         .sessions

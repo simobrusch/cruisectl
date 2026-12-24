@@ -10,7 +10,7 @@ use ratatui::text::Span;
 
 use super::list::{Entry, ListState};
 use super::table::{Column, Group, Table};
-use super::words::{age, before_jira, not_connected, notice, story_key, story_title};
+use super::words::{age, before_jira, not_connected, notice, repo_name, story_key, story_title};
 use super::{Screen, View};
 use crate::domain::{
     Action, ItemRef, Pr, PrId, Run, RunState, Snapshot, Story, StoryKey, WorkItem, WorkList,
@@ -294,11 +294,6 @@ fn row(found: &Items, work: &WorkItem, kind: Kind) -> Row {
         }
     }
     row
-}
-
-/// Without the owner, who is mostly the same for all of them.
-fn repo_name(id: &str) -> &str {
-    id.rsplit('/').next().unwrap_or_default()
 }
 
 /// The number alone could mean one of several repos. It is never cut.

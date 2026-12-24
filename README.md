@@ -95,6 +95,8 @@ A number before a key repeats a move: `7j` goes down 7 times, and `7G` goes to l
 
 On the board, `/@lena` shows the cards of one person and `/@me` your own. More words after the name search in these cards.
 
+In `:pipelines`, the same shows the runs of their pull requests. Words can name the repo, the workflow and the branch, such as `/api deploy main`.
+
 In a story, `Enter` also opens the link in the selected row, and `Esc` then goes back to the story before.
 
 | Command | What it does |

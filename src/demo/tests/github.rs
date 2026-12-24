@@ -87,13 +87,13 @@ async fn the_demo_answers_every_question() {
         ]
     };
     let of_runs = data.runs.iter().map(|run| Subject::Failure {
-        repo: repo(),
+        repo: run.repo.clone(),
         run: run.id,
         attempt: run.attempt,
     });
     let logs = data.runs.iter().flat_map(|run| {
         let log = |job: &crate::domain::Job| Subject::Log {
-            repo: repo(),
+            repo: run.repo.clone(),
             run: run.id,
             job: job.id,
             step: None,
@@ -134,7 +134,7 @@ async fn failed_runs_have_a_log_and_the_waiting_one_a_deployment() {
     let ports = ports(now());
     for run in github(&ports).await.runs {
         let at = Subject::Failure {
-            repo: REPO.into(),
+            repo: run.repo.clone(),
             run: run.id,
             attempt: run.attempt,
         };
@@ -145,7 +145,7 @@ async fn failed_runs_have_a_log_and_the_waiting_one_a_deployment() {
         assert_eq!(has_log, run.state.has_failed(), "{}", run.id);
 
         let at = Subject::Deployments {
-            repo: REPO.into(),
+            repo: run.repo.clone(),
             run: run.id,
         };
         let Content::Deployments(deployments) = look(&ports, &at).await else {

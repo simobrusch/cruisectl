@@ -39,6 +39,11 @@ pub fn duration(seconds: u32) -> String {
     }
 }
 
+/// Without the owner, who is mostly the same for all of them.
+pub fn repo_name(id: &str) -> &str {
+    id.rsplit('/').next().unwrap_or_default()
+}
+
 /// The key, with `…` while a change of the story is on its way.
 pub fn story_key(key: &StoryKey, s: &Snapshot) -> String {
     let mark = if is_saving(key, s) || s.pending.contains(key) {

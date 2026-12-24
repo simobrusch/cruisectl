@@ -13,6 +13,8 @@ use crate::ui::theme::Theme;
 use crate::ui::{Cmd, ScreenId};
 
 const GAP: &str = "   ";
+/// Screens whose filter takes a person.
+const KNOWS_PEOPLE: [ScreenId; 2] = [ScreenId::Board, ScreenId::Pipelines];
 /// Stands for hints without room.
 const MORE: &str = "…";
 
@@ -135,7 +137,7 @@ impl App {
         };
         let mut hints = vec![key("Enter", keep, Enter), key("Esc", "Clear it", Esc)];
         let page = self.pages.get(self.open).filter(|_| self.detail.is_none());
-        if page.is_some_and(|page| page.id == ScreenId::Board) {
+        if page.is_some_and(|page| KNOWS_PEOPLE.contains(&page.id)) {
             hints.extend([
                 Hint::new("@name", "One person", Target::Text("@")),
                 Hint::new("@me", "Mine", Target::Text("@me")),

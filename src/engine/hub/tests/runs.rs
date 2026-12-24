@@ -166,7 +166,7 @@ fn the_run_on_the_screen_is_asked_for_by_name() {
         repo: repo_id(),
         id: 1,
     };
-    assert_eq!(hub.next_ask(at(0)).runs, [name.clone()]);
+    assert_eq!(hub.next_ask(at(0)).runs, std::slice::from_ref(&name));
     hub.read_again(GitHubItem::Run(name.clone()));
     assert_eq!(hub.next_ask(at(0)).runs, [name], "once is enough");
 
