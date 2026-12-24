@@ -158,3 +158,26 @@ fn our_words_come_before_the_data() {
     let data = call.input.find(r#"{"data":{"story":"PAY-1"}}"#);
     assert!(ours < rules && Some(rules) < data);
 }
+
+/// Every tool that reads could otherwise bring the login into a result.
+#[test]
+fn no_tool_may_open_the_login() {
+    for job in [job(), reader()] {
+        let call = call(&job);
+        let denied = after(&call, "--disallowedTools").expect("a list");
+        for rule in [
+            "Read(//agents/claude/**)",
+            "Read(//**/.credentials.json)",
+            "Edit(//agents/claude/**)",
+        ] {
+            assert!(denied.split(',').any(|one| one == rule), "{denied}");
+        }
+    }
+    let home = Path::new("/a [b]*/c(d), e");
+    let call = Claude::new(&job()).command(&job(), home);
+    let denied = after(&call, "--disallowedTools").expect("a list");
+    assert!(
+        denied.contains(r"Read(//a \[b\]\*/c\(d\), e/**)"),
+        "{denied}"
+    );
+}

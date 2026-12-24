@@ -90,7 +90,7 @@ fn an_agent_ends_with_the_runtime() {
         let mark = fake.root.display().to_string();
         let script = "setsid sleep 1000 & trap '' HUP; echo ready; while :; do sleep 1; done";
         let mut launch = fake.launch(script, fake.agent());
-        launch.env.push(("LC_TEST".into(), mark.clone()));
+        launch.env.push(("LC_NAME".into(), mark.clone()));
         let first = runtime();
         first.block_on(async {
             let running = start(launch).expect("should start");
@@ -99,7 +99,7 @@ fn an_agent_ends_with_the_runtime() {
             tokio::task::yield_now().await;
         });
         end(first);
-        let all = || with_variable(&format!("LC_TEST={mark}")).len();
+        let all = || with_variable(&format!("LC_NAME={mark}")).len();
         runtime().block_on(wait_until(|| all() == 0));
     }
 }

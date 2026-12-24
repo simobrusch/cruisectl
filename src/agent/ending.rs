@@ -7,6 +7,14 @@ use serde_json::Value;
 
 use crate::domain::work::{LimitKind, Spent, StepEnd};
 
+/// What a program tells about itself.
+///
+/// A command of the agent runs as the same user as its program, so it can write
+/// lines in its name. All of this can come from the agent: that it is done, a
+/// limit, a missing login, also the price and the number of turns. Only
+/// what we did to it is sure: `Stopped`, `Stalled`, `Limit(Time)` and the seconds.
+/// So count the steps yourself, and don't let a limit for the money be the only
+/// one.
 #[derive(Clone, PartialEq)]
 pub struct AgentEnd {
     /// `Done` only says that the program ended as it should, so it comes with
@@ -34,6 +42,16 @@ pub struct AgentEnd {
     pub conversation_micro_dollars: Option<u64>,
     /// Whether the next run will surely count on from this total.
     pub is_total_saved: bool,
+    /// The program doesn't know the conversation that it should go on with, and
+    /// its file is gone. It has to be begun anew, under the same ID.
+    pub is_conversation_lost: bool,
+    /// The variables that the agent didn't get, because they hold a login.
+    /// Without the address of a proxy it may not reach its service, so show
+    /// their names.
+    pub left_out: Vec<String>,
+    /// Nothing limited the memory of the step, because systemd can't do it here.
+    /// Show that.
+    pub is_memory_open: bool,
 }
 
 /// Leaves out all texts, because they may come from the agent or a repo.
@@ -73,6 +91,22 @@ pub enum PriceBefore {
 }
 
 impl AgentEnd {
+    /// Nothing is known but this, because the program didn't run.
+    pub(super) fn only(end: StepEnd) -> Self {
+        Self {
+            end,
+            answer: None,
+            words: String::new(),
+            refused: Vec::new(),
+            spent: Spent::default(),
+            conversation_micro_dollars: None,
+            is_total_saved: false,
+            is_conversation_lost: false,
+            left_out: Vec::new(),
+            is_memory_open: false,
+        }
+    }
+
     /// What this run has used up. Its price is unknown if it can't be told
     /// surely from that of the conversation.
     #[must_use]
@@ -216,6 +250,9 @@ mod tests {
                 spent: Spent::default(),
                 conversation_micro_dollars: None,
                 is_total_saved: false,
+                is_conversation_lost: false,
+                left_out: Vec::new(),
+                is_memory_open: false,
             };
             let text = format!("{end:?}");
             assert!(!text.contains("repo"), "{text}");

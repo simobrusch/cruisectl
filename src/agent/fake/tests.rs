@@ -13,9 +13,10 @@ const WORK: WorkId = WorkId(Uuid::from_u128(1));
 fn place(folder: &TempDir) -> AgentPlace {
     AgentPlace {
         folder: folder.path().into(),
+        git: folder.path().join("git"),
+        covered: Vec::new(),
         reads: Vec::new(),
         temp: folder.path().into(),
-        home: folder.path().into(),
     }
 }
 

@@ -21,6 +21,7 @@ use crate::cli::Service;
 use crate::demo;
 use crate::paths::{Paths, Profile, SocketTooLong};
 use crate::ports::Ports;
+use crate::pty::clear_leftovers;
 use crate::secrets::{encoded_forms, from_env};
 use crate::store::{Store, StoreError};
 use crate::story_draft::DraftStore;
@@ -81,6 +82,7 @@ pub fn run_engine(
     log::start(&paths.log_dir, hidden.clone()).map_err(file_error(&paths.log_dir))?;
     log_panics();
     tracing::info!("engine {} started", env!("CARGO_PKG_VERSION"));
+    clear_leftovers();
     let ports = ports(&hidden);
     let result = run_holding(lock, BLOCKING_LIMIT, async |lock| {
         serve(paths, lock, ports, demo).await

@@ -1,5 +1,6 @@
 //! Talks to a program in its terminal.
 
+use std::future::pending;
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -7,26 +8,18 @@ use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use pty_process::{OwnedReadPty, OwnedWritePty, Pty};
-use rustix::io::Errno;
 use rustix::termios::{Winsize, tcsetwinsize};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::sync::{Mutex, mpsc, watch};
 use tokio::task::AbortHandle;
-use tokio::time::{Instant, sleep_until, timeout_at};
+use tokio::time::{Instant, timeout_at};
 
+use super::output::Output;
 use super::stop::{Session, State, Wish};
 use super::{Ended, Size, Stopped};
 
-/// How long to read what a program wrote before it ended. Something it left
-/// behind can hold the terminal open.
-const LAST_READ: Duration = Duration::from_millis(200);
 /// How long before the end of the time for all to kill those that are left.
 const LAST_STEP: Duration = Duration::from_secs(1);
-/// In bytes.
-const PIECE: usize = 16 * 1024;
-/// Read even after that time, in bytes. It is more than a terminal holds, so
-/// whoever is slow to read still gets everything.
-const LAST_BYTES: usize = 256 * 1024;
 /// What may wait for a program that doesn't read, in bytes.
 const MOST_WAITING: usize = 1024 * 1024;
 
@@ -41,7 +34,7 @@ pub enum WriteError {
 /// A program that was started. All of this can be used at the same time. If it
 /// is dropped, the program and its children are ended at once.
 pub struct Running {
-    output: Mutex<Output>,
+    output: Mutex<Output<OwnedReadPty>>,
     input: mpsc::UnboundedSender<Vec<u8>>,
     waiting: Arc<AtomicUsize>,
     /// A second handle, since writing may hold the first one for long. `None`
@@ -52,15 +45,6 @@ pub struct Running {
     wish: watch::Sender<Wish>,
     is_shell: bool,
     left_out: Vec<String>,
-}
-
-struct Output {
-    /// `None` once everything has been read.
-    pty: Option<OwnedReadPty>,
-    /// When to give up, after the program has ended.
-    last: Option<Instant>,
-    /// What may still be read after that.
-    left: usize,
 }
 
 impl Running {
@@ -79,11 +63,7 @@ impl Running {
         let (wish, wished) = watch::channel(Wish::Nothing);
         let (says, state) = watch::channel(State::Runs);
         tokio::spawn(session.watch(wished, says));
-        let output = Output {
-            pty: Some(read),
-            last: None,
-            left: LAST_BYTES,
-        };
+        let output = Output::new(Some(read), state.clone());
         Ok(Self {
             output: Mutex::new(output),
             input,
@@ -108,50 +88,15 @@ impl Running {
     /// no terminal any more, so its last words are not there.
     pub async fn read(&self) -> Option<Vec<u8>> {
         let mut output = self.output.lock().await;
-        let mut state = self.state.clone();
         let mut wish = self.wish.subscribe();
-        let mut piece = vec![0; PIECE];
-        let Output { pty, last, left } = &mut *output;
-        let source = pty.as_mut()?;
-        // Something that writes without end would otherwise keep us from noticing.
-        if last.is_none() && state.borrow().is_over() {
-            *last = Some(Instant::now() + LAST_READ);
-        }
-        let result = loop {
-            let is_late = last.is_some_and(|last| last <= Instant::now());
-            tokio::select! {
-                biased;
-                _ = wish.wait_for(|wish| *wish > Wish::Nothing), if self.is_shell && last.is_none() => {
-                    break Ok(0);
-                }
-                result = source.read(&mut piece), if !is_late || *left > 0 => {
-                    break result;
-                }
-                // An error means that nobody watches the program any more.
-                _ = state.wait_for(State::is_over), if last.is_none() => {
-                    *last = Some(Instant::now() + LAST_READ);
-                }
-                () = sleep_until(last.unwrap_or_else(Instant::now)), if last.is_some() => {
-                    break Ok(0);
-                }
+        let closed = async {
+            if self.is_shell {
+                let _ = wish.wait_for(|wish| *wish > Wish::Nothing).await;
+            } else {
+                pending::<()>().await;
             }
         };
-        let length = result.unwrap_or_else(|error| {
-            // This is how Linux says that nobody has the terminal open.
-            if Errno::from_io_error(&error) != Some(Errno::IO) {
-                tracing::warn!("could not read from a terminal: {}", error.kind());
-            }
-            0
-        });
-        if length == 0 {
-            *pty = None;
-            return None;
-        }
-        if last.is_some() {
-            *left = left.saturating_sub(length);
-        }
-        piece.truncate(length);
-        Some(piece)
+        output.next(closed).await
     }
 
     /// Hands this over without waiting until the program reads it.
@@ -194,18 +139,10 @@ impl Running {
 
     async fn ask_to_end(&self) {
         // Before the first pause, so that it counts even if this is given up.
-        self.wish(Wish::Stop);
+        Wish::Stop.tell(&self.wish);
         if self.is_shell && !self.state.borrow().is_over() {
             self.close().await;
         }
-    }
-
-    fn wish(&self, wish: Wish) {
-        self.wish.send_if_modified(|now| {
-            let is_more = wish > *now;
-            *now = wish.max(*now);
-            is_more
-        });
     }
 
     /// Gives away our side of the terminal, and the system hangs up. That also
@@ -214,7 +151,7 @@ impl Running {
         self.writer.abort();
         *self.terminal.lock().unwrap_or_else(PoisonError::into_inner) = None;
         // Whoever reads has heard of the wish and gives this up.
-        self.output.lock().await.pty = None;
+        self.output.lock().await.close();
     }
 }
 
@@ -246,7 +183,7 @@ pub async fn stop_all<'a>(
     };
     let _ = timeout_at(end - LAST_STEP.min(limit / 2), patience).await;
     for one in &all {
-        one.wish(Wish::EndNow);
+        Wish::EndNow.tell(&one.wish);
     }
     let mut results = Vec::new();
     for one in all {
