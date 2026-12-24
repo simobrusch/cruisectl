@@ -28,9 +28,12 @@ pub enum Action {
         keys: Vec<StoryKey>,
         sprint: Option<u64>,
     },
-    /// Takes back the latest change. Jira may have a question about a move back
-    /// as well, so it can have the same answers.
+    /// Takes back the change with this number, if it is still the latest one. Jira
+    /// may have a question about a move back as well, so it can have the same
+    /// answers. For those only the question counts, not the number: after a skip it
+    /// is about an older change.
     Undo {
+        change: u64,
         via: Option<String>,
         fields: Vec<FieldAnswer>,
     },
@@ -65,8 +68,9 @@ pub struct FieldAsk {
 
 impl Action {
     /// An undo with nothing to choose or to fill in yet.
-    pub fn undo() -> Self {
+    pub fn undo(change: u64) -> Self {
         Self::Undo {
+            change,
             via: None,
             fields: Vec::new(),
         }
@@ -80,6 +84,11 @@ impl Action {
             via: None,
             fields: Vec::new(),
         }
+    }
+
+    /// Whether it is an undo that says how Jira should make it.
+    pub fn is_answered_undo(&self) -> bool {
+        matches!(self, Self::Undo { via, fields, .. } if via.is_some() || !fields.is_empty())
     }
 }
 
@@ -360,7 +369,7 @@ mod tests {
                 key: key("PAY-129"),
                 before: None,
             },
-            Action::undo(),
+            Action::undo(1),
         ];
 
         for action in cases {

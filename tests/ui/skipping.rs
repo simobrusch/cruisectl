@@ -32,17 +32,19 @@ fn an_undo_can_be_skipped_in_its_question() {
         assert_eq!(ui.keys("u"), [act(2, Action::SkipUndo, false)]);
 
         assert!(!ui.shows("u Skip"), "{}", ui.text());
-        // The next question is about the undo before it.
+        // The next question is about the undo before it, which only the engine
+        // knows.
         ui.app.on_message(ways(2, &TWO));
-        let undo = Action::Undo {
+        let answered = Action::Undo {
+            change: 0,
             via: Some("31".into()),
             fields: Vec::new(),
         };
-        assert_eq!(ui.keys("1"), [act(2, undo, false)]);
+        assert_eq!(ui.keys("1"), [act(2, answered, false)]);
         ui.app.on_message(asks(2));
         assert_eq!(ui.keys("u"), [act(2, Action::SkipUndo, false)]);
         ui.app.on_message(asks(2));
-        assert_eq!(ui.keys("y"), [act(2, Action::undo(), true)]);
+        assert_eq!(ui.keys("y"), [act(2, Action::undo(0), true)]);
     }
 }
 

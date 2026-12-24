@@ -44,6 +44,11 @@ impl Together {
         self.engine.act(self.me, 0, action, true).await
     }
 
+    pub(super) fn latest_undo(&self) -> Action {
+        let offer = self.engine.undo_offer(self.me);
+        Action::undo(offer.map_or(0, |offer| offer.change))
+    }
+
     /// The keys of a list as the board shows them.
     pub(super) fn shown(&self, sprint: Option<u64>) -> Vec<String> {
         let now = self.engine.subscribe().borrow().clone();
@@ -304,6 +309,28 @@ async fn a_story_that_jira_moved_on_says_where_it_is() {
     let text = "Moved PAY-1 to Done, but it is now in In Review.";
     assert_eq!(moved, Done(text.into()));
     assert_eq!(t.status(1), "In Review");
+    let offer = t.engine.undo_offer(t.me).expect("a change");
+    assert_eq!(offer.what, "PAY-1 to In Review");
+}
+
+/// In the end it moved nothing.
+#[tokio::test(start_paused = true)]
+async fn a_story_that_jira_put_back_offers_no_undo() {
+    let t = Together::with(backlog()).await;
+    t.act(to_done(2)).await;
+    let before = t.engine.undo_offer(t.me);
+    assert!(before.is_some());
+    t.fake.edit(|data| {
+        data.writes.meanwhile = Some(|data| {
+            data.set(1, "status", json!({"id": "1", "name": "To Do"}));
+        });
+    });
+
+    let moved = t.act(to_done(1)).await;
+
+    let text = "Moved PAY-1 to Done, but it is now in To Do.";
+    assert_eq!(moved, Done(text.into()));
+    assert_eq!(t.engine.undo_offer(t.me), before);
 }
 
 /// Jira's servers don't all know the same: the next answer can be older. The
@@ -363,7 +390,7 @@ async fn an_unclear_undo_of_a_rank_promises_only_what_is_true() {
     t.act(before(6, 4)).await;
     t.fake.edit(|data| data.writes.loss = Some(Loss::AfterIt));
 
-    let undone = t.act(Action::undo()).await;
+    let undone = t.act(t.latest_undo()).await;
 
     let Failed(why) = &undone else {
         panic!("{undone:?}");

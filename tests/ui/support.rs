@@ -7,7 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 use cruisectl::demo;
 use cruisectl::domain::{Action, Content, Snapshot, Status, StatusId, StoryKey, Subject};
 use cruisectl::ports::{Ask, GitHubAsk};
-use cruisectl::protocol::{ActionOutcome, PROTOCOL, ToEngine, ToUi};
+use cruisectl::protocol::{ActionOutcome, PROTOCOL, ToEngine, ToUi, UndoOffer};
 use cruisectl::ui::app::{App, Effect};
 use cruisectl::ui::hits::{Pane, Spot};
 use cruisectl::ui::keymap::KeyMap;
@@ -133,15 +133,30 @@ pub fn asks(id: u64) -> ToUi {
     outcome(id, ActionOutcome::NeedsConfirmation(text))
 }
 
+/// The number that the engine gives the change in [`can_undo`].
+pub const CHANGE: u64 = 40;
+
+/// The engine offers to undo what the action with this number did.
+pub fn can_undo(request: u64, what: &str) -> ToUi {
+    ToUi::CanUndo(Some(UndoOffer {
+        change: CHANGE,
+        request,
+        what: what.into(),
+    }))
+}
+
+/// Takes back what [`can_undo`] offers.
+pub fn undo() -> Action {
+    Action::undo(CHANGE)
+}
+
 /// A probe that has sent two actions, with the IDs 1 and 2.
 pub fn two_on_their_way() -> Ui {
     let mut ui = Ui::probes();
+    ui.app.on_message(can_undo(0, "PAY-1 to Done"));
     assert_eq!(
         ui.keys("Lu"),
-        [
-            act(1, move_story("PAY-129"), false),
-            act(2, Action::undo(), false)
-        ]
+        [act(1, move_story("PAY-129"), false), act(2, undo(), false)]
     );
     ui
 }
