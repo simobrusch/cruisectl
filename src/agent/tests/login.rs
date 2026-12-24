@@ -298,11 +298,11 @@ async fn a_planted_login_does_not_stop_all_work() {
     }
     let stage = Stage::playing("");
     assert!(is_done(&stage.run(job()).await));
-    let code = "fn a() {\n        1 // ------------------------------\n}";
+    let code = "fn a() {\n        1 // and one more\n} // ------------------------------";
     let holds = |text: &str| stage.runner.holds_login(Program::Claude, &[text], &[]);
     for value in [
         "        ",
-        "        1 // ----------",
+        "        1 // and one more",
         &"-".repeat(30),
         "        1",
     ] {
