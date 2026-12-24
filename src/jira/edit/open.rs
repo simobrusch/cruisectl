@@ -11,7 +11,9 @@ use super::super::wire::{text, unexpected};
 use super::super::writer::Writer;
 use super::blocks::NOT_SHOWN;
 use super::now::{Now, gone};
-use crate::domain::{Choice, ESTIMATE, FormField, FormKind, OpenStory, StoryKey, TEXT, TITLE};
+use crate::domain::{
+    Base, Choice, ESTIMATE, FormField, FormKind, OpenStory, StoryKey, TEXT, TITLE,
+};
 use crate::jira::details;
 use crate::ports::PortError;
 
@@ -87,8 +89,7 @@ pub(super) fn opened(
         kind: text(&now.raw["issuetype"]["name"]).unwrap_or_default(),
         url: format!("https://{site}/browse/{key}"),
         key,
-        values: now.values,
-        text: opened.unwrap_or_else(|_| NOT_SHOWN.into()),
+        base: Base::new(now.values, opened.unwrap_or_else(|_| NOT_SHOWN.into())),
         fields: fields.into(),
         locked,
     }

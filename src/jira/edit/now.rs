@@ -1,13 +1,11 @@
 //! What a story has in Jira right now.
 
-use std::collections::HashSet;
-
 use serde_json::{Value, json};
 
 use super::super::client::NotRead;
 use super::super::wire::{issue_id, number, text, unexpected};
 use super::super::writer::Writer;
-use crate::domain::{ESTIMATE, IssueId, StoryKey, StoryValues, TEXT, TITLE};
+use crate::domain::{ESTIMATE, HistoryMark, IssueId, StoryKey, StoryValues, TEXT, TITLE};
 use crate::ports::PortError;
 
 /// The fields that can be edited, but for the estimate.
@@ -39,14 +37,23 @@ impl History {
         }
     }
 
+    /// `None` if Jira doesn't tell enough to find what comes later.
+    pub fn mark(&self) -> Option<HistoryMark> {
+        let ids = self.entries.iter().map(|entry| number(&entry["id"]));
+        let ids: Option<Vec<u64>> = ids.collect();
+        Some(HistoryMark {
+            newest: ids?.into_iter().max().unwrap_or(0),
+            total: self.total?,
+        })
+    }
+
     /// The entries since then, the oldest first. `None` if some are missing.
-    pub fn since(&self, before: &Self) -> Option<Vec<&Value>> {
-        let id = |entry: &Value| number(&entry["id"]);
-        let known: HashSet<_> = before.entries.iter().map(id).collect();
-        let new = self.entries.iter().filter(|x| !known.contains(&id(x)));
+    pub fn since(&self, mark: &HistoryMark) -> Option<Vec<&Value>> {
+        let id = |entry: &Value| number(&entry["id"]).unwrap_or(0);
+        let new = self.entries.iter().filter(|x| id(x) > mark.newest);
         let mut new: Vec<&Value> = new.collect();
-        let added = self.total?.checked_sub(before.total?)?;
         new.sort_by_key(|entry| id(entry));
+        let added = self.total?.checked_sub(mark.total)?;
         (added == new.len() as u64).then_some(new)
     }
 }

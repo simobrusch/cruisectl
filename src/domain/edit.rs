@@ -1,9 +1,13 @@
 //! A story of Jira that the user edits, and what became of the change.
 
+mod base;
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+pub use base::{Base, StoryValues};
 
 use super::{FormField, IssueId, StoryInput, StoryKey, is_empty};
 
@@ -12,10 +16,6 @@ pub const TITLE: &str = "summary";
 pub const TEXT: &str = "description";
 /// Our own name, because each site has another one.
 pub const ESTIMATE: &str = "estimate";
-
-/// What a story has, by the ID of the field: values as [`FormField::value`]
-/// makes them, and `null` for nothing. The description is the document of Jira.
-pub type StoryValues = BTreeMap<String, Value>;
 
 /// A story as Jira has it, ready to be edited.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -27,9 +27,7 @@ pub struct OpenStory {
     pub kind: String,
     /// Its page in Jira.
     pub url: String,
-    pub values: StoryValues,
-    /// The description as Markdown, empty if it can't be edited here.
-    pub text: String,
+    pub base: Base,
     /// All but the title, the description and the estimate.
     pub fields: Vec<FormField>,
     /// Why some fields can't be changed, by their IDs.
@@ -54,6 +52,18 @@ pub struct StoryChange {
     /// Only if all fields still are as before. An undo must not mix with what
     /// others wrote.
     pub exact: bool,
+    /// How the history of the story was before the request. It is kept with the
+    /// change, so that a look after a lost answer can find what it replaced.
+    pub mark: Option<HistoryMark>,
+}
+
+/// Up to where the history of a story is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryMark {
+    /// The number of the newest entry, 0 without one.
+    pub newest: u64,
+    /// How many there are.
+    pub total: u64,
 }
 
 /// What became of a change.
@@ -120,6 +130,10 @@ pub struct Landed {
     pub missing: Vec<String>,
     /// Those that have something else.
     pub other: Vec<String>,
+    /// What others wrote at the same moment and this change replaced.
+    pub replaced: Vec<Replaced>,
+    /// Whether the history doesn't tell that.
+    pub is_unchecked: bool,
 }
 
 /// The value of an estimate, `null` for none.
@@ -133,13 +147,13 @@ impl OpenStory {
     /// What the form starts with.
     pub fn input(&self) -> StoryInput {
         let of_form = |id: &String| self.fields.iter().any(|field| field.id == *id);
-        let fields = self.values.iter();
+        let fields = self.base.values().iter();
         let fields = fields.filter(|(id, value)| of_form(id) && !is_empty(value));
         StoryInput {
             project: self.project.clone(),
             kind: self.kind.clone(),
             title: self.title().into(),
-            text: self.text.clone(),
+            text: self.base.text().into(),
             fields: fields
                 .map(|(id, value)| (id.clone(), value.clone()))
                 .collect(),
@@ -149,47 +163,60 @@ impl OpenStory {
     }
 
     fn title(&self) -> &str {
-        self.values.get(TITLE).and_then(Value::as_str).unwrap_or("")
+        self.base.get(TITLE).as_str().unwrap_or("")
     }
 
     fn estimate(&self) -> Option<f32> {
-        let points = self.values.get(ESTIMATE)?.as_f64()?;
+        let points = self.base.get(ESTIMATE).as_f64()?;
         points.to_string().parse().ok()
     }
 
     /// Whether the board has estimates.
     pub fn has_estimate(&self) -> bool {
-        self.values.contains_key(ESTIMATE)
+        self.base.values().contains_key(ESTIMATE)
     }
 
-    /// The fields that the user changed: how they were, and how they should be. A
-    /// locked field is never one of them.
-    pub fn changes(&self, input: &StoryInput) -> (StoryValues, StoryValues) {
-        let mut after = StoryValues::new();
+    /// The fields in which the user wants something else than the story had, and
+    /// what. Some may be locked by now, so not all of it can be sent.
+    pub fn differs(&self, input: &StoryInput) -> StoryValues {
+        let mut wanted = StoryValues::new();
         if input.title.trim() != self.title().trim() {
-            after.insert(TITLE.into(), json!(input.title.trim()));
+            wanted.insert(TITLE.into(), json!(input.title.trim()));
         }
-        if input.text != self.text {
-            after.insert(TEXT.into(), json!(input.text));
+        if input.text != self.base.text() {
+            wanted.insert(TEXT.into(), json!(input.text));
         }
         if self.has_estimate() && input.estimate != self.estimate() {
-            after.insert(ESTIMATE.into(), estimate_value(input.estimate));
+            wanted.insert(ESTIMATE.into(), estimate_value(input.estimate));
         }
         for field in &self.fields {
-            let (old, new) = (self.values.get(&field.id), input.fields.get(&field.id));
-            let is_same = old == new || old.is_none_or(is_empty) && new.is_none_or(is_empty);
-            if !is_same {
-                let nothing = match old {
-                    Some(Value::Array(_)) => json!([]),
-                    _ => Value::Null,
-                };
-                after.insert(field.id.clone(), new.cloned().unwrap_or(nothing));
+            let (old, new) = (self.base.get(&field.id), input.fields.get(&field.id));
+            if old == new.unwrap_or(&Value::Null) || is_empty(old) && new.is_none_or(is_empty) {
+                continue;
             }
+            let nothing = match old {
+                Value::Array(_) => json!([]),
+                _ => Value::Null,
+            };
+            wanted.insert(field.id.clone(), new.cloned().unwrap_or(nothing));
         }
+        wanted
+    }
+
+    /// What may be sent of that: how the fields were, and how they should be.
+    pub fn changes(&self, input: &StoryInput) -> (StoryValues, StoryValues) {
+        let mut after = self.differs(input);
         after.retain(|id, _| !self.locked.contains_key(id));
-        let old = |id: &String| self.values.get(id).cloned().unwrap_or_default();
-        let before = after.keys().map(|id| (id.clone(), old(id)));
+        let before = after.keys();
+        let before = before.map(|id| (id.clone(), self.base.get(id).clone()));
         (before.collect(), after)
+    }
+
+    /// The fields that the user changed but may not change any more.
+    pub fn held_back(&self, input: &StoryInput) -> Vec<String> {
+        let differs = self.differs(input).into_keys();
+        let held = differs.filter(|id| self.locked.contains_key(id));
+        held.collect()
     }
 
     /// How to call the field with this ID.
@@ -230,6 +257,8 @@ pub struct EditPart {
     pub url: String,
     /// Why some fields can't be changed, by their IDs.
     pub locked: BTreeMap<String, String>,
+    /// Those of them in which something of the user still waits.
+    pub held_back: Vec<String>,
     /// Whether there is a change from before.
     pub is_changed: bool,
 }
@@ -237,7 +266,12 @@ pub struct EditPart {
 /// A change of a story that isn't in Jira yet.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnsavedEdit {
+    /// The story keeps it, whatever becomes of its key.
+    pub story: IssueId,
+    /// As it was when the user began.
     pub key: StoryKey,
+    /// As the user wants it.
+    pub title: String,
     pub stage: EditStage,
 }
 
@@ -248,6 +282,28 @@ pub enum EditStage {
     Saving,
     /// Jira's answer got lost, and nobody knows yet what it has.
     Unclear,
+    /// Jira has it, but it replaced something that the user has to see.
+    Replaced,
+}
+
+impl StoryInput {
+    /// The same with this field of another one.
+    #[must_use]
+    pub fn with(self, id: &str, other: &Self) -> Self {
+        let mut input = self;
+        match id {
+            TITLE => input.title.clone_from(&other.title),
+            TEXT => input.text.clone_from(&other.text),
+            ESTIMATE => input.estimate = other.estimate,
+            id => {
+                input.fields.remove(id);
+                let value = other.fields.get(id).cloned();
+                let value = value.map(|value| (id.to_string(), value));
+                input.fields.extend(value);
+            }
+        }
+        input
+    }
 }
 
 #[cfg(test)]

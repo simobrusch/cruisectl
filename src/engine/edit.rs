@@ -6,6 +6,8 @@
 
 mod desk;
 mod keep;
+mod open;
+mod rest;
 mod send;
 mod settle;
 mod undo;
@@ -13,20 +15,16 @@ mod words;
 
 use std::sync::Arc;
 
-use jiff::Timestamp;
 use uuid::Uuid;
 
 pub use self::desk::Edits;
-use self::desk::{EditEntry, merged, note_of};
+use self::desk::{EditEntry, note_of, rebased};
 pub(super) use self::undo::Latest;
 use super::Engine;
 use super::create::{Account, NO_DRAFTS, Typed, on_disk};
 use super::text::SLOW_DISK;
 use super::trouble::Source;
-use crate::domain::{
-    EditPart, OpenStory, StoryAnswer, StoryForm, StoryKey, StoryPage, StoryRequest,
-};
-use crate::ports::PortError;
+use crate::domain::{EditPart, StoryAnswer, StoryForm, StoryPage, StoryRequest};
 use crate::story_draft::{EditState, StoryEdit};
 
 const GONE: &str = "This change isn't here any more. Jira has it, or it was thrown away. Close this \
@@ -34,8 +32,10 @@ const GONE: &str = "This change isn't here any more. Jira has it, or it was thro
 const IS_SENT: &str = "This change is on its way to Jira. Try again in a moment.";
 const CHANGED_ELSEWHERE: &str =
     "This change was changed in another window meanwhile, so it was not thrown away.";
-const STILL_UNCLEAR: &str =
-    "Jira's answer to your last change got lost, and it can't be asked right now.";
+const UNCLEAR_STAYS: &str = "It's unclear whether Jira has this change, so it stays here until that \
+                             is known.";
+const MAY_ARRIVE: &str = "Thrown away. Jira's answer to it got lost, so look at the story later: the \
+                          change can still arrive.";
 
 impl Engine {
     /// Reads the edits from before.
@@ -103,111 +103,20 @@ impl Engine {
         Some(result.unwrap_or_else(StoryAnswer::Failed))
     }
 
-    async fn open_edit(&self, account: &Account, key: &StoryKey) -> Result<StoryAnswer, String> {
-        if self.desk().is_none() {
-            return Err(NO_DRAFTS.into());
-        }
-        // A text that a closed window left may belong to an edit.
-        self.gather_texts().await;
-        let before = self.lock().edits.unsaved(key, account);
-        if let Some(before) = &before
-            && self.is_still_unclear(account, before).await?
-        {
-            return Err(STILL_UNCLEAR.into());
-        }
-        let story = self.read_story(account, key).await;
-        let (edit, notes) = match before {
-            Some(before) => self.reopened(account, before.id, story).await?,
-            None => self.opened(account, story).await?,
-        };
-        let found = self.found_in(edit.id, &edit.input).await;
-        Ok(StoryAnswer::Page(Box::new(StoryPage {
-            found,
-            ..page(&edit, notes)
-        })))
-    }
-
-    async fn opened(
-        &self,
-        account: &Account,
-        story: Result<OpenStory, PortError>,
-    ) -> Result<(StoryEdit, Vec<String>), String> {
-        let edit = new_edit(account, story.map_err(|error| error.to_string())?);
-        let problem = self.save_edit(&edit).await.err();
-        let entry = EditEntry::new(edit.clone());
-        self.lock().edits.open.push(entry);
-        Ok((edit, problem.into_iter().collect()))
-    }
-
-    /// Goes on with an edit from before. What others changed in other fields
-    /// since is shown.
-    async fn reopened(
-        &self,
-        account: &Account,
-        id: Uuid,
-        story: Result<OpenStory, PortError>,
-    ) -> Result<(StoryEdit, Vec<String>), String> {
-        let turn = self.lock().edits.find(id, account).map(EditEntry::turn);
-        let guard = match turn {
-            Some(turn) => Some(turn.lock_owned().await),
-            None => None,
-        };
-        let before = self.lock().edits.find(id, account).map(|x| x.edit.clone());
-        // A look, or another window, has settled it.
-        let Some(before) = before else {
-            return self.opened(account, story).await;
-        };
-        let refused = note_of(&before);
-        let (edit, notes) = match story {
-            Ok(story) => merged(&before, story),
-            // The user's text is worth more than the newest version.
-            Err(why) => {
-                let note = format!("cruisectl doesn't know what the story has now: {why}");
-                (before.clone(), vec![note])
-            }
-        };
-        let problem = if edit.id == before.id {
-            None
-        } else {
-            self.replace_edit(&before, &edit).await.err()
-        };
-        drop(guard);
-        let notes = problem.into_iter().chain(refused).chain(notes);
-        Ok((edit, notes.collect()))
-    }
-
     /// The new one is safe before the old one goes.
     async fn replace_edit(&self, old: &StoryEdit, new: &StoryEdit) -> Result<(), String> {
         let saved = self.save_edit(new).await;
         self.change(|state| {
-            state.edits.open.push(EditEntry::new(new.clone()));
+            let mut entry = EditEntry::new(new.clone());
+            let before = state.edits.find(old.id, &old.account);
+            entry.has_left_text = before.is_some_and(|before| before.has_left_text);
+            state.edits.open.push(entry);
             state.edits.remove(old.id);
         });
         saved?;
         let desk = self.desk().ok_or(NO_DRAFTS)?;
         let (store, id) = (desk.edits.clone(), old.id);
         on_disk(move || store.remove(id)).await?
-    }
-
-    /// Settles an edit whose answer got lost, if that is possible now.
-    async fn is_still_unclear(&self, account: &Account, edit: &StoryEdit) -> Result<bool, String> {
-        if !matches!(edit.state, EditState::Sent(_)) {
-            return Ok(false);
-        }
-        let entry = self.lock().edits.is_sending(edit.id);
-        if entry {
-            return Err(IS_SENT.into());
-        }
-        self.look_at_edit(account, edit.id).await;
-        let state = self.lock();
-        let entry = state.edits.find(edit.id, account);
-        Ok(entry.is_some_and(|entry| matches!(entry.edit.state, EditState::Sent(_))))
-    }
-
-    async fn read_story(&self, account: &Account, key: &StoryKey) -> Result<OpenStory, PortError> {
-        let key = key.clone();
-        self.ask_jira(account, async move |jira| jira.open_story(&key).await)
-            .await
     }
 
     /// `seen` are the versions that a window with the form knows.
@@ -227,20 +136,58 @@ impl Engine {
             .ok_or(GONE)?
             .edit
             .clone();
-        if matches!(edit.state, EditState::Sent(_)) {
-            return Err(IS_SENT.into());
+        if let EditState::Sent(_) = &edit.state {
+            let is_sending = {
+                let state = self.lock();
+                let entry = state.edits.find(id, account);
+                entry.is_some_and(|entry| entry.is_sending)
+            };
+            return Err(if is_sending { IS_SENT } else { UNCLEAR_STAYS }.into());
         }
         if seen.is_some_and(|seen| !seen.contains(&edit.version)) {
             return Err(CHANGED_ELSEWHERE.into());
         }
-        if !confirmed && let Some(found) = self.found_in(id, &edit.input).await {
+        let found = self.found_in(|id| edit.is_from(id), &edit.input);
+        if !confirmed && let Some(found) = found.await {
             let start = found.start();
             return Ok(StoryAnswer::NeedsConfirmation(format!(
                 "This text was still in your editor and goes with it:\n{start}\nThrow it away?"
             )));
         }
         self.remove_edit(id).await?;
-        Ok(StoryAnswer::Done(String::new()))
+        for id in edit.was.iter().chain([&id]) {
+            self.drop_texts(*id).await;
+        }
+        let may_arrive = matches!(edit.state, EditState::NotFound(_));
+        if let Some(shown) = &edit.to_show {
+            let text = words::has_change(&edit.story, shown);
+            return Ok(StoryAnswer::Replaced(text));
+        }
+        let text = if may_arrive { MAY_ARRIVE } else { "" };
+        Ok(StoryAnswer::Done(text.into()))
+    }
+
+    /// Jira has the change, or there is none. A text that is still in an editor stays
+    /// for the next time: only the user throws one away.
+    async fn end_edit(&self, edit: &StoryEdit) -> Result<(), String> {
+        let has_left_text = {
+            let state = self.lock();
+            let entry = state.edits.find(edit.id, &edit.account);
+            entry.is_some_and(|entry| entry.has_left_text)
+        };
+        let (key, id) = (&edit.story.key, &edit.story.id);
+        if has_left_text && let Ok(story) = self.read_story(&edit.account, key, id).await {
+            let next = StoryEdit {
+                state: EditState::Writing,
+                to_show: None,
+                ..rebased(edit, story, &[])
+            };
+            return self.replace_edit(edit, &next).await;
+        }
+        self.remove_edit(edit.id).await?;
+        // Without its story, the text becomes a draft.
+        self.gather_texts().await;
+        Ok(())
     }
 
     async fn save_edit(&self, edit: &StoryEdit) -> Result<(), String> {
@@ -258,20 +205,7 @@ impl Engine {
         let store = desk.edits.clone();
         on_disk(move || store.remove(id)).await??;
         self.change(|state| state.edits.remove(id));
-        self.drop_texts(id).await;
         Ok(())
-    }
-}
-
-fn new_edit(account: &Account, story: OpenStory) -> StoryEdit {
-    StoryEdit {
-        id: Uuid::new_v4(),
-        account: account.clone(),
-        input: story.input(),
-        story,
-        version: Uuid::new_v4(),
-        state: EditState::Writing,
-        since: Timestamp::now(),
     }
 }
 
@@ -296,6 +230,7 @@ fn page(edit: &StoryEdit, notes: Vec<String>) -> StoryPage {
             key: story.key.clone(),
             url: story.url.clone(),
             locked: story.locked.clone(),
+            held_back: story.held_back(&edit.input),
             is_changed: edit.is_changed(),
         }),
     }

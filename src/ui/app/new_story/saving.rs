@@ -213,6 +213,8 @@ impl App {
         let Some(writing) = self.writing() else {
             return;
         };
+        // Closing the form must not throw it away.
+        writing.is_typed = true;
         let form = writing.form.as_ref();
         if form.is_some_and(|form| form.has_text(found.field.as_deref())) {
             let start = found.start();

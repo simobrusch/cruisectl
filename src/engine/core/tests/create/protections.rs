@@ -326,7 +326,7 @@ async fn throwing_an_unclear_story_away_asks_first() {
     let answer = w.ask(throw()).await;
     let text = "Jira may have this story already.\n\
                 This text was still in your editor and goes with it:\n\
-                One\nTwo\nThree\n…\nThrow it away?";
+                │ One\n│ Two\n│ Three\n│ …\nThrow it away?";
     assert_eq!(answer, StoryAnswer::NeedsConfirmation(text.into()));
     assert_eq!((w.stages().len(), found::left(&w)), (1, 1));
 

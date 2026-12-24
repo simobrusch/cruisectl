@@ -37,9 +37,11 @@ impl Engine {
             )
         });
         let mut problems: Vec<String> = unreadable.collect();
+        let mut waits = false;
         for text in left.texts {
             let account = &text.about.account;
             let next = self.lock().next_for(&text);
+            waits |= matches!(next, Next::Wait);
             let is_safe = match next {
                 Next::Remove => true,
                 Next::Wait => false,
@@ -57,6 +59,10 @@ impl Engine {
             }
         }
         self.name_problems(problems);
+        if waits {
+            // The story of an edit says it.
+            self.change(|_| {});
+        }
     }
 
     fn name_problems(&self, problems: Vec<String>) {
@@ -71,17 +77,18 @@ impl Engine {
 
     /// The first one for this draft.
     pub(super) async fn found_text(&self, draft: &Draft) -> Option<FoundText> {
-        self.found_in(draft.id, &input(draft)).await
+        let is_it = |id| id == draft.id;
+        self.found_in(is_it, &input(draft)).await
     }
 
-    /// The same for a draft or an edit with this ID and what was typed in it.
+    /// The same for the drafts or edits with these IDs and what was typed there.
     pub(in crate::engine) async fn found_in(
         &self,
-        id: Uuid,
+        is_it: impl Fn(Uuid) -> bool,
         typed: &StoryInput,
     ) -> Option<FoundText> {
         let left = self.left_texts().await;
-        let mut mine = left.texts.into_iter().filter(|x| x.about.draft == id);
+        let mut mine = left.texts.into_iter().filter(|x| is_it(x.about.draft));
         let found = mine.find(|x| x.about.text_in(typed).trim() != x.text.trim())?;
         Some(FoundText {
             file: found.file,
@@ -163,9 +170,14 @@ impl State {
                 Next::Save(left.file)
             };
         }
-        if let Some(entry) = self.edits.find(about.draft, account) {
+        if let Some(entry) = self.edits.going_on(about.draft, account) {
             let is_there = about.text_in(&entry.edit.input).trim() == left.text.trim();
+            entry.has_left_text |= !is_there;
             return if is_there { Next::Remove } else { Next::Wait };
+        }
+        let gone = self.edits.find_gone(about.draft, account);
+        if gone.is_some_and(|edit| about.text_in(&edit.input).trim() == left.text.trim()) {
+            return Next::Remove;
         }
         let entry = self.new_stories.find(about.draft, account.as_ref());
         if let Some(entry) = entry.filter(|entry| entry.is_kept || entry.is_sending) {

@@ -202,7 +202,7 @@ fn title(subject: &Subject, context: &Context) -> Line<'static> {
         (
             name,
             parent.unwrap_or_default() + &clean(&story.title),
-            Span::raw(match edit_mark(&story.key, subject.snapshot) {
+            Span::raw(match edit_mark(story, subject.snapshot) {
                 Some(mark) => format!("{mark} · {}", clean(&story.status.name)),
                 None => clean(&story.status.name),
             }),

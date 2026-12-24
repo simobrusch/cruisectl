@@ -11,15 +11,15 @@ use cruisectl::ui::app::Effect;
 use super::new_story_support::*;
 use super::support::*;
 
-const KEY: &str = "PAY-142";
+pub const KEY: &str = "PAY-142";
 const WHY: &str = "This project's edit screen in Jira doesn't have this field.";
 const URL: &str = "https://example.atlassian.net/browse/PAY-142";
 
-fn key() -> StoryKey {
+pub fn key() -> StoryKey {
     StoryKey(KEY.into())
 }
 
-fn edit_page(locked: &[&str], is_changed: bool) -> StoryPage {
+pub fn edit_page(locked: &[&str], is_changed: bool) -> StoryPage {
     let page = page();
     let locked = locked.iter().map(|id| ((*id).to_string(), WHY.to_string()));
     StoryPage {
@@ -33,6 +33,7 @@ fn edit_page(locked: &[&str], is_changed: bool) -> StoryPage {
             key: key(),
             url: URL.into(),
             locked: locked.collect(),
+            held_back: Vec::new(),
             is_changed,
         }),
         ..page
@@ -40,7 +41,7 @@ fn edit_page(locked: &[&str], is_changed: bool) -> StoryPage {
 }
 
 /// The details of the story with its form over them.
-fn form_of(page: StoryPage) -> Ui {
+pub fn form_of(page: StoryPage) -> Ui {
     let mut data = snapshot();
     data.account = Some(JiraAccount {
         site: "example.atlassian.net".into(),
@@ -58,13 +59,19 @@ fn form_of(page: StoryPage) -> Ui {
     ui
 }
 
-fn edited_form() -> Ui {
+pub fn edited_form() -> Ui {
     form_of(edit_page(&[], false))
 }
 
-fn with_edit(stage: EditStage) -> cruisectl::domain::Snapshot {
+pub fn with_edit(stage: EditStage) -> cruisectl::domain::Snapshot {
     let mut data = snapshot();
-    data.edits = vec![UnsavedEdit { key: key(), stage }];
+    let story = data.stories.iter().find(|story| story.key == key());
+    data.edits = vec![UnsavedEdit {
+        story: story.expect("on the board").id.clone(),
+        key: key(),
+        title: "Retry".into(),
+        stage,
+    }];
     data
 }
 
@@ -284,4 +291,33 @@ fn what_is_no_story_can_t_be_edited() {
         ui.keys("j");
     }
     assert!(said);
+}
+
+#[test]
+fn a_text_from_the_editor_stays_after_a_no() {
+    let mut page = edit_page(&[], false);
+    page.found = Some(cruisectl::domain::FoundText {
+        file: uuid::Uuid::from_u128(9),
+        field: None,
+        text: "From the editor".into(),
+    });
+    let mut ui = form_of(page);
+    assert!(ui.shows("From the editor"), "{}", ui.text());
+    ui.keys("n");
+    // A drop would delete it.
+    assert_eq!(ui.key(ESC), []);
+}
+
+#[test]
+fn the_way_to_edit_is_named_at_80_columns() {
+    let mut ui = Ui::demo();
+    ui.size = (80, 24);
+    ui.command(":backlog");
+    ui.keys(&format!("/{KEY}"));
+    ui.key(ENTER);
+    ui.key(ENTER);
+    let hints = super::detail_support::hints(&ui);
+    assert!(hints.contains("e Edit"), "{hints}");
+    assert!(hints.contains("o Browser"), "{hints}");
+    assert!(hints.contains("Type a command"), "{hints}");
 }

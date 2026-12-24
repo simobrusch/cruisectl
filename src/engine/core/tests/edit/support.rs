@@ -10,7 +10,7 @@ use crate::engine::Desk;
 use crate::engine::Engine;
 use crate::engine::core::tests::create::support::drafts;
 use crate::engine::core::tests::{Setup, key, open_store, synced_engine};
-use crate::story_draft::StoryEdit;
+use crate::story_draft::{EditedText, StoryEdit};
 
 pub const KEY: &str = "PAY-157";
 
@@ -70,6 +70,7 @@ impl Editor {
             replaces: [].into(),
             drops: Vec::new(),
             exact: false,
+            mark: None,
         };
         jira.edit_story(&change).await.expect("changed");
     }
@@ -78,6 +79,20 @@ impl Editor {
         let stories = self.t.fake.stories().await;
         let story = stories.into_iter().find(|story| story.key == key(name));
         story.expect("a story")
+    }
+
+    /// The user saves this text in their editor, and the window is killed.
+    pub fn left_in_editor(&self, page: &StoryPage, text: &str) {
+        let about = EditedText {
+            draft: page.id,
+            account: None,
+            edits: page.edit.as_ref().map(|edit| edit.key.clone()),
+            field: None,
+            input: page.input.clone(),
+        };
+        let store = drafts(&self.t.dir);
+        let file = store.editing().lend(&about, "old").expect("a file");
+        std::fs::write(file.path(), text).expect("written");
     }
 
     /// The engine ends without a word, and another one starts.
@@ -139,6 +154,15 @@ pub fn send(page: &StoryPage, confirmed: bool) -> StoryRequest {
         input: page.input.clone(),
         agreed: false,
         confirmed,
+    }
+}
+
+/// The form after this answer, as the window goes on with it.
+pub fn followed(page: &StoryPage, answer: StoryAnswer) -> StoryPage {
+    match answer {
+        StoryAnswer::NotSent { id, .. } => StoryPage { id, ..page.clone() },
+        StoryAnswer::Page(page) | StoryAnswer::Partly { page, .. } => *page,
+        other => panic!("the form stays open, not {other:?}"),
     }
 }
 

@@ -15,7 +15,7 @@ use super::ai::{AiDesk, Look};
 use super::keep::Written;
 use crate::ai::Programs;
 use crate::config::Config;
-use crate::domain::{JiraAccount, StoryInput, StoryKey, Unsaved, UnsavedStage};
+use crate::domain::{JiraAccount, StoryInput, StoryKey, Unsaved, UnsavedStage, in_line};
 use crate::engine::text::{REPORT, SLOW_DISK};
 use crate::story_draft::{
     Draft, DraftStage, DraftStore, EditStore, Finished, Sources, Template, TemplateFile,
@@ -165,7 +165,7 @@ impl Entry {
                 UnsavedStage::AiWrites(program.unwrap_or_default())
             }
             DraftStage::Writing => match self.draft.ai_reason() {
-                Some(why) => UnsavedStage::AiStopped(why.into()),
+                Some(why) => UnsavedStage::AiStopped(in_line(why)),
                 None => UnsavedStage::Writing,
             },
             DraftStage::Sent => UnsavedStage::Unclear,

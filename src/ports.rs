@@ -9,9 +9,9 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::domain::{
-    BoardKind, Changed, Column, Created, Denied, FieldAnswer, IssueId, JiraAccount, Landed,
-    NewStory, OpenStory, Person, Session, Spot, Sprint, Status, StatusId, Story, StoryChange,
-    StoryDetails, StoryForm, StoryKey, list_name,
+    BoardKind, Changed, Column, Created, Denied, FieldAnswer, HistoryMark, IssueId, JiraAccount,
+    Landed, NewStory, OpenStory, Person, Session, Spot, Sprint, Status, StatusId, Story,
+    StoryChange, StoryDetails, StoryForm, StoryKey, list_name,
 };
 use crate::pty::Launch;
 
@@ -273,6 +273,11 @@ pub trait Jira: Send + Sync {
     /// description keep it, and for the same ones nothing is sent.
     async fn edit_story(&self, _: &StoryChange) -> Result<Changed, PortError> {
         Err(cannot_edit())
+    }
+
+    /// How far the history of the story goes now, `None` if Jira doesn't tell.
+    async fn history_mark(&self, _: &StoryKey) -> Result<Option<HistoryMark>, PortError> {
+        Ok(None)
     }
 
     /// Looks what Jira has of a change whose answer got lost.

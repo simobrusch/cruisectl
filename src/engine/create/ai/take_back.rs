@@ -3,7 +3,7 @@
 use uuid::Uuid;
 
 use super::{Account, Engine};
-use crate::domain::{StoryAnswer, StoryKey};
+use crate::domain::{StoryAnswer, StoryKey, quoted};
 use crate::engine::create::desk::on_disk;
 use crate::engine::create::known::unsaved;
 use crate::engine::text::{Label, one_line};
@@ -33,7 +33,7 @@ impl Engine {
             let state = self.lock();
             let mut stories = state.board.stories.iter();
             let story = stories.find(|story| story.key == one.key);
-            let title = story.map(|story| format!(" “{}”", one_line(&story.title)));
+            let title = story.map(|story| format!("\n{}", quoted(&one_line(&story.title))));
             (one.key.clone(), title.unwrap_or_default())
         };
         let story = key.clone();
@@ -47,7 +47,7 @@ impl Engine {
                 return refusal(error, error.to_string());
             }
             return Ok(StoryAnswer::NeedsConfirmation(format!(
-                "Delete {key}{title} from Jira? Its text is gone then."
+                "Delete {key} from Jira? Its text is gone then.{title}"
             )));
         }
         let result = match &answer {

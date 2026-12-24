@@ -44,6 +44,8 @@ pub(super) struct Row {
     pub is_changed: bool,
     /// Why it can't be changed.
     pub locked: Option<String>,
+    /// Whether something of the user waits in it although it is locked.
+    pub is_held: bool,
 }
 
 impl Row {
@@ -53,6 +55,7 @@ impl Row {
             entry,
             is_changed: false,
             locked: None,
+            is_held: false,
         }
     }
 
@@ -65,6 +68,12 @@ impl Row {
             Slot::Sprint => "Sprint".into(),
             Slot::Field(field) => clean(&field.name),
         }
+    }
+
+    /// Whether the user can only look at it in the browser.
+    pub fn is_closed(&self) -> bool {
+        let has_text = matches!(self.entry, Entry::Long(_)) && (self.is_held || self.is_changed);
+        self.locked.is_some() && !has_text
     }
 
     pub fn is_required(&self) -> bool {
@@ -154,9 +163,13 @@ fn estimate(typed: &str) -> Result<Option<f32>, String> {
 pub(super) fn rows_to_edit(form: &StoryForm, input: &StoryInput, edit: &EditPart) -> Vec<Row> {
     let all = rows(form, input, &[]).into_iter();
     let shown = all.filter(|row| row.slot != Slot::Kind);
-    let with_lock = shown.map(|row| Row {
-        locked: row.field_id().and_then(|id| edit.locked.get(id).cloned()),
-        ..row
+    let with_lock = shown.map(|row| {
+        let id = row.field_id().unwrap_or_default();
+        Row {
+            locked: edit.locked.get(id).cloned(),
+            is_held: edit.held_back.iter().any(|held| held == id),
+            ..row
+        }
     });
     with_lock.collect()
 }

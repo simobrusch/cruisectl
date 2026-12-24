@@ -190,3 +190,92 @@ async fn another_story_with_the_same_key_is_left_alone() {
         refused("PAY-1 is another story in Jira now, so nothing was sent.")
     );
 }
+
+/// The history of a change that got there but whose answer didn't.
+#[tokio::test(start_paused = true)]
+async fn a_lost_answer_tells_what_the_change_replaced() {
+    let (reader, story) = reader(filled()).await;
+    let mark = reader.jira.history_mark(&story.key).await.expect("asked");
+    reader.fake.edit(|data| {
+        data.writes.just_before = Some(|data| data.lena_writes(1, TITLE, json!("Of Lena")));
+        data.writes.loss = Some(Loss::AfterIt);
+    });
+    let mut mine = change(&story, &[(TITLE, json!("Mine"))]);
+    assert!(reader.jira.edit_story(&mine).await.is_err());
+
+    let landed = reader.jira.find_change(&mine).await.expect("an answer");
+    assert!(landed.is_unchecked, "nobody knows how it was before");
+    mine.mark = mark;
+    let landed = reader.jira.find_change(&mine).await.expect("an answer");
+    let texts: Vec<&str> = landed.replaced.iter().map(|x| x.text.as_str()).collect();
+    assert_eq!((texts, landed.is_unchecked), (vec!["Of Lena"], false));
+}
+
+/// A project can name its fields in a way that nobody has seen yet.
+#[tokio::test(start_paused = true)]
+async fn an_unknown_name_in_the_history_is_unknown() {
+    let (reader, story) = reader(filled()).await;
+    reader.fake.edit(|data| {
+        data.writes.just_before = Some(|data| data.lena_writes(1, TITLE, json!("Of Lena")));
+        data.writes.meanwhile = Some(|data| {
+            for entry in &mut data.issue(1).history {
+                entry["items"][0]["field"] = json!("Zusammenfassung");
+                entry["items"][0]["fieldId"] = json!("x");
+            }
+        });
+    });
+    let saved = reader
+        .save(&change(&story, &[(TITLE, json!("Mine"))]))
+        .await;
+    assert!(saved.is_unchecked && saved.replaced.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_field_is_found_in_the_history() {
+    let fields = [
+        (TITLE, json!("Mine"), json!("Of Lena"), "Of Lena"),
+        (
+            "priority",
+            json!({"id": "2"}),
+            json!({"id": "4", "name": "Low"}),
+            "Low",
+        ),
+        (
+            "priority",
+            Value::Null,
+            json!({"id": "4", "name": "Low"}),
+            "Low",
+        ),
+        (ESTIMATE, json!(8.0), json!(13.0), "13.0"),
+        (ESTIMATE, Value::Null, json!(13.0), "13.0"),
+        (
+            "assignee",
+            json!({"accountId": "alex-1"}),
+            json!({"accountId": "lena-2", "displayName": "Lena"}),
+            "Lena",
+        ),
+    ];
+    for (id, mine, theirs, shown) in fields {
+        let (reader, story) = reader(filled()).await;
+        let mark = reader.jira.history_mark(&story.key).await.expect("asked");
+        let mut mine = change(&story, &[(id, mine)]);
+        mine.mark = mark;
+        let name = if id == ESTIMATE {
+            "customfield_10016"
+        } else {
+            id
+        };
+        // As if she had been first, and nobody had seen it.
+        reader.fake.edit(|data| data.lena_writes(1, name, theirs));
+        mine.replaces = story_now(&reader, &story.key).await;
+        reader.save(&mine).await;
+        let landed = reader.jira.find_change(&mine).await.expect("an answer");
+        let texts: Vec<&str> = landed.replaced.iter().map(|x| x.text.as_str()).collect();
+        assert_eq!((texts, landed.is_unchecked), (vec![shown], false), "{id}");
+    }
+}
+
+async fn story_now(reader: &Reader, key: &StoryKey) -> crate::domain::StoryValues {
+    let story = reader.jira.open_story(key).await.expect("a story");
+    story.base.values().clone()
+}

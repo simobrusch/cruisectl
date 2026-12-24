@@ -11,7 +11,7 @@ use super::rows::{Entry, Row};
 use super::{Form, Slot};
 use crate::ui::app::{AROUND, Hint, draw_box, place};
 use crate::ui::hits::{Hits, Pane, Target};
-use crate::ui::text::{clean, fit, pad, width, wrap};
+use crate::ui::text::{clean, fit, pad, width, wrap_quoted};
 use crate::ui::theme::Theme;
 
 const CURSOR: &str = "▌";
@@ -173,7 +173,9 @@ impl Form {
         let news = news.map(|text| (text, theme.warning()));
         let all = bad.chain(similar).chain(news);
         let rows = all.flat_map(|(text, style)| {
-            let rows = wrap(&clean(&text), columns);
+            let lines = text.lines().map(clean);
+            let rows = lines.flat_map(|line| wrap_quoted(&line, columns));
+            let rows: Vec<String> = rows.collect();
             rows.into_iter().map(move |row| Line::styled(row, style))
         });
         rows.take(MOST_NOTES).collect()
@@ -188,7 +190,8 @@ impl Form {
         };
         let row = &self.rows[self.focus];
         let enter = match &row.entry {
-            _ if row.locked.is_some() => "Browser",
+            _ if row.is_closed() => "Browser",
+            _ if row.locked.is_some() => "Open",
             Entry::Line(_) => "Go on",
             Entry::Pick { .. } => "Choose",
             Entry::Long(_) => "Write",

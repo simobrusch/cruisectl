@@ -3,7 +3,7 @@ use std::os::unix::fs::PermissionsExt;
 use serde_json::json;
 
 use super::*;
-use crate::domain::{IssueId, StoryKey, TITLE};
+use crate::domain::{Base, IssueId, StoryKey, TITLE};
 use crate::paths::{Folders, Profile};
 
 fn store(home: &Path) -> EditStore {
@@ -23,8 +23,7 @@ fn edit(title: &str) -> StoryEdit {
         project: "PAY".into(),
         kind: "Story".into(),
         url: String::new(),
-        values: [(TITLE.to_string(), json!("Old"))].into(),
-        text: String::new(),
+        base: Base::new([(TITLE.to_string(), json!("Old"))].into(), String::new()),
         fields: Vec::new(),
         locked: [].into(),
     };
@@ -32,11 +31,13 @@ fn edit(title: &str) -> StoryEdit {
     input.title = title.into();
     StoryEdit {
         id: Uuid::new_v4(),
+        was: Vec::new(),
         account: None,
         story,
         input,
         version: Uuid::new_v4(),
         state: EditState::Writing,
+        to_show: None,
         since: Timestamp::now(),
     }
 }
@@ -65,12 +66,14 @@ fn an_edit_comes_back_as_it_was_and_only_the_user_can_read_it() {
 }
 
 #[test]
-fn a_story_that_was_only_opened_is_forgotten_after_a_day() {
+fn a_story_that_was_only_opened_is_forgotten_after_two_months() {
     let home = tempfile::tempdir().expect("temp dir");
     let store = store(home.path());
-    let long_ago = Timestamp::now() - SignedDuration::from_hours(25);
-    let (new, mut old, mut typed) = (edit("Old"), edit("Old"), edit("New"));
-    (old.since, typed.since) = (long_ago, long_ago);
+    let days = |days: i64| Timestamp::now() - SignedDuration::from_hours(24 * days);
+    let (mut new, mut old, mut typed) = (edit("Old"), edit("Old"), edit("New"));
+    // A window can be open for weeks.
+    new.since = days(30);
+    (old.since, typed.since) = (days(61), days(62));
     for edit in [&new, &old, &typed] {
         store.save(edit).expect("saved");
     }

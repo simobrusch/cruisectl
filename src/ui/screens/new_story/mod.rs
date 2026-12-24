@@ -188,7 +188,7 @@ impl Form {
 
     /// Opens what is in focus, or goes on to the next row.
     fn enter(&mut self) -> Wish {
-        if self.rows[self.focus].locked.is_some() {
+        if self.rows[self.focus].is_closed() {
             let edit = self.page.edit.as_ref();
             return edit.map_or(Wish::Nothing, |edit| Wish::Browse(edit.url.clone()));
         }
@@ -282,13 +282,12 @@ impl Form {
     }
 
     fn long_row(&self, field: Option<&str>) -> Option<usize> {
-        let is_it = |row: &Row| {
-            matches!(row.entry, Entry::Long(_)) && row.long_field() == field && row.locked.is_none()
-        };
+        let is_it = |row: &Row| matches!(row.entry, Entry::Long(_)) && row.long_field() == field;
         self.rows.iter().position(is_it)
     }
 
-    /// Whether there is a place for a long text of this field.
+    /// Whether there is a place for a long text of this field. A locked one takes it
+    /// too: it can't be sent, but it stays.
     pub fn has_text(&self, field: Option<&str>) -> bool {
         self.long_row(field).is_some()
     }

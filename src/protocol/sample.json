@@ -1249,15 +1249,27 @@
         "edits": [
           {
             "key": "PAY-1",
-            "stage": "Writing"
+            "stage": "Writing",
+            "story": "1",
+            "title": "Pay by card"
           },
           {
             "key": "PAY-2",
-            "stage": "Saving"
+            "stage": "Saving",
+            "story": "2",
+            "title": "Pay by card"
           },
           {
             "key": "PAY-3",
-            "stage": "Unclear"
+            "stage": "Unclear",
+            "story": "3",
+            "title": "Pay by card"
+          },
+          {
+            "key": "PAY-4",
+            "stage": "Replaced",
+            "story": "4",
+            "title": "Pay by card"
           }
         ],
         "elsewhere": 1,
@@ -4200,6 +4212,17 @@
         "Outcome": {
           "id": 1,
           "outcome": {
+            "Replaced": {
+              "key": "PAY-1",
+              "text": "Title"
+            }
+          }
+        }
+      },
+      {
+        "Outcome": {
+          "id": 1,
+          "outcome": {
             "NeedsConfirmation": "Move it?"
           }
         }
@@ -5557,8 +5580,146 @@
       {
         "NewStory": {
           "answer": {
+            "Partly": {
+              "page": {
+                "edit": {
+                  "held_back": [
+                    "summary"
+                  ],
+                  "is_changed": true,
+                  "key": "PAY-1",
+                  "locked": {
+                    "summary": "No."
+                  },
+                  "url": "https://example.com/browse/PAY-1"
+                },
+                "form": {
+                  "cannot": [
+                    "Region"
+                  ],
+                  "fields": [
+                    {
+                      "id": "customfield_1",
+                      "is_required": true,
+                      "kind": "Text",
+                      "name": "Team"
+                    },
+                    {
+                      "id": "customfield_1",
+                      "is_required": true,
+                      "kind": "LongText",
+                      "name": "Team"
+                    },
+                    {
+                      "id": "customfield_1",
+                      "is_required": true,
+                      "kind": "Number",
+                      "name": "Team"
+                    },
+                    {
+                      "id": "customfield_1",
+                      "is_required": true,
+                      "kind": "Date",
+                      "name": "Team"
+                    },
+                    {
+                      "id": "customfield_1",
+                      "is_required": true,
+                      "kind": {
+                        "One": [
+                          {
+                            "label": "Cards",
+                            "via": "1"
+                          }
+                        ]
+                      },
+                      "name": "Team"
+                    },
+                    {
+                      "id": "customfield_1",
+                      "is_required": true,
+                      "kind": {
+                        "Many": [
+                          {
+                            "label": "Cards",
+                            "via": "1"
+                          }
+                        ]
+                      },
+                      "name": "Team"
+                    },
+                    {
+                      "id": "customfield_1",
+                      "is_required": true,
+                      "kind": {
+                        "Person": [
+                          {
+                            "label": "Cards",
+                            "via": "1"
+                          }
+                        ]
+                      },
+                      "name": "Team"
+                    },
+                    {
+                      "id": "customfield_1",
+                      "is_required": true,
+                      "kind": "Labels",
+                      "name": "Team"
+                    },
+                    {
+                      "id": "customfield_1",
+                      "is_required": true,
+                      "kind": "Parent",
+                      "name": "Team"
+                    }
+                  ],
+                  "has_estimate": true,
+                  "kind": "Story",
+                  "kinds": [
+                    "Story"
+                  ],
+                  "project": "PAY",
+                  "text": "## Why"
+                },
+                "found": {
+                  "field": "customfield_1",
+                  "file": "00000000-0000-0000-0000-000000000004",
+                  "text": "Found"
+                },
+                "id": "00000000-0000-0000-0000-000000000001",
+                "input": {
+                  "estimate": 2.5,
+                  "fields": {
+                    "labels": [
+                      "cards"
+                    ]
+                  },
+                  "kind": "Story",
+                  "project": "PAY",
+                  "sprint": 1,
+                  "text": "## Why",
+                  "title": "Pay by card"
+                },
+                "notes": [
+                  "A note."
+                ],
+                "version": "00000000-0000-0000-0000-000000000002"
+              },
+              "replaced": "Title"
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "NewStory": {
+          "answer": {
             "Page": {
               "edit": {
+                "held_back": [
+                  "summary"
+                ],
                 "is_changed": true,
                 "key": "PAY-1",
                 "locked": {

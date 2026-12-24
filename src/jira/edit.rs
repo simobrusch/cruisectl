@@ -12,20 +12,29 @@ mod open;
 mod plan;
 
 use std::slice;
+use std::time::Duration;
 
 use reqwest::Method;
 use serde_json::Value;
+use tokio::time::sleep;
 
-use self::now::{History, Now, is_gone, values};
+use self::gap::Sent;
+use self::now::{Now, is_gone, values};
 use self::plan::{Plan, Planned, is_equal, landed, plan};
 use super::client::Answer;
 use super::details::path;
 use super::writer::{Rounds, Writer};
-use crate::domain::{Changed, ESTIMATE, Landed, SavedChange, StoryChange, StoryValues};
+use crate::domain::{
+    Changed, ESTIMATE, HistoryMark, Landed, Replaced, SavedChange, StoryChange, StoryKey,
+    StoryValues,
+};
 use crate::ports::PortError;
 
 const NO_REMOVAL: &str =
     "The board can change this estimate, but not remove it. Do that in your browser.";
+
+/// The history can lag behind the story. Then there is one more look after this.
+const LAG: Duration = Duration::from_secs(1);
 
 /// How the estimate goes to Jira.
 struct Estimate {
@@ -88,7 +97,47 @@ impl Writer<'_> {
     pub async fn find_change(&self, change: &StoryChange) -> Result<Landed, PortError> {
         let path = path(&change.key)?;
         let field = self.outline().await?.estimate;
-        landed(change, &self.look(change, &path, field.as_deref()).await?)
+        let now = self.look(change, &path, field.as_deref()).await?;
+        let mut landed = landed(change, &now)?;
+        let mut values = change.after.clone();
+        values.retain(|id, _| landed.there.contains(id));
+        let sent = Sent {
+            values: &values,
+            estimate: field.as_deref(),
+            me: self.me,
+        };
+        let mark = change.mark.as_ref();
+        let replaced = self.replaced(change, &path, &sent, mark, &now).await;
+        landed.is_unchecked = replaced.is_none();
+        landed.replaced = replaced.unwrap_or_default();
+        Ok(landed)
+    }
+
+    /// How the history of the story is now.
+    pub async fn history_mark(&self, key: &StoryKey) -> Result<Option<HistoryMark>, PortError> {
+        Ok(self.now_of(key, &path(key)?, None).await?.history.mark())
+    }
+
+    /// What this change replaced, if the story is like this `now`. `None` if the history
+    /// doesn't tell, also not a moment later.
+    async fn replaced(
+        &self,
+        change: &StoryChange,
+        path: &str,
+        sent: &Sent<'_>,
+        mark: Option<&HistoryMark>,
+        now: &Now,
+    ) -> Option<Vec<Replaced>> {
+        let replaced = sent.replaced(mark, now);
+        if replaced.is_some() || mark.is_none() {
+            return replaced;
+        }
+        let again = async {
+            sleep(LAG).await;
+            self.look(change, path, sent.estimate).await
+        };
+        let later = self.limit.check(again).await?.ok()?;
+        sent.replaced(mark, &later)
     }
 
     async fn look(
@@ -189,10 +238,24 @@ impl Writer<'_> {
             let sent = plan.values.get(*id);
             sent.is_some_and(|sent| !is_equal(id, sent, value))
         });
-        let history: Option<&History> = after.as_ref().map(|now| &now.history);
-        let replaced = history.and_then(|all| gap::replaced(plan, seen, all, field, self.me));
+        let differs = differs.map(|(id, _)| id.clone()).collect();
+        let mut values = plan.values.clone();
+        values.retain(|id, _| now.contains_key(id));
+        let sent = Sent {
+            values: &values,
+            estimate: field,
+            me: self.me,
+        };
+        let mark = seen.history.mark();
+        let replaced = match after {
+            Some(after) => {
+                self.replaced(change, path, &sent, mark.as_ref(), &after)
+                    .await
+            }
+            None => None,
+        };
         SavedChange {
-            differs: differs.map(|(id, _)| id.clone()).collect(),
+            differs,
             before,
             now,
             is_merged: plan.is_merged,

@@ -12,9 +12,9 @@ use uuid::Uuid;
 use crate::demo;
 use crate::domain::samples::status;
 use crate::domain::{
-    Changed, Content, Created, FormField, FormKind, IssueId, Landed, NewStory, OpenStory,
-    SavedChange, Session, Status, StatusId, Story, StoryChange, StoryDetails, StoryForm, StoryKey,
-    Subject,
+    Changed, Content, Created, FormField, FormKind, HistoryMark, IssueId, Landed, NewStory,
+    OpenStory, SavedChange, Session, Status, StatusId, Story, StoryChange, StoryDetails, StoryForm,
+    StoryKey, Subject,
 };
 use crate::engine::call::Call;
 use crate::ports::{
@@ -128,6 +128,7 @@ pub struct Fake {
     edits: Mutex<Reply>,
     /// What else Jira tells of a saved change.
     news: Mutex<Option<fn(&mut SavedChange)>>,
+    opened: Mutex<Option<fn(&mut OpenStory)>>,
     /// The name of a field that every new story needs.
     required: Mutex<Option<String>>,
     /// The kind of field that no new story has.
@@ -170,6 +171,7 @@ impl Fake {
             deletions: Mutex::default(),
             edits: Mutex::default(),
             news: Mutex::default(),
+            opened: Mutex::default(),
             required: Mutex::default(),
             lacking: Mutex::default(),
             no_forms: AtomicBool::default(),
@@ -227,6 +229,11 @@ impl Fake {
 
     pub fn on_saved(&self, news: fn(&mut SavedChange)) {
         *self.news.lock().expect("lock") = Some(news);
+    }
+
+    /// How a story looks from now on when it is opened.
+    pub fn on_opened(&self, news: fn(&mut OpenStory)) {
+        *self.opened.lock().expect("lock") = Some(news);
     }
 
     pub fn sent_text(&self) -> String {
@@ -644,7 +651,11 @@ impl Jira for Fake {
 
     async fn open_story(&self, key: &StoryKey) -> Result<OpenStory, PortError> {
         self.note(format!("read {key}"));
-        answer(&self.stories, self.world.jira.open_story(key).await?).await
+        let mut story = self.world.jira.open_story(key).await?;
+        if let Some(news) = *self.opened.lock().expect("lock") {
+            news(&mut story);
+        }
+        answer(&self.stories, story).await
     }
 
     async fn edit_story(&self, change: &StoryChange) -> Result<Changed, PortError> {
@@ -662,6 +673,10 @@ impl Jira for Fake {
             news(saved);
         }
         reply.end(changed).await
+    }
+
+    async fn history_mark(&self, key: &StoryKey) -> Result<Option<HistoryMark>, PortError> {
+        self.world.jira.history_mark(key).await
     }
 
     async fn find_change(&self, change: &StoryChange) -> Result<Landed, PortError> {

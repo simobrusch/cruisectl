@@ -17,7 +17,7 @@ async fn a_text_that_was_replaced_unseen_is_shown_and_not_undone_blindly() {
     let StoryAnswer::Replaced(text) = e.send(&page).await else {
         panic!("a text of somebody else")
     };
-    assert!(text.contains("Title by Lena:\nWhat Lena wrote"), "{text}");
+    assert!(text.contains("Title by Lena:\n│ What Lena wrote"), "{text}");
     let result = &e.t.now().log[0].result;
     assert!(
         result.contains("A change by Lena was replaced: Title."),
@@ -44,12 +44,17 @@ async fn what_jira_did_not_take_stays_as_a_change() {
         saved.before.remove(ESTIMATE);
         saved.refused = vec![(ESTIMATE.into(), "Not on this board.".into())];
     });
-    let StoryAnswer::NotSent { id, why } = e.send(&page).await else {
+    let StoryAnswer::Partly {
+        page: left,
+        replaced: None,
+    } = e.send(&page).await
+    else {
         panic!("not all of it")
     };
-    assert_eq!(
-        why,
-        "Jira has the rest, but not the estimate: Not on this board."
+    let (id, why) = (left.id, &left.notes[0]);
+    assert!(
+        why.contains("Not saved: Estimate. Not on this board."),
+        "{why}"
     );
     assert_ne!(id, page.id, "it starts from another story now");
     assert_eq!(e.stages(), [EditStage::Writing]);

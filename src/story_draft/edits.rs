@@ -22,13 +22,16 @@ const VERSION: u64 = 1;
 /// Of a file that isn't complete yet.
 const PARTIAL: &str = "partial";
 /// How long a story that was only opened is remembered. A window can still have
-/// it open.
-const UNTOUCHED: SignedDuration = SignedDuration::from_hours(24);
+/// it open, also over weeks: a closed one forgets it by itself.
+const UNTOUCHED: SignedDuration = SignedDuration::from_hours(24 * 60);
 
 /// A story that is open for editing.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StoryEdit {
     pub id: Uuid,
+    /// The edits that this one goes on with. A text of the user's editor can still
+    /// name one of them.
+    pub was: Vec<Uuid>,
     /// Who edits it. Nobody else may see it or send it.
     pub account: Option<JiraAccount>,
     /// As it was in Jira when the user began.
@@ -38,6 +41,8 @@ pub struct StoryEdit {
     /// Names what was typed, so that a window with an older text is noticed.
     pub version: Uuid,
     pub state: EditState,
+    /// What the change replaced of others, until the user has seen it.
+    pub to_show: Option<String>,
     pub since: Timestamp,
 }
 
@@ -50,12 +55,29 @@ pub enum EditState {
     Sent(Box<StoryChange>),
     /// Why it isn't in Jira, or not all of it.
     NotSaved(String),
+    /// Why, after a lost answer. Such a request can still arrive.
+    NotFound(String),
+    /// Jira has all of it. It only stays for what the user has to see.
+    Saved,
 }
 
 impl StoryEdit {
-    /// Whether there is something that Jira doesn't have, as far as is known.
+    /// Whether there is something that Jira doesn't have, as far as is known, or
+    /// that the user hasn't seen. A field that is locked by now counts too: nobody
+    /// may forget what the user typed there.
     pub fn is_changed(&self) -> bool {
-        matches!(self.state, EditState::Sent(_)) || !self.story.changes(&self.input).1.is_empty()
+        let is_sent = matches!(self.state, EditState::Sent(_));
+        is_sent || self.to_show.is_some() || self.has_text()
+    }
+
+    /// Whether the user wants something else than the story had.
+    pub fn has_text(&self) -> bool {
+        self.state != EditState::Saved && !self.story.differs(&self.input).is_empty()
+    }
+
+    /// Whether this is the edit with that ID, or goes on with it.
+    pub fn is_from(&self, id: Uuid) -> bool {
+        self.id == id || self.was.contains(&id)
     }
 }
 

@@ -30,6 +30,11 @@ pub enum ActionOutcome {
     /// An empty text means that there is nothing to tell: a newer action took
     /// the place of this one before it was sent, or another one says it all.
     Done(String),
+    /// It is done, but it replaced this text of somebody else.
+    Replaced {
+        key: StoryKey,
+        text: String,
+    },
     NeedsConfirmation(String),
     /// Nothing was changed: the user first has to type this word.
     NeedsTyped {

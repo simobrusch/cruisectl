@@ -23,6 +23,7 @@ mod merging;
 mod new_story;
 mod plain;
 mod pr;
+mod quote;
 mod ready;
 mod repo;
 mod rich;
@@ -62,8 +63,8 @@ pub use deed::{Ask, Consent, Deed, Effort, Made, PartHash, RerunWhat, question};
 pub use details::{Attachment, Linked, RichComment, StoryDetails, Unread};
 pub use draft::{LineRemark, ReviewDraft, ReviewKind, Side};
 pub use edit::{
-    Changed, Conflict, ESTIMATE, EditPart, EditStage, Landed, OpenStory, Replaced, SavedChange,
-    StoryChange, StoryValues, TEXT, TITLE, UnsavedEdit, estimate_value,
+    Base, Changed, Conflict, ESTIMATE, EditPart, EditStage, HistoryMark, Landed, OpenStory,
+    Replaced, SavedChange, StoryChange, StoryValues, TEXT, TITLE, UnsavedEdit, estimate_value,
 };
 pub use entries::{Entries, valid_line, valid_row};
 pub use likeness::Likeness;
@@ -73,6 +74,7 @@ pub use merging::{
 pub use new_story::{Created, FormField, FormKind, NewStory, StoryForm, cannot_fill_in, is_empty};
 pub use plain::{line as plain_line, plain, row as plain_row};
 pub use pr::{AiReview, Link, Pr, PrId, PrState, RemarkHead, Review, Verdict};
+pub use quote::{BAR, in_line, quoted};
 pub use ready::{Fingerprint, LeftOut, ReadyAnswer, ReadyBy, ReadyRecord};
 pub use repo::{Repo, RepoRight};
 pub use rich::{

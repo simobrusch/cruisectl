@@ -11,7 +11,7 @@ use crate::ui::layout::Direction;
 use crate::ui::screens::detail::Detail;
 use crate::ui::screens::help::Help;
 use crate::ui::screens::prompt::{Kind, Prompt};
-use crate::ui::unsaved::behind;
+use crate::ui::unsaved::{behind, off_the_board};
 
 impl App {
     pub(super) fn run_typed(&mut self, text: &str) -> Vec<Effect> {
@@ -155,6 +155,11 @@ impl App {
             Some(detail) => (detail.on_cmd(cmd, snapshot), detail.take_notice()),
             None => {
                 let item = page.screen.current(snapshot).filter(|_| cmd == Cmd::Open);
+                if let Some(ItemRef::Story(key)) = &item
+                    && let Some(key) = off_the_board(key)
+                {
+                    return self.edit_story(&key);
+                }
                 if let Some(story) = item.as_ref().and_then(|item| unsaved_in(item, snapshot)) {
                     let story = story.clone();
                     return self.open_unsaved(&story);

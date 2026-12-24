@@ -98,6 +98,10 @@ impl State {
                 let copy = with_text(edit);
                 return Some(self.new_edit_of(copy));
             }
+            if !typed.typing.edited.is_empty() {
+                // The next look finds another one.
+                entry.has_left_text = false;
+            }
             // Without news, its state and its version stay.
             return Some(Taken {
                 edit: entry.edit.clone(),
@@ -116,6 +120,8 @@ impl State {
     fn new_edit_of(&mut self, copy: StoryEdit) -> Taken {
         let edit = StoryEdit {
             id: Uuid::new_v4(),
+            was: Vec::new(),
+            to_show: None,
             ..copy
         };
         let entry = EditEntry::new(edit.clone());

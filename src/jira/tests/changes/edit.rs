@@ -52,7 +52,7 @@ pub(super) fn change(story: &OpenStory, after: &[(&str, Value)]) -> StoryChange 
         .collect();
     let before = after
         .keys()
-        .map(|id| (id.clone(), story.values[id].clone()));
+        .map(|id| (id.clone(), story.base.get(id).clone()));
     StoryChange {
         id: story.id.clone(),
         key: story.key.clone(),
@@ -61,6 +61,7 @@ pub(super) fn change(story: &OpenStory, after: &[(&str, Value)]) -> StoryChange 
         replaces: StoryValues::new(),
         drops: Vec::new(),
         exact: false,
+        mark: None,
     }
 }
 
@@ -100,7 +101,7 @@ async fn a_story_opens_with_all_fields_and_what_can_be_changed() {
     assert_eq!((&story.key, &story.id), (&key(1), &id(1)));
     assert_eq!((&*story.project, &*story.kind), ("PAY", "Story"));
     assert_eq!(story.url, "https://example.atlassian.net/browse/PAY-1");
-    assert_eq!(story.text, "One\n\nTwo\n\nThree\n");
+    assert_eq!(story.base.text(), "One\n\nTwo\n\nThree\n");
     let expected = [
         (TITLE, json!("Pay by card")),
         (TEXT, plain(&["One", "Two", "Three"])),
@@ -111,13 +112,13 @@ async fn a_story_opens_with_all_fields_and_what_can_be_changed() {
         (ESTIMATE, json!(3.0)),
     ];
     let expected: StoryValues = expected.map(|(id, value)| (id.to_string(), value)).into();
-    assert_eq!(story.values, expected);
+    assert_eq!(*story.base.values(), expected);
     let ids: Vec<&str> = story.fields.iter().map(|x| &*x.id).collect();
     assert_eq!(ids, ["labels", "parent", "priority", "assignee"]);
     let shown: Vec<String> = story
         .fields
         .iter()
-        .map(|field| field.shown(&story.values[&field.id]))
+        .map(|field| field.shown(story.base.get(&field.id)))
         .collect();
     assert_eq!(shown, ["cards web", "PAY-9", "Medium", "Alex"]);
     assert!(story.locked.is_empty(), "{:?}", story.locked);
@@ -181,7 +182,7 @@ async fn a_story_without_a_description_gets_one() {
     let mut data = filled();
     data.set(1, TEXT, Value::Null);
     let (reader, story) = reader(data).await;
-    assert_eq!(story.text, "");
+    assert_eq!(story.base.text(), "");
 
     reader
         .save(&change(&story, &[text("## Why\n\nMoney")]))
@@ -204,7 +205,7 @@ async fn what_the_edit_screen_lacks_is_locked_with_the_reason() {
     let priority = story.fields.iter().find(|x| x.id == "priority");
     let priority = priority.expect("the field");
     assert_eq!(priority.name, "Priority");
-    assert_eq!(priority.shown(&story.values["priority"]), "Medium");
+    assert_eq!(priority.shown(story.base.get("priority")), "Medium");
 
     let mut data = filled();
     data.denied.push("EDIT_ISSUES");
@@ -240,7 +241,10 @@ async fn a_description_that_would_be_damaged_locks_only_itself() {
                browser.";
     assert_eq!(story.locked[TEXT], why);
     // An empty text would look as if the story had none.
-    assert_eq!(story.text, "(This can only be shown in the browser.)");
+    assert_eq!(
+        story.base.text(),
+        "(This can only be shown in the browser.)"
+    );
     reader
         .save(&change(&story, &[(TITLE, json!("Other"))]))
         .await;
@@ -309,5 +313,5 @@ async fn somebody_who_can_t_be_picked_any_more_still_has_a_name() {
     let (_, story) = reader(data).await;
     let field = story.fields.iter().find(|x| x.id == "assignee");
     let field = field.expect("the field");
-    assert_eq!(field.shown(&story.values["assignee"]), "Kim");
+    assert_eq!(field.shown(story.base.get("assignee")), "Kim");
 }

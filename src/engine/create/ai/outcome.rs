@@ -2,7 +2,7 @@
 
 use uuid::Uuid;
 
-use crate::domain::{AiResult, AiStory, StoryAnswer, StoryKey};
+use crate::domain::{AiResult, AiStory, StoryAnswer, StoryKey, in_line};
 use crate::engine::text::one_line;
 
 /// What became of one note.
@@ -96,11 +96,14 @@ fn reasons(outcomes: &[Outcome]) -> Vec<String> {
         }
     }
     let is_all = matches!(found[..], [(_, count)] if count == outcomes.len());
-    let text = |(why, count): (&str, usize)| match (is_all, count) {
-        (true, 1) => format!("Not created. {why} It's a draft in :backlog."),
-        (true, count) => format!("Not created. {why} They are {count} drafts in :backlog."),
-        (false, 1) => format!("One is a draft in :backlog: {why}"),
-        (false, count) => format!("{count} are drafts in :backlog: {why}"),
+    let text = |(why, count): (&str, usize)| {
+        let why = in_line(why);
+        match (is_all, count) {
+            (true, 1) => format!("Not created. {why} It's a draft in :backlog."),
+            (true, count) => format!("Not created. {why} They are {count} drafts in :backlog."),
+            (false, 1) => format!("One is a draft in :backlog: {why}"),
+            (false, count) => format!("{count} are drafts in :backlog: {why}"),
+        }
     };
     found.into_iter().map(text).collect()
 }

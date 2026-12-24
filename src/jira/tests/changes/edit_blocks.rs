@@ -142,7 +142,8 @@ async fn a_missing_picture_is_confirmed_first() {
     data.set(1, TEXT, document(&[paragraph("One"), picture()]));
     let (reader, story) = reader(data).await;
     let shown = story
-        .text
+        .base
+        .text()
         .lines()
         .last()
         .expect("a placeholder")
@@ -176,8 +177,8 @@ async fn a_made_up_placeholder_is_refused() {
     let mut data = filled();
     data.set(1, TEXT, document(&[paragraph("One"), picture()]));
     let (reader, story) = reader(data).await;
-    let shown = story.text.replace("One", "Two");
-    let twice = format!("{shown}\n\n{}", story.text);
+    let shown = story.base.text().replace("One", "Two");
+    let twice = format!("{shown}\n\n{}", story.base.text());
     let answer = reader
         .jira
         .edit_story(&change(&story, &[text(&twice)]))

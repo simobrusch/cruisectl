@@ -3,11 +3,11 @@
 use uuid::Uuid;
 
 use super::super::text::{Label, OFFLINE, STOPPING, not_logged, one_line};
-use super::desk::Agreed;
+use super::desk::{Agreed, Sender};
 use super::undo::EditUndo;
-use super::words::{conflict_question, drops_question, label, replaced, saved_text};
+use super::words::{conflict_question, drops_question, held_back, label, replaced, saved_text};
 use super::{Account, Engine, GONE, Typed};
-use crate::domain::{Changed, ESTIMATE, SavedChange, StoryAnswer, StoryChange, StoryValues, TITLE};
+use crate::domain::{Changed, SavedChange, StoryAnswer, StoryChange, StoryValues, TITLE};
 use crate::engine::failure::Failure;
 use crate::ports::PortError;
 use crate::story_draft::{EditState, StoryEdit};
@@ -39,20 +39,21 @@ impl Engine {
         if let Some(why) = kept.moved {
             return not_sent(why);
         }
+        if let Some(first) = self.unseen(edit).await {
+            return first;
+        }
         if let EditState::Sent(change) = &edit.state {
-            return self.settle_edit(account, edit, change).await;
+            let settled = self.settle_edit(account, edit, change).await;
+            return self.told(edit, settled).await;
         }
         let (before, after) = edit.story.changes(&edit.input);
         if after.is_empty() {
-            return match self.remove_edit(id).await {
-                Ok(()) => StoryAnswer::Done(NOTHING_NEW.into()),
-                Err(why) => not_sent(why),
-            };
+            return self.end_without_change(edit).await;
         }
         if let Some(why) = self.edit_objection(&after) {
             return not_sent(why);
         }
-        let agreed = self.agreed(account, id, confirmed);
+        let agreed = self.agreed(client, account, id, confirmed);
         let change = StoryChange {
             id: edit.story.id.clone(),
             key: edit.story.key.clone(),
@@ -61,8 +62,23 @@ impl Engine {
             replaces: agreed.replaces,
             drops: agreed.drops,
             exact: false,
+            mark: None,
         };
         self.send_change(client, account, edit, change).await
+    }
+
+    /// There is nothing to send.
+    async fn end_without_change(&self, edit: &StoryEdit) -> StoryAnswer {
+        let id = edit.id;
+        let held = edit.story.held_back(&edit.input);
+        if !held.is_empty() {
+            let why = held_back(&edit.story, &held);
+            return StoryAnswer::NotSent { id, why };
+        }
+        match self.end_edit(edit).await {
+            Ok(()) => StoryAnswer::Done(NOTHING_NEW.into()),
+            Err(why) => StoryAnswer::NotSent { id, why },
+        }
     }
 
     fn edit_objection(&self, after: &StoryValues) -> Option<String> {
@@ -83,20 +99,10 @@ impl Engine {
         }
     }
 
-    /// What the user said yes to so far. Without a yes, all of it is asked again.
-    fn agreed(&self, account: &Account, id: Uuid, confirmed: bool) -> Agreed {
+    fn agreed(&self, client: Uuid, account: &Account, id: Uuid, confirmed: bool) -> Agreed {
         let mut state = self.lock();
-        let Some(entry) = state.edits.find_mut(id, account) else {
-            return Agreed::default();
-        };
-        let asked = std::mem::take(&mut entry.asked);
-        if confirmed {
-            entry.agreed.replaces.extend(asked.replaces);
-            entry.agreed.drops.extend(asked.drops);
-        } else {
-            entry.agreed = Agreed::default();
-        }
-        entry.agreed.clone()
+        let entry = state.edits.find_mut(id, account);
+        entry.map_or_else(Agreed::default, |entry| entry.agreed(client, confirmed))
     }
 
     /// The caller has the turn of the edit, which is on disk.
@@ -109,32 +115,72 @@ impl Engine {
     ) -> StoryAnswer {
         let id = edit.id;
         let label = label(&edit.story, &change, false);
-        let sent = EditState::Sent(Box::new(change.clone()));
-        if let Err(why) = self.set_edit_state(account, id, sent).await {
-            self.back_to_writing(account, id, EditState::Writing).await;
-            return StoryAnswer::NotSent { id, why };
-        }
         let log = {
             let mut state = self.lock();
-            if let Some(entry) = state.edits.find_mut(id, account) {
-                (entry.is_sending, entry.sender) = (true, Some(client));
-            }
             let log = state.next_id();
+            if let Some(entry) = state.edits.find_mut(id, account) {
+                entry.is_sending = true;
+                entry.sender = Some(Sender {
+                    client,
+                    number: log,
+                });
+            }
             state.log_start(log, &label);
             state.recent.note([change.id.clone()]);
             self.publish(&mut state);
             log
         };
-        let result = self.send_noted(account, log, &change).await;
+        let (change, result) = match self.marked(account, change.clone()).await {
+            Ok(change) => {
+                let sent = self.send_kept(account, id, log, &change).await;
+                (change, sent)
+            }
+            Err(error) => (change, Err(error)),
+        };
         let answer = self
             .edit_answered(client, account, edit, &change, (log, &label), result)
             .await;
         self.change(|state| {
             if let Some(entry) = state.edits.find_mut(id, account) {
-                (entry.is_sending, entry.sender) = (false, None);
+                entry.is_sending = false;
+                entry.sender = entry.sender.filter(|_| entry.is_unclear());
             }
         });
         answer
+    }
+
+    /// The change with the state of the history before it. Without that, nobody
+    /// could tell after a lost answer what it replaced.
+    pub(super) async fn marked(
+        &self,
+        account: &Account,
+        change: StoryChange,
+    ) -> Result<StoryChange, PortError> {
+        let key = change.key.clone();
+        let mark = self.ask_jira(account, async move |jira| jira.history_mark(&key).await);
+        let mark = mark.await.map_err(|error| match error {
+            // Nothing was sent yet, whatever became of this question.
+            PortError::NoAnswer(why) | PortError::Other(why) => {
+                PortError::NotSent(format!("{why} Nothing was sent."))
+            }
+            other => other,
+        })?;
+        Ok(StoryChange { mark, ..change })
+    }
+
+    /// Notes on disk that the change is on its way: only then does it survive a
+    /// crash during the request.
+    async fn send_kept(
+        &self,
+        account: &Account,
+        id: Uuid,
+        log: u64,
+        change: &StoryChange,
+    ) -> Result<Changed, PortError> {
+        let sent = EditState::Sent(Box::new(change.clone()));
+        let kept = self.set_edit_state(account, id, sent).await;
+        kept.map_err(PortError::NotSent)?;
+        self.send_noted(account, log, change).await
     }
 
     /// Sends a change once its log entry is on disk.
@@ -178,7 +224,8 @@ impl Engine {
                     drops: Vec::new(),
                 };
                 let text = conflict_question(&edit.story, change, &conflicts);
-                self.ask_about_edit(account, id, asked, text).await
+                self.ask_about_edit((client, account, id), asked, text)
+                    .await
             }
             Ok(Changed::Drops(parts)) => {
                 end(ASKED);
@@ -187,11 +234,13 @@ impl Engine {
                     replaces: StoryValues::new(),
                     drops: parts,
                 };
-                self.ask_about_edit(account, id, asked, text).await
+                self.ask_about_edit((client, account, id), asked, text)
+                    .await
             }
             Err(PortError::NoAnswer(_) | PortError::Other(_)) => {
                 end(LOST);
-                self.settle_edit(account, edit, change).await
+                let settled = self.settle_edit(account, edit, change).await;
+                self.told(edit, settled).await
             }
             Err(error) => {
                 let why = error.to_string();
@@ -205,14 +254,13 @@ impl Engine {
 
     async fn ask_about_edit(
         &self,
-        account: &Account,
-        id: Uuid,
+        (client, account, id): (Uuid, &Account, Uuid),
         asked: Agreed,
         question: String,
     ) -> StoryAnswer {
         self.back_to_writing(account, id, EditState::Writing).await;
         if let Some(entry) = self.lock().edits.find_mut(id, account) {
-            entry.asked = asked;
+            entry.ask(client, asked);
         }
         StoryAnswer::NeedsConfirmation(question)
     }
@@ -227,54 +275,32 @@ impl Engine {
     ) -> StoryAnswer {
         let story = &edit.story;
         let text = saved_text(story, &saved, &label.done);
-        let undo = EditUndo::of(change, &saved, story);
+        let undo = EditUndo::of(change, &saved, (&edit.account, story));
         self.change(|state| {
             state.log_end(log, label, &one_line(&text));
             state.recent.note([change.id.clone()]);
-            state.show_edit(&change.key, &saved.now);
+            state.show_edit(&change.id, &saved.now);
             state.can_undo_edit(client, log, undo);
         });
         self.sync_soon();
-        if let Some((_, why)) = saved.refused.first() {
-            let why = format!("Jira has the rest, but not the estimate: {why}");
-            return self.keep_the_rest(edit, &saved, why).await;
+        let shown = replaced(story, &saved.replaced);
+        let held = edit.story.held_back(&edit.input);
+        if !saved.refused.is_empty() || !held.is_empty() {
+            let held_text = (!held.is_empty()).then(|| held_back(story, &held));
+            let whys = [text].into_iter().chain(held_text).collect();
+            let refused = saved.refused.into_iter().map(|(field, _)| field);
+            let left: Vec<String> = refused.chain(held).collect();
+            return self.keep_the_rest(edit, &left, whys, shown).await;
         }
-        if let Err(why) = self.remove_edit(edit.id).await {
+        if let Err(why) = self.end_edit(edit).await {
             // At the next start, a look at the story tells that Jira has it.
             tracing::warn!("a saved edit stays on disk: {why}");
             self.change(|state| state.edits.remove(edit.id));
         }
-        if saved.replaced.is_empty() {
-            StoryAnswer::Done(text)
-        } else {
-            StoryAnswer::Replaced(replaced(story, &saved.replaced))
-        }
-    }
-
-    /// Jira took everything but an estimate. What is left is a new edit: the base
-    /// of one never changes.
-    async fn keep_the_rest(
-        &self,
-        edit: &StoryEdit,
-        saved: &SavedChange,
-        why: String,
-    ) -> StoryAnswer {
-        let mut left = StoryEdit {
-            id: Uuid::new_v4(),
-            state: EditState::NotSaved(why.clone()),
-            ..edit.clone()
-        };
-        let known = saved.now.iter().filter(|(field, _)| *field != ESTIMATE);
-        let known = known.map(|(field, value)| (field.clone(), value.clone()));
-        left.story.values.extend(known);
-        left.story.text.clone_from(&edit.input.text);
-        let id = left.id;
-        let problem = self.replace_edit(edit, &left).await.err();
-        let why = [Some(why), problem].into_iter().flatten();
-        StoryAnswer::NotSent {
-            id,
-            why: why.collect::<Vec<_>>().join(" "),
-        }
+        let what = format!("{} is saved. But", story.key);
+        shown.map_or(StoryAnswer::Done(text), |shown| {
+            StoryAnswer::Replaced(format!("{what} {shown}"))
+        })
     }
 
     pub(super) async fn set_edit_state(

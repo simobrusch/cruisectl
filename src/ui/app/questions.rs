@@ -19,7 +19,7 @@ use super::pasted::Texts;
 use super::shown::Shown;
 use crate::domain::Action;
 use crate::ui::hits::{Hits, Pane, Target};
-use crate::ui::text::{clean, wrap};
+use crate::ui::text::{clean, wrap_quoted};
 use crate::ui::theme::Theme;
 
 const NO_TEXT: &str = "This needs your OK. Go ahead?";
@@ -236,7 +236,7 @@ impl Question {
     /// With the blank lines.
     fn wrapped(&self) -> Vec<String> {
         let rows = self.paragraphs.iter().flat_map(|paragraph| {
-            let rows = wrap(paragraph, INNER);
+            let rows = wrap_quoted(paragraph, INNER);
             if rows.is_empty() {
                 vec![String::new()]
             } else {

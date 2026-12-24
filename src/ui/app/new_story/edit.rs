@@ -1,10 +1,10 @@
 //! Editing a story that Jira has, in the same form as a new one.
 
 use super::{App, Effect, KEPT, LOADING, Writing, Yes};
-use crate::domain::{ItemRef, StoryKey, StoryRequest};
+use crate::domain::{EditStage, ItemRef, StoryKey, StoryRequest};
 use crate::ui::app::questions::Question;
 use crate::ui::text::clean;
-use crate::ui::unsaved::is_unsaved;
+use crate::ui::unsaved::{is_unsaved, off_the_board};
 
 pub(super) const NOT_KEPT: &str = "The engine isn't running, so the last words aren't saved. \
                                    Restart it with Ctrl+r, or throw the change away with Ctrl+x.";
@@ -34,6 +34,9 @@ impl App {
             None => subject.into_current(),
         };
         match item {
+            Some(ItemRef::Story(key)) if off_the_board(&key).is_some() => {
+                off_the_board(&key).map_or(Vec::new(), |key| self.edit_story(&key))
+            }
             Some(ItemRef::Story(key)) if is_unsaved(&key) => {
                 let story = self.snapshot.as_ref();
                 let story = story
@@ -49,7 +52,7 @@ impl App {
         }
     }
 
-    fn edit_story(&mut self, key: &StoryKey) -> Vec<Effect> {
+    pub(in crate::ui::app) fn edit_story(&mut self, key: &StoryKey) -> Vec<Effect> {
         let request = StoryRequest::Edit { key: key.clone() };
         self.open_form(request, false, &key.0)
     }
@@ -62,9 +65,19 @@ impl App {
     /// What to say when the form closes and the text stays.
     pub(super) fn kept_text(&mut self) -> String {
         match self.edited_key() {
+            Some(key) if self.is_unclear() => {
+                format!("Kept. It's unclear whether {key} was changed in Jira.")
+            }
             Some(key) => format!("Kept, but {key} isn't changed in Jira yet. Edit it to go on."),
             None => KEPT.into(),
         }
+    }
+
+    /// Whether nobody knows if Jira has the change that is open.
+    fn is_unclear(&mut self) -> bool {
+        let key = self.writing().and_then(|writing| writing.edits.clone());
+        let mut edits = self.snapshot.iter().flat_map(|s| &s.edits);
+        edits.any(|edit| Some(&edit.key) == key.as_ref() && edit.stage == EditStage::Unclear)
     }
 
     pub(super) fn drop_question(&mut self) -> String {
@@ -81,7 +94,7 @@ impl App {
     }
 
     /// Somebody else's text was replaced. The user may want to put it back.
-    pub(super) fn tell_replaced(&mut self, text: &str, name: &str) {
+    pub(in crate::ui::app) fn tell_replaced(&mut self, text: &str, name: &str) {
         self.replaced = Some(StoryKey(name.into()));
         let text = format!("{text}\nEdit the story again to put something back?");
         self.dialogs

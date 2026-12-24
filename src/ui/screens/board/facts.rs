@@ -74,7 +74,7 @@ impl<'a> Facts<'a> {
         let reasons = reasons.map(|text| fact(text, theme.warning(), true));
         let half_undone = self.snapshot.putting_back.contains(key);
         let half_undone = half_undone.then(|| fact(PUTTING_BACK.into(), theme.active(), true));
-        let edit = edit_mark(key, self.snapshot);
+        let edit = edit_mark(story, self.snapshot);
         let edit = edit.map(|text| fact(text.into(), theme.warning(), true));
         status
             .into_iter()

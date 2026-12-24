@@ -51,23 +51,36 @@ impl Data {
 
     /// Somebody writes a field, which the changelog keeps with the old value.
     pub(crate) fn write_as(&mut self, who: (&str, &str), number: u64, field: &str, value: Value) {
-        self.forms.entries += 1;
-        let entry = self.forms.entries;
+        self.write_all_as(who, number, vec![(field.into(), value)]);
+    }
+
+    /// One request makes one entry, with an item for each field that is new.
+    fn write_all_as(&mut self, who: (&str, &str), number: u64, values: Vec<(String, Value)>) {
         let now = self.clock.now();
         let issue = self.issue(number);
-        let old = issue.fields[field].take();
-        let item = json!({
-            "field": field, "fieldId": field,
-            "fromString": as_text(&old), "toString": as_text(&value),
-        });
-        issue.fields[field] = value;
+        let mut items = Vec::new();
+        for (field, value) in values {
+            if issue.fields[&field] != value {
+                items.push(item(&field, &issue.fields[&field], &value));
+                issue.fields[&field] = value;
+            }
+        }
+        if items.is_empty() {
+            return;
+        }
         issue.updated = now;
-        // The newest comes first.
+        self.forms.entries += 1;
         let entry = json!({
-            "id": (900 + entry).to_string(), "created": now.to_string(), "items": [item],
-            "author": {"accountId": who.0, "displayName": who.1},
+            "id": (900 + self.forms.entries).to_string(), "created": now.to_string(),
+            "items": items, "author": {"accountId": who.0, "displayName": who.1},
         });
-        issue.history.insert(0, entry);
+        // The newest comes first.
+        self.issue(number).history.insert(0, entry);
+    }
+
+    /// The user writes a field in the browser.
+    pub(crate) fn i_write(&mut self, number: u64, field: &str, value: Value) {
+        self.write_as(ME, number, field, value);
     }
 
     /// Lena, a colleague, writes a field.
@@ -121,11 +134,7 @@ impl Data {
                 return Reply::json(400, &json!({"errorMessages": [], "errors": {id: text}}));
             }
         };
-        for (id, value) in written {
-            if self.issue(number).fields[&id] != value {
-                self.write_as(ME, number, &id, value);
-            }
-        }
+        self.write_all_as(ME, number, written);
         if param(seen, "returnIssue").as_deref() != Some("true") {
             return Reply::text(204, "");
         }
@@ -244,28 +253,69 @@ fn own_version(mut document: Value) -> Value {
     document
 }
 
-/// The value in a changelog. A description is there as text without its format.
-fn as_text(value: &Value) -> Value {
-    let named = ["name", "displayName", "key"].iter();
-    let name = named
-        .map(|name| &value[*name])
-        .find(|name| name.is_string());
+/// A change of a field in the changelog, as a team-managed project has it.
+fn item(field: &str, old: &Value, new: &Value) -> Value {
+    let (name, id) = match field {
+        "parent" => ("IssueParentAssociation", None),
+        "customfield_10016" => ("Story point estimate", Some(field)),
+        field => (field, Some(field)),
+    };
+    let mut item = json!({ "field": name });
+    let id_of = |value: &Value| {
+        let via = ["accountId", "id"].iter().map(|part| &value[*part]);
+        via.filter_map(Value::as_str).map(String::from).next()
+    };
+    let parts = [
+        ("fieldId", id.map(String::from)),
+        ("from", id_of(old)),
+        ("fromString", as_text(old)),
+        ("to", id_of(new)),
+        ("toString", as_text(new)),
+    ];
+    // What is empty isn't there at all.
+    for (part, value) in parts {
+        if let Some(value) = value {
+            item[part] = json!(value);
+        }
+    }
+    item
+}
+
+/// The value in a changelog. A description is there in Jira's old markup.
+fn as_text(value: &Value) -> Option<String> {
+    let mut named = ["name", "displayName", "key"].iter();
     match value {
-        Value::Null => Value::Null,
-        Value::Object(_) if value["type"] == "doc" => json!(words(value)),
-        Value::Object(_) => name.cloned().unwrap_or_default(),
+        Value::Null => None,
+        Value::Object(_) if value["type"] == "doc" => Some(markup(value)),
+        Value::Object(_) => named.find_map(|name| value[*name].as_str().map(String::from)),
         Value::Array(all) => {
             let all: Vec<&str> = all.iter().filter_map(Value::as_str).collect();
-            json!(all.join(" "))
+            Some(all.join(" "))
         }
-        Value::String(_) => value.clone(),
-        other => json!(other.to_string()),
+        Value::String(text) => Some(text.clone()),
+        other => Some(other.to_string()),
     }
 }
 
-fn words(node: &Value) -> String {
+fn markup(node: &Value) -> String {
     let children = node["content"].as_array().into_iter().flatten();
-    let parts: Vec<String> = children.map(words).collect();
-    let between = if node["type"] == "doc" { "\n\n" } else { "" };
-    node["text"].as_str().unwrap_or_default().to_string() + &parts.join(between)
+    let parts: Vec<String> = children.map(markup).collect();
+    let kind = node["type"].as_str().unwrap_or_default();
+    match kind {
+        "doc" => parts.join("\n\n"),
+        "heading" => format!("h{}. {}", node["attrs"]["level"], parts.concat()),
+        "bulletList" => parts.join("\n"),
+        "listItem" => format!("* {}", parts.concat()),
+        "text" => {
+            let text = node["text"].as_str().unwrap_or_default();
+            let marks = node["marks"].as_array().into_iter().flatten();
+            let is_strong = marks.into_iter().any(|mark| mark["type"] == "strong");
+            if is_strong {
+                format!("*{text}*")
+            } else {
+                text.into()
+            }
+        }
+        _ => parts.concat(),
+    }
 }

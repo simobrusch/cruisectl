@@ -74,7 +74,7 @@ async fn the_same_note_makes_one_story_whatever_the_ai_calls_it() {
         keys(&ended(first.await.expect("no panic")).made),
         ["PAY-201"]
     );
-    let why = "PAY-201 “Pay by invoice” was made from the same note.";
+    let why = "PAY-201 was made from the same note: “Pay by invoice”.";
     let text = format!("Not created. {why} It's a draft in :backlog.");
     assert_eq!(ended(second).text, text);
     assert_eq!(a.w.count("create"), 1);
@@ -82,6 +82,7 @@ async fn the_same_note_makes_one_story_whatever_the_ai_calls_it() {
     let page = a.page(a.ids()[0]).await;
     let mut window = Window::of(&page);
     let answer = a.w.ask(window.send(false, true)).await;
+    let why = "PAY-201 was made from the same note.\n│ Pay by invoice";
     assert_eq!(answer, StoryAnswer::NeedsAgreement(vec![why.into()]));
     let answer = a.w.ask(window.send(true, true)).await;
     assert_eq!(answer, done("Created PAY-202."));
@@ -135,7 +136,7 @@ async fn a_draft_from_the_same_note_counts_too() {
     ended(a.ask(write(NOTE)).await);
     let result = ended(a.ask(write(NOTE)).await);
 
-    let why = "The draft “Pay by invoice” was made from the same note.";
+    let why = "Another draft was made from the same note: “Pay by invoice”.";
     assert!(result.text.contains(why), "{}", result.text);
 }
 

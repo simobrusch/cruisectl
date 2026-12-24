@@ -10,7 +10,7 @@ use crate::ui::layout::PaneId;
 use crate::ui::pane::Pane;
 use crate::ui::screens::detail::{Detail, Tab};
 use crate::ui::text::clean;
-use crate::ui::unsaved::is_unsaved;
+use crate::ui::unsaved::{is_unsaved, off_the_board};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Subject {
@@ -37,6 +37,11 @@ pub(super) struct Seen {
     pub snapshots: u64,
 }
 
+/// How to call a story that has no card of Jira.
+fn unsaved_name(key: &StoryKey) -> String {
+    off_the_board(key).map_or("This new story".into(), |key| clean(&key.0))
+}
+
 impl Subject {
     /// What the cursor is on.
     pub fn into_current(self) -> Option<ItemRef> {
@@ -47,7 +52,7 @@ impl Subject {
     pub fn name(&self) -> Option<String> {
         match (&self.detail, &self.selected[..]) {
             _ if self.has_help => None,
-            (None, [story]) if is_unsaved(story) => Some("This new story".into()),
+            (None, [story]) if is_unsaved(story) => Some(unsaved_name(story)),
             _ if self.session.is_some() => self.session.as_ref().map(|(_, name)| name.clone()),
             (None, [story]) => Some(clean(&story.0)),
             (None, stories @ [_, _, ..]) => Some(format!("{} selected stories", stories.len())),
@@ -56,7 +61,7 @@ impl Subject {
                 .map(|(item, ..)| item)
                 .or(self.current.as_ref())?
             {
-                ItemRef::Story(key) if is_unsaved(key) => Some("This new story".into()),
+                ItemRef::Story(key) if is_unsaved(key) => Some(unsaved_name(key)),
                 ItemRef::Story(key) => Some(clean(&key.0)),
                 ItemRef::Pr(id) => Some(clean(&id.to_string())),
                 ItemRef::Run(_) => Some("This run".into()),

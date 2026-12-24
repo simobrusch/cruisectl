@@ -107,6 +107,8 @@ pub(super) enum Yes {
     UseText,
     /// Edit the story once more.
     EditAgain,
+    /// Go on with the form that is open.
+    GoOn,
     /// The texts of this request may go to the AI program.
     LetAi(u64),
     /// Delete the story that was made from this draft.
@@ -379,6 +381,7 @@ impl App {
     }
 
     fn throw_away(&mut self) -> Vec<Effect> {
+        let name = self.edited_key().unwrap_or("The story".into());
         let typed = self.typed();
         let seen = self.writing().map(|writing| writing.seen.clone());
         self.close_writing();
@@ -394,7 +397,7 @@ impl App {
                 confirmed: true,
             },
             What::Other,
-            "The story",
+            &name,
         )]
     }
 
@@ -414,6 +417,7 @@ impl App {
             Yes::LetAi(ask) => self.on_ai_allowed(ask),
             Yes::TakeBack(id) => self.ask_back(id, true),
             Yes::EditAgain => self.edit_replaced(),
+            Yes::GoOn => Vec::new(),
             Yes::UseText => {
                 self.use_offer();
                 Vec::new()

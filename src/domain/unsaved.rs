@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::{AiIdeas, AiRequest, AiResult, AiTarget, EditPart, StoryForm, StoryKey};
+use super::{AiIdeas, AiRequest, AiResult, AiTarget, EditPart, StoryForm, StoryKey, quoted};
 
 /// A story of the user that Jira doesn't have, or that the board doesn't show yet.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -105,13 +105,13 @@ pub struct FoundText {
 }
 
 impl FoundText {
-    /// How it starts, or that there is nothing in it.
+    /// How it starts, behind a bar, or that there is nothing in it.
     pub fn start(&self) -> String {
         start_of(&self.text)
     }
 }
 
-/// The first lines of a text, to know it again.
+/// The first lines of a text behind a bar, to know it again.
 pub fn start_of(text: &str) -> String {
     const LINES: usize = 3;
     const LENGTH: usize = 50;
@@ -126,7 +126,7 @@ pub fn start_of(text: &str) -> String {
         return "It is empty.".into();
     }
     start.extend(lines.next().map(|_| "…".into()));
-    start.join("\n")
+    quoted(&start.join("\n"))
 }
 
 /// A story that is open for writing.
@@ -168,8 +168,9 @@ pub enum StoryRequest {
         typing: Typing,
         input: StoryInput,
     },
-    /// Creates the story, or changes the one that is edited. `agreed` means that the user knows the problems of the
-    /// text, and `confirmed` that the whole team may see it.
+    /// Creates the story, or changes the one that is edited. `agreed` means that
+    /// the user knows the problems of the text, and `confirmed` that the whole team
+    /// may see it.
     Send {
         id: Uuid,
         typing: Typing,
@@ -218,6 +219,12 @@ pub enum StoryAnswer {
     /// The change is in Jira. But this text of somebody else came in at the same
     /// moment and isn't in the story any more.
     Replaced(String),
+    /// Jira has some of the change. The form goes on with this page, whose notes
+    /// say what is left and why. The text is as in [`StoryAnswer::Replaced`].
+    Partly {
+        page: Box<StoryPage>,
+        replaced: Option<String>,
+    },
     Failed(String),
     /// A story that an AI wrote can't be deleted again, and this is why.
     Stays(String),
@@ -240,9 +247,9 @@ mod tests {
 
     #[test]
     fn a_text_is_known_by_its_first_lines() {
-        assert_eq!(start_of("\n One\n\nTwo\n"), "One\nTwo");
-        assert_eq!(start_of("1\n2\n3\n\n4\n5"), "1\n2\n3\n…");
-        assert_eq!(start_of(&"ü".repeat(51)), "ü".repeat(50) + "…");
+        assert_eq!(start_of("\n One\n\nTwo\n"), "│ One\n│ Two");
+        assert_eq!(start_of("1\n2\n3\n\n4\n5"), "│ 1\n│ 2\n│ 3\n│ …");
+        assert_eq!(start_of(&"ü".repeat(51)), format!("│ {}…", "ü".repeat(50)));
         assert_eq!(start_of(" \n\t"), "It is empty.");
     }
 }

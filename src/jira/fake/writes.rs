@@ -149,13 +149,10 @@ impl Data {
         if self.writes.lags && self.lagging.is_none() {
             self.lagging = Some(self.issues.clone());
         }
-        if let Some(just_before) = self.writes.just_before.take() {
-            just_before(self);
-        }
+        let nobody = |_: &mut Self| {};
+        self.writes.just_before.take().unwrap_or(nobody)(self);
         let reply = change(self);
-        if let Some(meanwhile) = self.writes.meanwhile.take() {
-            meanwhile(self);
-        }
+        self.writes.meanwhile.take().unwrap_or(nobody)(self);
         if loss.is_some() { reply.lost() } else { reply }
     }
 

@@ -37,7 +37,8 @@ fn check_that_the_sample_has_all_variants() {
             ) => {}
         }
         match answer {
-            StoryAnswer::Page(_)
+            StoryAnswer::Partly { .. }
+            | StoryAnswer::Page(_)
             | StoryAnswer::Kept { .. }
             | StoryAnswer::NeedsAgreement(_)
             | StoryAnswer::NeedsConfirmation(_)
@@ -95,6 +96,7 @@ fn check_that_the_sample_has_all_variants() {
         }
         match outcome {
             ActionOutcome::Done(_)
+            | ActionOutcome::Replaced { .. }
             | ActionOutcome::Failed(_)
             | ActionOutcome::NeedsConfirmation(_)
             | ActionOutcome::NeedsTyped { .. }
@@ -145,13 +147,16 @@ fn snapshot() -> Snapshot {
 
 fn edits() -> Vec<UnsavedEdit> {
     let edit = |number: u32, stage| UnsavedEdit {
+        story: IssueId(number.to_string()),
         key: StoryKey(format!("PAY-{number}")),
+        title: "Pay by card".into(),
         stage,
     };
     vec![
         edit(1, EditStage::Writing),
         edit(2, EditStage::Saving),
         edit(3, EditStage::Unclear),
+        edit(4, EditStage::Replaced),
     ]
 }
 
@@ -280,7 +285,7 @@ fn story_requests() -> Vec<StoryRequest> {
     requests.into_iter().chain(ai).collect()
 }
 
-fn story_answers() -> [StoryAnswer; 12] {
+fn story_answers() -> [StoryAnswer; 13] {
     let id = Uuid::from_u128(1);
     let options = || {
         vec![Choice {
@@ -329,11 +334,16 @@ fn story_answers() -> [StoryAnswer; 12] {
             key: key(),
             url: "https://example.com/browse/PAY-1".into(),
             locked: [("summary".to_string(), "No.".to_string())].into(),
+            held_back: vec!["summary".into()],
             is_changed: true,
         }),
     };
     let texts = || vec!["Still empty: Why.".to_string()];
     [
+        StoryAnswer::Partly {
+            page: Box::new(page.clone()),
+            replaced: Some("Title".into()),
+        },
         StoryAnswer::Page(Box::new(page)),
         StoryAnswer::Kept {
             id,
@@ -404,15 +414,7 @@ fn actions() -> [Action; 5] {
     ]
 }
 
-#[test]
-fn a_changed_format_needs_a_new_protocol_number() {
-    check_that_the_sample_has_all_variants();
-    let acts = actions().map(|action| ToEngine::Act {
-        id: 1,
-        account: Some(account()),
-        action,
-        confirmed: true,
-    });
+fn outcomes() -> [ActionOutcome; 8] {
     let option = Choice {
         via: "31".into(),
         label: "Approve".into(),
@@ -422,8 +424,12 @@ fn a_changed_format_needs_a_new_protocol_number() {
         name: "Resolution".into(),
         options: vec![option.clone()],
     };
-    let outcomes = [
+    [
         ActionOutcome::Done("Moved.".into()),
+        ActionOutcome::Replaced {
+            key: key(),
+            text: "Title".into(),
+        },
         ActionOutcome::NeedsConfirmation("Move it?".into()),
         ActionOutcome::NeedsTyped {
             question: "Go to production?".into(),
@@ -436,8 +442,19 @@ fn a_changed_format_needs_a_new_protocol_number() {
         ActionOutcome::NeedsFields(vec![field]),
         ActionOutcome::Busy("Try again.".into()),
         ActionOutcome::Failed("No.".into()),
-    ];
-    let outcomes = outcomes.map(|outcome| ToUi::Outcome { id: 1, outcome });
+    ]
+}
+
+#[test]
+fn a_changed_format_needs_a_new_protocol_number() {
+    check_that_the_sample_has_all_variants();
+    let acts = actions().map(|action| ToEngine::Act {
+        id: 1,
+        account: Some(account()),
+        action,
+        confirmed: true,
+    });
+    let outcomes = outcomes().map(|outcome| ToUi::Outcome { id: 1, outcome });
     let answers = [
         Ok(Box::new(details())),
         Err(Unread::for_now("You're offline.")),

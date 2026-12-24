@@ -22,6 +22,9 @@ impl App {
         let ai = self.take_request(ask);
         match (answer, asked.what) {
             (StoryAnswer::Page(page), _) if is_awaited => self.show_page(*page),
+            (StoryAnswer::Partly { page, replaced }, _) => {
+                self.on_partly(*page, replaced, is_awaited, &asked);
+            }
             // The user has closed the form meanwhile, or the box with the ideas has
             // said it already.
             (StoryAnswer::Page(_), _) | (StoryAnswer::Done(_), What::Idea) => {}
@@ -30,26 +33,21 @@ impl App {
             }
             (StoryAnswer::NeedsAgreement(problems), _) if is_awaited => {
                 let text = format!("{}\nCreate the story anyway?", problems.join("\n"));
-                let question = Question::story(&text, Yes::Agree);
-                self.dialogs.push_front(question.into());
+                self.ask_yes(&text, Yes::Agree);
             }
             (StoryAnswer::NeedsConfirmation(text), _) if is_awaited => {
-                let question = Question::story(&text, Yes::Confirm);
-                self.dialogs.push_front(question.into());
+                self.ask_yes(&text, Yes::Confirm);
             }
             (StoryAnswer::NeedsConfirmation(text), What::Anyway(id)) => {
-                let question = Question::story(&text, Yes::CreateAnyway(id));
-                self.dialogs.push_front(question.into());
+                self.ask_yes(&text, Yes::CreateAnyway(id));
             }
             (StoryAnswer::NeedsConfirmation(text), What::Drop(id)) => {
                 self.messages.forget_news();
-                let question = Question::story(&text, Yes::Drop(id));
-                self.dialogs.push_front(question.into());
+                self.ask_yes(&text, Yes::Drop(id));
             }
             (StoryAnswer::NeedsConfirmation(text), What::Back(id)) => {
                 self.messages.forget_news();
-                let question = Question::story(&text, Yes::TakeBack(id));
-                self.dialogs.push_front(question.into());
+                self.ask_yes(&text, Yes::TakeBack(id));
             }
             (
                 StoryAnswer::NeedsAiConsent {
@@ -114,6 +112,35 @@ impl App {
         }
     }
 
+    fn ask_yes(&mut self, text: &str, yes: Yes) {
+        self.dialogs.push_front(Question::story(text, yes).into());
+    }
+
+    /// Jira has some of a change, or something of others was replaced.
+    fn on_partly(
+        &mut self,
+        page: StoryPage,
+        replaced: Option<String>,
+        is_awaited: bool,
+        asked: &Asked,
+    ) {
+        if is_awaited {
+            self.show_page(page);
+            if let Some(text) = replaced {
+                let text = format!("{text}\nGo on with what isn't saved yet?");
+                self.ask_yes(&text, Yes::GoOn);
+            }
+            return;
+        }
+        if let Some(note) = page.notes.first() {
+            self.messages.forget_news();
+            self.messages.fail(&format!("{note} ({})", asked.name));
+        }
+        if let Some(text) = replaced {
+            self.tell_replaced(&text, &asked.name);
+        }
+    }
+
     fn end_send(&mut self, what: What, is_awaited: bool) {
         if what == What::Send && is_awaited {
             self.close_writing();
@@ -125,6 +152,10 @@ impl App {
         let snapshot = self.snapshot.take();
         if let Some(writing) = self.writing() {
             writing.seen = vec![page.version];
+            if let Some(edit) = &page.edit {
+                // Its story may have another key by now.
+                writing.edits = Some(edit.key.clone());
+            }
             writing.is_typed |= page.edit.as_ref().is_some_and(|edit| edit.is_changed);
             writing.form = Some(match writing.form.take() {
                 Some(form) => {

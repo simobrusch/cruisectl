@@ -1,7 +1,12 @@
 //! Changes of stories that Jira has, from the first letter until Jira has them.
 
 mod answers;
+mod losses;
+mod others;
+mod real;
 mod support;
+mod sure;
+mod two_people;
 mod undoing;
 mod windows;
 
@@ -183,8 +188,8 @@ async fn a_change_of_the_same_field_asks_and_another_one_stays() {
     let StoryAnswer::NeedsConfirmation(text) = e.send(&page).await else {
         panic!("a question")
     };
-    assert!(text.contains("In Jira now: Theirs"), "{text}");
-    assert!(text.contains("Yours: Mine"), "{text}");
+    assert!(text.contains("In Jira now:\n│ Theirs"), "{text}");
+    assert!(text.contains("Yours:\n│ Mine"), "{text}");
     assert_eq!(e.jira(KEY).await.title, "Theirs");
     assert_eq!(e.stages(), [EditStage::Writing]);
 
@@ -227,8 +232,11 @@ async fn a_text_that_cannot_be_shown_locks_only_itself() {
     assert!(!edit.locked.contains_key(TITLE));
     page.input.title = "New title".into();
     page.input.text = "This would destroy it".into();
-    assert_eq!(e.send(&page).await, done("Saved PAY-148."));
+    let page = followed(&page, e.send(&page).await);
     assert_eq!(e.count("edit PAY-148: summary"), 1);
+    // The form takes no text there, but if one comes, it isn't lost either.
+    assert_eq!(page.input.text, "This would destroy it");
+    assert_eq!(page.edit.expect("an edit").held_back, ["description"]);
 }
 
 #[tokio::test(start_paused = true)]

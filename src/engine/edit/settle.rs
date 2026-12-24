@@ -8,9 +8,11 @@ use uuid::Uuid;
 
 use super::send::LOST;
 use super::undo::EditUndo;
-use super::words::{label, names};
+use super::words::{beside, has_change, held_back, label, names, replaced};
 use super::{Account, Engine};
-use crate::domain::{ESTIMATE, Landed, StoryAnswer, StoryChange, StoryKey, StoryValues, TITLE};
+use crate::domain::{
+    ESTIMATE, IssueId, Landed, OpenStory, StoryAnswer, StoryChange, StoryKey, StoryValues, TITLE,
+};
 use crate::engine::state::State;
 use crate::engine::text::one_line;
 use crate::story_draft::{EditState, StoryEdit};
@@ -72,7 +74,8 @@ impl Engine {
         }
     }
 
-    /// The caller has the turn of the edit.
+    /// The caller has the turn of the edit. If the change replaced something, that
+    /// stays with the edit until a window has shown it.
     pub(super) async fn settle_edit(
         &self,
         account: &Account,
@@ -84,35 +87,68 @@ impl Engine {
             let why = LOST.into();
             return StoryAnswer::NotSent { id, why };
         };
-        let (story, key) = (&edit.story, &change.key);
+        let story = &edit.story;
         let label = label(story, change, false);
-        if landed.missing.is_empty() && landed.other.is_empty() {
-            let text = format!(
-                "{} Jira's answer got lost, but the story has it.",
-                label.done
-            );
-            self.change(|state| {
-                state.log_action(&label, &text);
-                state.show_edit(key, &landed.now);
-                // Another change would be taken back otherwise.
-                let undo = EditUndo::impossible(key);
-                if let Some(client) = state.edits.find(id, account).and_then(|x| x.sender) {
-                    let number = state.next_id();
-                    state.can_undo_edit(client, number, undo);
-                }
-            });
-            if let Err(why) = self.remove_edit(id).await {
-                tracing::warn!("a saved edit stays on disk: {why}");
-                self.change(|state| state.edits.remove(id));
+        let has_all = landed.missing.is_empty() && landed.other.is_empty();
+        let text = if has_all {
+            landed_text(story, &landed, &label.done)
+        } else {
+            why_not(story, &landed)
+        };
+        let shown = replaced(story, &landed.replaced);
+        self.change(|state| {
+            state.log_action(&label, &one_line(&text));
+            if !landed.there.is_empty() {
+                state.show_edit(&change.id, &landed.now);
+                state.cannot_undo(account, id, &change.key);
             }
+            if let Some(entry) = state.edits.find_mut(id, account) {
+                entry.sender = None;
+                entry.edit.to_show.clone_from(&shown);
+            }
+        });
+        if !landed.there.is_empty() {
             self.sync_soon();
-            return StoryAnswer::Done(text);
         }
-        let why = why_not(&landed, |ids| names(story, ids));
-        self.change(|state| state.log_action(&label, &one_line(&why)));
-        self.back_to_writing(account, id, EditState::NotSaved(why.clone()))
-            .await;
-        StoryAnswer::NotSent { id, why }
+        let held = story.held_back(&edit.input);
+        if has_all && held.is_empty() {
+            return self.all_landed(account, edit, text, shown).await;
+        }
+        let held = (!held.is_empty()).then(|| held_back(story, &held));
+        let text = [Some(text), held].into_iter().flatten();
+        let why = text.collect::<Vec<_>>().join(" ");
+        let state = if landed.there.is_empty() {
+            EditState::NotFound(why.clone())
+        } else {
+            EditState::NotSaved(why.clone())
+        };
+        self.back_to_writing(account, id, state).await;
+        match (shown, self.page_of(account, id)) {
+            (Some(shown), Some(page)) => StoryAnswer::Partly {
+                page: Box::new(page),
+                replaced: Some(has_change(story, &shown)),
+            },
+            _ => StoryAnswer::NotSent { id, why },
+        }
+    }
+
+    async fn all_landed(
+        &self,
+        account: &Account,
+        edit: &StoryEdit,
+        text: String,
+        shown: Option<String>,
+    ) -> StoryAnswer {
+        if let Some(shown) = shown {
+            self.back_to_writing(account, edit.id, EditState::Saved)
+                .await;
+            return StoryAnswer::Replaced(format!("{text}\nBut {shown}"));
+        }
+        if let Err(why) = self.end_edit(edit).await {
+            tracing::warn!("a saved edit stays on disk: {why}");
+            self.change(|state| state.edits.remove(edit.id));
+        }
+        StoryAnswer::Done(text)
     }
 
     /// `None` if Jira can't tell now.
@@ -132,7 +168,12 @@ impl Engine {
     }
 }
 
-fn why_not(landed: &Landed, names: impl Fn(&[String]) -> String) -> String {
+fn landed_text(story: &OpenStory, landed: &Landed, done: &str) -> String {
+    let text = format!("{done} Jira's answer got lost, but the story has it.");
+    text + &beside(story, &landed.replaced, landed.is_unchecked)
+}
+
+fn why_not(story: &OpenStory, landed: &Landed) -> String {
     let mut text = String::from("Jira's answer got lost.");
     for (ids, what) in [
         (&landed.there, "The story has your change of"),
@@ -140,17 +181,19 @@ fn why_not(landed: &Landed, names: impl Fn(&[String]) -> String) -> String {
         (&landed.other, "It has something else in"),
     ] {
         if !ids.is_empty() {
-            text = format!("{text} {what}: {}.", names(ids));
+            text = format!("{text} {what}: {}.", names(story, ids));
         }
     }
+    let is_unchecked = landed.is_unchecked && !landed.there.is_empty();
+    text += &beside(story, &landed.replaced, is_unchecked);
     text + " Save again to send what is missing."
 }
 
 impl State {
     /// Shows the new title and points at once. The rest comes with the next sync.
-    pub(super) fn show_edit(&mut self, key: &StoryKey, now: &StoryValues) {
+    pub(super) fn show_edit(&mut self, id: &IssueId, now: &StoryValues) {
         let mut stories = self.board.stories.iter_mut();
-        let Some(story) = stories.find(|story| story.key == *key) else {
+        let Some(story) = stories.find(|story| story.id == *id) else {
             return;
         };
         if let Some(title) = now.get(TITLE).and_then(Value::as_str) {
@@ -158,6 +201,16 @@ impl State {
         }
         if let Some(points) = now.get(ESTIMATE) {
             story.points = points.as_f64().and_then(|x| x.to_string().parse().ok());
+        }
+    }
+
+    /// The story has a change of this window now that nobody can take back. An undo
+    /// would take back an older one otherwise.
+    fn cannot_undo(&mut self, account: &Account, id: Uuid, key: &StoryKey) {
+        let sender = self.edits.find(id, account).and_then(|entry| entry.sender);
+        if let Some(sender) = sender {
+            let undo = EditUndo::impossible(account, key);
+            self.can_undo_edit(sender.client, sender.number, undo);
         }
     }
 }
