@@ -9,7 +9,7 @@ use super::clock::Moment;
 use super::reading::BATCH;
 use super::stories::{is_epic, key, story};
 use super::wire::issue_id;
-use crate::domain::{IssueId, Sprint, Story};
+use crate::domain::{IssueId, ON_BOARD, Sprint, Story};
 
 /// Now and then everything is read again, in case we missed something.
 const FULL_EVERY: Duration = Duration::from_secs(45 * 60);
@@ -28,6 +28,8 @@ pub(super) enum Source {
     Backlog,
     /// All stories of a board without sprints.
     Board,
+    /// The same, but those that its backlog has too are not on the board.
+    BesideBacklog,
 }
 
 impl Source {
@@ -35,6 +37,16 @@ impl Source {
     /// them out, but a board can show them as cards.
     pub fn has_epics(self) -> bool {
         self == Self::Board
+    }
+
+    /// The sprint of its stories, or `None` for the backlog. A board that is one
+    /// single list counts as a backlog.
+    pub fn list(self) -> Option<u64> {
+        match self {
+            Self::Sprint(id) => Some(id),
+            Self::BesideBacklog => Some(ON_BOARD),
+            Self::Backlog | Self::Board => None,
+        }
     }
 }
 
@@ -79,6 +91,10 @@ impl List {
 
     pub fn has(&self, id: &IssueId) -> bool {
         self.ids.contains(id)
+    }
+
+    pub fn was_read(&self) -> bool {
+        self.read.is_some()
     }
 
     /// The next reading has to be a full one.
@@ -263,11 +279,15 @@ impl Known {
 
     /// The stories of all lists, and forgets all others. One that moved while
     /// the lists were read can be in two of them; those that could be read,
-    /// for which `is_fresh` is true, know better.
+    /// for which `is_fresh` is true, know better. Only the backlog tells which
+    /// stories of a whole board are not on it.
     pub fn stories(&mut self, lists: &[List], is_fresh: impl Fn(Source) -> bool) -> Vec<Story> {
         let (fresh, old): (Vec<_>, Vec<_>) = lists.iter().partition(|x| is_fresh(x.source));
         let mut home = HashMap::new();
-        for list in fresh.into_iter().chain(old) {
+        let lists_by_trust = fresh.into_iter().chain(old);
+        let (whole, sure): (Vec<_>, Vec<_>) =
+            lists_by_trust.partition(|x| x.source == Source::BesideBacklog);
+        for list in sure.into_iter().chain(whole) {
             for id in &list.ids {
                 home.entry(id).or_insert(list.source);
             }
@@ -280,10 +300,7 @@ impl Known {
             list.ids.iter().filter(is_shown).map(|id| (id, list.source))
         });
         let stories = ids.filter_map(|(id, source)| {
-            let sprint = match source {
-                Source::Sprint(sprint) => Some(sprint),
-                Source::Backlog | Source::Board => None,
-            };
+            let sprint = source.list();
             let story = self.stories.get(id)?.clone();
             Some(Story { sprint, ..story })
         });
@@ -303,7 +320,8 @@ impl Known {
 pub(super) fn have_doubt(lists: &[&List]) -> bool {
     let mut seen = HashSet::new();
     let mut ids = lists.iter().flat_map(|list| &list.ids);
-    let share = lists.iter().any(|list| list.source == Source::Board);
+    let is_whole = |list: &&List| matches!(list.source, Source::Board | Source::BesideBacklog);
+    let share = lists.iter().any(is_whole);
     !share && ids.any(|id| !seen.insert(id))
 }
 

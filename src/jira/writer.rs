@@ -66,7 +66,7 @@ impl Writer<'_> {
             match sprints(self.client, self.board).await {
                 // The guess was wrong.
                 Err(failure) if failure.status == Some(400) && board.is_guess => {
-                    board.parts.sprints = false;
+                    board.has_no_sprints();
                     Vec::new()
                 }
                 sprints => sprints?,

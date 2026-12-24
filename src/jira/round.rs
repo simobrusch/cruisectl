@@ -30,13 +30,11 @@ enum Piece {
 }
 
 impl Piece {
-    /// The engine knows only sprints and the backlog.
     fn part(self) -> Part {
         match self {
             Self::Columns => Part::Columns,
             Self::Sprints => Part::Sprints,
-            Self::Stories(Source::Sprint(id)) => Part::Stories(Some(id)),
-            Self::Stories(Source::Backlog | Source::Board) => Part::Stories(None),
+            Self::Stories(source) => Part::Stories(source.list()),
         }
     }
 }
@@ -129,7 +127,7 @@ impl<'a> Round<'a> {
                     error,
                 }) if !board.has_told_parts && self.state.sprints.is_empty() => {
                     tracing::warn!("the board has no sprints: {error}");
-                    board.parts.sprints = false;
+                    board.has_no_sprints();
                 }
                 Err(failure) if ends_all(&failure.error) => return Err(failure.error),
                 Err(failure) if self.state.answer.is_none() => {
@@ -144,7 +142,7 @@ impl<'a> Round<'a> {
                     let mut lists = self.state.lists.iter();
                     if board.is_guess && lists.any(|list| list.source == Source::Board) {
                         // Before, it had no sprints. The guess must not hide its stories.
-                        board.parts.sprints = false;
+                        board.has_no_sprints();
                     }
                     self.fail(Piece::Sprints, failure)?;
                 }
@@ -160,17 +158,10 @@ impl<'a> Round<'a> {
             return;
         };
         let parts = board.parts;
-        let mut sources: Vec<Source> = Vec::new();
-        if parts.sprints {
-            let sprints = self.state.sprints.iter();
-            sources.extend(sprints.map(|sprint| Source::Sprint(sprint.id)));
-        } else {
+        if !parts.sprints {
             self.state.sprints.clear();
-            sources.push(Source::Board);
         }
-        if parts.backlog {
-            sources.push(Source::Backlog);
-        }
+        let sources = parts.all_sources(&self.state.sprints);
         let old = std::mem::take(&mut self.state.lists);
         if !old.iter().map(|list| &list.source).eq(&sources) {
             // The stories of a list that is gone are in another one now.
@@ -231,7 +222,14 @@ impl<'a> Round<'a> {
     }
 
     fn take(&mut self, job: &Job, listed: Listed) -> Result<(), PortError> {
-        let Listed { items, end } = listed;
+        let Listed { items, mut end } = listed;
+        let source = self.state.lists[job.at].source;
+        if source == Source::Backlog
+            && self.may_lack_backlog()
+            && matches!(&end, End::Failed(failure) if failure.status == Some(400))
+        {
+            end = End::Complete;
+        }
         self.has_news |= !items.is_empty() || !matches!(end, End::Failed(_));
         let estimate = self.estimate().map(String::from);
         let estimate = estimate.as_deref();
@@ -244,7 +242,6 @@ impl<'a> Round<'a> {
             lists, known, ids, ..
         } = &mut *self.state;
         let list = &mut lists[job.at];
-        let source = list.source;
         let read = (extent, self.now);
         match job.mode {
             Mode::Full => known.take_full(list, &items, estimate, read),
@@ -280,6 +277,12 @@ impl<'a> Round<'a> {
             self.failed.push((part, failure.error));
         }
         Ok(())
+    }
+
+    /// Then Jira refuses to list it, and that is no problem.
+    fn may_lack_backlog(&self) -> bool {
+        let board = self.state.board.as_ref();
+        board.is_some_and(|(board, _)| board.kind() == BoardKind::Unclear)
     }
 
     fn estimate(&self) -> Option<&str> {
@@ -347,7 +350,15 @@ impl<'a> Round<'a> {
 
     /// Each part once, always in the same order.
     fn missing(&self) -> Vec<Part> {
-        let parts: BTreeSet<Part> = self.failed.iter().map(|(piece, _)| piece.part()).collect();
+        let mut parts: BTreeSet<Part> = self.failed.iter().map(|(piece, _)| piece.part()).collect();
+        // Until the backlog was read once, all of its stories seem to be on the
+        // board.
+        let mut lists = self.state.lists.iter();
+        let is_unread = lists.any(|x| x.source == Source::Backlog && !x.was_read());
+        let mut lists = self.state.lists.iter();
+        if is_unread && lists.any(|x| x.source == Source::BesideBacklog) {
+            parts.insert(Piece::Stories(Source::BesideBacklog).part());
+        }
         parts.into_iter().collect()
     }
 

@@ -79,7 +79,11 @@ impl Facts {
     ) -> Option<List> {
         let others = self.lists.iter().filter(|x| x.sprint() != story.expected);
         let mut others = others.filter(|x| x.has(&story.id) && is_fresh(x.seen(&story.id)));
-        others.next().map(Members::sprint)
+        let other = others.next().map(Members::sprint);
+        other.or_else(|| {
+            let seen = self.list(story.expected)?.seen_in_backlog(&story.id);
+            is_fresh(seen).then_some(None)
+        })
     }
 }
 

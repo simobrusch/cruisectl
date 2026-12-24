@@ -1,6 +1,6 @@
 //! Clicking on what the screens show: rows, cards, columns and sections.
 
-use cruisectl::domain::{Column, Snapshot};
+use cruisectl::domain::{Column, Limits, Snapshot};
 
 use super::clicks::SIZES;
 use super::detail_support::{open_tab, show};
@@ -256,6 +256,7 @@ fn many_columns() -> Snapshot {
     let more = (1..=9).map(|n| Column {
         name: format!("Extra {n}"),
         statuses: vec![status(&format!("Extra {n}")).id],
+        limits: Limits::default(),
     });
     let more: Vec<Column> = more.collect();
     data.columns.extend(more);

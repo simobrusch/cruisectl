@@ -5,6 +5,7 @@ mod batches;
 mod colleagues;
 mod create;
 mod fields;
+mod kanban;
 mod limits;
 mod moves;
 mod pairs;

@@ -1,4 +1,4 @@
-//! Puts stories into a sprint or into the backlog.
+//! Puts stories into a sprint, onto a board without sprints, or into the backlog.
 
 mod compare;
 
@@ -14,7 +14,7 @@ use super::outline::Outline;
 use super::own::Reordered;
 use super::rank::with_place;
 use super::writer::{Rounds, Writer};
-use crate::domain::{IssueId, Story, StoryKey, ranked};
+use crate::domain::{IssueId, ON_BOARD, Story, StoryKey, ranked};
 use crate::ports::{Moving, Place, PortError, Refusal, SprintMove, Unplanned};
 
 /// The most stories that Jira moves with one request.
@@ -81,7 +81,7 @@ impl Writer<'_> {
     pub async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, Unplanned> {
         // On the heap, since it lives through all of this.
         let outline = Box::new(self.limit.prepare(self.outline()).await?);
-        if !outline.has_sprints() {
+        if !outline.can_plan(change.to) {
             let text = "This board has no sprints, so stories can't be planned here.";
             return Err(PortError::Refused(text.into()).into());
         }
@@ -220,6 +220,7 @@ impl Writer<'_> {
     ) -> Result<Option<Reply>, PortError> {
         let ids = ids(batch);
         let path = match to {
+            Some(ON_BOARD) => format!("/rest/agile/1.0/board/{}/issue", self.board),
             Some(sprint) => format!("/rest/agile/1.0/sprint/{sprint}/issue"),
             None => format!("/rest/agile/1.0/backlog/{}/issue", self.board),
         };
@@ -267,8 +268,8 @@ impl Writer<'_> {
         let missing = left_out.into_iter().filter(|(id, _)| !is_there(id));
         let missing: LeftOut = missing.collect();
         // A sprint shows all of its stories. The backlog leaves out those that
-        // are done, for example.
-        if to.is_some() {
+        // are done, for example. Without sprints, those are on the board.
+        if to.is_some() || !outline.has_sprints() {
             return Ok(missing);
         }
         let sought = missing.iter().map(|(id, _)| id.clone());

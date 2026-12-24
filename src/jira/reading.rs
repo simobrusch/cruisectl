@@ -35,7 +35,7 @@ pub(super) fn path(board: u64, source: Source) -> String {
     match source {
         Source::Sprint(id) => format!("{base}/sprint/{id}/issue"),
         Source::Backlog => format!("{base}/backlog"),
-        Source::Board => format!("{base}/issue"),
+        Source::Board | Source::BesideBacklog => format!("{base}/issue"),
     }
 }
 

@@ -69,7 +69,9 @@ pub(super) fn groups(s: &Snapshot) -> Vec<Group<Row<'_>>> {
     let name = match s.board {
         BoardKind::Sprints => "Backlog",
         BoardKind::Columns => "All stories",
-        BoardKind::ColumnsAndBacklog => "Board and backlog",
+        BoardKind::ColumnsAndBacklog | BoardKind::BacklogColumn | BoardKind::Unclear => {
+            "Board and backlog"
+        }
     };
     let backlog = Group {
         name: name.into(),

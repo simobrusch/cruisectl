@@ -6,9 +6,11 @@ use serde_json::Value;
 
 use super::client::{Client, NotRead};
 use super::cursor::{few_at_once, values};
+use super::lists::Source;
+use super::reading::path;
 use super::rights::{Rights, rights};
 use super::wire::{ends_all, list, number, text, unexpected};
-use crate::domain::{BoardKind, Column, Denied, Sprint, StatusId};
+use crate::domain::{BoardKind, Column, Denied, Limits, ON_BOARD, Sprint, StatusId};
 use crate::ports::PortError;
 
 const BOARDS: &str = "/rest/agile/1.0/board";
@@ -43,23 +45,80 @@ pub(super) struct Board {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Parts {
     pub sprints: bool,
-    pub backlog: bool,
+    backlog: Option<Backlog>,
     estimates: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Backlog {
+    /// Its stories are not on the board, whatever their status is.
+    Apart,
+    /// It is a column of the board, or we don't know whether it is there.
+    Within,
+}
+
 impl Parts {
-    fn all(has: bool) -> Self {
+    const ALL: Self = Self {
+        sprints: true,
+        backlog: Some(Backlog::Apart),
+        estimates: true,
+    };
+
+    const fn without_sprints(backlog: Option<Backlog>) -> Self {
         Self {
-            sprints: has,
-            backlog: has,
-            estimates: has,
+            sprints: false,
+            backlog,
+            estimates: false,
         }
     }
 
     /// What is likely for a board whose parts are unknown. If it has no sprints
     /// after all, Jira says so when we ask.
     fn guess(kind: &Value) -> Self {
-        Self::all(kind == "simple")
+        if kind == "simple" {
+            Self::ALL
+        } else {
+            Self::without_sprints(Some(Backlog::Within))
+        }
+    }
+
+    /// Whether stories can go into this list without a new status: a sprint,
+    /// the board itself, or the backlog for `None`.
+    pub fn can_plan(&self, list: Option<u64>) -> bool {
+        let is_board = list == Some(ON_BOARD);
+        match self.backlog {
+            _ if self.sprints => !is_board,
+            Some(Backlog::Apart) => is_board || list.is_none(),
+            Some(Backlog::Within) | None => false,
+        }
+    }
+
+    /// All lists of the board.
+    pub fn all_sources(&self, sprints: &[Sprint]) -> Vec<Source> {
+        if !self.sprints {
+            return match self.backlog {
+                Some(Backlog::Apart) => vec![Source::BesideBacklog, Source::Backlog],
+                Some(Backlog::Within) => vec![Source::Board, Source::Backlog],
+                None => vec![Source::Board],
+            };
+        }
+        let sprints = sprints.iter().map(|sprint| Source::Sprint(sprint.id));
+        sprints
+            .chain(self.backlog.map(|_| Source::Backlog))
+            .collect()
+    }
+
+    /// The lists that tell what is in a sprint, or in the backlog for `None`. A
+    /// board that has only one list counts as a backlog, with its real one
+    /// behind it.
+    pub fn sources(&self, list: Option<u64>) -> Vec<Source> {
+        let is_apart = !self.sprints && self.backlog == Some(Backlog::Apart);
+        match list {
+            Some(ON_BOARD) if is_apart => vec![Source::BesideBacklog, Source::Backlog],
+            Some(id) => vec![Source::Sprint(id)],
+            None if self.sprints || is_apart => vec![Source::Backlog],
+            None => self.all_sources(&[]),
+        }
     }
 }
 
@@ -74,7 +133,10 @@ impl Board {
         let told = old.filter(|old| !old.is_guess);
         let was_told = old.is_none_or(|old| old.has_told_parts);
         let mut board = Self {
-            columns: columns.iter().map(column).collect(),
+            columns: columns
+                .iter()
+                .map(|x| column(x, &found["columnConfig"]["constraintType"]))
+                .collect(),
             parts: told.map_or_else(|| Parts::guess(kind), |old| old.parts),
             has_told_parts: was_told,
             is_guess: told.is_none(),
@@ -86,7 +148,7 @@ impl Board {
             estimate: estimate(&found["estimation"]),
         };
         board.update_parts(client, id).await?;
-        if let Some((problem, denied)) = limits(client, board.project.as_deref()).await? {
+        if let Some((problem, denied)) = access(client, board.project.as_deref()).await? {
             board.problem = problem;
             board.denied = denied;
         }
@@ -95,8 +157,11 @@ impl Board {
 
     /// Keeps the old parts if Jira doesn't tell them.
     pub async fn update_parts(&mut self, client: &Client, id: u64) -> Result<(), PortError> {
-        match parts(client, id, &self.kind).await {
+        match parts(client, id, &self.kind, &self.columns).await {
             Ok(parts) => {
+                if self.has_unused_backlog() {
+                    self.columns.remove(0);
+                }
                 self.parts = parts;
                 self.has_told_parts = true;
                 self.is_guess = false;
@@ -112,14 +177,27 @@ impl Board {
         Ok(())
     }
 
+    /// Jira names the column of the backlog also if the board has none.
+    fn has_unused_backlog(&self) -> bool {
+        let first = self.columns.first();
+        self.kind == "kanban" && first.is_some_and(|column| column.statuses.is_empty())
+    }
+
+    /// Jira refused to list its sprints. That tells nothing about the backlog.
+    pub fn has_no_sprints(&mut self) {
+        self.parts.sprints = false;
+        self.parts.backlog = Some(Backlog::Within);
+        self.is_guess = true;
+    }
+
     /// Where its stories are. While Jira hasn't told, there may be a backlog.
     pub fn kind(&self) -> BoardKind {
-        if self.parts.sprints {
-            BoardKind::Sprints
-        } else if self.parts.backlog || self.is_guess {
-            BoardKind::ColumnsAndBacklog
-        } else {
-            BoardKind::Columns
+        match self.parts.backlog {
+            _ if self.parts.sprints => BoardKind::Sprints,
+            _ if self.is_guess => BoardKind::Unclear,
+            Some(Backlog::Apart) => BoardKind::ColumnsAndBacklog,
+            Some(Backlog::Within) => BoardKind::BacklogColumn,
+            None => BoardKind::Columns,
         }
     }
 
@@ -152,7 +230,7 @@ async fn choice(client: &Client, board: &Value) -> Result<Option<BoardChoice>, P
         return Ok(None);
     };
     let kind = &board["type"];
-    let parts = match parts(client, id, kind).await {
+    let parts = match parts(client, id, kind, &[]).await {
         Err(error) if ends_all(&error) => return Err(error),
         parts => parts.unwrap_or_else(|_| Parts::guess(kind)),
     };
@@ -163,13 +241,27 @@ async fn choice(client: &Client, board: &Value) -> Result<Option<BoardChoice>, P
     }))
 }
 
-fn column(column: &Value) -> Column {
+fn column(column: &Value, constraint: &Value) -> Column {
     let statuses = column["statuses"].as_array().into_iter().flatten();
     Column {
         name: text(&column["name"]).unwrap_or_else(|| "(no name)".into()),
         statuses: statuses
             .filter_map(|status| text(&status["id"]).map(StatusId))
             .collect(),
+        limits: limits(column, constraint),
+    }
+}
+
+fn limits(column: &Value, constraint: &Value) -> Limits {
+    let skips_sub_tasks = constraint == "issueCountExclSubs";
+    if !skips_sub_tasks && constraint != "issueCount" {
+        return Limits::default();
+    }
+    let limit = |name: &str| u32::try_from(column[name].as_u64()?).ok();
+    Limits {
+        least: limit("min"),
+        most: limit("max"),
+        skips_sub_tasks,
     }
 }
 
@@ -182,11 +274,22 @@ fn estimate(estimation: &Value) -> Option<String> {
     (is_plain && estimation["type"] == "field").then_some(field)
 }
 
-/// A scrum board has all parts. Others can turn them off, also those of
-/// team-managed projects, which are called "simple".
-async fn parts(client: &Client, id: u64, kind: &Value) -> Result<Parts, PortError> {
+/// A scrum board has all parts, a Kanban board can have a backlog. The boards of
+/// team-managed projects are called "simple" and can turn all of them off.
+async fn parts(
+    client: &Client,
+    id: u64,
+    kind: &Value,
+    columns: &[Column],
+) -> Result<Parts, PortError> {
     if kind == "scrum" {
-        return Ok(Parts::all(true));
+        return Ok(Parts::ALL);
+    }
+    if kind == "kanban" {
+        let first = columns.first();
+        let may_have_one = first.is_some_and(|column| !column.statuses.is_empty());
+        let has_one = may_have_one && has_backlog(client, id).await?;
+        return Ok(Parts::without_sprints(has_one.then_some(Backlog::Within)));
     }
     let path = format!("{BOARDS}/{id}/features");
     let mut found: Value = client.get(&path, &[]).await?;
@@ -195,9 +298,23 @@ async fn parts(client: &Client, id: u64, kind: &Value) -> Result<Parts, PortErro
     Ok(Parts {
         // Without a name that we know, the answer doesn't mean "no".
         sprints: has("sprints").ok_or_else(unexpected)?,
-        backlog: has("backlog").unwrap_or_default(),
+        backlog: has("backlog").unwrap_or_default().then_some(Backlog::Apart),
         estimates: has("estimation").unwrap_or_default(),
     })
+}
+
+/// The configuration doesn't tell whether its first column is the backlog. Jira
+/// refuses to list the backlog of a board that has none.
+async fn has_backlog(client: &Client, id: u64) -> Result<bool, PortError> {
+    let path = path(id, Source::Backlog);
+    let query = [("fields", "id"), ("maxResults", "1")];
+    match client.read::<Value>(&path, &query).await {
+        Ok(_) => Ok(true),
+        Err(NotRead {
+            status: Some(400), ..
+        }) => Ok(false),
+        Err(failure) => Err(failure.error),
+    }
 }
 
 /// Whether a feature is on. The documentation calls it `SPRINTS` in one field,
@@ -215,11 +332,11 @@ fn project(location: &Value) -> Option<String> {
 }
 
 /// The problem to show, if there is one, and what the user may not do.
-type Limits = (Option<String>, Vec<Denied>);
+type Access = (Option<String>, Vec<Denied>);
 
 /// Jira doesn't refuse lists of stories that the user may not see, they are
 /// just empty. So this asks. `None` if it stays unknown.
-async fn limits(client: &Client, project: Option<&str>) -> Result<Option<Limits>, PortError> {
+async fn access(client: &Client, project: Option<&str>) -> Result<Option<Access>, PortError> {
     let Some(project) = project else {
         return Ok(Some((None, Vec::new())));
     };
