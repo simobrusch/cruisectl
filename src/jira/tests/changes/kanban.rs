@@ -225,8 +225,14 @@ async fn an_answer_about_single_stories_can_be_too_old_as_well() {
 /// Jira refuses to look for a story that is gone.
 #[tokio::test(start_paused = true)]
 async fn a_story_that_is_deleted_meanwhile_does_not_stop_the_others() {
-    let reader = team().await;
-    let slow = Duration::from_secs_f64(1.2);
+    // The backlog has five pages.
+    let mut data = Data::team_kanban();
+    data.page = 2;
+    for number in 5..13 {
+        data.add(number, None);
+    }
+    let reader = Reader::once(data).await.0;
+    let slow = Duration::from_secs_f64(0.3);
     reader
         .fake
         .edit(|data| data.slow.insert(BACKLOG.into(), slow));
@@ -334,6 +340,7 @@ async fn a_board_that_has_sprints_by_now_says_so() {
     let mut data = Data::scrum();
     data.issue(2).sprint = None;
     let reader = Reader::once(data).await.0;
+    let start = reader.fake.seen().len();
 
     let there = reader.jira.set_sprint(&to_sprint([4], None, BOARD)).await;
     let back = reader
@@ -350,4 +357,7 @@ async fn a_board_that_has_sprints_by_now_says_so() {
     ];
     assert_eq!(back, Ok(refused));
     assert_eq!(reader.changes(), Vec::<Value>::new());
+    let asked = reader.requests_since(start);
+    let odd = asked.iter().find(|x| x.contains("/sprint/0/"));
+    assert_eq!(odd, None, "Jira has no such sprint");
 }

@@ -249,15 +249,6 @@ impl Data {
     }
 
     pub(super) fn answer(&mut self, seen: &Seen) -> Option<Reply> {
-        let slow = self.slow.get(seen.url.path()).copied();
-        let reply = self.answer_now(seen)?;
-        Some(match slow {
-            Some(delay) => reply.after(delay),
-            None => reply,
-        })
-    }
-
-    fn answer_now(&mut self, seen: &Seen) -> Option<Reply> {
         let path = seen.url.path();
         let once = self.once.get_mut(path).and_then(VecDeque::pop_front);
         if once.is_some() {
@@ -266,6 +257,16 @@ impl Data {
         if let Some(reply) = self.broken.get(path) {
             return Some(reply.clone());
         }
+        let slow = self.slow.get(path).copied();
+        let reply = self.usual_answer(seen)?;
+        Some(match slow {
+            Some(delay) => reply.after(delay),
+            None => reply,
+        })
+    }
+
+    fn usual_answer(&mut self, seen: &Seen) -> Option<Reply> {
+        let path = seen.url.path();
         if (&*seen.method, path) == ("POST", "/rest/api/3/issue/bulkfetch") {
             return Some(self.bulk(seen));
         }
