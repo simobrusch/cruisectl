@@ -1,56 +1,318 @@
 //! A line that both sides have changed can't be in the solution as main has it.
+//!
+//! Then it has to be as if Git had merged the words of the line instead of the
+//! lines of the file. Whatever that doesn't settle is no such line.
 
 use std::time::Instant;
 
-use super::text_lines::{Counts, aligned, tokens};
+use super::text_lines::{Gap, aligned, token_places};
 
 /// Nobody writes a longer line, and it would take long to compare it.
 const MOST: usize = 2000;
+const LONGEST: usize = 10_000;
 
-/// The versions of one line before the solution.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Versions<'a> {
-    pub base: &'a [u8],
-    pub main: &'a [u8],
-    pub ours: &'a [u8],
+/// The words and signs of a line, each with the space before it.
+struct Tokens<'a> {
+    all: Vec<&'a [u8]>,
+    spaces: Vec<&'a [u8]>,
 }
 
-impl Versions<'_> {
-    /// Whether `now` has both changes in their order and nothing else, as if Git
-    /// had merged the words instead of the lines. Only a comma can be new, since two
-    /// additions often need one between them.
-    pub fn are_joined_in(&self, now: &[u8], until: Instant) -> bool {
-        self.has_space_of(now) && self.has_words_of(now, until).unwrap_or(false)
-    }
-
-    /// The space at the start is main's, unless only we have changed it.
-    fn has_space_of(&self, now: &[u8]) -> bool {
-        let is_by_main = space(self.main) != space(self.base);
-        space(now) == space(if is_by_main { self.main } else { self.ours })
-    }
-
-    fn has_words_of(&self, now: &[u8], until: Instant) -> Option<bool> {
-        let [base, main, ours, now] = [self.base, self.main, self.ours, now].map(tokens);
-        if [&base, &main, &ours, &now]
-            .iter()
-            .any(|all| all.len() > MOST)
-        {
+impl<'a> Tokens<'a> {
+    /// `None` if there are too many.
+    fn of(line: &'a [u8]) -> Option<Self> {
+        if line.len() > LONGEST {
             return None;
         }
-        let to_main = aligned(&base, &main, until)?;
-        let to_ours = aligned(&base, &ours, until)?;
-        // Each side without what the other one has taken away.
-        let main = left(&main, &to_main.old, &to_ours.new);
-        let ours = left(&ours, &to_ours.old, &to_main.new);
-        let shared = to_main.new.iter().zip(&to_ours.new).zip(&base);
-        let shared = shared.filter(|((main, ours), _)| main.is_some() && ours.is_some());
-        let shared = Counts::of(shared.map(|(_, token)| *token));
-        let [in_main, in_ours] = [&main, &ours].map(|all| Counts::of(all.iter().copied()));
-        let is_known = |(token, times): (&[u8], usize)| {
-            token == b"," || times + shared.get(token) <= in_main.get(token) + in_ours.get(token)
+        let mut end = 0;
+        let mut tokens = Self {
+            all: Vec::new(),
+            spaces: Vec::new(),
         };
-        let has_no_other = Counts::of(now.iter().copied()).iter().all(is_known);
-        Some(has_no_other && are_in_order(&main, &now) && are_in_order(&ours, &now))
+        for place in token_places(line) {
+            tokens.spaces.push(&line[end..place.start]);
+            end = place.end;
+            tokens.all.push(&line[place]);
+        }
+        (tokens.all.len() <= MOST).then_some(tokens)
+    }
+}
+
+/// Which token of each version one of the joined line is.
+#[derive(Clone, Copy, Debug)]
+struct Token<'a> {
+    text: &'a [u8],
+    base: Option<usize>,
+    main: Option<usize>,
+    ours: Option<usize>,
+}
+
+/// The changes of both sides to one line.
+pub(super) struct Both<'a> {
+    base: Tokens<'a>,
+    main: Tokens<'a>,
+    ours: Tokens<'a>,
+    by_main: Vec<Gap>,
+    by_us: Vec<Gap>,
+    /// The space that the joined line has at its start.
+    start: &'a [u8],
+}
+
+impl<'a> Both<'a> {
+    /// `None` if the lines are too long, or if it would take too long.
+    pub fn of(base: &'a [u8], main: &'a [u8], ours: &'a [u8], until: Instant) -> Option<Self> {
+        let is_by_main = space(main) != space(base);
+        let start = space(if is_by_main { main } else { ours });
+        let [base, main, ours] = [base, main, ours].map(Tokens::of);
+        let (base, main, ours) = (base?, main?, ours?);
+        let to_main = aligned(&base.all, &main.all, until)?;
+        // Main has changed the space between two old words. Nobody can tell where
+        // that belongs in a line with other words.
+        let follows = to_main.new.windows(2).enumerate().filter_map(|(at, new)| {
+            let (one, other) = (new[0]?, new[1]?);
+            (one + 1 == other).then_some((at + 1, other))
+        });
+        for (old, new) in follows {
+            if base.spaces[old] != main.spaces[new] {
+                return None;
+            }
+        }
+        Some(Self {
+            by_main: to_main.gaps(),
+            by_us: aligned(&base.all, &ours.all, until)?.gaps(),
+            base,
+            main,
+            ours,
+            start,
+        })
+    }
+
+    /// Whether the line has both changes and nothing else.
+    pub fn are_in(&self, now: &[u8]) -> bool {
+        if space(now) != self.start {
+            return false;
+        }
+        let Some(now) = Tokens::of(now) else {
+            return false;
+        };
+        let joined = Line::new(self).joined(&now.all);
+        joined.is_some_and(|joined| {
+            let texts = joined.iter().map(|token| token.text);
+            texts.eq(now.all.iter().copied()) && self.has_spaces(&joined, &now)
+        })
+    }
+
+    /// The space between two tokens is as main has it, or as we have it if only we
+    /// have changed it. If no side has them next to each other, it is free.
+    fn has_spaces(&self, joined: &[Token<'a>], now: &Tokens<'_>) -> bool {
+        let follows = |one: Option<usize>, other: Option<usize>| {
+            other.filter(|other| one.is_some_and(|one| one + 1 == *other))
+        };
+        let mut pairs = joined.windows(2).zip(&now.spaces[1..]);
+        pairs.all(|(pair, now)| {
+            let (one, other) = (pair[0], pair[1]);
+            let base = follows(one.base, other.base).map(|at| self.base.spaces[at]);
+            let main = follows(one.main, other.main).map(|at| self.main.spaces[at]);
+            let ours = follows(one.ours, other.ours).map(|at| self.ours.spaces[at]);
+            let expected = if main.is_none() || (ours.is_some() && main == base) {
+                ours
+            } else {
+                main
+            };
+            expected.is_none_or(|expected| expected == *now)
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Main,
+    Ours,
+}
+
+/// What was changed since the last token that both sides have kept.
+#[derive(Clone, Copy)]
+struct Last {
+    side: Side,
+    has_added: bool,
+    has_sign: bool,
+}
+
+/// The joined line as far as it is known.
+#[derive(Clone)]
+struct Line<'a, 'b> {
+    both: &'b Both<'a>,
+    tokens: Vec<Token<'a>>,
+    last: Option<Last>,
+    /// We have begun or ended a comment or a string. What comes after it can mean
+    /// something else.
+    has_our_sign: bool,
+}
+
+impl<'a, 'b> Line<'a, 'b> {
+    fn new(both: &'b Both<'a>) -> Self {
+        Self {
+            both,
+            tokens: Vec::new(),
+            last: None,
+            has_our_sign: false,
+        }
+    }
+
+    /// `now` only says which of two additions at the same place comes first.
+    fn joined(mut self, now: &[&[u8]]) -> Option<Vec<Token<'a>>> {
+        let both = self.both;
+        let mut by_main = both.by_main.iter().peekable();
+        let mut by_us = both.by_us.iter().peekable();
+        let (mut at, mut main, mut ours) = (0, 0, 0);
+        loop {
+            let one = by_main.next_if(|(old, _)| old.start == at);
+            let other = by_us.next_if(|(old, _)| old.start == at);
+            let mut end = at;
+            for (old, _) in one.iter().chain(&other) {
+                end = end.max(old.end);
+            }
+            match (one, other) {
+                (None, None) if at == both.base.all.len() => return Some(self.tokens),
+                (None, None) => {
+                    self.tokens.push(Token {
+                        text: both.base.all[at],
+                        base: Some(at),
+                        main: Some(main),
+                        ours: Some(ours),
+                    });
+                    self.last = None;
+                    end = at + 1;
+                }
+                (Some(one), Some(other)) if both.is_same(one, other) => self.add_same(one, other),
+                (Some(one), Some(other)) => match (one.0.is_empty(), other.0.is_empty()) {
+                    (true, true) => self = self.with_both(one, other, now)?,
+                    (true, false) => {
+                        self.add(Side::Main, one)?;
+                        self.add(Side::Ours, other)?;
+                    }
+                    (false, true) => {
+                        self.add(Side::Ours, other)?;
+                        self.add(Side::Main, one)?;
+                    }
+                    (false, false) => return None,
+                },
+                (Some(one), None) => self.add(Side::Main, one)?,
+                (None, Some(other)) => self.add(Side::Ours, other)?,
+            }
+            let mut next = by_main.peek().into_iter().chain(by_us.peek());
+            if next.any(|(old, _)| old.start < end) {
+                return None;
+            }
+            // Whatever a side hasn't changed here is there too.
+            let after = |gap: Option<&Gap>, side: usize| match gap {
+                Some((old, new)) => new.end + (end - at - old.len()),
+                None => side + (end - at),
+            };
+            (main, ours) = (after(one, main), after(other, ours));
+            at = end;
+        }
+    }
+
+    /// Both have added something at the same place. In a list, it doesn't matter
+    /// which one comes first.
+    fn with_both(&self, one: &Gap, other: &Gap, now: &[&[u8]]) -> Option<Self> {
+        let orders = [
+            [(Side::Main, one), (Side::Ours, other)],
+            [(Side::Ours, other), (Side::Main, one)],
+        ];
+        let mut lines = orders.into_iter().filter_map(|[first, second]| {
+            let mut line = self.clone();
+            line.add(first.0, first.1)?;
+            let mut next = line.clone();
+            if next.add(second.0, second.1).is_none() {
+                // Two that were added to an empty list need a new comma.
+                let place = one.0.start;
+                let base = &self.both.base.all;
+                let is_empty = place > 0
+                    && is_one_of(base[place - 1], b"([{")
+                    && base.get(place).is_some_and(|next| is_one_of(next, b")]}"));
+                if !is_empty {
+                    return None;
+                }
+                line.tokens.push(Token {
+                    text: b",",
+                    base: None,
+                    main: None,
+                    ours: None,
+                });
+                line.add(second.0, second.1)?;
+                next = line;
+            }
+            Some(next)
+        });
+        lines.find(|line| {
+            let new = &line.tokens[self.tokens.len()..];
+            let now = now.iter().skip(self.tokens.len()).take(new.len());
+            new.iter().map(|token| token.text).eq(now.copied())
+        })
+    }
+
+    fn add_same(&mut self, one: &Gap, other: &Gap) {
+        for (main, ours) in one.1.clone().zip(other.1.clone()) {
+            self.tokens.push(Token {
+                text: self.both.main.all[main],
+                base: None,
+                main: Some(main),
+                ours: Some(ours),
+            });
+        }
+        self.last = None;
+    }
+
+    /// `None` if nobody can tell what the two changes are together.
+    fn add(&mut self, side: Side, (old, new): &Gap) -> Option<()> {
+        let from = match side {
+            Side::Main => &self.both.main,
+            Side::Ours => &self.both.ours,
+        };
+        let added = &from.all[new.clone()];
+        let has_sign = has_sign(added) || has_sign(&self.both.base.all[old.clone()]);
+        if side == Side::Main && self.has_our_sign {
+            return None;
+        }
+        if let Some(last) = self.last.filter(|last| last.side != side) {
+            let is_deletion = !last.has_added && added.is_empty();
+            let has_comma = || {
+                let before = self.tokens.last().map(|token| token.text);
+                before == Some(b",") || added.first() == Some(&&b","[..])
+            };
+            let is_list = !last.has_sign && !has_sign && has_comma();
+            let are_both = last.has_added && !added.is_empty();
+            if is_deletion || (are_both && !is_list) {
+                return None;
+            }
+        }
+        self.has_our_sign |= side == Side::Ours && has_sign;
+        for at in new.clone() {
+            let (main, ours) = match side {
+                Side::Main => (Some(at), None),
+                Side::Ours => (None, Some(at)),
+            };
+            self.tokens.push(Token {
+                text: from.all[at],
+                base: None,
+                main,
+                ours,
+            });
+        }
+        self.last = Some(Last {
+            side,
+            has_added: !added.is_empty(),
+            has_sign,
+        });
+        Some(())
+    }
+}
+
+impl Both<'_> {
+    fn is_same(&self, one: &Gap, other: &Gap) -> bool {
+        let (main, ours) = (one.1.clone(), other.1.clone());
+        one.0 == other.0 && self.main.all[main] == self.ours.all[ours]
     }
 }
 
@@ -58,17 +320,14 @@ fn space(line: &[u8]) -> &[u8] {
     &line[..line.len() - line.trim_ascii_start().len()]
 }
 
-/// `old` has the place of each token in the old line, and `other` that of each
-/// old token on the other side.
-fn left<'a>(all: &[&'a [u8]], old: &[Option<usize>], other: &[Option<usize>]) -> Vec<&'a [u8]> {
-    let all = all.iter().zip(old);
-    let left = all.filter(|(_, old)| old.is_none_or(|old| other[old].is_some()));
-    left.map(|(token, _)| *token).collect()
+fn is_one_of(token: &[u8], signs: &[u8]) -> bool {
+    token.len() == 1 && signs.contains(&token[0])
 }
 
-fn are_in_order(few: &[&[u8]], all: &[&[u8]]) -> bool {
-    let mut all = all.iter();
-    few.iter().all(|one| all.any(|other| other == one))
+/// Whether a comment or a string can begin or end here, in whatever language.
+fn has_sign(tokens: &[&[u8]]) -> bool {
+    tokens.iter().any(|token| is_one_of(token, b"#/\"'`;"))
+        || tokens.windows(2).any(|pair| pair == [b"-", b"-"])
 }
 
 #[cfg(test)]
@@ -78,13 +337,10 @@ mod tests {
     use super::*;
 
     fn joined([base, main, ours, now]: [&str; 4]) -> bool {
-        let versions = Versions {
-            base: base.as_bytes(),
-            main: main.as_bytes(),
-            ours: ours.as_bytes(),
-        };
+        let [base, main, ours] = [base, main, ours].map(str::as_bytes);
         let soon = Instant::now() + Duration::from_secs(60);
-        versions.are_joined_in(now.as_bytes(), soon)
+        let both = Both::of(base, main, ours, soon);
+        both.is_some_and(|both| both.are_in(now.as_bytes()))
     }
 
     #[test]
@@ -98,6 +354,11 @@ mod tests {
             ["use .a(b)", "use ..a(b)", "use .a(b, o)", "use ..a(b, o)"],
             [" f(a)", " f(a, m)", "  f(a)", "  f(a, m)"],
             [" f(a)", "  f(a, m)", "f(a)", "  f(a, m)"],
+            // At two places of the line, or the same at one.
+            ["if (a)", "if (!a)", "if (!a && b)", "if (!a && b)"],
+            ["f(a)", "f(a, m)", "f(o, a)", "f(o, a, m)"],
+            ["c = 3;", "c = 30;", "c = 3; # why", "c = 30; # why"],
+            ["f(a)", "f(a, m)", "f(a + o)", "f(a + o, m)"],
         ] {
             assert!(joined(versions), "{versions:?}");
         }
@@ -121,6 +382,50 @@ mod tests {
             ["f(a)", "f(a, m)", "f(a, o)", "f(a,o)"],
             ["f(a, b)", "f(a)", "f(a, b, o)", "f(a, b,o)"],
             ["f(a)", "f(a, m)", "f(a, o)", "f(a,m)"],
+            // Main has taken out a comma.
+            ["x = (1,)", "x = (1)  # one", "y = (1,)", "y = (1,)  # one"],
+            [
+                r#"x = ["a", "b"]"#,
+                r#"x = ["a" "b"] + z"#,
+                r#"y = ["a", "b"]"#,
+                r#"y = ["a", "b"] + z"#,
+            ],
+            ["p = {1,}", "p = {1}$", "q = {1,}", "q = {1,}$"],
+            // A comma of nobody.
+            ["x = 1", "x = 1 * m", "x = 1 + o", "x = 1 + o * m,"],
+            ["x = 1", "x = 1 - m", "x = 1 + o", "x = 1 + o, - m"],
+            ["x = f(1)", "x = f(1, m)", "x = f(1, o)", "x = f(1, o, m),"],
+            // Both have put something in the same place.
+            ["c = 1", "c = 5", "c = 3", "c = 3, 5"],
+            ["f(a)", "f(m)", "f(o)", "f(o, m)"],
+            // Both have added something at one place, without a comma.
+            ["r = 3", "r = 3 * m", "r = 3  # o", "r = 3  # o * m"],
+            ["u = h", "u = h + p", "u = h + \"/a\"", "u = h + \"/a + p\""],
+            ["if a:", "if not a:", "if b or a:", "if not b or a:"],
+            ["f(a)", "f(-a)", "f(b + a)", "f(-b + a)"],
+            ["f(a)", "f(a, m)", "f(a + o)", "f(a, m + o)"],
+            ["c = 3", "c = 30", "c = 3  # why", "c = 30  # why"],
+            // Main's change is in our comment, or in our text.
+            [
+                "x = a + b",
+                "x = a + b + m",
+                "x = a # + b",
+                "x = a # + b + m",
+            ],
+            ["f(a, b)", "f(a, b, m)", "f(a, 'b)", "f(a, 'b, m)"],
+            // Twice.
+            ["if (a)", "if (!a)", "if (!a && b)", "if (!!a && b)"],
+            // Main's space is gone.
+            ["X = 1", "X=1 # m", "Y = 1", "Y = 1 # m"],
+            ["X = 1", "X=1 # m", "Y = 1", "Y =1 # m"],
+            ["a:1", "a: 1 # m", "b:1", "b:1 # m"],
+            ["s = 'a b'", "s = 'a  b' + m", "t = 'a b'", "t = 'a b' + m"],
+            [
+                "f(a, b)",
+                "f(a, 'm  n', b)",
+                "f(a, b, o)",
+                "f(a, 'm n', b, o)",
+            ],
         ] {
             assert!(!joined(versions), "{versions:?}");
         }
@@ -129,12 +434,14 @@ mod tests {
     }
 
     #[test]
-    fn without_time_it_is_no_such_line() {
-        let versions = Versions {
-            base: b"f(a)",
-            main: b"f(a, m)",
-            ours: b"f(a, o)",
+    fn long_lines_and_those_that_take_long_are_not_compared() {
+        let soon = Instant::now() + Duration::from_secs(60);
+        let of = |base: &str, until| {
+            let main = format!("{base}, m");
+            let ours = format!("{base}, o");
+            Both::of(base.as_bytes(), main.as_bytes(), ours.as_bytes(), until).is_some()
         };
-        assert!(!versions.are_joined_in(b"f(a, m, o)", Instant::now()));
+        assert!(of("a", soon) && of(&"a".repeat(LONGEST - 3), soon));
+        assert!(!of("a", Instant::now()) && !of(&"a".repeat(LONGEST), soon));
     }
 }

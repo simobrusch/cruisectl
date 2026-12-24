@@ -50,7 +50,7 @@ async fn an_agent_can_solve_a_conflict() {
         return;
     }
     let agent = story.world.prepare(&story.folder).await;
-    story.write("total.rs", "ours, theirs\n");
+    story.write("total.rs", "ours\ntheirs\n");
     story.world.agent_git(&agent, &["add", "--all"]);
     let commit = ["commit", "--quiet", "-m", "solved"];
     story.world.agent_git(&agent, &commit);
@@ -70,8 +70,8 @@ async fn markers_that_are_left_stop_the_merge() {
     let (story, ours, main) = in_conflict().await;
     for text in [
         story.read("total.rs").expect("text"),
-        format!("ours, theirs\n>>>>>>> {main}\n"),
-        "ours, theirs\n=======\n".to_string(),
+        format!("ours\ntheirs\n>>>>>>> {main}\n"),
+        "ours\ntheirs\n=======\n".to_string(),
     ] {
         story.write("total.rs", &text);
 
@@ -197,10 +197,10 @@ async fn marks_in_a_merge_by_the_agent_are_found() {
         has_marks(finished, &["total.rs"]);
     }
 
-    story.write("total.rs", "ours, theirs\n");
+    story.write("total.rs", "ours\ntheirs\n");
     let commit = story.finish(&ours, &main).await.expect("finish").commit;
     assert_eq!(story.parents(&commit.expect("a commit")), [theirs]);
-    assert_eq!(story.git(&["show", "HEAD:total.rs"]), "ours, theirs");
+    assert_eq!(story.git(&["show", "HEAD:total.rs"]), "ours\ntheirs");
     assert_eq!(folders.half_merge(&story.folder).await, Ok(None));
 }
 
@@ -264,7 +264,7 @@ async fn one_mark_in_a_renamed_file_is_found() {
         format!("<<<<<<< {ours}:s.rs"),
     ] {
         assert!(story.read("s.rs").expect("text").contains(&mark), "{mark}");
-        let text = lines("ours, main") + &mark + "\n";
+        let text = lines("ours\nmain") + &mark + "\n";
         let whole = story.read("s.rs").expect("text");
         story.write("s.rs", text);
 
@@ -278,7 +278,7 @@ async fn one_mark_in_a_renamed_file_is_found() {
 #[tokio::test]
 async fn doubtful_files_ask_before_a_merge_ends() {
     let (story, ours, main) = in_conflict().await;
-    story.write("total.rs", "ours, theirs\n");
+    story.write("total.rs", "ours\ntheirs\n");
     let size = 5 * 1024 * 1024 + 1;
     story.write("film.bin", vec![1; size]);
     // Main has changed this one too, but not to a key.
@@ -308,7 +308,7 @@ async fn doubtful_files_ask_before_a_merge_ends() {
 #[tokio::test]
 async fn a_file_of_a_filter_stops_the_end_of_a_merge() {
     let (story, ours, main) = in_conflict().await;
-    story.write("total.rs", "ours, theirs\n");
+    story.write("total.rs", "ours\ntheirs\n");
     story.write(".gitattributes", "*.psd filter=lfs\n");
     story.write("a.psd", "a whole picture\n");
 
@@ -340,7 +340,7 @@ async fn a_merge_that_waited_for_long_can_still_be_ended() {
     assert_eq!(story.git(&["for-each-ref", "refs/agent/merge"]), "");
     conflict(story.merge(&ours, &main).await);
     tidy();
-    story.write("total.rs", "ours, theirs\n");
+    story.write("total.rs", "ours\ntheirs\n");
     story.finish(&ours, &main).await.expect("finish");
     assert_eq!(story.git(&["for-each-ref", "refs/agent"]), "");
 }
@@ -349,7 +349,7 @@ async fn a_merge_that_waited_for_long_can_still_be_ended() {
 #[tokio::test]
 async fn a_rescued_file_asks_before_a_merge_ends() {
     let (story, ours, main) = in_conflict().await;
-    story.write("total.rs", "ours, theirs\n");
+    story.write("total.rs", "ours\ntheirs\n");
     story.write("total.rs.cruisectl-1", "late\n");
 
     let asks = story.finish(&ours, &main).await;

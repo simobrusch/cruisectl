@@ -63,7 +63,7 @@ async fn marks_that_were_committed_while_a_merge_waits_are_not_pushed() {
 #[tokio::test]
 async fn a_solution_without_an_ignored_file_of_main_can_be_finished() {
     let (story, ours, main) = with_an_ignored_file().await;
-    story.write("total.rs", "ours, theirs\n");
+    story.write("total.rs", "ours\ntheirs\n");
     story.git(&["commit", "--quiet", "--all", "-m", "solved"]);
 
     let finished = story.finish(&ours, &main).await.expect("finish");

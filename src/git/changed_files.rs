@@ -14,8 +14,11 @@ impl Solution {
     /// A file that both sides had changed.
     pub fn look_at_conflict<'a>(&'a self, path: &'a Path, report: &mut Report<'a>) {
         let after = self.after(path);
-        let (main, now) = (self.main.get(path), self.now.get(after));
-        if main.is_some() && main == now {
+        let (main, now) = (self.in_main(path), self.now.get(after));
+        if let (Some(main), Some(now)) = (main, now)
+            && main.id == now.id
+        {
+            self.look_at_kind(path, after, report);
             return;
         }
         let parts = self.parts(path);
@@ -26,7 +29,7 @@ impl Solution {
         match (main, now, self.merged.get(path)) {
             // Git has made up this name, for a file in the place of a folder.
             (None, None, Some(merged)) if !self.ours.contains_key(path) => {
-                if !self.all_ours.has(&merged.id) {
+                if !self.known_to_us.contains(&merged.id) {
                     report.whole(path, Whole::Content);
                 }
             }
@@ -43,7 +46,7 @@ impl Solution {
 
     /// Main's rights, or that it is a link, unless only we have changed that.
     fn look_at_kind<'a>(&'a self, path: &Path, after: &'a Path, report: &mut Report<'a>) {
-        let (Some(main), Some(now)) = (self.main.get(path), self.now.get(after)) else {
+        let (Some(main), Some(now)) = (self.in_main(path), self.now.get(after)) else {
             return;
         };
         let change = self.by_main_since_base(path);
@@ -68,7 +71,7 @@ impl Solution {
         };
         let texts = (
             self.base_text(path),
-            self.text(&self.main, path),
+            self.content(&main.id).filter(|_| main.is_file()),
             text(&self.ours, path, self.ours.get(path)),
             text(&self.now, after, now),
         );
@@ -152,7 +155,7 @@ impl Solution {
         }
         let lacks = Lacks {
             added,
-            removed: Vec::new(),
+            ..Lacks::default()
         };
         report.place(path, Some(found(1, false, lacks)));
     }
@@ -211,18 +214,23 @@ impl Solution {
             report.whole(path, Whole::TooLong);
             return;
         };
+        let mut same = alignment.new.iter().zip(now);
+        if same.any(|(at, line)| at.is_some_and(|at| all[at] != *line)) {
+            report.whole(path, Whole::LineEnds);
+        }
         for (old, new) in alignment.gaps() {
             let start = old.start + 1;
             let lacks = Lacks {
                 added: all[new].to_vec(),
                 removed: now[old].to_vec(),
+                joined: Vec::new(),
             };
             report.place(path, Some(found(start, false, lacks.without_quiet())));
         }
     }
 }
 
-fn found(line: usize, was_in_conflict: bool, lacks: Lacks<'_>) -> Found<'_> {
+pub(super) fn found(line: usize, was_in_conflict: bool, lacks: Lacks<'_>) -> Found<'_> {
     Found {
         line,
         was_in_conflict,

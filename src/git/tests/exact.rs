@@ -64,7 +64,7 @@ impl Case {
         Self { story, ours, main }
     }
 
-    async fn texts([base, ours, main]: [&str; 3]) -> Self {
+    pub async fn texts([base, ours, main]: [&str; 3]) -> Self {
         let set = |text: &str| {
             let text = text.to_string();
             move |folder: &Path| write(folder, "f", &text)
@@ -95,7 +95,7 @@ pub async fn asked(steps: [Step<'_>; 4]) -> Vec<String> {
 }
 
 /// The names of those that nobody is asked about.
-async fn silent(texts: [&str; 3], solutions: &[(&str, String)]) -> Vec<String> {
+pub async fn silent(texts: [&str; 3], solutions: &[(&str, String)]) -> Vec<String> {
     let mut silent = Vec::new();
     let mut case = Case::texts(texts).await;
     for (name, text) in solutions {

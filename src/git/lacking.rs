@@ -1,10 +1,11 @@
 //! Finds out which changes of main the solution of a merge lacks.
 //!
-//! There are three questions. The changes of main that were in no conflict have to
+//! There are four questions. The changes of main that were in no conflict have to
 //! be there as they are, so Git merges them into the solution once more, and
 //! whatever that adds is missing. For the conflicts, Git can't tell: there the
 //! lines are compared, see `solution` and `place`. And what main has deleted may not
-//! come back at another place, see `returned`.
+//! come back at another place, see `returned`. In the end, whatever else is
+//! different from what Git has merged is told, see `besides`.
 //!
 //! Only what is there exactly as main wrote it counts, so some questions are about
 //! nothing. That is on purpose: the other way round, a change would be lost.
@@ -76,6 +77,7 @@ pub(super) async fn lacking(
         merged: Listing::read(own, merged.as_str()).await?,
         now: Listing::read(own, now.as_str()).await?,
     };
+    let names_in_main = names_in_main(own, half, &conflicts, &lists.main).await?;
     let clean = lists.without_conflicts(own, &conflicts, marks).await?;
     let clean_tree = with_entries(own, &merged, &clean).await?;
     let (all, again, marks_again) = merged_again(own, &half.ours, now, &clean_tree).await?;
@@ -83,29 +85,35 @@ pub(super) async fn lacking(
     let edits = differ(own, clean_tree.as_str(), now.as_str(), &WITH_NAMES).await?;
     let by_main = differ(own, half.ours.as_str(), clean_tree.as_str(), &WITH_NAMES);
     let by_main = by_main.await?;
-    let since_base = since_base(own, half, &conflicts).await?;
+    let since_base = since_base(own, half, &conflicts, &names_in_main).await?;
 
     let changes = [&missing, &edits, &by_main];
     let changes = changes.into_iter().flatten();
     let paths = changes.flat_map(|change| [Some(&change.path), change.old_path.as_ref()]);
-    let paths = paths.flatten().chain(&conflicts).chain(&again).cloned();
+    let paths = paths.flatten().chain(&conflicts).chain(&again);
+    let paths = paths.chain(names_in_main.values()).cloned();
     let paths: HashSet<PathBuf> = paths.collect();
+    let merged = lists.merged.pick(&paths);
+    let ids: HashSet<&str> = merged.values().map(|entry| entry.id.as_str()).collect();
+    let known_to_us = lists.ours.ids().filter(|id| ids.contains(id));
+    let known_to_us = known_to_us.map(str::to_string).collect();
     let mut solution = Solution {
         ours: lists.ours.pick(&paths),
         main: lists.main.pick(&paths),
-        merged: lists.merged.pick(&paths),
+        merged,
         now: lists.now.pick(&paths),
         clean: lists.merged.pick(&paths),
         conflicts,
         again: again.into_iter().collect(),
         marks,
         marks_again,
-        missing,
-        edits,
-        by_main,
-        since_base,
+        missing: missing.into(),
+        edits: edits.into(),
+        by_main: by_main.into(),
+        since_base: since_base.into(),
+        names_in_main,
         texts: Texts::new(),
-        all_ours: lists.ours,
+        known_to_us,
         all_main: lists.main,
     };
     for (path, entry) in clean {
@@ -166,15 +174,41 @@ async fn since_base(
     own: &StandIn<'_>,
     half: &HalfMerge,
     conflicts: &BTreeSet<PathBuf>,
+    names_in_main: &HashMap<PathBuf, PathBuf>,
 ) -> Result<Vec<Change>, GitError> {
     let Some(base) = parted(own, &half.ours, &half.main).await? else {
         return Ok(Vec::new());
     };
+    let names: HashSet<&PathBuf> = names_in_main.values().collect();
     let changes = differ(own, base.as_str(), half.main.as_str(), &WITH_NAMES);
     let changes = changes.await?.into_iter();
     Ok(changes
-        .filter(|change| conflicts.contains(&change.path))
+        .filter(|change| conflicts.contains(&change.path) || names.contains(&change.path))
         .collect())
+}
+
+/// We have given these files in conflict another name, but main hasn't.
+async fn names_in_main(
+    own: &StandIn<'_>,
+    half: &HalfMerge,
+    conflicts: &BTreeSet<PathBuf>,
+    main: &Listing,
+) -> Result<HashMap<PathBuf, PathBuf>, GitError> {
+    let Some(base) = parted(own, &half.ours, &half.main).await? else {
+        return Ok(HashMap::new());
+    };
+    let changes = differ(own, base.as_str(), half.ours.as_str(), &WITH_NAMES).await?;
+    let names = changes.into_iter().filter_map(|change| {
+        let old = change.old_path?;
+        conflicts
+            .contains(&change.path)
+            .then_some((change.path, old))
+    });
+    let mut names: HashMap<PathBuf, PathBuf> = names.collect();
+    let paths = names.iter().flat_map(|(path, old)| [path, old]).cloned();
+    let main = main.pick(&paths.collect());
+    names.retain(|path, old| !main.contains_key(path) && main.contains_key(old));
+    Ok(names)
 }
 
 struct Lists {
@@ -201,6 +235,7 @@ impl Lists {
         let ids = entries.filter(|entry| entry.is_file());
         let ids = ids.map(|entry| entry.id.clone()).collect();
         let texts = texts(own, ids).await?;
+        let without_a_place = self.merged.without_a_place(conflicts);
         let mut clean = Vec::new();
         for path in conflicts {
             let (our, both) = (ours.get(path), merged.get(path));
@@ -222,7 +257,7 @@ impl Lists {
                     kind,
                     id: id.clone(),
                 })
-            } else if both.is_none() && self.merged.has_no_place_for(path) {
+            } else if both.is_none() && without_a_place.contains(path) {
                 None
             } else {
                 our.cloned()

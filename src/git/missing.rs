@@ -52,6 +52,17 @@ pub enum Missing {
     Content,
     /// It took too long to compare the file, so it may lack nothing.
     TooLong,
+    /// Nothing of main is gone by this, but it can change what main's lines do: a
+    /// file that was in no conflict isn't as Git has merged it, or lines that neither
+    /// side has are right before one of main.
+    Besides {
+        /// `removed` are lines that neither side has, and `added` those that Git has
+        /// merged, but that aren't there. None if only something else is different,
+        /// or if they can't be shown.
+        places: Vec<MissingLines>,
+        more: usize,
+        digest: String,
+    },
 }
 
 /// The lines are text of the repo, not ours: an agent or a stranger can have
@@ -77,7 +88,7 @@ pub(super) struct Found<'a> {
 }
 
 /// The same for the same lines at the same places.
-pub(super) fn digest(found: &[Found<'_>]) -> String {
+fn digest(found: &[Found<'_>]) -> String {
     let mut all = Sha256::new();
     for place in found {
         let kind = u8::from(place.was_in_conflict);
@@ -94,8 +105,30 @@ pub(super) fn digest(found: &[Found<'_>]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Cuts off what is too much for one file.
-pub(super) fn shown(mut found: Vec<Found<'_>>, digest: String) -> Missing {
+/// The lines of one file that are missing.
+pub(super) fn shown(found: Vec<Found<'_>>) -> Missing {
+    let digest = digest(&found);
+    let (places, more) = cut_off(found);
+    Missing::Lines {
+        places,
+        more,
+        digest,
+    }
+}
+
+/// The same for lines that are only different from what Git has merged.
+pub(super) fn shown_besides(found: Vec<Found<'_>>) -> Missing {
+    let digest = digest(&found);
+    let (places, more) = cut_off(found);
+    Missing::Besides {
+        places,
+        more,
+        digest,
+    }
+}
+
+/// Cuts off what is too much for one file, and says how many lines that is.
+fn cut_off(mut found: Vec<Found<'_>>) -> (Vec<MissingLines>, usize) {
     found.sort_by_key(|place| place.line);
     let mut left = MOST_IN_FILE;
     let mut more = 0;
@@ -113,50 +146,30 @@ pub(super) fn shown(mut found: Vec<Found<'_>>, digest: String) -> Missing {
     });
     let mut places: Vec<MissingLines> = places.collect();
     places.retain(|place| !place.added.is_empty() || !place.removed.is_empty());
-    Missing::Lines {
-        places,
-        more,
-        digest,
-    }
+    (places, more)
 }
 
 /// The same for all files together. Each file stays, if only with its name.
-pub(super) fn limited(changes: Vec<MissingChange>) -> Vec<MissingChange> {
+pub(super) fn limited(mut changes: Vec<MissingChange>) -> Vec<MissingChange> {
     let mut left = MOST_TOGETHER;
-    let limit = |change: MissingChange| {
-        let Missing::Lines {
-            mut places,
-            more,
-            digest,
-        } = change.what
+    for change in &mut changes {
+        let (Missing::Lines { places, more, .. } | Missing::Besides { places, more, .. }) =
+            &mut change.what
         else {
-            return change;
+            continue;
         };
-        let count = |places: &[MissingLines]| {
-            let lines = places
-                .iter()
-                .map(|place| place.added.len() + place.removed.len());
-            lines.sum::<usize>()
-        };
-        let all = count(&places);
-        for place in &mut places {
-            for lines in [&mut place.added, &mut place.removed] {
-                lines.truncate(left);
-                left -= lines.len();
-            }
+        for lines in places
+            .iter_mut()
+            .flat_map(|place| [&mut place.added, &mut place.removed])
+        {
+            let all = lines.len();
+            lines.truncate(left);
+            left -= lines.len();
+            *more += all - lines.len();
         }
         places.retain(|place| !place.added.is_empty() || !place.removed.is_empty());
-        let more = more + all - count(&places);
-        MissingChange {
-            what: Missing::Lines {
-                places,
-                more,
-                digest,
-            },
-            ..change
-        }
-    };
-    changes.into_iter().map(limit).collect()
+    }
+    changes
 }
 
 /// The space at the start says where a line belongs, but [`clean`] keeps it.
@@ -181,6 +194,7 @@ mod tests {
             lacks: Lacks {
                 added: lines(added),
                 removed: lines(removed),
+                joined: Vec::new(),
             },
         }
     }
@@ -190,7 +204,7 @@ mod tests {
         let long = "x".repeat(300);
         let text = format!("\tred\u{1b}[31m \u{202e}\r\n{long}");
 
-        let shown = shown(vec![found(3, text.as_bytes(), b"\xff")], String::new());
+        let shown = shown(vec![found(3, text.as_bytes(), b"\xff")]);
 
         let Missing::Lines {
             places, more: 0, ..
@@ -208,7 +222,7 @@ mod tests {
         let many = "a\n".repeat(15);
         let places = [found(9, many.as_bytes(), b""), found(2, b"b", b"c")];
 
-        let one = shown(places.to_vec(), String::new());
+        let one = shown(places.to_vec());
 
         let Missing::Lines {
             places, more: 0, ..
@@ -218,7 +232,7 @@ mod tests {
         };
         assert_eq!((places[0].line, places[1].added.len()), (2, 15));
         let more = "a\n".repeat(33);
-        let more = shown(vec![found(1, more.as_bytes(), b"")], String::new());
+        let more = shown(vec![found(1, more.as_bytes(), b"")]);
         assert!(matches!(more, Missing::Lines { more: 13, .. }));
         let change = |what: &Missing| MissingChange {
             path: "a".into(),

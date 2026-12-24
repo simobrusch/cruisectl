@@ -10,7 +10,7 @@ use std::ops::Range;
 use std::time::Instant;
 
 use super::hunks::{Lines, Part};
-use super::joined::Versions;
+use super::joined::Both;
 use super::text_lines::{Alignment, Counts, Gap, aligned, is_quiet, key};
 
 /// In a bigger change, nobody can tell which line stands for which one.
@@ -22,6 +22,8 @@ const FEW: usize = 16;
 pub(super) struct Lacks<'a> {
     pub added: Lines<'a>,
     pub removed: Lines<'a>,
+    /// Lines that no side has, but that stand for one of main and one of ours.
+    pub joined: Lines<'a>,
 }
 
 impl Lacks<'_> {
@@ -107,9 +109,11 @@ impl<'a> Place<'a> {
         };
         let (old, new): (Vec<_>, Vec<_>) = look.by_main.iter().cloned().unzip();
         let has_words = is_loud(&self.base, &old) || is_loud(&self.main, &new);
+        let (added, joined) = look.added(until)?;
         let mut lacks = Lacks {
-            added: look.added(until)?,
+            added,
             removed: look.removed(),
+            joined,
         };
         if has_words {
             lacks.added.retain(|line| !is_quiet(line));
@@ -171,7 +175,8 @@ impl<'a, 'b> Look<'a, 'b> {
         self.main.get(line) + self.by_us.get(line)
     }
 
-    fn added(&self, until: Instant) -> Option<Lines<'a>> {
+    /// The lines of main that aren't there, and those that stand for one of them.
+    fn added(&self, until: Instant) -> Option<(Lines<'a>, Lines<'a>)> {
         let mut new = vec![false; self.place.main.len()];
         for (_, place) in &self.by_main {
             new[place.clone()].fill(true);
@@ -271,9 +276,9 @@ impl<'a, 'b> Look<'a, 'b> {
         missing: Vec<usize>,
         new: &[bool],
         until: Instant,
-    ) -> Option<Lines<'a>> {
+    ) -> Option<(Lines<'a>, Lines<'a>)> {
         let mut fresh = self.fresh();
-        let mut left = Vec::new();
+        let (mut left, mut all_joined) = (Vec::new(), Vec::new());
         for at in missing {
             if Instant::now() >= until {
                 return None;
@@ -285,11 +290,11 @@ impl<'a, 'b> Look<'a, 'b> {
                 None
             };
             match joined {
-                Some(joined) => drop(fresh.remove(joined)),
+                Some(joined) => all_joined.push(fresh.remove(joined)),
                 None => left.push(line),
             }
         }
-        Some(left)
+        Some((left, all_joined))
     }
 
     /// Which of the new lines of the solution has this line of main and one of
@@ -305,15 +310,17 @@ impl<'a, 'b> Look<'a, 'b> {
             return None;
         }
         let both = old.start.max(other.start)..old.end.min(other.end);
+        let main = self.place.main[at];
         for base in &self.place.base[both] {
             for ours in &self.place.ours[ours.clone()] {
-                let versions = Versions {
-                    base,
-                    main: self.place.main[at],
-                    ours,
-                };
-                let mut fresh = fresh.iter();
-                let found = fresh.position(|now| versions.are_joined_in(now, until));
+                if Instant::now() >= until {
+                    return None;
+                }
+                let both = Both::of(base, main, ours, until);
+                let found = both.and_then(|both| {
+                    let mut fresh = fresh.iter();
+                    fresh.position(|now| Instant::now() < until && both.are_in(now))
+                });
                 if found.is_some() {
                     return found;
                 }

@@ -39,12 +39,12 @@ impl Solution {
     /// `all` is the solution with main's changes merged into it again.
     fn lacking(mut self, path: &str, now: &str, all: &str) -> Self {
         self.texts.insert(entry(all).id, Content::Text(all.into()));
-        self.missing.push(change(path, now, all));
+        self.missing.add(change(path, now, all));
         self
     }
 
     fn found(&self, end: Instant) -> Vec<Missing> {
-        let found = self.lacks_until(end).into_iter();
+        let found = self.lacks_until(end, end).into_iter();
         found.map(|change| change.what).collect()
     }
 }
@@ -91,7 +91,7 @@ fn deleted_by_us() -> Solution {
 fn what_takes_too_long_is_asked_about() {
     let changed = || Solution::default().with("f", ["1\n", "1\nm\n", "1\nm\n", "1\nm\n", "1\n2\n"]);
     let mut returned = changed();
-    returned.edits.push(change("f", "1\nm\n", "1\n2\n"));
+    returned.edits.add(change("f", "1\nm\n", "1\n2\n"));
     for solution in [
         in_conflict(),
         deleted_by_us(),
@@ -181,11 +181,11 @@ fn a_deleted_line_that_comes_from_a_file_with_a_key_is_not_shown() {
     for entries in [&mut solution.clean, &mut solution.main, &mut solution.now] {
         entries.remove(Path::new("old"));
     }
-    solution.by_main.push(change("old", &key, ""));
+    solution.by_main.add(change("old", &key, ""));
     solution
         .edits
-        .push(change("new", "", "one + two == three\n"));
-    let found = solution.lacks_until(Instant::now() + FAR);
+        .add(change("new", "", "one + two == three\n"));
+    let found = solution.lacks_until(Instant::now() + FAR, Instant::now() + FAR);
     let found: Vec<_> = found.iter().map(|x| (&*x.path, &x.what)).collect();
     assert_eq!(found, [(Path::new("new"), &Missing::Content)]);
 }
@@ -193,6 +193,37 @@ fn a_deleted_line_that_comes_from_a_file_with_a_key_is_not_shown() {
 #[test]
 fn a_changed_file_that_is_too_big_asks() {
     let mut solution = Solution::default().with("f", ["1\n", "1\n", "1\n", "1\n", "big"]);
-    solution.edits.push(change("f", "1\n", "big"));
+    solution.edits.add(change("f", "1\n", "big"));
     assert_eq!(solution.found(Instant::now() + FAR), [Missing::Content]);
+}
+
+/// One commit can format a whole repo.
+#[test]
+fn many_changed_files_are_compared_in_time() {
+    let mut solution = Solution::default();
+    let count = 20_000;
+    for file in 0..count {
+        let path = format!("some/folder/with/a/name/{}/f{file}", file % 50);
+        let (old, new) = (format!("line {file}\nold\n"), format!("line {file}\nnew\n"));
+        solution = solution
+            .with(&path, [&old, &new, &new, &new, &old])
+            .lacking(&path, &old, &new);
+        solution.by_main.add(change(&path, &old, &new));
+        solution.edits.add(change(&path, &new, &old));
+    }
+
+    let found = solution.found(Instant::now() + PATIENCE);
+
+    let lines = |what: &&Missing| matches!(what, Missing::Lines { .. });
+    assert_eq!(found.iter().filter(lines).count(), count);
+}
+
+/// Nothing is silent, also if there is no time left to tell what was found.
+#[test]
+fn what_was_found_too_late_to_tell_takes_too_long() {
+    let changed = Solution::default().with("f", ["1\n", "1\nm\n", "1\nm\n", "1\nm\n", "1\n"]);
+    let changed = changed.lacking("f", "1\n", "1\nm\n");
+    let found = changed.lacks_until(Instant::now() + FAR, Instant::now());
+    let found: Vec<_> = found.into_iter().map(|change| change.what).collect();
+    assert_eq!(found, [Missing::TooLong]);
 }

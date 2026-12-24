@@ -1,6 +1,6 @@
 //! All files of a commit or tree, with their kinds and IDs.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -49,16 +49,32 @@ impl Listing {
         files.collect()
     }
 
-    /// Whether a file has exactly this content, whatever its name is.
-    pub fn has(&self, id: &str) -> bool {
-        self.files().any(|(_, facts)| facts.ends_with(id))
+    /// The IDs of all contents, whatever the names of the files are.
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.files()
+            .filter_map(|(_, facts)| facts.split(' ').nth(2))
     }
 
-    /// Whether a folder is in the place of this file, or a file in that of its
-    /// folder.
-    pub fn has_no_place_for(&self, path: &Path) -> bool {
-        self.files()
-            .any(|(other, _)| other != path && (other.starts_with(path) || path.starts_with(other)))
+    /// Those of these files that have no place here, since there is a folder in it, or
+    /// a file in that of their folder.
+    pub fn without_a_place(&self, paths: &BTreeSet<PathBuf>) -> HashSet<PathBuf> {
+        let above = |path: &Path| {
+            let folders = path.ancestors().skip(1);
+            folders.map(Path::to_path_buf).collect::<Vec<_>>()
+        };
+        let wanted: HashSet<PathBuf> = paths.iter().flat_map(|path| above(path)).collect();
+        let mut files = HashSet::new();
+        let mut found = HashSet::new();
+        for (file, _) in self.files() {
+            if wanted.contains(file) {
+                files.insert(file);
+            }
+            let folders = file.ancestors().skip(1);
+            found.extend(folders.filter_map(|folder| paths.get(folder).cloned()));
+        }
+        let below = |path: &&PathBuf| path.ancestors().skip(1).any(|path| files.contains(path));
+        found.extend(paths.iter().filter(below).cloned());
+        found
     }
 
     /// Reads entries such as `100644 blob <id><tab>path`.
@@ -84,8 +100,14 @@ mod tests {
         let found = list.pick(&wanted);
         assert_eq!(found.len(), 2);
         assert!(found[Path::new("a\tb\n")].is_file() && !found[Path::new("c")].is_file());
-        let clashes = |path: &str| list.has_no_place_for(Path::new(path));
-        assert!(clashes("c/d") && !clashes("c") && !clashes("cd"));
-        assert!(list.has("34") && !list.has("56"));
+        assert_eq!(list.ids().collect::<Vec<_>>(), ["12", "34"]);
+    }
+
+    #[test]
+    fn a_file_and_a_folder_can_not_be_in_the_same_place() {
+        let list = Listing(b"100644 blob 1\tc\x00100644 blob 2\ta/b/d\0".to_vec());
+        let paths = ["a", "a/b", "a/b/d", "a/c", "c", "c/d/e", "cd"];
+        let found = list.without_a_place(&paths.map(PathBuf::from).into());
+        assert_eq!(found, ["a", "a/b", "c/d/e"].map(PathBuf::from).into());
     }
 }

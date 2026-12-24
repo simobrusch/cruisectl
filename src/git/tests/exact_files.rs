@@ -5,6 +5,7 @@ use std::path::Path;
 
 use super::exact::{Case, NOBODY, PAY, Step, asked, link, mode, remove, write};
 use super::story::files_of;
+use crate::git::Missing;
 
 #[tokio::test]
 async fn a_deleted_file_that_comes_back_asks() {
@@ -192,4 +193,31 @@ async fn a_file_that_is_too_big_to_compare_asks() {
     for solved in [&set(big("ours 2")) as Step<'_>, &cut] {
         assert_eq!(asked([&base, &ours, &main, solved]).await, ["f"]);
     }
+}
+
+/// Git has kept our name, but the content is what main has made of it.
+#[tokio::test]
+async fn main_s_picture_under_our_name_is_no_deletion() {
+    let picture = |text: &str| format!("\0{}{text}", "a long picture\n".repeat(20));
+    let (base, ours, main) = (picture("base"), picture("ours"), picture("main"));
+    let case = |rights| {
+        let (base, ours, main) = (base.clone(), ours.clone(), main.clone());
+        async move {
+            let renamed: Step<'_> = &|to| {
+                remove(to, "a");
+                write(to, "b", &ours);
+            };
+            let changed: Step<'_> = &|to| {
+                write(to, "a", &main);
+                mode(to, "a", 0o755);
+            };
+            let case = Case::new(&|to| write(to, "a", &base), renamed, changed).await;
+            write(case.story.folder.path(), "b", &main);
+            mode(case.story.folder.path(), "b", rights);
+            let missing = case.missing().await;
+            missing.into_iter().map(|x| x.what).collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(case(0o644).await, [Missing::Kind]);
+    assert_eq!(case(0o755).await, []);
 }

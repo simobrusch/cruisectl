@@ -45,7 +45,7 @@ async fn a_merge_with_marks_is_not_pushed() {
     is_not_pushed(&story).await;
 
     has_marks(story.finish(&ours, &main).await, &["total.rs"]);
-    story.write("total.rs", "ours, theirs\n");
+    story.write("total.rs", "ours\ntheirs\n");
     story.finish(&ours, &main).await.expect("finish");
     story.world.push(&story.folder).await.expect("push");
 }
@@ -54,7 +54,7 @@ async fn a_merge_with_marks_is_not_pushed() {
 async fn a_merge_that_drops_what_main_changed_is_not_pushed() {
     let (start, _, _) = in_conflict().await;
     let old = start.git(&["show", &format!("{}:src/tax.rs", start.start)]) + "\n";
-    let Some((story, ours, main)) = merged_by_the_agent(&old, Some("ours, theirs\n")).await else {
+    let Some((story, ours, main)) = merged_by_the_agent(&old, Some("ours\ntheirs\n")).await else {
         return;
     };
 
@@ -114,7 +114,7 @@ async fn an_undo_goes_back_to_a_commit_that_was_changed() {
 #[tokio::test]
 async fn a_solution_that_was_committed_without_a_merge_still_waits() {
     let (story, ours, main) = in_conflict().await;
-    story.write("total.rs", "ours, theirs\n");
+    story.write("total.rs", "ours\ntheirs\n");
     story.git(&["add", "--all"]);
     story.git(&["commit", "--quiet", "-m", "solved"]);
     assert_eq!(story.status(), "");

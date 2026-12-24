@@ -56,7 +56,7 @@ async fn it_asks_again_if_a_file_has_changed_since() {
     let text = Refused::StillOpen(open.clone()).to_string();
     assert!(text.contains("marks of a conflict in total.rs."), "{text}");
     assert!(text.contains("in added.rs, deploy.key, kept.log and 3 more."));
-    story.write("total.rs", "ours, theirs\n");
+    story.write("total.rs", "ours\ntheirs\n");
 
     let again = story.forget(Some(&open)).await;
 
@@ -69,7 +69,7 @@ async fn it_asks_again_if_a_file_has_changed_since() {
     let status = story.status();
     story.forget(Some(&now)).await.expect("forget");
     assert_eq!((story.head(), story.status()), (ours, status));
-    assert_eq!(story.read("total.rs").as_deref(), Some("ours, theirs\n"));
+    assert_eq!(story.read("total.rs").as_deref(), Some("ours\ntheirs\n"));
     assert_eq!(story.read("added.rs").as_deref(), Some("added\n"));
 }
 
@@ -100,7 +100,7 @@ async fn a_merge_that_the_user_has_made_well_is_forgotten_at_once() {
     let words = ["merge", "--quiet", "--no-commit", main.as_str()];
     let merged = story.world.try_git(story.folder.path(), &words);
     assert!(!merged.status.success(), "it is in conflict");
-    story.write("total.rs", "ours, theirs\n");
+    story.write("total.rs", "ours\ntheirs\n");
     story.git(&["commit", "--quiet", "--all", "-m", "by hand"]);
     let head = story.head();
 

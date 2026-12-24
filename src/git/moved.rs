@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use super::hunks::lines;
 use super::missing::Found;
@@ -29,7 +30,12 @@ pub(super) struct MovedTo<'a> {
 }
 
 impl<'a> MovedTo<'a> {
-    pub fn of(solution: &'a Solution, places: &BTreeMap<&'a Path, Vec<Found<'a>>>) -> Self {
+    /// Whatever isn't looked at in time isn't found.
+    pub fn of(
+        solution: &'a Solution,
+        places: &BTreeMap<&'a Path, Vec<Found<'a>>>,
+        until: Instant,
+    ) -> Self {
         let mut moved = Self::default();
         for place in places.values().flatten() {
             for line in place.lacks.added.iter().filter(|line| !is_quiet(line)) {
@@ -38,6 +44,9 @@ impl<'a> MovedTo<'a> {
         }
         // From the last one to the first, since they are taken from the end.
         for edit in solution.edits.iter().rev().filter(|edit| edit.is_there()) {
+            if Instant::now() >= until {
+                break;
+            }
             if edit.id != edit.old_id || edit.old_path.is_some() {
                 let first = Spot {
                     path: edit.path.clone(),
@@ -73,10 +82,9 @@ impl<'a> MovedTo<'a> {
 
     /// Where the lines of this file are, one spot for lines that follow each other.
     pub fn take(&mut self, solution: &Solution, path: &Path, found: &[Found<'_>]) -> Vec<Spot> {
-        let gone = solution.missing.iter();
-        let mut gone = gone.filter(|change| change.path == path && !change.was_there());
+        let gone = solution.missing.at(path);
         let whole = gone
-            .next()
+            .filter(|change| !change.was_there())
             .and_then(|change| self.files.get_mut(change.id.as_str()));
         if let Some(spot) = whole.and_then(Vec::pop) {
             return vec![spot];

@@ -8,7 +8,7 @@ use super::finish::{ALL_OF_MAIN, in_conflict};
 use super::merge::conflict;
 use super::story::{Story, is_dropped};
 use super::unchecked::throw_away;
-use crate::git::Commit;
+use crate::git::{Commit, Missing};
 
 fn lines(fourth: &str, late: &str) -> String {
     let lines = (1..=20).map(|line| match line {
@@ -49,7 +49,7 @@ async fn own_work_in_place_of_what_main_changed_asks() {
 async fn a_solution_that_drops_another_change_of_the_file_asks() {
     let (story, ours, main) = with_two_changes().await;
     for lacks in [
-        lines("ours, main", "15"),
+        lines("ours\nmain", "15"),
         lines("ours", "late"),
         lines("ours", "15"),
     ] {
@@ -65,7 +65,7 @@ async fn a_solution_that_drops_another_change_of_the_file_asks() {
 
 #[tokio::test]
 async fn a_solution_with_all_of_main_asks_nothing() {
-    for solved in ["main", "ours, main", "ours\nmain", "main\nours"] {
+    for solved in ["main", "ours\nmain", "main\nours"] {
         let (story, ours, main) = with_two_changes().await;
         // Work elsewhere in the file belongs to it.
         let text = lines(solved, "late").replace("20\n", "20\nmore\n");
@@ -80,7 +80,7 @@ async fn a_solution_with_all_of_main_asks_nothing() {
 /// The last line has no end, but the marks need lines of their own.
 #[tokio::test]
 async fn the_end_of_the_last_line_makes_no_difference() {
-    for solved in ["main", "ours, main", "ours, main\n"] {
+    for solved in ["main", "ours\nmain", "ours\nmain\n"] {
         let story = Story::new().await;
         story.write("total.rs", "ours");
         let ours = story.commit(&story.start).await;
@@ -94,21 +94,26 @@ async fn the_end_of_the_last_line_makes_no_difference() {
     }
 }
 
-/// What main has changed moves along with the file.
+/// What main has changed moves along with the file, but nobody had a reason to give
+/// it another name.
 #[tokio::test]
-async fn a_file_that_was_renamed_later_keeps_what_main_changed() {
+async fn a_file_that_was_renamed_later_asks_but_lacks_nothing() {
     let story = Story::with_files(&[("b.rs", &lines("4", "15"))]).await;
     story.write("total.rs", "ours\n");
     let ours = story.commit(&story.start).await;
     let files = [("total.rs", "main\n"), ("b.rs", &lines("4", "late"))];
     let main = story.main_moves(&files, &[]).await;
     conflict(story.merge(&ours, &main).await);
-    story.write("total.rs", "ours, main\n");
+    story.write("total.rs", "ours\nmain\n");
     fs::rename(story.path("b.rs"), story.path("c.rs")).expect("rename");
 
     let finished = story.finish(&ours, &main).await;
 
-    assert!(finished.is_ok(), "{finished:?}");
+    let missing = is_dropped(finished, &["c.rs"]);
+    let what = missing.iter().map(|change| &change.what);
+    let besides =
+        what.filter(|what| matches!(what, Missing::Besides { places, .. } if places.is_empty()));
+    assert_eq!((besides.count(), missing.len()), (1, 1));
 }
 
 /// Main has made a program of a file that is in conflict too.
@@ -124,7 +129,7 @@ async fn a_solution_that_is_no_program_any_more_asks() {
     set(story.world.path("repo/total.rs"), 0o755);
     let main = story.main_moves(&[("total.rs", "main\n")], &[]).await;
     conflict(story.merge(&ours, &main).await);
-    story.write("total.rs", "ours, main\n");
+    story.write("total.rs", "ours\nmain\n");
     set(story.path("total.rs"), 0o644);
 
     is_dropped(story.finish(&ours, &main).await, &["total.rs"]);

@@ -1,17 +1,22 @@
 //! Finds lines and files that main has deleted, but that the solution of a merge
 //! has at another place.
+//!
+//! In its own file, each deleted line counts, however it looks now (see `traces`).
+//! In another one, only a line that tells enough does, and a file if most of its
+//! lines are there.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Instant;
 
 use super::differ::Change;
-use super::hunks::{Hunk, Lines, Part, has_conflict, lines};
+use super::hunks::{Hunk, Lines, Part, has_conflict, lines, with_side};
 use super::lacking::Entries;
 use super::missing::Found;
 use super::place::Lacks;
 use super::solution::{Report, Solution, Whole};
 use super::text_lines::{Counts, is_quiet, key, token_places};
+use super::traces::{Allowed, traces};
 
 /// Lines with fewer words and signs, such as `return None;`, are in many places,
 /// and nothing tells that one comes from another.
@@ -19,6 +24,9 @@ const TELLING: usize = 4;
 /// So many words or signs can be before a line that somebody has only put away.
 const BEFORE: usize = 4;
 const LONGEST: usize = 200;
+
+/// A line that so many deleted files have doesn't tell which one is back.
+const FILES: usize = 16;
 
 /// The lines of a file on each side of its conflicts.
 #[derive(Default)]
@@ -53,34 +61,52 @@ struct Gone<'a> {
     /// a key. Main has them nowhere else.
     anywhere: HashMap<&'a [u8], bool>,
     ids: HashSet<&'a str>,
+    /// How many different lines each deleted file has, and in which of them a line
+    /// is.
+    files: Vec<usize>,
+    in_files: HashMap<&'a [u8], Vec<usize>>,
 }
 
 impl Solution {
     pub fn look_at_returned<'a>(&'a self, report: &mut Report<'a>) {
-        let gone = self.gone();
+        report.next_file();
+        let gone = self.gone(report.end());
         for edit in &self.edits {
             report.next_file();
             let path = edit.path.as_path();
             if !edit.is_there() || self.now.get(path) == self.main.get(path) {
                 continue;
             }
+            let Some(gone) = &gone else {
+                report.whole(path, Whole::TooLong);
+                continue;
+            };
             let is_new = edit.id != edit.old_id;
-            if is_new && gone.ids.contains(edit.id.as_str()) && !self.all_main.has(&edit.id) {
+            if is_new && gone.ids.contains(edit.id.as_str()) {
                 report.whole(path, Whole::Deletion);
             }
             if self.is_too_big(self.now.get(path)) {
                 report.whole(path, Whole::Content);
             }
-            if self.look_at_new_lines(edit, &gone, report).is_none() {
+            if !edit.was_there() && self.is_file_back(path, gone) {
+                report.whole(path, Whole::Deletion);
+            }
+            let is_done = self.look_at_own_lines(edit, gone, report);
+            let is_done = is_done.and_then(|()| self.look_at_new_lines(edit, gone, report));
+            if is_done.is_none() {
                 report.whole(path, Whole::TooLong);
             }
         }
     }
 
-    fn gone(&self) -> Gone<'_> {
+    /// `None` if it would take too long.
+    fn gone(&self, until: Instant) -> Option<Gone<'_>> {
         let mut gone = Gone::default();
         let mut new = HashSet::new();
         for change in &self.by_main {
+            if Instant::now() >= until {
+                return None;
+            }
             let before = change.old_path.as_deref().unwrap_or(&change.path);
             let ours = self.counts(&self.ours, before);
             let clean = self.counts(&self.clean, &change.path);
@@ -88,22 +114,103 @@ impl Solution {
             new.extend(has_more(&clean, &ours).map(<[u8]>::trim_ascii_start));
         }
         for path in &self.conflicts {
+            if Instant::now() >= until {
+                return None;
+            }
             let sides = self.sides(path);
             gone.note(path, [&sides.base, &sides.main], self.is_key(path));
             new.extend(has_more(&sides.main, &sides.base).map(<[u8]>::trim_ascii_start));
         }
         for line in new {
+            if Instant::now() >= until {
+                return None;
+            }
             gone.anywhere.remove(line);
             for part in parts_of(line) {
                 gone.anywhere.remove(part);
             }
         }
         let changes = self.by_main.iter().chain(&self.since_base);
-        let deleted = changes.filter(|change| !change.is_there());
-        let deleted = deleted.map(|change| change.old_id.as_str());
-        let is_empty = |id: &&str| self.content(id).is_some_and(<[u8]>::is_empty);
-        gone.ids = deleted.filter(|id| !is_empty(id)).collect();
-        gone
+        for change in changes.filter(|change| !change.is_there()) {
+            let id = change.old_id.as_str();
+            let text = self.content(id);
+            if text != Some(b"") && gone.ids.insert(id) {
+                gone.note_file(text.unwrap_or_default());
+            }
+        }
+        for id in self.all_main.ids() {
+            gone.ids.remove(id);
+        }
+        Some(gone)
+    }
+
+    /// Whether this new file has most lines of a file that main has deleted.
+    fn is_file_back(&self, path: &Path, gone: &Gone<'_>) -> bool {
+        let now = self.counts(&self.now, path);
+        let mut many: HashMap<usize, usize> = HashMap::new();
+        let files = now.iter().filter_map(|(line, _)| gone.in_files.get(line));
+        for file in files.flatten() {
+            *many.entry(*file).or_default() += 1;
+        }
+        many.iter().any(|(file, many)| many * 2 > gone.files[*file])
+    }
+
+    /// Lines that main has deleted in this file.
+    fn look_at_own_lines<'a>(
+        &'a self,
+        edit: &'a Change,
+        gone: &Gone<'a>,
+        report: &mut Report<'a>,
+    ) -> Option<()> {
+        let path = edit.path.as_path();
+        let old = edit.old_path.as_deref().unwrap_or(path);
+        let Some(here) = gone.lines.get(old) else {
+            return Some(());
+        };
+        let now = lines(self.text(&self.now, path).unwrap_or_default());
+        let known = report.lines(path, |lacks| &lacks.removed);
+        let mut found = Vec::new();
+        for at in traces(here, &self.allowed(old), &now, report.until)? {
+            if known.get(key(now[at])) == 0 {
+                add(&mut found, at + 1, now[at]);
+            }
+        }
+        for found in found {
+            report.place(path, Some(found));
+        }
+        Some(())
+    }
+
+    /// `path` is as `clean` has it.
+    fn allowed(&self, path: &Path) -> Allowed<'_> {
+        let parts = self.parts(path);
+        let is_in_conflict = self.conflicts.contains(path);
+        if is_in_conflict && has_conflict(&parts) {
+            let hunks = || {
+                parts.iter().filter_map(|part| match part {
+                    Part::Conflict(hunk) => Some(hunk),
+                    Part::Clean(_) => None,
+                })
+            };
+            return Allowed {
+                main: with_side(&parts, |hunk| &hunk.main),
+                base: hunks().flat_map(|hunk| hunk.base.clone()).collect(),
+                ours: hunks().flat_map(|hunk| hunk.ours.clone()).collect(),
+            };
+        }
+        if is_in_conflict && !self.is_merged(path) {
+            let main = self.in_main(path).and_then(|main| self.content(&main.id));
+            return Allowed {
+                main: lines(main.unwrap_or_default()),
+                base: lines(self.base_text(path).unwrap_or_default()),
+                ours: lines(self.text(&self.ours, path).unwrap_or_default()),
+            };
+        }
+        Allowed {
+            main: lines(self.text(&self.clean, path).unwrap_or_default()),
+            base: Vec::new(),
+            ours: Vec::new(),
+        }
     }
 
     fn counts(&self, entries: &Entries, path: &Path) -> Counts<'_> {
@@ -121,16 +228,17 @@ impl Solution {
                 }
             }
         } else if !self.is_merged(path) {
+            let main = self.in_main(path).and_then(|main| self.content(&main.id));
             sides.add(&Hunk {
                 base: lines(self.base_text(path).unwrap_or_default()),
-                main: lines(self.text(&self.main, path).unwrap_or_default()),
+                main: lines(main.unwrap_or_default()),
                 ours: lines(self.text(&self.ours, path).unwrap_or_default()),
             });
         }
         sides
     }
 
-    /// `None` if it would take too long.
+    /// Lines that main has deleted anywhere. `None` if it would take too long.
     fn look_at_new_lines<'a>(
         &'a self,
         edit: &'a Change,
@@ -142,8 +250,7 @@ impl Solution {
         let ours = self.counts(&self.ours, self.before_main(old));
         let clean = self.counts(&self.clean, old);
         let sides = self.sides(old);
-        let here = gone.lines.get(old);
-        let known = report.removed(path);
+        let known = report.lines(path, |lacks| &lacks.removed);
         let mut seen: HashMap<&[u8], usize> = HashMap::new();
         let mut found: Vec<Found<'a>> = Vec::new();
         let now = self.text(&self.now, path).unwrap_or_default();
@@ -164,8 +271,7 @@ impl Solution {
             if anywhere == Some(&true) {
                 report.whole(path, Whole::Content);
             }
-            let is_back = anywhere.is_some() || here.is_some_and(|here| here.contains(line));
-            if !is_back || known.contains(line) {
+            if anywhere.is_none() || known.get(line) > 0 {
                 continue;
             }
             add(&mut found, at + 1, whole);
@@ -178,7 +284,7 @@ impl Solution {
 }
 
 /// Lines that follow each other are one place.
-fn add<'a>(found: &mut Vec<Found<'a>>, line: usize, text: &'a [u8]) {
+pub(super) fn add<'a>(found: &mut Vec<Found<'a>>, line: usize, text: &'a [u8]) {
     match found.last_mut() {
         Some(last) if last.line + last.lacks.removed.len() == line => {
             last.lacks.removed.push(text);
@@ -189,6 +295,7 @@ fn add<'a>(found: &mut Vec<Found<'a>>, line: usize, text: &'a [u8]) {
             lacks: Lacks {
                 added: Vec::new(),
                 removed: vec![text],
+                joined: Vec::new(),
             },
         }),
     }
@@ -203,6 +310,25 @@ impl<'a> Gone<'a> {
                 *self.anywhere.entry(line.trim_ascii_start()).or_default() |= is_key;
             }
         }
+    }
+}
+
+impl<'a> Gone<'a> {
+    /// A file with one line only is like any other line.
+    fn note_file(&mut self, text: &'a [u8]) {
+        let lines = Counts::of_lines(&lines(text));
+        let lines = lines.iter().map(|(line, _)| line);
+        let lines: Vec<&[u8]> = lines.filter(|line| !is_quiet(line)).collect();
+        if lines.len() < 2 {
+            return;
+        }
+        for line in &lines {
+            let files = self.in_files.entry(line).or_default();
+            if files.len() < FILES {
+                files.push(self.files.len());
+            }
+        }
+        self.files.push(lines.len());
     }
 }
 

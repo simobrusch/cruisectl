@@ -57,7 +57,7 @@ async fn a_file_in_conflict_never_has_examples() {
     let finished = story.finish_with(&ours, &main, &agreed).await;
 
     has_marks(finished, &["total.rs"]);
-    story.write("total.rs", "ours, theirs\n");
+    story.write("total.rs", "ours\ntheirs\n");
     let finished = story.finish_with(&ours, &main, &agreed).await;
     finished.expect("finish");
 }

@@ -59,7 +59,7 @@ async fn a_conflict_can_begin_in_a_text_with_other_line_ends() {
         let merged = story.merge(&ours, &main).await;
 
         assert_eq!(conflict(merged), [PathBuf::from("a.txt")]);
-        let both = START.replace("five", "5, V");
+        let both = START.replace("five", "5\nV");
         story.write("a.txt", returns(&both));
         let finished = story.finish(&ours, &main).await.expect("finish");
         assert!(finished.commit.is_some());

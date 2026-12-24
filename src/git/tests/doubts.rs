@@ -207,7 +207,7 @@ async fn files_that_main_no_longer_ignores_ask_first() {
     let files = [("total.rs", "main\n"), (".gitignore", "target\n")];
     let main = story.main_moves(&files, &[]).await;
     story.merge(&ours, &main).await.expect("merge");
-    story.write("total.rs", "ours, theirs\n");
+    story.write("total.rs", "ours\ntheirs\n");
 
     let asks = story.finish(&ours, &main).await;
 
@@ -224,7 +224,7 @@ async fn files_that_only_main_ignores_ask_first() {
     let files = [("total.rs", "main\n"), (".gitignore", rules)];
     let main = story.main_moves(&files, &[]).await;
     story.merge(&ours, &main).await.expect("merge");
-    story.write("total.rs", "ours, theirs\n");
+    story.write("total.rs", "ours\ntheirs\n");
     story.write("run.data", "for the user\n");
     story.write(".gitignore", "target\n*.log\n*.tmp\n");
 
@@ -274,7 +274,7 @@ async fn a_file_that_git_would_change_asks_first() {
 #[tokio::test]
 async fn a_large_file_that_main_has_stops_nothing() {
     let (story, ours, main) = in_conflict().await;
-    story.write("total.rs", "ours, theirs\n");
+    story.write("total.rs", "ours\ntheirs\n");
     let merged = story.finish(&ours, &main).await.expect("finish").commit;
     let file = fs::File::create(story.world.path("repo/film.bin")).expect("create");
     file.set_len(101 * 1024 * 1024).expect("size");
