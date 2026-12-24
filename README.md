@@ -108,9 +108,7 @@ In a story, `Enter` also opens the link in the selected row, and `Esc` then goes
 | `:shell` | Open a shell |
 | `:new` | Write a new story |
 | `:ai` | Let an AI write a story from the words behind it, or suggest the next ones |
-| `:sprint create` | Create a sprint |
-| `:sprint start` | Start a sprint, with its dates and its goal |
-| `:sprint close` | Complete a sprint |
+| `:sprint` | Create, start or complete a sprint |
 | `:log` | Everything you and your agents did |
 | `:sync` | Get new data now |
 | `:q` | Close cruisectl; the engine keeps running |
@@ -124,7 +122,7 @@ What you type is kept as a draft on your computer until Jira has the story. Draf
 
 ### Sprints
 
-`B` lists what you can do with the sprints of your board. Before a sprint ends, cruisectl shows what is still open in it, also stories that your board hides, and asks where those of your board go. Stories of other boards go to their own backlogs. It ends the sprint only after everything open has left it, and only after you typed its name, because Jira can't take that back. If anything goes wrong on the way, the sprint stays open.
+`B` or `:sprint` lists what you can do with the sprints of your board. `:sprint create`, `:sprint start` and `:sprint close` go there directly. Before a sprint ends, cruisectl shows what is still open in it, also stories that your board hides, and asks where those of your board go. Stories of other boards go to their own backlogs. It ends the sprint only after everything open has left it, and only after you typed its name, because Jira can't take that back. If anything goes wrong on the way, the sprint stays open.
 
 ### Terminals
 

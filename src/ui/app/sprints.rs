@@ -13,7 +13,7 @@ use super::dialogs::{Dialog, UNCHANGED};
 use super::menu::Menu;
 use super::questions::Question;
 use super::{App, Effect, Engine, Note};
-use crate::domain::{Right, Snapshot, Sprint, SprintAnswer, SprintReport, SprintRequest};
+use crate::domain::{Right, Sprint, SprintAnswer, SprintReport, SprintRequest};
 use crate::protocol::ToEngine;
 use crate::ui::SprintCmd;
 use crate::ui::hits::{SprintStep, Target};
@@ -90,8 +90,8 @@ impl App {
         let why = match &self.snapshot {
             None => NO_DATA.into(),
             Some(s) if !s.board.has_sprints() => NO_SPRINTS.into(),
-            Some(s) => match refused(s) {
-                Some(why) => why,
+            Some(s) => match s.denies_sprints() {
+                Some(project) => may_not(Right::Sprints, project),
                 None => return Some(s.sprints.clone()),
             },
         };
@@ -322,13 +322,6 @@ impl App {
             self.messages.fail(&unclear);
         }
     }
-}
-
-/// Why Jira would let the user change none of them.
-fn refused(s: &Snapshot) -> Option<String> {
-    let mut denied = s.denied.iter();
-    let denied = denied.find(|denied| denied.right == Right::Sprints)?;
-    Some(may_not(denied.right, &denied.project))
 }
 
 /// What can be done with those that are active, or with the others.

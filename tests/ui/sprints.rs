@@ -1,6 +1,5 @@
 //! Creating, starting and completing sprints.
 
-use crossterm::event::KeyCode;
 use cruisectl::domain::{
     Denied, IssueId, Right, Snapshot, SprintAnswer, SprintFacts, SprintItem, SprintReport,
     SprintRequest, SprintState, StoryKey,
@@ -113,7 +112,7 @@ fn a_sprint_is_completed_step_by_step() {
     // The next sprint comes first, and the one that ends is no place at all.
     assert!(ui.shows("Sprint 43"));
     assert!(ui.shows("The backlog"));
-    assert_eq!(ui.key(ENTER), []);
+    assert_eq!(ui.keys("1"), []);
     assert!(ui.shows("Complete Sprint 42 (2 of 2)"), "{}", ui.text());
 
     ui.keys("Sprint 42");
@@ -138,8 +137,7 @@ fn a_sprint_is_completed_step_by_step() {
 #[test]
 fn the_open_stories_can_go_to_the_backlog() {
     let mut ui = told(&report(), None);
-    ui.keys("yG");
-    ui.key(ENTER);
+    ui.keys("y2");
     ui.keys("Sprint 42");
     let (_, request) = asked(&ui.key(ENTER));
     assert!(matches!(request, SprintRequest::Complete { to: None, .. }));
@@ -149,8 +147,7 @@ fn the_open_stories_can_go_to_the_backlog() {
 #[test]
 fn only_the_name_of_the_sprint_completes_it() {
     let mut ui = told(&report(), None);
-    ui.key(KeyCode::Char('y'));
-    ui.key(ENTER);
+    ui.keys("y1");
 
     assert_eq!(ui.key(ENTER), []);
     assert!(ui.shows("Please type something."), "{}", ui.text());
@@ -198,7 +195,7 @@ fn open_sub_tasks_of_done_stories_stop_the_end() {
         "{}",
         ui.text()
     );
-    assert!(ui.shows("Finish them first"), "{}", ui.text());
+    assert!(ui.shows("done. Finish them"), "{}", ui.text());
 
     let (_, request) = asked(&ui.keys("y"));
     assert_eq!(request, SprintRequest::BeforeEnd { sprint: 42 });
@@ -217,8 +214,7 @@ fn a_sprint_that_changed_is_shown_again_with_the_reason() {
 #[test]
 fn a_failed_end_is_told_in_full_and_offers_another_look() {
     let mut ui = told(&report(), None);
-    ui.keys("y");
-    ui.key(ENTER);
+    ui.keys("y1");
     ui.keys("Sprint 42");
     let (ask, _) = asked(&ui.key(ENTER));
     let why = "Sprint 42 stays open. Jira didn't move PAY-129, and the others wait for you.";
@@ -350,7 +346,7 @@ fn the_key_lists_everything_that_can_be_done() {
     for entry in ["Complete Sprint 42", "Start Sprint 43", "Create a sprint"] {
         assert!(ui.shows(entry), "{entry}\n{}", ui.text());
     }
-    let (_, request) = asked(&ui.key(ENTER));
+    let (_, request) = asked(&ui.keys("1"));
     assert_eq!(request, SprintRequest::BeforeEnd { sprint: 42 });
 }
 
@@ -461,7 +457,7 @@ fn how_the_boxes_look() {
     ui.size = (80, 24);
     ui.keys("y");
     assert_snapshot!("sprint_places_80x24", ui.text());
-    ui.key(ENTER);
+    ui.keys("1");
     assert_snapshot!("sprint_name_80x24", ui.text());
     assert_snapshot!("sprint_start_80x24", starting().text());
 }

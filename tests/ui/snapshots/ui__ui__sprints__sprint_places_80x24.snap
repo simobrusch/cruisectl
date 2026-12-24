@@ -1,0 +1,25 @@
+---
+source: tests/ui/sprints.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                 synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────
+ Needs you  6
+   run      Nightly e2e  billing-api            Nightly e2e failed on main   6h
+   PAY-129  Token refresh                       your review                  2h
+   PAY-142  Retry failed webhooks               your check                  35m
+   run      Deploy production  billin… v2.14.0  deployment waits            25m
+   PAY-139  Rename export columns               Jonas commented              8m
+   PAY-157┌ Complete Sprint 42 (1 of 2) ─────────────────────────────┐
+          │ Where do the 2 open stories go?                          │
+ Agents wo│                                                          │
+   PAY-151│  1  Sprint 43                                            │      12m
+   PAY-148│  2  The backlog                                          │       4m
+          │                                                          │
+ Waiting f│ 1-2 Choose   j Down   k Up   Esc Cancel                  │
+   PAY-133└──────────────────────────────────────────────────────────┘       1d
+
+ To do  1
+   PAY-155  Cache customer lookup               ready

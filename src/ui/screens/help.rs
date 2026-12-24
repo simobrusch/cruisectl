@@ -24,9 +24,7 @@ const COMMANDS: &[(&str, &str)] = &[
     (":log", "Open the log"),
     (":new", "Write a new story"),
     (":ai", "Let an AI write or suggest"),
-    (":sprint create", "Create a sprint"),
-    (":sprint start", "Start a sprint"),
-    (":sprint close", "Complete a sprint"),
+    (":sprint", "Start or end a sprint"),
     (":sync", "Get the newest data now"),
     (":help", "All keys"),
     (":q, :quit", "Close, engine keeps running"),
@@ -160,7 +158,7 @@ fn place(action: &Action) -> (&'static str, &'static str) {
 /// The commands, because `:q` is what people look for first, and then the
 /// groups in the order in which they are first used.
 fn groups(keymap: &KeyMap, has_sprints: bool) -> Vec<Group> {
-    let is_for_sprints = |names: &str| names.starts_with(":sprint ");
+    let is_for_sprints = |names: &str| names == ":sprint";
     let commands = COMMANDS.iter();
     let commands = commands.filter(|(names, _)| has_sprints || !is_for_sprints(names));
     let commands = commands.map(|(names, what)| Entry {

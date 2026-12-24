@@ -149,9 +149,14 @@ impl Prompt {
     /// The matching commands, unless the only one is already there.
     fn other_matches(&self) -> Vec<&'static str> {
         let mut matches = self.matches();
-        // The whole list just fits with the short form of "quit" alone.
-        let twin = if self.text().is_empty() { "quit" } else { "q" };
-        matches.retain(|name| *name != twin);
+        // The whole list just fits with the short form of "quit" alone and without
+        // the help, whose key is always at the top.
+        let hidden: &[&str] = if self.text().is_empty() {
+            &["help", "quit"]
+        } else {
+            &["q"]
+        };
+        matches.retain(|name| !hidden.contains(name));
         if matches == [self.text()] {
             return Vec::new();
         }

@@ -212,6 +212,7 @@ const COMMANDS: &[(&str, Cmd)] = &[
     ("run", Cmd::NotReady("run")),
     ("shell", Cmd::Shell),
     ("shutdown", Cmd::Shutdown),
+    ("sprint", Cmd::Sprints),
     ("sprint close", Cmd::Sprint(SprintCmd::Close)),
     ("sprint create", Cmd::Sprint(SprintCmd::Create)),
     ("sprint start", Cmd::Sprint(SprintCmd::Start)),
@@ -267,12 +268,17 @@ pub fn parse(input: &str) -> Result<Cmd, String> {
         .ok_or_else(|| format!("Unknown command \"{name}\". Press ? for help."))
 }
 
-/// The usable commands that start with what was typed, sorted by name.
+/// The usable commands that start with what was typed, sorted by name. Those of
+/// two words come after the first one is there.
 pub fn complete(input: &str) -> Vec<&'static str> {
     let start = name_in(input);
     COMMANDS
         .iter()
         .filter(|(name, cmd)| name.starts_with(&start) && cmd.notice().is_none())
+        .filter(|(name, _)| {
+            let first = name.split(' ').next().unwrap_or(name);
+            !name.contains(' ') || start.starts_with(first)
+        })
         .map(|(name, _)| *name)
         .collect()
 }
@@ -293,6 +299,7 @@ mod tests {
             (":help", Cmd::Help),
             (":sync", Cmd::Sync),
             (":new", Cmd::NewStory),
+            (":sprint", Cmd::Sprints),
             (":sprint create", Cmd::Sprint(SprintCmd::Create)),
             (":sprint start", Cmd::Sprint(SprintCmd::Start)),
             (":sprint close", Cmd::Sprint(SprintCmd::Close)),
@@ -361,11 +368,12 @@ mod tests {
         assert_eq!(complete(":bo"), ["board"]);
         assert_eq!(complete(":b"), ["backlog", "board"]);
         assert_eq!(complete("  :  b "), ["backlog", "board"]);
-        assert_eq!(complete(":sh"), ["shell", "shutdown"]);
+        assert_eq!(complete(":s"), ["shell", "shutdown", "sprint", "sync"]);
         assert_eq!(
-            complete(":sp"),
-            ["sprint close", "sprint create", "sprint start"]
+            complete(":sprint"),
+            ["sprint", "sprint close", "sprint create", "sprint start"]
         );
+        assert_eq!(complete(": sprint  c"), ["sprint close", "sprint create"]);
         assert!(complete(":foo").is_empty());
     }
 
@@ -386,9 +394,7 @@ mod tests {
                 "quit",
                 "shell",
                 "shutdown",
-                "sprint close",
-                "sprint create",
-                "sprint start",
+                "sprint",
                 "sync",
                 "work"
             ]

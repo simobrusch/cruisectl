@@ -222,6 +222,18 @@ impl Snapshot {
         Some(&denied.project)
     }
 
+    /// The project whose sprints the user surely may not change.
+    pub fn denies_sprints(&self) -> Option<&str> {
+        let mut denied = self.denied.iter();
+        let denied = denied.find(|denied| denied.right == Right::Sprints)?;
+        Some(&denied.project)
+    }
+
+    /// Whether there are sprints to create, to start and to complete here.
+    pub fn can_change_sprints(&self) -> bool {
+        self.board.has_sprints() && self.denies_sprints().is_none()
+    }
+
     /// The last column that has a status.
     pub fn done_column(&self) -> Option<usize> {
         self.columns.iter().rposition(has_status)
