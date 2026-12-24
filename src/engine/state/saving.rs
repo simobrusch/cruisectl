@@ -54,8 +54,13 @@ impl State {
     /// A failed write loses nothing on the screen, but the user must know.
     pub fn note_saved(&mut self, source: Source, what: &str, saved: Result<(), StoreError>) {
         self.trouble.clear(source);
-        if source == Source::SavedAnswers && saved.is_ok() && !self.store.lacks(source) {
-            self.unsaved_answers.clear();
+        if saved.is_ok() && !self.store.lacks(source) {
+            match source {
+                Source::SavedAnswers => self.unsaved_answers.clear(),
+                Source::SavedDeeds => self.deeds_are_saved(),
+                Source::SavedReviews => self.reviews_are_saved(),
+                _ => {}
+            }
         }
         if source == Source::SavedBoard {
             // It has its age with it, and tries again to clean up.

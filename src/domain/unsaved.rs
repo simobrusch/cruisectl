@@ -114,12 +114,12 @@ impl KnownText {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KnownDraft {
     pub version: Uuid,
-    pub doubt: Option<Doubt>,
+    pub doubt: Option<DraftDoubt>,
 }
 
 /// Why a new story can be in Jira all the same.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Doubt {
+pub enum DraftDoubt {
     /// Nobody knows what became of it.
     Sent,
     /// It was sent, and Jira doesn't show it.

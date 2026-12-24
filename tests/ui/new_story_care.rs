@@ -2,7 +2,7 @@
 //! how it says so.
 
 use cruisectl::domain::{
-    Doubt, FoundText, KnownDraft, KnownText, StoryAnswer, StoryRequest, Typing, UnsavedStage,
+    DraftDoubt, FoundText, KnownDraft, KnownText, StoryAnswer, StoryRequest, Typing, UnsavedStage,
 };
 use cruisectl::protocol::ToUi;
 use cruisectl::ui::app::Effect;
@@ -180,7 +180,7 @@ fn an_unclear_story_can_be_thrown_away() {
     // Only the engine knows what goes with it, and what a yes is about.
     let draft = Some(KnownDraft {
         version: VERSION,
-        doubt: Some(Doubt::Sent),
+        doubt: Some(DraftDoubt::Sent),
     });
     let known = KnownText {
         file: ID,

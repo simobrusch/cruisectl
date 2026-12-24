@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::claim::already;
 use super::desk::{Entry, input, on_disk, with_input};
 use super::{Account, Engine, Source, State};
-use crate::domain::{Doubt, FoundText, KnownDraft, KnownText, StoryInput, named, start_of};
+use crate::domain::{DraftDoubt, FoundText, KnownDraft, KnownText, StoryInput, named, start_of};
 use crate::engine::text::one_line;
 use crate::story_draft::{Aside, Draft, DraftStage, LeftText, LeftTexts, Template};
 
@@ -241,8 +241,8 @@ pub(super) fn known_draft(draft: &Draft) -> KnownDraft {
     KnownDraft {
         version: draft.version,
         doubt: match draft.stage {
-            DraftStage::Sent => Some(Doubt::Sent),
-            DraftStage::Missing => Some(Doubt::Missing),
+            DraftStage::Sent => Some(DraftDoubt::Sent),
+            DraftStage::Missing => Some(DraftDoubt::Missing),
             DraftStage::Writing | DraftStage::Refused(_) => None,
         },
     }
@@ -298,8 +298,8 @@ impl Lost<'_> {
 /// What the user has to know about an earlier try.
 pub(super) fn unclear(draft: &Draft) -> Option<&'static str> {
     known_draft(draft).doubt.map(|doubt| match doubt {
-        Doubt::Sent => "Jira may have this story already.",
-        Doubt::Missing => "Jira doesn't show this story.",
+        DraftDoubt::Sent => "Jira may have this story already.",
+        DraftDoubt::Missing => "Jira doesn't show this story.",
     })
 }
 

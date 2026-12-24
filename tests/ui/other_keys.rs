@@ -93,7 +93,6 @@ fn keys_for_terminals_say_where() {
             ("V", " Use this in an open terminal."),
             ("y", " Use this in an open terminal."),
             ("i", " Use this in an open terminal."),
-            ("x", " Use this in :agents."),
             ("g s", " Use this in :agents."),
         ] {
             if screen == ":agents" && key != "V" && key != "y" {
@@ -103,6 +102,22 @@ fn keys_for_terminals_say_where() {
             assert_eq!(press(&mut ui, key), 0);
             assert_eq!(ui.bottom(), text, "{screen} {key}");
         }
+    }
+}
+
+/// It stops an agent, and later also something on GitHub.
+#[test]
+fn stopping_something_on_github_comes_later() {
+    for screen in everywhere().filter(|screen| *screen != ":agents") {
+        let is_on_github = [":work", ":pipelines", DETAILS].contains(&screen);
+        let text = if is_on_github {
+            " Not available yet."
+        } else {
+            " Use this in :agents."
+        };
+        let mut ui = open_any(screen, snapshot());
+        assert_eq!(press(&mut ui, "x"), 0);
+        assert_eq!(ui.bottom(), text, "{screen}");
     }
 }
 

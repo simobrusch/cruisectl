@@ -9,6 +9,7 @@ mod before;
 mod choices;
 mod commands;
 mod count;
+mod deeds;
 mod dialogs;
 mod engine;
 mod frame;
@@ -42,6 +43,7 @@ mod split_stories;
 mod subject;
 mod terminals;
 mod together;
+mod typed;
 mod undoing;
 mod way;
 
@@ -70,6 +72,7 @@ use super::{Cmd, ScreenId};
 use crate::domain::{Action, ItemRef, Snapshot};
 use crate::protocol::{ToEngine, ToUi, UndoOffer};
 use crate::story_draft::EditedText;
+use deeds::{Asked, OpenForm};
 use dialogs::{Dialog, Sent};
 use engine::Engine;
 use messages::Messages;
@@ -95,6 +98,9 @@ pub enum Effect {
     /// Let the user change this text in an editor of their own, and tell
     /// [`App::on_edited`] what became of it.
     Edit(Box<EditedText>),
+    /// The same for a text that is nowhere on disk. Tell
+    /// [`App::on_edited_text`].
+    EditText(String),
     /// Put this into the clipboard. The user wants it or has agreed.
     Copy(String),
     /// Keep this arrangement of panes for the next time, see
@@ -121,6 +127,8 @@ const HOW_TO_QUIT: &str = "Type :q to quit.";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Note {
     HowToQuit,
+    /// Quitting would lose a text, and there is no room to ask.
+    QuitAgain,
     /// Something could not be sent. It also goes once the engine is there.
     NoEngine,
 }
@@ -141,6 +149,8 @@ pub struct Scene {
 struct Unseen {
     pending: Vec<Key>,
     prompt: Option<Prompt>,
+    /// Whether the user knows that quitting now can lose a text.
+    was_warned: bool,
 }
 
 pub struct App {
@@ -187,6 +197,15 @@ pub struct App {
     messages: Messages,
     /// Actions without a final outcome, by the ID they were sent with.
     sent: Vec<Sent>,
+    /// The same for what the user does on GitHub.
+    deeds: Vec<Asked>,
+    /// Forms that the user closed while an answer was on its way.
+    aside: Vec<OpenForm>,
+    /// What a deed has just made. It opens once the snapshot has it, if the user
+    /// does nothing else before that.
+    made: Option<ItemRef>,
+    /// Whether the user has heard of the texts from before.
+    told_texts: bool,
     last_id: u64,
     /// The latest change that can be undone, as the engine says.
     undo: Option<UndoOffer>,
@@ -258,6 +277,10 @@ impl App {
             dialogs: VecDeque::new(),
             messages: Messages::default(),
             sent: Vec::new(),
+            deeds: Vec::new(),
+            aside: Vec::new(),
+            made: None,
+            told_texts: false,
             last_id: 0,
             undo: None,
             last_ask: 0,
@@ -360,6 +383,7 @@ impl App {
                 self.follow_stories();
                 self.leave_missing_panes();
                 self.follow_names();
+                self.follow_deeds();
             }
             ToUi::Synced(ages) => {
                 if let Some(snapshot) = &mut self.snapshot {
@@ -379,6 +403,7 @@ impl App {
                 self.on_story_answer(ask, answer);
             }
             ToUi::Details { ask, key, answer } => self.on_details(ask, &key, answer),
+            ToUi::Draft { ask, answer } => self.on_draft(ask, &answer),
             ToUi::Look { ask, answer, .. } => self.on_look(ask, answer),
             ToUi::Bye => self.on_disconnect(),
             message => self.on_session(message),
@@ -440,6 +465,7 @@ impl App {
     fn note_text(&self, note: Note) -> String {
         match (note, self.engine) {
             (Note::HowToQuit, _) => HOW_TO_QUIT.into(),
+            (Note::QuitAgain, _) => "Type :q again to quit: a text is on its way.".into(),
             (Note::NoEngine, Engine::Starting) => "The engine isn't ready yet.".into(),
             (Note::NoEngine, Engine::OtherVersion) => self.other_version(),
             (Note::NoEngine, _) => {

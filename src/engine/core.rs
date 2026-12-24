@@ -185,6 +185,7 @@ impl Engine {
         let mut state = self.lock();
         state.forget_client(client);
         state.github.forget_client(client);
+        state.deeds.forget_client(client);
     }
 
     /// How many sessions a stop of the engine would end.

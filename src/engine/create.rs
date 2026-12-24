@@ -55,13 +55,16 @@ impl Engine {
         }
         let found = on_disk(move || {
             let drafts = store.all().map_err(|error| error.to_string())?;
-            Ok((drafts, store.finished().map_err(|error| error.to_string())))
+            let finished = store.finished().map_err(|error| error.to_string());
+            let texts = store.texts().map_err(|error| error.to_string());
+            Ok((drafts, finished, texts))
         });
         let found = found.await.and_then(|found| found);
         let sent: Vec<(Uuid, Account)> = {
             let mut state = self.lock();
             match found {
-                Ok((found, finished)) => {
+                Ok((found, finished, texts)) => {
+                    state.load_texts(texts);
                     state.new_stories.is_unread = finished.is_err();
                     match finished {
                         Ok(finished) => state.new_stories.finished = finished,
@@ -89,6 +92,7 @@ impl Engine {
         // First, since a text of an editor can belong to an edit.
         self.load_edits().await;
         self.gather_texts().await;
+        self.drop_sent_texts().await;
         for (id, account) in sent {
             self.seek(id, account);
         }

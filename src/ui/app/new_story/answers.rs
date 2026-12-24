@@ -250,7 +250,7 @@ impl App {
         self.asked.clear();
         self.dialogs.retain_mut(|dialog| match dialog {
             Dialog::Story(writing) => writing.lose_engine(),
-            Dialog::Ideas(_) => true,
+            Dialog::Ideas(_) | Dialog::Form(_) => true,
             _ => false,
         });
         if let Some(unknown) = unknown {

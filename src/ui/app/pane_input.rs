@@ -123,9 +123,15 @@ impl App {
                 vec![Effect::Browse(address)]
             }
             Answer::Stop(session) => self.stop_session(session),
-            Answer::Act(..) | Answer::Shutdown(_) | Answer::Restart(_) | Answer::Story(_) => {
-                Vec::new()
-            }
+            Answer::Act(..)
+            | Answer::Deed(_)
+            | Answer::Shutdown(_)
+            | Answer::Restart(_)
+            | Answer::Story(_)
+            | Answer::Quit
+            | Answer::OtherLogin(_)
+            | Answer::DropText
+            | Answer::Seen(_) => Vec::new(),
         }
     }
 

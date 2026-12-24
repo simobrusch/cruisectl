@@ -13,8 +13,13 @@ const NO_GITHUB: &str = "The pull requests and pipelines are too large to show."
 const TOO_MUCH: &str = "There is too much data to show.";
 
 /// What goes if a snapshot is too long, until it fits.
-const STEPS: [fn(Snapshot) -> Snapshot; 4] =
-    [without_outputs, without_checks, without_github, bare];
+const STEPS: [fn(Snapshot) -> Snapshot; 5] = [
+    without_outputs,
+    without_texts,
+    without_checks,
+    without_github,
+    bare,
+];
 
 /// Sends the snapshot, as much of it as fits.
 pub(super) async fn write_snapshot(
@@ -52,6 +57,15 @@ fn without_outputs(snapshot: Snapshot) -> Snapshot {
         },
         LEFT_OUT,
     )
+}
+
+/// Without what the user wrote for GitHub. It stays on disk.
+fn without_texts(snapshot: Snapshot) -> Snapshot {
+    if snapshot.texts.is_empty() {
+        return snapshot;
+    }
+    let texts = Vec::new();
+    with_problem(Snapshot { texts, ..snapshot }, LEFT_OUT)
 }
 
 /// Without the checks and jobs. Nothing may look ready because of that.
@@ -106,6 +120,7 @@ fn with_problem(snapshot: Snapshot, problem: &str) -> Snapshot {
     let old = snapshot.problems.into_iter().filter(|old| old != problem);
     Snapshot {
         problems: old.chain([problem.into()]).collect(),
+        is_cut: true,
         ..snapshot
     }
 }
@@ -123,8 +138,50 @@ fn bare(snapshot: Snapshot) -> Snapshot {
         edits: Vec::new(),
         pending: Vec::new(),
         under_way: Vec::new(),
+        doubts: Vec::new(),
+        texts: Vec::new(),
+        cancelled: Vec::new(),
+        ended: Vec::new(),
         log: Vec::new(),
         problems: vec![TOO_MUCH.to_string()],
+        is_cut: true,
         ..snapshot
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::KeptText;
+    use crate::domain::fixtures::snapshot;
+    use crate::domain::samples::{kept_text, prs};
+    use crate::protocol::read_frame;
+
+    /// Each one fits, but nobody can stop the user from writing more of them.
+    #[tokio::test]
+    async fn many_long_texts_do_not_keep_the_rest_away() {
+        let long = KeptText {
+            me: Some("a".repeat(6 << 20)),
+            ..kept_text()
+        };
+        let whole = Snapshot {
+            texts: vec![long; 3],
+            prs: prs(),
+            problems: Vec::new(),
+            ..snapshot()
+        };
+        let mut sent = Vec::new();
+
+        let written = write_snapshot(&mut sent, whole.clone()).await;
+
+        assert!(written.is_ok(), "{written:?}");
+        let message = read_frame(&mut sent.as_slice()).await;
+        let Ok(Some(ToUi::Snapshot(shown))) = message else {
+            panic!("no snapshot");
+        };
+        assert_eq!(shown.texts, []);
+        assert_eq!(shown.prs, whole.prs);
+        assert_eq!(shown.problems, [LEFT_OUT]);
+        assert!(shown.is_cut);
     }
 }

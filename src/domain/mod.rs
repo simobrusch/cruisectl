@@ -59,7 +59,10 @@ pub use clean::{
     cleanliness, settles,
 };
 pub use criteria::{CriteriaReading, criteria, has_definition_of_done, pieces, read_criteria};
-pub use deed::{Ask, Consent, Deed, Effort, Made, PartHash, RerunWhat, question};
+pub use deed::{
+    Ask, Cancelled, Consent, Deed, DeedId, Doubt, Effort, Ended, Errand, KeptText, Made, MadeItem,
+    PartHash, RerunWhat, TextRef, question, question_about,
+};
 pub use details::{Attachment, Linked, RichComment, StoryDetails, Unread};
 pub use draft::{LineRemark, ReviewDraft, ReviewKind, Side};
 pub use edit::{
@@ -96,7 +99,7 @@ pub use subject::{
     Thread, ThreadId, ThreadKind, ThreadRights, Workflow, Workflows,
 };
 pub use unsaved::{
-    Doubt, FoundText, KnownDraft, KnownText, Notice, StoryAnswer, StoryInput, StoryPage,
+    DraftDoubt, FoundText, KnownDraft, KnownText, Notice, StoryAnswer, StoryInput, StoryPage,
     StoryRequest, Typing, Unsaved, UnsavedStage, start_of,
 };
 

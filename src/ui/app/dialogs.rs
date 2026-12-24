@@ -8,19 +8,21 @@ use uuid::Uuid;
 
 use super::address::Address;
 use super::choices::{Choices, Reaction};
+use super::deeds::OpenForm;
 use super::ideas::Ideas;
 use super::keys::is_plain;
 use super::menu::{Menu, Picked};
 use super::new_story::{NOT_HERE, Writing};
 use super::pasted::Texts;
 use super::questions::{Answer, Question};
+use super::typed::TypedWord;
 use super::{App, Effect};
-use crate::domain::Action;
+use crate::domain::{Action, Consent};
 use crate::protocol::{ActionOutcome, ToEngine};
 use crate::ui::hits::Hits;
 use crate::ui::theme::Theme;
 
-const UNCHANGED: &str = "Nothing was changed.";
+pub(super) const UNCHANGED: &str = "Nothing was changed.";
 /// After a cancelled undo, which would hide the older ones for good.
 pub(super) const STILL_FIRST: &str =
     "Nothing was changed. The next undo asks this again, and u there skips it.";
@@ -43,6 +45,10 @@ pub(super) enum Dialog {
     Story(Box<Writing>),
     /// What an AI suggests.
     Ideas(Box<Ideas>),
+    /// What the user fills in for GitHub.
+    Form(Box<OpenForm>),
+    /// Needs a certain word instead of a yes.
+    Typed(Box<TypedWord>),
 }
 
 /// An action that the engine has not answered yet.
@@ -94,6 +100,9 @@ impl Dialog {
             Self::Menu(menu) => menu.draw(frame, body, theme, now, hits),
             Self::Story(writing) => writing.draw(frame, body, theme, now, waiting, hits),
             Self::Ideas(ideas) => ideas.draw(frame, body, theme, now, hits),
+            Self::Typed(typed) => typed.draw(frame, body, theme, now, hits),
+            // It shows data as a screen does, so the frame draws it like one.
+            Self::Form(_) => {}
         }
     }
 
@@ -106,6 +115,8 @@ impl Dialog {
             Self::Menu(menu) => menu.takes_answers(now),
             Self::Story(writing) => writing.takes_answers(now),
             Self::Ideas(ideas) => ideas.takes_answers(now),
+            Self::Form(form) => form.takes_answers(now),
+            Self::Typed(typed) => typed.takes_answers(now),
         }
     }
 
@@ -143,8 +154,9 @@ impl Dialog {
             Self::Question(question) => {
                 matches!(question.yes, Answer::Act(..) | Answer::Story(_))
             }
-            // It knows its account, and nobody wants to lose a text.
-            Self::Story(_) => false,
+            // It knows its account, and nobody wants to lose a text. The others are
+            // about GitHub.
+            Self::Story(_) | Self::Form(_) | Self::Typed(_) => false,
             Self::Choices(_) | Self::Address(_) | Self::Menu(_) | Self::Ideas(_) => true,
         }
     }
@@ -154,7 +166,7 @@ impl Dialog {
         match self {
             Self::Question(question) => Self::Question(question.again()),
             Self::Choices(choices) => Self::Choices(choices.again()),
-            other @ (Self::Address(_) | Self::Menu(_) | Self::Story(_) | Self::Ideas(_)) => other,
+            other => other,
         }
     }
 }
@@ -162,7 +174,7 @@ impl Dialog {
 impl App {
     pub(super) fn on_outcome(&mut self, id: u64, outcome: ActionOutcome) {
         let Some(index) = self.sent.iter().position(|sent| sent.id == id) else {
-            return;
+            return self.on_deed_outcome(id, outcome);
         };
         let Sent {
             action,
@@ -187,8 +199,10 @@ impl App {
                 self.messages.fail(&text);
                 self.dialogs.extend(question.map(Dialog::again));
             }
-            // Only a deed gets this, and the UI has no form for one yet.
-            ActionOutcome::NeedsTyped { question, .. } => self.messages.fail(&question),
+            // Only a deed gets the others.
+            ActionOutcome::Made { text, .. }
+            | ActionOutcome::Taken { text, .. }
+            | ActionOutcome::NeedsTyped { question: text, .. } => self.messages.fail(&text),
             ActionOutcome::Choose { .. }
             | ActionOutcome::NeedsFields(_)
             | ActionOutcome::NeedsConfirmation(_)
@@ -245,6 +259,8 @@ impl App {
                 let wish = ideas.on_key(event, now);
                 self.on_ideas_wish(wish)
             }
+            Some(Dialog::Form(_)) => self.on_form_key(event),
+            Some(Dialog::Typed(_)) => self.on_typed_key(event, now),
             None => Vec::new(),
         }
     }
@@ -280,8 +296,12 @@ impl App {
             }
             return Vec::new();
         }
+        if let Some(doubt) = question.is_not_there(event, now) {
+            return self.settle_doubt(doubt, false);
+        }
         let yes = is_plain(event, 'y') && question.takes_yes(now);
-        let is_no = is_plain(event, 'n') || event.code == KeyCode::Esc;
+        let can_say_no = !matches!(question.yes, Answer::Seen(_));
+        let is_no = can_say_no && is_plain(event, 'n') || event.code == KeyCode::Esc;
         let no = is_no && question.takes_no(now);
         if !(yes || no) {
             match event.code {
@@ -304,6 +324,11 @@ impl App {
         if let Answer::Copy(session, _) = question.yes {
             self.panes.may_copy.insert(session, false);
         }
+        let refused = match &question.yes {
+            Answer::Deed(asked) => Some(asked.id),
+            _ => None,
+        };
+        let keeps_text = matches!(question.yes, Answer::DropText);
         let kept = question.kept_story();
         if let Some(text) = question.after_no {
             self.messages.inform(text);
@@ -312,6 +337,12 @@ impl App {
         if let Some(id) = kept {
             self.settle_made(id);
         }
+        if let Some(id) = refused {
+            self.reopen_form(id);
+        }
+        if keeps_text {
+            return self.keep_text();
+        }
         let shown = shown.map(|notice| self.say_shown(notice));
         shown.into_iter().collect()
     }
@@ -319,6 +350,21 @@ impl App {
     fn settle(&mut self, answer: Answer) -> Vec<Effect> {
         match answer {
             Answer::Act(id, action) => self.act_again(id, action, true),
+            Answer::Deed(asked) => {
+                self.dialogs.pop_front();
+                self.send_deed(*asked, Consent::Yes)
+            }
+            Answer::Quit => self.quit(),
+            Answer::OtherLogin(both) => {
+                self.dialogs.pop_front();
+                let (now, errand) = *both;
+                self.go_on_as(&now, errand)
+            }
+            Answer::DropText => {
+                self.dialogs.pop_front();
+                self.drop_text()
+            }
+            Answer::Seen(doubt) => self.settle_doubt(*doubt, true),
             // By now it would stop more than the user has read.
             Answer::Shutdown(named) if self.sessions_to_lose().has_more_than(&named) => {
                 self.dialogs.pop_front();

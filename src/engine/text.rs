@@ -241,6 +241,8 @@ pub fn result(outcome: &ActionOutcome) -> String {
         }
         ActionOutcome::Done(_)
         | ActionOutcome::Replaced { .. }
+        | ActionOutcome::Made { .. }
+        | ActionOutcome::Taken { .. }
         | ActionOutcome::NeedsConfirmation(_)
         | ActionOutcome::NeedsTyped { .. } => "ok".into(),
     }
