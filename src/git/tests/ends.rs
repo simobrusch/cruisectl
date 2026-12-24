@@ -39,6 +39,13 @@ async fn space_at_the_end_that_main_has_added_is_not_lost_in_a_conflict() {
     assert_eq!(silent([base, ours, main], &solutions).await, NOBODY);
     let good = [("all", "one\ntwo  \nours\nnew\nthree\nfour\n".to_string())];
     assert_eq!(silent([base, ours, main], &good).await, ["all"]);
+
+    // We have changed the same line.
+    let ours = "one\nzwei\nthree\nfour\n";
+    let solutions = [("none", "one\nzwei\nnew\nthree\nfour\n".to_string())];
+    assert_eq!(silent([base, ours, main], &solutions).await, NOBODY);
+    let good = [("all", "one\nzwei  \nnew\nthree\nfour\n".to_string())];
+    assert_eq!(silent([base, ours, main], &good).await, ["all"]);
 }
 
 /// A loss of lines doesn't hide that of the ends.

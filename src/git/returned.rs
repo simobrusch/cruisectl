@@ -15,8 +15,8 @@ use super::lacking::Entries;
 use super::missing::Found;
 use super::place::Lacks;
 use super::solution::{Report, Solution, Whole};
-use super::text_lines::{Counts, is_quiet, key, token_places};
-use super::traces::{Allowed, traces};
+use super::text_lines::{Counts, is_quiet, key, more_in, token_places};
+use super::traces::traces;
 
 /// Lines with fewer words and signs, such as `return None;`, are in many places,
 /// and nothing tells that one comes from another.
@@ -170,7 +170,8 @@ impl Solution {
         let now = lines(self.text(&self.now, path).unwrap_or_default());
         let known = report.lines(path, |lacks| &lacks.removed);
         let mut found = Vec::new();
-        for at in traces(here, &self.allowed(old), &now, report.until)? {
+        let [main, by_us] = self.allowed(old);
+        for at in traces(here, [&main, &by_us], &now, report.until)? {
             if known.get(key(now[at])) == 0 {
                 add(&mut found, at + 1, now[at]);
             }
@@ -181,35 +182,29 @@ impl Solution {
         Some(())
     }
 
+    /// The lines that main has, and those of ours that go with them.
     /// `path` is as `clean` has it.
-    fn allowed(&self, path: &Path) -> Allowed<'_> {
+    fn allowed(&self, path: &Path) -> [Lines<'_>; 2] {
+        let clean = || lines(self.text(&self.clean, path).unwrap_or_default());
+        if !self.conflicts.contains(path) {
+            return [clean(), Vec::new()];
+        }
         let parts = self.parts(path);
-        let is_in_conflict = self.conflicts.contains(path);
-        if is_in_conflict && has_conflict(&parts) {
-            let hunks = || {
-                parts.iter().filter_map(|part| match part {
-                    Part::Conflict(hunk) => Some(hunk),
-                    Part::Clean(_) => None,
-                })
-            };
-            return Allowed {
-                main: with_side(&parts, |hunk| &hunk.main),
-                base: hunks().flat_map(|hunk| hunk.base.clone()).collect(),
-                ours: hunks().flat_map(|hunk| hunk.ours.clone()).collect(),
-            };
-        }
-        if is_in_conflict && !self.is_merged(path) {
+        if has_conflict(&parts) {
+            let hunks = parts.iter().filter_map(|part| match part {
+                Part::Conflict(hunk) => Some(hunk),
+                Part::Clean(_) => None,
+            });
+            let by_us = hunks.flat_map(|hunk| more_in(&hunk.ours, &hunk.base));
+            let by_us = by_us.collect();
+            [with_side(&parts, |hunk| &hunk.main), by_us]
+        } else if self.is_merged(path) {
+            [clean(), Vec::new()]
+        } else {
             let main = self.in_main(path).and_then(|main| self.content(&main.id));
-            return Allowed {
-                main: lines(main.unwrap_or_default()),
-                base: lines(self.base_text(path).unwrap_or_default()),
-                ours: lines(self.text(&self.ours, path).unwrap_or_default()),
-            };
-        }
-        Allowed {
-            main: lines(self.text(&self.clean, path).unwrap_or_default()),
-            base: Vec::new(),
-            ours: Vec::new(),
+            let ours = lines(self.text(&self.ours, path).unwrap_or_default());
+            let base = lines(self.base_text(path).unwrap_or_default());
+            [lines(main.unwrap_or_default()), more_in(&ours, &base)]
         }
     }
 
@@ -293,9 +288,8 @@ pub(super) fn add<'a>(found: &mut Vec<Found<'a>>, line: usize, text: &'a [u8]) {
             line,
             was_in_conflict: false,
             lacks: Lacks {
-                added: Vec::new(),
                 removed: vec![text],
-                joined: Vec::new(),
+                ..Lacks::default()
             },
         }),
     }

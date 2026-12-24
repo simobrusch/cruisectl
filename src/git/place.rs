@@ -24,6 +24,8 @@ pub(super) struct Lacks<'a> {
     pub removed: Lines<'a>,
     /// Lines that no side has, but that stand for one of main and one of ours.
     pub joined: Lines<'a>,
+    /// The lines of main that these stand for.
+    pub replaced: Lines<'a>,
 }
 
 impl Lacks<'_> {
@@ -109,11 +111,9 @@ impl<'a> Place<'a> {
         };
         let (old, new): (Vec<_>, Vec<_>) = look.by_main.iter().cloned().unzip();
         let has_words = is_loud(&self.base, &old) || is_loud(&self.main, &new);
-        let (added, joined) = look.added(until)?;
         let mut lacks = Lacks {
-            added,
             removed: look.removed(),
-            joined,
+            ..look.added(until)?
         };
         if has_words {
             lacks.added.retain(|line| !is_quiet(line));
@@ -176,7 +176,7 @@ impl<'a, 'b> Look<'a, 'b> {
     }
 
     /// The lines of main that aren't there, and those that stand for one of them.
-    fn added(&self, until: Instant) -> Option<(Lines<'a>, Lines<'a>)> {
+    fn added(&self, until: Instant) -> Option<Lacks<'a>> {
         let mut new = vec![false; self.place.main.len()];
         for (_, place) in &self.by_main {
             new[place.clone()].fill(true);
@@ -276,9 +276,9 @@ impl<'a, 'b> Look<'a, 'b> {
         missing: Vec<usize>,
         new: &[bool],
         until: Instant,
-    ) -> Option<(Lines<'a>, Lines<'a>)> {
+    ) -> Option<Lacks<'a>> {
         let mut fresh = self.fresh();
-        let (mut left, mut all_joined) = (Vec::new(), Vec::new());
+        let mut lacks = Lacks::default();
         for at in missing {
             if Instant::now() >= until {
                 return None;
@@ -290,11 +290,14 @@ impl<'a, 'b> Look<'a, 'b> {
                 None
             };
             match joined {
-                Some(joined) => all_joined.push(fresh.remove(joined)),
-                None => left.push(line),
+                Some(joined) => {
+                    lacks.joined.push(fresh.remove(joined));
+                    lacks.replaced.push(line);
+                }
+                None => lacks.added.push(line),
             }
         }
-        Some((left, all_joined))
+        Some(lacks)
     }
 
     /// Which of the new lines of the solution has this line of main and one of

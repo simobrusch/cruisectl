@@ -108,6 +108,17 @@ async fn a_deleted_line_that_main_has_within_another_one_is_not_back() {
     assert_eq!(silent([base, ours, main], &solutions).await, ["both"]);
 }
 
+/// The old line is a part of both new ones.
+#[tokio::test]
+async fn two_versions_of_an_old_line_can_both_be_there() {
+    let texts = ["a\nf(a)\nz\n", "a\nf(a) + o\nz\n", "a\nf(a) + m\nz\n"];
+    let solutions = [
+        ("both", "a\nf(a) + o\nf(a) + m\nz\n".to_string()),
+        ("old one", "a\nf(a) + o\nf(a) + m\n  f(a)\nz\n".to_string()),
+    ];
+    assert_eq!(silent(texts, &solutions).await, ["both"]);
+}
+
 /// In other files only a line that tells enough counts.
 #[tokio::test]
 async fn a_deleted_line_in_another_file_asks() {

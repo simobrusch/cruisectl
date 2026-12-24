@@ -194,7 +194,7 @@ mod tests {
             lacks: Lacks {
                 added: lines(added),
                 removed: lines(removed),
-                joined: Vec::new(),
+                ..Lacks::default()
             },
         }
     }

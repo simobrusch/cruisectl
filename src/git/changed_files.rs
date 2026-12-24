@@ -223,7 +223,7 @@ impl Solution {
             let lacks = Lacks {
                 added: all[new].to_vec(),
                 removed: now[old].to_vec(),
-                joined: Vec::new(),
+                ..Lacks::default()
             };
             report.place(path, Some(found(start, false, lacks.without_quiet())));
         }

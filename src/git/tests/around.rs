@@ -206,3 +206,33 @@ async fn a_line_of_both_sides_that_is_gone_asks() {
         ["all"]
     );
 }
+
+/// One line can't stand for both.
+#[tokio::test]
+async fn a_line_that_main_adds_once_more_has_to_be_there_twice() {
+    let texts = [
+        "a\nq\nb\nlog()\nc\n",
+        "a\no\nb\nlog()\nc\n",
+        "a\nlog()\nb\nlog()\nc\n",
+    ];
+    let solutions = [
+        ("once", "a\no\nlog()\nb\nc\n".to_string()),
+        ("twice", "a\no\nlog()\nb\nlog()\nc\n".to_string()),
+    ];
+    assert_eq!(silent(texts, &solutions).await, ["twice"]);
+}
+
+/// Main's new line and the one that we have at another place say the same.
+#[tokio::test]
+async fn a_new_line_of_both_sides_can_be_there_once() {
+    let texts = [
+        "a\nq\nb\nc\nd\n",
+        "a\no\nb\nc\nnew()\nd\n",
+        "a\nnew()\nb\nc\nd\n",
+    ];
+    let solutions = [
+        ("once", "a\no\nnew()\nb\nc\nd\n".to_string()),
+        ("twice", "a\no\nnew()\nb\nc\nnew()\nd\n".to_string()),
+    ];
+    assert_eq!(silent(texts, &solutions).await, ["once", "twice"]);
+}
