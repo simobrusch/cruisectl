@@ -7,6 +7,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rustix::process::{Pid, Signal};
 use tokio::task::spawn_blocking;
@@ -15,6 +16,12 @@ use super::Leftover;
 #[cfg(not(target_os = "linux"))]
 use crate::family::signal_group;
 use crate::family::{Family, Process, members};
+
+/// How long a program may take to end after its terminal was closed.
+const PATIENCE: Duration = Duration::from_secs(3);
+/// The same for an agent that nobody watches, which may still have to tell what
+/// it did.
+const LONG_PATIENCE: Duration = Duration::from_secs(10);
 
 /// How to send a signal.
 pub(super) type Send = fn(&Process, Signal);
@@ -25,6 +32,7 @@ pub(super) enum Crew {
         /// `bwrap`, which leads the session.
         leader: Pid,
         family: Family,
+        has_terminal: bool,
     },
     Terminal {
         leader: Pid,
@@ -39,7 +47,20 @@ impl Crew {
     /// `mark` is a variable that everything in the sandbox has, and nothing else.
     pub fn in_sandbox(leader: Pid, mark: OsString) -> Self {
         let family = Family::new(leader, mark);
-        Self::Sandbox { leader, family }
+        Self::Sandbox {
+            leader,
+            family,
+            has_terminal: true,
+        }
+    }
+
+    /// The same for one with pipes that may have to be asked to end.
+    pub fn with_pipes(leader: Pid, mark: OsString) -> Self {
+        Self::Sandbox {
+            leader,
+            family: Family::new(leader, mark),
+            has_terminal: false,
+        }
     }
 
     pub fn in_terminal(leader: Pid, terminal: PathBuf, send: Send) -> Self {
@@ -112,18 +133,49 @@ impl Crew {
         left
     }
 
-    /// Does what the system does when a terminal is closed. `bwrap` would end
-    /// everything at once, so it is left out.
-    pub fn hang_up(&self) {
+    /// How long they may take to end after that.
+    pub fn patience(&self) -> Duration {
+        if self.is_piped() {
+            LONG_PATIENCE
+        } else {
+            PATIENCE
+        }
+    }
+
+    fn is_piped(&self) -> bool {
+        matches!(
+            self,
+            Self::Sandbox {
+                has_terminal: false,
+                ..
+            }
+        )
+    }
+
+    /// Does what the system does when a terminal is closed, or without one, when
+    /// somebody presses Ctrl+C. `bwrap` would end everything at once, so it is
+    /// left out.
+    pub fn ask_to_end(&self) {
         let is_meant = |one: &Process| match self {
-            Self::Sandbox { leader, .. } => {
+            Self::Sandbox {
+                leader,
+                has_terminal,
+                ..
+            } => {
                 let id = leader.as_raw_nonzero().get();
-                one.session == id && one.id != id && one.parent != id
+                let is_program = one.id != id && one.parent != id;
+                // Without a terminal, `bwrap` gives it a session of its own.
+                is_program && (one.session == id || !has_terminal)
             }
             Self::Terminal { .. } => true,
         };
+        let first = if self.is_piped() {
+            Signal::INT
+        } else {
+            Signal::HUP
+        };
         // One that was stopped gets the first signal only with the second.
-        for signal in [Signal::HUP, Signal::CONT] {
+        for signal in [first, Signal::CONT] {
             for one in self.left().iter().filter(|one| is_meant(one)) {
                 self.send(one, signal);
             }

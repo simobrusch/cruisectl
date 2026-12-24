@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 
 use super::{AgentEnd, AgentPlace, StepJob, StepRunner};
-use crate::domain::work::{Spent, StepEnd, WorkId, Yield};
+use crate::domain::work::{StepEnd, WorkId, Yield};
 
 /// What the agent does in one step.
 #[derive(Clone)]
@@ -25,18 +25,9 @@ pub struct Act {
 impl Act {
     /// Ends in this way, without a word.
     pub fn ending(end: StepEnd) -> Self {
-        let end = AgentEnd {
-            end,
-            answer: None,
-            words: String::new(),
-            refused: Vec::new(),
-            spent: Spent::default(),
-            conversation_micro_dollars: None,
-            is_total_saved: false,
-        };
         Self {
             files: Vec::new(),
-            end,
+            end: AgentEnd::only(end),
             is_endless: false,
         }
     }

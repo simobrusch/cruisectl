@@ -21,8 +21,11 @@ pub fn picture(folder: &Path) -> BTreeMap<PathBuf, State> {
 
 /// All made-up files but those that the agent may change.
 pub fn not_its_own(fake: &Fake) -> BTreeMap<PathBuf, State> {
-    let all = picture_without(&fake.root, &[&fake.folder, &fake.git, &fake.temp]);
-    assert!(all.contains_key(&fake.home.join(".agent/login")));
+    let all = picture_without(
+        &fake.root,
+        &[&fake.folder, &fake.git, &fake.temp, &fake.login],
+    );
+    assert!(all.contains_key(&fake.home.join(".agent-other/login")));
     assert!(all.contains_key(&fake.objects()));
     all
 }

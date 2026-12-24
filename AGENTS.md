@@ -28,6 +28,7 @@ One program, two processes. The engine in the background owns all state and talk
 | `src/jira`, `src/github` | The services behind these traits |
 | `src/http` | What the clients of Jira and GitHub share |
 | `src/git` | A branch and a work folder for each story |
+| `src/agent` | Lets a coding agent do one step of a story by itself, in the sandbox |
 | `src/pty`, `src/terminal` | Programs in terminals, and their screens |
 | `src/ui` | Screens, keys and mouse |
 | `src/demo` | The made-up sprint of `--demo` |

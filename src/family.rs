@@ -24,7 +24,7 @@ pub(crate) struct Process {
     pub id: i32,
     pub parent: i32,
     pub session: i32,
-    start: u64,
+    pub start: u64,
 }
 
 #[derive(Clone)]
@@ -40,7 +40,7 @@ impl Family {
     /// `NAME=value`. Nothing else may have it, so the value has to be random.
     pub fn new(leader: Pid, mark: OsString) -> Self {
         Self {
-            leader: Process::read(leader.as_raw_nonzero().get()),
+            leader: Process::of(leader),
             mark: mark.into_vec(),
             known: HashSet::new(),
         }
@@ -105,6 +105,11 @@ impl Family {
 }
 
 impl Process {
+    /// `None` if it has ended.
+    pub fn of(id: Pid) -> Option<Self> {
+        Self::read(id.as_raw_nonzero().get())
+    }
+
     /// `None` for one that has ended and only waits to be asked about.
     fn read(id: i32) -> Option<Self> {
         let text = fs::read_to_string(format!("/proc/{id}/stat")).ok()?;
@@ -224,7 +229,8 @@ fn plain_name(name: &[u8]) -> String {
     name.take(LONGEST_NAME).collect()
 }
 
-fn processes() -> Vec<Process> {
+/// All that run now, also those of others.
+pub(crate) fn processes() -> Vec<Process> {
     let Ok(entries) = fs::read_dir("/proc") else {
         return Vec::new();
     };

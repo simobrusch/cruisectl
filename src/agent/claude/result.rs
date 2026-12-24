@@ -32,7 +32,7 @@ enum Kind {
 
 pub(super) struct Outcome {
     kind: Kind,
-    is_error: bool,
+    pub is_error: bool,
     is_crash: bool,
     /// What went wrong with the last request, in Claude Code's word for it.
     fault: Option<String>,
