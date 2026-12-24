@@ -53,6 +53,7 @@ const SETTINGS: [&str; 27] = [
     "/etc/terminfo",
     "/etc/timezone",
 ];
+
 /// How to start something in `bwrap`.
 pub(super) struct Sandbox {
     bwrap: PathBuf,

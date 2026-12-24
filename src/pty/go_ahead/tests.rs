@@ -41,6 +41,15 @@ impl Waiting {
         self.ready.write_all(b"\n").expect("should write");
     }
 
+    /// Nobody asks how it ended, so its number is still taken.
+    fn end(&mut self) {
+        self.child.kill().expect("should kill");
+        let id = id_of(self.child.id()).expect("a number");
+        while Process::of(id).is_some() {
+            thread::yield_now();
+        }
+    }
+
     /// `None` if there is no answer yet, and otherwise what it says.
     fn answer(&mut self, patience: Duration) -> Option<Vec<u8>> {
         let patience = Timespec::try_from(patience).expect("a time");
@@ -63,9 +72,8 @@ impl Drop for Waiting {
 
 const LONG: Duration = Duration::from_secs(30);
 
-#[test]
-fn only_the_thread_that_started_it_answers() {
-    let mut waiting = Waiting::usual();
+/// Keeps the lasting thread busy until the result is called.
+fn keep_busy() -> impl FnOnce() {
     let (free, is_free) = channel::<()>();
     let (tell, is_busy) = channel();
     let busy = thread::spawn(move || {
@@ -75,13 +83,21 @@ fn only_the_thread_that_started_it_answers() {
         })
     });
     is_busy.recv().expect("it begins");
+    move || {
+        free.send(()).expect("should go on");
+        let result = busy.join().expect("it ends");
+        result.expect("it ran").expect("it was freed");
+    }
+}
+
+#[test]
+fn only_the_thread_that_started_it_answers() {
+    let mut waiting = Waiting::usual();
+    let free = keep_busy();
     waiting.is_ready();
     assert_eq!(waiting.answer(SHORT), None);
-
-    free.send(()).expect("should go on");
+    free();
     assert_eq!(waiting.answer(LONG).as_deref(), Some(&b"\n"[..]));
-    let result = busy.join().expect("it ends");
-    result.expect("it ran").expect("it was freed");
 }
 
 #[test]
@@ -108,14 +124,18 @@ fn a_later_thread_does_not_answer() {
 #[test]
 fn a_program_that_has_ended_gets_no_answer() {
     let mut waiting = Waiting::usual();
-    waiting.child.kill().expect("should kill");
-    let id = id_of(waiting.child.id()).expect("a number");
-    // Nobody has asked how it ended, so its number is still taken.
-    while Process::of(id).is_some() {
-        thread::yield_now();
-    }
+    waiting.end();
     // Maybe nobody listens any more.
     let _ = waiting.ready.write_all(b"\n");
+    assert_eq!(waiting.answer(LONG).as_deref(), Some(&b""[..]));
+
+    // It was ready before.
+    let mut waiting = Waiting::usual();
+    let free = keep_busy();
+    waiting.is_ready();
+    assert_eq!(waiting.answer(SHORT), None);
+    waiting.end();
+    free();
     assert_eq!(waiting.answer(LONG).as_deref(), Some(&b""[..]));
 }
 
