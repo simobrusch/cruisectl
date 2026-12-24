@@ -35,6 +35,7 @@ pub fn edit_page(locked: &[&str], is_changed: bool) -> StoryPage {
             locked: locked.collect(),
             held_back: Vec::new(),
             is_changed,
+            may_arrive: false,
         }),
         ..page
     }

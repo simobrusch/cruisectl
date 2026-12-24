@@ -5627,6 +5627,7 @@
                   "locked": {
                     "summary": "No."
                   },
+                  "may_arrive": true,
                   "url": "https://example.com/browse/PAY-1"
                 },
                 "form": {
@@ -5764,6 +5765,7 @@
                 "locked": {
                   "summary": "No."
                 },
+                "may_arrive": true,
                 "url": "https://example.com/browse/PAY-1"
               },
               "form": {

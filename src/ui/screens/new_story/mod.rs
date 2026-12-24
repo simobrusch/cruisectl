@@ -113,6 +113,11 @@ impl Form {
         self.page.edit.is_some()
     }
 
+    /// Whether an older change of the story can still arrive in Jira.
+    pub fn may_arrive(&self) -> bool {
+        self.page.edit.as_ref().is_some_and(|edit| edit.may_arrive)
+    }
+
     /// What was typed. A row with a mistake counts as empty.
     pub fn input(&self) -> StoryInput {
         let input = self.page.input.clone();

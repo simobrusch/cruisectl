@@ -15,6 +15,7 @@ use ratatui::text::Line;
 use uuid::Uuid;
 
 pub(super) use self::ai::AiStories;
+pub(super) use self::edit::NOT_HERE;
 use self::saving::{Carried, Keeping, Offer};
 use super::dialogs::Dialog;
 use super::hints::{Hint, place};
@@ -66,6 +67,8 @@ pub(super) struct Writing {
 #[derive(Debug)]
 pub(super) struct Asked {
     ask: u64,
+    /// Whose data the answer is about.
+    account: Option<JiraAccount>,
     what: What,
     /// How the user knows the story.
     name: String,
@@ -103,8 +106,8 @@ pub(super) enum Yes {
     Send(Box<StoryRequest>),
     /// What the user's editor left.
     UseText,
-    /// Edit the story once more.
-    EditAgain,
+    /// Edit this story once more.
+    EditAgain(StoryKey),
     /// Go on with the form that is open.
     GoOn,
     /// The texts of this request may go to the AI program.
@@ -222,6 +225,7 @@ impl App {
         self.asked.push(Asked {
             is_edit,
             ask: self.last_ask,
+            account: account.clone(),
             what,
             name: clean(name),
         });
@@ -415,7 +419,7 @@ impl App {
             Yes::Send(request) => self.drop_known(*request),
             Yes::LetAi(ask) => self.on_ai_allowed(ask),
             Yes::TakeBack(id) => self.ask_back(id, true),
-            Yes::EditAgain => self.edit_replaced(),
+            Yes::EditAgain(key) => self.edit_story(&key),
             Yes::GoOn => Vec::new(),
             Yes::UseText => {
                 self.use_offer();

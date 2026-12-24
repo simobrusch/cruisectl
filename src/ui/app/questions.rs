@@ -191,6 +191,16 @@ impl Question {
         self.shown.takes_answers(now)
     }
 
+    pub fn takes_yes(&self, now: Timestamp) -> bool {
+        self.was_read() && self.takes_answers(now)
+    }
+
+    /// After any answer to a question with a notice, the engine forgets that text
+    /// for good. So a no has to wait there like a yes.
+    pub fn takes_no(&self, now: Timestamp) -> bool {
+        self.notice.is_none() || self.takes_yes(now)
+    }
+
     /// The number of the undo that it is about.
     pub fn undo(&self) -> Option<u64> {
         match self.yes {
@@ -270,7 +280,7 @@ impl Question {
     fn answers(&self, scrolls: bool) -> Vec<Hint> {
         let hints = [
             (self.was_read(), 'y', "Yes"),
-            (true, 'n', "No"),
+            (self.notice.is_none() || self.was_read(), 'n', "No"),
             (self.undo().is_some(), SKIP, "Skip"),
             (scrolls, 'j', "Read on"),
             (scrolls, 'k', "Back up"),

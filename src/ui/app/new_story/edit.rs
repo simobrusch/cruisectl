@@ -2,7 +2,7 @@
 
 use uuid::Uuid;
 
-use super::{App, Effect, KEPT, LOADING, Writing, Yes};
+use super::{App, Effect, Form, KEPT, LOADING, Writing, Yes};
 use crate::domain::{EditStage, ItemRef, Notice, StoryKey, StoryRequest};
 use crate::protocol::ToEngine;
 use crate::ui::app::questions::Question;
@@ -13,6 +13,9 @@ pub(super) const NOT_KEPT: &str = "The engine isn't running, so the last words a
                                    Restart it with Ctrl+r, or throw the change away with Ctrl+x.";
 /// Short enough for a small window.
 pub(super) const UNKNOWN: &str = "It's unclear whether the change was saved. Edit it again to see.";
+/// The engine keeps the text until a window with that account has shown it.
+pub(in crate::ui::app) const NOT_HERE: &str =
+    "Somebody's text was replaced. Edit the story in its own account to see it.";
 const NO_STORY: &str = "Only stories can be edited.";
 
 impl Writing {
@@ -71,6 +74,9 @@ impl App {
             Some(key) if self.is_unclear() => {
                 format!("Kept. It's unclear whether {key} was changed in Jira.")
             }
+            Some(key) if self.can_older_arrive() => {
+                format!("Kept. An older change of {key} can still arrive, or has by now.")
+            }
             Some(key) => format!("Kept, but {key} isn't changed in Jira yet. Edit it to go on."),
             None => KEPT.into(),
         }
@@ -81,6 +87,12 @@ impl App {
         let key = self.writing().and_then(|writing| writing.edits.clone());
         let mut edits = self.snapshot.iter().flat_map(|s| &s.edits);
         edits.any(|edit| Some(&edit.key) == key.as_ref() && edit.stage == EditStage::Unclear)
+    }
+
+    /// Whether Jira may get, or have by now, a change from before the one that is open.
+    fn can_older_arrive(&mut self) -> bool {
+        let form = self.writing().and_then(|writing| writing.form.as_ref());
+        form.is_some_and(Form::may_arrive)
     }
 
     pub(super) fn drop_question(&mut self) -> String {
@@ -97,13 +109,12 @@ impl App {
     }
 
     /// Somebody else's text was replaced. The user may want to put it back.
-    pub(in crate::ui::app) fn tell_replaced(&mut self, notice: &Notice, name: &str) {
-        self.replaced = Some(StoryKey(name.into()));
+    pub(in crate::ui::app) fn tell_replaced(&mut self, notice: &Notice, key: &StoryKey) {
         let text = format!(
             "{}\nEdit the story again to put something back?",
             notice.text
         );
-        let question = Question::story(&text, Yes::EditAgain).with_notice(notice.id);
+        let question = Question::story(&text, Yes::EditAgain(key.clone())).with_notice(notice.id);
         self.dialogs.push_front(question.into());
     }
 
@@ -116,10 +127,5 @@ impl App {
             account: self.account(),
             request: Box::new(StoryRequest::Shown { notice }),
         })
-    }
-
-    pub(super) fn edit_replaced(&mut self) -> Vec<Effect> {
-        let key = self.replaced.take();
-        key.map_or(Vec::new(), |key| self.edit_story(&key))
     }
 }

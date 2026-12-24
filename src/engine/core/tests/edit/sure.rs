@@ -223,6 +223,27 @@ async fn the_warning_stays_when_the_old_text_is_back() {
     assert!(answer.contains("can still arrive"), "{answer}");
 }
 
+/// Nothing else in the form would say why the story still counts as changed.
+#[tokio::test(start_paused = true)]
+async fn an_edit_with_only_the_warning_says_it() {
+    let e = editor().await;
+    let is_warned = |page: &StoryPage| {
+        let mut notes = page.notes.iter();
+        notes.any(|note| note.contains("can still arrive"))
+    };
+    e.t.fake.on_edit(lost(0));
+    let page = e.titled("Mine").await;
+    assert!(!is_warned(&page), "{:?}", page.notes);
+    let old = e.jira(KEY).await.title;
+    e.send(&page).await;
+    let mut page = e.open().await;
+    page.input.title = old;
+    e.ask(keep(&page)).await;
+    let page = e.open().await;
+    assert!(is_warned(&page), "{:?}", page.notes);
+    assert!(page.edit.expect("an edit").may_arrive);
+}
+
 /// Only the change that was sent can arrive.
 #[tokio::test(start_paused = true)]
 async fn a_copy_for_another_window_has_no_warning_of_its_own() {

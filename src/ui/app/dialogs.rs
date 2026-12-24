@@ -11,7 +11,7 @@ use super::choices::{Choices, Reaction};
 use super::ideas::Ideas;
 use super::keys::is_plain;
 use super::menu::{Menu, Picked};
-use super::new_story::Writing;
+use super::new_story::{NOT_HERE, Writing};
 use super::pasted::Texts;
 use super::questions::{Answer, Question};
 use super::{App, Effect};
@@ -168,7 +168,8 @@ impl App {
         match outcome {
             ActionOutcome::Done(text) if text.is_empty() => {}
             ActionOutcome::Done(text) => self.messages.inform(&text),
-            ActionOutcome::Replaced { key, notice } => self.tell_replaced(&notice, &key.0),
+            ActionOutcome::Replaced { .. } if is_foreign => self.messages.fail(NOT_HERE),
+            ActionOutcome::Replaced { key, notice } => self.tell_replaced(&notice, &key),
             ActionOutcome::Failed(text) => self.messages.fail(&text),
             ActionOutcome::Busy(text) => {
                 self.messages.fail(&text);
@@ -252,7 +253,8 @@ impl App {
 
     /// Every key except the answers and those for scrolling is ignored. Nothing
     /// counts before the question was drawn. A yes or a skip has to wait for a
-    /// moment, and a yes also for the end of the text. A no changes nothing.
+    /// moment, and a yes also for the end of the text. A no counts at once, unless
+    /// it closes a text of somebody else that is shown only here.
     fn on_answer(&mut self, event: KeyEvent, now: Timestamp) -> Vec<Effect> {
         let Some(Dialog::Question(question)) = self.dialogs.front_mut() else {
             return Vec::new();
@@ -266,8 +268,9 @@ impl App {
             }
             return Vec::new();
         }
-        let yes = is_plain(event, 'y') && question.was_read() && question.takes_answers(now);
-        let no = is_plain(event, 'n') || event.code == KeyCode::Esc;
+        let yes = is_plain(event, 'y') && question.takes_yes(now);
+        let is_no = is_plain(event, 'n') || event.code == KeyCode::Esc;
+        let no = is_no && question.takes_no(now);
         if !(yes || no) {
             match event.code {
                 KeyCode::Down => question.scroll_down(),

@@ -18,7 +18,7 @@ use crate::story_draft::{EditState, StoryEdit};
 const LONGEST_TITLE: usize = 255;
 const NOTHING_NEW: &str = "Nothing was changed, so nothing was sent.";
 const OLD_MAY_ARRIVE: &str = "But Jira's answer to your change before got lost, so look at the \
-                              story later: that one can still arrive.";
+                              story later: that one can still arrive, or has by now.";
 const ASKED: &str = "Not sent: you have to decide something first.";
 pub(super) const LOST: &str = "Jira's answer got lost, so it's unclear whether the change was saved. \
                                cruisectl looks for it, and your text stays here until then.";

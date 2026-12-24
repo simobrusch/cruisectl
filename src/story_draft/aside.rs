@@ -20,7 +20,7 @@ const ASIDE: &str = "aside";
 /// next look for texts brings it back.
 #[derive(Debug)]
 pub struct Aside {
-    id: Uuid,
+    known: KnownText,
     _lock: Option<File>,
 }
 
@@ -38,7 +38,7 @@ impl EditorFiles {
                 continue;
             }
             for aside in all {
-                self.restore(aside.id);
+                self.restore(aside.known.file);
             }
             return taken.map(|_| None);
         }
@@ -55,7 +55,7 @@ impl EditorFiles {
             self.restore(id);
         }
         match fs::rename(self.path(id, TEXT), &aside) {
-            Ok(()) if read(&aside).is_ok_and(|text| KnownText::of(id, &text) == *known) => {}
+            Ok(()) if is_still(&aside, known) => {}
             Ok(()) => {
                 self.restore(id);
                 return Ok(None);
@@ -63,16 +63,26 @@ impl EditorFiles {
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
-        Ok(Some(Aside { id, _lock: lock }))
+        Ok(Some(Aside {
+            known: *known,
+            _lock: lock,
+        }))
     }
 
-    /// These go for good. Whatever an editor has saved since stays.
+    /// These go for good. Whatever an editor has saved since stays, also what it
+    /// wrote into the file that it still had open.
     pub fn discard(&self, all: Vec<Aside>) {
         let _turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
         for aside in all {
-            delete(&self.path(aside.id, ASIDE));
-            if !is_there(&self.path(aside.id, TEXT)) {
-                self.forget(aside.id);
+            let id = aside.known.file;
+            let path = self.path(id, ASIDE);
+            if is_there(&path) && !is_still(&path, &aside.known) {
+                self.restore(id);
+                continue;
+            }
+            delete(&path);
+            if !is_there(&self.path(id, TEXT)) {
+                self.forget(id);
             }
         }
     }
@@ -80,7 +90,7 @@ impl EditorFiles {
     pub fn put_back(&self, all: Vec<Aside>) {
         let _turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
         for aside in all {
-            self.restore(aside.id);
+            self.restore(aside.known.file);
         }
     }
 
@@ -148,6 +158,10 @@ impl EditorFiles {
             fs::write(path, text).expect("written");
         }
     }
+}
+
+fn is_still(path: &Path, known: &KnownText) -> bool {
+    read(path).is_ok_and(|text| KnownText::of(known.file, &text) == *known)
 }
 
 fn is_there(path: &Path) -> bool {
@@ -226,6 +240,16 @@ mod tests {
         fs::write(files.path(known.file, TEXT), "Three").expect("written");
         files.discard(aside);
         assert_eq!(texts(&files), ["One", "Three"]);
+    }
+
+    /// Some editors write into the file that they have open, whatever its name is.
+    #[test]
+    fn a_text_that_is_written_into_the_file_aside_stays() {
+        let (_home, files, known) = files();
+        let aside = files.set_aside(&[known]).expect("works").expect("known");
+        fs::write(files.path(known.file, ASIDE), "Two").expect("written");
+        files.discard(aside);
+        assert_eq!(texts(&files), ["Two"]);
     }
 
     #[test]

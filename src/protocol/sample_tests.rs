@@ -372,6 +372,7 @@ fn story_answers() -> [StoryAnswer; 14] {
             locked: [("summary".to_string(), "No.".to_string())].into(),
             held_back: vec!["summary".into()],
             is_changed: true,
+            may_arrive: true,
         }),
     };
     let texts = || vec!["Still empty: Why.".to_string()];

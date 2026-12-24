@@ -39,7 +39,11 @@ const CHANGED_ELSEWHERE: &str =
 const UNCLEAR_STAYS: &str = "It's unclear whether Jira has this change, so it stays here until that \
                              is known.";
 const MAY_ARRIVE: &str = "Thrown away. Jira's answer to it got lost, so look at the story later: the \
-                          change can still arrive.";
+                          change can still arrive, or has by now.";
+/// Without it, nothing in the form says why the story still counts as changed.
+const OLDER_MAY_ARRIVE: &str = "Jira's answer to an older change of this story got lost. That change \
+                                can still arrive, or has by now. Look at the story in Jira, then \
+                                save this or throw it away.";
 
 impl Engine {
     /// Reads the edits from before.
@@ -262,8 +266,11 @@ fn would_lose(edit: &StoryEdit, seen: Option<&[Uuid]>, left: &Left) -> StoryAnsw
     }
 }
 
-fn page(edit: &StoryEdit, notes: Vec<String>) -> StoryPage {
+fn page(edit: &StoryEdit, mut notes: Vec<String>) -> StoryPage {
     let story = &edit.story;
+    if edit.may_arrive {
+        notes.push(OLDER_MAY_ARRIVE.into());
+    }
     StoryPage {
         id: edit.id,
         version: edit.version,
@@ -285,6 +292,7 @@ fn page(edit: &StoryEdit, notes: Vec<String>) -> StoryPage {
             locked: story.locked.clone(),
             held_back: story.held_back(&edit.input),
             is_changed: edit.is_changed(),
+            may_arrive: edit.may_arrive,
         }),
     }
 }

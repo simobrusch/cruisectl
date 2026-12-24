@@ -261,6 +261,9 @@ pub struct EditPart {
     pub held_back: Vec<String>,
     /// Whether there is a change from before.
     pub is_changed: bool,
+    /// Whether an older change can still arrive in Jira, or has by now, because its
+    /// answer got lost.
+    pub may_arrive: bool,
 }
 
 /// A change of a story that isn't in Jira yet.

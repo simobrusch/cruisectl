@@ -26,6 +26,7 @@ mod ui {
     mod detail_search;
     mod detail_support;
     mod detail_tabs;
+    mod edit_replaced;
     mod edit_story;
     mod edit_texts;
     mod empty;
