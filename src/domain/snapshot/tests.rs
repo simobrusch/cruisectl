@@ -175,6 +175,7 @@ fn a_team_with_my_id_is_not_me() {
 
 #[test]
 fn a_list_has_a_name_on_every_board() {
+    use BoardKind::{BacklogColumn, Columns, ColumnsAndBacklog, Unclear};
     let sprints = [samples::sprint()];
 
     let name = |sprint| list_name(sprint, &sprints, BoardKind::Sprints);
@@ -183,7 +184,6 @@ fn a_list_has_a_name_on_every_board() {
     assert_eq!(name(Some(1)), "Sprint 1");
     assert_eq!(name(Some(7)), "sprint 7");
     assert_eq!(list_name(None, &[], BoardKind::Sprints), "the backlog");
-    use BoardKind::{BacklogColumn, Columns, ColumnsAndBacklog, Unclear};
     for board in [Columns, BacklogColumn, Unclear] {
         assert_eq!(list_name(None, &[], board), "the board");
     }

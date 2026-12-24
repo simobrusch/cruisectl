@@ -232,6 +232,17 @@ fn b_puts_stories_on_the_board_and_back() {
 }
 
 #[test]
+fn a_click_on_the_hint_does_the_same() {
+    for kind in [BoardKind::ColumnsAndBacklog, BoardKind::BacklogColumn] {
+        let mut ui = open(":backlog", kanban(kind));
+        let by_key = open(":backlog", kanban(kind)).keys("b");
+        assert_eq!(by_key.len(), 1);
+
+        assert_eq!(ui.click("Board or backlog"), by_key, "{kind:?}");
+    }
+}
+
+#[test]
 fn several_stories_go_together_if_no_status_is_behind_it() {
     let mut ui = open(":backlog", kanban(BoardKind::ColumnsAndBacklog));
     ui.size = (100, 40);

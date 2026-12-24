@@ -84,7 +84,7 @@ impl Parts {
 
     /// Whether stories can go into this list without a new status: a sprint,
     /// the board itself, or the backlog for `None`.
-    pub fn can_plan(&self, list: Option<u64>) -> bool {
+    pub fn can_plan(self, list: Option<u64>) -> bool {
         let is_board = list == Some(ON_BOARD);
         match self.backlog {
             _ if self.sprints => !is_board,
@@ -94,7 +94,7 @@ impl Parts {
     }
 
     /// All lists of the board.
-    pub fn all_sources(&self, sprints: &[Sprint]) -> Vec<Source> {
+    pub fn all_sources(self, sprints: &[Sprint]) -> Vec<Source> {
         if !self.sprints {
             return match self.backlog {
                 Some(Backlog::Apart) => vec![Source::BesideBacklog, Source::Backlog],
@@ -111,7 +111,7 @@ impl Parts {
     /// The lists that tell what is in a sprint, or in the backlog for `None`. A
     /// board that has only one list counts as a backlog, with its real one
     /// behind it.
-    pub fn sources(&self, list: Option<u64>) -> Vec<Source> {
+    pub fn sources(self, list: Option<u64>) -> Vec<Source> {
         let is_apart = !self.sprints && self.backlog == Some(Backlog::Apart);
         match list {
             Some(ON_BOARD) if is_apart => vec![Source::BesideBacklog, Source::Backlog],

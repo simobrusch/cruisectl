@@ -67,7 +67,7 @@ impl Kanban {
 
     fn log(&self) -> Vec<String> {
         let now = self.now();
-        now.log.iter().map(|entry| entry.what.to_string()).collect()
+        now.log.iter().map(|entry| entry.what.clone()).collect()
     }
 }
 
