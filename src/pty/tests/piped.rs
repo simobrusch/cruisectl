@@ -160,19 +160,35 @@ async fn nothing_but_an_agent_gets_pipes() {
     assert!(!shell.path("started").exists());
 }
 
+/// Everything up to this line. It may come in many pieces.
+async fn until(piped: &Piped, last: &str) -> String {
+    let reading = async {
+        let mut all = Vec::new();
+        loop {
+            all.extend(piped.read().await.expect("more of it"));
+            let text = String::from_utf8_lossy(&all);
+            if text.ends_with(&format!("\n{last}\n")) {
+                return text.into_owned();
+            }
+        }
+    };
+    timeout(PATIENCE, reading).await.expect("the last line")
+}
+
 #[tokio::test]
 async fn all_that_runs_can_be_found_by_its_mark() {
     if !has_sandbox() {
         return;
     }
     let fake = Fake::new();
-    let piped = begin(&fake, "env; exec sleep 1000", Vec::new());
-    let text = piped.read().await.expect("the variables");
-    let text = String::from_utf8_lossy(&text).into_owned();
-    let mark = text
-        .lines()
-        .find(|line| line.starts_with("CRUISECTL_SESSION="));
-    let mark = mark.expect("a mark").to_string();
+    let piped = begin(
+        &fake,
+        "echo first; sleep 0.2; env; echo over; exec sleep 1000",
+        Vec::new(),
+    );
+    let text = until(&piped, "over").await;
+    let is_mark = |line: &&str| line.starts_with("CRUISECTL_SESSION=");
+    let mark = text.lines().find(is_mark).expect("a mark").to_string();
     assert!(!with_variable(&mark).is_empty());
     piped.end_now();
     assert_eq!(piped.stop().await, Stopped::Gone);
@@ -243,15 +259,14 @@ async fn the_memory_is_limited_where_that_works() {
         return;
     }
     let fake = Fake::new();
-    let script = "x=whole; echo \"${x}\"; env; exec sleep 1000";
+    let script = "x=whole; echo \"${x}\"; env; echo over; exec sleep 1000";
     let mut launch = fake.launch(script, fake.agent());
     for name in ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"] {
         let value = std::env::var(name).ok();
         launch.env.extend(value.map(|value| (name.into(), value)));
     }
     let piped = start_piped(launch, Vec::new()).expect("should start");
-    let text = piped.read().await.expect("the variables");
-    let text = String::from_utf8_lossy(&text).into_owned();
+    let text = until(&piped, "over").await;
     assert!(text.starts_with("whole\n"));
     assert!(!text.contains("XDG_RUNTIME_DIR") && !text.contains("DBUS_"));
     if !piped.has_memory_limit() {

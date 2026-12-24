@@ -44,6 +44,7 @@ mod environment;
 mod filter;
 mod helper;
 mod home;
+mod lifeline;
 mod memory;
 mod output;
 mod piped;
@@ -54,6 +55,7 @@ mod sandbox;
 mod start;
 mod starter;
 mod stop;
+mod systemd;
 mod tail;
 
 #[cfg(test)]

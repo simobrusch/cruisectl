@@ -1,37 +1,20 @@
 //! Whether an agent still does something, and how long it may go on.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use jiff::Timestamp;
-use rustix::fs::{AtFlags, CWD, FileType, statat, statvfs};
+use rustix::fs::{AtFlags, CWD, FileType, statat};
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, sleep_until};
+
+use super::disks::{Disks, Room};
 
 /// How many files a look for changes may take in.
 const MOST_FILES: usize = 1_000_000;
 /// A program can wait longer for the end of a limit, but it could also only say
 /// so. After this, its silence counts.
 const MOST_WAIT: Duration = Duration::from_secs(3600);
-/// How often to look at the free space.
-const PAUSE: Duration = Duration::from_secs(3);
-/// So much stays free on a disk, in bytes, or a tenth of a small one.
-const FREE: u64 = 5_000_000_000;
-
-/// How many bytes are free where this folder is, and how many there are.
-pub(super) type Room = fn(&Path) -> Option<(u64, u64)>;
-
-/// `None` if the system doesn't say.
-pub(super) fn room(folder: &Path) -> Option<(u64, u64)> {
-    let disk = statvfs(folder).ok()?;
-    let bytes = |blocks: u64| blocks.saturating_mul(disk.f_frsize);
-    Some((bytes(disk.f_bavail), bytes(disk.f_blocks)))
-}
-
-fn is_nearly_full((free, all): (u64, u64)) -> bool {
-    free < FREE.min(all / 10)
-}
-
 /// Which limit was reached.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Limit {
@@ -54,9 +37,7 @@ pub(super) struct Watch {
     /// Goes on even if nobody waits for it, or a program that writes all the
     /// time could keep us from ever looking.
     look: Option<JoinHandle<Option<SystemTime>>>,
-    /// Places on disks that may not become full, and when to look at them next.
-    disks: (Vec<PathBuf>, Room),
-    next_disks: Instant,
+    disks: Disks,
 }
 
 impl Watch {
@@ -73,14 +54,13 @@ impl Watch {
             last: (now, SystemTime::now()),
             waits: None,
             look: None,
-            disks: (Vec::new(), room),
-            next_disks: now,
+            disks: Disks::default(),
         }
     }
 
     /// Also ends what fills the disks that these places are on.
     pub fn guard(&mut self, places: Vec<PathBuf>, room: Room) {
-        self.disks = (places, room);
+        self.disks = Disks::watch(places, room);
     }
 
     /// The program wrote a line.
@@ -99,26 +79,11 @@ impl Watch {
 
     /// Waits until a limit is reached. It may be given up and called again.
     pub async fn over(&mut self) -> Limit {
-        loop {
-            // Nothing waits here, or a program that writes all the time could keep
-            // us from ever looking. It only asks the system for a few numbers.
-            if self.next_disks <= Instant::now() {
-                let (places, room) = &self.disks;
-                if places
-                    .iter()
-                    .filter_map(|one| room(one))
-                    .any(is_nearly_full)
-                {
-                    return Limit::Room;
-                }
-                self.next_disks = Instant::now() + PAUSE;
-            }
-            let next = self.next_disks;
-            tokio::select! {
-                biased;
-                () = sleep_until(next) => {}
-                limit = self.time_or_quiet() => return limit,
-            }
+        let mut disks = self.disks.clone();
+        tokio::select! {
+            biased;
+            () = disks.full() => Limit::Room,
+            limit = self.time_or_quiet() => limit,
         }
     }
 
@@ -207,11 +172,20 @@ fn last_change(folders: Vec<PathBuf>, most: usize) -> Option<SystemTime> {
 mod tests {
     use std::fs;
     use std::os::unix::fs::symlink;
+    use std::path::Path;
 
     use tempfile::TempDir;
     use tokio::time::{sleep, timeout};
 
     use super::*;
+    use crate::agent::disks::Space;
+
+    const FULL: Space = Space {
+        free: 1,
+        all: 100,
+        free_files: 0,
+        files: 0,
+    };
 
     const LONG: Duration = Duration::from_secs(1000);
     const SHORT: Duration = Duration::from_millis(300);
@@ -271,24 +245,32 @@ mod tests {
 
     #[tokio::test]
     async fn too_little_room_ends_what_moves() {
-        const GB: u64 = 1_000_000_000;
-        for (room, is_over) in [
-            (Some((6 * GB, 900 * GB)), false),
-            (Some((4 * GB, 900 * GB)), true),
-            // A small disk may be fuller.
-            (Some((3 * GB, 20 * GB)), false),
-            (Some((GB, 20 * GB)), true),
-            (None, false),
-        ] {
-            assert_eq!(room.is_some_and(is_nearly_full), is_over, "{room:?}");
-        }
-        let mut watch = Watch::new(SHORT, None, Vec::new());
-        watch.guard(vec!["/".into()], |_| Some((1, 100)));
+        let mut watch = Watch::new(LONG, None, Vec::new());
+        watch.guard(vec!["/".into()], |_| Some(FULL));
         assert_eq!(watch.over().await, Limit::Room);
         let mut watch = Watch::new(SHORT, None, Vec::new());
         watch.guard(vec!["/".into()], |_| None);
         assert_eq!(watch.over().await, Limit::Time);
-        assert!(room(Path::new("/")).is_some_and(|(free, all)| free <= all && all > 0));
+    }
+
+    /// As one in the network that can't be reached.
+    #[tokio::test]
+    async fn a_disk_that_does_not_answer_holds_nothing_up() {
+        let hangs = |place: &Path| {
+            let is_near = place == Path::new("/");
+            if !is_near {
+                std::thread::sleep(Duration::from_secs(5));
+            }
+            is_near.then_some(FULL)
+        };
+        let begun = Instant::now();
+        let mut watch = Watch::new(SHORT, None, Vec::new());
+        watch.guard(vec!["/far".into()], hangs);
+        assert_eq!(watch.over().await, Limit::Time);
+        let mut watch = Watch::new(LONG, None, Vec::new());
+        watch.guard(vec!["/far".into(), "/".into()], hangs);
+        assert_eq!(watch.over().await, Limit::Room);
+        assert!(begun.elapsed() < Duration::from_secs(4));
     }
 
     #[tokio::test]

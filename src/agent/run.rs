@@ -1,7 +1,9 @@
 //! Runs a real agent for one step, in the sandbox and with nobody watching.
 
 use std::ffi::OsString;
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -9,13 +11,15 @@ use tokio::task::spawn_blocking;
 use tokio_util::sync::CancellationToken;
 
 use super::claude::Claude;
+use super::disks::{Room, room};
 use super::follow::{Cut, Followed, follow};
 use super::home::{self, HomeError, is_conversation_gone, login_command};
+use super::leak::{self, Values};
 use super::lines::Lines;
 use super::passed::without_codes;
 use super::program::{Call, Program};
 use super::refusal::Refusal;
-use super::watch::{Limit, Room, Watch, room};
+use super::watch::{Limit, Watch};
 use super::words::Words;
 use super::{AgentEnd, AgentPlace, Rights, Sign, StepJob, StepRunner};
 use crate::ai;
@@ -35,8 +39,18 @@ type Start = fn(Launch, Vec<u8>) -> Result<Piped, StartError>;
 /// computer and of the local network, and many services there trust whoever can
 /// connect: a browser with remote control, Docker, a database. That has to be
 /// closed first.
+///
+/// All agents share one login, too, which has to end first as well. Each can
+/// change it for all others: one that replaces only the login, and not the name of
+/// the account beside it, isn't noticed at all, and one that changes both is only
+/// noticed at the next start, not by those that run already.
+///
+/// One command of an agent can fill the disk within a moment, before anybody
+/// looks. It is ended then, but what it wrote stays.
 pub struct Runner {
     data_dir: PathBuf,
+    /// The values of the logins with which steps have begun. Only in memory.
+    seen: Arc<Mutex<Values>>,
     pub(super) env: Vec<(String, String)>,
     pub(super) start: Start,
     /// Tells how much is free on a disk.
@@ -49,10 +63,40 @@ impl Runner {
     pub fn new(data_dir: &Path, env: Vec<(String, String)>) -> Self {
         Self {
             data_dir: data_dir.into(),
+            seen: Arc::default(),
             env,
             start: start_piped,
             room,
         }
+    }
+
+    /// Whether one of these texts or files holds a value of a login of the agents.
+    /// Folders are searched with all that is in them, also the names. Ask before
+    /// anything that an agent made is shown, committed or sent.
+    ///
+    /// It is an error if something can't be read, also the login itself. Then
+    /// nobody knows, so treat it like a yes. The answer says nothing else on
+    /// purpose: don't tell where it was found together with the text there.
+    ///
+    /// It knows the login of now and those with which steps of this runner began, so
+    /// it helps an agent nothing to replace it. Keep one runner for all steps: a new
+    /// one knows only the login of now.
+    ///
+    /// This is a net and no wall. It doesn't find a value that was split or encoded,
+    /// nor one that came and went during a step. It reads files, so it may not be
+    /// called where others wait.
+    pub fn holds_login(
+        &self,
+        program: ai::Program,
+        texts: &[&str],
+        files: &[PathBuf],
+    ) -> io::Result<bool> {
+        let now = leak::in_use(&self.data_dir, program)?;
+        let now = now.and(leak::waiting(&self.data_dir, program)?);
+        let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let values = seen.clone().and(now);
+        drop(seen);
+        leak::holds(&values, texts, files)
     }
 
     pub(super) fn launch(
@@ -114,7 +158,16 @@ impl Runner {
     ) -> Result<Piped, Refusal> {
         let (data_dir, work) = (self.data_dir.clone(), *work);
         let (chosen, conversation) = (job.choice.program, job.conversation.id);
-        let opening = spawn_blocking(move || home::open(&data_dir, chosen, &work, conversation));
+        let seen = self.seen.clone();
+        let opening = spawn_blocking(move || {
+            let home = home::open(&data_dir, chosen, &work, conversation)?;
+            // One that can't be read could not be found in a result later, and the
+            // program can't use it either.
+            let values = leak::in_use(&data_dir, chosen).map_err(|_| HomeError::NoLogin)?;
+            let mut seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
+            *seen = std::mem::take(&mut *seen).and(values);
+            Ok(home)
+        });
         let crashed = |error| Refusal::Start(std::io::Error::other(error).into());
         let mut home = opening.await.map_err(crashed)?.map_err(Refusal::Home)?;
         let Call {

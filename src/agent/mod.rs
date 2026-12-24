@@ -6,6 +6,7 @@
 
 mod account;
 mod claude;
+mod disks;
 mod ending;
 mod fake;
 mod follow;
@@ -31,7 +32,6 @@ pub use ending::{AgentEnd, PriceBefore};
 pub use fake::{Act, FakeRunner};
 pub use home::login_command;
 pub use job::{Rights, StepJob, StepLimits};
-pub use leak::holds_login;
 pub use program::Sign;
 pub use run::Runner;
 pub use runner::{AgentPlace, StepRunner};

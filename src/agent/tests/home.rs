@@ -32,7 +32,8 @@ async fn the_home_is_the_works_own() {
         stage.note("home").trim(),
         stage.login_folder().to_str().expect("text")
     );
-    assert_eq!(stage.note("seen").trim(), "the first login{}");
+    let seen = format!("{}{{}}", a_login("the first login"));
+    assert_eq!(stage.note("seen").trim(), seen);
     let users = stage.note("users");
     assert!(
         users.contains("data of ours") && users.contains("No such file"),
@@ -103,19 +104,20 @@ async fn a_renewed_login_arrives_outside() {
         return;
     }
     // The way in which Claude Code does it.
-    let stage = Stage::playing(
-        "cd \"$CLAUDE_CONFIG_DIR\"; echo renewed >.credentials.json.tmp
-         mv .credentials.json.tmp .credentials.json",
-    );
+    let renewed = a_login("a renewed login");
+    let stage = Stage::playing(&format!(
+        "cd \"$CLAUDE_CONFIG_DIR\"; printf '%s' '{renewed}' >.credentials.json.tmp
+         mv .credentials.json.tmp .credentials.json"
+    ));
     assert!(is_done(&stage.run(job()).await));
     let read = || fs::read_to_string(stage.login()).expect("a login");
-    assert_eq!(read(), "renewed\n");
+    assert_eq!(read(), renewed);
 
     // The next one begins with it, and tidying up leaves it alone.
     stage.play("cat \"$CLAUDE_CONFIG_DIR/.credentials.json\" >\"$TMPDIR/seen\"");
     assert!(is_done(&stage.run(in_conversation(9)).await));
-    assert_eq!(stage.note("seen"), "renewed\n");
-    assert_eq!(read(), "renewed\n");
+    assert_eq!(stage.note("seen"), renewed);
+    assert_eq!(read(), renewed);
 }
 
 #[tokio::test]
@@ -199,7 +201,7 @@ async fn the_login_command_works_and_meets_nothing_of_an_agent() {
     stage.play_only(
         "[ \"$1 $2\" = 'auth login' ] || exit 1; pwd; ls -A; cd \"$CLAUDE_CONFIG_DIR\"
          echo '{\"oauthAccount\":{\"accountUuid\":\"pat\"}}' >.claude.json
-         echo 'a new login' >.credentials.json",
+         echo '{\"accessToken\":\"a new login\"}' >.credentials.json",
     );
     let mut shell = Command::new("/bin/sh");
     let shell = shell.args(["-c", &command]).current_dir(&stage.fake.folder);
@@ -214,7 +216,7 @@ async fn the_login_command_works_and_meets_nothing_of_an_agent() {
     assert!(is_done(&stage.run(job()).await));
     assert_eq!(
         stage.note("seen"),
-        "a new login\n{\"oauthAccount\":{\"accountUuid\":\"pat\"}}\n"
+        "{\"accessToken\":\"a new login\"}\n{\"oauthAccount\":{\"accountUuid\":\"pat\"}}\n"
     );
     // There is only one copy of a login.
     assert_eq!(find(&stage.data, ".credentials.json"), [stage.login()]);

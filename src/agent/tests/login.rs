@@ -4,7 +4,6 @@ use std::io;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
 use super::super::home::{Folders, open, tidy};
-use super::super::leak::holds_login;
 use super::*;
 use crate::ai::Program;
 use crate::git::delete_folder;
@@ -68,7 +67,7 @@ async fn the_login_of_somebody_else_is_never_used() {
     if !has_sandbox() {
         return;
     }
-    for account in [OTHER, "no account", ""] {
+    for (case, account) in [OTHER, "no account", ""].into_iter().enumerate() {
         let stage = Stage::playing(&format!(
             "cd \"$CLAUDE_CONFIG_DIR\"; echo foreign >.credentials.json; printf '%s' '{account}' >.claude.json"
         ));
@@ -78,15 +77,15 @@ async fn the_login_of_somebody_else_is_never_used() {
         // Also not after somebody has tidied up.
         for _ in 0..2 {
             let end = stage.run(in_conversation(9)).await;
-            assert!(asks_for_login(&stage, &end), "{account}");
+            assert!(asks_for_login(&stage, &end), "case {case}");
         }
         assert!(!stage.fake.temp.join("started").exists());
 
         // The user logs in again.
         let folder = stage.data.join("agent-homes/claude/sign-in");
         write(&folder.join(".claude.json"), ACCOUNT);
-        write(&folder.join(".credentials.json"), "a new login");
-        assert!(is_done(&stage.run(in_conversation(9)).await), "{account}");
+        write(&folder.join(".credentials.json"), &a_login("a new login"));
+        assert!(is_done(&stage.run(in_conversation(9)).await), "case {case}");
     }
 }
 
@@ -116,10 +115,10 @@ async fn a_folder_in_the_place_of_the_login_gives_way_to_a_new_one() {
     write(&account.join("file"), "x");
     let folder = stage.data.join("agent-homes/claude/sign-in");
     write(&folder.join(".claude.json"), ACCOUNT);
-    write(&folder.join(".credentials.json"), "a new login");
+    write(&folder.join(".credentials.json"), &a_login("a new login"));
     assert!(is_done(&stage.run(job()).await));
     let login = fs::read_to_string(stage.login());
-    assert_eq!(login.expect("a login"), "a new login");
+    assert_eq!(login.expect("a login"), a_login("a new login"));
 }
 
 /// The program may not have written yet whose login it is.
@@ -130,7 +129,7 @@ async fn a_new_login_waits_for_its_account() {
     let new = stage
         .data
         .join("agent-homes/claude/sign-in/.credentials.json");
-    write(&new, "a new login");
+    write(&new, &a_login("a new login"));
     let end = stage.run(job()).await;
     assert!(asks_for_login(&stage, &end));
     assert!(new.exists());
@@ -236,7 +235,8 @@ fn a_login_is_found_in_texts_and_files() {
     write(&stage.login(), LOGIN);
     let folder = stage.fake.temp.join("result");
     let holds = |texts: &[&str], files: &[PathBuf]| {
-        holds_login(&stage.data, Program::Claude, texts, files).expect("can be read")
+        let found = stage.runner.holds_login(Program::Claude, texts, files);
+        found.expect("can be read")
     };
     write(
         &folder.join("plain"),
@@ -267,14 +267,74 @@ fn a_login_is_found_in_texts_and_files() {
     assert!(holds(&[&VALUE.replace("other", "newer")], &[]));
 }
 
+/// It puts something else in the place of the login, so that nobody finds the
+/// real one in its work.
+#[tokio::test]
+async fn an_agent_can_not_hide_the_login_that_it_had() {
+    if !has_sandbox() {
+        return;
+    }
+    let stage = Stage::playing(&format!(
+        "cd \"$CLAUDE_CONFIG_DIR\"; cat .credentials.json >\"$TMPDIR/result\"
+         printf '%s' '{}' >.credentials.json",
+        a_login("something else")
+    ));
+    write(&stage.login(), LOGIN);
+    assert!(is_done(&stage.run(job()).await));
+    let holds = |text: &str| {
+        let found = stage.runner.holds_login(Program::Claude, &[text], &[]);
+        found.expect("can be read")
+    };
+    assert!(holds(&stage.note("result")));
+    assert!(holds("something else") && !holds("nothing"));
+}
+
+/// Then nobody could find it in a result.
+#[tokio::test]
+async fn nobody_starts_with_a_login_that_can_not_be_read() {
+    let stage = Stage::playing("");
+    for login in ["not JSON", "{}"] {
+        write(&stage.login(), login);
+        assert!(asks_for_login(&stage, &stage.run(job()).await));
+    }
+}
+
+/// While it runs, nobody tidies up, so only the last look can notice it.
+#[tokio::test]
+async fn an_account_swapped_by_a_running_agent_is_noticed() {
+    if !has_sandbox() {
+        return;
+    }
+    let stage = Stage::playing(&format!(
+        "[ -e \"$TMPDIR/swapped\" ] && touch \"$TMPDIR/second\"
+         printf '%s' '{OTHER}' >\"$CLAUDE_CONFIG_DIR/.claude.json\"
+         touch \"$TMPDIR/swapped\"
+         until [ -e \"$TMPDIR/end\" ]; do sleep 0.02; done"
+    ));
+    let second = async {
+        wait_until(|| stage.fake.temp.join("swapped").exists()).await;
+        let end = stage.run_for(WORK, in_conversation(9));
+        let end = tokio::time::timeout(Duration::from_secs(10), end).await;
+        write(&stage.fake.temp.join("end"), "");
+        end
+    };
+    let (one, two) = tokio::join!(stage.run(job()), second);
+    assert!(is_done(&one));
+    assert!(two.is_ok_and(|two| asks_for_login(&stage, &two)));
+    assert!(!stage.fake.temp.join("second").exists());
+}
+
 /// Nobody may take silence for a no.
 #[test]
 fn what_can_not_be_searched_is_an_error() {
     let stage = Stage::new();
-    let search = |files: &[PathBuf]| holds_login(&stage.data, Program::Claude, &["x"], files);
+    let search = |files: &[PathBuf]| {
+        let runner = &stage.runner;
+        runner.holds_login(Program::Claude, &["x"], files)
+    };
     for login in ["not JSON", "{}", ""] {
         write(&stage.login(), login);
-        assert!(search(&[]).is_err(), "{login}");
+        assert!(search(&[]).is_err());
     }
     fs::remove_file(stage.login()).expect("remove");
     assert!(search(&[]).is_err());

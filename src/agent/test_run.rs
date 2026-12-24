@@ -69,7 +69,10 @@ impl Runner {
     ///
     /// The first line that fails ends it, and a pipe fails with any of its parts.
     /// So `cmd | head` can fail because `head` doesn't read everything. What the
-    /// command starts in the background and doesn't wait for has no say.
+    /// command starts in the background and doesn't wait for has no say. Neither has
+    /// what bash takes for a question: in `lint && test`, or after `!` or `if`, a
+    /// failure of `lint` ends nothing, and the next line decides. So each command
+    /// belongs on a line of its own.
     ///
     /// The command can reach the network, but no local sockets. So a database
     /// for tests has to listen on a TCP port.

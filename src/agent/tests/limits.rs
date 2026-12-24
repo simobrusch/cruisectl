@@ -2,6 +2,7 @@
 
 use std::time::Instant;
 
+use super::super::disks::Space;
 use super::super::follow::{Cut, Followed};
 use super::super::watch::Limit;
 use super::*;
@@ -84,7 +85,14 @@ async fn a_nearly_full_disk_ends_everything_at_once() {
         return;
     }
     let mut stage = Stage::new();
-    stage.runner.room = |_| Some((1000, 1_000_000));
+    stage.runner.room = |_| {
+        Some(Space {
+            free: 1000,
+            all: 1_000_000,
+            free_files: 1000,
+            files: 1000,
+        })
+    };
     // It would not end if somebody asked.
     let stubborn = "trap '' INT; echo half >made; while :; do sleep 0.05; done";
     stage.play_only(stubborn);
@@ -188,7 +196,10 @@ async fn only_a_missing_conversation_is_lost() {
     let words = format!(
         r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"{LOST}"}}]}}}}"#
     );
+    let fine =
+        format!(r#"{{"type":"result","subtype":"success","is_error":false,"result":"{LOST}"}}"#);
     for script in [
+        format!("echo '{fine}'; exit 1"),
         format!("echo '{words}'; exit 1"),
         format!("echo '{words}'; echo '{LOST}' >&2; exit 1"),
         format!("echo '{words}'; echo '{error}'; exit 1"),

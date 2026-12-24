@@ -8,7 +8,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use super::places::Places;
-use super::{AgentHome, filter, helper};
+use super::{AgentHome, filter, helper, lifeline};
 
 /// Where `bwrap` may be. A `PATH` could lead to another program.
 const BWRAP: [&str; 3] = ["/usr/bin/bwrap", "/bin/bwrap", "/usr/local/bin/bwrap"];
@@ -52,15 +52,16 @@ const SETTINGS: [&str; 27] = [
     "/etc/terminfo",
     "/etc/timezone",
 ];
-/// Opens the filter, which is the first argument, and closes what else is open:
+/// Opens the filter and the lifeline, which are the first arguments, and closes
+/// what else is open:
 /// `bwrap` hands on files that this process got from whoever started it. Only
 /// bash can close those with a number above 9.
-const WITH_FILTER: &str = r#"exec 3<"$1" || exit 1
-shift
+const WITH_FILTER: &str = r#"exec 3<"$1" 4<"$2" || exit 1
+shift 2
 for file in /proc/self/fd/*; do
     fd=${file##*/}
     case $fd in
-    [0-3]) ;;
+    [0-4]) ;;
     *) exec {fd}<&- ;;
     esac
 done
@@ -68,8 +69,26 @@ exec "$@""#;
 /// Runs inside. There, the limit only counts what is in the sandbox (since Linux
 /// 5.14; before, it counts all processes of the user). It fails if less is
 /// allowed already. The second is for the size of a single file, in kB.
+///
+/// Before anything starts, all has to end with the engine from now on. The first
+/// process sees to that just before it gets the filter, which we have already. If
+/// the engine lives after that, it can end whenever it wants. If it doesn't, its
+/// end of the lifeline is closed, and then there is something to read. Older
+/// systems (before Linux 5.9) don't show the filters, so nobody waits for that.
 const WITH_LIMIT: &str = r#"ulimit -u 4096 2>/dev/null
 ulimit -f 8388608 2>/dev/null
+filters() {
+    count=
+    while read -r name value; do
+        [ "$name" = Seccomp_filters: ] && count=$value
+    done <"/proc/$1/status"
+}
+filters self
+ours=$count
+until filters 1 && [ "$count" = "$ours" ]; do :; done
+{ : <&4; } 2>/dev/null || exit 1
+read -r -t 0 -u 4 && exit 1
+exec 4<&-
 exec "$@""#;
 
 /// How to start something in `bwrap`.
@@ -295,7 +314,8 @@ impl Sandbox {
         let unknown = "sockets and keyrings can't be closed on this kind of processor.";
         let filter = filter.ok_or(unknown)?;
         let mut all: Vec<OsString> = ["-c", WITH_FILTER, "bash"].map(Into::into).into();
-        all.extend([filter.into(), self.bwrap.clone().into()]);
+        let line = lifeline::path().map_err(|error| format!("{}.", error.kind()))?;
+        all.extend([filter.into(), line.into(), self.bwrap.clone().into()]);
         all.extend(self.arguments.iter().cloned());
         // Now that everything has its place. The devices still work.
         let last = ["--remount-ro", "/dev", "--remount-ro", "/", "--"];

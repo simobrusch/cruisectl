@@ -45,7 +45,7 @@ impl Stage {
             fake,
             data,
         };
-        write(&stage.login(), "the first login");
+        write(&stage.login(), &a_login("the first login"));
         for file in ["login/.claude.json", "account.json"] {
             let folder = stage.data.join("agent-homes/claude");
             write(&folder.join(file), ACCOUNT);
@@ -110,6 +110,11 @@ impl Stage {
         let folder = format!("TMPDIR={}", self.fake.temp.display());
         crate::pty::tests::fake::with_variable(&folder).len()
     }
+}
+
+/// The file of a login with this value.
+fn a_login(value: &str) -> String {
+    format!(r#"{{"accessToken":"{value}"}}"#)
 }
 
 /// Prints the lines of a run that worked.

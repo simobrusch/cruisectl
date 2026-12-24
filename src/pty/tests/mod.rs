@@ -8,6 +8,7 @@ mod engine_end;
 mod escapes;
 pub mod fake;
 mod home;
+mod killed_engine;
 mod outside;
 mod piped;
 mod quiet;

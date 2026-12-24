@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 use std::ffi::OsStr;
+use std::fmt;
 use std::io::{self, ErrorKind, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -21,24 +22,9 @@ const SHORTEST_NAMED: usize = 8;
 /// How much of a file is read at once, in bytes.
 const PIECE: usize = 1024 * 1024;
 
-/// Whether one of these texts or files holds a value of the login. Folders are
-/// searched with all that is in them, also the names. Ask before anything that
-/// an agent made is shown, committed or sent.
-///
-/// It is an error if something can't be read, also the login itself. Then nobody
-/// knows, so treat it like a yes. The answer says nothing else on purpose: don't
-/// tell where it was found together with the text there.
-///
-/// This is a net and no wall. It doesn't find a value that was split or encoded,
-/// nor one that the program has replaced by a renewed one since. It reads files,
-/// so it may not be called where others wait.
-pub fn holds_login(
-    data_dir: &Path,
-    program: Program,
-    texts: &[&str],
-    files: &[PathBuf],
-) -> io::Result<bool> {
-    let values = values(&Folders::new(data_dir, program))?;
+/// Whether one of these texts or files holds one of the values. Folders are
+/// searched with all that is in them, also the names.
+pub(super) fn holds(values: &Values, texts: &[&str], files: &[PathBuf]) -> io::Result<bool> {
     if texts.iter().any(|text| values.are_in(text.as_bytes())) {
         return Ok(true);
     }
@@ -66,10 +52,21 @@ pub fn holds_login(
     Ok(false)
 }
 
-/// It has no `Debug`, and nothing may write it down.
-struct Values(HashSet<Vec<u8>>);
+/// The confidential parts of logins. Nothing may write them down.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct Values(HashSet<Vec<u8>>);
+
+impl fmt::Debug for Values {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Values(..)")
+    }
+}
 
 impl Values {
+    pub fn and(self, others: Self) -> Self {
+        Self(self.0.into_iter().chain(others.0).collect())
+    }
+
     fn are_in(&self, text: &[u8]) -> bool {
         let is_in = |value: &Vec<u8>| text.windows(value.len()).any(|part| part == value);
         self.0.iter().any(is_in)
@@ -92,19 +89,28 @@ impl Values {
     }
 }
 
-/// Those of the login in use, and of a new one that waits to be taken over.
-fn values(folders: &Folders) -> io::Result<Values> {
-    let mut all = HashSet::new();
-    let login = plain::read(&folders.login.join(LOGIN))?;
-    collect(&serde_json::from_slice(&login)?, "", &mut all);
-    if all.is_empty() {
+/// Those of the login in use. It is an error if there are none.
+pub(super) fn in_use(data_dir: &Path, program: Program) -> io::Result<Values> {
+    let folders = Folders::new(data_dir, program);
+    let values = read(&folders.login)?;
+    if values.0.is_empty() {
         return Err(ErrorKind::InvalidData.into());
     }
-    match plain::read(&folders.sign_in.join(LOGIN)) {
-        Ok(new) => collect(&serde_json::from_slice(&new)?, "", &mut all),
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
+    Ok(values)
+}
+
+/// Those of a new login that waits to be taken over, if there is one.
+pub(super) fn waiting(data_dir: &Path, program: Program) -> io::Result<Values> {
+    match read(&Folders::new(data_dir, program).sign_in) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Values::default()),
+        result => result,
     }
+}
+
+fn read(folder: &Path) -> io::Result<Values> {
+    let mut all = HashSet::new();
+    let login = plain::read(&folder.join(LOGIN))?;
+    collect(&serde_json::from_slice(&login)?, "", &mut all);
     Ok(Values(all))
 }
 
