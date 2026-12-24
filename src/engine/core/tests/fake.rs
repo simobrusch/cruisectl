@@ -85,6 +85,21 @@ pub fn panicking() -> Reply {
 /// With the stories that were refused.
 pub type Answer = Option<Result<Vec<String>, PortError>>;
 
+/// A change that Jira got.
+#[derive(Clone, Debug)]
+pub struct Got {
+    pub call: Call,
+    pub sent_at: Instant,
+    pub answer: Answer,
+    pub answered_at: Option<Instant>,
+}
+
+impl Got {
+    pub fn text(&self) -> String {
+        describe(&self.call)
+    }
+}
+
 /// A story that should be last, but went behind `last` with others after it.
 #[derive(Clone, Debug)]
 pub struct Misplaced {
@@ -113,7 +128,7 @@ pub struct Fake {
     /// Stories that should be last, but went behind another one.
     misplaced: Mutex<Vec<Misplaced>>,
     /// Every change that Jira got, and its answer once it is on its way back.
-    got: Mutex<Vec<(String, Answer)>>,
+    got: Mutex<Vec<Got>>,
     changes: Mutex<Reply>,
     fetches: Mutex<Reply>,
     stories: Mutex<Reply>,
@@ -364,7 +379,7 @@ impl Fake {
     }
 
     /// The changes that Jira got, with its answers so far.
-    pub fn got(&self) -> Vec<(String, Answer)> {
+    pub fn got(&self) -> Vec<Got> {
         self.got.lock().expect("lock").clone()
     }
 
@@ -393,17 +408,22 @@ impl Fake {
         change: impl Future<Output = Result<T, PortError>>,
         refused: impl Fn(&T) -> Vec<String>,
     ) -> Result<T, PortError> {
-        let text = describe(&call);
-        self.note(text.clone());
-        self.sent.lock().expect("lock").push(call);
+        self.note(describe(&call));
+        self.sent.lock().expect("lock").push(call.clone());
         let at = {
             let mut got = self.got.lock().expect("lock");
-            got.push((text, None));
+            got.push(Got {
+                call,
+                sent_at: Instant::now(),
+                answer: None,
+                answered_at: None,
+            });
             got.len() - 1
         };
         let answer = change.await;
         let known = answer.as_ref().map(refused).map_err(Clone::clone);
-        self.got.lock().expect("lock")[at].1 = Some(known);
+        let got = &mut self.got.lock().expect("lock")[at];
+        (got.answer, got.answered_at) = (Some(known), Some(Instant::now()));
         answer
     }
 
