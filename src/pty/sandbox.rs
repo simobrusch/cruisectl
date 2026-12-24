@@ -71,21 +71,35 @@ exec "$@""#;
 /// allowed already. The second is for the size of a single file, in kB.
 ///
 /// Before anything starts, all has to end with the engine from now on. The first
-/// process sees to that just before it gets the filter, which we have already. If
-/// the engine lives after that, it can end whenever it wants. If it doesn't, its
-/// end of the lifeline is closed, and then there is something to read. Older
-/// systems (before Linux 5.9) don't show the filters, so nobody waits for that.
-const WITH_LIMIT: &str = r#"ulimit -u 4096 2>/dev/null
+/// process asks for that late, and then it gets the filter, which we have already.
+/// So as soon as it has as many filters, that is done. `bwrap` does it in this
+/// order in all versions since 0.8. If the engine still lives then, it can end
+/// whenever it wants. If not, its end of the lifeline is closed, and a read ends
+/// at once.
+///
+/// The wait is a read of the lifeline as well, so it takes no processor. It is over
+/// after some five seconds at the latest, and then nothing starts. Older systems
+/// (before Linux 5.9) don't show the filters, so nobody waits there.
+pub(super) const WITH_LIMIT: &str = r#"ulimit -u 4096 2>/dev/null
 ulimit -f 8388608 2>/dev/null
 filters() {
     count=
     while read -r name value; do
-        [ "$name" = Seccomp_filters: ] && count=$value
+        case $name in Seccomp_filters:) count=$value ;; esac
     done <"/proc/$1/status"
 }
 filters self
 ours=$count
-until filters 1 && [ "$count" = "$ours" ]; do :; done
+tries=0
+until filters 1; [ "$count" = "$ours" ]; do
+    if [ "$tries" -ge 500 ]; then
+        echo "the first process of the sandbox was not ready in time, so nothing was started" >&2
+        exit 1
+    fi
+    tries=$((tries + 1))
+    read -r -t 0.01 -u 4
+    [ "$?" -gt 128 ] || exit 1
+done
 { : <&4; } 2>/dev/null || exit 1
 read -r -t 0 -u 4 && exit 1
 exec 4<&-

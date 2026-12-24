@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 use rustix::process::{Pid, Signal, kill_process};
 use tokio::runtime::Builder;
 
+use super::super::sandbox::WITH_LIMIT;
 use super::super::*;
-use super::fake::{Fake, Other, has_sandbox, temp_dir, with_variable};
+use super::fake::{Fake, Other, has_sandbox, temp_dir, with_variable, write};
 
 /// What the played engine starts.
 const PART: &str = "PLAYED_PART";
@@ -151,4 +152,50 @@ fn an_agent_in_a_terminal_never_outlives_a_killed_engine() {
 #[test]
 fn a_question_never_outlives_a_killed_engine() {
     assert!(left_after("question").is_empty());
+}
+
+/// Runs the last steps before a start without a sandbox. This many filters are
+/// what the first process seems to have, and we seem to have two.
+fn last_steps(filters: &str, is_engine_there: bool) -> (String, Duration) {
+    let folder = temp_dir();
+    for (process, filters) in [("1", filters), ("self", "2")] {
+        let text = format!("Name:\tmade up\nSeccomp_filters:\t{filters}\n");
+        write(&folder.path().join(process).join("status"), &text);
+    }
+    let made_up = format!("{}/", folder.path().display());
+    let script = WITH_LIMIT.replace("/proc/", &made_up);
+    let mut bash = Command::new("/bin/bash");
+    bash.args([
+        "-c",
+        &format!("exec 4<&0\n{script}"),
+        "bash",
+        "echo",
+        "it runs",
+    ]);
+    let (line, engine) = std::io::pipe().expect("a pipe");
+    // Closed before the start, or bash could be quicker.
+    let engine = is_engine_there.then_some(engine);
+    let begun = Instant::now();
+    let output = bash.stdin(line).output().expect("should run");
+    drop(engine);
+    let said = [output.stdout, output.stderr].concat();
+    (String::from_utf8(said).expect("text"), begun.elapsed())
+}
+
+#[test]
+fn nothing_starts_before_all_is_tied_to_the_engine() {
+    let quick = Duration::from_secs(4);
+    let (said, took) = last_steps("2", true);
+    assert!(said == "it runs\n" && took < quick, "{said}");
+    for filters in ["1", "2"] {
+        let (said, took) = last_steps(filters, false);
+        assert!(said.is_empty() && took < quick, "{said}");
+    }
+    // It doesn't wait for ever, and it says why nothing starts.
+    let (said, took) = last_steps("1", true);
+    assert!(
+        said.contains("not ready in time") && !said.contains("it runs"),
+        "{said}"
+    );
+    assert!(took >= quick && took < Duration::from_secs(60));
 }
