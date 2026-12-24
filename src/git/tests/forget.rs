@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use super::finish::{ALL_OF_MAIN, agent_merges, in_conflict};
 use super::late::cut_off_without;
-use super::story::Story;
+use super::story::{Story, files_of, has_marks, names_of};
 use super::unchecked::{throw_away, works_again};
 use super::world::has_sandbox;
 use crate::git::{Commit, GitError, MainMerged, Refused};
@@ -39,7 +39,7 @@ async fn a_merge_that_the_user_threw_away_can_be_forgotten() {
         let open = story.still_open().await;
 
         assert_eq!((open.marks.len(), &open.tip), (0, &head));
-        assert_eq!(open.lacking, paths(&ALL_OF_MAIN));
+        assert_eq!(files_of(&open.lacking), paths(&ALL_OF_MAIN));
         let forgotten = story.forget(Some(&open)).await.expect("forget");
         assert!(forgotten.is_some());
         assert_eq!((story.head(), story.status()), (head, status));
@@ -51,17 +51,17 @@ async fn a_merge_that_the_user_threw_away_can_be_forgotten() {
 async fn it_asks_again_if_a_file_has_changed_since() {
     let (story, ours, _) = in_conflict().await;
     let open = story.still_open().await;
-    assert_eq!(open.marks, paths(&["total.rs"]));
-    assert_eq!(open.lacking, paths(&ALL_OF_MAIN));
+    assert_eq!(names_of(&open.marks), paths(&["total.rs"]));
+    assert_eq!(files_of(&open.lacking), paths(&ALL_OF_MAIN));
     let text = Refused::StillOpen(open.clone()).to_string();
     assert!(text.contains("marks of a conflict in total.rs."), "{text}");
     assert!(text.contains("in added.rs, deploy.key, kept.log and 3 more."));
-    story.write("total.rs", "both\n");
+    story.write("total.rs", "ours, theirs\n");
 
     let again = story.forget(Some(&open)).await;
 
     let now = story.still_open().await;
-    assert_eq!(now.marks, paths(&[]));
+    assert_eq!(names_of(&now.marks), paths(&[]));
     assert_eq!(
         again,
         Err(GitError::Refused(Refused::StillOpen(now.clone())))
@@ -69,7 +69,7 @@ async fn it_asks_again_if_a_file_has_changed_since() {
     let status = story.status();
     story.forget(Some(&now)).await.expect("forget");
     assert_eq!((story.head(), story.status()), (ours, status));
-    assert_eq!(story.read("total.rs").as_deref(), Some("both\n"));
+    assert_eq!(story.read("total.rs").as_deref(), Some("ours, theirs\n"));
     assert_eq!(story.read("added.rs").as_deref(), Some("added\n"));
 }
 
@@ -80,17 +80,16 @@ async fn marks_on_the_branch_are_named_and_still_not_pushed() {
     story.git(&["commit", "--quiet", "--all", "-m", "all"]);
     story.write("total.rs", "solved\n");
     let open = story.still_open().await;
-    assert_eq!(open.marks, paths(&["total.rs"]));
+    assert_eq!(names_of(&open.marks), paths(&["total.rs"]));
     assert_eq!(
-        open.lacking,
+        files_of(&open.lacking),
         paths(&["added.rs", "deploy.key", "kept.log", "total.rs"])
     );
     story.forget(Some(&open)).await.expect("forget");
 
     let pushed = story.world.push(&story.folder).await;
 
-    let marks = Refused::Markers(paths(&["total.rs"]));
-    assert_eq!(pushed, Err(GitError::Refused(marks)));
+    has_marks(pushed, &["total.rs"]);
 }
 
 #[tokio::test]
@@ -101,7 +100,7 @@ async fn a_merge_that_the_user_has_made_well_is_forgotten_at_once() {
     let words = ["merge", "--quiet", "--no-commit", main.as_str()];
     let merged = story.world.try_git(story.folder.path(), &words);
     assert!(!merged.status.success(), "it is in conflict");
-    story.write("total.rs", "both\n");
+    story.write("total.rs", "ours, theirs\n");
     story.git(&["commit", "--quiet", "--all", "-m", "by hand"]);
     let head = story.head();
 
@@ -181,7 +180,7 @@ async fn commits_of_the_agent_are_looked_at_too() {
     let open = story.still_open().await;
 
     assert_eq!((open.tip, story.head()), (theirs.clone(), theirs));
-    assert_eq!(open.marks, paths(&["total.rs"]));
+    assert_eq!(names_of(&open.marks), paths(&["total.rs"]));
 }
 
 /// Main came in without a conflict, but the program was stopped right before it

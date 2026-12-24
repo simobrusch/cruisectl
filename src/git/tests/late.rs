@@ -262,7 +262,7 @@ async fn nothing_is_put_aside_without_need() {
     conflict(story.merge(&ours, &main).await);
     story.undo().await.expect("undone");
     conflict(story.merge(&ours, &main).await);
-    story.write("a.txt", "both\r\n");
+    story.write("a.txt", "ours, main\r\n");
     story.finish(&ours, &main).await.expect("finish");
 
     let names = fs::read_dir(story.folder.path()).expect("folder");

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use super::keep::bytes_in;
 use super::merge::conflict;
 use super::put::right_before;
-use super::story::Story;
+use super::story::{Story, agreed_to};
 use crate::git::{Agreed, Commit, Doubt, Doubtful, GitError, Kept, MainMerged, Refused};
 
 const START: &str = "one\n2\n3\n4\nfive\n";
@@ -59,10 +59,11 @@ async fn a_conflict_can_begin_in_a_text_with_other_line_ends() {
         let merged = story.merge(&ours, &main).await;
 
         assert_eq!(conflict(merged), [PathBuf::from("a.txt")]);
-        story.write("a.txt", returns(START));
+        let both = START.replace("five", "5 or V");
+        story.write("a.txt", returns(&both));
         let finished = story.finish(&ours, &main).await.expect("finish");
         assert!(finished.commit.is_some());
-        assert_eq!(story.git(&["show", "HEAD:a.txt"]), START.trim_end());
+        assert_eq!(story.git(&["show", "HEAD:a.txt"]), both.trim_end());
     }
 }
 
@@ -81,10 +82,10 @@ async fn a_file_that_nobody_can_write_anew_says_what_helps() {
         asks,
         Err(GitError::Refused(Refused::Doubts(vec![doubt.clone()])))
     );
-    let folders = &story.world.folders;
-    let agreed = [doubt.path];
-    let committed = folders.commit_all(&story.folder, &story.start, "work", &agreed);
-    let ours = committed.await.expect("commit").commit.expect("a commit");
+    let committed = story
+        .commit_with(&story.start, &agreed_to(&[doubt.path]))
+        .await;
+    let ours = committed.expect("commit").commit.expect("a commit");
     let main = story
         .main_moves(&[("a.id", &old.replace("one", "1"))], &[])
         .await;
@@ -190,9 +191,8 @@ async fn a_file_with_a_late_zero_is_no_text() {
 
     let agreed = [doubt.path.clone()];
     assert_eq!(asks, Err(GitError::Refused(Refused::Doubts(vec![doubt]))));
-    let folders = &story.world.folders;
-    let committed = folders.commit_all(&story.folder, &story.start, "work", &agreed);
-    let ours = committed.await.expect("commit").commit.expect("a commit");
+    let committed = story.commit_with(&story.start, &agreed_to(&agreed)).await;
+    let ours = committed.expect("commit").commit.expect("a commit");
     let main = story.main_moves(&[("a.pdf", "main\n")], &[]).await;
     let merged = story.merge(&ours, &main).await;
     let why = Refused::NotAsSaved(agreed.to_vec());
@@ -320,10 +320,7 @@ async fn nothing_looks_changed_after_a_merge_that_keeps_ours() {
     conflict(story.merge(&ours, &main).await);
     story.write("a.txt", START.replace("five", "5"));
 
-    let folders = &story.world.folders;
-    let agreed = ["a.txt".into()];
-    let finished = folders.finish_merge(&story.folder, &ours, &main, &agreed);
-    finished.await.expect("finish");
+    story.finish_anyway(&ours, &main).await;
 
     assert_eq!(story.status(), "");
 }

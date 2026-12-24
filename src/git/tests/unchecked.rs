@@ -1,7 +1,7 @@
 //! A merge that nobody has looked at yet stays here.
 
 use super::finish::{agent_merges, in_conflict};
-use super::story::Story;
+use super::story::{Story, has_marks, is_dropped};
 use super::world::{BRANCH, has_sandbox};
 use crate::git::stops::run_until;
 use crate::git::{Commit, GitError, MainMerged, Refused};
@@ -44,10 +44,8 @@ async fn a_merge_with_marks_is_not_pushed() {
 
     is_not_pushed(&story).await;
 
-    let marks = Refused::Markers(vec!["total.rs".into()]);
-    let finished = story.finish(&ours, &main).await;
-    assert_eq!(finished, Err(GitError::Refused(marks)));
-    story.write("total.rs", "both\n");
+    has_marks(story.finish(&ours, &main).await, &["total.rs"]);
+    story.write("total.rs", "ours, theirs\n");
     story.finish(&ours, &main).await.expect("finish");
     story.world.push(&story.folder).await.expect("push");
 }
@@ -56,15 +54,13 @@ async fn a_merge_with_marks_is_not_pushed() {
 async fn a_merge_that_drops_what_main_changed_is_not_pushed() {
     let (start, _, _) = in_conflict().await;
     let old = start.git(&["show", &format!("{}:src/tax.rs", start.start)]) + "\n";
-    let Some((story, ours, main)) = merged_by_the_agent(&old, Some("both\n")).await else {
+    let Some((story, ours, main)) = merged_by_the_agent(&old, Some("ours, theirs\n")).await else {
         return;
     };
 
     is_not_pushed(&story).await;
 
-    let dropped = Refused::Dropped(vec!["src/tax.rs".into()]);
-    let finished = story.finish(&ours, &main).await;
-    assert_eq!(finished, Err(GitError::Refused(dropped)));
+    is_dropped(story.finish(&ours, &main).await, &["src/tax.rs"]);
 }
 
 #[tokio::test]
@@ -118,7 +114,7 @@ async fn an_undo_goes_back_to_a_commit_that_was_changed() {
 #[tokio::test]
 async fn a_solution_that_was_committed_without_a_merge_still_waits() {
     let (story, ours, main) = in_conflict().await;
-    story.write("total.rs", "both\n");
+    story.write("total.rs", "ours, theirs\n");
     story.git(&["add", "--all"]);
     story.git(&["commit", "--quiet", "-m", "solved"]);
     assert_eq!(story.status(), "");
@@ -140,14 +136,11 @@ async fn a_conflict_can_be_solved_as_it_was_before() {
     assert!(matches!(merged, Ok(MainMerged::Conflict { .. })));
     story.write("total.rs", "ours\n");
 
-    let asks = story.finish(&ours, &main).await;
+    is_dropped(story.finish(&ours, &main).await, &["total.rs"]);
 
-    let files = vec!["total.rs".into()];
-    let why = Refused::Dropped(files.clone());
-    assert_eq!(asks, Err(GitError::Refused(why)));
-    let folders = &story.world.folders;
-    let agreed = folders.finish_merge(&story.folder, &ours, &main, &files);
-    let commit = agreed.await.expect("finish").commit.expect("a commit");
+    let agreed = story.finish_anyway(&ours, &main).await;
+
+    let commit = agreed.commit.expect("a commit");
     assert_eq!(story.parents(&commit), [ours, main]);
 }
 

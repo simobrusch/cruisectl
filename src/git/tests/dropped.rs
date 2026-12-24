@@ -6,14 +6,9 @@ use std::path::PathBuf;
 
 use super::finish::{ALL_OF_MAIN, in_conflict};
 use super::merge::conflict;
-use super::story::Story;
+use super::story::{Story, is_dropped};
 use super::unchecked::throw_away;
-use crate::git::{Commit, GitError, Refused};
-
-fn dropped<T>(files: &[&str]) -> Result<T, GitError> {
-    let files = files.iter().map(PathBuf::from).collect();
-    Err(GitError::Refused(Refused::Dropped(files)))
-}
+use crate::git::Commit;
 
 fn lines(fourth: &str, late: &str) -> String {
     let lines = (1..=20).map(|line| match line {
@@ -46,7 +41,7 @@ async fn own_work_in_place_of_what_main_changed_asks() {
 
     let finished = story.finish(&ours, &main).await;
 
-    assert_eq!(finished, dropped(&ALL_OF_MAIN));
+    is_dropped(finished, &ALL_OF_MAIN);
     assert_eq!(story.head(), head);
 }
 
@@ -54,7 +49,7 @@ async fn own_work_in_place_of_what_main_changed_asks() {
 async fn a_solution_that_drops_another_change_of_the_file_asks() {
     let (story, ours, main) = with_two_changes().await;
     for lacks in [
-        lines("both", "15"),
+        lines("ours, main", "15"),
         lines("ours", "late"),
         lines("ours", "15"),
     ] {
@@ -62,18 +57,15 @@ async fn a_solution_that_drops_another_change_of_the_file_asks() {
 
         let finished = story.finish(&ours, &main).await;
 
-        assert_eq!(finished, dropped(&["a.rs"]), "{lacks}");
+        is_dropped(finished, &["a.rs"]);
         assert_eq!(story.head(), ours);
     }
-    let folders = &story.world.folders;
-    let agreed = ["a.rs".into()];
-    let agreed = folders.finish_merge(&story.folder, &ours, &main, &agreed);
-    agreed.await.expect("finish");
+    story.finish_anyway(&ours, &main).await;
 }
 
 #[tokio::test]
 async fn a_solution_with_all_of_main_asks_nothing() {
-    for solved in ["main", "both", "ours\nmain", "main\nours"] {
+    for solved in ["main", "ours, main", "ours\nmain", "main\nours"] {
         let (story, ours, main) = with_two_changes().await;
         // Work elsewhere in the file belongs to it.
         let text = lines(solved, "late").replace("20\n", "20\nmore\n");
@@ -88,7 +80,7 @@ async fn a_solution_with_all_of_main_asks_nothing() {
 /// The last line has no end, but the marks need lines of their own.
 #[tokio::test]
 async fn the_end_of_the_last_line_makes_no_difference() {
-    for solved in ["main", "both", "both\n"] {
+    for solved in ["main", "ours, main", "ours, main\n"] {
         let story = Story::new().await;
         story.write("total.rs", "ours");
         let ours = story.commit(&story.start).await;
@@ -111,7 +103,7 @@ async fn a_file_that_was_renamed_later_keeps_what_main_changed() {
     let files = [("total.rs", "main\n"), ("b.rs", &lines("4", "late"))];
     let main = story.main_moves(&files, &[]).await;
     conflict(story.merge(&ours, &main).await);
-    story.write("total.rs", "both\n");
+    story.write("total.rs", "ours, main\n");
     fs::rename(story.path("b.rs"), story.path("c.rs")).expect("rename");
 
     let finished = story.finish(&ours, &main).await;
@@ -132,10 +124,10 @@ async fn a_solution_that_is_no_program_any_more_asks() {
     set(story.world.path("repo/total.rs"), 0o755);
     let main = story.main_moves(&[("total.rs", "main\n")], &[]).await;
     conflict(story.merge(&ours, &main).await);
-    story.write("total.rs", "both\n");
+    story.write("total.rs", "ours, main\n");
     set(story.path("total.rs"), 0o644);
 
-    assert_eq!(story.finish(&ours, &main).await, dropped(&["total.rs"]));
+    is_dropped(story.finish(&ours, &main).await, &["total.rs"]);
 
     set(story.path("total.rs"), 0o755);
     story.finish(&ours, &main).await.expect("finish");

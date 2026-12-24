@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use super::error::GitError;
 use super::forget::StillOpen;
+use super::markers::MarkedFile;
+use super::missing::MissingChange;
 use super::repo::Commit;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -26,14 +28,16 @@ pub enum Refused {
     /// Hand in the paths to take these files all the same.
     #[error("Look at these before they are committed: {}.{}", listed(.0.iter().map(|doubt| doubt.path.as_path())), without_filter(.0))]
     Doubts(Vec<Doubt>),
-    #[error("There are still marks of a conflict in {}. Solve it first.", listed(.0.iter().map(PathBuf::as_path)))]
-    Markers(Vec<PathBuf>),
-    /// Hand in the paths if they are right as they are.
+    /// The user can say that these are examples, see [`MarkedFile::as_examples`].
+    #[error("There are still marks of a conflict in {}. Solve it first.", listed(.0.iter().map(|file| file.path.as_path())))]
+    Markers(Vec<MarkedFile>),
+    /// Hand it in if the files are right as they are. The lines are not in the
+    /// message, since they are text of the repo.
     #[error(
-        "The merge would drop what the main branch changed in {}. Check these files.",
-        listed(.0.iter().map(PathBuf::as_path))
+        "The merge may lack what the main branch changed in {}. Check the missing lines.",
+        listed(files_of(.0).into_iter())
     )]
-    Dropped(Vec<PathBuf>),
+    Dropped(Vec<MissingChange>),
     /// Files that Git doesn't know, or was told not to look at.
     #[error("These files are in the way: {}. Move them elsewhere first.", listed(.0.iter().map(PathBuf::as_path)))]
     InTheWay(Vec<PathBuf>),
@@ -131,6 +135,13 @@ fn listed<'a>(paths: impl ExactSizeIterator<Item = &'a Path>) -> String {
     names.join(", ") + &end
 }
 
+/// Each only once, in this order.
+fn files_of(changes: &[MissingChange]) -> Vec<&Path> {
+    let mut files: Vec<&Path> = changes.iter().map(|change| change.path.as_path()).collect();
+    files.dedup();
+    files
+}
+
 fn without_filter(doubts: &[Doubt]) -> String {
     let lost = Doubtful::Rescued { loses_filter: true };
     let files = doubts.iter().filter(|doubt| doubt.why == lost);
@@ -145,19 +156,24 @@ fn without_filter(doubts: &[Doubt]) -> String {
 }
 
 fn open_in(open: &StillOpen) -> String {
-    let marks = listed(open.marks.iter().map(PathBuf::as_path));
-    let lacking = listed(open.lacking.iter().map(PathBuf::as_path));
+    let mut marked: Vec<&Path> = open.marks.iter().map(|file| file.path.as_path()).collect();
+    marked.dedup();
+    let files = files_of(&open.lacking);
+    let (marks, lacking) = (
+        listed(marked.iter().copied()),
+        listed(files.iter().copied()),
+    );
     let sentences = [
         (
             format!(" There are marks of a conflict in {marks}."),
-            &open.marks,
+            &marked,
         ),
         (
             format!(
-                " The branch or the work folder lacks what main has changed in {lacking}. If an \
+                " The branch or the work folder may lack what main has changed in {lacking}. If an \
                  undo was cut off, undo it again."
             ),
-            &open.lacking,
+            &files,
         ),
     ];
     let sentences = sentences.into_iter().filter(|(_, files)| !files.is_empty());
@@ -173,7 +189,12 @@ mod tests {
         let names = ["a\u{1b}[31m\n", &"b".repeat(200), "c", "d", "e"];
         let big = Refused::FileTooBig("a\u{1b}[31m\n".into());
         assert!(big.to_string().starts_with("a[31m is bigger"), "{big}");
-        let refused = Refused::Markers(names.iter().map(PathBuf::from).collect());
+        let marked = |name: &&str| MarkedFile {
+            path: name.into(),
+            id: String::new(),
+            is_conflict: true,
+        };
+        let refused = Refused::Markers(names.iter().map(marked).collect());
         let long = "b".repeat(100);
         assert_eq!(
             refused.to_string(),

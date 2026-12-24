@@ -16,11 +16,12 @@
 //!
 //! For the automatic loop, we commit the files of a work folder ourselves (see
 //! `commit`) and merge main into its branch (see `merge`, `finish` and `forget`).
-//! Which
-//! files that are is always found out in the same way (see `tree`), and before
-//! anything is undone, it is kept under `refs/agent/kept` (see `undo`). Files are
-//! only written in one place (see `put`), and those that were replaced are only
-//! deleted if Git has them (see `aside`).
+//! After that, we compare the solution with what main has changed, and ask if
+//! something of it is missing (see `lacking`). Which files belong to a commit is
+//! always found out in the same way (see `tree`), and before anything is undone,
+//! it is kept under `refs/agent/kept` (see `undo`). Files are only written in one
+//! place (see `put`), and those that were replaced are only deleted if Git has
+//! them (see `aside`).
 //!
 //! What stays: whoever runs a program from a work folder, such as its tests,
 //! runs what the agent wrote. If someone uses Git inside a repo that an agent
@@ -43,11 +44,13 @@
 
 mod address;
 mod agent;
+mod agreed_files;
 mod aside;
 mod blobs;
 mod branch;
 mod call;
 mod came_back;
+mod changed_files;
 mod changes;
 mod commit;
 mod compare;
@@ -67,17 +70,21 @@ mod forget;
 mod forms;
 mod fresh;
 mod half_merge;
+mod hunks;
 mod import;
 mod inside;
 mod keep;
 mod lacking;
 mod layout;
+mod listing;
 mod lock;
 mod lost;
 mod markers;
 mod memory;
 mod merge;
+mod missing;
 mod nested;
+mod place;
 mod private;
 mod program;
 mod push;
@@ -93,9 +100,9 @@ mod run;
 mod scratch;
 mod seen;
 mod sent;
-mod sides;
 mod sign;
 mod sizes;
+mod solution;
 mod staged;
 mod stand_in;
 mod state;
@@ -106,6 +113,7 @@ mod store;
 mod submodules;
 mod swap;
 mod switch;
+mod text_lines;
 mod transfer;
 mod trash;
 mod tree;
@@ -120,6 +128,7 @@ mod tests;
 
 pub use address::Address;
 pub use agent::AgentGit;
+pub use agreed_files::AgreedFiles;
 pub use branch::{NameError, branch_name, check_branch};
 pub use commit::Committed;
 pub use compare::{FileKind, FilePair, FileSide, Text};
@@ -129,7 +138,9 @@ pub use forget::{ForgottenMerge, StillOpen};
 pub use half_merge::HalfMerge;
 pub use import::Imported;
 pub use lost::LostCommit;
+pub use markers::{ExampleMarks, MarkedFile};
 pub use merge::MainMerged;
+pub use missing::{Missing, MissingChange, MissingLines};
 pub use nested::{Guarded, NestedRepo};
 pub use program::Git;
 pub use push::DroppedBranch;

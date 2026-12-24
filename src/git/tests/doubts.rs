@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use super::finish::in_conflict;
-use super::story::{Story, key_file};
+use super::story::{Story, agreed_to, key_file};
 use super::world::has_sandbox;
 use crate::git::{Doubt, Doubtful, GitError, Refused};
 
@@ -84,10 +84,8 @@ async fn a_big_new_file_asks_first() {
     };
     assert_eq!(asks, refused(Refused::Doubts(vec![doubt])));
     assert_eq!(story.head(), story.start);
-    let folders = &story.world.folders;
-    let paths = [path];
-    let agreed = folders.commit_all(&story.folder, &story.start, "film", &paths);
-    let agreed = agreed.await.expect("commit");
+    let agreed = story.commit_with(&story.start, &agreed_to(&[path])).await;
+    let agreed = agreed.expect("commit");
     assert!(agreed.commit.is_some());
     assert!(story.files_in("HEAD").contains(&"film.bin".into()));
 }
@@ -123,9 +121,8 @@ async fn doubtful_files_in_commits_of_the_agent_ask_first() {
     ];
     assert_eq!(asks, refused(Refused::Doubts(doubts.clone())));
     let agreed: Vec<PathBuf> = doubts.into_iter().map(|doubt| doubt.path).collect();
-    let folders = &story.world.folders;
-    let taken = folders.commit_all(&story.folder, &story.start, "x", &agreed);
-    assert_eq!(taken.await.expect("commit").commit, Some(story.head()));
+    let taken = story.commit_with(&story.start, &agreed_to(&agreed)).await;
+    assert_eq!(taken.expect("commit").commit, Some(story.head()));
 }
 
 #[tokio::test]
@@ -178,9 +175,8 @@ async fn files_that_are_no_longer_ignored_ask_first() {
     assert_eq!(asks, asks_about(&doubts));
     assert_eq!(story.head(), story.start);
     let agreed = files.map(PathBuf::from);
-    let folders = &story.world.folders;
-    let taken = folders.commit_all(&story.folder, &story.start, "x", &agreed);
-    taken.await.expect("commit");
+    let taken = story.commit_with(&story.start, &agreed_to(&agreed)).await;
+    taken.expect("commit");
 }
 
 /// The agent commits the new rules and the file together.
@@ -211,7 +207,7 @@ async fn files_that_main_no_longer_ignores_ask_first() {
     let files = [("total.rs", "main\n"), (".gitignore", "target\n")];
     let main = story.main_moves(&files, &[]).await;
     story.merge(&ours, &main).await.expect("merge");
-    story.write("total.rs", "both\n");
+    story.write("total.rs", "ours, theirs\n");
 
     let asks = story.finish(&ours, &main).await;
 
@@ -228,7 +224,7 @@ async fn files_that_only_main_ignores_ask_first() {
     let files = [("total.rs", "main\n"), (".gitignore", rules)];
     let main = story.main_moves(&files, &[]).await;
     story.merge(&ours, &main).await.expect("merge");
-    story.write("total.rs", "both\n");
+    story.write("total.rs", "ours, theirs\n");
     story.write("run.data", "for the user\n");
     story.write(".gitignore", "target\n*.log\n*.tmp\n");
 
@@ -278,7 +274,7 @@ async fn a_file_that_git_would_change_asks_first() {
 #[tokio::test]
 async fn a_large_file_that_main_has_stops_nothing() {
     let (story, ours, main) = in_conflict().await;
-    story.write("total.rs", "both\n");
+    story.write("total.rs", "ours, theirs\n");
     let merged = story.finish(&ours, &main).await.expect("finish").commit;
     let file = fs::File::create(story.world.path("repo/film.bin")).expect("create");
     file.set_len(101 * 1024 * 1024).expect("size");
@@ -327,10 +323,8 @@ async fn a_file_that_is_named_as_a_rescued_one_asks_first() {
             }
         )))
     );
-    let folders = &story.world.folders;
-    let agreed = names.map(PathBuf::from);
-    let committed = folders.commit_all(&story.folder, &story.start, "all", &agreed);
-    let committed = committed.await.expect("commit");
+    let committed = story.commit_with(&story.start, &agreed_to(&names)).await;
+    let committed = committed.expect("commit");
     // Those that look like a key are in no commit at all.
     let keys = [".env.cruisectl-2.cruisectl-1", "deploy.key.cruisectl-1"];
     assert_eq!(committed.left_out, keys.map(PathBuf::from));
