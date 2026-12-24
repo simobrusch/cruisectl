@@ -163,6 +163,8 @@ impl Solution {
 /// are the same.
 fn needed<'a>(main: &Lines<'a>, ours: &Lines<'a>, parts: &[Part<'a>]) -> Counts<'a> {
     let (mut clean, mut in_hunks, mut new) = <(Counts<'_>, Counts<'_>, Counts<'_>)>::default();
+    // Without a mark, it is the text of one side only.
+    let parts = if has_conflict(parts) { parts } else { &[] };
     for part in parts {
         match part {
             Part::Clean(lines) => clean.add(lines.iter().map(|line| key(line))),
