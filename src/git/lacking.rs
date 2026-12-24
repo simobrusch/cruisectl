@@ -1,9 +1,13 @@
 //! Finds out which changes of main the solution of a merge lacks.
 //!
-//! There are two questions. The changes of main that were in no conflict have to
+//! There are three questions. The changes of main that were in no conflict have to
 //! be there as they are, so Git merges them into the solution once more, and
 //! whatever that adds is missing. For the conflicts, Git can't tell: there the
-//! lines are compared, see `solution` and `place`.
+//! lines are compared, see `solution` and `place`. And what main has deleted may not
+//! come back at another place, see `returned`.
+//!
+//! Only what is there exactly as main wrote it counts, so some questions are about
+//! nothing. That is on purpose: the other way round, a change would be lost.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
@@ -15,7 +19,7 @@ use super::differ::{Change, NOTHING, differ, line_for_index};
 use super::error::GitError;
 use super::files::on_disk;
 use super::half_merge::HalfMerge;
-use super::hunks::{has_conflict, parts, with_side};
+use super::hunks::{MARK, has_conflict, is_clear, longest_mark, parts, with_side};
 use super::listing::{Entry, Listing};
 use super::merge::merged_for_parts;
 use super::missing::MissingChange;
@@ -30,6 +34,9 @@ const READ: Most = Most {
     each: 16 * MB,
     together: 512 * MB,
 };
+/// Of all these files together. It takes much more memory to compare a line than to
+/// read it.
+const LINES: usize = 3_000_000;
 const WITH_NAMES: [&str; 2] = ["-M", "-l1000"];
 
 pub(super) type Entries = HashMap<PathBuf, Entry>;
@@ -40,6 +47,7 @@ pub(super) enum Content {
     Text(Vec<u8>),
     /// It has a zero in it.
     NoText,
+    /// Or all files together have too many lines.
     TooBig,
 }
 
@@ -59,7 +67,7 @@ pub(super) async fn lacking(
     half: &HalfMerge,
     now: &Tree,
 ) -> Result<Vec<MissingChange>, GitError> {
-    let (merged, conflicts) = merged_for_parts(own, &half.ours, &half.main).await?;
+    let (merged, conflicts, marks) = merged_clearly(own, &half.ours, &half.main).await?;
     let files = half.files.iter().cloned().chain(conflicts);
     let conflicts: BTreeSet<PathBuf> = files.collect();
     let lists = Lists {
@@ -68,9 +76,9 @@ pub(super) async fn lacking(
         merged: Listing::read(own, merged.as_str()).await?,
         now: Listing::read(own, now.as_str()).await?,
     };
-    let clean = lists.without_conflicts(own, &conflicts).await?;
+    let clean = lists.without_conflicts(own, &conflicts, marks).await?;
     let clean_tree = with_entries(own, &merged, &clean).await?;
-    let (all, again) = merged_again(own, &half.ours, now, &clean_tree).await?;
+    let (all, again, marks_again) = merged_again(own, &half.ours, now, &clean_tree).await?;
     let missing = differ(own, now.as_str(), all.as_str(), &[]).await?;
     let edits = differ(own, clean_tree.as_str(), now.as_str(), &WITH_NAMES).await?;
     let by_main = differ(own, half.ours.as_str(), clean_tree.as_str(), &WITH_NAMES);
@@ -90,12 +98,15 @@ pub(super) async fn lacking(
         clean: lists.merged.pick(&paths),
         conflicts,
         again: again.into_iter().collect(),
+        marks,
+        marks_again,
         missing,
         edits,
         by_main,
         since_base,
         texts: Texts::new(),
         all_ours: lists.ours,
+        all_main: lists.main,
     };
     for (path, entry) in clean {
         match entry {
@@ -114,7 +125,7 @@ async fn merged_again(
     ours: &Commit,
     now: &Tree,
     clean: &Tree,
-) -> Result<(Tree, Vec<PathBuf>), GitError> {
+) -> Result<(Tree, Vec<PathBuf>, usize), GitError> {
     let who = Author::program();
     let after = async |tree: &Tree| {
         let new = NewCommit {
@@ -124,7 +135,30 @@ async fn merged_again(
         };
         new.write(own, &who).await
     };
-    merged_for_parts(own, &after(now).await?, &after(clean).await?).await
+    merged_clearly(own, &after(now).await?, &after(clean).await?).await
+}
+
+/// Merges with marks that no text has by itself, and returns their length too.
+async fn merged_clearly(
+    own: &StandIn<'_>,
+    ours: &Commit,
+    main: &Commit,
+) -> Result<(Tree, Vec<PathBuf>, usize), GitError> {
+    let (tree, conflicts) = merged_for_parts(own, ours, main, MARK).await?;
+    let list = Listing::read(own, tree.as_str()).await?;
+    let entries = list.pick(&conflicts.iter().cloned().collect());
+    let files = entries.values().filter(|entry| entry.is_file());
+    let ids = files.map(|entry| entry.id.clone()).collect();
+    let texts = texts(own, ids).await?;
+    let texts = || texts.values().filter_map(Content::text);
+    if texts().all(|text| is_clear(text, MARK, ours.as_str())) {
+        return Ok((tree, conflicts, MARK));
+    }
+    // This has all signs of both sides and of the old text, and our own ones.
+    let longest = texts().map(longest_mark).max().unwrap_or(0);
+    let length = longest.max(MARK) + 1;
+    let (tree, conflicts) = merged_for_parts(own, ours, main, length).await?;
+    Ok((tree, conflicts, length))
 }
 
 /// What main has changed in the files that are in conflict, since the two parted.
@@ -157,6 +191,7 @@ impl Lists {
         &self,
         own: &StandIn<'_>,
         conflicts: &BTreeSet<PathBuf>,
+        marks: usize,
     ) -> Result<Vec<(PathBuf, Option<Entry>)>, GitError> {
         let paths = conflicts.iter().cloned().collect();
         let ours = self.ours.pick(&paths);
@@ -170,7 +205,7 @@ impl Lists {
         for path in conflicts {
             let (our, both) = (ours.get(path), merged.get(path));
             let text = both.and_then(|both| texts.get(&both.id)?.text());
-            let parts = text.map(parts).unwrap_or_default();
+            let parts = text.map(|text| parts(text, marks)).unwrap_or_default();
             let entry = if has_conflict(&parts) {
                 let mut text = with_side(&parts, |hunk| &hunk.ours).join(&b'\n');
                 let before = our.and_then(|our| texts.get(&our.id)?.text());
@@ -233,10 +268,35 @@ async fn with_entries(
 
 async fn texts(own: &StandIn<'_>, ids: BTreeSet<String>) -> Result<Texts, GitError> {
     let ids: Vec<String> = ids.into_iter().collect();
-    let read = read_blobs(own, ids.clone(), READ, |_, blob| match blob {
+    let mut left = LINES;
+    let read = read_blobs(own, ids.clone(), READ, move |_, blob| match blob {
         Blob::Whole(text) if text.contains(&0) => Content::NoText,
-        Blob::Whole(text) => Content::Text(text),
+        Blob::Whole(text) => within(&mut left, text),
         Blob::NotRead(_) => Content::TooBig,
     });
     Ok(ids.into_iter().zip(read.await?).collect())
+}
+
+/// `left` is how many lines all other files may still have.
+fn within(left: &mut usize, text: Vec<u8>) -> Content {
+    let lines = text.split(|byte| *byte == b'\n').count() - 1;
+    match left.checked_sub(lines) {
+        Some(rest) => {
+            *left = rest;
+            Content::Text(text)
+        }
+        None => Content::TooBig,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_files_together_have_a_limit_of_lines() {
+        let mut left = 3;
+        let mut read = |text: &str| within(&mut left, text.into()).text().is_some();
+        assert!(read("a\nb\n") && !read("a\nb\n") && read("a\n") && !read("a\n"));
+    }
 }

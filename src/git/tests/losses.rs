@@ -6,7 +6,7 @@ use std::os::unix::fs::PermissionsExt;
 
 use super::merge::conflict;
 use super::story::{Story, is_dropped};
-use crate::git::{Commit, Missing, MissingChange, MissingLines};
+use crate::git::{Commit, Missing, MissingChange, MissingLines, Spot};
 
 const START: &str = "use a;\n\nfn one() {\n    first();\n}\n\nfn two() {\n    second();\n}\n";
 
@@ -50,7 +50,10 @@ impl Merge {
 
 /// The lines of main that aren't there, and those that should be gone.
 fn told(change: &MissingChange) -> (Vec<&str>, Vec<&str>) {
-    let Missing::Lines { places, more: 0 } = &change.what else {
+    let Missing::Lines {
+        places, more: 0, ..
+    } = &change.what
+    else {
         panic!("{change:?}");
     };
     let all = |of: fn(&MissingLines) -> &Vec<String>| {
@@ -58,6 +61,13 @@ fn told(change: &MissingChange) -> (Vec<&str>, Vec<&str>) {
         lines.map(String::as_str).collect()
     };
     (all(|place| &place.added), all(|place| &place.removed))
+}
+
+/// Where the lines of main are now.
+fn moved_to(change: &MissingChange) -> Vec<(&str, usize)> {
+    let spots = change.moved_to.iter();
+    let spots = spots.map(|spot: &Spot| (spot.path.to_str().expect("name"), spot.line));
+    spots.collect()
 }
 
 const OUR_END: &str = "\nfn ours() {\n    let s = new();\n    check(s, 1);\n}\n";
@@ -160,12 +170,14 @@ async fn whole_files_that_are_dropped_are_found() {
     );
     assert_eq!(told(&missing[2]), (vec!["rate();"], vec![]));
     assert_eq!(missing[3].what, Missing::Content);
-    // Under another name, everything is there.
+    // Under another name, the question says where it is.
     story.write("image.png", "\0picture");
-    story.write("rates.rs", "rate();\n");
+    story.write("rates.rs", "// Rates\nrate();\n");
     story.write("new/empty.rs", "");
     fs::remove_file(story.path("c.rs")).expect("delete");
-    merge.is_fine().await;
+    let missing = merge.lacks(&["new/tax.rs", "pic.png"]).await;
+    assert_eq!(moved_to(&missing[0]), [("rates.rs", 2)]);
+    assert_eq!(moved_to(&missing[1]), [("image.png", 1)]);
 }
 
 /// The lines are there, but where they were before.
@@ -289,9 +301,11 @@ async fn a_change_of_a_file_that_we_deleted_is_found() {
 
     let (added, _) = told(&missing[0]);
     assert_eq!(added, ["    second(rate, tax);"]);
+    assert!(missing[0].moved_to.is_empty());
     // Our side has the text in another file, and now the change is there too.
     merge.story.write("new.rs", changed);
-    merge.is_fine().await;
+    let missing = merge.lacks(&["old.rs"]).await;
+    assert_eq!(moved_to(&missing[0]), [("new.rs", 8)]);
 }
 
 #[tokio::test]
@@ -302,9 +316,10 @@ async fn a_new_name_that_is_taken_back_is_found() {
     story.write("a.rs", with_end("ours\nmain\n"));
     fs::rename(story.path("names.rs"), story.path("b.rs")).expect("rename");
 
-    let missing = merge.lacks(&["b.rs"]).await;
+    let missing = merge.lacks(&["b.rs", "names.rs"]).await;
 
     assert_eq!(missing[0].what, Missing::Deletion);
+    assert_eq!(moved_to(&missing[1]), [("b.rs", 1)]);
 }
 
 #[tokio::test]
@@ -334,11 +349,14 @@ async fn a_line_of_two_files_has_to_be_in_both() {
 }
 
 #[tokio::test]
-async fn a_function_that_was_moved_on_is_not_missing() {
+async fn a_function_that_was_moved_on_is_named_with_its_new_place() {
     let merge = both_at_the_end().await;
     merge.story.write("a.rs", with_end(OUR_END));
     merge.story.write("tests/theirs.rs", MAIN_END);
-    merge.is_fine().await;
+
+    let missing = merge.lacks(&["a.rs"]).await;
+
+    assert_eq!(moved_to(&missing[0]), [("tests/theirs.rs", 2)]);
 }
 
 /// Both sides have changed the same line, and the solution has both changes.

@@ -234,7 +234,7 @@ async fn finish_with_stops(each: usize) {
     let mut ours = story.head();
     for after in (0..MOST).step_by(each) {
         let (since, main) = in_conflict(&story, &ours, after).await;
-        let text = format!("ours and main {after}\n");
+        let text = format!("ours {after}\nmain {after}\n");
         agent_works(&story, &text).await;
         story.write("a.rs", &text);
 

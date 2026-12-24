@@ -5,18 +5,21 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::differ::Change;
-use super::hunks::{Part, has_conflict, parts, with_side};
-use super::lacking::{Entries, Texts};
-use super::listing::Listing;
-use super::missing::{Found, Missing, MissingChange, limited, shown};
-use super::place::{Elsewhere, InFile};
+use super::hunks::{Part, parts};
+use super::lacking::{Content, Entries, Texts};
+use super::listing::{Entry, Listing};
+use super::missing::{Found, Missing, MissingChange, digest, limited, shown};
+use super::moved::MovedTo;
 use super::private::is_private;
-use super::text_lines::Counts;
+use super::text_lines::key;
 
 /// A real merge takes much less than a second.
 const PATIENCE: Duration = Duration::from_secs(20);
+/// So one slow file doesn't use up the time of the others.
+const FOR_ONE_FILE: Duration = Duration::from_secs(2);
 
 /// All that is known about a merge, without a question to Git.
+#[derive(Default)]
 pub(super) struct Solution {
     pub ours: Entries,
     pub main: Entries,
@@ -29,6 +32,9 @@ pub(super) struct Solution {
     /// What the solution lacks of `clean`, and files in which nobody can tell.
     pub missing: Vec<Change>,
     pub again: BTreeSet<PathBuf>,
+    /// How long the marks in `merged` are, and those in `missing`.
+    pub marks: usize,
+    pub marks_again: usize,
     /// From `clean` to the solution.
     pub edits: Vec<Change>,
     /// From ours to `clean`.
@@ -37,12 +43,14 @@ pub(super) struct Solution {
     pub since_base: Vec<Change>,
     pub texts: Texts,
     pub all_ours: Listing,
+    pub all_main: Listing,
 }
 
 /// What was found so far.
 pub(super) struct Report<'a> {
+    /// For the file that is looked at.
     pub until: Instant,
-    pub elsewhere: Elsewhere,
+    end: Instant,
     places: BTreeMap<&'a Path, Vec<Found<'a>>>,
     whole: BTreeMap<&'a Path, BTreeSet<Whole>>,
 }
@@ -52,11 +60,25 @@ pub(super) struct Report<'a> {
 pub(super) enum Whole {
     Deletion,
     Content,
+    TooLong,
     LineEnds,
     Kind,
 }
 
 impl<'a> Report<'a> {
+    fn new(end: Instant) -> Self {
+        Self {
+            until: end,
+            end,
+            places: BTreeMap::new(),
+            whole: BTreeMap::new(),
+        }
+    }
+
+    pub fn next_file(&mut self) {
+        self.until = self.end.min(Instant::now() + FOR_ONE_FILE);
+    }
+
     pub fn whole(&mut self, path: &'a Path, what: Whole) {
         self.whole.entry(path).or_default().insert(what);
     }
@@ -64,10 +86,17 @@ impl<'a> Report<'a> {
     /// Notes what a place lacks. `None` if it would take too long to find out.
     pub fn place(&mut self, path: &'a Path, found: Option<Found<'a>>) {
         match found {
-            None => self.whole(path, Whole::Content),
+            None => self.whole(path, Whole::TooLong),
             Some(found) if found.lacks.is_empty() => {}
             Some(found) => self.places.entry(path).or_default().push(found),
         }
+    }
+
+    /// The lines of a file that should be gone, as far as they are known.
+    pub fn removed(&self, path: &Path) -> HashSet<&'a [u8]> {
+        let places = self.places.get(path).into_iter().flatten();
+        let lines = places.flat_map(|place| &place.lacks.removed);
+        lines.map(|line| key(line)).collect()
     }
 }
 
@@ -84,24 +113,22 @@ impl Solution {
     }
 
     pub fn lacks(&self) -> Vec<MissingChange> {
-        let mut report = Report {
-            until: Instant::now() + PATIENCE,
-            elsewhere: self.elsewhere(),
-            places: BTreeMap::new(),
-            whole: BTreeMap::new(),
-        };
+        self.lacks_until(Instant::now() + PATIENCE)
+    }
+
+    fn lacks_until(&self, end: Instant) -> Vec<MissingChange> {
+        let mut report = Report::new(end);
         for path in &self.conflicts {
+            report.next_file();
             self.look_at_conflict(path, &mut report);
         }
         for change in &self.missing {
+            report.next_file();
             self.look_at_change(change, &mut report);
         }
         let known: HashSet<&Path> = self.missing.iter().map(|x| x.path.as_path()).collect();
-        for path in self
-            .again
-            .iter()
-            .filter(|path| !known.contains(path.as_path()))
-        {
+        let again = self.again.iter().map(PathBuf::as_path);
+        for path in again.filter(|path| !known.contains(path)) {
             match (self.now.get(path), self.clean.get(path)) {
                 (Some(_), None) if self.ours.contains_key(path) => {
                     report.whole(path, Whole::Deletion);
@@ -110,22 +137,8 @@ impl Solution {
                 _ => {}
             }
         }
+        self.look_at_returned(&mut report);
         self.told(&report)
-    }
-
-    /// Lines that the solution has moved to other files.
-    fn elsewhere(&self) -> Elsewhere {
-        let mut elsewhere = Elsewhere::default();
-        for edit in &self.edits {
-            let old = edit.old_path.as_ref().unwrap_or(&edit.path);
-            let count = |entries, path| self.text(entries, path).map(Counts::of_text);
-            let now = count(&self.now, &edit.path).unwrap_or_default();
-            let clean = count(&self.clean, old).unwrap_or_default();
-            let ours = count(&self.ours, old).unwrap_or_default();
-            let others = [&clean, &ours, &self.main_side(old)];
-            elsewhere.note(&edit.path, &now, &others);
-        }
-        elsewhere
     }
 
     /// `None` if it isn't there, or if it is no text.
@@ -138,31 +151,27 @@ impl Solution {
         self.texts.get(id)?.text()
     }
 
+    pub fn is_too_big(&self, entry: Option<&Entry>) -> bool {
+        let content = entry.and_then(|entry| self.texts.get(&entry.id));
+        matches!(content, Some(Content::TooBig))
+    }
+
     pub fn parts(&self, path: &Path) -> Vec<Part<'_>> {
-        self.text(&self.merged, path).map(parts).unwrap_or_default()
+        let text = self.text(&self.merged, path);
+        text.map(|text| parts(text, self.marks)).unwrap_or_default()
     }
 
-    /// How often each line is there if main is right in each conflict.
-    fn main_side(&self, path: &Path) -> Counts {
-        let parts = self.parts(path);
-        if has_conflict(&parts) {
-            return Counts::of(&with_side(&parts, |hunk| &hunk.main));
-        }
-        let is_whole = self.conflicts.contains(path) && self.main.contains_key(path);
-        let entries = if is_whole { &self.main } else { &self.clean };
-        self.text(entries, path)
-            .map(Counts::of_text)
-            .unwrap_or_default()
+    /// What main has done to a file in conflict.
+    pub fn by_main_since_base(&self, path: &Path) -> Option<&Change> {
+        self.since_base.iter().find(|change| change.path == path)
     }
 
-    /// `now` is the path of the file in the solution.
-    pub fn in_file(&self, path: &Path, now: &Path) -> InFile {
-        let count = |text: Option<&[u8]>| text.map(Counts::of_text).unwrap_or_default();
-        InFile {
-            path: now.to_path_buf(),
-            ours: count(self.text(&self.ours, self.before_main(path))),
-            main: self.main_side(path),
-            now: count(self.text(&self.now, now)),
+    /// As the file in conflict was before both sides changed it.
+    pub fn base_text(&self, path: &Path) -> Option<&[u8]> {
+        let change = self.by_main_since_base(path);
+        match change.filter(|change| change.was_there()) {
+            Some(change) => self.content(&change.old_id),
+            None => Some(b""),
         }
     }
 
@@ -177,56 +186,89 @@ impl Solution {
 
     /// The name that a file of the solution has in `clean`.
     pub fn before_edits<'a>(&'a self, path: &'a Path) -> &'a Path {
-        let edit = self.edits.iter().find(|edit| edit.path == path);
-        let old = edit.and_then(|edit| edit.old_path.as_deref());
-        old.unwrap_or(path)
+        old_name(&self.edits, path)
     }
 
     /// The name that a file of `clean` has on our side.
     pub fn before_main<'a>(&'a self, path: &'a Path) -> &'a Path {
-        let change = self.by_main.iter().find(|change| change.path == path);
-        let old = change.and_then(|change| change.old_path.as_deref());
-        old.unwrap_or(path)
+        old_name(&self.by_main, path)
     }
 
     fn told(&self, report: &Report<'_>) -> Vec<MissingChange> {
         let mut changes = Vec::new();
-        let paths: BTreeSet<&Path> = report
-            .places
-            .keys()
-            .chain(report.whole.keys())
-            .copied()
-            .collect();
+        let paths = report.places.keys().chain(report.whole.keys());
+        let paths: BTreeSet<&Path> = paths.copied().collect();
+        let mut moved = MovedTo::of(self, &report.places);
         for path in paths {
-            let id = self.now.get(path).map(|entry| entry.id.clone());
+            let found = report
+                .places
+                .get(path)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let moved_to = moved.take(self, path, found);
             let mut add = |what| {
                 changes.push(MissingChange {
                     path: path.to_path_buf(),
-                    id: id.clone(),
+                    id: self.now.get(path).map(|entry| entry.id.clone()),
+                    main: self.of_main(path).cloned(),
                     what,
+                    moved_to: moved_to.clone(),
                 });
             };
             let whole = report.whole.get(path).cloned().unwrap_or_default();
             if whole.contains(&Whole::Kind) {
                 add(Missing::Kind);
             }
+            let is_key = || self.is_key(path) || shows_key(found);
             if whole.contains(&Whole::Deletion) {
                 add(Missing::Deletion);
-            } else if whole.contains(&Whole::Content) || self.is_key(path) {
+            } else if whole.contains(&Whole::Content) || (!found.is_empty() && is_key()) {
                 add(Missing::Content);
-            } else if whole.contains(&Whole::LineEnds) {
+            } else if whole.contains(&Whole::TooLong) {
+                add(Missing::TooLong);
+            } else if whole.contains(&Whole::LineEnds) && found.is_empty() {
                 add(Missing::LineEnds);
-            } else if let Some(places) = report.places.get(path) {
-                add(shown(places.clone()));
+            } else if !found.is_empty() {
+                add(shown(found.to_vec(), digest(found)));
             }
         }
         limited(changes)
     }
 
-    /// Nobody should see the lines of a key.
-    fn is_key(&self, path: &Path) -> bool {
-        let all = [&self.now, &self.clean, &self.main, &self.ours];
-        let mut texts = all.iter().filter_map(|entries| self.text(entries, path));
-        is_private(path, b"") || texts.any(|text| is_private(path, text))
+    /// Main's file, whatever name it has in the solution. If main has it under yet
+    /// another name, the merged one stands for it.
+    fn of_main(&self, path: &Path) -> Option<&Entry> {
+        let names = [path, self.before_edits(path)];
+        let mut entries = names.iter().filter_map(|name| self.main.get(*name));
+        let main = entries.next();
+        main.or_else(|| names.iter().find_map(|name| self.merged.get(*name)))
+    }
+
+    /// Nobody should see the lines of a key, under whatever name it is there.
+    pub fn is_key(&self, path: &Path) -> bool {
+        let clean = self.before_edits(path);
+        let names = [path, clean, self.before_main(clean), self.before_main(path)];
+        let all = [&self.now, &self.clean, &self.main, &self.ours, &self.merged];
+        names.into_iter().any(|name| {
+            let texts = all.iter().filter_map(|entries| self.text(entries, name));
+            let mut texts = texts.chain(self.base_text(name));
+            is_private(name, b"") || texts.any(|text| is_private(name, text))
+        })
     }
 }
+
+fn old_name<'a>(changes: &'a [Change], path: &'a Path) -> &'a Path {
+    let change = changes.iter().find(|change| change.path == path);
+    let old = change.and_then(|change| change.old_path.as_deref());
+    old.unwrap_or(path)
+}
+
+fn shows_key(found: &[Found<'_>]) -> bool {
+    let lacks = found.iter().map(|place| &place.lacks);
+    let all = lacks.flat_map(|lacks| lacks.added.iter().chain(&lacks.removed));
+    let all: Vec<&[u8]> = all.copied().collect();
+    is_private(Path::new(""), &all.join(&b'\n'))
+}
+
+#[cfg(test)]
+mod tests;

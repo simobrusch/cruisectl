@@ -6,152 +6,177 @@ use std::time::Instant;
 
 use similar::{Algorithm, DiffOp, capture_diff_slices_deadline};
 
-use super::hunks::{Part, lines};
-
-/// How often each line is in a text, whatever the space in it looks like.
-#[derive(Clone, Debug, Default)]
-pub(super) struct Counts(HashMap<Vec<u8>, usize>);
-
-impl Counts {
-    pub fn of(lines: &[&[u8]]) -> Self {
-        let mut counts = HashMap::new();
-        for line in lines {
-            *counts.entry(plain(line)).or_default() += 1;
-        }
-        Self(counts)
-    }
-
-    pub fn of_text(text: &[u8]) -> Self {
-        Self::of(&lines(text))
-    }
-
-    pub fn get(&self, plain: &[u8]) -> usize {
-        self.0.get(plain).copied().unwrap_or(0)
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = (&Vec<u8>, usize)> {
-        self.0.iter().map(|(line, count)| (line, *count))
-    }
+/// What counts of a line. The space at its start can matter as much as a word,
+/// but that at its end doesn't.
+pub(super) fn key(line: &[u8]) -> &[u8] {
+    line.trim_ascii_end()
 }
 
-/// The line without the space around it, and with one space for more of them.
-pub(super) fn plain(line: &[u8]) -> Vec<u8> {
-    let words = line.split(u8::is_ascii_whitespace);
-    let words: Vec<&[u8]> = words.filter(|word| !word.is_empty()).collect();
-    words.join(&b' ')
+/// Brackets, commas and space say nothing about who wrote them.
+pub(super) fn is_quiet(line: &[u8]) -> bool {
+    let is_quiet = |byte: &u8| byte.is_ascii_whitespace() || b"()[]{},".contains(byte);
+    line.iter().all(is_quiet)
 }
 
-/// Names, numbers and all that isn't English. Not brackets and other signs.
-pub(super) fn words(line: &[u8]) -> impl Iterator<Item = &[u8]> {
+/// Where each name, number and sign is.
+pub(super) fn token_places(line: &[u8]) -> Vec<Range<usize>> {
     let is_word = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'_' || !byte.is_ascii();
-    let words = line.split(move |byte| !is_word(byte));
-    words.filter(|word| !word.is_empty())
-}
-
-/// The words, and signs that change what a line does, such as `!` and `..`.
-pub(super) fn tokens(line: &[u8]) -> Vec<&[u8]> {
-    let is_sign = |byte: &u8| b"+-*/%<>=!&|^~?.".contains(byte);
-    let signs = line.split(move |byte| !is_sign(byte));
-    words(line)
-        .chain(signs.filter(|sign| !sign.is_empty()))
+    let mut start = 0;
+    let parts = line.chunk_by(|one, other| is_word(one) && is_word(other));
+    let places = parts.map(|part| {
+        start += part.len();
+        start - part.len()..start
+    });
+    places
+        .filter(|place| !line[place.start].is_ascii_whitespace())
         .collect()
 }
 
-pub(super) fn has_words(line: &[u8]) -> bool {
-    words(line).next().is_some()
+pub(super) fn tokens(line: &[u8]) -> Vec<&[u8]> {
+    let places = token_places(line).into_iter();
+    places.map(|place| &line[place]).collect()
+}
+
+/// How often each one is there.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Counts<'a>(HashMap<&'a [u8], usize>);
+
+impl<'a> Counts<'a> {
+    pub fn of(all: impl IntoIterator<Item = &'a [u8]>) -> Self {
+        let mut counts = Self::default();
+        counts.add(all);
+        counts
+    }
+
+    /// Those of `lines` as they count.
+    pub fn of_lines(lines: &[&'a [u8]]) -> Self {
+        Self::of(lines.iter().map(|line| key(line)))
+    }
+
+    pub fn add(&mut self, all: impl IntoIterator<Item = &'a [u8]>) {
+        for one in all {
+            *self.0.entry(one).or_default() += 1;
+        }
+    }
+
+    pub fn get(&self, one: &[u8]) -> usize {
+        self.0.get(one).copied().unwrap_or(0)
+    }
+
+    /// One less from now on. Returns how many there were.
+    pub fn take(&mut self, one: &[u8]) -> usize {
+        let Some(count) = self.0.get_mut(one) else {
+            return 0;
+        };
+        let before = *count;
+        *count = before.saturating_sub(1);
+        before
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&'a [u8], usize)> {
+        self.0.iter().map(|(one, count)| (*one, *count))
+    }
 }
 
 /// Those lines of `new` that `old` doesn't have, or not so often.
 pub(super) fn more_in<'a>(new: &[&'a [u8]], old: &[&[u8]]) -> Vec<&'a [u8]> {
-    let mut left: HashMap<&[u8], usize> = HashMap::new();
-    for line in old {
-        *left.entry(line).or_default() += 1;
-    }
-    let is_more = |line: &&&[u8]| match left.get_mut(**line) {
-        Some(count) if *count > 0 => {
-            *count -= 1;
-            false
-        }
-        _ => true,
-    };
-    new.iter().filter(is_more).copied().collect()
+    let mut left = Counts::of_lines(old);
+    let new = new.iter().copied();
+    new.filter(|line| left.take(key(line)) == 0).collect()
 }
 
-/// Where two texts differ: the lines of the old one, and those of the new one in
-/// their place. `None` if it would take too long.
-pub(super) fn differences<T: Ord + std::hash::Hash>(
-    old: &[T],
-    new: &[T],
-    until: Instant,
-) -> Option<Vec<(Range<usize>, Range<usize>)>> {
-    let found = capture_diff_slices_deadline(Algorithm::Myers, old, new, Some(until));
+/// Which line or token of one text is which one of another text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Alignment {
+    /// For each old one, the place of the new one.
+    pub new: Vec<Option<usize>>,
+    /// For each new one, the place of the old one.
+    pub old: Vec<Option<usize>>,
+}
+
+/// Where two texts differ: the old ones, and the new ones in their place.
+pub(super) type Gap = (Range<usize>, Range<usize>);
+
+/// `None` if it would take too long.
+pub(super) fn aligned(old: &[&[u8]], new: &[&[u8]], until: Instant) -> Option<Alignment> {
+    let [in_old, in_new] = [old, new].map(|all| Counts::of(all.iter().copied()));
+    // One that only one text has can't be the same as any other, and without them
+    // the search is much faster.
+    let shared = |all: &[&[u8]], other: &Counts<'_>| {
+        let all = all.iter().enumerate();
+        let shared = all.filter(|(_, one)| other.get(one) > 0);
+        shared.map(|(at, _)| at).collect::<Vec<usize>>()
+    };
+    let (old_at, new_at) = (shared(old, &in_new), shared(new, &in_old));
+    let mut names: HashMap<&[u8], usize> = HashMap::new();
+    let mut name = |one| {
+        let next = names.len();
+        *names.entry(one).or_insert(next)
+    };
+    let old_names: Vec<usize> = old_at.iter().map(|at| name(old[*at])).collect();
+    let new_names: Vec<usize> = new_at.iter().map(|at| name(new[*at])).collect();
+    let found = capture_diff_slices_deadline(Algorithm::Myers, &old_names, &new_names, Some(until));
     // After that, it only tells that all is different.
     if Instant::now() >= until {
         return None;
     }
-    let mut gaps: Vec<(Range<usize>, Range<usize>)> = Vec::new();
-    for change in found {
-        if matches!(change, DiffOp::Equal { .. }) {
-            continue;
-        }
-        let (old, new) = (change.old_range(), change.new_range());
-        match gaps.last_mut() {
-            Some((before, after)) if before.end == old.start && after.end == new.start => {
-                before.end = old.end;
-                after.end = new.end;
+    let mut alignment = Alignment {
+        new: vec![None; old.len()],
+        old: vec![None; new.len()],
+    };
+    for same in found {
+        if matches!(same, DiffOp::Equal { .. }) {
+            for (one, other) in same.old_range().zip(same.new_range()) {
+                let (one, other) = (old_at[one], new_at[other]);
+                alignment.new[one] = Some(other);
+                alignment.old[other] = Some(one);
             }
-            _ => gaps.push((old, new)),
         }
     }
-    Some(gaps)
+    Some(alignment)
 }
 
-/// Where the solution of each conflict is in a text: all that is between the
-/// lines before and after it that are still there.
-pub(super) fn regions(
-    parts: &[Part<'_>],
-    now: &[&[u8]],
-    until: Instant,
-) -> Option<Vec<Range<usize>>> {
-    // `None` stands for a conflict, and is like no line.
-    let mut known = Vec::new();
-    for part in parts {
-        match part {
-            Part::Clean(lines) => known.extend(lines.iter().copied().map(Some)),
-            Part::Conflict(_) => known.push(None),
+impl Alignment {
+    pub fn gaps(&self) -> Vec<Gap> {
+        let mut gaps = Vec::new();
+        let (mut old, mut new) = (0, 0);
+        let same = self.new.iter().enumerate();
+        let same = same.filter_map(|(at, new)| Some((at, (*new)?)));
+        let end = (self.new.len(), self.old.len());
+        for (next_old, next_new) in same.chain([end]) {
+            if (old, new) != (next_old, next_new) {
+                gaps.push((old..next_old, new..next_new));
+            }
+            (old, new) = (next_old + 1, next_new + 1);
         }
+        gaps
     }
-    let now: Vec<Option<&[u8]>> = now.iter().copied().map(Some).collect();
-    let gaps = differences(&known, &now, until)?;
-    let conflicts = known.iter().enumerate().filter(|(_, line)| line.is_none());
-    let regions = conflicts.filter_map(|(at, _)| {
-        let gap = gaps.iter().find(|(old, _)| old.contains(&at));
-        gap.map(|(_, new)| new.clone())
-    });
-    Some(regions.collect())
 }
 
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
-    use super::super::hunks::{Hunk, lines};
+    use super::super::hunks::lines;
     use super::*;
 
     #[test]
-    fn space_makes_no_difference_but_words_do() {
-        let counts = Counts::of(&lines(b"  a  b\r\n\ta b\nab\n"));
-        assert_eq!((counts.get(b"a b"), counts.get(b"ab")), (2, 1));
-        let found: Vec<&[u8]> = words("fn a_1(é) }".as_bytes()).collect();
-        assert_eq!(found, [&b"fn"[..], b"a_1", "é".as_bytes()]);
-        assert!(!has_words(b"}); // --"));
-        assert_eq!(tokens(b"!a <= (b)"), [&b"a"[..], b"b", b"!", b"<="]);
-        assert_eq!(tokens(b"..a"), [&b"a"[..], b".."]);
+    fn space_counts_at_the_start_only() {
+        assert_eq!(key(b"\ta b \t\r"), b"\ta b");
+        assert!(is_quiet(b"  }, )\r") && is_quiet(b""));
+        assert!(!is_quiet(b"---") && !is_quiet(b"};"));
+    }
+
+    #[test]
+    fn each_sign_is_a_token() {
+        let found = tokens("# é_1 <=b(".as_bytes());
+        let expected = [&b"#"[..], "é_1".as_bytes(), b"<", b"=", b"b", b"("];
+        assert_eq!(found, expected);
     }
 
     #[test]
     fn a_line_counts_as_often_as_it_is_there() {
-        let more = more_in(&lines(b"a\nb\na\na"), &lines(b"a\nc"));
+        let more = more_in(&lines(b"a\nb\na\na"), &lines(b"a \r\nc"));
         assert_eq!(more, [&b"b"[..], b"a", b"a"]);
     }
 
@@ -159,17 +184,9 @@ mod tests {
     fn neighbors_that_differ_are_one_place() {
         let soon = Instant::now() + Duration::from_secs(60);
         let (old, new) = (lines(b"1\n2\n3\n4\n5"), lines(b"1\nx\ny\n4\n5\n6"));
-        let found = differences(&old, &new, soon);
-        assert_eq!(found, Some(vec![(1..3, 1..3), (5..5, 5..6)]));
-        assert_eq!(differences(&old, &new, Instant::now()), None);
-    }
-    #[test]
-    fn a_solution_is_between_the_lines_around_it() {
-        let soon = Instant::now() + Duration::from_secs(60);
-        let conflict = || Part::Conflict(Hunk::default());
-        let clean = |text| Part::Clean(lines(text));
-        let parts = [clean(b"1\n2"), conflict(), clean(b"3"), conflict()];
-        let found = regions(&parts, &lines(b"0\n1\n2\na\nb\n3"), soon);
-        assert_eq!(found, Some(vec![3..5, 6..6]));
+        let found = aligned(&old, &new, soon).expect("in time");
+        assert_eq!(found.gaps(), [(1..3, 1..3), (5..5, 5..6)]);
+        assert_eq!(found.old, [Some(0), None, None, Some(3), Some(4), None]);
+        assert_eq!(aligned(&old, &new, Instant::now()), None);
     }
 }

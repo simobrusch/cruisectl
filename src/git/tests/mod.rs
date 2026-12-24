@@ -2,6 +2,7 @@
 
 mod address;
 mod agent;
+mod agreed_losses;
 mod attacks;
 mod commit;
 mod compare;
@@ -11,6 +12,8 @@ mod doubts;
 mod dropped;
 mod engine_sandbox;
 mod entries;
+mod exact;
+mod exact_files;
 mod examples;
 mod finish;
 mod forget;

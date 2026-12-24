@@ -9,20 +9,23 @@ use super::differ::{LINK, SUBMODULE};
 use super::error::GitError;
 use super::stand_in::StandIn;
 
+/// A file as Git has it: its kind, such as `100755` for a program, and the ID of its
+/// content.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Entry {
+pub struct Entry {
     pub kind: String,
     pub id: String,
 }
 
 impl Entry {
     /// No link and no submodule.
-    pub fn is_file(&self) -> bool {
+    pub(super) fn is_file(&self) -> bool {
         ![LINK, SUBMODULE].contains(&self.kind.as_str())
     }
 }
 
 /// As Git gives it. There can be very many, and only a few of them are needed.
+#[derive(Default)]
 pub(super) struct Listing(Vec<u8>);
 
 impl Listing {

@@ -1,7 +1,8 @@
 //! Reads a text that Git has merged with both sides and the old lines of each
 //! conflict in it.
 
-/// So long that no text has such marks by itself.
+/// Hardly any text has such long marks by itself. For one that does, they are
+/// made longer.
 pub(super) const MARK: usize = 64;
 
 /// The lines of a text, without their ends.
@@ -39,11 +40,33 @@ pub(super) fn lines(text: &[u8]) -> Lines<'_> {
     text.split(|byte| *byte == b'\n').collect()
 }
 
-pub(super) fn parts(text: &[u8]) -> Vec<Part<'_>> {
+/// Whether each line that looks like a mark of this length is one. `ours` is the
+/// name that Git was given for our side, so no text has it by itself.
+pub(super) fn is_clear(text: &[u8], length: usize, ours: &str) -> bool {
+    let marks = lines(text)
+        .into_iter()
+        .filter(|line| mark(line, length).is_some());
+    let marks: Vec<&[u8]> = marks.collect();
+    let begin = [&b"<".repeat(length), &b" "[..], ours.as_bytes()].concat();
+    let conflicts = marks.iter().filter(|line| line.starts_with(&begin));
+    marks.len() == 4 * conflicts.count()
+}
+
+/// How many signs the longest line has that could be a mark.
+pub(super) fn longest_mark(text: &[u8]) -> usize {
+    let marks = lines(text).into_iter().filter_map(|line| {
+        let sign = line.first().filter(|sign| b"<|=>".contains(sign))?;
+        Some(line.iter().take_while(|byte| *byte == sign).count())
+    });
+    marks.max().unwrap_or(0)
+}
+
+/// `length` is that of the marks.
+pub(super) fn parts(text: &[u8], length: usize) -> Vec<Part<'_>> {
     let mut parts = Vec::new();
     let (mut clean, mut hunk, mut at) = (Vec::new(), Hunk::default(), At::Clean);
     for line in lines(text) {
-        at = match (at, mark(line)) {
+        at = match (at, mark(line, length)) {
             (At::Clean, Some(b'<')) => {
                 parts.push(Part::Clean(std::mem::take(&mut clean)));
                 At::Ours
@@ -87,10 +110,10 @@ pub(super) fn with_side<'a>(
 
 /// The sign that this mark is made of. After it comes a name, but not after the
 /// one in the middle.
-fn mark(line: &[u8]) -> Option<u8> {
+fn mark(line: &[u8], length: usize) -> Option<u8> {
     let sign = *line.first()?;
-    let length = line.iter().take_while(|byte| **byte == sign).count();
-    let rest = &line[length..];
+    let signs = line.iter().take_while(|byte| **byte == sign).count();
+    let rest = &line[signs..];
     let rest = rest.strip_suffix(b"\r").unwrap_or(rest);
     let is_named = rest.first() == Some(&b' ');
     let fits = match sign {
@@ -99,7 +122,7 @@ fn mark(line: &[u8]) -> Option<u8> {
         b'=' => rest.is_empty(),
         _ => false,
     };
-    (fits && length == MARK).then_some(sign)
+    (fits && signs == length).then_some(sign)
 }
 
 #[cfg(test)]
@@ -123,7 +146,7 @@ mod tests {
         ];
         let text = text.join("\n");
 
-        let parts = parts(text.as_bytes());
+        let parts = parts(text.as_bytes(), MARK);
 
         let nested = mark("|") + "|||| a virtual one";
         let hunk = Hunk {
@@ -140,6 +163,22 @@ mod tests {
         assert!(has_conflict(&parts));
         let all = with_side(&parts, |hunk| &hunk.main);
         assert_eq!(all, [&b"1\r"[..], b"======="]);
+    }
+
+    #[test]
+    fn a_text_can_have_long_marks_by_itself() {
+        let marks = ["< aa", "| cc", "=", "> bb"].map(|mark| {
+            let (sign, name) = mark.split_at(1);
+            sign.repeat(MARK) + name
+        });
+        let text = marks.join("\n");
+        assert!(is_clear(text.as_bytes(), MARK, "aa"));
+        assert!(!is_clear(text.as_bytes(), MARK, "ab"));
+        let title = format!("{text}\nTitle\n{}\n", "=".repeat(MARK));
+        assert!(!is_clear(title.as_bytes(), MARK, "aa"));
+        let text = format!("Title\n{}\n<<<< {}\n", "=".repeat(70), ">".repeat(90));
+        assert_eq!(longest_mark(text.as_bytes()), 70);
+        assert_eq!(longest_mark(b"\n"), 0);
     }
 
     #[test]

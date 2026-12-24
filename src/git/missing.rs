@@ -2,6 +2,10 @@
 
 use std::path::PathBuf;
 
+use sha2::{Digest, Sha256};
+
+use super::listing::Entry;
+use super::moved::Spot;
 use super::place::Lacks;
 use crate::clean::clean;
 
@@ -18,7 +22,13 @@ pub struct MissingChange {
     pub path: PathBuf,
     /// Git's ID of what is in the file now. `None` if the file isn't there.
     pub id: Option<String>,
+    /// Main's file, or that of the merge if main has no file of this name. So a yes
+    /// doesn't count for whatever main has there later.
+    pub main: Option<Entry>,
     pub what: Missing,
+    /// Where the solution has lines of main that aren't at their place. Whether they
+    /// do the same there, only a reader can tell.
+    pub moved_to: Vec<Spot>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,6 +38,8 @@ pub enum Missing {
         places: Vec<MissingLines>,
         /// How many lines are left out here.
         more: usize,
+        /// Stands for all lines, also those that aren't shown.
+        digest: String,
     },
     /// Main has deleted the file or given it another name, but it is still there.
     Deletion,
@@ -38,6 +50,8 @@ pub enum Missing {
     /// Main has changed it, but its lines can't be shown or compared: it is empty,
     /// no text, too big, a submodule, or it looks like a key.
     Content,
+    /// It took too long to compare the file, so it may lack nothing.
+    TooLong,
 }
 
 /// The lines are text of the repo, not ours: an agent or a stranger can have
@@ -50,7 +64,7 @@ pub struct MissingLines {
     pub was_in_conflict: bool,
     /// Lines of main that aren't there.
     pub added: Vec<String>,
-    /// Lines that main has deleted, but that are still there.
+    /// Lines that main has deleted, but that are still there, or our version of them.
     pub removed: Vec<String>,
 }
 
@@ -62,8 +76,26 @@ pub(super) struct Found<'a> {
     pub lacks: Lacks<'a>,
 }
 
+/// The same for the same lines at the same places.
+pub(super) fn digest(found: &[Found<'_>]) -> String {
+    let mut all = Sha256::new();
+    for place in found {
+        let kind = u8::from(place.was_in_conflict);
+        all.update(place.line.to_le_bytes());
+        for (side, lines) in [(0, &place.lacks.added), (2, &place.lacks.removed)] {
+            for line in lines {
+                all.update([side + kind]);
+                all.update(line.len().to_le_bytes());
+                all.update(line);
+            }
+        }
+    }
+    let bytes = all.finalize();
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// Cuts off what is too much for one file.
-pub(super) fn shown(mut found: Vec<Found<'_>>) -> Missing {
+pub(super) fn shown(mut found: Vec<Found<'_>>, digest: String) -> Missing {
     found.sort_by_key(|place| place.line);
     let mut left = MOST_IN_FILE;
     let mut more = 0;
@@ -81,14 +113,23 @@ pub(super) fn shown(mut found: Vec<Found<'_>>) -> Missing {
     });
     let mut places: Vec<MissingLines> = places.collect();
     places.retain(|place| !place.added.is_empty() || !place.removed.is_empty());
-    Missing::Lines { places, more }
+    Missing::Lines {
+        places,
+        more,
+        digest,
+    }
 }
 
 /// The same for all files together. Each file stays, if only with its name.
 pub(super) fn limited(changes: Vec<MissingChange>) -> Vec<MissingChange> {
     let mut left = MOST_TOGETHER;
     let limit = |change: MissingChange| {
-        let Missing::Lines { mut places, more } = change.what else {
+        let Missing::Lines {
+            mut places,
+            more,
+            digest,
+        } = change.what
+        else {
             return change;
         };
         let count = |places: &[MissingLines]| {
@@ -107,7 +148,11 @@ pub(super) fn limited(changes: Vec<MissingChange>) -> Vec<MissingChange> {
         places.retain(|place| !place.added.is_empty() || !place.removed.is_empty());
         let more = more + all - count(&places);
         MissingChange {
-            what: Missing::Lines { places, more },
+            what: Missing::Lines {
+                places,
+                more,
+                digest,
+            },
             ..change
         }
     };
@@ -145,9 +190,12 @@ mod tests {
         let long = "x".repeat(300);
         let text = format!("\tred\u{1b}[31m \u{202e}\r\n{long}");
 
-        let shown = shown(vec![found(3, text.as_bytes(), b"\xff")]);
+        let shown = shown(vec![found(3, text.as_bytes(), b"\xff")], String::new());
 
-        let Missing::Lines { places, more: 0 } = shown else {
+        let Missing::Lines {
+            places, more: 0, ..
+        } = shown
+        else {
             panic!("{shown:?}");
         };
         assert_eq!(places[0].added[0], " red[31m");
@@ -160,26 +208,46 @@ mod tests {
         let many = "a\n".repeat(15);
         let places = [found(9, many.as_bytes(), b""), found(2, b"b", b"c")];
 
-        let one = shown(places.to_vec());
+        let one = shown(places.to_vec(), String::new());
 
-        let Missing::Lines { places, more: 0 } = &one else {
+        let Missing::Lines {
+            places, more: 0, ..
+        } = &one
+        else {
             panic!("{one:?}");
         };
         assert_eq!((places[0].line, places[1].added.len()), (2, 15));
         let more = "a\n".repeat(33);
-        let more = shown(vec![found(1, more.as_bytes(), b"")]);
+        let more = shown(vec![found(1, more.as_bytes(), b"")], String::new());
         assert!(matches!(more, Missing::Lines { more: 13, .. }));
         let change = |what: &Missing| MissingChange {
             path: "a".into(),
             id: None,
+            main: None,
             what: what.clone(),
+            moved_to: Vec::new(),
         };
         let all = limited(vec![change(&more); 12]);
         let left = all.iter().filter_map(|change| match &change.what {
-            Missing::Lines { places, more } => Some((places.len(), *more)),
+            Missing::Lines { places, more, .. } => Some((places.len(), *more)),
             _ => None,
         });
         let left: Vec<(usize, usize)> = left.collect();
         assert_eq!(left[9..], [(1, 13), (0, 33), (0, 33)]);
+    }
+
+    #[test]
+    fn lines_that_are_not_shown_count_too() {
+        let of = |line, last: &str| {
+            let text = "a\n".repeat(40) + last;
+            digest(&[found(line, text.as_bytes(), b"")])
+        };
+        assert_eq!(of(1, "b"), of(1, "b"));
+        assert_ne!(of(1, "b"), of(1, "c"));
+        assert_ne!(of(1, "b"), of(2, "b"));
+        assert_ne!(
+            digest(&[found(1, b"a", b"")]),
+            digest(&[found(1, b"", b"a")])
+        );
     }
 }

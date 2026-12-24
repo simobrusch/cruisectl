@@ -74,7 +74,7 @@ async fn forget_a_cut_off_undo(by_agent: bool, each: usize) {
         }
         let start = story.head();
         let (ours, main) = in_conflict(&story, &start, 0).await;
-        story.write("a.rs", "ours and main 0\n");
+        story.write("a.rs", "ours 0\nmain 0\n");
         if by_agent {
             let agent = story.world.prepare(&story.folder).await;
             agent_merges(&story, &agent, &main);
@@ -99,7 +99,7 @@ async fn forget_a_cut_off_undo(by_agent: bool, each: usize) {
                     assert_eq!(text, "main 0", "taken back, {after}");
                     assert_eq!(
                         story.git(&["show", "HEAD:a.rs"]),
-                        "ours and main 0",
+                        "ours 0\nmain 0",
                         "{after}"
                     );
                 }

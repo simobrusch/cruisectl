@@ -16,7 +16,6 @@ use super::differ::differ;
 use super::error::GitError;
 use super::forms::{Same, changed_since};
 use super::half_merge::{HalfMerge, drop_note};
-use super::hunks::MARK;
 use super::keep::keep;
 use super::program::failure;
 use super::put::Put;
@@ -209,14 +208,15 @@ pub(super) async fn merged(
 }
 
 /// The same, for [`parts`](super::hunks::parts): each conflict has the old lines
-/// too, and marks that can't be a part of the text.
+/// too, and marks of this length.
 pub(super) async fn merged_for_parts(
     own: &StandIn<'_>,
     ours: &Commit,
     main: &Commit,
+    length: usize,
 ) -> Result<(Tree, Vec<PathBuf>), GitError> {
     let file = own.name("long-marks");
-    let line = format!("* conflict-marker-size={MARK}\n");
+    let line = format!("* conflict-marker-size={length}\n");
     fs::write(&file, line).map_err(|error| GitError::file(&file, &error))?;
     let attributes = format!("core.attributesFile={}", file.display());
     let settings = ["merge.conflictStyle=diff3", &attributes];
