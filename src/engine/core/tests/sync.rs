@@ -21,7 +21,7 @@ async fn a_sync_fills_the_snapshot() {
     assert_eq!(now.columns.len(), 4);
     assert_eq!(now.sprints.len(), 2);
     assert_eq!(now.prs.len(), 5);
-    assert_eq!(now.runs.len(), 6);
+    assert_eq!(now.runs.len(), 8);
     assert_eq!(now.sessions.len(), 3);
     assert!(now.synced_at.is_some());
     assert!(now.problems.is_empty());

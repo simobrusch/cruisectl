@@ -540,6 +540,13 @@ fn no_runs_are_only_claimed_after_an_answer() {
         &["No pipeline runs yet."],
     );
 
+    let without_repos = Snapshot {
+        repos: Vec::new(),
+        ..data.clone()
+    };
+    let ui = open(":pipelines", without_repos);
+    assert_shows(&ui, &["No pipeline runs yet."]);
+
     data.repos[0].synced_at = None;
     let ui = open(":pipelines", data.clone());
     assert_shows(&ui, &["Loading..."]);
