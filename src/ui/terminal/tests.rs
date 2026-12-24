@@ -312,7 +312,7 @@ fn an_event_keeps_the_time_when_it_was_read() {
         };
         let at = Timestamp::UNIX_EPOCH - jiff::SignedDuration::from_millis(early);
         handle(&mut app, Input::Terminal(event, at)).expect("no error");
-        assert_eq!(screen(&app).contains("Move left"), shows_help);
+        assert_eq!(screen(&app).contains("Card left"), shows_help);
     }
 }
 
@@ -327,7 +327,7 @@ fn a_click_reaches_the_app() {
         }
         _ => type_command(inputs, ":q"),
     });
-    assert!(frames[1].contains("Move left"), "{}", frames[1]);
+    assert!(frames[1].contains("Card left"), "{}", frames[1]);
 }
 
 #[test]
