@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 use super::{AgentEnd, StepJob};
 use crate::domain::work::WorkId;
 use crate::git::AgentGit;
-use crate::pty::{AgentHome, Limits};
+use crate::pty::{AgentHome, Limits, Network};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentPlace {
@@ -23,9 +23,14 @@ pub struct AgentPlace {
     /// An existing folder for this step. What an agent leaves there, the next
     /// one in it can read.
     pub temp: PathBuf,
+    /// What tests may reach: servers with packages, and a port of this computer. An
+    /// agent that may change files gets the servers as well, besides its service. It
+    /// comes from the settings of the user, never from the repo.
+    pub network: Network,
 }
 
 impl AgentPlace {
+    /// Nothing can be reached from there.
     pub fn new(git: &AgentGit, temp: PathBuf) -> Self {
         Self {
             folder: git.folder.clone(),
@@ -33,12 +38,18 @@ impl AgentPlace {
             covered: git.submodules.clone(),
             reads: git.reads.clone(),
             temp,
+            network: Network::default(),
         }
     }
 
     /// For the sandbox. Without `may_write`, only the temporary folder and the
     /// home can be changed.
-    pub(super) fn limits(&self, home: Option<AgentHome>, may_write: bool) -> Limits {
+    pub(super) fn limits(
+        &self,
+        home: Option<AgentHome>,
+        may_write: bool,
+        network: Network,
+    ) -> Limits {
         Limits::Agent {
             folder: self.folder.clone(),
             git: self.git.clone(),
@@ -47,6 +58,7 @@ impl AgentPlace {
             reads: self.reads.clone(),
             home: home.map(Box::new),
             temp: self.temp.clone(),
+            network,
         }
     }
 }

@@ -291,7 +291,7 @@ fn last_steps(
     let (go, gives) = pipe().expect("a pipe");
     let (ready, says) = pipe().expect("a pipe");
     let mut bash = Command::new("/bin/bash");
-    bash.args(["-c", &script, "bash", "echo", "it runs"]);
+    bash.args(["-c", &script, "bash", "0", "echo", "it runs"]);
     bash.stdin(go).stdout(says).stderr(Stdio::piped());
     let begun = Instant::now();
     let child = bash.spawn().expect("should run");

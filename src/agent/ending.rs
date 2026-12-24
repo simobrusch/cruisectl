@@ -45,10 +45,13 @@ pub struct AgentEnd {
     /// The program doesn't know the conversation that it should go on with, and
     /// its file is gone. It has to be begun anew, under the same ID.
     pub is_conversation_lost: bool,
-    /// The variables that the agent didn't get, because they hold a login.
-    /// Without the address of a proxy it may not reach its service, so show
-    /// their names.
+    /// The names of the user's own proxies, which the agent doesn't use. Without
+    /// them it may not reach its service, so show this.
     pub left_out: Vec<String>,
+    /// What it wanted to reach and wasn't allowed to, or couldn't, as short sentences
+    /// without a full stop. Show them, since they can explain a failure. The agent can
+    /// ask for any name.
+    pub blocked: Vec<String>,
     /// Nothing limited the memory of the step, because systemd can't do it here.
     /// Show that.
     pub is_memory_open: bool,
@@ -103,6 +106,7 @@ impl AgentEnd {
             is_total_saved: false,
             is_conversation_lost: false,
             left_out: Vec::new(),
+            blocked: Vec::new(),
             is_memory_open: false,
         }
     }
@@ -252,6 +256,7 @@ mod tests {
                 is_total_saved: false,
                 is_conversation_lost: false,
                 left_out: Vec::new(),
+                blocked: Vec::new(),
                 is_memory_open: false,
             };
             let text = format!("{end:?}");

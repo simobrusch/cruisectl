@@ -3,6 +3,7 @@
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 use pty_process::Command;
@@ -13,11 +14,12 @@ use tokio::runtime::Handle;
 
 use super::child::Running;
 use super::crew::{Crew, Send};
-use super::environment::{CAREFUL_GIT, Variables, get, keep_path_out_of, passed, with_login};
-use super::go_ahead::GoAhead;
+use super::environment::{CAREFUL_GIT, Variables, get, keep_path_out_of, passed, proxies};
+use super::go_ahead::{GoAhead, NO_LOGIN};
 use super::helper::id_of;
 use super::leftovers::{self, VARIABLE};
 use super::memory::Group;
+use super::network::{Internet, Network, Open, Outside, WayOut};
 use super::places::{Places, Wanted};
 use super::program::{check_interpreter, find};
 use super::sandbox::{self, Access as Change, MOST_TIME, Sandbox};
@@ -36,6 +38,8 @@ pub(super) struct Plan {
     pub mark: Option<OsString>,
     /// Without it, nothing in the sandbox starts.
     pub go_ahead: Option<GoAhead>,
+    /// Keeps the way out open, if there is one.
+    pub open: Option<Open>,
 }
 
 /// `bwrap` is its path, if there is one.
@@ -56,11 +60,11 @@ pub(super) fn start_sending(
         Limits::CleanUpOnly { .. } => (false, None),
     };
     let left_out = if is_agent {
-        with_login(&launch.env)
+        proxies(&launch.env)
     } else {
         Vec::new()
     };
-    let plan = plan(launch, bwrap, &left_out, true)?;
+    let plan = plan(launch, bwrap, &left_out, true, Arc::new(Internet))?;
     // For a moment, our side of the terminal has no mark against being
     // inherited: the library sets it after opening, and takes over a handle of
     // our own only in unsafe code. On this thread no other program starts
@@ -79,6 +83,7 @@ pub(super) fn plan(
     bwrap: Option<&Path>,
     left_out: &[String],
     has_terminal: bool,
+    outside: Arc<dyn Outside>,
 ) -> Result<Plan, StartError> {
     let Launch {
         program,
@@ -112,6 +117,10 @@ pub(super) fn plan(
         keep_path_out_of(&written, &mut variables);
     }
     let program = find(&program, get(&variables, "PATH"), &folder)?;
+    let network = match &limits {
+        Limits::Agent { network, .. } => network.clone(),
+        Limits::CleanUpOnly { .. } => Network::default(),
+    };
     let sandbox = match limits {
         Limits::CleanUpOnly { in_work_folder } => {
             let careful = CAREFUL_GIT.iter().filter(|_| in_work_folder);
@@ -134,9 +143,13 @@ pub(super) fn plan(
         variables,
         mark: None,
         go_ahead: None,
+        open: None,
     };
     match sandbox {
-        Some(sandbox) => plan.enter(sandbox, Instant::now() + MOST_TIME)?,
+        Some(sandbox) => {
+            let way = WayOut::new(network, outside, has_terminal)?;
+            plan.enter(sandbox, way, Instant::now() + MOST_TIME)?;
+        }
         None => plan.check(&|_| true, false)?,
     }
     Ok(plan)
@@ -156,6 +169,7 @@ fn for_agent(
         reads,
         home: agent_home,
         temp,
+        network,
     } = limits
     else {
         return Err(StartError::Unsafe("there are none.".into()));
@@ -185,10 +199,10 @@ fn for_agent(
     let temp = places.temp.as_deref().and_then(Path::to_str);
     variables.push(("TMPDIR".into(), temp.unwrap_or("/tmp").into()));
     // The user may have set the same ones, for their own programs.
-    let ours = agent_home.iter().flat_map(|home| &home.variables);
-    for (name, value) in ours {
-        variables.retain(|(other, _)| other != name);
-        variables.push((name.clone(), value.clone()));
+    let ours = agent_home.iter().flat_map(|home| home.variables.clone());
+    for (name, value) in ours.chain(network.variables()) {
+        variables.retain(|(other, _)| *other != name);
+        variables.push((name, value));
     }
     let access = if *may_write {
         Change::Write
@@ -210,11 +224,22 @@ impl Plan {
     }
 
     /// Puts the sandbox around the program, and tries it out until the deadline.
-    pub fn enter(&mut self, mut sandbox: Sandbox, deadline: Instant) -> Result<(), StartError> {
+    pub fn enter(
+        &mut self,
+        mut sandbox: Sandbox,
+        way: Option<(WayOut, Open)>,
+        deadline: Instant,
+    ) -> Result<(), StartError> {
         self.program = sandbox.show_program(&self.program);
         self.check(&|file| sandbox.sees(file), true)?;
         sandbox.try_out(deadline).map_err(StartError::NoSandbox)?;
-        let go_ahead = GoAhead::new()?;
+        let (way_out, open) = way.unzip();
+        if way_out.is_some() {
+            let (name, value) = NO_LOGIN;
+            self.variables.push((name.into(), value.into()));
+        }
+        self.open = open;
+        let go_ahead = GoAhead::new(way_out)?;
         let (file, mut arguments) = sandbox.command(&go_ahead).map_err(StartError::NoSandbox)?;
         self.go_ahead = Some(go_ahead);
         arguments.push(self.program.clone().into());
@@ -241,7 +266,7 @@ impl Plan {
 
 /// Needs a runtime, and a thread that lives as long as the program.
 fn open(
-    plan: Plan,
+    mut plan: Plan,
     size: Size,
     left_out: Vec<String>,
     send: Send,
@@ -254,13 +279,17 @@ fn open(
         size.columns.max(1),
     ))
     .map_err(plain)?;
-    let command = Command::new(plan.program)
+    let mut command = Command::new(plan.program)
         .args(plan.arguments)
         .current_dir(plan.folder)
         .env_clear()
         .envs(plan.variables)
         // A shell is not killed but hung up, see `Session`.
         .kill_on_drop(plan.mark.is_some());
+    let way_out = plan.go_ahead.as_mut().and_then(|all| all.way_out.as_mut());
+    if let Some(way_out) = way_out {
+        command = command.stdin(way_out.socket()?);
+    }
     let child: Child = command.spawn(pts).map_err(plain)?;
     let id = id_of(child.id().unwrap_or_default())?;
     if let Some(go_ahead) = plan.go_ahead {
@@ -271,8 +300,9 @@ fn open(
         Some(mark) => Crew::in_sandbox(id, mark),
         None => Crew::in_terminal(id, name.into(), send),
     };
-    let session = Session::new(child, crew)?.keep(home);
-    Running::new(pty, session, is_shell, left_out)
+    let refusals = plan.open.as_ref().map(Open::refusals).unwrap_or_default();
+    let session = Session::new(child, crew)?.keep(home, plan.open);
+    Running::new(pty, session, is_shell, left_out, refusals)
 }
 
 fn plain(error: pty_process::Error) -> io::Error {

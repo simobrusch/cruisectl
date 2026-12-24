@@ -24,13 +24,13 @@ use super::words::Words;
 use super::{AgentEnd, AgentPlace, Rights, Sign, StepJob, StepRunner};
 use crate::ai;
 use crate::domain::work::{LimitKind, StepEnd, WorkId};
-use crate::pty::{Launch, Limits, Piped, Size, StartError, start_piped};
+use crate::pty::{Launch, Limits, Network, Piped, Size, StartError, start_piped};
 
 /// What Claude Code takes on its standard input, in bytes.
 const MOST_INPUT: usize = 10_000_000;
 
 /// Starts a program, or says why not.
-type Start = fn(Launch, Vec<u8>) -> Result<Piped, StartError>;
+type Start = Arc<dyn Fn(Launch, Vec<u8>) -> Result<Piped, StartError> + Send + Sync>;
 
 /// Runs agents, and the tests of a repo. There is no way to do it without the
 /// sandbox. At most one step of a conversation may run at a time.
@@ -65,7 +65,7 @@ impl Runner {
             data_dir: data_dir.into(),
             seen: Arc::default(),
             env,
-            start: start_piped,
+            start: Arc::new(start_piped),
             room,
         }
     }
@@ -125,7 +125,7 @@ impl Runner {
         &self,
         prepare: impl FnOnce() -> Result<(Launch, Vec<u8>), Refusal> + Send + 'static,
     ) -> Result<Piped, Refusal> {
-        let start = self.start;
+        let start = Arc::clone(&self.start);
         let starting = spawn_blocking(move || {
             let (launch, input) = prepare()?;
             start(launch, input).map_err(Refusal::Start)
@@ -175,6 +175,7 @@ impl Runner {
             arguments,
             environment,
             input,
+            hosts,
         } = program.command(job, &home.folder);
         if input.len() > MOST_INPUT {
             return Err(Refusal::TooLarge);
@@ -187,7 +188,16 @@ impl Runner {
             home.variables.push((name.into(), value));
         }
         let args = arguments.into_iter().map(OsString::from).collect();
-        let limits = place.limits(Some(home), job.rights == Rights::Write);
+        let may_write = job.rights == Rights::Write;
+        let mut hosts: Vec<_> = hosts.iter().copied().map(String::from).collect();
+        if may_write {
+            hosts.extend_from_slice(&place.network.hosts);
+        }
+        let network = Network {
+            hosts,
+            local_port: None,
+        };
+        let limits = place.limits(Some(home), may_write, network);
         let launch = self.launch(program, args, place, limits);
         self.start(move || Ok((launch, input.into_bytes()))).await
     }
@@ -260,6 +270,7 @@ impl StepRunner for Runner {
         let end = AgentEnd {
             end: self.how(end.end, &followed, is_strange, &job),
             left_out: piped.left_out().to_vec(),
+            blocked: piped.blocked(),
             is_memory_open: !piped.has_memory_limit(),
             ..end
         };

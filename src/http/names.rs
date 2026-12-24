@@ -15,17 +15,21 @@ impl Resolve for Names {
     fn resolve(&self, name: Name) -> Resolving {
         let lookup = self.0;
         Box::pin(async move {
-            let (answer, found) = oneshot::channel();
-            // The system can take long and can't be interrupted. The end of a
-            // runtime waits for its own blocking threads, but not for this one.
-            thread::Builder::new().spawn(move || {
-                // Nobody listens any more if the request was given up.
-                let _ = answer.send(lookup(name.as_str()));
-            })?;
-            let found = found.await??;
+            let found = look_up(lookup, name.as_str().into()).await?;
             Ok(Box::new(found.into_iter()) as Addrs)
         })
     }
+}
+
+pub(crate) async fn look_up(lookup: Lookup, name: String) -> io::Result<Vec<SocketAddr>> {
+    let (answer, found) = oneshot::channel();
+    // The system can take long and can't be interrupted. The end of a runtime waits
+    // for its own blocking threads, but not for this one.
+    thread::Builder::new().spawn(move || {
+        // Nobody listens any more if the request was given up.
+        let _ = answer.send(lookup(&name));
+    })?;
+    found.await.map_err(io::Error::other)?
 }
 
 /// What an error says if a name only leads into a network of its own.

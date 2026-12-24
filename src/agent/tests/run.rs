@@ -1,5 +1,6 @@
 //! How a step begins, goes on and ends.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use tokio::time::sleep;
@@ -7,8 +8,8 @@ use tokio::time::sleep;
 use super::*;
 use crate::ai::Program;
 use crate::domain::work::LimitKind;
-use crate::pty::start_piped_with;
 use crate::pty::tests::fake::{SECRET, wait_until};
+use crate::pty::{Internet, start_piped_with};
 
 const LONG: Duration = Duration::from_secs(3600);
 
@@ -195,7 +196,8 @@ async fn quiet_without_any_change_is_stalled() {
 #[tokio::test]
 async fn without_a_sandbox_nothing_starts() {
     let mut stage = Stage::playing("touch \"$TMPDIR/started\"; touch started");
-    stage.runner.start = |launch, input| start_piped_with(launch, input, None);
+    stage.runner.start =
+        Arc::new(|launch, input| start_piped_with(launch, input, None, Arc::new(Internet)));
 
     let end = stage.run(job()).await;
     let (why, again) = failure(&end);

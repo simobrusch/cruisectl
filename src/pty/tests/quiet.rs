@@ -117,8 +117,12 @@ async fn it_has_no_network() {
     let question = fake.question("bash", &["-c", &script]);
     let reply = ask(question).await.expect("should run");
     assert_eq!(text(&reply.output), "");
-    // An agent does, as its service needs it.
-    let (text, _) = fake.as_agent(&format!("bash -c '{script}'")).await;
+    // An agent has what is named for it.
+    let launch = fake.launch(
+        &format!("bash -c '{script}'"),
+        fake.agent_with(&[], Some(port)),
+    );
+    let (text, _) = finish(&start(launch).expect("should start")).await;
     assert_eq!(text, "reached\r\n");
 }
 

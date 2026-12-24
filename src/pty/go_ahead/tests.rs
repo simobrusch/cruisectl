@@ -19,7 +19,7 @@ impl Waiting {
     fn start(give: impl FnOnce(GoAhead, Pid) + Send + 'static) -> Self {
         let started = on_lasting_thread(|| {
             let child = Command::new("sleep").arg("1000").spawn().expect("sleep");
-            let go_ahead = GoAhead::new().expect("pipes");
+            let go_ahead = GoAhead::new(None).expect("pipes");
             let [go, ready] = go_ahead.paths();
             let go = File::open(go).expect("should open");
             let ready = File::options().write(true).open(ready);

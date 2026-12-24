@@ -1,0 +1,226 @@
+//! The proxy alone, without a sandbox around those who ask it.
+
+use tokio::sync::oneshot;
+use tokio::time::timeout;
+
+use super::super::proxy::{Listeners, Rules, start};
+use super::*;
+
+struct Proxy {
+    address: SocketAddr,
+    refusals: Refusals,
+    end: Option<oneshot::Sender<()>>,
+}
+
+impl Proxy {
+    fn new(outside: Arc<MadeUp>) -> Self {
+        Self::patient(outside, LONG)
+    }
+
+    fn patient(outside: Arc<MadeUp>, patience: Duration) -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = listener.local_addr().expect("an address");
+        let refusals = Refusals::default();
+        let rules = Rules {
+            network: Network {
+                hosts: vec![HOST.into()],
+                local_port: None,
+            },
+            outside,
+            refusals: refusals.clone(),
+            patience,
+        };
+        let listeners = Listeners {
+            proxy: listener,
+            local: None,
+        };
+        let (end, ended) = oneshot::channel();
+        start(listeners, rules, ended).expect("a thread");
+        Self {
+            address,
+            refusals,
+            end: Some(end),
+        }
+    }
+
+    async fn send(&self, text: &[u8]) -> TcpStream {
+        let mut stream = TcpStream::connect(self.address).await.expect("connect");
+        stream.write_all(text).await.expect("should send");
+        stream
+    }
+
+    /// Asks for this host and says hello to the other one.
+    async fn open(&self, host: &str, named: &str) -> TcpStream {
+        let ask = format!("CONNECT {host}:443 HTTP/1.1\r\n\r\n");
+        self.send(&[ask.as_bytes(), &hello(named)].concat()).await
+    }
+
+    /// All that comes back until the end.
+    async fn answer(&self, host: &str) -> String {
+        let mut stream = self.open(host, host).await;
+        let _ = stream.shutdown().await;
+        read_all(&mut stream).await
+    }
+}
+
+const OPENED: &str = "HTTP/1.1 200 Connection established\r\n\r\n";
+
+#[tokio::test]
+async fn a_listed_host_is_reached_in_both_directions() {
+    let outside = MadeUp::new(&[&[PUBLIC]], echo().await);
+    let proxy = Proxy::new(Arc::clone(&outside));
+    let mut stream = proxy.open(HOST, HOST).await;
+    stream.write_all(b"and more").await.expect("should send");
+    stream.shutdown().await.expect("should close");
+    let mut all = Vec::new();
+    stream.read_to_end(&mut all).await.expect("should read");
+    let expected = [OPENED.as_bytes(), b"welcome\n", &hello(HOST), b"and more"].concat();
+    assert_eq!(all, expected);
+    assert_eq!(outside.connected(), [format!("{PUBLIC}:443")]);
+    assert!(proxy.refusals.all().is_empty());
+}
+
+#[tokio::test]
+async fn a_host_that_is_not_listed_is_never_looked_for() {
+    let outside = MadeUp::new(&[&[PUBLIC]], echo().await);
+    let proxy = Proxy::new(Arc::clone(&outside));
+    let answer = proxy.answer("evil.example").await;
+    assert!(answer.starts_with("HTTP/1.1 403 "), "{answer}");
+    let why = "evil.example isn't on the list of allowed hosts";
+    assert!(
+        answer.ends_with(&format!("cruisectl: {why}.\n")),
+        "{answer}"
+    );
+    assert_eq!(proxy.refusals.all(), [why]);
+    assert!(outside.connected().is_empty());
+}
+
+#[tokio::test]
+async fn a_name_that_points_to_this_computer_is_refused() {
+    for address in [
+        "127.0.0.1",
+        "0.0.0.0",
+        "::1",
+        "::",
+        "::ffff:127.0.0.1",
+        "::127.0.0.1",
+        "64:ff9b::7f00:1",
+        "10.0.0.1",
+        "172.16.0.1",
+        "192.168.1.1",
+        "169.254.169.254",
+        "::ffff:169.254.169.254",
+        "100.100.100.200",
+        "fe80::1",
+        "fd00:ec2::254",
+        "224.0.0.1",
+        "ff02::1",
+        "255.255.255.255",
+    ] {
+        let outside = MadeUp::new(&[&[address]], echo().await);
+        let proxy = Proxy::new(Arc::clone(&outside));
+        let answer = proxy.answer(HOST).await;
+        assert!(answer.starts_with("HTTP/1.1 403 "), "{address}: {answer}");
+        assert!(proxy.refusals.all()[0].contains("isn't on the internet"));
+        assert!(outside.connected().is_empty(), "{address}");
+    }
+}
+
+/// The name is public when it is looked up first, and leads to this computer when
+/// somebody looks again.
+#[tokio::test]
+async fn an_address_that_changes_after_the_check_is_refused() {
+    let names: [&[&str]; 2] = [&["127.0.0.1", PUBLIC], &["127.0.0.1"]];
+    let outside = MadeUp::new(&names, echo().await);
+    let proxy = Proxy::new(Arc::clone(&outside));
+    assert!(proxy.answer(HOST).await.contains("welcome"));
+    let checked = [format!("{PUBLIC}:443")];
+    assert_eq!(outside.connected(), checked);
+    assert!(proxy.answer(HOST).await.contains("isn't on the internet"));
+    assert_eq!(outside.connected(), checked);
+}
+
+#[tokio::test]
+async fn a_host_that_can_not_be_reached_is_named() {
+    // Nobody listens there any more.
+    let closed = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        listener.local_addr().expect("an address")
+    };
+    let proxy = Proxy::new(MadeUp::new(&[&[PUBLIC]], closed));
+    assert!(proxy.answer(HOST).await.contains("could not be reached"));
+    let proxy = Proxy::new(MadeUp::new(&[], closed));
+    assert!(proxy.answer(HOST).await.contains("could not be found"));
+}
+
+/// Many hosts can share one address, and one of them could belong to anybody.
+#[tokio::test]
+async fn another_host_behind_the_same_address_is_refused() {
+    let outside = MadeUp::new(&[&[PUBLIC]], echo().await);
+    let proxy = Proxy::new(outside);
+    let mut stream = proxy.open(HOST, "evil.example").await;
+    let answer = read_all(&mut stream).await;
+    // Not even the greeting of the server.
+    assert_eq!(answer, OPENED);
+    let refused = proxy.refusals.all();
+    assert!(
+        refused.len() == 1 && refused[0].contains(HOST),
+        "{refused:?}"
+    );
+
+    let ask = format!("CONNECT {HOST}:443 HTTP/1.1\r\n\r\nGET / HTTP/1.1\r\n\r\n");
+    let mut stream = proxy.send(ask.as_bytes()).await;
+    assert_eq!(read_all(&mut stream).await, OPENED);
+}
+
+#[tokio::test]
+async fn a_request_has_a_limit() {
+    let outside = MadeUp::new(&[&[PUBLIC]], echo().await);
+    let proxy = Proxy::new(Arc::clone(&outside));
+    let mut stream = proxy.send(&vec![b'a'; 9 * 1024]).await;
+    assert_eq!(read_all(&mut stream).await, "");
+
+    let hasty = Proxy::patient(outside, Duration::from_millis(100));
+    for begin in [
+        "",
+        "CONNECT ",
+        &format!("CONNECT {HOST}:443 HTTP/1.1\r\n\r\n"),
+    ] {
+        let mut stream = hasty.send(begin.as_bytes()).await;
+        let answer = read_all(&mut stream).await;
+        assert!(answer.is_empty() || answer == OPENED, "{answer}");
+    }
+}
+
+/// Those that say nothing keep nobody out for long.
+#[tokio::test]
+async fn too_many_connections_have_to_wait() {
+    let outside = MadeUp::new(&[&[PUBLIC]], echo().await);
+    let proxy = Proxy::new(outside);
+    let mut open = Vec::new();
+    for _ in 0..64 {
+        let mut stream = proxy.open(HOST, HOST).await;
+        let mut begin = [0; OPENED.len() + 8];
+        stream.read_exact(&mut begin).await.expect("it is open");
+        open.push(stream);
+    }
+    let mut next = proxy.open(HOST, HOST).await;
+    let short = Duration::from_millis(200);
+    assert!(timeout(short, next.read(&mut [0; 8])).await.is_err());
+    open.pop();
+    let read = timeout(LONG, next.read(&mut [0; 8])).await;
+    assert_eq!(read.expect("it goes on").expect("should read"), 8);
+}
+
+#[tokio::test]
+async fn the_end_of_the_proxy_closes_everything() {
+    let outside = MadeUp::new(&[&[PUBLIC]], echo().await);
+    let mut proxy = Proxy::new(outside);
+    let mut stream = proxy.open(HOST, HOST).await;
+    let mut begin = [0; OPENED.len()];
+    stream.read_exact(&mut begin).await.expect("it is open");
+    proxy.end = None;
+    read_all(&mut stream).await;
+    let is_closed = async { while TcpStream::connect(proxy.address).await.is_ok() {} };
+    timeout(LONG, is_closed).await.expect("nobody listens");
+}

@@ -47,6 +47,12 @@ pub enum Command {
     /// Run the background engine
     #[command(hide = true)]
     Engine,
+    /// Open the network of a sandbox for the engine, from inside
+    #[command(hide = true)]
+    OpenNetwork {
+        #[arg(required = true)]
+        ports: Vec<u16>,
+    },
     /// Stop the background process
     Stop {
         /// Stop even if agents or shells are running
@@ -103,8 +109,14 @@ mod tests {
 
     #[test]
     fn every_command_is_parsed() {
-        let cases: [(&[&str], Command); 8] = [
+        let cases: [(&[&str], Command); 9] = [
             (&["engine"], Command::Engine),
+            (
+                &["open-network", "61217", "5432"],
+                Command::OpenNetwork {
+                    ports: vec![61217, 5432],
+                },
+            ),
             (&["stop"], Command::Stop { force: false }),
             (&["stop", "--force"], Command::Stop { force: true }),
             (&["setup"], Command::Setup),
