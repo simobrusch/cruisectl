@@ -320,7 +320,12 @@ async fn a_file_that_is_named_as_a_rescued_one_asks_first() {
     ];
     assert_eq!(
         asks,
-        asks_about(&names.map(|file| (file, Doubtful::Rescued)))
+        asks_about(&names.map(|file| (
+            file,
+            Doubtful::Rescued {
+                loses_filter: false
+            }
+        )))
     );
     let folders = &story.world.folders;
     let agreed = names.map(PathBuf::from);
@@ -349,8 +354,43 @@ async fn a_rescued_file_that_the_agent_commits_asks_first() {
 
     let doubts = [
         ("id_rsa.cruisectl-1", Doubtful::Private),
-        ("old.cruisectl-1", Doubtful::Rescued),
-        ("total.rs.cruisectl-1", Doubtful::Rescued),
+        (
+            "old.cruisectl-1",
+            Doubtful::Rescued {
+                loses_filter: false,
+            },
+        ),
+        (
+            "total.rs.cruisectl-1",
+            Doubtful::Rescued {
+                loses_filter: false,
+            },
+        ),
     ];
     assert_eq!(asks, asks_about(&doubts));
+}
+
+/// The rule of the picture is for its old name.
+#[tokio::test]
+async fn a_rescued_file_without_its_filter_says_so() {
+    let rules = "*.psd filter=lfs\nraw* filter=lfs\n";
+    let story = Story::with_files(&[(".gitattributes", rules)]).await;
+    story.write("a.psd.cruisectl-1", "a whole picture\n");
+    story.write("raw.cruisectl-1", "another one\n");
+    story.write("b.rs.cruisectl-1", "text\n");
+
+    let asks = story.try_commit(&story.start).await;
+
+    let Err(GitError::Refused(Refused::Doubts(doubts))) = &asks else {
+        panic!("{asks:?}");
+    };
+    let lost: Vec<bool> = doubts
+        .iter()
+        .map(|doubt| doubt.why == Doubtful::Rescued { loses_filter: true })
+        .collect();
+    assert_eq!(lost, [true, false, false]);
+    let text = asks.expect_err("it asks").to_string();
+    let reason =
+        "without their filter, since its rule doesn't fit the new name: a.psd.cruisectl-1.";
+    assert!(text.ends_with(reason), "{text}");
 }

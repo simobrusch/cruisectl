@@ -5,10 +5,12 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use super::aside::is_rescued;
+use super::aside::{is_rescued, original};
 use super::blobs::{Blob, Most, read_blobs};
 use super::differ::{LINK, NOTHING, SUBMODULE};
 use super::error::GitError;
+use super::filters::{QUESTION, with_filter};
+use super::nested::with_ends;
 use super::private::is_private;
 use super::refused::{Doubt, Doubtful};
 use super::repo::Commit;
@@ -64,8 +66,8 @@ impl Look<'_> {
         for path in ignored_in(own, self.rules, &new).await? {
             add(path, Doubtful::Ignored);
         }
-        for path in files.taken.iter().filter(|path| is_rescued(path)) {
-            add(path.clone(), Doubtful::Rescued);
+        for (path, why) in self.rescued(own, files.taken.iter()).await? {
+            add(path, why);
         }
         let [since, tip] = self.commits;
         if tip != since {
@@ -80,6 +82,34 @@ impl Look<'_> {
         }
         let found = found.into_iter().map(|(path, why)| Doubt { path, why });
         Ok(found.collect())
+    }
+
+    /// Those that are named as a rescued file.
+    async fn rescued(
+        &self,
+        own: &StandIn<'_>,
+        paths: impl Iterator<Item = &PathBuf>,
+    ) -> Result<Vec<(PathBuf, Doubtful)>, GitError> {
+        let paths: Vec<PathBuf> = paths.filter(|path| is_rescued(path)).cloned().collect();
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let before =
+            |path: &PathBuf| path.with_file_name(original(path.file_name().unwrap_or_default()));
+        let names: Vec<PathBuf> = paths
+            .iter()
+            .map(before)
+            .chain(paths.iter().cloned())
+            .collect();
+        let question = own.call(QUESTION).with("GIT_INDEX_FILE", &self.files.index);
+        let question = question.input(own.list(&with_ends(&names))?).long();
+        let filtered = with_filter(&own.ask(&question).await?);
+        let filtered: HashSet<PathBuf> = filtered.into_iter().collect();
+        let rescued = paths.into_iter().map(|path| {
+            let loses_filter = filtered.contains(&before(&path)) && !filtered.contains(&path);
+            (path, Doubtful::Rescued { loses_filter })
+        });
+        Ok(rescued.collect())
     }
 
     async fn in_commits(
@@ -102,8 +132,8 @@ impl Look<'_> {
         hidden.extend(ignored_in(own, self.rules, &paths).await?);
         let looks = look_into(own, &changed).await?;
         let (mut found, mut before) = (Vec::new(), Vec::new());
-        let rescued = changed.iter().filter(|file| is_rescued(&file.path));
-        found.extend(rescued.map(|file| (file.path.clone(), Doubtful::Rescued)));
+        let paths = changed.iter().map(|file| &file.path);
+        found.extend(self.rescued(own, paths).await?);
         for ((is_private, size), file) in looks.into_iter().zip(changed) {
             if !file.before.is_empty() {
                 let ids = file.before.into_iter().filter(|_| is_private);

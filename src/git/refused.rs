@@ -24,7 +24,7 @@ pub enum Refused {
     #[error("A commit needs a message.")]
     NoMessage,
     /// Hand in the paths to take these files all the same.
-    #[error("Look at these before they are committed: {}.", listed(.0.iter().map(|doubt| doubt.path.as_path())))]
+    #[error("Look at these before they are committed: {}.{}", listed(.0.iter().map(|doubt| doubt.path.as_path())), without_filter(.0))]
     Doubts(Vec<Doubt>),
     #[error("There are still marks of a conflict in {}. Solve it first.", listed(.0.iter().map(PathBuf::as_path)))]
     Markers(Vec<PathBuf>),
@@ -103,7 +103,12 @@ pub enum Doubtful {
     Converted,
     /// Its name ends as one that was rescued, see
     /// [`Committed::rescued`](super::Committed::rescued). Nobody may have seen it.
-    Rescued,
+    Rescued {
+        /// The file that it was rescued from belongs to a filter, such as Git LFS,
+        /// but the rule for that doesn't fit this name. So Git would save the whole
+        /// file itself.
+        loses_filter: bool,
+    },
 }
 
 const LONGEST_NAME: usize = 100;
@@ -124,6 +129,19 @@ fn listed<'a>(paths: impl ExactSizeIterator<Item = &'a Path>) -> String {
         String::new()
     };
     names.join(", ") + &end
+}
+
+fn without_filter(doubts: &[Doubt]) -> String {
+    let lost = Doubtful::Rescued { loses_filter: true };
+    let files = doubts.iter().filter(|doubt| doubt.why == lost);
+    let files: Vec<&Path> = files.map(|doubt| doubt.path.as_path()).collect();
+    if files.is_empty() {
+        return String::new();
+    }
+    format!(
+        " Git would save these without their filter, since its rule doesn't fit the new name: {}.",
+        listed(files.into_iter())
+    )
 }
 
 fn open_in(open: &StillOpen) -> String {

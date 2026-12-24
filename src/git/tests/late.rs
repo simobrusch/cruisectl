@@ -212,7 +212,9 @@ async fn a_rescued_file_is_not_committed_unseen() {
 
     let doubt = Doubt {
         path: names[0].clone(),
-        why: Doubtful::Rescued,
+        why: Doubtful::Rescued {
+            loses_filter: false,
+        },
     };
     assert_eq!(asks, Err(GitError::Refused(Refused::Doubts(vec![doubt]))));
 }

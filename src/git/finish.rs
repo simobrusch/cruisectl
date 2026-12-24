@@ -171,7 +171,9 @@ async fn check_doubts(
     let is_fine = |path: &Path, why| {
         let is_of_main = match why {
             Doubtful::Large(_) | Doubtful::Ignored => true,
-            Doubtful::Private | Doubtful::Converted | Doubtful::Rescued => !after.contains(path),
+            Doubtful::Private | Doubtful::Converted | Doubtful::Rescued { .. } => {
+                !after.contains(path)
+            }
         };
         agreed.contains(path) || (by_main.contains(path) && is_of_main)
     };

@@ -365,7 +365,9 @@ async fn a_rescued_file_asks_before_a_merge_ends() {
 
     let doubt = Doubt {
         path: "total.rs.cruisectl-1".into(),
-        why: Doubtful::Rescued,
+        why: Doubtful::Rescued {
+            loses_filter: false,
+        },
     };
     assert_eq!(asks, refused(Refused::Doubts(vec![doubt])));
 }
