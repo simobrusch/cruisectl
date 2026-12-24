@@ -5,10 +5,10 @@ use std::time::Duration;
 use rustix::time::{ClockId, clock_gettime};
 
 /// Tells the time since some fixed moment.
-pub(super) type Clock = Box<dyn Fn() -> Duration + Send + Sync>;
+pub(crate) type Clock = Box<dyn Fn() -> Duration + Send + Sync>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Moment(Duration);
+pub(crate) struct Moment(Duration);
 
 impl Moment {
     pub fn now(clock: &Clock) -> Self {
@@ -22,7 +22,7 @@ impl Moment {
 
 /// The time since the computer started. Nobody can set it back, and unlike the
 /// clocks of Tokio and the standard library it goes on while the computer sleeps.
-pub(super) fn since_start() -> Duration {
+pub(crate) fn since_start() -> Duration {
     // Neither part is ever negative.
     Duration::try_from(clock_gettime(ClockId::Boottime)).unwrap_or_default()
 }

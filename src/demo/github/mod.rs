@@ -31,6 +31,7 @@ pub(super) fn github(now: Timestamp) -> GitHubData {
             default_branch: Some(MAIN.into()),
             right: RepoRight::Write,
             synced_at: Some(now),
+            quick_environments: Vec::new(),
         }],
         prs: prs::prs(now, &runs),
         runs,

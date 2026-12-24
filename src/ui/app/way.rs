@@ -9,21 +9,21 @@ const MOST_STEPS: usize = 20;
 impl App {
     /// Opens a story that the open one names. `false` if it is not here.
     pub(super) fn open_linked(&mut self, key: &StoryKey) -> bool {
-        let item = ItemRef::Story(key.clone());
         let snapshot = self.snapshot.as_ref();
-        let snapshot = snapshot.filter(|s| s.stories.iter().any(|story| story.key == *key));
-        let Some(Ok(next)) = snapshot.map(|s| Detail::open(&item, s)) else {
+        let is_here = snapshot.is_some_and(|s| s.stories.iter().any(|story| story.key == *key));
+        is_here && self.open_item(&ItemRef::Story(key.clone()))
+    }
+
+    /// Opens this on top of what is open. `false` if it is not here.
+    pub(super) fn open_item(&mut self, item: &ItemRef) -> bool {
+        let Some(Ok(next)) = self.snapshot.as_ref().map(|s| Detail::open(item, s)) else {
             return false;
         };
-        if self
-            .detail
-            .as_ref()
-            .is_some_and(|open| open.is_about(&item))
-        {
+        if self.detail.as_ref().is_some_and(|open| open.is_about(item)) {
             return true;
         }
         // Two stories that name each other must not make the way longer.
-        let step = self.way.iter().position(|detail| detail.is_about(&item));
+        let step = self.way.iter().position(|detail| detail.is_about(item));
         if let Some(step) = step {
             self.way.truncate(step + 1);
             self.go_back();

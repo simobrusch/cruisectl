@@ -179,13 +179,35 @@ impl Server {
                     known_comments,
                 }) => asking.ask(ask, key, known_comments),
                 Some(ToEngine::Look { ask, at }) => asking.look(ask, at),
-                Some(ToEngine::Do { id, me, deed, .. }) => {
+                Some(ToEngine::Do {
+                    id,
+                    me,
+                    errand,
+                    consent,
+                }) => {
                     let place = outcomes.clone().try_reserve_owned();
                     let place = place.map_err(|_| ConnectionError::TooSlow)?;
                     let engine = self.engine.clone();
                     self.begin(async move {
-                        let outcome = engine.act_on_github(me.as_deref(), deed).await;
+                        let doing = engine.do_deed(client, id, me.as_deref(), *errand, &consent);
+                        // It has many steps, so it's large.
+                        let outcome = Box::pin(doing).await;
                         place.send(ToUi::Outcome { id, outcome });
+                    })
+                    .await;
+                }
+                Some(ToEngine::Settle { id, at, is_there }) => {
+                    let engine = self.engine.clone();
+                    self.begin(async move { engine.settle(&id, at, is_there).await })
+                        .await;
+                }
+                Some(ToEngine::Draft { ask, request }) => {
+                    let place = outcomes.clone().try_reserve_owned();
+                    let place = place.map_err(|_| ConnectionError::TooSlow)?;
+                    let engine = self.engine.clone();
+                    self.begin(async move {
+                        let answer = engine.draft(request).await;
+                        place.send(ToUi::Draft { ask, answer });
                     })
                     .await;
                 }

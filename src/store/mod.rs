@@ -4,6 +4,7 @@
 //! removed from texts before they get here.
 
 mod cache;
+mod deeds;
 mod drafts;
 mod links;
 mod log;
@@ -33,6 +34,7 @@ use rusqlite_migration::{M, Migrations};
 use thiserror::Error;
 
 pub use cache::{Cached, Loaded, Meta};
+pub use deeds::{DeedState, SavedDeed};
 pub use links::PrLink;
 pub use remarks::RemarkAnswer;
 pub use sessions::{Program, SavedSession};
@@ -102,6 +104,15 @@ const MIGRATIONS: &[&str] = &[
         number INTEGER NOT NULL,
         json TEXT NOT NULL,
         PRIMARY KEY (repo, number)
+    );
+",
+    // Repos got the environments that need no typed name. What was sent to GitHub
+    // is the user's own too, or else it could be sent twice.
+    "
+    DELETE FROM cache WHERE kind <> 'account';
+    CREATE TABLE deeds (
+        id TEXT PRIMARY KEY,
+        json TEXT NOT NULL
     );
 ",
 ];

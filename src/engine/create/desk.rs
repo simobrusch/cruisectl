@@ -29,7 +29,7 @@ pub(super) const LAG: Duration = Duration::from_secs(2 * 60);
 
 /// Where drafts and templates are.
 pub struct Desk {
-    pub(super) store: DraftStore,
+    pub(in crate::engine) store: DraftStore,
     /// `None` in the demo, which has nothing to do with the user's settings.
     pub(super) settings: Option<PathBuf>,
     /// `None` where no AI can write stories.
@@ -97,7 +97,7 @@ impl Desk {
 
 /// Does something that blocks. A disk that hangs must not hold up the story for
 /// good.
-pub(super) async fn on_disk<T: Send + 'static>(
+pub async fn on_disk<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, String> {
     match timeout(DISK_LIMIT, spawn_blocking(work)).await {

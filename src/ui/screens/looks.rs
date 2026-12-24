@@ -103,6 +103,18 @@ impl Looks {
         }
     }
 
+    /// Whether the last question about one of these brought nothing.
+    pub fn has_failed(&self, wanted: &[Subject]) -> bool {
+        let failed = |at| self.find(at).is_some_and(|look| look.problem.is_some());
+        wanted.iter().any(failed)
+    }
+
+    /// The user doesn't want to wait for the next try of what failed.
+    pub fn retry(&mut self) {
+        let failed = self.known.iter_mut().filter(|look| look.problem.is_some());
+        failed.for_each(|look| look.asked = Timestamp::UNIX_EPOCH);
+    }
+
     /// Nobody will answer any more, so the next question is due at once.
     pub fn forget_question(&mut self) {
         if let Some((_, at)) = self.open.take() {

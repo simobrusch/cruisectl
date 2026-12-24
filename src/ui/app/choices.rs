@@ -2,7 +2,7 @@
 //! or the values of some fields, one after another.
 
 pub(in crate::ui) mod list;
-mod page;
+pub(super) mod page;
 
 use std::collections::VecDeque;
 
@@ -175,7 +175,7 @@ impl Choices {
         }
         let hints = page.entry.hints(self.is_undo());
         let inside = page.draw(frame, body, theme, &title, &hints);
-        page.place(hits, inside, &hints);
+        page.place(hits, body, inside, &hints);
     }
 }
 

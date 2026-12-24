@@ -8,6 +8,7 @@ mod terminal;
 
 use std::path::PathBuf;
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -16,13 +17,14 @@ pub use terminal::{HISTORY_PAGE, Input, MAX_INPUT, Signal};
 
 use crate::cli::Service;
 use crate::domain::{
-    Action, Ages, Choice, Consent, Content, Deed, FieldAsk, ItemRef, JiraAccount, Snapshot,
-    StoryAnswer, StoryDetails, StoryKey, StoryRequest, Subject, Unread,
+    Action, Ages, Choice, Consent, Content, Deed, DeedId, Errand, FieldAsk, ItemRef, JiraAccount,
+    MadeItem, PrId, ReviewDraft, Snapshot, StoryAnswer, StoryDetails, StoryKey, StoryRequest,
+    Subject, TextRef, Unread,
 };
 use crate::terminal::{Changes, Colors, Page, Size};
 
 /// Grows whenever another message changes shape, which a stored sample checks.
-pub const PROTOCOL: u32 = 13;
+pub const PROTOCOL: u32 = 15;
 
 /// What became of an action, in words for the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +32,21 @@ pub enum ActionOutcome {
     /// An empty text means that there is nothing to tell: a newer action took
     /// the place of this one before it was sent, or another one says it all.
     Done(String),
+    /// GitHub did it. The text says what, and also if something that should follow
+    /// didn't work.
+    Made {
+        text: String,
+        /// What the user can open now.
+        item: Option<MadeItem>,
+        /// Whether all of it was done.
+        is_whole: bool,
+    },
+    /// GitHub has it but isn't done. The text of the user is kept until then.
+    Taken {
+        text: String,
+        /// As in its [`Doubt`](crate::domain::Doubt).
+        since: Timestamp,
+    },
     NeedsConfirmation(String),
     /// Nothing was changed: the user first has to type this word.
     NeedsTyped {
@@ -48,6 +65,24 @@ pub enum ActionOutcome {
     /// its question is still open.
     Busy(String),
     Failed(String),
+}
+
+/// The notes of a review that isn't sent yet, one for each pull request, and the
+/// texts of deeds that were not sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DraftRequest {
+    Read(PrId),
+    Keep(Box<ReviewDraft>),
+    Drop(PrId),
+    /// The user leaves the form of this text, but wants to go on with it later.
+    KeepText {
+        text: TextRef,
+        /// The GitHub login that it is for.
+        me: Option<String>,
+        deed: Box<Deed>,
+    },
+    /// The user doesn't want this [`KeptText`](crate::domain::KeptText) any more.
+    DropText(TextRef),
 }
 
 /// The latest change of a client, as long as it can be undone.
@@ -104,8 +139,22 @@ pub enum ToEngine {
         /// The ID of the GitHub login that the user saw, as in the last
         /// [`Snapshot`]. If the engine has another one by now, it does nothing.
         me: Option<String>,
-        deed: Deed,
+        errand: Box<Errand>,
         consent: Consent,
+    },
+    /// The user has looked on GitHub for a deed of which nobody knew what became.
+    Settle {
+        id: DeedId,
+        /// The time of the [`Doubt`](crate::domain::Doubt), because the same deed can
+        /// have been sent again since.
+        at: Timestamp,
+        is_there: bool,
+    },
+    /// Something about a text for GitHub that is only on this computer. Every one
+    /// gets an answer with the same number.
+    Draft {
+        ask: u64,
+        request: DraftRequest,
     },
     /// What the user has in front of them now, so that it is kept new.
     OnScreen(Option<ItemRef>),
@@ -230,6 +279,11 @@ pub enum ToUi {
         at: Subject,
         /// The error is for the user.
         answer: Result<Box<Content>, String>,
+    },
+    /// The draft as it is now. The error is for the user.
+    Draft {
+        ask: u64,
+        answer: Result<Option<Box<ReviewDraft>>, String>,
     },
     Bye,
 }

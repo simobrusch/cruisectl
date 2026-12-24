@@ -9,6 +9,7 @@ use crate::domain::{
 };
 use crate::ports::no_connection;
 use crate::ui::Cmd;
+use crate::ui::forms::NOT_YET;
 use crate::ui::text::clean;
 use crate::ui::theme::Theme;
 use crate::ui::unsaved::{is_saving, is_unsaved, key_text};
@@ -209,7 +210,11 @@ pub fn notice(cmd: Cmd, is_filtered: bool) -> Option<String> {
         Cmd::NextMatch | Cmd::PreviousMatch => "No filter is on.",
         Cmd::PaneLeft | Cmd::PaneDown | Cmd::PaneUp | Cmd::PaneRight => "There is no pane there.",
         Cmd::Open => "There is nothing to open here.",
-        cmd if cmd.is_later() => "Not available yet.",
+        cmd if cmd.is_later() => NOT_YET,
+        Cmd::Link | Cmd::Merge => {
+            let otherwise = || "Use this on a pull request.".into();
+            return Some(cmd.notice().unwrap_or_else(otherwise));
+        }
         _ => return None,
     };
     Some(text.into())
