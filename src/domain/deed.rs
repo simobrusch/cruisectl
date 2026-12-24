@@ -8,9 +8,11 @@ use super::{
     Answered, LineRemark, MergeMethod, PrId, RemarkId, ReviewKind, Sha, StoryKey, ThreadId,
 };
 
+mod errand;
 mod question;
 
-pub use question::{Ask, question};
+pub use errand::{Cancelled, DeedId, Doubt, Errand, KeptText, MadeItem};
+pub use question::{Ask, question, question_about, quoted};
 
 /// One that is about a certain commit names it. If there is a newer one, GitHub
 /// has to refuse, because nobody looked at that.
@@ -91,6 +93,13 @@ pub enum Deed {
         title: String,
         body: String,
     },
+    /// Only the branch of a merged pull request, as long as it is still at the
+    /// commit that was merged.
+    DeleteBranch {
+        pr: PrId,
+        branch: String,
+        head: Sha,
+    },
     Rerun {
         repo: String,
         run: u64,
@@ -102,6 +111,8 @@ pub enum Deed {
         repo: String,
         run: u64,
         attempt: u32,
+        /// Without letting its jobs clean up. Only after a cancel that didn't work.
+        force: bool,
     },
     Start {
         repo: String,
@@ -131,9 +142,70 @@ impl Deed {
             | Self::AskReviewers { head, .. }
             | Self::AskCopilot { head, .. }
             | Self::Merge { head, .. }
+            | Self::DeleteBranch { head, .. }
             | Self::Deploy { head, .. } => Some(head),
             _ => None,
         }
+    }
+
+    /// Whether the user has written something that would be a loss.
+    pub fn has_text(&self) -> bool {
+        let is_there = |text: &str| !text.trim().is_empty();
+        match self {
+            Self::Comment { body, .. } | Self::Reply { body, .. } => is_there(body),
+            Self::Review { body, lines, .. } => is_there(body) || !lines.is_empty(),
+            Self::Open { title, body, .. } | Self::Merge { title, body, .. } => {
+                is_there(title) || is_there(body)
+            }
+            Self::Describe { part, .. } => is_there(part),
+            Self::Deploy { comment, .. } => is_there(comment),
+            _ => false,
+        }
+    }
+
+    /// The same without what the user wrote, which must not lie around for longer
+    /// than it takes to send it.
+    #[must_use]
+    pub fn without_text(&self) -> Self {
+        let mut deed = self.clone();
+        match &mut deed {
+            Self::Comment { body, .. } | Self::Reply { body, .. } => body.clear(),
+            Self::Review { body, lines, .. } => {
+                body.clear();
+                lines.clear();
+            }
+            Self::Open { title, body, .. } | Self::Merge { title, body, .. } => {
+                title.clear();
+                body.clear();
+            }
+            Self::Describe { part, .. } => part.clear(),
+            Self::Deploy { comment, .. } => comment.clear(),
+            Self::Start { inputs, .. } => inputs.clear(),
+            Self::Link { .. }
+            | Self::ForgetLink { .. }
+            | Self::Answer { .. }
+            | Self::Resolve { .. }
+            | Self::SetDraft { .. }
+            | Self::AskReviewers { .. }
+            | Self::AskCopilot { .. }
+            | Self::DeleteBranch { .. }
+            | Self::Rerun { .. }
+            | Self::Cancel { .. } => {}
+        }
+        deed
+    }
+
+    /// Whether only its time tells it from others that look the same on GitHub.
+    pub fn is_sought_by_time(&self) -> bool {
+        matches!(
+            self,
+            Self::Comment { .. }
+                | Self::Reply { .. }
+                | Self::Review { .. }
+                | Self::AskCopilot { .. }
+                | Self::Start { .. }
+                | Self::Deploy { .. }
+        )
     }
 }
 
@@ -172,13 +244,15 @@ pub enum Consent {
 pub enum Made {
     Done,
     Opened(PrId),
+    /// The new comment or answer.
+    Commented(RemarkId),
     /// The new commit.
     Merged(Sha),
     /// GitHub merges it later, when its turn comes.
     Queued,
     /// GitHub took it, but the result comes later. If it says no then, looking
-    /// for the deed brings the reason.
-    Pending,
+    /// for the deed brings the reason. With the ID that GitHub gave for that.
+    Pending(Option<String>),
     /// The new run, if GitHub named it.
     Started(Option<u64>),
 }

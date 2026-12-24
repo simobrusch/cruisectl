@@ -1,12 +1,10 @@
 //! What can be changed on GitHub. Each file sends its deeds and also knows how to
 //! find one again whose answer got lost.
 
-use jiff::Timestamp;
-
 use super::error::Failed;
 use super::reader::{Hands, Reader};
 use crate::domain::{Deed, Made};
-use crate::ports::Found;
+use crate::ports::{Found, Sent};
 
 mod deploy;
 mod merge;
@@ -27,7 +25,7 @@ pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed>
         | Deed::SetDraft { .. }
         | Deed::AskReviewers { .. }
         | Deed::AskCopilot { .. } => review::make(hands, deed).await,
-        Deed::Merge { .. } => merge::make(hands, deed).await,
+        Deed::Merge { .. } | Deed::DeleteBranch { .. } => merge::make(hands, deed).await,
         Deed::Rerun { .. } | Deed::Cancel { .. } | Deed::Start { .. } => {
             runs::make(hands, deed).await
         }
@@ -35,24 +33,24 @@ pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed>
     }
 }
 
-/// Looks for a deed that was sent at `since`. It gets nothing that could send it
+/// Looks for a deed that was sent. It gets nothing that could send it
 /// again.
-pub(super) async fn find(on: &Reader, deed: &Deed, since: Timestamp) -> Result<Found, Failed> {
+pub(super) async fn find(on: &Reader, deed: &Deed, sent: &Sent) -> Result<Found, Failed> {
     match deed {
         Deed::Link { .. } | Deed::ForgetLink { .. } | Deed::Answer { .. } => Err(stays_here()),
         Deed::Comment { .. } | Deed::Reply { .. } | Deed::Resolve { .. } => {
-            talk::find(on, deed, since).await
+            talk::find(on, deed, sent).await
         }
-        Deed::Open { .. } | Deed::Describe { .. } => open::find(on, deed, since).await,
+        Deed::Open { .. } | Deed::Describe { .. } => open::find(on, deed, sent).await,
         Deed::Review { .. }
         | Deed::SetDraft { .. }
         | Deed::AskReviewers { .. }
-        | Deed::AskCopilot { .. } => review::find(on, deed, since).await,
-        Deed::Merge { .. } => merge::find(on, deed, since).await,
+        | Deed::AskCopilot { .. } => review::find(on, deed, sent).await,
+        Deed::Merge { .. } | Deed::DeleteBranch { .. } => merge::find(on, deed, sent).await,
         Deed::Rerun { .. } | Deed::Cancel { .. } | Deed::Start { .. } => {
-            runs::find(on, deed, since).await
+            runs::find(on, deed, sent).await
         }
-        Deed::Deploy { .. } => deploy::find(on, deed, since).await,
+        Deed::Deploy { .. } => deploy::find(on, deed, sent).await,
     }
 }
 

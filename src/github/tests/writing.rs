@@ -263,3 +263,39 @@ async fn an_error_inside_a_result_leaves_a_change_open() {
         }
     }
 }
+
+const THEN: &str = "Tue, 05 Jan 2027 10:00:00 GMT";
+
+/// Our own clock is most of a year behind here, and says nothing about GitHub's.
+#[tokio::test(start_paused = true)]
+async fn the_time_of_github_comes_from_its_answers() {
+    let old = "Mon, 05 Jan 2015 10:00:00 GMT";
+    for date in [THEN, old] {
+        let named = Reply::json(200, &json!({"name": "pay"})).header("Date", date);
+        let (_fake, client) = repo(vec![named]).await;
+        client.get::<Named>(&REPO, &[]).await.expect("an answer");
+        tokio::time::advance(std::time::Duration::from_secs(90)).await;
+
+        let now = client.time_of_github().expect("known");
+
+        let told = jiff::fmt::rfc2822::DateTimeParser::new();
+        let told = told.parse_timestamp(date).expect("a time");
+        let passed = now.duration_since(told).as_secs();
+        assert!((90..=92).contains(&passed), "{passed} seconds later");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_without_a_time_changes_nothing() {
+    let first = Reply::json(200, &json!({"name": "pay"})).header("Date", THEN);
+    let (fake, client) = repo(vec![first]).await;
+    client.get::<Named>(&REPO, &[]).await.expect("an answer");
+    let before = client.time_of_github();
+    assert!(before.is_some());
+    let without = Reply::json(200, &json!({"name": "pay"})).header("Date", "soon");
+    fake.on("GET", API, PAY, without);
+
+    client.get::<Named>(&REPO, &[]).await.expect("an answer");
+
+    assert_eq!(client.time_of_github(), before);
+}

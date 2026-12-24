@@ -70,7 +70,11 @@ fn check_that_the_sample_has_all_variants() {
             | FormKind::Parent => {}
         }
     };
-    let _ = |action: Action, outcome: ActionOutcome, block: Block| {
+    let _ = |action: Action,
+             outcome: ActionOutcome,
+             block: Block,
+             item: MadeItem,
+             draft: DraftRequest| {
         match block {
             Block::Paragraph(_)
             | Block::Heading(..)
@@ -91,10 +95,21 @@ fn check_that_the_sample_has_all_variants() {
             | Action::Undo { .. }
             | Action::SkipUndo => {}
         }
+        match item {
+            MadeItem::Pr(_) | MadeItem::Run { .. } | MadeItem::Comment { .. } => {}
+        }
+        match draft {
+            DraftRequest::Read(_)
+            | DraftRequest::Keep(_)
+            | DraftRequest::Drop(_)
+            | DraftRequest::DropText(_) => {}
+        }
         match outcome {
             ActionOutcome::Done(_)
             | ActionOutcome::Failed(_)
             | ActionOutcome::NeedsConfirmation(_)
+            | ActionOutcome::Made { .. }
+            | ActionOutcome::Taken(_)
             | ActionOutcome::NeedsTyped { .. }
             | ActionOutcome::Choose { .. }
             | ActionOutcome::NeedsFields(_)
@@ -133,6 +148,14 @@ fn snapshot() -> Snapshot {
         pending: vec![key()],
         putting_back: vec![key()],
         under_way: vec![ItemRef::Pr(pr_id()), ItemRef::Run(7), ItemRef::Story(key())],
+        doubts: vec![doubt()],
+        texts: vec![kept_text()],
+        cancelled: vec![Cancelled {
+            repo: "shop/pay".into(),
+            run: 7,
+            attempt: 2,
+            at: at(5),
+        }],
         log: [vec![sent_entry(), entry_elsewhere()], log()].concat(),
         synced_at: Some(at(7)),
         problems: vec!["You're offline.".into()],
@@ -380,15 +403,7 @@ fn actions() -> [Action; 5] {
     ]
 }
 
-#[test]
-fn a_changed_format_needs_a_new_protocol_number() {
-    check_that_the_sample_has_all_variants();
-    let acts = actions().map(|action| ToEngine::Act {
-        id: 1,
-        account: Some(account()),
-        action,
-        confirmed: true,
-    });
+fn outcomes() -> Vec<ToUi> {
     let option = Choice {
         via: "31".into(),
         label: "Approve".into(),
@@ -410,10 +425,79 @@ fn a_changed_format_needs_a_new_protocol_number() {
             options: vec![option],
         },
         ActionOutcome::NeedsFields(vec![field]),
+        ActionOutcome::Made {
+            text: "Merged.".into(),
+            item: None,
+            is_whole: true,
+        },
+        ActionOutcome::Taken("GitHub took this.".into()),
         ActionOutcome::Busy("Try again.".into()),
         ActionOutcome::Failed("No.".into()),
     ];
+    let items = [
+        MadeItem::Pr(pr_id()),
+        MadeItem::Run {
+            repo: "shop/pay".into(),
+            id: 7,
+        },
+        MadeItem::Comment {
+            pr: pr_id(),
+            id: RemarkId("IC_1".into()),
+        },
+    ];
+    let made = items.map(|item| ActionOutcome::Made {
+        text: "Done.".into(),
+        item: Some(item),
+        is_whole: false,
+    });
+    let outcomes = outcomes.into_iter().chain(made);
     let outcomes = outcomes.map(|outcome| ToUi::Outcome { id: 1, outcome });
+    outcomes.collect()
+}
+
+fn deeds_to_do() -> Vec<ToEngine> {
+    let consents = consents().into_iter().cycle();
+    let does = deeds().into_iter().zip(consents);
+    let does = does.map(|(deed, consent)| ToEngine::Do {
+        id: 1,
+        me: Some(alex().id),
+        errand: Box::new(deed.into()),
+        consent,
+    });
+    let whole = ToEngine::Do {
+        id: 1,
+        me: Some(alex().id),
+        errand: Box::new(errand()),
+        consent: Consent::Yes,
+    };
+    does.chain([whole]).collect()
+}
+
+fn drafts() -> ([ToEngine; 4], [ToUi; 3]) {
+    let drafts = [
+        DraftRequest::Read(pr_id()),
+        DraftRequest::Keep(Box::new(review_draft())),
+        DraftRequest::Drop(pr_id()),
+        DraftRequest::DropText(Uuid::nil()),
+    ];
+    let drafts = drafts.map(|request| ToEngine::Draft { ask: 1, request });
+    let drafted = [
+        Ok(Some(Box::new(review_draft()))),
+        Ok(None),
+        Err("The disk is full.".into()),
+    ];
+    (drafts, drafted.map(|answer| ToUi::Draft { ask: 1, answer }))
+}
+
+#[test]
+fn a_changed_format_needs_a_new_protocol_number() {
+    check_that_the_sample_has_all_variants();
+    let acts = actions().map(|action| ToEngine::Act {
+        id: 1,
+        account: Some(account()),
+        action,
+        confirmed: true,
+    });
     let answers = [
         Ok(Box::new(details())),
         Err(Unread::for_now("You're offline.")),
@@ -428,15 +512,7 @@ fn a_changed_format_needs_a_new_protocol_number() {
         key: key(),
         known_comments: Some(4),
     };
-    let consents = consents().into_iter().cycle();
-    let does = deeds().into_iter().zip(consents);
-    let does = does.map(|(deed, consent)| ToEngine::Do {
-        id: 1,
-        me: Some(alex().id),
-        deed,
-        consent,
-    });
-    let does: Vec<_> = does.collect();
+    let (drafts, drafted) = drafts();
     let screens = [Some(ItemRef::Pr(pr_id())), None].map(ToEngine::OnScreen);
     let look = |at| ToEngine::Look { ask: 1, at };
     let looks: Vec<_> = subjects().into_iter().map(look).collect();
@@ -459,7 +535,9 @@ fn a_changed_format_needs_a_new_protocol_number() {
                 request: Box::new(request),
             }).collect::<Vec<_>>()),
             json!(looks),
-            json!(does),
+            json!(deeds_to_do()),
+            json!(ToEngine::Settle(doubt().id)),
+            json!(drafts),
             json!(screens),
             json!(ToEngine::Sync),
             json!([Service::Jira, Service::Github].map(ToEngine::LoginChanged)),
@@ -469,9 +547,10 @@ fn a_changed_format_needs_a_new_protocol_number() {
         "to_ui": [
             json!(ToUi::Snapshot(Box::new(snapshot()))),
             json!(ToUi::Synced(snapshot().ages())),
-            json!(outcomes),
+            json!(outcomes()),
             json!(answers),
             json!(seen),
+            json!(drafted),
             json!(terminal::to_ui()),
             json!(story_answers().map(|answer| ToUi::NewStory { ask: 1, answer })),
         ],

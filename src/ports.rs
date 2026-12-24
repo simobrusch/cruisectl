@@ -20,7 +20,8 @@ mod not_connected;
 
 pub use error::{LoginProblem, PortError, no_connection};
 pub use github::{
-    Found, GitHub, GitHubAsk, GitHubData, GitHubFetched, GitHubHands, GitHubItem, GitHubPart, RunId,
+    Found, GitHub, GitHubAsk, GitHubData, GitHubFetched, GitHubHands, GitHubItem, GitHubPart,
+    RunId, Sent,
 };
 use not_connected::NotConnected;
 pub use not_connected::not_connected;

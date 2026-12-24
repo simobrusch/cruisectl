@@ -5,7 +5,7 @@ mod ai;
 mod drafts;
 mod found;
 mod protections;
-mod support;
+pub mod support;
 mod windows;
 
 use std::sync::atomic::{AtomicI64, Ordering};

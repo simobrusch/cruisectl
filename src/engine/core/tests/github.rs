@@ -48,6 +48,21 @@ async fn all_of_github_is_there_after_a_restart() {
     assert_eq!(saved.runs, now.runs);
 }
 
+/// The user may have taken it out of the settings since then.
+#[tokio::test(start_paused = true)]
+async fn old_data_never_says_that_a_yes_is_enough() {
+    let t = synced_engine().await;
+    let mut data = of_demo(&t).await;
+    data.repos[0].quick_environments = vec!["staging".into()];
+    tell(&t, data);
+    t.engine.sync().await;
+    assert_eq!(t.now().repos[0].quick_environments, ["staging"]);
+
+    let saved = after_restart(&t).await;
+
+    assert!(saved.repos[0].quick_environments.is_empty());
+}
+
 #[tokio::test(start_paused = true)]
 async fn news_of_github_are_saved_too() {
     let t = synced_engine().await;
@@ -128,7 +143,9 @@ fn answering(
     let deed = Deed::Answer { pr, remark, answer };
     async move {
         let (client, yes) = (Uuid::nil(), Consent::Yes);
-        engine.do_deed(client, 1, Some(&me), deed, &yes).await
+        engine
+            .do_deed(client, 1, Some(&me), deed.into(), &yes)
+            .await
     }
 }
 

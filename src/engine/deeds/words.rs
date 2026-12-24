@@ -1,6 +1,9 @@
 //! How deeds read in the log and in messages.
 
-use crate::domain::{Ask, Deed, LogEntry, Made, PrId, RerunWhat, ReviewKind, Sha};
+use jiff::{SignedDuration, Timestamp};
+
+use super::known::Past;
+use crate::domain::{Ask, Deed, Made, MadeItem, PrId, RerunWhat, ReviewKind, Sha};
 use crate::engine::text::{Label, one_line};
 use crate::ports::{LoginProblem, PortError};
 
@@ -16,14 +19,17 @@ const UNCLEAR: &str = "GitHub didn't answer, so it's unclear whether this worked
 pub const UNCLEAR_AT_STOP: &str = "The engine stopped before GitHub had answered, so it's unclear \
     whether this worked. Look at it on GitHub.";
 const PENDING: &str = "GitHub took this, but it isn't done yet. Look at it again in a moment.";
+pub const ON_ITS_WAY: &str = "This is still on its way. Wait for its answer.";
 const SSO: &str = "The organization wants you to log in through it first.";
 
 /// How a deed ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum End {
     Made(Made),
-    /// Surely nothing was changed.
+    /// This try surely changed nothing. An earlier one still can have.
     Not(PortError),
+    /// Whoever looked for it on GitHub knows that it isn't there, for this reason.
+    Absent(String),
     /// Nobody could find out.
     Unclear,
 }
@@ -32,19 +38,26 @@ pub fn is_on_github(what: &str) -> bool {
     what.starts_with(ON_GITHUB)
 }
 
-/// Whether nobody knows if this deed was made.
-pub fn is_unclear(entry: &LogEntry) -> bool {
-    entry.is_unknown() || [UNCLEAR, UNCLEAR_AT_STOP].contains(&entry.result.as_str())
-}
-
 pub fn unchanged(why: &str) -> String {
     format!("Nothing was changed. {why}")
+}
+
+/// Why this try did nothing. An earlier one may have worked, and nobody may take
+/// this for a word about that.
+pub fn refused(why: &str, past: Past) -> String {
+    if past.is_open() {
+        format!("This wasn't sent again. {why} Nobody knows yet whether the first try worked.")
+    } else {
+        unchanged(why)
+    }
 }
 
 /// What the log says.
 pub fn result(end: &End, label: &Label) -> String {
     match end {
-        End::Made(Made::Done | Made::Merged(_) | Made::Started(_)) => "ok".into(),
+        End::Made(Made::Done | Made::Commented(_) | Made::Merged(_) | Made::Started(_)) => {
+            "ok".into()
+        }
         End::Made(made) => one_line(&message(made, label)),
         // The text has a link that is as good as a login for a while.
         End::Not(PortError::Login {
@@ -52,6 +65,7 @@ pub fn result(end: &End, label: &Label) -> String {
             ..
         }) => unchanged(SSO),
         End::Not(why) => one_line(&unchanged(&why.to_string())),
+        End::Absent(why) => one_line(&unchanged(why)),
         End::Unclear => UNCLEAR.into(),
     }
 }
@@ -60,29 +74,107 @@ pub fn result(end: &End, label: &Label) -> String {
 pub fn message(made: &Made, label: &Label) -> String {
     let target = label.target.as_deref().unwrap_or_default();
     match made {
-        Made::Done | Made::Merged(_) | Made::Started(_) => label.done.clone(),
+        Made::Done | Made::Commented(_) | Made::Merged(_) | Made::Started(_) => label.done.clone(),
         Made::Opened(id) => one_line(&format!("Opened {id}.")),
         Made::Queued => format!("GitHub merges {target} when its turn comes."),
-        Made::Pending => PENDING.into(),
+        Made::Pending(_) => PENDING.into(),
     }
 }
 
-/// The question before a second try, since the first one may have worked.
-pub fn ask_again(ask: Ask, label: &Label) -> Ask {
-    let what = label.what.trim_start_matches(ON_GITHUB);
+/// What a deed has made, if it can be opened.
+pub fn item(deed: &Deed, made: &Made) -> Option<MadeItem> {
+    match (deed, made) {
+        (_, Made::Opened(pr)) => Some(MadeItem::Pr(pr.clone())),
+        (Deed::Start { repo, .. }, Made::Started(Some(id))) => Some(MadeItem::Run {
+            repo: repo.clone(),
+            id: *id,
+        }),
+        (Deed::Comment { pr, .. } | Deed::Reply { pr, .. }, Made::Commented(id)) => {
+            Some(MadeItem::Comment {
+                pr: pr.clone(),
+                id: id.clone(),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// What became of a deed that should follow another one, for the end of its
+/// message.
+pub fn what_followed(end: &End, label: &Label) -> String {
+    match end {
+        End::Made(made) => message(made, label),
+        End::Not(PortError::Login {
+            problem: LoginProblem::Sso,
+            ..
+        }) => not_followed(label, SSO),
+        End::Not(why) => not_followed(label, &why.to_string()),
+        End::Absent(why) => not_followed(label, why),
+        End::Unclear => format!(
+            "But nobody knows whether this worked: {}. Look at it on GitHub.",
+            what(label)
+        ),
+    }
+}
+
+fn not_followed(label: &Label, why: &str) -> String {
+    format!("But this didn't work: {}. {why}", what(label))
+}
+
+/// The user has agreed to it, but it stayed here.
+pub fn not_sent(label: &Label, why: &str) -> String {
+    let text = format!("This wasn't sent: {}. {why}", what(label));
+    text.trim_end().into()
+}
+
+fn what(label: &Label) -> &str {
+    label.what.trim_start_matches(ON_GITHUB)
+}
+
+/// The question with what is known of the same deed from before.
+pub fn with_past(ask: Ask, deed: &Deed, past: Past, now: Timestamp) -> Ask {
+    let label = label(deed);
     let target = label.target.as_deref().unwrap_or_default();
-    let warn = |question: String| {
-        format!(
-            "Nobody knows whether this worked the last time: {what}, {target}. Look at it on \
-             GitHub first. If you send it again, it may happen twice.\n{question}"
-        )
+    let warning = match past {
+        Past::None => return ask,
+        Past::Unclear => format!(
+            "Nobody knows whether this worked the last time: {}, {target}. Look at it on GitHub \
+             first. If you send it again, it may happen twice.",
+            what(&label)
+        ),
+        Past::Taken => format!(
+            "GitHub has this already and may still do it: {}, {target}. Look at it on GitHub \
+             first. If you send it again, it may happen twice.",
+            what(&label)
+        ),
+        Past::JustMade(at) => {
+            let (done, again) = same(deed);
+            let ago = ago(now.duration_since(at));
+            format!("The same {done} {ago}. {again} again?")
+        }
     };
-    match ask {
-        Ask::Yes(question) => Ask::Yes(warn(question)),
-        Ask::Word { question, word } => Ask::Word {
-            question: warn(question),
-            word,
-        },
+    ask.map(|question| format!("{warning}\n{question}"))
+}
+
+/// How it reads that the same was done, and that it would be done again.
+fn same(deed: &Deed) -> (&'static str, &'static str) {
+    match deed {
+        Deed::Comment { .. } => ("comment was posted", "Post it"),
+        Deed::Reply { .. } => ("answer was posted", "Post it"),
+        Deed::Review { .. } => ("review was sent", "Send it"),
+        Deed::Start { .. } => ("workflow was started", "Start it"),
+        Deed::Deploy { .. } => ("decision was sent", "Send it"),
+        _ => ("change was made", "Make it"),
+    }
+}
+
+fn ago(passed: SignedDuration) -> String {
+    let (seconds, minutes) = (passed.as_secs(), passed.as_mins());
+    match (minutes, seconds) {
+        (..=0, ..=1) => "a moment ago".into(),
+        (..=0, _) => format!("{seconds} seconds ago"),
+        (1, _) => "a minute ago".into(),
+        _ => format!("{minutes} minutes ago"),
     }
 }
 
@@ -119,6 +211,11 @@ pub fn label(deed: &Deed) -> Label {
             "change the description".into(),
             pr.to_string(),
             "Changed the description of".into(),
+        ),
+        Deed::DeleteBranch { pr, branch, .. } => (
+            format!("delete the branch {branch}"),
+            pr.to_string(),
+            format!("Deleted the branch {branch} of"),
         ),
         Deed::Merge { pr, head, .. } => ("merge".into(), at(pr, head), "Merged".into()),
         Deed::Review { .. }
@@ -190,8 +287,13 @@ fn of_run(deed: &Deed) -> (String, String, String) {
                 done,
             )
         }
-        Deed::Cancel { repo, run, attempt } => (
-            "cancel".into(),
+        Deed::Cancel {
+            repo,
+            run,
+            attempt,
+            force,
+        } => (
+            if *force { "force to cancel" } else { "cancel" }.into(),
             run_at(repo, *run, *attempt),
             "Cancelled".into(),
         ),
@@ -271,25 +373,30 @@ mod tests {
     }
 
     #[test]
-    fn a_result_that_nobody_knows_is_never_taken_for_a_known_one() {
+    fn an_unclear_end_never_reads_like_a_known_one() {
         let label = label(&deeds()[3]);
-        let entry = |result: String| LogEntry {
-            at: jiff::Timestamp::UNIX_EPOCH,
-            actor: crate::domain::Actor::Me,
-            what: label.what.clone(),
-            target: label.target.clone(),
-            result,
-            id: None,
-            stage: crate::domain::Stage::Finished,
-            site: None,
-        };
-        let unclear = [UNCLEAR, UNCLEAR_AT_STOP, LogEntry::UNKNOWN_ON_GITHUB];
-        for text in unclear {
-            assert!(is_unclear(&entry(text.into())), "{text}");
+        for text in [UNCLEAR, UNCLEAR_AT_STOP] {
+            assert!(text.contains("it's unclear whether this worked"), "{text}");
         }
+        assert_eq!(result(&End::Unclear, &label), UNCLEAR);
         for end in [End::Made(Made::Done), End::Not(PortError::Offline)] {
-            assert!(!is_unclear(&entry(result(&end, &label))), "{end:?}");
+            assert!(!result(&end, &label).contains("unclear"), "{end:?}");
         }
-        assert!(is_unclear(&entry(result(&End::Unclear, &label))));
+    }
+
+    #[test]
+    fn the_time_since_the_same_deed_reads_as_a_person_would_say_it() {
+        let after = |seconds| ago(SignedDuration::from_secs(seconds));
+        let expected = [
+            (-3, "a moment ago"),
+            (1, "a moment ago"),
+            (10, "10 seconds ago"),
+            (59, "59 seconds ago"),
+            (60, "a minute ago"),
+            (599, "9 minutes ago"),
+        ];
+        for (seconds, text) in expected {
+            assert_eq!(after(seconds), text);
+        }
     }
 }

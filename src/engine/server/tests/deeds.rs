@@ -14,7 +14,7 @@ async fn answer_to(client: &mut DuplexStream, me: Option<String>, deed: Deed) ->
     let deed = ToEngine::Do {
         id: 1,
         me,
-        deed,
+        errand: Box::new(deed.into()),
         consent: Consent::Yes,
     };
     send(client, deed).await;

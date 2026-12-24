@@ -182,17 +182,28 @@ impl Server {
                 Some(ToEngine::Do {
                     id,
                     me,
-                    deed,
+                    errand,
                     consent,
                 }) => {
                     let place = outcomes.clone().try_reserve_owned();
                     let place = place.map_err(|_| ConnectionError::TooSlow)?;
                     let engine = self.engine.clone();
                     self.begin(async move {
-                        let doing = engine.do_deed(client, id, me.as_deref(), deed, &consent);
+                        let doing = engine.do_deed(client, id, me.as_deref(), *errand, &consent);
                         // It has many steps, so it's large.
                         let outcome = Box::pin(doing).await;
                         place.send(ToUi::Outcome { id, outcome });
+                    })
+                    .await;
+                }
+                Some(ToEngine::Settle(id)) => self.engine.settle(&id),
+                Some(ToEngine::Draft { ask, request }) => {
+                    let place = outcomes.clone().try_reserve_owned();
+                    let place = place.map_err(|_| ConnectionError::TooSlow)?;
+                    let engine = self.engine.clone();
+                    self.begin(async move {
+                        let answer = engine.draft(request).await;
+                        place.send(ToUi::Draft { ask, answer });
                     })
                     .await;
                 }

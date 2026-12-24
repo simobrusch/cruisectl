@@ -1,7 +1,5 @@
 use std::any::type_name;
 
-use jiff::Timestamp;
-
 use super::*;
 use crate::domain::samples::{deeds, subjects};
 use crate::github::fake::{Data, Fake};
@@ -75,7 +73,7 @@ async fn what_is_not_built_yet_says_so_and_asks_nothing() {
             Deed::Link { .. } | Deed::ForgetLink { .. } | Deed::Answer { .. }
         );
         let made = cloud.make(ALEX, &deed).await;
-        let found = cloud.find_out(ALEX, &deed, Timestamp::UNIX_EPOCH).await;
+        let found = cloud.find_out(ALEX, &deed, &Sent::default()).await;
         if here {
             let stays =
                 PortError::NotSent("This stays on your computer and is nothing for GitHub.".into());
@@ -94,9 +92,7 @@ async fn what_is_not_built_yet_says_so_and_asks_nothing() {
 async fn nobody_looks_for_the_deed_of_somebody_else() {
     let (_fake, cloud) = cloud().await;
 
-    let found = cloud
-        .find_out("102", &deeds()[3], Timestamp::UNIX_EPOCH)
-        .await;
+    let found = cloud.find_out("102", &deeds()[3], &Sent::default()).await;
 
     assert!(matches!(found, Err(PortError::NotSent(text)) if text.contains("somebody else")));
 }
@@ -133,5 +129,26 @@ fn only_a_lost_answer_leaves_open_what_happened() {
         if !is_limit {
             assert_eq!(error.to_string(), failed.to_string());
         }
+    }
+}
+
+#[test]
+fn without_a_time_nothing_found_proves_nothing() {
+    let missing = || Found::NotMade(None);
+    let known = Sent {
+        since: Some(Timestamp::UNIX_EPOCH),
+        id: None,
+    };
+    for deed in deeds() {
+        assert_eq!(as_far_as_known(missing(), &deed, &known), missing());
+        let expected = if deed.is_sought_by_time() {
+            Found::Unclear
+        } else {
+            missing()
+        };
+        let found = as_far_as_known(missing(), &deed, &Sent::default());
+        assert_eq!(found, expected, "{deed:?}");
+        let made = Found::Made(Made::Done);
+        assert_eq!(as_far_as_known(made.clone(), &deed, &Sent::default()), made);
     }
 }

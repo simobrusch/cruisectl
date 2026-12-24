@@ -1,10 +1,12 @@
 //! Why a deed can't go out, as far as the last data say so. GitHub has the last
 //! word, but what we know is wrong must not even be sent.
 
+use jiff::Timestamp;
+
 use crate::domain::{Deed, Pr, PrId, RepoRight, Run, Snapshot};
 
 /// The reason for the user, or `None` if nothing is known to be wrong.
-pub fn objection(deed: &Deed, s: &Snapshot) -> Option<String> {
+pub fn objection(deed: &Deed, s: &Snapshot, now: Timestamp) -> Option<String> {
     let (pr, run) = (pr_of(deed, s), run_of(deed, s));
     if needs_write(deed) && lacks_write(repo_of(deed), s) {
         let repo = repo_of(deed);
@@ -19,6 +21,58 @@ pub fn objection(deed: &Deed, s: &Snapshot) -> Option<String> {
     }
     pr.and_then(|pr| about_pr(deed, pr))
         .or_else(|| run.and_then(|run| about_run(deed, run)))
+        .or_else(|| about_branch(deed, s, true))
+        .or_else(|| about_force(deed, s, now))
+}
+
+/// The same for a deed that follows another one. That one makes true what isn't
+/// yet.
+pub fn objection_to_next(next: &Deed, s: &Snapshot) -> Option<String> {
+    let about_pr = pr_of(next, s).and_then(|pr| about_pr(next, pr));
+    about_pr.or_else(|| about_branch(next, s, false))
+}
+
+/// A branch may only go with all that was merged of it, and never one that others
+/// work on.
+fn about_branch(deed: &Deed, s: &Snapshot, is_alone: bool) -> Option<String> {
+    let Deed::DeleteBranch { pr: id, branch, .. } = deed else {
+        return None;
+    };
+    let Some(pr) = pr_of(deed, s) else {
+        return Some(format!(
+            "{id} isn't among the pull requests any more. Delete the branch on GitHub."
+        ));
+    };
+    if is_alone && !pr.is_merged() {
+        return Some(format!("{id} isn't merged, so its branch stays."));
+    }
+    if *branch != pr.branch {
+        return Some(format!("This isn't the branch of {id}."));
+    }
+    let known = s.repos.iter().find(|repo| repo.id == id.repo);
+    match known.and_then(|repo| repo.default_branch.as_ref()) {
+        Some(default) if default == branch => {
+            Some("This is the default branch, so it stays.".into())
+        }
+        Some(_) => None,
+        None => Some("Nobody knows which branch is the default one. Sync, then try again.".into()),
+    }
+}
+
+fn about_force(deed: &Deed, s: &Snapshot, now: Timestamp) -> Option<String> {
+    let Deed::Cancel {
+        repo,
+        run,
+        attempt,
+        force: true,
+    } = deed
+    else {
+        return None;
+    };
+    let may_force = s.may_force(repo, *run, *attempt, now);
+    (!may_force).then(|| {
+        "Cancel it the usual way first. If it still runs a minute later, you can force it.".into()
+    })
 }
 
 fn about_pr(deed: &Deed, pr: &Pr) -> Option<String> {
@@ -60,7 +114,11 @@ fn needs_open(deed: &Deed) -> bool {
 fn needs_write(deed: &Deed) -> bool {
     matches!(
         deed,
-        Deed::Merge { .. } | Deed::Rerun { .. } | Deed::Cancel { .. } | Deed::Start { .. }
+        Deed::Merge { .. }
+            | Deed::DeleteBranch { .. }
+            | Deed::Rerun { .. }
+            | Deed::Cancel { .. }
+            | Deed::Start { .. }
     )
 }
 
@@ -101,6 +159,7 @@ fn pr_id(deed: &Deed) -> Option<&PrId> {
         | Deed::AskReviewers { pr, .. }
         | Deed::AskCopilot { pr, .. }
         | Deed::Describe { pr, .. }
+        | Deed::DeleteBranch { pr, .. }
         | Deed::Merge { pr, .. } => Some(pr),
         Deed::Open { .. }
         | Deed::Rerun { .. }

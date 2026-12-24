@@ -117,6 +117,8 @@ pub struct Fake {
     fetches: Mutex<Reply>,
     stories: Mutex<Reply>,
     github: Mutex<Reply>,
+    /// How long a look takes.
+    look: Mutex<Duration>,
     /// Told instead of what the demo has.
     github_news: Mutex<Option<GitHubFetched>>,
     /// The last question about all that GitHub has.
@@ -160,6 +162,7 @@ impl Fake {
             fetches: Mutex::default(),
             stories: Mutex::default(),
             github: Mutex::default(),
+            look: Mutex::default(),
             github_news: Mutex::default(),
             github_ask: Mutex::default(),
             agents: Mutex::default(),
@@ -252,6 +255,10 @@ impl Fake {
 
     pub fn on_github(&self, reply: Reply) {
         *self.github.lock().expect("lock") = reply;
+    }
+
+    pub fn look_takes(&self, takes: Duration) {
+        *self.look.lock().expect("lock") = takes;
     }
 
     pub fn tell_github(&self, news: GitHubFetched) {
@@ -648,6 +655,8 @@ impl GitHub for Fake {
     }
 
     async fn look(&self, at: &Subject) -> Result<Content, PortError> {
+        let takes = *self.look.lock().expect("lock");
+        sleep(takes).await;
         self.world.github.look(at).await
     }
 }

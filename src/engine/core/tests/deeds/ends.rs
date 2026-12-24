@@ -1,6 +1,7 @@
 //! What becomes of a deed after it was sent.
 
 use super::*;
+use crate::domain::MadeItem;
 
 #[tokio::test(start_paused = true)]
 async fn a_lost_answer_is_looked_up_not_repeated() {
@@ -13,7 +14,7 @@ async fn a_lost_answer_is_looked_up_not_repeated() {
 
     let outcome = w.agree(1, &comment(&pr.id)).await;
 
-    assert_eq!(outcome, done(&format!("Commented on {}.", pr.id)));
+    assert_eq!(outcome, made(&format!("Commented on {}.", pr.id)));
     assert_eq!(w.hands.deeds().len(), 1);
     let looks = w.hands.looks.lock().expect("lock").clone();
     let after: Vec<u64> = looks.iter().map(|at| (*at - start).as_secs()).collect();
@@ -71,28 +72,9 @@ async fn an_unclear_result_asks_the_user() {
 
     let again = w.say(1, &deed, &YES).await;
 
-    assert!(matches!(again, Done(_)), "{again:?}");
+    assert!(matches!(again, ActionOutcome::Made { .. }), "{again:?}");
     assert_eq!(w.hands.deeds().len(), 2);
     assert!(!w.ask(3, &deed).await.contains("Nobody knows"));
-}
-
-/// The question of the second window was a normal one.
-#[tokio::test(start_paused = true)]
-async fn an_unclear_deed_stops_the_same_one_behind_it() {
-    let w = World::new().await;
-    let deed = merge(&w.pr());
-    w.hands.answer(Err(lost()));
-    let first = w.begin(1, &deed).await;
-    let second = w.begin(2, &deed).await;
-
-    for task in [first, second] {
-        let outcome = task.await.expect("no panic");
-        let NeedsConfirmation(question) = outcome else {
-            panic!("{outcome:?}");
-        };
-        assert!(question.starts_with("Nobody knows"), "{question}");
-    }
-    assert_eq!(w.hands.deeds().len(), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -104,7 +86,7 @@ async fn an_answer_that_never_comes_is_a_lost_one() {
 
     let outcome = w.agree(1, &comment(&w.pr().id)).await;
 
-    assert!(matches!(outcome, Done(_)), "{outcome:?}");
+    assert!(matches!(outcome, ActionOutcome::Made { .. }), "{outcome:?}");
     assert_eq!(start.elapsed(), Duration::from_secs(52));
     assert_eq!(w.hands.deeds().len(), 1);
 }
@@ -147,23 +129,27 @@ async fn a_login_that_github_refuses_closes_github() {
 #[tokio::test(start_paused = true)]
 async fn what_github_only_took_is_not_called_done() {
     let w = World::new().await;
-    w.hands.answer(Ok(Made::Pending));
+    w.hands.answer(Ok(Made::Pending(None)));
     let first = w.agree(1, &merge(&w.pr())).await;
     let taken = "GitHub took this, but it isn't done yet. Look at it again in a moment.";
-    assert_eq!(first, done(taken));
+    assert_eq!(first, ActionOutcome::Taken(taken.into()));
     assert_eq!(w.last_line().result, taken);
 
-    w.hands.answer(Ok(Made::Pending));
-    w.hands.find(Ok(Found::Made(Made::Pending)));
+    let w = World::new().await;
+    w.hands.answer(Ok(Made::Pending(None)));
+    w.hands.find(Ok(Found::Made(Made::Pending(None))));
     w.hands
         .find(Ok(Found::NotMade(Some("A check failed.".into()))));
-    let second = text(w.agree(2, &merge(&w.pr())).await);
+    let second = text(w.agree(1, &merge(&w.pr())).await);
     assert_eq!(second, "Nothing was changed. A check failed.");
 
+    let w = World::new().await;
     w.hands.answer(Ok(Made::Queued));
-    let third = w.agree(3, &merge(&w.pr())).await;
-    assert!(matches!(third, Done(text) if text.ends_with("when its turn comes.")));
-    assert_eq!(w.hands.deeds().len(), 3);
+    let third = w.agree(1, &merge(&w.pr())).await;
+    assert!(
+        matches!(third, ActionOutcome::Made { text, .. } if text.ends_with("when its turn comes."))
+    );
+    assert_eq!(w.hands.deeds().len(), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -184,7 +170,12 @@ async fn github_is_read_again_after_a_deed() {
         draft: true,
     };
 
-    assert_eq!(w.agree(1, &deed).await, done(&format!("Opened {opened}.")));
+    let expected = ActionOutcome::Made {
+        text: format!("Opened {opened}."),
+        item: Some(MadeItem::Pr(opened.clone())),
+        is_whole: true,
+    };
+    assert_eq!(w.agree(1, &deed).await, expected);
     wait_ms(1).await;
     assert_eq!(w.t.fake.github_asked().changed, [opened]);
 

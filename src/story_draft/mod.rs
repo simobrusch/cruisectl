@@ -7,7 +7,7 @@
 //! `spawn_blocking`: [`Template::load`], [`DraftStore::save`],
 //! [`DraftStore::all`], [`DraftStore::created`], [`DraftStore::remove`],
 //! [`DraftStore::discard_unreadable`], [`DraftStore::finished`] and
-//! [`DraftStore::remember`]. The rest only computes.
+//! [`DraftStore::remember`], and those of [`Texts`]. The rest only computes.
 //!
 //! Drafts hold what the user typed, letter by letter. Clean it before showing.
 
@@ -27,6 +27,7 @@ mod sections;
 mod stage;
 mod store;
 mod template;
+mod texts;
 mod wait;
 
 #[cfg(test)]
@@ -43,6 +44,7 @@ pub use sections::Section;
 pub use stage::{DraftStage, SEARCH_DELAY};
 pub use store::{DraftError, DraftStore, Drafts, UnreadableDraft};
 pub use template::{Sources, Template};
+pub use texts::Texts;
 
 #[cfg(test)]
 mod reading_tests;

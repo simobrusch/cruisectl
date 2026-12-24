@@ -9,13 +9,14 @@ use super::*;
 use crate::domain::samples::*;
 use crate::domain::*;
 
-const SAMPLES: [&str; 6] = [
+const SAMPLES: [&str; 7] = [
     include_str!("sample_v1.json"),
     include_str!("sample_v2.json"),
     include_str!("sample_v3.json"),
     include_str!("sample_v4.json"),
     include_str!("sample_v5.json"),
     include_str!("sample_v6.json"),
+    include_str!("sample_v7.json"),
 ];
 
 const WHAT_TO_DO: &str = "Rows from an earlier version can no longer be read. \
@@ -63,6 +64,7 @@ fn current() -> Value {
         "pr_link": links(),
         "remark_answer": answers(),
         "review_draft": [review_draft()],
+        "deed": saved_deeds(),
         "action_log": log_of(SAMPLES.len()),
         "own_session": saved_sessions(),
     })
@@ -70,6 +72,30 @@ fn current() -> Value {
 
 fn links() -> [PrLink; 2] {
     [Some(key()), None].map(|story| PrLink { pr: pr_id(), story })
+}
+
+/// Every deed, and every state.
+pub(super) fn saved_deeds() -> Vec<SavedDeed> {
+    let states = [
+        DeedState::OnItsWay,
+        DeedState::Unclear,
+        DeedState::Taken,
+        DeedState::Made,
+        DeedState::NotMade,
+    ];
+    let saved = |(number, deed): (usize, Deed)| SavedDeed {
+        id: DeedId(format!("{number:02}")),
+        me: Some(alex().id),
+        deed: deed.without_text(),
+        what: "GitHub: comment".into(),
+        target: "shop/pay#12".into(),
+        sent_at: at(5),
+        since: (number > 0).then(|| at(4)),
+        given: (number > 0).then(|| "77".into()),
+        state: states[number % states.len()],
+        state_at: at(6),
+    };
+    deeds().into_iter().enumerate().map(saved).collect()
 }
 
 fn answers() -> [RemarkAnswer; 4] {
@@ -116,6 +142,11 @@ fn database(path: &Path, version: usize, sample: &Value) {
                 "review_draft" => {
                     let sql = "INSERT INTO review_drafts VALUES ('shop/pay', ?1, ?2)";
                     store.conn.execute(sql, [&id, &json])
+                }
+                "deed" => {
+                    let id = &row["id"].as_str().expect("an ID");
+                    let sql = "INSERT INTO deeds VALUES (?1, ?2)";
+                    store.conn.execute(sql, [id, json.as_str()])
                 }
                 _ => {
                     let sql = "INSERT INTO cache (kind, id, json) VALUES (?1, ?2, ?3)";
@@ -179,6 +210,7 @@ fn rows_of_every_version_can_be_read() {
         assert!(entries == log_of(index + 1), "action log: {WHAT_TO_DO}");
         assert_keeps(&store.links(), &links(), &sample["pr_link"]);
         assert_keeps(&store.answers(), &answers(), &sample["remark_answer"]);
+        assert_keeps(&store.deeds(), &saved_deeds(), &sample["deed"]);
         assert_keeps(&store.drafts(), &[review_draft()], &sample["review_draft"]);
     }
 }

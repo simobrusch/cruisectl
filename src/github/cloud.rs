@@ -15,7 +15,7 @@ use super::{changes, deeds, deployments, failure, repos, rules, talk, workflows}
 use crate::domain::{Content, Deed, Made, Subject};
 use crate::ports::{
     DEED_LIMIT, Found, GitHub, GitHubAsk, GitHubFetched, GitHubHands, LOOK_LIMIT, LoginProblem,
-    PortError,
+    PortError, Sent,
 };
 
 /// The engine waits longer than all that a deed or a look can take here.
@@ -60,13 +60,27 @@ impl GitHubHands for GitHubCloud {
         made.map_err(of_change)
     }
 
-    async fn find_out(&self, me: &str, deed: &Deed, since: Timestamp) -> Result<Found, PortError> {
+    async fn find_out(&self, me: &str, deed: &Deed, sent: &Sent) -> Result<Found, PortError> {
         let reader = self.reader().for_user();
         if reader.me().id != me {
             let text = "You are logged in to GitHub as somebody else now.";
             return Err(PortError::NotSent(text.into()));
         }
-        Ok(deeds::find(&reader, deed, since).await?)
+        let found = deeds::find(&reader, deed, sent).await?;
+        Ok(as_far_as_known(found, deed, sent))
+    }
+
+    fn now(&self) -> Option<Timestamp> {
+        self.client.time_of_github()
+    }
+}
+
+/// Without the time, nobody can tell a comment that is missing from one that was
+/// there before.
+fn as_far_as_known(found: Found, deed: &Deed, sent: &Sent) -> Found {
+    match found {
+        Found::NotMade(_) if sent.since.is_none() && deed.is_sought_by_time() => Found::Unclear,
+        found => found,
     }
 }
 

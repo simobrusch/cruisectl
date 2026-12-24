@@ -209,7 +209,7 @@ impl App {
         vec![Effect::Send(ToEngine::Do {
             id,
             me,
-            deed,
+            errand: Box::new(deed.into()),
             consent,
         })]
     }
@@ -220,7 +220,9 @@ impl App {
         };
         let asked = self.deeds.remove(index);
         match outcome {
-            ActionOutcome::Done(text) => {
+            ActionOutcome::Done(text)
+            | ActionOutcome::Made { text, .. }
+            | ActionOutcome::Taken(text) => {
                 self.drop_form(id);
                 if !text.is_empty() {
                     self.messages.inform(&text);

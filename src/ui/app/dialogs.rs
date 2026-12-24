@@ -180,13 +180,15 @@ impl App {
         match outcome {
             ActionOutcome::Done(text) if text.is_empty() => {}
             ActionOutcome::Done(text) => self.messages.inform(&text),
-            ActionOutcome::Failed(text) => self.messages.fail(&text),
             ActionOutcome::Busy(text) => {
                 self.messages.fail(&text);
                 self.dialogs.extend(question.map(Dialog::again));
             }
-            // Only a deed gets this.
-            ActionOutcome::NeedsTyped { question, .. } => self.messages.fail(&question),
+            // Only a deed gets the others.
+            ActionOutcome::Failed(text)
+            | ActionOutcome::Made { text, .. }
+            | ActionOutcome::Taken(text)
+            | ActionOutcome::NeedsTyped { question: text, .. } => self.messages.fail(&text),
             ActionOutcome::Choose { .. }
             | ActionOutcome::NeedsFields(_)
             | ActionOutcome::NeedsConfirmation(_)

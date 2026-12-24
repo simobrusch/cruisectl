@@ -146,6 +146,11 @@ impl Client {
         Ok(Fresh::New(answer))
     }
 
+    /// What time it is for GitHub, or `None` before its first answer.
+    pub fn time_of_github(&self) -> Option<jiff::Timestamp> {
+        self.shared.line.time_of_github()
+    }
+
     /// Reads a list until its end, but at most this many items. If the time is over
     /// before that, or a later page takes too long, this returns what is there.
     pub async fn pages<T: DeserializeOwned + Send + 'static>(

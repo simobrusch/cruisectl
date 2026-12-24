@@ -1,17 +1,21 @@
 //! A deed on GitHub happens once, for the user who wanted it, or not at all.
 
 mod ends;
+mod follow;
+mod guards;
+mod known;
 mod stops;
+mod texts;
 
 use super::fake_hands::Hands;
 use super::noted::{BREAK, REPAIR, rows, run_sql};
 use super::*;
 use crate::domain::{
-    Consent, Deed, ItemRef, LogEntry, Made, MergeMethod, Pr, PrId, Repo, RepoRight, RerunWhat, Run,
-    Sha, Stage,
+    Consent, Deed, Errand, ItemRef, LogEntry, Made, MergeMethod, Pr, PrId, PrState, Repo,
+    RepoRight, RerunWhat, Run, Sha, Stage,
 };
 use crate::ports::{Found, GitHubAsk, GitHubData, GitHubFetched, GitHubItem, LoginProblem, Ports};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 const YES: Consent = Consent::Yes;
 
@@ -57,10 +61,39 @@ impl World {
     }
 
     async fn say(&self, request: u64, deed: &Deed, consent: &Consent) -> ActionOutcome {
+        self.order(request, &deed.clone().into(), consent).await
+    }
+
+    async fn order(&self, request: u64, errand: &Errand, consent: &Consent) -> ActionOutcome {
         let me = self.login();
         let engine = &self.t.engine;
-        let doing = engine.do_deed(self.t.me, request, Some(&me), deed.clone(), consent);
+        let doing = engine.do_deed(self.t.me, request, Some(&me), errand.clone(), consent);
         doing.await
+    }
+
+    /// Asks about all of it at once, and says yes.
+    async fn agree_to(&self, request: u64, errand: &Errand) -> ActionOutcome {
+        let asked = self.order(request, errand, &Consent::None).await;
+        assert!(matches!(asked, NeedsConfirmation(_)), "{asked:?}");
+        self.order(request, errand, &YES).await
+    }
+
+    /// The engine crashes, and another one goes on with the same data.
+    async fn after_a_crash(self) -> Self {
+        let engine = self.next_engine();
+        engine.sync().await;
+        engine.saved().await;
+        let t = Setup { engine, ..self.t };
+        Self { t, ..self }
+    }
+
+    /// As if the user had waited for so long.
+    fn wait_minutes(&self, minutes: i64) {
+        let at = Timestamp::now() - SignedDuration::from_mins(minutes);
+        let sql = format!(
+            "UPDATE deeds SET json = json_set(json, '$.sent_at', '{at}', '$.state_at', '{at}')"
+        );
+        run_sql(&self.t, &sql);
     }
 
     /// Asks, and says yes to the question.
@@ -80,8 +113,12 @@ impl World {
     async fn begin(&self, request: u64, deed: &Deed) -> JoinHandle<ActionOutcome> {
         self.ask(request, deed).await;
         let (engine, client, me) = (self.t.engine.clone(), self.t.me, self.login());
-        let deed = deed.clone();
-        let doing = async move { engine.do_deed(client, request, Some(&me), deed, &YES).await };
+        let errand = deed.clone().into();
+        let doing = async move {
+            engine
+                .do_deed(client, request, Some(&me), errand, &YES)
+                .await
+        };
         let task = tokio::spawn(doing);
         wait_ms(1).await;
         task
@@ -137,6 +174,15 @@ fn deploy(run: &Run) -> Deed {
     }
 }
 
+/// GitHub did all of it.
+fn made(text: &str) -> ActionOutcome {
+    ActionOutcome::Made {
+        text: text.into(),
+        item: None,
+        is_whole: true,
+    }
+}
+
 fn lost() -> PortError {
     PortError::NoAnswer("GitHub's answer got lost.".into())
 }
@@ -155,7 +201,7 @@ async fn sent_is_on_disk_before_the_call() {
 
     let outcome = w.agree(1, &comment(&pr.id)).await;
 
-    assert_eq!(outcome, done(&format!("Commented on {}.", pr.id)));
+    assert_eq!(outcome, made(&format!("Commented on {}.", pr.id)));
     let sent = w.hands.sent.lock().expect("lock").clone();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].0, w.login());
@@ -191,7 +237,10 @@ async fn without_a_log_entry_nothing_is_sent() {
     );
     assert!(w.hands.deeds().is_empty());
     run_sql(&w.t, REPAIR);
-    assert!(matches!(w.agree(2, &deed).await, Done(_)));
+    assert!(matches!(
+        w.agree(2, &deed).await,
+        ActionOutcome::Made { .. }
+    ));
 }
 
 #[tokio::test(start_paused = true)]
@@ -210,7 +259,10 @@ async fn nothing_goes_out_before_the_yes_to_this_very_question() {
     assert!(matches!(w.say(2, &deed, &YES).await, NeedsConfirmation(_)));
     assert!(w.hands.deeds().is_empty());
 
-    assert!(matches!(w.say(2, &deed, &YES).await, Done(_)));
+    assert!(matches!(
+        w.say(2, &deed, &YES).await,
+        ActionOutcome::Made { .. }
+    ));
     // One yes is good for one deed.
     assert!(matches!(w.say(2, &deed, &YES).await, NeedsConfirmation(_)));
     assert_eq!(w.hands.deeds(), [deed]);
@@ -236,7 +288,7 @@ async fn a_wrong_word_sends_nothing() {
 
     assert!(matches!(
         w.say(1, &deed, &typed("production")).await,
-        Done(_)
+        ActionOutcome::Made { .. }
     ));
     assert_eq!(w.hands.deeds(), [deed]);
 }
@@ -281,7 +333,10 @@ async fn what_the_user_may_not_do_is_not_sent() {
 
     assert!(text.contains("It needs write access."), "{text}");
     // A comment needs no such right.
-    assert!(matches!(w.agree(2, &comment(&w.pr().id)).await, Done(_)));
+    assert!(matches!(
+        w.agree(2, &comment(&w.pr().id)).await,
+        ActionOutcome::Made { .. }
+    ));
 }
 
 #[tokio::test(start_paused = true)]
@@ -312,7 +367,8 @@ async fn another_login_sends_nothing() {
     w.t.engine.login_changed(Service::Github);
 
     for part in ["doesn't know yet who is logged in", "as somebody else now"] {
-        let say = w.t.engine.do_deed(w.t.me, 1, Some(&me), deed.clone(), &YES);
+        let errand = deed.clone().into();
+        let say = w.t.engine.do_deed(w.t.me, 1, Some(&me), errand, &YES);
         let text = text(say.await);
         assert!(text.contains(part), "{text}");
         w.t.engine.sync().await;
@@ -330,6 +386,7 @@ async fn deeds_on_the_same_pr_go_one_after_another() {
         repo: run.repo.clone(),
         run: run.id,
         attempt: run.attempt,
+        force: false,
     };
     let start = Instant::now();
 
@@ -344,7 +401,10 @@ async fn deeds_on_the_same_pr_go_one_after_another() {
         [ItemRef::Pr(pr.id.clone()), ItemRef::Run(run.id)]
     );
     for task in [first, second, other] {
-        assert!(matches!(task.await.expect("no panic"), Done(_)));
+        assert!(matches!(
+            task.await.expect("no panic"),
+            ActionOutcome::Made { .. }
+        ));
     }
     let sent = w.hands.sent.lock().expect("lock").clone();
     assert_eq!(sent[2].1, merge(&pr));
@@ -360,16 +420,29 @@ async fn what_is_merged_meanwhile_is_not_merged_again() {
     w.hands.take_seconds(3);
     let pr = w.pr();
     let first = w.begin(1, &merge(&pr)).await;
-    let second = w.begin(2, &merge(&pr)).await;
+    let Deed::Merge { pr: id, head, .. } = merge(&pr) else {
+        panic!("a merge");
+    };
+    let other = Deed::Merge {
+        pr: id,
+        head,
+        method: MergeMethod::Rebase,
+        title: String::new(),
+        body: String::new(),
+    };
+    let second = w.begin(2, &other).await;
     let id = pr.id.clone();
     let merged = |data: &mut GitHubData| {
         for pr in data.prs.iter_mut().filter(|pr| pr.id == id) {
-            pr.state = crate::domain::PrState::Merged(Timestamp::now());
+            pr.state = PrState::Merged(Timestamp::now());
         }
     };
     w.tell(merged).await;
 
-    assert!(matches!(first.await.expect("no panic"), Done(_)));
+    assert!(matches!(
+        first.await.expect("no panic"),
+        ActionOutcome::Made { .. }
+    ));
     let text = text(second.await.expect("no panic"));
 
     assert_eq!(

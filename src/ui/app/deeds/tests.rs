@@ -27,7 +27,7 @@ fn sends(id: u64, text: &str, consent: Consent) -> Vec<Effect> {
     vec![Effect::Send(ToEngine::Do {
         id,
         me: Some(alex().id),
-        deed: comment(text),
+        errand: Box::new(comment(text).into()),
         consent,
     })]
 }

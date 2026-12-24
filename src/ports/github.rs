@@ -92,6 +92,17 @@ pub enum Found {
     Unclear,
 }
 
+/// How a deed was sent, for whoever looks for it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sent {
+    /// When, by the clock of GitHub: see [`GitHubHands::now`]. Our own clock can be
+    /// wrong, and then a comment that is there would count as missing. `None` if
+    /// nobody knew GitHub's time.
+    pub since: Option<Timestamp>,
+    /// What GitHub named when it took the deed, see [`Made::Pending`].
+    pub id: Option<String>,
+}
+
 #[async_trait]
 pub trait GitHub: Send + Sync {
     async fn fetch(&self, ask: &GitHubAsk) -> Result<GitHubFetched, PortError>;
@@ -118,11 +129,28 @@ pub trait GitHubHands: Send + Sync {
     /// Sends the deed once and never again. If the pull request has another head
     /// than the deed names, nothing happens. [`PortError::NoAnswer`] means that
     /// nobody knows what became of it.
+    ///
+    /// GitHub itself compares only some of what a deed names. The rest has to be
+    /// read right before the change, and if it is another one by now, the answer is
+    /// [`PortError::NotSent`]: the attempt for [`Deed::Rerun`], [`Deed::Cancel`]
+    /// and [`Deed::Deploy`], the head for [`Deed::Deploy`] and [`Deed::Review`],
+    /// and for [`Deed::DeleteBranch`] that the pull request is merged, that the
+    /// branch is its own, still at that commit, not protected and not the default
+    /// one.
     async fn make(&self, me: &str, deed: &Deed) -> Result<Made, PortError>;
 
-    /// Looks for a deed that was sent at `since` and got no answer. An error only
-    /// means that nobody could look, and says nothing about the deed.
-    async fn find_out(&self, me: &str, deed: &Deed, since: Timestamp) -> Result<Found, PortError>;
+    /// Looks for a deed that was sent and got no answer. An error only means that
+    /// nobody could look, and says nothing about the deed.
+    ///
+    /// If only the time tells the deed from others, see [`Deed::is_sought_by_time`],
+    /// and `since` is missing, nothing found proves nothing: the answer is then
+    /// [`Found::Made`] or [`Found::Unclear`]. A deed that GitHub has only taken so
+    /// far can come without its texts.
+    async fn find_out(&self, me: &str, deed: &Deed, sent: &Sent) -> Result<Found, PortError>;
+
+    /// What time it is for GitHub, as far as its answers have told. It may be a
+    /// moment too early, but never too late.
+    fn now(&self) -> Option<Timestamp>;
 }
 
 #[async_trait]
@@ -142,7 +170,11 @@ impl GitHubHands for NotConnected {
         Self::refuse("GitHub")
     }
 
-    async fn find_out(&self, _: &str, _: &Deed, _: Timestamp) -> Result<Found, PortError> {
+    async fn find_out(&self, _: &str, _: &Deed, _: &Sent) -> Result<Found, PortError> {
         Self::refuse("GitHub")
+    }
+
+    fn now(&self) -> Option<Timestamp> {
+        None
     }
 }

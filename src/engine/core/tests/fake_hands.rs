@@ -10,8 +10,8 @@ use jiff::Timestamp;
 use tokio::time::{Instant, sleep};
 
 use crate::domain::{Deed, LogEntry, Made};
-use crate::ports::{Found, GitHubHands, PortError};
-use crate::store::Store;
+use crate::ports::{Found, GitHubHands, PortError, Sent};
+use crate::store::{SavedDeed, Store};
 
 type Answers<T> = Mutex<VecDeque<Result<T, PortError>>>;
 
@@ -26,6 +26,12 @@ pub struct Hands {
     /// What went out, for whom and when.
     pub sent: Mutex<Vec<(String, Deed, Instant)>>,
     pub looks: Mutex<Vec<Instant>>,
+    /// What each look was told about the deed.
+    pub told: Mutex<Vec<Sent>>,
+    /// What time it is for GitHub.
+    pub clock: Mutex<Option<Timestamp>>,
+    /// What the table of deeds had at the moment of each.
+    pub known: Mutex<Vec<Vec<SavedDeed>>>,
     /// The saved log at the moment of each deed.
     pub logs: Mutex<Vec<Vec<LogEntry>>>,
 }
@@ -39,6 +45,9 @@ impl Hands {
             found: Mutex::default(),
             sent: Mutex::default(),
             looks: Mutex::default(),
+            told: Mutex::default(),
+            clock: Mutex::new(Some(Timestamp::now())),
+            known: Mutex::default(),
             logs: Mutex::default(),
         })
     }
@@ -71,6 +80,8 @@ impl GitHubHands for Hands {
         let store = Store::open(&self.database).expect("open");
         let log = store.recent_log(100).expect("read the log").items;
         self.logs.lock().expect("lock").push(log);
+        let known = store.deeds().expect("read the deeds").items;
+        self.known.lock().expect("lock").push(known);
         let sent = (me.to_string(), deed.clone(), Instant::now());
         self.sent.lock().expect("lock").push(sent);
         let takes = *self.takes.lock().expect("lock");
@@ -79,9 +90,14 @@ impl GitHubHands for Hands {
         answer.unwrap_or(Ok(Made::Done))
     }
 
-    async fn find_out(&self, _: &str, _: &Deed, _: Timestamp) -> Result<Found, PortError> {
+    async fn find_out(&self, _: &str, _: &Deed, sent: &Sent) -> Result<Found, PortError> {
+        self.told.lock().expect("lock").push(sent.clone());
         self.looks.lock().expect("lock").push(Instant::now());
         let answer = self.found.lock().expect("lock").pop_front();
         answer.unwrap_or(Ok(Found::Unclear))
+    }
+
+    fn now(&self) -> Option<Timestamp> {
+        *self.clock.lock().expect("lock")
     }
 }

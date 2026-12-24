@@ -136,18 +136,21 @@ impl State {
 
     /// Shows the change as in progress. [`Engine::note`] saves that.
     pub fn log_start(&mut self, change: u64, label: &Label) {
-        self.log_start_at(change, label, self.site());
+        let _ = self.log_start_at(change, label, self.site());
     }
 
-    /// The same for something that doesn't go to our own site in Jira.
-    pub fn log_start_at(&mut self, change: u64, label: &Label, site: Option<String>) {
+    /// The same for something that doesn't go to our own site in Jira. Returns the
+    /// time of its line.
+    pub fn log_start_at(&mut self, change: u64, label: &Label, site: Option<String>) -> Timestamp {
         let running = Running {
             entry: entry(label, site),
             id: Uuid::new_v4(),
             is_noted: false,
         };
+        let at = running.entry.at;
         self.log.add(running.sent());
         self.log.running.insert(change, running);
+        at
     }
 
     pub fn log_end(&mut self, change: u64, label: &Label, result: &str) {

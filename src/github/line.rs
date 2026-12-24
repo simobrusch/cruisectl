@@ -1,6 +1,7 @@
 //! The way to GitHub: who may send when, and what an answer means for the next
 //! request. It knows no login of its own.
 
+use std::sync::PoisonError;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
@@ -18,7 +19,7 @@ use crate::http::address;
 use crate::http::login::Login;
 use crate::http::outdated::Outdated;
 use crate::http::turns::{NoTurn, Turns};
-use crate::http::wait::{Next, next};
+use crate::http::wait::{Next, next, told};
 use crate::http::web::{Failure, REQUEST_LIMIT, Reply, Web};
 use crate::secrets::Secret;
 
@@ -79,6 +80,8 @@ pub(super) struct Line {
     /// When the last change was over. Whoever holds this is the next one.
     pub changed: Mutex<Option<Instant>>,
     outdated: Outdated,
+    /// The time of GitHub in its last answer, and when that came.
+    clock: std::sync::Mutex<Option<(Timestamp, Instant)>>,
 }
 
 impl Line {
@@ -95,6 +98,22 @@ impl Line {
             refusals: Default::default(),
             changed: Mutex::default(),
             outdated: Outdated::default(),
+            clock: std::sync::Mutex::default(),
+        }
+    }
+
+    /// What time it is for GitHub. An answer is a moment old when it comes, and a
+    /// computer that slept counts no time, so it can only be too early.
+    pub fn time_of_github(&self) -> Option<Timestamp> {
+        let clock = self.clock.lock().unwrap_or_else(PoisonError::into_inner);
+        let (told, at) = (*clock)?;
+        told.checked_add(at.elapsed()).ok()
+    }
+
+    fn note_time(&self, reply: &Reply) {
+        if let Some(told) = told(&reply.headers) {
+            let mut clock = self.clock.lock().unwrap_or_else(PoisonError::into_inner);
+            *clock = Some((told, Instant::now()));
         }
     }
 
@@ -148,6 +167,7 @@ impl Line {
         let shape = shape(request.url());
         let reply = self.web.send_as(&pass.login, request).await?;
         self.budget.note(api, &reply.headers);
+        self.note_time(&reply);
         let note = self
             .outdated
             .note("GitHub", &method, &shape, &reply, &pass.secrets);

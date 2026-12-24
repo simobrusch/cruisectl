@@ -1,0 +1,155 @@
+//! What stays on this computer: answers to remarks, links, and the notes of a
+//! review that isn't sent yet.
+
+use tokio::time::timeout;
+
+use super::unchanged;
+use crate::domain::{Deed, PrId, ReviewDraft};
+use crate::engine::Engine;
+use crate::engine::action_log::NOTE_LIMIT;
+use crate::engine::disk::Disk;
+use crate::engine::linking::link;
+use crate::engine::state::State;
+use crate::engine::text::STOPPING;
+use crate::engine::trouble::Source;
+use crate::protocol::{ActionOutcome, DraftRequest};
+use crate::store::Store;
+
+const OF_PERSON: &str = "Nothing was changed. A person wrote this, so answer it on GitHub.";
+const NOT_SAVED: &str = "Your answer counts for now, but it isn't saved yet. If the engine stops \
+    before that, it is lost.";
+const NOTES_NOT_SAVED: &str = "Your notes are kept for now, but they aren't saved yet. If the \
+    engine stops before that, they are lost.";
+
+/// The answer to a [`DraftRequest`]: the notes as they are now.
+type Notes = Result<Option<Box<ReviewDraft>>, String>;
+
+/// Reviews that the user has not sent yet.
+#[derive(Default)]
+pub struct Reviews {
+    drafts: Vec<ReviewDraft>,
+    /// What the disk may lack, `None` for those that have to go.
+    unsaved: Vec<(PrId, Option<ReviewDraft>)>,
+}
+
+impl Reviews {
+    fn of(&self, pr: &PrId) -> Option<&ReviewDraft> {
+        self.drafts.iter().find(|draft| draft.pr == *pr)
+    }
+}
+
+impl Engine {
+    pub(super) async fn do_here(&self, me: Option<&str>, deed: Deed) -> ActionOutcome {
+        let disk = match self.keep_here(me, deed) {
+            Ok(disk) => disk,
+            Err(why) => return ActionOutcome::Failed(why),
+        };
+        if is_saved(&disk, Source::SavedAnswers).await {
+            ActionOutcome::Done(String::new())
+        } else {
+            ActionOutcome::Failed(NOT_SAVED.into())
+        }
+    }
+
+    /// Returns the disk that saves it now.
+    fn keep_here(&self, me: Option<&str>, deed: Deed) -> Result<Disk, String> {
+        let mut state = self.lock();
+        state.may_act(me).map_err(|why| match why {
+            STOPPING => why.into(),
+            why => unchanged(why),
+        })?;
+        let disk = match deed {
+            Deed::Answer { pr, remark, answer } => {
+                if state.github.is_of_person(&pr, &remark) {
+                    return Err(OF_PERSON.into());
+                }
+                state.keep_answer(pr, remark, answer);
+                state.store.clone()
+            }
+            deed => link(&mut state, &deed)?,
+        };
+        self.publish(&mut state);
+        Ok(disk)
+    }
+
+    /// Reads or changes a text for GitHub that is only on this computer.
+    pub async fn draft(&self, request: DraftRequest) -> Notes {
+        if let DraftRequest::DropText(id) = request {
+            self.drop_text(Some(id)).await;
+            return Ok(None);
+        }
+        let (pr, disk) = {
+            let mut state = self.lock();
+            if state.stop.is_on {
+                return Err(STOPPING.into());
+            }
+            let pr = match request {
+                DraftRequest::Read(pr) => return Ok(state.reviews.of(&pr).cloned().map(Box::new)),
+                DraftRequest::Keep(draft) => {
+                    let pr = draft.pr.clone();
+                    state.change_review(&pr, Some(*draft));
+                    pr
+                }
+                DraftRequest::Drop(pr) => {
+                    state.change_review(&pr, None);
+                    pr
+                }
+                DraftRequest::DropText(_) => return Ok(None),
+            };
+            self.save(&state.store);
+            (pr, state.store.clone())
+        };
+        if !is_saved(&disk, Source::SavedReviews).await {
+            return Err(NOTES_NOT_SAVED.into());
+        }
+        Ok(self.lock().reviews.of(&pr).cloned().map(Box::new))
+    }
+}
+
+impl State {
+    pub fn load_reviews(&mut self) {
+        self.reviews.drafts = self.loaded(Source::SavedReviews, self.store.drafts());
+    }
+
+    fn change_review(&mut self, pr: &PrId, draft: Option<ReviewDraft>) {
+        self.reviews.drafts.retain(|known| known.pr != *pr);
+        self.reviews.drafts.extend(draft.clone());
+        self.reviews.unsaved.retain(|(known, _)| known != pr);
+        self.reviews.unsaved.push((pr.clone(), draft));
+        // A new save replaces one that still waits, so it needs all that is unsaved.
+        let all = self.reviews.unsaved.clone();
+        let save = move |store: &mut Store| {
+            all.iter().try_for_each(|(pr, draft)| match draft {
+                Some(draft) => store.save_draft(draft),
+                None => store.delete_draft(pr),
+            })
+        };
+        self.store
+            .save(Source::SavedReviews, "the notes of your review", save);
+    }
+
+    pub fn reviews_are_saved(&mut self) {
+        self.reviews.unsaved.clear();
+    }
+
+    /// Its notes are on GitHub now. Those of another review stay: the user may have
+    /// approved from elsewhere, or have written more since.
+    pub fn review_was_sent(&mut self, deed: &Deed) {
+        let Deed::Review {
+            pr, body, lines, ..
+        } = deed
+        else {
+            return;
+        };
+        let draft = self.reviews.of(pr);
+        if draft.is_some_and(|draft| draft.body == *body && draft.lines == *lines) {
+            self.change_review(pr, None);
+        }
+    }
+}
+
+async fn is_saved(disk: &Disk, source: Source) -> bool {
+    // What the disk still lacks then says enough.
+    let _ = timeout(NOTE_LIMIT, disk.until_idle()).await;
+    !disk.lacks(source)
+}
