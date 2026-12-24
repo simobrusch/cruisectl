@@ -94,6 +94,28 @@ fn a_run_belongs_to_the_pr_with_its_branch_and_commit() {
     }
 }
 
+/// The pull request was only found after the run had left the list.
+#[test]
+fn a_run_from_before_still_finds_its_pr() {
+    let ours = pr(1);
+    let mut hub = Hub::of_saved(GitHubData {
+        runs: vec![of_pr(1, &ours)],
+        ..data(&[&repo_id()], 1)
+    });
+    let new = GitHubData {
+        prs: vec![ours],
+        ..data(&[&repo_id()], 2)
+    };
+    let cut = GitHubFetched {
+        cut: vec![GitHubPart::Runs(repo_id())],
+        ..fetched(new, Vec::new())
+    };
+    sync(&mut hub, cut, 9);
+
+    let kept = hub.data.runs.iter().find(|run| run.id == 1);
+    assert_eq!(kept.expect("the run").pr, Some(pr_id(1)));
+}
+
 #[test]
 fn a_run_of_another_repo_is_not_of_our_pr() {
     let elsewhere = Run {

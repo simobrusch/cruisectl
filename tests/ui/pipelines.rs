@@ -419,6 +419,21 @@ fn a_row_names_its_repo_if_there_are_several() {
 }
 
 #[test]
+fn hidden_characters_in_the_names_of_github_never_reach_the_terminal() {
+    let mut data = with_repo(one_repo(), "shop/do\u{202e}cs");
+    let run = data.runs.last_mut().expect("the run of the other repo");
+    run.workflow = "Pub\u{202e}lish".into();
+    run.branch = "tr\u{202e}unk".into();
+    data.repos[1].synced_at = None;
+    let ui = open(":pipelines", data);
+
+    let row = row_of(&ui, "Publish");
+    assert!(row.contains("docs") && row.contains("trunk"), "{row}");
+    assert_shows(&ui, &["! shop/docs was not read yet."]);
+    assert!(!ui.text().contains('\u{202e}'), "{}", ui.text());
+}
+
+#[test]
 fn the_filter_takes_repo_workflow_and_branch_together() {
     let data = with_repo(one_repo(), "shop/docs");
     for (filter, shown) in [
@@ -522,6 +537,13 @@ fn old_data_of_a_repo_says_so() {
     data.repos[1].synced_at = Some(ago(130));
     let ui = open(":pipelines", data.clone());
     assert_shows(&ui, &["! shop/docs was last read 2h ago."]);
+
+    let mut older = data.clone();
+    older.repos[0].synced_at = Some(ago(300));
+    assert_shows(
+        &open(":pipelines", older),
+        &["! shop/billing-api was last read 5h ago. 1 more repo is old."],
+    );
 
     data.repos[0].synced_at = None;
     let ui = open(":pipelines", data);

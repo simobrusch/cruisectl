@@ -13,20 +13,41 @@ pub(crate) struct Actions {
     runs: HashMap<String, Vec<Value>>,
     /// By the ID of their run.
     jobs: HashMap<u64, Vec<Value>>,
+    /// By the path of their repo as well.
+    workflows: HashMap<String, Vec<Value>>,
 }
 
 /// One page, and the address of the next one.
 pub(super) type Page = (Value, Option<String>);
 
 impl Actions {
-    /// Adds the run, or changes it if there is one with its ID.
+    /// Adds the run, or changes it if there is one with its ID. A workflow that the
+    /// repo doesn't have yet gets the name of the run.
     pub(crate) fn put(&mut self, repo: &str, run: Value) {
+        let mut workflows = self.workflows.get(repo).into_iter().flatten();
+        if !workflows.any(|known| known["id"] == run["workflow_id"]) {
+            self.put_workflow(
+                repo,
+                json!({"id": run["workflow_id"], "name": run["name"], "path": run["path"]}),
+            );
+        }
         let runs = self.runs.entry(repo.into()).or_default();
         match runs.iter_mut().find(|known| known["id"] == run["id"]) {
             Some(known) => *known = run,
             None => runs.push(run),
         }
         runs.sort_by_key(|run| std::cmp::Reverse(run["id"].as_u64()));
+    }
+
+    pub(crate) fn put_workflow(&mut self, repo: &str, workflow: Value) {
+        self.delete_workflow(repo, &workflow["id"]);
+        let workflows = self.workflows.entry(repo.into()).or_default();
+        workflows.push(workflow);
+    }
+
+    pub(crate) fn delete_workflow(&mut self, repo: &str, id: &Value) {
+        let workflows = self.workflows.entry(repo.into()).or_default();
+        workflows.retain(|known| known["id"] != *id);
     }
 
     pub(crate) fn delete(&mut self, repo: &str, run: u64) {
@@ -40,6 +61,9 @@ impl Actions {
 
     /// `None` if this is about something else, or there is no such run.
     pub(super) fn read(&self, url: &Url) -> Option<Page> {
+        if let Some(repo) = url.path().strip_suffix("/actions/workflows") {
+            return Some(page(url, "workflows", self.workflows.get(repo)?));
+        }
         let (repo, rest) = url.path().split_once("/actions/runs")?;
         let runs = self.runs.get(repo)?;
         let mut parts = rest.split('/').skip(1);

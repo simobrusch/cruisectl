@@ -9,11 +9,16 @@ use crate::domain::{Job, Run, RunState, Sha, StepState};
 const NO_BRANCH: &str = "no branch";
 /// The owner of a fork that is gone.
 const UNKNOWN: &str = "unknown";
+/// Dependabot has a single workflow for all that it does.
+const DEPENDABOT: &str = "dynamic/dependabot/";
+/// What follows it in the name of its run is another number each time.
+const UPDATE: &str = " - Update #";
 
 #[derive(Debug, Deserialize)]
 pub struct RawRun {
     pub id: u64,
     pub workflow_id: u64,
+    /// Not always that of the workflow: some give each run a name of its own.
     name: Option<String>,
     path: String,
     head_branch: Option<String>,
@@ -43,18 +48,47 @@ fn first() -> u32 {
     1
 }
 
-impl RawRun {
-    /// The name that the workflow gives itself, or else that of its file.
-    pub fn workflow(&self) -> String {
-        let name = self.name.as_deref().unwrap_or_default();
-        let is_name = !name.trim().is_empty() && name != self.path;
-        if is_name { name } else { self.file() }.into()
+/// A workflow in the list of a repo.
+#[derive(Clone, Debug, Deserialize)]
+pub struct RawWorkflow {
+    pub id: u64,
+    name: String,
+    path: String,
+}
+
+impl RawWorkflow {
+    /// The name that it gives itself, or else that of its file.
+    pub fn name(&self) -> &str {
+        let is_name = !self.name.trim().is_empty() && self.name != self.path;
+        if is_name { &self.name } else { self.file() }
     }
 
     pub fn file(&self) -> &str {
-        // Behind the sign comes the branch that the file is from.
-        let path = self.path.split('@').next().unwrap_or_default();
-        path.rsplit('/').next().unwrap_or(path)
+        file(&self.path)
+    }
+}
+
+fn file(path: &str) -> &str {
+    // Behind the sign comes the branch that the file is from.
+    let path = path.split('@').next().unwrap_or_default();
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+impl RawRun {
+    pub fn file(&self) -> &str {
+        file(&self.path)
+    }
+
+    /// What stands for the workflow if that says too little: a pass for one language
+    /// must not replace a failure for another one. A name in a form that nobody knows
+    /// stays whole, so it replaces nothing.
+    pub fn special_workflow(&self) -> Option<String> {
+        let name = self
+            .name
+            .as_deref()
+            .filter(|_| self.path.starts_with(DEPENDABOT))?;
+        let what = name.split_once(UPDATE).map_or(name, |(what, _)| what);
+        Some(format!("Dependabot: {what}"))
     }
 
     /// The branch, with its owner if it is one of a fork: a fork has a `main` too.

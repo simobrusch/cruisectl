@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde::de::DeserializeOwned;
 
 use self::memory::Memory;
-use self::raw::{RawJob, RawRun};
+use self::raw::{RawJob, RawRun, RawWorkflow};
 use super::error::Failed;
 use super::found::Found;
 use super::pages::Page;
@@ -22,9 +22,10 @@ use crate::ports::RunId;
 const NEWEST: &str = "20";
 /// How many of those that wait for approval, however old they are.
 const WAITING: &str = "50";
-const JOBS_PER_PAGE: &str = "100";
-/// A run with more jobs than this counts as one whose jobs nobody has read.
-const MOST_JOBS: usize = 1000;
+const PER_PAGE: &str = "100";
+/// A run with more jobs than this counts as one whose jobs nobody has read. No repo
+/// has as many workflows.
+const MOST_ITEMS: usize = 1000;
 /// Each of them costs a request of its own.
 const MOST_READ: usize = 10;
 /// The answers are much shorter without them, and a run names pull requests of
@@ -47,6 +48,9 @@ pub struct RunRound<'a> {
     pub jobs: bool,
     /// Whether it's time to look for old runs that wait for approval.
     pub waiting: bool,
+    /// Whether it's time for the list of workflows, which seldom changes. It is also
+    /// read when a run is of an unknown one.
+    pub workflows: bool,
     /// The caller has no earlier answer.
     pub whole: bool,
 }
@@ -66,7 +70,8 @@ pub struct ReadRuns {
     pub trouble: Option<Failed>,
 }
 
-/// Reads runs with one login, and remembers whose jobs it has read.
+/// Reads runs with one login, and remembers whose jobs it has read and what the
+/// workflows are called.
 #[derive(Debug, Default)]
 pub struct Runs(Mutex<HashMap<String, Memory>>);
 
@@ -75,6 +80,8 @@ impl Runs {
     pub async fn read(&self, on: &Reader, round: &RunRound<'_>) -> Result<ReadRuns, Failed> {
         let mut asking = Asking::new(on, round)?;
         let newest = asking.list(&[NO_PRS, ("per_page", NEWEST)]).await?;
+        let first: Vec<&RawRun> = items(&newest).collect();
+        self.learn(&mut asking, &first, round.workflows).await?;
         let is_cut = matches!(*newest, Found::Part(..));
         let mut lists = vec![newest];
         // A list that isn't cut has them all.
@@ -86,10 +93,17 @@ impl Runs {
         let is_listed = |id: u64| lists.iter().any(|list| items(list).any(|run| run.id == id));
         let mut named = round.named.clone();
         named.retain(|id| !is_listed(*id));
-        let (alone, gone) = asking.named(&named).await;
+        let (alone, gone) = self.named(&mut asking, named).await;
 
         let raw = lists.iter().flat_map(|list| items(list));
-        let raw = newest_copies(raw.chain(alone.iter().map(|run| value(run))));
+        let mut raw = newest_copies(raw.chain(alone.iter().map(|run| value(run))));
+        if let Err(failed) = self.learn(&mut asking, &raw, false).await {
+            asking.or_trouble::<()>(Err(failed));
+            // Under another name, a run would seem to be of another workflow.
+            self.with_memory(round.repo, |memory| {
+                raw.retain(|run| !memory.lacks_workflow(run))
+            });
+        }
         let (mut runs, due) = self.note(&raw, round);
         for key in due {
             if asking.is_over() {
@@ -112,7 +126,6 @@ impl Runs {
     fn note(&self, raw: &[&RawRun], round: &RunRound<'_>) -> (Vec<Run>, Vec<(u64, u32)>) {
         self.with_memory(round.repo, |memory| {
             memory.begin(round.whole);
-            memory.note_workflows(raw.iter().copied());
             let run = |raw: &&RawRun| raw.to_run(round.repo, memory.workflow(raw));
             let runs: Vec<Run> = raw.iter().map(run).collect();
             let due = memory.due(&runs, round);
@@ -120,7 +133,61 @@ impl Runs {
         })
     }
 
+    /// Reads what the workflows are called, if it's time or one is unknown. An error
+    /// means that one stays unknown.
+    async fn learn(
+        &self,
+        asking: &mut Asking<'_>,
+        raw: &[&RawRun],
+        is_time: bool,
+    ) -> Result<(), Failed> {
+        let repo = asking.round.repo;
+        let lacks_one = self.with_memory(repo, |memory| {
+            raw.iter().any(|run| memory.lacks_workflow(run))
+        });
+        if !lacks_one && !is_time {
+            return Ok(());
+        }
+        let list = match asking.workflows().await {
+            Err(failed) if lacks_one => return Err(failed),
+            list => asking.or_trouble(list),
+        };
+        if let Some(list) = list {
+            self.with_memory(repo, |memory| memory.note_workflows(list, raw));
+        }
+        Ok(())
+    }
+
+    /// Reads these runs one by one, and says which of them GitHub doesn't have. After
+    /// one without an answer, the others have to wait for the next round, so that
+    /// there is time left for the jobs.
+    async fn named(
+        &self,
+        asking: &mut Asking<'_>,
+        mut ids: Vec<u64>,
+    ) -> (Vec<Arc<Found<RawRun>>>, Vec<RunId>) {
+        let repo = asking.round.repo;
+        self.with_memory(repo, |memory| memory.sort_named(&mut ids));
+        let (mut runs, mut gone) = (Vec::new(), Vec::new());
+        for id in ids {
+            if asking.is_over() || asking.unanswered > 0 {
+                break;
+            }
+            self.with_memory(repo, |memory| memory.ask_named(id));
+            match asking.get(&["runs", &id.to_string()], &[NO_PRS]).await {
+                // The repo is there, because its list was read.
+                Err(Failed::NotFound) => gone.push(RunId {
+                    repo: repo.into(),
+                    id,
+                }),
+                run => runs.extend(asking.or_trouble(run)),
+            }
+        }
+        (runs, gone)
+    }
+
     async fn read_jobs(&self, asking: &mut Asking<'_>, run: &mut Run) {
+        self.with_memory(&run.repo, |memory| memory.ask_jobs(run));
         let jobs = asking.jobs(run).await;
         let is_known = match asking.or_trouble(jobs) {
             Some(Jobs::All(jobs)) => {
@@ -181,42 +248,46 @@ impl<'a> Asking<'a> {
     }
 
     async fn list(&self, query: &[(&str, &str)]) -> Result<List, Failed> {
-        self.get(&[], query).await
+        self.get(&["runs"], query).await
     }
 
-    /// Reads these runs one by one, and says which of them GitHub doesn't have.
-    async fn named(&mut self, ids: &[u64]) -> (Vec<Arc<Found<RawRun>>>, Vec<RunId>) {
-        let (mut runs, mut gone) = (Vec::new(), Vec::new());
-        for id in ids {
-            if self.is_over() {
-                break;
-            }
-            match self.get(&[&id.to_string()], &[NO_PRS]).await {
-                // The repo is there, because its list was read.
-                Err(Failed::NotFound) => gone.push(RunId {
-                    repo: self.round.repo.into(),
-                    id: *id,
-                }),
-                run => runs.extend(self.or_trouble(run)),
-            }
-        }
-        (runs, gone)
+    async fn workflows(&self) -> Result<Vec<RawWorkflow>, Failed> {
+        let list = self.all(&["workflows"], &[], RawWorkflow::clone).await?;
+        // Then all of them go by their file.
+        Ok(list.unwrap_or_default())
     }
 
     async fn jobs(&self, run: &Run) -> Result<Jobs, Failed> {
         let id = run.id.to_string();
-        let query = [("filter", "latest"), ("per_page", JOBS_PER_PAGE)];
-        let first: Arc<Found<Page<RawJob>>> = self.get(&[&id, "jobs"], &query).await?;
         let with_steps = self.round.on_screen == Some(run.id);
-        if let Found::Whole(Page(jobs)) = &*first {
-            return Ok(jobs_of(run, jobs, with_steps));
+        let job = |job: &RawJob| (job.run_attempt, job.to_job(with_steps));
+        let below = ["runs", &id, "jobs"];
+        let jobs = self.all(&below, &[("filter", "latest")], job).await?;
+        Ok(jobs.map_or(Jobs::TooMany, |jobs| jobs_of(run, jobs)))
+    }
+
+    /// The items of a whole list, or `None` if there are too many. The first page is
+    /// mostly all there is, and costs nothing as long as it stays the same.
+    async fn all<T: DeserializeOwned + Send + Sync + 'static, U>(
+        &self,
+        below: &[&str],
+        query: &[(&str, &str)],
+        make: impl Fn(&T) -> U,
+    ) -> Result<Option<Vec<U>>, Failed> {
+        let query = [query, &[("per_page", PER_PAGE)]].concat();
+        let first: Arc<Found<Page<T>>> = self.get(below, &query).await?;
+        if let Found::Whole(Page(items)) = &*first {
+            return Ok(Some(items.iter().map(make).collect()));
         }
-        let parts = self.parts(&[&id, "jobs"]);
-        let all = self.on.pages::<RawJob>(&parts, &query, MOST_JOBS).await?;
-        Ok(match all {
-            Found::Whole(jobs) => jobs_of(run, &jobs, with_steps),
-            Found::Part(..) => Jobs::TooMany,
-        })
+        let parts = self.parts(below);
+        match self.on.pages::<T>(&parts, &query, MOST_ITEMS).await? {
+            Found::Whole(items) => Ok(Some(items.iter().map(make).collect())),
+            Found::Part(items, _) if items.len() >= MOST_ITEMS => Ok(None),
+            Found::Part(..) => {
+                let text = "GitHub didn't send the whole list in time. Try again.";
+                Err(Failed::NoAnswer(text.into()))
+            }
+        }
     }
 
     async fn get<T: DeserializeOwned + Send + Sync + 'static>(
@@ -229,7 +300,7 @@ impl<'a> Asking<'a> {
     }
 
     fn parts<'b>(&'b self, below: &[&'b str]) -> Vec<&'b str> {
-        [&["repos", self.owner, self.name, "actions", "runs"], below].concat()
+        [&["repos", self.owner, self.name, "actions"], below].concat()
     }
 
     fn or_trouble<T>(&mut self, answer: Result<T, Failed>) -> Option<T> {
@@ -252,13 +323,13 @@ impl<'a> Asking<'a> {
     }
 }
 
-fn jobs_of(run: &Run, jobs: &[RawJob], with_steps: bool) -> Jobs {
+fn jobs_of(run: &Run, jobs: Vec<(Option<u32>, Job)>) -> Jobs {
     // Jobs that were not started again can still have the number of the attempt before.
-    let newest = jobs.iter().filter_map(|job| job.run_attempt).max();
+    let newest = jobs.iter().filter_map(|(attempt, _)| *attempt).max();
     if newest.is_some_and(|attempt| attempt != run.attempt) {
         return Jobs::OfOtherAttempt;
     }
-    Jobs::All(jobs.iter().map(|job| job.to_job(with_steps)).collect())
+    Jobs::All(jobs.into_iter().map(|(_, job)| job).collect())
 }
 
 fn value<T>(found: &Found<T>) -> &T {

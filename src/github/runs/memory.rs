@@ -1,8 +1,8 @@
 //! Whose jobs were read, so that nothing is asked for again without a reason.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-use super::raw::RawRun;
+use super::raw::{RawRun, RawWorkflow};
 use super::{MOST_READ, RunRound};
 use crate::domain::{Run, RunState};
 
@@ -15,8 +15,11 @@ pub struct Memory {
     round: u64,
     /// By ID and attempt.
     seen: HashMap<(u64, u32), Seen>,
-    /// The name and the file of each workflow, by its ID.
-    workflows: HashMap<u64, (String, String)>,
+    /// In which round each run was last asked for by name.
+    named: HashMap<u64, u64>,
+    /// The name and the file of each workflow, by its ID. Those that are gone stay,
+    /// since their runs do.
+    workflows: BTreeMap<u64, (String, String)>,
 }
 
 #[derive(Debug, Default)]
@@ -37,28 +40,54 @@ impl Memory {
         self.round += 1;
         let oldest = self.round.saturating_sub(KEPT);
         self.seen.retain(|_, seen| seen.round >= oldest);
+        self.named.retain(|_, round| *round >= oldest);
         if is_whole {
             self.seen.values_mut().for_each(|seen| seen.read = None);
         }
     }
 
-    pub fn note_workflows<'a>(&mut self, runs: impl IntoIterator<Item = &'a RawRun>) {
+    /// Puts those first that waited longest, so that one without an answer never
+    /// keeps out the others.
+    pub fn sort_named(&self, ids: &mut [u64]) {
+        ids.sort_by_key(|id| self.named.get(id).copied());
+    }
+
+    pub fn ask_named(&mut self, id: u64) {
+        self.named.insert(id, self.round);
+    }
+
+    /// Whether the list of workflows has to tell what this run belongs to.
+    pub fn lacks_workflow(&self, run: &RawRun) -> bool {
+        run.special_workflow().is_none() && !self.workflows.contains_key(&run.workflow_id)
+    }
+
+    /// Takes the list, and names those by their file that it doesn't have.
+    pub fn note_workflows(&mut self, list: Vec<RawWorkflow>, runs: &[&RawRun]) {
+        let list = list.iter();
+        let names = list.map(|x| (x.id, (x.name().to_string(), x.file().to_string())));
+        self.workflows.extend(names);
         for run in runs {
-            let names = (run.workflow(), run.file().into());
-            self.workflows.insert(run.workflow_id, names);
+            let file = || (run.file().to_string(), run.file().to_string());
+            self.workflows.entry(run.workflow_id).or_insert_with(file);
         }
     }
 
-    /// The name of its workflow, with the file if another one has the same name.
-    /// Otherwise a run of one would seem to replace a failed one of the other.
+    /// The name of its workflow, the same for all of its runs. If an older workflow
+    /// has the same one, the file tells them apart. Otherwise a run of one would seem
+    /// to replace a failed one of the other. The older one keeps its name, because
+    /// nobody changes it in the runs from before.
     pub fn workflow(&self, run: &RawRun) -> String {
-        let name = run.workflow();
-        let mut others = self.workflows.iter();
-        let is_shared = others.any(|(id, (other, _))| *id != run.workflow_id && *other == name);
-        if is_shared && name != run.file() {
-            format!("{name} ({})", run.file())
+        if let Some(name) = run.special_workflow() {
+            return name;
+        }
+        let Some((name, file)) = self.workflows.get(&run.workflow_id) else {
+            return run.file().into();
+        };
+        let mut older = self.workflows.range(..run.workflow_id);
+        if older.any(|(_, (other, _))| other == name) {
+            format!("{name} ({file})")
         } else {
-            name
+            name.clone()
         }
     }
 
@@ -78,10 +107,12 @@ impl Memory {
         }
         due.sort_unstable();
         due.truncate(MOST_READ);
-        for (_, _, key) in &due {
-            self.seen.entry(*key).or_default().asked = Some(self.round);
-        }
         due.into_iter().map(|(_, _, key)| key).collect()
+    }
+
+    /// Only when a request goes out: whoever the round never got to is next.
+    pub fn ask_jobs(&mut self, run: &Run) {
+        self.seen.entry((run.id, run.attempt)).or_default().asked = Some(self.round);
     }
 
     /// Nothing more is to be learned about its jobs in this state.
@@ -93,9 +124,8 @@ impl Memory {
 impl Seen {
     fn is_due(&self, state: RunState, is_time: bool) -> bool {
         match state {
-            RunState::Queued | RunState::Running => is_time,
-            // Nothing happens there until somebody answers.
-            RunState::WaitingForApproval => is_time && self.read != Some(state),
+            // One that waits can go on, and then wait for something else.
+            RunState::Queued | RunState::Running | RunState::WaitingForApproval => is_time,
             // Its workflow has not begun, or nobody knows what this is.
             RunState::ActionRequired | RunState::Other => false,
             // How it ended is worth a last look.

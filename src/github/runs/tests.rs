@@ -1,15 +1,20 @@
 //! The runs of a made-up repo.
 
+use std::collections::BTreeSet;
+use std::time::Duration;
+
 use serde_json::{Value, json};
 
 use super::*;
-use crate::domain::{RunState, Sha};
+use crate::domain::fixtures::snapshot;
+use crate::domain::{RunIndex, RunState, Sha, Snapshot};
 use crate::github::client::Client;
 use crate::github::fake::{API, Data, Fake, Reply, Seen};
 use crate::github::tests::start;
 
 const PAY: &str = "/repos/shop/pay";
 const RUNS: &str = "/repos/shop/pay/actions/runs";
+const WORKFLOWS: &str = "/repos/shop/pay/actions/workflows";
 
 /// A run of the repo itself on `main`, as GitHub describes it.
 fn run(id: u64, status: &str, conclusion: Option<&str>) -> Value {
@@ -82,6 +87,8 @@ struct Repo {
 impl Repo {
     async fn with(runs: impl IntoIterator<Item = Value>) -> Self {
         let mut data = Data::default().person("ghp_made-up-by-alex", 101, "alex");
+        let ci = json!({"id": 7, "name": "CI", "path": ".github/workflows/ci.yml"});
+        data.actions.put_workflow(PAY, ci);
         for run in runs {
             data.actions.put(PAY, run);
         }
@@ -111,11 +118,29 @@ impl Repo {
         self.try_read(round).await.expect("runs")
     }
 
-    /// What was asked for until now, without the address of the repo.
+    /// What was asked for until now, without the address of the repo. The list of
+    /// workflows is left out.
     fn asked(&self) -> Vec<String> {
-        let seen = self.seen().into_iter();
+        let mut seen = self.seen();
+        seen.retain(|seen| seen.url.path() != WORKFLOWS);
+        let seen = seen.into_iter();
         let path = |seen: Seen| seen.url.path().replace(RUNS, "runs");
         seen.map(path).collect()
+    }
+
+    /// Whose jobs a round with everything due asks for, and what it finds.
+    async fn jobs_asked(&self) -> (Vec<String>, ReadRuns) {
+        let before = self.asked().len();
+        let read = self.read(due()).await;
+        let mut asked = self.asked().split_off(before);
+        asked.retain(|path| path.ends_with("jobs"));
+        asked.dedup();
+        (asked, read)
+    }
+
+    /// GitHub has a problem with this path from now on.
+    fn break_down(&self, path: &str) {
+        self.fake.on("GET", API, path, Reply::text(502, ""));
     }
 
     fn seen(&self) -> Vec<Seen> {
@@ -139,6 +164,14 @@ fn ids(read: &ReadRuns) -> Vec<u64> {
 fn find(read: &ReadRuns, id: u64) -> &Run {
     let run = read.runs.iter().find(|run| run.id == id);
     run.expect("the run")
+}
+
+/// The IDs of the runs that newer ones have replaced.
+fn superseded(runs: Vec<Run>) -> Vec<u64> {
+    let s = Snapshot { runs, ..snapshot() };
+    let index = RunIndex::new(&s);
+    let replaced = s.runs.iter().filter(|run| index.is_superseded(run));
+    replaced.map(|run| run.id).collect()
 }
 
 fn names(run: &Run) -> Option<Vec<&str>> {
@@ -324,6 +357,7 @@ async fn a_run_without_jobs_shows() {
     let broken = json!({
         "name": ".github/workflows/deploy.yml",
         "path": ".github/workflows/deploy.yml",
+        "workflow_id": 9,
         "head_branch": null,
     });
     let broken = with(run(1, "completed", Some("startup_failure")), broken);
@@ -341,17 +375,130 @@ async fn a_run_without_jobs_shows() {
 
 #[tokio::test(start_paused = true)]
 async fn workflows_with_the_same_name_are_told_apart() {
+    let repo = Repo::with([failed(1)]).await;
+    let read = repo.read(RunRound::default()).await;
+    assert_eq!(find(&read, 1).workflow, "CI");
+
+    // The older one keeps its name. Nobody changes it in the runs that were kept.
     let other = json!({"workflow_id": 8, "path": ".github/workflows/nightly.yml@main"});
-    let repo = Repo::with([failed(1), with(passed(2), other.clone())]).await;
+    repo.put(with(passed(2), other));
+    for _ in 0..2 {
+        let read = repo.read(RunRound::default()).await;
+        assert_eq!(find(&read, 1).workflow, "CI");
+        assert_eq!(find(&read, 2).workflow, "CI (nightly.yml)");
+    }
+    let after_a_restart = Repo {
+        runs: Runs::default(),
+        ..repo
+    };
+    let read = after_a_restart.read(RunRound::default()).await;
+    assert_eq!(find(&read, 1).workflow, "CI");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_list_of_workflows_is_only_read_for_a_reason() {
+    let repo = Repo::with([failed(1)]).await;
+    let lists = || {
+        let seen = repo.seen().into_iter();
+        seen.filter(|seen| seen.url.path() == WORKFLOWS).count()
+    };
+    for expected in [1, 1] {
+        repo.read(due()).await;
+        assert_eq!(lists(), expected);
+    }
+
+    let release = json!({"id": 7, "name": "Release", "path": ".github/workflows/ci.yml"});
+    repo.fake
+        .edit(|github| github.actions.put_workflow(PAY, release));
+    let workflows = true;
+    let read = repo.read(RunRound { workflows, ..due() }).await;
+    assert_eq!((find(&read, 1).workflow.as_str(), lists()), ("Release", 2));
+
+    // What is known is enough.
+    repo.break_down(WORKFLOWS);
+    let read = repo.read(RunRound { workflows, ..due() }).await;
+    assert_eq!(find(&read, 1).workflow, "Release");
+    assert!(matches!(read.trouble, Some(Failed::NoAnswer(_))));
+}
+
+/// Such as with `run-name`.
+#[tokio::test(start_paused = true)]
+async fn runs_with_names_of_their_own_are_of_one_workflow() {
+    let named = |run, name: &str| with(run, json!({"name": name}));
+    let runs = [
+        named(failed(1), "Deploy 1.4"),
+        named(passed(2), "Deploy 1.5"),
+    ];
+    let repo = Repo::with(runs).await;
+    let deploy = json!({"id": 7, "name": "Deploy", "path": ".github/workflows/deploy.yml"});
+    repo.fake
+        .edit(|github| github.actions.put_workflow(PAY, deploy));
 
     let read = repo.read(RunRound::default()).await;
-    assert_eq!(find(&read, 1).workflow, "CI (ci.yml)");
-    assert_eq!(find(&read, 2).workflow, "CI (nightly.yml)");
 
-    // The names stay, also when only one of them is in the list.
-    repo.fake.edit(|github| github.actions.delete(PAY, 2));
+    assert!(read.runs.iter().all(|run| run.workflow == "Deploy"));
+    assert_eq!(superseded(read.runs), [1]);
+}
+
+/// All of them are runs of the same workflow, and each has another name.
+#[tokio::test(start_paused = true)]
+async fn a_pass_of_dependabot_replaces_a_failure_only_for_the_same_language() {
+    let of = |run, what: &str, number: u64| {
+        let fields = json!({
+            "workflow_id": 9,
+            "name": format!("{what} in /. - Update #{number}"),
+            "path": "dynamic/dependabot/dependabot-updates",
+            "event": "dynamic",
+        });
+        with(run, fields)
+    };
+    let repo = Repo::with([
+        of(failed(1), "cargo", 1_821_185_506),
+        of(failed(2), "nix", 1_821_185_526),
+        of(passed(3), "cargo", 1_821_185_601),
+    ])
+    .await;
+
     let read = repo.read(RunRound::default()).await;
-    assert_eq!(find(&read, 1).workflow, "CI (ci.yml)");
+
+    assert_eq!(find(&read, 1).workflow, "Dependabot: cargo in /.");
+    assert_eq!(superseded(read.runs), [1]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_workflow_that_is_gone_goes_by_its_file() {
+    let repo = Repo::with([passed(1)]).await;
+    repo.fake
+        .edit(|github| github.actions.delete_workflow(PAY, &json!(7)));
+
+    let read = repo.read(RunRound::default()).await;
+
+    assert_eq!(find(&read, 1).workflow, "ci.yml");
+}
+
+/// Under another name than usual, a run would replace nothing.
+#[tokio::test(start_paused = true)]
+async fn a_run_of_an_unknown_workflow_is_not_shown_under_a_wrong_name() {
+    let repo = Repo::with([passed(25)]).await;
+    repo.break_down(WORKFLOWS);
+    let read = repo.try_read(RunRound::default()).await;
+    assert!(matches!(read, Err(Failed::NoAnswer(_))), "{read:?}");
+
+    let repo = Repo::with((3..=25).map(passed)).await;
+    let read = repo.read(RunRound::default()).await;
+    assert_eq!(read.trouble, None);
+    repo.put(with(passed(2), json!({"workflow_id": 8})));
+    repo.break_down(WORKFLOWS);
+    let named = vec![2];
+    let read = repo
+        .read(RunRound {
+            named,
+            ..RunRound::default()
+        })
+        .await;
+    assert!(matches!(read.trouble, Some(Failed::NoAnswer(_))));
+    assert_eq!(read.runs.len(), 20);
+    assert!(!ids(&read).contains(&2) && read.gone.is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -371,17 +518,7 @@ async fn unchanged_runs_cost_nothing() {
     let seen = repo.seen().split_off(count);
     let is_conditional = |seen: &Seen| seen.headers.contains_key("if-none-match");
     assert!(!seen.is_empty() && seen.iter().all(is_conditional));
-    // The jobs of the one that waits are known and don't change.
-    let run = |id| (find(&first, id).clone(), find(&second, id).clone());
-    assert_eq!(ids(&first), ids(&second));
-    for id in [3, 25, 26] {
-        let (first, second) = run(id);
-        assert_eq!(first, second);
-    }
-    assert_eq!(
-        repo.asked().iter().filter(|x| *x == "runs/1/jobs").count(),
-        1
-    );
+    assert_eq!(first, second);
 }
 
 #[tokio::test(start_paused = true)]
@@ -455,13 +592,84 @@ async fn the_jobs_are_read_once_more_when_a_run_ends() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn whoever_has_no_answer_gets_the_jobs_of_a_waiting_run_again() {
-    let repo = Repo::with([waiting(1)]).await;
-    repo.put_jobs(1, vec![job(10, "deploy", "waiting", None)]);
+async fn whoever_has_no_answer_gets_the_jobs_of_an_ended_run_again() {
+    let repo = Repo::with([running(1)]).await;
+    repo.read(due()).await;
+    repo.put(failed(1));
 
     for (whole, expected) in [(false, true), (false, false), (true, true)] {
         let read = repo.read(RunRound { whole, ..due() }).await;
         assert_eq!(find(&read, 1).jobs.is_some(), expected);
+    }
+}
+
+/// First for the test system, then for the real one.
+#[tokio::test(start_paused = true)]
+async fn a_run_that_waits_again_shows_what_it_waits_for_now() {
+    let deploy = |staging: Value, production: &str| {
+        let production = job(11, "production", production, None);
+        vec![
+            with(job(10, "staging", "waiting", None), staging),
+            production,
+        ]
+    };
+    let done = json!({"status": "completed", "conclusion": "success"});
+    for sees_it_run in [false, true] {
+        let repo = Repo::with([waiting(1)]).await;
+        repo.put_jobs(1, deploy(json!({}), "queued"));
+        repo.read(due()).await;
+        if sees_it_run {
+            repo.put(running(1));
+            repo.read(RunRound::default()).await;
+        }
+
+        repo.put(waiting(1));
+        repo.put_jobs(1, deploy(done.clone(), "waiting"));
+        let read = repo.read(due()).await;
+
+        let states: Vec<_> = find(&read, 1)
+            .known_jobs()
+            .iter()
+            .map(|x| x.state)
+            .collect();
+        assert_eq!(states, [RunState::Passed, RunState::WaitingForApproval]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_run_on_the_screen_goes_first() {
+    let repo = Repo::with((1..=18).map(running)).await;
+    for _ in 0..3 {
+        let on_screen = Some(1);
+        let read = repo.read(RunRound { on_screen, ..due() }).await;
+        assert!(find(&read, 1).jobs.is_some());
+    }
+}
+
+/// Otherwise nobody would ever read them.
+#[tokio::test(start_paused = true)]
+async fn jobs_that_could_not_be_read_are_asked_for_again() {
+    let of_attempt = |attempt: u32| {
+        let job = job(10, "build", "completed", Some("failure"));
+        let jobs = json!({"jobs": [with(job, json!({"run_attempt": attempt}))]});
+        Reply::json(200, &jobs)
+    };
+    for hiccup in [
+        Reply::json(200, &json!({"message": "Something else"})),
+        // The jobs lag behind.
+        of_attempt(3),
+    ] {
+        let repo = Repo::with([running(1)]).await;
+        repo.read(due()).await;
+        repo.put(failed(1));
+        for reply in [hiccup, of_attempt(1)] {
+            repo.fake.on("GET", API, &format!("{RUNS}/1/jobs"), reply);
+        }
+
+        let read = repo.read(due()).await;
+        assert_eq!(find(&read, 1).jobs, None);
+        let read = repo.read(due()).await;
+        assert!(find(&read, 1).jobs.is_some());
     }
 }
 
@@ -471,10 +679,7 @@ async fn many_running_runs_take_turns() {
 
     let mut asked = Vec::new();
     for _ in 0..2 {
-        let before = repo.asked().len();
-        repo.read(due()).await;
-        let jobs = repo.asked().split_off(before);
-        let jobs: Vec<_> = jobs.into_iter().filter(|x| x.ends_with("jobs")).collect();
+        let (jobs, _) = repo.jobs_asked().await;
         assert_eq!(jobs.len(), MOST_READ);
         asked.extend(jobs);
     }
@@ -521,8 +726,10 @@ async fn all_jobs_of_a_large_run_are_read_or_none() {
 
 #[tokio::test(start_paused = true)]
 async fn a_run_with_too_many_jobs_is_not_read_again_and_again() {
-    let repo = Repo::with([waiting(1)]).await;
-    let jobs = (1..=1001).map(|id| job(id, "shard", "queued", None));
+    let repo = Repo::with([running(1)]).await;
+    repo.read(due()).await;
+    repo.put(failed(1));
+    let jobs = (1..=1001).map(|id| job(id, "shard", "completed", Some("failure")));
     repo.put_jobs(1, jobs.collect());
     let read = repo.read(due()).await;
     assert_eq!(find(&read, 1).jobs, None);
@@ -531,6 +738,31 @@ async fn a_run_with_too_many_jobs_is_not_read_again_and_again() {
 
     repo.read(due()).await;
     assert_eq!(repo.asked()[before..], ["runs"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_that_comes_too_late_does_not_mean_too_many_jobs() {
+    let repo = Repo::with([running(1)]).await;
+    repo.read(due()).await;
+    repo.put(failed(1));
+    let jobs = (1..=130).map(|id| job(id, "shard", "completed", Some("failure")));
+    let jobs: Vec<_> = jobs.collect();
+    let path = format!("{RUNS}/1/jobs");
+    let next = format!("<http://{API}{path}?page=2>; rel=\"next\"");
+    let page = Reply::json(200, &json!({"jobs": jobs[..100]})).header("Link", &next);
+    let late = Reply::text(200, "").after(Duration::from_secs(300));
+    let rest = Reply::json(200, &json!({"jobs": jobs[100..]}));
+    let both = [page.clone(), page.clone(), rest];
+    for reply in [page.clone(), page, late].into_iter().chain(both) {
+        repo.fake.on("GET", API, &path, reply);
+    }
+
+    let read = repo.read(due()).await;
+    assert_eq!(find(&read, 1).jobs, None);
+    assert!(matches!(read.trouble, Some(Failed::NoAnswer(_))));
+
+    let read = repo.read(due()).await;
+    assert_eq!(find(&read, 1).known_jobs().len(), 130);
 }
 
 #[tokio::test(start_paused = true)]
@@ -615,20 +847,109 @@ async fn nothing_more_is_asked_once_github_refuses_the_login() {
 async fn two_requests_without_an_answer_end_the_round() {
     let repo = Repo::with((1..=8).map(running)).await;
     for id in 1..=8 {
-        for _ in 0..9 {
-            let path = format!("{RUNS}/{id}/jobs");
-            repo.fake.on("GET", API, &path, Reply::text(502, ""));
-        }
+        repo.break_down(&format!("{RUNS}/{id}/jobs"));
     }
 
-    let read = repo.read(due()).await;
+    let (asked, read) = repo.jobs_asked().await;
 
     assert!(matches!(read.trouble, Some(Failed::NoAnswer(_))));
     assert_eq!(read.runs.len(), 8);
-    let mut asked = repo.asked();
-    asked.retain(|path| path.ends_with("jobs"));
-    asked.dedup();
     assert_eq!(asked.len(), 2, "{asked:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn runs_without_an_answer_do_not_keep_out_the_others() {
+    let repo = Repo::with((1..=8).map(running)).await;
+    repo.break_down(&format!("{RUNS}/1/jobs"));
+    repo.break_down(&format!("{RUNS}/2/jobs"));
+
+    let mut known = BTreeSet::new();
+    for _ in 0..3 {
+        let (_, read) = repo.jobs_asked().await;
+        let runs = read.runs.iter().filter(|run| run.jobs.is_some());
+        known.extend(runs.map(|run| run.id));
+        tokio::time::sleep(Duration::from_mins(2)).await;
+    }
+
+    assert_eq!(known, (3..=8).collect());
+}
+
+/// Nor the jobs of the others.
+#[tokio::test(start_paused = true)]
+async fn named_runs_without_an_answer_do_not_keep_out_the_others() {
+    let repo = Repo::with((1..=25).map(running)).await;
+    repo.break_down(&format!("{RUNS}/1"));
+    repo.break_down(&format!("{RUNS}/2"));
+
+    let mut read = Vec::new();
+    for _ in 0..3 {
+        let named = vec![1, 2, 3, 4];
+        let round = repo.read(RunRound { named, ..due() }).await;
+        assert!(round.runs.iter().any(|run| run.jobs.is_some()));
+        assert!(round.gone.is_empty());
+        read.extend(ids(&round));
+        tokio::time::sleep(Duration::from_mins(2)).await;
+    }
+
+    assert!(read.contains(&3) && read.contains(&4), "{read:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_the_list_of_those_that_wait_the_newest_are_still_there() {
+    let repo = Repo::with((1..=25).map(passed)).await;
+    let newest = repo.read(RunRound::default()).await;
+    // The list of the newest comes first.
+    let next = format!("<http://{API}{RUNS}?page=2>; rel=\"next\"");
+    let list = Reply::json(200, &json!({"workflow_runs": [passed(25)]}));
+    repo.fake.on("GET", API, RUNS, list.header("Link", &next));
+    let odd = Reply::json(200, &json!({"message": "Something else"}));
+    repo.fake.on("GET", API, RUNS, odd);
+
+    let read = repo.read(due()).await;
+
+    assert_eq!(read.runs, newest.runs[..1]);
+    assert!(matches!(read.trouble, Some(Failed::Unreadable(_))));
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_what_the_next_request_would_meet_again_ends_the_round() {
+    let repo = Repo::with([]).await;
+    let reader = Reader::new(repo.client.clone());
+    let round = RunRound {
+        repo: "shop/pay",
+        ..RunRound::default()
+    };
+    let text = || "Something".to_string();
+    let until = "2026-12-24T12:00:00Z".parse().expect("a time");
+    for (trouble, ends) in [
+        (Failed::Limit { until }, true),
+        (Failed::Offline, true),
+        (Failed::Login(text()), true),
+        (Failed::NotSent(text()), true),
+        (Failed::NoAnswer(text()), false),
+        (Failed::Unreadable(text()), false),
+        (Failed::NotFound, false),
+    ] {
+        let mut asking = Asking::new(&reader, &round).expect("a repo");
+        asking.or_trouble::<()>(Err(trouble.clone()));
+        assert_eq!(asking.is_over(), ends, "{trouble:?}");
+    }
+}
+
+/// The answers would be much longer.
+#[tokio::test(start_paused = true)]
+async fn pull_requests_are_left_out_of_every_answer_with_runs() {
+    let repo = Repo::with((1..=25).map(passed)).await;
+    let named = vec![1];
+    repo.read(RunRound { named, ..due() }).await;
+
+    let mut seen = repo.seen();
+    seen.retain(|seen| seen.url.path() != WORKFLOWS);
+    assert_eq!(seen.len(), 3);
+    for seen in seen {
+        let query = seen.url.query().unwrap_or_default();
+        assert!(query.contains("exclude_pull_requests=true"), "{}", seen.url);
+    }
 }
 
 #[tokio::test(start_paused = true)]

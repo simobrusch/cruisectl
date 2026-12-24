@@ -8,23 +8,15 @@ use super::{Pr, PrId, Run, RunState, Snapshot};
 
 /// Repo, workflow and branch.
 type Workflow<'a> = (&'a str, &'a str, &'a str);
-/// Of two runs, the one that started later is newer. With the same time, the ID
-/// decides.
-type Age = (Timestamp, u64);
-
-/// The newest runs of a workflow on a branch.
-struct Newest {
-    of_all: Age,
-    /// All that passed or failed.
-    finished: Vec<Age>,
-}
+/// When a run started, its ID, and whether it passed or failed.
+type Sibling = (Timestamp, u64, bool);
 
 /// The runs of a snapshot, prepared for many questions about them.
 pub struct RunIndex<'a> {
     by_pr: HashMap<&'a PrId, Vec<&'a Run>>,
     /// Runs that name no pull request, by repo and then by branch.
     by_branch: HashMap<&'a str, HashMap<&'a str, Vec<&'a Run>>>,
-    newest: HashMap<Workflow<'a>, Newest>,
+    siblings: HashMap<Workflow<'a>, Vec<Sibling>>,
 }
 
 impl<'a> RunIndex<'a> {
@@ -32,7 +24,7 @@ impl<'a> RunIndex<'a> {
         let mut index = Self {
             by_pr: HashMap::new(),
             by_branch: HashMap::new(),
-            newest: HashMap::new(),
+            siblings: HashMap::new(),
         };
         for run in &s.runs {
             match &run.pr {
@@ -43,12 +35,8 @@ impl<'a> RunIndex<'a> {
                 }
             }
             let is_finished = run.state == RunState::Passed || run.state.has_failed();
-            let newest = index.newest.entry(workflow(run)).or_insert(Newest {
-                of_all: age(run),
-                finished: Vec::new(),
-            });
-            newest.of_all = newest.of_all.max(age(run));
-            newest.finished.extend(is_finished.then(|| age(run)));
+            let siblings = index.siblings.entry(workflow(run)).or_default();
+            siblings.push((run.at, run.id, is_finished));
         }
         index
     }
@@ -64,26 +52,20 @@ impl<'a> RunIndex<'a> {
 
     /// Whether a newer run of the same workflow on the same branch replaces this
     /// one. A failure is only replaced by a newer pass or failure, so it counts
-    /// until the workflow has come to an end again. An older run that was started
-    /// again is no newer one: it is about an older commit.
+    /// until the workflow has come to an end again. A run keeps its ID when it is
+    /// started again, so an older one never replaces a newer one: it is about an
+    /// older commit.
     pub fn is_superseded(&self, run: &Run) -> bool {
-        self.newest.get(&workflow(run)).is_some_and(|newest| {
-            if run.state.has_failed() {
-                let mut finished = newest.finished.iter();
-                finished.any(|(at, id)| *at >= run.at && *id > run.id)
-            } else {
-                newest.of_all > age(run)
-            }
+        let siblings = self.siblings.get(&workflow(run));
+        siblings.into_iter().flatten().any(|(at, id, is_finished)| {
+            let is_newer = *at >= run.at && *id > run.id;
+            is_newer && (*is_finished || !run.state.has_failed())
         })
     }
 }
 
 fn workflow(run: &Run) -> Workflow<'_> {
     (&run.repo, &run.workflow, &run.branch)
-}
-
-fn age(run: &Run) -> Age {
-    (run.at, run.id)
 }
 
 #[cfg(test)]
@@ -171,7 +153,15 @@ mod tests {
             [&s.runs[0], &s.runs[1]].map(|run| index.is_superseded(run))
         };
 
-        assert_eq!(superseded(Passed, Failed), [false, false]);
+        for (older, newer) in [
+            (Passed, Failed),
+            // The newer commit still counts, whatever becomes of the older one.
+            (Passed, Passed),
+            (Running, Passed),
+            (Running, Running),
+        ] {
+            assert!(!superseded(older, newer)[0], "{older:?} {newer:?}");
+        }
         // Such as going back to an older version, which didn't work.
         assert!(!superseded(Failed, Passed)[1]);
         assert!(!superseded(WaitingForApproval, Passed)[1]);
