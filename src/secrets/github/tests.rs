@@ -11,14 +11,14 @@ fn found(stored: Option<Secret>, variable: Option<&'static str>) -> String {
     }
 }
 
-fn stored(host: &str) -> Option<Secret> {
-    Some(entry(host, &Secret::new(TOKEN)))
+fn stored(host: &str) -> Secret {
+    entry(host, &Secret::new(TOKEN))
 }
 
 #[test]
 fn a_token_comes_back_for_its_host() {
-    assert_eq!(found(stored("github.com"), Some("env-token")), TOKEN);
-    assert_eq!(found(stored("GitHub.com"), None), TOKEN);
+    assert_eq!(found(Some(stored("github.com")), Some("env-token")), TOKEN);
+    assert_eq!(found(Some(stored("GitHub.com")), None), TOKEN);
     assert_eq!(found(None, Some("env-token")), "env-token");
     assert_eq!(found(None, None), "missing");
 }
@@ -26,8 +26,8 @@ fn a_token_comes_back_for_its_host() {
 #[test]
 fn a_token_of_another_host_is_not_handed_out() {
     for host in ["example.ghe.com", "github.com.example.net", ""] {
-        assert_eq!(found(stored(host), None), "foreign");
-        assert_eq!(found(stored(host), Some("env-token")), "env-token");
+        assert_eq!(found(Some(stored(host)), None), "foreign");
+        assert_eq!(found(Some(stored(host)), Some("env-token")), "env-token");
     }
     for odd in ["bare-token", "{}", "[]", "\"text\"", "{\"token\":\"x\"}"] {
         assert_eq!(found(Some(Secret::new(odd)), None), "foreign", "{odd}");
