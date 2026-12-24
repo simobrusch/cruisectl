@@ -4,7 +4,7 @@
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 
-use super::reader::Place;
+use super::reader::Reader;
 use super::{Pane, Wish};
 use crate::protocol::{Input, ToEngine};
 use crate::terminal::{Button, Held, MouseAction, MouseEvents, MouseInput};
@@ -19,20 +19,38 @@ pub struct Pointer {
     held: Vec<MouseButton>,
     /// Where a selection may begin.
     start: Option<Start>,
+    /// Where the button went down last, and the column and the row of the program
+    /// in the top left corner then. The text must not jump under the pointer.
+    part: Option<(Rect, (u16, u16))>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 struct Start {
+    /// The cell of the program under the pointer.
+    cell: (u16, u16),
+    /// The line under it, as the engine counts them. The program can write on, and
+    /// older lines can arrive, but this stays the same text.
+    line: u64,
     column: u16,
-    row: u16,
-    /// Once the pointer has moved: the place in the text.
-    place: Option<Place>,
+    has_moved: bool,
+    /// If the view was live: its text at that moment.
+    reader: Option<Reader>,
 }
 
 impl Pointer {
     /// Forgets the selection that began.
     pub fn stop(&mut self) {
         self.start = None;
+    }
+
+    /// Whether a button is down that may select, and the part to show there.
+    pub(super) fn part_in(&self, area: Rect) -> Option<(bool, (u16, u16))> {
+        let (_, first) = self.part.filter(|(place, _)| *place == area)?;
+        Some((self.start.is_some(), first))
+    }
+
+    pub(super) fn forget_part(&mut self) {
+        self.part = None;
     }
 }
 
@@ -64,11 +82,7 @@ impl Pane {
         let (column, row) = self.place_in(event, area);
         match event.kind {
             MouseEventKind::Down(MouseButton::Left) => {
-                self.pointer.start = Some(Start {
-                    column,
-                    row,
-                    place: None,
-                });
+                self.press(column, row, area);
                 Pointed::Wish(Wish::Say(""))
             }
             MouseEventKind::Drag(MouseButton::Left) => {
@@ -153,50 +167,80 @@ impl Pane {
         let column = event.column.saturating_sub(area.x);
         let row = event.row.saturating_sub(area.y);
         let last = |length: u16| length.saturating_sub(1);
-        let (first_column, first_row) = self.first_cell(area);
+        let pressed = self.pointer.part_in(area).filter(|(is_down, _)| *is_down);
+        let first = pressed.map_or_else(|| self.first_cell(area), |(_, first)| first);
+        let (first_column, first_row) = first;
         (
             first_column.saturating_add(column.min(last(area.width))),
             first_row.saturating_add(row.min(last(area.height))),
         )
     }
 
+    fn press(&mut self, column: u16, row: u16, area: Rect) {
+        self.pointer.part = Some((area, self.first_cell(area)));
+        let fresh = match &self.reader {
+            Some(_) => None,
+            None => Some(Reader::new(&self.view)),
+        };
+        let start = self.reader.as_ref().or(fresh.as_ref()).map(|reader| {
+            let place = reader.place_at(column, row);
+            (reader.number_of(place.line), place.column)
+        });
+        self.pointer.start = start.map(|(line, start)| Start {
+            cell: (column, row),
+            line,
+            column: start,
+            has_moved: false,
+            reader: fresh,
+        });
+    }
+
+    /// From now on, this shows the text as it was when the button went down.
+    fn stand_still(&mut self) {
+        if self.reader.is_none()
+            && let Some(start) = &mut self.pointer.start
+        {
+            self.reader = start.reader.take();
+        }
+    }
+
     /// Selecting is reading, so the keys are for us from then on.
     fn select_to(&mut self, column: u16, row: u16) {
-        let Some(start) = self.pointer.start else {
-            return;
-        };
-        if start.place.is_none() && (start.column, start.row) == (column, row) {
+        let start = self.pointer.start.as_ref();
+        if start.is_none_or(|start| !start.has_moved && start.cell == (column, row)) {
             return;
         }
         self.leave_typing();
-        let reader = self.reader();
-        let from = start
-            .place
-            .unwrap_or_else(|| reader.place_at(start.column, start.row));
-        let to = reader.place_at(column, row);
-        reader.select(from, to);
-        self.pointer.start = Some(Start {
-            place: Some(from),
-            ..start
+        self.stand_still();
+        let both = self.pointer.start.as_mut().zip(self.reader.as_mut());
+        let from = both.and_then(|(start, reader)| {
+            start.has_moved = true;
+            let from = reader.place_of(start.line, start.column)?;
+            Some((reader, from))
         });
+        // The user has gone back to the live view meanwhile.
+        let Some((reader, from)) = from else {
+            return self.pointer.stop();
+        };
+        reader.select(from, reader.place_at(column, row));
     }
 
     /// Without a move in between it was a click: on a link, or to put the cursor
     /// there.
     fn on_button_up(&mut self, column: u16, row: u16) -> Pointed {
         let start = self.pointer.start.take();
-        if start.is_none_or(|start| start.place.is_some()) {
+        let Some(start) = start.filter(|start| !start.has_moved) else {
             return Pointed::Wish(Wish::Say(""));
-        }
-        let was_reading = self.is_reading();
-        let reader = self.reader();
-        let place = reader.place_at(column, row);
-        let link = reader.link_at(place).map(String::from);
-        if was_reading {
+        };
+        let reader = self.reader.as_ref().or(start.reader.as_ref());
+        let place = reader.map(|reader| reader.place_at(column, row));
+        let link = reader.zip(place).and_then(|(reader, place)| {
+            let link = reader.link_at(place)?;
+            Some(link.to_string())
+        });
+        if let Some((reader, place)) = self.reader.as_mut().zip(place) {
             reader.clear_selection();
             reader.go_to(place);
-        } else {
-            self.resume();
         }
         Pointed::Wish(link.map_or(Wish::Say(""), Wish::Link))
     }
@@ -205,9 +249,12 @@ impl Pane {
     fn scroll(&mut self, lines: isize) -> Pointed {
         let was_reading = self.is_reading();
         if was_reading || lines < 0 {
+            self.stand_still();
+            let is_pressed = self.pointer.start.is_some();
             let reader = self.reader();
             reader.scroll(lines);
-            let is_done = lines > 0 && reader.below() == 0 && !reader.has_selection();
+            let is_busy = is_pressed || reader.has_selection();
+            let is_done = lines > 0 && reader.below() == 0 && !is_busy;
             if is_done {
                 self.resume();
             }

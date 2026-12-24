@@ -55,6 +55,9 @@ pub struct Split {
     told: Vec<ToEngine>,
     /// Other effects.
     pub others: Vec<Effect>,
+    /// Whether questions about older lines wait for [`Self::answer_late`].
+    pub answers_late: bool,
+    waiting: Vec<(Uuid, u64, usize)>,
 }
 
 impl Split {
@@ -72,6 +75,8 @@ impl Split {
             programs: BTreeMap::new(),
             told: Vec::new(),
             others: Vec::new(),
+            answers_late: false,
+            waiting: Vec::new(),
         };
         split.tick();
         split
@@ -121,6 +126,17 @@ impl Split {
                 }
                 return;
             }
+            ToEngine::History {
+                session,
+                before,
+                count,
+            } => {
+                self.waiting.push((*session, *before, *count));
+                if !self.answers_late {
+                    self.answer_late();
+                }
+                return;
+            }
             _ => return,
         };
         let program = self.programs.entry(session).or_insert_with(|| Program {
@@ -132,6 +148,26 @@ impl Split {
         program.size = size;
         program.screen.resize(size);
         self.show(session);
+    }
+
+    /// Sends the older lines that the app has asked for.
+    pub fn answer_late(&mut self) {
+        for (session, before, count) in std::mem::take(&mut self.waiting) {
+            let program = self.programs.get_mut(&session).expect("an open program");
+            let page = program.screen.history(before, count);
+            self.ui.app.on_message(ToUi::History {
+                session,
+                before,
+                page,
+            });
+        }
+    }
+
+    /// Another window shows this shell as well, and has been used last.
+    pub fn resize_elsewhere(&mut self, name: &str, (columns, rows): (u16, u16)) {
+        let program = self.programs.get_mut(&id(name)).expect("an open program");
+        program.screen.resize(Size { columns, rows });
+        self.show(id(name));
     }
 
     fn show(&mut self, session: Uuid) {

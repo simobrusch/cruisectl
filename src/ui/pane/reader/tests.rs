@@ -12,7 +12,7 @@ const SIZE: Size = Size {
 fn reading(output: &str) -> (Screen, Reader) {
     let mut screen = Screen::new(SIZE, 5_000);
     screen.feed(output.replace('\n', "\r\n").as_bytes());
-    let reader = Reader::new(&screen.view(), SIZE);
+    let reader = Reader::new(&screen.view());
     (screen, reader)
 }
 

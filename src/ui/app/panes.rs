@@ -20,8 +20,8 @@ use super::together::Together;
 use crate::terminal::{Colors, Size};
 use crate::ui::ScreenId;
 use crate::ui::layout::{Layout, PaneId, Placed, Shows, Space, Tab, Tabs};
-use crate::ui::pane::Pane;
 use crate::ui::pane::way_out::WayOut;
+use crate::ui::pane::{Listed, Pane};
 
 /// Until the first frame has shown how much room there is.
 const FIRST_AREA: Rect = Rect::new(0, 0, 80, 20);
@@ -222,6 +222,11 @@ impl Panes {
 
     pub fn of(&mut self, session: Uuid) -> Option<&mut Pane> {
         self.terminals.iter_mut().find(|pane| pane.is_of(session))
+    }
+
+    pub fn is_new(&self, session: Uuid) -> bool {
+        let mut all = self.terminals.iter();
+        all.any(|pane| pane.is_of(session) && pane.listed == Listed::Soon)
     }
 
     /// All of them, also the hidden ones.
