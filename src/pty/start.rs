@@ -10,23 +10,21 @@ use rustix::fs::{Access, access};
 use rustix::pty::ptsname;
 use tokio::process::Child;
 use tokio::runtime::Handle;
-use uuid::Uuid;
 
 use super::child::Running;
 use super::crew::{Crew, Send};
-use super::environment::{CAREFUL_GIT, Variables, get, passed, with_login};
+use super::environment::{CAREFUL_GIT, Variables, get, keep_path_out_of, passed, with_login};
+use super::go_ahead::GoAhead;
 use super::helper::id_of;
+use super::leftovers::{self, VARIABLE};
+use super::memory::Group;
 use super::places::{Places, Wanted};
 use super::program::{check_interpreter, find};
-use super::sandbox::{self, MOST_TIME, Sandbox};
+use super::sandbox::{self, Access as Change, MOST_TIME, Sandbox};
 use super::starter::on_lasting_thread;
 use super::stop::Session;
-use super::{Launch, Limits, Size, StartError};
+use super::{AgentHome, Launch, Limits, Size, StartError};
 use crate::family::Process;
-
-/// Everything in a sandbox inherits this variable, so it can be found. A shell
-/// doesn't get it: an engine that is started in one is none of its children.
-const VARIABLE: &str = "CRUISECTL_SESSION";
 
 /// Everything is decided, and only the start is left.
 pub(super) struct Plan {
@@ -36,6 +34,8 @@ pub(super) struct Plan {
     pub variables: Variables,
     /// The variable that marks everything in the sandbox, as `NAME=value`.
     pub mark: Option<OsString>,
+    /// Without it, nothing in the sandbox starts.
+    pub go_ahead: Option<GoAhead>,
 }
 
 /// `bwrap` is its path, if there is one.
@@ -51,13 +51,16 @@ pub(super) fn start_sending(
 ) -> Result<Running, StartError> {
     let runtime = Handle::try_current().map_err(io::Error::other)?;
     let size = launch.size;
-    let is_agent = matches!(launch.limits, Limits::Agent { .. });
+    let (is_agent, home) = match &launch.limits {
+        Limits::Agent { home, .. } => (true, home.clone()),
+        Limits::CleanUpOnly { .. } => (false, None),
+    };
     let left_out = if is_agent {
         with_login(&launch.env)
     } else {
         Vec::new()
     };
-    let plan = plan(launch, bwrap, &left_out)?;
+    let plan = plan(launch, bwrap, &left_out, true)?;
     // For a moment, our side of the terminal has no mark against being
     // inherited: the library sets it after opening, and takes over a handle of
     // our own only in unsafe code. On this thread no other program starts
@@ -65,12 +68,18 @@ pub(super) fn start_sending(
     // of `crate::ai` start theirs on other threads, so one of those could get it.
     let started = on_lasting_thread(move || {
         let _runtime = runtime.enter();
-        open(plan, size, left_out, send)
+        open(plan, size, left_out, send, home)
     });
     started?.map_err(StartError::from)
 }
 
-fn plan(launch: Launch, bwrap: Option<&Path>, left_out: &[String]) -> Result<Plan, StartError> {
+/// Everything that is `left_out` doesn't reach the program.
+pub(super) fn plan(
+    launch: Launch,
+    bwrap: Option<&Path>,
+    left_out: &[String],
+    has_terminal: bool,
+) -> Result<Plan, StartError> {
     let Launch {
         program,
         args,
@@ -86,6 +95,22 @@ fn plan(launch: Launch, bwrap: Option<&Path>, left_out: &[String]) -> Result<Pla
     env.retain(|(name, _)| !left_out.contains(name));
     let is_agent = matches!(limits, Limits::Agent { .. });
     let mut variables = passed(env, is_agent);
+    if let Limits::Agent {
+        folder,
+        git,
+        temp,
+        home,
+        ..
+    } = &limits
+    {
+        let mut written = vec![folder.as_path(), git, temp];
+        written.extend(
+            home.iter()
+                .flat_map(|home| home.written())
+                .map(PathBuf::as_path),
+        );
+        keep_path_out_of(&written, &mut variables);
+    }
     let program = find(&program, get(&variables, "PATH"), &folder)?;
     let sandbox = match limits {
         Limits::CleanUpOnly { in_work_folder } => {
@@ -94,7 +119,13 @@ fn plan(launch: Launch, bwrap: Option<&Path>, left_out: &[String]) -> Result<Pla
             variables.extend(careful);
             None
         }
-        Limits::Agent { .. } => Some(for_agent(&limits, &folder, bwrap, &mut variables)?),
+        Limits::Agent { .. } => {
+            let mut sandbox = for_agent(&limits, &folder, bwrap, &mut variables)?;
+            if !has_terminal {
+                sandbox.without_terminal();
+            }
+            Some(sandbox)
+        }
     };
     let mut plan = Plan {
         program,
@@ -102,6 +133,7 @@ fn plan(launch: Launch, bwrap: Option<&Path>, left_out: &[String]) -> Result<Pla
         folder,
         variables,
         mark: None,
+        go_ahead: None,
     };
     match sandbox {
         Some(sandbox) => plan.enter(sandbox, Instant::now() + MOST_TIME)?,
@@ -119,9 +151,10 @@ fn for_agent(
     let Limits::Agent {
         folder: work_folder,
         git,
+        may_write,
         covered,
         reads,
-        own_login,
+        home: agent_home,
         temp,
     } = limits
     else {
@@ -137,7 +170,7 @@ fn for_agent(
         temp: Some(temp),
         covered,
         reads,
-        logins: own_login,
+        agent_home: agent_home.as_deref(),
     });
     let places = places.map_err(StartError::Unsafe)?;
     places.make_covered()?;
@@ -151,25 +184,45 @@ fn for_agent(
     }
     let temp = places.temp.as_deref().and_then(Path::to_str);
     variables.push(("TMPDIR".into(), temp.unwrap_or("/tmp").into()));
-    let mut sandbox = Sandbox::for_agent(bwrap, &places);
+    // The user may have set the same ones, for their own programs.
+    let ours = agent_home.iter().flat_map(|home| &home.variables);
+    for (name, value) in ours {
+        variables.retain(|(other, _)| other != name);
+        variables.push((name.clone(), value.clone()));
+    }
+    let access = if *may_write {
+        Change::Write
+    } else {
+        Change::Read
+    };
+    let mut sandbox = Sandbox::for_agent(bwrap, &places, access);
     sandbox.go_to(&folder);
     Ok(sandbox)
 }
 
 impl Plan {
+    /// Puts the group with its limit around all of it.
+    pub fn enter_group(&mut self, mut group: Group) {
+        group.arguments.push(self.program.clone().into());
+        group.arguments.append(&mut self.arguments);
+        (self.program, self.arguments) = (group.program, group.arguments);
+        self.variables.extend(group.variables);
+    }
+
     /// Puts the sandbox around the program, and tries it out until the deadline.
     pub fn enter(&mut self, mut sandbox: Sandbox, deadline: Instant) -> Result<(), StartError> {
         self.program = sandbox.show_program(&self.program);
         self.check(&|file| sandbox.sees(file), true)?;
         sandbox.try_out(deadline).map_err(StartError::NoSandbox)?;
-        let (file, mut arguments) = sandbox.command().map_err(StartError::NoSandbox)?;
+        let go_ahead = GoAhead::new()?;
+        let (file, mut arguments) = sandbox.command(&go_ahead).map_err(StartError::NoSandbox)?;
+        self.go_ahead = Some(go_ahead);
         arguments.push(self.program.clone().into());
         arguments.append(&mut self.arguments);
         (self.program, self.arguments) = (file, arguments);
         // The paths of the sandbox are full ones, and it goes there itself.
         self.folder = "/".into();
-        // No other program has this value.
-        let value = Uuid::new_v4().to_string();
+        let value = leftovers::mark();
         self.mark = Some([VARIABLE, "=", &value].concat().into());
         self.variables.push((VARIABLE.into(), value));
         Ok(())
@@ -187,7 +240,13 @@ impl Plan {
 }
 
 /// Needs a runtime, and a thread that lives as long as the program.
-fn open(plan: Plan, size: Size, left_out: Vec<String>, send: Send) -> io::Result<Running> {
+fn open(
+    plan: Plan,
+    size: Size,
+    left_out: Vec<String>,
+    send: Send,
+    home: Option<Box<AgentHome>>,
+) -> io::Result<Running> {
     let (pty, pts) = pty_process::open().map_err(plain)?;
     let name = ptsname(&pty, Vec::new())?.to_string_lossy().into_owned();
     pty.resize(pty_process::Size::new(
@@ -204,12 +263,16 @@ fn open(plan: Plan, size: Size, left_out: Vec<String>, send: Send) -> io::Result
         .kill_on_drop(plan.mark.is_some());
     let child: Child = command.spawn(pts).map_err(plain)?;
     let id = id_of(child.id().unwrap_or_default())?;
+    if let Some(go_ahead) = plan.go_ahead {
+        go_ahead.give(id)?;
+    }
     let is_shell = plan.mark.is_none();
     let crew = match plan.mark {
         Some(mark) => Crew::in_sandbox(id, mark),
         None => Crew::in_terminal(id, name.into(), send),
     };
-    Running::new(pty, Session::new(child, crew)?, is_shell, left_out)
+    let session = Session::new(child, crew)?.keep(home);
+    Running::new(pty, session, is_shell, left_out)
 }
 
 fn plain(error: pty_process::Error) -> io::Error {
