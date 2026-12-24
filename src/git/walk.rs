@@ -5,15 +5,15 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 
 use jiff::Timestamp;
 use rustix::fs::{
-    AtFlags, CWD, Dir, FileType, Mode, OFlags, Stat, chmodat, fchmod, openat, renameat, statat,
-    unlinkat,
+    AtFlags, CWD, Dir, FileType, Mode, OFlags, Stat, chmodat, fchmod, openat, readlinkat, renameat,
+    statat, unlinkat,
 };
 use rustix::io::Errno;
 use uuid::Uuid;
@@ -35,7 +35,7 @@ pub(super) struct Unseen {
 type Visit<'a> = &'a mut dyn FnMut(&Path, &[(OsString, FileType)]) -> bool;
 
 /// An open folder.
-pub(super) struct Place(OwnedFd);
+pub(super) struct Place(pub(super) OwnedFd);
 
 /// One entry, relative to where the walk began.
 pub(super) struct Entry {
@@ -44,9 +44,45 @@ pub(super) struct Entry {
     /// Neither a link nor something else.
     pub is_file: bool,
     pub is_link: bool,
+    mode: Mode,
+    /// In bytes.
+    pub size: u64,
     /// When it was last changed in any way. Unlike the usual time, nobody can
     /// set this one.
     pub changed: Option<Timestamp>,
+}
+
+impl Entry {
+    /// Whether its owner may run it.
+    pub fn is_program(&self) -> bool {
+        self.mode.contains(Mode::XUSR)
+    }
+
+    /// As Git writes it. Empty for all that is neither a file nor a link.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self { is_link: true, .. } => "120000",
+            Self { is_file: false, .. } => "",
+            file if file.is_program() => "100755",
+            _ => "100644",
+        }
+    }
+}
+
+/// Says which file this is and when somebody last wrote to it. It stays the
+/// same when the file is moved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Stamp {
+    kind: &'static str,
+    file: i128,
+    size: u64,
+    written: (i128, i128),
+}
+
+impl Stamp {
+    pub fn kind(&self) -> &'static str {
+        self.kind
+    }
 }
 
 impl Place {
@@ -79,6 +115,46 @@ impl Place {
         let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
         let folder = self.below(path.parent().unwrap_or(Path::new("")))?;
         Ok(entry(path.to_path_buf(), &folder.look_at(name)?))
+    }
+
+    pub fn stamp(&self, path: &Path) -> io::Result<Stamp> {
+        let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+        let folder = self.below(path.parent().unwrap_or(Path::new("")))?;
+        let facts = folder.look_at(name)?;
+        let entry = entry(path.to_path_buf(), &facts);
+        Ok(Stamp {
+            kind: entry.kind(),
+            file: i128::from(facts.st_ino),
+            size: entry.size,
+            written: (i128::from(facts.st_mtime), i128::from(facts.st_mtime_nsec)),
+        })
+    }
+
+    /// What Git would save: the bytes of a file, or where a link leads to.
+    pub fn content(&self, path: &Path) -> io::Result<Box<dyn Read>> {
+        if !self.entry(path)?.is_link {
+            return Ok(Box::new(self.file(path)?));
+        }
+        let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+        let folder = self.below(path.parent().unwrap_or(Path::new("")))?;
+        let target = readlinkat(&folder.0, name, Vec::new())?;
+        Ok(Box::new(io::Cursor::new(target.into_bytes())))
+    }
+
+    /// The first bytes of a file.
+    pub fn start_of(&self, path: &Path, most: usize) -> io::Result<Vec<u8>> {
+        let mut start = Vec::new();
+        self.file(path)?.take(most as u64).read_to_end(&mut start)?;
+        Ok(start)
+    }
+
+    fn file(&self, path: &Path) -> io::Result<fs::File> {
+        let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+        let folder = self.below(path.parent().unwrap_or(Path::new("")))?;
+        // A pipe that was put there by now would let us wait forever.
+        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        let file = openat(&folder.0, name, flags, Mode::empty())?;
+        Ok(fs::File::from(file))
     }
 
     /// Whether something is there. If that can't be found out, it counts.
@@ -225,6 +301,8 @@ fn entry(path: PathBuf, metadata: &Stat) -> Entry {
         is_folder: FileType::from_raw_mode(metadata.st_mode).is_dir(),
         is_file: FileType::from_raw_mode(metadata.st_mode).is_file(),
         is_link: FileType::from_raw_mode(metadata.st_mode).is_symlink(),
+        mode: Mode::from_raw_mode(metadata.st_mode),
+        size: u64::try_from(metadata.st_size).unwrap_or(0),
         changed: Timestamp::new(metadata.st_ctime, part).ok(),
     }
 }

@@ -5,3 +5,8 @@ retries = 0
 flaky-result = "fail"
 # A test that hangs is stopped and named, before the job runs out of time.
 slow-timeout = { period = "60s", terminate-after = 3 }
+
+# They crash at many steps one after the other, so they aren't hanging.
+[[profile.ci.overrides]]
+filter = "test(/git::tests::crashes::/)"
+slow-timeout = { period = "60s", terminate-after = 10 }

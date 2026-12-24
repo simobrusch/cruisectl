@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::branch::check_branch;
+use super::deadline::Deadline;
 use super::error::{GitError, Taken};
 use super::files::{on_disk, private_folder, read_small, rename};
 use super::import::in_trash;
@@ -127,6 +128,11 @@ impl WorkFolders {
         recover(&own, folder).await?;
         guard(folder, &own, false).await?;
         Ok(())
+    }
+
+    /// For the steps of an action that starts now.
+    pub(super) fn deadline(&self, folder: &WorkFolder) -> Deadline {
+        Deadline::new(folder, self.store.git.times.story)
     }
 
     /// The part of the data folder for this repo.

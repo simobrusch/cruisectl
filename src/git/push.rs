@@ -2,16 +2,22 @@
 
 use std::sync::Arc;
 
+use super::blobs::one_line;
+use super::commit::refuse;
+use super::compare::parted;
 use super::deadline::Deadline;
 use super::error::GitError;
 use super::filters::check_filters;
 use super::lock::Lock;
 use super::lost::{LostCommit, lines, lost_commits};
+use super::markers::marked;
 use super::program::failure;
+use super::refused::Refused;
 use super::repo::Commit;
 use super::run::Output;
 use super::stand_in::StandIn;
 use super::state::{check_idle, leads_to, own_tip};
+use super::tree::tree_of;
 use super::work_folder::{WorkFolder, WorkFolders, is_shared};
 
 /// A branch that the remote has deleted, with those of its commits that the
@@ -28,7 +34,10 @@ impl WorkFolders {
     /// `commit` is the one that was looked at before, and it has to be the
     /// newest one of the branch. Never with force: if the remote has other
     /// commits, it is [`GitError::Rejected`]. Commits of an agent have to be
-    /// imported first.
+    /// imported first. While a merge of main is open, it is
+    /// [`Refused::MergeWaits`], also if someone else has ended it and nobody has
+    /// looked at the files yet. If the commit has marks of a conflict that main
+    /// doesn't have, it is [`Refused::Markers`].
     ///
     /// If the remote has rewritten another branch that this one is based on, it
     /// is [`GitError::Removed`]: the push would bring the old commits back. If it
@@ -67,7 +76,7 @@ impl WorkFolders {
         self.settle(&own, folder, (commit, is_new), sent).await
     }
 
-    /// Fails unless this is the newest commit of the story.
+    /// Fails unless this is the newest commit of the story, and no merge waits.
     async fn check_tip(
         &self,
         folder: &WorkFolder,
@@ -75,6 +84,9 @@ impl WorkFolders {
     ) -> Result<StandIn<'_>, GitError> {
         check_idle(&folder.data()).await?;
         let own = StandIn::of_folder(&self.store, &folder.path).await?;
+        if self.waiting(&own, folder).await?.is_some() {
+            return Err(Refused::MergeWaits.into());
+        }
         if own_tip(&own, &folder.branch).await?.as_ref() == Some(commit) {
             return Ok(own);
         }
@@ -96,10 +108,31 @@ impl WorkFolders {
                 return Err(GitError::Rejected(why.to_string()));
             }
         }
+        self.check_marks(own, commit).await?;
         let known = self.store.without_known().await?;
         self.check_removed(own, folder, commit, &known, agreed)
             .await?;
         check_filters(own, commit, &known).await
+    }
+
+    /// Fails if the commit has marks of a conflict that main doesn't have. The
+    /// user or an agent can have committed them without us.
+    async fn check_marks(&self, own: &StandIn<'_>, commit: &Commit) -> Result<(), GitError> {
+        let main = self.store.tip(&self.store.repo().default_branch).await?;
+        let olds = match &main {
+            Some(main) => {
+                let start = parted(own, main, commit).await?;
+                let olds = start.iter().chain([main]);
+                olds.map(Commit::to_string).collect()
+            }
+            // Then nothing is known, and an empty tree has nothing.
+            None => vec![one_line(
+                &own.ask(&own.call(["mktree"]).input(own.list(b"")?)).await?,
+            )],
+        };
+        let olds: Vec<&str> = olds.iter().map(String::as_str).collect();
+        let files = tree_of(own, commit).await?;
+        refuse(marked(own, &olds, &files, &[]).await?, Refused::Markers)
     }
 
     /// Finds out whether the commit has arrived, whatever Git said, and drops the

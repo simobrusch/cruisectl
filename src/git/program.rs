@@ -3,7 +3,7 @@
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -264,6 +264,8 @@ impl Git {
     pub(super) async fn answer(&self, call: &Call) -> Result<Output, GitError> {
         let start = Instant::now();
         loop {
+            #[cfg(test)]
+            super::stops::here().await;
             let limits = Limits {
                 time: call.time.unwrap_or(if call.is_long {
                     self.times.long
@@ -299,6 +301,29 @@ impl Git {
     /// limit the time.
     pub(super) fn talk(&self, call: &Call) -> Result<Talk, GitError> {
         talk(&mut self.command(call)?, call.pipes()?.keep)
+    }
+
+    /// Another program of the user, such as the one that signs commits. It has
+    /// nobody to ask.
+    pub(super) fn helper(&self, program: &str) -> Command {
+        let mut command = Command::new(self.whole(program));
+        command.current_dir("/").env_clear();
+        for (name, value) in &self.environment {
+            if !name.as_bytes().starts_with(b"GIT_") {
+                command.env(name, value);
+            }
+        }
+        command.env("SSH_ASKPASS", "false");
+        command.env("SSH_ASKPASS_REQUIRE", "force");
+        command
+    }
+
+    /// A path in the settings, which can begin with `~/`.
+    pub(super) fn whole(&self, path: &str) -> PathBuf {
+        match (path.strip_prefix("~/"), self.variable("HOME")) {
+            (Some(rest), Some(home)) => Path::new(home).join(rest),
+            _ => PathBuf::from(path),
+        }
     }
 
     fn command(&self, call: &Call) -> Result<Command, GitError> {

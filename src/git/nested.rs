@@ -115,6 +115,21 @@ pub(super) async fn guard(
     })
 }
 
+/// The folders of all repos that are no submodules, also where Git ignores them.
+pub(super) fn other_repos(
+    folder: &Path,
+    place: &Place,
+    submodules: &[PathBuf],
+) -> io::Result<Vec<PathBuf>> {
+    let repos = repos_in(place)?.repos.into_iter();
+    let repos = repos.filter(|repo| !is_submodule(folder, place, repo, submodules));
+    let folders = repos.map(|repo| match repo.parent() {
+        Some(parent) if is_git(&repo) => parent.to_path_buf(),
+        _ => repo,
+    });
+    Ok(folders.collect())
+}
+
 /// The repos that are no submodules, and which folders of them Git would take
 /// for new submodules.
 fn look(folder: &Path, place: &Place, index: &Index) -> io::Result<(Inside, Vec<PathBuf>)> {

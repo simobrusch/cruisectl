@@ -34,6 +34,13 @@ test: (need "cargo-nextest" "cargo install --locked cargo-nextest")
     cargo nextest run --locked --no-tests=fail
     cargo test --doc --locked
 
+# Tests stop the program at some of its steps. This stops it at every one, which
+# takes a few minutes.
+
+# Let the program crash at each step of a commit, a merge and an undo
+crashes: (need "cargo-nextest" "cargo install --locked cargo-nextest")
+    cargo nextest run --locked --no-tests=fail --run-ignored only -E 'test(/git::tests::crashes::/)'
+
 # With `CI` set, the tests for agents fail without a sandbox instead of being
 # skipped. This says why before they run.
 

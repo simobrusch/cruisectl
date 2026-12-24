@@ -14,6 +14,14 @@
 //! In both, Git gets settings of ours in place of those that are there (see
 //! `stand_in`).
 //!
+//! For the automatic loop, we commit the files of a work folder ourselves (see
+//! `commit`) and merge main into its branch (see `merge`, `finish` and `forget`).
+//! Which
+//! files that are is always found out in the same way (see `tree`), and before
+//! anything is undone, it is kept under `refs/agent/kept` (see `undo`). Files are
+//! only written in one place (see `put`), and those that were replaced are only
+//! deleted if Git has them (see `aside`).
+//!
 //! What stays: whoever runs a program from a work folder, such as its tests,
 //! runs what the agent wrote. If someone uses Git inside a repo that an agent
 //! has made below, Git obeys the settings of that repo. In the work folder
@@ -35,46 +43,76 @@
 
 mod address;
 mod agent;
+mod aside;
+mod blobs;
 mod branch;
 mod call;
 mod came_back;
 mod changes;
+mod commit;
+mod compare;
+mod converted;
 mod create;
+mod create_commit;
 mod deadline;
+mod differ;
+mod doubts;
 mod entries;
 mod error;
 mod files;
 mod filters;
+mod finish;
 mod folders;
+mod forget;
+mod forms;
+mod fresh;
+mod half_merge;
 mod import;
 mod inside;
+mod keep;
+mod lacking;
 mod layout;
 mod lock;
 mod lost;
+mod markers;
 mod memory;
+mod merge;
 mod nested;
+mod private;
 mod program;
 mod push;
+mod put;
+mod refused;
 mod remote;
 mod remove;
 mod repack;
 mod repo;
 mod rescue;
+mod rules;
 mod run;
 mod scratch;
+mod seen;
 mod sent;
+mod sides;
+mod sign;
 mod sizes;
 mod staged;
 mod stand_in;
 mod state;
 mod status;
+#[cfg(test)]
+mod stops;
 mod store;
 mod submodules;
+mod swap;
 mod switch;
 mod transfer;
 mod trash;
+mod tree;
+mod undo;
 mod user;
 mod walk;
+mod way;
 mod work_folder;
 
 #[cfg(test)]
@@ -83,13 +121,19 @@ mod tests;
 pub use address::Address;
 pub use agent::AgentGit;
 pub use branch::{NameError, branch_name, check_branch};
+pub use commit::Committed;
+pub use compare::{FileKind, FilePair, FileSide, Text};
 pub use create::Created;
 pub use error::{Busy, GitError, Operation, Taken, TooBig};
+pub use forget::{ForgottenMerge, StillOpen};
+pub use half_merge::HalfMerge;
 pub use import::Imported;
 pub use lost::LostCommit;
+pub use merge::MainMerged;
 pub use nested::{Guarded, NestedRepo};
 pub use program::Git;
 pub use push::DroppedBranch;
+pub use refused::{Doubt, Doubtful, Refused};
 pub use remove::{Agreed, Forgotten, Ignored, Kept, Merged};
 pub use repo::{Commit, Repo, RepoName};
 pub use rescue::Rescued;
@@ -97,4 +141,6 @@ pub use staged::{LeftBehind, StagedFile};
 pub use state::{Head, WorkState};
 pub use store::Store;
 pub use trash::Trashed;
+pub use tree::Tree;
+pub use undo::{KeptChanges, Undone};
 pub use work_folder::{WorkFolder, WorkFolders};

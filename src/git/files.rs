@@ -111,6 +111,8 @@ pub(super) async fn rename(from: &Path, to: &Path) -> Result<(), GitError> {
 pub(super) async fn on_disk<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, GitError> + Send + 'static,
 ) -> Result<T, GitError> {
+    #[cfg(test)]
+    super::stops::here().await;
     let result = tokio::task::spawn_blocking(work).await;
     result.unwrap_or_else(|error| Err(GitError::Failed(error.to_string())))
 }

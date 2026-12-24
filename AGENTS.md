@@ -48,6 +48,7 @@ One program, two processes. The engine in the background owns all state and talk
 - Never change an existing migration, add a new one. Old entries of the action log must stay readable.
 - Keys are in `src/ui/actions.rs`, and a test compares the README with them.
 - The ruleset on `main` knows the CI jobs by name. Don't rename them, and add a new one to the `needs` of Quality gate.
+- After changes to committing, merging or undoing in `src/git`, run `just crashes`. The usual tests only crash at some of the steps.
 - Without bubblewrap, the tests for agents are skipped, not failed. `just sandbox` tells you whether it works.
 
 ## Tests

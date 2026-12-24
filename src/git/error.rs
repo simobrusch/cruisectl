@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use super::branch::NameError;
 use super::push::DroppedBranch;
+use super::refused::Refused;
 use super::repo::Commit;
 use super::work_folder::WorkFolder;
 
@@ -121,6 +122,8 @@ pub enum GitError {
     NotAFile(PathBuf),
     #[error(transparent)]
     TooBig(#[from] TooBig),
+    #[error(transparent)]
+    Refused(#[from] Refused),
     #[error("{} is a link now, but a submodule belongs there. Remove it first.", .0.display())]
     Link(PathBuf),
     #[error("This needs bubblewrap, which is missing or doesn't work here.")]

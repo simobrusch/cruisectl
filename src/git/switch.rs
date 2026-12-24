@@ -102,7 +102,7 @@ impl<'a> Switch<'a> {
         .await?;
         if switch.has_index {
             // The user may have staged something a moment ago.
-            check_staged(own, old, &aside.join("before")).await?;
+            check_moved(own, [old, new], &aside.join("before")).await?;
             switch.build(&aside.join("index")).await?;
         }
         Ok(switch)
@@ -216,7 +216,7 @@ async fn move_branch(
     new: &Commit,
 ) -> Result<(), GitError> {
     let name = format!("refs/heads/{}", folder.branch);
-    let words = ["update-ref", "--no-deref", "-m", "import from agent", &name];
+    let words = ["update-ref", "--no-deref", "-m", "cruisectl", &name];
     let call = own.call(words).path(new.as_str()).path(old.as_str());
     own.ask(&call).await.map(drop)
 }
@@ -331,6 +331,30 @@ pub(super) async fn check_staged(
         return Ok(());
     }
     Err(GitError::Staged(staged))
+}
+
+/// Fails if an index has anything that is neither in the old commit nor in the
+/// new one. What the new one has is not lost.
+async fn check_moved(
+    own: &StandIn<'_>,
+    [old, new]: [&Commit; 2],
+    index: &Path,
+) -> Result<(), GitError> {
+    let staged = match check_staged(own, old, index).await {
+        Err(GitError::Staged(staged)) => staged,
+        checked => return checked,
+    };
+    match check_staged(own, new, index).await {
+        Err(GitError::Staged(other)) => {
+            let lost = staged.into_iter().filter(|path| other.contains(path));
+            let lost: Vec<PathBuf> = lost.collect();
+            if lost.is_empty() {
+                return Ok(());
+            }
+            Err(GitError::Staged(lost))
+        }
+        checked => checked,
+    }
 }
 
 /// How Git marks these files: `S` if it skips one, and in lowercase if it takes

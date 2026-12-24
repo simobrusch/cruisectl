@@ -89,6 +89,10 @@ impl WorkFolders {
             Some(commit) => commit_time(&stand_in, commit).await?,
             None => None,
         };
+        let doing = match under_way(&folder.data()).await?.1 {
+            None if self.read_half(&stand_in, folder).await?.is_some() => Some(Operation::Merge),
+            doing => doing,
+        };
         let (changed, untracked) = (status.changed.len(), status.untracked.len());
         let path = folder.path.clone();
         let files: Vec<PathBuf> = status.changed.into_iter().chain(status.untracked).collect();
@@ -96,7 +100,7 @@ impl WorkFolders {
         Ok(WorkState {
             head: status.head,
             commit: status.commit,
-            doing: under_way(&folder.data()).await?.1,
+            doing,
             changed,
             untracked,
             repos: guarded.repos,

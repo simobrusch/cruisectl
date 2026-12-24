@@ -112,6 +112,9 @@ jobs:
           sudo apt-get install --yes --no-install-recommends bubblewrap
           just sandbox
       - run: just test
+      # Takes too long for every PR.
+      - if: github.event_name == 'schedule'
+        run: just crashes
 
   coverage:
     name: Coverage

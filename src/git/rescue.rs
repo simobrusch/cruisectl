@@ -16,7 +16,7 @@ use super::trash::Trashed;
 use super::work_folder::WorkFolders;
 
 /// The newest commits that were kept, each under its ID.
-const KEPT: &str = "refs/agent/kept/";
+pub(super) const KEPT: &str = "refs/agent/kept/";
 
 /// A new work folder, and the commits of an agent from before.
 #[derive(Clone, Debug, PartialEq, Eq)]

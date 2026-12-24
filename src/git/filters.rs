@@ -30,7 +30,7 @@ pub(super) fn has_filter(answer: impl BufRead) -> Result<bool, GitError> {
 }
 
 /// Reads the answer: a path, `filter` and its name for each file.
-fn with_filter(answer: &[u8]) -> Vec<PathBuf> {
+pub(super) fn with_filter(answer: &[u8]) -> Vec<PathBuf> {
     let parts: Vec<&[u8]> = answer.split(|byte| *byte == 0).collect();
     let (files, _) = parts.as_chunks();
     let files = files.iter().filter(|[_, _, name]| !NONE.contains(name));
