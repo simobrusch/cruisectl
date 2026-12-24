@@ -361,10 +361,10 @@ impl Engine {
         };
         let removed = self.remove_draft(id, draft, &[]).await;
         self.end_aside(aside, removed == Ok(true)).await;
-        match removed? {
-            true => Ok(Some(StoryAnswer::Done(String::new()))),
-            false => Err(CHANGED_ELSEWHERE.into()),
+        if removed? {
+            return Ok(Some(StoryAnswer::Done(String::new())));
         }
+        Err(CHANGED_ELSEWHERE.into())
     }
 
     /// Returns whether it is gone. If somebody else changed it, that one stays.
