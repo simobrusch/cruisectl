@@ -4,24 +4,35 @@
 //! What an agent says can end a step, but it never proves that the work is
 //! done. Only Git, the tests and GitHub show that.
 
-#[cfg_attr(not(test), expect(dead_code, reason = "Nothing starts it yet."))]
+mod account;
 mod claude;
+mod disks;
 mod ending;
 mod fake;
+mod follow;
+mod home;
 mod job;
-#[cfg_attr(not(test), expect(dead_code, reason = "Nothing reads a program yet."))]
+mod leak;
 mod lines;
-#[cfg_attr(not(test), expect(dead_code, reason = "Nothing uses a program yet."))]
+mod passed;
+mod plain;
 mod program;
+mod refusal;
+mod run;
 mod runner;
 #[cfg(test)]
 pub(crate) mod samples;
-// The oldest Rust that we support sees no dead code here, so nothing to expect.
-#[cfg_attr(not(test), allow(dead_code, reason = "Only a program needs it."))]
+mod test_run;
+#[cfg(test)]
+mod tests;
+mod watch;
 mod words;
 
 pub use ending::{AgentEnd, PriceBefore};
 pub use fake::{Act, FakeRunner};
+pub use home::login_command;
 pub use job::{Rights, StepJob, StepLimits};
 pub use program::Sign;
+pub use run::Runner;
 pub use runner::{AgentPlace, StepRunner};
+pub use test_run::{TestEnd, TestStop};

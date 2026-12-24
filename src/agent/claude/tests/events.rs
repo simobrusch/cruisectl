@@ -148,3 +148,19 @@ fn more_rights_than_asked_for_end_it() {
     let why = strange(&job(), BUILD, "permissionMode", &mode).expect("strange");
     assert!(why.contains("\"bypassPermissions\""), "{why}");
 }
+
+#[test]
+fn a_wait_that_is_too_long_has_no_time() {
+    let far = NOW.as_second() + 9 * 24 * 3600;
+    for part in [
+        json!({"usage_limit": {"resets_at": far}}),
+        json!({"retry_delay_ms": 9 * 24 * 3_600_000_u64}),
+    ] {
+        let mut event = json!({"type": "system", "subtype": "api_retry"});
+        event
+            .as_object_mut()
+            .expect("an object")
+            .extend(part.as_object().expect("an object").clone());
+        assert_eq!(signs(&event.to_string()), [Sign::Retry { at: None }]);
+    }
+}

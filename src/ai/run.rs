@@ -89,7 +89,7 @@ pub(super) fn writer(host: &Host, choice: &Choice) -> Result<Arc<dyn Writer>, Ai
 }
 
 /// The name becomes a part of an argument and of a configuration.
-fn is_model(name: &str) -> bool {
+pub(crate) fn is_model(name: &str) -> bool {
     let is_allowed = |c: char| c.is_ascii_alphanumeric() || "._:/@#+-[]".contains(c);
     name.starts_with(|c: char| c.is_ascii_alphanumeric()) && name.chars().all(is_allowed)
 }

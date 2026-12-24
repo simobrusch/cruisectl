@@ -45,6 +45,13 @@ fn starter() -> io::Result<Sender<Work>> {
     Ok(sender)
 }
 
+/// Lets the thread end once it has nothing more to do. In a killed engine it can be
+/// the first one that ends.
+#[cfg(test)]
+pub(super) fn end() {
+    *STARTER.lock().unwrap_or_else(PoisonError::into_inner) = None;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

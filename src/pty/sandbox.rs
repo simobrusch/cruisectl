@@ -2,13 +2,14 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use super::go_ahead::{GoAhead, WITH_FILTER, WITH_LIMIT};
 use super::places::Places;
-use super::{filter, helper};
+use super::{AgentHome, filter, helper};
 
 /// Where `bwrap` may be. A `PATH` could lead to another program.
 const BWRAP: [&str; 3] = ["/usr/bin/bwrap", "/bin/bwrap", "/usr/local/bin/bwrap"];
@@ -52,24 +53,6 @@ const SETTINGS: [&str; 27] = [
     "/etc/terminfo",
     "/etc/timezone",
 ];
-/// Opens the filter, which is the first argument, and closes what else is open:
-/// `bwrap` hands on files that this process got from whoever started it. Only
-/// bash can close those with a number above 9.
-const WITH_FILTER: &str = r#"exec 3<"$1" || exit 1
-shift
-for file in /proc/self/fd/*; do
-    fd=${file##*/}
-    case $fd in
-    [0-3]) ;;
-    *) exec {fd}<&- ;;
-    esac
-done
-exec "$@""#;
-/// Runs inside. There, the limit only counts what is in the sandbox (since Linux
-/// 5.14; before, it counts all processes of the user). It fails if less is
-/// allowed already.
-const WITH_LIMIT: &str = r#"ulimit -u 4096 2>/dev/null
-exec "$@""#;
 
 /// How to start something in `bwrap`.
 pub(super) struct Sandbox {
@@ -101,7 +84,7 @@ pub fn sandbox_works() -> Result<(), String> {
     Sandbox::empty(&bwrap).try_out(Instant::now() + MOST_TIME)
 }
 
-/// Whether the folder of the program can be changed.
+/// Whether the folder of the program and its Git folder can be changed.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Access {
     Read,
@@ -109,23 +92,52 @@ pub(super) enum Access {
 }
 
 impl Sandbox {
-    pub fn for_agent(bwrap: &Path, places: &Places) -> Self {
+    pub fn for_agent(bwrap: &Path, places: &Places, access: Access) -> Self {
         let mut sandbox = Self::empty(bwrap);
         if let Some(home) = &places.home {
             sandbox.memory(home);
         }
-        for login in &places.logins {
-            sandbox.show("--ro-bind", &login.real, &login.named);
+        if let Some(home) = &places.agent_home {
+            sandbox.show_home(home);
         }
-        sandbox.open(places, Access::Write);
+        sandbox.open(places, access);
         sandbox
+    }
+
+    /// The terminal of whoever started us is out of reach then.
+    pub fn without_terminal(&mut self) {
+        self.add(["--new-session"]);
+    }
+
+    /// What isn't for all agents lies on top of the shared folder. Nothing that
+    /// something is mounted on can be renamed or deleted in there.
+    fn show_home(&mut self, home: &AgentHome) {
+        self.show("--bind", &home.folder, &home.folder);
+        for (name, path) in &home.own {
+            self.bind("--bind", path, &home.folder.join(name));
+        }
+        for (name, file) in &home.fixed {
+            self.bind("--ro-bind", file, &home.folder.join(name));
+        }
+        for name in &home.empty {
+            self.cover(&home.folder.join(name));
+        }
+        for path in &home.reads {
+            self.show("--ro-bind", path, path);
+        }
+    }
+
+    /// Shows an empty folder there that can't be changed.
+    fn cover(&mut self, path: &Path) {
+        self.memory(path);
+        self.add([OsStr::new("--remount-ro"), path.as_os_str()]);
     }
 
     /// Without the network.
     pub fn for_question(bwrap: &Path, places: &Places, access: Access) -> Self {
         let mut sandbox = Self::empty(bwrap);
-        // The terminal of whoever started us is out of reach then.
-        sandbox.add(["--unshare-net", "--new-session"]);
+        sandbox.add(["--unshare-net"]);
+        sandbox.without_terminal();
         sandbox.open(places, access);
         sandbox.go_to(&places.folder);
         sandbox
@@ -150,8 +162,7 @@ impl Sandbox {
             self.bind(how, path, path);
         }
         for path in &places.covered {
-            self.memory(path);
-            self.add([OsStr::new("--remount-ro"), path.as_os_str()]);
+            self.cover(path);
         }
         if let Some(temp) = &places.temp {
             self.show("--bind", temp, temp);
@@ -257,8 +268,9 @@ impl Sandbox {
         all.any(|path| file.starts_with(path))
     }
 
-    /// The program to start, with the arguments before the real program.
-    pub fn command(&self) -> Result<(PathBuf, Vec<OsString>), String> {
+    /// The program to start, with the arguments before the real program. That one
+    /// only starts once it gets this go-ahead.
+    pub fn command(&self, go_ahead: &GoAhead) -> Result<(PathBuf, Vec<OsString>), String> {
         if !Path::new(BASH).is_file() {
             return Err(format!("{BASH} is missing. Install the package bash."));
         }
@@ -266,7 +278,9 @@ impl Sandbox {
         let unknown = "sockets and keyrings can't be closed on this kind of processor.";
         let filter = filter.ok_or(unknown)?;
         let mut all: Vec<OsString> = ["-c", WITH_FILTER, "bash"].map(Into::into).into();
-        all.extend([filter.into(), self.bwrap.clone().into()]);
+        all.push(filter.into());
+        all.extend(go_ahead.paths().map(Into::into));
+        all.push(self.bwrap.clone().into());
         all.extend(self.arguments.iter().cloned());
         // Now that everything has its place. The devices still work.
         let last = ["--remount-ro", "/dev", "--remount-ro", "/", "--"];
@@ -279,7 +293,10 @@ impl Sandbox {
     /// error would only show up as text in the terminal.
     pub fn try_out(&self, deadline: Instant) -> Result<(), String> {
         self.check_version(deadline)?;
-        let (file, arguments) = self.command()?;
+        let failed = |error: io::Error| format!("{}.", error.kind());
+        let go_ahead = GoAhead::new().map_err(failed)?;
+        let (file, arguments) = self.command(&go_ahead)?;
+        go_ahead.give_to_harmless(deadline).map_err(failed)?;
         let mut command = bare(&file);
         command.args(arguments).args(["/bin/sh", "-c", ":"]);
         let said = run(command, deadline)?;
