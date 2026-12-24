@@ -22,6 +22,7 @@ mod merging;
 mod new_story;
 mod plain;
 mod pr;
+pub mod proof;
 mod ready;
 mod repo;
 mod rich;
