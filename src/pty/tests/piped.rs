@@ -275,3 +275,65 @@ async fn the_memory_is_limited_where_that_works() {
     has_memory_limit(piped.has_memory_limit());
     assert_eq!(piped.stop().await, Stopped::Gone);
 }
+
+/// A program can make the pipe larger than it usually is, as `head` does on some
+/// systems. What is in there when it ends is still its last words.
+#[tokio::test]
+async fn whoever_reads_slowly_gets_everything_of_a_large_pipe() {
+    if !has_sandbox() {
+        return;
+    }
+    let fake = Fake::new();
+    let set_size = "fcntl(STDOUT, 1031, 1048576) or die";
+    let script = format!("exec perl -e '{set_size}; print \"a\" x 1000000'");
+    let piped = begin(&fake, &script, Vec::new());
+    let ended = timeout(PATIENCE, piped.wait()).await;
+    assert_eq!(ended, Ok(Ended::Code(0)));
+
+    let first = piped.read().await.expect("a piece").len();
+    sleep(Duration::from_millis(300)).await;
+
+    let (rest, _, _) = finish(&piped).await;
+    assert_eq!(first + rest.len(), 1_000_000);
+}
+
+/// Whoever waits for another program would go on if that one ended first.
+#[tokio::test]
+async fn nothing_goes_on_while_all_are_ended() {
+    if !has_sandbox() {
+        return;
+    }
+    let fake = Fake::new();
+    let script = "trap '' INT; for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+            (sleep 1000; echo $n >made) &
+        done; echo begun; wait";
+    for _ in 0..15 {
+        let piped = begin(&fake, script, Vec::new());
+        assert_eq!(piped.read().await.as_deref(), Some(&b"begun\n"[..]));
+        piped.end_now();
+        assert_eq!(timeout(PATIENCE, piped.stop()).await, Ok(Stopped::Gone));
+        assert!(!fake.folder.join("made").exists());
+    }
+}
+
+#[tokio::test]
+async fn who_is_ended_at_once_is_not_asked() {
+    if !has_sandbox() {
+        return;
+    }
+    let fake = Fake::new();
+    let script = "trap 'echo bad >made' INT; echo begun; while :; do sleep 1000; done";
+    for is_dropped in [false, true] {
+        let piped = begin(&fake, script, Vec::new());
+        assert_eq!(piped.read().await.as_deref(), Some(&b"begun\n"[..]));
+        if is_dropped {
+            drop(piped);
+            let mark = format!("TMPDIR={}", fake.temp.display());
+            wait_until(|| with_variable(&mark).is_empty()).await;
+        } else {
+            piped.end_now();
+            assert_eq!(timeout(PATIENCE, piped.stop()).await, Ok(Stopped::Gone));
+        }
+        assert!(!fake.folder.join("made").exists(), "{is_dropped}");
+    }
+}

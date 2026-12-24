@@ -183,8 +183,13 @@ impl Crew {
     }
 
     pub fn kill(&self) {
-        for one in &self.left() {
-            self.send(one, Signal::KILL);
+        let left = self.left();
+        // Whoever waits for another one would go on as soon as that one has ended,
+        // so first all of them stand still.
+        for signal in [Signal::STOP, Signal::KILL] {
+            for one in &left {
+                self.send(one, signal);
+            }
         }
         // Nobody can be found there.
         #[cfg(not(target_os = "linux"))]
