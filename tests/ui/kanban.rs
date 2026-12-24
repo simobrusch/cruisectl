@@ -174,13 +174,22 @@ fn the_sprint_key_says_why_it_does_nothing() {
 #[test]
 fn sprint_commands_say_that_there_are_none() {
     for kind in KINDS {
-        for command in [":sprint start", ":sprint close"] {
+        let none = " This board has no sprints.";
+        for command in [
+            ":sprint",
+            ":sprint create",
+            ":sprint start",
+            ":sprint close",
+        ] {
             let mut ui = open(":board", kanban(kind));
 
             assert_eq!(ui.command(command), []);
 
-            assert_eq!(ui.bottom(), " This board has no sprints.");
+            assert_eq!(ui.bottom(), none, "{command}");
         }
+        let mut ui = open(":board", kanban(kind));
+        assert_eq!(ui.keys("B"), []);
+        assert_eq!(ui.bottom(), none);
     }
     let mut ui = open(":board", snapshot());
     ui.command(":sprint start");

@@ -65,9 +65,7 @@ impl Outline {
     /// Whether the story has to stay on the board. A backlog that is a list of its
     /// own has only stories that are still to do.
     pub fn stays_on_board(&self, story: &Story) -> bool {
-        let done = self.columns.iter().rfind(|x| !x.statuses.is_empty());
-        self.kind == BoardKind::ColumnsAndBacklog
-            && done.is_some_and(|done| done.statuses.contains(&story.status.id))
+        self.kind == BoardKind::ColumnsAndBacklog && self.is_done(&story.status.id) == Some(true)
     }
 
     /// Whether Jira didn't tell yet if there is a backlog.
