@@ -111,7 +111,7 @@ impl Repo {
         self.try_read(round).await.expect("runs")
     }
 
-    /// What was asked for since the last call, without the address of the repo.
+    /// What was asked for until now, without the address of the repo.
     fn asked(&self) -> Vec<String> {
         let seen = self.seen().into_iter();
         let path = |seen: Seen| seen.url.path().replace(RUNS, "runs");
@@ -280,18 +280,21 @@ async fn a_rerun_replaces_its_old_attempt() {
 #[tokio::test(start_paused = true)]
 async fn of_two_copies_the_later_one_counts() {
     let early = with(running(4), json!({"updated_at": "2026-12-24T10:01:00Z"}));
-    let repo = Repo::with([]).await;
-    let next = format!("<http://{API}{RUNS}?page=2>; rel=\"next\"");
-    for run in [passed(4), early] {
-        let list = json!({"workflow_runs": [run]});
-        let reply = Reply::json(200, &list).header("Link", &next);
-        repo.fake.on("GET", API, RUNS, reply);
+    // The second pair changed within a second, so only the order tells.
+    for copies in [[passed(4), early], [running(4), passed(4)]] {
+        let repo = Repo::with([]).await;
+        let next = format!("<http://{API}{RUNS}?page=2>; rel=\"next\"");
+        for run in copies {
+            let list = json!({"workflow_runs": [run]});
+            let reply = Reply::json(200, &list).header("Link", &next);
+            repo.fake.on("GET", API, RUNS, reply);
+        }
+
+        let read = repo.read(due()).await;
+
+        assert_eq!(read.runs.len(), 1);
+        assert_eq!(read.runs[0].state, RunState::Passed);
     }
-
-    let read = repo.read(due()).await;
-
-    assert_eq!(read.runs.len(), 1);
-    assert_eq!(read.runs[0].state, RunState::Passed);
 }
 
 #[tokio::test(start_paused = true)]
@@ -517,6 +520,20 @@ async fn all_jobs_of_a_large_run_are_read_or_none() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_run_with_too_many_jobs_is_not_read_again_and_again() {
+    let repo = Repo::with([waiting(1)]).await;
+    let jobs = (1..=1001).map(|id| job(id, "shard", "queued", None));
+    repo.put_jobs(1, jobs.collect());
+    let read = repo.read(due()).await;
+    assert_eq!(find(&read, 1).jobs, None);
+    let before = repo.asked().len();
+    assert!(before > 1);
+
+    repo.read(due()).await;
+    assert_eq!(repo.asked()[before..], ["runs"]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_named_run_is_read_by_itself() {
     let repo = Repo::with((1..=25).map(failed)).await;
     repo.fake.edit(|github| github.actions.delete(PAY, 3));
@@ -591,6 +608,27 @@ async fn nothing_more_is_asked_once_github_refuses_the_login() {
     assert_eq!(read.runs.len(), 20);
     let asked = repo.asked();
     assert!(!asked.iter().any(|x| x == "runs/3" || x.ends_with("jobs")));
+}
+
+/// Each of them can take half a minute.
+#[tokio::test(start_paused = true)]
+async fn two_requests_without_an_answer_end_the_round() {
+    let repo = Repo::with((1..=8).map(running)).await;
+    for id in 1..=8 {
+        for _ in 0..9 {
+            let path = format!("{RUNS}/{id}/jobs");
+            repo.fake.on("GET", API, &path, Reply::text(502, ""));
+        }
+    }
+
+    let read = repo.read(due()).await;
+
+    assert!(matches!(read.trouble, Some(Failed::NoAnswer(_))));
+    assert_eq!(read.runs.len(), 8);
+    let mut asked = repo.asked();
+    asked.retain(|path| path.ends_with("jobs"));
+    asked.dedup();
+    assert_eq!(asked.len(), 2, "{asked:?}");
 }
 
 #[tokio::test(start_paused = true)]
