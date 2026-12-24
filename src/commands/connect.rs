@@ -1,7 +1,8 @@
-//! Connects the Jira account of the user. A token is tested before anything is
+//! Connects the accounts of the user. A token is tested before anything is
 //! saved.
 
 mod board;
+mod github;
 mod token;
 
 use std::io;
@@ -13,7 +14,7 @@ use super::{Context, is_missing, say};
 use crate::cli::Service;
 use crate::config::edit::complete;
 use crate::config::setup::{self, SetupError, Target, ask_account};
-use crate::config::{Config, JiraConfig, explain};
+use crate::config::{Config, JiraConfig, TokenFrom, explain};
 use crate::domain::Person;
 use crate::files;
 use crate::jira::{Client, connect_over};
@@ -41,6 +42,7 @@ struct Accepted {
 
 pub(super) fn set_up(context: &mut Context) -> Result<(), String> {
     add_missing(context)?;
+    github::set_up(context)?;
     let flags = &context.flags;
     let next = format!("Jira is connected. To see your board, run: cruisectl{flags}");
     say(context, &next)
@@ -80,7 +82,7 @@ fn add_missing(context: &mut Context) -> Result<(), String> {
     if source == Source::Typed {
         token::save(context, Service::Jira, &entry(&jira, &secret))?;
     }
-    let told = tell_of_login(context)?;
+    let told = tell_of_login(context, Service::Jira)?;
     if source == Source::Variable && matches!(told, Told::Engine(_)) {
         // It has the environment of its own start.
         let (variable, flags) = (variable(Service::Jira), &context.flags);
@@ -200,12 +202,14 @@ pub(super) fn login(
 ) -> Result<(), String> {
     match service {
         Service::Jira => login_to_jira(context, from_pipe),
-        // Nothing uses it yet, so it can't be tested.
-        Service::Github => {
-            let token = token::new(context, service, from_pipe)?;
-            token::save(context, service, &token)
-        }
+        Service::Github => github::login(context, from_pipe),
     }
+}
+
+/// Whether the settings let cruisectl use the login of gh. Unreadable ones don't
+/// say that they don't.
+pub(super) fn uses_gh(context: &Context) -> bool {
+    load(context).map_or(true, |config| config.github.token != TokenFrom::Own)
 }
 
 fn login_to_jira(context: &mut Context, from_pipe: bool) -> Result<(), String> {
@@ -216,7 +220,7 @@ fn login_to_jira(context: &mut Context, from_pipe: bool) -> Result<(), String> {
     let (_, me) = accepted.map_err(|error| nothing_saved(error, &context.flags))?;
     say(context, &format!("Logged in as {}.", me.name))?;
     token::save(context, Service::Jira, &entry(&jira, &token))?;
-    tell_of_login(context)?;
+    tell_of_login(context, Service::Jira)?;
     if jira.board.is_none() {
         let flags = &context.flags;
         let next = format!("To choose your board, run: cruisectl setup{flags}");

@@ -1,0 +1,229 @@
+//! GitHub in `cruisectl login`, `logout` and `setup`.
+
+use std::time::Duration;
+
+use super::super::super::background::tests::engine_of;
+use super::*;
+use crate::domain::Pr;
+use crate::domain::samples::pr;
+use crate::protocol::{PROTOCOL, ToEngine};
+use crate::store::Store;
+
+/// Settings with these repos, whose folders have no remote.
+fn with_repos(github: &str, repos: &[&str]) -> World {
+    let world = known();
+    let mut settings = format!("{JIRA}board = 7\n[github]\n{github}\n");
+    for repo in repos {
+        let folder = world.temp.path().join(repo.replace('/', "-"));
+        std::fs::create_dir_all(&folder).expect("create");
+        let folder = folder.display();
+        let lines = [
+            "[[repos]]",
+            &format!("path = \"{folder}\""),
+            &format!("github = \"{repo}\"\n"),
+        ];
+        settings += &lines.join("\n");
+    }
+    world.write(&settings);
+    world
+}
+
+fn asks_github(world: &World) -> usize {
+    world.github.fake.seen().len()
+}
+
+#[test]
+fn a_token_is_tested_before_it_replaces_the_old_one() {
+    let mut world = with_repos("", &["shop/pay"]);
+
+    let outcome = world.run(&["login", "github"], "");
+
+    assert_eq!(outcome.result, Ok(()), "{}", outcome.output);
+    assert!(
+        outcome.output.contains("Logged in as alex."),
+        "{}",
+        outcome.output
+    );
+    assert!(
+        !outcome.output.contains("typed-token"),
+        "{}",
+        outcome.output
+    );
+    assert_eq!(world.token(Service::Github).as_deref(), Some("typed-token"));
+
+    world.typed = vec!["wrong-token"];
+    let error = failure(world.run(&["login", "github"], ""));
+
+    assert!(
+        error.starts_with("Nothing was saved. GitHub didn't accept this login."),
+        "{error}"
+    );
+    assert!(!error.contains("wrong-token"), "{error}");
+    assert_eq!(world.token(Service::Github).as_deref(), Some("typed-token"));
+}
+
+#[test]
+fn a_token_of_somebody_else_is_not_saved() {
+    let world = with_repos("user = \"lena\"", &["shop/pay"]);
+
+    let error = failure(world.run(&["login", "github"], ""));
+
+    assert!(
+        error.contains("belongs to alex, but your settings name lena"),
+        "{error}"
+    );
+    assert_eq!(world.token(Service::Github), None);
+}
+
+#[test]
+fn a_fine_grained_token_warns_at_login() {
+    let mut world = with_repos("", &["shop/pay"]);
+    world.typed = vec!["github_pat_made-up"];
+    world
+        .github
+        .fake
+        .edit(|data| data.let_in("github_pat_made-up", 101, "alex"));
+
+    let outcome = world.run(&["login", "github"], "");
+
+    assert_eq!(outcome.result, Ok(()));
+    assert!(
+        outcome
+            .output
+            .contains("doesn't let a fine-grained token read checks"),
+        "{}",
+        outcome.output
+    );
+    assert!(world.token(Service::Github).is_some(), "it still works");
+}
+
+/// Otherwise the user would wonder why the new token changes nothing.
+#[test]
+fn a_login_of_gh_that_goes_first_is_named() {
+    let mut world = with_repos("", &["shop/pay"]);
+    world.gh = Some("typed-by-gh");
+    world
+        .github
+        .fake
+        .edit(|data| data.let_in("typed-by-gh", 102, "lena"));
+
+    let output = world.run(&["login", "github"], "").output;
+
+    assert!(
+        output.contains("gh is logged in as lena, and cruisectl uses that first."),
+        "{output}"
+    );
+    assert!(output.contains("login = \"own\""), "{output}");
+
+    let mut world = with_repos("login = \"own\"", &["shop/pay"]);
+    world.gh = Some("typed-by-gh");
+    let output = world.run(&["login", "github"], "").output;
+    assert!(!output.contains("uses that first"), "{output}");
+}
+
+#[test]
+fn a_running_engine_hears_of_the_token() {
+    let world = with_repos("", &["shop/pay"]);
+    let engine = engine_of(&world, PROTOCOL, 0, Duration::ZERO);
+
+    let outcome = world.run(&["login", "github"], "");
+
+    assert_eq!(outcome.result, Ok(()));
+    let heard = engine.join().expect("engine");
+    assert_eq!(heard, Some(ToEngine::LoginChanged(Service::Github)));
+}
+
+#[test]
+fn a_logout_reaches_the_engine_and_names_gh() {
+    let world = with_repos("", &["shop/pay"]);
+    world.run(&["login", "github"], "");
+    let engine = engine_of(&world, PROTOCOL, 0, Duration::ZERO);
+
+    let outcome = world.run(&["logout", "github"], "");
+
+    let heard = engine.join().expect("engine");
+    assert_eq!(heard, Some(ToEngine::LoggedOut(Service::Github)));
+    let expected = "Logged out of GitHub.\n\
+        If gh is logged in, cruisectl still uses that. To end it too, run: gh auth logout\n";
+    assert_eq!(outcome.output, expected);
+    assert_eq!(world.token(Service::Github), None);
+
+    let world = with_repos("login = \"own\"", &["shop/pay"]);
+    let output = world.run(&["logout", "github"], "").output;
+    assert_eq!(output, "You were not logged in to GitHub.\n");
+}
+
+#[test]
+fn a_logout_without_an_engine_deletes_the_saved_pull_requests() {
+    let world = with_repos("", &["shop/pay"]);
+    let paths = world.paths();
+    paths.create_dirs().expect("folders");
+    let mut store = Store::open(&paths.database).expect("store");
+    store.replace(&[pr()]).expect("save");
+    drop(store);
+
+    let outcome = world.run(&["logout", "github"], "");
+
+    assert_eq!(outcome.result, Ok(()));
+    let store = Store::open(&paths.database).expect("store");
+    assert!(store.load::<Pr>().expect("load").items.is_empty());
+}
+
+/// The setup adds an account to settings that have repos already.
+fn set_up(github: &str, repos: &[&str]) -> (World, String) {
+    let world = with_repos(github, repos);
+    let settings = world.settings().replace(&format!("{JIRA}board = 7\n"), "");
+    world.write(&settings);
+    (world, settings)
+}
+
+#[test]
+fn setup_says_as_whom_github_is_used_and_what_it_can_not_read() {
+    let (mut world, _) = set_up("", &["shop/pay", "shop/web"]);
+    world.gh = Some("typed-by-gh");
+    world
+        .github
+        .fake
+        .edit(|data| data.let_in("typed-by-gh", 102, "lena"));
+
+    let outcome = world.run(&["setup"], ANSWERS);
+
+    assert_eq!(outcome.result, Ok(()), "{}", outcome.output);
+    let expected = "GitHub is connected as lena, with the login of gh.\n\
+        shop/web can't be read: Not found, or your login may not see it.\n";
+    assert!(outcome.output.contains(expected), "{}", outcome.output);
+    assert!(
+        outcome
+            .output
+            .ends_with("To see your board, run: cruisectl\n"),
+        "{}",
+        outcome.output
+    );
+}
+
+/// Jira works without it, so this is no failure.
+#[test]
+fn setup_goes_on_without_github() {
+    let (world, _) = set_up("", &["shop/pay"]);
+
+    let outcome = world.run(&["setup"], ANSWERS);
+
+    assert_eq!(outcome.result, Ok(()), "{}", outcome.output);
+    let expected = "GitHub is not connected yet: gh isn't installed.";
+    assert!(outcome.output.contains(expected), "{}", outcome.output);
+    assert!(
+        outcome.output.contains("Jira is connected."),
+        "{}",
+        outcome.output
+    );
+}
+
+#[test]
+fn setup_leaves_github_alone_without_a_repo_there() {
+    let world = known();
+
+    let outcome = world.run(&["setup"], ANSWERS);
+
+    assert!(!outcome.output.contains("GitHub"), "{}", outcome.output);
+    assert_eq!(asks_github(&world), 0);
+}

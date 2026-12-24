@@ -8,7 +8,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use super::cache::{ACCOUNT_KIND, META_KIND};
 use super::{Cached, Store, StoreError, file_error, is_damaged, suffixed, user_version};
-use crate::domain::{Sprint, Story};
+use crate::domain::{Person, Pr, Repo, Run, Sprint, Story};
 use crate::files;
 
 /// What to do with the copies that upgrades left.
@@ -60,6 +60,15 @@ impl Store {
         }
         self.conn.execute(DELETE, KINDS)?;
         self.wipe_rest()
+    }
+
+    /// Deletes all that GitHub told, such as after a logout.
+    pub fn forget_github(&mut self) -> Result<(), StoreError> {
+        self.replace::<Person>(&[])?;
+        self.replace::<Repo>(&[])?;
+        self.replace::<Pr>(&[])?;
+        self.replace::<Run>(&[])?;
+        self.empty_wal().map(drop)
     }
 
     /// Does nothing if there is no rest. The board itself has to be gone.

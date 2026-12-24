@@ -37,8 +37,8 @@ impl GitHubCloud {
     }
 
     /// The settings changed, and the login is still the same.
-    pub fn watch(&self, watched: Watched) {
-        self.lists.watch(watched);
+    pub fn watch(&self, repos: Vec<String>, ai_reviewers: Vec<String>) {
+        self.lists.watch(repos, ai_reviewers);
     }
 
     fn reader(&self) -> Reader {

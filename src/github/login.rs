@@ -1,5 +1,7 @@
 //! Finds out whose login it is and what it can do, and renews it.
 
+use std::pin::Pin;
+
 use reqwest::Url;
 use serde::Deserialize;
 use tokio::time::Instant;
@@ -12,6 +14,7 @@ use super::keys::{ByGh, Keys};
 use super::line::{Line, Pass, Webs, Whose, get};
 use crate::clean::clean;
 use crate::clock::since_start;
+use crate::config::TokenFrom;
 use crate::domain::{Person, github_host};
 use crate::http::login::Login;
 use crate::http::web::{Reply, Web};
@@ -127,19 +130,52 @@ pub enum Source {
     Own,
 }
 
-/// Logs in on this host, which is `github.com` or one like `example.ghe.com`.
-pub async fn connect(host: &str, token: Token) -> Result<Connected, Failed> {
-    connect_over(webs()?, Gh::of_system(), host, token).await
+/// The login that somebody wants.
+#[derive(Clone, Debug)]
+pub struct Wanted {
+    /// `github.com`, or one like `example.ghe.com`.
+    pub host: String,
+    /// Whoever it has to belong to. Any other login is refused.
+    pub user: Option<String>,
+    pub from: TokenFrom,
+    /// The token that the user made for cruisectl.
+    pub own: Option<Secret>,
 }
 
-/// Logs in with `gh`, or with our own token if `gh` has no login. If GitHub
-/// refuses the login of `gh`, that is an error, and the other one isn't tried.
-pub async fn connect_first(
-    host: &str,
-    user: Option<&str>,
-    own: Option<Secret>,
-) -> Result<Connected, Failed> {
-    first_that_works(webs()?, Gh::of_system(), host, user, own).await
+/// A login on its way.
+pub type Connecting = Pin<Box<dyn Future<Output = Result<Connected, Failed>> + Send>>;
+
+/// Logs in. If both ways are fine, `gh` comes first and the own token counts only
+/// if `gh` has no login: one that GitHub refuses is an error.
+pub async fn connect(wanted: Wanted) -> Result<Connected, Failed> {
+    connect_as(webs()?, Gh::of_system(), wanted).await
+}
+
+pub(crate) async fn connect_as(webs: Webs, gh: &Gh, wanted: Wanted) -> Result<Connected, Failed> {
+    let Wanted {
+        host,
+        user,
+        from,
+        own,
+    } = wanted;
+    match (from, own) {
+        (TokenFrom::Any, own) => first_that_works(webs, gh, &host, user.as_deref(), own).await,
+        (TokenFrom::Gh, _) => {
+            let token = Token::Gh {
+                host: host.clone(),
+                user,
+            };
+            connect_over(webs, gh, &host, token).await
+        }
+        (TokenFrom::Own, Some(token)) => {
+            let ends = Whose::Nobody.end();
+            with_own(line(webs, &host)?, token, user.as_deref(), ends).await
+        }
+        (TokenFrom::Own, None) => {
+            let text = "There is no token for GitHub yet. Run: cruisectl login github";
+            Err(Failed::Login(text.into()))
+        }
+    }
 }
 
 fn webs() -> Result<Webs, Failed> {

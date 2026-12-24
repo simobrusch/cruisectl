@@ -1,3 +1,4 @@
+mod github;
 mod login;
 mod logout;
 mod token;

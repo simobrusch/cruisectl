@@ -294,7 +294,11 @@ fn a_second_working_folder_has_the_remote_of_its_repo() {
     let found = github_remote(&folder, "github.com");
 
     assert_eq!(found.as_deref(), Some("shop/pay"));
-    assert_eq!(names(&find_repos(root.path(), 3)), ["shop/pay"], "listed once");
+    assert_eq!(
+        names(&find_repos(root.path(), 3)),
+        ["shop/pay"],
+        "listed once"
+    );
 }
 
 /// A folder may be called anything, also something that a terminal obeys.

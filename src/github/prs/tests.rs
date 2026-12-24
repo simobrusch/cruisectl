@@ -6,7 +6,6 @@ use crate::domain::{
     AiReview, Check, CheckState, Cleanliness, Flaw, Gap, Link, MergeBlock, MergeState, Need,
     Person, Pr, PrState, Review, Sha, StoryKey, Verdict,
 };
-use crate::github::Watched;
 use crate::github::fake::Reply;
 use crate::github::repos::tests::{World, node, whole};
 
@@ -424,11 +423,9 @@ async fn an_ai_that_has_not_reviewed_yet_is_waited_for() {
     ]});
     let world = World::new(&[PAY], &[]).await;
     // It counts as a person on GitHub, and the settings say what it is.
-    world.cloud.watch(Watched {
-        repos: vec![PAY.into()],
-        ai_reviewers: vec!["helper[bot]".into()],
-        ..Watched::default()
-    });
+    world
+        .cloud
+        .watch(vec![PAY.into()], vec!["helper[bot]".into()]);
     let mut pr = node(7);
     pr["reviewRequests"] = asked;
 

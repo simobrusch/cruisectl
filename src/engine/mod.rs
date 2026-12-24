@@ -16,6 +16,7 @@ mod details;
 mod disk;
 mod ending;
 mod failure;
+pub(crate) mod github_account;
 pub(crate) mod hub;
 pub mod lifecycle;
 mod linking;

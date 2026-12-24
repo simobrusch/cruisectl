@@ -35,6 +35,7 @@ const COLUMNS: [Column; 5] = [
     Column::Right,
 ];
 const NO_RUNS: &str = "No pipeline runs yet. Runs of GitHub Actions show up here.";
+const UNREAD: &str = "The pipeline runs of GitHub aren't read yet.";
 
 pub(super) fn screen() -> Box<dyn Screen> {
     Box::new(Pipelines {
@@ -238,11 +239,16 @@ fn draw_details(frame: &mut Frame, area: Rect, view: &View, row: &Row) {
     frame.render_widget(Paragraph::new(lines), area);
 }
 
-/// The snapshot does not say whether GitHub has answered, only whether Jira
-/// has. So this is certain only at the start, and the other text says "yet".
+/// The snapshot does not say whether GitHub has answered, only whether Jira has
+/// and since when a repo is known. So "Loading" is certain only at the start.
 fn empty_text(s: &Snapshot) -> String {
     let is_starting = s.synced_at.is_none() && !s.has_trouble() && s.prs.is_empty();
-    let otherwise = if is_starting { LOADING } else { NO_RUNS };
+    let is_unread = s.repos.iter().any(|repo| repo.synced_at.is_none());
+    let otherwise = match (is_starting, is_unread) {
+        (true, _) => LOADING,
+        (false, true) => UNREAD,
+        (false, false) => NO_RUNS,
+    };
     not_connected(s, "GitHub").unwrap_or_else(|| otherwise.into())
 }
 

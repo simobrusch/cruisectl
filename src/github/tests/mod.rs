@@ -47,11 +47,11 @@ fn alex() -> Data {
 }
 
 /// A `gh` that isn't installed. The real one must never run here.
-fn no_gh() -> Gh {
+pub(crate) fn no_gh() -> Gh {
     Gh::of(vec!["/nowhere/gh".into()])
 }
 
-fn web(fake: &Fake) -> Webs {
+pub(crate) fn web(fake: &Fake) -> Webs {
     let web = Web::unpacking_to_fake(fake);
     Webs {
         api: web.clone(),

@@ -60,8 +60,9 @@ impl Lists {
         }
     }
 
-    pub fn watch(&self, watched: Watched) {
-        *lock(&self.watched) = watched;
+    pub fn watch(&self, repos: Vec<String>, ai_reviewers: Vec<String>) {
+        let mut watched = lock(&self.watched);
+        (watched.repos, watched.ai_reviewers) = (repos, ai_reviewers);
         self.read_all_soon();
     }
 

@@ -14,15 +14,16 @@ use crate::store::{PrLink, Store};
 /// Keeps what the user said about the story of a pull request, for
 /// [`Deed::Link`] and [`Deed::ForgetLink`]. Returns the disk that saves it now.
 pub fn keep_link(state: &mut State, deed: &Deed) -> Result<Disk, String> {
-    let (pr, said) = match deed {
+    let (pr, link) = match deed {
         Deed::Link { pr, story } => {
             may_link(state, pr, story.as_ref()).map_err(|why| unchanged(&why))?;
-            (pr, Some(story.clone()))
+            let (pr, story) = (pr.clone(), story.clone());
+            (pr.clone(), Some(PrLink { pr, story }))
         }
-        Deed::ForgetLink { pr } => (pr, None),
+        Deed::ForgetLink { pr } => (pr.clone(), None),
         _ => return Err(unchanged("This is about no story.")),
     };
-    let all = state.links.say(pr, said);
+    let all = state.links.say(pr, link);
     let save = move |store: &mut Store| {
         all.iter().try_for_each(|(pr, link)| match link {
             Some(link) => store.save_link(link),
@@ -94,19 +95,15 @@ impl Links {
 
     /// `None` if the branch and the title decide again. Returns all that has to be
     /// saved now, since a new save replaces one that still waits.
-    fn say(&mut self, pr: &PrId, said: Option<Option<StoryKey>>) -> Vec<(PrId, Option<PrLink>)> {
-        self.unsaved.retain(|(known, _)| known != pr);
-        let link = said.map(|story| PrLink {
-            pr: pr.clone(),
-            story,
-        });
+    fn say(&mut self, pr: PrId, link: Option<PrLink>) -> Vec<(PrId, Option<PrLink>)> {
+        self.unsaved.retain(|(known, _)| *known != pr);
         match &link {
             Some(link) => self.load([link.clone()]),
             None => {
-                self.said.remove(pr);
+                self.said.remove(&pr);
             }
         }
-        self.unsaved.push((pr.clone(), link));
+        self.unsaved.push((pr, link));
         self.unsaved.clone()
     }
 
@@ -128,8 +125,8 @@ impl Links {
         }
         let (link, story, also) = link(&named, stories, self.said.get(&pr.id));
         Pr {
-            link,
             story,
+            link,
             also,
             ..pr
         }

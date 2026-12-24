@@ -65,6 +65,19 @@ fn without_a_connection_the_screens_point_to_the_demo() {
 }
 
 #[test]
+fn unread_runs_are_not_called_none() {
+    let mut data = without_data(snapshot());
+    let mut repo = snapshot().repos.first().expect("a repo").clone();
+    repo.synced_at = None;
+    data.repos = vec![repo];
+
+    let ui = open(":pipelines", data);
+
+    assert_shows(&ui, &["The pipeline runs of GitHub aren't read yet."]);
+    assert!(!ui.shows("No pipeline runs"), "{}", ui.text());
+}
+
+#[test]
 fn data_from_before_stays_visible_without_a_connection() {
     let data = Snapshot {
         problems: unconnected().problems,

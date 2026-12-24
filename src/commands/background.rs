@@ -13,14 +13,16 @@ use crate::clean::clean;
 use crate::cli::Service;
 use crate::demo;
 use crate::engine::account::{Access, Account};
+use crate::engine::github_account::{GitHubAccess, GitHubAccount};
 use crate::engine::lifecycle::{EngineError, run_engine};
 use crate::engine::lock::Lock;
 use crate::engine::log::Hidden;
+use crate::github::connect;
 use crate::jira::Web;
 use crate::paths::Paths;
 use crate::ports::{Ports, not_connected};
 use crate::protocol::{PROTOCOL, ToEngine, ToUi};
-use crate::store::{self, Copies, Store};
+use crate::store::{self, Copies, Store, StoreError};
 use crate::ui::client::{self, Client, ClientError};
 
 pub(super) const TELL_LIMIT: Duration = Duration::from_secs(5);
@@ -44,6 +46,16 @@ pub(super) fn engine(context: &mut Context, demo: bool) -> Result<(), String> {
         if demo {
             demo::ports(Timestamp::now())
         } else {
+            let github = GitHubAccess {
+                settings: context.paths.config_file.clone(),
+                flags: context.flags.clone(),
+                store: context.store.clone(),
+                env: Box::new(|name| std::env::var(name).ok()),
+                connect: Box::new(|wanted| Box::pin(connect(wanted))),
+                hidden: hidden.clone(),
+            };
+            // Whoever acts there has to be the one who reads.
+            let github = Arc::new(GitHubAccount::new(github));
             let access = Access {
                 settings: context.paths.config_file.clone(),
                 flags: context.flags.clone(),
@@ -54,6 +66,8 @@ pub(super) fn engine(context: &mut Context, demo: bool) -> Result<(), String> {
             };
             Ports {
                 jira: Arc::new(Account::new(access)),
+                github: github.clone(),
+                hands: github,
                 ..not_connected()
             }
         }
@@ -68,8 +82,8 @@ pub(super) fn engine(context: &mut Context, demo: bool) -> Result<(), String> {
 
 /// Lets a running engine log in anew. It reads the token itself, so none is
 /// sent. What the user did is done already, so a failure is only a note.
-pub(super) fn tell_of_login(context: &mut Context) -> Result<Told, String> {
-    let told = tell_engine(context, ToEngine::LoginChanged(Service::Jira))?;
+pub(super) fn tell_of_login(context: &mut Context, service: Service) -> Result<Told, String> {
+    let told = tell_engine(context, ToEngine::LoginChanged(service))?;
     if told == Told::Stranger {
         let flags = &context.flags;
         let text = "The running engine doesn't use this yet. To stop it, run: cruisectl stop";
@@ -80,64 +94,75 @@ pub(super) fn tell_of_login(context: &mut Context) -> Result<Told, String> {
 
 /// Lets a running engine forget the account and all of its data. One that is
 /// about to end may not have heard it, so this waits for its end.
-pub(super) fn tell_of_logout(context: &mut Context) -> Result<Told, String> {
+pub(super) fn tell_of_logout(context: &mut Context, service: Service) -> Result<Told, String> {
     let paths = context.paths;
-    if !is_missing(&paths.database) {
+    if service == Service::Jira && !is_missing(&paths.database) {
         // Whatever happens to the engine, the next start knows. Only if all else
         // fails, it matters whether this worked, and then the user hears it.
         let _ = store::mark(&paths.database);
     }
-    let told = tell_engine(context, ToEngine::LoggedOut(Service::Jira))?;
+    let told = tell_engine(context, ToEngine::LoggedOut(service))?;
     if told != Told::Leaving {
         return Ok(told);
     }
     let limit = context.leave_limit;
-    let waiting = async { timeout(limit, tell_the_next(paths)).await };
+    let waiting = async { timeout(limit, tell_the_next(paths, service)).await };
     let notice = || say(context, "Waiting for the engine to finish...");
     let told = runtime()?.block_on(with_notice(waiting, notice))?;
     Ok(told.unwrap_or(Told::Stranger))
 }
 
 /// Usually there is none once the old engine has ended.
-async fn tell_the_next(paths: &Paths) -> Told {
+async fn tell_the_next(paths: &Paths, service: Service) -> Told {
     loop {
         sleep(ASK_AGAIN).await;
-        match tell(paths, ToEngine::LoggedOut(Service::Jira)).await {
+        match tell(paths, ToEngine::LoggedOut(service)).await {
             Ok(Told::Leaving) => {}
             told => return told.unwrap_or(Told::Stranger),
         }
     }
 }
 
-/// Deletes the board in the database, which only an engine or this may use. So
-/// no engine may be running. The error says what is left and what is next.
-pub(super) fn forget_board(context: &Context) -> Result<(), String> {
-    if is_missing(&context.paths.database) {
+/// Deletes what the database has of a service, which only an engine or this may
+/// use. So no engine may be running. The error says what is left and what is next.
+pub(super) fn forget(context: &Context, service: Service) -> Result<(), String> {
+    let database = &context.paths.database;
+    if is_missing(database) {
         return Ok(());
     }
-    let flags = &context.flags;
-    let result = delete_board(context.paths);
+    let result = match service {
+        Service::Jira => with_store(context.paths, |store| store.forget_board(Copies::Delete)),
+        Service::Github => with_store(context.paths, Store::forget_github),
+    };
     let why = match result {
         Ok(true) => return Ok(()),
         Ok(false) => "The engine starts or stops just now.".to_string(),
         Err(error) => error.to_string(),
     };
-    let next = if store::is_marked(&context.paths.database) {
+    let (what, name) = match service {
+        Service::Jira => ("board is", "jira"),
+        Service::Github => ("pull requests are", "github"),
+    };
+    let next = if service == Service::Jira && store::is_marked(database) {
         "The next start of cruisectl deletes it. To do it now, run"
     } else {
         "To delete it, run"
     };
+    let flags = &context.flags;
     Err(format!(
-        "the saved board is still on the disk: {why} {next}: cruisectl logout jira{flags}"
+        "the saved {what} still on the disk: {why} {next}: cruisectl logout {name}{flags}"
     ))
 }
 
 /// Returns whether it could: an engine that has the lock may use the database.
-fn delete_board(paths: &Paths) -> Result<bool, EngineError> {
+fn with_store(
+    paths: &Paths,
+    work: impl FnOnce(&mut Store) -> Result<(), StoreError>,
+) -> Result<bool, EngineError> {
     let Some(_lock) = Lock::take(&paths.lock)? else {
         return Ok(false);
     };
-    Store::open(&paths.database)?.forget_board(Copies::Delete)?;
+    work(&mut Store::open(&paths.database)?)?;
     Ok(true)
 }
 

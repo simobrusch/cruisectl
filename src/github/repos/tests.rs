@@ -550,10 +550,7 @@ async fn a_repo_that_left_the_settings_is_read_no_more() {
     world.breaks("shop/web", Reply::says(500, "Oops"));
     world.fetch(&whole()).await;
 
-    world.cloud.watch(Watched {
-        repos: vec!["shop/pay".into()],
-        ..Watched::default()
-    });
+    world.cloud.watch(vec!["shop/pay".into()], Vec::new());
     let fetched = world.fetch(&next()).await;
 
     assert_eq!(ids(&fetched), ["shop/pay#7"]);

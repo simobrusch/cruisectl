@@ -14,6 +14,7 @@ use std::time::Duration;
 use crate::clean::clean_lines;
 use crate::cli::{Cli, Command, Service};
 use crate::config::setup::Talk;
+use crate::github::{Connecting, Wanted, connect as connect_to_github};
 use crate::jira::Web;
 use crate::paths::{PathError, Paths, Profile};
 use crate::ports::PortError;
@@ -48,6 +49,8 @@ struct Context<'a> {
     env: &'a dyn Fn(&str) -> Option<String>,
     /// The way to Jira.
     web: &'a dyn Fn() -> Result<Web, PortError>,
+    /// The way to GitHub.
+    github: &'a dyn Fn(Wanted) -> Connecting,
 }
 
 impl Context<'_> {
@@ -82,6 +85,7 @@ pub fn run(cli: &Cli) -> ExitCode {
                 leave_limit: background::LEAVE_LIMIT,
                 env: &|name| std::env::var(name).ok(),
                 web: &Web::new,
+                github: &|wanted| Box::pin(connect_to_github(wanted)),
             };
             dispatch(cli, &mut context)
         });
@@ -159,21 +163,23 @@ fn say(context: &mut Context, text: &str) -> Result<(), String> {
 fn logout(context: &mut Context, service: Service) -> Result<(), String> {
     let store = context.store.clone();
     let deleted = within(context.keyring_limit, move || store.delete(service));
-    let told = match service {
-        // Even if there was no token: the engine may know one from before.
-        Service::Jira => background::tell_of_logout(context)?,
-        Service::Github => Told::Nobody,
-    };
-    let left = if service == Service::Jira && told == Told::Nobody {
-        background::forget_board(context)
+    // Even if there was no token: the engine may know one from before.
+    let told = background::tell_of_logout(context, service)?;
+    let left = if told == Told::Nobody {
+        background::forget(context, service)
     } else {
         Ok(())
     };
     let result = match left {
-        _ if told == Told::Stranger => Err(still_logged_in(deleted, &context.flags)),
+        _ if told == Told::Stranger => Err(still_logged_in(deleted, service, &context.flags)),
         Ok(()) => say_logged_out(context, service, deleted, told),
-        Err(left) => Err(board_is_left(deleted, &left)),
+        Err(left) => Err(data_are_left(deleted, &left)),
     };
+    if service == Service::Github && result.is_ok() && connect::uses_gh(context) {
+        let note =
+            "If gh is logged in, cruisectl still uses that. To end it too, run: gh auth logout";
+        say(context, note)?;
+    }
     // The variable matters even if the keyring failed: it is used then.
     if from_env(service, context.env).is_some() {
         let variable = variable(service);
@@ -213,8 +219,8 @@ fn say_logged_out(
     }
 }
 
-/// `left` says where the board still is.
-fn board_is_left(deleted: Result<bool, SecretError>, left: &str) -> String {
+/// `left` says where the data still are.
+fn data_are_left(deleted: Result<bool, SecretError>, left: &str) -> String {
     match deleted {
         Ok(true) => format!("The token is removed from the keyring, but {left}"),
         Ok(false) => format!("There was no token in the keyring, but {left}"),
@@ -225,7 +231,8 @@ fn board_is_left(deleted: Result<bool, SecretError>, left: &str) -> String {
 }
 
 /// The engine can't be told, so only its end is a logout.
-fn still_logged_in(deleted: Result<bool, SecretError>, flags: &str) -> String {
+fn still_logged_in(deleted: Result<bool, SecretError>, service: Service, flags: &str) -> String {
+    let name = name_of(service).to_lowercase();
     let why = match deleted {
         Ok(true) => {
             "The token is removed from the keyring, but the running engine is still logged in."
@@ -238,7 +245,7 @@ fn still_logged_in(deleted: Result<bool, SecretError>, flags: &str) -> String {
              be logged in."
         ),
     };
-    format!("{why} Run: cruisectl stop{flags}, then: cruisectl logout jira{flags}")
+    format!("{why} Run: cruisectl stop{flags}, then: cruisectl logout {name}{flags}")
 }
 
 #[cfg(test)]
