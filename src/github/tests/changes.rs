@@ -342,6 +342,23 @@ async fn a_long_list_from_a_slow_github_is_shown_in_part() {
     }
 }
 
+/// The user hears why, and not only that nothing came.
+#[tokio::test(start_paused = true)]
+async fn all_questions_together_end_in_time() {
+    let (fake, client) = start(alex()).await;
+    let pull = || Reply::json(200, &pull("a1", 40));
+    fake.on("GET", API, PULL, pull());
+    fake.on("GET", API, PULL, pull().after(Duration::from_secs(60)));
+    let slowly = |reply: Reply| reply.after(Duration::from_secs(2));
+    (1..=40).for_each(|number| fake.on("GET", API, FILES, slowly(page(number, 40))));
+    let begin = Instant::now();
+
+    let read = read_seven(&client).await;
+
+    assert!(matches!(read, Err(Failed::NoAnswer(_))), "{read:?}");
+    assert!(begin.elapsed() < LOOK_LIMIT, "{:?}", begin.elapsed());
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_push_that_leaves_no_time_ends_with_a_word() {
     let slowly = |reply: Reply| reply.after(Duration::from_secs(2));
