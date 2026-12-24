@@ -12,7 +12,9 @@ use super::list::ListState;
 use super::table::{Column, Table};
 use super::words::{before_jira, denied, not_connected, notice};
 use super::{Screen, View};
-use crate::domain::{Action, BoardKind, ItemRef, ON_BOARD, Right, Snapshot, Sprint, StoryKey};
+use crate::domain::{
+    Action, BoardKind, ItemRef, ON_BOARD, Right, Snapshot, Sprint, StoryKey, is_done,
+};
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
 use crate::ui::hits::{Pane, Spot};
@@ -29,6 +31,8 @@ const NO_STORIES: &str = "No stories yet. Write the first one with :new.";
 const HAS_NO_BACKLOG: &str = "This board has no sprints and no backlog.";
 const IS_UNCLEAR: &str = "Jira didn't say yet whether this board has a backlog. Try again later.";
 const HAS_NO_COLUMN: &str = "This board has no column for that. Look at its settings in Jira.";
+/// Jira's backlog has only stories that are still to do.
+const IS_FINISHED: &str = "Finished stories stay on the board.";
 const ONE_BY_ONE: &str = "On this board, stories go one at a time.";
 const NO_SPRINT: &str = "No active sprint. Start one in Jira first.";
 
@@ -250,7 +254,12 @@ impl Backlog {
             return None;
         }
         let mut stories = s.stories.iter().filter(|x| keys.contains(&x.key));
+        let mut there = stories.clone();
         let all_in = stories.all(|story| story.sprint == Some(target));
+        // Of several, the others can still go.
+        if all_in && target == ON_BOARD && there.all(|story| is_done(s, story)) {
+            return None;
+        }
         let sprint = (!all_in).then_some(target);
         Some(Action::SetSprint { keys, sprint })
     }
@@ -300,7 +309,8 @@ impl Backlog {
                 BoardKind::Sprints => NO_SPRINT,
                 BoardKind::Unclear => IS_UNCLEAR,
                 BoardKind::BacklogColumn => HAS_NO_COLUMN,
-                BoardKind::Columns | BoardKind::ColumnsAndBacklog => HAS_NO_BACKLOG,
+                BoardKind::ColumnsAndBacklog => IS_FINISHED,
+                BoardKind::Columns => HAS_NO_BACKLOG,
             },
             _ => return notice(cmd, self.list.is_filtered()),
         };

@@ -2,7 +2,7 @@
 
 use uuid::Uuid;
 
-use super::{App, Dialog, Engine, Form, KEPT, UNKNOWN, What, Writing, Yes};
+use super::{App, Dialog, Engine, Form, UNKNOWN, What, Writing, Yes};
 use crate::domain::{StoryAnswer, StoryPage};
 use crate::ui::app::questions::Question;
 use crate::ui::text::fit;
@@ -71,7 +71,7 @@ impl App {
                 self.messages.fail(&why);
             }
             (StoryAnswer::NeedsAgreement(_) | StoryAnswer::NeedsConfirmation(_), _) => {
-                self.messages.inform(KEPT);
+                self.say_kept();
             }
             (StoryAnswer::NotSent { id, why }, what) => {
                 self.on_not_sent(ask, id, &why, is_awaited, what, &asked.name);

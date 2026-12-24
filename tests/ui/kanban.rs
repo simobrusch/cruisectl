@@ -1,7 +1,7 @@
 //! Boards without sprints, such as Kanban boards.
 
 use cruisectl::domain::{Action, BoardKind, Column, Denied, Limits, ON_BOARD, Right, Snapshot};
-use cruisectl::domain::{Story, StoryKey, Unsaved, UnsavedStage};
+use cruisectl::domain::{Story, StoryAnswer, StoryKey, Unsaved, UnsavedStage};
 use cruisectl::protocol::{ActionOutcome, ToUi};
 use insta::assert_snapshot;
 use ratatui::style::Color;
@@ -9,7 +9,7 @@ use ratatui::style::Color;
 use super::backlog::set_sprint;
 use super::detail_support::*;
 use super::lists::*;
-use super::new_story_support::unsaved;
+use super::new_story_support::{answer, asked, page, unsaved};
 use super::support::*;
 
 const KINDS: [BoardKind; 4] = [
@@ -511,4 +511,98 @@ fn how_a_sprint_command_is_answered() {
     let mut ui = open(":board", kanban(BoardKind::BacklogColumn));
     ui.command(":sprint start");
     assert_snapshot!("kanban_sprint_command_80x24", ui.text());
+}
+
+/// More cards than there are would be odd.
+#[test]
+fn a_filter_finds_only_what_the_limit_counts() {
+    let mut data = kanban(BoardKind::Columns);
+    let parent = StoryKey("PAY-155".into());
+    let to_do = data.stories.iter_mut();
+    let to_do = to_do.filter(|x| x.status == status("To Do") && x.key != parent);
+    for child in to_do.take(3) {
+        child.sub_task_of = Some(parent.clone());
+    }
+    data.unsaved = one_draft();
+    let limits = Limits {
+        skips_sub_tasks: true,
+        ..most(5)
+    };
+    let mut ui = open(":board", with_limits(data, &[("To Do", limits)]));
+    ui.size = (160, 45);
+
+    ui.keys("/PAY-1");
+
+    assert_shows(&ui, &["4 of 4/5"]);
+}
+
+#[test]
+fn a_finished_story_stays_on_the_board() {
+    let mut ui = open(":backlog", kanban(BoardKind::ColumnsAndBacklog));
+    ui.size = (160, 45);
+    // It is in the last column.
+    go_to(&mut ui, "PAY-130");
+    assert!(!ui.shows("b Board or backlog"), "{}", ui.text());
+    assert_eq!(ui.keys("b"), []);
+    assert_eq!(ui.bottom(), " Finished stories stay on the board.");
+
+    // Jira still takes the others, and says why this one stays.
+    ui.keys("v");
+    go_to(&mut ui, "PAY-142");
+    ui.keys("v");
+    let sent = set_sprint(1, &["PAY-142", "PAY-130"], None);
+    assert_eq!(ui.keys("b"), [sent]);
+}
+
+#[test]
+fn a_backlog_column_needs_a_board_beside_it() {
+    let mut data = kanban(BoardKind::BacklogColumn);
+    data.columns.truncate(1);
+    let mut ui = open(":backlog", data);
+    go_to(&mut ui, "PAY-160");
+
+    assert_eq!(ui.keys("b"), []);
+
+    let text = " This board has no column for that. Look at its settings in Jira.";
+    assert_eq!(ui.bottom(), text);
+}
+
+#[test]
+fn the_help_calls_a_list_without_a_backlog_a_list() {
+    for kind in KINDS {
+        let mut ui = open(":board", kanban(kind));
+        ui.size = (160, 200);
+        ui.keys("?");
+        let is_list = kind == BoardKind::Columns;
+        assert_eq!(ui.shows("Open the list of stories"), is_list, "{kind:?}");
+    }
+}
+
+/// There is no sprint where it could be.
+#[test]
+fn a_kept_draft_is_only_in_the_backlog() {
+    let kept = " Kept as a draft. It's in :backlog.";
+    let new_form = || {
+        let mut ui = open(":backlog", kanban(BoardKind::ColumnsAndBacklog));
+        let (ask, _) = asked(&ui.keys("w"));
+        answer(&mut ui, ask, StoryAnswer::Page(Box::new(page())));
+        ui.keys("Pay by card");
+        ui
+    };
+    let mut ui = new_form();
+    ui.key(ESC);
+    assert_eq!(ui.bottom(), kept);
+
+    // Jira asks something after the form was closed.
+    let mut ui = new_form();
+    for _ in 0..3 {
+        ui.key(TAB);
+    }
+    ui.key(ENTER);
+    ui.keys("1");
+    let (ask, _) = asked(&ui.ctrl('s'));
+    ui.key(ESC);
+    let problems = vec!["Still empty: Why.".to_string()];
+    answer(&mut ui, ask, StoryAnswer::NeedsAgreement(problems));
+    assert_eq!(ui.bottom(), kept);
 }

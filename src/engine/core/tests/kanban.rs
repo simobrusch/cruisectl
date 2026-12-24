@@ -15,7 +15,7 @@ struct Kanban {
     engine: Engine,
     jira: Jira,
     me: Uuid,
-    _dir: TempDir,
+    dir: TempDir,
 }
 
 impl Kanban {
@@ -34,7 +34,7 @@ impl Kanban {
             engine,
             jira,
             me,
-            _dir: dir,
+            dir,
         }
     }
 
@@ -158,4 +158,27 @@ async fn a_colleagues_story_asks_before_it_changes_lists() {
     assert_eq!(there, asks("PAY-3 is Lena's story. Move it anyway?"));
     let mine = t.act(set_sprint(&["PAY-4"], BOARD), false).await;
     assert_eq!(mine, done("Moved PAY-4 to the board."));
+}
+
+/// Then only the disk knows them, and the list has the number of no sprint.
+#[tokio::test(start_paused = true)]
+async fn after_a_start_the_board_keeps_its_stories_while_its_list_is_missing() {
+    let t = Kanban::with(Data::team_kanban()).await;
+    t.engine.saved().await;
+    t.jira.edit(|data| {
+        let path = "/rest/software/1.0/board/7/issue";
+        data.broken.insert(path.into(), jira::Reply::text(500, ""));
+    });
+    let ports = Ports {
+        jira: Arc::new(jira::cloud(&t.jira)),
+        ..demo::ports(jiff::Timestamp::UNIX_EPOCH)
+    };
+    let store = open_store(&t.dir);
+    let engine = Engine::with_pause(ports, store, false, Duration::ZERO);
+
+    let t = Kanban { engine, ..t };
+    t.engine.sync().await;
+
+    t.assert_lists(&["PAY-1", "PAY-2"], &["PAY-3", "PAY-4"]);
+    assert!(!t.now().problems.is_empty());
 }

@@ -20,6 +20,8 @@ pub(super) struct Column<'a> {
     /// The number that the limits are for: without the filter, and only what
     /// Jira counts too.
     pub counted: usize,
+    /// How many of those match the filter.
+    pub found: usize,
 }
 
 impl Column<'_> {
@@ -57,20 +59,24 @@ impl<'a> Board<'a> {
         stories.sort_by_key(|story| (story.rank, &story.key));
 
         let filter = Filter::new(filter, &s.me);
-        let column = |name, target, limits: Limits, stories: Vec<&'a Story>| Column {
-            name,
-            target,
-            total: stories.len(),
-            limits,
-            counted: stories
-                .iter()
-                .filter(|story| !is_unsaved(&story.key))
-                .filter(|story| !limits.skips_sub_tasks || story.sub_task_of.is_none())
-                .count(),
-            cards: stories
-                .into_iter()
-                .filter(|story| filter.matches(story))
-                .collect(),
+        let column = |name, target, limits: Limits, stories: Vec<&'a Story>| {
+            let count = |stories: &[&Story]| {
+                let stories = stories.iter().filter(|story| !is_unsaved(&story.key));
+                let is_counted = |x: &&&Story| !limits.skips_sub_tasks || x.sub_task_of.is_none();
+                stories.filter(is_counted).count()
+            };
+            let (total, counted) = (stories.len(), count(&stories));
+            let cards = stories.into_iter();
+            let cards: Vec<&Story> = cards.filter(|story| filter.matches(story)).collect();
+            Column {
+                name,
+                target,
+                total,
+                limits,
+                counted,
+                found: count(&cards),
+                cards,
+            }
         };
         let mut columns: Vec<Column> = Vec::new();
         let shown = s.columns.iter().enumerate();

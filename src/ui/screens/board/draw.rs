@@ -205,11 +205,11 @@ impl Painter<'_> {
 
     /// Such as `3`, `3/4` with a limit, or `! 5/4` beyond it.
     fn count(&self, column: &Column) -> String {
-        let shown = if self.filter.is_empty() {
-            String::new()
-        } else {
-            format!("{} of ", column.cards.len())
+        let of = |found: usize| match self.filter {
+            "" => String::new(),
+            _ => format!("{found} of "),
         };
+        let shown = of(column.found);
         let counted = column.counted;
         match (column.missed(), column.limits.most) {
             (Some(least), _) => format!("! {shown}{counted} (min {least})"),
@@ -217,7 +217,7 @@ impl Painter<'_> {
                 let mark = if column.is_over() { "! " } else { "" };
                 format!("{mark}{shown}{counted}/{most}")
             }
-            (None, None) => format!("{shown}{}", column.total),
+            (None, None) => format!("{}{}", of(column.cards.len()), column.total),
         }
     }
 
