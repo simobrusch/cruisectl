@@ -24,7 +24,7 @@ pub(crate) struct Process {
     pub id: i32,
     pub parent: i32,
     pub session: i32,
-    start: u64,
+    pub start: u64,
 }
 
 #[derive(Clone)]
@@ -229,7 +229,8 @@ fn plain_name(name: &[u8]) -> String {
     name.take(LONGEST_NAME).collect()
 }
 
-fn processes() -> Vec<Process> {
+/// All that run now, also those of others.
+pub(crate) fn processes() -> Vec<Process> {
     let Ok(entries) = fs::read_dir("/proc") else {
         return Vec::new();
     };

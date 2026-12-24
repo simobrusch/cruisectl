@@ -10,13 +10,13 @@ use rustix::fs::{Access, access};
 use rustix::pty::ptsname;
 use tokio::process::Child;
 use tokio::runtime::Handle;
-use uuid::Uuid;
 
 use super::child::Running;
 use super::crew::{Crew, Send};
 use super::environment::{CAREFUL_GIT, Variables, get, keep_path_out_of, passed, with_login};
 use super::go_ahead::GoAhead;
 use super::helper::id_of;
+use super::leftovers::{self, VARIABLE};
 use super::memory::Group;
 use super::places::{Places, Wanted};
 use super::program::{check_interpreter, find};
@@ -25,10 +25,6 @@ use super::starter::on_lasting_thread;
 use super::stop::Session;
 use super::{AgentHome, Launch, Limits, Size, StartError};
 use crate::family::Process;
-
-/// Everything in a sandbox inherits this variable, so it can be found. A shell
-/// doesn't get it: an engine that is started in one is none of its children.
-const VARIABLE: &str = "CRUISECTL_SESSION";
 
 /// Everything is decided, and only the start is left.
 pub(super) struct Plan {
@@ -226,8 +222,7 @@ impl Plan {
         (self.program, self.arguments) = (file, arguments);
         // The paths of the sandbox are full ones, and it goes there itself.
         self.folder = "/".into();
-        // No other program has this value.
-        let value = Uuid::new_v4().to_string();
+        let value = leftovers::mark();
         self.mark = Some([VARIABLE, "=", &value].concat().into());
         self.variables.push((VARIABLE.into(), value));
         Ok(())

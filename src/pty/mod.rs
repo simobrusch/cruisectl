@@ -45,6 +45,7 @@ mod filter;
 mod go_ahead;
 mod helper;
 mod home;
+mod leftovers;
 mod memory;
 mod output;
 mod piped;
@@ -67,6 +68,7 @@ use std::path::PathBuf;
 
 pub use child::{Running, WriteError, stop_all};
 pub use home::{AgentHome, HomeLock};
+pub use leftovers::clear_leftovers;
 #[cfg(test)]
 pub(crate) use piped::start_piped_with;
 pub use piped::{Piped, start_piped};

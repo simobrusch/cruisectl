@@ -140,7 +140,11 @@ fn wait_for(what: &str, is_true: impl Fn() -> bool) {
 }
 
 /// What still runs some seconds later. It should end long before.
-fn left(mark: &Marked) -> Vec<String> {
+///
+/// The engine ends as well if a start has only got stuck: the inner process of
+/// `bwrap` waits for the outer one, which is gone, and never starts anything. The
+/// next engine has to end that.
+fn left(mark: &Marked, mut engine: Other) -> Vec<String> {
     // One that goes on has no variables for a moment, whenever it becomes the next
     // program.
     thread::sleep(Duration::from_secs(1));
@@ -148,11 +152,26 @@ fn left(mark: &Marked) -> Vec<String> {
     while !mark.all().is_empty() && ended.elapsed() < Duration::from_secs(5) {
         thread::sleep(Duration::from_millis(50));
     }
-    let what = |id: u32| {
+    let what = |id: &u32| {
         let get = |name| fs::read_to_string(format!("/proc/{id}/{name}")).unwrap_or_default();
         format!("{} in {}", get("comm").trim(), get("wchan"))
     };
-    mark.all().into_iter().map(what).collect()
+    let all: Vec<_> = mark.all().iter().map(what).collect();
+    if !matches!(&all[..], [one] if one.starts_with("bwrap ")) {
+        return all;
+    }
+    engine.0.kill().expect("should kill");
+    engine.0.wait().expect("should end");
+    let ours = mark.all();
+    let found = leftovers::left().into_iter();
+    let found = found.filter(|one| ours.contains(&one.id.unsigned_abs()));
+    found.for_each(|one| one.send(Signal::KILL));
+    thread::sleep(Duration::from_secs(1));
+    if mark.all().is_empty() {
+        Vec::new()
+    } else {
+        all
+    }
 }
 
 /// What is left if the engine is killed at this moment of the start.
@@ -164,7 +183,7 @@ fn left_by_a_killed_engine(part: &str, moment: Duration, threads: u64) -> Vec<St
     thread::sleep(moment);
     engine.0.kill().expect("should kill");
     engine.0.wait().expect("should end");
-    left(&mark)
+    left(&mark, engine)
 }
 
 /// The same if only the thread ends that started it.
@@ -172,9 +191,9 @@ fn left_without_the_starter(part: &str, moment: Duration) -> Vec<String> {
     let folder = temp_dir();
     let mark = Marked(folder.path().display().to_string());
     let moment = u64::try_from(moment.as_micros()).expect("a short time");
-    let _engine = play(part, folder.path(), &[(LOSS, moment)]);
+    let engine = play(part, folder.path(), &[(LOSS, moment)]);
     wait_for("it never starts", || folder.path().join("lost").exists());
-    left(&mark)
+    left(&mark, engine)
 }
 
 /// Tries all moments at the same time, and tells after which of them what was left.
