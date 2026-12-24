@@ -8,6 +8,7 @@ use crate::ports::{Ask, Found, GitHubAsk, GitHubData, JiraData, PortError, Ports
 mod changes;
 mod details;
 mod github;
+mod sprints;
 
 fn now() -> Timestamp {
     "2026-03-10T12:00:00Z".parse().expect("valid timestamp")

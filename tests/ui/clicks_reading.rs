@@ -221,10 +221,14 @@ fn a_command_in_the_help_can_be_clicked() {
 /// Its keys do there what they always do in the help.
 #[test]
 fn a_key_in_the_help_does_what_the_key_does() {
+    // The first keys come below all the commands.
+    let size = (80, 30);
     let mut ui = Ui::demo();
+    ui.size = size;
     ui.keys("?");
     ui.click("j, Down");
     let mut keyed = Ui::demo();
+    keyed.size = size;
     keyed.keys("?j");
     assert_eq!(ui.text(), keyed.text());
 }

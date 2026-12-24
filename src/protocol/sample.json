@@ -1,5 +1,5 @@
 {
-  "protocol": 16,
+  "protocol": 17,
   "to_engine": [
     [
       {
@@ -467,6 +467,149 @@
                 "confirmed": true,
                 "id": "00000000-0000-0000-0000-000000000001"
               }
+            }
+          }
+        }
+      }
+    ],
+    [
+      {
+        "Sprint": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Create": {
+              "goal": "Pay in one step",
+              "name": "Sprint 44"
+            }
+          }
+        }
+      },
+      {
+        "Sprint": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "BeforeStart": {
+              "sprint": 1
+            }
+          }
+        }
+      },
+      {
+        "Sprint": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Start": {
+              "agreed": [
+                1
+              ],
+              "ends": "1970-01-01T00:00:08Z",
+              "goal": "Pay in one step",
+              "seen": {
+                "ends": "1970-01-01T00:00:02Z",
+                "goal": "Cards",
+                "id": 1,
+                "name": "Sprint 1",
+                "starts": "1970-01-01T00:00:01Z",
+                "state": "Active"
+              },
+              "starts": "1970-01-01T00:00:07Z"
+            }
+          }
+        }
+      },
+      {
+        "Sprint": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "BeforeEnd": {
+              "sprint": 1
+            }
+          }
+        }
+      },
+      {
+        "Sprint": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Complete": {
+              "seen": {
+                "blocking": [
+                  {
+                    "id": "3",
+                    "is_done": false,
+                    "is_on_board": true,
+                    "key": "PAY-1",
+                    "sub_task_of": "4",
+                    "title": "Pay by card"
+                  }
+                ],
+                "done": 2,
+                "elsewhere": [
+                  {
+                    "id": "2",
+                    "is_done": false,
+                    "is_on_board": false,
+                    "key": "PAY-1",
+                    "sub_task_of": null,
+                    "title": "Pay by card"
+                  }
+                ],
+                "open": [
+                  {
+                    "id": "1",
+                    "is_done": false,
+                    "is_on_board": false,
+                    "key": "PAY-1",
+                    "sub_task_of": null,
+                    "title": "Pay by card"
+                  }
+                ],
+                "sprint": {
+                  "ends": "1970-01-01T00:00:02Z",
+                  "goal": "Cards",
+                  "id": 1,
+                  "name": "Sprint 1",
+                  "starts": "1970-01-01T00:00:01Z",
+                  "state": "Active"
+                },
+                "sub_tasks": [
+                  {
+                    "id": "5",
+                    "is_done": false,
+                    "is_on_board": true,
+                    "key": "PAY-1",
+                    "sub_task_of": "1",
+                    "title": "Pay by card"
+                  }
+                ]
+              },
+              "to": 2,
+              "typed": "Sprint 42"
             }
           }
         }
@@ -1543,6 +1686,10 @@
           {
             "project": "PAY",
             "right": "Plan"
+          },
+          {
+            "project": "PAY",
+            "right": "Sprints"
           }
         ],
         "doubts": [
@@ -6499,6 +6646,158 @@
               ],
               "remark": "The backlog couldn't be read."
             }
+          },
+          "ask": 1
+        }
+      }
+    ],
+    [
+      {
+        "Sprint": {
+          "answer": {
+            "Start": {
+              "active": [
+                "Sprint 41"
+              ],
+              "sprint": {
+                "ends": "1970-01-01T00:00:02Z",
+                "goal": "Cards",
+                "id": 1,
+                "name": "Sprint 1",
+                "starts": "1970-01-01T00:00:01Z",
+                "state": "Future"
+              }
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Sprint": {
+          "answer": {
+            "Start": {
+              "active": [
+                "Sprint 41"
+              ],
+              "sprint": {
+                "ends": "1970-01-01T00:00:02Z",
+                "goal": "Cards",
+                "id": 1,
+                "name": "Sprint 1",
+                "starts": "1970-01-01T00:00:01Z",
+                "state": "Active"
+              }
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Sprint": {
+          "answer": {
+            "Start": {
+              "active": [
+                "Sprint 41"
+              ],
+              "sprint": {
+                "ends": "1970-01-01T00:00:02Z",
+                "goal": "Cards",
+                "id": 1,
+                "name": "Sprint 1",
+                "starts": "1970-01-01T00:00:01Z",
+                "state": "Closed"
+              }
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Sprint": {
+          "answer": {
+            "End": {
+              "note": "It changed.",
+              "report": {
+                "blocking": [
+                  {
+                    "id": "3",
+                    "is_done": false,
+                    "is_on_board": true,
+                    "key": "PAY-1",
+                    "sub_task_of": "4",
+                    "title": "Pay by card"
+                  }
+                ],
+                "done": 2,
+                "elsewhere": [
+                  {
+                    "id": "2",
+                    "is_done": false,
+                    "is_on_board": false,
+                    "key": "PAY-1",
+                    "sub_task_of": null,
+                    "title": "Pay by card"
+                  }
+                ],
+                "open": [
+                  {
+                    "id": "1",
+                    "is_done": false,
+                    "is_on_board": false,
+                    "key": "PAY-1",
+                    "sub_task_of": null,
+                    "title": "Pay by card"
+                  }
+                ],
+                "sprint": {
+                  "ends": "1970-01-01T00:00:02Z",
+                  "goal": "Cards",
+                  "id": 1,
+                  "name": "Sprint 1",
+                  "starts": "1970-01-01T00:00:01Z",
+                  "state": "Active"
+                },
+                "sub_tasks": [
+                  {
+                    "id": "5",
+                    "is_done": false,
+                    "is_on_board": true,
+                    "key": "PAY-1",
+                    "sub_task_of": "1",
+                    "title": "Pay by card"
+                  }
+                ]
+              }
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Sprint": {
+          "answer": {
+            "NeedsConfirmation": {
+              "active": [
+                1
+              ],
+              "question": "Start it?"
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Sprint": {
+          "answer": {
+            "Done": "Started Sprint 42."
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Sprint": {
+          "answer": {
+            "Failed": "No."
           },
           "ask": 1
         }

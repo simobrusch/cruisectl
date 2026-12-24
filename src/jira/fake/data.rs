@@ -80,6 +80,8 @@ pub(crate) struct Data {
     pub(crate) can_see: bool,
     /// Names of permissions that the user lacks.
     pub(crate) denied: Vec<&'static str>,
+    /// The same for single projects.
+    pub(crate) denied_in: Vec<(&'static str, &'static str)>,
     /// The most stories on a page, whatever was asked for.
     pub(crate) page: usize,
     /// Answers for paths that don't work.
@@ -119,6 +121,7 @@ impl Data {
             comments: HashMap::new(),
             can_see: true,
             denied: Vec::new(),
+            denied_in: Vec::new(),
             page: 100,
             broken: HashMap::new(),
             once: HashMap::new(),
@@ -210,6 +213,9 @@ impl Data {
         if let Some(reply) = self.answer_edit(seen) {
             return Some(reply);
         }
+        if let Some(reply) = self.answer_sprint(seen) {
+            return Some(reply);
+        }
         if let Some(reply) = self.write(seen) {
             return Some(reply);
         }
@@ -218,10 +224,14 @@ impl Data {
         }
         if path == "/rest/api/3/mypermissions" {
             let asked = param(seen, "permissions").unwrap_or_default();
+            let project = param(seen, "projectKey").unwrap_or_default();
             let permission = |name: &str| {
                 let has_it = match name {
                     "BROWSE_PROJECTS" => self.can_see,
-                    name => !self.denied.contains(&name),
+                    name => {
+                        let is_denied = self.denied_in.contains(&(&*project, name));
+                        !is_denied && !self.denied.contains(&name)
+                    }
                 };
                 (name.to_string(), json!({ "havePermission": has_it }))
             };

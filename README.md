@@ -7,7 +7,7 @@
 
 A terminal UI for Jira stories, GitHub pull requests, pipelines and coding agents in one place. You set the direction, the agents do the work.
 
-> **Early development.** The demo works, with a made-up sprint. With your own Jira you can look at your board and backlog, and move, rank and plan stories. You can also open shells that keep running in the background. GitHub is not connected yet, and coding agents cannot be started yet. Linux only.
+> **Early development.** The demo works, with a made-up sprint. With your own Jira you can look at your board and backlog, move, rank and plan stories, and start and complete sprints. You can also open shells that keep running in the background. GitHub is not connected yet, and coding agents cannot be started yet. Linux only.
 
 ## Try it
 
@@ -86,6 +86,7 @@ The most important ones. Press `?` in cruisectl for all of them.
 | `R` | Read the story again |
 | `w` | New story |
 | `e` | Edit |
+| `B` | Start or end a sprint |
 | `S` | Open a shell |
 | `x` | Stop or reject |
 | `u` | Undo |
@@ -108,6 +109,7 @@ In a story, `Enter` also opens the link in the selected row, and `Esc` then goes
 | `:shell` | Open a shell |
 | `:new` | Write a new story |
 | `:ai` | Let an AI write a story from the words behind it, or suggest the next ones |
+| `:sprint` | Create, start or complete a sprint |
 | `:log` | Everything you and your agents did |
 | `:sync` | Get new data now |
 | `:q` | Close cruisectl; the engine keeps running |
@@ -126,6 +128,10 @@ What you type is kept as a draft on your computer until Jira has the story. Draf
 Before it saves, cruisectl looks at what Jira has now. If somebody else changed another field or another paragraph, both changes stay. If it's the same one, you see both versions and decide. A description that can't come back from your editor as it was is locked; `Enter` on it opens your browser. If your text no longer has a picture or a file, cruisectl asks before it saves.
 
 A change that isn't in Jira yet is kept on your computer. The story says "change not saved", and `e` goes on with it. `u` takes a saved change back, unless somebody changed the same field since.
+
+### Sprints
+
+`B` or `:sprint` lists what you can do with the sprints of your board. `:sprint create`, `:sprint start` and `:sprint close` go there directly. Before a sprint ends, cruisectl shows what is still open in it, also stories that your board hides, and asks where those of your board go. Stories of other boards go to their own backlogs. It ends the sprint only after everything open has left it, and only after you typed its name, because Jira can't take that back. If anything goes wrong on the way, the sprint stays open, and cruisectl names the stories that have already left it.
 
 ### Terminals
 

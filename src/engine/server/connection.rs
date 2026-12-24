@@ -16,7 +16,7 @@ use super::details::{Asking, write_details};
 use super::fit::write_snapshot;
 use super::looking::Looking;
 use crate::cli::Service;
-use crate::domain::{Action, JiraAccount, Snapshot};
+use crate::domain::{Action, JiraAccount, Snapshot, SprintRequest};
 use crate::engine::sessions::Desk;
 use crate::engine::sync::Feed;
 use crate::protocol::{FrameError, PROTOCOL, ToEngine, ToUi, read_frame, write_frame};
@@ -172,6 +172,15 @@ impl Server {
                     })
                     .await;
                 }
+                Some(ToEngine::Sprint {
+                    ask,
+                    account,
+                    request,
+                }) => {
+                    let place = outcomes.clone().try_reserve_owned();
+                    let place = place.map_err(|_| ConnectionError::TooSlow)?;
+                    self.change_sprint(ask, account, *request, place).await;
+                }
                 Some(ToEngine::Details {
                     ask,
                     key,
@@ -246,6 +255,23 @@ impl Server {
             let act = engine.act_for(account.as_ref(), client, id, action, confirmed);
             let outcome = act.await;
             place.send(ToUi::Outcome { id, outcome });
+        })
+        .await;
+    }
+
+    async fn change_sprint(
+        &self,
+        ask: u64,
+        account: Option<JiraAccount>,
+        request: SprintRequest,
+        place: mpsc::OwnedPermit<ToUi>,
+    ) {
+        let engine = self.engine.clone();
+        self.begin(async move {
+            // It has many steps, so it's large.
+            let answer = Box::pin(engine.sprint(account, request)).await;
+            let answer = Box::new(answer);
+            place.send(ToUi::Sprint { ask, answer });
         })
         .await;
     }

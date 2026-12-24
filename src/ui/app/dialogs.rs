@@ -15,6 +15,7 @@ use super::menu::{Menu, Picked};
 use super::new_story::{NOT_HERE, Writing};
 use super::pasted::Texts;
 use super::questions::{Answer, Question};
+use super::sprints::SprintBox;
 use super::typed::TypedWord;
 use super::{App, Effect};
 use crate::domain::{Action, Consent};
@@ -45,6 +46,8 @@ pub(super) enum Dialog {
     Story(Box<Writing>),
     /// What an AI suggests.
     Ideas(Box<Ideas>),
+    /// What a sprint needs before it is created, starts or ends.
+    Sprint(Box<SprintBox>),
     /// What the user fills in for GitHub.
     Form(Box<OpenForm>),
     /// Needs a certain word instead of a yes.
@@ -100,6 +103,7 @@ impl Dialog {
             Self::Menu(menu) => menu.draw(frame, body, theme, now, hits),
             Self::Story(writing) => writing.draw(frame, body, theme, now, waiting, hits),
             Self::Ideas(ideas) => ideas.draw(frame, body, theme, now, hits),
+            Self::Sprint(sprint) => sprint.draw(frame, body, theme, now, hits),
             Self::Typed(typed) => typed.draw(frame, body, theme, now, hits),
             // It shows data as a screen does, so the frame draws it like one.
             Self::Form(_) => {}
@@ -115,6 +119,7 @@ impl Dialog {
             Self::Menu(menu) => menu.takes_answers(now),
             Self::Story(writing) => writing.takes_answers(now),
             Self::Ideas(ideas) => ideas.takes_answers(now),
+            Self::Sprint(sprint) => sprint.takes_answers(now),
             Self::Form(form) => form.takes_answers(now),
             Self::Typed(typed) => typed.takes_answers(now),
         }
@@ -122,6 +127,12 @@ impl Dialog {
 
     pub fn is_restart(&self) -> bool {
         matches!(self, Self::Question(question) if matches!(question.yes, Answer::Restart(_)))
+    }
+
+    /// Whether it is the form that a question about its sprint lies on top of. It
+    /// is no question of its own.
+    pub fn is_sprint_form(&self) -> bool {
+        matches!(self, Self::Sprint(_))
     }
 
     /// Whether it asks about a text that the user has just pasted.
@@ -152,12 +163,19 @@ impl Dialog {
     pub fn is_about_story(&self) -> bool {
         match self {
             Self::Question(question) => {
-                matches!(question.yes, Answer::Act(..) | Answer::Story(_))
+                matches!(
+                    question.yes,
+                    Answer::Act(..) | Answer::Story(_) | Answer::Sprint(_)
+                )
             }
             // It knows its account, and nobody wants to lose a text. The others are
             // about GitHub.
             Self::Story(_) | Self::Form(_) | Self::Typed(_) => false,
-            Self::Choices(_) | Self::Address(_) | Self::Menu(_) | Self::Ideas(_) => true,
+            Self::Choices(_)
+            | Self::Address(_)
+            | Self::Menu(_)
+            | Self::Ideas(_)
+            | Self::Sprint(_) => true,
         }
     }
 
@@ -259,6 +277,7 @@ impl App {
                 let wish = ideas.on_key(event, now);
                 self.on_ideas_wish(wish)
             }
+            Some(Dialog::Sprint(_)) => self.on_sprint_key(event, now),
             Some(Dialog::Form(_)) => self.on_form_key(event),
             Some(Dialog::Typed(_)) => self.on_typed_key(event, now),
             None => Vec::new(),
@@ -382,6 +401,7 @@ impl App {
             }
             Answer::Restart(_) => self.restart_engine(),
             Answer::Story(yes) => self.on_yes(yes),
+            Answer::Sprint(yes) => self.on_sprint_yes(yes),
             answer => {
                 self.dialogs.pop_front();
                 self.settle_for_pane(answer)

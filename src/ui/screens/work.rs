@@ -27,7 +27,7 @@ const COLUMNS: [Column; 4] = [Column::Left, Column::Title, Column::Left, Column:
 const PR_KEY_AT_MOST: usize = 16;
 /// With less room than this, a repo says nothing.
 const LEAST_REPO: usize = 4;
-const NO_SPRINT: &str = "No active sprint. Start one in Jira, or open :backlog.";
+const NO_SPRINT: &str = "No active sprint. Start one with :sprint start, or open :backlog.";
 
 pub(super) fn screen() -> Box<dyn Screen> {
     Box::new(Work {
