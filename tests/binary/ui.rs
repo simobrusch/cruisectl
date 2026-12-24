@@ -24,9 +24,28 @@ pub struct Ui {
     /// The settings of the terminal before the program started.
     before: String,
     child: Box<dyn Child + Send + Sync>,
-    keys: Box<dyn Write + Send>,
+    keys: Keys,
     screen: Arc<Mutex<Parser>>,
+    /// Everything that the program has written.
+    written: Arc<Mutex<Vec<u8>>>,
 }
+
+type Keys = Arc<Mutex<Box<dyn Write + Send>>>;
+
+/// The last question at the start, which every terminal answers.
+const WHAT_ARE_YOU: &[u8] = b"\x1b[c";
+/// This one has a dark background and Kitty's protocol.
+const ANSWERS: &[u8] = b"\x1b]11;rgb:1010/2020/3030\x1b\\\x1b[?0u\x1b[?62;22c";
+/// What the UI turns on, and how it goes off again.
+const MODES: [(&str, &str); 7] = [
+    ("\x1b[?1049h", "\x1b[?1049l"),
+    ("\x1b[?2004h", "\x1b[?2004l"),
+    ("\x1b[?1000h", "\x1b[?1000l"),
+    ("\x1b[?1002h", "\x1b[?1002l"),
+    ("\x1b[?1006h", "\x1b[?1006l"),
+    ("\x1b[?1004h", "\x1b[?1004l"),
+    ("\x1b[>7u", "\x1b[<1u"),
+];
 
 impl Ui {
     pub fn start(
@@ -57,8 +76,10 @@ impl Ui {
         )));
         let output = terminal.master.try_clone_reader().expect("reader");
         let keys = terminal.master.take_writer().expect("writer");
-        let shown = screen.clone();
-        thread::spawn(move || show(output, &shown));
+        let keys: Keys = Arc::new(Mutex::new(keys));
+        let written = Arc::default();
+        let (shown, noted, answers) = (screen.clone(), Arc::clone(&written), keys.clone());
+        thread::spawn(move || show(output, &shown, &noted, &answers));
         let child = terminal.slave.spawn_command(command).expect("start");
         Self {
             terminal,
@@ -66,7 +87,13 @@ impl Ui {
             child,
             keys,
             screen,
+            written,
         }
+    }
+
+    /// Everything that the program has written so far.
+    pub fn written(&self) -> String {
+        String::from_utf8_lossy(&self.written.lock().expect("lock")).into_owned()
     }
 
     fn screen(&self) -> MutexGuard<'_, Parser> {
@@ -97,8 +124,9 @@ impl Ui {
     }
 
     pub fn press(&mut self, keys: &str) {
-        self.keys.write_all(keys.as_bytes()).expect("should type");
-        self.keys.flush().expect("should type");
+        let mut terminal = self.keys.lock().expect("lock");
+        terminal.write_all(keys.as_bytes()).expect("should type");
+        terminal.flush().expect("should type");
     }
 
     /// Clicks on the first place that shows the text, as terminals report it.
@@ -188,6 +216,7 @@ impl Ui {
         };
         // The last output may still be on its way.
         until("the terminal is normal", || is_normal(&self.screen()));
+        until("everything is off", || is_all_off(&self.written()));
     }
 }
 
@@ -206,13 +235,41 @@ fn settings(terminal: &PtyPair) -> String {
     format!("{:?}", terminal.master.get_termios().expect("settings"))
 }
 
-/// Draws the output until the terminal is closed.
-fn show(mut output: impl Read, screen: &Mutex<Parser>) {
+/// Whether each mode went off after it last went on. The keys belong to the other
+/// screen, so they have to go before it does.
+fn is_all_off(written: &str) -> bool {
+    let is_off = |(on, off): &(&str, &str)| written.rfind(on) <= written.rfind(off);
+    let keys = written.rfind("\x1b[<1u");
+    let shape = written.rfind("\x1b[0 q") >= written.rfind("\x1b[6 q");
+    MODES.iter().all(is_off) && keys <= written.rfind("\x1b[?1049l") && shape
+}
+
+/// Draws the output until the terminal is closed, and answers as a terminal does.
+fn show(
+    mut output: impl Read,
+    screen: &Mutex<Parser>,
+    written: &Mutex<Vec<u8>>,
+    keys: &Mutex<Box<dyn Write + Send>>,
+) {
     let mut bytes = [0; 4096];
+    let mut has_answered = false;
     while let Ok(count) = output.read(&mut bytes) {
         if count == 0 {
             return;
         }
         screen.lock().expect("lock").process(&bytes[..count]);
+        let mut written = written.lock().expect("lock");
+        written.extend_from_slice(&bytes[..count]);
+        let is_asked = || {
+            written
+                .windows(WHAT_ARE_YOU.len())
+                .any(|x| x == WHAT_ARE_YOU)
+        };
+        if !has_answered && is_asked() {
+            has_answered = true;
+            let mut keys = keys.lock().expect("lock");
+            // The program may have ended already.
+            let _ = keys.write_all(ANSWERS).and_then(|()| keys.flush());
+        }
     }
 }

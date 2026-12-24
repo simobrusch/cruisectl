@@ -66,12 +66,15 @@ impl Looking {
             }
             ToEngine::History {
                 session,
-                from,
+                before,
                 count,
             } => (
                 session,
-                terminals.history(session, client, from, count).await,
+                terminals.history(session, client, before, count).await,
             ),
+            ToEngine::ResetTerminal { session } => {
+                (session, terminals.reset(session, client).await)
+            }
             _ => return Err(ConnectionError::Unexpected),
         };
         if let Err(why) = result {

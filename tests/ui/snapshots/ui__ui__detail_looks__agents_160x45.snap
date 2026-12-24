@@ -4,45 +4,14 @@ expression: ui.text()
 ---
   DEMO    Sprint 42   4 days left                                                                                            6 need you   2 working   1 waiting
  My work  Board  Backlog  Pipelines  Agents  Log                                                                                                 synced 20s ago
- / Filter   Enter Open   Ctrl+w l Right pane   : Type a command   ? All keys
+ Enter Open   S New shell   x Stop   gs Story   / Filter   : Type a command   ? All keys
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- PAY-151  Add rate limit                            │ PAY-148  Fix date parsing                          │ PAY-142  Retry failed webhooks
- claude   ● working   12m   billing-api             │ copilot   ● working   4m   billing-api             │ claude   ✓ finished   35m   billing-api
-                                                    │                                                    │
- I'll add the limiter as middleware so every        │ CI failed: parse_date_utc                          │ I found an existing alert channel in alerts.rs and
- route gets it.                                     │ expected 2026-03-29T01:00                          │ used that, as Priya asked in the story.
-                                                    │ got      2026-03-29T02:00                          │
- ● Edit  src/http/limit.rs                          │                                                    │ ● Edit  src/webhook/retry.rs
-   + pub struct RateLimit {                         │ The test crosses the change to summer time.        │ ● Run   cargo test webhook
-   +     per_minute: u32,                           │ I'll convert to UTC before comparing.              │   18 passed
-   + }                                              │                                                    │ ● Commit  Retry failed webhooks
-                                                    │ ● Edit  src/date.rs                                │
- ● Run   cargo test limit                           │ ● Run   cargo test date                            │ Finished. Waiting for your check.
-▌  running 6 tests...                               │                                                    │
-                                                    │                                                    │
-                                                    │                                                    │
-                                                    │                                                    │
-                                                    │                                                    │
-                                                    │                                                    │
-                                                    │                                                    │
-                                                    │                                                    │
-                                                    │                                                    │
-                                                    │                                                    │
-                                                    │                                                    │
-                                                    │                                                    │
-                                                    │                                                    │
-                                                    │                                                    │
-                                                    │                                                    │
-                                                    │                                                    │
-                                                    │                                                    │
-                                                    │                                                    │
-                                                    │                                                    │
-                                                    │                                                    │
-                                                    │                                                    │
-                                                    │                                                    │
-                                                    │                                                    │
-                                                    │                                                    │
-                                                    │                                                    │
-                                                    │                                                    │
+ Needs you  0
+   Nothing waits for you.
 
- Recorded output. Live terminals come later.                                                                                                             1 of 3
+ Running  2
+   ●    claude     PAY-151  Add rate limit           billing-api    working     12m
+   ●    copilot    PAY-148  Fix date parsing         billing-api    working      4m
+
+ Ended  1
+   ✓    claude     PAY-142  Retry failed webhooks    billing-api    finished    35m

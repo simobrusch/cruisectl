@@ -1,16 +1,17 @@
 //! Opens the UI.
 
-use std::path::Path;
-use std::sync::mpsc::{Sender, channel};
+use std::path::{Path, PathBuf};
 
 use super::typing::leave_signals_to_ui;
 use super::{Context, connect, is_missing};
 use crate::config::{Config, ConfigProblem, explain};
 use crate::ui::app::App;
 use crate::ui::editor::Editor;
+use crate::ui::inbox::{Sender, channel};
 use crate::ui::keymap::{KeyMap, KeyProblem};
 use crate::ui::link::Link;
-use crate::ui::terminal::{self, Input};
+use crate::ui::pane::way_out::WayOut;
+use crate::ui::terminal;
 
 const NEEDS_TERMINAL: &str = "cruisectl needs a terminal, so run it without a pipe or redirect.";
 /// What tells a terminal to empty the line of the cursor.
@@ -33,11 +34,17 @@ pub(super) fn start(context: &mut Context, demo: bool) -> Result<(), String> {
     terminal::end_on_panic();
     let (sender, inputs) = channel();
     let link = open_link(context, demo, sender.clone())?;
+    let folders = settings.config.repos.iter().map(|repo| repo.path.clone());
+    let folders = folders.collect();
+    let (way_out, wrong) = way_out(settings.config.leave_terminal.as_deref());
+    let warnings = settings.config.warnings.into_iter().chain(wrong).collect();
     let app = App::new(settings.keymap)
         .for_demo(demo)
         .with_site(settings.site)
         .with_mouse(settings.config.mouse)
-        .with_warnings(settings.config.warnings);
+        .with_folders(folders, home())
+        .with_way_out(way_out)
+        .with_warnings(warnings);
     leave_signals_to_ui();
     let editor = Editor::of_user(context.paths, |name| std::env::var_os(name));
     let on_effect = |effect| link.on_effect(effect);
@@ -46,8 +53,29 @@ pub(super) fn start(context: &mut Context, demo: bool) -> Result<(), String> {
     result.map_err(|error| format!("Could not use this terminal: {}. Try again.", error.kind()))
 }
 
+/// The key that leads out of a terminal, and what is wrong with the setting.
+fn way_out(setting: Option<&str>) -> (WayOut, Option<String>) {
+    match setting.map(WayOut::parse) {
+        None => (WayOut::default(), None),
+        Some(Ok(way_out)) => (way_out, None),
+        Some(Err(problem)) => {
+            let usual = WayOut::default();
+            let shown = usual.shown();
+            let warning = format!("leave_terminal: {problem} {shown} leads out until then.");
+            (usual, Some(warning))
+        }
+    }
+}
+
+/// For shells without a repo.
+fn home() -> PathBuf {
+    std::env::home_dir()
+        .filter(|home| home.is_absolute())
+        .unwrap_or_else(|| "/".into())
+}
+
 /// Says so if it takes long, and takes that back in the end.
-fn open_link(context: &mut Context, demo: bool, inputs: Sender<Input>) -> Result<Link, String> {
+fn open_link(context: &mut Context, demo: bool, inputs: Sender) -> Result<Link, String> {
     let output = &mut context.output;
     let mut said = false;
     let link = Link::open(context.paths, demo, inputs, || {
@@ -96,6 +124,27 @@ fn read_settings(file: &Path, flags: &str) -> Result<Settings, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_way_out_can_be_set_and_a_wrong_one_changes_nothing() {
+        assert_eq!(way_out(None), (WayOut::default(), None));
+        let (chosen, problem) = way_out(Some("f12"));
+        assert_eq!((chosen.shown().as_str(), problem), ("F12", None));
+
+        let (chosen, problem) = way_out(Some("q"));
+        assert_eq!(chosen, WayOut::default());
+        let problem = problem.expect("a warning");
+        assert!(problem.starts_with("leave_terminal: \"q\" is needed for typing."));
+        assert!(
+            problem.ends_with("Ctrl+q leads out until then."),
+            "{problem}"
+        );
+
+        // It would be a part of what the user pastes.
+        let (chosen, problem) = way_out(Some("ctrl+j"));
+        assert_eq!(chosen, WayOut::default());
+        assert!(problem.expect("a warning").contains("the same as"));
+    }
 
     #[test]
     fn the_ui_gets_the_site_of_jira_from_the_settings() {

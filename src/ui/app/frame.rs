@@ -7,10 +7,12 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Wrap};
 
+use super::pane_frame::HELD;
 use super::{App, Engine, Note, header};
 use crate::domain::{ItemRef, work_list};
 use crate::ui::hits::Target;
 use crate::ui::key::display;
+use crate::ui::pane::Pane;
 use crate::ui::screens::detail::Tab;
 use crate::ui::screens::{AGENTS, GITHUB, is_about_connection, misses};
 use crate::ui::screens::{Page, View};
@@ -80,13 +82,24 @@ impl App {
             hits: &self.hits,
         });
         self.draw_header(frame, top, tabs, view.as_ref());
-        let line = "─".repeat(usize::from(rule.width));
-        frame.render_widget(Line::styled(line, self.theme.dim()), rule);
-        self.draw_body(frame, body, view.as_ref());
+        let wide = Rect {
+            x: window.x,
+            width: window.width,
+            ..body
+        };
+        self.panes.area.set(wide);
+        match self.panes.open.as_ref().filter(|_| self.help.is_none()) {
+            Some(pane) => self.draw_pane(frame, rule, wide, pane),
+            None => {
+                let line = "─".repeat(usize::from(rule.width));
+                frame.render_widget(Line::styled(line, self.theme.dim()), rule);
+                self.draw_body(frame, body, view.as_ref());
+            }
+        }
         // A screen may offer other keys in a window of another size.
         self.draw_hints(frame, hints);
         self.draw_bottom(frame, bottom);
-        if let Some(dialog) = self.dialogs.front().filter(|_| self.prompt.is_none()) {
+        if let Some(dialog) = self.dialog().filter(|_| self.prompt.is_none()) {
             let waiting = self.dialogs.len() - 1;
             // Only its own keys work, so nothing else can be clicked either.
             self.hits.add(window, Target::Nothing);
@@ -166,7 +179,9 @@ impl App {
             return prompt.draw(frame, area, self.theme, note.as_deref(), Some(&self.hits));
         }
         let count = self.count.map(|count| count.to_string());
-        let pending = count.unwrap_or_default() + &display(&self.pending);
+        let is_holding = self.panes.open.as_ref().is_some_and(Pane::is_holding);
+        let held = if is_holding { HELD } else { "" };
+        let pending = count.unwrap_or_default() + &display(&self.pending) + held;
         let room = usize::from(area.width).saturating_sub(width(&pending) + 1);
         if let Some(Message {
             text,
@@ -190,6 +205,13 @@ impl App {
 
     /// The most important message. It counts as seen.
     fn message(&self) -> Option<Message> {
+        if self.is_typing() && !self.dialogs.is_empty() {
+            let keys = self.panes.way_out.shown();
+            let text = format!("Something needs your answer. Press {keys} to see it.");
+            let offer = Some(Target::Cmd(Cmd::LeaveTyping));
+            let message = Message::new(text, self.theme.warning());
+            return Some(Message { offer, ..message });
+        }
         if let Some(note) = self.note {
             let (style, offer) = match note {
                 Note::HowToQuit => (Style::new(), Some(Target::Typed(QUIT))),
@@ -213,7 +235,12 @@ impl App {
         let engine = match self.engine {
             Engine::Stopped => {
                 let key = self.restart_key();
-                let text = format!("The engine stopped. Press {key} to restart it.");
+                let first = if self.is_typing() {
+                    "Esc and then "
+                } else {
+                    ""
+                };
+                let text = format!("The engine stopped. Press {first}{key} to restart it.");
                 Some(Message::new(text, self.theme.danger()))
             }
             Engine::Starting => {

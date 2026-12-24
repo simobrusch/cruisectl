@@ -12,7 +12,7 @@ use rustix::termios::{OptionalActions, Termios, tcgetattr, tcsetattr};
 use signal_hook::consts::SIGINT;
 use signal_hook::flag;
 
-use super::{active, enter, leave, restore};
+use super::lifecycle::{Modes, active, enter, leave, restore};
 use crate::story_draft::EditedText;
 use crate::ui::editor::{Edited, Editor};
 
@@ -143,7 +143,7 @@ pub(super) fn edit(
     editor: &Editor,
     about: &EditedText,
     gate: &Gate,
-    mouse: bool,
+    modes: Modes,
 ) -> io::Result<Edited> {
     let Some(_stopped) = gate.stop(PATIENCE) else {
         return Ok(Edited::failed(NO_TERMINAL.into()));
@@ -153,7 +153,7 @@ pub(super) fn edit(
     let usual = tcgetattr(stdin()).ok();
     let edited = editor.edit(about);
     let is_clean = edited.why.is_none();
-    let back = take_back(usual.as_ref(), is_clean, mouse);
+    let back = take_back(usual.as_ref(), is_clean, modes);
     LOAN.end(PATIENCE);
     back?;
     Ok(edited)
@@ -161,7 +161,7 @@ pub(super) fn edit(
 
 /// As [`Session::start`](super::Session::start), but a crashed editor can have
 /// left its own settings, which nobody may take for the usual ones.
-fn take_back(usual: Option<&Termios>, is_clean: bool, mouse: bool) -> io::Result<()> {
+fn take_back(usual: Option<&Termios>, is_clean: bool, modes: Modes) -> io::Result<()> {
     if let Some(usual) = usual {
         tcsetattr(stdin(), OptionalActions::Now, usual)?;
     }
@@ -171,7 +171,7 @@ fn take_back(usual: Option<&Termios>, is_clean: bool, mouse: bool) -> io::Result
     }
     enable_raw_mode()?;
     *active = true;
-    enter(&mut stdout(), mouse)
+    enter(&mut stdout(), modes)
 }
 
 #[cfg(test)]

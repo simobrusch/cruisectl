@@ -39,7 +39,7 @@ fn open_any(screen: &str, data: Snapshot) -> Ui {
 #[test]
 fn letters_that_come_later_say_so() {
     for screen in everywhere() {
-        for letter in "saxcemrtpV".chars() {
+        for letter in "sacemrtp".chars() {
             let mut ui = open_any(screen, snapshot());
             assert_eq!(ui.keys(&letter.to_string()), []);
             assert_eq!(ui.bottom(), " Not available yet.", "{screen} {letter}");
@@ -52,7 +52,7 @@ fn keys_of_another_screen_name_it() {
     for (home, keys) in [(":board", "hlHL"), (":backlog", "JKbv")] {
         for screen in everywhere().filter(|screen| *screen != home) {
             for key in keys.chars() {
-                if "hl".contains(key) && [":pipelines", ":agents", DETAILS].contains(&screen) {
+                if "hl".contains(key) && [":pipelines", DETAILS].contains(&screen) {
                     // These have something of their own to the side.
                     continue;
                 }
@@ -71,8 +71,6 @@ fn h_and_l_name_the_key_that_goes_to_the_side() {
     let right = " Use Ctrl+w l for the pane to the right.";
     let tab = " Use Tab for the next tab.";
     for (screen, before, texts) in [
-        (":agents", None, [right, right]),
-        (":agents", Some("Ctrl+w l"), [left, right]),
         (":pipelines", None, [right, right]),
         (":pipelines", Some("Ctrl+w l"), [left, left]),
         (DETAILS, None, [tab, tab]),
@@ -86,14 +84,24 @@ fn h_and_l_name_the_key_that_goes_to_the_side() {
             assert_eq!(ui.bottom(), text, "{screen} {before:?} {key}");
         }
     }
-    // Without another pane there is nowhere to go.
-    let mut alone = snapshot();
-    alone.sessions.truncate(1);
-    for data in [without_data(snapshot()), alone] {
-        let mut ui = open(":agents", data);
-        for key in ["h", "l"] {
-            ui.keys(key);
-            assert_eq!(ui.bottom(), " There is no pane there.", "{key}");
+}
+
+#[test]
+fn keys_for_terminals_say_where() {
+    for screen in everywhere() {
+        for (key, text) in [
+            ("V", " Use this in an open terminal."),
+            ("y", " Use this in an open terminal."),
+            ("i", " Use this in an open terminal."),
+            ("x", " Use this in :agents."),
+            ("g s", " Use this in :agents."),
+        ] {
+            if screen == ":agents" && key != "V" && key != "y" {
+                continue;
+            }
+            let mut ui = open_any(screen, snapshot());
+            assert_eq!(press(&mut ui, key), 0);
+            assert_eq!(ui.bottom(), text, "{screen} {key}");
         }
     }
 }
@@ -106,7 +114,7 @@ fn the_named_key_is_your_own() {
         let keymap = KeyMap::with(&own).expect("valid keys");
         let mut ui = Ui::with(App::new(keymap));
         receive(&mut ui, snapshot());
-        ui.command(":agents");
+        ui.command(":pipelines");
         ui.keys("l");
         ui.bottom()
     };

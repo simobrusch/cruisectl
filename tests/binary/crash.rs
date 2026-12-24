@@ -5,13 +5,14 @@
 
 use std::io::stdout;
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc;
 use std::time::Duration;
 use std::{env, fs, io, thread};
 
 use cruisectl::paths::{Paths, Profile};
 use cruisectl::ui::app::{App, Effect};
 use cruisectl::ui::editor::Editor;
+use cruisectl::ui::inbox::{Receiver, Sender, channel};
 use cruisectl::ui::keymap::KeyMap;
 use cruisectl::ui::terminal::{self, Input};
 
@@ -23,11 +24,7 @@ fn file(name: &str) -> PathBuf {
     PathBuf::from(env::var_os("HOME").expect("a home")).join(name)
 }
 
-fn run_ui(
-    sender: Sender<Input>,
-    inputs: &Receiver<Input>,
-    on_effect: impl FnMut(Effect),
-) -> io::Result<()> {
+fn run_ui(sender: Sender, inputs: &Receiver, on_effect: impl FnMut(Effect)) -> io::Result<()> {
     terminal::end_on_panic();
     let paths = Paths::for_profile(&Profile::demo()).expect("paths");
     let editor = Editor::of_user(&paths, |_| None);
@@ -67,7 +64,7 @@ fn ui_with_a_panic_while_it_closes() {
     let (sender, inputs) = channel();
     let quit = sender.clone();
     let _ = run_ui(sender, &inputs, |_| {
-        let (quit, (asked, was_asked)) = (quit.clone(), channel());
+        let (quit, (asked, was_asked)) = (quit.clone(), mpsc::channel());
         thread::spawn(move || {
             let output = stdout().lock();
             thread::spawn(|| panic!("made up"));

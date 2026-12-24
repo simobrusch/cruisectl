@@ -609,6 +609,7 @@ dependencies = [
  "crossterm_winapi",
  "derive_more",
  "document-features",
+ "filedescriptor",
  "mio",
  "parking_lot",
  "rustix",
@@ -624,6 +625,51 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "acdd7c62a3665c7f6830a51635d9ac9b23ed385797f70a83bb8bafe9c572ab2b"
 dependencies = [
  "winapi",
+]
+
+[[package]]
+name = "cruisectl"
+version = "0.1.0"
+dependencies = [
+ "alacritty_terminal",
+ "async-trait",
+ "base64 0.23.1",
+ "clap",
+ "crossterm",
+ "directories",
+ "fastrand",
+ "icu_normalizer",
+ "insta",
+ "jiff",
+ "keyring",
+ "portable-pty",
+ "process-wrap",
+ "pty-process",
+ "pulldown-cmark",
+ "ratatui",
+ "reqwest",
+ "rpassword",
+ "rusqlite",
+ "rusqlite_migration",
+ "rustix",
+ "saphyr-parser",
+ "serde",
+ "serde_json",
+ "sha2",
+ "signal-hook 0.4.6",
+ "strsim",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "unicode-segmentation",
+ "unicode-width",
+ "uuid",
+ "vt100",
+ "zeroize",
 ]
 
 [[package]]
@@ -1545,51 +1591,6 @@ name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
-
-[[package]]
-name = "cruisectl"
-version = "0.1.0"
-dependencies = [
- "alacritty_terminal",
- "async-trait",
- "base64 0.23.1",
- "clap",
- "crossterm",
- "directories",
- "fastrand",
- "icu_normalizer",
- "insta",
- "jiff",
- "keyring",
- "portable-pty",
- "process-wrap",
- "pty-process",
- "pulldown-cmark",
- "ratatui",
- "reqwest",
- "rpassword",
- "rusqlite",
- "rusqlite_migration",
- "rustix",
- "saphyr-parser",
- "serde",
- "serde_json",
- "sha2",
- "signal-hook 0.4.6",
- "strsim",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "toml",
- "tracing",
- "tracing-subscriber",
- "unicode-segmentation",
- "unicode-width",
- "uuid",
- "vt100",
- "zeroize",
-]
 
 [[package]]
 name = "libc"

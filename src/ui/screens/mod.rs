@@ -18,12 +18,14 @@ mod table;
 mod words;
 mod work;
 
-pub(super) use words::{AGENTS, GITHUB, is_about_connection, misses};
+pub(super) use agents::story_of_session;
+pub(super) use words::{AGENTS, GITHUB, is_about_connection, misses, notice, session_mark};
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use ratatui::Frame;
 use ratatui::layout::Rect;
+use uuid::Uuid;
 
 use super::app::Effect;
 use super::hits::{Hits, Pane, Spot};
@@ -108,6 +110,11 @@ pub trait Screen {
     /// What it shows that is too long for a snapshot. The app reads it.
     fn looks_at(&self, _snapshot: &Snapshot) -> Vec<Subject> {
         Vec::new()
+    }
+
+    /// The session under the cursor, which `Enter` opens as a terminal.
+    fn session(&self, _snapshot: &Snapshot) -> Option<Uuid> {
+        None
     }
 
     /// Whether the screen says that a service is not connected, so that the

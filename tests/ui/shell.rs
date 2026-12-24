@@ -18,7 +18,7 @@ fn every_screen_opens_with_its_command() {
         (":board", "In Review 3"),
         (":backlog", "Refund webhook event"),
         (":pipelines", "Nightly e2e"),
-        (":agents", "Recorded output."),
+        (":agents", "Running  2"),
         (":log", "Nothing here yet."),
         (":work", "Needs you"),
     ] {

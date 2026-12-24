@@ -62,6 +62,16 @@ pub enum Cmd {
     Sync,
     Quit,
     Shutdown,
+    /// Opens a shell of the user.
+    Shell,
+    /// From now on, keys go to the program in the open terminal.
+    Type,
+    /// And from now on, they are for us again. It has no key here: while typing,
+    /// the terminal itself looks out for the way out.
+    LeaveTyping,
+    Copy,
+    /// Opens the story of an agent.
+    Story,
     /// A known command that comes later.
     NotReady(&'static str),
 }
@@ -72,10 +82,8 @@ impl Cmd {
     pub fn is_later(self) -> bool {
         matches!(
             self,
-            Cmd::SelectLines
-                | Cmd::StartAgent
+            Cmd::StartAgent
                 | Cmd::Approve
-                | Cmd::Stop
                 | Cmd::Comment
                 | Cmd::Edit
                 | Cmd::Status
@@ -109,6 +117,11 @@ impl Cmd {
                 | Cmd::NextTab
                 | Cmd::PreviousTab
                 | Cmd::Select
+                | Cmd::SelectLines
+                | Cmd::Type
+                | Cmd::LeaveTyping
+                | Cmd::Copy
+                | Cmd::Story
                 | Cmd::PaneLeft
                 | Cmd::PaneDown
                 | Cmd::PaneUp
@@ -152,6 +165,7 @@ const COMMANDS: &[(&str, Cmd)] = &[
     ("quit", Cmd::Quit),
     ("report", Cmd::NotReady("report")),
     ("run", Cmd::NotReady("run")),
+    ("shell", Cmd::Shell),
     ("shutdown", Cmd::Shutdown),
     ("sprint close", Cmd::NotReady("sprint close")),
     ("sprint start", Cmd::NotReady("sprint start")),
@@ -210,6 +224,7 @@ mod tests {
             (":new", Cmd::NewStory),
             (":q", Cmd::Quit),
             (":quit", Cmd::Quit),
+            (":shell", Cmd::Shell),
             (":shutdown", Cmd::Shutdown),
         ] {
             assert_eq!(parse(typed), Ok(cmd), "{typed}");
@@ -263,7 +278,7 @@ mod tests {
         assert_eq!(complete(":bo"), ["board"]);
         assert_eq!(complete(":b"), ["backlog", "board"]);
         assert_eq!(complete("  :  b "), ["backlog", "board"]);
-        assert_eq!(complete(":s"), ["shutdown", "sync"]);
+        assert_eq!(complete(":s"), ["shell", "shutdown", "sync"]);
         assert!(complete(":foo").is_empty());
     }
 
@@ -281,6 +296,7 @@ mod tests {
                 "pipelines",
                 "q",
                 "quit",
+                "shell",
                 "shutdown",
                 "sync",
                 "work"

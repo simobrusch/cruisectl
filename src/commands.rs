@@ -15,7 +15,7 @@ use crate::clean::clean_lines;
 use crate::cli::{Cli, Command, Service};
 use crate::config::setup::Talk;
 use crate::jira::Web;
-use crate::paths::{Paths, Profile};
+use crate::paths::{PathError, Paths, Profile};
 use crate::ports::PortError;
 use crate::secrets::{
     KEYRING_LIMIT, Keyring, SecretError, SecretStore, from_env, variable, within,
@@ -61,12 +61,7 @@ impl Context<'_> {
 
 /// Runs the command with the real terminal, folders and keyring.
 pub fn run(cli: &Cli) -> ExitCode {
-    let profile = match &cli.profile {
-        Some(name) => Profile::parse(name),
-        None if cli.demo => Ok(Profile::demo()),
-        None => Ok(Profile::default()),
-    };
-    let result = profile
+    let result = profile_of(cli)
         .and_then(|profile| Ok((Paths::for_profile(&profile)?, profile)))
         .map_err(|error| error.to_string())
         .and_then(|(paths, profile)| {
@@ -99,6 +94,14 @@ pub fn run(cli: &Cli) -> ExitCode {
     }
 }
 
+fn profile_of(cli: &Cli) -> Result<Profile, PathError> {
+    match &cli.profile {
+        Some(name) => Profile::parse(name),
+        None if cli.demo => Ok(Profile::demo()),
+        None => Ok(Profile::default()),
+    }
+}
+
 fn dispatch(cli: &Cli, context: &mut Context) -> Result<(), String> {
     match cli.command {
         Some(Command::Setup | Command::Login { .. } | Command::Logout { .. }) if cli.demo => {
@@ -125,6 +128,10 @@ fn dispatch(cli: &Cli, context: &mut Context) -> Result<(), String> {
 fn profile_flags(profile: &Profile) -> String {
     if *profile == Profile::default() {
         return String::new();
+    }
+    // Its name is reserved, so no command takes it.
+    if *profile == Profile::demo() {
+        return " --demo".into();
     }
     format!(" --profile {}", profile.name())
 }

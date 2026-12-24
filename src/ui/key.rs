@@ -76,15 +76,38 @@ impl Key {
     fn display(self) -> String {
         let ctrl = if self.ctrl { "Ctrl+" } else { "" };
         let alt = if self.alt { "Alt+" } else { "" };
-        let name = match NAMED.iter().find(|(_, _, code)| *code == self.code) {
-            Some((_, shown, _)) => (*shown).to_string(),
-            None => self.code.to_string(),
-        };
-        format!("{ctrl}{alt}{name}")
+        format!("{ctrl}{alt}{}", name_of(self.code))
     }
 
     fn is_plain_character(self) -> bool {
         !self.ctrl && !self.alt && matches!(self.code, KeyCode::Char(c) if c != ' ')
+    }
+}
+
+/// What the user calls the key.
+pub(super) fn name_of(code: KeyCode) -> String {
+    match NAMED.iter().find(|(_, _, named)| *named == code) {
+        Some((_, shown, _)) => (*shown).to_string(),
+        None => code.to_string(),
+    }
+}
+
+/// The key as simple terminals send it: there, some combinations are the same as
+/// a key of its own. For our own screens, so that they work the same everywhere.
+pub(super) fn as_everywhere(event: KeyEvent) -> KeyEvent {
+    let code = match event.code {
+        KeyCode::Char('[') => KeyCode::Esc,
+        KeyCode::Char('i') => KeyCode::Tab,
+        KeyCode::Char('m') => KeyCode::Enter,
+        _ => return event,
+    };
+    if event.modifiers != KeyModifiers::CONTROL {
+        return event;
+    }
+    KeyEvent {
+        code,
+        modifiers: KeyModifiers::NONE,
+        ..event
     }
 }
 
@@ -94,7 +117,7 @@ fn could_be_alt_gr(code: KeyCode) -> bool {
 }
 
 /// Removes `ctrl+` or `alt+` from the start, if a key follows.
-fn strip_modifier<'a>(text: &'a str, modifier: &str) -> Option<&'a str> {
+pub(super) fn strip_modifier<'a>(text: &'a str, modifier: &str) -> Option<&'a str> {
     let (start, rest) = text.split_at_checked(modifier.len() + 1)?;
     let found = start.strip_suffix('+')?.eq_ignore_ascii_case(modifier);
     (found && !rest.is_empty()).then_some(rest)
@@ -126,7 +149,7 @@ fn parse_key(token: &str) -> Result<Key, String> {
 }
 
 /// The key that a name or a single character stands for.
-fn key_code(text: &str) -> Option<KeyCode> {
+pub(super) fn key_code(text: &str) -> Option<KeyCode> {
     NAMED
         .iter()
         .find(|(name, _, _)| name.eq_ignore_ascii_case(text))

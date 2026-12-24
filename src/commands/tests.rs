@@ -129,9 +129,7 @@ impl World {
     pub fn run(&self, args: &[&str], input: &str) -> Outcome {
         let args = std::iter::once("cruisectl").chain(args.iter().copied());
         let cli = Cli::try_parse_checked(args).expect("should parse");
-        let profile = cli.profile.as_deref().map(Profile::parse);
-        let profile = profile.map_or_else(Profile::default, |x| x.expect("a valid name"));
-        let flags = profile_flags(&profile);
+        let flags = profile_flags(&profile_of(&cli).expect("a valid name"));
         self.with(flags, input, |context| dispatch(&cli, context))
     }
 

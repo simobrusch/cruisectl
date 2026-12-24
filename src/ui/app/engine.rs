@@ -69,6 +69,7 @@ impl App {
             )),
         }
         self.sent.clear();
+        self.lose_panes();
         let details = self.way.iter_mut().chain(&mut self.detail);
         details.for_each(Detail::forget_questions);
         self.looks.forget_question();

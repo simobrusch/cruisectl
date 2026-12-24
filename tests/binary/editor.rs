@@ -40,10 +40,15 @@ fn the_editor_gets_the_keys_and_its_text_comes_back() {
 
     ui.press("\r");
     ui.wait_for(&["Ready --flag"]);
+    let has_exact_keys = |ui: &Ui| {
+        let written = ui.written();
+        written.rfind("\x1b[>7u") > written.rfind("\x1b[<1u")
+    };
+    assert!(!has_exact_keys(&ui), "the editor has its own keys");
     ui.press("some words\r");
 
     ui.wait_for(&["Typed some words", "Pay by card", "Ctrl+s Create"]);
-    assert!(ui.has_mouse());
+    assert!(ui.has_mouse() && has_exact_keys(&ui));
     ui.press("\x13");
     ui.wait_for(&["Created PAY-"]);
     ui.quit();

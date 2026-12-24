@@ -1,5 +1,7 @@
 //! All that a screen shows, and what changed since the last time.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use super::Size;
@@ -10,6 +12,9 @@ use super::rows::Row;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct View {
     pub size: Size,
+    /// The number of the first row. It grows as the text moves up, and a line
+    /// keeps its own. With another width, all lines get new ones.
+    pub first: u64,
     /// As many as the size has.
     pub rows: Vec<Row>,
     /// For the links in the rows.
@@ -88,6 +93,8 @@ pub enum MouseFormat {
 /// A part of the history.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Page {
+    /// The number of the first row, as in [`View::first`].
+    pub first: u64,
     /// From top to bottom. In a very small window they are wider than the
     /// view, because nothing of them is cut off.
     pub rows: Vec<Row>,
@@ -101,6 +108,7 @@ pub struct Page {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Changes {
     pub size: Option<Size>,
+    pub first: Option<u64>,
     /// The number of each changed row, and what it shows now.
     pub rows: Vec<(u16, Row)>,
     /// Those that the older view doesn't have.
@@ -114,6 +122,7 @@ impl View {
     pub(super) fn blank(size: Size) -> Self {
         Self {
             size,
+            first: 0,
             rows: vec![Row::default(); usize::from(size.rows)],
             links: Addresses::default(),
             cursor: Cursor::default(),
@@ -132,6 +141,7 @@ impl View {
         });
         Changes {
             size: (self.size != old.size).then_some(self.size),
+            first: (self.first != old.first).then_some(self.first),
             rows: changed.map(|(number, row)| (number, row.clone())).collect(),
             links: self.links.missing_in(&old.links),
             cursor: (self.cursor != old.cursor).then_some(self.cursor),
@@ -146,12 +156,41 @@ impl Changes {
         *self == Self::default()
     }
 
+    /// Both in one step: these, and then the later ones.
+    #[must_use]
+    pub fn then(self, later: Self) -> Self {
+        let rows_of = |size: Option<Size>| size.map(|size| size.rows);
+        let mut rows: BTreeMap<u16, Row> = self.rows.into_iter().collect();
+        if let Some(count) = rows_of(self.size) {
+            rows.retain(|number, _| *number < count);
+            // What a smaller view cut off doesn't come back with a larger one.
+            let new = count..rows_of(later.size).unwrap_or(count);
+            rows.extend(new.map(|number| (number, Row::default())));
+        }
+        if let Some(count) = rows_of(later.size) {
+            rows.retain(|number, _| *number < count);
+        }
+        rows.extend(later.rows);
+        let mut links = self.links;
+        links.update(later.links, rows.values());
+        Self {
+            size: later.size.or(self.size),
+            first: later.first.or(self.first),
+            rows: rows.into_iter().collect(),
+            links,
+            cursor: later.cursor.or(self.cursor),
+            title: later.title.or(self.title),
+            modes: later.modes.or(self.modes),
+        }
+    }
+
     /// Only right for the view that the changes were made for.
     pub fn apply(self, view: &mut View) {
         if let Some(size) = self.size {
             view.size = size;
             view.rows.resize(usize::from(size.rows), Row::default());
         }
+        view.first = self.first.unwrap_or(view.first);
         for (number, row) in self.rows {
             if let Some(place) = view.rows.get_mut(usize::from(number)) {
                 *place = row;

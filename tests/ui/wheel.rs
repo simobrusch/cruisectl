@@ -89,31 +89,6 @@ fn a_text_scrolls_by_three_lines() {
     assert_eq!(without_cursor(&part(&ui, 4, 18)), before);
 }
 
-/// The other one keeps its place, and the keys stay where they were.
-#[test]
-fn only_the_pane_under_the_pointer_scrolls() {
-    let mut data = snapshot();
-    for session in &mut data.sessions {
-        let story = &session.story;
-        let lines = (1..=200).map(|n| format!("{story} line {n}\n"));
-        session.output = lines.collect();
-    }
-    let mut ui = open(":agents", data);
-    ui.size = (160, 45);
-    let [left, right] = ["PAY-151 line 200", "PAY-148 line 200"].map(|x| ui.place_of(x));
-
-    ui.mouse(ScrollUp, right);
-
-    assert!(ui.shows("PAY-151 line 200"), "{}", ui.text());
-    assert!(!ui.shows("PAY-148 line 198"), "{}", ui.text());
-    assert!(ui.shows("PAY-148 line 197"), "{}", ui.text());
-    assert!(ui.shows("1 of "), "{}", ui.text());
-    // Back at the end, it follows the output again.
-    ui.mouse(ScrollDown, right);
-    assert_eq!(ui.place_of("PAY-148 line 200"), right);
-    assert_eq!(ui.place_of("PAY-151 line 200"), left);
-}
-
 #[test]
 fn a_column_of_the_board_scrolls_by_a_card() {
     let mut data = snapshot();

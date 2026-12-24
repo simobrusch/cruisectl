@@ -22,7 +22,7 @@ use crate::domain::{
 use crate::terminal::{Changes, Colors, Page, Size};
 
 /// Grows whenever another message changes shape, which a stored sample checks.
-pub const PROTOCOL: u32 = 10;
+pub const PROTOCOL: u32 = 11;
 
 /// What became of an action, in words for the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,7 +123,7 @@ pub enum ToEngine {
     Close {
         session: Uuid,
     },
-    /// Only for a session that this client has open, like the next two.
+    /// Only for a session that this client has open, like the next three.
     Input {
         session: Uuid,
         input: Input,
@@ -132,12 +132,18 @@ pub enum ToEngine {
         session: Uuid,
         size: Size,
     },
-    /// Asks for lines above the screen. The last one is `from` lines above it.
-    /// Of several questions about a session, only the last is sure of an answer.
+    /// Asks for the lines above the one with this number, as counted in
+    /// [`View::first`](crate::terminal::View::first). Of several questions about a
+    /// session, only the last is sure of an answer.
     History {
         session: Uuid,
-        from: usize,
+        before: u64,
         count: usize,
+    },
+    /// Forgets what the program wants to get from the user, such as the mouse. For
+    /// a terminal that a program left in a mess.
+    ResetTerminal {
+        session: Uuid,
     },
     /// The colors of the client's terminal, for programs that ask.
     Colors(Colors),
@@ -178,9 +184,8 @@ pub enum ToUi {
     },
     History {
         session: Uuid,
-        from: usize,
-        /// How many lines were above the screen. They move up as new ones come.
-        lines: usize,
+        /// As in the question.
+        before: u64,
         page: Page,
     },
     /// No more views come. A snapshot has the reason, maybe a moment later.
@@ -192,11 +197,11 @@ pub enum ToUi {
         session: Uuid,
         why: String,
     },
-    /// Nothing was pasted: the user has to see this text first. If they agree, the
-    /// client sends the paste again.
+    /// The paste with this number didn't happen: the user has to see its text first.
+    /// If they agree, the client sends it again.
     AskPaste {
         session: Uuid,
-        shown: String,
+        number: u64,
     },
     Signal {
         session: Uuid,

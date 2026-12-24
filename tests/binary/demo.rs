@@ -1,6 +1,5 @@
 //! The demo, from the first start to the last key.
 
-use std::sync::mpsc::channel;
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -8,6 +7,7 @@ use cruisectl::domain::{Action, StatusId, StoryKey};
 use cruisectl::paths::Profile;
 use cruisectl::protocol::ToEngine;
 use cruisectl::ui::app::Effect;
+use cruisectl::ui::inbox::channel;
 use cruisectl::ui::link::Link;
 use rustix::process::Signal;
 

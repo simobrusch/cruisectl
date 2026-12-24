@@ -335,10 +335,14 @@ impl Ui {
     }
 
     pub fn buffer(&self) -> Buffer {
+        self.buffer_at(now())
+    }
+
+    pub fn buffer_at(&self, now: Timestamp) -> Buffer {
         let (width, height) = self.size;
         let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("test terminal");
         let frame = terminal
-            .draw(|frame| self.app.draw(frame, now()))
+            .draw(|frame| self.app.draw(frame, now))
             .expect("drawing never fails");
         frame.buffer.clone()
     }

@@ -1,5 +1,5 @@
 {
-  "protocol": 10,
+  "protocol": 11,
   "to_engine": [
     [
       {
@@ -975,6 +975,11 @@
         }
       },
       {
+        "ResetTerminal": {
+          "session": "00000000-0000-0000-0000-000000000002"
+        }
+      },
+      {
         "Resize": {
           "session": "00000000-0000-0000-0000-000000000002",
           "size": {
@@ -985,8 +990,8 @@
       },
       {
         "History": {
+          "before": 9,
           "count": 200,
-          "from": 0,
           "session": "00000000-0000-0000-0000-000000000002"
         }
       },
@@ -1027,6 +1032,7 @@
           "input": {
             "Paste": {
               "confirmed": true,
+              "number": 3,
               "text": "make"
             }
           },
@@ -5226,6 +5232,7 @@
               "shape": "Block",
               "visible": true
             },
+            "first": 1,
             "links": [
               [
                 0,
@@ -5289,9 +5296,9 @@
       },
       {
         "History": {
-          "from": 0,
-          "lines": 1,
+          "before": 1,
           "page": {
+            "first": 0,
             "links": [],
             "more": false,
             "rows": [
@@ -5323,8 +5330,8 @@
       },
       {
         "AskPaste": {
-          "session": "00000000-0000-0000-0000-000000000002",
-          "shown": "a\nb"
+          "number": 3,
+          "session": "00000000-0000-0000-0000-000000000002"
         }
       },
       {

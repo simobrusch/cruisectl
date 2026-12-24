@@ -212,9 +212,10 @@ async fn an_unknown_session_gets_an_answer_and_the_connection_stays() {
             size: SIZE,
         },
         ToEngine::StopSession { session },
+        ToEngine::ResetTerminal { session },
         ToEngine::History {
             session,
-            from: 0,
+            before: 0,
             count: 1,
         },
         ToEngine::Input {
@@ -252,7 +253,7 @@ async fn an_unknown_session_gets_an_answer_and_the_connection_stays() {
         }
         answers += 1;
     }
-    assert_eq!(answers, 7);
+    assert_eq!(answers, 8);
 }
 
 #[tokio::test]

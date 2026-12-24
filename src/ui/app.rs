@@ -7,6 +7,7 @@ mod account;
 mod address;
 mod before;
 mod choices;
+mod commands;
 mod count;
 mod dialogs;
 mod engine;
@@ -18,6 +19,12 @@ mod menu;
 mod messages;
 mod mouse;
 mod new_story;
+mod pane_frame;
+mod pane_input;
+mod pane_news;
+mod pane_questions;
+mod panes;
+mod pasted;
 mod pauses;
 mod questions;
 mod reading;
@@ -28,6 +35,7 @@ mod way;
 
 pub(super) use choices::list::List;
 pub(super) use hints::{Hint, place};
+pub use panes::Outer;
 pub(super) use questions::{AROUND, draw_box};
 
 use std::cell::{Cell, RefCell};
@@ -54,6 +62,7 @@ use dialogs::{Dialog, Sent};
 use engine::Engine;
 use messages::Messages;
 use mouse::Click;
+use panes::Panes;
 use subject::Seen;
 
 /// What the caller of [`App`] has to do.
@@ -72,6 +81,8 @@ pub enum Effect {
     /// Let the user change this text in an editor of their own, and tell
     /// [`App::on_edited`] what became of it.
     Edit(Box<EditedText>),
+    /// Put this into the clipboard. The user wants it or has agreed.
+    Copy(String),
 }
 
 impl Effect {
@@ -102,6 +113,7 @@ enum Note {
 pub struct Scene {
     page: usize,
     detail: Option<(ItemRef, Tab)>,
+    has_pane: bool,
     has_help: bool,
     redraws: usize,
 }
@@ -124,6 +136,8 @@ pub struct App {
     open: usize,
     /// Lies on top of the open screen, which stays as it is.
     detail: Option<Detail>,
+    /// Terminals, of which one can lie on top of the open screen as well.
+    panes: Panes,
     /// The stories whose links led to the open one, oldest first.
     way: Vec<Detail>,
     /// Whether the detail view closed by itself and nobody has seen it yet.
@@ -200,6 +214,7 @@ impl App {
             pages,
             open: 0,
             detail: None,
+            panes: Panes::default(),
             way: Vec::new(),
             fell_back: Cell::new(false),
             snapshot: None,
@@ -277,6 +292,7 @@ impl App {
         Scene {
             page: self.open,
             detail: self.detail.as_ref().map(Detail::scene),
+            has_pane: self.panes.open.is_some(),
             has_help: self.help.is_some(),
             redraws: self.redraws,
         }
@@ -311,6 +327,7 @@ impl App {
                 self.leave_missing_item();
                 self.follow_unsaved();
                 self.tell_elsewhere();
+                self.leave_missing_pane();
             }
             ToUi::Synced(ages) => {
                 if let Some(snapshot) = &mut self.snapshot {
@@ -331,14 +348,7 @@ impl App {
             ToUi::Details { ask, key, answer } => self.on_details(ask, &key, answer),
             ToUi::Look { ask, answer, .. } => self.on_look(ask, answer),
             ToUi::Bye => self.on_disconnect(),
-            // Nothing asks for these yet.
-            ToUi::Started { .. }
-            | ToUi::View { .. }
-            | ToUi::History { .. }
-            | ToUi::SessionEnded { .. }
-            | ToUi::Refused { .. }
-            | ToUi::AskPaste { .. }
-            | ToUi::Signal { .. } => {}
+            message => self.on_session(message),
         }
     }
 

@@ -16,6 +16,7 @@ use crate::domain::samples::key;
 use crate::domain::{Snapshot, fixtures};
 use crate::protocol::PROTOCOL;
 use crate::ui::app::App;
+use crate::ui::inbox::{Receiver, channel};
 use crate::ui::keymap::KeyMap;
 use crate::ui::terminal::handle;
 
@@ -35,10 +36,10 @@ fn opener(folder: &TempDir, status: u8) -> PathBuf {
 }
 
 /// The app with a story open, and a link that opens pages with this program.
-fn open_story(program: PathBuf) -> (App, Link, Receiver<Input>) {
+fn open_story(program: PathBuf) -> (App, Link, Receiver) {
     let (sender, inputs) = channel();
     let (orders, _) = unbounded_channel();
-    let (_, ended) = channel();
+    let (_, ended) = mpsc::channel();
     let link = Link {
         orders,
         inputs: sender,
@@ -111,6 +112,6 @@ fn an_opener_that_works_is_nothing_to_talk_about() {
 
     let limit = Duration::from_secs(10);
     let end = inputs.recv_timeout(limit).expect_err("nothing to say");
-    assert_eq!(end, std::sync::mpsc::RecvTimeoutError::Disconnected);
+    assert_eq!(end, mpsc::RecvTimeoutError::Disconnected);
     assert!(folder.path().join("seen").exists());
 }

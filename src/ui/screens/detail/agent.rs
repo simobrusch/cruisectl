@@ -10,7 +10,7 @@ use super::words::{age, session_mark};
 use crate::domain::{How, Session, SessionState, Wants};
 use crate::ui::text::clean;
 
-pub const NOTE: &str = "Recorded output. Live terminals come later.";
+const NOTE: &str = "Recorded output. Live terminals are in :agents.";
 
 /// Every session, the newest last. Its state is shown above the text.
 pub fn draw(doc: &mut Doc, sessions: &[&Session], context: &Context) {

@@ -1,9 +1,12 @@
 //! What a frame was about, to notice when that is something else.
 
+use uuid::Uuid;
+
 use super::App;
 use crate::domain::{Action, ItemRef, PrId, StoryKey};
 use crate::ui::Cmd;
 use crate::ui::hits::{Plan, RowId, Target};
+use crate::ui::pane::Pane;
 use crate::ui::screens::detail::{Detail, Tab};
 use crate::ui::text::clean;
 use crate::ui::unsaved::is_unsaved;
@@ -15,6 +18,10 @@ pub(super) struct Subject {
     /// The row with the cursor in the detail view.
     row: Option<RowId>,
     has_help: bool,
+    /// The open terminal.
+    pane: Option<Uuid>,
+    /// The session of the open terminal, or the one in the list, and its name.
+    session: Option<(Uuid, String)>,
     /// The item under the cursor.
     current: Option<ItemRef>,
     /// What some actions are for instead.
@@ -35,6 +42,7 @@ impl Subject {
         match (&self.detail, &self.selected[..]) {
             _ if self.has_help => None,
             (None, [story]) if is_unsaved(story) => Some("This new story".into()),
+            _ if self.session.is_some() => self.session.as_ref().map(|(_, name)| name.clone()),
             (None, [story]) => Some(clean(&story.0)),
             (None, stories @ [_, _, ..]) => Some(format!("{} selected stories", stories.len())),
             (detail, _) => match detail
@@ -84,7 +92,8 @@ impl Subject {
 
     /// Whether the same screen is open, with the same item on top of it.
     pub fn is_same_place(&self, now: &Self) -> bool {
-        (self.page, self.has_help, &self.detail) == (now.page, now.has_help, &now.detail)
+        let of = |x: &Self| (x.page, x.has_help, x.pane);
+        of(self) == of(now) && self.detail == now.detail
     }
 
     /// Whether the cursor is on something that is not selected.
@@ -110,11 +119,14 @@ impl App {
         let page = self.pages.get(self.open).filter(|_| self.detail.is_none());
         let both = page.zip(self.snapshot.as_ref());
         let detail = self.detail.as_ref().zip(self.snapshot.as_ref());
+        let session = self.current_session();
         Subject {
             page: self.open,
             detail: self.detail.as_ref().map(Detail::place),
             row: detail.and_then(|(detail, s)| detail.row(s)),
             has_help: self.help.is_some(),
+            pane: self.panes.open.as_ref().and_then(Pane::session),
+            session: session.and_then(|id| Some((id, self.session_name(id)?.0))),
             current: both.and_then(|(page, s)| page.screen.current(s)),
             selected: both.map_or(Vec::new(), |(page, s)| page.screen.selected(s)),
         }

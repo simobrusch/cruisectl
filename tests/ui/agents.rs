@@ -1,11 +1,14 @@
-//! The sessions of the coding agents side by side.
+//! The list of what runs in terminals.
+
+use std::path::PathBuf;
 
 use cruisectl::domain::*;
+use cruisectl::protocol::ToEngine;
+use cruisectl::ui::app::Effect;
+use uuid::Uuid;
 
 use super::detail_support::*;
 use super::support::*;
-
-const NOTE: &str = "Recorded output. Live terminals come later.";
 
 fn agents(snapshot: Snapshot, size: (u16, u16)) -> Ui {
     let mut ui = Ui::showing(snapshot);
@@ -14,115 +17,113 @@ fn agents(snapshot: Snapshot, size: (u16, u16)) -> Ui {
     ui
 }
 
-#[test]
-fn a_wide_window_shows_sessions_side_by_side() {
-    let ui = agents(snapshot(), (100, 30));
-    let heads = &body(&ui)[0];
-
-    assert!(heads.contains("PAY-151  Add rate limit"), "{heads}");
-    assert!(heads.contains("PAY-148  Fix date parsing"), "{heads}");
-    assert!(body(&ui)[1].contains("claude   ● working   12m"));
-    assert!(body(&ui)[1].contains("copilot   ● working   4m"));
-    assert!(ui.shows("pub struct RateLimit {"));
-    assert!(ui.shows("The test crosses the change to summer time."));
-    assert!(ui.shows(NOTE));
-    assert!(ui.shows("1 of 3"), "{}", ui.text());
-
-    assert!(agents(snapshot(), (160, 45)).shows("PAY-142  Retry failed webhooks"));
-}
-
-#[test]
-fn a_narrow_window_shows_one_session() {
-    let mut ui = agents(snapshot(), (99, 30));
-    assert!(ui.shows("PAY-151"));
-    assert!(!ui.shows("PAY-148"), "{}", ui.text());
-    assert!(ui.shows(NOTE));
-
-    ui.ctrl('w');
-    ui.keys("l");
-    assert!(ui.shows("PAY-148") && !ui.shows("PAY-151"));
-    assert!(ui.shows("2 of 3"));
-    ui.ctrl('w');
-    ui.keys("h");
-    assert!(ui.shows("PAY-151"));
-    ui.ctrl('w');
-    ui.keys("h");
-    assert!(ui.shows("PAY-151"));
-}
-
-#[test]
-fn the_panes_follow_the_chosen_session() {
-    let mut ui = agents(snapshot(), (100, 30));
-    for _ in 0..4 {
-        ui.ctrl('w');
-        ui.keys("l");
+fn shell(id: u128, folder: &str, state: SessionState) -> Shell {
+    Shell {
+        id: Uuid::from_u128(id),
+        folder: PathBuf::from(folder),
+        state,
+        since: now(),
+        notes: Vec::new(),
     }
-
-    assert!(ui.shows("PAY-148") && ui.shows("PAY-142"), "{}", ui.text());
-    assert!(!ui.shows("PAY-151"));
-    assert!(ui.shows("3 of 3"));
 }
 
-#[test]
-fn only_the_chosen_pane_has_a_cursor() {
-    let mut ui = agents(snapshot(), (100, 30));
-    let cursors = |ui: &Ui| ui.text().matches('▌').count();
-    assert_eq!(cursors(&ui), 1);
-    ui.ctrl('w');
-    ui.keys("l");
-
-    assert_eq!(cursors(&ui), 1);
-    let line = body(&ui).into_iter().find(|line| line.contains('▌'));
-    let line = line.expect("a cursor");
-    assert!(line.chars().position(|c| c == '▌') > Some(45), "{line}");
-}
+const QUIET: SessionState = SessionState::Running { quiet_since: None };
 
 #[test]
-fn each_session_keeps_its_position() {
-    let long = with(|s| {
-        for session in &mut s.sessions {
-            session.output = (1..=99).map(|n| format!("row {n}\n")).collect();
-        }
+fn everything_that_runs_is_listed_with_its_state_and_age() {
+    let s = with(|s| {
+        session_in(s, 151).state = SessionState::Waiting(Why::asks("Which one?"));
+        s.shells.push(shell(1, "/work/shop/api", QUIET));
+        s.shells.push(shell(2, "/work/old", SessionState::Finished));
     });
-    let mut ui = agents(long, (80, 24));
-    assert!(ui.shows("row 99"), "{}", ui.text());
-    ui.keys("gg");
-    assert!(ui.shows("row 1") && !ui.shows("row 99"));
+    let ui = agents(s, (100, 30));
+    let text = ui.text();
+    let line = |part: &str| {
+        let found = text.lines().find(|line| line.contains(part));
+        found
+            .unwrap_or_else(|| panic!("no {part} in\n{text}"))
+            .to_string()
+    };
 
-    ui.ctrl('w');
-    ui.keys("l");
-    assert!(ui.shows("row 99"));
-    ui.ctrl('w');
-    ui.keys("h");
-    assert!(!ui.shows("row 99"), "{}", ui.text());
+    assert!(line("PAY-151").contains("claude"), "{text}");
+    assert!(line("PAY-151").contains("asks you"), "{text}");
+    assert!(line("PAY-151").ends_with("12m"), "{text}");
+    assert!(line("/work/shop/api").contains("shell"), "{text}");
+    assert!(line("/work/shop/api").contains("running"), "{text}");
+    let place = |part: &str| text.find(part).unwrap_or_else(|| panic!("no {part}"));
+    assert!(place("Needs you") < place("PAY-151"));
+    assert!(place("PAY-151") < place("Running"));
+    assert!(place("Ended") < place("/work/old"));
+    // What the one under the cursor wants.
+    assert!(text.contains("Which one?"), "{text}");
+}
+
+#[test]
+fn a_note_of_the_engine_is_shown() {
+    let note = "Too many files to watch, so \"stalled\" can be wrong.";
+    let s = with(|s| {
+        s.sessions.clear();
+        let mut shell = shell(1, "/work/api", QUIET);
+        shell.notes.push(note.into());
+        s.shells.push(shell);
+    });
+    assert!(agents(s, (80, 24)).shows(note));
 }
 
 #[test]
 fn the_choice_stays_with_its_session() {
     let mut ui = agents(snapshot(), (80, 24));
-    ui.ctrl('w');
-    ui.keys("l");
+    ui.keys("j");
+    let chosen = |ui: &mut Ui| {
+        let effects = ui.keys("x");
+        assert_eq!(effects, [], "it asks first");
+        let text = ui.text();
+        ui.key(ESC);
+        let line = text.lines().find(|line| line.contains("Stop "));
+        line.map(str::to_string)
+    };
+    let before = chosen(&mut ui);
+    assert!(before.is_some(), "{}", ui.text());
     show(&mut ui, with(|s| s.sessions.reverse()));
-    assert!(ui.shows("PAY-148"), "{}", ui.text());
-
-    show(
-        &mut ui,
-        with(|s| s.sessions.retain(|s| s.story.0 != "PAY-148")),
-    );
-    assert!(ui.shows("PAY-142"), "{}", ui.text());
+    assert_eq!(chosen(&mut ui), before);
 }
 
 #[test]
-fn enter_opens_the_story_of_the_session() {
-    let mut ui = agents(snapshot(), (80, 24));
-    ui.key(ENTER);
+fn stopping_asks_first_and_names_what_ends() {
+    let s = with(|s| {
+        s.sessions.clear();
+        s.shells.push(shell(1, "/work/api", QUIET));
+    });
+    let mut ui = agents(s, (80, 24));
+    assert_eq!(ui.keys("x"), []);
+    assert!(ui.shows("Stop shell in api?"), "{}", ui.text());
 
+    let stop = ToEngine::StopSession {
+        session: Uuid::from_u128(1),
+    };
+    assert_eq!(ui.keys("y"), [Effect::Send(stop)]);
+}
+
+#[test]
+fn what_has_ended_cannot_be_stopped() {
+    let s = with(|s| {
+        s.sessions.clear();
+        s.shells.push(shell(1, "/work/api", SessionState::Finished));
+    });
+    let mut ui = agents(s, (80, 24));
+    assert!(!hints(&ui).contains("Stop"), "{}", hints(&ui));
+    ui.keys("x");
+    assert!(ui.shows("This has ended already."), "{}", ui.text());
+}
+
+#[test]
+fn the_story_of_a_session_opens_with_a_key_of_its_own() {
+    let mut ui = agents(snapshot(), (80, 24));
+    ui.keys("gs");
     assert!(ui.shows("1 Overview"), "{}", ui.text());
     assert!(ui.shows("PAY-151  Add rate limit"));
-    let before = ui.text();
     ui.key(ESC);
-    assert_ne!(ui.text(), before);
-    assert!(ui.shows("1 of 3"));
+    assert!(ui.shows("Needs you"), "{}", ui.text());
 }
 
 #[test]
@@ -133,10 +134,9 @@ fn a_session_without_its_story_opens_the_pull_request() {
     });
     let mut ui = agents(s, (80, 24));
     assert!(ui.shows("PAY-142"), "{}", ui.text());
-    ui.key(ENTER);
+    ui.keys("gs");
 
     assert!(ui.shows("#88  Retry failed webhooks"), "{}", ui.text());
-    assert!(ui.shows("1 Overview   3 Agent   4 Changes"));
 }
 
 #[test]
@@ -148,15 +148,15 @@ fn the_filter_leaves_matching_sessions() {
     assert!(ui.shows("Filter: copil"));
 
     ui.keys("/nobody");
-    assert!(ui.shows("Nothing matches."), "{}", ui.text());
+    assert!(ui.shows("Nothing matches \"nobody\"."), "{}", ui.text());
     ui.key(ESC);
     assert!(ui.shows("PAY-151"));
 }
 
 #[test]
-fn without_sessions_it_says_so() {
+fn without_sessions_it_says_how_to_open_a_shell() {
     let mut ui = agents(quiet_snapshot(), (80, 24));
-    assert!(ui.shows("No agent is working yet."), "{}", ui.text());
+    assert!(ui.shows("Type :shell to open a shell."), "{}", ui.text());
     let before = body(&ui);
     ui.keys("jG");
     ui.key(ENTER);
@@ -164,72 +164,24 @@ fn without_sessions_it_says_so() {
     assert_eq!(body(&ui), before);
 }
 
+/// The user is on the right screen already.
 #[test]
-fn a_question_is_shown_with_the_output() {
-    let s = with(|s| session_in(s, 151).state = SessionState::Waiting(Why::asks("Which one?")));
-    let ui = agents(s, (80, 24));
-
-    assert!(ui.shows("? asks you"), "{}", ui.text());
-    assert!(ui.shows("Which one?"), "{}", ui.text());
+fn an_empty_list_says_that_there_is_nothing_to_stop() {
+    let mut ui = agents(quiet_snapshot(), (80, 24));
+    ui.keys("x");
+    assert_eq!(ui.bottom(), " There is nothing to stop.");
+    ui.keys("gs");
+    assert_eq!(ui.bottom(), " There is no story to open.");
 }
 
 #[test]
-fn the_top_lists_only_keys_that_work() {
-    let ui = agents(snapshot(), (120, 24));
-
-    assert!(!hints(&ui).contains("Take over"), "{}", hints(&ui));
-    assert!(hints(&ui).contains("Enter Open"), "{}", hints(&ui));
-}
-
-#[test]
-fn the_output_is_cleaned_and_kept_as_recorded() {
+fn a_name_of_the_outside_cannot_reach_the_terminal() {
     let s = with(|s| {
-        session_in(s, 151).output = "**bold** <b>\n    \u{1b}[31mred\u{1b}[0m\n".into();
+        s.sessions.clear();
+        s.shells.push(shell(1, "/work/\u{1b}[31mred", QUIET));
     });
     let ui = agents(s, (80, 24));
-
-    assert!(ui.shows("**bold** <b>"), "{}", ui.text());
-    assert!(ui.shows("    [31mred[0m"), "{}", ui.text());
-}
-
-#[test]
-fn the_top_lists_the_filter_and_how_to_clear_it() {
-    let mut ui = agents(snapshot(), (160, 45));
-    assert!(hints(&ui).contains("/ Filter"), "{}", hints(&ui));
-    assert!(!hints(&ui).contains("Esc"), "{}", hints(&ui));
-
-    ui.keys("/zzz");
-    ui.key(ENTER);
-    assert!(hints(&ui).contains("Esc Back   / Filter"), "{}", hints(&ui));
-}
-
-#[test]
-fn a_small_window_always_offers_to_open_the_story() {
-    let mut ui = agents(snapshot(), (80, 24));
-    let shown = |ui: &Ui, keys: &str| assert!(hints(ui).starts_with(keys), "{}", hints(ui));
-    ui.ctrl('w');
-    ui.keys("h");
-    shown(&ui, " / Filter   Enter Open   Ctrl+w l Right pane   :");
-    ui.ctrl('w');
-    ui.keys("l");
-    shown(&ui, " / Filter   Enter Open   …");
-    ui.ctrl('w');
-    ui.keys("l");
-    shown(&ui, " / Filter   Enter Open   Ctrl+w h Left pane   :");
-    ui.keys("/PAY");
-    ui.key(ENTER);
-    shown(&ui, " Esc Back   / Filter   Enter Open   …");
-}
-
-#[test]
-fn without_a_match_there_is_no_pane_to_go_to() {
-    let mut ui = agents(snapshot(), (80, 24));
-    ui.keys("/zzz");
-    ui.key(ENTER);
-    for key in ["h", "l"] {
-        ui.keys(key);
-        assert_eq!(ui.bottom(), " There is no pane there.", "{key}");
-    }
+    assert!(ui.shows("/work/") && !ui.shows("\u{1b}"), "{}", ui.text());
 }
 
 fn account(site: &str, email: &str) -> JiraAccount {
@@ -252,7 +204,7 @@ fn a_session_of_another_site_is_listed_with_it_and_belongs_to_no_story() {
     let mut ui = agents(s.clone(), (100, 30));
     assert!(ui.shows("PAY-151 at other.example"), "{}", ui.text());
     assert!(!ui.shows("Add rate limit"), "{}", ui.text());
-    ui.key(ENTER);
+    ui.keys("gs");
     assert!(!ui.shows("1 Overview"), "{}", ui.text());
 
     let text = "No agent has worked on this story yet.";
@@ -282,6 +234,6 @@ fn a_session_of_another_login_says_whose_it_is_and_belongs_to_its_story() {
         "{}",
         ui.text()
     );
-    ui.key(ENTER);
+    ui.keys("gs");
     assert!(ui.shows("1 Overview"), "{}", ui.text());
 }

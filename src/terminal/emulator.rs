@@ -4,6 +4,7 @@
 //! text scrolls meanwhile. We read the lines of the history directly.
 
 mod budget;
+mod lines;
 
 use std::ops::Range;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -24,13 +25,12 @@ use super::cells::read_row;
 use super::effects::Effects;
 use super::links::{Addresses, Links};
 use super::rows::Row;
-use super::view::{Cursor, CursorShape, Modes, MouseEvents, MouseFormat, Page};
+use super::view::{Cursor, CursorShape, Modes, MouseEvents, MouseFormat};
+use lines::Count;
 
 /// Runs in a view. Even with a look of its own for each cell this is enough for
 /// 400x100. The rows below lose their colors and links, never their text.
 const MAX_RUNS: usize = 40_000;
-/// For the rows of one page, as JSON.
-const MAX_PAGE: usize = 3 * 1024 * 1024;
 
 /// Per cell. The longest real ones are the flags of England, Scotland and Wales.
 const MAX_ACCENTS: usize = 6;
@@ -49,6 +49,7 @@ pub(super) struct Emulator {
     budget: usize,
     /// How many more it can have since it was counted.
     grown: usize,
+    count: Count,
     /// The most cells that a single step had to change.
     #[cfg(test)]
     pub(super) heaviest: usize,
@@ -107,6 +108,7 @@ impl Emulator {
             scrollback,
             budget,
             grown: 0,
+            count: Count::default(),
             #[cfg(test)]
             heaviest: 0,
             #[cfg(test)]
@@ -251,16 +253,6 @@ impl Emulator {
         self.links.forget_all();
     }
 
-    pub(super) fn resize(&mut self, size: Size) {
-        // The rows get longer first, so there have to be fewer already.
-        let limit = max_lines(size, self.scrollback, self.budget);
-        self.term.set_options(config(limit.min(self.max_lines())));
-        self.term.resize(Cells(size));
-        self.term.set_options(config(limit));
-        self.grown = self.budget;
-        self.trim_history();
-    }
-
     /// Everything that changes what a program gets from the user.
     pub(super) fn reset_input(&mut self) {
         let modes = b"\x1b[?1;9;1000;1002;1003;1004;1005;1006;1015;2004l\x1b[?1007h\x1b[20l\x1b>";
@@ -310,29 +302,6 @@ impl Emulator {
 
     pub(super) fn history_len(&self) -> usize {
         self.term.history_size()
-    }
-
-    pub(super) fn history(&self, from: usize, count: usize) -> Page {
-        let end = from.saturating_add(count).min(self.history_len());
-        let mut rows = Vec::new();
-        let mut size = 0;
-        for line in from..end {
-            let number = i32::try_from(line).unwrap_or(i32::MAX);
-            let Some(row) = self.row(-1 - number, 0..self.term.columns()) else {
-                break;
-            };
-            size += row.size();
-            if size > MAX_PAGE && !rows.is_empty() {
-                break;
-            }
-            rows.push(row);
-        }
-        rows.reverse();
-        Page {
-            more: from.saturating_add(rows.len()) < self.history_len(),
-            links: self.links.of(&rows),
-            rows,
-        }
     }
 
     /// Lines above the screen have negative numbers.

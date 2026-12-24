@@ -38,7 +38,7 @@ impl App {
             .as_ref()
             .filter(|before| before.drawn_at <= now && before.seen.snapshots == self.snapshots);
         // A dialog that just came can look like the one before it.
-        let dialog = self.dialogs.front();
+        let dialog = self.dialog();
         dialog.is_none_or(|dialog| dialog.takes_answers(now))
             && before.is_some_and(|before| is_second || self.shows_the_same(before, place))
     }

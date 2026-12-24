@@ -411,3 +411,12 @@ fn the_mouse_can_be_turned_off() {
         [(2, "\"mouse\" must be true or false.".to_string())]
     );
 }
+
+/// A wrong one is explained later, and doesn't keep the program from starting.
+#[test]
+fn the_way_out_of_terminals_is_taken_as_written() {
+    let way_out = |text: &str| parse(text).expect("valid").leave_terminal;
+    assert_eq!(way_out(""), None);
+    assert_eq!(way_out("leave_terminal = \"f12\"").as_deref(), Some("f12"));
+    assert_eq!(way_out("leave_terminal = 12").as_deref(), Some("12"));
+}

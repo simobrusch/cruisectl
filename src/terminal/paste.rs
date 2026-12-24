@@ -16,11 +16,7 @@ pub enum Paste {
     /// The user has to agree first. Without marks, the program takes each line
     /// break for Enter, and a shell would run the lines at once. Or the text
     /// holds signs that nobody can see.
-    AskFirst {
-        bytes: Vec<u8>,
-        /// The text with a name such as `<U+202E>` for each hidden sign.
-        shown: String,
-    },
+    AskFirst(Vec<u8>),
     TooLong,
 }
 
@@ -30,9 +26,7 @@ pub fn encode_paste(text: &str, modes: Modes) -> Paste {
     if text.len() > MAX_PASTE {
         return Paste::TooLong;
     }
-    let keep = |c: &char| !c.is_control() || matches!(c, '\t' | '\r');
-    let text = text.replace("\r\n", "\r").replace('\n', "\r");
-    let text: String = text.chars().filter(keep).collect();
+    let text = without_controls(text);
     let shown = show_hidden(&text);
     let is_risky = shown != text || (!modes.paste_marks && text.contains('\r'));
     let bytes = if modes.paste_marks && !text.is_empty() {
@@ -41,11 +35,22 @@ pub fn encode_paste(text: &str, modes: Modes) -> Paste {
         text.into_bytes()
     };
     if is_risky {
-        let shown = shown.replace('\r', "\n");
-        Paste::AskFirst { bytes, shown }
+        Paste::AskFirst(bytes)
     } else {
         Paste::Ready(bytes)
     }
+}
+
+/// What the user has to agree to: the text as it would be sent, with a name such
+/// as `<U+202E>` for each hidden sign.
+pub fn shown_paste(text: &str) -> String {
+    show_hidden(&without_controls(text)).replace('\r', "\n")
+}
+
+fn without_controls(text: &str) -> String {
+    let keep = |c: &char| !c.is_control() || matches!(c, '\t' | '\r');
+    let text = text.replace("\r\n", "\r").replace('\n', "\r");
+    text.chars().filter(keep).collect()
 }
 
 #[cfg(test)]

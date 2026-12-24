@@ -50,6 +50,13 @@ impl App {
         if !self.mouse {
             return Vec::new();
         }
+        // Some terminals report every move.
+        if event.kind != MouseEventKind::Moved {
+            self.forget_way_out();
+        }
+        if let Some(effects) = self.on_pane_mouse(event, now) {
+            return effects;
+        }
         let place = Position::new(event.column, event.row);
         // The user had not seen the last frame at that time.
         let is_early =
@@ -124,7 +131,7 @@ impl App {
             }
             self.leave_prompt();
         }
-        if !self.dialogs.is_empty() {
+        if self.dialog().is_some() {
             return self.on_dialog_click(&hit, place, is_double, now);
         }
         if self.is_repeated(&hit.target, now) {
@@ -269,6 +276,7 @@ impl App {
                 Vec::new()
             }
             Target::Unsaved(id, step) => self.on_step(id, step),
+            Target::Folder(folder) => self.start_shell(folder),
             Target::Row(row, link) => self.on_row(&row, link.filter(|_| is_double), is_double),
             _ => Vec::new(),
         }
@@ -336,7 +344,7 @@ impl App {
         };
         let lines = if key == KeyCode::Down { LINES } else { -LINES };
         let is_dialog = pane == Pane::Dialog;
-        if self.prompt.is_none() && !self.dialogs.is_empty() || is_dialog {
+        if self.prompt.is_none() && self.dialog().is_some() || is_dialog {
             let keys = (0..LINES).filter(|_| is_dialog);
             return keys
                 .flat_map(|_| self.on_dialog_key(key.into(), now))

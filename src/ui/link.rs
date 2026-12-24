@@ -7,7 +7,7 @@
 use std::io;
 use std::path::PathBuf;
 use std::pin::pin;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
@@ -18,6 +18,7 @@ use tokio::time::timeout;
 use super::app::Effect;
 use super::browser::Browser;
 use super::client::{Client, ClientError, connect_or_start};
+use super::inbox::Sender;
 use super::terminal::Input;
 use crate::paths::Paths;
 use crate::protocol::{ToEngine, ToUi};
@@ -48,9 +49,9 @@ enum Order {
 /// The way from the UI to the engine.
 pub struct Link {
     orders: UnboundedSender<Order>,
-    inputs: Sender<Input>,
+    inputs: Sender,
     /// Closed once the thread has ended.
-    ended: Receiver<()>,
+    ended: mpsc::Receiver<()>,
     browser: Browser,
 }
 
@@ -60,7 +61,7 @@ impl Link {
     pub fn open(
         paths: &Paths,
         demo: bool,
-        inputs: Sender<Input>,
+        inputs: Sender,
         on_wait: impl FnOnce(),
     ) -> Result<Self, LinkError> {
         let runtime = Builder::new_current_thread().enable_all().build();
@@ -81,9 +82,9 @@ impl Link {
             }
         })?;
         let (orders, to_do) = unbounded_channel();
-        let (end, ended) = channel();
+        let (end, ended) = mpsc::channel();
         thread::spawn(move || {
-            let _end: Sender<()> = end;
+            let _end: mpsc::Sender<()> = end;
             runtime.block_on(worker.run(client, to_do));
         });
         Ok(Self {
@@ -102,7 +103,7 @@ impl Link {
             Effect::RestartEngine => Order::Restart,
             Effect::Browse(address) => return self.browse(address),
             // These are for the terminal.
-            Effect::Quit | Effect::Edit(_) => return,
+            Effect::Quit | Effect::Edit(_) | Effect::Copy(_) => return,
         };
         // The thread only ends early by a panic, which ends the program.
         let _ = self.orders.send(order);
@@ -128,7 +129,7 @@ impl Link {
 struct Worker {
     paths: Paths,
     demo: bool,
-    inputs: Sender<Input>,
+    inputs: Sender,
 }
 
 impl Worker {

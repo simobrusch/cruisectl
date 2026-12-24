@@ -74,6 +74,8 @@ impl Home {
             ("XDG_RUNTIME_DIR", format!("{home}/run")),
             ("HOME", home),
             ("TERM", "xterm-256color".to_string()),
+            // Else the terminal library takes the one of the user.
+            ("SHELL", "/bin/sh".to_string()),
         ];
         env.extend(self.token.clone().map(|t| ("CRUISECTL_JIRA_TOKEN", t)));
         // Where a measurement of the test coverage goes.

@@ -66,7 +66,7 @@ fn a_crash_while_the_screen_is_read_is_caught_too() {
 
     let mut screen = after("text\r\n\n\n\n");
     screen.parts.as_mut().expect("parts").emulator.break_down();
-    assert_eq!(screen.history(0, 1), Page::default());
+    assert_eq!(screen.history(1, 1), Page::default());
     assert_eq!(screen.resize(size(50, 5)), [Effect::Broken]);
 }
 
@@ -117,7 +117,7 @@ fn many_long_links_do_not_pile_up() {
         .collect();
     screen.feed(output.as_bytes());
 
-    let page = screen.history(0, 5_000);
+    let page = above(&mut screen, 5_000);
     let view = screen.view();
     let newest = view.rows.iter().flat_map(|row| &row.runs).next_back();
     let address = newest

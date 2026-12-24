@@ -14,6 +14,8 @@ mod no_network;
 mod restart;
 #[path = "binary/settings.rs"]
 mod settings;
+#[path = "binary/terminals.rs"]
+mod terminals;
 #[path = "binary/ui.rs"]
 mod ui;
 

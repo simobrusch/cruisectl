@@ -37,11 +37,8 @@ fn try_complete(file: &Path, home: Option<&Path>, jira: &JiraConfig) -> Result<(
     let old = Config::parse(&text, home).map_err(|_| "it has a mistake")?;
     // There are several ways to write a table. Only what reads as wanted counts.
     let is_right = |new: &String| {
-        Config::parse(new, home).is_ok_and(|new| {
-            let others =
-                |config: &Config| (config.repos.clone(), config.mouse, config.keys.clone());
-            new.jira.as_ref() == Some(jira) && others(&new) == others(&old)
-        })
+        Config::parse(new, home)
+            .is_ok_and(|new| new.jira.as_ref() == Some(jira) && is_same_besides_jira(&new, &old))
     };
     let new = candidates(&text, jira).into_iter().find(is_right);
     let new = new.ok_or("it was edited in the meantime, or is written in an unusual way")?;
@@ -49,6 +46,15 @@ fn try_complete(file: &Path, home: Option<&Path>, jira: &JiraConfig) -> Result<(
         return Err("it is read-only".into());
     }
     files::replace(&file, &new).map_err(kind)
+}
+
+fn is_same_besides_jira(new: &Config, old: &Config) -> bool {
+    let others = |config: &Config| {
+        let leave = config.leave_terminal.clone();
+        let (repos, keys) = (config.repos.clone(), config.keys.clone());
+        (repos, config.mouse, leave, keys)
+    };
+    others(new) == others(old)
 }
 
 /// The text with the account in different places.

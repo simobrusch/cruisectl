@@ -4,17 +4,11 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use jiff::Timestamp;
 
 use super::dialogs::Dialog;
-use super::{App, Effect, Engine, Note, Unseen};
-use crate::domain::{Action, ItemRef, Snapshot, Unsaved};
-use crate::protocol::ToEngine;
-use crate::ui::command::{self, Cmd, ScreenId};
-use crate::ui::hits::Target;
-use crate::ui::key::{Key, display};
+use super::{App, Effect, Note, Unseen};
+use crate::ui::command::{self, Cmd};
+use crate::ui::key::{Key, as_everywhere, display};
 use crate::ui::keymap::Press;
-use crate::ui::screens::detail::Detail;
-use crate::ui::screens::help::Help;
 use crate::ui::screens::prompt::{Kind, Prompt, Typed};
-use crate::ui::unsaved::behind;
 
 /// Restarts a stopped engine if the action "Run again" has no key.
 const RESTART_KEY: char = 'r';
@@ -25,16 +19,24 @@ impl App {
     /// `now` is when the key was pressed.
     pub fn on_key(&mut self, event: KeyEvent, now: Timestamp) -> Vec<Effect> {
         if event.kind == KeyEventKind::Release {
-            return Vec::new();
+            return self.on_key_up(event);
         }
         self.note = None;
         self.last_click = None;
         if self.too_small.get() {
             self.forget_keys();
-            return self.on_unseen_key(event);
+            self.forget_way_out();
+            return self.on_unseen_key(as_everywhere(event));
         }
         self.unseen = Unseen::default();
         self.messages.drop_seen();
+        if self.is_typing() {
+            return self.type_key(event, now);
+        }
+        if let Some(effects) = self.send_way_out(event, now) {
+            return effects;
+        }
+        let event = as_everywhere(event);
         if self.is_free_ctrl_c(event) {
             self.forget_keys();
             self.note = Some(Note::HowToQuit);
@@ -153,22 +155,28 @@ impl App {
     }
 
     /// Pasted text counts only where text is typed.
-    pub fn on_paste(&mut self, text: &str) {
+    pub fn on_paste(&mut self, text: &str) -> Vec<Effect> {
+        self.forget_way_out();
         if self.too_small.get() {
-            return;
+            return Vec::new();
+        }
+        if self.is_typing() {
+            return self.paste_into_pane(text);
         }
         if let Some(prompt) = &mut self.prompt {
             prompt.insert(text);
             self.on_typed(Typed::Changed);
-            return;
+            return Vec::new();
         }
         match self.dialogs.front_mut() {
             Some(Dialog::Choices(choices)) => choices.on_paste(text),
             Some(Dialog::Story(_)) => {
                 self.on_form(|form| form.on_paste(text));
             }
+            None if self.panes.open.is_some() => self.say_how_to_paste(),
             _ => {}
         }
+        Vec::new()
     }
 
     /// The first keys that run the command, as shown to the user.
@@ -176,35 +184,6 @@ impl App {
         let mut bindings = self.keymap.bindings().iter();
         let binding = bindings.find(|binding| binding.action.cmd == cmd)?;
         binding.keys.first().map(|keys| display(keys))
-    }
-
-    /// Fills in the key of an action that a notice names as `{action}`, because
-    /// screens do not know the keys of the user.
-    fn with_keys(&self, notice: String) -> String {
-        let mut bindings = self.keymap.bindings().iter();
-        let name = |action: &str| format!("{{{action}}}");
-        let Some(binding) = bindings.find(|b| notice.contains(&name(b.action.name))) else {
-            return notice;
-        };
-        let keys = binding.keys.first().map(|keys| display(keys));
-        keys.map_or("This key has no use here.".into(), |keys| {
-            notice.replace(&name(binding.action.name), &keys)
-        })
-    }
-
-    /// What a notice tells the user to use: the action that it names as
-    /// `{action}`, or a command that opens a screen.
-    fn offer_in(&self, notice: &str) -> Option<Target> {
-        let mut bindings = self.keymap.bindings().iter();
-        let action = bindings.find(|b| notice.contains(&format!("{{{}}}", b.action.name)));
-        let mut words = notice.split_whitespace();
-        let screen = words.find_map(|word| {
-            let name = word.strip_prefix(':')?.trim_end_matches('.');
-            let cmd = command::parse(name).ok()?;
-            matches!(cmd, Cmd::Show(_)).then_some(cmd)
-        });
-        let action = action.map(|binding| binding.action.cmd);
-        action.or(screen).map(Target::Cmd)
     }
 
     pub(super) fn restart_key(&self) -> String {
@@ -243,6 +222,9 @@ impl App {
             }
             Some(prompt) => {
                 self.set_filter(prompt.text());
+                if let Some(pane) = &mut self.panes.open {
+                    pane.keep_search();
+                }
                 Vec::new()
             }
             None => Vec::new(),
@@ -269,6 +251,9 @@ impl App {
     }
 
     fn set_filter(&mut self, text: &str) {
+        if let Some(pane) = &mut self.panes.open {
+            return pane.set_search(text);
+        }
         match (&mut self.detail, &self.snapshot) {
             (Some(detail), Some(snapshot)) => detail.set_search(text, snapshot),
             _ => {
@@ -277,127 +262,6 @@ impl App {
                 }
             }
         }
-    }
-
-    pub(super) fn run_typed(&mut self, text: &str) -> Vec<Effect> {
-        if text.trim().is_empty() {
-            return Vec::new();
-        }
-        match command::parse(text) {
-            Ok(Cmd::Help) if self.help.is_some() => Vec::new(),
-            Ok(cmd) => self.run(cmd),
-            Err(problem) => {
-                let help = Target::Typed(":help");
-                self.messages.fail_with(&problem, Some(help));
-                Vec::new()
-            }
-        }
-    }
-
-    pub(super) fn run(&mut self, cmd: Cmd) -> Vec<Effect> {
-        match cmd {
-            Cmd::Rerun if self.can_restart() => return self.on_restart_key(),
-            Cmd::Rerun if self.engine == Engine::Starting => {}
-            Cmd::CommandPrompt => {
-                self.prompt = Some(Prompt::new(Kind::Command, &self.typed_commands));
-            }
-            Cmd::Show(id) => self.show(id),
-            Cmd::Sync => {
-                self.say_when_it_syncs();
-                return self.dispatch(vec![Effect::Send(ToEngine::Sync)]);
-            }
-            Cmd::Redraw => self.redraws += 1,
-            Cmd::NewStory if self.help.is_none() => return self.write_story(),
-            Cmd::Quit => return vec![Effect::Quit],
-            Cmd::Shutdown => return self.shut_down(false),
-            Cmd::NotReady(_) => self.messages.inform(&cmd.notice().unwrap_or_default()),
-            Cmd::Help => {
-                let snapshot = self.snapshot.as_ref();
-                let has_sprints = snapshot.is_none_or(|s| s.board.has_sprints());
-                self.help = match self.help {
-                    Some(_) => None,
-                    None => Some(Help::new(&self.keymap, has_sprints)),
-                }
-            }
-            Cmd::Back if self.help.is_some() => self.help = None,
-            _ => match &mut self.help {
-                Some(help) => help.on_cmd(cmd),
-                None if cmd == Cmd::Filter => {
-                    if let Some(detail) = &mut self.detail {
-                        detail.begin_search();
-                    }
-                    self.prompt = Some(Prompt::new(Kind::Filter, &self.typed_filters));
-                }
-                None => return self.run_on_screen(cmd),
-            },
-        }
-        Vec::new()
-    }
-
-    fn show(&mut self, id: ScreenId) {
-        if let Some(index) = self.pages.iter().position(|page| page.id == id) {
-            self.open = index;
-            self.help = None;
-            self.leave_stories();
-        }
-    }
-
-    fn run_on_screen(&mut self, cmd: Cmd) -> Vec<Effect> {
-        if self.fell_back.get() {
-            return Vec::new();
-        }
-        if cmd == Cmd::Open && self.has_link_at_cursor() {
-            return self.open_links();
-        }
-        let (Some(snapshot), Some(page)) = (&self.snapshot, self.pages.get_mut(self.open)) else {
-            return Vec::new();
-        };
-        if cmd == Cmd::Undo {
-            return self.dispatch(vec![Effect::act(Action::undo())]);
-        }
-        let (effects, notice) = match &mut self.detail {
-            Some(detail) if cmd == Cmd::Back => {
-                if !detail.end_search() {
-                    self.go_back();
-                }
-                return Vec::new();
-            }
-            Some(_) if cmd == Cmd::Browser => return self.open_page(),
-            Some(_) if cmd == Cmd::Reload => {
-                self.read_again();
-                return Vec::new();
-            }
-            Some(detail) => (detail.on_cmd(cmd, snapshot), detail.take_notice()),
-            None => {
-                let item = page.screen.current(snapshot).filter(|_| cmd == Cmd::Open);
-                if let Some(story) = item.as_ref().and_then(|item| unsaved_in(item, snapshot)) {
-                    let story = story.clone();
-                    return self.open_unsaved(&story);
-                }
-                if let Some(item) = item {
-                    match Detail::open(&item, snapshot) {
-                        Ok(detail) => self.detail = Some(detail),
-                        Err(text) => self.messages.inform(&text),
-                    }
-                    return Vec::new();
-                }
-                (page.screen.on_cmd(cmd, snapshot), page.screen.take_notice())
-            }
-        };
-        if let Some(notice) = notice {
-            let offer = self.offer_in(&notice);
-            let text = self.with_keys(notice);
-            self.messages.inform_with(&text, offer);
-        }
-        self.dispatch(effects)
-    }
-}
-
-/// The story behind an item that isn't in Jira yet.
-fn unsaved_in<'a>(item: &ItemRef, s: &'a Snapshot) -> Option<&'a Unsaved> {
-    match item {
-        ItemRef::Story(key) => behind(key, s),
-        _ => None,
     }
 }
 

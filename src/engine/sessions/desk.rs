@@ -38,8 +38,8 @@ struct Places {
 #[derive(Default)]
 pub struct Mail {
     pub refused: Option<String>,
-    /// The text of a paste that the user has to agree to.
-    pub ask_paste: Option<String>,
+    /// The numbers of pastes that the user has to agree to.
+    pub ask_paste: VecDeque<u64>,
     pub view: Option<Arc<View>>,
     pub history: Option<History>,
     pub bell: bool,
@@ -52,8 +52,7 @@ pub struct Mail {
 }
 
 pub struct History {
-    pub from: usize,
-    pub lines: usize,
+    pub before: u64,
     pub page: Page,
 }
 
@@ -171,18 +170,17 @@ impl Mail {
         if let Some(why) = self.refused.take() {
             return Some(Letter::Message(ToUi::Refused { session, why }));
         }
-        if let Some(shown) = self.ask_paste.take() {
-            return Some(Letter::Message(ToUi::AskPaste { session, shown }));
+        if let Some(number) = self.ask_paste.pop_front() {
+            return Some(Letter::Message(ToUi::AskPaste { session, number }));
         }
         if let Some(new) = self.view.take() {
             let old = self.sent.replace(Arc::clone(&new));
             return Some(Letter::View { old, new });
         }
-        if let Some(History { from, lines, page }) = self.history.take() {
+        if let Some(History { before, page }) = self.history.take() {
             return Some(Letter::Message(ToUi::History {
                 session,
-                from,
-                lines,
+                before,
                 page,
             }));
         }

@@ -204,6 +204,13 @@ impl Terminals {
             if is_typed(&input) {
                 entry.viewers.send_if_modified(|x| x.typed(client.id));
             }
+            if let Input::Focus(has_focus) = input {
+                entry.viewers.send_if_modified(|viewers| {
+                    viewers.focus(client.id, has_focus);
+                    // Nothing to do for it now.
+                    false
+                });
+            }
             Ok(entry.commands.clone())
         })?;
         let client = client.id;
@@ -221,16 +228,22 @@ impl Terminals {
         &self,
         session: Uuid,
         client: &Client,
-        from: usize,
+        before: u64,
         count: usize,
     ) -> Result<(), &'static str> {
         let commands = self.with_open(session, client, |entry| Ok(entry.commands.clone()))?;
         let command = Command::History {
             client: client.id,
-            from,
+            before,
             count,
         };
         send(&commands, command).await
+    }
+
+    /// Forgets what the program wants to get from the user.
+    pub async fn reset(&self, session: Uuid, client: &Client) -> Result<(), &'static str> {
+        let commands = self.with_open(session, client, |entry| Ok(entry.commands.clone()))?;
+        send(&commands, Command::Reset).await
     }
 
     /// For all sessions that the client has open.

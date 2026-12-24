@@ -5,6 +5,7 @@
 //! can change between the frame and the click.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use jiff::Timestamp;
@@ -42,6 +43,8 @@ pub enum Target {
     Spot(Spot),
     /// Selects the row, or opens the link with this number in it.
     Row(RowId, Option<usize>),
+    /// Opens a shell in this folder.
+    Folder(PathBuf),
     /// The option of a dialog with this ID.
     Choice(String),
     /// A row of the form for a new story, of whose value `limit` columns are
@@ -116,6 +119,7 @@ pub enum Pane {
     /// The only list of a screen.
     List,
     Column(ColumnId),
+    /// The terminal of this session.
     Session(Uuid),
     /// The text of the detail view.
     Text,

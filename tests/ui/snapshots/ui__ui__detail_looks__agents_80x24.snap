@@ -4,24 +4,14 @@ expression: ui.text()
 ---
   DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
  My work  Board  Backlog  Pipelines  Agents  Log                 synced 20s ago
- / Filter   Enter Open   Ctrl+w l Right pane   : Type a command   ? All keys
+ Enter Open   S New shell   x Stop   …   : Type a command   ? All keys
 ────────────────────────────────────────────────────────────────────────────────
- PAY-151  Add rate limit
- claude   ● working   12m   billing-api
+ Needs you  0
+   Nothing waits for you.
 
- I'll add the limiter as middleware so every
- route gets it.
+ Running  2
+   ●  claude   PAY-151  Add rate limit         billing-api  working   12m
+   ●  copilot  PAY-148  Fix date parsing       billing-api  working    4m
 
- ● Edit  src/http/limit.rs
-   + pub struct RateLimit {
-   +     per_minute: u32,
-   + }
-
- ● Run   cargo test limit
-▌  running 6 tests...
-
-
-
-
-
- Recorded output. Live terminals come later.                             1 of 3
+ Ended  1
+   ✓  claude   PAY-142  Retry failed webhooks  billing-api  finished  35m

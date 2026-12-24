@@ -5,6 +5,7 @@ use cruisectl::ui::Cmd;
 use cruisectl::ui::command;
 use cruisectl::ui::key::display;
 use cruisectl::ui::keymap::KeyMap;
+use cruisectl::ui::pane::way_out::WayOut;
 
 const README: &str = include_str!("../README.md");
 
@@ -69,6 +70,16 @@ fn the_example_for_own_keys_works() {
     for name in config.keys.keys() {
         assert!(actions.contains(&format!("\"{name}\"")), "{name}");
     }
+}
+
+#[test]
+fn the_example_for_the_way_out_works() {
+    let config = Config::parse(&example("### Terminals"), None).expect("valid settings");
+    let way_out = config.leave_terminal.expect("a key");
+    assert_eq!(
+        WayOut::parse(&way_out).map(WayOut::shown),
+        Ok("Ctrl+g".into())
+    );
 }
 
 #[test]

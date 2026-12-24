@@ -156,3 +156,21 @@ fn a_mouse_that_is_off_stays_off() {
     let config = Config::parse(&after, None).expect("valid");
     assert!(!config.mouse, "{after}");
 }
+
+/// Whatever way of writing the account is tried, no other setting may change.
+#[test]
+fn every_other_setting_has_to_stay() {
+    let parse = |text: &str| Config::parse(text, None).expect("valid");
+    let old = parse("leave_terminal = \"f12\"\n");
+    let with_account = completed("leave_terminal = \"f12\"\n");
+    assert!(is_same_besides_jira(&parse(&with_account), &old));
+
+    for other in [
+        "",
+        "leave_terminal = \"f11\"\n",
+        "leave_terminal = \"f12\"\nmouse = false\n",
+        "leave_terminal = \"f12\"\n[keys]\nundo = [\"U\"]\n",
+    ] {
+        assert!(!is_same_besides_jira(&parse(other), &old), "{other:?}");
+    }
+}

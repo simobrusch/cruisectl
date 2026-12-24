@@ -1,5 +1,6 @@
 mod attacks;
 mod limits;
+mod lines;
 mod queries;
 mod random;
 mod recorded;
@@ -31,6 +32,12 @@ fn after(output: impl AsRef<[u8]>) -> Screen {
 
 fn texts(rows: &[Row]) -> Vec<String> {
     rows.iter().map(Row::text).collect()
+}
+
+/// The newest lines above the screen.
+fn above(screen: &mut Screen, count: usize) -> Page {
+    let first = screen.view().first;
+    screen.history(first, count)
 }
 
 fn first_run(output: &str) -> Run {
@@ -268,10 +275,11 @@ fn history_comes_in_pages_from_the_newest() {
 
     assert_eq!(texts(&screen.view().rows), lines[6..]);
     assert_eq!(screen.history_len(), 6);
-    assert_eq!(texts(&screen.history(0, 2).rows), lines[4..6]);
-    assert_eq!(texts(&screen.history(2, 100).rows), lines[..4]);
-    assert_eq!(texts(&screen.history(6, 5).rows), [""; 0]);
-    assert_eq!(texts(&screen.history(usize::MAX, usize::MAX).rows), [""; 0]);
+    assert_eq!(texts(&screen.history(6, 2).rows), lines[4..6]);
+    assert_eq!(texts(&screen.history(4, 100).rows), lines[..4]);
+    assert_eq!(texts(&screen.history(0, 5).rows), [""; 0]);
+    let all = screen.history(u64::MAX, usize::MAX);
+    assert_eq!((all.first, texts(&all.rows)), (0, lines));
 }
 
 #[test]
@@ -288,12 +296,12 @@ fn history_is_limited_and_missing_on_the_alternate_screen() {
 #[test]
 fn a_page_says_whether_there_is_more() {
     let mut screen = after("x\r\n".repeat(13));
-    let more = |screen: &mut Screen, from, count| screen.history(from, count).more;
+    let more = |screen: &mut Screen, before, count| screen.history(before, count).more;
 
     assert_eq!(screen.history_len(), 10);
-    assert!(more(&mut screen, 0, 9) && more(&mut screen, 5, 0));
-    assert!(!more(&mut screen, 0, 10) && !more(&mut screen, 4, usize::MAX));
-    assert!(!more(&mut screen, usize::MAX, 1));
+    assert!(more(&mut screen, 10, 9) && more(&mut screen, 5, 0));
+    assert!(!more(&mut screen, 10, 10) && !more(&mut screen, 4, usize::MAX));
+    assert!(!more(&mut screen, 0, 1));
 }
 
 #[test]
@@ -303,7 +311,7 @@ fn a_new_size_wraps_the_text_again() {
     screen.feed(format!("{first}{second}").as_bytes());
     screen.resize(size(40, 4));
 
-    assert_eq!(texts(&screen.history(0, 1).rows), [first]);
+    assert_eq!(texts(&above(&mut screen, 1).rows), [first]);
     assert_eq!(texts(&screen.view().rows), [&second, "", "", ""]);
 }
 

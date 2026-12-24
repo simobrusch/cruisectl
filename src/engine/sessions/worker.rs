@@ -13,6 +13,7 @@ use uuid::Uuid;
 use super::desk::History;
 use super::pace::{Piece, Turn};
 use super::painter::Painter;
+use super::signals::Signals;
 use super::viewers::Viewers;
 use super::watch::Watch;
 use super::{Told, pty_size};
@@ -33,9 +34,10 @@ pub enum Command {
     },
     History {
         client: Uuid,
-        from: usize,
+        before: u64,
         count: usize,
     },
+    Reset,
     #[cfg(test)]
     Crash,
 }
@@ -52,6 +54,7 @@ pub struct Worker {
     pub told: Arc<watch::Sender<Told>>,
     pub watch: Watch,
     pub painter: Painter,
+    pub signals: Signals,
     pub output: Output,
     /// The emulator crashed.
     pub is_broken: bool,
@@ -173,6 +176,7 @@ impl Worker {
                 break None;
             }
         };
+        self.signals.pass_on_last(self.id, &self.viewers.borrow());
         let view = self.painter.view(&mut self.screen);
         (state_after(ended, self.is_shell), view)
     }
@@ -181,7 +185,12 @@ impl Worker {
     fn timer(&self) -> Option<Instant> {
         let is_seen = !self.viewers.borrow().is_empty();
         let view = self.painter.next_view().filter(|_| is_seen);
-        let times = [view, self.painter.end_of_update(), self.watch.next_check()];
+        let times = [
+            view,
+            self.painter.end_of_update(),
+            self.watch.next_check(),
+            self.signals.next(),
+        ];
         times.into_iter().flatten().min()
     }
 
@@ -191,6 +200,7 @@ impl Worker {
         self.tell();
         let now = Instant::now();
         let viewers = self.viewers.borrow();
+        self.signals.pass_on(self.id, &viewers, now);
         if !viewers.is_empty() && self.painter.next_view().is_some_and(|next| next <= now) {
             let view = self.painter.view(&mut self.screen);
             viewers.tell_all(self.id, |mail| mail.view = Some(Arc::clone(&view)));
@@ -246,25 +256,20 @@ impl Worker {
     fn cause(&mut self, effects: Vec<Effect>) {
         let mut is_broken = false;
         for effect in effects {
-            let viewers = self.viewers.borrow();
             match effect {
                 // A program that doesn't read has to do without.
                 Effect::Answer(answer) => drop(self.running.write(&answer)),
-                Effect::Bell => viewers.tell_all(self.id, |mail| mail.bell = true),
-                Effect::Attention(text) => {
-                    viewers.tell_all(self.id, |mail| mail.attention = Some(text.clone()));
-                }
+                Effect::Bell => self.signals.add(Signal::Bell),
+                Effect::Attention(text) => self.signals.add(Signal::Attention(text)),
                 Effect::Report(report) => self.watch.reported(report),
-                Effect::CopyRequest(text) => {
-                    viewers.tell_leader(self.id, |mail| mail.copy = Some(Signal::Copy(text)));
-                }
-                Effect::CopyTooLong => {
-                    viewers.tell_leader(self.id, |mail| mail.copy = Some(Signal::CopyTooLong));
-                }
+                Effect::CopyRequest(text) => self.signals.add(Signal::Copy(text)),
+                Effect::CopyTooLong => self.signals.add(Signal::CopyTooLong),
                 Effect::Broken => is_broken = true,
             }
         }
         self.is_broken |= is_broken;
+        let viewers = self.viewers.borrow();
+        self.signals.pass_on(self.id, &viewers, Instant::now());
     }
 
     fn tell(&self) {
@@ -275,17 +280,20 @@ impl Worker {
     fn obey(&mut self, command: Command) {
         match command {
             Command::Input { client, input } => self.input(client, input),
+            Command::Reset => {
+                self.screen.reset_input();
+                self.painter.has_changed();
+            }
             #[cfg(test)]
             Command::Crash => panic!("a crash for a test"),
             Command::History {
                 client,
-                from,
+                before,
                 count,
             } => {
                 let history = History {
-                    from,
-                    lines: self.screen.history_len(),
-                    page: self.screen.history(from, count.min(HISTORY_PAGE)),
+                    before,
+                    page: self.screen.history(before, count.min(HISTORY_PAGE)),
                 };
                 let viewers = self.viewers.borrow();
                 viewers.tell(self.id, client, |mail| mail.history = Some(history));
@@ -302,12 +310,18 @@ impl Worker {
             Input::Key(key) => encode_key(key, modes),
             Input::Mouse(mouse) => self.screen.mouse(mouse).unwrap_or_default(),
             Input::Focus(has_focus) => encode_focus(has_focus, modes).unwrap_or_default(),
-            Input::Paste { text, confirmed } => match encode_paste(&text, modes) {
+            Input::Paste {
+                number,
+                text,
+                confirmed,
+            } => match encode_paste(&text, modes) {
                 Paste::Ready(bytes) => bytes,
-                Paste::AskFirst { bytes, .. } if confirmed => bytes,
-                Paste::AskFirst { shown, .. } => {
+                Paste::AskFirst(bytes) if confirmed => bytes,
+                Paste::AskFirst(_) => {
                     let viewers = self.viewers.borrow();
-                    return viewers.tell(self.id, client, |mail| mail.ask_paste = Some(shown));
+                    return viewers.tell(self.id, client, |mail| {
+                        mail.ask_paste.push_back(number);
+                    });
                 }
                 Paste::TooLong => return self.refuse(client, super::TOO_LONG),
             },

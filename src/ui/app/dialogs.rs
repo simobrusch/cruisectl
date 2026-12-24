@@ -4,6 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use jiff::Timestamp;
 use ratatui::Frame;
 use ratatui::layout::Rect;
+use uuid::Uuid;
 
 use super::address::Address;
 use super::choices::{Choices, Reaction};
@@ -104,6 +105,16 @@ impl Dialog {
 
     pub fn is_restart(&self) -> bool {
         matches!(self, Self::Question(question) if matches!(question.yes, Answer::Restart(_)))
+    }
+
+    /// Whether it asks about a text that the user has just pasted.
+    pub fn is_about_paste(&self) -> bool {
+        matches!(self, Self::Question(question) if matches!(question.yes, Answer::Paste(_)))
+    }
+
+    pub fn is_about_copy_of(&self, session: Uuid) -> bool {
+        let is_it = |yes: &Answer| matches!(yes, Answer::Copy(id, _) if *id == session);
+        matches!(self, Self::Question(question) if is_it(&question.yes))
     }
 
     pub fn is_about_story(&self) -> bool {
@@ -250,6 +261,9 @@ impl App {
             let answer = question.yes.clone();
             return self.settle(answer);
         }
+        if let Answer::Copy(session, _) = question.yes {
+            self.panes.may_copy.insert(session, false);
+        }
         if let Some(text) = question.after_no {
             self.messages.inform(text);
         }
@@ -277,6 +291,10 @@ impl App {
             }
             Answer::Restart(_) => self.restart_engine(),
             Answer::Story(yes) => self.on_yes(yes),
+            answer => {
+                self.dialogs.pop_front();
+                self.settle_for_pane(answer)
+            }
         }
     }
 

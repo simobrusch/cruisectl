@@ -100,7 +100,9 @@ impl Screen {
         let mut effects = Effects::default();
         for input in bytes.chunks(MAX_INPUT) {
             self.guarded(|screen, parts| {
+                parts.emulator.mark();
                 screen.take(input, parts, &mut effects);
+                parts.emulator.count();
                 parts.emulator.trim_history();
             });
         }
@@ -148,7 +150,9 @@ impl Screen {
             },
         });
         if waiting.is_some() {
+            parts.emulator.count();
             *kept = Some(parts.shown(*size));
+            parts.emulator.mark();
             parts.steps(waiting, effects);
         }
     }
@@ -228,11 +232,11 @@ impl Screen {
         parts.map_or(0, |parts| parts.emulator.history_len())
     }
 
-    /// Lines above the screen. The last one is `from` lines above the screen,
-    /// so 0 gives the newest ones. There may be fewer than asked for, because
-    /// a page has a limit. Ask again from the first one that is missing.
-    pub fn history(&mut self, from: usize, count: usize) -> Page {
-        let page = self.guarded(|_, parts| parts.emulator.history(from, count));
+    /// The lines above the one with this number, as counted in [`View::first`].
+    /// There may be fewer than asked for, because a page has a limit. Ask again
+    /// from the first one that is there.
+    pub fn history(&mut self, before: u64, count: usize) -> Page {
+        let page = self.guarded(|_, parts| parts.emulator.history(before, count));
         page.unwrap_or_default()
     }
 
@@ -327,6 +331,7 @@ impl Parts {
         let (rows, links) = self.emulator.rows(corner, size);
         let view = View {
             size,
+            first: self.emulator.first() + u64::from(corner.row),
             rows,
             links,
             cursor: self.emulator.cursor(corner),

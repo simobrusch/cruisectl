@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use super::pace::Turn;
 use super::painter::Painter;
+use super::signals::Signals;
 use super::terminals::{Entry, Shared, lock};
 use super::viewers::Viewers;
 use super::watch::Watch;
@@ -108,6 +109,7 @@ pub async fn begin(place: Place, start: Start) -> Result<watch::Receiver<Told>, 
         told: Arc::clone(&told),
         watch: Watch::new(shared.patience, folder),
         painter: Painter::new(),
+        signals: Signals::default(),
         output: Output::new(Turn::new(shared.busy.clone())),
         is_broken: false,
         #[cfg(test)]

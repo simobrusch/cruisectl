@@ -110,7 +110,11 @@ const DEFAULTS: &[(&str, &str, Cmd)] = &[
     ("browser", "o", Cmd::Browser),
     ("reload", "R", Cmd::Reload),
     ("new_story", "w", Cmd::NewStory),
+    ("shell", "S", Cmd::Shell),
     ("undo", "u", Cmd::Undo),
+    ("type", "i", Cmd::Type),
+    ("copy", "y", Cmd::Copy),
+    ("story", "g s", Cmd::Story),
 ];
 
 #[test]
@@ -219,7 +223,10 @@ fn two_actions_on_one_key_names_both() {
 fn a_key_that_starts_another_sequence_is_refused() {
     assert_eq!(
         problems(&[("comment", &["g"])]),
-        [r#""g" (comment) is also the start of "gg" (top)."#]
+        [
+            r#""g" (comment) is also the start of "gg" (top)."#,
+            r#""g" (comment) is also the start of "gs" (story)."#,
+        ]
     );
     assert_eq!(
         problems(&[("comment", &["z"]), ("undo", &["z u"])]),

@@ -15,6 +15,8 @@ pub const HISTORY_PAGE: usize = 200;
 pub enum Input {
     Key(Key),
     Paste {
+        /// Chosen by the client, for the answer.
+        number: u64,
         text: String,
         /// Whether the user has seen the answer [`ToUi::AskPaste`] and agreed.
         ///

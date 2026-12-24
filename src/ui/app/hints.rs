@@ -102,8 +102,11 @@ impl App {
         if let Some(prompt) = &self.prompt {
             return (Vec::new(), self.prompt_hints(prompt.kind));
         }
+        if self.is_typing() {
+            return (Vec::new(), self.typing_hints());
+        }
         // The question shows its own keys.
-        if !self.dialogs.is_empty() {
+        if self.dialog().is_some() {
             return (Vec::new(), Vec::new());
         }
         self.hints_behind()
@@ -119,9 +122,9 @@ impl App {
                 key("Esc", "Cancel", Esc),
             ];
         }
-        let keep = match self.detail {
-            Some(_) => "Keep the search",
-            None => "Keep the filter",
+        let keep = match (&self.detail, &self.panes.open) {
+            (Some(_), _) | (_, Some(_)) => "Keep the search",
+            _ => "Keep the filter",
         };
         let mut hints = vec![key("Enter", keep, Enter), key("Esc", "Clear it", Esc)];
         let page = self.pages.get(self.open).filter(|_| self.detail.is_none());
@@ -144,6 +147,10 @@ impl App {
             (Engine::Stopped | Engine::OtherVersion, _, _) => {
                 let key = self.restart_key();
                 vec![Hint::new(key, "Restart the engine", Target::Restart)]
+            }
+            (Engine::Connected, ..) if self.panes.open.is_some() => {
+                let pane = self.panes.open.iter();
+                pane.flat_map(|pane| self.pane_hints(pane)).collect()
             }
             (Engine::Connected, Some(snapshot), Some(page)) => {
                 let available = match &self.detail {
@@ -170,6 +177,9 @@ impl App {
                 Cmd::Filter => "Filter",
                 Cmd::Browser => "Browser",
                 Cmd::Reload => "Reload",
+                Cmd::Shell => "New shell",
+                Cmd::Stop => "Stop",
+                Cmd::Story => "Story",
                 _ => binding.action.description,
             };
             let keys = display(binding.keys.first()?);

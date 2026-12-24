@@ -53,6 +53,14 @@ mod ui {
     mod skipping;
     mod sub_tasks;
     mod support;
+    mod terminal_keys;
+    mod terminal_looks;
+    mod terminal_messages;
+    mod terminal_questions;
+    mod terminal_sessions;
+    mod terminal_support;
+    mod terminal_way_out;
+    mod terminals;
     mod totals;
     mod trouble;
     mod unsaved;

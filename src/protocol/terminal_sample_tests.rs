@@ -35,6 +35,7 @@ pub fn to_engine() -> Vec<ToEngine> {
         held: Held::default(),
     };
     let paste = Input::Paste {
+        number: 3,
         text: "make".into(),
         confirmed: true,
     };
@@ -56,13 +57,14 @@ pub fn to_engine() -> Vec<ToEngine> {
             size: SIZE,
         },
         ToEngine::Close { session },
+        ToEngine::ResetTerminal { session },
         ToEngine::Resize {
             session,
             size: SIZE,
         },
         ToEngine::History {
             session,
-            from: 0,
+            before: 9,
             count: 200,
         },
         ToEngine::Colors(Colors {
@@ -87,7 +89,7 @@ pub fn to_ui() -> Vec<ToUi> {
     let session = SESSION;
     let mut screen = screen();
     let changes: Changes = screen.view().changes_since(&View::default());
-    let page: Page = screen.history(0, 10);
+    let page: Page = screen.history(1, 10);
     let signals = [
         Signal::Bell,
         Signal::Attention("Done.".into()),
@@ -110,8 +112,7 @@ pub fn to_ui() -> Vec<ToUi> {
         },
         ToUi::History {
             session,
-            from: 0,
-            lines: 1,
+            before: 1,
             page,
         },
         ToUi::SessionEnded { session },
@@ -119,10 +120,7 @@ pub fn to_ui() -> Vec<ToUi> {
             session,
             why: "No.".into(),
         },
-        ToUi::AskPaste {
-            session,
-            shown: "a\nb".into(),
-        },
+        ToUi::AskPaste { session, number: 3 },
     ];
     messages.extend(signals.map(|signal| ToUi::Signal { session, signal }));
     messages

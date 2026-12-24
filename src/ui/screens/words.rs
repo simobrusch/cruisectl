@@ -196,6 +196,8 @@ pub fn notice(cmd: Cmd, is_filtered: bool) -> Option<String> {
         Cmd::Tab(_) | Cmd::NextTab | Cmd::PreviousTab | Cmd::NextChange | Cmd::PreviousChange => {
             "Use this in the details of an item."
         }
+        Cmd::Type | Cmd::Copy | Cmd::SelectLines => "Use this in an open terminal.",
+        Cmd::Stop | Cmd::Story => "Use this in :agents.",
         Cmd::Browser | Cmd::Reload => "Use this in the details of a story.",
         // With a filter, they have no use only if there is no match.
         Cmd::NextMatch | Cmd::PreviousMatch if is_filtered => NOTHING_MATCHES,

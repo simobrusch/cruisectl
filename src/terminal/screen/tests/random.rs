@@ -239,12 +239,16 @@ fn round(random: &mut Rng) {
         }
         let view = whole.view();
         assert_sound_view(&view);
-        assert_eq!(view, split.view());
+        // After a jump, the numbers depend on the pieces.
+        let other = split.view();
+        let first = view.first;
+        assert_eq!(view, View { first, ..other });
         view.changes_since(&shown).apply(&mut shown);
         assert_eq!(shown, view);
         assert_sound_size(&mut whole, &view);
-        let history = whole.history(0, 60);
-        assert_eq!(history, split.history(0, 60));
+        let history = above(&mut whole, 60);
+        let other = above(&mut split, 60);
+        assert_eq!((&history.rows, history.more), (&other.rows, other.more));
         for row in &history.rows {
             assert_sound(row, whole.program_size());
         }

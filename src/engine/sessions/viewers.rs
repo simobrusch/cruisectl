@@ -21,6 +21,8 @@ pub struct Viewers {
 pub struct Viewer {
     client: Client,
     size: Size,
+    /// Whether the user types in it now.
+    has_focus: bool,
     /// The last turn in which it was typed in, or 0.
     turn: u64,
 }
@@ -43,6 +45,7 @@ impl Viewers {
         self.all.push(Viewer {
             client,
             size,
+            has_focus: false,
             turn: 0,
         });
     }
@@ -75,6 +78,12 @@ impl Viewers {
         }
     }
 
+    pub fn focus(&mut self, client: Uuid, has_focus: bool) {
+        if let Some(viewer) = self.find(client) {
+            viewer.has_focus = has_focus;
+        }
+    }
+
     pub fn set_colors(&mut self, client: Uuid, colors: &Arc<Colors>) {
         if let Some(viewer) = self.find(client) {
             viewer.client.colors = Arc::clone(colors);
@@ -101,6 +110,13 @@ impl Viewers {
     pub fn tell_leader(&self, session: Uuid, news: impl FnOnce(&mut Mail)) {
         if let Some(leader) = self.leader() {
             leader.client.desk.put(session, news);
+        }
+    }
+
+    /// Only those whose user looks at something else.
+    pub fn tell_away(&self, session: Uuid, news: impl Fn(&mut Mail)) {
+        for viewer in self.all.iter().filter(|viewer| !viewer.has_focus) {
+            viewer.client.desk.put(session, &news);
         }
     }
 

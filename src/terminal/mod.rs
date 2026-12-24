@@ -35,7 +35,7 @@ pub use focus::encode_focus;
 pub use keys::{Held, Key, KeyName, Press, encode_key};
 pub use links::Addresses;
 pub use mouse::{Button, MouseAction, MouseInput, encode_mouse};
-pub use paste::{MAX_PASTE, Paste, encode_paste};
+pub use paste::{MAX_PASTE, Paste, encode_paste, shown_paste};
 pub use report::{Blocked, Report, Status};
 pub use rows::{Color, Marks, Row, Run, Style, Underline};
 pub use screen::Screen;

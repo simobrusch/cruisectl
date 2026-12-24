@@ -288,33 +288,22 @@ fn hidden_columns_and_cards_come_with_a_click() {
 }
 
 #[test]
-fn a_click_chooses_the_pane_of_an_agent() {
+fn a_click_chooses_a_session_and_two_open_its_terminal() {
     let mut ui = open(":agents", snapshot());
-    ui.size = (160, 45);
-    let [first, second] = ["PAY-151", "PAY-148"].map(|text| ui.place_of(text));
-    assert_eq!(first.1, second.1, "side by side\n{}", ui.text());
-    assert!(ui.shows("1 of "), "{}", ui.text());
-
-    ui.mouse(LEFT, second);
-    assert!(ui.shows("2 of "), "{}", ui.text());
-
-    // Also far below the text of it, and a row of its output.
-    ui.mouse(LEFT, (first.0, 40));
-    assert!(ui.shows("1 of "), "{}", ui.text());
-    ui.mouse(LEFT, (second.0 + 2, 8));
-    assert!(ui.shows("2 of "), "{}", ui.text());
-    let cursor = ui.place_of("▌");
-    assert_eq!(cursor.1, 8, "{}", ui.text());
+    ui.click("PAY-148");
+    assert!(cursor_row(&ui).contains("PAY-148"), "{}", ui.text());
+    ui.click("Needs you");
+    assert!(cursor_row(&ui).contains("PAY-148"), "{}", ui.text());
 
     ui.double_click("PAY-151");
-    assert!(ui.shows("1 Overview"), "{}", ui.text());
+    assert!(ui.shows("claude on PAY-151"), "{}", ui.text());
+    assert!(ui.shows("NAVIGATION"), "{}", ui.text());
 }
 
 /// Its session ended a moment ago.
 #[test]
-fn a_pane_that_is_gone_is_not_chosen() {
+fn a_session_that_is_gone_is_not_chosen() {
     let mut ui = open(":agents", snapshot());
-    ui.size = (160, 45);
     let place = ui.place_of("PAY-148");
     let mut data = snapshot();
     data.sessions.retain(|session| session.story.0 != "PAY-148");
@@ -322,7 +311,7 @@ fn a_pane_that_is_gone_is_not_chosen() {
 
     ui.blind_mouse(LEFT, place, 1000);
 
-    assert!(ui.shows("1 of "), "{}", ui.text());
+    assert!(cursor_row(&ui).contains("PAY-151"), "{}", ui.text());
 }
 
 /// A long result takes several lines, and all of them are the entry.

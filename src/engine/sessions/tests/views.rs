@@ -174,3 +174,40 @@ async fn only_a_client_that_has_it_open_can_type() {
         Err("This session is not there any more.")
     );
 }
+
+/// The user sees and hears the program that has the keys.
+#[tokio::test]
+async fn a_bell_is_only_for_those_who_look_at_something_else() {
+    let world = World::new();
+    let script = "read -r x; printf '\\007\\033]9;ready\\007'; sleep 60";
+    let session = world.start(script).await;
+    let mut typing = world.look_at(&session, SIZE);
+    let mut other = world.look_at(&session, SIZE);
+    typing.send(Input::Focus(true)).await.expect("should send");
+
+    typing.press(KeyName::Enter).await;
+
+    let ready = Signal::Attention("ready".into());
+    assert_eq!(typing.signal().await, ready);
+    assert_eq!(other.signal().await, Signal::Bell);
+    assert_eq!(other.signal().await, ready);
+}
+
+#[tokio::test]
+async fn the_last_words_of_a_program_come_before_its_end() {
+    let world = World::new();
+    let script = "read -r x; printf '\\033]9;one\\007'; sleep 0.1; printf '\\033]9;two\\007'";
+    let session = world.start(script).await;
+    let mut looker = world.look_at(&session, SIZE);
+    looker.press(KeyName::Enter).await;
+
+    let mut last = None;
+    loop {
+        match looker.next().await {
+            ToUi::Signal { signal, .. } => last = Some(signal),
+            ToUi::SessionEnded { .. } => break,
+            _ => {}
+        }
+    }
+    assert_eq!(last, Some(Signal::Attention("two".into())));
+}

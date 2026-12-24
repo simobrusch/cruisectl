@@ -144,8 +144,18 @@ fn open_tab_of(ui: &Ui) -> String {
 
 #[test]
 fn from_the_agents() {
-    let mut ui = open(":agents", snapshot());
-    look_at(&mut ui, "PAY-", "3 Agent");
+    for keys in ["gs", "\r"] {
+        let mut ui = open(":agents", snapshot());
+        ui.keys("j");
+        let before = place(&ui);
+        match keys {
+            "\r" => ui.key(ENTER),
+            keys => ui.keys(keys),
+        };
+        assert_ne!(place(&ui), before, "{keys:?}");
+        ui.key(ESC);
+        assert_eq!(place(&ui), before, "{keys:?}");
+    }
 }
 
 #[test]

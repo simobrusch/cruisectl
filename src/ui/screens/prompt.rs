@@ -14,7 +14,7 @@ use crate::ui::theme::Theme;
 use input::Input;
 
 /// The gap between two commands beside the text.
-const BETWEEN: &str = "  ";
+const BETWEEN: &str = " ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {

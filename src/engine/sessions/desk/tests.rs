@@ -105,11 +105,10 @@ fn every_session_has_its_turn_and_the_end_comes_last() {
         mail.attention = Some("Done.".into());
         mail.copy = Some(Signal::CopyTooLong);
         mail.refused = Some("No.".into());
-        mail.ask_paste = Some("a\nb".into());
+        mail.ask_paste.push_back(1);
         mail.view = Some(view("one"));
         mail.history = Some(History {
-            from: 0,
-            lines: 0,
+            before: 0,
             page: Page::default(),
         });
     });

@@ -237,7 +237,6 @@ fn may_interrupt(
     names: &[String],
 ) -> Result<bool, String> {
     let kind = if demo { "shell" } else { "session" };
-    let flag = if demo { " --demo" } else { "" };
     let names = match names {
         [] => String::new(),
         names => format!(": {}", clean(&names.join(", "))),
@@ -249,7 +248,7 @@ fn may_interrupt(
     if !context.interactive {
         let flags = &context.flags;
         return Err(format!(
-            "{sessions} To stop anyway, run: cruisectl stop --force{flag}{flags}"
+            "{sessions} To stop anyway, run: cruisectl stop --force{flags}"
         ));
     }
     let answer = ask(context, &format!("{sessions} Stop anyway? [y/N] "))

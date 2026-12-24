@@ -1,0 +1,32 @@
+---
+source: tests/ui/terminal_looks.rs
+expression: look(size).ui.text()
+---
+  DEMO    Sprint 42   4 days left                                                                                            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                                                                                                 synced 20s ago
+
+─ NAVIGATION ─ shell in api ─ ● running ─ ~/work/api ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+$ ls
+docs  run.sh  日 本 語 .txt  👨‍ 👩‍ 👧  family
+$ cargo test
+test result: ok. 12 passed
+$
+
+
+
+
+
+
+
+
+
+
+
+                                                  ┌ Please confirm ──────────────────────────────────────────┐
+                                                  │ Paste 2 lines? The program may run each of them at once. │
+                                                  │                                                          │
+                                                  │ cd /tmp                                                  │
+                                                  │ rm notes.txt                                             │
+                                                  │                                                          │
+                                                  │ y Yes   n No                                             │
+                                                  └──────────────────────────────────────────────────────────┘

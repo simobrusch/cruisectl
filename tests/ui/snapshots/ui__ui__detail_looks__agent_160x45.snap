@@ -10,7 +10,7 @@ expression: ui.text()
  1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks
 
  claude   ✓ finished   35m   billing-api
- Recorded output. Live terminals come later.
+ Recorded output. Live terminals are in :agents.
 
  I found an existing alert channel in alerts.rs and
  used that, as Priya asked in the story.

@@ -10,7 +10,9 @@ const BUDGET: usize = 1024 * 1024;
 
 fn feed(emulator: &mut Emulator, output: &str) {
     for piece in output.as_bytes().chunks(4 * 1024) {
+        emulator.mark();
         emulator.feed(piece, &Colors::default(), &mut Effects::default());
+        emulator.count();
         emulator.trim_history();
     }
 }
@@ -46,7 +48,7 @@ fn the_history_stays_within_its_bytes_and_loses_the_oldest_lines() {
     }
 
     assert!(taken(&emulator) < 2 * BUDGET, "{} bytes", taken(&emulator));
-    let newest = emulator.history(0, 1).rows[0].text();
+    let newest = emulator.history(emulator.first(), 1).rows[0].text();
     assert!(newest.starts_with("1996x"), "{newest}");
     let kept = emulator.history_len();
     assert!((50..200).contains(&kept), "{kept} lines");

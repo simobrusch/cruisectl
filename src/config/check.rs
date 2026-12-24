@@ -124,7 +124,10 @@ impl Checker<'_> {
     }
 
     fn config(&mut self, document: &DeTable<'_>) -> Config {
-        self.unknown_fields(document, &["jira", "repos", "mouse", "keys"]);
+        self.unknown_fields(
+            document,
+            &["jira", "repos", "mouse", "leave_terminal", "keys"],
+        );
         let keys = document.get("keys");
         Config {
             jira: document.get("jira").and_then(|value| self.jira(value)),
@@ -132,6 +135,7 @@ impl Checker<'_> {
                 .get("repos")
                 .map_or_else(Vec::new, |value| self.repos(value)),
             mouse: self.flag(document, "mouse", true),
+            leave_terminal: self.as_written(document, "leave_terminal"),
             keys: keys.map_or_else(BTreeMap::new, |value| self.keys(value)),
             key_lines: keys.map_or_else(BTreeMap::new, |value| self.key_lines(value)),
             warnings: Vec::new(),
@@ -214,6 +218,14 @@ impl Checker<'_> {
                 None
             }
         }
+    }
+
+    /// Any value, so that a wrong one can be explained instead of keeping the
+    /// program from starting.
+    fn as_written(&self, table: &DeTable<'_>, key: &str) -> Option<String> {
+        let value = table.get(key)?;
+        let text = value.get_ref().as_str();
+        Some(text.or(self.text.get(value.span()))?.to_string())
     }
 
     fn required(&mut self, table: &DeTable<'_>, key: &str, at: usize) -> Option<(String, usize)> {

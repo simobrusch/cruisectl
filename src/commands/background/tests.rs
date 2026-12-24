@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use super::super::tests::World;
 use super::*;
+use crate::cli::{Cli, Command};
 use crate::domain::fixtures::{session, snapshot};
 use crate::domain::{Session, SessionState, Shell, Snapshot};
 use crate::engine::lock::Lock;
@@ -173,6 +174,30 @@ fn without_a_terminal_it_only_stops_agents_by_force() {
     let outcome = world.run(&["stop", "--force"], "");
     assert_eq!(outcome.output, "Stopped.\n");
     assert_eq!(forced.join().expect("engine"), Some(ToEngine::Shutdown));
+}
+
+/// Whoever follows the advice must get what it promises.
+#[test]
+fn the_advice_to_stop_by_force_is_a_command_that_works() {
+    for args in [
+        &["stop"][..],
+        &["stop", "--demo"],
+        &["stop", "--profile", "work"],
+    ] {
+        let mut world = World::new();
+        world.interactive = false;
+        let asked = engine(&world, 1);
+        let refused = world.run(args, "").result.expect_err("fails");
+        assert_eq!(asked.join().expect("engine"), None);
+
+        let (_, advice) = refused.split_once(" run: ").expect("a command");
+        let typed = |args: &[&str]| Cli::try_parse_checked(args.iter().copied());
+        let advised = typed(&advice.split(' ').collect::<Vec<_>>()).expect("should parse");
+        let meant = typed(&[&["cruisectl"], args].concat()).expect("should parse");
+        assert_eq!(advised.command, Some(Command::Stop { force: true }));
+        let of = |cli: &Cli| (cli.demo, cli.profile.clone());
+        assert_eq!(of(&advised), of(&meant), "{advice}");
+    }
 }
 
 #[test]

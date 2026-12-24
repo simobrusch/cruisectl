@@ -38,7 +38,7 @@ impl Addresses {
     }
 
     /// Takes the new ones and keeps only what the rows need.
-    pub(super) fn update(&mut self, new: Self, rows: &[Row]) {
+    pub(super) fn update<'a>(&mut self, new: Self, rows: impl IntoIterator<Item = &'a Row>) {
         self.0.retain(|(number, _)| new.get(*number).is_none());
         self.0.extend(new.0);
         let used = used(rows);
@@ -47,8 +47,8 @@ impl Addresses {
     }
 }
 
-fn used(rows: &[Row]) -> BTreeSet<u32> {
-    let runs = rows.iter().flat_map(|row| &row.runs);
+fn used<'a>(rows: impl IntoIterator<Item = &'a Row>) -> BTreeSet<u32> {
+    let runs = rows.into_iter().flat_map(|row| &row.runs);
     runs.filter_map(|run| run.link).collect()
 }
 

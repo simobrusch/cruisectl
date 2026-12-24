@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::panic;
 use std::sync::Mutex;
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc;
 use std::thread;
 use std::time::Instant;
 
@@ -10,16 +10,19 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Cell;
 use ratatui::style::Style;
+use signal_hook::consts::{SIGHUP, SIGTERM};
 
+use super::lifecycle::*;
 use super::*;
 use crate::protocol::{PROTOCOL, ToEngine};
+use crate::ui::inbox::channel;
 use crate::ui::keymap::KeyMap;
 
 fn key(code: KeyCode) -> Input {
     Input::Terminal(Event::Key(KeyEvent::from(code)), Timestamp::now())
 }
 
-fn type_command(inputs: &Sender<Input>, text: &str) {
+fn type_command(inputs: &Sender, text: &str) {
     for c in text.chars() {
         inputs.send(key(KeyCode::Char(c))).expect("send");
     }
@@ -42,9 +45,7 @@ fn screen(app: &App) -> String {
 
 /// Runs the loop until it ends. Returns its result, the effects and the frames.
 /// `on_frame` gets the number of each frame and may send more.
-fn run_with(
-    on_frame: impl Fn(usize, &Sender<Input>),
-) -> (io::Result<()>, Vec<Effect>, Vec<String>) {
+fn run_with(on_frame: impl Fn(usize, &Sender)) -> (io::Result<()>, Vec<Effect>, Vec<String>) {
     let (sender, receiver) = channel();
     let mut app = App::new(KeyMap::default());
     let (mut effects, mut frames) = (Vec::new(), Vec::new());
@@ -143,7 +144,7 @@ fn a_signal_ends_the_loop() {
 #[test]
 fn the_first_signal_asks_and_the_second_one_ends_at_once() {
     let (sender, receiver) = channel();
-    let (end, ended) = channel();
+    let (end, ended) = mpsc::channel();
     let end = move |signal| end.send(signal).expect("send");
     listen_for_signals(sender, end).expect("listen");
     let limit = Duration::from_secs(10);
@@ -169,14 +170,14 @@ fn a_signal_ends_at_once_if_nobody_listens() {
 
 #[test]
 fn a_step_that_hangs_is_given_up() {
-    let (_never, hangs) = channel::<()>();
+    let (_never, hangs) = mpsc::channel::<()>();
     let start = Instant::now();
     within(Duration::from_millis(50), move || {
         let _ = hangs.recv();
     });
     assert!(start.elapsed() >= Duration::from_millis(50));
 
-    let (done, result) = channel();
+    let (done, result) = mpsc::channel();
     within(Duration::from_secs(10), move || {
         done.send(()).expect("send");
     });
@@ -219,16 +220,18 @@ fn written(write: impl Fn(&mut Vec<u8>) -> io::Result<()>) -> String {
 /// Then the terminal selects text as it always does.
 #[test]
 fn without_the_mouse_the_terminal_keeps_it() {
-    let entered = written(|out| enter(out, false));
+    let entered = written(|out| enter(out, Modes::default()));
     assert!(entered.contains("?1049h"), "{entered:?}");
     for mode in ["?1000", "?1002", "?1003", "?1006"] {
         assert!(!entered.contains(mode), "{entered:?}");
     }
     // Moving alone is never asked for.
-    let entered = written(|out| enter(out, true));
-    for mode in ["?1002", "?1003"] {
-        assert!(!entered.contains(mode), "{entered:?}");
-    }
+    let modes = Modes {
+        mouse: true,
+        exact_keys: false,
+    };
+    let entered = written(|out| enter(out, modes));
+    assert!(!entered.contains("?1003"), "{entered:?}");
 }
 
 fn mouse(kind: MouseEventKind, (column, row): (u16, u16)) -> Input {
@@ -266,7 +269,7 @@ fn moving_the_mouse_draws_nothing() {
 /// Otherwise the age of the data would stand still under a moving pointer.
 #[test]
 fn a_mouse_that_never_rests_does_not_stop_the_clock() {
-    let (stop, stopped) = channel::<()>();
+    let (stop, stopped) = mpsc::channel::<()>();
     let stop = RefCell::new(Some(stop));
     let mover = RefCell::new(Some(stopped));
     let (_, _, frames) = run_with(|frame, inputs| {
@@ -321,19 +324,32 @@ fn a_click_reaches_the_app() {
 
 #[test]
 fn leaving_undoes_what_entering_did() {
-    let (entered, left) = (written(|out| enter(out, true)), written(leave));
+    let all = Modes {
+        mouse: true,
+        exact_keys: true,
+    };
+    let (entered, left) = (written(|out| enter(out, all)), written(leave));
 
-    // The other screen, pasting in one piece, clicks and their form.
-    for mode in ["?1049", "?2004", "?1000", "?1006"] {
+    // The other screen, pasting in one piece, clicks, drags and their form, and
+    // the focus.
+    for mode in ["?1049", "?2004", "?1000", "?1002", "?1006", "?1004"] {
         assert!(entered.contains(&format!("{mode}h")), "{entered:?}");
         assert!(left.contains(&format!("{mode}l")), "{left:?}");
     }
+    // Each screen has its own keys, so they go first.
+    assert!(entered.find("?1049h") < entered.find("\x1b[>7u"));
+    let keys = left.find("\x1b[<1u").expect("the keys are as before");
+    assert!(keys < left.find("?1049l").expect("the other screen goes"));
+    assert!(
+        left.contains("\x1b[0 q"),
+        "the shape of the cursor: {left:?}"
+    );
     assert!(left.ends_with("?25h"), "the cursor is back: {left:?}");
 }
 
 #[test]
 fn a_panic_is_reported_without_its_message() {
-    let (end, ended) = channel();
+    let (end, ended) = mpsc::channel();
     let (end, me) = (Mutex::new(end), thread::current().id());
     let original = panic::take_hook();
 

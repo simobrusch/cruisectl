@@ -2,7 +2,7 @@
 
 A terminal UI for Jira stories, GitHub pull requests, pipelines and coding agents in one place. You set the direction, the agents do the work.
 
-> **Early development.** The demo works, with a made-up sprint. With your own Jira you can look at your board and backlog, and move, rank and plan stories. GitHub is not connected yet, and coding agents cannot be started yet. Linux only.
+> **Early development.** The demo works, with a made-up sprint. With your own Jira you can look at your board and backlog, and move, rank and plan stories. You can also open shells that keep running in the background. GitHub is not connected yet, and coding agents cannot be started yet. Linux only.
 
 ## Try it
 
@@ -78,6 +78,8 @@ The most important ones. Press `?` in cruisectl for all of them.
 | `o` | Open in the browser |
 | `R` | Read the story again |
 | `w` | New story |
+| `S` | Open a shell |
+| `x` | Stop or reject |
 | `u` | Undo |
 | `:` | Type a command |
 | `?` | All keys |
@@ -94,7 +96,8 @@ In a story, `Enter` also opens the link in the selected row, and `Esc` then goes
 | `:board` | The board of the sprint |
 | `:backlog` | The sprints and the backlog in order |
 | `:pipelines` | Runs of GitHub Actions |
-| `:agents` | Coding agents |
+| `:agents` | Coding agents and shells |
+| `:shell` | Open a shell |
 | `:new` | Write a new story |
 | `:log` | Everything you and your agents did |
 | `:sync` | Get new data now |
@@ -106,6 +109,33 @@ In a story, `Enter` also opens the link in the selected row, and `Esc` then goes
 `w` opens a form for a new story. The description starts with the template of its work type, and `Enter` on it opens your editor: the one in `$VISUAL` or `$EDITOR`, or else `nvim`, `vim` or `vi`. `Ctrl+s` creates the story.
 
 What you type is kept as a draft on your computer until Jira has the story. Drafts stand in the backlog, or in the sprint you chose, marked as "not saved"; `Enter` opens them again. If Jira's answer gets lost, cruisectl looks for the story and never creates it a second time unless you say so. If a terminal closes while your editor is open, the next start offers what you saved there. If you change a draft in two windows, both texts stay.
+
+### Terminals
+
+`:shell` opens a shell in the folder of one of your repos. It keeps running when you leave it or close cruisectl, and `:agents` lists it. `Enter` opens it again.
+
+The line above the program says where your keys go:
+
+- **TYPING**: to the program. `Ctrl+q` leads out, and so does `Ctrl+\` `Ctrl+n`. Press `Ctrl+q` twice within a second to send it. If the window is too small to show anything, `:q` closes cruisectl here as well.
+- **NAVIGATION**: to cruisectl. `i` or `Enter` types again, and `Esc` goes back to the list.
+
+| Key | In navigation |
+|---|---|
+| `i` | Type in the terminal |
+| `v` | Select several items |
+| `V` | Select lines |
+| `y` | Copy |
+| `gs` | Open its story |
+
+Moving, `/` and `n` work there as well, also in older lines. `o` opens a link after showing you where it leads, and `R` helps if a crashed program left the terminal in a mess.
+
+Drag to select, and use the wheel to see older lines. A program that wants the mouse gets it while you type. A program can use your clipboard only after you allow it.
+
+If a program needs `Ctrl+q`, choose another key at the top of your settings file: Ctrl or Alt with a key, or a function key. Keys that a pasted text contains or that programs can't do without, such as `Ctrl+j` and `Ctrl+c`, are refused. If your terminal doesn't mark what you paste, only a control character that really is in the text can end typing. `Ctrl+\` `Ctrl+n` always works.
+
+```toml
+leave_terminal = "ctrl+g"
+```
 
 ### The mouse
 

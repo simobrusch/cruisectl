@@ -80,5 +80,9 @@ pub(super) const ACTIONS: &[Action] = &[
     action(Cmd::Browser, "browser", "Open in the browser", "Actions", &["o"]),
     action(Cmd::Reload, "reload", "Read the story again", "Actions", &["R"]),
     action(Cmd::NewStory, "new_story", "New story", "Actions", &["w"]),
+    action(Cmd::Shell, "shell", "Open a shell", "Actions", &["S"]),
     action(Cmd::Undo, "undo", "Undo", "Actions", &["u"]),
+    action(Cmd::Type, "type", "Type in the terminal", "Terminals", &["i"]),
+    action(Cmd::Copy, "copy", "Copy", "Terminals", &["y"]),
+    action(Cmd::Story, "story", "Open its story", "Terminals", &["g s"]),
 ];

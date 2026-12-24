@@ -13,6 +13,7 @@ mod own;
 mod pace;
 mod painter;
 pub mod running;
+mod signals;
 mod status;
 mod terminals;
 mod thread;

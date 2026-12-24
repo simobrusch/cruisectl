@@ -36,7 +36,7 @@ fn assert_small(output: &str) {
     assert!(json(&view) < MAX_JSON, "view: {}", json(&view));
     let changes = json(&view.changes_since(&blank));
     assert!(changes < MAX_JSON, "changes: {changes}");
-    let page = json(&screen.history(0, 5_000));
+    let page = json(&above(&mut screen, 5_000));
     assert!(page < MAX_JSON, "page: {page}");
 }
 
@@ -142,14 +142,13 @@ fn a_page_ends_at_its_limit_and_the_next_goes_on() {
     let line = |index| format!("{index:>04}{}\r\n", "\\".repeat(496));
     screen.feed((0..5_500).map(line).collect::<String>().as_bytes());
 
-    let first = screen.history(0, 5_000);
+    let first = above(&mut screen, 5_000);
     assert!(
         first.more && first.rows.len() < 5_000,
         "{}",
         first.rows.len()
     );
-    let all = first.rows.len();
-    let next = screen.history(all, 5_000).rows;
+    let next = screen.history(first.first, 5_000).rows;
     let number = |row: &Row| row.text()[..4].parse::<usize>().expect("a number");
     let (last, start) = (next.last().map(number), first.rows.first().map(number));
     assert_eq!(last.map(|number| number + 1), start);
@@ -181,7 +180,7 @@ fn a_smaller_budget_takes_the_oldest_lines() {
     for screen in [&mut screen, &mut hidden] {
         let kept = screen.history_len();
         assert!((20..=budget / 2_400).contains(&kept), "{kept}");
-        assert_eq!(screen.history(0, 1).rows[0].text(), "997");
+        assert_eq!(above(screen, 1).rows[0].text(), "997");
         screen.feed(lines.as_bytes());
         assert!(screen.history_len() <= budget / 2_400);
     }

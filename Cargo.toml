@@ -31,7 +31,8 @@ alacritty_terminal = { version = "0.26", default-features = false }
 async-trait = "0.1"
 base64 = "0.23"
 clap = { version = "4.6", features = ["derive"] }
-crossterm = "0.29"
+# The other way to read misses what comes at once until the next key.
+crossterm = { version = "0.29", features = ["use-dev-tty"] }
 directories = "6"
 fastrand = "2"
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
@@ -45,7 +46,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "s
 rpassword = "7"
 rusqlite = { version = "0.43", features = ["backup", "bundled"] }
 rusqlite_migration = "2.9"
-rustix = { version = "1", features = ["fs", "process", "pty", "termios", "time"] }
+rustix = { version = "1", features = ["event", "fs", "process", "pty", "stdio", "termios", "time"] }
 saphyr-parser = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }

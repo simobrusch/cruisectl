@@ -1,5 +1,7 @@
 //! The list of what can be done with something, which a right click opens.
 
+use std::path::PathBuf;
+
 use ratatui::layout::Position;
 
 use super::dialogs::Dialog;
@@ -7,6 +9,7 @@ use super::menu::Menu;
 use super::subject::Subject;
 use super::{App, Effect};
 use crate::ui::hits::{Spot, Target};
+use crate::ui::text::clean;
 
 const CHANGED: &str = "This has changed, so nothing was done.";
 
@@ -25,7 +28,7 @@ impl App {
         if self.prompt.is_some() && !hit.target.is_for_text() {
             self.leave_prompt();
         }
-        if self.prompt.is_some() || !self.dialogs.is_empty() {
+        if self.prompt.is_some() || self.dialog().is_some() {
             return Vec::new();
         }
         let is_there = match &hit.target {
@@ -48,6 +51,10 @@ impl App {
 
     /// Lists what the header offers, also what has no room there.
     pub(super) fn open_menu(&mut self) {
+        // The menu takes the keys from now on.
+        if let Some(pane) = &mut self.panes.open {
+            pane.leave_typing();
+        }
         let subject = self.subject();
         let (optional, fixed) = self.hints_behind();
         let hints = optional.into_iter().chain(fixed);
@@ -58,6 +65,22 @@ impl App {
         });
         let title = subject.name().unwrap_or_else(|| "What to do".into());
         let menu = Menu::new(title, entries.collect(), subject);
+        self.dialogs.extend(menu.map(Dialog::Menu));
+    }
+
+    /// For a new shell.
+    pub(super) fn ask_for_folder(&mut self) {
+        let folders = self.panes.folders.iter();
+        let entry = |folder: &PathBuf| {
+            let label = clean(&folder.to_string_lossy());
+            (label, Target::Folder(folder.clone()))
+        };
+        let home = (
+            "Your home folder".into(),
+            Target::Folder(self.panes.home.clone()),
+        );
+        let entries = folders.map(entry).chain([home]).collect();
+        let menu = Menu::new("Open a shell in which folder?", entries, self.subject());
         self.dialogs.extend(menu.map(Dialog::Menu));
     }
 

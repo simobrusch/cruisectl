@@ -26,6 +26,8 @@ pub struct Config {
     pub repos: Vec<RepoConfig>,
     /// Whether cruisectl reacts to clicks.
     pub mouse: bool,
+    /// The key that leads out of a terminal, as the user wrote it.
+    pub leave_terminal: Option<String>,
     /// Keys the user changed, by action name.
     pub keys: BTreeMap<String, Vec<String>>,
     /// The line of each of these actions, to report mistakes in their keys.
@@ -85,6 +87,7 @@ impl Default for Config {
             jira: None,
             repos: Vec::new(),
             mouse: true,
+            leave_terminal: None,
             keys: BTreeMap::new(),
             key_lines: BTreeMap::new(),
             warnings: Vec::new(),
