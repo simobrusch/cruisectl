@@ -1,0 +1,609 @@
+//! The runs of a made-up repo.
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::domain::{RunState, Sha};
+use crate::github::client::Client;
+use crate::github::fake::{API, Data, Fake, Reply, Seen};
+use crate::github::tests::start;
+
+const PAY: &str = "/repos/shop/pay";
+const RUNS: &str = "/repos/shop/pay/actions/runs";
+
+/// A run of the repo itself on `main`, as GitHub describes it.
+fn run(id: u64, status: &str, conclusion: Option<&str>) -> Value {
+    json!({
+        "id": id,
+        "name": "CI",
+        "path": ".github/workflows/ci.yml",
+        "workflow_id": 7,
+        "head_branch": "main",
+        "head_sha": format!("c0{id}"),
+        "run_attempt": 1,
+        "event": "push",
+        "status": status,
+        "conclusion": conclusion,
+        "html_url": format!("https://github.com/shop/pay/actions/runs/{id}"),
+        "created_at": "2026-12-24T10:00:00Z",
+        "run_started_at": "2026-12-24T10:00:00Z",
+        "updated_at": "2026-12-24T10:05:00Z",
+        "repository": {"id": 1, "full_name": "shop/pay"},
+        "head_repository": {"id": 1, "full_name": "shop/pay"},
+    })
+}
+
+fn passed(id: u64) -> Value {
+    run(id, "completed", Some("success"))
+}
+
+fn failed(id: u64) -> Value {
+    run(id, "completed", Some("failure"))
+}
+
+fn running(id: u64) -> Value {
+    run(id, "in_progress", None)
+}
+
+fn waiting(id: u64) -> Value {
+    run(id, "waiting", None)
+}
+
+/// The run with these fields instead of its own.
+fn with(mut run: Value, fields: Value) -> Value {
+    let Value::Object(fields) = fields else {
+        panic!("no fields")
+    };
+    for (name, value) in fields {
+        run[name] = value;
+    }
+    run
+}
+
+fn job(id: u64, name: &str, status: &str, conclusion: Option<&str>) -> Value {
+    json!({
+        "id": id,
+        "name": name,
+        "run_attempt": 1,
+        "status": status,
+        "conclusion": conclusion,
+        "started_at": "2026-12-24T10:00:10Z",
+        "completed_at": conclusion.map(|_| "2026-12-24T10:02:20Z"),
+        "steps": [{"number": 1, "name": "Check out", "status": status, "conclusion": conclusion}],
+    })
+}
+
+struct Repo {
+    fake: Fake,
+    client: Client,
+    runs: Runs,
+}
+
+impl Repo {
+    async fn with(runs: impl IntoIterator<Item = Value>) -> Self {
+        let mut data = Data::default().person("ghp_made-up-by-alex", 101, "alex");
+        for run in runs {
+            data.actions.put(PAY, run);
+        }
+        let (fake, client) = start(data).await;
+        let runs = Runs::default();
+        Self { fake, client, runs }
+    }
+
+    fn put(&self, run: Value) {
+        self.fake.edit(|github| github.actions.put(PAY, run));
+    }
+
+    fn put_jobs(&self, run: u64, jobs: Vec<Value>) {
+        self.fake.edit(|github| github.actions.put_jobs(run, jobs));
+    }
+
+    async fn try_read(&self, round: RunRound<'_>) -> Result<ReadRuns, Failed> {
+        let round = RunRound {
+            repo: "shop/pay",
+            ..round
+        };
+        let reader = Reader::new(self.client.clone());
+        self.runs.read(&reader, &round).await
+    }
+
+    async fn read(&self, round: RunRound<'_>) -> ReadRuns {
+        self.try_read(round).await.expect("runs")
+    }
+
+    /// What was asked for since the last call, without the address of the repo.
+    fn asked(&self) -> Vec<String> {
+        let seen = self.seen().into_iter();
+        let path = |seen: Seen| seen.url.path().replace(RUNS, "runs");
+        seen.map(path).collect()
+    }
+
+    fn seen(&self) -> Vec<Seen> {
+        let seen = self.fake.seen().into_iter();
+        seen.filter(|seen| seen.url.path() != "/user").collect()
+    }
+}
+
+fn due() -> RunRound<'static> {
+    RunRound {
+        jobs: true,
+        waiting: true,
+        ..RunRound::default()
+    }
+}
+
+fn ids(read: &ReadRuns) -> Vec<u64> {
+    read.runs.iter().map(|run| run.id).collect()
+}
+
+fn find(read: &ReadRuns, id: u64) -> &Run {
+    let run = read.runs.iter().find(|run| run.id == id);
+    run.expect("the run")
+}
+
+fn names(run: &Run) -> Option<Vec<&str>> {
+    let jobs = run.jobs.as_ref()?.iter();
+    Some(jobs.map(|job| job.name.as_str()).collect())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_says_what_github_says() {
+    let started = json!({
+        "run_attempt": 3,
+        "run_started_at": "2026-12-24T11:30:00Z",
+        "head_branch": "feat/card",
+        "event": "pull_request",
+    });
+    let repo = Repo::with([with(failed(4), started)]).await;
+
+    let read = repo.read(RunRound::default()).await;
+
+    let expected = Run {
+        id: 4,
+        attempt: 3,
+        repo: "shop/pay".into(),
+        workflow: "CI".into(),
+        branch: "feat/card".into(),
+        head: Sha("c04".into()),
+        event: "pull_request".into(),
+        url: "https://github.com/shop/pay/actions/runs/4".into(),
+        pr: None,
+        state: RunState::Failed,
+        jobs: None,
+        // The time of this attempt, not of the first one.
+        at: "2026-12-24T11:30:00Z".parse().expect("a time"),
+    };
+    assert_eq!(read.runs, [expected]);
+    assert!(!read.is_cut && read.gone.is_empty() && read.trouble.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_state_has_its_meaning() {
+    use RunState::*;
+    let states = [
+        ("queued", None, Queued),
+        ("requested", None, Queued),
+        ("pending", None, Queued),
+        ("in_progress", None, Running),
+        ("waiting", None, WaitingForApproval),
+        ("completed", Some("success"), Passed),
+        ("completed", Some("failure"), Failed),
+        ("completed", Some("cancelled"), Cancelled),
+        ("completed", Some("skipped"), Skipped),
+        ("completed", Some("timed_out"), TimedOut),
+        ("completed", Some("action_required"), ActionRequired),
+        ("completed", Some("startup_failure"), StartupFailure),
+        ("completed", Some("neutral"), Neutral),
+        ("completed", Some("stale"), Stale),
+        // Never taken for something that passed or is still coming.
+        ("completed", Some("something_new"), Other),
+        ("completed", None, Other),
+        ("something_new", None, Other),
+    ];
+    let runs = (1..).zip(states);
+    let runs = runs.map(|(id, (status, conclusion, _))| run(id, status, conclusion));
+    let repo = Repo::with(runs).await;
+
+    let read = repo.read(RunRound::default()).await;
+
+    for (id, (status, conclusion, state)) in (1..).zip(states) {
+        assert_eq!(find(&read, id).state, state, "{status} {conclusion:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_the_newest_runs_are_read() {
+    let repo = Repo::with((1..=25).map(passed)).await;
+
+    let read = repo.read(RunRound::default()).await;
+
+    assert_eq!(ids(&read), (6..=25).rev().collect::<Vec<_>>());
+    assert!(read.is_cut);
+    assert_eq!(repo.asked(), ["runs"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_old_waiting_run_is_found() {
+    let runs = (2..=25).map(passed).chain([waiting(1)]);
+    let repo = Repo::with(runs).await;
+
+    let read = repo.read(due()).await;
+
+    assert_eq!(read.runs.len(), 21);
+    assert_eq!(find(&read, 1).state, RunState::WaitingForApproval);
+    let not_due = repo.read(RunRound::default()).await;
+    assert!(!ids(&not_due).contains(&1) && not_due.is_cut);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_whole_list_has_all_that_wait() {
+    let repo = Repo::with([waiting(1), passed(2)]).await;
+
+    let read = repo.read(due()).await;
+
+    assert_eq!(ids(&read), [2, 1]);
+    assert!(!read.is_cut);
+    let lists = repo.asked().into_iter().filter(|path| path == "runs");
+    assert_eq!(lists.count(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rerun_replaces_its_old_attempt() {
+    let again = json!({"run_attempt": 2, "run_started_at": "2026-12-24T12:00:00Z"});
+    let repo = Repo::with([failed(4)]).await;
+    repo.put_jobs(4, vec![job(40, "build", "completed", Some("failure"))]);
+    let before = repo.read(RunRound::default()).await;
+    assert_eq!((before.runs[0].attempt, before.runs.len()), (1, 1));
+
+    repo.put(with(running(4), again.clone()));
+    let after = repo.read(RunRound::default()).await;
+    assert_eq!(after.runs.len(), 1);
+    assert_eq!(after.runs[0].attempt, 2);
+    assert_eq!(after.runs[0].state, RunState::Running);
+
+    // It was started again between the two lists, in either order.
+    let old = json!({"workflow_runs": [failed(4)]});
+    let new = json!({"workflow_runs": [with(waiting(4), again)]});
+    for lists in [[&old, &new], [&new, &old]] {
+        let repo = Repo::with([]).await;
+        let next = format!("<http://{API}{RUNS}?page=2>; rel=\"next\"");
+        for list in lists {
+            let reply = Reply::json(200, list).header("Link", &next);
+            repo.fake.on("GET", API, RUNS, reply);
+        }
+        let read = repo.read(due()).await;
+        let runs: Vec<_> = read.runs.iter().map(|x| (x.id, x.attempt)).collect();
+        assert_eq!(runs, [(4, 2)]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn of_two_copies_the_later_one_counts() {
+    let early = with(running(4), json!({"updated_at": "2026-12-24T10:01:00Z"}));
+    let repo = Repo::with([]).await;
+    let next = format!("<http://{API}{RUNS}?page=2>; rel=\"next\"");
+    for run in [passed(4), early] {
+        let list = json!({"workflow_runs": [run]});
+        let reply = Reply::json(200, &list).header("Link", &next);
+        repo.fake.on("GET", API, RUNS, reply);
+    }
+
+    let read = repo.read(due()).await;
+
+    assert_eq!(read.runs.len(), 1);
+    assert_eq!(read.runs[0].state, RunState::Passed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_foreign_fork_is_not_our_pr() {
+    let of = |fork: Value| json!({"event": "pull_request", "head_repository": fork});
+    let fork = json!({"id": 2, "full_name": "octocat/pay"});
+    // Even if GitHub says that it belongs to one of ours.
+    let ours = json!({"pull_requests": [{"number": 9}]});
+    let repo = Repo::with([
+        failed(1),
+        with(with(failed(2), of(fork)), ours),
+        with(failed(3), of(Value::Null)),
+    ])
+    .await;
+
+    let read = repo.read(RunRound::default()).await;
+
+    assert_eq!(find(&read, 1).branch, "main");
+    assert_eq!(find(&read, 2).branch, "octocat:main");
+    assert_eq!(find(&read, 3).branch, "unknown:main");
+    assert!(read.runs.iter().all(|run| run.pr.is_none()));
+    assert!(read.runs.iter().all(|run| run.repo == "shop/pay"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_without_jobs_shows() {
+    let broken = json!({
+        "name": ".github/workflows/deploy.yml",
+        "path": ".github/workflows/deploy.yml",
+        "head_branch": null,
+    });
+    let broken = with(run(1, "completed", Some("startup_failure")), broken);
+    let repo = Repo::with([broken]).await;
+
+    let on_screen = Some(1);
+    let read = repo.read(RunRound { on_screen, ..due() }).await;
+
+    let run = find(&read, 1);
+    assert_eq!(run.state, RunState::StartupFailure);
+    assert_eq!(run.jobs, Some(Vec::new()));
+    assert_eq!(run.workflow, "deploy.yml");
+    assert_eq!(run.branch, "no branch");
+}
+
+#[tokio::test(start_paused = true)]
+async fn workflows_with_the_same_name_are_told_apart() {
+    let other = json!({"workflow_id": 8, "path": ".github/workflows/nightly.yml@main"});
+    let repo = Repo::with([failed(1), with(passed(2), other.clone())]).await;
+
+    let read = repo.read(RunRound::default()).await;
+    assert_eq!(find(&read, 1).workflow, "CI (ci.yml)");
+    assert_eq!(find(&read, 2).workflow, "CI (nightly.yml)");
+
+    // The names stay, also when only one of them is in the list.
+    repo.fake.edit(|github| github.actions.delete(PAY, 2));
+    let read = repo.read(RunRound::default()).await;
+    assert_eq!(find(&read, 1).workflow, "CI (ci.yml)");
+}
+
+#[tokio::test(start_paused = true)]
+async fn unchanged_runs_cost_nothing() {
+    let runs = (3..=25).map(passed).chain([waiting(1), running(26)]);
+    let repo = Repo::with(runs).await;
+    let round = || RunRound {
+        named: vec![3],
+        on_screen: Some(25),
+        ..due()
+    };
+    let first = repo.read(round()).await;
+    let count = repo.seen().len();
+
+    let second = repo.read(round()).await;
+
+    let seen = repo.seen().split_off(count);
+    let is_conditional = |seen: &Seen| seen.headers.contains_key("if-none-match");
+    assert!(!seen.is_empty() && seen.iter().all(is_conditional));
+    // The jobs of the one that waits are known and don't change.
+    let run = |id| (find(&first, id).clone(), find(&second, id).clone());
+    assert_eq!(ids(&first), ids(&second));
+    for id in [3, 25, 26] {
+        let (first, second) = run(id);
+        assert_eq!(first, second);
+    }
+    assert_eq!(
+        repo.asked().iter().filter(|x| *x == "runs/1/jobs").count(),
+        1
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_jobs_of_what_goes_on_are_read_when_it_is_time() {
+    let repo = Repo::with([running(1), run(2, "queued", None), passed(3), failed(4)]).await;
+    repo.put_jobs(
+        1,
+        vec![
+            job(10, "build", "completed", Some("success")),
+            job(11, "unit tests", "in_progress", None),
+            job(12, "docs", "completed", Some("skipped")),
+        ],
+    );
+
+    let read = repo.read(RunRound::default()).await;
+    assert!(read.runs.iter().all(|run| run.jobs.is_none()));
+
+    let read = repo.read(due()).await;
+    let jobs = find(&read, 1).known_jobs();
+    let states: Vec<_> = jobs
+        .iter()
+        .map(|x| (&*x.name, x.state, x.seconds))
+        .collect();
+    assert_eq!(
+        states,
+        [
+            ("build", RunState::Passed, Some(130)),
+            ("unit tests", RunState::Running, None),
+            ("docs", RunState::Skipped, None),
+        ]
+    );
+    // Nobody has asked for these.
+    assert!(jobs.iter().all(|job| job.steps.is_empty()));
+    assert_eq!(find(&read, 2).jobs, Some(Vec::new()));
+    assert_eq!([3, 4].map(|id| names(find(&read, id))), [None, None]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_run_on_the_screen_has_its_jobs_and_steps() {
+    let repo = Repo::with([failed(1), failed(2)]).await;
+    repo.put_jobs(1, vec![job(10, "build", "completed", Some("failure"))]);
+    let on_screen = Some(1);
+
+    let read = repo
+        .read(RunRound {
+            on_screen,
+            ..RunRound::default()
+        })
+        .await;
+
+    let steps = &find(&read, 1).known_jobs()[0].steps;
+    assert_eq!((steps[0].number, &*steps[0].name), (1, "Check out"));
+    assert_eq!(steps[0].state, RunState::Failed);
+    assert_eq!(find(&read, 2).jobs, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_jobs_are_read_once_more_when_a_run_ends() {
+    let repo = Repo::with([running(1)]).await;
+    repo.put_jobs(1, vec![job(10, "build", "in_progress", None)]);
+    repo.read(due()).await;
+
+    repo.put(failed(1));
+    repo.put_jobs(1, vec![job(10, "build", "completed", Some("failure"))]);
+    let read = repo.read(RunRound::default()).await;
+    assert_eq!(find(&read, 1).known_jobs()[0].state, RunState::Failed);
+
+    let count = repo.asked().len();
+    repo.read(due()).await;
+    assert_eq!(repo.asked()[count..], ["runs"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_has_no_answer_gets_the_jobs_of_a_waiting_run_again() {
+    let repo = Repo::with([waiting(1)]).await;
+    repo.put_jobs(1, vec![job(10, "deploy", "waiting", None)]);
+
+    for (whole, expected) in [(false, true), (false, false), (true, true)] {
+        let read = repo.read(RunRound { whole, ..due() }).await;
+        assert_eq!(find(&read, 1).jobs.is_some(), expected);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn many_running_runs_take_turns() {
+    let repo = Repo::with((1..=18).map(running)).await;
+
+    let mut asked = Vec::new();
+    for _ in 0..2 {
+        let before = repo.asked().len();
+        repo.read(due()).await;
+        let jobs = repo.asked().split_off(before);
+        let jobs: Vec<_> = jobs.into_iter().filter(|x| x.ends_with("jobs")).collect();
+        assert_eq!(jobs.len(), MOST_READ);
+        asked.extend(jobs);
+    }
+
+    asked.sort();
+    asked.dedup();
+    assert_eq!(asked.len(), 18);
+}
+
+#[tokio::test(start_paused = true)]
+async fn jobs_of_another_attempt_are_not_shown() {
+    let of = |attempt: u32| {
+        let job = job(10, "build", "completed", Some("failure"));
+        with(job, json!({"run_attempt": attempt}))
+    };
+    let second = with(running(1), json!({"run_attempt": 2}));
+    let repo = Repo::with([second]).await;
+
+    // Started again after the list was read, or the jobs lag behind.
+    for attempts in [vec![2, 3], vec![1, 1]] {
+        repo.put_jobs(1, attempts.into_iter().map(of).collect());
+        assert_eq!(find(&repo.read(due()).await, 1).jobs, None);
+    }
+    // Only what failed was started again.
+    repo.put_jobs(1, vec![of(1), of(2)]);
+    assert_eq!(find(&repo.read(due()).await, 1).known_jobs().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn all_jobs_of_a_large_run_are_read_or_none() {
+    let jobs = |count: u64| {
+        let jobs = (1..=count).map(|id| job(id, &format!("shard {id}"), "in_progress", None));
+        jobs.collect::<Vec<_>>()
+    };
+    let repo = Repo::with([running(1)]).await;
+    repo.put_jobs(1, jobs(130));
+    let read = repo.read(due()).await;
+    assert_eq!(find(&read, 1).known_jobs().len(), 130);
+
+    repo.put_jobs(1, jobs(1001));
+    let read = repo.read(due()).await;
+    assert_eq!(find(&read, 1).jobs, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_named_run_is_read_by_itself() {
+    let repo = Repo::with((1..=25).map(failed)).await;
+    repo.fake.edit(|github| github.actions.delete(PAY, 3));
+    let round = RunRound {
+        named: vec![2, 3, 25],
+        ..RunRound::default()
+    };
+
+    let read = repo.read(round).await;
+
+    assert_eq!(read.runs.len(), 21);
+    assert_eq!(find(&read, 2).state, RunState::Failed);
+    let gone = RunId {
+        repo: "shop/pay".into(),
+        id: 3,
+    };
+    assert_eq!(read.gone, [gone]);
+    // The list has the last one already.
+    assert_eq!(repo.asked(), ["runs", "runs/2", "runs/3"]);
+    assert_eq!(read.trouble, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_the_list_nothing_is_known() {
+    let repo = Repo::with([]).await;
+    repo.fake
+        .on("GET", API, RUNS, Reply::says(404, "Not Found"));
+
+    let read = repo
+        .try_read(RunRound {
+            named: vec![1],
+            ..due()
+        })
+        .await;
+
+    assert_eq!(read, Err(Failed::NotFound));
+    assert_eq!(repo.asked(), ["runs"], "a run isn't gone because of that");
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_fails_after_the_list_is_named() {
+    let repo = Repo::with((1..=25).map(running)).await;
+    let odd = || Reply::json(200, &json!({"message": "Something else"}));
+    repo.fake.on("GET", API, &format!("{RUNS}/2"), odd());
+    repo.fake.on("GET", API, &format!("{RUNS}/25/jobs"), odd());
+    let round = RunRound {
+        named: vec![2, 3],
+        on_screen: Some(25),
+        ..RunRound::default()
+    };
+
+    let read = repo.read(round).await;
+
+    let trouble = read.trouble.clone().expect("trouble");
+    assert!(matches!(trouble, Failed::Unreadable(_)), "{trouble:?}");
+    // Neither gone nor empty.
+    assert!(read.gone.is_empty() && !ids(&read).contains(&2));
+    assert_eq!(find(&read, 25).jobs, None);
+    assert!(ids(&read).contains(&3), "the others are still read");
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_more_is_asked_once_github_refuses_the_login() {
+    let repo = Repo::with((1..=25).map(running)).await;
+    let refused = Reply::says(401, "Bad credentials");
+    repo.fake.on("GET", API, &format!("{RUNS}/2"), refused);
+    let named = vec![2, 3, 4];
+
+    let read = repo.read(RunRound { named, ..due() }).await;
+
+    assert!(matches!(read.trouble, Some(Failed::Login(_))));
+    assert_eq!(read.runs.len(), 20);
+    let asked = repo.asked();
+    assert!(!asked.iter().any(|x| x == "runs/3" || x.ends_with("jobs")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_repo_without_an_owner_is_not_asked_for() {
+    let repo = Repo::with([]).await;
+    let reader = Reader::new(repo.client.clone());
+    let round = RunRound {
+        repo: "pay",
+        ..RunRound::default()
+    };
+
+    let read = repo.runs.read(&reader, &round).await;
+
+    assert!(matches!(read, Err(Failed::NotSent(_))), "{read:?}");
+    assert_eq!(repo.asked(), Vec::<String>::new());
+}
