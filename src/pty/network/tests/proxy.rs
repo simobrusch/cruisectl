@@ -192,7 +192,12 @@ async fn asking_again() -> SocketAddr {
             tokio::spawn(async move {
                 let mut first = vec![0; hello(HOST).len()];
                 let _ = stream.read_exact(&mut first).await;
-                let _ = stream.write_all(&answer(true)).await;
+                // It can come in pieces, also after it is clear what it says.
+                let answer = answer(true);
+                let (one, two) = answer.split_at(answer.len() - 1);
+                let _ = stream.write_all(one).await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                let _ = stream.write_all(two).await;
                 let (mut read, mut write) = stream.split();
                 let _ = tokio::io::copy(&mut read, &mut write).await;
             });
@@ -208,27 +213,23 @@ const BEFORE: &[u8] = &[20, 3, 3, 0, 1, 1, 23, 3, 3, 0, 2, 9, 9];
 #[tokio::test]
 async fn a_second_first_message_may_name_no_other_host() {
     let outside = MadeUp::new(&[&[PUBLIC]], asking_again().await);
-    let proxy = Proxy::new(outside);
     for before in [&[][..], BEFORE] {
         for waits in [true, false] {
+            let proxy = Proxy::new(Arc::clone(&outside));
             let mut stream = proxy.open(HOST, HOST).await;
-            let mut begin = vec![0; OPENED.len() + answer(true).len()];
             if waits {
+                let mut begin = vec![0; OPENED.len() + answer(true).len()];
                 stream.read_exact(&mut begin).await.expect("it is open");
             }
             let second = [before, &hello("evil.example")].concat();
             stream.write_all(&second).await.expect("should send");
-            if !waits {
-                stream.read_exact(&mut begin).await.expect("it is open");
-            }
-            let _ = stream.shutdown().await;
-            let mut rest = Vec::new();
-            let _ = timeout(LONG, stream.read_to_end(&mut rest)).await;
-            assert!(!rest.windows(4).any(|part| part == b"evil"), "{waits}");
+            // The server would send it back.
+            let rest = read_all(&mut stream).await;
+            assert!(!rest.contains("evil"), "{waits}");
+            let refused = proxy.refusals.all();
+            assert!(refused.len() == 1 && refused[0].contains(HOST), "{waits}");
         }
     }
-    let refused = proxy.refusals.all();
-    assert!(refused.len() == 1 && refused[0].contains(HOST));
 }
 
 #[tokio::test]

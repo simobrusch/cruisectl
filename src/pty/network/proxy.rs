@@ -230,40 +230,60 @@ async fn go_on(
         Ok(Err(_)) => return Ok(()),
         Err(_) => return Err(Refusal::NoAnswer(host)),
     };
-    if asks_again {
-        let deadline = Instant::now() + patience;
-        loop {
-            while let Some(size) = hello::passes(&rest) {
-                let after = rest.split_off(size);
-                let sent = timeout_at(deadline, there.write_all(&rest)).await;
-                if !sent.is_ok_and(|sent| sent.is_ok()) {
-                    return Ok(());
+    let begin = Begin {
+        rest,
+        host: asks_again.then_some(host),
+        patience,
+    };
+    both_ways(here, there, Some(begin)).await
+}
+
+/// What the program sends after its first message.
+struct Begin {
+    /// What it has sent already.
+    rest: Vec<u8>,
+    /// If the server wants another first message, the host that it has to name.
+    host: Option<String>,
+    patience: Duration,
+}
+
+impl Begin {
+    /// Hands it on, and checks a second first message. Whether all goes on.
+    async fn pass(
+        mut self,
+        here: &mut (impl AsyncRead + Unpin),
+        there: &mut (impl AsyncWrite + Unpin),
+    ) -> Result<bool, Refusal> {
+        let deadline = Instant::now() + self.patience;
+        if let Some(host) = self.host {
+            loop {
+                while let Some(size) = hello::passes(&self.rest) {
+                    let after = self.rest.split_off(size);
+                    if !send(there, &self.rest, deadline).await {
+                        return Ok(false);
+                    }
+                    self.rest = after;
                 }
-                rest = after;
+                if !self.rest.is_empty() && !hello::may_pass(&self.rest) {
+                    break;
+                }
+                if !more(here, &mut self.rest, deadline).await {
+                    return Ok(false);
+                }
             }
-            if !rest.is_empty() && !hello::may_pass(&rest) {
-                break;
-            }
-            if !more(&mut here, &mut rest, deadline).await {
-                return Ok(());
+            let second = read_hello(here, &mut self.rest, &host, deadline).await?;
+            if second.is_none() {
+                return Ok(false);
             }
         }
-        let second = read_hello(&mut here, &mut rest, &host, deadline).await?;
-        if second.is_none() {
-            return Ok(());
-        }
+        Ok(send(there, &self.rest, deadline).await)
     }
-    let sent = timeout(patience, there.write_all(&rest)).await;
-    if sent.is_ok_and(|sent| sent.is_ok()) {
-        both_ways(here, there).await;
-    }
-    Ok(())
 }
 
 /// Reads until the first message is complete, and says how long it is. `None` if the
 /// program ends without a word or takes too long.
 async fn read_hello(
-    here: &mut TcpStream,
+    here: &mut (impl AsyncRead + Unpin),
     bytes: &mut Vec<u8>,
     host: &str,
     deadline: Instant,
@@ -280,9 +300,14 @@ async fn read_hello(
     }
 }
 
-async fn more(here: &mut TcpStream, bytes: &mut Vec<u8>, deadline: Instant) -> bool {
+async fn more(here: &mut (impl AsyncRead + Unpin), bytes: &mut Vec<u8>, deadline: Instant) -> bool {
     let read = timeout_at(deadline, here.read_buf(bytes)).await;
     read.is_ok_and(|read| read.is_ok_and(|count| count > 0))
+}
+
+async fn send(there: &mut (impl AsyncWrite + Unpin), bytes: &[u8], deadline: Instant) -> bool {
+    let sent = timeout_at(deadline, there.write_all(bytes)).await;
+    sent.is_ok_and(|sent| sent.is_ok())
 }
 
 async fn to_port(here: TcpStream, port: u16, refusals: Refusals) {
@@ -292,26 +317,45 @@ async fn to_port(here: TcpStream, port: u16, refusals: Refusals) {
     ];
     let there = timeout(PATIENCE, TcpStream::connect(&places[..])).await;
     match there {
-        Ok(Ok(there)) => both_ways(here, there).await,
+        Ok(Ok(there)) => {
+            // Without a beginning nothing is refused.
+            let _ = both_ways(here, there, None).await;
+        }
         _ => refusals.add(&Refusal::NoLocalPort(port).to_string()),
     }
 }
 
-/// Until both sides have said everything, or nobody has said something for long.
-async fn both_ways(mut here: TcpStream, mut there: TcpStream) {
+/// Until both sides have said everything, or nobody has said something for long. What
+/// the server says goes on while the beginning is checked, since both could wait for
+/// each other otherwise.
+async fn both_ways(
+    mut here: TcpStream,
+    mut there: TcpStream,
+    begin: Option<Begin>,
+) -> Result<(), Refusal> {
     let _ = (here.set_nodelay(true), there.set_nodelay(true));
     let (mut from_here, mut to_here) = here.split();
     let (mut from_there, mut to_there) = there.split();
     let last = Last(Instant::now().into());
-    let work = async {
-        tokio::join!(
-            one_way(&mut from_here, &mut to_there, &last),
-            one_way(&mut from_there, &mut to_here, &last)
-        );
+    let up = async {
+        let goes_on = match begin {
+            Some(begin) => begin.pass(&mut from_here, &mut to_there).await?,
+            None => true,
+        };
+        if goes_on {
+            one_way(&mut from_here, &mut to_there, &last).await;
+        } else {
+            let _ = to_there.shutdown().await;
+        }
+        Ok(())
+    };
+    let down = async {
+        one_way(&mut from_there, &mut to_here, &last).await;
+        Ok(())
     };
     tokio::select! {
-        () = work => {}
-        () = last.quiet() => {}
+        done = async { tokio::try_join!(up, down) } => done.map(|_| ()),
+        () = last.quiet() => Ok(()),
     }
 }
 
