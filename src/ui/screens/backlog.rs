@@ -26,7 +26,7 @@ const COLUMNS: [Column; 5] = [
 ];
 const NO_STORIES: &str = "No stories yet. Write the first one with :new.";
 const HAS_NO_SPRINTS: &str = "This board has no sprints.";
-const NO_SPRINT: &str = "No active sprint. Start one in Jira first.";
+const NO_SPRINT: &str = "No active sprint. Start one with :sprint start.";
 
 pub(super) fn screen() -> Box<dyn Screen> {
     Box::new(Backlog {
@@ -133,7 +133,8 @@ impl Screen for Backlog {
         let changes = changes.filter(|cmd| self.plan(*cmd, snapshot).is_some());
         // Only sprints take several at once.
         let select = (has_story && snapshot.board.has_sprints()).then_some(Cmd::Select);
-        let new = [Cmd::NewStory];
+        let sprints = snapshot.board.has_sprints().then_some(Cmd::Sprints);
+        let new = [Cmd::NewStory].into_iter().chain(sprints);
         let cmds = changes.chain(select).chain(self.list.hints());
         cmds.chain(new).collect()
     }

@@ -173,6 +173,21 @@ impl Server {
                     })
                     .await;
                 }
+                Some(ToEngine::Sprint {
+                    ask,
+                    account,
+                    request,
+                }) => {
+                    let place = outcomes.clone().try_reserve_owned();
+                    let place = place.map_err(|_| ConnectionError::TooSlow)?;
+                    let engine = self.engine.clone();
+                    self.begin(async move {
+                        // It has many steps, so it's large.
+                        let answer = Box::pin(engine.sprint(account, *request)).await;
+                        place.send(ToUi::Sprint { ask, answer });
+                    })
+                    .await;
+                }
                 Some(ToEngine::Details {
                     ask,
                     key,

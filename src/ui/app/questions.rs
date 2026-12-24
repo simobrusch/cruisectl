@@ -17,6 +17,7 @@ use super::hints::{Hint, place};
 use super::new_story::Yes;
 use super::pasted::Texts;
 use super::shown::Shown;
+use super::sprints;
 use crate::domain::Action;
 use crate::ui::hits::{Hits, Pane, Target};
 use crate::ui::text::{clean, wrap};
@@ -41,6 +42,7 @@ pub(super) enum Answer {
     Restart(Running),
     /// About the new story that is open.
     Story(Yes),
+    Sprint(sprints::Yes),
     /// Give this text to the programs that the question names.
     Paste(Texts),
     /// Let this session copy, from now on without a question. The text is the
@@ -128,6 +130,12 @@ impl Question {
     pub fn story(text: &str, yes: Yes) -> Self {
         let paragraphs = text.lines().map(clean).collect();
         Self::new(paragraphs, Answer::Story(yes))
+    }
+
+    /// About a sprint, with a paragraph for each text.
+    pub fn sprint(text: &[String], yes: sprints::Yes) -> Self {
+        let paragraphs = text.iter().map(|text| clean(text)).collect();
+        Self::new(paragraphs, Answer::Sprint(yes))
     }
 
     pub fn shutdown(running: Running) -> Self {

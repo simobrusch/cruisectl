@@ -7,11 +7,12 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::{
-    Agents, Ask, Fetched, Jira, PortError, Ports, RankMove, Refusal, SprintMove, StatusMove,
-    Unplanned,
+    Agents, Ask, Fetched, Jira, NewSprint, PortError, Ports, RankMove, Refusal, SprintMove,
+    SprintStart, StatusMove, Unplanned,
 };
 use crate::domain::{
-    Created, IssueId, NewStory, Session, Status, StoryDetails, StoryForm, StoryKey,
+    Created, IssueId, NewStory, Session, SprintContents, SprintFacts, Status, StoryDetails,
+    StoryForm, StoryKey,
 };
 
 /// Ports that answer every call with [`PortError::NotConnected`].
@@ -77,6 +78,34 @@ impl Jira for NotConnected {
     }
 
     async fn take_back(&self, _: &StoryKey, _: Uuid, _: bool) -> Result<(), PortError> {
+        Self::refuse("Jira")
+    }
+
+    async fn sprints(&self) -> Result<Vec<SprintFacts>, PortError> {
+        Self::refuse("Jira")
+    }
+
+    async fn sprint(&self, _: u64) -> Result<SprintFacts, PortError> {
+        Self::refuse("Jira")
+    }
+
+    async fn sprint_contents(&self, _: u64) -> Result<SprintContents, PortError> {
+        Self::refuse("Jira")
+    }
+
+    async fn create_sprint(&self, _: &NewSprint) -> Result<(), PortError> {
+        Self::refuse("Jira")
+    }
+
+    async fn start_sprint(&self, _: &SprintStart) -> Result<(), PortError> {
+        Self::refuse("Jira")
+    }
+
+    async fn drop_from_sprint(&self, _: u64, _: &[IssueId]) -> Result<Vec<IssueId>, PortError> {
+        Self::refuse("Jira")
+    }
+
+    async fn close_sprint(&self, _: &SprintFacts) -> Result<(), PortError> {
         Self::refuse("Jira")
     }
 }

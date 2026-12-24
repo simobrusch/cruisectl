@@ -31,7 +31,7 @@ fn every_empty_screen_says_why() {
     let cases = [
         (
             ":work",
-            "No active sprint. Start one in Jira, or open :backlog.",
+            "No active sprint. Start one with :sprint start, or open :backlog.",
         ),
         (":backlog", "No stories yet. Write the first one with :new."),
         (

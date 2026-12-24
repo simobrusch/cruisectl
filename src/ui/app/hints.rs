@@ -191,6 +191,7 @@ impl App {
                 Cmd::Browser => "Browser",
                 Cmd::Reload => "Reload",
                 Cmd::Shell => "New shell",
+                Cmd::Sprints => "Sprints",
                 Cmd::Stop => "Stop",
                 Cmd::Story => "Story",
                 _ => binding.action.description,

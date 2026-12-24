@@ -35,6 +35,14 @@ pub enum PaneCmd {
     TypeTogether,
 }
 
+/// What a typed command does with a sprint of the board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SprintCmd {
+    Create,
+    Start,
+    Close,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cmd {
     MoveLeft,
@@ -100,6 +108,9 @@ pub enum Cmd {
     Copy,
     /// Opens the story of an agent.
     Story,
+    /// Lists what can be done with the sprints.
+    Sprints,
+    Sprint(SprintCmd),
     /// A known command that comes later.
     NotReady(&'static str),
 }
@@ -165,6 +176,8 @@ impl Cmd {
                 | Cmd::NewStory
                 | Cmd::Redraw
                 | Cmd::Show(_)
+                | Cmd::Sprints
+                | Cmd::Sprint(_)
                 | Cmd::Sync
                 | Cmd::Quit
         )
@@ -199,8 +212,9 @@ const COMMANDS: &[(&str, Cmd)] = &[
     ("run", Cmd::NotReady("run")),
     ("shell", Cmd::Shell),
     ("shutdown", Cmd::Shutdown),
-    ("sprint close", Cmd::NotReady("sprint close")),
-    ("sprint start", Cmd::NotReady("sprint start")),
+    ("sprint close", Cmd::Sprint(SprintCmd::Close)),
+    ("sprint create", Cmd::Sprint(SprintCmd::Create)),
+    ("sprint start", Cmd::Sprint(SprintCmd::Start)),
     ("sync", Cmd::Sync),
     ("work", Cmd::Show(ScreenId::Work)),
 ];
@@ -279,6 +293,9 @@ mod tests {
             (":help", Cmd::Help),
             (":sync", Cmd::Sync),
             (":new", Cmd::NewStory),
+            (":sprint create", Cmd::Sprint(SprintCmd::Create)),
+            (":sprint start", Cmd::Sprint(SprintCmd::Start)),
+            (":sprint close", Cmd::Sprint(SprintCmd::Close)),
             (":ai", Cmd::AskAi),
             (":q", Cmd::Quit),
             (":quit", Cmd::Quit),
@@ -295,7 +312,7 @@ mod tests {
         assert_eq!(parse("  :board  "), Ok(Cmd::Show(ScreenId::Board)));
         assert_eq!(
             parse(": sprint   start "),
-            Ok(Cmd::NotReady("sprint start"))
+            Ok(Cmd::Sprint(SprintCmd::Start))
         );
     }
 
@@ -328,16 +345,7 @@ mod tests {
 
     #[test]
     fn later_commands_say_they_are_not_available() {
-        for name in [
-            "report",
-            "demo",
-            "merge",
-            "run",
-            "pr",
-            "sprint start",
-            "sprint close",
-            "log-time",
-        ] {
+        for name in ["report", "demo", "merge", "run", "pr", "log-time"] {
             let cmd = parse(&format!(":{name}"));
             assert_eq!(cmd, Ok(Cmd::NotReady(name)));
         }
@@ -353,7 +361,11 @@ mod tests {
         assert_eq!(complete(":bo"), ["board"]);
         assert_eq!(complete(":b"), ["backlog", "board"]);
         assert_eq!(complete("  :  b "), ["backlog", "board"]);
-        assert_eq!(complete(":s"), ["shell", "shutdown", "sync"]);
+        assert_eq!(complete(":sh"), ["shell", "shutdown"]);
+        assert_eq!(
+            complete(":sp"),
+            ["sprint close", "sprint create", "sprint start"]
+        );
         assert!(complete(":foo").is_empty());
     }
 
@@ -374,6 +386,9 @@ mod tests {
                 "quit",
                 "shell",
                 "shutdown",
+                "sprint close",
+                "sprint create",
+                "sprint start",
                 "sync",
                 "work"
             ]

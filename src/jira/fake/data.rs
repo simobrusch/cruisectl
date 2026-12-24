@@ -207,6 +207,9 @@ impl Data {
         if let Some(reply) = self.answer_new(seen) {
             return Some(reply);
         }
+        if let Some(reply) = self.answer_sprint(seen) {
+            return Some(reply);
+        }
         if let Some(reply) = self.write(seen) {
             return Some(reply);
         }

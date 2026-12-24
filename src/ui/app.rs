@@ -39,6 +39,7 @@ mod split_frame;
 mod split_hints;
 mod split_mouse;
 mod split_stories;
+mod sprints;
 mod subject;
 mod terminals;
 mod together;
@@ -193,6 +194,8 @@ pub struct App {
     elsewhere: usize,
     /// What the engine hasn't answered about new stories.
     asked: Vec<new_story::Asked>,
+    /// What it hasn't answered about sprints.
+    sprints_asked: Vec<sprints::Asked>,
     /// What the screens show from GitHub. The detail view has its own.
     looks: Looks,
     ai: new_story::AiStories,
@@ -259,6 +262,7 @@ impl App {
             last_ask: 0,
             elsewhere: 0,
             asked: Vec::new(),
+            sprints_asked: Vec::new(),
             looks: Looks::default(),
             ai: new_story::AiStories::default(),
             site: None,
@@ -372,6 +376,10 @@ impl App {
             ToUi::NewStory { ask, answer } => {
                 self.last_click = None;
                 self.on_story_answer(ask, answer);
+            }
+            ToUi::Sprint { ask, answer } => {
+                self.last_click = None;
+                self.on_sprint_answer(ask, answer);
             }
             ToUi::Details { ask, key, answer } => self.on_details(ask, &key, answer),
             ToUi::Look { ask, answer, .. } => self.on_look(ask, answer),

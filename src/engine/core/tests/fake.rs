@@ -12,13 +12,14 @@ use uuid::Uuid;
 use crate::demo;
 use crate::domain::samples::status;
 use crate::domain::{
-    Content, Created, FormField, FormKind, IssueId, NewStory, Session, Status, StatusId, Story,
-    StoryDetails, StoryForm, StoryKey, Subject,
+    Content, Created, FormField, FormKind, IssueId, NewStory, Session, SprintContents, SprintFacts,
+    SprintItem, Status, StatusId, Story, StoryDetails, StoryForm, StoryKey, Subject,
 };
 use crate::engine::call::Call;
 use crate::ports::{
-    Agents, Ask, Fetched, GitHub, GitHubAsk, GitHubFetched, Jira, JiraData, Moving, Part, Place,
-    PortError, Ports, RankMove, Refusal, SprintMove, StatusMove, Unplanned,
+    Agents, Ask, Fetched, GitHub, GitHubAsk, GitHubFetched, Jira, JiraData, Moving, NewSprint,
+    Part, Place, PortError, Ports, RankMove, Refusal, SprintMove, SprintStart, StatusMove,
+    Unplanned,
 };
 
 /// The statuses of the demo.
@@ -124,6 +125,14 @@ pub struct Fake {
     searches: Mutex<Reply>,
     estimates: Mutex<Reply>,
     deletions: Mutex<Reply>,
+    /// For sprints that are created, started and closed.
+    sprint_changes: Mutex<Reply>,
+    /// What else is in every sprint, although the board doesn't show it.
+    beside: Mutex<Vec<SprintItem>>,
+    /// How often the contents of a sprint still have what has left it.
+    lags: AtomicUsize,
+    /// What was in the sprint the last time.
+    contents: Mutex<Vec<SprintItem>>,
     /// The name of a field that every new story needs.
     required: Mutex<Option<String>>,
     /// The kind of field that no new story has.
@@ -164,6 +173,10 @@ impl Fake {
             searches: Mutex::default(),
             estimates: Mutex::default(),
             deletions: Mutex::default(),
+            sprint_changes: Mutex::default(),
+            beside: Mutex::default(),
+            lags: AtomicUsize::default(),
+            contents: Mutex::default(),
             required: Mutex::default(),
             lacking: Mutex::default(),
             no_forms: AtomicBool::default(),
@@ -212,6 +225,20 @@ impl Fake {
     /// For stories that go again.
     pub fn on_take_back(&self, reply: Reply) {
         *self.deletions.lock().expect("lock") = reply;
+    }
+
+    pub fn on_sprint(&self, reply: Reply) {
+        *self.sprint_changes.lock().expect("lock") = reply;
+    }
+
+    /// From now on, this is in every sprint too.
+    pub fn put_beside(&self, item: SprintItem) {
+        self.beside.lock().expect("lock").push(item);
+    }
+
+    /// The contents of a sprint stay as they are for so many looks.
+    pub fn lag(&self, looks: usize) {
+        self.lags.store(looks, SeqCst);
     }
 
     pub fn sent_text(&self) -> String {
@@ -625,6 +652,68 @@ impl Jira for Fake {
         let is_taken = is_sure && reply.takes_all();
         self.world.jira.take_back(key, mark, is_taken).await?;
         if is_sure { reply.end(()).await } else { Ok(()) }
+    }
+
+    async fn sprints(&self) -> Result<Vec<SprintFacts>, PortError> {
+        self.world.jira.sprints().await
+    }
+
+    async fn sprint(&self, id: u64) -> Result<SprintFacts, PortError> {
+        self.world.jira.sprint(id).await
+    }
+
+    async fn sprint_contents(&self, id: u64) -> Result<SprintContents, PortError> {
+        self.note(format!("look into {id}"));
+        let mut contents = self.world.jira.sprint_contents(id).await?;
+        let beside = self.beside.lock().expect("lock").clone();
+        contents.items.extend(beside);
+        let mut last = self.contents.lock().expect("lock");
+        let is_new = self.lags.load(SeqCst) == 0 || last.is_empty();
+        if is_new {
+            last.clone_from(&contents.items);
+        } else {
+            self.lags.fetch_sub(1, SeqCst);
+            contents.items.clone_from(&last);
+        }
+        Ok(contents)
+    }
+
+    async fn create_sprint(&self, sprint: &NewSprint) -> Result<(), PortError> {
+        self.note(format!("create {}", sprint.name));
+        let reply = self.sprint_changes.lock().expect("lock").clone();
+        if reply.takes_all() {
+            self.world.jira.create_sprint(sprint).await?;
+        }
+        reply.end(()).await
+    }
+
+    async fn start_sprint(&self, start: &SprintStart) -> Result<(), PortError> {
+        self.note(format!("start {}", start.expected.name));
+        let reply = self.sprint_changes.lock().expect("lock").clone();
+        if reply.takes_all() {
+            self.world.jira.start_sprint(start).await?;
+        }
+        reply.end(()).await
+    }
+
+    async fn drop_from_sprint(
+        &self,
+        sprint: u64,
+        stories: &[IssueId],
+    ) -> Result<Vec<IssueId>, PortError> {
+        self.note(format!("drop {} from {sprint}", stories.len()));
+        let is_beside = |item: &SprintItem| stories.contains(&item.id);
+        self.beside.lock().expect("lock").retain(|x| !is_beside(x));
+        self.world.jira.drop_from_sprint(sprint, stories).await
+    }
+
+    async fn close_sprint(&self, sprint: &SprintFacts) -> Result<(), PortError> {
+        self.note(format!("close {}", sprint.name));
+        let reply = self.sprint_changes.lock().expect("lock").clone();
+        if reply.takes_all() {
+            self.world.jira.close_sprint(sprint).await?;
+        }
+        reply.end(()).await
     }
 }
 

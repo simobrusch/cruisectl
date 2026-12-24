@@ -61,6 +61,7 @@ impl App {
     fn lose_engine(&mut self, engine: Engine) {
         self.engine = engine;
         self.lose_story_answers();
+        self.lose_sprint_answers();
         match self.sent.len() {
             0 => {}
             1 => self.messages.fail(UNKNOWN_RESULT),

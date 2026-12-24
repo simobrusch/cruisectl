@@ -71,6 +71,8 @@ pub enum Right {
     Rank,
     /// Into a sprint and out of it.
     Plan,
+    /// To create, start and complete sprints.
+    Sprints,
 }
 
 /// A right that the user surely lacks for the stories of a project. A board can

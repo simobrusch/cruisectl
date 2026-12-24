@@ -14,13 +14,14 @@ use super::menu::{Menu, Picked};
 use super::new_story::Writing;
 use super::pasted::Texts;
 use super::questions::{Answer, Question};
+use super::sprints::SprintBox;
 use super::{App, Effect};
 use crate::domain::Action;
 use crate::protocol::{ActionOutcome, ToEngine};
 use crate::ui::hits::Hits;
 use crate::ui::theme::Theme;
 
-const UNCHANGED: &str = "Nothing was changed.";
+pub(super) const UNCHANGED: &str = "Nothing was changed.";
 /// After a cancelled undo, which would hide the older ones for good.
 pub(super) const STILL_FIRST: &str =
     "Nothing was changed. The next undo asks this again, and u there skips it.";
@@ -43,6 +44,8 @@ pub(super) enum Dialog {
     Story(Box<Writing>),
     /// What an AI suggests.
     Ideas(Box<Ideas>),
+    /// What a sprint needs before it is created, starts or ends.
+    Sprint(Box<SprintBox>),
 }
 
 /// An action that the engine has not answered yet.
@@ -94,6 +97,7 @@ impl Dialog {
             Self::Menu(menu) => menu.draw(frame, body, theme, now, hits),
             Self::Story(writing) => writing.draw(frame, body, theme, now, waiting, hits),
             Self::Ideas(ideas) => ideas.draw(frame, body, theme, now, hits),
+            Self::Sprint(sprint) => sprint.draw(frame, body, theme, now, hits),
         }
     }
 
@@ -106,6 +110,7 @@ impl Dialog {
             Self::Menu(menu) => menu.takes_answers(now),
             Self::Story(writing) => writing.takes_answers(now),
             Self::Ideas(ideas) => ideas.takes_answers(now),
+            Self::Sprint(sprint) => sprint.takes_answers(now),
         }
     }
 
@@ -136,11 +141,18 @@ impl Dialog {
     pub fn is_about_story(&self) -> bool {
         match self {
             Self::Question(question) => {
-                matches!(question.yes, Answer::Act(..) | Answer::Story(_))
+                matches!(
+                    question.yes,
+                    Answer::Act(..) | Answer::Story(_) | Answer::Sprint(_)
+                )
             }
             // It knows its account, and nobody wants to lose a text.
             Self::Story(_) => false,
-            Self::Choices(_) | Self::Address(_) | Self::Menu(_) | Self::Ideas(_) => true,
+            Self::Choices(_)
+            | Self::Address(_)
+            | Self::Menu(_)
+            | Self::Ideas(_)
+            | Self::Sprint(_) => true,
         }
     }
 
@@ -149,7 +161,11 @@ impl Dialog {
         match self {
             Self::Question(question) => Self::Question(question.again()),
             Self::Choices(choices) => Self::Choices(choices.again()),
-            other @ (Self::Address(_) | Self::Menu(_) | Self::Story(_) | Self::Ideas(_)) => other,
+            other @ (Self::Address(_)
+            | Self::Menu(_)
+            | Self::Story(_)
+            | Self::Ideas(_)
+            | Self::Sprint(_)) => other,
         }
     }
 }
@@ -231,6 +247,7 @@ impl App {
                 let wish = ideas.on_key(event, now);
                 self.on_ideas_wish(wish)
             }
+            Some(Dialog::Sprint(_)) => self.on_sprint_key(event, now),
             None => Vec::new(),
         }
     }
@@ -315,6 +332,7 @@ impl App {
             }
             Answer::Restart(_) => self.restart_engine(),
             Answer::Story(yes) => self.on_yes(yes),
+            Answer::Sprint(yes) => self.on_sprint_yes(yes),
             answer => {
                 self.dialogs.pop_front();
                 self.settle_for_pane(answer)

@@ -53,6 +53,8 @@ pub enum Target {
     Field { row: usize, limit: usize },
     /// Does this with a story that Jira doesn't show.
     Unsaved(Uuid, StoryStep),
+    /// Does this with a sprint.
+    Sprint(SprintStep),
     /// A part that the wheel can scroll.
     Pane(Pane),
     /// Chooses the pane, or moves it.
@@ -70,6 +72,14 @@ pub enum StoryStep {
     Drop,
     /// Stops the AI that writes it.
     StopAi,
+}
+
+/// The sprints are named by their IDs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SprintStep {
+    Create,
+    Start(u64),
+    Complete(u64),
 }
 
 /// What a command would send, and from where the stories would leave.

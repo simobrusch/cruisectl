@@ -17,12 +17,13 @@ pub use terminal::{HISTORY_PAGE, Input, MAX_INPUT, Signal};
 use crate::cli::Service;
 use crate::domain::{
     Action, Ages, Choice, Consent, Content, Deed, FieldAsk, ItemRef, JiraAccount, Snapshot,
-    StoryAnswer, StoryDetails, StoryKey, StoryRequest, Subject, Unread,
+    SprintAnswer, SprintRequest, StoryAnswer, StoryDetails, StoryKey, StoryRequest, Subject,
+    Unread,
 };
 use crate::terminal::{Changes, Colors, Page, Size};
 
 /// Grows whenever another message changes shape, which a stored sample checks.
-pub const PROTOCOL: u32 = 12;
+pub const PROTOCOL: u32 = 13;
 
 /// What became of an action, in words for the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +80,14 @@ pub enum ToEngine {
         /// As in [`ToEngine::Act`].
         account: Option<JiraAccount>,
         request: Box<StoryRequest>,
+    },
+    /// Something about a whole sprint. It is no [`Action`]: it has no undo. Every
+    /// one gets an answer with the same number.
+    Sprint {
+        ask: u64,
+        /// As in [`ToEngine::Act`].
+        account: Option<JiraAccount>,
+        request: Box<SprintRequest>,
     },
     /// Asks for something that is too long for a snapshot. The answer has the same
     /// number. Only the last question of a client is sure to get one.
@@ -210,6 +219,10 @@ pub enum ToUi {
     NewStory {
         ask: u64,
         answer: StoryAnswer,
+    },
+    Sprint {
+        ask: u64,
+        answer: SprintAnswer,
     },
     Look {
         ask: u64,

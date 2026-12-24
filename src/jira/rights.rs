@@ -12,12 +12,14 @@ const SEE: &str = "BROWSE_PROJECTS";
 const TRANSITION: &str = "TRANSITION_ISSUES";
 const SCHEDULE: &str = "SCHEDULE_ISSUES";
 const EDIT: &str = "EDIT_ISSUES";
+const SPRINTS: &str = "MANAGE_SPRINTS_PERMISSION";
 /// What a change needs. Some sites ask for more than Jira's manual says, and
 /// then Jira itself refuses the change.
-const NEEDS: [(Right, &[&str]); 3] = [
+const NEEDS: [(Right, &[&str]); 4] = [
     (Right::Move, &[TRANSITION]),
     (Right::Rank, &[SCHEDULE]),
     (Right::Plan, &[SCHEDULE, EDIT]),
+    (Right::Sprints, &[SPRINTS]),
 ];
 
 /// As far as Jira tells: only a clear no is one.
@@ -28,7 +30,7 @@ pub struct Rights {
 }
 
 pub async fn rights(client: &Client, project: &str) -> Result<Rights, PortError> {
-    let names = [SEE, TRANSITION, SCHEDULE, EDIT].join(",");
+    let names = [SEE, TRANSITION, SCHEDULE, EDIT, SPRINTS].join(",");
     let query = [("projectKey", project), ("permissions", &names)];
     // Jira hides that a project exists from those who may not see it.
     let found: Option<Value> = match client.read(PERMISSIONS, &query).await {

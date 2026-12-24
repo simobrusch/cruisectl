@@ -10,6 +10,7 @@ mod moves;
 mod pairs;
 mod rank;
 mod slow;
+mod sprint_ends;
 mod sprints;
 mod take_back;
 mod together;

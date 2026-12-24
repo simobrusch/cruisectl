@@ -2,7 +2,7 @@
 //! or the values of some fields, one after another.
 
 pub(in crate::ui) mod list;
-mod page;
+pub(in crate::ui) mod page;
 
 use std::collections::VecDeque;
 
@@ -122,9 +122,9 @@ impl Choices {
 
     pub fn on_paste(&mut self, text: &str) {
         let entry = self.seen_page().map(|page| &mut page.entry);
-        if let Some(Entry::Text { input, is_missing }) = entry {
+        if let Some(Entry::Text { input, problem, .. }) = entry {
             input.insert(text);
-            *is_missing = false;
+            *problem = None;
         }
     }
 

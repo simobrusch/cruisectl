@@ -121,6 +121,7 @@ impl Screen for BoardScreen {
             (Cmd::CardLeft, plans(Cmd::CardLeft)),
             (Cmd::Back, !self.filter.is_empty()),
             (Cmd::NewStory, true),
+            (Cmd::Sprints, snapshot.board.has_sprints()),
         ]
         .into_iter()
         .filter_map(|(cmd, works)| works.then_some(cmd))
@@ -190,7 +191,9 @@ impl BoardScreen {
             }
         }
         if s.board.has_sprints() && !s.sprints.iter().any(|sprint| sprint.active) {
-            return Some("No active sprint. Start one in Jira, or open :backlog.".into());
+            return Some(
+                "No active sprint. Start one with :sprint start, or open :backlog.".into(),
+            );
         }
         if board.columns.is_empty() {
             return Some("This board has no columns.".into());
