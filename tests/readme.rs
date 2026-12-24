@@ -57,7 +57,7 @@ fn the_commands_exist() {
     let rows = table("| Command | What it does |");
     assert!(rows.len() > 5, "{rows:?}");
 
-    for typed in rows.iter().flat_map(|(commands, _)| commands.split(' ')) {
+    for typed in rows.iter().flat_map(|(commands, _)| commands.split(" or ")) {
         let cmd = command::parse(typed.trim_matches('`'));
         assert!(!matches!(cmd, Err(_) | Ok(Cmd::NotReady(_))), "{typed}");
     }

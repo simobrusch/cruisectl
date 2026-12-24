@@ -253,6 +253,17 @@ pub fn sprint() -> Sprint {
     }
 }
 
+pub fn sprint_facts() -> SprintFacts {
+    SprintFacts {
+        id: 1,
+        name: "Sprint 1".into(),
+        goal: "Cards".into(),
+        state: SprintState::Active,
+        starts: Some(at(1)),
+        ends: Some(at(2)),
+    }
+}
+
 fn text(text: &str) -> Span {
     Span {
         text: text.into(),

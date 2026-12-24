@@ -8,15 +8,16 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::agents::agents;
+use super::sprints::Sprints;
 use super::{create, data, github};
 use crate::domain::{
-    Choice, Content, Created, Deed, FieldAsk, IssueId, Made, NewStory, Session, Spot, Status,
-    Story, StoryDetails, StoryForm, StoryKey, Subject, ranked,
+    Choice, Content, Created, Deed, FieldAsk, IssueId, Made, NewStory, Session, Spot,
+    SprintContents, SprintFacts, Status, Story, StoryDetails, StoryForm, StoryKey, Subject, ranked,
 };
 use crate::ports::{
     Agents, Ask, DemoAgent, Fetched, Found, GitHub, GitHubAsk, GitHubData, GitHubFetched,
-    GitHubHands, Jira, JiraData, Moving, Place, PortError, Ports, RankMove, Refusal, Sent,
-    SprintMove, StatusMove, Unplanned,
+    GitHubHands, Jira, JiraData, Moving, NewSprint, Place, PortError, Ports, RankMove, Refusal,
+    Sent, SprintMove, SprintStart, StatusMove, Unplanned,
 };
 
 /// The story that the demo never lets into the last column, to show a refusal.
@@ -30,9 +31,11 @@ const SHORT_WAY: &str = "41";
 
 /// Ports with a made-up sprint as it looks at `now`. Changes are kept in memory.
 pub fn ports(now: Timestamp) -> Ports {
+    let jira = data::jira(now);
     let demo = Arc::new(Demo {
         now,
-        jira: Mutex::new(data::jira(now)),
+        sprints: Mutex::new(Sprints::new(now, &jira)),
+        jira: Mutex::new(jira),
         github: github::github(now),
         sessions: data::sessions(now),
         made: Mutex::default(),
@@ -49,6 +52,8 @@ pub fn ports(now: Timestamp) -> Ports {
 struct Demo {
     now: Timestamp,
     jira: Mutex<JiraData>,
+    /// Locked only after `jira`.
+    sprints: Mutex<Sprints>,
     github: GitHubData,
     sessions: Vec<Session>,
     /// New stories by their marks.
@@ -61,6 +66,10 @@ impl Demo {
     fn lock(&self) -> MutexGuard<'_, JiraData> {
         // Every change is checked before it is written, so the data stays whole.
         self.jira.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn sprints(&self) -> MutexGuard<'_, Sprints> {
+        self.sprints.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn check_login(&self, me: &str) -> Result<(), PortError> {
@@ -143,6 +152,45 @@ impl Jira for Demo {
             data.stories.retain(|story| story.key != *key);
         }
         Ok(())
+    }
+
+    async fn sprints(&self) -> Result<Vec<SprintFacts>, PortError> {
+        let board = self.lock();
+        Ok(self.sprints().all(&board))
+    }
+
+    async fn sprint(&self, id: u64) -> Result<SprintFacts, PortError> {
+        let board = self.lock();
+        self.sprints().find(&board, id)
+    }
+
+    async fn sprint_contents(&self, id: u64) -> Result<SprintContents, PortError> {
+        let board = self.lock();
+        self.sprints().contents(&board, id)
+    }
+
+    async fn create_sprint(&self, sprint: &NewSprint) -> Result<(), PortError> {
+        let mut board = self.lock();
+        self.sprints().create(&mut board, sprint);
+        Ok(())
+    }
+
+    async fn start_sprint(&self, start: &SprintStart) -> Result<(), PortError> {
+        let mut board = self.lock();
+        self.sprints().start(&mut board, start)
+    }
+
+    async fn drop_from_sprint(
+        &self,
+        sprint: u64,
+        stories: &[IssueId],
+    ) -> Result<Vec<IssueId>, PortError> {
+        Ok(self.sprints().let_go(sprint, stories))
+    }
+
+    async fn close_sprint(&self, sprint: &SprintFacts) -> Result<(), PortError> {
+        let mut board = self.lock();
+        self.sprints().close(&mut board, sprint)
     }
 }
 

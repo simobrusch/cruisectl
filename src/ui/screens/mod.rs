@@ -21,7 +21,7 @@ mod work;
 
 pub(super) use agents::story_of_session;
 pub(super) use words::{
-    AGENTS, GITHUB, is_about_connection, misses, needs_user, notice, session_mark,
+    AGENTS, GITHUB, is_about_connection, may_not, misses, needs_user, notice, session_mark,
 };
 
 use std::collections::BTreeMap;

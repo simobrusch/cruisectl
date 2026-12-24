@@ -22,14 +22,15 @@ async fn without(permissions: &[&'static str]) -> Rights {
 
 #[tokio::test(start_paused = true)]
 async fn each_change_needs_its_permissions() {
-    use Right::{Move, Plan, Rank};
+    use Right::{Move, Plan, Rank, Sprints};
 
-    let cases: [(&[&str], &[Right]); 4] = [
+    let cases: [(&[&str], &[Right]); 5] = [
         (&[], &[]),
         (&["TRANSITION_ISSUES"], &[Move]),
         (&["SCHEDULE_ISSUES"], &[Rank, Plan]),
         // Some sites let people rank without this one.
         (&["EDIT_ISSUES"], &[Plan]),
+        (&["MANAGE_SPRINTS_PERMISSION"], &[Sprints]),
     ];
     for (missing, denied) in cases {
         let rights = without(missing).await;

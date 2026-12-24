@@ -50,6 +50,11 @@ impl App {
             }
             Cmd::Redraw => self.redraws += 1,
             Cmd::NewStory if self.help.is_none() => return self.write_story(),
+            Cmd::Sprints if self.help.is_none() => return self.open_sprints(),
+            Cmd::Sprint(cmd) => {
+                self.help = None;
+                return self.run_on_sprints(cmd);
+            }
             Cmd::Quit => return self.ask_to_quit(),
             Cmd::Pane(cmd) if self.help.is_none() => return self.run_on_panes(cmd, None),
             Cmd::Shutdown => return self.shut_down(false),

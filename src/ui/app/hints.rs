@@ -194,6 +194,7 @@ impl App {
                 Cmd::Browser => "Browser",
                 Cmd::Reload => "Reload",
                 Cmd::Shell => "New shell",
+                Cmd::Sprints => "Sprints",
                 Cmd::Stop => "Stop",
                 Cmd::Approve if self.doubt().is_some() => "Settled",
                 Cmd::Story => "Story",
