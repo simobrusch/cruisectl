@@ -1,5 +1,7 @@
 //! What every service can rely on.
 
+use std::io;
+use std::net::{SocketAddr, ToSocketAddrs};
 use std::time::Duration;
 
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, RETRY_AFTER};
@@ -8,11 +10,11 @@ use reqwest::{Method, Request, Url};
 use super::address::address;
 use super::fake::{Fake, Reply, Seen, Service};
 use super::login::Login;
+use super::names::is_public;
 use super::outdated::Outdated;
-use super::turns::Turns;
+use super::turns::{NoTurn, Turns};
 use super::wait::{Next, asked, next};
-use super::web::Web;
-use crate::ports::PortError;
+use super::web::{Failure, Web};
 use crate::secrets::Secret;
 
 const HOST: &str = "api.example.com";
@@ -45,6 +47,14 @@ fn get(url: &str) -> Request {
 
 fn at(parts: &[&str]) -> Option<String> {
     address(&base(), parts, &[]).map(|url| url.path().to_string())
+}
+
+/// What a client says that it can unpack.
+async fn unpacks(web: impl Fn(&Fake<Nobody>) -> Web) -> Option<String> {
+    let fake = Fake::start();
+    let sent = web(&fake).send(get(&format!("http://{HOST}/"))).await;
+    assert!(sent.is_ok());
+    fake.seen()[0].headers.get("accept-encoding").cloned()
 }
 
 /// Sends a request with a login to a server that has this answer.
@@ -210,7 +220,66 @@ async fn how_long_a_turn_is_waited_for_is_up_to_the_service() {
 
         assert_eq!(waited.is_ok(), is_enough, "{patience}");
         if let Err(error) = waited {
-            assert!(matches!(error, PortError::Busy { .. }), "{error:?}");
+            assert_eq!(error, NoTurn::Line, "nobody asked for a pause");
         }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_a_client_that_wants_it_gets_packed_answers() {
+    assert_eq!(unpacks(Web::to_fake).await, None);
+    let packed = unpacks(Web::unpacking_to_fake).await;
+    assert_eq!(packed.as_deref(), Some("gzip"));
+}
+
+fn at_home(_: &str) -> io::Result<Vec<SocketAddr>> {
+    // Nobody answers there, should this ever be asked.
+    "127.9.9.9:0".to_socket_addrs().map(Iterator::collect)
+}
+
+/// Any name can lead to a computer in the user's own network.
+#[tokio::test]
+async fn an_address_from_outside_does_not_lead_into_the_own_network() {
+    let web = Web::real_to_strangers(at_home);
+
+    let sent = web.send(get("https://logs.example.com/")).await;
+
+    assert_eq!(sent.err(), Some(Failure::NotPublic));
+}
+
+#[test]
+fn only_addresses_of_the_internet_are_public() {
+    let is = |text: &str| is_public(text.parse().expect("an address"));
+    for public in ["140.82.121.6", "2606:50c0:8000::153", "64:ff9b::8c52:7906"] {
+        assert!(is(public), "{public}");
+    }
+    for local in [
+        "0.0.0.0",
+        "10.0.0.1",
+        "100.64.0.1",
+        "127.0.0.1",
+        "169.254.169.254",
+        "172.16.0.1",
+        "192.0.0.1",
+        "192.0.2.1",
+        "192.168.1.1",
+        "198.18.0.1",
+        "224.0.0.1",
+        "240.0.0.1",
+        "255.255.255.255",
+        "::",
+        "::1",
+        "::7f00:1",
+        "::ffff:127.0.0.1",
+        "64:ff9b::a00:1",
+        "2002:a00:1::1",
+        "2001:db8::1",
+        "fc00::1",
+        "fd12:3456::1",
+        "fe80::1",
+        "fec0::1",
+        "ff02::1",
+    ] {
+        assert!(!is(local), "{local}");
     }
 }

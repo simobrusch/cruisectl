@@ -194,6 +194,31 @@ async fn new_pauses_do_not_keep_a_request_waiting_for_ever() {
     assert!(fake.seen().iter().all(|seen| seen.url.path() != STORY));
 }
 
+/// Jira asked for nothing, so it isn't called busy.
+#[tokio::test(start_paused = true)]
+async fn our_own_line_is_no_limit_of_jira() {
+    let fake = Fake::start();
+    let slow = named("Alex").after(Duration::from_secs(19));
+    fake.on("GET", SITE, STORY, slow);
+    let client = client(&fake);
+    let get = || client.get::<Named>(STORY, &[]);
+
+    let (last, ..) = tokio::join!(
+        async {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            get().await
+        },
+        get(),
+        get(),
+        get(),
+        get()
+    );
+
+    let error = last.expect_err("should wait too long");
+    assert!(matches!(error, PortError::NotSent(_)), "{error:?}");
+    assert!(error.to_string().contains("cruisectl is still waiting"));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_pause_counts_for_all_requests() {
     let fake = Fake::start();

@@ -1,41 +1,9 @@
 //! The login stays out of everything that people can see.
 
-use std::io::Write;
-use std::sync::{Arc, Mutex};
-
-use tracing::Level;
-use tracing::instrument::WithSubscriber;
-
 use super::*;
+use crate::http::fake::log_of;
 use crate::http::text::presentable;
 use crate::jira::secret_forms;
-
-#[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Log {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().expect("lock").write(bytes)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-/// Everything that is logged during the work, before the engine blacks it out.
-pub(super) async fn log_of(work: impl Future<Output = ()>) -> String {
-    let log = Log::default();
-    let writer = log.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_max_level(Level::TRACE)
-        .with_writer(move || writer.clone())
-        .finish();
-    work.with_subscriber(subscriber).await;
-    let bytes = log.0.lock().expect("lock").clone();
-    String::from_utf8(bytes).expect("text")
-}
 
 #[tokio::test(start_paused = true)]
 async fn neither_token_nor_its_base64_form_is_in_any_error_or_log() {

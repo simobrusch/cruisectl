@@ -1,8 +1,8 @@
 //! Answers that nobody expects.
 
 use super::*;
+use crate::http::fake::log_of;
 use crate::jira::boards;
-use crate::jira::tests::secrets::log_of;
 
 const CONFIGURATION: &str = "/rest/agile/1.0/board/7/configuration";
 const FEATURES: &str = "/rest/agile/1.0/board/7/features";

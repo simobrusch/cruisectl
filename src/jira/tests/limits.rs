@@ -115,7 +115,7 @@ async fn at_most_four_requests_run_at_once() {
     );
 
     assert!(all.0.is_ok() && all.7.is_ok(), "{all:?}");
-    assert!(matches!(all.8, Err(PortError::Busy { .. })), "{all:?}");
+    assert!(matches!(all.8, Err(PortError::NotSent(_))), "{all:?}");
     assert_eq!(fake.seen().len(), 8);
     assert_eq!(fake.most_at_once(), 4);
 }

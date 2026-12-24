@@ -7,12 +7,12 @@ use reqwest::header::HeaderMap;
 use reqwest::{ClientBuilder, Request, redirect, retry};
 
 use super::login::Login;
-use super::names::{self, Lookup, Names};
+use super::names::{self, Lookup, NOT_PUBLIC, Names, PublicNames};
 use crate::ports::PortError;
 
 const CONNECT_LIMIT: Duration = Duration::from_secs(10);
 /// For one request, from connecting to the last byte of the answer.
-const REQUEST_LIMIT: Duration = Duration::from_secs(20);
+pub(crate) const REQUEST_LIMIT: Duration = Duration::from_secs(20);
 const LARGEST_ANSWER: usize = 32 * 1024 * 1024;
 
 #[derive(Clone)]
@@ -33,6 +33,12 @@ impl Reply {
     }
 }
 
+impl AsRef<Self> for Reply {
+    fn as_ref(&self) -> &Self {
+        self
+    }
+}
+
 /// Why there is no usable answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Failure {
@@ -43,12 +49,30 @@ pub(crate) enum Failure {
     TooLate,
     Lost,
     TooLarge,
+    /// The name leads into a network that isn't public.
+    NotPublic,
 }
 
 impl Web {
     pub fn new() -> Result<Self, PortError> {
+        Self::of(only_https(names::system))
+    }
+
+    /// For a service whose answers are long enough to be packed on their way.
+    /// Their limit counts for the unpacked size.
+    pub fn unpacking() -> Result<Self, PortError> {
+        Self::of(only_https(names::system).gzip(true))
+    }
+
+    /// For addresses that somebody else chose. They can't lead into the network of
+    /// the user, unless a proxy looks up the names.
+    pub fn to_strangers() -> Result<Self, PortError> {
+        Self::of(for_strangers(names::system).gzip(true))
+    }
+
+    fn of(http: ClientBuilder) -> Result<Self, PortError> {
         // With rustls, only missing root certificates can make this fail.
-        let http = only_https(names::system).build().map_err(|_| {
+        let http = http.build().map_err(|_| {
             PortError::Refused(
                 "Could not find the root certificates of this computer. \
                  Install the package ca-certificates and try again."
@@ -72,10 +96,34 @@ impl Web {
         }
     }
 
+    /// The same as [`Web::to_strangers`], with names from the test.
+    #[cfg(test)]
+    pub fn real_to_strangers(names: Lookup) -> Self {
+        let http = for_strangers(names).no_proxy();
+        Self {
+            http: http.build().expect("should build"),
+            scheme: "https",
+        }
+    }
+
     /// Sends everything to the fake server, whatever the host is.
     #[cfg(test)]
     pub fn to_fake<S: super::fake::Service>(fake: &super::fake::Fake<S>) -> Self {
-        let http = limited(names::system).unix_socket(fake.socket()).build();
+        Self::over_socket(limited(names::system), fake)
+    }
+
+    /// The same as [`Web::unpacking`].
+    #[cfg(test)]
+    pub fn unpacking_to_fake<S: super::fake::Service>(fake: &super::fake::Fake<S>) -> Self {
+        Self::over_socket(limited(names::system).gzip(true), fake)
+    }
+
+    #[cfg(test)]
+    fn over_socket<S: super::fake::Service>(
+        http: ClientBuilder,
+        fake: &super::fake::Fake<S>,
+    ) -> Self {
+        let http = http.unix_socket(fake.socket()).build();
         Self {
             http: http.expect("should build"),
             scheme: "http",
@@ -129,12 +177,18 @@ fn only_https(lookup: Lookup) -> ClientBuilder {
     limited(lookup).https_only(true)
 }
 
+fn for_strangers(lookup: Lookup) -> ClientBuilder {
+    only_https(lookup).dns_resolver(PublicNames(lookup))
+}
+
 fn limited(lookup: Lookup) -> ClientBuilder {
     reqwest::Client::builder()
         .user_agent(concat!("cruisectl/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(CONNECT_LIMIT)
         .timeout(REQUEST_LIMIT)
         .dns_resolver(Names(lookup))
+        // Otherwise every client unpacks once one of them can.
+        .gzip(false)
         // A redirect could lead the login to another host.
         .redirect(redirect::Policy::none())
         // Only we know what may be sent twice.
@@ -163,6 +217,8 @@ pub(crate) fn from_words(causes: &str) -> Option<Failure> {
         // Without a network, the proxy can't be reached either.
         let is_reached = !mentions("failed to create underlying connection");
         is_reached.then_some(Failure::Proxy)
+    } else if mentions(NOT_PUBLIC) {
+        Some(Failure::NotPublic)
     } else if mentions("dns error") || mentions("error resolving for socks proxy") {
         is_unknown_name(causes).then_some(Failure::UnknownSite)
     } else {

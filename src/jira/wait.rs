@@ -26,9 +26,8 @@ pub(super) fn asked(headers: &HeaderMap) -> Option<Duration> {
     wait::asked(headers, LONGEST_BUSY)
 }
 
-/// The pause after a change that Jira refused because it's busy. `None` if it
-/// isn't, or if the answer may come from something in between, as a 503 can.
-pub(super) fn after_refusal(reply: &Reply) -> Option<Duration> {
+/// The pause after an answer that isn't asked for again. `None` if Jira isn't busy.
+pub(super) fn after(reply: &Reply) -> Option<Duration> {
     let asked = asked(&reply.headers);
     match reply.status {
         429 => Some(asked.unwrap_or(FIRST_PAUSE)),

@@ -4,13 +4,21 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::{Semaphore, SemaphorePermit};
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{Instant, sleep, timeout_at};
 
-use super::wait::{LONGEST_ASKED, busy_for, extra};
-use crate::ports::PortError;
+use super::wait::{LONGEST_ASKED, extra};
 
 /// Whoever got no turn in time shouldn't come back at once.
 const SHORTEST_LEFT: Duration = Duration::from_secs(2);
+
+/// Why a request got no turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NoTurn {
+    /// The service wants no requests for this long.
+    Pause(Duration),
+    /// Too many of our own requests were first.
+    Line,
+}
 
 /// Lets few requests of a client run at once, and none during a pause.
 pub(crate) struct Turns {
@@ -40,16 +48,30 @@ impl Turns {
     /// Waits for a turn, but not for ever. It lasts until the permit is dropped.
     /// The limit counts for each time a request is sent, so a read that is
     /// repeated can wait longer in total.
-    pub async fn next(&self) -> Result<SemaphorePermit<'_>, PortError> {
+    pub async fn next(&self) -> Result<SemaphorePermit<'_>, NoTurn> {
+        self.next_before(Instant::now() + self.patience).await
+    }
+
+    /// The same, for something that has to be sent before this time.
+    pub async fn next_before(&self, latest: Instant) -> Result<SemaphorePermit<'_>, NoTurn> {
+        let now = Instant::now();
         let turn = async {
             // Nobody closes it, so there is always a permit in the end.
-            let permit = self.free.acquire().await.map_err(|_| Duration::ZERO)?;
-            self.quiet().await?;
+            let permit = self.free.acquire().await.map_err(|_| NoTurn::Line)?;
+            self.quiet().await.map_err(NoTurn::Pause)?;
             Ok(permit)
         };
-        let waited = timeout(self.patience, turn).await;
-        let left = || self.left().max(SHORTEST_LEFT);
-        waited.unwrap_or_else(|_| Err(left())).map_err(busy_for)
+        let waited = if now < latest {
+            timeout_at(latest.min(now + self.patience), turn).await.ok()
+        } else {
+            None
+        };
+        waited.unwrap_or_else(|| {
+            Err(match self.left() {
+                Duration::ZERO => NoTurn::Line,
+                left => NoTurn::Pause(left.max(SHORTEST_LEFT)),
+            })
+        })
     }
 
     /// Waits until the pause is over, or returns how long a long one still is.

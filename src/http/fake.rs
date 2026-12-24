@@ -2,6 +2,7 @@
 //! temp folder, and every host leads to it, so no test can reach a real one.
 
 use std::collections::{HashMap, VecDeque};
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -13,6 +14,8 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::task::AbortHandle;
 use tokio::time::{Instant, sleep};
+use tracing::Level;
+use tracing::instrument::WithSubscriber;
 
 /// What the server says to one request.
 #[derive(Clone)]
@@ -103,6 +106,12 @@ pub(crate) struct Seen {
 
 /// What a service answers on its own.
 pub(crate) trait Service: Send + 'static {
+    /// Its answer if it doesn't even look at this request, such as without a
+    /// login. This comes before all other answers.
+    fn refuses(&mut self, _seen: &Seen) -> Option<Reply> {
+        None
+    }
+
     /// `None` if it has nothing for this request.
     fn answer(&mut self, seen: &Seen) -> Option<Reply>;
 
@@ -133,6 +142,10 @@ impl<S: Service> State<S> {
 
     /// The next answer for this request. The last one is given again and again.
     fn reply(&mut self, seen: &Seen) -> Reply {
+        let refused = self.data.as_mut().and_then(|data| data.refuses(seen));
+        if let Some(refused) = refused {
+            return refused;
+        }
         let host = seen.url.host_str().unwrap_or_default();
         let route = format!("{} {host}{}", seen.method, seen.url.path());
         match self.replies.get_mut(&route) {
@@ -275,4 +288,31 @@ async fn read_line(stream: &mut BufReader<UnixStream>) -> Option<String> {
     let mut line = String::new();
     let count = stream.read_line(&mut line).await.ok()?;
     (count > 0).then(|| line.trim_end().to_string())
+}
+
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        Write::write(&mut *self.0.lock().expect("lock"), bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Everything that is logged during the work, before the engine blacks it out.
+pub(crate) async fn log_of(work: impl Future<Output = ()>) -> String {
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_max_level(Level::TRACE)
+        .with_writer(move || writer.clone())
+        .finish();
+    work.with_subscriber(subscriber).await;
+    let bytes = log.0.lock().expect("lock").clone();
+    String::from_utf8(bytes).expect("text")
 }

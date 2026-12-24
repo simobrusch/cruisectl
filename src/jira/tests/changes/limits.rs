@@ -8,7 +8,9 @@ use super::*;
 use crate::ports::CHANGE_LIMIT;
 
 const WAYS: &str = "/rest/api/3/issue/10001/transitions";
-const TOO_SLOW: &str = "Jira is too slow at the moment. Try again later.";
+const IN_LINE: &str = "cruisectl is still waiting for earlier requests to Jira, \
+                       so this one wasn't sent. Try again later.";
+const TOO_SLOW: &str = "This took too long. Try again later.";
 
 fn slow(seconds: u64) -> Reply {
     Reply::json(200, &json!({"transitions": []})).after(Duration::from_secs(seconds))
@@ -31,7 +33,7 @@ async fn a_change_whose_turn_comes_too_late_is_not_sent() {
     };
     let ((result, ended), ..) = tokio::join!(change, get(), get(), get(), get());
 
-    assert_eq!(result.err(), Some(PortError::NotSent(TOO_SLOW.into())));
+    assert_eq!(result.err(), Some(PortError::NotSent(IN_LINE.into())));
     assert!(ended < CHANGE_LIMIT);
     assert!(fake.seen().iter().all(|seen| seen.method == "GET"));
 }

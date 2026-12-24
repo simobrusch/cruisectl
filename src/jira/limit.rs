@@ -31,9 +31,13 @@ impl Limit {
         self,
         work: impl Future<Output = Result<T, PortError>>,
     ) -> Result<T, PortError> {
-        let last_start = self.end - FOR_THE_ANSWER;
-        let done = timeout_at(last_start, work).await;
+        let done = timeout_at(self.last_start(), work).await;
         done.unwrap_or_else(|_| Err(too_slow())).map_err(not_sent)
+    }
+
+    /// Later, there isn't enough time left for the answer to a change.
+    pub fn last_start(self) -> Instant {
+        self.end - FOR_THE_ANSWER
     }
 
     /// Looks at what the change did. `None` if there is no time for it.
@@ -46,8 +50,9 @@ impl Limit {
     }
 }
 
+/// The time can also have gone by in our own line, so this doesn't blame Jira.
 fn too_slow() -> PortError {
-    PortError::NotSent("Jira is too slow at the moment. Try again later.".into())
+    PortError::NotSent("This took too long. Try again later.".into())
 }
 
 /// These two would mean that nobody knows what became of the change.

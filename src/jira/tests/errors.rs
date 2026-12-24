@@ -1,6 +1,7 @@
 //! What each answer of Jira means for the user.
 
 use super::*;
+use crate::http::fake::log_of;
 use crate::jira::refused as login_refused;
 use crate::ports::LoginProblem;
 
@@ -184,7 +185,7 @@ async fn an_old_address_is_logged_once() {
     fake.on("GET", SITE, STORY, Reply::text(410, ""));
     let client = client(&fake);
 
-    let log = secrets::log_of(async {
+    let log = log_of(async {
         for path in ["/rest/agile/1.0/board/7", "/rest/agile/1.0/board/8"] {
             let result = client.get::<Named>(path, &[]).await;
             result.expect("should read");

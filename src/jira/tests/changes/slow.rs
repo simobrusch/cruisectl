@@ -267,7 +267,7 @@ async fn if_jira_gets_slow_only_the_rest_is_not_sent() {
     let change = to_sprint(5..65, None, Some(2));
     let refused = reader.jira.set_sprint(&change).await;
 
-    let why = "Jira is too slow at the moment. Try again later.";
+    let why = "This took too long. Try again later.";
     let rest = (55..65).map(|number| refusal(number, why));
     assert_eq!(refused, Ok(rest.collect()));
     assert_eq!(reader.changes().len(), 1);

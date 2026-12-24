@@ -47,14 +47,17 @@ pub(crate) fn asked(headers: &HeaderMap, longest: Duration) -> Option<Duration> 
         let is_number = text.chars().all(|c| c.is_ascii_digit() || c == '.');
         text.parse().ok().filter(|_| is_number)?
     } else {
-        // Our own clock may be wrong, so the one of the answer comes first.
-        let now = time(headers, DATE).unwrap_or_else(Timestamp::now);
         time(headers, RETRY_AFTER)?
-            .duration_since(now)
+            .duration_since(now(headers))
             .as_secs_f64()
     };
     let (shortest, longest) = (SHORTEST_ASKED.as_secs_f64(), longest.as_secs_f64());
     Some(Duration::from_secs_f64(seconds.clamp(shortest, longest)))
+}
+
+/// The time of the service. Our own clock may be wrong, so it comes second.
+pub(crate) fn now(headers: &HeaderMap) -> Timestamp {
+    time(headers, DATE).unwrap_or_else(Timestamp::now)
 }
 
 fn time(headers: &HeaderMap, name: HeaderName) -> Option<Timestamp> {

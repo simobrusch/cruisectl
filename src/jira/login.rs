@@ -66,7 +66,7 @@ pub(crate) async fn connect_over(
     };
     let tenant = Request::new(Method::GET, address(&base, TENANT, &[])?);
     let tenant = web.send(tenant).await.map_err(read_failed)?;
-    if let Some(pause) = wait::after_refusal(&tenant) {
+    if let Some(pause) = wait::after(&tenant) {
         return Err(wait::busy_for(pause));
     }
     if tenant.status >= 500 {

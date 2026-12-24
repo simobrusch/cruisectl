@@ -1,0 +1,370 @@
+//! Finds out whose login it is and what it can do, and renews it.
+
+use reqwest::Url;
+use serde::Deserialize;
+use tokio::time::Instant;
+
+use super::budget::Api;
+use super::client::Client;
+use super::error::{Failed, SCOPES, explain, read_failed, unreadable, words_of_github};
+use super::gh::{Gh, NoLogin};
+use super::keys::{ByGh, Keys};
+use super::line::{Line, Pass, Webs, Whose, get};
+use crate::clean::clean;
+use crate::domain::Person;
+use crate::http::login::Login;
+use crate::http::web::{Reply, Web};
+use crate::ports::PortError;
+use crate::secrets::{Secret, encoded_forms};
+
+const GITHUB: &str = "github.com";
+/// Companies can have a name below this one.
+const OF_COMPANIES: &str = ".ghe.com";
+/// What GitHub says with a 403 after too many wrong logins.
+const TOO_MANY: &str = "login attempts";
+
+/// Where the login comes from.
+#[derive(Clone, Debug)]
+pub enum Token {
+    /// `gh` is asked for it. `user` is who has to be logged in there.
+    Gh { host: String, user: Option<String> },
+    /// The user made it for cruisectl.
+    Own(Secret),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TokenKind {
+    Gh,
+    Classic,
+    FineGrained,
+    /// Of an app that acts for the user.
+    App,
+    Other,
+}
+
+impl TokenKind {
+    fn of(token: &Secret) -> Self {
+        let is = |start| token.expose().starts_with(start);
+        if is("gho_") {
+            Self::Gh
+        } else if is("ghp_") {
+            Self::Classic
+        } else if is("github_pat_") {
+            Self::FineGrained
+        } else if is("ghu_") {
+            Self::App
+        } else {
+            Self::Other
+        }
+    }
+}
+
+/// What a login can read at best. A single repo can still refuse it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Abilities {
+    pub checks: bool,
+    pub notifications: bool,
+    pub kind: TokenKind,
+}
+
+impl Abilities {
+    fn of(token: &Secret, reply: &Reply) -> Self {
+        let kind = TokenKind::of(token);
+        let scopes = reply.headers.get(SCOPES).and_then(|x| x.to_str().ok());
+        let mut scopes = scopes.unwrap_or_default().split(',').map(str::trim);
+        let may_notify = scopes.any(|scope| matches!(scope, "repo" | "notifications"));
+        let is_whole = !matches!(kind, TokenKind::FineGrained | TokenKind::App);
+        Self {
+            checks: kind != TokenKind::FineGrained,
+            notifications: is_whole && may_notify,
+            kind,
+        }
+    }
+
+    /// What the user should know before relying on this login.
+    pub fn warning(self) -> Option<&'static str> {
+        (!self.checks).then_some(
+            "GitHub doesn't let a fine-grained token read checks, so cruisectl can't tell \
+             whether a pull request is clean. Log in with gh, or use a classic token with \
+             the scope repo.",
+        )
+    }
+}
+
+/// A token and the person it belongs to.
+pub(super) struct Held {
+    pub token: Secret,
+    pub pass: Pass,
+    pub owner: Person,
+}
+
+pub(super) enum Unknown {
+    /// GitHub doesn't accept the token.
+    Rejected,
+    Other(Failed),
+}
+
+#[derive(Deserialize)]
+struct User {
+    id: u64,
+    login: String,
+}
+
+/// A client that is logged in.
+#[derive(Debug)]
+pub struct Connected {
+    pub client: Client,
+    /// The ID is GitHub's number, since a name can change its owner.
+    pub me: Person,
+    pub abilities: Abilities,
+    /// Our own token can belong to somebody else than the login of `gh`, so the
+    /// user should see which one it is.
+    pub source: Source,
+}
+
+/// Where the login of a client comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Gh,
+    Own,
+}
+
+/// Logs in on this host, which is `github.com` or one like `example.ghe.com`.
+pub async fn connect(host: &str, token: Token) -> Result<Connected, Failed> {
+    connect_over(webs()?, Gh::of_system(), host, token).await
+}
+
+/// Logs in with `gh`, or with our own token if `gh` has no login. If GitHub
+/// refuses the login of `gh`, that is an error, and the other one isn't tried.
+pub async fn connect_first(
+    host: &str,
+    user: Option<&str>,
+    own: Option<Secret>,
+) -> Result<Connected, Failed> {
+    first_that_works(webs()?, Gh::of_system(), host, user, own).await
+}
+
+fn webs() -> Result<Webs, Failed> {
+    let refused = |error: PortError| Failed::Refused(error.to_string());
+    Ok(Webs {
+        api: Web::unpacking().map_err(refused)?,
+        outside: Web::to_strangers().map_err(refused)?,
+    })
+}
+
+pub(crate) async fn first_that_works(
+    webs: Webs,
+    gh: &Gh,
+    host: &str,
+    user: Option<&str>,
+    own: Option<Secret>,
+) -> Result<Connected, Failed> {
+    let line = line(webs, host)?;
+    let ends = Whose::Nobody.end();
+    match (gh.login(&line.host, user, ends).await, own) {
+        (Err(NoLogin::NotInstalled | NoLogin::Nobody), Some(own)) => {
+            with_own(line, own, user, ends).await
+        }
+        (first, _) => with_gh(line, gh, first, user, ends).await,
+    }
+}
+
+pub(crate) async fn connect_over(
+    webs: Webs,
+    gh: &Gh,
+    host: &str,
+    token: Token,
+) -> Result<Connected, Failed> {
+    let line = line(webs, host)?;
+    let ends = Whose::Nobody.end();
+    match token {
+        Token::Own(token) => with_own(line, token, None, ends).await,
+        Token::Gh { host, user } if host.eq_ignore_ascii_case(&line.host) => {
+            let first = gh.login(&line.host, user.as_deref(), ends).await;
+            with_gh(line, gh, first, user.as_deref(), ends).await
+        }
+        // The token of one host must not go to another one.
+        Token::Gh { .. } => Err(wrong_host()),
+    }
+}
+
+async fn with_own(
+    line: Line,
+    token: Secret,
+    user: Option<&str>,
+    ends: Instant,
+) -> Result<Connected, Failed> {
+    match whose(&line, token, Whose::Nobody, ends).await {
+        Ok(found) => ready(line, None, user, found),
+        Err(Unknown::Rejected) => Err(Failed::Login(own_is_refused(&line.host))),
+        Err(Unknown::Other(error)) => Err(error),
+    }
+}
+
+/// `gh` renews its token when it is asked, so one that GitHub refuses can be
+/// followed by a good one.
+async fn with_gh(
+    line: Line,
+    gh: &Gh,
+    first: Result<Secret, NoLogin>,
+    user: Option<&str>,
+    ends: Instant,
+) -> Result<Connected, Failed> {
+    let first = first.map_err(|why| no_login(why, &line.host))?;
+    let mut found = whose(&line, first.clone(), Whose::Nobody, ends).await;
+    if matches!(found, Err(Unknown::Rejected)) {
+        let second = gh.login(&line.host, user, ends).await;
+        let second = second.map_err(|why| no_login(why, &line.host))?;
+        if second.expose() != first.expose() {
+            found = whose(&line, second, Whose::Nobody, ends).await;
+        }
+    }
+    match found {
+        Ok(found) => {
+            let by_gh = ByGh {
+                gh: gh.clone(),
+                user: user.map(String::from),
+            };
+            ready(line, Some(by_gh), user, found)
+        }
+        Err(Unknown::Rejected) => Err(Failed::Login(gh_is_refused(&line.host))),
+        Err(Unknown::Other(error)) => Err(error),
+    }
+}
+
+fn ready(
+    line: Line,
+    by_gh: Option<ByGh>,
+    user: Option<&str>,
+    (held, abilities): (Held, Abilities),
+) -> Result<Connected, Failed> {
+    let me = held.owner.clone();
+    if let Some(user) = user.filter(|user| !user.eq_ignore_ascii_case(&me.name)) {
+        let user = clean(user);
+        return Err(Failed::Login(format!(
+            "This GitHub login belongs to {}, but your settings name {user}. \
+             Change the settings, or log in as {user}.",
+            me.name
+        )));
+    }
+    let source = if by_gh.is_some() {
+        Source::Gh
+    } else {
+        Source::Own
+    };
+    let client = Client::new(line, Keys::new(held, by_gh));
+    Ok(Connected {
+        client,
+        me,
+        abilities,
+        source,
+    })
+}
+
+/// Asks GitHub whose token this is. The answer has to be here before `ends`.
+pub(super) async fn whose(
+    line: &Line,
+    token: Secret,
+    who_waits: Whose,
+    ends: Instant,
+) -> Result<(Held, Abilities), Unknown> {
+    let header = zeroize::Zeroizing::new(format!("Bearer {}", token.expose()));
+    let login = Login::new(&line.base, &header).ok_or(Unknown::Rejected)?;
+    let secrets = encoded_forms(&token);
+    let pass = Pass { login, secrets };
+    let url = line.address(&["user"], &[]).map_err(Unknown::Other)?;
+    let reply = line.patiently(Api::Rest, ends, || async {
+        let turn = line.turn(Api::Rest, who_waits, ends).await?;
+        let sent = line.send(turn, &pass, Api::Rest, get(&url), ends).await;
+        sent.map_err(read_failed)
+    });
+    let reply: Reply = reply.await.map_err(Unknown::Other)?;
+
+    if reply.status == 401 {
+        return Err(Unknown::Rejected);
+    }
+    if !reply.is_success() {
+        let error = blocked(&reply);
+        let error = error.unwrap_or_else(|| explain(&reply, &line.host, &pass.secrets));
+        return Err(Unknown::Other(error));
+    }
+    let user = serde_json::from_slice::<User>(&reply.body);
+    let user = user.map_err(|_| Unknown::Other(unreadable()))?;
+    let owner = Person {
+        id: user.id.to_string(),
+        name: clean(&user.login),
+    };
+    let abilities = Abilities::of(&token, &reply);
+    Ok((Held { token, pass, owner }, abilities))
+}
+
+/// Whether GitHub blocks every login for a while, also the right one.
+pub(super) fn blocked(reply: &Reply) -> Option<Failed> {
+    let words = words_of_github(&reply.body, &[]).filter(|_| reply.status == 403)?;
+    words.contains(TOO_MANY).then(|| {
+        let text =
+            "GitHub blocks this login for a while after too many wrong ones. Try again later.";
+        Failed::Login(text.into())
+    })
+}
+
+fn line(webs: Webs, host: &str) -> Result<Line, Failed> {
+    let host = host.to_lowercase();
+    let is_name = |name: &str| {
+        let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
+        !name.is_empty() && name.chars().all(is_plain)
+    };
+    let is_ours = host == GITHUB || host.strip_suffix(OF_COMPANIES).is_some_and(is_name);
+    let base = format!("{}://api.{host}", webs.api.scheme());
+    let base = Url::parse(&base).ok().filter(|_| is_ours);
+    let base = base.ok_or_else(wrong_host)?;
+    Ok(Line::new(webs, base, host))
+}
+
+fn wrong_host() -> Failed {
+    let text = "The GitHub host in your settings isn't valid. \
+                Write github.com, or an address like example.ghe.com.";
+    Failed::Refused(text.into())
+}
+
+pub(super) fn own_is_refused(host: &str) -> String {
+    format!(
+        "GitHub didn't accept this login. The token may be wrong or expired. \
+         Create a new one at https://{host}/settings/tokens, \
+         then run: cruisectl login github"
+    )
+}
+
+pub(super) fn gh_is_refused(host: &str) -> String {
+    format!(
+        "GitHub didn't accept the login of gh. \
+         Log in again with: gh auth login --hostname {host}"
+    )
+}
+
+pub(super) fn no_login(why: NoLogin, host: &str) -> Failed {
+    let text = match why {
+        // It isn't over, so this isn't about the login.
+        NoLogin::Waits => {
+            let text = "gh hasn't answered yet. Your keyring may be waiting to be unlocked. \
+                        Unlock it, then try again.";
+            return Failed::NoAnswer(text.into());
+        }
+        NoLogin::NotInstalled => format!(
+            "gh isn't installed. Install it from https://cli.github.com and run \
+             gh auth login --hostname {host}, or use a token with: cruisectl login github"
+        ),
+        NoLogin::Nobody => format!(
+            "gh has no login for {host}. If your keyring is locked, unlock it and try again. \
+             Otherwise log in with: gh auth login --hostname {host}"
+        ),
+        NoLogin::Expired => format!(
+            "The login of gh has expired. \
+             Log in again with: gh auth login --hostname {host}"
+        ),
+        NoLogin::Odd => {
+            format!("gh gave no usable login. Check it with: gh auth status --hostname {host}")
+        }
+    };
+    Failed::Login(text)
+}

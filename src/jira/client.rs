@@ -1,6 +1,5 @@
 //! Asks Jira and changes things there, with the login of one account.
 
-use std::panic::resume_unwind;
 use std::time::Duration;
 
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderValue};
@@ -8,7 +7,6 @@ use reqwest::{Method, Request, Url};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::sync::SemaphorePermit;
-use tokio::task::spawn_blocking;
 use tokio::time::sleep;
 
 use super::error::{explain, login_problem, read_failed, write_failed};
@@ -16,10 +14,11 @@ use super::limit::Limit;
 use super::login::{basic, secret_forms};
 use super::wait::{self, Next};
 use super::web::address;
+use crate::http::aside::aside;
 use crate::http::login::Login;
 use crate::http::outdated::Outdated;
 use crate::http::text::presentable;
-use crate::http::turns::Turns;
+use crate::http::turns::{NoTurn, Turns};
 use crate::http::web::{Failure, Reply, Web};
 use crate::ports::PortError;
 use crate::secrets::Secret;
@@ -28,8 +27,8 @@ use crate::secrets::Secret;
 const MOST_AT_ONCE: usize = 4;
 /// How long a request may wait before it's sent, for its turn and for pauses.
 const PATIENCE: Duration = Duration::from_secs(15);
-/// In bytes. The engine has one thread, which larger answers would hold up.
-const LARGE: usize = 1024 * 1024;
+const IN_LINE: &str = "cruisectl is still waiting for earlier requests to Jira, so this one wasn't sent. \
+                       Try again later.";
 const JSON: HeaderValue = HeaderValue::from_static("application/json");
 
 pub struct Client {
@@ -169,7 +168,7 @@ impl Client {
     ) -> Result<T, NotRead> {
         let mut tries = 0;
         let reply = loop {
-            let turn = self.turns.next().await?;
+            let turn = self.turns.next().await.map_err(no_turn)?;
             let reply = self.exchange(turn, request(), path, read_failed);
             let reply = reply.await?;
             if !matches!(reply.status, 429 | 503) {
@@ -193,9 +192,11 @@ impl Client {
             });
         }
         let path = shape(path);
-        let is_large = reply.body.len() > LARGE;
+        let size = reply.body.len();
         let work = move || turn(parse(&path, &reply.body)?);
-        Ok(if is_large { aside(work).await } else { work() }?)
+        let done = aside(size, work).await;
+        let stopping = || Err(PortError::Other("cruisectl is stopping.".into()));
+        Ok(done.unwrap_or_else(stopping)?)
     }
 
     /// Changes something. It's sent once: Jira can't tell a repeated change
@@ -215,7 +216,8 @@ impl Client {
 
     /// Waits until a change may be sent. If that is too late, it's an error.
     pub(super) async fn turn(&self, limit: Limit) -> Result<SemaphorePermit<'_>, PortError> {
-        limit.prepare(self.turns.next()).await
+        let turn = self.turns.next_before(limit.last_start()).await;
+        turn.map_err(no_turn)
     }
 
     /// Like [`Client::send`], for one of several requests with a common limit.
@@ -235,9 +237,12 @@ impl Client {
             status: Some(reply.status),
             error,
         };
-        if let Some(pause) = wait::after_refusal(&reply) {
+        if let Some(pause) = wait::after(&reply) {
             self.pause(&reply, pause);
-            return Err(failed(wait::busy_for(pause)));
+            // Something in between can say 503 after it has passed the change on.
+            if reply.status != 503 {
+                return Err(failed(wait::busy_for(pause)));
+            }
         }
         if !reply.is_success() {
             let error = explain(&method, path, &reply, &self.secrets);
@@ -291,6 +296,13 @@ impl Client {
     }
 }
 
+fn no_turn(why: NoTurn) -> PortError {
+    match why {
+        NoTurn::Pause(pause) => wait::busy_for(pause),
+        NoTurn::Line => PortError::NotSent(IN_LINE.into()),
+    }
+}
+
 fn parse<T: DeserializeOwned>(path: &str, body: &[u8]) -> Result<T, PortError> {
     serde_json::from_slice(body).map_err(|error| {
         // The text of the error can quote the answer, so it's left out.
@@ -301,17 +313,6 @@ fn parse<T: DeserializeOwned>(path: &str, body: &[u8]) -> Result<T, PortError> {
              such as a proxy."
                 .into(),
         )
-    })
-}
-
-/// Does this on another thread. A panic goes on here.
-async fn aside<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, PortError> + Send + 'static,
-) -> Result<T, PortError> {
-    let done = spawn_blocking(work).await;
-    done.unwrap_or_else(|lost| match lost.try_into_panic() {
-        Ok(panic) => resume_unwind(panic),
-        Err(_) => Err(PortError::Other("cruisectl is stopping.".into())),
     })
 }
 

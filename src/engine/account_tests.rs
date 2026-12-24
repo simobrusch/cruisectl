@@ -429,7 +429,7 @@ async fn the_time_to_connect_counts_for_a_change() {
 
     let moved = account.move_story(&to_done()).await;
 
-    let text = "Jira is too slow at the moment. Try again later.";
+    let text = "This took too long. Try again later.";
     assert_eq!(moved, Err(PortError::NotSent(text.into())));
     assert!(start.elapsed() < Duration::from_secs(14));
     let is_write = |seen: &Seen| seen.method != "GET";

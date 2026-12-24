@@ -1,7 +1,7 @@
 //! Looks up host names without holding up the end of the program.
 
 use std::io;
-use std::net::{SocketAddr, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::thread;
 
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
@@ -25,6 +25,66 @@ impl Resolve for Names {
             let found = found.await??;
             Ok(Box::new(found.into_iter()) as Addrs)
         })
+    }
+}
+
+/// What an error says if a name only leads into a network of its own.
+pub(super) const NOT_PUBLIC: &str = "this name leads into a private network";
+
+/// Looks up names that somebody else chose, and leaves out every address that
+/// isn't on the internet.
+pub(crate) struct PublicNames(pub Lookup);
+
+impl Resolve for PublicNames {
+    fn resolve(&self, name: Name) -> Resolving {
+        let found = Names(self.0).resolve(name);
+        Box::pin(async move {
+            let public: Vec<_> = found.await?.filter(|found| is_public(found.ip())).collect();
+            if public.is_empty() {
+                return Err(io::Error::other(NOT_PUBLIC).into());
+            }
+            Ok(Box::new(public.into_iter()) as Addrs)
+        })
+    }
+}
+
+/// Whether this address belongs to the internet, and not to a network of its own.
+pub(crate) fn is_public(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(address) => is_public_v4(address),
+        IpAddr::V6(address) => is_public_v6(address),
+    }
+}
+
+fn is_public_v4(address: Ipv4Addr) -> bool {
+    let is_special = match address.octets() {
+        [0 | 240.., ..] | [192, 0, 0, _] | [198, 18 | 19, ..] => true,
+        // Shared by the customers of a provider.
+        [100, second, ..] => second & 0xc0 == 64,
+        _ => false,
+    };
+    !(is_special
+        || address.is_private()
+        || address.is_loopback()
+        || address.is_link_local()
+        || address.is_documentation()
+        || address.is_multicast())
+}
+
+fn is_public_v6(address: Ipv6Addr) -> bool {
+    let inside = |high: u16, low: u16| {
+        let ([a, b], [c, d]) = (high.to_be_bytes(), low.to_be_bytes());
+        is_public_v4(Ipv4Addr::new(a, b, c, d))
+    };
+    match address.segments() {
+        // Some have an older address inside, which is where they lead.
+        [0, 0, 0, 0, 0, 0xffff, high, low] | [0x64, 0xff9b, 0, 0, 0, 0, high, low] => {
+            inside(high, low)
+        }
+        [0x2002, high, low, ..] => inside(high, low),
+        [0x2001, 0xdb8, ..] => false,
+        // Only this part belongs to the internet.
+        [first, ..] => first & 0xe000 == 0x2000,
     }
 }
 

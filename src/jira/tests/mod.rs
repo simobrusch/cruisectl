@@ -6,7 +6,7 @@ mod limits;
 mod login;
 mod network;
 mod reading;
-pub(super) mod secrets;
+mod secrets;
 mod waiting;
 mod writes;
 

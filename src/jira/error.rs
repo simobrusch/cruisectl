@@ -35,7 +35,7 @@ pub(super) fn write_failed(failure: Failure) -> PortError {
         Failure::TooLate | Failure::Lost | Failure::TooLarge => {
             return PortError::NoAnswer("Jira's answer got lost.".into());
         }
-        Failure::UnknownSite => {
+        Failure::UnknownSite | Failure::NotPublic => {
             "Your Jira site wasn't found. Check its name in your settings, \
              and your connection."
         }

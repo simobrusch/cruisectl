@@ -42,9 +42,7 @@ async fn an_answer_can_be_empty_or_mixed() {
 async fn a_write_is_sent_once() {
     for reply in [
         Reply::error(429, "Slow down.").header("Retry-After", "1"),
-        Reply::error(503, "Slow down.").header("Retry-After", "1"),
         Reply::error(429, "Slow down."),
-        Reply::error(503, "Slow down.").header("Retry-After", "Wed, 21 Oct 2015 07:28:00 GMT"),
     ] {
         let error = write_error(reply).await;
 
@@ -79,6 +77,23 @@ async fn after_trouble_at_jira_a_change_is_unknown() {
         let text = format!("Jira has a problem (error {status}).");
         assert_eq!(error, PortError::NoAnswer(text));
     }
+}
+
+/// Something in between can ask for a pause after it has passed the change on.
+#[tokio::test(start_paused = true)]
+async fn a_busy_server_leaves_a_change_open_and_gets_its_pause() {
+    let fake = Fake::start();
+    let busy = Reply::text(503, "").header("Retry-After", "90");
+    fake.on("PUT", SITE, STORY, busy);
+    let client = client(&fake);
+
+    let error = client.send(Method::PUT, STORY, &json!({})).await;
+
+    let text = "Jira has a problem (error 503).";
+    assert_eq!(error.err(), Some(PortError::NoAnswer(text.into())));
+    let read = client.get::<Named>(STORY, &[]).await;
+    assert!(matches!(read, Err(PortError::Busy { .. })), "{read:?}");
+    assert_eq!(fake.seen().len(), 1);
 }
 
 /// For a story it's a matter of permission, not of the license.

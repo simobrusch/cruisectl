@@ -1,6 +1,7 @@
 //! What the clients of Jira and GitHub share.
 
 pub(crate) mod address;
+pub(crate) mod aside;
 pub(crate) mod login;
 pub(crate) mod names;
 pub(crate) mod outdated;
