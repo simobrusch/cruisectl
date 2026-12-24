@@ -34,6 +34,18 @@ const NO_PRS: (&str, &str) = ("exclude_pull_requests", "true");
 
 type List = Arc<Found<Page<RawRun>>>;
 
+/// What it's time for, besides the list of the newest runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RunsDue {
+    /// The jobs of the runs that aren't over.
+    pub jobs: bool,
+    /// Old runs that wait for approval.
+    pub waiting: bool,
+    /// The list of workflows, which seldom changes. It is also read when a run is of
+    /// an unknown one.
+    pub workflows: bool,
+}
+
 /// What to read of the runs of one repo.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunRound<'a> {
@@ -44,13 +56,7 @@ pub struct RunRound<'a> {
     /// The run in front of the user, of whichever repo. Its jobs are read every time,
     /// with their steps.
     pub on_screen: Option<u64>,
-    /// Whether it's time for the jobs of the other runs that aren't over.
-    pub jobs: bool,
-    /// Whether it's time to look for old runs that wait for approval.
-    pub waiting: bool,
-    /// Whether it's time for the list of workflows, which seldom changes. It is also
-    /// read when a run is of an unknown one.
-    pub workflows: bool,
+    pub due: RunsDue,
     /// The caller has no earlier answer.
     pub whole: bool,
 }
@@ -81,11 +87,11 @@ impl Runs {
         let mut asking = Asking::new(on, round)?;
         let newest = asking.list(&[NO_PRS, ("per_page", NEWEST)]).await?;
         let first: Vec<&RawRun> = items(&newest).collect();
-        self.learn(&mut asking, &first, round.workflows).await?;
+        self.learn(&mut asking, &first, round.due.workflows).await?;
         let is_cut = matches!(*newest, Found::Part(..));
         let mut lists = vec![newest];
         // A list that isn't cut has them all.
-        if is_cut && round.waiting {
+        if is_cut && round.due.waiting {
             let query = [NO_PRS, ("per_page", WAITING), ("status", "waiting")];
             let waiting = asking.list(&query).await;
             lists.extend(asking.or_trouble(waiting));
@@ -101,7 +107,7 @@ impl Runs {
             asking.or_trouble::<()>(Err(failed));
             // Under another name, a run would seem to be of another workflow.
             self.with_memory(round.repo, |memory| {
-                raw.retain(|run| !memory.lacks_workflow(run))
+                raw.retain(|run| !memory.lacks_workflow(run));
             });
         }
         let (mut runs, due) = self.note(&raw, round);
@@ -153,7 +159,7 @@ impl Runs {
             list => asking.or_trouble(list),
         };
         if let Some(list) = list {
-            self.with_memory(repo, |memory| memory.note_workflows(list, raw));
+            self.with_memory(repo, |memory| memory.note_workflows(&list, raw));
         }
         Ok(())
     }

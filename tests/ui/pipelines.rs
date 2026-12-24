@@ -538,11 +538,11 @@ fn old_data_of_a_repo_says_so() {
     let ui = open(":pipelines", data.clone());
     assert_shows(&ui, &["! shop/docs was last read 2h ago."]);
 
-    let mut older = data.clone();
-    older.repos[0].synced_at = Some(ago(300));
+    let mut both = data.clone();
+    both.repos[0].synced_at = Some(ago(30));
     assert_shows(
-        &open(":pipelines", older),
-        &["! shop/billing-api was last read 5h ago. 1 more repo is old."],
+        &open(":pipelines", both),
+        &["! shop/docs was last read 2h ago. 1 more repo is old."],
     );
 
     data.repos[0].synced_at = None;

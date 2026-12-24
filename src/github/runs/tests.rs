@@ -150,9 +150,13 @@ impl Repo {
 }
 
 fn due() -> RunRound<'static> {
-    RunRound {
+    let due = RunsDue {
         jobs: true,
         waiting: true,
+        workflows: false,
+    };
+    RunRound {
+        due,
         ..RunRound::default()
     }
 }
@@ -410,13 +414,20 @@ async fn the_list_of_workflows_is_only_read_for_a_reason() {
     let release = json!({"id": 7, "name": "Release", "path": ".github/workflows/ci.yml"});
     repo.fake
         .edit(|github| github.actions.put_workflow(PAY, release));
-    let workflows = true;
-    let read = repo.read(RunRound { workflows, ..due() }).await;
+    let due = RunsDue {
+        workflows: true,
+        ..RunsDue::default()
+    };
+    let round = || RunRound {
+        due,
+        ..RunRound::default()
+    };
+    let read = repo.read(round()).await;
     assert_eq!((find(&read, 1).workflow.as_str(), lists()), ("Release", 2));
 
     // What is known is enough.
     repo.break_down(WORKFLOWS);
-    let read = repo.read(RunRound { workflows, ..due() }).await;
+    let read = repo.read(round()).await;
     assert_eq!(find(&read, 1).workflow, "Release");
     assert!(matches!(read.trouble, Some(Failed::NoAnswer(_))));
 }
@@ -639,10 +650,10 @@ async fn a_run_that_waits_again_shows_what_it_waits_for_now() {
 #[tokio::test(start_paused = true)]
 async fn the_run_on_the_screen_goes_first() {
     let repo = Repo::with((1..=18).map(running)).await;
-    for _ in 0..3 {
-        let on_screen = Some(1);
+    for id in [18, 18, 1] {
+        let on_screen = Some(id);
         let read = repo.read(RunRound { on_screen, ..due() }).await;
-        assert!(find(&read, 1).jobs.is_some());
+        assert!(find(&read, id).jobs.is_some());
     }
 }
 

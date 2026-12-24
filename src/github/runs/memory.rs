@@ -62,7 +62,7 @@ impl Memory {
     }
 
     /// Takes the list, and names those by their file that it doesn't have.
-    pub fn note_workflows(&mut self, list: Vec<RawWorkflow>, runs: &[&RawRun]) {
+    pub fn note_workflows(&mut self, list: &[RawWorkflow], runs: &[&RawRun]) {
         let list = list.iter();
         let names = list.map(|x| (x.id, (x.name().to_string(), x.file().to_string())));
         self.workflows.extend(names);
@@ -101,7 +101,7 @@ impl Memory {
             seen.round = self.round;
             seen.went_on |= run.state.may_go_on();
             let is_on_screen = round.on_screen == Some(run.id);
-            if is_on_screen || seen.is_due(run.state, round.jobs) {
+            if is_on_screen || seen.is_due(run.state, round.due.jobs) {
                 due.push((!is_on_screen, seen.asked, key));
             }
         }
