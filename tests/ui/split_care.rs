@@ -1,7 +1,8 @@
 //! No key goes to a session by mistake, and none becomes a command.
 
+use crossterm::event::MouseEventKind;
 use cruisectl::domain::{How, SessionState};
-use cruisectl::protocol::ToUi;
+use cruisectl::protocol::{ToEngine, ToUi};
 
 use super::split_support::*;
 use super::support::*;
@@ -67,4 +68,27 @@ fn a_program_that_has_ended_passes_no_typing_on() {
     assert!(!split.ui.shows("TYPING"), "{}", split.ui.text());
     split.keys("j");
     assert_eq!(split.typed(), text_of(&[]));
+}
+
+/// Without waiting for a key or a click that would put it right.
+#[test]
+fn after_selecting_text_no_other_program_gets_the_wheel() {
+    let mut split = typing_in_two();
+    split.write("alpha", "\x1b[?1000h\x1b[?1006h");
+    split.drag((60, 10), (70, 12));
+    split.told();
+    split.mouse(MouseEventKind::ScrollUp, (10, 10));
+    let is_sent = |message: &ToEngine| matches!(message, ToEngine::Input { .. });
+    assert!(!split.told().iter().any(is_sent));
+}
+
+/// The user typed in a program that has just ended. The others are still set to
+/// typing at this moment.
+#[test]
+fn a_click_right_after_an_end_does_not_type_on_in_the_other_pane() {
+    let mut split = typing_in_two();
+    let session = id("bravo");
+    split.ui.app.on_message(ToUi::SessionEnded { session });
+    split.ui.mouse(LEFT, (10, 10));
+    assert!(!split.ui.shows("TYPING"), "{}", split.ui.text());
 }
