@@ -5,7 +5,7 @@ use jiff::{SignedDuration, Timestamp};
 use super::hanging_disk::hang;
 use super::noted::run_sql;
 use super::*;
-use crate::domain::{Answered, Deed, Pr, PrId, RemarkHead, RemarkId, RemarkKind, Repo};
+use crate::domain::{Answered, Consent, Deed, Pr, PrId, RemarkHead, RemarkId, RemarkKind, Repo};
 use crate::ports::{GitHubAsk, GitHubData, GitHubFetched};
 
 async fn of_demo(t: &Setup) -> GitHubData {
@@ -46,6 +46,21 @@ async fn all_of_github_is_there_after_a_restart() {
     assert_eq!(saved.repos, now.repos);
     assert_eq!(saved.prs, now.prs);
     assert_eq!(saved.runs, now.runs);
+}
+
+/// The user may have taken it out of the settings since then.
+#[tokio::test(start_paused = true)]
+async fn old_data_never_says_that_a_yes_is_enough() {
+    let t = synced_engine().await;
+    let mut data = of_demo(&t).await;
+    data.repos[0].quick_environments = vec!["staging".into()];
+    tell(&t, data);
+    t.engine.sync().await;
+    assert_eq!(t.now().repos[0].quick_environments, ["staging"]);
+
+    let saved = after_restart(&t).await;
+
+    assert!(saved.repos[0].quick_environments.is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -126,7 +141,12 @@ fn answering(
     let (engine, me) = (t.engine.clone(), me.to_string());
     let answer = Answered::Rejected("We need it.".into());
     let deed = Deed::Answer { pr, remark, answer };
-    async move { engine.act_on_github(Some(&me), deed).await }
+    async move {
+        let (client, yes) = (Uuid::nil(), Consent::Yes);
+        engine
+            .do_deed(client, 1, Some(&me), deed.into(), &yes)
+            .await
+    }
 }
 
 /// An engine with these open remarks, and the ID of the user.

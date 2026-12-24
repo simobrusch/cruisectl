@@ -57,7 +57,12 @@ pub(crate) fn asked(headers: &HeaderMap, longest: Duration) -> Option<Duration> 
 
 /// The time of the service. Our own clock may be wrong, so it comes second.
 pub(crate) fn now(headers: &HeaderMap) -> Timestamp {
-    time(headers, DATE).unwrap_or_else(Timestamp::now)
+    told(headers).unwrap_or_else(Timestamp::now)
+}
+
+/// The time of the service, if it says so.
+pub(crate) fn told(headers: &HeaderMap) -> Option<Timestamp> {
+    time(headers, DATE)
 }
 
 fn time(headers: &HeaderMap, name: HeaderName) -> Option<Timestamp> {

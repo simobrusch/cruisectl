@@ -12,12 +12,13 @@ use ratatui::widgets::{Block, Clear, Padding, Paragraph};
 use unicode_width::UnicodeWidthStr;
 use uuid::Uuid;
 
+use super::deeds::Asked;
 use super::dialogs::{SKIP, STILL_FIRST};
 use super::hints::{Hint, place};
 use super::new_story::Yes;
 use super::pasted::Texts;
 use super::shown::Shown;
-use crate::domain::Action;
+use crate::domain::{Action, Doubt, Errand, Person};
 use crate::ui::hits::{Hits, Pane, Target};
 use crate::ui::text::{clean, wrap};
 use crate::ui::theme::Theme;
@@ -36,6 +37,8 @@ pub(in crate::ui) const AROUND: u16 = 4;
 pub(super) enum Answer {
     /// Send this action again, confirmed.
     Act(u64, Action),
+    /// The same for something on GitHub.
+    Deed(Box<Asked>),
     /// This many working agents stop with the engine, as the question says.
     Shutdown(Running),
     Restart(Running),
@@ -49,6 +52,14 @@ pub(super) enum Answer {
     /// Open this address in the browser.
     Link(String),
     Stop(Uuid),
+    /// Close the program, though a text is on its way.
+    Quit,
+    /// Go on with this login on GitHub, and send this.
+    OtherLogin(Box<(Person, Errand)>),
+    /// Forget the text of the open form for GitHub, and close it.
+    DropText,
+    /// This is on GitHub. A no says that it isn't.
+    Seen(Box<Doubt>),
 }
 
 #[derive(Debug)]
@@ -122,6 +133,11 @@ impl Question {
             after_no: is_undo.then_some(STILL_FIRST),
             ..Self::new(paragraphs, Answer::Act(id, action))
         }
+    }
+
+    pub fn quit() -> Self {
+        let text = "Your text is still on its way. Quit anyway?";
+        Self::new(vec![text.into()], Answer::Quit)
     }
 
     /// About the new story that is open.
@@ -256,9 +272,15 @@ impl Question {
 
     /// The keys that work now.
     fn answers(&self, scrolls: bool) -> Vec<Hint> {
+        let is_seen = matches!(self.yes, Answer::Seen(_));
+        let (yes, no) = if is_seen {
+            ("It is there", "It isn't there")
+        } else {
+            ("Yes", "No")
+        };
         let hints = [
-            (self.was_read(), 'y', "Yes"),
-            (true, 'n', "No"),
+            (self.was_read(), 'y', yes),
+            (true, 'n', no),
             (self.undo().is_some(), SKIP, "Skip"),
             (scrolls, 'j', "Read on"),
             (scrolls, 'k', "Back up"),
@@ -268,7 +290,8 @@ impl Question {
             let target = Target::key(KeyCode::Char(key));
             Hint::new(key, what, target)
         };
-        shown.map(hint).collect()
+        let later = Hint::new("Esc", "Not now", Target::key(KeyCode::Esc));
+        shown.map(hint).chain(is_seen.then_some(later)).collect()
     }
 }
 

@@ -3,7 +3,7 @@ use jiff::{SignedDuration, Timestamp, civil::date};
 use super::ports;
 use crate::domain::samples::deeds;
 use crate::domain::{ItemRef, SessionState, Snapshot, StoryKey, WorkItem, WorkList, work_list};
-use crate::ports::{Ask, Found, GitHubAsk, GitHubData, JiraData, PortError, Ports};
+use crate::ports::{Ask, Found, GitHubAsk, GitHubData, JiraData, PortError, Ports, Sent};
 
 mod changes;
 mod details;
@@ -55,6 +55,11 @@ async fn snapshot(ports: &Ports) -> Snapshot {
         pending: Vec::new(),
         putting_back: Vec::new(),
         under_way: Vec::new(),
+        doubts: Vec::new(),
+        texts: Vec::new(),
+        cancelled: Vec::new(),
+        ended: Vec::new(),
+        is_cut: false,
         log: Vec::new(),
         synced_at: None,
         problems: Vec::new(),
@@ -253,12 +258,13 @@ async fn the_demo_does_nothing_on_github() {
     for deed in deeds() {
         let answer = hands.make(&me, &deed).await;
         assert!(matches!(answer, Err(PortError::Refused(_))), "{deed:?}");
-        let found = hands.find_out(&me, &deed, Timestamp::UNIX_EPOCH).await;
+        let found = hands.find_out(&me, &deed, &Sent::default()).await;
         assert_eq!(found, Ok(Found::NotMade(None)));
 
         let answer = hands.make("somebody-else", &deed).await;
         assert!(matches!(answer, Err(PortError::NotSent(_))), "{deed:?}");
-        let found = hands.find_out("somebody-else", &deed, Timestamp::UNIX_EPOCH);
+        let sent = Sent::default();
+        let found = hands.find_out("somebody-else", &deed, &sent);
         assert!(
             matches!(found.await, Err(PortError::NotSent(_))),
             "{deed:?}"

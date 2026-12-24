@@ -100,6 +100,13 @@ pub enum Cmd {
     Copy,
     /// Opens the story of an agent.
     Story,
+    /// Says which story a pull request belongs to.
+    Link,
+    Merge,
+    /// Opens a pull request on GitHub.
+    OpenPr,
+    /// Starts a workflow.
+    StartRun,
     /// A known command that comes later.
     NotReady(&'static str),
 }
@@ -173,10 +180,18 @@ impl Cmd {
     /// What to tell the user instead of running a command that comes later.
     pub fn notice(self) -> Option<String> {
         match self {
-            Cmd::NotReady(name) => Some(format!("\":{name}\" isn't available yet.")),
+            Cmd::NotReady(name) => Some(not_yet(name)),
+            Cmd::Link => Some(not_yet("link")),
+            Cmd::Merge => Some(not_yet("merge")),
+            Cmd::OpenPr => Some(not_yet("pr")),
+            Cmd::StartRun => Some(not_yet("run")),
             _ => None,
         }
     }
+}
+
+fn not_yet(name: &str) -> String {
+    format!("\":{name}\" isn't available yet.")
 }
 
 /// Every command, sorted by name for completion.
@@ -187,16 +202,17 @@ const COMMANDS: &[(&str, Cmd)] = &[
     ("board", Cmd::Show(ScreenId::Board)),
     ("demo", Cmd::NotReady("demo")),
     ("help", Cmd::Help),
+    ("link", Cmd::Link),
     ("log", Cmd::Show(ScreenId::Log)),
     ("log-time", Cmd::NotReady("log-time")),
-    ("merge", Cmd::NotReady("merge")),
+    ("merge", Cmd::Merge),
     ("new", Cmd::NewStory),
     ("pipelines", Cmd::Show(ScreenId::Pipelines)),
-    ("pr", Cmd::NotReady("pr")),
+    ("pr", Cmd::OpenPr),
     ("q", Cmd::Quit),
     ("quit", Cmd::Quit),
     ("report", Cmd::NotReady("report")),
-    ("run", Cmd::NotReady("run")),
+    ("run", Cmd::StartRun),
     ("shell", Cmd::Shell),
     ("shutdown", Cmd::Shutdown),
     ("sprint close", Cmd::NotReady("sprint close")),
@@ -328,23 +344,21 @@ mod tests {
 
     #[test]
     fn later_commands_say_they_are_not_available() {
-        for name in [
-            "report",
-            "demo",
-            "merge",
-            "run",
-            "pr",
-            "sprint start",
-            "sprint close",
-            "log-time",
-        ] {
+        for name in ["report", "demo", "sprint start", "sprint close", "log-time"] {
             let cmd = parse(&format!(":{name}"));
             assert_eq!(cmd, Ok(Cmd::NotReady(name)));
         }
-        assert_eq!(
-            Cmd::NotReady("merge").notice(),
-            Some(r#"":merge" isn't available yet."#.to_string())
-        );
+        for (name, cmd) in [
+            ("demo", Cmd::NotReady("demo")),
+            ("link", Cmd::Link),
+            ("merge", Cmd::Merge),
+            ("pr", Cmd::OpenPr),
+            ("run", Cmd::StartRun),
+        ] {
+            assert_eq!(parse(&format!(":{name}")), Ok(cmd));
+            let notice = format!("\":{name}\" isn't available yet.");
+            assert_eq!(cmd.notice(), Some(notice));
+        }
         assert_eq!(Cmd::Quit.notice(), None);
     }
 

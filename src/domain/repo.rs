@@ -13,6 +13,10 @@ pub struct Repo {
     /// When GitHub last answered about all of it. A repo that can't be read keeps
     /// its old data, and this says how old they are.
     pub synced_at: Option<Timestamp>,
+    /// Environments that need only a yes instead of their typed name, as the user
+    /// has set it.
+    #[serde(default)]
+    pub quick_environments: Vec<String>,
 }
 
 /// What the user may do in a repo, from the least to the most.
