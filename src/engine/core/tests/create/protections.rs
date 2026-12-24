@@ -145,7 +145,8 @@ async fn creating_it_anyway_asks_before_the_whole_team_sees_it() {
         })
         .await;
 
-    let question = "Create this story in Sprint 42? The whole team sees this.";
+    let question = "This story goes into the active sprint: “Sprint 42”. The whole team sees it at \
+                    once. Create it?";
     assert_eq!(answer, StoryAnswer::NeedsConfirmation(question.into()));
     assert_eq!(w.count("create"), 1);
     assert_eq!(w.ask(anyway(&page)).await, done("Created PAY-201."));
@@ -315,21 +316,31 @@ async fn throwing_an_unclear_story_away_asks_first() {
         id: page.id,
         seen: None,
         confirmed: false,
+        texts: Vec::new(),
     };
 
     let answer = w.ask(throw()).await;
     let text = "Jira may have this story already.\nThrow it away?";
-    assert_eq!(answer, StoryAnswer::NeedsConfirmation(text.into()));
+    assert_eq!(would_lose(answer).0, text);
 
     // A text that the user has never seen here.
     drop(found::edit(&w, &page, "One\n\nTwo\nThree\nFour\nFive\n"));
     let answer = w.ask(throw()).await;
     let text = "Jira may have this story already.\n\
                 This text was still in your editor and goes with it:\n\
+                “Pay by card”, Description:\n\
                 │ One\n│ Two\n│ Three\n│ …\nThrow it away?";
-    assert_eq!(answer, StoryAnswer::NeedsConfirmation(text.into()));
+    let (question, yes) = would_lose(answer);
+    assert_eq!(question, text);
     assert_eq!((w.stages().len(), found::left(&w)), (1, 1));
 
-    w.ask(drop_it(page.id)).await;
+    // Another one since the question.
+    drop(found::edit(&w, &page, "Six"));
+    let (question, yes) = would_lose(w.ask(yes).await);
+    let has_both = question.contains("│ One") && question.contains("│ Six");
+    assert!(has_both, "{question}");
+    assert_eq!((w.stages().len(), found::left(&w)), (1, 2));
+
+    w.ask(yes).await;
     assert_eq!((w.stages().len(), found::left(&w)), (0, 0));
 }

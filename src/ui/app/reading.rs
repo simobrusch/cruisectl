@@ -25,11 +25,12 @@ impl App {
     /// Call this after every change and at least once a second.
     pub fn on_tick(&mut self, now: Timestamp) -> Vec<Effect> {
         self.messages.on_tick(now);
+        let shown = self.say_what_was_shown();
         let kept = self.keep_story(now);
         let asked = self.ask_engine(now);
         let told = self.tell_panes(now);
         let panes = self.keep_panes();
-        let all = kept.into_iter().chain(asked).chain(told);
+        let all = shown.into_iter().chain(kept).chain(asked).chain(told);
         all.chain(panes).collect()
     }
 

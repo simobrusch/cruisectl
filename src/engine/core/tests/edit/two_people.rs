@@ -93,7 +93,7 @@ impl Play {
         match answer {
             StoryAnswer::Page(page) => self.page = Some(*page),
             StoryAnswer::Partly { page, replaced } => {
-                self.shown += &replaced.unwrap_or_default();
+                self.shown += &replaced.map(|notice| notice.text).unwrap_or_default();
                 self.page = Some(*page);
             }
             StoryAnswer::NotSent { id, .. } | StoryAnswer::Kept { id, .. } => {
@@ -104,8 +104,8 @@ impl Play {
                 self.shown += &text;
                 return true;
             }
-            StoryAnswer::Replaced(text) => {
-                self.shown += &text;
+            StoryAnswer::Replaced(notice) => {
+                self.shown += &notice.text;
                 self.page = None;
             }
             StoryAnswer::Done(_) => self.page = None,
@@ -208,9 +208,7 @@ impl Play {
         let page = self.page.as_ref().map(|page| page.input.text.clone());
         let left = there + " " + &page.unwrap_or_default();
         let left = words(&left, 'M');
-        if self.office().e.on_disk().is_empty() {
-            self.mine.retain(|word| left.contains(word));
-        }
+        self.mine.retain(|word| left.contains(word));
     }
 
     async fn step(&mut self) {

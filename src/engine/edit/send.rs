@@ -5,9 +5,11 @@ use uuid::Uuid;
 use super::super::text::{Label, OFFLINE, STOPPING, not_logged, one_line};
 use super::desk::{Agreed, Sender};
 use super::undo::EditUndo;
-use super::words::{conflict_question, drops_question, held_back, label, replaced, saved_text};
+use super::words::{
+    conflict_question, drops_question, has_change, held_back, label, replaced, saved_text,
+};
 use super::{Account, Engine, GONE, Typed};
-use crate::domain::{Changed, SavedChange, StoryAnswer, StoryChange, StoryValues, TITLE};
+use crate::domain::{Changed, Notice, SavedChange, StoryAnswer, StoryChange, StoryValues, TITLE};
 use crate::engine::failure::Failure;
 use crate::ports::PortError;
 use crate::story_draft::{EditState, StoryEdit};
@@ -39,12 +41,11 @@ impl Engine {
         if let Some(why) = kept.moved {
             return not_sent(why);
         }
-        if let Some(first) = self.unseen(edit).await {
+        if let Some(first) = self.unseen(edit) {
             return first;
         }
         if let EditState::Sent(change) = &edit.state {
-            let settled = self.settle_edit(account, edit, change).await;
-            return self.told(edit, settled).await;
+            return self.settle_edit(account, edit, change).await;
         }
         let (before, after) = edit.story.changes(&edit.input);
         if after.is_empty() {
@@ -239,8 +240,7 @@ impl Engine {
             }
             Err(PortError::NoAnswer(_) | PortError::Other(_)) => {
                 end(LOST);
-                let settled = self.settle_edit(account, edit, change).await;
-                self.told(edit, settled).await
+                self.settle_edit(account, edit, change).await
             }
             Err(error) => {
                 let why = error.to_string();
@@ -286,21 +286,23 @@ impl Engine {
         let shown = replaced(story, &saved.replaced);
         let held = edit.story.held_back(&edit.input);
         if !saved.refused.is_empty() || !held.is_empty() {
+            let shown = shown.map(|shown| Notice::new(has_change(story, &shown)));
             let held_text = (!held.is_empty()).then(|| held_back(story, &held));
             let whys = [text].into_iter().chain(held_text).collect();
             let refused = saved.refused.into_iter().map(|(field, _)| field);
             let left: Vec<String> = refused.chain(held).collect();
             return self.keep_the_rest(edit, &left, whys, shown).await;
         }
+        if let Some(shown) = shown {
+            let text = format!("{} is saved. But {shown}", story.key);
+            return self.saved_but(edit, Notice::new(text)).await;
+        }
         if let Err(why) = self.end_edit(edit).await {
             // At the next start, a look at the story tells that Jira has it.
             tracing::warn!("a saved edit stays on disk: {why}");
             self.change(|state| state.edits.remove(edit.id));
         }
-        let what = format!("{} is saved. But", story.key);
-        shown.map_or(StoryAnswer::Done(text), |shown| {
-            StoryAnswer::Replaced(format!("{what} {shown}"))
-        })
+        StoryAnswer::Done(text)
     }
 
     pub(super) async fn set_edit_state(

@@ -15,7 +15,7 @@ expression: ui.text()
    PAY-148│ ▌[ ] Refund in parts                                     │
    PAY-139│  [ ] Show the fee                                        │
    PAY-133│                                                          │
-   PAY-129│ Similar: PAY-133 Refund a part                           │
+   PAY-129│ │ Similar: PAY-133 Refund a part                         │
    PAY-130│ Companies can buy without a card.                        │
           │ All ways to pay are for people with a card or a wallet.  │
  Sprint 43│                                                          │

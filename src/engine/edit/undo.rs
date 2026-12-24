@@ -5,8 +5,8 @@ use uuid::Uuid;
 use super::words::{beside, label, replaced, saved_text};
 use super::{Account, Engine};
 use crate::domain::{
-    Action, Changed, Conflict, Landed, OpenStory, Replaced, SavedChange, StoryChange, StoryKey,
-    StoryValues,
+    Action, Changed, Conflict, Landed, Notice, OpenStory, Replaced, SavedChange, StoryChange,
+    StoryKey, StoryValues,
 };
 use crate::engine::state::State;
 use crate::engine::text::{self, Label, one_line};
@@ -187,6 +187,9 @@ impl Engine {
             Err(error) => (change.clone(), Err(error)),
         };
         let (outcome, next) = self.undone(account, story, &change, &label, result).await;
+        if let ActionOutcome::Replaced { notice, .. } = &outcome {
+            self.undone_but(account, story, notice.clone()).await;
+        }
         let text = match &outcome {
             ActionOutcome::Done(text) | ActionOutcome::Failed(text) => one_line(text),
             ActionOutcome::Replaced { .. } => label.done.clone() + " It replaced something.",
@@ -266,7 +269,10 @@ fn told(story: &OpenStory, change: &StoryChange, text: String, all: &[Replaced])
         None => ActionOutcome::Done(text),
         Some(shown) => ActionOutcome::Replaced {
             key: change.key.clone(),
-            text: format!("Your last change of {} is undone. But {shown}", change.key),
+            notice: Notice::new(format!(
+                "Your last change of {} is undone. But {shown}",
+                change.key
+            )),
         },
     }
 }

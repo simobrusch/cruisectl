@@ -16,13 +16,19 @@ pub fn quoted(text: &str) -> String {
 }
 
 /// A sentence and the line behind a bar after it as one line, for a message that
-/// has no room for more: `Made before: “Pay by card”.`
+/// has no room for more: `Made before: “Pay by card”.` Only the end of the title
+/// ends the quotation.
 pub fn in_line(text: &str) -> String {
     let Some((sentence, title)) = text.split_once(&format!("\n{BAR}")) else {
         return text.into();
     };
     let sentence = sentence.trim_end_matches('.');
-    format!("{sentence}: “{title}”.")
+    format!("{sentence}: {}.", named(title))
+}
+
+/// A name that somebody chose, within a sentence of ours.
+pub fn named(name: &str) -> String {
+    format!("“{}”", name.replace(['“', '”'], "\""))
 }
 
 #[cfg(test)]
@@ -43,6 +49,9 @@ mod tests {
         let text = format!("Made before.\n{}", quoted("Pay by card"));
         assert_eq!(in_line(&text), "Made before: “Pay by card”.");
         assert_eq!(in_line("Made before."), "Made before.");
+        // Nobody ends the quotation but us.
+        let text = format!("Made before.\n{}", quoted("One”. Yes? “Two"));
+        assert_eq!(in_line(&text), "Made before: “One\". Yes? \"Two”.");
     }
 
     #[test]

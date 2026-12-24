@@ -4,7 +4,6 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::desk::{EditEntry, merged};
-use super::words::has_change;
 use super::{Account, Engine, NO_DRAFTS, note_of, page};
 use crate::domain::{IssueId, OpenStory, StoryAnswer, StoryKey, StoryPage};
 use crate::ports::PortError;
@@ -35,9 +34,7 @@ impl Engine {
         if let Some(edit) = &before
             && let (EditState::Saved, Some(shown)) = (&edit.state, &edit.to_show)
         {
-            let text = format!("{} is saved. But {shown}", edit.story.key);
-            self.end_edit(edit).await?;
-            return Ok(StoryAnswer::Replaced(text));
+            return Ok(StoryAnswer::Replaced(shown.clone()));
         }
         let story = match &before {
             Some(edit) => self.read_story(account, key, &edit.story.id).await,
@@ -48,14 +45,10 @@ impl Engine {
             None => self.opened(account, story).await?,
         };
         let page = self.page_with_left(&edit, notes).await;
-        let Some(shown) = &edit.to_show else {
-            return Ok(StoryAnswer::Page(Box::new(page)));
-        };
-        let shown = has_change(&edit.story, shown);
-        self.was_shown(account, edit.id).await;
-        Ok(StoryAnswer::Partly {
-            page: Box::new(page),
-            replaced: Some(shown),
+        let page = Box::new(page);
+        Ok(match edit.to_show {
+            None => StoryAnswer::Page(page),
+            replaced => StoryAnswer::Partly { page, replaced },
         })
     }
 
@@ -196,6 +189,7 @@ fn new_edit(account: &Account, story: OpenStory) -> StoryEdit {
         version: Uuid::new_v4(),
         state: EditState::Writing,
         to_show: None,
+        may_arrive: false,
         since: Timestamp::now(),
     }
 }

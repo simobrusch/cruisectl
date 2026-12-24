@@ -110,6 +110,7 @@ async fn an_unclear_change_can_be_read() {
         id: page.id,
         seen: Some(vec![page.version]),
         confirmed: true,
+        texts: Vec::new(),
     };
     let StoryAnswer::Failed(why) = e.ask(drop).await else {
         panic!("it was thrown away")
@@ -162,10 +163,34 @@ async fn throwing_away_after_a_lost_answer_says_that_it_can_still_arrive() {
         id: page.id,
         seen: Some(vec![page.version]),
         confirmed: true,
+        texts: Vec::new(),
     };
     let answer = e.ask(drop).await;
     assert!(
         matches!(&answer, StoryAnswer::Done(text) if text.contains("can still arrive")),
         "{answer:?}"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_warning_stays_however_much_is_typed() {
+    for is_restarted in [false, true] {
+        let e = editor().await;
+        e.t.fake.on_edit(lost(0));
+        let page = e.titled("Mine").await;
+        e.send(&page).await;
+        let mut page = e.open().await;
+        page.input.title = "Mine!".into();
+        e.ask(keep(&page)).await;
+        let e = if is_restarted { e.restarted().await } else { e };
+        let page = e.open().await;
+        let drop = StoryRequest::Drop {
+            id: page.id,
+            seen: Some(vec![page.version]),
+            confirmed: true,
+            texts: Vec::new(),
+        };
+        let answer = format!("{:?}", e.ask(drop).await);
+        assert!(answer.contains("can still arrive"), "{answer}");
+    }
 }

@@ -80,8 +80,6 @@ enum What {
     Send,
     /// Sends this story again.
     Anyway(Uuid),
-    /// Throws this story away.
-    Drop(Uuid),
     /// Rejects a suggestion, or takes that back.
     Idea,
     /// Lets an AI write.
@@ -92,7 +90,7 @@ enum What {
 }
 
 /// What the user said yes to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) enum Yes {
     /// Send it in spite of these problems.
     Agree,
@@ -101,8 +99,8 @@ pub(super) enum Yes {
     ThrowAway,
     /// Send this story again, and the whole team may see it.
     CreateAnyway(Uuid),
-    /// Throw this story away, with all that belongs to it.
-    Drop(Uuid),
+    /// Throw a story away, with all that the question named.
+    Send(Box<StoryRequest>),
     /// What the user's editor left.
     UseText,
     /// Edit the story once more.
@@ -395,6 +393,7 @@ impl App {
                 id,
                 seen,
                 confirmed: true,
+                texts: Vec::new(),
             },
             What::Other,
             &name,
@@ -413,7 +412,7 @@ impl App {
             }
             Yes::Confirm => self.send_story(true),
             Yes::CreateAnyway(id) => self.create_anyway(id, true),
-            Yes::Drop(id) => self.drop_unsaved(id, true),
+            Yes::Send(request) => self.drop_known(*request),
             Yes::LetAi(ask) => self.on_ai_allowed(ask),
             Yes::TakeBack(id) => self.ask_back(id, true),
             Yes::EditAgain => self.edit_replaced(),

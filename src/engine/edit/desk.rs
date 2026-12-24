@@ -79,6 +79,11 @@ impl EditEntry {
         self.is_sending || self.has_left_text || self.edit.is_changed()
     }
 
+    /// Whether the user only has to read what a change replaced.
+    fn is_notice(&self) -> bool {
+        self.edit.state == EditState::Saved
+    }
+
     fn stage(&self) -> EditStage {
         match &self.edit.state {
             _ if self.is_sending => EditStage::Saving,
@@ -131,6 +136,16 @@ impl Edits {
         open.find(|entry| entry.edit.id == id && entry.edit.account == *account)
     }
 
+    /// The edit that has to show this, and its turn.
+    pub fn with_notice(&self, account: &Account, notice: Uuid) -> Option<(Uuid, Turn)> {
+        let mut open = self.open.iter();
+        let entry = open.find(|entry| {
+            let shown = entry.edit.to_show.as_ref();
+            entry.edit.account == *account && shown.is_some_and(|shown| shown.id == notice)
+        })?;
+        Some((entry.edit.id, entry.turn()))
+    }
+
     /// The edit with this ID, or the one that goes on with it.
     pub fn going_on(&mut self, id: Uuid, account: &Account) -> Option<&mut EditEntry> {
         let mut open = self.open.iter_mut();
@@ -158,12 +173,21 @@ impl Edits {
         open.find(is_it).map(|entry| entry.edit.story.id.clone())
     }
 
-    /// The oldest edit of this story that the user would miss.
+    /// The edits of this account that the user would miss. The oldest one is first,
+    /// but what was replaced comes before what is typed.
+    fn missed(&self, account: &Account) -> impl Iterator<Item = &EditEntry> {
+        let (notices, others): (Vec<_>, Vec<_>) = self
+            .open
+            .iter()
+            .filter(|entry| entry.edit.account == *account && entry.counts())
+            .partition(|entry| entry.is_notice());
+        notices.into_iter().chain(others)
+    }
+
+    /// The first of them for this story.
     pub fn unsaved(&self, story: &IssueId, account: &Account) -> Option<&EditEntry> {
-        let mut open = self.open.iter();
-        open.find(|entry| {
-            entry.edit.story.id == *story && entry.edit.account == *account && entry.counts()
-        })
+        self.missed(account)
+            .find(|entry| entry.edit.story.id == *story)
     }
 
     /// The edits to look for, because Jira's answer got lost.
@@ -179,9 +203,8 @@ impl Edits {
     /// The changes that Jira doesn't have, one for each story.
     pub fn shown(&self, account: &Account) -> Vec<UnsavedEdit> {
         let mut seen = BTreeSet::new();
-        let mine = self.open.iter();
-        let mine = mine.filter(|entry| entry.edit.account == *account && entry.counts());
-        mine.filter(|entry| seen.insert(entry.edit.story.id.0.clone()))
+        self.missed(account)
+            .filter(|entry| seen.insert(entry.edit.story.id.0.clone()))
             .map(|entry| UnsavedEdit {
                 story: entry.edit.story.id.clone(),
                 key: entry.edit.story.key.clone(),
@@ -255,7 +278,7 @@ pub(super) fn merged(before: &StoryEdit, story: OpenStory) -> (StoryEdit, Vec<St
 /// Why it isn't in Jira.
 pub(super) fn note_of(edit: &StoryEdit) -> Option<String> {
     match &edit.state {
-        EditState::NotSaved(why) | EditState::NotFound(why) => Some(why.clone()),
+        EditState::NotSaved(why) => Some(why.clone()),
         EditState::Writing | EditState::Sent(_) | EditState::Saved => None,
     }
 }

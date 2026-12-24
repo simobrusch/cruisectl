@@ -3,13 +3,69 @@
 //! If the draft is still there, the user is asked when they open it. Else the
 //! text becomes a draft of its own. Its file goes only once the text is safe.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use uuid::Uuid;
 
 use super::claim::already;
 use super::desk::{Entry, input, on_disk, with_input};
 use super::{Account, Engine, Source, State};
-use crate::domain::{FoundText, StoryInput};
+use crate::domain::{FoundText, KnownText, StoryInput, named, start_of};
+use crate::engine::text::one_line;
 use crate::story_draft::{Draft, DraftStage, LeftText, LeftTexts, Template};
+
+/// What closed windows left for one draft or edit.
+pub(in crate::engine) struct Left {
+    /// The draft doesn't have these. The oldest one first.
+    waiting: Vec<LeftText>,
+    /// The files of those that it has.
+    taken: Vec<Uuid>,
+}
+
+impl Left {
+    pub fn is_nothing(&self) -> bool {
+        self.waiting.is_empty()
+    }
+
+    /// Whether the user knows all that would be lost.
+    pub fn is_known(&self, named: &[KnownText]) -> bool {
+        self.lost().iter().all(|text| named.contains(text))
+    }
+
+    /// Those that would be lost.
+    pub fn lost(&self) -> Vec<KnownText> {
+        let known = |text: &LeftText| {
+            let mut version = DefaultHasher::new();
+            text.text.hash(&mut version);
+            KnownText {
+                file: text.file,
+                version: version.finish(),
+            }
+        };
+        self.waiting.iter().map(known).collect()
+    }
+
+    pub fn files(&self) -> Vec<Uuid> {
+        let waiting = self.waiting.iter().map(|text| text.file);
+        waiting.chain(self.taken.iter().copied()).collect()
+    }
+
+    /// Names each text that would be lost. `name` is for the ID of a field, which
+    /// is `None` for the description.
+    pub fn told(&self, name: impl Fn(Option<&str>) -> String) -> Option<String> {
+        let start = match self.waiting.len() {
+            0 => return None,
+            1 => "This text was still in your editor and goes with it:",
+            _ => "These texts were still in your editor and go with it:",
+        };
+        let texts = self.waiting.iter().map(|text| {
+            let name = name(text.about.field.as_deref());
+            format!("{name}:\n{}", start_of(&text.text))
+        });
+        let lines: Vec<String> = [start.into()].into_iter().chain(texts).collect();
+        Some(lines.join("\n"))
+    }
+}
 
 /// What to do with such a text.
 enum Next {
@@ -87,9 +143,8 @@ impl Engine {
         is_it: impl Fn(Uuid) -> bool,
         typed: &StoryInput,
     ) -> Option<FoundText> {
-        let left = self.left_texts().await;
-        let mut mine = left.texts.into_iter().filter(|x| is_it(x.about.draft));
-        let found = mine.find(|x| x.about.text_in(typed).trim() != x.text.trim())?;
+        let left = self.left_for(is_it, typed).await;
+        let found = left.waiting.into_iter().next()?;
         Some(FoundText {
             file: found.file,
             field: found.about.field,
@@ -97,30 +152,33 @@ impl Engine {
         })
     }
 
-    /// What to ask before this draft goes, if the user can't know what is lost.
-    pub(super) async fn loss(&self, draft: &Draft) -> Option<String> {
-        let stage = match draft.stage {
-            DraftStage::Sent => Some("Jira may have this story already."),
-            DraftStage::Missing => Some("Jira doesn't show this story."),
-            DraftStage::Writing | DraftStage::Refused(_) => None,
+    /// All that was left for the drafts or edits with these IDs.
+    pub(in crate::engine) async fn left_for(
+        &self,
+        is_it: impl Fn(Uuid) -> bool,
+        typed: &StoryInput,
+    ) -> Left {
+        let mut left = Left {
+            waiting: Vec::new(),
+            taken: Vec::new(),
         };
-        let waiting = self.found_text(draft).await.map(|found| {
-            let start = found.start();
-            format!("This text was still in your editor and goes with it:\n{start}")
-        });
-        let lines: Vec<String> = stage.map(String::from).into_iter().chain(waiting).collect();
-        (!lines.is_empty()).then(|| format!("{}\nThrow it away?", lines.join("\n")))
+        for text in self.left_texts().await.texts {
+            // Such a draft was made from the text, and has its ID.
+            let is_source = is_it(text.file);
+            if !is_source && !is_it(text.about.draft) {
+                continue;
+            }
+            if is_source || text.about.text_in(typed).trim() == text.text.trim() {
+                left.taken.push(text.file);
+            } else {
+                left.waiting.push(text);
+            }
+        }
+        left
     }
 
-    /// The user doesn't want this draft any more.
-    pub(in crate::engine) async fn drop_texts(&self, draft: Uuid) {
-        let left = self.left_texts().await;
-        let mine = left
-            .texts
-            .iter()
-            .filter(|x| [x.about.draft, x.file].contains(&draft));
-        let files: Vec<Uuid> = mine.map(|x| x.file).collect();
-        self.remove_texts(&files).await;
+    pub(super) async fn left_for_draft(&self, draft: &Draft) -> Left {
+        self.left_for(|id| id == draft.id, &input(draft)).await
     }
 
     /// These are part of a draft on disk now.
@@ -149,6 +207,31 @@ impl Engine {
             tracing::warn!("could not look for texts of an editor: {why}");
             LeftTexts::default()
         })
+    }
+}
+
+/// What to ask before this draft goes. `None` if the user can't miss anything.
+pub(super) fn loss(draft: &Draft, left: &Left) -> Option<String> {
+    let texts = left.told(|field| {
+        let field = field.map_or("Description", |id| {
+            draft.names.get(id).map_or(id, String::as_str)
+        });
+        match one_line(draft.title.trim()).as_str() {
+            "" => format!("The new story, {field}"),
+            title => format!("{}, {field}", named(title)),
+        }
+    });
+    let stage = unclear(draft).map(String::from);
+    let lines: Vec<String> = stage.into_iter().chain(texts).collect();
+    (!lines.is_empty()).then(|| format!("{}\nThrow it away?", lines.join("\n")))
+}
+
+/// What the user has to know about an earlier try.
+pub(super) fn unclear(draft: &Draft) -> Option<&'static str> {
+    match draft.stage {
+        DraftStage::Sent => Some("Jira may have this story already."),
+        DraftStage::Missing => Some("Jira doesn't show this story."),
+        DraftStage::Writing | DraftStage::Refused(_) => None,
     }
 }
 

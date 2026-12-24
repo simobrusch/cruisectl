@@ -168,7 +168,7 @@ impl App {
         match outcome {
             ActionOutcome::Done(text) if text.is_empty() => {}
             ActionOutcome::Done(text) => self.messages.inform(&text),
-            ActionOutcome::Replaced { key, text } => self.tell_replaced(&text, &key.0),
+            ActionOutcome::Replaced { key, notice } => self.tell_replaced(&notice, &key.0),
             ActionOutcome::Failed(text) => self.messages.fail(&text),
             ActionOutcome::Busy(text) => {
                 self.messages.fail(&text);

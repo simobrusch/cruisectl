@@ -75,6 +75,29 @@ pub struct StoryInput {
     pub sprint: Option<u64>,
 }
 
+/// What a change replaced of somebody else. The engine keeps it until a window says
+/// with [`StoryRequest::Shown`] that it has shown it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notice {
+    pub id: Uuid,
+    pub text: String,
+}
+
+impl Notice {
+    pub fn new(text: String) -> Self {
+        let id = Uuid::new_v4();
+        Self { id, text }
+    }
+}
+
+/// A text of the user's editor as a question has shown it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownText {
+    pub file: Uuid,
+    /// Another one once the user has saved the file again.
+    pub version: u64,
+}
+
 /// What a window knows about the text that it sends. Several can have the same
 /// draft open, and none may write over what it hasn't seen.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -185,12 +208,16 @@ pub enum StoryRequest {
     CreateAnyway { id: Uuid, confirmed: bool },
     /// Throws the draft away. A window with its form names what it saw of the
     /// text, as in [`Typing::seen`], and has asked the user. Without the form, the
-    /// user has to know first what goes with it: `confirmed`.
+    /// user has to know first what became of it: `confirmed`. `texts` are those of
+    /// the user's editor that the user knows to go with it.
     Drop {
         id: Uuid,
         seen: Option<Vec<Uuid>>,
         confirmed: bool,
+        texts: Vec<KnownText>,
     },
+    /// The window has shown the [`Notice`] with this ID.
+    Shown { notice: Uuid },
     /// Something with an AI program.
     Ai(AiRequest),
 }
@@ -210,6 +237,12 @@ pub enum StoryAnswer {
     NeedsAgreement(Vec<String>),
     /// Nothing was sent: the whole team would see it.
     NeedsConfirmation(String),
+    /// Nothing was thrown away: this would be lost. A yes sends the request, which
+    /// names all that the question has named.
+    WouldLose {
+        question: String,
+        yes: Box<StoryRequest>,
+    },
     /// Nothing was sent, and the text is still open for writing.
     NotSent {
         id: Uuid,
@@ -218,12 +251,12 @@ pub enum StoryAnswer {
     Done(String),
     /// The change is in Jira. But this text of somebody else came in at the same
     /// moment and isn't in the story any more.
-    Replaced(String),
+    Replaced(Notice),
     /// Jira has some of the change. The form goes on with this page, whose notes
     /// say what is left and why. The text is as in [`StoryAnswer::Replaced`].
     Partly {
         page: Box<StoryPage>,
-        replaced: Option<String>,
+        replaced: Option<Notice>,
     },
     Failed(String),
     /// A story that an AI wrote can't be deleted again, and this is why.

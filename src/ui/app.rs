@@ -195,6 +195,8 @@ pub struct App {
     asked: Vec<new_story::Asked>,
     /// The story in which a change of somebody else was replaced.
     replaced: Option<StoryKey>,
+    /// Texts of others that this window has shown and the engine still keeps.
+    shown: Vec<uuid::Uuid>,
     /// What the screens show from GitHub. The detail view has its own.
     looks: Looks,
     ai: new_story::AiStories,
@@ -262,6 +264,7 @@ impl App {
             elsewhere: 0,
             asked: Vec::new(),
             replaced: None,
+            shown: Vec::new(),
             looks: Looks::default(),
             ai: new_story::AiStories::default(),
             site: None,

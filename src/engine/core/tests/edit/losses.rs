@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::domain::{ESTIMATE, OpenStory, StoryPage, StoryRequest, TEXT};
+use crate::engine::core::tests::create::support::{drafts, would_lose};
 
 const WHY: &str = "Edit it in your browser.";
 
@@ -109,17 +110,15 @@ async fn a_text_in_the_editor_never_goes_without_a_question() {
     let page = e.open().await;
     e.left_in_editor(&page, "From the editor");
     let page = e.open().await;
-    let drop = |confirmed| StoryRequest::Drop {
+    let drop = StoryRequest::Drop {
         id: page.id,
         seen: Some(vec![page.version]),
-        confirmed,
+        confirmed: false,
+        texts: Vec::new(),
     };
-    let answer = e.ask(drop(false)).await;
-    assert!(
-        matches!(&answer, StoryAnswer::NeedsConfirmation(text) if text.contains("From the editor")),
-        "{answer:?}"
-    );
-    assert_eq!(e.ask(drop(true)).await, done(""));
+    let (question, yes) = would_lose(e.ask(drop).await);
+    assert!(question.contains("From the editor"), "{question}");
+    assert_eq!(e.ask(yes).await, done(""));
     assert_eq!(e.open().await.found, None);
 }
 
@@ -137,4 +136,53 @@ async fn a_save_leaves_the_text_in_the_editor() {
     let found = e.open().await.found.map(|found| found.text);
     assert_eq!(found.as_deref(), Some("From the editor"));
     assert_eq!(e.t.now().unsaved, []);
+}
+
+/// Two windows were killed with an editor open on the same story.
+#[tokio::test(start_paused = true)]
+async fn every_text_that_would_go_is_named() {
+    let e = editor().await;
+    let page = e.open().await;
+    let first = e.left_in_editor(&page, "Text ONE");
+    e.left_in_editor(&page, "Text TWO");
+    let page = e.open().await;
+    // The window has only offered the first one.
+    let drop = StoryRequest::Drop {
+        id: page.id,
+        seen: Some(vec![page.version]),
+        confirmed: true,
+        texts: Vec::new(),
+    };
+    let (question, yes) = would_lose(e.ask(drop).await);
+    for text in ["Text ONE", "Text TWO", "PAY-157, Description"] {
+        assert!(question.contains(text), "{text} isn't in {question}");
+    }
+    let left = || drafts(&e.t.dir).editing().left().texts.len();
+    assert_eq!(left(), 2);
+
+    // The first one was saved again since the question.
+    std::fs::write(first, "Text THREE").expect("written");
+    let (question, yes) = would_lose(e.ask(yes).await);
+    assert!(question.contains("Text THREE"), "{question}");
+    assert_eq!((left(), e.stages().len()), (2, 1));
+    assert_eq!(e.ask(yes).await, done(""));
+    assert_eq!((left(), e.stages().len()), (0, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_line_that_is_kept_and_written_on_costs_a_colleague_nothing() {
+    let e = editor().await;
+    let mut page = e.open().await;
+    let old = page.input.text.trim_end().to_string();
+    page.input.text = format!("Mine.\n\n{old}");
+    e.ask(keep(&page)).await;
+    e.elsewhere(|input| input.text = format!("{old}\n\nTheirs."))
+        .await;
+
+    let mut page = e.open().await;
+    page.input.text = page.input.text.replace("Mine.", "Mine, and more.");
+    let answer = e.send(&page).await;
+    let text = text_of(&e, KEY).await;
+    assert!(text.contains("Mine, and more."), "{answer:?}: {text}");
+    assert!(text.contains("Theirs."), "{answer:?}: {text}");
 }

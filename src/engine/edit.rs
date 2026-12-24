@@ -6,6 +6,7 @@
 
 mod desk;
 mod keep;
+mod notice;
 mod open;
 mod rest;
 mod send;
@@ -21,10 +22,12 @@ pub use self::desk::Edits;
 use self::desk::{EditEntry, note_of, rebased};
 pub(super) use self::undo::Latest;
 use super::Engine;
-use super::create::{Account, NO_DRAFTS, Typed, on_disk};
+use super::create::{Account, Left, NO_DRAFTS, Typed, on_disk};
 use super::text::SLOW_DISK;
 use super::trouble::Source;
-use crate::domain::{EditPart, StoryAnswer, StoryForm, StoryPage, StoryRequest};
+use crate::domain::{
+    EditPart, KnownText, Notice, StoryAnswer, StoryForm, StoryPage, StoryRequest, TEXT,
+};
 use crate::story_draft::{EditState, StoryEdit};
 
 const GONE: &str = "This change isn't here any more. Jira has it, or it was thrown away. Close this \
@@ -90,13 +93,11 @@ impl Engine {
                 let sent = self.send_edit(client, account, *id, typed, *confirmed);
                 Ok(Box::pin(sent).await)
             }
+            StoryRequest::Shown { notice } => self.was_shown(account, *notice).await,
             StoryRequest::Drop {
-                id,
-                seen,
-                confirmed,
+                id, seen, texts, ..
             } if self.lock().edits.find(*id, account).is_some() => {
-                self.drop_edit(account, *id, seen.as_deref(), *confirmed)
-                    .await
+                self.drop_edit(account, *id, seen.as_deref(), texts).await
             }
             _ => return None,
         };
@@ -119,13 +120,14 @@ impl Engine {
         on_disk(move || store.remove(id)).await?
     }
 
-    /// `seen` are the versions that a window with the form knows.
+    /// `seen` are the versions that a window with the form knows, and `texts` those
+    /// of the editor that the user has read about.
     async fn drop_edit(
         &self,
         account: &Account,
         id: Uuid,
         seen: Option<&[Uuid]>,
-        confirmed: bool,
+        texts: &[KnownText],
     ) -> Result<StoryAnswer, String> {
         let turn = self.lock().edits.find(id, account).ok_or(GONE)?.turn();
         let _turn = turn.lock_owned().await;
@@ -147,24 +149,45 @@ impl Engine {
         if seen.is_some_and(|seen| !seen.contains(&edit.version)) {
             return Err(CHANGED_ELSEWHERE.into());
         }
-        let found = self.found_in(|id| edit.is_from(id), &edit.input);
-        if !confirmed && let Some(found) = found.await {
-            let start = found.start();
-            return Ok(StoryAnswer::NeedsConfirmation(format!(
-                "This text was still in your editor and goes with it:\n{start}\nThrow it away?"
-            )));
+        let left = self.left_for(|id| edit.is_from(id), &edit.input).await;
+        if !left.is_known(texts) {
+            return Ok(would_lose(&edit, seen, &left));
         }
-        self.remove_edit(id).await?;
-        for id in edit.was.iter().chain([&id]) {
-            self.drop_texts(*id).await;
-        }
-        let may_arrive = matches!(edit.state, EditState::NotFound(_));
-        if let Some(shown) = &edit.to_show {
-            let text = words::has_change(&edit.story, shown);
-            return Ok(StoryAnswer::Replaced(text));
-        }
-        let text = if may_arrive { MAY_ARRIVE } else { "" };
-        Ok(StoryAnswer::Done(text.into()))
+        let answer = if let Some(notice) = &edit.to_show {
+            self.keep_notice(&edit, notice).await?
+        } else {
+            self.remove_edit(id).await?;
+            let text = if edit.may_arrive { MAY_ARRIVE } else { "" };
+            StoryAnswer::Done(text.into())
+        };
+        self.remove_texts(&left.files()).await;
+        Ok(answer)
+    }
+
+    /// The text of the user goes, and what a window has to show stays.
+    async fn keep_notice(&self, edit: &StoryEdit, notice: &Notice) -> Result<StoryAnswer, String> {
+        let text = if edit.may_arrive {
+            format!("{MAY_ARRIVE}\n{}", notice.text)
+        } else {
+            notice.text.clone()
+        };
+        let notice = Notice::new(text);
+        let left = StoryEdit {
+            input: edit.story.input(),
+            version: Uuid::new_v4(),
+            state: EditState::Saved,
+            to_show: Some(notice.clone()),
+            may_arrive: false,
+            ..edit.clone()
+        };
+        self.save_edit(&left).await?;
+        self.change(|state| {
+            if let Some(entry) = state.edits.find_mut(left.id, &left.account) {
+                entry.edit = left;
+                entry.has_left_text = false;
+            }
+        });
+        Ok(StoryAnswer::Replaced(notice))
     }
 
     /// Jira has the change, or there is none. A text that is still in an editor stays
@@ -206,6 +229,26 @@ impl Engine {
         on_disk(move || store.remove(id)).await??;
         self.change(|state| state.edits.remove(id));
         Ok(())
+    }
+}
+
+/// Names all texts of the editor that would go with this edit.
+fn would_lose(edit: &StoryEdit, seen: Option<&[Uuid]>, left: &Left) -> StoryAnswer {
+    let (id, story) = (edit.id, &edit.story);
+    let name = |field: Option<&str>| {
+        let field = story.name_of(field.unwrap_or(TEXT));
+        format!("{}, {field}", story.key)
+    };
+    let texts = left.told(name).unwrap_or_default();
+    let yes = StoryRequest::Drop {
+        id,
+        seen: seen.map(<[Uuid]>::to_vec),
+        confirmed: true,
+        texts: left.lost(),
+    };
+    StoryAnswer::WouldLose {
+        question: format!("{texts}\nThrow it away?"),
+        yes: Box::new(yes),
     }
 }
 

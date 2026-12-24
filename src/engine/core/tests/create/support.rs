@@ -203,12 +203,21 @@ pub fn keep(page: &StoryPage) -> StoryRequest {
     }
 }
 
-/// As from the card, after the question.
+/// The question before something is thrown away, and what a yes sends.
+pub fn would_lose(answer: StoryAnswer) -> (String, StoryRequest) {
+    match answer {
+        StoryAnswer::WouldLose { question, yes } => (question, *yes),
+        other => panic!("a question, not {other:?}"),
+    }
+}
+
+/// As from the card, after a question that named no text.
 pub fn drop_it(id: Uuid) -> StoryRequest {
     StoryRequest::Drop {
         id,
         seen: None,
         confirmed: true,
+        texts: Vec::new(),
     }
 }
 

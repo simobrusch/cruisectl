@@ -9,6 +9,7 @@ use ratatui::widgets::{Block, Clear, Padding, Paragraph};
 
 use super::rows::{Entry, Row};
 use super::{Form, Slot};
+use crate::domain::BAR;
 use crate::ui::app::{AROUND, Hint, draw_box, place};
 use crate::ui::hits::{Hits, Pane, Target};
 use crate::ui::text::{clean, fit, pad, width, wrap_quoted};
@@ -164,7 +165,7 @@ impl Form {
         let mistakes = mistakes.filter(|text| self.problem.as_ref() != Some(text));
         let bad = self.problem.iter().cloned().chain(mistakes);
         let similar = self.similar.join(", ");
-        let similar = (!similar.is_empty()).then(|| format!("Similar: {similar}"));
+        let similar = (!similar.is_empty()).then(|| format!("{BAR}Similar: {similar}"));
         let news = self.page.notes.iter().chain(&self.remarks).cloned();
         let locked = self.rows[self.focus].locked.iter().cloned();
         let bad = bad.map(|text| (text, theme.danger()));

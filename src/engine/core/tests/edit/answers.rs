@@ -1,7 +1,7 @@
 //! What Jira tells along with a saved change.
 
 use super::*;
-use crate::domain::{ESTIMATE, Replaced, StoryAnswer};
+use crate::domain::{ESTIMATE, Notice, Replaced, StoryAnswer};
 
 #[tokio::test(start_paused = true)]
 async fn a_text_that_was_replaced_unseen_is_shown_and_not_undone_blindly() {
@@ -14,7 +14,7 @@ async fn a_text_that_was_replaced_unseen_is_shown_and_not_undone_blindly() {
         });
     });
     let page = e.titled("Mine").await;
-    let StoryAnswer::Replaced(text) = e.send(&page).await else {
+    let StoryAnswer::Replaced(Notice { text, .. }) = e.send(&page).await else {
         panic!("a text of somebody else")
     };
     assert!(text.contains("Title by Lena:\n│ What Lena wrote"), "{text}");

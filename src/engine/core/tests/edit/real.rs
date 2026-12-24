@@ -74,6 +74,11 @@ impl Office {
         self.e.ask(request).await
     }
 
+    /// The window is gone before the answer.
+    pub async fn unseen(&self, request: StoryRequest) -> StoryAnswer {
+        self.e.unseen(request).await
+    }
+
     /// The paragraphs that Jira has.
     pub fn texts(&self) -> Vec<String> {
         let document = self.server.edit(|data| data.issue(1).fields[TEXT].clone());

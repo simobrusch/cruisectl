@@ -2,8 +2,8 @@
 
 use crossterm::event::KeyCode;
 use cruisectl::domain::{
-    EditPart, EditStage, ItemRef, JiraAccount, StoryAnswer, StoryInput, StoryKey, StoryPage,
-    StoryRequest, UnsavedEdit,
+    EditPart, EditStage, ItemRef, JiraAccount, Notice, StoryAnswer, StoryInput, StoryKey,
+    StoryPage, StoryRequest, UnsavedEdit,
 };
 use cruisectl::protocol::ToUi;
 use cruisectl::ui::app::Effect;
@@ -204,7 +204,11 @@ fn a_change_that_was_replaced_is_shown_and_can_be_put_back() {
     ui.keys("!");
     let (ask, _) = asked(&ui.ctrl('s'));
     let text = "PAY-142 is saved. But somebody saved this too:\nTitle by Lena:\nTheirs";
-    answer(&mut ui, ask, StoryAnswer::Replaced(text.into()));
+    answer(
+        &mut ui,
+        ask,
+        StoryAnswer::Replaced(Notice::new(text.into())),
+    );
     assert!(ui.shows("Title by Lena:"), "{}", ui.text());
     let (_, request) = asked(&ui.keys("y"));
     assert_eq!(request, StoryRequest::Edit { key: key() });

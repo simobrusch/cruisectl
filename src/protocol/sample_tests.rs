@@ -27,6 +27,7 @@ fn check_that_the_sample_has_all_variants() {
             | StoryRequest::LookAgain { .. }
             | StoryRequest::CreateAnyway { .. }
             | StoryRequest::Drop { .. }
+            | StoryRequest::Shown { .. }
             | StoryRequest::Ai(
                 AiRequest::Write { .. }
                 | AiRequest::Suggest { .. }
@@ -42,6 +43,7 @@ fn check_that_the_sample_has_all_variants() {
             | StoryAnswer::Kept { .. }
             | StoryAnswer::NeedsAgreement(_)
             | StoryAnswer::NeedsConfirmation(_)
+            | StoryAnswer::WouldLose { .. }
             | StoryAnswer::NeedsAiConsent { .. }
             | StoryAnswer::Stays(_)
             | StoryAnswer::AiEnded(_)
@@ -279,13 +281,41 @@ fn story_requests() -> Vec<StoryRequest> {
             id,
             seen: Some(vec![id]),
             confirmed: true,
+            texts: vec![KnownText {
+                file: id,
+                version: 1,
+            }],
         },
+        StoryRequest::Shown { notice: id },
     ];
     let ai = ai_requests().map(StoryRequest::Ai);
     requests.into_iter().chain(ai).collect()
 }
 
-fn story_answers() -> [StoryAnswer; 13] {
+fn notice() -> Notice {
+    Notice {
+        id: Uuid::from_u128(1),
+        text: "Somebody saved this too.".into(),
+    }
+}
+
+fn ideas() -> AiIdeas {
+    AiIdeas {
+        epic: Some(StoryKey("PAY-9".into())),
+        creates: true,
+        remark: Some("The backlog couldn't be read.".into()),
+        ideas: vec![AiIdea {
+            title: "Pay by invoice".into(),
+            benefit: "Shops get paid.".into(),
+            gap: "There is no invoice.".into(),
+            nearest: Some(key()),
+            similar: Some("PAY-1 Pay".into()),
+            questions: vec!["Still empty: Why.".into()],
+        }],
+    }
+}
+
+fn story_answers() -> [StoryAnswer; 14] {
     let id = Uuid::from_u128(1);
     let options = || {
         vec![Choice {
@@ -342,7 +372,7 @@ fn story_answers() -> [StoryAnswer; 13] {
     [
         StoryAnswer::Partly {
             page: Box::new(page.clone()),
-            replaced: Some("Title".into()),
+            replaced: Some(notice()),
         },
         StoryAnswer::Page(Box::new(page)),
         StoryAnswer::Kept {
@@ -352,13 +382,17 @@ fn story_answers() -> [StoryAnswer; 13] {
         },
         StoryAnswer::NeedsAgreement(texts()),
         StoryAnswer::NeedsConfirmation("Create it?".into()),
+        StoryAnswer::WouldLose {
+            question: "Throw it away?".into(),
+            yes: Box::new(StoryRequest::Open { id }),
+        },
         StoryAnswer::NotSent {
             id,
             why: "No.".into(),
         },
         StoryAnswer::Done("Created PAY-1.".into()),
         StoryAnswer::Failed("No.".into()),
-        StoryAnswer::Replaced("Somebody saved this too.".into()),
+        StoryAnswer::Replaced(notice()),
         StoryAnswer::NeedsAiConsent {
             question: "May it?".into(),
             target: Box::new(target()),
@@ -371,19 +405,7 @@ fn story_answers() -> [StoryAnswer; 13] {
             unsaved: vec![id],
         }),
         StoryAnswer::Stays("Somebody changed it.".into()),
-        StoryAnswer::Ideas(AiIdeas {
-            epic: Some(StoryKey("PAY-9".into())),
-            creates: true,
-            remark: Some("The backlog couldn't be read.".into()),
-            ideas: vec![AiIdea {
-                title: "Pay by invoice".into(),
-                benefit: "Shops get paid.".into(),
-                gap: "There is no invoice.".into(),
-                nearest: Some(key()),
-                similar: Some("PAY-1 Pay".into()),
-                questions: texts(),
-            }],
-        }),
+        StoryAnswer::Ideas(ideas()),
     ]
 }
 
@@ -428,7 +450,7 @@ fn outcomes() -> [ActionOutcome; 8] {
         ActionOutcome::Done("Moved.".into()),
         ActionOutcome::Replaced {
             key: key(),
-            text: "Title".into(),
+            notice: notice(),
         },
         ActionOutcome::NeedsConfirmation("Move it?".into()),
         ActionOutcome::NeedsTyped {

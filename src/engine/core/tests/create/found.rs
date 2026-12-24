@@ -103,7 +103,8 @@ async fn a_text_outlives_the_end_of_its_story_but_not_the_users_no() {
     let page = w.written(None).await;
     w.ask(keep(&page)).await;
     drop(edit(&w, &page, "From the editor"));
-    w.ask(drop_it(page.id)).await;
+    let (_, yes) = would_lose(w.ask(drop_it(page.id)).await);
+    w.ask(yes).await;
     connect(&w).await;
     assert_eq!((left(&w), w.on_disk()), (0, vec![]));
 }

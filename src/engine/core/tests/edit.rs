@@ -8,6 +8,7 @@ mod support;
 mod sure;
 mod two_people;
 mod undoing;
+mod unseen;
 mod windows;
 
 use super::fake::{Reply, after, failing};
@@ -284,6 +285,7 @@ async fn throwing_away_a_change_leaves_jira_alone() {
         id: page.id,
         seen: Some(seen),
         confirmed: true,
+        texts: Vec::new(),
     };
     let answer = e.ask(request(vec![Uuid::from_u128(1)])).await;
     assert!(matches!(answer, StoryAnswer::Failed(_)), "{answer:?}");

@@ -122,6 +122,7 @@ impl State {
             id: Uuid::new_v4(),
             was: Vec::new(),
             to_show: None,
+            may_arrive: false,
             ..copy
         };
         let entry = EditEntry::new(edit.clone());

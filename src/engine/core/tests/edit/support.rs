@@ -27,6 +27,21 @@ pub async fn editor() -> Editor {
 
 impl Editor {
     pub async fn ask(&self, request: StoryRequest) -> StoryAnswer {
+        let answer = self.unseen(request).await;
+        let notice = match &answer {
+            StoryAnswer::Replaced(notice) => Some(notice),
+            StoryAnswer::Partly { replaced, .. } => replaced.as_ref(),
+            _ => None,
+        };
+        if let Some(notice) = notice {
+            let shown = StoryRequest::Shown { notice: notice.id };
+            assert_eq!(self.unseen(shown).await, done(""));
+        }
+        answer
+    }
+
+    /// The window is gone before the answer.
+    pub async fn unseen(&self, request: StoryRequest) -> StoryAnswer {
         let answer = self.t.engine.story(self.t.me, None, request).await;
         self.t.engine.saved().await;
         answer
@@ -82,7 +97,7 @@ impl Editor {
     }
 
     /// The user saves this text in their editor, and the window is killed.
-    pub fn left_in_editor(&self, page: &StoryPage, text: &str) {
+    pub fn left_in_editor(&self, page: &StoryPage, text: &str) -> PathBuf {
         let about = EditedText {
             draft: page.id,
             account: None,
@@ -93,6 +108,7 @@ impl Editor {
         let store = drafts(&self.t.dir);
         let file = store.editing().lend(&about, "old").expect("a file");
         std::fs::write(file.path(), text).expect("written");
+        file.path().to_path_buf()
     }
 
     /// The engine ends without a word, and another one starts.

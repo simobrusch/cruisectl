@@ -1,7 +1,8 @@
 //! Editing a story that Jira has, in the same form as a new one.
 
-use super::{App, Effect, KEPT, LOADING, Writing, Yes};
-use crate::domain::{EditStage, ItemRef, StoryKey, StoryRequest};
+use super::{App, Effect, Engine, KEPT, LOADING, Writing, Yes};
+use crate::domain::{EditStage, ItemRef, Notice, StoryKey, StoryRequest};
+use crate::protocol::ToEngine;
 use crate::ui::app::questions::Question;
 use crate::ui::text::clean;
 use crate::ui::unsaved::{is_unsaved, off_the_board};
@@ -94,11 +95,34 @@ impl App {
     }
 
     /// Somebody else's text was replaced. The user may want to put it back.
-    pub(in crate::ui::app) fn tell_replaced(&mut self, text: &str, name: &str) {
+    pub(in crate::ui::app) fn tell_replaced(&mut self, notice: &Notice, name: &str) {
+        self.shown.push(notice.id);
         self.replaced = Some(StoryKey(name.into()));
-        let text = format!("{text}\nEdit the story again to put something back?");
+        let text = format!(
+            "{}\nEdit the story again to put something back?",
+            notice.text
+        );
         self.dialogs
             .push_front(Question::story(&text, Yes::EditAgain).into());
+    }
+
+    /// The engine needn't keep these any more.
+    pub(in crate::ui::app) fn say_what_was_shown(&mut self) -> Vec<Effect> {
+        if self.engine != Engine::Connected {
+            return Vec::new();
+        }
+        let shown = std::mem::take(&mut self.shown).into_iter();
+        let account = self.account();
+        let tell = |notice| {
+            // Nobody waits for the answer.
+            self.last_ask += 1;
+            Effect::Send(ToEngine::NewStory {
+                ask: self.last_ask,
+                account: account.clone(),
+                request: Box::new(StoryRequest::Shown { notice }),
+            })
+        };
+        shown.map(tell).collect()
     }
 
     pub(super) fn edit_replaced(&mut self) -> Vec<Effect> {

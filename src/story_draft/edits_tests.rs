@@ -38,6 +38,7 @@ fn edit(title: &str) -> StoryEdit {
         version: Uuid::new_v4(),
         state: EditState::Writing,
         to_show: None,
+        may_arrive: false,
         since: Timestamp::now(),
     }
 }

@@ -74,7 +74,7 @@ pub use merging::{
 pub use new_story::{Created, FormField, FormKind, NewStory, StoryForm, cannot_fill_in, is_empty};
 pub use plain::{line as plain_line, plain, row as plain_row};
 pub use pr::{AiReview, Link, Pr, PrId, PrState, RemarkHead, Review, Verdict};
-pub use quote::{BAR, in_line, quoted};
+pub use quote::{BAR, in_line, named, quoted};
 pub use ready::{Fingerprint, LeftOut, ReadyAnswer, ReadyBy, ReadyRecord};
 pub use repo::{Repo, RepoRight};
 pub use rich::{
@@ -96,8 +96,8 @@ pub use subject::{
     Thread, ThreadId, ThreadKind, ThreadRights, Workflow, Workflows,
 };
 pub use unsaved::{
-    FoundText, StoryAnswer, StoryInput, StoryPage, StoryRequest, Typing, Unsaved, UnsavedStage,
-    start_of,
+    FoundText, KnownText, Notice, StoryAnswer, StoryInput, StoryPage, StoryRequest, Typing,
+    Unsaved, UnsavedStage, start_of,
 };
 
 // What the readers of GitHub's texts give.

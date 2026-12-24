@@ -307,7 +307,28 @@
               "id": "00000000-0000-0000-0000-000000000001",
               "seen": [
                 "00000000-0000-0000-0000-000000000001"
+              ],
+              "texts": [
+                {
+                  "file": "00000000-0000-0000-0000-000000000001",
+                  "version": 1
+                }
               ]
+            }
+          }
+        }
+      },
+      {
+        "NewStory": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Shown": {
+              "notice": "00000000-0000-0000-0000-000000000001"
             }
           }
         }
@@ -4214,7 +4235,10 @@
           "outcome": {
             "Replaced": {
               "key": "PAY-1",
-              "text": "Title"
+              "notice": {
+                "id": "00000000-0000-0000-0000-000000000001",
+                "text": "Somebody saved this too."
+              }
             }
           }
         }
@@ -5706,7 +5730,10 @@
                 ],
                 "version": "00000000-0000-0000-0000-000000000002"
               },
-              "replaced": "Title"
+              "replaced": {
+                "id": "00000000-0000-0000-0000-000000000001",
+                "text": "Somebody saved this too."
+              }
             }
           },
           "ask": 1
@@ -5879,6 +5906,21 @@
       {
         "NewStory": {
           "answer": {
+            "WouldLose": {
+              "question": "Throw it away?",
+              "yes": {
+                "Open": {
+                  "id": "00000000-0000-0000-0000-000000000001"
+                }
+              }
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "NewStory": {
+          "answer": {
             "NotSent": {
               "id": "00000000-0000-0000-0000-000000000001",
               "why": "No."
@@ -5906,7 +5948,10 @@
       {
         "NewStory": {
           "answer": {
-            "Replaced": "Somebody saved this too."
+            "Replaced": {
+              "id": "00000000-0000-0000-0000-000000000001",
+              "text": "Somebody saved this too."
+            }
           },
           "ask": 1
         }

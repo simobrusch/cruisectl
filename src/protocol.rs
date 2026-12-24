@@ -16,7 +16,7 @@ pub use terminal::{HISTORY_PAGE, Input, MAX_INPUT, Signal};
 
 use crate::cli::Service;
 use crate::domain::{
-    Action, Ages, Choice, Consent, Content, Deed, FieldAsk, ItemRef, JiraAccount, Snapshot,
+    Action, Ages, Choice, Consent, Content, Deed, FieldAsk, ItemRef, JiraAccount, Notice, Snapshot,
     StoryAnswer, StoryDetails, StoryKey, StoryRequest, Subject, Unread,
 };
 use crate::terminal::{Changes, Colors, Page, Size};
@@ -33,7 +33,7 @@ pub enum ActionOutcome {
     /// It is done, but it replaced this text of somebody else.
     Replaced {
         key: StoryKey,
-        text: String,
+        notice: Notice,
     },
     NeedsConfirmation(String),
     /// Nothing was changed: the user first has to type this word.

@@ -3,8 +3,8 @@
 
 use crossterm::event::KeyCode;
 use cruisectl::domain::{
-    EditStage, FoundText, IssueId, Snapshot, StoryAnswer, StoryKey, StoryPage, StoryRequest,
-    UnsavedEdit, quoted,
+    EditStage, FoundText, IssueId, Notice, Snapshot, StoryAnswer, StoryKey, StoryPage,
+    StoryRequest, UnsavedEdit, quoted,
 };
 use cruisectl::protocol::{ActionOutcome, ToEngine, ToUi};
 use cruisectl::ui::app::Effect;
@@ -67,7 +67,7 @@ fn what_jira_did_not_take_goes_on_in_the_form() {
     let mut page = edit_page(&[], true);
     page.input.title = "Merged with Lena".into();
     page.notes = vec!["Not saved: Estimate. Not on this board.".into()];
-    let replaced = Some(format!("Title by Lena:\n{}", quoted("Theirs")));
+    let replaced = Some(Notice::new(format!("Title by Lena:\n{}", quoted("Theirs"))));
     let answer_ = StoryAnswer::Partly {
         page: Box::new(page),
         replaced,
@@ -98,11 +98,56 @@ fn an_undo_shows_what_it_replaced() {
         panic!("an undo, not {effects:?}")
     };
     let text = format!("Title by Lena:\n{}", quoted("Theirs"));
-    let replaced = ActionOutcome::Replaced { key: key(), text };
+    let replaced = ActionOutcome::Replaced {
+        key: key(),
+        notice: Notice::new(text),
+    };
     ui.app.on_message(outcome(id, replaced));
     assert!(ui.shows("│ Theirs"), "{}", ui.text());
     let (_, request) = asked(&ui.keys("y"));
     assert_eq!(request, StoryRequest::Edit { key: key() });
+}
+
+/// The engine keeps such a text until a window has shown it.
+#[test]
+fn a_window_says_what_it_has_shown() {
+    let notice = Notice::new(quoted("Theirs"));
+    let shown = StoryRequest::Shown { notice: notice.id };
+    let partly = StoryAnswer::Partly {
+        page: Box::new(edit_page(&[], true)),
+        replaced: Some(notice.clone()),
+    };
+    for is_closed in [false, true] {
+        for answer_ in [partly.clone(), StoryAnswer::Replaced(notice.clone())] {
+            let mut ui = edited_form();
+            ui.keys("!");
+            let (ask, _) = asked(&ui.ctrl('s'));
+            if is_closed {
+                ui.key(KeyCode::Esc);
+            }
+            answer(&mut ui, ask, answer_);
+            // What was typed may need a save too.
+            assert_eq!(asked(&tick(&mut ui, 0)[..1]).1, shown);
+            assert_eq!(tick(&mut ui, 0), []);
+        }
+    }
+
+    // It says so later if the engine is gone.
+    let mut ui = Ui::demo();
+    let effects = ui.keys("u");
+    let [Effect::Send(ToEngine::Act { id, .. })] = effects[..] else {
+        panic!("an undo, not {effects:?}")
+    };
+    let replaced = ActionOutcome::Replaced { key: key(), notice };
+    ui.app.on_message(outcome(id, replaced));
+    ui.app.on_disconnect();
+    assert_eq!(tick(&mut ui, 0), []);
+    ui.app.on_message(ToUi::Welcome {
+        protocol: cruisectl::protocol::PROTOCOL,
+        version: env!("CARGO_PKG_VERSION").into(),
+        busy: 0,
+    });
+    assert_eq!(asked(&tick(&mut ui, 0)).1, shown);
 }
 
 /// Each row of the box, also those of a line that doesn't fit.

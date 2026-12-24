@@ -5,7 +5,7 @@ use serde_json::json;
 
 use super::real::{Office, document, office};
 use super::*;
-use crate::domain::{StoryPage, StoryRequest, TEXT};
+use crate::domain::{Notice, StoryPage, StoryRequest, TEXT};
 use crate::jira::fake::Reply as Answer;
 use crate::jira::fake::writes::Loss;
 
@@ -27,7 +27,7 @@ fn in_the_gap(o: &Office) {
 
 fn text_of(answer: &StoryAnswer) -> &str {
     match answer {
-        StoryAnswer::Replaced(text) | StoryAnswer::Done(text) => text,
+        StoryAnswer::Replaced(Notice { text, .. }) | StoryAnswer::Done(text) => text,
         StoryAnswer::NotSent { why, .. } => why,
         other => panic!("a text, not {other:?}"),
     }
@@ -43,7 +43,7 @@ async fn a_history_that_comes_late_is_waited_for() {
     });
     let answer = o.ask(send(&page, false)).await;
     assert!(
-        matches!(&answer, StoryAnswer::Replaced(text) if text.contains("What Lena wrote")),
+        matches!(&answer, StoryAnswer::Replaced(notice) if notice.text.contains("What Lena wrote")),
         "{answer:?}"
     );
 }
@@ -71,7 +71,7 @@ async fn after_a_lost_answer_the_replaced_text_is_shown_too() {
     o.server.edit(|data| data.writes.loss = Some(Loss::AfterIt));
     let answer = o.ask(send(&page, false)).await;
     assert!(
-        matches!(&answer, StoryAnswer::Replaced(text) if text.contains("What Lena wrote")),
+        matches!(&answer, StoryAnswer::Replaced(notice) if notice.text.contains("What Lena wrote")),
         "{answer:?}"
     );
 }
@@ -160,7 +160,7 @@ async fn a_replaced_text_waits_until_a_window_has_shown_it() {
             o.ask(send(&page, false)).await
         };
         assert!(
-            matches!(&answer, StoryAnswer::Replaced(text) if text.contains("│ What Lena wrote")),
+            matches!(&answer, StoryAnswer::Replaced(notice) if notice.text.contains("│ What Lena wrote")),
             "{answer:?}"
         );
         assert_eq!((o.e.stages(), o.e.on_disk().len()), (vec![], 0));

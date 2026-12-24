@@ -1,7 +1,7 @@
 //! What the form does so that no text gets lost and no story is made twice, and
 //! how it says so.
 
-use cruisectl::domain::{FoundText, StoryAnswer, StoryRequest, Typing, UnsavedStage};
+use cruisectl::domain::{FoundText, KnownText, StoryAnswer, StoryRequest, Typing, UnsavedStage};
 use cruisectl::protocol::ToUi;
 use cruisectl::ui::app::Effect;
 use cruisectl::ui::editor::Edited;
@@ -94,7 +94,8 @@ fn throwing_a_form_away_names_what_it_saw() {
         StoryRequest::Drop {
             id: ID,
             seen,
-            confirmed: true
+            confirmed: true,
+            texts: Vec::new(),
         }
     );
 }
@@ -166,19 +167,27 @@ fn an_unclear_story_can_be_thrown_away() {
     let mut ui = on_card(UnsavedStage::Unclear);
     ui.key(ENTER);
     let (ask, request) = asked(&ui.click("Throw it away"));
-    let throw = |confirmed| StoryRequest::Drop {
+    let throw = |confirmed, texts| StoryRequest::Drop {
         id: ID,
         seen: None,
         confirmed,
+        texts,
     };
-    assert_eq!(request, throw(false));
+    assert_eq!(request, throw(false, Vec::new()));
 
-    // Only the engine knows what goes with it.
+    // Only the engine knows what goes with it, and what a yes is about.
+    let known = KnownText {
+        file: ID,
+        version: 3,
+    };
     let question = "Jira may have this story already.\nThrow it away?";
     answer(
         &mut ui,
         ask,
-        StoryAnswer::NeedsConfirmation(question.into()),
+        StoryAnswer::WouldLose {
+            question: question.into(),
+            yes: Box::new(throw(true, vec![known])),
+        },
     );
     assert!(
         ui.shows("Jira may have this story already."),
@@ -186,7 +195,7 @@ fn an_unclear_story_can_be_thrown_away() {
         ui.text()
     );
     let (_, request) = asked(&ui.keys("y"));
-    assert_eq!(request, throw(true));
+    assert_eq!(request, throw(true, vec![known]));
 }
 
 #[test]

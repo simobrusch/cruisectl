@@ -11,7 +11,8 @@ use super::undo::EditUndo;
 use super::words::{beside, has_change, held_back, label, names, replaced};
 use super::{Account, Engine};
 use crate::domain::{
-    ESTIMATE, IssueId, Landed, OpenStory, StoryAnswer, StoryChange, StoryKey, StoryValues, TITLE,
+    ESTIMATE, IssueId, Landed, Notice, OpenStory, StoryAnswer, StoryChange, StoryKey, StoryValues,
+    TITLE,
 };
 use crate::engine::state::State;
 use crate::engine::text::one_line;
@@ -95,7 +96,16 @@ impl Engine {
         } else {
             why_not(story, &landed)
         };
-        let shown = replaced(story, &landed.replaced);
+        let held = story.held_back(&edit.input);
+        let is_all = has_all && held.is_empty();
+        let shown = replaced(story, &landed.replaced).map(|shown| {
+            let text = if is_all {
+                format!("{text}\nBut {shown}")
+            } else {
+                has_change(story, &shown)
+            };
+            Notice::new(text)
+        });
         self.change(|state| {
             state.log_action(&label, &one_line(&text));
             if !landed.there.is_empty() {
@@ -105,28 +115,24 @@ impl Engine {
             if let Some(entry) = state.edits.find_mut(id, account) {
                 entry.sender = None;
                 entry.edit.to_show.clone_from(&shown);
+                entry.edit.may_arrive |= landed.there.is_empty();
             }
         });
         if !landed.there.is_empty() {
             self.sync_soon();
         }
-        let held = story.held_back(&edit.input);
-        if has_all && held.is_empty() {
-            return self.all_landed(account, edit, text, shown).await;
+        if is_all {
+            return self.all_landed(edit, text, shown).await;
         }
         let held = (!held.is_empty()).then(|| held_back(story, &held));
         let text = [Some(text), held].into_iter().flatten();
         let why = text.collect::<Vec<_>>().join(" ");
-        let state = if landed.there.is_empty() {
-            EditState::NotFound(why.clone())
-        } else {
-            EditState::NotSaved(why.clone())
-        };
-        self.back_to_writing(account, id, state).await;
+        self.back_to_writing(account, id, EditState::NotSaved(why.clone()))
+            .await;
         match (shown, self.page_of(account, id)) {
             (Some(shown), Some(page)) => StoryAnswer::Partly {
                 page: Box::new(page),
-                replaced: Some(has_change(story, &shown)),
+                replaced: Some(shown),
             },
             _ => StoryAnswer::NotSent { id, why },
         }
@@ -134,15 +140,12 @@ impl Engine {
 
     async fn all_landed(
         &self,
-        account: &Account,
         edit: &StoryEdit,
         text: String,
-        shown: Option<String>,
+        shown: Option<Notice>,
     ) -> StoryAnswer {
         if let Some(shown) = shown {
-            self.back_to_writing(account, edit.id, EditState::Saved)
-                .await;
-            return StoryAnswer::Replaced(format!("{text}\nBut {shown}"));
+            return self.saved_but(edit, shown).await;
         }
         if let Err(why) = self.end_edit(edit).await {
             tracing::warn!("a saved edit stays on disk: {why}");

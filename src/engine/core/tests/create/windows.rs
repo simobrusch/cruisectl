@@ -135,6 +135,7 @@ async fn a_window_never_throws_away_what_the_other_one_wrote_or_sent() {
     let [mut one, two] = w.in_two_windows(None).await;
     let throw = || StoryRequest::Drop {
         confirmed: true,
+        texts: Vec::new(),
         id: two.page.id,
         seen: Some(two.seen.clone()),
     };

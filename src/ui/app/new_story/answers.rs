@@ -3,7 +3,7 @@
 use uuid::Uuid;
 
 use super::{App, Asked, Dialog, Engine, Form, KEPT, UNKNOWN, What, Writing, Yes, edit};
-use crate::domain::{StoryAnswer, StoryPage};
+use crate::domain::{Notice, StoryAnswer, StoryPage};
 use crate::ui::app::questions::Question;
 use crate::ui::text::fit;
 
@@ -41,9 +41,9 @@ impl App {
             (StoryAnswer::NeedsConfirmation(text), What::Anyway(id)) => {
                 self.ask_yes(&text, Yes::CreateAnyway(id));
             }
-            (StoryAnswer::NeedsConfirmation(text), What::Drop(id)) => {
+            (StoryAnswer::WouldLose { question, yes }, _) => {
                 self.messages.forget_news();
-                self.ask_yes(&text, Yes::Drop(id));
+                self.ask_yes(&question, Yes::Send(yes));
             }
             (StoryAnswer::NeedsConfirmation(text), What::Back(id)) => {
                 self.messages.forget_news();
@@ -68,10 +68,10 @@ impl App {
                 self.messages.forget_news();
                 self.messages.fail(&why);
             }
-            (StoryAnswer::Replaced(text), _) => {
+            (StoryAnswer::Replaced(notice), _) => {
                 self.end_send(What::Send, is_awaited);
                 self.messages.forget_news();
-                self.tell_replaced(&text, &asked.name);
+                self.tell_replaced(&notice, &asked.name);
             }
             (StoryAnswer::NeedsConfirmation(_), What::Send) if asked.is_edit => {
                 let text = format!(
@@ -120,14 +120,15 @@ impl App {
     fn on_partly(
         &mut self,
         page: StoryPage,
-        replaced: Option<String>,
+        replaced: Option<Notice>,
         is_awaited: bool,
         asked: &Asked,
     ) {
         if is_awaited {
             self.show_page(page);
-            if let Some(text) = replaced {
-                let text = format!("{text}\nGo on with what isn't saved yet?");
+            if let Some(notice) = replaced {
+                self.shown.push(notice.id);
+                let text = format!("{}\nGo on with what isn't saved yet?", notice.text);
                 self.ask_yes(&text, Yes::GoOn);
             }
             return;
@@ -136,8 +137,8 @@ impl App {
             self.messages.forget_news();
             self.messages.fail(&format!("{note} ({})", asked.name));
         }
-        if let Some(text) = replaced {
-            self.tell_replaced(&text, &asked.name);
+        if let Some(notice) = replaced {
+            self.tell_replaced(&notice, &asked.name);
         }
     }
 

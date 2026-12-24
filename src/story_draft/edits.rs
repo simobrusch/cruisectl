@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::record::write_through;
-use crate::domain::{JiraAccount, OpenStory, StoryChange, StoryInput};
+use crate::domain::{JiraAccount, Notice, OpenStory, StoryChange, StoryInput};
 use crate::paths::{Paths, create_private_dir};
 
 /// Raise it whenever [`StoryEdit`] or a type in it changes.
@@ -42,7 +42,10 @@ pub struct StoryEdit {
     pub version: Uuid,
     pub state: EditState,
     /// What the change replaced of others, until the user has seen it.
-    pub to_show: Option<String>,
+    pub to_show: Option<Notice>,
+    /// Whether a change of it whose answer got lost can still arrive, although Jira
+    /// didn't have it. Nothing that is typed since changes that.
+    pub may_arrive: bool,
     pub since: Timestamp,
 }
 
@@ -55,8 +58,6 @@ pub enum EditState {
     Sent(Box<StoryChange>),
     /// Why it isn't in Jira, or not all of it.
     NotSaved(String),
-    /// Why, after a lost answer. Such a request can still arrive.
-    NotFound(String),
     /// Jira has all of it. It only stays for what the user has to see.
     Saved,
 }
