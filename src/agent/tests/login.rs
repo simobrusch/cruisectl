@@ -83,7 +83,9 @@ fn a_login_is_found_in_texts_and_files() {
     write(&stage.login(), LOGIN);
     let folder = stage.fake.temp.join("result");
     let holds = |texts: &[&str], files: &[PathBuf]| {
-        let found = stage.runner.holds_login(Program::Claude, texts, files);
+        let found = stage
+            .runner
+            .holds_login(Program::Claude, &WORK, texts, files);
         found.expect("can be read")
     };
     write(
@@ -130,7 +132,9 @@ async fn an_agent_can_not_hide_the_login_that_it_had() {
     write(&stage.login(), LOGIN);
     assert!(is_done(&stage.run(job()).await));
     let holds = |text: &str| {
-        let found = stage.runner.holds_login(Program::Claude, &[text], &[]);
+        let found = stage
+            .runner
+            .holds_login(Program::Claude, &WORK, &[text], &[]);
         found.expect("can be read")
     };
     assert!(holds(&stage.note("result")) && !holds("nothing"));
@@ -145,7 +149,11 @@ async fn a_planted_login_does_not_stop_all_work() {
     }
     let stage = Stage::playing("");
     let code = "fn a() {\n        1 // and one more\n} // ------------------------------";
-    let holds = |text: &str| stage.runner.holds_login(Program::Claude, &[text], &[]);
+    let holds = |text: &str| {
+        stage
+            .runner
+            .holds_login(Program::Claude, &WORK, &[text], &[])
+    };
     for value in [
         "        ",
         "        1 // and one more",
@@ -179,7 +187,9 @@ async fn a_login_that_holds_too_much_is_never_used() {
     for login in [many, large] {
         let stage = Stage::playing("");
         write(&stage.login(), &login);
-        let holds = stage.runner.holds_login(Program::Claude, &["x"], &[]);
+        let holds = stage
+            .runner
+            .holds_login(Program::Claude, &WORK, &["x"], &[]);
         assert!(holds.is_err());
         let end = stage.run(job()).await;
         assert!(asks_for_login(&stage, &end));
@@ -203,7 +213,7 @@ fn what_can_not_be_searched_is_an_error() {
     let stage = Stage::new();
     let search = |files: &[PathBuf]| {
         let runner = &stage.runner;
-        runner.holds_login(Program::Claude, &["x"], files)
+        runner.holds_login(Program::Claude, &WORK, &["x"], files)
     };
     for login in ["not JSON", "{}", ""] {
         write(&stage.login(), login);

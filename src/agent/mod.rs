@@ -30,6 +30,7 @@ mod start;
 mod test_run;
 #[cfg(test)]
 mod tests;
+mod verdict;
 mod watch;
 mod words;
 

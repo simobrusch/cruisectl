@@ -4,14 +4,10 @@ use serde_json::Value;
 
 /// All of this lies in here.
 const PART: &str = "claudeAiOauth";
-/// What the program changes when it renews its login. Nothing else comes back.
-const RENEWED: [&str; 5] = [
-    "accessToken",
-    "refreshToken",
-    "expiresAt",
-    "refreshTokenExpiresAt",
-    "scopes",
-];
+/// What comes back when the program has renewed its login. The second token isn't
+/// here: nobody can say whose it is without using it up, and with the one of a stranger
+/// all later steps would work in the account of that one.
+const RENEWED: [&str; 3] = ["accessToken", "expiresAt", "scopes"];
 /// No real value is longer, in bytes.
 const MOST: usize = 8 * 1024;
 
@@ -19,7 +15,7 @@ const MOST: usize = 8 * 1024;
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Tokens {
     pub access: String,
-    refresh: String,
+    pub refresh: String,
 }
 
 impl Tokens {
@@ -45,7 +41,8 @@ impl Tokens {
     }
 }
 
-/// The old login with what is renewed in the new one. All else stays as it was.
+/// The old login with what of the new one may come back. All else stays as it was,
+/// also the second token, though the service may not take it any more.
 pub(super) fn renewed(old: &[u8], new: &[u8]) -> Option<Vec<u8>> {
     let mut file: Value = serde_json::from_slice(old).ok()?;
     let new: Value = serde_json::from_slice(new).ok()?;
@@ -56,7 +53,7 @@ pub(super) fn renewed(old: &[u8], new: &[u8]) -> Option<Vec<u8>> {
             "scopes" => value
                 .as_array()
                 .is_some_and(|all| all.iter().all(Value::is_string)),
-            "expiresAt" | "refreshTokenExpiresAt" => value.is_u64(),
+            "expiresAt" => value.is_u64(),
             _ => value.is_string(),
         };
         if is_right {
@@ -88,11 +85,13 @@ mod tests {
     }
 
     #[test]
-    fn only_what_a_renewal_changes_is_taken_over() {
+    fn only_what_can_be_checked_is_taken_over() {
         let old = file("a", "b");
         let mut new = file("c", "d");
         new["claudeAiOauth"]["expiresAt"] = 2.into();
         let mut expected = new.clone();
+        expected["claudeAiOauth"]["refreshToken"] = "b".into();
+        new["claudeAiOauth"]["refreshTokenExpiresAt"] = 3.into();
         new["claudeAiOauth"]["subscriptionType"] = "other".into();
         new["claudeAiOauth"]["more"] = "more".into();
         new["organizationUuid"] = "elsewhere".into();

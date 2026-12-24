@@ -2,8 +2,10 @@
 //! the program, so nothing here talks to a provider.
 
 mod home;
+mod leftover;
 mod limits;
 mod login;
+mod planted;
 mod renewal;
 mod run;
 mod test_run;
@@ -29,6 +31,7 @@ use crate::pty::tests::fake::{Fake, has_sandbox, script, write};
 use crate::pty::{Network, start_piped_with};
 
 const WORK: WorkId = WorkId(Uuid::from_u128(1));
+const OTHER: WorkId = WorkId(Uuid::from_u128(2));
 /// Says whose login it is.
 const ACCOUNT: &str = r#"{"oauthAccount":{"accountUuid":"sam"}}"#;
 /// What Claude Code wrote in a run that worked.
@@ -58,6 +61,12 @@ impl People {
     fn belongs(&self, name: &str, account: &'static str) {
         let mut known = self.known.lock().expect("no panic");
         known.push((a_token(name), account));
+    }
+
+    /// Any token belongs to this account.
+    fn knows(&self, token: &str, account: &'static str) {
+        let mut known = self.known.lock().expect("no panic");
+        known.push((token.into(), account));
     }
 
     /// Whether nobody answers.
@@ -125,6 +134,24 @@ impl Stage {
         );
     }
 
+    fn counts(&self) -> String {
+        fs::read_to_string(self.login()).expect("a login")
+    }
+
+    /// How many copies there are.
+    fn copies(&self) -> usize {
+        let steps = self.data.join("agent-homes/claude/steps");
+        steps.read_dir().expect("a folder").count()
+    }
+
+    /// Whether a result of this work may not be shown.
+    fn holds(&self, work: WorkId, text: &str) -> bool {
+        let found = self
+            .runner
+            .holds_login(crate::ai::Program::Claude, &work, &[text], &[]);
+        found.expect("can be read")
+    }
+
     fn login_folder(&self) -> PathBuf {
         self.data.join("agent-homes/claude/login")
     }
@@ -181,10 +208,29 @@ impl Stage {
     }
 }
 
+/// Puts this login in the place of the one that the step has, as Claude Code does it.
+fn renew(login: &str) -> String {
+    format!(
+        "printf '%s' '{login}' >\"$CLAUDE_CONFIG_DIR/new\"
+         mv \"$CLAUDE_CONFIG_DIR/new\" \"$CLAUDE_CONFIG_DIR/.credentials.json\""
+    )
+}
+
+/// What a step says about its login. `None` if there is nothing to say.
+fn said(end: &AgentEnd) -> Option<&str> {
+    end.about_login.as_deref()
+}
+
 /// The file of a login with this name in its value.
 fn a_login(name: &str) -> String {
     let (access, refresh) = (a_token(name), a_token(name).replace("token", "fresh"));
     format!(r#"{{"claudeAiOauth":{{"accessToken":"{access}","refreshToken":"{refresh}"}}}}"#)
+}
+
+/// One of which only the first token was renewed.
+fn half_renewed(name: &str) -> String {
+    let (old, new) = (a_token("the first login"), a_token(name));
+    a_login("the first login").replace(&old, &new)
 }
 
 /// It looks like a real one: long and in one piece.

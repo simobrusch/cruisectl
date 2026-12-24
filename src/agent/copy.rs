@@ -6,7 +6,7 @@
 //! comes back before the service has said whose it is, see [`super::keeper`].
 
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -16,6 +16,7 @@ use super::account::{self, Account};
 use super::home::{ACCOUNT, Folders, HomeError, LOGIN, take_new_login};
 use super::login::renewed;
 use super::plain;
+use crate::domain::work::WorkId;
 use crate::files;
 use crate::git::delete_folder;
 use crate::paths::create_private_dir;
@@ -23,7 +24,10 @@ use crate::pty::HomeLock;
 
 /// The files beside the home of a step. The agent doesn't see them.
 const LOCK: &str = "lock";
-/// Tells with which login the step began, without holding it.
+/// Names the work of the step.
+const WORK: &str = "work";
+/// Tells with which login the step began, without holding it. It is written last, so
+/// without it the step has never begun.
 const BEGAN: &str = "began";
 
 /// The folder of one step. As long as somebody has its lock, nobody else touches it.
@@ -32,6 +36,7 @@ pub(super) struct StepCopy {
     folders: Folders,
     folder: PathBuf,
     lock: HomeLock,
+    pub work: WorkId,
     /// Whose login it has to be.
     pub account: Account,
     /// The login that the step has, as far as we know.
@@ -49,7 +54,7 @@ pub(super) enum Taken {
 
 impl StepCopy {
     /// Makes a home that has only the login.
-    pub fn new(folders: &Folders) -> Result<Self, HomeError> {
+    pub fn new(folders: &Folders, work: WorkId) -> Result<Self, HomeError> {
         let _all = folders.lock()?;
         take_new_login(folders)?;
         let account = account::check(folders)?;
@@ -59,11 +64,11 @@ impl StepCopy {
         let lock = lock_file(&folder)?;
         lock.try_lock()
             .map_err(|_| io::Error::other("a new folder is locked"))?;
-        files::create(&folder.join(BEGAN), digest(&login))?;
         let copy = Self {
             folders: folders.clone(),
             folder,
             lock: HomeLock::new(lock),
+            work,
             account,
             login,
         };
@@ -71,40 +76,63 @@ impl StepCopy {
         let named = account::only_account(&named).ok_or(HomeError::OtherAccount)?;
         files::create(&copy.home().join(ACCOUNT), named)?;
         files::create(&copy.home().join(LOGIN), &copy.login)?;
+        files::create(&copy.folder.join(WORK), work.0.to_string())?;
+        files::create(&copy.folder.join(BEGAN), digest(&copy.login))?;
         Ok(copy)
     }
 
     /// Those of steps that nobody ended, such as after a crash, if there can be
-    /// something new in them. All others are deleted.
+    /// something new in them. All others are deleted, but only if that is sure: the
+    /// step may still run, and the copy may hold the only login that works.
     pub fn left(folders: &Folders) -> Result<Vec<Self>, HomeError> {
         let _all = folders.lock()?;
         let mut left = Vec::new();
         for entry in folders.steps.read_dir()? {
             let folder = entry?.path();
-            let Ok(lock) = lock_file(&folder) else {
-                delete(&folder);
-                continue;
-            };
-            match lock.try_lock() {
-                Ok(()) => {}
-                Err(TryLockError::WouldBlock) => continue,
-                Err(TryLockError::Error(error)) => return Err(error.into()),
-            }
-            let login = plain::read(&folders.login.join(LOGIN)).unwrap_or_default();
-            let began = fs::read_to_string(folder.join(BEGAN)).unwrap_or_default();
-            match account::check(folders) {
-                Ok(account) if began == digest(&login) => left.push(Self {
-                    folders: folders.clone(),
-                    folder,
-                    lock: HomeLock::new(lock),
-                    account,
-                    login,
-                }),
-                // The user or another step has a newer one.
-                _ => delete(&folder),
+            match Self::find(folders, &folder) {
+                Ok(copy) => left.extend(copy),
+                Err(error) => {
+                    tracing::warn!("could not look at the home of a step: {}", error.kind());
+                }
             }
         }
         Ok(left)
+    }
+
+    fn find(folders: &Folders, folder: &Path) -> io::Result<Option<Self>> {
+        if !folder.symlink_metadata()?.is_dir() {
+            delete(folder);
+            return Ok(None);
+        }
+        let lock = lock_file(folder)?;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Ok(None),
+            Err(TryLockError::Error(error)) => return Err(error),
+        }
+        let work = if_there(fs::read_to_string(folder.join(WORK)))?;
+        let work = work.and_then(|work| Uuid::parse_str(&work).ok());
+        let began = if_there(fs::read_to_string(folder.join(BEGAN)))?;
+        let login = if_there(plain::read(&folders.login.join(LOGIN)))?;
+        let (Some(work), Some(login)) = (work, login) else {
+            delete(folder);
+            return Ok(None);
+        };
+        if began != Some(digest(&login)) {
+            // The user or another step has a newer one.
+            delete(folder);
+            return Ok(None);
+        }
+        // Otherwise the user has to log in again, and then this one is an old one.
+        let account = account::check(folders).ok();
+        Ok(account.map(|account| Self {
+            folders: folders.clone(),
+            folder: folder.into(),
+            lock: HomeLock::new(lock),
+            work: WorkId(work),
+            account,
+            login,
+        }))
     }
 
     pub fn home(&self) -> PathBuf {
@@ -120,8 +148,8 @@ impl StepCopy {
         plain::read(&self.home().join(LOGIN))
     }
 
-    /// Puts what is renewed in this file in the place of the login that counts, unless
-    /// that is another one meanwhile. The service has to have confirmed it.
+    /// Puts what may come back from this file in the place of the login that counts,
+    /// unless that is another one meanwhile. The service has to have confirmed it.
     pub fn take_back(&self, new: &[u8]) -> io::Result<(Taken, Vec<u8>)> {
         let _all = self.folders.lock()?;
         let place = self.folders.login.join(LOGIN);
@@ -133,8 +161,11 @@ impl StepCopy {
         if counts != self.login {
             return Ok((Taken::TooLate, result));
         }
-        files::replace(&self.folder.join(BEGAN), digest(&result))?;
         files::replace(&place, &result)?;
+        // Not before, or a copy that isn't taken back would count as an old one.
+        if let Err(error) = files::replace(&self.folder.join(BEGAN), digest(&result)) {
+            tracing::warn!("could not note a renewed login: {}", error.kind());
+        }
         Ok((Taken::Yes, result))
     }
 
@@ -146,6 +177,14 @@ impl StepCopy {
     /// Nothing of the step may run any more.
     pub fn delete(self) {
         delete(&self.folder);
+    }
+}
+
+/// `None` if it is missing. Any other error says nothing about it.
+fn if_there<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+    match result {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        result => result.map(Some),
     }
 }
 

@@ -10,64 +10,63 @@ use tokio::task::spawn_blocking;
 use tokio::time::{Instant, sleep};
 
 use super::copy::{StepCopy, Taken};
-use super::leak::{self, Values};
+use super::leak::{self, Seen};
 use super::login::Tokens;
 use super::owner::{Owner, Registry};
+use super::verdict::Verdict;
 
-/// How often to look for a new login.
-const PAUSE: Duration = Duration::from_secs(2);
 /// How long to wait before the service is asked about the same login again.
 const NEXT_TRY: Duration = Duration::from_secs(30);
-/// An agent could put a new one there each time.
-const MOST_QUESTIONS: usize = 20;
-
-/// What is known about the login that a step has.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Verdict {
-    /// It is ours, and if it was renewed, that is kept.
-    Ours,
-    /// It was changed, and nobody confirmed that it is ours.
-    Unclear,
-    /// Nobody could be asked. It can help to ask again later.
-    NoAnswer,
-    /// It is gone, broken or only half there.
-    Broken,
-    /// It belongs to another account.
-    Foreign,
-}
+/// No program renews its login that often in one step. An agent could put a new one
+/// there each time, until nobody looks any more.
+const MOST_CHANGES: usize = 20;
 
 pub(super) struct Keeper {
     copy: StepCopy,
     registry: Arc<dyn Registry>,
     /// All values that no result may hold.
-    seen: Arc<Mutex<Values>>,
-    /// The last one that the service was asked about, what came of it, and when.
-    asked: Option<(Tokens, Verdict, Instant)>,
-    questions: usize,
+    seen: Arc<Mutex<Seen>>,
+    /// How often to look for a new login.
+    pause: Duration,
+    /// The last new one, what came of it, and when.
+    last: Option<(Tokens, Verdict, Instant)>,
+    changes: usize,
+    is_renewed: bool,
 }
 
 impl Keeper {
-    pub fn new(copy: StepCopy, registry: Arc<dyn Registry>, seen: Arc<Mutex<Values>>) -> Self {
+    pub fn new(
+        copy: StepCopy,
+        registry: Arc<dyn Registry>,
+        seen: Arc<Mutex<Seen>>,
+        pause: Duration,
+    ) -> Self {
         Self {
             copy,
             registry,
             seen,
-            asked: None,
-            questions: 0,
+            pause,
+            last: None,
+            changes: 0,
+            is_renewed: false,
         }
     }
 
-    /// Ends only when the step has the login of another account.
+    /// Ends only when the step may not go on with its login.
     pub async fn watch(&mut self) {
-        while self.look(false).await != Verdict::Foreign {
-            sleep(PAUSE).await;
+        while !matches!(self.look(false).await, Verdict::Foreign | Verdict::Restless) {
+            sleep(self.pause).await;
         }
     }
 
     /// Looks a last time, and says also whether a login that didn't work was only an
     /// old one. Nothing of the step may run any more.
     pub async fn finish(mut self) -> (Verdict, bool) {
-        let verdict = self.look(true).await;
+        let verdict = match self.look(true).await {
+            // The agent can have put the old one back.
+            Verdict::Ours if self.is_renewed => Verdict::Renewed,
+            verdict => verdict,
+        };
         let copy = self.copy;
         let is_outdated = spawn_blocking(move || {
             let is_outdated = copy.is_outdated();
@@ -81,6 +80,9 @@ impl Keeper {
     }
 
     pub(super) async fn look(&mut self, is_last: bool) -> Verdict {
+        if self.changes > MOST_CHANGES {
+            return Verdict::Restless;
+        }
         let copy = self.copy.clone();
         let read = spawn_blocking(move || copy.now()).await;
         let Some(now) = read.ok().and_then(Result::ok) else {
@@ -92,39 +94,49 @@ impl Keeper {
         let (Some(new), Some(old)) = (Tokens::read(&now), Tokens::read(&self.copy.login)) else {
             return Verdict::Broken;
         };
-        if new == old {
-            return Verdict::Ours;
-        }
-        if new.is_half_of(&old) {
-            return Verdict::Unclear;
-        }
-        if let Some((tokens, verdict, at)) = &self.asked
-            && *tokens == new
+        if let Some((last, verdict, at)) = &self.last
+            && *last == new
         {
             let is_worth_it = is_last || at.elapsed() >= NEXT_TRY;
             if *verdict != Verdict::NoAnswer || !is_worth_it {
                 return *verdict;
             }
+        } else if new == old {
+            return Verdict::Ours;
+        } else {
+            self.changes += 1;
+            if self.changes > MOST_CHANGES {
+                return Verdict::Restless;
+            }
         }
-        if self.questions >= MOST_QUESTIONS && !is_last {
-            return Verdict::Unclear;
-        }
-        self.questions += 1;
-        let verdict = self.ask(&new, now).await;
-        self.asked = Some((new, verdict, Instant::now()));
+        let verdict = self.judge(&new, &old, now).await;
+        self.last = Some((new, verdict, Instant::now()));
         verdict
     }
 
-    async fn ask(&mut self, new: &Tokens, file: Vec<u8>) -> Verdict {
+    async fn judge(&mut self, new: &Tokens, old: &Tokens, file: Vec<u8>) -> Verdict {
+        // Nobody could find it in a result later, or it would be in every one.
+        let (Some(access), Some(refresh)) = (leak::one(&new.access), leak::one(&new.refresh))
+        else {
+            return Verdict::Broken;
+        };
+        // An agent could plant a harmless word, and then no result would be shown any
+        // more. So what nobody has confirmed only counts for this work.
+        let work = self.copy.work;
+        self.remember(|seen| seen.add_for(work, access.clone().and(refresh)));
+        if new.is_half_of(old) {
+            return Verdict::Unclear;
+        }
         match self.registry.owner(&new.access).await {
             Owner::Is(account) if account.is_same_as(&self.copy.account) => {
-                self.remember(&file);
+                self.remember(|seen| seen.add(access));
                 let copy = self.copy.clone();
                 let taking = spawn_blocking(move || copy.take_back(&file));
                 match taking.await {
                     Ok(Ok((taken, login))) => {
                         if taken == Taken::Yes {
                             self.copy.login = login;
+                            self.is_renewed = true;
                         }
                         Verdict::Ours
                     }
@@ -132,34 +144,33 @@ impl Keeper {
                 }
             }
             Owner::Is(_) => Verdict::Foreign,
-            // An agent could plant a harmless word, and then no result would be shown.
             Owner::Nobody => Verdict::Unclear,
-            Owner::NoAnswer => {
-                self.remember(&file);
-                Verdict::NoAnswer
-            }
+            Owner::NoAnswer => Verdict::NoAnswer,
         }
     }
 
-    fn remember(&self, login: &[u8]) {
-        if let Ok(values) = leak::values(login) {
-            let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
-            *seen = std::mem::take(&mut *seen).and(values);
-        }
+    fn remember(&self, add: impl FnOnce(&mut Seen)) {
+        add(&mut self.seen.lock().unwrap_or_else(PoisonError::into_inner));
     }
 }
 
-/// Takes back what steps have renewed that nobody ended, such as after a crash. If the
-/// service can't be asked, they wait for the next start.
+/// Takes back what steps have renewed that nobody ended, such as after a crash, and
+/// says what the user should know about it. If the service can't be asked, they wait
+/// for the next time.
 pub(super) async fn settle(
     left: Vec<StepCopy>,
     registry: &Arc<dyn Registry>,
-    seen: &Arc<Mutex<Values>>,
-) {
+    seen: &Arc<Mutex<Seen>>,
+) -> Option<&'static str> {
+    let mut told = None;
     for copy in left {
-        let keeper = Keeper::new(copy, Arc::clone(registry), Arc::clone(seen));
-        if keeper.finish().await.0 == Verdict::NoAnswer {
+        let (registry, seen) = (Arc::clone(registry), Arc::clone(seen));
+        let keeper = Keeper::new(copy, registry, seen, Duration::ZERO);
+        let verdict = keeper.finish().await.0;
+        told = verdict.text_of_left().or(told);
+        if verdict == Verdict::NoAnswer {
             break;
         }
     }
+    told
 }

@@ -14,13 +14,13 @@ use super::claude::Claude;
 use super::disks::{Room, room};
 use super::follow::{Cut, Followed, follow};
 use super::home::{HomeError, is_conversation_gone, login_command};
-use super::keeper::Verdict;
-use super::leak::{self, Values};
+use super::leak::{self, Seen};
 use super::lines::Lines;
 use super::owner::{self, Registry};
 use super::passed::without_codes;
 use super::program::Program;
 use super::refusal::Refusal;
+use super::verdict::Verdict;
 use super::watch::{Limit, Watch};
 use super::words::Words;
 use super::{AgentEnd, AgentPlace, Sign, StepJob, StepRunner};
@@ -35,8 +35,12 @@ type Start = Arc<dyn Fn(Launch, Vec<u8>) -> Result<Piped, StartError> + Send + S
 /// sandbox. At most one step of a conversation may run at a time.
 ///
 /// What it runs reaches only its service and what the settings of the user name for
-/// this repo. Each step has a copy of the login, and one that the program renews is
-/// only taken back if the service says that it belongs to the same account.
+/// this repo. Each step has a copy of the login. If the program renews it, only the
+/// part comes back of which the service says that it belongs to the same account, so
+/// the user has to log in again some hours later.
+///
+/// **Call [`Runner::settle_logins`] when the engine starts.** If an engine ends while a
+/// step runs, the copy of its login stays until then.
 ///
 /// **Don't use it for the user yet.** Nobody has tried with the real program whether
 /// it renews its login as we expect, and what it writes beside it.
@@ -45,12 +49,16 @@ type Start = Arc<dyn Fn(Launch, Vec<u8>) -> Result<Piped, StartError> + Send + S
 /// looks. It is ended then, but what it wrote stays.
 pub struct Runner {
     pub(super) data_dir: PathBuf,
-    /// The values of the logins with which steps have begun. Only in memory.
-    pub(super) seen: Arc<Mutex<Values>>,
+    /// The values of the logins that steps had. Only in memory.
+    pub(super) seen: Arc<Mutex<Seen>>,
+    /// What the next step has to tell about the logins of steps that nobody ended.
+    pub(super) about_left: Arc<Mutex<Option<&'static str>>>,
     pub(super) env: Vec<(String, String)>,
     pub(super) start: Start,
     /// Knows whose login it is.
     pub(super) registry: Arc<dyn Registry>,
+    /// How often to look whether a login was renewed.
+    pub(super) pause: Duration,
     /// Tells how much is free on a disk.
     pub(super) room: Room,
 }
@@ -65,12 +73,14 @@ impl Runner {
             env,
             start: Arc::new(start_piped),
             registry: Arc::new(owner::Claude),
+            pause: Duration::from_secs(2),
+            about_left: Arc::default(),
             room,
         }
     }
 
-    /// Whether one of these texts or files holds a value of a login of the agents.
-    /// Folders are searched with all that is in them, also the names. Ask before
+    /// Whether one of these texts or files of a work holds a value of a login of the
+    /// agents. Folders are searched with all that is in them, also the names. Ask before
     /// anything that an agent made is shown, committed or sent.
     ///
     /// It is an error if something can't be read, also the login itself. Then
@@ -78,7 +88,8 @@ impl Runner {
     /// purpose: don't tell where it was found together with the text there.
     ///
     /// It knows the login of now, those with which steps of this runner began, and
-    /// those that they renewed, so it helps an agent nothing to replace it. Keep one
+    /// those that they renewed, so it helps an agent nothing to replace it. What an
+    /// agent put there and nobody confirmed counts only for its own work. Keep one
     /// runner for all steps: a new one knows only the login of now.
     ///
     /// This is a net and no wall. It doesn't find a value that was split or encoded,
@@ -87,13 +98,14 @@ impl Runner {
     pub fn holds_login(
         &self,
         program: ai::Program,
+        work: &WorkId,
         texts: &[&str],
         files: &[PathBuf],
     ) -> io::Result<bool> {
         let now = leak::in_use(&self.data_dir, program)?;
         let now = now.and(leak::waiting(&self.data_dir, program)?);
         let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
-        let values = seen.clone().and(now);
+        let values = seen.of(work).and(now);
         drop(seen);
         leak::holds(&values, texts, files)
     }
@@ -161,6 +173,7 @@ impl Runner {
         };
         AgentEnd {
             words: Words::of(&refusal.to_string()).text(),
+            about_login: self.about_login(Verdict::Ours),
             ..AgentEnd::only(end)
         }
     }
@@ -226,21 +239,21 @@ impl StepRunner for Runner {
         }
         let end = program.end(followed.code, begun.elapsed());
         let how = self.how(end.end, &followed, is_strange, &job);
-        let how = match how {
-            how if followed.is_left || stop.is_cancelled() => how,
-            _ if login == Verdict::Foreign => {
-                let why = "The agent had the login of another account, so it was stopped".into();
+        let how = match (how, login.failure()) {
+            (how, _) if followed.is_left || stop.is_cancelled() => how,
+            (_, Some(why)) => {
+                let why = why.into();
                 StepEnd::Failed { why, again: false }
             }
-            StepEnd::Login(_) if is_outdated => {
+            (StepEnd::Login(_), None) if is_outdated => {
                 let why = "The login was renewed elsewhere while the agent worked".into();
                 StepEnd::Failed { why, again: true }
             }
-            how => how,
+            (how, None) => how,
         };
         let end = AgentEnd {
             end: how,
-            about_login: about(login).map(Into::into),
+            about_login: self.about_login(login),
             left_out: piped.left_out().to_vec(),
             blocked: piped.blocked(),
             is_memory_open: !piped.has_memory_limit(),
@@ -264,6 +277,17 @@ impl Runner {
         let (program, conversation) = (job.choice.program, job.conversation.id);
         let look = move || is_conversation_gone(&data_dir, program, &work, conversation);
         spawn_blocking(look).await.unwrap_or(false)
+    }
+
+    /// What the user should know, also about logins that were left before.
+    fn about_login(&self, login: Verdict) -> Option<String> {
+        let mut left = self
+            .about_left
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let left = left.take();
+        let all: Vec<_> = left.into_iter().chain(login.text()).collect();
+        (!all.is_empty()).then(|| all.join(" "))
     }
 
     /// What we did to the program counts more than what it says itself.
@@ -292,24 +316,6 @@ impl Runner {
                 }
             },
             (_, end) => end,
-        }
-    }
-}
-
-/// What the user should know about the login after a step.
-fn about(login: Verdict) -> Option<&'static str> {
-    match login {
-        Verdict::Ours => None,
-        Verdict::Unclear | Verdict::NoAnswer => Some(
-            "The agent changed its login, and nobody could confirm that it is still yours, so \
-             the old one was kept. If agents can't log in any more, log in for them again.",
-        ),
-        Verdict::Broken => Some(
-            "The agent left a login that can't be read, so the old one was kept. If agents \
-             can't log in any more, log in for them again.",
-        ),
-        Verdict::Foreign => {
-            Some("The agent changed its login to that of another account. The old one was kept.")
         }
     }
 }

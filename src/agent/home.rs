@@ -183,7 +183,7 @@ pub(super) fn open(
 ) -> Result<(AgentHome, StepCopy), HomeError> {
     let own = folders.own(work, conversation);
     create_private_dir(&own)?;
-    let copy = StepCopy::new(folders)?;
+    let copy = StepCopy::new(folders, *work)?;
     let home = copy.home();
     let own_folders = OWN.map(|name| (name, own.join(name)));
     for (name, folder) in &own_folders {

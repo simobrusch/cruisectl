@@ -2,40 +2,23 @@
 
 use super::super::copy::StepCopy;
 use super::super::home::prepare;
-use super::super::keeper::{Keeper, Verdict};
+use super::super::keeper::Keeper;
+use super::super::verdict::Verdict;
 use super::*;
 use crate::ai::Program;
 use crate::pty::tests::fake::wait_until;
 
 const LONG: Duration = Duration::from_secs(20);
 
-/// Puts this login in the place of the one that the step has, as Claude Code does it.
-fn renew(login: &str) -> String {
-    format!(
-        "printf '%s' '{login}' >\"$CLAUDE_CONFIG_DIR/new\"
-         mv \"$CLAUDE_CONFIG_DIR/new\" \"$CLAUDE_CONFIG_DIR/.credentials.json\""
-    )
-}
-
 impl Stage {
-    fn counts(&self) -> String {
-        fs::read_to_string(self.login()).expect("a login")
-    }
-
-    /// How many copies there are.
-    fn copies(&self) -> usize {
-        let steps = self.data.join("agent-homes/claude/steps");
-        steps.read_dir().expect("a folder").count()
-    }
-
     fn has_kept(&self, name: &str) -> bool {
         self.counts() == a_login(name) && self.copies() == 0
     }
-}
 
-/// `None` if there is nothing to say.
-fn said(end: &AgentEnd) -> Option<&str> {
-    end.about_login.as_deref()
+    /// Whether what can be checked of this one has come back.
+    fn has_taken(&self, name: &str) -> bool {
+        self.counts() == half_renewed(name) && self.copies() == 0
+    }
 }
 
 #[tokio::test]
@@ -47,19 +30,19 @@ async fn a_renewed_login_of_the_same_account_is_taken_back() {
     stage.people.belongs("renewed", "sam");
     let end = stage.run(job()).await;
     assert!(is_done(&end), "{:?}: {}", end.end, end.words);
-    assert_eq!(said(&end), None);
-    assert!(stage.has_kept("renewed"));
+    assert!(said(&end).is_some_and(|said| said.contains("log in for agents again")));
+    assert!(stage.has_taken("renewed"));
 
     // The next one begins with it.
     stage.play("cat \"$CLAUDE_CONFIG_DIR/.credentials.json\" >\"$TMPDIR/seen\"");
     assert!(is_done(&stage.run(in_conversation(9)).await));
-    assert_eq!(stage.note("seen"), a_login("renewed"));
-    assert!(stage.has_kept("renewed"));
+    assert_eq!(stage.note("seen"), half_renewed("renewed"));
+    assert!(stage.has_taken("renewed"));
     // And no result may hold the old or the new one.
     for name in ["the first login", "renewed"] {
         let found = stage
             .runner
-            .holds_login(Program::Claude, &[&a_token(name)], &[]);
+            .holds_login(Program::Claude, &WORK, &[&a_token(name)], &[]);
         assert!(found.expect("can be read"), "{name}");
     }
 }
@@ -75,7 +58,7 @@ async fn an_early_renewal_counts_while_the_step_still_runs() {
     let stage = Stage::playing(&format!("{}\n{wait}", renew(&a_login("renewed"))));
     stage.people.belongs("renewed", "sam");
     let look = async {
-        wait_until(|| stage.counts() == a_login("renewed")).await;
+        wait_until(|| stage.counts() == half_renewed("renewed")).await;
         write(&stage.fake.temp.join("end"), "");
     };
     let (end, ()) = tokio::join!(stage.run(job()), look);
@@ -144,11 +127,6 @@ async fn a_login_that_nobody_confirms_is_not_taken_back() {
     assert!(is_done(&end));
     assert!(said(&end).is_some_and(|said| said.contains("old one was kept")));
     assert!(stage.has_kept("the first login"));
-    // It could be a harmless word, so it doesn't hold up results.
-    let found = stage
-        .runner
-        .holds_login(Program::Claude, &[&a_token("unknown")], &[]);
-    assert!(!found.expect("can be read"));
 
     // Only the second token is another one, so nobody could say whose it is.
     stage.people.belongs("the first login", "sam");
@@ -177,8 +155,8 @@ async fn without_an_answer_the_next_start_asks_again() {
     stage.people.belongs("renewed", "sam");
     stage.play("cat \"$CLAUDE_CONFIG_DIR/.credentials.json\" >\"$TMPDIR/seen\"");
     assert!(is_done(&stage.run(in_conversation(9)).await));
-    assert_eq!(stage.note("seen"), a_login("renewed"));
-    assert!(stage.has_kept("renewed"));
+    assert_eq!(stage.note("seen"), half_renewed("renewed"));
+    assert!(stage.has_taken("renewed"));
 }
 
 #[tokio::test]
@@ -229,7 +207,7 @@ async fn nothing_else_comes_back_from_a_step() {
     write(&stage.data.join("agent-homes/claude/account.json"), bad);
     stage.people.belongs("renewed", "sam");
     assert!(is_done(&stage.run(job()).await));
-    assert!(stage.has_kept("renewed"));
+    assert!(stage.has_taken("renewed"));
 
     stage.play("cat \"$CLAUDE_CONFIG_DIR/.claude.json\" >\"$TMPDIR/seen\"");
     assert!(is_done(&stage.run(job()).await));
@@ -280,44 +258,25 @@ async fn a_new_login_of_the_user_is_never_replaced() {
     assert!(stage.has_kept("a new login"));
 }
 
-/// As after a crash of the engine.
-#[tokio::test]
-async fn copies_that_nobody_ended_are_settled_at_the_next_start() {
-    if !has_sandbox() {
-        return;
-    }
-    let stage = Stage::playing("");
-    stage.people.belongs("renewed", "sam");
-    let folders = prepare(&stage.data, Program::Claude).expect("folders");
-    let copy = || StepCopy::new(&folders).expect("a copy");
-    let (running, old, renewed) = (copy(), copy(), copy());
-    write(
-        &renewed.home().join(".credentials.json"),
-        &a_login("renewed"),
-    );
-    let kept = running.home();
-    drop((old, renewed));
-    write(&folders.steps.join("no folder"), "x");
-
-    assert!(is_done(&stage.run(job()).await));
-    assert_eq!(stage.counts(), a_login("renewed"));
-    // One that still runs keeps its own.
-    assert!(kept.exists() && stage.copies() == 1);
-}
-
 #[tokio::test]
 async fn an_agent_can_not_flood_the_service_with_questions() {
     let stage = Stage::new();
     let folders = prepare(&stage.data, Program::Claude).expect("folders");
-    let copy = StepCopy::new(&folders).expect("a copy");
+    let copy = StepCopy::new(&folders, WORK).expect("a copy");
     let login = copy.home().join(".credentials.json");
     let registry = Arc::clone(&stage.people) as _;
-    let mut keeper = Keeper::new(copy, registry, Arc::default());
+    let mut keeper = Keeper::new(copy, registry, Arc::default(), Duration::ZERO);
     for number in 0..50 {
         write(&login, &a_login(&number.to_string()));
+        let verdict = if number < 20 {
+            Verdict::Unclear
+        } else {
+            Verdict::Restless
+        };
         for _ in 0..2 {
-            assert_eq!(keeper.look(false).await, Verdict::Unclear);
+            assert_eq!(keeper.look(false).await, verdict);
         }
     }
+    assert_eq!(keeper.finish().await.0, Verdict::Restless);
     assert_eq!(stage.people.asked().len(), 20);
 }
