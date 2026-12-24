@@ -294,13 +294,13 @@ impl App {
     /// Whether the end of the program could lose a text. What GitHub has taken is
     /// on disk.
     pub(in crate::ui::app) fn has_text_at_risk(&self) -> bool {
+        let has_text = |form: &OpenForm| form.form.holds().is_some();
         // One in an open form can only be lost in a window without room.
         let mut dialogs = self.dialogs.iter();
-        let is_open = dialogs
-            .any(|dialog| matches!(dialog, Dialog::Form(form) if form.form.holds().is_some()));
-        is_open
-            || self.deeds.iter().any(|asked| asked.is_agreed)
-            || self.aside.iter().any(|form| form.taken.is_none())
+        let is_open = dialogs.any(|dialog| matches!(dialog, Dialog::Form(form) if has_text(form)));
+        let mut agreed = self.deeds.iter().filter(|asked| asked.is_agreed);
+        let mut aside = self.aside.iter().filter(|form| form.taken.is_none());
+        is_open || agreed.any(|asked| asked.errand.deed.has_text()) || aside.any(has_text)
     }
 
     pub(in crate::ui::app) fn ask_to_quit(&mut self) -> Vec<Effect> {

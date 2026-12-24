@@ -1,6 +1,7 @@
 //! What an open program still has to say before it goes.
 
 use super::*;
+use crate::domain::Deed;
 
 const ASKS: &str = "Your text is still on its way. Quit anyway?";
 
@@ -37,6 +38,33 @@ fn quitting_asks_nothing_once_the_text_is_there() {
         item: None,
         is_whole: true,
     });
+    assert_eq!(quit(&mut ui), [Effect::Quit]);
+}
+
+/// It goes on without the window, and the engine tells how it ended.
+#[test]
+fn quitting_asks_nothing_about_a_deed_without_a_text() {
+    let mut ui = Ui::new();
+    ui.key(KeyCode::Esc);
+    let cancel = Deed::Cancel {
+        repo: pr().repo,
+        run: 7,
+        attempt: 1,
+        force: false,
+    };
+    ui.app.send_new(Some(alex().id), cancel.into());
+    ui.answer(ActionOutcome::NeedsConfirmation("Cancel this run?".into()));
+    assert_eq!(ui.click("Yes").len(), 1);
+
+    assert_eq!(quit(&mut ui), [Effect::Quit]);
+}
+
+#[test]
+fn quitting_asks_nothing_about_an_empty_form_that_was_put_aside() {
+    let mut ui = Ui::sent(" ");
+    ui.key(KeyCode::Esc);
+    assert_eq!(ui.app.aside.len(), 1);
+
     assert_eq!(quit(&mut ui), [Effect::Quit]);
 }
 
