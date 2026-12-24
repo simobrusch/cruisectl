@@ -56,7 +56,7 @@ impl Together {
                 keys: vec![key],
                 sprint: (kind == Sprint).then_some(2),
             },
-            Undo => Action::undo(),
+            Undo => self.latest_undo(),
         }
     }
 

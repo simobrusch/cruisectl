@@ -148,9 +148,9 @@ fn after_another_action_u_is_about_that() {
     let (ask, _) = asked(&ui.command(":ai pay by invoice"));
     answer(&mut ui, ask, made(&["PAY-201"]));
     assert_eq!(ui.keys("L").len(), 1);
+    ui.app.on_message(can_undo(1, "PAY-155 to In Progress"));
 
-    let undo = cruisectl::domain::Action::undo();
-    assert_eq!(ui.keys("u"), [act(2, undo, false)]);
+    assert_eq!(ui.keys("u"), [act(2, undo(), false)]);
 }
 
 #[test]
@@ -215,12 +215,12 @@ fn a_lost_engine_says_where_the_note_is() {
 }
 
 fn is_undo(effects: &[Effect]) -> bool {
-    let undo = cruisectl::domain::Action::undo();
-    matches!(effects, [Effect::Send(ToEngine::Act { action, .. })] if *action == undo)
+    matches!(effects, [Effect::Send(ToEngine::Act { action, .. })] if *action == undo())
 }
 
 /// PAY-201 was just made, and `u` was pressed.
 fn asked_back(ui: &mut Ui) -> u64 {
+    ui.app.on_message(can_undo(0, "PAY-155 to In Progress"));
     let (ask, _) = asked(&ui.command(":ai pay by invoice"));
     answer(ui, ask, made(&["PAY-201"]));
     asked(&ui.keys("u")).0

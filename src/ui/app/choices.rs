@@ -2,7 +2,7 @@
 //! or the values of some fields, one after another.
 
 pub(in crate::ui) mod list;
-mod page;
+pub(super) mod page;
 
 use std::collections::VecDeque;
 
@@ -175,7 +175,7 @@ impl Choices {
         }
         let hints = page.entry.hints(self.is_undo());
         let inside = page.draw(frame, body, theme, &title, &hints);
-        page.place(hits, inside, &hints);
+        page.place(hits, body, inside, &hints);
     }
 }
 
@@ -208,9 +208,17 @@ fn with_answer(action: Action, asks: &Asks, value: String) -> Action {
                 fields,
             }
         }
-        Action::Undo { via, fields } => {
+        Action::Undo {
+            change,
+            via,
+            fields,
+        } => {
             let (via, fields) = add(via, fields);
-            Action::Undo { via, fields }
+            Action::Undo {
+                change,
+                via,
+                fields,
+            }
         }
         // Jira asks nothing about these.
         other @ (Action::Rank { .. } | Action::SetSprint { .. } | Action::SkipUndo) => other,

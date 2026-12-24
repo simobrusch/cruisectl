@@ -28,8 +28,8 @@ pub(super) struct Record {
 
 /// Read on its own first, as nothing else is certain in another version.
 #[derive(Deserialize)]
-struct Version {
-    version: u64,
+pub(super) struct Version {
+    pub version: u64,
 }
 
 pub(super) enum Unread {
@@ -85,7 +85,7 @@ pub(super) fn read_as(path: &Path, profile: &str, id: Option<Uuid>) -> Result<Re
     Ok(Record { draft, ..record })
 }
 
-fn bytes_of(path: &Path) -> Result<Vec<u8>, Unread> {
+pub(super) fn bytes_of(path: &Path) -> Result<Vec<u8>, Unread> {
     let read = |file: File| {
         let mut bytes = Vec::new();
         file.take(LARGEST + 1).read_to_end(&mut bytes)?;

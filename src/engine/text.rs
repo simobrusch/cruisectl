@@ -6,6 +6,7 @@ use crate::protocol::ActionOutcome;
 
 pub const OFFLINE: &str = "You're offline. Nothing was changed.";
 pub const NOTHING_TO_UNDO: &str = "Nothing to undo.";
+pub const UNDO_GONE: &str = "This change can't be undone any more. Nothing was undone.";
 pub const NOTHING_OLDER: &str = "There is no older change to undo.";
 pub const STOPPING: &str = "The engine is stopping.";
 pub const NOT_SENT: &str = "This wasn't sent to Jira.";
@@ -89,6 +90,21 @@ pub fn dropped(keys: &[StoryKey]) -> String {
     } else {
         format!("The changes of {who} weren't sent yet, so they were dropped.")
     }
+}
+
+/// What a change did, such as `PAY-1 to Done`.
+pub fn what_moved(keys: &[StoryKey], place: &str) -> String {
+    one_line(&format!("{} {place}", who(keys)))
+}
+
+/// For changes that can only be taken back together.
+pub fn last_changes(keys: &[StoryKey]) -> String {
+    one_line(&format!("the last changes of {}", who(keys)))
+}
+
+/// For an undo of a change that is not the latest one any more.
+pub fn newer_change(what: &str) -> String {
+    format!("There is a newer change now: {what}. Nothing was undone.")
 }
 
 /// For a yes to a question about an undo.
@@ -219,6 +235,8 @@ pub fn result(outcome: &ActionOutcome) -> String {
             one_line(&unchanged(&error.to_string()))
         }
         ActionOutcome::Done(_)
+        | ActionOutcome::Made { .. }
+        | ActionOutcome::Taken { .. }
         | ActionOutcome::NeedsConfirmation(_)
         | ActionOutcome::NeedsTyped { .. } => "ok".into(),
     }

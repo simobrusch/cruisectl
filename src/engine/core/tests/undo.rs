@@ -61,9 +61,9 @@ async fn a_client_only_undoes_its_own_changes() {
     let t = synced_engine().await;
     t.act(move_to("PAY-142", "Done")).await;
 
-    let other = t.engine.act(Uuid::new_v4(), 0, Action::undo(), true).await;
+    let other = t.engine.act(Uuid::new_v4(), 0, t.latest_undo(), true).await;
 
-    assert_eq!(other, failed(NOTHING_TO_UNDO));
+    assert_eq!(other, failed(UNDO_GONE));
     assert_eq!(t.column("PAY-142"), "Done");
 }
 
@@ -158,7 +158,7 @@ async fn undo_asks_the_same_question() {
         t.act(action).await;
         let sent = t.fake.changes().len();
 
-        let asked = t.engine.act(t.me, 0, Action::undo(), false).await;
+        let asked = t.engine.act(t.me, 0, t.latest_undo(), false).await;
 
         assert_eq!(asked, asks(question));
         assert_eq!(t.fake.changes().len(), sent);
@@ -173,14 +173,15 @@ async fn one_question_names_the_stories_from_both_places() {
     t.act(set_sprint(&["PAY-160", "PAY-163"], Some(42))).await;
     let sent = t.fake.changes().len();
 
-    let asked = t.engine.act(t.me, 7, Action::undo(), false).await;
+    let undo = t.latest_undo();
+    let asked = t.engine.act(t.me, 7, undo.clone(), false).await;
 
     let text = "Undo: move PAY-160 back to the backlog and PAY-163 back to Sprint 43? The whole team sees this.";
     assert_eq!(asked, asks(text));
     assert_eq!(t.fake.changes().len(), sent);
     // Its yes is for this change, whatever came after it.
     t.act(move_to("PAY-142", "Done")).await;
-    let undone = t.engine.act(t.me, 7, Action::undo(), true).await;
+    let undone = t.engine.act(t.me, 7, undo, true).await;
     assert!(matches!(undone, Done(_)), "{undone:?}");
     assert_eq!(LISTS.map(|sprint| t.ranked(sprint)), lists);
     assert_eq!(t.column("PAY-142"), "Done");
@@ -193,7 +194,7 @@ async fn undo_waits_for_the_change_before_it() {
     t.fake.on_change(after(5));
     let task = t.start(move_to("PAY-142", "Done")).await;
 
-    let early = t.start(Action::undo()).await;
+    let early = t.start(t.latest_undo()).await;
 
     assert_eq!(t.column("PAY-142"), "In Progress");
     assert_eq!(t.fake.changes().len(), 2);
@@ -238,7 +239,7 @@ async fn a_half_finished_undo_shows_what_jira_took() {
     let t = synced_engine().await;
     t.act(set_sprint(&["PAY-155"], Some(43))).await;
     t.fake.on_change(after(5));
-    let task = t.start(Action::undo()).await;
+    let task = t.start(t.latest_undo()).await;
     // The first call has started; the second one will be refused.
     t.fake.on_change(failing(PortError::Offline));
 

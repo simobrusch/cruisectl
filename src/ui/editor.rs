@@ -62,6 +62,15 @@ impl Edited {
     }
 }
 
+/// What to change in the editor.
+#[derive(Clone, Copy, Debug)]
+pub enum What<'a> {
+    /// A text of a new story, which has a draft on disk.
+    Story(&'a EditedText),
+    /// Any other text.
+    Text(&'a str),
+}
+
 #[derive(Clone, Debug)]
 pub struct Editor {
     files: EditorFiles,
@@ -84,7 +93,40 @@ impl Editor {
     }
 
     /// Blocks until the editor ends. It gets the terminal of this program.
-    pub fn edit(&self, about: &EditedText) -> Edited {
+    pub fn edit(&self, what: What) -> Edited {
+        match what {
+            What::Story(about) => self.edit_story(about),
+            What::Text(text) => self.edit_text(text),
+        }
+    }
+
+    /// The caller keeps the text, so the file goes unless only it has the new one.
+    fn edit_text(&self, before: &str) -> Edited {
+        let file = match self.files.lend_alone(before) {
+            Ok(file) => file,
+            Err(source) => return Edited::nothing(&EditorError::File(source)),
+        };
+        let ended = self.run(file.path());
+        let text = match (file.read(), ended.is_ok()) {
+            (Ok(text), _) => text,
+            (Err(_), true) => {
+                return Edited::nothing(&EditorError::Unreadable(file.keep()));
+            }
+            (Err(_), false) => before.into(),
+        };
+        let is_new = text != before;
+        let why = match ended {
+            Err(error) => Some(error),
+            Ok(()) => (!is_new).then_some(EditorError::Unchanged),
+        };
+        Edited {
+            text: is_new.then_some(text),
+            file: None,
+            why: why.map(|why| why.to_string()),
+        }
+    }
+
+    fn edit_story(&self, about: &EditedText) -> Edited {
         let before = about.text_in(&about.input);
         let file = match self.files.lend(about, before) {
             Ok(file) => file,

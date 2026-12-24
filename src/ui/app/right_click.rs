@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use ratatui::layout::Position;
 
 use super::dialogs::Dialog;
+use super::hints::Hint;
 use super::menu::Menu;
 use super::subject::Subject;
 use super::{App, Effect};
@@ -58,14 +59,17 @@ impl App {
         self.follow_typing();
         let subject = self.subject();
         let (optional, fixed) = self.hints_behind();
-        let hints = optional.into_iter().chain(fixed);
-        let entries = hints.filter_map(|hint| {
+        let entry = |hint: Hint| {
             let label = format!("{} ({})", hint.what, hint.keys);
             let target = hint.target.filter(|target| subject.is_meant_by(target));
             Some((label, target?))
-        });
+        };
+        let entries = optional.into_iter().filter_map(entry);
+        let entries = entries.chain(self.undo_entry());
+        let entries = entries.chain(fixed.into_iter().filter_map(entry));
         let title = subject.name().unwrap_or_else(|| "What to do".into());
-        let menu = Menu::new(title, entries.collect(), subject);
+        let entries = entries.collect();
+        let menu = Menu::new(title, entries, subject);
         self.dialogs.extend(menu.map(Dialog::Menu));
     }
 

@@ -369,7 +369,7 @@ impl DraftStore {
             let _ = fs::remove_file(partial);
             return written;
         }
-        self.sync(&self.folder);
+        self.sync(target.parent().unwrap_or(&self.folder));
         Ok(())
     }
 

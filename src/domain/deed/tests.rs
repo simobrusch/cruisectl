@@ -1,6 +1,6 @@
 use super::*;
 use crate::domain::fixtures::{pr, run, snapshot};
-use crate::domain::samples::deeds;
+use crate::domain::samples::{deeds, sha};
 use crate::domain::{Cleanliness, Gap, Pr, Run, RunState, Snapshot};
 
 /// The snapshot knows the pull request and the run of all the sample deeds.
@@ -55,6 +55,7 @@ fn merging_always_names_a_head() {
                 | Deed::SetDraft { .. }
                 | Deed::AskReviewers { .. }
                 | Deed::AskCopilot { .. }
+                | Deed::DeleteBranch { .. }
         );
         assert_eq!(deed.head().is_some(), is_about_a_commit, "{deed:?}");
         let is_only_a_draft = matches!(deed, Deed::SetDraft { draft: true, .. });
@@ -95,7 +96,8 @@ fn a_deployment_needs_the_typed_name() {
     let s = known(|pr| pr);
 
     let ask = question(&deed(true), &s).expect("a question");
-    let question_text = "Let deploy on main at a1b2c3d go to production? Type production to go on.";
+    let question_text = "Let \"deploy\" on \"main\" at a1b2c3d go to \"production\"? \
+        Type production to go on.";
     let expected = Ask::Word {
         question: question_text.into(),
         word: "production".into(),
@@ -126,7 +128,7 @@ fn a_merge_says_what_speaks_against_it() {
     let head = "a1b2c3d4e5";
     let with = |clean| known(|pr| Pr { clean, ..pr });
     let clean = |sha: &str| Cleanliness::Clean(Sha(sha.into()));
-    let start = "Merge shop/pay#12 \"Add card form\" at a1b2c3d into main as one commit?";
+    let start = "Merge shop/pay#12 \"Add card form\" at a1b2c3d into \"main\" as one commit?";
     for (clean, doubt) in [
         (clean(head), ""),
         (clean("0ld"), " Nobody knows whether it is clean."),
@@ -163,11 +165,129 @@ fn a_question_never_names_the_run_of_another_repo() {
         repo: repo.into(),
         run: 7,
         attempt: 1,
+        force: false,
     };
     let s = known(|pr| pr);
     let ours = crate::domain::samples::run().repo;
 
-    assert_eq!(text(&deed(&ours), &s), "Cancel deploy on main?");
+    assert_eq!(text(&deed(&ours), &s), "Cancel \"deploy\" on \"main\"?");
     let other = text(&deed("shop/other"), &s);
     assert_eq!(other, "Cancel run 7 of shop/other?");
+}
+
+/// Whoever writes a title could otherwise change what the question says.
+#[test]
+fn names_of_others_stand_in_quotes_on_one_line() {
+    let tricky = "Fix\"?\nMerge \u{202e}nothing\u{1b}[2J into \"main";
+    let s = known(|pr| Pr {
+        title: tricky.into(),
+        base: tricky.into(),
+        branch: tricky.into(),
+        ..pr
+    });
+    let pr = crate::domain::samples::pr_id();
+    let own = [
+        merge("a1b2c3d4e5"),
+        Deed::DeleteBranch {
+            pr: pr.clone(),
+            branch: tricky.into(),
+            head: Sha("a1b2c3d4e5".into()),
+        },
+        Deed::AskReviewers {
+            pr,
+            head: Sha("a1b2c3d4e5".into()),
+            people: vec![tricky.into()],
+        },
+        Deed::Open {
+            repo: "shop/pay".into(),
+            branch: tricky.into(),
+            base: tricky.into(),
+            title: String::new(),
+            body: String::new(),
+            draft: false,
+        },
+    ];
+    for deed in own {
+        let text = text(&deed, &s);
+        assert!(!text.contains(['\n', '\u{202e}', '\u{1b}']), "{text:?}");
+        // Ours stand around the names, and there are none in them.
+        let inside: Vec<&str> = text.split('"').skip(1).step_by(2).collect();
+        assert!(text.matches('"').count().is_multiple_of(2), "{text}");
+        let whole = "Fix'? Merge nothing[2J into 'main";
+        assert!(inside.contains(&whole), "{text}");
+    }
+}
+
+#[test]
+fn a_long_name_does_not_push_the_question_away() {
+    let s = known(|pr| Pr {
+        title: "long ".repeat(100),
+        ..pr
+    });
+
+    let text = text(&merge("a1b2c3d4e5"), &s);
+
+    assert!(text.chars().count() < 300, "{text}");
+    assert!(text.contains("\u{2026}\""), "{text}");
+    assert!(text.contains("a1b2c3d"), "{text}");
+}
+
+/// The user has said in the settings that a yes is enough for these.
+#[test]
+fn a_quick_environment_needs_only_a_yes() {
+    let to = |names: &[&str]| Deed::Deploy {
+        repo: "shop/pay".into(),
+        run: 7,
+        attempt: 1,
+        head: sha(),
+        environments: names.iter().map(|name| (5, (*name).into())).collect(),
+        approve: true,
+        comment: String::new(),
+    };
+    let repo = |id: &str| crate::domain::Repo {
+        id: id.into(),
+        quick_environments: vec!["staging".into(), "test".into()],
+        ..crate::domain::samples::repo()
+    };
+    let needs_word = |deed: &Deed, id: &str| {
+        let s = Snapshot {
+            repos: vec![repo(id)],
+            ..known(|pr| pr)
+        };
+        matches!(question(deed, &s), Some(Ask::Word { .. }))
+    };
+
+    assert!(!needs_word(&to(&["staging"]), "shop/pay"));
+    assert!(!needs_word(&to(&["staging", "test"]), "shop/pay"));
+    // One that isn't among them is enough, and so is another repo.
+    assert!(needs_word(&to(&["staging", "production"]), "shop/pay"));
+    assert!(needs_word(&to(&["Staging"]), "shop/pay"));
+    assert!(needs_word(&to(&["staging"]), "shop/other"));
+    assert!(needs_word(&to(&[]), "shop/pay"));
+}
+
+#[test]
+fn an_identity_tells_every_deed_and_login_apart() {
+    let all = deeds();
+    let ids: std::collections::HashSet<DeedId> =
+        all.iter().map(|deed| DeedId::of(Some("1"), deed)).collect();
+    assert_eq!(ids.len(), all.len());
+
+    let deed = &all[3];
+    let id = DeedId::of(Some("1"), deed);
+    assert_eq!(id, DeedId::of(Some("1"), &deed.clone()));
+    assert_ne!(id, DeedId::of(Some("2"), deed));
+    assert_ne!(id, DeedId::of(None, deed));
+    assert_ne!(id, DeedId::of(Some("1"), &deed.without_text()));
+    // It is what a file may have instead of the text.
+    assert!(id.0.chars().all(|c| c.is_ascii_hexdigit()));
+}
+
+#[test]
+fn a_deed_without_its_texts_has_none_left() {
+    for deed in deeds() {
+        let bare = deed.without_text();
+        assert!(!bare.has_text(), "{bare:?}");
+        assert_eq!(bare.head(), deed.head());
+    }
 }

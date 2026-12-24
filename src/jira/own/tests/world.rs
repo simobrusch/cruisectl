@@ -51,7 +51,7 @@ pub(super) struct World {
 }
 
 pub(super) fn moment(at: Duration) -> Moment {
-    let clock: crate::jira::clock::Clock = Box::new(move || at);
+    let clock: crate::clock::Clock = Box::new(move || at);
     Moment::now(&clock)
 }
 

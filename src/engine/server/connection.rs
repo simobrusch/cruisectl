@@ -98,7 +98,7 @@ impl Server {
         let mut listening = pin!(self.listen(reader, presence.client, outcomes, asking, looking));
         let reported = tokio::select! {
             result = &mut listening => return result,
-            result = self.report(writer, &mut queue, &mut told, &desk) => result,
+            result = self.report(writer, presence.client, &mut queue, &mut told, &desk) => result,
         };
         if reported.is_err() {
             // A client that takes nothing may still ask to stop.
@@ -179,13 +179,35 @@ impl Server {
                     known_comments,
                 }) => asking.ask(ask, key, known_comments),
                 Some(ToEngine::Look { ask, at }) => asking.look(ask, at),
-                Some(ToEngine::Do { id, me, deed, .. }) => {
+                Some(ToEngine::Do {
+                    id,
+                    me,
+                    errand,
+                    consent,
+                }) => {
                     let place = outcomes.clone().try_reserve_owned();
                     let place = place.map_err(|_| ConnectionError::TooSlow)?;
                     let engine = self.engine.clone();
                     self.begin(async move {
-                        let outcome = engine.act_on_github(me.as_deref(), deed).await;
+                        let doing = engine.do_deed(client, id, me.as_deref(), *errand, &consent);
+                        // It has many steps, so it's large.
+                        let outcome = Box::pin(doing).await;
                         place.send(ToUi::Outcome { id, outcome });
+                    })
+                    .await;
+                }
+                Some(ToEngine::Settle { id, at, is_there }) => {
+                    let engine = self.engine.clone();
+                    self.begin(async move { engine.settle(&id, at, is_there).await })
+                        .await;
+                }
+                Some(ToEngine::Draft { ask, request }) => {
+                    let place = outcomes.clone().try_reserve_owned();
+                    let place = place.map_err(|_| ConnectionError::TooSlow)?;
+                    let engine = self.engine.clone();
+                    self.begin(async move {
+                        let answer = engine.draft(request).await;
+                        place.send(ToUi::Draft { ask, answer });
                     })
                     .await;
                 }
@@ -245,6 +267,7 @@ impl Server {
     async fn report(
         &self,
         mut writer: impl AsyncWrite + Unpin,
+        client: Uuid,
         queue: &mut mpsc::Receiver<ToUi>,
         told: &mut mpsc::Receiver<ToUi>,
         desk: &Desk,
@@ -252,6 +275,7 @@ impl Server {
         let mut updates = self.engine.subscribe();
         let mut ages = self.engine.subscribe_ages();
         write_snapshot(&mut writer, newest(&mut updates)).await?;
+        let mut offered = None;
         let mut more_outcomes = true;
         loop {
             let outcome = tokio::select! {
@@ -279,10 +303,23 @@ impl Server {
                 news = desk.next() => Some(news),
             };
             // Nobody should hear of an outcome before seeing it.
-            if updates.has_changed().unwrap_or(false) {
+            let is_new = updates.has_changed().unwrap_or(false);
+            let snapshot = is_new.then(|| {
                 // The snapshot is read after the age, so it is at least as new.
                 ages.mark_unchanged();
-                write_snapshot(&mut writer, newest(&mut updates)).await?;
+                newest(&mut updates)
+            });
+            if is_new || matches!(outcome, Some(ToUi::Outcome { .. })) {
+                // It is read after the snapshot, so that nothing is missed. A user
+                // who sees the change can undo it, so it goes first.
+                let offer = self.engine.undo_offer(client);
+                if offer != offered {
+                    write_frame(&mut writer, &ToUi::CanUndo(offer.clone())).await?;
+                    offered = offer;
+                }
+            }
+            if let Some(snapshot) = snapshot {
+                write_snapshot(&mut writer, snapshot).await?;
             } else if ages.has_changed().unwrap_or(false) {
                 let ages = ages.borrow_and_update().clone();
                 write_frame(&mut writer, &ToUi::Synced(ages)).await?;

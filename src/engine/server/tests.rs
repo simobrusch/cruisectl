@@ -36,7 +36,9 @@ use crate::ports::{
     Ask, Fetched, GitHub, GitHubAsk, GitHubFetched, Jira, PortError, Ports, RankMove, Refusal,
     SprintMove, StatusMove, Unplanned,
 };
-use crate::protocol::{ActionOutcome, PROTOCOL, ToEngine, ToUi, read_frame, write_frame};
+use crate::protocol::{
+    ActionOutcome, PROTOCOL, ToEngine, ToUi, UndoOffer, read_frame, write_frame,
+};
 use crate::store::{Program, SavedSession, Store};
 
 const STORY: &str = "PAY-155";
@@ -365,7 +367,7 @@ async fn a_client_that_ignores_its_outcomes_is_disconnected() {
 
     let flood = async {
         for id in 0.. {
-            let message = act(id, Action::undo());
+            let message = act(id, Action::undo(0));
             if write_frame(&mut client, &message).await.is_err() {
                 return id;
             }
@@ -410,6 +412,7 @@ async fn a_client_sees_the_change_before_its_outcome() {
     loop {
         match read(&mut client).await.expect("should stay connected") {
             ToUi::Snapshot(snapshot) => last = Some(snapshot),
+            ToUi::CanUndo(_) => {}
             ToUi::Outcome { .. } => break,
             other => panic!("unexpected: {other:?}"),
         }
@@ -563,4 +566,77 @@ async fn what_a_client_could_undo_is_forgotten_when_it_leaves() {
     served.await.expect("no panic").expect("a normal end");
 
     assert_eq!(can_undo(), 0);
+}
+
+/// Reads on until the outcome with this number. Returns what the client could undo
+/// by then, if it heard of that.
+async fn offer_before(client: &mut DuplexStream, number: u64) -> Option<Option<UndoOffer>> {
+    let mut last = None;
+    loop {
+        match read(client).await.expect("a message") {
+            ToUi::CanUndo(offer) => last = Some(offer),
+            ToUi::Outcome { id, .. } if id == number => return last,
+            _ => {}
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_client_hears_what_it_can_undo_before_the_outcome() {
+    let setup = Setup::synced().await;
+    let (mut client, _served) = setup.connect(1 << 20).await;
+    setup.jira.moves.add_permits(2);
+
+    send(&mut client, act(4, move_to("In Progress"))).await;
+
+    let offer = offer_before(&mut client, 4).await;
+    let offer = offer.expect("it was told").expect("a change");
+    assert_eq!(offer.request, 4);
+    assert_eq!(offer.what, "PAY-155 to In Progress");
+
+    send(&mut client, act(5, Action::undo(offer.change))).await;
+    assert_eq!(offer_before(&mut client, 5).await, Some(None));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_client_does_not_hear_what_others_can_undo() {
+    let setup = Setup::synced().await;
+    let (mut other, _served) = setup.connect(1 << 20).await;
+    let (mut client, _served) = setup.connect(1 << 20).await;
+    setup.jira.moves.add_permits(1);
+    send(&mut client, act(1, move_to("In Progress"))).await;
+    assert!(offer_before(&mut client, 1).await.is_some());
+
+    send(&mut other, act(1, Action::undo(0))).await;
+
+    assert_eq!(offer_before(&mut other, 1).await, None);
+}
+
+/// A skip only asks about the change before it, and nothing else is new then.
+#[tokio::test(start_paused = true)]
+async fn a_client_hears_that_a_skipped_change_is_no_longer_offered() {
+    let setup = Setup::synced().await;
+    let (mut client, _served) = setup.connect(1 << 20).await;
+    let plan = |name: &str| Action::SetSprint {
+        keys: vec![StoryKey(name.into())],
+        sprint: None,
+    };
+    send(&mut client, act(1, plan("PAY-157"))).await;
+    offer_before(&mut client, 1).await;
+    send(&mut client, act(2, plan("PAY-158"))).await;
+    let latest = offer_before(&mut client, 2).await.flatten();
+    let undo = Action::undo(latest.expect("a change").change);
+    let ask = |action| ToEngine::Act {
+        id: 3,
+        account: None,
+        action,
+        confirmed: false,
+    };
+    send(&mut client, ask(undo)).await;
+    assert_eq!(offer_before(&mut client, 3).await, None, "it only asks");
+
+    send(&mut client, ask(Action::SkipUndo)).await;
+
+    let offer = offer_before(&mut client, 3).await.flatten();
+    assert_eq!(offer.expect("a change").what, "PAY-157 to the backlog");
 }

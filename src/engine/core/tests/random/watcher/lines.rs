@@ -10,11 +10,11 @@ fn sorted(mut log: Vec<LogEntry>) -> Vec<LogEntry> {
 }
 
 fn is_line_of(line: &LogEntry, change: &Change) -> bool {
-    let is_undo = line.what.starts_with("undo");
-    if change.action == Action::undo() {
-        return is_undo;
+    let is_undo_line = line.what.starts_with("undo");
+    if is_undo(&change.action) {
+        return is_undo_line;
     }
-    !is_undo && line.target == Some(expected::names(&change.action).join(", "))
+    !is_undo_line && line.target == Some(expected::names(&change.action).join(", "))
 }
 
 impl Watcher {
