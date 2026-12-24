@@ -99,6 +99,11 @@ impl App {
 
     /// Ends it if one of the chosen ones has ended or can't be seen.
     pub(super) fn check_together(&mut self) {
+        self.check_together_after(None);
+    }
+
+    /// `closed` is the session of a pane that the user has just closed.
+    pub(super) fn check_together_after(&mut self, closed: Option<Uuid>) {
         if self.panes.together.chosen.is_empty() {
             return;
         }
@@ -112,22 +117,62 @@ impl App {
         for id in chosen {
             let runs = self.panes.of(id).is_some_and(|x| !x.has_ended());
             if !(runs && is_seen(&id)) {
-                missing.get_or_insert((id, runs));
+                missing.get_or_insert(id);
             }
             if runs && there.contains(&id) {
                 kept.push(id);
             }
         }
         self.panes.together.chosen = kept;
-        let Some((id, runs)) = missing.filter(|_| self.panes.together.is_on) else {
+        let Some(id) = missing.filter(|_| self.panes.together.is_on) else {
             return;
         };
         self.panes.together.is_on = false;
         self.follow_typing();
-        let name = self.session_name(id).map(|(name, _)| name);
+        let why = self.why_apart(id, there.contains(&id), closed == Some(id));
+        self.messages
+            .inform(&format!("Typing together is off, as {why}"));
+    }
+
+    /// Why nobody can type into this one together with others.
+    fn why_apart(&mut self, id: Uuid, has_pane: bool, is_closed: bool) -> String {
+        let has_ended = self.panes.of(id).is_some_and(|x| x.has_ended());
+        let runs = self.runs(id);
+        let name = self.current_name(id);
         let name = name.unwrap_or_else(|| "one of them".into());
-        let why = if runs { "is out of view" } else { "has ended" };
-        let text = format!("Typing together is off, as {name} {why}.");
+        if has_ended || runs == Some(false) {
+            return format!("{name} has ended.");
+        }
+        if has_pane {
+            return format!("{name} is out of view.");
+        }
+        let what = if is_closed {
+            format!("the pane of {name} is closed.")
+        } else {
+            format!("{name} is no longer in a pane.")
+        };
+        match runs {
+            Some(_) => format!("{what} The session runs on."),
+            None => what,
+        }
+    }
+
+    /// `None` if the snapshot doesn't have it.
+    fn runs(&self, id: Uuid) -> Option<bool> {
+        self.session_name(id).map(|(_, state)| !state.is_over())
+    }
+
+    /// The user has closed a pane with this session.
+    pub(super) fn say_closed(&mut self, id: Uuid) {
+        let was_on = self.panes.together.is_on;
+        self.check_together_after(Some(id));
+        let is_told = was_on && !self.panes.together.is_on;
+        let is_elsewhere = !self.panes.panes_of(id).is_empty();
+        if is_told || is_elsewhere || self.runs(id) != Some(true) {
+            return;
+        }
+        let name = self.name_of(id);
+        let text = format!("The pane is closed, but {name} runs on.");
         self.messages.inform(&text);
     }
 

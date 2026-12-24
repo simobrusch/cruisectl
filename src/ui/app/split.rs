@@ -30,11 +30,16 @@ impl App {
             return Vec::new();
         }
         self.follow_story();
+        let focused = self.panes.session_in(self.panes.focused());
+        let closed = focused.filter(|_| cmd == PaneCmd::Close);
         match self.rearranged(cmd, count) {
             Ok(tabs) => {
                 let was_split = self.panes.visible().len() > 1;
                 self.arrange(tabs);
                 self.say_if_hidden(was_split);
+                if let Some(session) = closed {
+                    self.say_closed(session);
+                }
             }
             Err("") => {}
             Err(text) => self.messages.inform(text),

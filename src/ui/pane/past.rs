@@ -51,6 +51,11 @@ impl Past {
         &self.lines
     }
 
+    /// The number of the first line.
+    pub fn first(&self) -> u64 {
+        self.first
+    }
+
     pub fn has_more(&self) -> bool {
         self.has_more
     }

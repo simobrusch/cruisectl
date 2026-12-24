@@ -41,11 +41,21 @@ enum Way {
     Ended,
 }
 
+/// Whether a snapshot has named the session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listed {
+    /// It may not be there any more.
+    NotYet,
+    /// It has just started here, so one of the next will.
+    Soon,
+    /// It is gone when a later one doesn't.
+    Yes,
+}
+
 #[derive(Debug)]
 pub struct Pane {
     session: Uuid,
-    /// Whether a snapshot has named it, so that it is gone when one doesn't.
-    pub is_known: bool,
+    pub listed: Listed,
     way: Way,
     view: View,
     /// Whether it still has to send one since the last [`ToEngine::Open`].
@@ -87,7 +97,7 @@ impl Pane {
     pub fn new(session: Uuid, size: Size) -> Self {
         Self {
             session,
-            is_known: false,
+            listed: Listed::NotYet,
             way: Way::ToOpen,
             view: View::default(),
             awaits_view: false,
@@ -107,6 +117,7 @@ impl Pane {
     pub fn starting(ask: u64, size: Size) -> Self {
         let mut pane = Self::new(Uuid::nil(), size);
         pane.way = Way::Starting(ask);
+        pane.listed = Listed::Soon;
         pane.typing.begin();
         pane
     }
@@ -288,13 +299,17 @@ impl Pane {
     /// Shows what the program shows now.
     fn resume(&mut self) {
         self.reader = None;
+        self.pointer.forget_part();
         self.search.clear();
     }
 
     fn reader(&mut self) -> &mut Reader {
-        let size = self.size.get();
-        self.reader
-            .get_or_insert_with(|| Reader::new(&self.view, size))
+        if self.reader.is_none() {
+            // The button went down on another text than this one.
+            self.pointer.stop();
+            self.pointer.forget_part();
+        }
+        self.reader.get_or_insert_with(|| Reader::new(&self.view))
     }
 
     /// A command in navigation mode. What it needs of the engine follows with the
