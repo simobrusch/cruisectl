@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use crate::domain::{IssueId, Story};
+use crate::domain::{BoardKind, IssueId, ON_BOARD, Story};
 use crate::ports::{JiraData, Part};
 use crate::store::Cached;
 
@@ -48,6 +48,9 @@ pub fn fill_in(
         data.sprints.clone_from(&old.sprints);
     }
     let is_there = |list: Option<u64>| {
+        if list == Some(ON_BOARD) {
+            return data.board == BoardKind::ColumnsAndBacklog;
+        }
         let mut sprints = data.sprints.iter();
         list.is_none_or(|id| sprints.any(|sprint| sprint.id == id))
     };

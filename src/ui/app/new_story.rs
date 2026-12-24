@@ -30,6 +30,7 @@ use crate::ui::theme::Theme;
 const LOADING: &str = "Asking Jira what a new story needs...";
 const WAITING: &str = "One moment...";
 const KEPT: &str = "Kept as a draft. It's in :backlog, or on the board in its sprint.";
+const KEPT_IN_LIST: &str = "Kept as a draft. It's in :backlog.";
 const NOT_KEPT: &str = "The engine isn't running, so the last words aren't saved. Restart it \
                         with Ctrl+r, or throw the story away with Ctrl+x.";
 /// Short enough for a small window.
@@ -239,9 +240,15 @@ impl App {
         let saved = self.keep_now();
         self.close_writing();
         if saved.is_some() {
-            self.messages.inform(KEPT);
+            self.say_kept();
         }
         saved.into_iter().collect()
+    }
+
+    fn say_kept(&mut self) {
+        let has_sprints = self.board().has_sprints();
+        self.messages
+            .inform(if has_sprints { KEPT } else { KEPT_IN_LIST });
     }
 
     /// A click on a part of the form.
@@ -375,7 +382,7 @@ impl App {
         let mistake = writing.form.as_ref().and_then(Form::mistake);
         let saved = self.keep_now();
         self.close_writing();
-        self.messages.inform(KEPT);
+        self.say_kept();
         if let Some(mistake) = mistake {
             self.messages
                 .fail(&format!("One thing wasn't kept: {mistake}"));

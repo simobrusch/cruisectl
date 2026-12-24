@@ -1,0 +1,28 @@
+---
+source: tests/ui/kanban.rs
+expression: ui.text()
+---
+  DEMO                                       6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                 synced 20s ago
+ L Card right   / Filter   Enter Open   …   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────
+ To Do 5    In Progress 3    In Review 3    Done 1
+ ━━━━━━━───────────────────────────────────────────────────────────────────────
+ ┃ PAY-155  Cache customer lookup                                         3 pts
+ ┃ Alex
+
+ │ PAY-163  Export to CSV                                                 3 pts
+ │ Unassigned
+
+ │ PAY-157  Improve errors                                                5 pts
+ │ Alex · unclear
+
+ │ PAY-164  Remove old login page                                         2 pts
+ │ Unassigned
+
+ │ PAY-158  Update API docs                                               2 pts
+ │ Unassigned
+
+
+
+ This board has no sprints.

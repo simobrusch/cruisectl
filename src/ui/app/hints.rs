@@ -7,6 +7,7 @@ use ratatui::text::{Line, Span};
 use super::{App, Engine};
 use crate::ui::hits::{Hits, Target};
 use crate::ui::key::display;
+use crate::ui::screens::help::BOARD_OR_BACKLOG;
 use crate::ui::screens::prompt::Kind;
 use crate::ui::text::width;
 use crate::ui::theme::Theme;
@@ -193,6 +194,7 @@ impl App {
                 Cmd::Shell => "New shell",
                 Cmd::Stop => "Stop",
                 Cmd::Story => "Story",
+                Cmd::ToggleSprint if !self.board().has_sprints() => BOARD_OR_BACKLOG,
                 _ => binding.action.description,
             };
             let keys = display(binding.keys.first()?);

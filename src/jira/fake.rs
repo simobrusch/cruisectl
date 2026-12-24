@@ -1,10 +1,16 @@
 //! A Jira server for tests.
 
+use std::sync::Arc;
+
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use serde_json::json;
 
+use super::{Client, JiraCloud, web};
+use crate::domain::Person;
 use crate::http::fake::Service;
+use crate::http::web::Web;
+use crate::secrets::Secret;
 
 pub(crate) use crate::http::fake::{Reply, Seen};
 
@@ -19,6 +25,20 @@ pub(crate) const SITE: &str = "example.atlassian.net";
 pub(crate) const API: &str = "api.atlassian.com";
 
 pub(crate) type Fake = crate::http::fake::Fake<Data>;
+
+/// The board of Alex on this server.
+pub(crate) fn cloud(fake: &Fake) -> JiraCloud {
+    let web = Web::to_fake(fake);
+    let base = web::site(&web, SITE).expect("a site");
+    let token = Secret::new("made-up-token");
+    let client = Client::new(web, base, "alex@example.com", &token);
+    let me = Person {
+        id: "alex-1".into(),
+        name: "Alex".into(),
+    };
+    let board = 7;
+    JiraCloud::new(client, SITE, me, board, Arc::default())
+}
 
 impl Service for Data {
     fn answer(&mut self, seen: &Seen) -> Option<Reply> {

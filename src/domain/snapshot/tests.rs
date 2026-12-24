@@ -183,13 +183,69 @@ fn a_list_has_a_name_on_every_board() {
     assert_eq!(name(Some(1)), "Sprint 1");
     assert_eq!(name(Some(7)), "sprint 7");
     assert_eq!(list_name(None, &[], BoardKind::Sprints), "the backlog");
-    for board in [BoardKind::Columns, BoardKind::ColumnsAndBacklog] {
+    use BoardKind::{BacklogColumn, Columns, ColumnsAndBacklog, Unclear};
+    for board in [Columns, BacklogColumn, Unclear] {
         assert_eq!(list_name(None, &[], board), "the board");
     }
+    let apart = |list| list_name(list, &[], ColumnsAndBacklog);
+    assert_eq!(apart(None), "the backlog");
+    assert_eq!(apart(Some(ON_BOARD)), "the board");
 }
 
 #[test]
 fn keys_display_as_people_write_them() {
     assert_eq!(key("PAY-1").to_string(), "PAY-1");
     assert_eq!(pr_id(12).to_string(), "shop/pay#12");
+}
+
+/// A board with a backlog column, which has the story if the status says so.
+fn with_backlog(kind: BoardKind) -> Snapshot {
+    Snapshot {
+        board: kind,
+        columns: samples::columns(&["Backlog", "To Do", "Done"]),
+        ..snapshot()
+    }
+}
+
+#[test]
+fn the_column_of_the_backlog_is_no_part_of_the_board() {
+    let s = with_backlog(BoardKind::BacklogColumn);
+
+    assert_eq!((s.backlog_column(), s.first_column()), (Some(0), Some(1)));
+    assert_eq!(s.done_column(), Some(2));
+    let only = Snapshot {
+        columns: samples::columns(&["Backlog"]),
+        ..s
+    };
+    assert_eq!((only.first_column(), only.done_column()), (None, None));
+
+    let s = with_backlog(BoardKind::Columns);
+    assert_eq!((s.backlog_column(), s.first_column()), (None, Some(0)));
+}
+
+#[test]
+fn a_story_is_in_the_backlog_by_its_status_or_by_its_list() {
+    use BoardKind::{BacklogColumn, Columns, ColumnsAndBacklog, Sprints, Unclear};
+    let of = |status: &str, sprint| Story {
+        status: samples::status(status),
+        sprint,
+        ..story("PAY-1")
+    };
+    for (kind, expected) in [
+        (Sprints, [true, false, true, false]),
+        (ColumnsAndBacklog, [true, false, true, false]),
+        (BacklogColumn, [true, true, false, false]),
+        (Columns, [false; 4]),
+        (Unclear, [false; 4]),
+    ] {
+        let s = with_backlog(kind);
+        let stories = [
+            of("Backlog", None),
+            of("Backlog", Some(ON_BOARD)),
+            of("To Do", None),
+            of("Elsewhere", Some(ON_BOARD)),
+        ];
+        let found = stories.map(|story| s.is_in_backlog(&story));
+        assert_eq!(found, expected, "{kind:?}");
+    }
 }

@@ -1,4 +1,5 @@
-//! Sprints and backlog in rank order, or the whole board if it has no sprints.
+//! Sprints and backlog in rank order, or the board and its backlog if it has no
+//! sprints.
 
 mod rows;
 
@@ -11,7 +12,7 @@ use super::list::ListState;
 use super::table::{Column, Table};
 use super::words::{before_jira, denied, not_connected, notice};
 use super::{Screen, View};
-use crate::domain::{Action, ItemRef, Right, Snapshot, Sprint, StoryKey};
+use crate::domain::{Action, BoardKind, ItemRef, ON_BOARD, Right, Snapshot, Sprint, StoryKey};
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
 use crate::ui::hits::{Pane, Spot};
@@ -25,7 +26,10 @@ const COLUMNS: [Column; 5] = [
     Column::Right,
 ];
 const NO_STORIES: &str = "No stories yet. Write the first one with :new.";
-const HAS_NO_SPRINTS: &str = "This board has no sprints.";
+const HAS_NO_BACKLOG: &str = "This board has no sprints and no backlog.";
+const IS_UNCLEAR: &str = "Jira didn't say yet whether this board has a backlog. Try again later.";
+const HAS_NO_COLUMN: &str = "This board has no column for that. Look at its settings in Jira.";
+const ONE_BY_ONE: &str = "On this board, stories go one at a time.";
 const NO_SPRINT: &str = "No active sprint. Start one in Jira first.";
 
 pub(super) fn screen() -> Box<dyn Screen> {
@@ -38,7 +42,8 @@ pub(super) fn screen() -> Box<dyn Screen> {
 
 struct Backlog {
     list: ListState<StoryKey>,
-    /// The selected stories that were sent to a sprint, until they get there.
+    /// The selected stories that were sent to a sprint or to the board, until
+    /// they get there.
     sent: RefCell<Option<Sent>>,
     notice: Option<String>,
 }
@@ -87,7 +92,7 @@ impl Screen for Backlog {
         self.update(snapshot);
         let selected = self.list.selected();
         let is_done = self.list.on_cmd(cmd);
-        if cmd == Cmd::Select {
+        if cmd == Cmd::Select && takes_several(snapshot) {
             self.list.toggle_select();
         }
         if self.list.selected() != selected {
@@ -131,8 +136,7 @@ impl Screen for Backlog {
         let has_story = self.list.current().is_some();
         let changes = [Cmd::ToggleSprint, Cmd::RankDown, Cmd::RankUp].into_iter();
         let changes = changes.filter(|cmd| self.plan(*cmd, snapshot).is_some());
-        // Only sprints take several at once.
-        let select = (has_story && snapshot.board.has_sprints()).then_some(Cmd::Select);
+        let select = (has_story && takes_several(snapshot)).then_some(Cmd::Select);
         let new = [Cmd::NewStory];
         let cmds = changes.chain(select).chain(self.list.hints());
         cmds.chain(new).collect()
@@ -200,6 +204,9 @@ impl Backlog {
     /// Why Jira would not let the user do this.
     fn refused(&self, cmd: Cmd, s: &Snapshot) -> Option<String> {
         match cmd {
+            Cmd::ToggleSprint if s.board == BoardKind::BacklogColumn => {
+                denied(s, Right::Move, &self.targets())
+            }
             Cmd::ToggleSprint => denied(s, Right::Plan, &self.targets()),
             Cmd::RankDown | Cmd::RankUp => denied(s, Right::Rank, self.list.current().as_slice()),
             _ => None,
@@ -230,14 +237,36 @@ impl Backlog {
     }
 
     /// Puts the selected stories into the active sprint, or takes them out if
-    /// all of them are in it.
+    /// all of them are in it. Without sprints, the board stands for it.
     fn toggle_sprint(&self, s: &Snapshot) -> Option<Action> {
+        let target = match s.board {
+            BoardKind::Sprints => active_sprint(s)?.id,
+            BoardKind::ColumnsAndBacklog => ON_BOARD,
+            BoardKind::BacklogColumn => return self.toggle_backlog_column(s),
+            BoardKind::Columns | BoardKind::Unclear => return None,
+        };
         let keys = self.targets();
-        let active = active_sprint(s).filter(|_| !keys.is_empty())?;
+        if keys.is_empty() {
+            return None;
+        }
         let mut stories = s.stories.iter().filter(|x| keys.contains(&x.key));
-        let all_in = stories.all(|story| story.sprint == Some(active.id));
-        let sprint = (!all_in).then_some(active.id);
+        let all_in = stories.all(|story| story.sprint == Some(target));
+        let sprint = (!all_in).then_some(target);
         Some(Action::SetSprint { keys, sprint })
+    }
+
+    /// Moves the current story into the first column of the board, or into the
+    /// one that is the backlog.
+    fn toggle_backlog_column(&self, s: &Snapshot) -> Option<Action> {
+        let key = self.list.current()?;
+        let story = s.stories.iter().find(|story| story.key == key)?;
+        let to = if s.is_in_backlog(story) {
+            s.first_column()
+        } else {
+            s.backlog_column()
+        };
+        let status = s.columns.get(to?)?.statuses.first()?;
+        Some(Action::move_story(key, status.clone()))
     }
 
     /// What to wait for after this action, if it is for the selection.
@@ -263,15 +292,26 @@ impl Backlog {
             return Some("There is no story here.".into());
         }
         let text = match cmd {
-            Cmd::Select => return None,
+            Cmd::Select if takes_several(s) => return None,
+            Cmd::Select => ONE_BY_ONE,
             Cmd::RankDown => "Already last.",
             Cmd::RankUp => "Already first.",
-            Cmd::ToggleSprint if s.board.has_sprints() => NO_SPRINT,
-            Cmd::ToggleSprint => HAS_NO_SPRINTS,
+            Cmd::ToggleSprint => match s.board {
+                BoardKind::Sprints => NO_SPRINT,
+                BoardKind::Unclear => IS_UNCLEAR,
+                BoardKind::BacklogColumn => HAS_NO_COLUMN,
+                BoardKind::Columns | BoardKind::ColumnsAndBacklog => HAS_NO_BACKLOG,
+            },
             _ => return notice(cmd, self.list.is_filtered()),
         };
         self.refused(cmd, s).or_else(|| Some(text.into()))
     }
+}
+
+/// Whether several stories can go to a sprint or to the board together. A new
+/// status is for one story, because Jira can have a question about it.
+fn takes_several(s: &Snapshot) -> bool {
+    matches!(s.board, BoardKind::Sprints | BoardKind::ColumnsAndBacklog)
 }
 
 fn active_sprint(s: &Snapshot) -> Option<&Sprint> {

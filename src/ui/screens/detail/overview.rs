@@ -94,14 +94,22 @@ fn draw_story(doc: &mut Doc, subject: &Subject, story: &Story) {
     };
     let points = story.points.map(|points| points.to_string());
     let points = points.unwrap_or_else(|| "Not estimated".into());
-    let has_sprints = subject.snapshot.board.has_sprints();
+    let board = subject.snapshot.board;
     let rows = [
         ("Status", clean(&story.status.name)),
         ("Person", person),
         ("Points", points),
     ];
-    let sprint = has_sprints.then_some(("Sprint", sprint));
-    for (label, value) in rows.into_iter().chain(sprint) {
+    let place = if board.has_sprints() {
+        Some(("Sprint", sprint))
+    } else if !board.has_backlog() {
+        None
+    } else if subject.snapshot.is_in_backlog(story) {
+        Some(("Place", "In the backlog".into()))
+    } else {
+        Some(("Place", "On the board".into()))
+    };
+    for (label, value) in rows.into_iter().chain(place) {
         doc.field(label, vec![Span::raw(value)]);
     }
     let (text, style) = readiness(&story.readiness, doc.theme);

@@ -11,6 +11,8 @@ use crate::ui::text::clean;
 use crate::ui::theme::Theme;
 use crate::ui::unsaved::is_unsaved;
 
+const NO_BACKLOG: &str = "No stories in the backlog.";
+
 pub(super) struct Row<'a> {
     pub story: &'a Story,
     /// The key with a mark while a change is on its way.
@@ -41,18 +43,24 @@ impl Entry for Row<'_> {
     }
 }
 
-/// The rows of the sprint or backlog that the story is in, as far as Jira has
+/// The rows of the sprint, board or backlog that the story is in, as far as Jira has
 /// them.
 pub(super) fn section_of<'a>(s: &'a Snapshot, key: &StoryKey) -> Option<Vec<Row<'a>>> {
     let story = s.stories.iter().find(|story| story.key == *key)?;
     Some(rows(s, |other| {
-        other.sprint == story.sprint && !is_unsaved(&other.key)
+        let is_beside =
+            other.sprint == story.sprint && s.is_in_backlog(other) == s.is_in_backlog(story);
+        is_beside && !is_unsaved(&other.key)
     }))
 }
 
 /// The active sprints, the future ones, and the stories without a sprint. No
-/// story is left out: those of a sprint that Jira did not name come last.
+/// story is left out: those of a sprint that Jira did not name come last. A
+/// board without sprints stands above its backlog, if it has one.
 pub(super) fn groups(s: &Snapshot) -> Vec<Group<Row<'_>>> {
+    if !s.board.has_sprints() {
+        return groups_without_sprints(s);
+    }
     let (active, future): (Vec<_>, Vec<_>) = s.sprints.iter().partition(|sprint| sprint.active);
     let sprints = active.into_iter().chain(future);
     let sprints = sprints.map(|sprint| {
@@ -66,32 +74,37 @@ pub(super) fn groups(s: &Snapshot) -> Vec<Group<Row<'_>>> {
         }
     });
     let rest = rows(s, |story| story.sprint.is_none());
-    let name = match s.board {
-        BoardKind::Sprints => "Backlog",
-        BoardKind::Columns => "All stories",
-        BoardKind::ColumnsAndBacklog | BoardKind::BacklogColumn | BoardKind::Unclear => {
-            "Board and backlog"
-        }
-    };
-    let backlog = Group {
-        name: name.into(),
-        note: total(&rest),
-        entries: rest,
-        empty: if s.board.has_sprints() {
-            "No stories in the backlog."
-        } else {
-            "No stories."
-        },
-    };
+    let backlog = group("Backlog", rest, NO_BACKLOG);
     let is_known = |id| s.sprints.iter().any(|sprint| sprint.id == id);
     let others = rows(s, |story| story.sprint.is_some_and(|id| !is_known(id)));
-    let others = (!others.is_empty()).then(|| Group {
-        name: "Other sprints".into(),
-        note: total(&others),
-        entries: others,
-        empty: "",
-    });
+    let others = (!others.is_empty()).then(|| group("Other sprints", others, ""));
     sprints.chain([backlog]).chain(others).collect()
+}
+
+fn groups_without_sprints(s: &Snapshot) -> Vec<Group<Row<'_>>> {
+    if s.board.has_backlog() {
+        let on_board = rows(s, |story| !s.is_in_backlog(story));
+        let backlog = rows(s, |story| s.is_in_backlog(story));
+        return vec![
+            group("Board", on_board, "No stories on the board."),
+            group("Backlog", backlog, NO_BACKLOG),
+        ];
+    }
+    let name = if s.board == BoardKind::Unclear {
+        "Board and backlog"
+    } else {
+        "All stories"
+    };
+    vec![group(name, rows(s, |_| true), "No stories.")]
+}
+
+fn group<'a>(name: &str, entries: Vec<Row<'a>>, empty: &'static str) -> Group<Row<'a>> {
+    Group {
+        name: name.into(),
+        note: total(&entries),
+        entries,
+        empty,
+    }
 }
 
 fn rows(s: &Snapshot, belongs: impl Fn(&Story) -> bool) -> Vec<Row<'_>> {

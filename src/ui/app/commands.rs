@@ -2,7 +2,7 @@
 
 use super::panes::LIST;
 use super::{App, Effect, Engine};
-use crate::domain::{Action, ItemRef, Snapshot, Unsaved};
+use crate::domain::{Action, BoardKind, ItemRef, Snapshot, Unsaved};
 use crate::protocol::ToEngine;
 use crate::ui::command::{self, Cmd, ScreenId};
 use crate::ui::hits::Target;
@@ -58,13 +58,15 @@ impl App {
                 }
                 self.follow_typing();
             }
+            Cmd::NotReady("sprint start" | "sprint close") if !self.board().has_sprints() => {
+                self.messages.inform("This board has no sprints.");
+            }
             Cmd::NotReady(_) => self.messages.inform(&cmd.notice().unwrap_or_default()),
             Cmd::Help => {
-                let snapshot = self.snapshot.as_ref();
-                let has_sprints = snapshot.is_none_or(|s| s.board.has_sprints());
+                let board = self.board();
                 self.help = match self.help {
                     Some(_) => None,
-                    None => Some(Help::new(&self.keymap, has_sprints)),
+                    None => Some(Help::new(&self.keymap, board)),
                 }
             }
             Cmd::Back if self.help.is_some() => self.help = None,
@@ -80,6 +82,12 @@ impl App {
             },
         }
         Vec::new()
+    }
+
+    /// What the board has. Until it is there, sprints are likely.
+    pub(super) fn board(&self) -> BoardKind {
+        let snapshot = self.snapshot.as_ref();
+        snapshot.map(|s| s.board).unwrap_or_default()
     }
 
     pub(super) fn show(&mut self, id: ScreenId) {
