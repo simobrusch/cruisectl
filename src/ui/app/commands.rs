@@ -16,6 +16,10 @@ impl App {
         if text.trim().is_empty() {
             return Vec::new();
         }
+        if let Some(command) = command::ai(text) {
+            self.help = None;
+            return self.ask_ai(command);
+        }
         match command::parse(text) {
             Ok(Cmd::Help) if self.help.is_some() => Vec::new(),
             Ok(cmd) => self.run(cmd),
@@ -97,6 +101,9 @@ impl App {
             return Vec::new();
         };
         if cmd == Cmd::Undo {
+            if let Some(effects) = self.take_back_story() {
+                return effects;
+            }
             return self.dispatch(vec![Effect::act(Action::undo())]);
         }
         let (effects, notice) = match &mut self.detail {

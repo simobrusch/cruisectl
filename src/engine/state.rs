@@ -1,5 +1,7 @@
 //! Everything the engine knows, and the snapshots of it.
 
+mod unread;
+
 use std::collections::HashMap;
 use std::mem;
 use std::time::Duration;
@@ -49,6 +51,13 @@ pub const NO_BOARD: JiraData = JiraData {
     denied: Vec::new(),
 };
 
+/// What became of the last fetch from Jira.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LastSync {
+    Worked,
+    Failed,
+}
+
 pub struct State {
     /// Grows with every snapshot.
     pub revision: u64,
@@ -59,6 +68,9 @@ pub struct State {
     /// `board` can differ from it where a fetch overlapped with our own changes,
     /// and has older data for what is missing.
     fetched: Option<Answer>,
+    last_sync: LastSync,
+    /// The lists that are too long for us.
+    cut: Vec<Part>,
     /// What the last answer lacked.
     pub unread: Unread,
     /// Whether Jira may have sent an answer that is not in `fetched`.
@@ -107,6 +119,8 @@ impl State {
             whose: Whose::default(),
             board: NO_BOARD,
             fetched: None,
+            last_sync: LastSync::Worked,
+            cut: Vec::new(),
             unread: Unread::default(),
             lacks_answer: true,
             synced_at: None,
@@ -282,9 +296,14 @@ impl State {
     /// Takes the answer of a sync that began when `settled` was emptied.
     pub fn take_jira(&mut self, answer: Result<Fetched, PortError>) {
         self.offline |= matches!(answer, Err(PortError::Offline));
+        self.last_sync = match &answer {
+            Ok(_) => LastSync::Worked,
+            Err(_) => LastSync::Failed,
+        };
         self.heard(&answer);
         let answer = answer.and_then(|fetched| {
             let last = self.fetched.take();
+            self.cut = fetched.cut;
             let (data, missing) = match fetched.data {
                 Some(data) => (once_each(data), fetched.missing),
                 None => last.ok_or_else(|| PortError::Other(NO_DATA.into()))?,

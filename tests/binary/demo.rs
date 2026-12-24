@@ -393,3 +393,27 @@ fn it_can_be_used_with_the_mouse() {
 
     ui.quit();
 }
+
+/// Like in the README, with the made-up AI.
+#[test]
+fn an_ai_writes_a_story_and_suggests_more() {
+    let home = Home::new();
+    let mut ui = demo(&home);
+    ui.command(":backlog");
+    ui.command(":ai pay by invoice");
+    ui.wait_for(&["May Claude Code write stories for PAY?", "y Yes"]);
+    ui.answer("y");
+    ui.wait_for(&["AI is writing"]);
+    ui.wait_for(&["Created PAY-", "written by Claude Code. u takes it back."]);
+    ui.press("u");
+    ui.wait_for(&["Delete PAY-", "y Yes"]);
+    ui.answer("y");
+    ui.wait_for(&["is deleted."]);
+
+    ui.command(":ai");
+    ui.wait_for(&["The AI suggests", "Split a payment between two cards"]);
+    ui.answer("jv");
+    ui.press("\r");
+    ui.wait_for(&["Created PAY-", "written by Claude Code. u takes it back."]);
+    ui.quit();
+}

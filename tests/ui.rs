@@ -3,6 +3,8 @@
 mod ui {
     mod accounts;
     mod agents;
+    mod ai_ideas;
+    mod ai_stories;
     mod areas;
     mod backlog;
     mod browser;

@@ -102,6 +102,12 @@ pub enum DraftError {
     )]
     File { path: PathBuf, source: io::Error },
     #[error(
+        "Could not read which drafts became stories, in {}: {reason}. Check its permissions. If \
+         it is damaged, remove it.",
+        path.display()
+    )]
+    Finished { path: PathBuf, reason: String },
+    #[error(
         "Could not change the draft, because another cruisectl has been busy with one for too \
          long. Close it if it hangs, then try again."
     )]

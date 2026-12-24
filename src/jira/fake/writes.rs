@@ -95,6 +95,10 @@ impl Data {
                     let id = id.to_string();
                     Some(self.make(|data| data.go(&id, seen)))
                 }
+                None if seen.method == "DELETE" => {
+                    let key = part.to_string();
+                    Some(self.make(|data| data.delete(&key, seen)))
+                }
                 _ => None,
             };
         }
@@ -112,6 +116,26 @@ impl Data {
             }
             _ => None,
         }
+    }
+
+    fn delete(&mut self, key: &str, seen: &Seen) -> Reply {
+        if self.denied.contains(&"DELETE_ISSUES") {
+            return Reply::error(
+                403,
+                "You do not have permission to delete issues in this project.",
+            );
+        }
+        if !seen.body.is_empty() || seen.url.query().is_some() {
+            return Reply::error(400, "This request has no body and deletes no subtasks.");
+        }
+        let Some(at) = self.issues.iter().position(|x| x.key == key) else {
+            return Reply::error(
+                404,
+                "Issue does not exist or you do not have permission to see it.",
+            );
+        };
+        self.issues.remove(at);
+        Reply::text(204, "")
     }
 
     pub(super) fn make(&mut self, change: impl FnOnce(&mut Self) -> Reply) -> Reply {

@@ -25,19 +25,33 @@ fn check_that_the_sample_has_all_variants() {
             | StoryRequest::Send { .. }
             | StoryRequest::LookAgain { .. }
             | StoryRequest::CreateAnyway { .. }
-            | StoryRequest::Drop { .. } => {}
+            | StoryRequest::Drop { .. }
+            | StoryRequest::Ai(
+                AiRequest::Write { .. }
+                | AiRequest::Suggest { .. }
+                | AiRequest::Reject { .. }
+                | AiRequest::Restore { .. }
+                | AiRequest::Stop { .. }
+                | AiRequest::TakeBack { .. },
+            ) => {}
         }
         match answer {
             StoryAnswer::Page(_)
             | StoryAnswer::Kept { .. }
             | StoryAnswer::NeedsAgreement(_)
             | StoryAnswer::NeedsConfirmation(_)
+            | StoryAnswer::NeedsAiConsent { .. }
+            | StoryAnswer::Stays(_)
+            | StoryAnswer::AiEnded(_)
+            | StoryAnswer::Ideas(_)
             | StoryAnswer::NotSent { .. }
             | StoryAnswer::Done(_)
             | StoryAnswer::Failed(_) => {}
         }
         match stage {
             UnsavedStage::Writing
+            | UnsavedStage::AiWrites(_)
+            | UnsavedStage::AiStopped(_)
             | UnsavedStage::Saving
             | UnsavedStage::Unclear
             | UnsavedStage::NotFound
@@ -129,6 +143,8 @@ fn snapshot() -> Snapshot {
 fn unsaved() -> Vec<Unsaved> {
     let stages = [
         UnsavedStage::Writing,
+        UnsavedStage::AiWrites("Claude Code".into()),
+        UnsavedStage::AiStopped("No.".into()),
         UnsavedStage::Saving,
         UnsavedStage::Unclear,
         UnsavedStage::NotFound,
@@ -143,6 +159,7 @@ fn unsaved() -> Vec<Unsaved> {
         sprint: Some(1),
         estimate: Some(2.5),
         stage,
+        is_on_disk: true,
         sought_until: Some(at(8)),
     };
     stages.map(story).into()
@@ -168,10 +185,49 @@ fn typing() -> Typing {
     }
 }
 
-fn story_requests() -> [StoryRequest; 8] {
+fn target() -> AiTarget {
+    AiTarget {
+        program: "opencode".into(),
+        provider: Some("ollama".into()),
+        services: vec!["https://ai.example.com (from baseURL)".into()],
+    }
+}
+
+fn ai_requests() -> [AiRequest; 6] {
+    let id = Uuid::from_u128(1);
+    [
+        AiRequest::Write {
+            notes: vec![AiNote {
+                id,
+                text: "Pay by card".into(),
+                epic: Some(StoryKey("PAY-9".into())),
+            }],
+            is_other_way: true,
+            agreed: Some(target()),
+        },
+        AiRequest::Suggest {
+            id,
+            epic: Some(StoryKey("PAY-9".into())),
+            agreed: Some(target()),
+        },
+        AiRequest::Reject {
+            title: "Pay by card".into(),
+        },
+        AiRequest::Restore {
+            title: "Pay by card".into(),
+        },
+        AiRequest::Stop { id },
+        AiRequest::TakeBack {
+            id,
+            confirmed: true,
+        },
+    ]
+}
+
+fn story_requests() -> Vec<StoryRequest> {
     let id = Uuid::from_u128(1);
     let input = input();
-    [
+    let requests = [
         StoryRequest::Start { sprint: Some(1) },
         StoryRequest::Kind {
             id,
@@ -202,10 +258,12 @@ fn story_requests() -> [StoryRequest; 8] {
             seen: Some(vec![id]),
             confirmed: true,
         },
-    ]
+    ];
+    let ai = ai_requests().map(StoryRequest::Ai);
+    requests.into_iter().chain(ai).collect()
 }
 
-fn story_answers() -> [StoryAnswer; 7] {
+fn story_answers() -> [StoryAnswer; 11] {
     let id = Uuid::from_u128(1);
     let options = || {
         vec![Choice {
@@ -267,6 +325,31 @@ fn story_answers() -> [StoryAnswer; 7] {
         },
         StoryAnswer::Done("Created PAY-1.".into()),
         StoryAnswer::Failed("No.".into()),
+        StoryAnswer::NeedsAiConsent {
+            question: "May it?".into(),
+            target: Box::new(target()),
+            unsaved: vec![id],
+        },
+        StoryAnswer::AiEnded(AiResult {
+            made: vec![AiStory { id, key: key() }],
+            text: "Created PAY-1.".into(),
+            is_ok: true,
+            unsaved: vec![id],
+        }),
+        StoryAnswer::Stays("Somebody changed it.".into()),
+        StoryAnswer::Ideas(AiIdeas {
+            epic: Some(StoryKey("PAY-9".into())),
+            creates: true,
+            remark: Some("The backlog couldn't be read.".into()),
+            ideas: vec![AiIdea {
+                title: "Pay by invoice".into(),
+                benefit: "Shops get paid.".into(),
+                gap: "There is no invoice.".into(),
+                nearest: Some(key()),
+                similar: Some("PAY-1 Pay".into()),
+                questions: texts(),
+            }],
+        }),
     ]
 }
 
@@ -370,11 +453,11 @@ fn a_changed_format_needs_a_new_protocol_number() {
         "to_engine": [
             json!(acts),
             json!(ask),
-            json!(story_requests().map(|request| ToEngine::NewStory {
+            json!(story_requests().into_iter().map(|request| ToEngine::NewStory {
                 ask: 1,
                 account: Some(account()),
                 request: Box::new(request),
-            })),
+            }).collect::<Vec<_>>()),
             json!(looks),
             json!(does),
             json!(screens),

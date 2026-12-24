@@ -127,7 +127,10 @@ fn render_repo(path: &str, projects: &str) -> String {
         .map(quoted)
         .collect();
     format!(
-        "\n[[repos]]\npath = {}\njira_projects = [{}]\nagents = []   # empty: no agent may see this code\n",
+        "\n[[repos]]\npath = {}\njira_projects = [{}]\n\
+         agents = []   # empty: no agent may see this code\n\
+         # AI programs may still write stories, after you agreed. They never see your code.\n\
+         # programs = [] under [ai] turns this off.\n",
         quoted(path),
         projects.join(", ")
     )

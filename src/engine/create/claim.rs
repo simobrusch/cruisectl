@@ -17,6 +17,8 @@ use crate::story_draft::{Draft, DraftStage, Template};
 
 const UNKNOWN: &str = "This story isn't known here any more. It may be in Jira already, so look at \
                        the board first. Your text is a draft now.";
+const REPLACED: &str = "Another try with the same note took the place of this draft. Your text is a \
+                        draft of its own now.";
 pub(super) const STALE: &str = "Another window changed this story meanwhile. Its text stays as it \
                                 is, and yours is a draft of its own now.";
 const SENT: &str = "This story was sent to Jira meanwhile. What you typed is a draft of its own \
@@ -82,9 +84,7 @@ impl Engine {
                 };
             }
         }
-        let mut draft = Draft::new("", "", &Template::default());
-        draft.account.clone_from(account);
-        self.lock().make_copy(&draft, id, typed, UNKNOWN)
+        self.lock().copy_of_gone(account, id, typed)
     }
 }
 
@@ -122,6 +122,20 @@ impl State {
     fn story_turn(&mut self, account: &Account, id: Uuid, typed: Typed) -> Option<Arc<Mutex<()>>> {
         let entry = self.entry_of(account, id, typed)?;
         Some(entry.turn.clone())
+    }
+
+    /// The text of a window whose draft isn't here any more.
+    fn copy_of_gone(&mut self, account: &Account, id: Uuid, typed: Typed) -> Claimed {
+        let mut replaced = self.new_stories.replaced.iter();
+        let replaced = replaced.find(|draft| draft.id == id && draft.account == *account);
+        // It keeps its note, to be compared with the other try, and it's the
+        // user's now.
+        if let Some(draft) = replaced.map(|draft| draft.left_by_ai(None)) {
+            return self.make_copy(&draft, id, typed, REPLACED);
+        }
+        let mut draft = Draft::new("", "", &Template::default());
+        draft.account.clone_from(account);
+        self.make_copy(&draft, id, typed, UNKNOWN)
     }
 
     /// Makes the text a draft of its own. The caller saves it.

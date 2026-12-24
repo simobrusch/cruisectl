@@ -17,10 +17,11 @@ const LONGEST_TITLE: usize = 255;
 /// very slow. A search may have looked for the story by now.
 const FRESH: SignedDuration = SignedDuration::from_secs(30);
 /// The other one may be a story already.
-const COPIED: &str = "Another cruisectl changed or sent this story meanwhile, so nothing was \
+pub(super) const COPIED: &str = "Another cruisectl changed or sent this story meanwhile, so nothing was \
                       sent. What you typed is a draft of its own now. Look for the other one \
                       before you create this one.";
 
+const UNPLACED: &str = "Jira hasn't said yet what this story needs. Close it and open it again.";
 const TOO_EARLY: &str = "Nothing was sent, because an earlier try may still show up in Jira. That can \
                          take two minutes, so try again then.";
 const TRIED: &str = "An earlier try may have created this story, though Jira didn't show it so far. \
@@ -89,7 +90,11 @@ impl Engine {
             return StoryAnswer::NotSent { id, why };
         }
         let doubt = self.lock().doubt(id, account);
-        let doubts: Vec<String> = doubt.into_iter().chain(remarks(&draft)).collect();
+        let made = self
+            .same_note(&draft)
+            .filter(|why| doubt.as_ref() != Some(why));
+        let doubts = doubt.into_iter().chain(made).chain(remarks(&draft));
+        let doubts: Vec<String> = doubts.collect();
         if !asked.agreed && !doubts.is_empty() {
             return StoryAnswer::NeedsAgreement(doubts);
         }
@@ -102,6 +107,12 @@ impl Engine {
             }
         }
         self.create_story(account, draft.confirmed()).await
+    }
+
+    /// What to say if there is another story or draft from the same note.
+    pub(super) fn same_note(&self, draft: &Draft) -> Option<String> {
+        let now = self.desk().map(|desk| desk.store.now());
+        self.lock().same_note(draft, now, &[])
     }
 
     /// Whether Jira may still be about to show the story of an earlier try.
@@ -154,7 +165,7 @@ impl Engine {
             }
             Try::Not(why) => self.refused(account, &draft, why).await,
             Try::Unknown => {
-                self.log_story(&draft, "Jira's answer got lost.");
+                self.log_story(&draft, "Jira's answer got lost");
                 self.seek(id, account.clone());
                 StoryAnswer::Failed(
                     "Jira's answer got lost, so it's unclear whether the story was created. \
@@ -192,7 +203,7 @@ impl Engine {
     }
 
     async fn refused(&self, account: &Account, draft: &Draft, why: String) -> StoryAnswer {
-        self.log_story(draft, &why);
+        self.log_story(draft, "not created");
         let refused = |draft: &Draft| at_stage(draft, DraftStage::Refused(why.clone()));
         match self.save_draft(account, draft.id, refused).await {
             Ok((draft, _)) => StoryAnswer::NotSent { id: draft.id, why },
@@ -205,7 +216,7 @@ impl Engine {
     }
 
     /// Whether the card says that it is on its way.
-    fn show_sending(&self, account: &Account, id: Uuid, is_sending: bool) {
+    pub(super) fn show_sending(&self, account: &Account, id: Uuid, is_sending: bool) {
         self.change(|state| {
             if let Some(entry) = state.new_stories.find(id, account.as_ref()) {
                 entry.is_sending = is_sending;
@@ -213,18 +224,29 @@ impl Engine {
         });
     }
 
-    fn log_story(&self, draft: &Draft, result: &str) {
-        self.log_story_as(draft.title.trim(), result);
+    fn log_story(&self, draft: &Draft, result: &'static str) {
+        self.log_story_as(draft, &nameless(draft), result);
     }
 
-    pub(super) fn log_story_as(&self, name: &str, result: &str) {
+    /// The log is kept, so it never has a word that somebody wrote: Jira's reason
+    /// could repeat one, too.
+    pub(super) fn log_story_as(&self, draft: &Draft, name: &str, result: &'static str) {
+        let what = match &draft.ai {
+            Some(ai) => format!("create a story, written by {}", ai.program),
+            None => "create a story".into(),
+        };
         let label = Label {
-            what: "create a story".into(),
+            what,
             target: Some(one_line(name)),
             done: String::new(),
         };
-        self.change(|state| state.log_action(&label, &one_line(result)));
+        self.change(|state| state.log_action(&label, result));
     }
+}
+
+/// What to call a story in the log as long as it has no key.
+pub(super) fn nameless(draft: &Draft) -> String {
+    one_line(&format!("{} {}", draft.project, draft.kind))
 }
 
 /// Whether a request that leaves now is sure to be over before a search may say
@@ -250,12 +272,13 @@ impl State {
     }
 
     /// Why this draft can't go to Jira now.
-    fn objection(&mut self, draft: &Draft, account: &Account) -> Option<String> {
+    pub(super) fn objection(&mut self, draft: &Draft, account: &Account) -> Option<String> {
         let title = draft.title.trim();
         let text = match () {
             () if self.whose.account != *account => super::ACCOUNT_CHANGED,
             () if self.stop.is_on => super::STOPPING,
             () if self.offline => OFFLINE,
+            () if draft.is_unplaced() => UNPLACED,
             () if title.is_empty() => "The story needs a title.",
             () if title.contains(char::is_control) => "The title has to be a single line.",
             () if title.chars().count() > LONGEST_TITLE => {

@@ -2,6 +2,9 @@
 
 #[cfg(test)]
 mod account_tests;
+mod ai;
+#[cfg(test)]
+mod ai_tests;
 mod check;
 pub mod edit;
 pub mod setup;
@@ -15,6 +18,8 @@ use std::path::{Path, PathBuf};
 
 use icu_normalizer::ComposingNormalizerBorrowed;
 
+pub use ai::{AiConfig, AiProject, AiStories};
+
 pub(crate) use crate::domain::cloud_site;
 use crate::paths::with_profile;
 
@@ -24,6 +29,7 @@ pub const DEFAULT_BRANCH: &str = "{type}/{key}-{title}";
 pub struct Config {
     pub jira: Option<JiraConfig>,
     pub repos: Vec<RepoConfig>,
+    pub ai: AiConfig,
     /// Whether cruisectl reacts to clicks.
     pub mouse: bool,
     /// The key that leads out of a terminal, as the user wrote it.
@@ -86,6 +92,7 @@ impl Default for Config {
         Self {
             jira: None,
             repos: Vec::new(),
+            ai: AiConfig::default(),
             mouse: true,
             leave_terminal: None,
             keys: BTreeMap::new(),

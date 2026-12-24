@@ -1,0 +1,27 @@
+---
+source: tests/ui/ai_ideas.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                 synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────
+ Sprint 42  active, 10 stories, 31 points
+   PAY-155  Cache customer lookup  Alex   ready        3 pts
+   PAY-157  Improve errors         Alex   unclear      5 pts
+   PAY-158  Update API docs               ready        2 pts
+   PAY-142┌ The AI suggests ─────────────────────────────────────────┐
+   PAY-151│  [x] Pay by invoice                                      │
+   PAY-148│ ▌[ ] Refund in parts                                     │
+   PAY-139│  [ ] Show the fee                                        │
+   PAY-133│                                                          │
+   PAY-129│ Similar: PAY-133 Refund a part                           │
+   PAY-130│ Companies can buy without a card.                        │
+          │ All ways to pay are for people with a card or a wallet.  │
+ Sprint 43│                                                          │
+   PAY-163│ Enter Create   v Pick   x Never   Esc Close              │
+   PAY-164└──────────────────────────────────────────────────────────┘
+
+ Backlog  2 stories, 11 points
+   PAY-160  Refund webhook event          ready        3 pts
+   PAY-161  Invoice PDF is slow           too big      8 pts

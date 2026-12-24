@@ -23,6 +23,7 @@ const COMMANDS: &[(&str, &str)] = &[
     (":shell", "Open a shell"),
     (":log", "Open the log"),
     (":new", "Write a new story"),
+    (":ai", "Let an AI write or suggest"),
     (":sync", "Get the newest data now"),
     (":help", "All keys"),
     (":q, :quit", "Close, engine keeps running"),

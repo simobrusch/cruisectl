@@ -164,4 +164,9 @@ impl Jira for JiraCloud {
     ) -> Result<Option<(Uuid, Created)>, PortError> {
         create::find(&self.client, project, marks, since).await
     }
+
+    async fn take_back(&self, key: &StoryKey, mark: Uuid, is_sure: bool) -> Result<(), PortError> {
+        let writer = self.writer(Limit::start());
+        writer.take_back(key, mark, is_sure).await
+    }
 }

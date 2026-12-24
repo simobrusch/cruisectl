@@ -8,9 +8,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::ai::AiPart;
 use super::hints::{TextProblem, plain};
 use super::plan::{CopyReason, apart};
-use super::sections::{Section, empty};
+use super::sections::{Section, empty, missing};
 use super::stage::{DraftStage, SEARCH_DELAY, Try};
 use super::template::Template;
 use crate::domain::JiraAccount;
@@ -52,6 +53,9 @@ pub struct Draft {
     /// a story already.
     #[serde(default)]
     pub doubt: Option<String>,
+    /// `None` if the user writes it alone.
+    #[serde(default)]
+    pub ai: Option<AiPart>,
     /// Goes to Jira with the story, to find it again if the answer gets lost.
     /// Search for [`Draft::marks`], which has the earlier ones too.
     pub mark: Uuid,
@@ -125,12 +129,31 @@ impl Draft {
             names: BTreeMap::new(),
             account: None,
             doubt: None,
+            ai: None,
             mark: Uuid::new_v4(),
             stage: DraftStage::Writing,
             sections: template.sections.clone(),
             tries: Vec::new(),
             confirmed: None,
             last: None,
+        }
+    }
+
+    /// This draft of a note, now that it is known what a story is here. The
+    /// template stands below the note.
+    #[must_use]
+    pub fn placed(&self, project: &str, kind: &str, template: &Template) -> Self {
+        let new = Self::new(project, kind, template);
+        let fields = new.fields.into_iter().chain(self.fields.clone());
+        Self {
+            project: new.project,
+            kind: new.kind,
+            title: template.with_prefix(&self.title),
+            text: format!("{}\n\n{}", self.text.trim_end(), new.text),
+            fields: fields.collect(),
+            sections: new.sections,
+            version: new.version,
+            ..self.clone()
         }
     }
 
@@ -175,6 +198,11 @@ impl Draft {
     /// only what the template said there. Clean them before showing.
     pub fn empty_sections(&self) -> Vec<&str> {
         empty(&self.sections, &self.text)
+    }
+
+    /// The titles of the template's sections that aren't in the text any more.
+    pub fn missing_sections(&self) -> Vec<&str> {
+        missing(&self.sections, &self.text)
     }
 
     /// Whether the user may send this story. If [`Draft::marks`] has any, Jira

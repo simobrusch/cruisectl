@@ -8,7 +8,7 @@ use crate::ui::app::questions::Question;
 use crate::ui::text::fit;
 
 /// Columns for a title in a message.
-const NAME: usize = 30;
+pub(super) const NAME: usize = 30;
 
 impl App {
     pub(in crate::ui::app) fn on_story_answer(&mut self, ask: u64, answer: StoryAnswer) {
@@ -19,10 +19,12 @@ impl App {
         let is_awaited = self
             .writing()
             .is_some_and(|writing| writing.waits_for.take_if(|x| *x == ask).is_some());
+        let ai = self.take_request(ask);
         match (answer, asked.what) {
             (StoryAnswer::Page(page), _) if is_awaited => self.show_page(*page),
-            // The user has closed the form meanwhile.
-            (StoryAnswer::Page(_), _) => {}
+            // The user has closed the form meanwhile, or the box with the ideas has
+            // said it already.
+            (StoryAnswer::Page(_), _) | (StoryAnswer::Done(_), What::Idea) => {}
             (StoryAnswer::Kept { id, remarks, moved }, _) => {
                 self.on_kept(ask, id, remarks, moved);
             }
@@ -44,6 +46,30 @@ impl App {
                 let question = Question::story(&text, Yes::Drop(id));
                 self.dialogs.push_front(question.into());
             }
+            (StoryAnswer::NeedsConfirmation(text), What::Back(id)) => {
+                self.messages.forget_news();
+                let question = Question::story(&text, Yes::TakeBack(id));
+                self.dialogs.push_front(question.into());
+            }
+            (
+                StoryAnswer::NeedsAiConsent {
+                    question,
+                    target,
+                    unsaved,
+                },
+                _,
+            ) => {
+                self.on_ai_consent(ai, &question, *target, &unsaved);
+            }
+            (StoryAnswer::Ideas(ideas), _) => self.on_ideas(ai.and_then(|one| one.account), ideas),
+            (StoryAnswer::AiEnded(result), _) => self.on_ai_ended(ai.as_ref(), result),
+            (StoryAnswer::Stays(why), what) => {
+                if let What::Back(id) = what {
+                    self.settle_made(id);
+                }
+                self.messages.forget_news();
+                self.messages.fail(&why);
+            }
             (StoryAnswer::NeedsAgreement(_) | StoryAnswer::NeedsConfirmation(_), _) => {
                 self.messages.inform(KEPT);
             }
@@ -52,6 +78,9 @@ impl App {
             }
             (StoryAnswer::Done(text), what) => {
                 self.end_send(what, is_awaited);
+                if let What::Back(id) = what {
+                    self.settle_made(id);
+                }
                 self.messages.inform(&text);
             }
             (StoryAnswer::Failed(why), What::Page) if is_awaited => {
@@ -65,6 +94,7 @@ impl App {
                 }
             }
             (StoryAnswer::Failed(why), what) => {
+                self.on_ai_failed(ai.as_ref());
                 self.end_send(what, is_awaited);
                 self.messages.forget_news();
                 self.messages.fail(&why);
@@ -165,11 +195,13 @@ impl App {
         self.asked.clear();
         self.dialogs.retain_mut(|dialog| match dialog {
             Dialog::Story(writing) => writing.lose_engine(),
+            Dialog::Ideas(_) => true,
             _ => false,
         });
         if is_unknown {
             self.messages.fail(UNKNOWN);
         }
+        self.lose_ai();
     }
 
     pub(in crate::ui::app) fn find_engine(&mut self) {

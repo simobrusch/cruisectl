@@ -1,5 +1,5 @@
 {
-  "protocol": 11,
+  "protocol": 12,
   "to_engine": [
     [
       {
@@ -290,6 +290,131 @@
               "seen": [
                 "00000000-0000-0000-0000-000000000001"
               ]
+            }
+          }
+        }
+      },
+      {
+        "NewStory": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Ai": {
+              "Write": {
+                "agreed": {
+                  "program": "opencode",
+                  "provider": "ollama",
+                  "services": [
+                    "https://ai.example.com (from baseURL)"
+                  ]
+                },
+                "is_other_way": true,
+                "notes": [
+                  {
+                    "epic": "PAY-9",
+                    "id": "00000000-0000-0000-0000-000000000001",
+                    "text": "Pay by card"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "NewStory": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Ai": {
+              "Suggest": {
+                "agreed": {
+                  "program": "opencode",
+                  "provider": "ollama",
+                  "services": [
+                    "https://ai.example.com (from baseURL)"
+                  ]
+                },
+                "epic": "PAY-9",
+                "id": "00000000-0000-0000-0000-000000000001"
+              }
+            }
+          }
+        }
+      },
+      {
+        "NewStory": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Ai": {
+              "Reject": {
+                "title": "Pay by card"
+              }
+            }
+          }
+        }
+      },
+      {
+        "NewStory": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Ai": {
+              "Restore": {
+                "title": "Pay by card"
+              }
+            }
+          }
+        }
+      },
+      {
+        "NewStory": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Ai": {
+              "Stop": {
+                "id": "00000000-0000-0000-0000-000000000001"
+              }
+            }
+          }
+        }
+      },
+      {
+        "NewStory": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Ai": {
+              "TakeBack": {
+                "confirmed": true,
+                "id": "00000000-0000-0000-0000-000000000001"
+              }
             }
           }
         }
@@ -3899,6 +4024,7 @@
           {
             "estimate": 2.5,
             "id": "00000000-0000-0000-0000-000000000001",
+            "is_on_disk": true,
             "kind": "Story",
             "project": "PAY",
             "sought_until": "1970-01-01T00:00:08Z",
@@ -3909,6 +4035,33 @@
           {
             "estimate": 2.5,
             "id": "00000000-0000-0000-0000-000000000001",
+            "is_on_disk": true,
+            "kind": "Story",
+            "project": "PAY",
+            "sought_until": "1970-01-01T00:00:08Z",
+            "sprint": 1,
+            "stage": {
+              "AiWrites": "Claude Code"
+            },
+            "title": "Pay by card"
+          },
+          {
+            "estimate": 2.5,
+            "id": "00000000-0000-0000-0000-000000000001",
+            "is_on_disk": true,
+            "kind": "Story",
+            "project": "PAY",
+            "sought_until": "1970-01-01T00:00:08Z",
+            "sprint": 1,
+            "stage": {
+              "AiStopped": "No."
+            },
+            "title": "Pay by card"
+          },
+          {
+            "estimate": 2.5,
+            "id": "00000000-0000-0000-0000-000000000001",
+            "is_on_disk": true,
             "kind": "Story",
             "project": "PAY",
             "sought_until": "1970-01-01T00:00:08Z",
@@ -3919,6 +4072,7 @@
           {
             "estimate": 2.5,
             "id": "00000000-0000-0000-0000-000000000001",
+            "is_on_disk": true,
             "kind": "Story",
             "project": "PAY",
             "sought_until": "1970-01-01T00:00:08Z",
@@ -3929,6 +4083,7 @@
           {
             "estimate": 2.5,
             "id": "00000000-0000-0000-0000-000000000001",
+            "is_on_disk": true,
             "kind": "Story",
             "project": "PAY",
             "sought_until": "1970-01-01T00:00:08Z",
@@ -3939,6 +4094,7 @@
           {
             "estimate": 2.5,
             "id": "00000000-0000-0000-0000-000000000001",
+            "is_on_disk": true,
             "kind": "Story",
             "project": "PAY",
             "sought_until": "1970-01-01T00:00:08Z",
@@ -3951,6 +4107,7 @@
           {
             "estimate": 2.5,
             "id": "00000000-0000-0000-0000-000000000001",
+            "is_on_disk": true,
             "kind": "Story",
             "project": "PAY",
             "sought_until": "1970-01-01T00:00:08Z",
@@ -4251,6 +4408,7 @@
                   "title": "Pay by invoice"
                 }
               ],
+              "title": "Pay by card",
               "url": "https://shop.example/browse/PAY-1"
             }
           },
@@ -5540,6 +5698,78 @@
         "NewStory": {
           "answer": {
             "Failed": "No."
+          },
+          "ask": 1
+        }
+      },
+      {
+        "NewStory": {
+          "answer": {
+            "NeedsAiConsent": {
+              "question": "May it?",
+              "target": {
+                "program": "opencode",
+                "provider": "ollama",
+                "services": [
+                  "https://ai.example.com (from baseURL)"
+                ]
+              },
+              "unsaved": [
+                "00000000-0000-0000-0000-000000000001"
+              ]
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "NewStory": {
+          "answer": {
+            "AiEnded": {
+              "is_ok": true,
+              "made": [
+                {
+                  "id": "00000000-0000-0000-0000-000000000001",
+                  "key": "PAY-1"
+                }
+              ],
+              "text": "Created PAY-1.",
+              "unsaved": [
+                "00000000-0000-0000-0000-000000000001"
+              ]
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "NewStory": {
+          "answer": {
+            "Stays": "Somebody changed it."
+          },
+          "ask": 1
+        }
+      },
+      {
+        "NewStory": {
+          "answer": {
+            "Ideas": {
+              "creates": true,
+              "epic": "PAY-9",
+              "ideas": [
+                {
+                  "benefit": "Shops get paid.",
+                  "gap": "There is no invoice.",
+                  "nearest": "PAY-1",
+                  "questions": [
+                    "Still empty: Why."
+                  ],
+                  "similar": "PAY-1 Pay",
+                  "title": "Pay by invoice"
+                }
+              ],
+              "remark": "The backlog couldn't be read."
+            }
           },
           "ask": 1
         }

@@ -119,7 +119,10 @@ impl App {
         frame.render_widget(left, top);
         frame.render_widget(right.right_aligned(), top);
         // A styled line would dim the names of the screens as well.
-        let age = Line::from(Span::styled(header::age(view), self.theme.dim()));
+        // There is no room for both in a small window.
+        let work = self.ai_at_work().map(String::from);
+        let age = work.unwrap_or_else(|| header::age(view));
+        let age = Line::from(Span::styled(age, self.theme.dim()));
         frame.render_widget(age.right_aligned(), tabs.inner(Margin::new(1, 0)));
     }
 

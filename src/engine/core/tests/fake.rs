@@ -12,8 +12,8 @@ use uuid::Uuid;
 use crate::demo;
 use crate::domain::samples::status;
 use crate::domain::{
-    Content, Created, IssueId, NewStory, Session, Status, StatusId, Story, StoryDetails, StoryForm,
-    StoryKey, Subject,
+    Content, Created, FormField, FormKind, IssueId, NewStory, Session, Status, StatusId, Story,
+    StoryDetails, StoryForm, StoryKey, Subject,
 };
 use crate::engine::call::Call;
 use crate::ports::{
@@ -123,6 +123,17 @@ pub struct Fake {
     creations: Mutex<Reply>,
     searches: Mutex<Reply>,
     estimates: Mutex<Reply>,
+    deletions: Mutex<Reply>,
+    /// The name of a field that every new story needs.
+    required: Mutex<Option<String>>,
+    /// The kind of field that no new story has.
+    lacking: Mutex<Option<FormKind>>,
+    /// Whether stories have neither a title nor a text.
+    no_details: AtomicBool,
+    /// Whether Jira says nothing about what a story needs.
+    no_forms: AtomicBool,
+    /// The text of the last new story.
+    text: Mutex<String>,
     /// Whether Jira takes no estimate with a new story.
     no_estimate: AtomicBool,
     /// Whether the search doesn't show new stories yet.
@@ -152,6 +163,12 @@ impl Fake {
             creations: Mutex::default(),
             searches: Mutex::default(),
             estimates: Mutex::default(),
+            deletions: Mutex::default(),
+            required: Mutex::default(),
+            lacking: Mutex::default(),
+            no_forms: AtomicBool::default(),
+            no_details: AtomicBool::default(),
+            text: Mutex::default(),
             no_estimate: AtomicBool::default(),
             hides_new: AtomicBool::default(),
             reads: AtomicUsize::default(),
@@ -190,6 +207,31 @@ impl Fake {
     pub fn on_estimate(&self, reply: Reply) {
         self.no_estimate.store(true, SeqCst);
         *self.estimates.lock().expect("lock") = reply;
+    }
+
+    /// For stories that go again.
+    pub fn on_take_back(&self, reply: Reply) {
+        *self.deletions.lock().expect("lock") = reply;
+    }
+
+    pub fn sent_text(&self) -> String {
+        self.text.lock().expect("lock").clone()
+    }
+
+    pub fn require(&self, field: &str) {
+        *self.required.lock().expect("lock") = Some(field.into());
+    }
+
+    pub fn lack(&self, kind: FormKind) {
+        *self.lacking.lock().expect("lock") = Some(kind);
+    }
+
+    pub fn blank_details(&self, blank: bool) {
+        self.no_details.store(blank, SeqCst);
+    }
+
+    pub fn fail_forms(&self, fails: bool) {
+        self.no_forms.store(fails, SeqCst);
     }
 
     pub fn hide_new(&self, hides: bool) {
@@ -467,7 +509,11 @@ impl Jira for Fake {
     }
 
     async fn details(&self, key: &StoryKey, known: Option<u64>) -> Result<StoryDetails, PortError> {
-        let details = self.world.jira.details(key, known).await?;
+        let mut details = self.world.jira.details(key, known).await?;
+        if self.no_details.load(SeqCst) {
+            details.title.clear();
+            details.description.clear();
+        }
         answer(&self.stories, details).await
     }
 
@@ -519,11 +565,26 @@ impl Jira for Fake {
         project: Option<&str>,
         kind: Option<&str>,
     ) -> Result<StoryForm, PortError> {
-        self.world.jira.form(project, kind).await
+        if self.no_forms.load(SeqCst) {
+            return Err(PortError::Offline);
+        }
+        let mut form = self.world.jira.form(project, kind).await?;
+        let required = self.required.lock().expect("lock").clone();
+        form.fields.extend(required.map(|name| FormField {
+            id: "customfield_1".into(),
+            name,
+            kind: FormKind::Text,
+            is_required: true,
+        }));
+        let lacking = self.lacking.lock().expect("lock").clone();
+        form.fields
+            .retain(|field| Some(&field.kind) != lacking.as_ref());
+        Ok(form)
     }
 
     async fn create(&self, story: &NewStory) -> Result<Created, PortError> {
         self.note(format!("create {}", story.title));
+        self.text.lock().expect("lock").clone_from(&story.text);
         let reply = self.creations.lock().expect("lock").clone();
         sleep(reply.wait).await;
         let mut story = story.clone();
@@ -555,6 +616,15 @@ impl Jira for Fake {
             self.world.jira.find_created(project, marks, since).await?
         };
         answer(&self.searches, found).await
+    }
+
+    async fn take_back(&self, key: &StoryKey, mark: Uuid, is_sure: bool) -> Result<(), PortError> {
+        let what = if is_sure { "delete" } else { "check" };
+        self.note(format!("{what} {key}"));
+        let reply = self.deletions.lock().expect("lock").clone();
+        let is_taken = is_sure && reply.takes_all();
+        self.world.jira.take_back(key, mark, is_taken).await?;
+        if is_sure { reply.end(()).await } else { Ok(()) }
     }
 }
 

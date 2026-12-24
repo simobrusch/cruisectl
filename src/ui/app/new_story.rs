@@ -1,6 +1,7 @@
 //! Writing a new story: the form, what the engine says about it, and the
 //! stories that Jira doesn't have yet.
 
+mod ai;
 mod answers;
 mod saving;
 mod unsaved;
@@ -12,6 +13,7 @@ use ratatui::layout::Rect;
 use ratatui::text::Line;
 use uuid::Uuid;
 
+pub(super) use self::ai::AiStories;
 use self::saving::{Carried, Keeping, Offer};
 use super::dialogs::Dialog;
 use super::hints::{Hint, place};
@@ -75,6 +77,12 @@ enum What {
     Anyway(Uuid),
     /// Throws this story away.
     Drop(Uuid),
+    /// Rejects a suggestion, or takes that back.
+    Idea,
+    /// Lets an AI write.
+    Ai,
+    /// Deletes the story that an AI wrote from this draft.
+    Back(Uuid),
     Other,
 }
 
@@ -92,6 +100,10 @@ pub(super) enum Yes {
     Drop(Uuid),
     /// What the user's editor left.
     UseText,
+    /// The texts of this request may go to the AI program.
+    LetAi(u64),
+    /// Delete the story that was made from this draft.
+    TakeBack(Uuid),
 }
 
 impl Writing {
@@ -404,6 +416,8 @@ impl App {
             Yes::Confirm => self.send_story(true),
             Yes::CreateAnyway(id) => self.create_anyway(id, true),
             Yes::Drop(id) => self.drop_unsaved(id, true),
+            Yes::LetAi(ask) => self.on_ai_allowed(ask),
+            Yes::TakeBack(id) => self.ask_back(id, true),
             Yes::UseText => {
                 self.use_offer();
                 Vec::new()

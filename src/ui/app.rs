@@ -14,6 +14,7 @@ mod engine;
 mod frame;
 mod header;
 mod hints;
+mod ideas;
 mod keys;
 mod menu;
 mod messages;
@@ -177,6 +178,7 @@ pub struct App {
     asked: Vec<new_story::Asked>,
     /// What the screens show from GitHub. The detail view has its own.
     looks: Looks,
+    ai: new_story::AiStories,
     /// The host name of Jira.
     site: Option<String>,
     /// How often the user asked to draw everything anew.
@@ -238,6 +240,7 @@ impl App {
             elsewhere: 0,
             asked: Vec::new(),
             looks: Looks::default(),
+            ai: new_story::AiStories::default(),
             site: None,
             redraws: 0,
             too_small: Cell::new(false),
@@ -326,6 +329,7 @@ impl App {
                 self.busy = None;
                 self.leave_missing_item();
                 self.follow_unsaved();
+                self.close_saved_ideas();
                 self.tell_elsewhere();
                 self.leave_missing_pane();
             }
@@ -375,6 +379,10 @@ impl App {
     fn dispatch(&mut self, effects: Vec<Effect>) -> Vec<Effect> {
         let connected = self.engine == Engine::Connected;
         let account = self.account();
+        let acts = |effect: &Effect| matches!(effect, Effect::Send(ToEngine::Act { .. }));
+        if connected && effects.iter().any(acts) {
+            self.forget_made();
+        }
         if !connected && effects.iter().any(|e| matches!(e, Effect::Send(_))) {
             self.note = Some(Note::NoEngine);
         }

@@ -338,6 +338,11 @@ impl Jira for Login {
         self.read(async |jira| jira.find_created(project, marks, since).await)
             .await
     }
+
+    async fn take_back(&self, key: &StoryKey, mark: Uuid, is_sure: bool) -> Result<(), PortError> {
+        self.change(async |jira| jira.take_back(key, mark, is_sure).await)
+            .await
+    }
 }
 
 #[async_trait]
@@ -385,6 +390,10 @@ impl Jira for Account {
         since: Timestamp,
     ) -> Result<Option<(Uuid, Created)>, PortError> {
         self.login_now().find_created(project, marks, since).await
+    }
+
+    async fn take_back(&self, key: &StoryKey, mark: Uuid, is_sure: bool) -> Result<(), PortError> {
+        self.login_now().take_back(key, mark, is_sure).await
     }
 
     fn current(&self) -> Current {

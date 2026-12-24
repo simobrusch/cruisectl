@@ -8,6 +8,7 @@
 
 mod account;
 mod action;
+mod ai_story;
 mod attention;
 mod checks;
 mod clean;
@@ -16,6 +17,7 @@ mod deed;
 mod details;
 mod draft;
 mod entries;
+mod likeness;
 mod merging;
 mod new_story;
 mod plain;
@@ -43,6 +45,9 @@ pub(crate) mod samples;
 pub use account::JiraAccount;
 pub(crate) use account::cloud_site;
 pub use action::{Action, Choice, FieldAnswer, FieldAsk, confirmation, sprint_question};
+pub use ai_story::{
+    AiIdea, AiIdeas, AiNote, AiRequest, AiResult, AiStory, AiTarget, LONGEST_NOTE, MOST_AI_STORIES,
+};
 pub use attention::{
     ItemRef, WorkItem, WorkList, is_done, is_mergeable, is_unstarted, newest_sessions, work_list,
 };
@@ -56,6 +61,7 @@ pub use deed::{Ask, Consent, Deed, Effort, Made, PartHash, RerunWhat, question};
 pub use details::{Attachment, Linked, RichComment, StoryDetails, Unread};
 pub use draft::{LineRemark, ReviewDraft, ReviewKind, Side};
 pub use entries::{Entries, valid_line, valid_row};
+pub use likeness::Likeness;
 pub use merging::{
     MergeBlock, MergeFacts, MergeQueue, MergeState, MergeStatus, ReviewDecision, Rule, merge_state,
 };

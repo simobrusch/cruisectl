@@ -12,12 +12,16 @@ mod group;
 mod open_code;
 mod open_code_settings;
 mod process;
+mod programs;
 mod prompt;
 mod run;
 mod services;
 mod shape;
 mod status;
+mod story;
+mod suggest;
 mod talk;
+mod tidy;
 mod user_settings;
 mod version;
 
@@ -33,11 +37,14 @@ use serde_json::Value;
 
 pub use environment::Environment;
 pub use error::AiError;
+pub use programs::Programs;
 pub(crate) use prompt::{quote, with_texts};
 pub use run::run;
 pub use services::Service;
 pub use shape::{Field, Shape};
 pub use status::{Login, Status, status};
+pub use story::{BadStory, StoryAsk, WrittenStory, read_raw, read_story, story_job};
+pub use suggest::{Backlog, BadIdeas, Known, Whole, ideas_job, read_ideas};
 pub(crate) use version::Version;
 
 /// An AI program that cruisectl can ask, the default first.

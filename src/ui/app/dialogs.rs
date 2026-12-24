@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use super::address::Address;
 use super::choices::{Choices, Reaction};
+use super::ideas::Ideas;
 use super::keys::is_plain;
 use super::menu::{Menu, Picked};
 use super::new_story::Writing;
@@ -39,6 +40,8 @@ pub(super) enum Dialog {
     Menu(Menu),
     /// A new story that is being written.
     Story(Box<Writing>),
+    /// What an AI suggests.
+    Ideas(Box<Ideas>),
 }
 
 /// An action that the engine has not answered yet.
@@ -89,6 +92,7 @@ impl Dialog {
             Self::Address(address) => address.draw(frame, body, theme, now, waiting, hits),
             Self::Menu(menu) => menu.draw(frame, body, theme, now, hits),
             Self::Story(writing) => writing.draw(frame, body, theme, now, waiting, hits),
+            Self::Ideas(ideas) => ideas.draw(frame, body, theme, now, hits),
         }
     }
 
@@ -100,6 +104,7 @@ impl Dialog {
             Self::Address(address) => address.takes_answers(now),
             Self::Menu(menu) => menu.takes_answers(now),
             Self::Story(writing) => writing.takes_answers(now),
+            Self::Ideas(ideas) => ideas.takes_answers(now),
         }
     }
 
@@ -124,7 +129,7 @@ impl Dialog {
             }
             // It knows its account, and nobody wants to lose a text.
             Self::Story(_) => false,
-            Self::Choices(_) | Self::Address(_) | Self::Menu(_) => true,
+            Self::Choices(_) | Self::Address(_) | Self::Menu(_) | Self::Ideas(_) => true,
         }
     }
 
@@ -133,7 +138,7 @@ impl Dialog {
         match self {
             Self::Question(question) => Self::Question(question.again()),
             Self::Choices(choices) => Self::Choices(choices.again()),
-            other @ (Self::Address(_) | Self::Menu(_) | Self::Story(_)) => other,
+            other @ (Self::Address(_) | Self::Menu(_) | Self::Story(_) | Self::Ideas(_)) => other,
         }
     }
 }
@@ -211,6 +216,10 @@ impl App {
                 }
             },
             Some(Dialog::Story(_)) => self.on_story_key(event),
+            Some(Dialog::Ideas(ideas)) => {
+                let wish = ideas.on_key(event, now);
+                self.on_ideas_wish(wish)
+            }
             None => Vec::new(),
         }
     }
@@ -264,10 +273,14 @@ impl App {
         if let Answer::Copy(session, _) = question.yes {
             self.panes.may_copy.insert(session, false);
         }
+        let kept = question.kept_story();
         if let Some(text) = question.after_no {
             self.messages.inform(text);
         }
         self.dialogs.pop_front();
+        if let Some(id) = kept {
+            self.settle_made(id);
+        }
         Vec::new()
     }
 

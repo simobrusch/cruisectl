@@ -329,6 +329,9 @@ fn shape(path: &str) -> String {
 fn with_body(method: Method, url: Url, body: &Value) -> Request {
     let mut request = Request::new(method, url);
     request.headers_mut().insert(CONTENT_TYPE, JSON);
-    *request.body_mut() = Some(body.to_string().into());
+    // A request to delete something has none.
+    if !body.is_null() {
+        *request.body_mut() = Some(body.to_string().into());
+    }
     request
 }

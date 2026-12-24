@@ -26,6 +26,7 @@ fn take(t: &Setup, data: Option<JiraData>, missing: &[Part]) {
         state.take_jira(Ok(Fetched {
             data,
             missing: missing.to_vec(),
+            cut: Vec::new(),
             problems: vec!["Sprint 43 couldn't be read.".into()],
         }));
     });

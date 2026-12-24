@@ -5,11 +5,13 @@
 //! lost answer nothing is sent again before a search has found nothing. A window
 //! only sends a draft that the engine knows, with the text that it knows.
 
+mod ai;
 mod claim;
 mod desk;
 mod finish;
 mod found;
 mod keep;
+mod known;
 mod send;
 mod settle;
 
@@ -48,23 +50,30 @@ impl Engine {
         }
         let found = on_disk(move || {
             let drafts = store.all().map_err(|error| error.to_string())?;
-            Ok((drafts, store.finished()))
+            Ok((drafts, store.finished().map_err(|error| error.to_string())))
         });
         let found = found.await.and_then(|found| found);
         let sent: Vec<(Uuid, Account)> = {
             let mut state = self.lock();
             match found {
                 Ok((found, finished)) => {
-                    state.new_stories.finished = finished;
+                    state.new_stories.is_unread = finished.is_err();
+                    match finished {
+                        Ok(finished) => state.new_stories.finished = finished,
+                        Err(why) => state.trouble.add(Source::Finished, [why]),
+                    }
                     let unreadable = found.unreadable.iter().map(ToString::to_string);
                     state.trouble.add(Source::Drafts, unreadable);
                     let entry = |draft| Entry {
                         is_kept: true,
-                        ..Entry::new(draft, None)
+                        ..Entry::new(ai::after_a_crash(draft), None)
                     };
                     state.new_stories.open = found.drafts.into_iter().map(entry).collect();
                 }
-                Err(why) => state.trouble.add(Source::Drafts, [why]),
+                Err(why) => {
+                    state.new_stories.is_unread = true;
+                    state.trouble.add(Source::Drafts, [why]);
+                }
             }
             self.publish(&mut state);
             let drafts = state.new_stories.open.iter().map(|entry| &entry.draft);
@@ -128,6 +137,7 @@ impl Engine {
                 seen,
                 confirmed,
             } => self.drop_story(&account, id, seen, confirmed).await,
+            StoryRequest::Ai(request) => self.ask_ai(&account, request).await,
         };
         result.unwrap_or_else(StoryAnswer::Failed)
     }
@@ -180,7 +190,11 @@ impl Engine {
         }
         // Values that the new work type doesn't take stay, for the way back.
         let mut draft = naming_fields(&typed.in_draft(&entry.draft), &form);
-        draft.kind = form.kind.clone();
+        if draft.kind != form.kind {
+            // The user has something of their own in mind.
+            draft = draft.left_by_ai(None);
+            draft.kind.clone_from(&form.kind);
+        }
         let text = &typed.input.text;
         if entry.template.as_ref() == Some(text) || text.trim().is_empty() {
             draft.text.clone_from(&template.text);
@@ -202,21 +216,23 @@ impl Engine {
             if entry.is_sending || entry.draft.stage == DraftStage::Sent {
                 return Err(IS_SENT.into());
             }
+            if entry.ai.is_some() {
+                return Err(ai::STILL_WRITES.into());
+            }
             entry.draft.clone()
         };
-        let form = self.form(account, Some(&draft.project), Some(&draft.kind));
+        let place = (!draft.is_unplaced()).then_some((&*draft.project, &*draft.kind));
+        let (project, kind) = place.unzip();
         // The user's text is worth more than the form.
-        let (form, notes) = match form.await {
+        let (draft, form, notes) = match self.form(account, project, kind).await {
             Ok(form) => {
-                let mut state = self.lock();
-                if let Some(entry) = state.new_stories.find(id, account.as_ref()) {
-                    entry.draft = naming_fields(&entry.draft, &form);
-                }
-                (form, Vec::new())
+                let (draft, notes) = self.with_form(account, &draft, &form).await?;
+                (draft, form, notes)
             }
             Err(error) => {
                 let note = format!("cruisectl doesn't know what Jira wants for it: {error}");
-                (form_without_jira(&draft), vec![note])
+                let form = form_without_jira(&draft);
+                (draft, form, vec![note])
             }
         };
         let doubt = draft.doubt.clone();
@@ -225,8 +241,36 @@ impl Engine {
             _ => None,
         };
         let found = self.found_text(&draft).await;
-        let notes = refused.into_iter().chain(doubt).chain(notes).collect();
+        let ai = ai::notes(&draft);
+        let notes = refused.into_iter().chain(doubt).chain(ai).chain(notes);
+        let notes = notes.collect();
         Ok(page_with(&draft, form, notes, found))
+    }
+
+    /// The draft now that it is open. A note that nobody could place gets its
+    /// project and its template.
+    async fn with_form(
+        &self,
+        account: &Account,
+        draft: &Draft,
+        form: &StoryForm,
+    ) -> Result<(Draft, Vec<String>), String> {
+        let (template, notes) = if draft.is_unplaced() {
+            let (template, notes) = self.template(form).await?;
+            (Some(template), notes)
+        } else {
+            (None, Vec::new())
+        };
+        let mut state = self.lock();
+        let Some(entry) = state.new_stories.find(draft.id, account.as_ref()) else {
+            return Ok((draft.clone(), notes));
+        };
+        if let Some(template) = template.filter(|_| entry.ai.is_none() && entry.draft.is_unplaced())
+        {
+            entry.draft = entry.draft.placed(&form.project, &form.kind, &template);
+        }
+        entry.draft = naming_fields(&entry.draft, form);
+        Ok((entry.draft.clone(), notes))
     }
 
     /// `seen` are the versions that a window with the form knows.
@@ -242,6 +286,9 @@ impl Engine {
             let entry = state.new_stories.find(id, account.as_ref()).ok_or(GONE)?;
             if entry.is_sending {
                 return Err(IS_SENT.into());
+            }
+            if entry.ai.is_some() {
+                return Err(ai::STILL_WRITES.into());
             }
             entry.turn.clone()
         };
@@ -266,7 +313,15 @@ impl Engine {
         if !confirmed && let Some(question) = self.loss(&draft).await {
             return Ok(StoryAnswer::NeedsConfirmation(question));
         }
-        let draft = is_kept.then_some(draft);
+        if self.remove_draft(id, is_kept.then_some(draft)).await? {
+            return Ok(StoryAnswer::Done(String::new()));
+        }
+        Err(CHANGED_ELSEWHERE.into())
+    }
+
+    /// Returns whether it is gone. If somebody else changed it, that one stays.
+    /// `draft` is what the disk has. The caller has its turn.
+    async fn remove_draft(&self, id: Uuid, draft: Option<Draft>) -> Result<bool, String> {
         let mut kept = None;
         if let Some((draft, desk)) = draft.zip(self.desk()) {
             let store = desk.store.clone();
@@ -284,9 +339,8 @@ impl Engine {
         });
         if is_gone {
             self.drop_texts(id).await;
-            return Ok(StoryAnswer::Done(String::new()));
         }
-        Err(CHANGED_ELSEWHERE.into())
+        Ok(is_gone)
     }
 
     async fn template(

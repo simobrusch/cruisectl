@@ -3,8 +3,9 @@
 use jiff::Timestamp;
 use uuid::Uuid;
 
+use super::ai::writes;
 use super::{App, Dialog, Effect, Engine, Note, WAITING, What};
-use crate::domain::{StoryRequest, Unsaved, UnsavedStage};
+use crate::domain::{AiRequest, StoryRequest, Unsaved, UnsavedStage};
 use crate::ui::app::menu::Menu;
 use crate::ui::hits::{StoryStep, Target};
 
@@ -13,14 +14,14 @@ impl App {
     pub(in crate::ui::app) fn open_unsaved(&mut self, story: &Unsaved) -> Vec<Effect> {
         let id = story.id;
         let text = match &story.stage {
-            UnsavedStage::Writing | UnsavedStage::Refused(_) => {
+            UnsavedStage::Writing | UnsavedStage::Refused(_) | UnsavedStage::AiStopped(_) => {
                 return self.open_form(StoryRequest::Open { id }, true, story.name());
             }
             UnsavedStage::Saving => "This story is on its way to Jira.".to_string(),
             UnsavedStage::Created(key) => {
                 format!("{key} was created. The board has it soon.")
             }
-            UnsavedStage::NotFound => {
+            UnsavedStage::NotFound | UnsavedStage::AiWrites(_) => {
                 self.offer_steps(story);
                 return Vec::new();
             }
@@ -42,21 +43,23 @@ impl App {
                 ("Create it anyway", StoryStep::CreateAnyway),
                 ("Throw it away", StoryStep::Drop),
             ],
+            UnsavedStage::AiWrites(_) => vec![("Stop it, and keep the note", StoryStep::StopAi)],
             _ => vec![again, ("Throw it away", StoryStep::Drop)],
         };
         let entry = |(text, step): (&str, _)| (text.to_string(), Target::Unsaved(story.id, step));
         let entries = steps.into_iter().map(entry).collect();
         let title = match story.stage {
-            UnsavedStage::NotFound => "Jira doesn't show this story",
-            _ => "Jira's answer got lost",
+            UnsavedStage::NotFound => "Jira doesn't show this story".into(),
+            _ => writes(story).unwrap_or_else(|| "Jira's answer got lost".into()),
         };
-        let menu = Menu::new(title, entries, self.subject());
+        let menu = Menu::new(&title, entries, self.subject());
         self.dialogs.extend(menu.map(Dialog::Menu));
     }
 
     pub(in crate::ui::app) fn on_step(&mut self, id: Uuid, step: StoryStep) -> Vec<Effect> {
         let request = match step {
             StoryStep::LookAgain => StoryRequest::LookAgain { id },
+            StoryStep::StopAi => StoryRequest::Ai(AiRequest::Stop { id }),
             StoryStep::CreateAnyway => return self.create_anyway(id, false),
             StoryStep::Drop => return self.drop_unsaved(id, false),
         };
@@ -79,7 +82,12 @@ impl App {
         self.ask_about_card(id, request, What::Drop(id))
     }
 
-    fn ask_about_card(&mut self, id: Uuid, request: StoryRequest, what: What) -> Vec<Effect> {
+    pub(super) fn ask_about_card(
+        &mut self,
+        id: Uuid,
+        request: StoryRequest,
+        what: What,
+    ) -> Vec<Effect> {
         if self.engine != Engine::Connected {
             self.note = Some(Note::NoEngine);
             return Vec::new();

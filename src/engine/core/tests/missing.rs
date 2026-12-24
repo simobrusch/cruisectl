@@ -167,6 +167,7 @@ async fn the_stories_of_a_sprint_that_is_gone_go_with_it() {
     let answer = Fetched {
         data: Some(data),
         missing: vec![Part::Stories(Some(43))],
+        cut: Vec::new(),
         problems: Vec::new(),
     };
 
@@ -204,6 +205,7 @@ async fn our_story_stays_even_if_its_old_sprint_is_gone() {
     let answer = Fetched {
         data: Some(data),
         missing: vec![Part::Stories(Some(43))],
+        cut: Vec::new(),
         problems: Vec::new(),
     };
 

@@ -4,6 +4,7 @@ use std::fs;
 use std::io;
 use std::mem;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rustix::process::Signal;
@@ -15,7 +16,9 @@ use super::log::{self, Hidden};
 use super::server::Server;
 use super::socket::Socket;
 use super::{Desk, Engine};
+use crate::ai::{Environment, Host, Limits, Programs};
 use crate::cli::Service;
+use crate::demo;
 use crate::paths::{Paths, Profile, SocketTooLong};
 use crate::ports::Ports;
 use crate::secrets::{encoded_forms, from_env};
@@ -25,6 +28,13 @@ use crate::story_draft::DraftStore;
 /// How long one call may take that blocks its thread, such as one to the
 /// database, the keyring or to Git.
 pub(crate) const BLOCKING_LIMIT: Duration = Duration::from_secs(10);
+
+/// What the user agreed to send to an AI program, in the folder for data.
+const CONSENTS: &str = "ai-consents.json";
+/// Suggestions of an AI that the user doesn't want.
+pub(super) const REJECTED: &str = "ai-rejected.json";
+/// Where AI programs run.
+const AI_FOLDER: &str = "ai";
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -120,7 +130,14 @@ async fn serve(paths: &Paths, lock: &Lock, ports: Ports, demo: bool) -> Result<(
         drafts.clear().map_err(file_error(&paths.data_dir))?;
     }
     let settings = (!demo).then(|| paths.config_file.clone());
-    engine.keep_drafts(Desk::new(drafts, settings)).await;
+    let consents = paths.data_dir.join(CONSENTS);
+    if demo {
+        remove_if_there(&consents).map_err(file_error(&consents))?;
+        let rejected = paths.data_dir.join(REJECTED);
+        remove_if_there(&rejected).map_err(file_error(&rejected))?;
+    }
+    let desk = Desk::new(drafts, settings).with_ai(programs(paths, demo), consents);
+    engine.keep_drafts(desk).await;
     let server = Server::new(engine.clone());
     let mut socket = Socket::open(paths, lock).map_err(file_error(&paths.runtime_dir))?;
     if demo && let Some(folder) = paths.database.parent() {
@@ -136,6 +153,18 @@ async fn serve(paths: &Paths, lock: &Lock, ports: Ports, demo: bool) -> Result<(
     socket.close();
     server.close().await;
     Ok(())
+}
+
+/// The demo starts no program.
+fn programs(paths: &Paths, demo: bool) -> Arc<dyn Programs> {
+    if demo {
+        return demo::programs();
+    }
+    Arc::new(Host {
+        environment: Environment::of_this_process(),
+        folder: paths.data_dir.join(AI_FOLDER),
+        limits: Limits::default(),
+    })
 }
 
 /// The tokens in the environment, which are known before anyone uses them.

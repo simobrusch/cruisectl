@@ -75,6 +75,10 @@ impl Jira for NotConnected {
     ) -> Result<Option<(Uuid, Created)>, PortError> {
         Self::refuse("Jira")
     }
+
+    async fn take_back(&self, _: &StoryKey, _: Uuid, _: bool) -> Result<(), PortError> {
+        Self::refuse("Jira")
+    }
 }
 
 #[async_trait]

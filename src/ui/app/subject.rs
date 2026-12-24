@@ -37,6 +37,11 @@ pub(super) struct Seen {
 }
 
 impl Subject {
+    /// What the cursor is on.
+    pub fn into_current(self) -> Option<ItemRef> {
+        self.current
+    }
+
     /// What the actions are for, in a few words.
     pub fn name(&self) -> Option<String> {
         match (&self.detail, &self.selected[..]) {

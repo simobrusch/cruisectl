@@ -9,7 +9,7 @@ use super::{adf, thread, wire};
 use crate::domain::{Attachment, Block, Linked, StoryDetails, StoryKey};
 use crate::ports::PortError;
 
-const FIELDS: &str = "description,subtasks,issuelinks,attachment";
+const FIELDS: &str = "summary,description,subtasks,issuelinks,attachment";
 
 /// `site` is the host name for the address that people open. If the story still
 /// has `known` comments, only the newest ones are read.
@@ -45,6 +45,7 @@ fn story_of(issue: &Value, pages: &str, asked: StoryKey) -> Result<StoryDetails,
     let fields = &issue["fields"];
     let description = blocks(&fields["description"]);
     Ok(StoryDetails {
+        title: text(&fields["summary"]).unwrap_or_default(),
         criteria: adf::criteria(&description),
         description,
         comments: Vec::new(),
@@ -60,7 +61,7 @@ fn story_of(issue: &Value, pages: &str, asked: StoryKey) -> Result<StoryDetails,
 }
 
 /// The key becomes a part of the address, so it must not be anything else.
-fn path(key: &StoryKey) -> Result<String, PortError> {
+pub(super) fn path(key: &StoryKey) -> Result<String, PortError> {
     let is_plain = |c: char| c.is_ascii_alphanumeric() || "-_".contains(c);
     if key.0.is_empty() || !key.0.chars().all(is_plain) {
         let text = "Jira can't have a story with this key, so nothing was asked.";

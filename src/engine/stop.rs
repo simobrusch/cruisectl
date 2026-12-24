@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use tokio::sync::watch;
 
 use super::core::Engine;
-use super::state::State;
 use super::sync::Round;
 use super::text;
 use crate::protocol::ActionOutcome;
@@ -32,6 +31,7 @@ impl Engine {
     pub fn give_up_running(&self) {
         let mut state = self.lock();
         state.drop_waiting();
+        state.new_stories.end_ai();
         let running: Vec<u64> = state.changes.iter().map(|change| change.id).collect();
         for id in &running {
             let outcome = state.finish(*id, Round::default());
@@ -51,7 +51,10 @@ impl Engine {
 
     /// Drops the changes that were not sent yet. Those on their way go on.
     pub fn give_up_waiting(&self) {
-        self.change(State::drop_waiting);
+        self.change(|state| {
+            state.drop_waiting();
+            state.new_stories.end_ai();
+        });
     }
 
     pub(super) fn is_stopped(&self) -> bool {

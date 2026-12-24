@@ -15,7 +15,7 @@ use crate::ports::{CHANGE_LIMIT, PortError};
 const CREATE: &str = "/rest/api/3/issue";
 const PEOPLE: &str = "/rest/api/3/user/assignable/search";
 /// The property of a story that has our mark.
-const MARK: &str = "cruisectl.draft";
+pub(super) const MARK: &str = "cruisectl.draft";
 /// What most teams call the usual work type.
 const USUAL: &str = "Story";
 /// Asks for this many entries at once. Jira may send fewer.

@@ -119,6 +119,20 @@ pub(super) fn empty<'a>(template: &'a [Section], text: &str) -> Vec<&'a str> {
     empty
 }
 
+/// The titles of the template's sections that the text doesn't have.
+pub(super) fn missing<'a>(template: &'a [Section], text: &str) -> Vec<&'a str> {
+    let mut written: Vec<String> = sections(text).into_iter().map(|one| one.title).collect();
+    let titles = template.iter().map(|section| section.title.as_str());
+    let is_missing = |title: &&str| match written.iter().position(|one| one == title) {
+        Some(at) => {
+            written.remove(at);
+            false
+        }
+        None => true,
+    };
+    titles.filter(is_missing).collect()
+}
+
 fn is_above_line(heading: &str) -> bool {
     let last = heading.trim_end().rsplit('\n').next().unwrap_or_default();
     last.contains('-') && last.chars().all(|c| c == '-' || c.is_whitespace())

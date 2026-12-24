@@ -56,6 +56,8 @@ pub fn filter_text(key: &StoryKey) -> &str {
 fn state(stage: &UnsavedStage) -> &'static str {
     match stage {
         UnsavedStage::Writing => "draft",
+        UnsavedStage::AiWrites(_) => "AI is writing",
+        UnsavedStage::AiStopped(_) => "needs a look",
         UnsavedStage::Saving => "saving",
         UnsavedStage::Unclear => "unclear",
         UnsavedStage::NotFound => "not found",

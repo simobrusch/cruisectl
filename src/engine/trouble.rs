@@ -31,6 +31,8 @@ pub enum Source {
     SavedLog,
     /// Stories in the making.
     Drafts,
+    /// Which drafts became stories.
+    Finished,
     /// Texts that were still in the user's editor.
     Editor,
 }

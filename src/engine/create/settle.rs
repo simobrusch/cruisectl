@@ -216,8 +216,14 @@ impl Engine {
             return StoryAnswer::Failed(text.into());
         }
         // The sprint may have started since.
-        if !confirmed && let Some(question) = self.lock().public_question(&draft) {
-            return StoryAnswer::NeedsConfirmation(question);
+        if !confirmed {
+            let public = self.lock().public_question(&draft);
+            let made = self.same_note(&draft);
+            let made = made.map(|made| format!("{made} Create this one too?"));
+            let questions: Vec<String> = made.into_iter().chain(public).collect();
+            if !questions.is_empty() {
+                return StoryAnswer::NeedsConfirmation(questions.join(" "));
+            }
         }
         // The user agreed to the text when it was sent first.
         self.create_story(account, draft.confirmed()).await

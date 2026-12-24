@@ -43,7 +43,30 @@ impl Data {
             self.thread(issue, seen)
         } else {
             let fields = param(seen, "fields").expect("all fields would be too many");
-            Reply::json(200, &shown(issue, &fields))
+            let mut answer = shown(issue, &fields);
+            if fields.split(',').any(|name| name == "created") {
+                answer["fields"]["created"] = json!(issue.created.to_string());
+            }
+            for (name, nothing) in untouched() {
+                let is_asked = fields.split(',').any(|field| field == name);
+                if is_asked && issue.fields.get(name).is_none() {
+                    answer["fields"][name] = nothing;
+                }
+            }
+            let is_set = issue.fields.get("comment").is_some();
+            if !is_set && fields.split(',').any(|name| name == "comment") {
+                let comments = self.comments.get(&issue.id).map_or(0, Vec::len);
+                answer["fields"]["comment"] = json!({"comments": [], "total": comments});
+            }
+            if param(seen, "properties").is_some() {
+                answer["properties"] = json!(issue.properties);
+            }
+            if param(seen, "expand").as_deref() == Some("changelog") {
+                let entries = &issue.history;
+                answer["changelog"] =
+                    json!({"histories": entries, "total": entries.len() + issue.older_history});
+            }
+            Reply::json(200, &answer)
         })
     }
 
@@ -67,4 +90,17 @@ impl Data {
         });
         Reply::json(200, &page)
     }
+}
+
+/// What Jira says about parts that nobody has added.
+fn untouched() -> [(&'static str, Value); 4] {
+    [
+        ("subtasks", json!([])),
+        ("issuelinks", json!([])),
+        ("attachment", json!([])),
+        (
+            "worklog",
+            json!({"startAt": 0, "maxResults": 20, "total": 0, "worklogs": []}),
+        ),
+    ]
 }

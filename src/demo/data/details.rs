@@ -29,6 +29,7 @@ pub(in crate::demo) fn details(
     });
     let plain = StoryDetails {
         key: key.clone(),
+        title: story.title.clone(),
         description: vec![paragraph(&story.description)],
         criteria: story.criteria.clone(),
         comments: comments.collect(),

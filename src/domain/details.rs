@@ -11,6 +11,7 @@ use super::{Block, Entries, Person, StoryKey, criteria, pieces, valid_line, vali
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoryDetails {
     pub key: StoryKey,
+    pub title: String,
     pub description: Vec<Block>,
     /// Also those that are part of the description.
     pub criteria: Vec<String>,

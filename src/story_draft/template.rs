@@ -27,6 +27,14 @@ pub struct Sources<'a> {
 }
 
 impl Template {
+    pub fn with_prefix(&self, title: &str) -> String {
+        let prefix = &self.title_prefix;
+        if title.starts_with(prefix.trim()) {
+            return title.into();
+        }
+        format!("{prefix}{title}")
+    }
+
     /// The template for a work type: the file, else Jira's text, else the
     /// included one. The problems with the file are returned beside it; if they have
     /// a line, the file is used all the same. Blocks while it reads the file.

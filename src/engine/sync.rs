@@ -142,6 +142,7 @@ impl Engine {
         match feed {
             Feed::Jira => {
                 self.sync_jira(by).await;
+                self.settle_finished().await;
             }
             Feed::GitHub => self.sync_github(by).await,
             Feed::Agents => self.sync_agents(by).await,

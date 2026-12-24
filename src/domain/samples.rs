@@ -308,6 +308,7 @@ pub fn details() -> StoryDetails {
     };
     StoryDetails {
         key: key(),
+        title: "Pay by card".into(),
         description: blocks(),
         criteria: vec!["Visa works".into()],
         comments: vec![RichComment {

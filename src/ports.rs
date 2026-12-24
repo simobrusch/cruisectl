@@ -71,6 +71,8 @@ pub struct Fetched {
     /// keeps what it has, and takes a copy only if it has nothing. A story from
     /// [`Ask::changed`] may be absent or old if its list is one of them.
     pub missing: Vec<Part>,
+    /// The lists that are too long to be read in full, always as they are now.
+    pub cut: Vec<Part>,
     /// Names parts that are missing or old.
     pub problems: Vec<String>,
 }
@@ -249,6 +251,14 @@ pub trait Jira: Send + Sync {
         _marks: &[Uuid],
         _since: Timestamp,
     ) -> Result<Option<(Uuid, Created)>, PortError> {
+        Err(cannot_create())
+    }
+
+    /// Deletes the story with this key and mark, if nobody did anything with it
+    /// since it was created and the user may do that. Without `is_sure`, it only
+    /// says whether that is so. Call it once with `is_sure`: a lost answer
+    /// doesn't tell whether the story is gone.
+    async fn take_back(&self, _: &StoryKey, _: Uuid, _is_sure: bool) -> Result<(), PortError> {
         Err(cannot_create())
     }
 

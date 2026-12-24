@@ -8,9 +8,12 @@ use jiff::Timestamp;
 use tokio::sync::Mutex;
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, timeout};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use super::ai::{AiDesk, Look};
 use super::keep::Written;
+use crate::ai::Programs;
 use crate::config::Config;
 use crate::domain::{JiraAccount, StoryInput, StoryKey, Unsaved, UnsavedStage};
 use crate::engine::text::{REPORT, SLOW_DISK};
@@ -28,7 +31,9 @@ pub(super) const LAG: Duration = Duration::from_secs(2 * 60);
 pub struct Desk {
     pub(super) store: DraftStore,
     /// `None` in the demo, which has nothing to do with the user's settings.
-    settings: Option<PathBuf>,
+    pub(super) settings: Option<PathBuf>,
+    /// `None` where no AI can write stories.
+    pub(super) ai: Option<AiDesk>,
     /// Held by whoever finds drafts for the texts of closed windows.
     pub(super) gathering: Mutex<()>,
 }
@@ -38,7 +43,18 @@ impl Desk {
         Self {
             store,
             settings,
+            ai: None,
             gathering: Mutex::default(),
+        }
+    }
+
+    /// These programs write stories from now on. `consents` is the file with what
+    /// the user agreed to.
+    #[must_use]
+    pub fn with_ai(self, programs: Arc<dyn Programs>, consents: PathBuf) -> Self {
+        Self {
+            ai: Some(AiDesk::new(programs, consents)),
+            ..self
         }
     }
 
@@ -100,6 +116,13 @@ pub enum Search {
     Until(Timestamp),
 }
 
+/// An AI program that writes a story now.
+pub struct AiRun {
+    pub cancel: CancellationToken,
+    /// Why it was cancelled.
+    pub stopped: Option<&'static str>,
+}
+
 /// One story in the making.
 pub struct Entry {
     pub draft: Draft,
@@ -108,6 +131,9 @@ pub struct Entry {
     /// Whether the user typed something, so that it is on disk.
     pub is_kept: bool,
     pub is_sending: bool,
+    /// Whoever takes this out decides what becomes of the story: nobody can stop
+    /// it any more.
+    pub ai: Option<AiRun>,
     pub search: Search,
     /// A save that nobody waits for any more, but that may still work.
     pub late: Option<JoinHandle<Written>>,
@@ -122,6 +148,7 @@ impl Entry {
             template,
             is_kept: false,
             is_sending: false,
+            ai: None,
             search: Search::Off,
             late: None,
             turn: Arc::default(),
@@ -131,7 +158,14 @@ impl Entry {
     fn stage(&self) -> UnsavedStage {
         match &self.draft.stage {
             _ if self.is_sending => UnsavedStage::Saving,
-            DraftStage::Writing => UnsavedStage::Writing,
+            _ if self.ai.is_some() => {
+                let program = self.draft.ai.as_ref().map(|ai| ai.program.clone());
+                UnsavedStage::AiWrites(program.unwrap_or_default())
+            }
+            DraftStage::Writing => match self.draft.ai_reason() {
+                Some(why) => UnsavedStage::AiStopped(why.into()),
+                None => UnsavedStage::Writing,
+            },
             DraftStage::Sent => UnsavedStage::Unclear,
             DraftStage::Refused(why) => UnsavedStage::Refused(why.clone()),
             DraftStage::Missing => UnsavedStage::NotFound,
@@ -145,8 +179,19 @@ pub struct Entries {
     pub open: Vec<Entry>,
     /// Drafts that are stories now. A window may still have them open.
     pub finished: Vec<Finished>,
+    /// Whether `finished` may lack some, because the disk didn't give them.
+    pub is_unread: bool,
+    /// Whether the disk lacks something of `finished`.
+    pub is_behind: bool,
+    /// Drafts of earlier tries that a new one took the place of. A window may still
+    /// have them open.
+    pub replaced: Vec<Draft>,
     /// Stories that Jira has and the board doesn't show yet.
     arriving: Vec<(Option<JiraAccount>, Unsaved, Instant)>,
+    /// Those that look for missing stories now.
+    pub looks: Vec<Look>,
+    /// Whether the engine ends, so that no AI may start any more.
+    pub is_closing: bool,
 }
 
 impl Entries {
@@ -202,6 +247,30 @@ impl Entries {
         self.open.iter().filter(is_other).count()
     }
 
+    /// The titles of all other stories of this account that are written, created
+    /// or on the way.
+    pub fn titles_beside(&self, id: Uuid, account: Option<&JiraAccount>) -> Vec<String> {
+        // Without an AI's text, the title is only a part of the note.
+        let is_note = |entry: &Entry| {
+            entry.draft.stage == DraftStage::Writing && entry.draft.is_only_a_note()
+        };
+        let is_story = |entry: &&Entry| entry.is_sending || entry.ai.is_none() && !is_note(entry);
+        let open = self.open.iter().filter(is_story);
+        let is_mine = |entry: &&Entry| entry.draft.account.as_ref() == account;
+        let open = open.filter(|entry| entry.draft.id != id).filter(is_mine);
+        let open = open.map(|entry| entry.draft.title.clone());
+        let arriving = self.arriving.iter();
+        let arriving = arriving.filter(|(owner, _, _)| owner.as_ref() == account);
+        let arriving = arriving.map(|(_, story, _)| story.title.clone());
+        open.chain(arriving).collect()
+    }
+
+    /// The story with this key is gone.
+    pub fn forget_key(&mut self, key: &StoryKey) {
+        let is_it = |story: &Unsaved| story.stage == UnsavedStage::Created(key.clone());
+        self.arriving.retain(|(_, story, _)| !is_it(story));
+    }
+
     pub fn forget_old(&mut self) {
         self.arriving.retain(|(_, _, since)| since.elapsed() < LAG);
     }
@@ -216,6 +285,7 @@ fn shown(draft: &Draft, stage: UnsavedStage) -> Unsaved {
         sprint: draft.sprint,
         estimate: draft.estimate,
         stage,
+        is_on_disk: draft.is_on_disk(),
         sought_until: None,
     }
 }
@@ -234,7 +304,7 @@ pub(super) fn input(draft: &Draft) -> StoryInput {
 
 /// The draft with what the user typed.
 pub(super) fn with_input(draft: &Draft, input: &StoryInput) -> Draft {
-    let (input, mut draft) = (input.clone(), draft.clone());
+    let (input, before, mut draft) = (input.clone(), draft, draft.clone());
     draft.project = input.project;
     draft.kind = input.kind;
     draft.title = input.title;
@@ -242,7 +312,12 @@ pub(super) fn with_input(draft: &Draft, input: &StoryInput) -> Draft {
     draft.fields = input.fields;
     draft.estimate = input.estimate;
     draft.sprint = input.sprint;
-    draft
+    // It was about the text before.
+    if draft.has_content_of(before) {
+        draft
+    } else {
+        draft.left_by_ai(None)
+    }
 }
 
 pub(super) fn at_stage(draft: &Draft, stage: DraftStage) -> Draft {

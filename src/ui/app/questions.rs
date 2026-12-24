@@ -145,6 +145,14 @@ impl Question {
         }
     }
 
+    /// The story that stays after a no.
+    pub fn kept_story(&self) -> Option<Uuid> {
+        match self.yes {
+            Answer::Story(Yes::TakeBack(id)) => Some(id),
+            _ => None,
+        }
+    }
+
     /// As if it was never shown.
     pub fn again(self) -> Self {
         Self {

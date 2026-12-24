@@ -30,6 +30,11 @@ async fn an_endless_list_is_cut() {
 
     let first = first.expect("should read");
     assert_eq!(first.problems, [TOO_LARGE]);
+    let backlog = [crate::ports::Part::Stories(None)];
+    assert_eq!(
+        (&first.cut[..], &later.cut[..]),
+        (&backlog[..], &backlog[..])
+    );
     assert_eq!(order(&first.data.expect("data"), None).len(), 100);
     assert_eq!((later.data, later.problems), (None, vec![TOO_LARGE.into()]));
 }
@@ -48,7 +53,7 @@ async fn a_cut_list_grows_by_one_batch_at_a_time() {
 
     assert_eq!(more.problems, [TOO_LARGE]);
     assert_eq!(order(&more.data.expect("data"), None).len(), 200);
-    assert_eq!(all.problems, Vec::<String>::new());
+    assert_eq!((all.problems, all.cut), (Vec::new(), Vec::new()));
     assert_eq!(order(&all.data.expect("data"), None).len(), 250);
     let seen = reader.fake.seen();
     let batches = seen.iter().filter(|x| x.method == "POST");

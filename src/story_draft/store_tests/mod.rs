@@ -342,10 +342,10 @@ fn a_draft_that_an_older_cruisectl_created_can_be_read() {
     let path = file(&store, &saved);
 
     rewrite(&path, |json| {
-        assert_eq!(json["version"], 2);
+        assert_eq!(json["version"], 3);
         json["version"] = 1.into();
         let draft = json["draft"].as_object_mut().expect("a draft");
-        for new in ["version", "names", "account", "estimate", "sprint"] {
+        for new in ["version", "names", "account", "estimate", "sprint", "ai"] {
             draft.remove(new);
         }
     });
@@ -361,7 +361,7 @@ fn a_draft_from_a_newer_version_is_kept_and_named() {
     let saved = save(&store, &draft("a"));
     let path = file(&store, &saved);
     let newer = rewrite(&path, |json| {
-        json["version"] = 3.into();
+        json["version"] = 4.into();
         json["draft"] = "something new".into();
     });
 

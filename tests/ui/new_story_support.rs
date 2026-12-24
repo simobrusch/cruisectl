@@ -118,6 +118,7 @@ pub fn unsaved(stages: &[(u128, Option<u64>, UnsavedStage)]) -> Snapshot {
         sprint: *sprint,
         estimate: Some(3.0),
         stage: stage.clone(),
+        is_on_disk: true,
         sought_until: None,
     };
     let mut data = snapshot();

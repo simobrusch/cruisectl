@@ -23,7 +23,7 @@ ask_before_push = false
 move_down = ["j", "down"]
 "#;
 
-fn home() -> TempDir {
+pub fn home() -> TempDir {
     let home = TempDir::new().expect("temp dir");
     for repo in ["work/billing-api", "work/web"] {
         fs::create_dir_all(home.path().join(repo)).expect("create");
@@ -31,21 +31,21 @@ fn home() -> TempDir {
     home
 }
 
-fn parse(text: &str) -> Result<Config, Vec<ConfigProblem>> {
+pub fn parse(text: &str) -> Result<Config, Vec<ConfigProblem>> {
     Config::parse(text, Some(home().path()))
 }
 
-fn problems(text: &str) -> Vec<(usize, String)> {
+pub fn problems(text: &str) -> Vec<(usize, String)> {
     let problems = parse(text).expect_err("should have mistakes");
     problems.into_iter().map(|p| (p.line, p.message)).collect()
 }
 
 /// A valid repo entry on lines 1 and 2, followed by `rest` from line 3.
-fn repo(rest: &str) -> String {
+pub fn repo(rest: &str) -> String {
     format!("[[repos]]\npath = \"~/work/web\"\n{rest}\n")
 }
 
-fn one(line: usize, message: &str) -> Vec<(usize, String)> {
+pub fn one(line: usize, message: &str) -> Vec<(usize, String)> {
     vec![(line, message.to_string())]
 }
 

@@ -52,6 +52,10 @@ pub(crate) struct Issue {
     pub(crate) updated: Timestamp,
     pub(crate) created: Timestamp,
     pub(crate) properties: serde_json::Map<String, Value>,
+    /// The entries of its changelog.
+    pub(crate) history: Vec<Value>,
+    /// How many older ones an answer leaves out.
+    pub(crate) older_history: usize,
 }
 
 /// One board with its stories.
@@ -159,6 +163,8 @@ impl Data {
             updated: self.clock.now(),
             created: self.clock.now(),
             properties: serde_json::Map::new(),
+            history: Vec::new(),
+            older_history: 0,
         });
     }
 

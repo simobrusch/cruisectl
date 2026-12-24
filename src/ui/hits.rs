@@ -61,6 +61,8 @@ pub enum StoryStep {
     LookAgain,
     CreateAnyway,
     Drop,
+    /// Stops the AI that writes it.
+    StopAi,
 }
 
 /// What a command would send, and from where the stories would leave.

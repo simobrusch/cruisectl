@@ -8,6 +8,7 @@ use uuid::Uuid;
 use super::super::sync::Round;
 use super::super::text::one_line;
 use super::desk::{LAG, on_disk};
+use super::known::unsaved;
 use super::{Account, Engine};
 use crate::domain::{Created, IssueId, StoryAnswer, StoryKey};
 use crate::ports::{Moving, PortError, SprintMove};
@@ -70,8 +71,12 @@ impl Engine {
         let kept = self.story_is_there(account, draft, mark, &key).await;
         lacks.extend(kept);
         let lacks = one_line(&lacks.join(" "));
-        let result = if lacks.is_empty() { "ok" } else { &lacks };
-        self.log_story_as(&key.0, result);
+        let result = if lacks.is_empty() {
+            "ok"
+        } else {
+            "created, but not all of it"
+        };
+        self.log_story_as(draft, &key.0, result);
         self.check_jira().await;
         if lacks.is_empty() {
             return StoryAnswer::Done(format!("Created {key}."));
@@ -147,12 +152,17 @@ impl Engine {
         // First, so that no window can take the draft for a new one.
         self.lock().new_stories.finished.push(finished.clone());
         let removed = on_disk(move || {
-            if let Err(error) = store.remember(&finished) {
-                tracing::warn!("could not remember that a draft is a story: {error}");
-            }
-            store.created(&on_screen, mark)
+            let remembered = store.remember(&finished).map_err(|error| unsaved(&error));
+            (remembered, store.created(&on_screen, mark))
         })
         .await;
+        let (remembered, removed) = match removed {
+            Ok((remembered, removed)) => (remembered, Ok(removed)),
+            Err(why) => (Err(why.clone()), Err(why)),
+        };
+        if let Err(why) = remembered {
+            self.show_unsaved_list(&why);
+        }
         let (kept, problem) = match removed {
             Ok(Ok(Removal::Gone)) => ([None, None], None),
             Ok(Ok(Removal::Kept { kept, other })) => {

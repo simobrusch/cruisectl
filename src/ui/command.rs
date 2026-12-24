@@ -57,6 +57,8 @@ pub enum Cmd {
     Browser,
     Undo,
     NewStory,
+    /// Let an AI write a story. The note comes with [`ai`].
+    AskAi,
     Redraw,
     Show(ScreenId),
     Sync,
@@ -151,6 +153,7 @@ impl Cmd {
 /// Every command, sorted by name for completion.
 const COMMANDS: &[(&str, Cmd)] = &[
     ("agents", Cmd::Show(ScreenId::Agents)),
+    ("ai", Cmd::AskAi),
     ("backlog", Cmd::Show(ScreenId::Backlog)),
     ("board", Cmd::Show(ScreenId::Board)),
     ("demo", Cmd::NotReady("demo")),
@@ -181,6 +184,31 @@ fn name_in(input: &str) -> String {
     let input = input.trim();
     let input = input.strip_prefix(':').unwrap_or(input);
     input.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `:ai` with what a story should be about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiCommand {
+    /// As typed. Empty without one.
+    pub note: String,
+    /// `:ai!` does the other one of "create" and "draft".
+    pub is_other_way: bool,
+}
+
+/// Reads `:ai`. `None` if this is another command.
+pub fn ai(input: &str) -> Option<AiCommand> {
+    let input = input.trim();
+    let input = input.strip_prefix(':').unwrap_or(input).trim_start();
+    let rest = input.strip_prefix("ai")?;
+    let (rest, is_other_way) = match rest.strip_prefix('!') {
+        Some(rest) => (rest, true),
+        None => (rest, false),
+    };
+    let is_it = rest.is_empty() || rest.starts_with(char::is_whitespace);
+    is_it.then(|| AiCommand {
+        note: rest.trim().into(),
+        is_other_way,
+    })
 }
 
 /// Reads a typed command. The error is the message to show.
@@ -222,6 +250,7 @@ mod tests {
             (":help", Cmd::Help),
             (":sync", Cmd::Sync),
             (":new", Cmd::NewStory),
+            (":ai", Cmd::AskAi),
             (":q", Cmd::Quit),
             (":quit", Cmd::Quit),
             (":shell", Cmd::Shell),
@@ -239,6 +268,23 @@ mod tests {
             parse(": sprint   start "),
             Ok(Cmd::NotReady("sprint start"))
         );
+    }
+
+    #[test]
+    fn a_note_belongs_to_ai() {
+        let command = |note: &str, is_other_way| {
+            Some(AiCommand {
+                note: note.into(),
+                is_other_way,
+            })
+        };
+        assert_eq!(ai(":ai pay  by card "), command("pay  by card", false));
+        assert_eq!(ai("ai! pay"), command("pay", true));
+        assert_eq!(ai(" : ai"), command("", false));
+        assert_eq!(ai(":ai!"), command("", true));
+        for other in [":aid", ":a", ":air pay", ":new ai", ":"] {
+            assert_eq!(ai(other), None, "{other}");
+        }
     }
 
     #[test]
@@ -288,6 +334,7 @@ mod tests {
             complete(":"),
             [
                 "agents",
+                "ai",
                 "backlog",
                 "board",
                 "help",

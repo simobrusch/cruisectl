@@ -290,6 +290,8 @@ impl<'a> Round<'a> {
     pub fn finish(self, me: &Person, own: &Own) -> Fetched {
         let failed = self.failed_lists();
         let problems = self.problems();
+        let cut = self.state.lists.iter().filter(|list| list.cut);
+        let cut = cut.map(|list| Piece::Stories(list.source).part()).collect();
         let missing = self.missing();
         let unread = missing.iter().filter_map(|part| match part {
             Part::Stories(sprint) => Some(*sprint),
@@ -330,6 +332,7 @@ impl<'a> Round<'a> {
         Fetched {
             data: is_news.then_some(data),
             missing,
+            cut,
             problems,
         }
     }

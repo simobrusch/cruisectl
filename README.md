@@ -21,6 +21,8 @@ nix run github:simobrusch/cruisectl -- --demo
 
 The demo needs no login and no network. Type `:board`, move a card with `L`, and take it back with `u`. To see a refused change, go to `PAY-133` in the column In Review, with `l` twice and `j` once, and move it to Done with `L`. Quit with `:q`.
 
+`:ai pay by invoice` shows how a story is written. The AI of the demo is made up.
+
 ## Connect Jira
 
 You need a site in Jira Cloud, whose address ends with `.atlassian.net`, and an [API token](https://id.atlassian.com/manage-profile/security/api-tokens). Then run:
@@ -99,6 +101,7 @@ In a story, `Enter` also opens the link in the selected row, and `Esc` then goes
 | `:agents` | Coding agents and shells |
 | `:shell` | Open a shell |
 | `:new` | Write a new story |
+| `:ai` | Let an AI write a story from the words behind it, or suggest the next ones |
 | `:log` | Everything you and your agents did |
 | `:sync` | Get new data now |
 | `:q` | Close cruisectl; the engine keeps running |
@@ -136,6 +139,34 @@ If a program needs `Ctrl+q`, choose another key at the top of your settings file
 ```toml
 leave_terminal = "ctrl+g"
 ```
+
+### Stories by an AI
+
+`:ai pay by invoice` writes the whole story from your note, in your template and in the language of the note, and creates it in the backlog. The writing is done by an AI program that you have installed: Claude Code, GitHub Copilot CLI or OpenCode. It gets no tools and never talks to Jira. Your note is a draft in the backlog before anything else happens. Before the first text goes to a program, cruisectl asks you, and names the address if your settings of the program have another one. If you say no, the draft stays.
+
+You can go on working meanwhile; the card says "AI is writing", and `Enter` on it lets you stop the AI at any time. Right after a story was created, `u` deletes it again if nobody has changed it. The story stays a draft and says why if:
+
+- a required field is missing, or the answer doesn't fit the template
+- a story with the same words in its title exists, you used the same note in the last 24 hours, or a draft or a story on its way came from it
+- a list of the board couldn't be read in full, so cruisectl can't know whether the story exists
+
+If another story is only close to the new one, the message names it. If you try the same note again, the new draft takes the place of the old one, unless you have changed that.
+
+To look at every story before it is created, set `ai_stories = "draft"` for a repo. `:ai!` does the other one of the two once.
+
+```toml
+[ai]
+programs = ["claude", "opencode: ollama/qwen3:8b"] # the first one is asked
+
+[[repos]]
+path = "~/work/web"
+jira_projects = ["PAY"]
+ai_stories = "draft"
+```
+
+Without a note, `:ai` looks for stories that are missing: in the epic of the story under the cursor, or in the whole backlog. It shows up to five suggestions and marks those that are like a story you have. `v` picks several, `a` answers a question of the AI, `x` never shows a suggestion again (`u` brings it back), `:ai` once more stops the search, and `Enter` writes and creates the picked ones. For this, the AI gets the titles of the stories on your board, the text of the epic and that of two stories.
+
+If a repo names `agents`, no other program gets its stories. Without `agents`, or with an empty list, every program under `[ai]` may write stories, after you agreed. It never sees your code. `programs = []` turns this off.
 
 ### The mouse
 

@@ -1,5 +1,6 @@
 //! Turns the text of a settings file into [`Config`], collecting every mistake.
 
+mod ai;
 mod repo;
 mod templates;
 
@@ -9,7 +10,7 @@ use std::path::{Path, PathBuf};
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
-use super::{Config, ConfigProblem, JiraConfig, cloud_site, is_email};
+use super::{AiProject, Config, ConfigProblem, JiraConfig, cloud_site, is_email};
 
 const TOKEN_MESSAGE: &str = "Tokens don't belong in this file. Run: cruisectl login jira";
 const SITE_MESSAGE: &str = "Write the address of your site in Jira Cloud, like \
@@ -28,6 +29,8 @@ struct Checker<'a> {
     warnings: Vec<String>,
     /// The repos seen so far and the line of each, to find one listed twice.
     seen: Vec<(PathBuf, usize)>,
+    /// What each repo says about AI, also if its folder is missing.
+    ai_projects: Vec<AiProject>,
 }
 
 pub(super) fn parse(text: &str, home: Option<&Path>) -> Result<Config, Vec<ConfigProblem>> {
@@ -37,6 +40,7 @@ pub(super) fn parse(text: &str, home: Option<&Path>) -> Result<Config, Vec<Confi
         problems: Vec::new(),
         warnings: Vec::new(),
         seen: Vec::new(),
+        ai_projects: Vec::new(),
     };
     let document = match DeTable::parse(text) {
         Ok(document) => document,
@@ -126,14 +130,17 @@ impl Checker<'_> {
     fn config(&mut self, document: &DeTable<'_>) -> Config {
         self.unknown_fields(
             document,
-            &["jira", "repos", "mouse", "leave_terminal", "keys"],
+            &["jira", "repos", "ai", "mouse", "leave_terminal", "keys"],
         );
         let keys = document.get("keys");
+        let repos = document
+            .get("repos")
+            .map_or_else(Vec::new, |value| self.repos(value));
         Config {
             jira: document.get("jira").and_then(|value| self.jira(value)),
-            repos: document
-                .get("repos")
-                .map_or_else(Vec::new, |value| self.repos(value)),
+            repos,
+            // After the repos, which add to it.
+            ai: self.ai(document),
             mouse: self.flag(document, "mouse", true),
             leave_terminal: self.as_written(document, "leave_terminal"),
             keys: keys.map_or_else(BTreeMap::new, |value| self.keys(value)),

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::{StoryForm, StoryKey};
+use super::{AiIdeas, AiRequest, AiResult, AiTarget, StoryForm, StoryKey};
 
 /// A story of the user that Jira doesn't have, or that the board doesn't show yet.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -21,6 +21,8 @@ pub struct Unsaved {
     pub sprint: Option<u64>,
     pub estimate: Option<f32>,
     pub stage: UnsavedStage,
+    /// Whether the disk has it, so that it can't get lost with the engine.
+    pub is_on_disk: bool,
     /// When the search for an unclear one ends at the latest, if it goes on now.
     pub sought_until: Option<Timestamp>,
 }
@@ -29,6 +31,10 @@ pub struct Unsaved {
 pub enum UnsavedStage {
     /// Nobody sent it yet.
     Writing,
+    /// The AI program of this name writes it now.
+    AiWrites(String),
+    /// An AI wrote it, or tried to, and this is why it isn't in Jira.
+    AiStopped(String),
     /// On its way to Jira.
     Saving,
     /// Jira's answer got lost, and nobody knows yet if there is a story.
@@ -176,6 +182,8 @@ pub enum StoryRequest {
         seen: Option<Vec<Uuid>>,
         confirmed: bool,
     },
+    /// Something with an AI program.
+    Ai(AiRequest),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -200,6 +208,19 @@ pub enum StoryAnswer {
     },
     Done(String),
     Failed(String),
+    /// A story that an AI wrote can't be deleted again, and this is why.
+    Stays(String),
+    /// Nothing was sent to the AI: the user has to agree to this program and
+    /// address first. A yes sends the same request with the target.
+    /// The notes are drafts already, except for the `unsaved` ones.
+    NeedsAiConsent {
+        question: String,
+        target: Box<AiTarget>,
+        unsaved: Vec<Uuid>,
+    },
+    AiEnded(AiResult),
+    /// What an AI suggests. Nothing was created.
+    Ideas(AiIdeas),
 }
 
 #[cfg(test)]

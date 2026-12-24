@@ -36,6 +36,7 @@ pub fn ports(now: Timestamp) -> Ports {
         github: github::github(now),
         sessions: data::sessions(now),
         made: Mutex::default(),
+        fresh: Mutex::default(),
     });
     Ports {
         jira: demo.clone(),
@@ -52,6 +53,8 @@ struct Demo {
     sessions: Vec<Session>,
     /// New stories by their marks.
     made: Mutex<Vec<(Uuid, Created)>>,
+    /// The same as they were at first.
+    fresh: Mutex<Vec<Story>>,
 }
 
 impl Demo {
@@ -76,6 +79,7 @@ impl Jira for Demo {
         Ok(Fetched {
             data: Some(self.lock().clone()),
             missing: Vec::new(),
+            cut: Vec::new(),
             problems: Vec::new(),
         })
     }
@@ -103,6 +107,9 @@ impl Jira for Demo {
 
     async fn create(&self, story: &NewStory) -> Result<Created, PortError> {
         let created = create::create(&mut self.lock(), story)?;
+        let fresh = find(&self.lock(), &created.key)?.clone();
+        let mut all = self.fresh.lock().unwrap_or_else(PoisonError::into_inner);
+        all.push(fresh);
         let mut made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
         made.push((story.mark, created.clone()));
         Ok(created)
@@ -120,6 +127,22 @@ impl Jira for Demo {
     ) -> Result<Option<(Uuid, Created)>, PortError> {
         let made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(create::find(&made, marks))
+    }
+
+    async fn take_back(&self, key: &StoryKey, mark: Uuid, is_sure: bool) -> Result<(), PortError> {
+        let made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_ours = create::find(&made, &[mark]).is_some_and(|(_, made)| made.key == *key);
+        let fresh = self.fresh.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut data = self.lock();
+        let now = find(&data, key)?;
+        if !is_ours || !fresh.contains(now) {
+            let why = format!("Somebody has changed {key} since it was created, so it stays.");
+            return Err(PortError::Refused(why));
+        }
+        if is_sure {
+            data.stories.retain(|story| story.key != *key);
+        }
+        Ok(())
     }
 }
 

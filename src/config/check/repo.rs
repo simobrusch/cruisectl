@@ -3,13 +3,13 @@
 use toml::de::{DeTable, DeValue};
 
 use super::{Checker, Value, suggestion};
-use crate::config::{AgentEntry, DEFAULT_BRANCH, RepoConfig, expand_home};
+use crate::config::{AgentEntry, AiProject, DEFAULT_BRANCH, RepoConfig, expand_home};
 
 const AGENTS: [&str; 4] = ["claude", "copilot", "gemini", "opencode"];
 /// This reviewer can also run on GitHub, so it does not need to see the code here.
 const GITHUB_REVIEWER: &str = "copilot";
 const LIST_MESSAGE: &str = "\"repos\" must be a list of tables, like [[repos]].";
-const FIELDS: [&str; 9] = [
+const FIELDS: [&str; 10] = [
     "path",
     "jira_projects",
     "agents",
@@ -19,6 +19,7 @@ const FIELDS: [&str; 9] = [
     "test",
     "ask_before_push",
     "templates",
+    "ai_stories",
 ];
 
 impl Checker<'_> {
@@ -45,9 +46,16 @@ impl Checker<'_> {
         let agent = self.chosen(table, "agent", &agents, None);
         let reviewer = self.chosen(table, "reviewer", &agents, Some(GITHUB_REVIEWER));
         let projects = self.texts(table, "jira_projects");
+        let projects: Vec<_> = projects.into_iter().map(|(project, _)| project).collect();
+        let stories = self.ai_stories(table);
+        self.ai_projects.push(AiProject {
+            jira_projects: projects.clone(),
+            agents: agents.clone(),
+            stories,
+        });
         let branch = self.text(table, "branch").map(|(branch, _)| branch);
         Some(RepoConfig {
-            jira_projects: projects.into_iter().map(|(project, _)| project).collect(),
+            jira_projects: projects,
             agent,
             reviewer,
             branch: branch.unwrap_or_else(|| DEFAULT_BRANCH.to_string()),
@@ -83,25 +91,37 @@ impl Checker<'_> {
     }
 
     fn agents(&mut self, table: &DeTable<'_>) -> Vec<AgentEntry> {
-        let entries = self.texts(table, "agents");
+        let entries = self.entries(table, "agents");
         let mut agents = Vec::new();
         for (entry, at) in entries {
+            if AGENTS.contains(&entry.name.as_str()) {
+                agents.push(entry);
+            } else {
+                self.unknown_agent(&entry.name, at);
+            }
+        }
+        agents
+    }
+
+    /// A list of names, each perhaps with a model, and where they are.
+    pub(super) fn entries(&mut self, table: &DeTable<'_>, key: &str) -> Vec<(AgentEntry, usize)> {
+        let mut entries = Vec::new();
+        for (entry, at) in self.texts(table, key) {
             let (name, model) = match entry.split_once(':') {
                 Some((name, model)) => (name.trim(), Some(model.trim())),
                 None => (entry.trim(), None),
             };
             if name.is_empty() || model == Some("") {
                 self.report(at, "An agent is a name, or \"name: model-pattern\".");
-            } else if !AGENTS.contains(&name) {
-                self.unknown_agent(name, at);
-            } else {
-                agents.push(AgentEntry {
-                    name: name.to_string(),
-                    model: model.map(str::to_string),
-                });
+                continue;
             }
+            let entry = AgentEntry {
+                name: name.to_string(),
+                model: model.map(str::to_string),
+            };
+            entries.push((entry, at));
         }
-        agents
+        entries
     }
 
     fn unknown_agent(&mut self, name: &str, at: usize) {

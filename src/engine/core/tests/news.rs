@@ -69,6 +69,7 @@ async fn a_fetch_without_news_keeps_the_board_and_tells_what_is_missing() {
     let no_news = Fetched {
         data: None,
         missing: Vec::new(),
+        cut: Vec::new(),
         problems: vec!["Sprint 43 couldn't be read.".into()],
     };
 
@@ -97,6 +98,7 @@ async fn no_news_after_a_lost_answer_is_a_problem() {
         state.take_jira(Ok(Fetched {
             data: None,
             missing: Vec::new(),
+            cut: Vec::new(),
             problems: Vec::new(),
         }));
     });
