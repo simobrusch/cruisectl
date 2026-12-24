@@ -175,7 +175,7 @@ impl Choices {
         }
         let hints = page.entry.hints(self.is_undo());
         let inside = page.draw(frame, body, theme, &title, &hints);
-        page.place(hits, inside, &hints);
+        page.place(hits, body, inside, &hints);
     }
 }
 

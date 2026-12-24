@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::clock::Moment;
 use super::reading::BATCH;
 use super::stories::{is_epic, key, story};
 use super::wire::issue_id;
+use crate::clock::Moment;
 use crate::domain::{IssueId, Sprint, Story};
 
 /// Now and then everything is read again, in case we missed something.

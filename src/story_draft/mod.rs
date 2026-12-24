@@ -7,7 +7,7 @@
 //! `spawn_blocking`: [`Template::load`], [`DraftStore::save`],
 //! [`DraftStore::all`], [`DraftStore::created`], [`DraftStore::remove`],
 //! [`DraftStore::discard_unreadable`], [`DraftStore::finished`] and
-//! [`DraftStore::remember`]. The rest only computes.
+//! [`DraftStore::remember`], and those of [`Texts`]. The rest only computes.
 //!
 //! Drafts hold what the user typed, letter by letter. Clean it before showing.
 
@@ -27,13 +27,14 @@ mod sections;
 mod stage;
 mod store;
 mod template;
+mod texts;
 mod wait;
 
 #[cfg(test)]
 pub(crate) use ai::note_hash;
 pub use ai::{AiAnswer, AiPart, EPIC};
 pub use draft::{Draft, Saved};
-pub use editing::{EditedText, EditorFile, EditorFiles, LeftText, LeftTexts};
+pub use editing::{EditedText, EditorFile, EditorFiles, LeftText, LeftTexts, LoneFile};
 pub use file::{TemplateFile, TemplateProblem};
 pub use finished::Finished;
 pub use hints::TextProblem;
@@ -43,6 +44,7 @@ pub use sections::Section;
 pub use stage::{DraftStage, SEARCH_DELAY};
 pub use store::{DraftError, DraftStore, Drafts, UnreadableDraft};
 pub use template::{Sources, Template};
+pub use texts::Texts;
 
 #[cfg(test)]
 mod reading_tests;

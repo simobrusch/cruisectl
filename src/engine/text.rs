@@ -235,6 +235,8 @@ pub fn result(outcome: &ActionOutcome) -> String {
             one_line(&unchanged(&error.to_string()))
         }
         ActionOutcome::Done(_)
+        | ActionOutcome::Made { .. }
+        | ActionOutcome::Taken { .. }
         | ActionOutcome::NeedsConfirmation(_)
         | ActionOutcome::NeedsTyped { .. } => "ok".into(),
     }

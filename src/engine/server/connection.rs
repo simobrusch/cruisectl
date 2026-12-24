@@ -16,7 +16,7 @@ use super::details::{Asking, write_details};
 use super::fit::write_snapshot;
 use super::looking::Looking;
 use crate::cli::Service;
-use crate::domain::{Action, JiraAccount, Snapshot};
+use crate::domain::{Action, JiraAccount, Snapshot, SprintRequest};
 use crate::engine::sessions::Desk;
 use crate::engine::sync::Feed;
 use crate::protocol::{FrameError, PROTOCOL, ToEngine, ToUi, read_frame, write_frame};
@@ -180,14 +180,7 @@ impl Server {
                 }) => {
                     let place = outcomes.clone().try_reserve_owned();
                     let place = place.map_err(|_| ConnectionError::TooSlow)?;
-                    let engine = self.engine.clone();
-                    self.begin(async move {
-                        // It has many steps, so it's large.
-                        let answer = Box::pin(engine.sprint(account, *request)).await;
-                        let answer = Box::new(answer);
-                        place.send(ToUi::Sprint { ask, answer });
-                    })
-                    .await;
+                    self.change_sprint(ask, account, *request, place).await;
                 }
                 Some(ToEngine::Details {
                     ask,
@@ -195,13 +188,35 @@ impl Server {
                     known_comments,
                 }) => asking.ask(ask, key, known_comments),
                 Some(ToEngine::Look { ask, at }) => asking.look(ask, at),
-                Some(ToEngine::Do { id, me, deed, .. }) => {
+                Some(ToEngine::Do {
+                    id,
+                    me,
+                    errand,
+                    consent,
+                }) => {
                     let place = outcomes.clone().try_reserve_owned();
                     let place = place.map_err(|_| ConnectionError::TooSlow)?;
                     let engine = self.engine.clone();
                     self.begin(async move {
-                        let outcome = engine.act_on_github(me.as_deref(), deed).await;
+                        let doing = engine.do_deed(client, id, me.as_deref(), *errand, &consent);
+                        // It has many steps, so it's large.
+                        let outcome = Box::pin(doing).await;
                         place.send(ToUi::Outcome { id, outcome });
+                    })
+                    .await;
+                }
+                Some(ToEngine::Settle { id, at, is_there }) => {
+                    let engine = self.engine.clone();
+                    self.begin(async move { engine.settle(&id, at, is_there).await })
+                        .await;
+                }
+                Some(ToEngine::Draft { ask, request }) => {
+                    let place = outcomes.clone().try_reserve_owned();
+                    let place = place.map_err(|_| ConnectionError::TooSlow)?;
+                    let engine = self.engine.clone();
+                    self.begin(async move {
+                        let answer = engine.draft(request).await;
+                        place.send(ToUi::Draft { ask, answer });
                     })
                     .await;
                 }
@@ -241,6 +256,23 @@ impl Server {
             let act = engine.act_for(account.as_ref(), client, id, action, confirmed);
             let outcome = act.await;
             place.send(ToUi::Outcome { id, outcome });
+        })
+        .await;
+    }
+
+    async fn change_sprint(
+        &self,
+        ask: u64,
+        account: Option<JiraAccount>,
+        request: SprintRequest,
+        place: mpsc::OwnedPermit<ToUi>,
+    ) {
+        let engine = self.engine.clone();
+        self.begin(async move {
+            // It has many steps, so it's large.
+            let answer = Box::pin(engine.sprint(account, request)).await;
+            let answer = Box::new(answer);
+            place.send(ToUi::Sprint { ask, answer });
         })
         .await;
     }

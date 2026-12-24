@@ -134,8 +134,12 @@ pub struct Fake {
     fetches: Mutex<Reply>,
     stories: Mutex<Reply>,
     github: Mutex<Reply>,
+    /// How long a look takes.
+    look: Mutex<Duration>,
     /// Told instead of what the demo has.
     github_news: Mutex<Option<GitHubFetched>>,
+    /// The last question about all that GitHub has.
+    github_ask: Mutex<GitHubAsk>,
     agents: Mutex<Reply>,
     creations: Mutex<Reply>,
     searches: Mutex<Reply>,
@@ -191,7 +195,9 @@ impl Fake {
             fetches: Mutex::default(),
             stories: Mutex::default(),
             github: Mutex::default(),
+            look: Mutex::default(),
             github_news: Mutex::default(),
+            github_ask: Mutex::default(),
             agents: Mutex::default(),
             creations: Mutex::default(),
             searches: Mutex::default(),
@@ -323,8 +329,16 @@ impl Fake {
         *self.github.lock().expect("lock") = reply;
     }
 
+    pub fn look_takes(&self, takes: Duration) {
+        *self.look.lock().expect("lock") = takes;
+    }
+
     pub fn tell_github(&self, news: GitHubFetched) {
         *self.github_news.lock().expect("lock") = Some(news);
+    }
+
+    pub fn github_asked(&self) -> GitHubAsk {
+        self.github_ask.lock().expect("lock").clone()
     }
 
     pub fn on_agents(&self, reply: Reply) {
@@ -803,6 +817,7 @@ impl Jira for Fake {
 #[async_trait]
 impl GitHub for Fake {
     async fn fetch(&self, ask: &GitHubAsk) -> Result<GitHubFetched, PortError> {
+        self.github_ask.lock().expect("lock").clone_from(ask);
         let news = self.github_news.lock().expect("lock").clone();
         let fetched = match news {
             Some(news) => news,
@@ -812,6 +827,8 @@ impl GitHub for Fake {
     }
 
     async fn look(&self, at: &Subject) -> Result<Content, PortError> {
+        let takes = *self.look.lock().expect("lock");
+        sleep(takes).await;
         self.world.github.look(at).await
     }
 }

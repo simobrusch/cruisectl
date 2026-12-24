@@ -53,6 +53,7 @@ impl App {
         // Some terminals report every move.
         if event.kind != MouseEventKind::Moved {
             self.forget_way_out();
+            self.made = None;
         }
         if let Some(effects) = self.on_split_mouse(event, now) {
             return effects;
@@ -263,6 +264,18 @@ impl App {
                 }
                 Vec::new()
             }
+            (Target::Input { text, limit }, Some(Dialog::Typed(typed))) => {
+                typed.point(text, *limit, column(hit, place));
+                Vec::new()
+            }
+            (Target::Input { text, limit }, Some(Dialog::Form(form))) => {
+                form.point(text, *limit, column(hit, place));
+                Vec::new()
+            }
+            (Target::Choice(id), Some(Dialog::Form(form))) => {
+                let step = form.on_choice(id, is_double);
+                self.on_form_step(step)
+            }
             (Target::Choice(id), Some(Dialog::Ideas(ideas))) => {
                 ideas.select(id);
                 Vec::new()
@@ -308,6 +321,10 @@ impl App {
             }
             Target::Unsaved(id, step) => self.on_step(id, step),
             Target::Sprint(step) => self.on_sprint_step(step),
+            Target::Item(item) => {
+                self.open_made(&item);
+                Vec::new()
+            }
             Target::Folder(folder) => self.start_shell(folder),
             Target::Row(row, link) => self.on_row(&row, link.filter(|_| is_double), is_double),
             _ => Vec::new(),

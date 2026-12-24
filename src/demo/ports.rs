@@ -17,7 +17,7 @@ use crate::domain::{
 use crate::ports::{
     Agents, Ask, DemoAgent, Fetched, Found, GitHub, GitHubAsk, GitHubData, GitHubFetched,
     GitHubHands, Jira, JiraData, Moving, NewSprint, Place, PortError, Ports, RankMove, Refusal,
-    SprintMove, SprintStart, StatusMove, Unplanned,
+    Sent, SprintMove, SprintStart, StatusMove, Unplanned,
 };
 
 /// The story that the demo never lets into the last column, to show a refusal.
@@ -219,9 +219,13 @@ impl GitHubHands for Demo {
         Err(PortError::Refused(text.into()))
     }
 
-    async fn find_out(&self, me: &str, _: &Deed, _: Timestamp) -> Result<Found, PortError> {
+    async fn find_out(&self, me: &str, _: &Deed, _: &Sent) -> Result<Found, PortError> {
         self.check_login(me)?;
         Ok(Found::NotMade(None))
+    }
+
+    async fn now(&self) -> Option<Timestamp> {
+        Some(self.now)
     }
 }
 

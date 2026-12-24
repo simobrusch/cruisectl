@@ -1,5 +1,5 @@
 {
-  "protocol": 14,
+  "protocol": 16,
   "to_engine": [
     [
       {
@@ -685,134 +685,18 @@
       {
         "Do": {
           "consent": "None",
-          "deed": {
-            "Link": {
-              "pr": {
-                "number": 12,
-                "repo": "shop/pay"
-              },
-              "story": "PAY-1"
-            }
-          },
-          "id": 1,
-          "me": "a1"
-        }
-      },
-      {
-        "Do": {
-          "consent": "Yes",
-          "deed": {
-            "ForgetLink": {
-              "pr": {
-                "number": 12,
-                "repo": "shop/pay"
-              }
-            }
-          },
-          "id": 1,
-          "me": "a1"
-        }
-      },
-      {
-        "Do": {
-          "consent": {
-            "Typed": "production"
-          },
-          "deed": {
-            "Answer": {
-              "answer": "Seen",
-              "pr": {
-                "number": 12,
-                "repo": "shop/pay"
-              },
-              "remark": "IC_1"
-            }
-          },
-          "id": 1,
-          "me": "a1"
-        }
-      },
-      {
-        "Do": {
-          "consent": "None",
-          "deed": {
-            "Comment": {
-              "body": "Thanks!",
-              "pr": {
-                "number": 12,
-                "repo": "shop/pay"
-              }
-            }
-          },
-          "id": 1,
-          "me": "a1"
-        }
-      },
-      {
-        "Do": {
-          "consent": "Yes",
-          "deed": {
-            "Reply": {
-              "body": "Done.",
-              "pr": {
-                "number": 12,
-                "repo": "shop/pay"
-              },
-              "thread": "PRRT_1"
-            }
-          },
-          "id": 1,
-          "me": "a1"
-        }
-      },
-      {
-        "Do": {
-          "consent": {
-            "Typed": "production"
-          },
-          "deed": {
-            "Resolve": {
-              "pr": {
-                "number": 12,
-                "repo": "shop/pay"
-              },
-              "resolved": true,
-              "thread": "PRRT_1"
-            }
-          },
-          "id": 1,
-          "me": "a1"
-        }
-      },
-      {
-        "Do": {
-          "consent": "None",
-          "deed": {
-            "Review": {
-              "body": "Almost there.",
-              "head": "a1b2c3",
-              "lines": [
-                {
-                  "body": "Why twice?",
-                  "from": null,
-                  "line": 3,
-                  "path": "src/card.rs",
-                  "side": "Old"
+          "errand": {
+            "deed": {
+              "Link": {
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
                 },
-                {
-                  "body": "Why twice?",
-                  "from": 1,
-                  "line": 3,
-                  "path": "src/card.rs",
-                  "side": "New"
-                }
-              ],
-              "pr": {
-                "number": 12,
-                "repo": "shop/pay"
-              },
-              "verdict": "Approve"
-            }
+                "story": "PAY-1"
+              }
+            },
+            "text": null,
+            "then": null
           },
           "id": 1,
           "me": "a1"
@@ -821,8 +705,666 @@
       {
         "Do": {
           "consent": "Yes",
-          "deed": {
-            "Review": {
+          "errand": {
+            "deed": {
+              "ForgetLink": {
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                }
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": {
+            "Typed": "production"
+          },
+          "errand": {
+            "deed": {
+              "Answer": {
+                "answer": "Seen",
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                },
+                "remark": "IC_1"
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": "None",
+          "errand": {
+            "deed": {
+              "Comment": {
+                "body": "Thanks!",
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                }
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": "Yes",
+          "errand": {
+            "deed": {
+              "Reply": {
+                "body": "Done.",
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                },
+                "thread": "PRRT_1"
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": {
+            "Typed": "production"
+          },
+          "errand": {
+            "deed": {
+              "Resolve": {
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                },
+                "resolved": true,
+                "thread": "PRRT_1"
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": "None",
+          "errand": {
+            "deed": {
+              "Review": {
+                "body": "Almost there.",
+                "head": "a1b2c3",
+                "lines": [
+                  {
+                    "body": "Why twice?",
+                    "from": null,
+                    "line": 3,
+                    "path": "src/card.rs",
+                    "side": "Old"
+                  },
+                  {
+                    "body": "Why twice?",
+                    "from": 1,
+                    "line": 3,
+                    "path": "src/card.rs",
+                    "side": "New"
+                  }
+                ],
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                },
+                "verdict": "Approve"
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": "Yes",
+          "errand": {
+            "deed": {
+              "Review": {
+                "body": "Almost there.",
+                "head": "a1b2c3",
+                "lines": [
+                  {
+                    "body": "Why twice?",
+                    "from": null,
+                    "line": 3,
+                    "path": "src/card.rs",
+                    "side": "Old"
+                  },
+                  {
+                    "body": "Why twice?",
+                    "from": 1,
+                    "line": 3,
+                    "path": "src/card.rs",
+                    "side": "New"
+                  }
+                ],
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                },
+                "verdict": "RequestChanges"
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": {
+            "Typed": "production"
+          },
+          "errand": {
+            "deed": {
+              "Review": {
+                "body": "Almost there.",
+                "head": "a1b2c3",
+                "lines": [
+                  {
+                    "body": "Why twice?",
+                    "from": null,
+                    "line": 3,
+                    "path": "src/card.rs",
+                    "side": "Old"
+                  },
+                  {
+                    "body": "Why twice?",
+                    "from": 1,
+                    "line": 3,
+                    "path": "src/card.rs",
+                    "side": "New"
+                  }
+                ],
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                },
+                "verdict": "Comment"
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": "None",
+          "errand": {
+            "deed": {
+              "Open": {
+                "base": "main",
+                "body": "## Why",
+                "branch": "feat/card",
+                "draft": true,
+                "repo": "shop/pay",
+                "title": "Add card form"
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": "Yes",
+          "errand": {
+            "deed": {
+              "AskReviewers": {
+                "head": "a1b2c3",
+                "people": [
+                  "lena"
+                ],
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                }
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": {
+            "Typed": "production"
+          },
+          "errand": {
+            "deed": {
+              "Describe": {
+                "part": "How to test it",
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                },
+                "was": "9f8e"
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": "None",
+          "errand": {
+            "deed": {
+              "Merge": {
+                "body": "Closes PAY-1",
+                "head": "a1b2c3",
+                "method": "Squash",
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                },
+                "title": "Add card form (#12)"
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": "Yes",
+          "errand": {
+            "deed": {
+              "DeleteBranch": {
+                "branch": "feat/card",
+                "head": "a1b2c3",
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                }
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": {
+            "Typed": "production"
+          },
+          "errand": {
+            "deed": {
+              "AskCopilot": {
+                "effort": "Lite",
+                "head": "a1b2c3",
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                }
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": "None",
+          "errand": {
+            "deed": {
+              "AskCopilot": {
+                "effort": "Balanced",
+                "head": "a1b2c3",
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                }
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": "Yes",
+          "errand": {
+            "deed": {
+              "AskCopilot": {
+                "effort": "Max",
+                "head": "a1b2c3",
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                }
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": {
+            "Typed": "production"
+          },
+          "errand": {
+            "deed": {
+              "SetDraft": {
+                "draft": true,
+                "head": "a1b2c3",
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                }
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": "None",
+          "errand": {
+            "deed": {
+              "SetDraft": {
+                "draft": false,
+                "head": "a1b2c3",
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                }
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": "Yes",
+          "errand": {
+            "deed": {
+              "Cancel": {
+                "attempt": 2,
+                "force": false,
+                "repo": "shop/pay",
+                "run": 7
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": {
+            "Typed": "production"
+          },
+          "errand": {
+            "deed": {
+              "Start": {
+                "branch": "main",
+                "inputs": [
+                  [
+                    "target",
+                    "staging"
+                  ]
+                ],
+                "repo": "shop/pay",
+                "workflow": 3
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": "None",
+          "errand": {
+            "deed": {
+              "Rerun": {
+                "attempt": 2,
+                "repo": "shop/pay",
+                "run": 7,
+                "what": "All"
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": "Yes",
+          "errand": {
+            "deed": {
+              "Rerun": {
+                "attempt": 2,
+                "repo": "shop/pay",
+                "run": 7,
+                "what": "Failed"
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": {
+            "Typed": "production"
+          },
+          "errand": {
+            "deed": {
+              "Rerun": {
+                "attempt": 2,
+                "repo": "shop/pay",
+                "run": 7,
+                "what": {
+                  "Job": 9
+                }
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": "None",
+          "errand": {
+            "deed": {
+              "Deploy": {
+                "approve": true,
+                "attempt": 2,
+                "comment": "Go",
+                "environments": [
+                  [
+                    5,
+                    "production"
+                  ]
+                ],
+                "head": "a1b2c3",
+                "repo": "shop/pay",
+                "run": 7
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": "Yes",
+          "errand": {
+            "deed": {
+              "Deploy": {
+                "approve": false,
+                "attempt": 2,
+                "comment": "Go",
+                "environments": [
+                  [
+                    5,
+                    "production"
+                  ]
+                ],
+                "head": "a1b2c3",
+                "repo": "shop/pay",
+                "run": 7
+              }
+            },
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": "Yes",
+          "errand": {
+            "deed": {
+              "Merge": {
+                "body": "",
+                "head": "a1b2c3",
+                "method": "Squash",
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                },
+                "title": "Add card form"
+              }
+            },
+            "text": {
+              "id": "00000000-0000-0000-0000-000000000000",
+              "instead": []
+            },
+            "then": {
+              "DeleteBranch": {
+                "branch": "feat/card",
+                "head": "a1b2c3",
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                }
+              }
+            }
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      }
+    ],
+    {
+      "Settle": {
+        "at": "1970-01-01T00:00:05Z",
+        "id": "0a1b",
+        "is_there": true
+      }
+    },
+    [
+      {
+        "Draft": {
+          "ask": 1,
+          "request": {
+            "Read": {
+              "number": 12,
+              "repo": "shop/pay"
+            }
+          }
+        }
+      },
+      {
+        "Draft": {
+          "ask": 1,
+          "request": {
+            "Keep": {
+              "at": "1970-01-01T00:00:06Z",
               "body": "Almost there.",
               "head": "a1b2c3",
               "lines": [
@@ -847,339 +1389,54 @@
               },
               "verdict": "RequestChanges"
             }
-          },
-          "id": 1,
-          "me": "a1"
+          }
         }
       },
       {
-        "Do": {
-          "consent": {
-            "Typed": "production"
-          },
-          "deed": {
-            "Review": {
-              "body": "Almost there.",
-              "head": "a1b2c3",
-              "lines": [
-                {
-                  "body": "Why twice?",
-                  "from": null,
-                  "line": 3,
-                  "path": "src/card.rs",
-                  "side": "Old"
-                },
-                {
-                  "body": "Why twice?",
-                  "from": 1,
-                  "line": 3,
-                  "path": "src/card.rs",
-                  "side": "New"
+        "Draft": {
+          "ask": 1,
+          "request": {
+            "Drop": {
+              "number": 12,
+              "repo": "shop/pay"
+            }
+          }
+        }
+      },
+      {
+        "Draft": {
+          "ask": 1,
+          "request": {
+            "KeepText": {
+              "deed": {
+                "Comment": {
+                  "body": "Thanks!",
+                  "pr": {
+                    "number": 12,
+                    "repo": "shop/pay"
+                  }
                 }
-              ],
-              "pr": {
-                "number": 12,
-                "repo": "shop/pay"
               },
-              "verdict": "Comment"
-            }
-          },
-          "id": 1,
-          "me": "a1"
-        }
-      },
-      {
-        "Do": {
-          "consent": "None",
-          "deed": {
-            "Open": {
-              "base": "main",
-              "body": "## Why",
-              "branch": "feat/card",
-              "draft": true,
-              "repo": "shop/pay",
-              "title": "Add card form"
-            }
-          },
-          "id": 1,
-          "me": "a1"
-        }
-      },
-      {
-        "Do": {
-          "consent": "Yes",
-          "deed": {
-            "AskReviewers": {
-              "head": "a1b2c3",
-              "people": [
-                "lena"
-              ],
-              "pr": {
-                "number": 12,
-                "repo": "shop/pay"
-              }
-            }
-          },
-          "id": 1,
-          "me": "a1"
-        }
-      },
-      {
-        "Do": {
-          "consent": {
-            "Typed": "production"
-          },
-          "deed": {
-            "Describe": {
-              "part": "How to test it",
-              "pr": {
-                "number": 12,
-                "repo": "shop/pay"
-              },
-              "was": "9f8e"
-            }
-          },
-          "id": 1,
-          "me": "a1"
-        }
-      },
-      {
-        "Do": {
-          "consent": "None",
-          "deed": {
-            "Merge": {
-              "body": "Closes PAY-1",
-              "head": "a1b2c3",
-              "method": "Squash",
-              "pr": {
-                "number": 12,
-                "repo": "shop/pay"
-              },
-              "title": "Add card form (#12)"
-            }
-          },
-          "id": 1,
-          "me": "a1"
-        }
-      },
-      {
-        "Do": {
-          "consent": "Yes",
-          "deed": {
-            "AskCopilot": {
-              "effort": "Lite",
-              "head": "a1b2c3",
-              "pr": {
-                "number": 12,
-                "repo": "shop/pay"
-              }
-            }
-          },
-          "id": 1,
-          "me": "a1"
-        }
-      },
-      {
-        "Do": {
-          "consent": {
-            "Typed": "production"
-          },
-          "deed": {
-            "AskCopilot": {
-              "effort": "Balanced",
-              "head": "a1b2c3",
-              "pr": {
-                "number": 12,
-                "repo": "shop/pay"
-              }
-            }
-          },
-          "id": 1,
-          "me": "a1"
-        }
-      },
-      {
-        "Do": {
-          "consent": "None",
-          "deed": {
-            "AskCopilot": {
-              "effort": "Max",
-              "head": "a1b2c3",
-              "pr": {
-                "number": 12,
-                "repo": "shop/pay"
-              }
-            }
-          },
-          "id": 1,
-          "me": "a1"
-        }
-      },
-      {
-        "Do": {
-          "consent": "Yes",
-          "deed": {
-            "SetDraft": {
-              "draft": true,
-              "head": "a1b2c3",
-              "pr": {
-                "number": 12,
-                "repo": "shop/pay"
-              }
-            }
-          },
-          "id": 1,
-          "me": "a1"
-        }
-      },
-      {
-        "Do": {
-          "consent": {
-            "Typed": "production"
-          },
-          "deed": {
-            "SetDraft": {
-              "draft": false,
-              "head": "a1b2c3",
-              "pr": {
-                "number": 12,
-                "repo": "shop/pay"
-              }
-            }
-          },
-          "id": 1,
-          "me": "a1"
-        }
-      },
-      {
-        "Do": {
-          "consent": "None",
-          "deed": {
-            "Cancel": {
-              "attempt": 2,
-              "repo": "shop/pay",
-              "run": 7
-            }
-          },
-          "id": 1,
-          "me": "a1"
-        }
-      },
-      {
-        "Do": {
-          "consent": "Yes",
-          "deed": {
-            "Start": {
-              "branch": "main",
-              "inputs": [
-                [
-                  "target",
-                  "staging"
+              "me": "101",
+              "text": {
+                "id": "00000000-0000-0000-0000-000000000000",
+                "instead": [
+                  "00000000-0000-0000-0000-000000000000"
                 ]
-              ],
-              "repo": "shop/pay",
-              "workflow": 3
-            }
-          },
-          "id": 1,
-          "me": "a1"
-        }
-      },
-      {
-        "Do": {
-          "consent": {
-            "Typed": "production"
-          },
-          "deed": {
-            "Rerun": {
-              "attempt": 2,
-              "repo": "shop/pay",
-              "run": 7,
-              "what": "All"
-            }
-          },
-          "id": 1,
-          "me": "a1"
-        }
-      },
-      {
-        "Do": {
-          "consent": "None",
-          "deed": {
-            "Rerun": {
-              "attempt": 2,
-              "repo": "shop/pay",
-              "run": 7,
-              "what": "Failed"
-            }
-          },
-          "id": 1,
-          "me": "a1"
-        }
-      },
-      {
-        "Do": {
-          "consent": "Yes",
-          "deed": {
-            "Rerun": {
-              "attempt": 2,
-              "repo": "shop/pay",
-              "run": 7,
-              "what": {
-                "Job": 9
               }
             }
-          },
-          "id": 1,
-          "me": "a1"
+          }
         }
       },
       {
-        "Do": {
-          "consent": {
-            "Typed": "production"
-          },
-          "deed": {
-            "Deploy": {
-              "approve": true,
-              "attempt": 2,
-              "comment": "Go",
-              "environments": [
-                [
-                  5,
-                  "production"
-                ]
-              ],
-              "head": "a1b2c3",
-              "repo": "shop/pay",
-              "run": 7
+        "Draft": {
+          "ask": 1,
+          "request": {
+            "DropText": {
+              "id": "00000000-0000-0000-0000-000000000000",
+              "instead": []
             }
-          },
-          "id": 1,
-          "me": "a1"
-        }
-      },
-      {
-        "Do": {
-          "consent": "None",
-          "deed": {
-            "Deploy": {
-              "approve": false,
-              "attempt": 2,
-              "comment": "Go",
-              "environments": [
-                [
-                  5,
-                  "production"
-                ]
-              ],
-              "head": "a1b2c3",
-              "repo": "shop/pay",
-              "run": 7
-            }
-          },
-          "id": 1,
-          "me": "a1"
+          }
         }
       }
     ],
@@ -1342,6 +1599,14 @@
           "site": "example.atlassian.net"
         },
         "board": "Columns",
+        "cancelled": [
+          {
+            "at": "1970-01-01T00:00:05Z",
+            "attempt": 2,
+            "repo": "shop/pay",
+            "run": 7
+          }
+        ],
         "columns": [
           {
             "name": "To Do",
@@ -1376,11 +1641,29 @@
             "right": "Sprints"
           }
         ],
+        "doubts": [
+          {
+            "at": "1970-01-01T00:00:05Z",
+            "id": "0a1b",
+            "is_taken": false,
+            "since": "1970-01-01T00:00:06Z",
+            "target": "shop/pay#12",
+            "what": "GitHub: comment"
+          }
+        ],
         "elsewhere": 1,
+        "ended": [
+          {
+            "id": "0a1b",
+            "is_made": true,
+            "since": "1970-01-01T00:00:05Z"
+          }
+        ],
         "github_me": {
           "id": "a1",
           "name": "Alex"
         },
+        "is_cut": true,
         "log": [
           {
             "actor": "Me",
@@ -3441,42 +3724,63 @@
           {
             "default_branch": "main",
             "id": "shop/pay",
+            "quick_environments": [
+              "staging"
+            ],
             "right": "Unknown",
             "synced_at": "1970-01-01T00:00:05Z"
           },
           {
             "default_branch": "main",
             "id": "shop/pay",
+            "quick_environments": [
+              "staging"
+            ],
             "right": "Read",
             "synced_at": "1970-01-01T00:00:05Z"
           },
           {
             "default_branch": "main",
             "id": "shop/pay",
+            "quick_environments": [
+              "staging"
+            ],
             "right": "Triage",
             "synced_at": "1970-01-01T00:00:05Z"
           },
           {
             "default_branch": "main",
             "id": "shop/pay",
+            "quick_environments": [
+              "staging"
+            ],
             "right": "Write",
             "synced_at": "1970-01-01T00:00:05Z"
           },
           {
             "default_branch": "main",
             "id": "shop/pay",
+            "quick_environments": [
+              "staging"
+            ],
             "right": "Maintain",
             "synced_at": "1970-01-01T00:00:05Z"
           },
           {
             "default_branch": "main",
             "id": "shop/pay",
+            "quick_environments": [
+              "staging"
+            ],
             "right": "Admin",
             "synced_at": "1970-01-01T00:00:05Z"
           },
           {
             "default_branch": null,
             "id": "shop/pay",
+            "quick_environments": [
+              "staging"
+            ],
             "right": "Unknown",
             "synced_at": null
           }
@@ -4154,6 +4458,22 @@
           }
         ],
         "synced_at": "1970-01-01T00:00:07Z",
+        "texts": [
+          {
+            "at": "1970-01-01T00:00:05Z",
+            "deed": {
+              "Comment": {
+                "body": "Thanks!",
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                }
+              }
+            },
+            "id": "00000000-0000-0000-0000-000000000000",
+            "me": "a1"
+          }
+        ],
         "under_way": [
           {
             "Pr": {
@@ -4370,6 +4690,29 @@
         "Outcome": {
           "id": 1,
           "outcome": {
+            "Made": {
+              "is_whole": true,
+              "item": null,
+              "text": "Merged."
+            }
+          }
+        }
+      },
+      {
+        "Outcome": {
+          "id": 1,
+          "outcome": {
+            "Taken": {
+              "since": "1970-01-01T00:00:05Z",
+              "text": "GitHub took this."
+            }
+          }
+        }
+      },
+      {
+        "Outcome": {
+          "id": 1,
+          "outcome": {
             "Busy": "Try again."
           }
         }
@@ -4379,6 +4722,60 @@
           "id": 1,
           "outcome": {
             "Failed": "No."
+          }
+        }
+      },
+      {
+        "Outcome": {
+          "id": 1,
+          "outcome": {
+            "Made": {
+              "is_whole": false,
+              "item": {
+                "Pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                }
+              },
+              "text": "Done."
+            }
+          }
+        }
+      },
+      {
+        "Outcome": {
+          "id": 1,
+          "outcome": {
+            "Made": {
+              "is_whole": false,
+              "item": {
+                "Run": {
+                  "id": 7,
+                  "repo": "shop/pay"
+                }
+              },
+              "text": "Done."
+            }
+          }
+        }
+      },
+      {
+        "Outcome": {
+          "id": 1,
+          "outcome": {
+            "Made": {
+              "is_whole": false,
+              "item": {
+                "Comment": {
+                  "id": "IC_1",
+                  "pr": {
+                    "number": 12,
+                    "repo": "shop/pay"
+                  }
+                }
+              },
+              "text": "Done."
+            }
           }
         }
       }
@@ -5520,6 +5917,57 @@
               "repo": "shop/pay"
             }
           }
+        }
+      }
+    ],
+    [
+      {
+        "Draft": {
+          "answer": {
+            "Ok": {
+              "at": "1970-01-01T00:00:06Z",
+              "body": "Almost there.",
+              "head": "a1b2c3",
+              "lines": [
+                {
+                  "body": "Why twice?",
+                  "from": null,
+                  "line": 3,
+                  "path": "src/card.rs",
+                  "side": "Old"
+                },
+                {
+                  "body": "Why twice?",
+                  "from": 1,
+                  "line": 3,
+                  "path": "src/card.rs",
+                  "side": "New"
+                }
+              ],
+              "pr": {
+                "number": 12,
+                "repo": "shop/pay"
+              },
+              "verdict": "RequestChanges"
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Draft": {
+          "answer": {
+            "Ok": null
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Draft": {
+          "answer": {
+            "Err": "The disk is full."
+          },
+          "ask": 1
         }
       }
     ],

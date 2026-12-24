@@ -7,6 +7,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Wrap};
 
+use super::dialogs::Dialog;
 use super::pane_frame::HELD;
 use super::{App, Engine, Note, header};
 use crate::domain::{ItemRef, work_list};
@@ -105,7 +106,10 @@ impl App {
             let waiting = behind.filter(|dialog| !dialog.is_sprint_form()).count();
             // Only its own keys work, so nothing else can be clicked either.
             self.hits.add(window, Target::Nothing);
-            dialog.draw(frame, body, self.theme, now, waiting, &self.hits);
+            match (dialog, view.as_ref()) {
+                (Dialog::Form(form), Some(view)) => form.draw(frame, body, view),
+                _ => dialog.draw(frame, body, self.theme, now, waiting, &self.hits),
+            }
         }
         self.remember_frame();
     }
@@ -241,7 +245,7 @@ impl App {
         }
         if let Some(note) = self.note {
             let (style, offer) = match note {
-                Note::HowToQuit => (Style::new(), Some(Target::Typed(QUIT))),
+                Note::HowToQuit | Note::QuitAgain => (Style::new(), Some(Target::Typed(QUIT))),
                 Note::NoEngine => (self.theme.danger(), self.offer_restart()),
             };
             let message = Message::new(self.note_text(note), style);
