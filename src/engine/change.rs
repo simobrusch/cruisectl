@@ -40,6 +40,9 @@ pub struct Change {
     pub refused: Vec<ports::Refusal>,
     /// Whether an undo is half done and goes on once Jira's lists agree.
     pub waits_for_lists: bool,
+    /// Why Jira did not take the last try, until the next one is sent. If there
+    /// is none, the user has to hear this.
+    pub turned_down: Option<Failure>,
     /// Where the first of `steps` stands.
     pub progress: Progress,
     /// The way back; `None` for an undo, which is not undoable.
@@ -285,6 +288,7 @@ impl State {
             expected: Vec::new(),
             refused: Vec::new(),
             waits_for_lists: false,
+            turned_down: None,
             undoes: None,
         })
     }
