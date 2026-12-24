@@ -164,7 +164,8 @@ async fn what_can_not_be_ended_is_named() {
 async fn nothing_of_a_shell_is_ever_frozen() {
     static SENT: Mutex<Vec<Signal>> = Mutex::new(Vec::new());
     let shell = Shell::new();
-    let script = "trap '' HUP; echo ready; while :; do sleep 0.01; done";
+    // The shell itself is ended in another way, which isn't recorded here.
+    let script = "trap '' HUP; (while :; do sleep 0.01; done) & echo ready; wait";
     let running = start_sending(shell.launch(script), None, |one, signal| {
         SENT.lock().expect("a list").push(signal);
         one.send(signal);
