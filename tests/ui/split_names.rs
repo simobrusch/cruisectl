@@ -184,3 +184,54 @@ fn a_waiting_session_is_marked_before_its_title() {
     let (mark, title) = (text.find("NEEDS YOU"), text.find("\"calm\""));
     assert!(mark.is_some() && mark < title, "{text}");
 }
+
+fn with_folders(folders: &[&str]) -> Snapshot {
+    let mut data = same_names(folders.len());
+    for (shell, folder) in data.shells.iter_mut().zip(folders) {
+        shell.folder = PathBuf::from(format!("/work/{folder}"));
+    }
+    data
+}
+
+fn show_folders(split: &mut Split, folders: &[&str]) {
+    let snapshot = ToUi::Snapshot(Box::new(with_folders(folders)));
+    split.ui.app.on_message(snapshot);
+    split.tick();
+}
+
+/// The names that the questions use, one shell after the other.
+fn names_in_list(split: &mut Split, count: usize) -> Vec<String> {
+    let mut names = Vec::new();
+    for index in 0..count {
+        split.keys("x");
+        let text = split.ui.text();
+        let name = text
+            .split_once("Stop ")
+            .and_then(|(_, x)| x.split_once('?'));
+        names.push(name.expect("a question").0.to_string());
+        split.keys("n");
+        if index + 1 < count {
+            split.keys("j");
+        }
+    }
+    names
+}
+
+#[test]
+fn a_folder_with_a_number_in_its_name_is_not_taken_for_another() {
+    let mut ui = Ui::showing(with_folders(&["a/api", "b/api", "api 1"]));
+    ui.size = LARGE;
+    let mut split = Split::of(ui);
+    let names = names_in_list(&mut split, 3);
+    let expected = ["shell in api 2", "shell in api 3", "shell in api 1"];
+    assert_eq!(names, expected);
+
+    // If it comes later, the others keep their names.
+    let mut ui = Ui::showing(with_folders(&["a/api", "b/api"]));
+    ui.size = LARGE;
+    let mut split = Split::of(ui);
+    show_folders(&mut split, &["a/api", "b/api", "api 1"]);
+    let names = names_in_list(&mut split, 3);
+    let expected = ["shell in api 1", "shell in api 2", "shell in api 1 1"];
+    assert_eq!(names, expected);
+}
