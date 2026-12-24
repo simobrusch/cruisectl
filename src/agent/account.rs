@@ -12,6 +12,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::home::{ACCOUNT, Folders, HomeError, LOGIN};
+use super::leak;
 use super::plain::{self, is_file_with_text};
 
 #[derive(PartialEq, Eq)]
@@ -50,6 +51,10 @@ pub(super) fn check(folders: &Folders) -> Result<(), HomeError> {
     let now = account(&folders.login.join(ACCOUNT));
     let known = account(&folders.account).filter(|known| Some(known) == now.as_ref());
     let known = known.ok_or(HomeError::OtherAccount)?;
+    // Only an agent puts that much there.
+    if leak::is_too_large(folders) {
+        return Err(HomeError::OtherAccount);
+    }
     let login = plain::read(&login).ok();
     let login = login.and_then(|file| serde_json::from_slice::<Value>(&file).ok());
     let named = login.and_then(|login| text(&login["organizationUuid"]));

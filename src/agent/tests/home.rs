@@ -198,11 +198,12 @@ async fn the_login_command_works_and_meets_nothing_of_an_agent() {
         panic!("there is no login");
     };
 
-    stage.play_only(
+    let new = a_login("a new login");
+    stage.play_only(&format!(
         "[ \"$1 $2\" = 'auth login' ] || exit 1; pwd; ls -A; cd \"$CLAUDE_CONFIG_DIR\"
-         echo '{\"oauthAccount\":{\"accountUuid\":\"pat\"}}' >.claude.json
-         echo '{\"accessToken\":\"a new login\"}' >.credentials.json",
-    );
+         echo '{{\"oauthAccount\":{{\"accountUuid\":\"pat\"}}}}' >.claude.json
+         echo '{new}' >.credentials.json"
+    ));
     let mut shell = Command::new("/bin/sh");
     let shell = shell.args(["-c", &command]).current_dir(&stage.fake.folder);
     let shell = shell.env_clear().env("PATH", &stage.runner.env[1].1);
@@ -216,7 +217,7 @@ async fn the_login_command_works_and_meets_nothing_of_an_agent() {
     assert!(is_done(&stage.run(job()).await));
     assert_eq!(
         stage.note("seen"),
-        "{\"accessToken\":\"a new login\"}\n{\"oauthAccount\":{\"accountUuid\":\"pat\"}}\n"
+        format!("{new}\n{{\"oauthAccount\":{{\"accountUuid\":\"pat\"}}}}\n")
     );
     // There is only one copy of a login.
     assert_eq!(find(&stage.data, ".credentials.json"), [stage.login()]);

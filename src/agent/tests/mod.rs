@@ -112,9 +112,14 @@ impl Stage {
     }
 }
 
-/// The file of a login with this value.
-fn a_login(value: &str) -> String {
-    format!(r#"{{"accessToken":"{value}"}}"#)
+/// The file of a login with this name in its value.
+fn a_login(name: &str) -> String {
+    format!(r#"{{"accessToken":"{}"}}"#, a_token(name))
+}
+
+/// It looks like a real one: long and in one piece.
+fn a_token(name: &str) -> String {
+    format!("made-up-token-called-{}", name.replace(' ', "-"))
 }
 
 /// Prints the lines of a run that worked.

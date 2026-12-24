@@ -22,19 +22,55 @@ pub const SIZE: Size = Size {
 /// Must never be seen by an agent.
 pub const SECRET: &str = "made-up-secret";
 
-/// Whether the sandbox works, so that a test can run. In CI it has to.
+/// Whether the sandbox works, so that a test can run. In CI it has to. Everywhere,
+/// it has to if `bwrap` alone works: otherwise a mistake of ours would look like a
+/// computer without it, and all these tests would pass.
 pub fn has_sandbox() -> bool {
-    match sandbox_works() {
-        Ok(()) => true,
-        Err(reason) => {
-            assert!(
-                std::env::var_os("CI").is_none(),
-                "CI has to test the sandbox, but: {reason}"
-            );
-            eprintln!("SKIPPED, because the sandbox doesn't work here: {reason}");
-            false
-        }
+    let Err(reason) = sandbox_works() else {
+        return true;
+    };
+    let is_ci = std::env::var_os("CI").is_some();
+    assert!(!is_ci, "CI has to test the sandbox, but: {reason}");
+    assert!(
+        !plain_sandbox_works(),
+        "bwrap works, but not as we use it: {reason}"
+    );
+    eprintln!("SKIPPED, because the sandbox doesn't work here: {reason}");
+    false
+}
+
+/// Without anything of ours. Older versions don't know the option that needs 0.8.
+fn plain_sandbox_works() -> bool {
+    let mut bwrap = Command::new("bwrap");
+    bwrap.args(["--unshare-user", "--unshare-pid", "--disable-userns"]);
+    bwrap.args([
+        "--ro-bind",
+        "/",
+        "/",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "true",
+    ]);
+    bwrap.output().is_ok_and(|output| output.status.success())
+}
+
+/// Whether the systemd of the user limits the memory, `ours` with all that we ask
+/// it for. If it does so alone, ours has to work as well.
+pub fn has_memory_limit(ours: bool) -> bool {
+    if !ours {
+        let mut systemd = Command::new("systemd-run");
+        systemd.args(["--user", "--scope", "--quiet", "--collect"]);
+        systemd.args(["-p", "MemoryMax=67108864", "/bin/sh", "-c"]);
+        systemd
+            .arg("IFS=: read -r _ _ path </proc/self/cgroup; cat /sys/fs/cgroup$path/memory.max");
+        let output = systemd.output();
+        let alone = output.is_ok_and(|output| output.stdout == b"67108864\n");
+        assert!(!alone, "systemd limits the memory, but not as we ask it to");
+        eprintln!("SKIPPED, because systemd limits no memory here");
     }
+    ours
 }
 
 /// A folder outside of `/tmp`. A sandbox has a `/tmp` of its own, which would

@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use tokio::time::{sleep, timeout};
 
 use super::super::*;
-use super::fake::{Fake, PATIENCE, Shell, has_sandbox, script, wait_until, with_variable};
+use super::fake::{
+    Fake, PATIENCE, Shell, has_memory_limit, has_sandbox, script, wait_until, with_variable,
+};
 
 fn begin(fake: &Fake, script: &str, input: Vec<u8>) -> Piped {
     start_piped(fake.launch(script, fake.agent()), input).expect("should start")
@@ -269,8 +271,7 @@ async fn the_memory_is_limited_where_that_works() {
     let text = until(&piped, "over").await;
     assert!(text.starts_with("whole\n"));
     assert!(!text.contains("XDG_RUNTIME_DIR") && !text.contains("DBUS_"));
-    if !piped.has_memory_limit() {
-        eprintln!("SKIPPED, because systemd limits no memory here");
-    }
+    // Says so if there is none.
+    has_memory_limit(piped.has_memory_limit());
     assert_eq!(piped.stop().await, Stopped::Gone);
 }

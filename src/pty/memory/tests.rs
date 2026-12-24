@@ -4,7 +4,7 @@ use std::process::Command;
 use uuid::Uuid;
 
 use super::*;
-use crate::pty::tests::fake::{script, temp_dir};
+use crate::pty::tests::fake::{has_memory_limit, script, temp_dir};
 
 const MB: u64 = 1024 * 1024;
 const MOST: Most = Most {
@@ -24,12 +24,13 @@ impl Real {
         let get = |name: &str| Some((name.to_string(), std::env::var(name).ok()?));
         let bus: Vec<_> = BUS.into_iter().filter_map(get).collect();
         let name = format!("cruisectltest{}", Uuid::new_v4().simple());
-        let real = Self(Systemd::find(&bus, &name)?);
-        if find_with(&real.0, MOST, soon()).is_some() {
-            return Some(real);
-        }
-        eprintln!("SKIPPED, because systemd limits no memory here");
-        None
+        let Some(systemd) = Systemd::find(&bus, &name) else {
+            has_memory_limit(false);
+            return None;
+        };
+        let real = Self(systemd);
+        let works = find_with(&real.0, MOST, soon()).is_some();
+        has_memory_limit(works).then_some(real)
     }
 
     fn command(&self, script: &str) -> Command {

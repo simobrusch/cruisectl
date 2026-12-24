@@ -9,16 +9,22 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use uuid::Uuid;
 
 use super::home::{Folders, LOGIN};
 use super::plain;
 use crate::ai::Program;
 
-/// Names of plans and rights are shorter, in bytes.
-const SHORTEST: usize = 32;
-/// The same if its name says that it is confidential.
-const SHORTEST_NAMED: usize = 8;
+/// The parts of the names under which a login keeps what is confidential.
+const NAMES: [&str; 3] = ["token", "key", "secret"];
+/// No real value is shorter, in bytes, or has fewer different characters. An agent
+/// could put a word or a line of dashes there, and then every harmless text would
+/// seem to hold the login.
+const SHORTEST: usize = 20;
+const FEWEST_KINDS: usize = 8;
+/// A real login has far less, in bytes and in values. Each value is searched for
+/// alone, so many of them would hold up the search.
+const MOST_TEXT: usize = 64 * 1024;
+const MOST_VALUES: usize = 20;
 /// How much of a file is read at once, in bytes.
 const PIECE: usize = 1024 * 1024;
 
@@ -107,11 +113,21 @@ pub(super) fn waiting(data_dir: &Path, program: Program) -> io::Result<Values> {
     }
 }
 
+/// Whether far too much is in the login in use.
+pub(super) fn is_too_large(folders: &Folders) -> bool {
+    read(&folders.login).is_err_and(|error| error.kind() == ErrorKind::FileTooLarge)
+}
+
 fn read(folder: &Path) -> io::Result<Values> {
-    let mut all = HashSet::new();
     let login = plain::read(&folder.join(LOGIN))?;
-    collect(&serde_json::from_slice(&login)?, "", &mut all);
-    Ok(Values(all))
+    let mut all = HashSet::new();
+    if login.len() <= MOST_TEXT {
+        collect(&serde_json::from_slice(&login)?, "", &mut all);
+        if all.len() <= MOST_VALUES {
+            return Ok(Values(all));
+        }
+    }
+    Err(ErrorKind::FileTooLarge.into())
 }
 
 fn collect(value: &Value, name: &str, all: &mut HashSet<Vec<u8>>) {
@@ -128,13 +144,24 @@ fn collect(value: &Value, name: &str, all: &mut HashSet<Vec<u8>>) {
     }
 }
 
-/// New versions of the program can add others, so not only known names count.
 fn is_confidential(name: &str, text: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    let is_named = ["token", "key", "secret"]
-        .iter()
-        .any(|part| name.contains(part));
-    // The number of an account is no secret, and neither is the name of a right.
-    let is_other = Uuid::parse_str(text).is_ok() || text.contains([':', ' ']);
-    text.len() >= SHORTEST_NAMED && is_named || text.len() >= SHORTEST && !is_other
+    let is_named = NAMES.iter().any(|part| name.contains(part));
+    let kinds: HashSet<_> = text.chars().collect();
+    let is_real = text.len() >= SHORTEST && kinds.len() >= FEWEST_KINDS;
+    is_named && is_real && !text.contains(char::is_whitespace)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_never_show_up_in_a_log() {
+        let value = "made-up-value-0123456789";
+        let values = Values(HashSet::from([value.as_bytes().to_vec()]));
+        for shown in [format!("{values:?}"), format!("{values:#?}")] {
+            assert_eq!(shown, "Values(..)");
+        }
+    }
 }

@@ -286,7 +286,68 @@ async fn an_agent_can_not_hide_the_login_that_it_had() {
         found.expect("can be read")
     };
     assert!(holds(&stage.note("result")));
-    assert!(holds("something else") && !holds("nothing"));
+    assert!(holds(&a_token("something else")) && !holds("nothing"));
+}
+
+/// What it puts there could be in any harmless text, and then nothing would ever be
+/// shown again.
+#[tokio::test]
+async fn a_planted_login_does_not_stop_all_work() {
+    if !has_sandbox() {
+        return;
+    }
+    let stage = Stage::playing("");
+    assert!(is_done(&stage.run(job()).await));
+    let code = "fn a() {\n        1 // ------------------------------\n}";
+    let holds = |text: &str| stage.runner.holds_login(Program::Claude, &[text], &[]);
+    for value in [
+        "        ",
+        "        1 // ----------",
+        &"-".repeat(30),
+        "        1",
+    ] {
+        stage.play(&format!(
+            "printf '%s' '{{\"accessToken\":\"{value}\",\"note\":\"fn a() {{\"}}' \
+             >\"$CLAUDE_CONFIG_DIR/.credentials.json\""
+        ));
+        let sign_in = stage.data.join("agent-homes/claude/sign-in");
+        write(&sign_in.join(".claude.json"), ACCOUNT);
+        write(&sign_in.join(".credentials.json"), &a_login("a new login"));
+        assert!(is_done(&stage.run(job()).await), "{value}");
+        // Nobody knows what the login is now, which counts as a yes.
+        assert!(holds(code).is_err(), "{value}");
+        assert!(asks_for_login(&stage, &stage.run(job()).await), "{value}");
+
+        write(&sign_in.join(".claude.json"), ACCOUNT);
+        write(&sign_in.join(".credentials.json"), &a_login("a new login"));
+        stage.play("");
+        assert!(is_done(&stage.run(job()).await), "{value}");
+        assert!(!holds(code).expect("can be read"), "{value}");
+    }
+    // The first one was real.
+    assert!(holds(&a_token("the first login")).expect("can be read"));
+}
+
+/// Each value is searched for alone, so many of them would take hours.
+#[tokio::test]
+async fn a_login_that_holds_too_much_is_never_used() {
+    let many: Vec<_> = (0..21).map(|number| a_token(&number.to_string())).collect();
+    let many = format!(r#"{{"tokens":["{}"]}}"#, many.join(r#"",""#));
+    let large = format!(
+        r#"{{"note":"{}",{}"#,
+        " ".repeat(65 * 1024),
+        &a_login("x")[1..]
+    );
+    for login in [many, large] {
+        let stage = Stage::playing("");
+        write(&stage.login(), &login);
+        let holds = stage.runner.holds_login(Program::Claude, &["x"], &[]);
+        assert!(holds.is_err());
+        let end = stage.run(job()).await;
+        assert!(asks_for_login(&stage, &end));
+        assert!(end.words.contains("isn't surely the one"), "{}", end.words);
+        assert!(!stage.login().exists());
+    }
 }
 
 /// Then nobody could find it in a result.
