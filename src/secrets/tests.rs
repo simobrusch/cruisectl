@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, mpsc};
 
 use super::*;
@@ -145,15 +146,20 @@ fn redact_ignores_empty_secrets() {
 #[derive(Default)]
 pub(crate) struct MemoryStore {
     tokens: Mutex<HashMap<&'static str, String>>,
-    broken: bool,
+    broken: AtomicBool,
 }
 
 impl MemoryStore {
     pub(crate) fn broken() -> Self {
         Self {
-            broken: true,
+            broken: true.into(),
             ..Self::default()
         }
+    }
+
+    /// From now on, it can't be reached.
+    pub(crate) fn break_down(&self) {
+        self.broken.store(true, Ordering::Relaxed);
     }
 
     fn tokens(&self) -> std::sync::MutexGuard<'_, HashMap<&'static str, String>> {
@@ -161,7 +167,7 @@ impl MemoryStore {
     }
 
     fn check(&self) -> Result<(), SecretError> {
-        if self.broken {
+        if self.broken.load(Ordering::Relaxed) {
             return Err(SecretError::Unreachable);
         }
         Ok(())

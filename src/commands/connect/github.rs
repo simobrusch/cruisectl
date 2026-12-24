@@ -151,6 +151,7 @@ fn log_in(
         from,
         own,
         hidden: Hidden::default(),
+        old: None,
     };
     runtime.block_on((context.github)(wanted))
 }

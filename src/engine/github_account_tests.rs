@@ -74,13 +74,12 @@ impl World {
         fs::write(self.settings(), text).expect("write");
     }
 
-    /// From now on, `gh` has the token that is in this file.
+    /// From now on, `gh` has this token. The answer is the script in its place.
     fn with_gh(&mut self, token: &str) -> PathBuf {
-        let file = self.folder.path().join("token of gh");
-        fs::write(&file, token).expect("write");
-        let script = format!("cat '{}'", file.display());
-        self.gh = Gh::of(["/bin/sh", "-c", &script].map(Into::into).into());
-        file
+        let script = self.folder.path().join("gh");
+        fs::write(&script, format!("echo {token}")).expect("write");
+        self.gh = Gh::of(vec!["/bin/sh".into(), script.clone().into()]);
+        script
     }
 
     /// What was sent to these paths.
@@ -416,7 +415,7 @@ async fn a_deed_does_not_wait_for_a_login() {
 #[tokio::test]
 async fn the_log_knows_every_token_of_gh() {
     let mut world = World::new();
-    let file = world.with_gh("gho_made-up-old");
+    let script = world.with_gh("gho_made-up-old");
     let let_in = |token: &'static str| {
         world.fake.edit(|data| data.let_in(token, 101, "alex"));
     };
@@ -428,7 +427,7 @@ async fn the_log_knows_every_token_of_gh() {
     // GitHub refuses the old one, and gh has renewed it.
     world.fake.edit(|data| data.expire("gho_made-up-old"));
     let_in("gho_made-up-new");
-    fs::write(file, "gho_made-up-new").expect("write");
+    fs::write(script, "echo gho_made-up-new").expect("write");
     repos(&account).await.expect("data");
 
     assert_eq!(world.hidden.redact("gho_made-up-new"), "***");
@@ -482,6 +481,120 @@ async fn a_sync_by_hand_notices_other_scopes() {
         assert_eq!(problems(&account, &whole()).await, [""; 0]);
         assert_eq!(world.asks_for_teams(), new == teams);
         assert_eq!(world.logins(), 2);
+    }
+}
+
+const NOBODY: &str = "echo 'no oauth token found for github.com' >&2; exit 1";
+
+/// A login that GitHub could do more for, so a sync by hand looks for a new one.
+async fn limited(world: &World) -> GitHubAccount {
+    world
+        .fake
+        .edit(|data| *data = std::mem::take(data).scopes("repo"));
+    let account = world.account();
+    repos(&account).await.expect("data");
+    account
+}
+
+/// The user would lose GitHub, although nothing is wrong with the login.
+#[tokio::test]
+async fn a_login_stays_if_nobody_can_say_whether_it_changed() {
+    let oops = || Reply::says(500, "Oops");
+    for what in [
+        "gh fails",
+        "locked keyring",
+        "gh, no answer",
+        "own, no answer",
+    ] {
+        let mut world = World::new();
+        let script = what.starts_with("gh").then(|| world.with_gh(TOKEN));
+        let account = limited(&world).await;
+        match (what, &script) {
+            ("gh fails", Some(script)) => fs::write(script, "exit 1").expect("write"),
+            ("locked keyring", _) => world.store.break_down(),
+            _ => world.fake.on("GET", API, "/user", oops()),
+        }
+
+        account.try_login_again();
+
+        let made = account.make(ALEX, &deeds()[0]).await;
+        let made = format!("{made:?}");
+        assert!(!made.contains("isn't connected yet"), "{what}: {made}");
+        assert!(repos(&account).await.is_ok(), "{what}");
+        assert_eq!(world.logins(), 2, "{what}");
+
+        // It is still looked for with the next sync.
+        if what == "gh fails" {
+            world.with_gh(TOKEN);
+            world
+                .fake
+                .edit(|data| *data = std::mem::take(data).scopes("read:org, repo"));
+            account.try_login_again();
+            repos(&account).await.expect("data");
+            assert!(world.asks_for_teams(), "{what}");
+        }
+    }
+}
+
+/// Otherwise the user would act as somebody whom they have left.
+#[tokio::test]
+async fn a_login_that_was_changed_or_removed_does_not_stay() {
+    let lena = "ghp_made-up-by-lena";
+    let oops = || Reply::says(500, "Oops");
+    for what in [
+        "gh logged out",
+        "gh is somebody else",
+        "own, deleted",
+        "own, deleted, gh fails",
+        "own, replaced",
+        "refused",
+        "logged out",
+        "other settings",
+    ] {
+        let mut world = World::new();
+        let script = world.with_gh(TOKEN);
+        if what.starts_with("own") {
+            fs::write(&script, NOBODY).expect("write");
+        } else {
+            world.store.delete(Service::Github).expect("delete");
+        }
+        let account = limited(&world).await;
+        world.fake.edit(|data| data.let_in(lena, 102, "lena"));
+        match what {
+            "gh logged out" => fs::write(script, NOBODY).expect("write"),
+            "gh is somebody else" => {
+                fs::write(script, format!("echo {lena}")).expect("write");
+                world.fake.on("GET", API, "/user", oops());
+            }
+            "own, deleted" => {
+                world.store.delete(Service::Github).expect("delete");
+            }
+            "own, deleted, gh fails" => {
+                world.store.delete(Service::Github).expect("delete");
+                fs::write(script, "exit 1").expect("write");
+            }
+            "own, replaced" => {
+                world.save(lena);
+                world.fake.on("GET", API, "/user", oops());
+            }
+            "refused" => world.fake.edit(|data| data.expire(TOKEN)),
+            "logged out" => fs::write(script, "exit 1").expect("write"),
+            _ => {
+                world.write("user = \"lena\"", &["shop/pay"]);
+                fs::write(script, "exit 1").expect("write");
+            }
+        }
+        let before = world.asked("/graphql");
+
+        account.try_login_again();
+        if what == "logged out" {
+            account.login_changed();
+        }
+
+        let why = problem(&account).await;
+        let made = account.make(ALEX, &deeds()[0]).await;
+        assert_eq!(made, Err(PortError::NotSent(why)), "{what}");
+        assert_eq!(world.asked("/graphql"), before, "{what}");
     }
 }
 

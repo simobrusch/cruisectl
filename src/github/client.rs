@@ -23,6 +23,7 @@ use super::pages::{Page, goes_on, is_incomplete, lacks_some, next};
 use crate::domain::Person;
 use crate::http::aside::aside;
 use crate::http::web::{REQUEST_LIMIT, Reply};
+use crate::secrets::Secret;
 
 pub use super::writing::Answer;
 
@@ -100,6 +101,16 @@ impl Client {
     /// the login of somebody else, this client stops.
     pub fn me(&self) -> &Person {
         self.shared.keys.me()
+    }
+
+    /// Whether the requests go out with this token.
+    pub(super) fn has_token(&self, token: &Secret) -> bool {
+        self.token().expose() == token.expose()
+    }
+
+    /// The token that the requests go out with.
+    pub fn token(&self) -> Secret {
+        self.shared.keys.token()
     }
 
     /// How much to ask for while nobody waits.

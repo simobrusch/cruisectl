@@ -14,9 +14,9 @@ use crate::cli::Service;
 use crate::config::setup::github_remote;
 use crate::config::{Config, GitHubConfig, TokenFrom, explain};
 use crate::domain::{Content, Deed, Made, Subject};
-use crate::github::{Connecting, Failed, GitHubCloud, Wanted, Watched};
+use crate::github::{Connected, Connecting, Failed, GitHubCloud, Source, Wanted, Watched};
 use crate::ports::{Found, GitHub, GitHubAsk, GitHubFetched, GitHubHands, PortError, Sent};
-use crate::secrets::github::{GitHubToken, token_for};
+use crate::secrets::github::{GitHubToken, entry, token_for};
 use crate::secrets::{Reading, Secret, SecretError, SecretStore, or_variable};
 
 const FOREIGN: &str = "The token in your keyring is for another host.";
@@ -132,6 +132,7 @@ impl Ways {
             from: github.token,
             own,
             hidden: Hidden::default(),
+            old: None,
         };
         Ok(Self {
             wanted,
@@ -181,6 +182,12 @@ impl GitHubAccount {
     }
 }
 
+/// A connection, and what the next login has to know of it.
+struct Link {
+    cloud: GitHubCloud,
+    connected: Connected,
+}
+
 /// One login, from the question to `gh` or the keyring to the end of its use.
 struct Login {
     access: Arc<GitHubAccess>,
@@ -189,7 +196,10 @@ struct Login {
     /// away with the connection.
     reading: StdMutex<Option<Arc<Reading>>>,
     /// The connection, or why GitHub doesn't take this login.
-    cloud: Mutex<Option<Result<Arc<GitHubCloud>, PortError>>>,
+    link: Mutex<Option<Result<Arc<Link>, PortError>>>,
+    /// The connection before this one. It is there for the user until it's clear
+    /// what becomes of it.
+    old: StdMutex<Option<Arc<Link>>>,
     /// Whether GitHub took the login once and doesn't any more.
     is_refused: AtomicBool,
     /// Why the last try to connect failed.
@@ -198,11 +208,16 @@ struct Login {
 
 impl Login {
     fn new(access: &Arc<GitHubAccess>, settings: Settings) -> Arc<Self> {
+        Self::after(None, access, settings)
+    }
+
+    fn after(old: Option<Arc<Link>>, access: &Arc<GitHubAccess>, settings: Settings) -> Arc<Self> {
         Arc::new(Self {
             access: access.clone(),
             settings: StdMutex::new(settings),
             reading: StdMutex::default(),
-            cloud: Mutex::default(),
+            link: Mutex::default(),
+            old: StdMutex::new(old),
             is_refused: AtomicBool::default(),
             problem: StdMutex::default(),
         })
@@ -221,28 +236,34 @@ impl Login {
         self.problem.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn old(&self) -> MutexGuard<'_, Option<Arc<Link>>> {
+        self.old.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Whether GitHub answered this login, or is asked just now.
     fn is_in_use(&self) -> bool {
-        self.cloud.try_lock().map_or(true, |cloud| cloud.is_some())
+        self.link.try_lock().map_or(true, |link| link.is_some())
     }
 
     /// The connection, if there is one already.
-    fn cloud_now(&self) -> Option<Arc<GitHubCloud>> {
-        let cloud = self.cloud.try_lock().ok()?;
-        cloud.as_ref()?.as_ref().ok().cloned()
+    fn link(&self) -> Option<Arc<Link>> {
+        let link = self.link.try_lock().ok()?;
+        link.as_ref()?.as_ref().ok().cloned()
+    }
+
+    /// The same, or the one before it as long as nobody knows more.
+    fn link_now(&self) -> Option<Arc<Link>> {
+        let old = self.old().clone();
+        old.or_else(|| self.link())
     }
 
     /// Whether another try could end better.
-    fn could_gain(&self) -> bool {
+    fn has_failed(&self) -> bool {
         let found_nothing = self.reading().as_ref().is_some_and(|x| x.found_nothing());
-        let could_gain = |cloud: &Option<Result<Arc<GitHubCloud>, _>>| match cloud {
-            Some(Ok(cloud)) => cloud.could_gain(),
-            Some(Err(_)) => true,
-            None => false,
-        };
+        let is_refused = |link: &Option<Result<_, _>>| matches!(link, Some(Err(_)));
         self.is_refused.load(Ordering::Relaxed)
             || found_nothing
-            || self.cloud.try_lock().is_ok_and(|cloud| could_gain(&cloud))
+            || self.link.try_lock().is_ok_and(|link| is_refused(&link))
     }
 
     /// Takes other settings that don't change the login. Returns whether it could.
@@ -251,13 +272,14 @@ impl Login {
         if *new == old {
             return true;
         }
-        let (Ok(new), Ok(old), Some(cloud)) = (new, old, self.cloud_now()) else {
+        let (Ok(new), Ok(old), Some(link)) = (new, old, self.link()) else {
             return false;
         };
         if !new.has_login_of(&old) {
             return false;
         }
-        cloud.watch(new.repos.clone(), new.github.ai_reviewers.clone());
+        link.cloud
+            .watch(new.repos.clone(), new.github.ai_reviewers.clone());
         let mut settings = self.settings.lock().unwrap_or_else(PoisonError::into_inner);
         *settings = Ok(new.clone());
         true
@@ -268,7 +290,7 @@ impl Login {
         read: impl AsyncFnOnce(&GitHubCloud) -> Result<T, PortError>,
     ) -> Result<T, PortError> {
         let result = match self.connected().await {
-            Ok(cloud) => read(&cloud).await,
+            Ok(link) => read(&link.cloud).await,
             Err(error) => Err(error),
         };
         self.noted(result)
@@ -286,27 +308,37 @@ impl Login {
         result.map_err(|error| error.in_profile(&self.access.flags))
     }
 
-    async fn connected(&self) -> Result<Arc<GitHubCloud>, PortError> {
-        let mut known = self.cloud.lock().await;
+    async fn connected(&self) -> Result<Arc<Link>, PortError> {
+        let mut known = self.link.lock().await;
         if let Some(known) = &*known {
             return known.clone();
         }
-        let cloud = self.connect().await.map(Arc::new);
-        let problem = cloud.as_ref().err().cloned();
+        let link = self.connect().await.map(Arc::new);
+        let problem = link.as_ref().err().cloned();
         let problem = problem.map(|error| error.in_profile(&self.access.flags).to_string());
         *self.problem() = problem;
         // Everything else can be better the next time.
-        if matches!(cloud, Ok(_) | Err(PortError::Login { .. })) {
-            *known = Some(cloud.clone());
+        if matches!(link, Ok(_) | Err(PortError::Login { .. })) {
+            *known = Some(link.clone());
         }
-        cloud
+        // If it could stay, it is the new one.
+        self.old().take();
+        link
     }
 
-    async fn connect(&self) -> Result<GitHubCloud, PortError> {
+    async fn connect(&self) -> Result<Link, PortError> {
         let Settled { github, repos } = self.settings()?;
         let stored = match github.token {
             TokenFrom::Gh => None,
             TokenFrom::Any | TokenFrom::Own => Some(self.stored().await),
+        };
+        let old = self.old().as_ref().map(|old| old.connected.clone());
+        let stored = match (stored, &old) {
+            // The keyring can't say whether there is another one now.
+            (Some(Err(_)), Some(old)) if old.source == Source::Own => {
+                Some(Ok(Some(entry(&github.host, &old.client.token()))))
+            }
+            (stored, _) => stored,
         };
         let ways = Ways::new(&github, stored, &*self.access.env, &self.access.flags)?;
         let Ways {
@@ -314,7 +346,12 @@ impl Login {
             why_not_own,
         } = ways;
         let hidden = self.access.hidden.clone();
-        let connected = (self.access.connect)(Wanted { hidden, ..wanted }).await;
+        let wanted = Wanted {
+            hidden,
+            old,
+            ..wanted
+        };
+        let connected = (self.access.connect)(wanted).await;
         let connected = connected.map_err(|error| Ways::explained(why_not_own, error))?;
         self.reading().take();
         tracing::info!("connected to GitHub");
@@ -324,7 +361,8 @@ impl Login {
             teams: connected.abilities.teams,
             notifications: connected.abilities.notifications,
         };
-        Ok(GitHubCloud::new(connected.client, watched))
+        let cloud = GitHubCloud::new(connected.client.clone(), watched);
+        Ok(Link { cloud, connected })
     }
 
     /// What the keyring has, which is asked only once.
@@ -355,15 +393,19 @@ impl GitHub for GitHubAccount {
         *self.login() = Login::new(&self.access, settings);
     }
 
-    /// A login that can read everything stays, and a keyring that hasn't answered yet
-    /// isn't asked a second time. The user may also have edited the settings.
+    /// A login that works stays, and a keyring that hasn't answered yet isn't asked
+    /// a second time. The user may also have edited the settings.
     fn try_login_again(&self) {
         let settings = self.access.settings();
         let mut login = self.login();
-        if login.could_gain() || !login.goes_on_with(&settings) {
+        if login.has_failed() || !login.goes_on_with(&settings) {
             *login = Login::new(&self.access, settings);
-        } else if let Some(cloud) = login.cloud_now() {
-            cloud.try_login_again();
+        } else if let Some(link) = login.link() {
+            if link.cloud.could_gain() {
+                *login = Login::after(Some(link), &self.access, settings);
+            } else {
+                link.cloud.try_login_again();
+            }
         }
     }
 }
@@ -374,12 +416,12 @@ impl GitHubHands for GitHubAccount {
     /// by then. Nobody can have seen anything to act on before that either.
     async fn make(&self, me: &str, deed: &Deed) -> Result<Made, PortError> {
         let login = self.login_now();
-        let Some(cloud) = login.cloud_now() else {
+        let Some(link) = login.link_now() else {
             let soon = || "GitHub isn't connected yet. Try again in a moment.".into();
             let why = login.problem().clone().unwrap_or_else(soon);
             return Err(PortError::NotSent(why));
         };
-        login.noted(cloud.make(me, deed).await)
+        login.noted(link.cloud.make(me, deed).await)
     }
 
     async fn find_out(&self, me: &str, deed: &Deed, sent: &Sent) -> Result<Found, PortError> {
@@ -389,7 +431,7 @@ impl GitHubHands for GitHubAccount {
     }
 
     async fn now(&self) -> Option<Timestamp> {
-        self.login_now().cloud_now()?.now().await
+        self.login_now().link_now()?.cloud.now().await
     }
 }
 
