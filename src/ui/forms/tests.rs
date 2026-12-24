@@ -130,7 +130,6 @@ fn some_commands_need_no_pull_request() {
 #[test]
 fn what_is_not_built_yet_says_so() {
     for wanted in [
-        Wanted::Link(pr()),
         Wanted::Open(None),
         Wanted::Text(pr(), text::Wish::Reply),
         Wanted::Review(pr(), review::Wish::Approve),

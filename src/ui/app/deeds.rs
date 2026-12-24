@@ -82,6 +82,12 @@ impl App {
         }
     }
 
+    /// Whether there is a pull request whose story can be another one.
+    pub(super) fn can_link(&self) -> bool {
+        let snapshot = self.snapshot.as_ref();
+        snapshot.is_some_and(|s| forms::wanted(Cmd::Link, &self.form_place(), s).is_some())
+    }
+
     /// Whether a command has nothing that it could be for.
     pub(super) fn shows_no_item(&self) -> bool {
         self.help.is_some() || self.panes.open().is_some() || self.snapshot.is_none()

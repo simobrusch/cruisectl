@@ -3,7 +3,7 @@
 use jiff::Timestamp;
 
 use super::State;
-use crate::domain::{Answered, PrId, RemarkId, Repo};
+use crate::domain::{Answered, Pr, PrId, RemarkId, Repo, Story};
 use crate::engine::hub::Hub;
 use crate::engine::trouble::Source;
 use crate::ports::{GitHubAsk, GitHubData, GitHubFetched, PortError};
@@ -21,6 +21,16 @@ impl State {
         let answers = answers.into_iter();
         self.github
             .load_answers(answers.map(|saved| (saved.pr, saved.remark, saved.answer)));
+        let links = self.loaded(Source::SavedLinks, self.store.links());
+        self.links.load(links);
+    }
+
+    /// The pull requests with the user's own answers and with their stories, which
+    /// can change with the news of either side.
+    pub(super) fn linked_prs(&self, stories: &[Story]) -> Vec<Pr> {
+        let keys = stories.iter().map(|story| story.key.clone()).collect();
+        let prs = self.github.shown_prs().into_iter();
+        prs.map(|pr| self.links.linked(pr, &keys)).collect()
     }
 
     fn loaded_repos(&mut self) -> Vec<Repo> {

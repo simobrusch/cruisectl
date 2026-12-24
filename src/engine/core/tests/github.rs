@@ -8,13 +8,13 @@ use super::*;
 use crate::domain::{Answered, Consent, Deed, Pr, PrId, RemarkHead, RemarkId, RemarkKind, Repo};
 use crate::ports::{GitHubAsk, GitHubData, GitHubFetched};
 
-async fn of_demo(t: &Setup) -> GitHubData {
+pub(super) async fn of_demo(t: &Setup) -> GitHubData {
     let github = t.fake.ports().github;
     let fetched = github.fetch(&GitHubAsk::default()).await;
     fetched.expect("GitHub").data.expect("data")
 }
 
-fn tell(t: &Setup, data: GitHubData) {
+pub(super) fn tell(t: &Setup, data: GitHubData) {
     t.fake.tell_github(GitHubFetched {
         data: Some(data),
         missing: Vec::new(),
@@ -28,7 +28,7 @@ const NOT_SAVED: &str = "Your answer counts for now, but it isn't saved yet. If 
     before that, it is lost.";
 
 /// What the next engine shows before its first sync.
-async fn after_restart(t: &Setup) -> Arc<Snapshot> {
+pub(super) async fn after_restart(t: &Setup) -> Arc<Snapshot> {
     t.engine.saved().await;
     let engine = Engine::new(t.fake.ports(), open_store(&t.dir), true);
     engine.subscribe().borrow().clone()

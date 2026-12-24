@@ -9,9 +9,11 @@ use super::hints::Hint;
 use super::menu::Menu;
 use super::subject::Subject;
 use super::{App, Effect};
+use crate::ui::Cmd;
 use crate::ui::hits::{Spot, Target};
 use crate::ui::text::clean;
 
+const LINK: &str = "Link to a story (:link)";
 const CHANGED: &str = "This has changed, so nothing was done.";
 
 impl App {
@@ -66,11 +68,17 @@ impl App {
         };
         let entries = optional.into_iter().filter_map(entry);
         let entries = entries.chain(self.undo_entry());
+        let entries = entries.chain(self.link_entry());
         let entries = entries.chain(fixed.into_iter().filter_map(entry));
         let title = subject.name().unwrap_or_else(|| "What to do".into());
         let entries = entries.collect();
         let menu = Menu::new(title, entries, subject);
         self.dialogs.extend(menu.map(Dialog::Menu));
+    }
+
+    /// It has no key of its own, so the header can't offer it.
+    fn link_entry(&self) -> Option<(String, Target)> {
+        (!self.shows_no_item() && self.can_link()).then(|| (LINK.into(), Target::Cmd(Cmd::Link)))
     }
 
     /// For a new shell.

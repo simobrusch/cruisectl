@@ -17,6 +17,7 @@ use super::create::Entries;
 use super::deeds::{Deeds, Known, Reviews, Texts};
 use super::disk::Disk;
 use super::hub::Hub;
+use super::linking::Links;
 use super::login::Whose;
 use super::order::Orders;
 use super::parts::{Unread, fill_in, once};
@@ -81,6 +82,8 @@ pub struct State {
     /// The last saved age, and when that was.
     saved_age: Option<(Option<Timestamp>, Instant)>,
     pub github: Hub,
+    /// What the user said about the stories of pull requests.
+    pub links: Links,
     pub deeds: Deeds,
     pub known: Known,
     pub texts: Texts,
@@ -131,6 +134,7 @@ impl State {
             synced_at: None,
             saved_age: None,
             github: Hub::default(),
+            links: Links::default(),
             deeds: Deeds::default(),
             known: Known::default(),
             texts: Texts::default(),
@@ -239,10 +243,10 @@ impl State {
             board: self.board.board,
             sprints: self.board.sprints.clone(),
             columns: self.board.columns.clone(),
+            prs: self.linked_prs(&stories),
             stories,
             denied: self.board.denied.clone(),
             repos: self.github.data.repos.clone(),
-            prs: self.github.shown_prs(),
             runs: self.github.data.runs.clone(),
             sessions: self.own.with_others(&self.sessions),
             shells: self.own.shells(),

@@ -149,7 +149,7 @@ impl Prompt {
     /// The matching commands, unless the only one is already there.
     fn other_matches(&self) -> Vec<&'static str> {
         let mut matches = self.matches();
-        // The whole list just fits with the short form of "quit" alone.
+        // The short form of "quit" is enough in the whole list, which is long.
         let twin = if self.text().is_empty() { "quit" } else { "q" };
         matches.retain(|name| *name != twin);
         if matches == [self.text()] {

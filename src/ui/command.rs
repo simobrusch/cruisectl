@@ -181,7 +181,6 @@ impl Cmd {
     pub fn notice(self) -> Option<String> {
         match self {
             Cmd::NotReady(name) => Some(not_yet(name)),
-            Cmd::Link => Some(not_yet("link")),
             Cmd::Merge => Some(not_yet("merge")),
             Cmd::OpenPr => Some(not_yet("pr")),
             Cmd::StartRun => Some(not_yet("run")),
@@ -292,6 +291,7 @@ mod tests {
             (":pipelines", Cmd::Show(ScreenId::Pipelines)),
             (":agents", Cmd::Show(ScreenId::Agents)),
             (":log", Cmd::Show(ScreenId::Log)),
+            (":link", Cmd::Link),
             (":help", Cmd::Help),
             (":sync", Cmd::Sync),
             (":new", Cmd::NewStory),
@@ -350,7 +350,6 @@ mod tests {
         }
         for (name, cmd) in [
             ("demo", Cmd::NotReady("demo")),
-            ("link", Cmd::Link),
             ("merge", Cmd::Merge),
             ("pr", Cmd::OpenPr),
             ("run", Cmd::StartRun),
@@ -381,6 +380,7 @@ mod tests {
                 "backlog",
                 "board",
                 "help",
+                "link",
                 "log",
                 "new",
                 "pipelines",

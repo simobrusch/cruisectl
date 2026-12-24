@@ -222,9 +222,11 @@ fn a_command_in_the_help_can_be_clicked() {
 #[test]
 fn a_key_in_the_help_does_what_the_key_does() {
     let mut ui = Ui::demo();
+    ui.size = (80, 30);
     ui.keys("?");
     ui.click("j, Down");
     let mut keyed = Ui::demo();
+    keyed.size = ui.size;
     keyed.keys("?j");
     assert_eq!(ui.text(), keyed.text());
 }
