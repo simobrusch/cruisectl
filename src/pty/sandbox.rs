@@ -2,13 +2,14 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use super::go_ahead::{GoAhead, WITH_FILTER, WITH_LIMIT};
 use super::places::Places;
-use super::{AgentHome, filter, helper, lifeline};
+use super::{AgentHome, filter, helper};
 
 /// Where `bwrap` may be. A `PATH` could lead to another program.
 const BWRAP: [&str; 3] = ["/usr/bin/bwrap", "/bin/bwrap", "/usr/local/bin/bwrap"];
@@ -52,59 +53,6 @@ const SETTINGS: [&str; 27] = [
     "/etc/terminfo",
     "/etc/timezone",
 ];
-/// Opens the filter and the lifeline, which are the first arguments, and closes
-/// what else is open:
-/// `bwrap` hands on files that this process got from whoever started it. Only
-/// bash can close those with a number above 9.
-const WITH_FILTER: &str = r#"exec 3<"$1" 4<"$2" || exit 1
-shift 2
-for file in /proc/self/fd/*; do
-    fd=${file##*/}
-    case $fd in
-    [0-4]) ;;
-    *) exec {fd}<&- ;;
-    esac
-done
-exec "$@""#;
-/// Runs inside. There, the limit only counts what is in the sandbox (since Linux
-/// 5.14; before, it counts all processes of the user). It fails if less is
-/// allowed already. The second is for the size of a single file, in kB.
-///
-/// Before anything starts, all has to end with the engine from now on. The first
-/// process asks for that late, and then it gets the filter, which we have already.
-/// So as soon as it has as many filters, that is done. `bwrap` does it in this
-/// order in all versions since 0.8. If the engine still lives then, it can end
-/// whenever it wants. If not, its end of the lifeline is closed, and a read ends
-/// at once.
-///
-/// The wait is a read of the lifeline as well, so it takes no processor. It is over
-/// after some five seconds at the latest, and then nothing starts. Older systems
-/// (before Linux 5.9) don't show the filters, so nobody waits there.
-pub(super) const WITH_LIMIT: &str = r#"ulimit -u 4096 2>/dev/null
-ulimit -f 8388608 2>/dev/null
-filters() {
-    count=
-    while read -r name value; do
-        case $name in Seccomp_filters:) count=$value ;; esac
-    done <"/proc/$1/status"
-}
-filters self
-ours=$count
-tries=0
-until filters 1; [ "$count" = "$ours" ]; do
-    if [ "$tries" -ge 500 ]; then
-        echo "the first process of the sandbox was not ready in time, so nothing was started" >&2
-        exit 1
-    fi
-    tries=$((tries + 1))
-    read -r -t 0.01 -u 4
-    [ "$?" -gt 128 ] || exit 1
-done
-{ : <&4; } 2>/dev/null || exit 1
-read -r -t 0 -u 4 && exit 1
-exec 4<&-
-exec "$@""#;
-
 /// How to start something in `bwrap`.
 pub(super) struct Sandbox {
     bwrap: PathBuf,
@@ -319,8 +267,9 @@ impl Sandbox {
         all.any(|path| file.starts_with(path))
     }
 
-    /// The program to start, with the arguments before the real program.
-    pub fn command(&self) -> Result<(PathBuf, Vec<OsString>), String> {
+    /// The program to start, with the arguments before the real program. That one
+    /// only starts once it gets this go-ahead.
+    pub fn command(&self, go_ahead: &GoAhead) -> Result<(PathBuf, Vec<OsString>), String> {
         if !Path::new(BASH).is_file() {
             return Err(format!("{BASH} is missing. Install the package bash."));
         }
@@ -328,8 +277,9 @@ impl Sandbox {
         let unknown = "sockets and keyrings can't be closed on this kind of processor.";
         let filter = filter.ok_or(unknown)?;
         let mut all: Vec<OsString> = ["-c", WITH_FILTER, "bash"].map(Into::into).into();
-        let line = lifeline::path().map_err(|error| format!("{}.", error.kind()))?;
-        all.extend([filter.into(), line.into(), self.bwrap.clone().into()]);
+        all.push(filter.into());
+        all.extend(go_ahead.paths().map(Into::into));
+        all.push(self.bwrap.clone().into());
         all.extend(self.arguments.iter().cloned());
         // Now that everything has its place. The devices still work.
         let last = ["--remount-ro", "/dev", "--remount-ro", "/", "--"];
@@ -342,7 +292,10 @@ impl Sandbox {
     /// error would only show up as text in the terminal.
     pub fn try_out(&self, deadline: Instant) -> Result<(), String> {
         self.check_version(deadline)?;
-        let (file, arguments) = self.command()?;
+        let failed = |error: io::Error| format!("{}.", error.kind());
+        let go_ahead = GoAhead::new().map_err(failed)?;
+        let (file, arguments) = self.command(&go_ahead)?;
+        go_ahead.give_to_harmless(deadline).map_err(failed)?;
         let mut command = bare(&file);
         command.args(arguments).args(["/bin/sh", "-c", ":"]);
         let said = run(command, deadline)?;

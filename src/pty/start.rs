@@ -15,6 +15,7 @@ use uuid::Uuid;
 use super::child::Running;
 use super::crew::{Crew, Send};
 use super::environment::{CAREFUL_GIT, Variables, get, keep_path_out_of, passed, with_login};
+use super::go_ahead::GoAhead;
 use super::helper::id_of;
 use super::memory::Group;
 use super::places::{Places, Wanted};
@@ -37,6 +38,8 @@ pub(super) struct Plan {
     pub variables: Variables,
     /// The variable that marks everything in the sandbox, as `NAME=value`.
     pub mark: Option<OsString>,
+    /// Without it, nothing in the sandbox starts.
+    pub go_ahead: Option<GoAhead>,
 }
 
 /// `bwrap` is its path, if there is one.
@@ -134,6 +137,7 @@ pub(super) fn plan(
         folder,
         variables,
         mark: None,
+        go_ahead: None,
     };
     match sandbox {
         Some(sandbox) => plan.enter(sandbox, Instant::now() + MOST_TIME)?,
@@ -214,7 +218,9 @@ impl Plan {
         self.program = sandbox.show_program(&self.program);
         self.check(&|file| sandbox.sees(file), true)?;
         sandbox.try_out(deadline).map_err(StartError::NoSandbox)?;
-        let (file, mut arguments) = sandbox.command().map_err(StartError::NoSandbox)?;
+        let go_ahead = GoAhead::new()?;
+        let (file, mut arguments) = sandbox.command(&go_ahead).map_err(StartError::NoSandbox)?;
+        self.go_ahead = Some(go_ahead);
         arguments.push(self.program.clone().into());
         arguments.append(&mut self.arguments);
         (self.program, self.arguments) = (file, arguments);
@@ -262,6 +268,9 @@ fn open(
         .kill_on_drop(plan.mark.is_some());
     let child: Child = command.spawn(pts).map_err(plain)?;
     let id = id_of(child.id().unwrap_or_default())?;
+    if let Some(go_ahead) = plan.go_ahead {
+        go_ahead.give(id)?;
+    }
     let is_shell = plan.mark.is_none();
     let crew = match plan.mark {
         Some(mark) => Crew::in_sandbox(id, mark),

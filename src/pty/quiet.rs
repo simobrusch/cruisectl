@@ -175,6 +175,7 @@ fn plan(question: Question, bwrap: Option<&Path>, deadline: Instant) -> Result<P
         folder: places.folder,
         variables,
         mark: None,
+        go_ahead: None,
     };
     plan.enter(sandbox, deadline)?;
     Ok(plan)
@@ -189,6 +190,9 @@ pub(super) fn open(plan: Plan, crew: fn(Pid, OsString) -> Crew) -> io::Result<St
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn()?;
     let id = id_of(child.id().unwrap_or_default())?;
+    if let Some(go_ahead) = plan.go_ahead {
+        go_ahead.give(id)?;
+    }
     let crew = crew(id, plan.mark.unwrap_or_default());
     Ok(Started {
         stdin: child.stdin.take(),

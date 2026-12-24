@@ -40,7 +40,7 @@ impl Family {
     /// `NAME=value`. Nothing else may have it, so the value has to be random.
     pub fn new(leader: Pid, mark: OsString) -> Self {
         Self {
-            leader: Process::read(leader.as_raw_nonzero().get()),
+            leader: Process::of(leader),
             mark: mark.into_vec(),
             known: HashSet::new(),
         }
@@ -105,6 +105,11 @@ impl Family {
 }
 
 impl Process {
+    /// `None` if it has ended.
+    pub fn of(id: Pid) -> Option<Self> {
+        Self::read(id.as_raw_nonzero().get())
+    }
+
     /// `None` for one that has ended and only waits to be asked about.
     fn read(id: i32) -> Option<Self> {
         let text = fs::read_to_string(format!("/proc/{id}/stat")).ok()?;
