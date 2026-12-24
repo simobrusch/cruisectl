@@ -1,6 +1,7 @@
 //! An undo takes an edit back, but only as long as the story still has it.
 
 use super::*;
+use crate::domain::{JiraAccount, StoryRequest};
 
 fn text_of(outcome: &ActionOutcome) -> &str {
     match outcome {
@@ -222,4 +223,98 @@ async fn nobody_is_offered_to_undo_an_undo_of_an_edit() {
     let undo = e.t.start(e.t.latest_undo()).await;
     assert_eq!(offered(&e), None);
     assert!(matches!(undo.await.expect("no panic"), Done(_)));
+}
+
+fn other_account() -> JiraAccount {
+    JiraAccount {
+        site: "other.example".into(),
+        email: "x@example.com".into(),
+        board: 1,
+    }
+}
+
+fn log_in_as(e: &Editor, account: Option<JiraAccount>) {
+    e.t.engine
+        .change(|state| state.change_account(account, false));
+}
+
+/// The new account can have another story with the same key.
+#[tokio::test(start_paused = true)]
+async fn an_edit_on_its_way_is_not_offered_in_another_account() {
+    let e = editor().await;
+    let mine = e.t.engine.lock().whose.account.clone();
+    e.t.fake.on_edit(after(5));
+    let page = e.titled("Mine").await;
+    let (engine, me, request) = (e.t.engine.clone(), e.t.me, send(&page, false));
+    let account = mine.clone();
+    let saving = tokio::spawn(async move { engine.story(me, account, request).await });
+    wait_ms(1).await;
+    assert_eq!(offered(&e), Some(format!("the edit of {KEY}")));
+
+    log_in_as(&e, Some(other_account()));
+    assert_eq!(offered(&e), None);
+    assert_eq!(e.t.undo().await, failed(NOTHING_TO_UNDO));
+    saving.await.expect("no panic");
+    assert_eq!(e.jira(KEY).await.title, "Mine");
+    assert_eq!(offered(&e), None);
+    assert_eq!(e.t.undo().await, failed(NOTHING_TO_UNDO));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unclear_edit_is_only_offered_in_its_own_account() {
+    let e = editor().await;
+    let mine = e.t.engine.lock().whose.account.clone();
+    e.t.fake.on_edit(lost(1));
+    e.t.fake.on_find(failing(PortError::Offline));
+    let page = e.titled("Mine").await;
+    e.send(&page).await;
+    log_in_as(&e, Some(other_account()));
+    assert_eq!(offered(&e), None);
+    assert_eq!(e.t.undo().await, failed(NOTHING_TO_UNDO));
+
+    log_in_as(&e, mine);
+    assert_eq!(offered(&e), Some(format!("the edit of {KEY}")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_undo_on_its_way_hides_nothing_in_another_account() {
+    let e = editor().await;
+    let mine = e.t.engine.lock().whose.account.clone();
+    let page = e.titled("Mine").await;
+    e.send(&page).await;
+    e.t.fake.on_edit(after(5));
+    let undo = e.t.start(e.t.latest_undo()).await;
+    log_in_as(&e, Some(other_account()));
+    assert_eq!(e.t.undo().await, failed(NOTHING_TO_UNDO));
+    log_in_as(&e, mine);
+    assert_eq!(e.t.undo().await, busy(KEY));
+    undo.await.expect("no panic");
+    assert_eq!(e.t.undo().await, failed(NOTHING_TO_UNDO));
+}
+
+/// Both accounts have an undo on its way, and the first one ends.
+#[tokio::test(start_paused = true)]
+async fn the_end_of_an_undo_does_not_hide_the_one_of_another_account() {
+    let e = editor().await;
+    let page = e.titled("Mine").await;
+    e.send(&page).await;
+    e.t.fake.on_edit(after(5));
+    let first = e.t.start(e.t.latest_undo()).await;
+
+    let other = Some(other_account());
+    log_in_as(&e, other.clone());
+    e.t.engine.sync().await;
+    e.t.fake.on_edit(after(0));
+    let ask = |request| e.t.engine.story(e.t.me, other.clone(), request);
+    let StoryAnswer::Page(mut page) = ask(StoryRequest::Edit { key: key(KEY) }).await else {
+        panic!("no form");
+    };
+    page.input.title = "Theirs".into();
+    ask(send(&page, true)).await;
+    e.t.fake.on_edit(after(60));
+    let second = e.t.start(e.t.latest_undo()).await;
+    first.await.expect("no panic");
+    assert!(!second.is_finished());
+    assert_eq!(e.t.undo().await, busy(KEY));
+    second.await.expect("no panic");
 }

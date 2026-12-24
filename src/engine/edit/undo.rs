@@ -4,6 +4,7 @@ use std::cmp::Ordering;
 
 use uuid::Uuid;
 
+use super::desk::Undoing;
 use super::words::{beside, field_name, label, replaced, saved_text};
 use super::{Account, Engine};
 use crate::domain::{
@@ -147,19 +148,27 @@ impl State {
         }
         if let Latest::Edit(undo) = &latest {
             self.forget_edit(client, undo.id);
-            let number = self.next_id();
-            let running = (number, undo.key.clone());
+            let running = Undoing {
+                number: self.next_id(),
+                account: undo.account.clone(),
+                key: undo.key.clone(),
+            };
             self.edits.undoing.insert(client, running);
         }
         Some(latest)
     }
 
-    /// The last thing that this window did, with its number. `None` if that isn't
-    /// an edit.
+    /// The last thing that this window did in the account of now, with its number.
+    /// `None` if that isn't an edit. An edit can outlive a change of the account,
+    /// and the other account can have another story with the same key.
     pub(in crate::engine) fn latest_edit(&self, client: Uuid) -> Option<(u64, Latest)> {
+        let account = &self.whose.account;
         let undoing = self.edits.undoing.get(&client);
-        let undoing = undoing.map(|(number, key)| (*number, Latest::Undoing(key.clone())));
-        let open = self.edits.open.iter().filter_map(|entry| {
+        let undoing = undoing.filter(|undoing| undoing.account == *account);
+        let undoing = undoing.map(|undoing| (undoing.number, Latest::Undoing(undoing.key.clone())));
+        let open = self.edits.open.iter();
+        let open = open.filter(|entry| entry.edit.account == *account);
+        let open = open.filter_map(|entry| {
             let sender = entry.sender.filter(|sender| sender.client == client)?;
             let key = entry.edit.story.key.clone();
             let latest = if entry.is_sending {
@@ -169,7 +178,8 @@ impl State {
             };
             Some((sender.number, latest))
         });
-        let done = self.edits.undo.get(&client).and_then(|undos| undos.last());
+        let mut done = self.edits.undo.get(&client).into_iter().flatten();
+        let done = done.rfind(|undo| undo.account == *account);
         let done = done.map(|undo| (undo.id, Latest::Edit(undo.clone())));
         let all = open.chain(undoing).chain(done);
         let (number, latest) = all.max_by_key(|(number, _)| *number)?;
@@ -198,7 +208,14 @@ impl Engine {
             Latest::Edit(undo) => undo,
         };
         let outcome = self.take_back_edit(client, &undo).await;
-        self.lock().edits.undoing.remove(&client);
+        let undoing = &mut self.lock().edits.undoing;
+        // By now it can be the one of another account.
+        if undoing
+            .get(&client)
+            .is_some_and(|now| now.account == undo.account)
+        {
+            undoing.remove(&client);
+        }
         outcome
     }
 
