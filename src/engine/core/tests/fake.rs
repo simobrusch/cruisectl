@@ -119,6 +119,8 @@ pub struct Fake {
     github: Mutex<Reply>,
     /// Told instead of what the demo has.
     github_news: Mutex<Option<GitHubFetched>>,
+    /// The last question about all that GitHub has.
+    github_ask: Mutex<GitHubAsk>,
     agents: Mutex<Reply>,
     creations: Mutex<Reply>,
     searches: Mutex<Reply>,
@@ -159,6 +161,7 @@ impl Fake {
             stories: Mutex::default(),
             github: Mutex::default(),
             github_news: Mutex::default(),
+            github_ask: Mutex::default(),
             agents: Mutex::default(),
             creations: Mutex::default(),
             searches: Mutex::default(),
@@ -253,6 +256,10 @@ impl Fake {
 
     pub fn tell_github(&self, news: GitHubFetched) {
         *self.github_news.lock().expect("lock") = Some(news);
+    }
+
+    pub fn github_asked(&self) -> GitHubAsk {
+        self.github_ask.lock().expect("lock").clone()
     }
 
     pub fn on_agents(&self, reply: Reply) {
@@ -631,6 +638,7 @@ impl Jira for Fake {
 #[async_trait]
 impl GitHub for Fake {
     async fn fetch(&self, ask: &GitHubAsk) -> Result<GitHubFetched, PortError> {
+        self.github_ask.lock().expect("lock").clone_from(ask);
         let news = self.github_news.lock().expect("lock").clone();
         let fetched = match news {
             Some(news) => news,

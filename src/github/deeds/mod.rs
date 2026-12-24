@@ -1,0 +1,61 @@
+//! What can be changed on GitHub. Each file sends its deeds and also knows how to
+//! find one again whose answer got lost.
+
+use jiff::Timestamp;
+
+use super::error::Failed;
+use super::reader::{Hands, Reader};
+use crate::domain::{Deed, Made};
+use crate::ports::Found;
+
+mod deploy;
+mod merge;
+pub(super) mod open;
+mod review;
+mod runs;
+mod talk;
+
+/// Sends the deed once.
+pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed> {
+    match deed {
+        Deed::Link { .. } | Deed::ForgetLink { .. } | Deed::Answer { .. } => Err(stays_here()),
+        Deed::Comment { .. } | Deed::Reply { .. } | Deed::Resolve { .. } => {
+            talk::make(hands, deed).await
+        }
+        Deed::Open { .. } | Deed::Describe { .. } => open::make(hands, deed).await,
+        Deed::Review { .. }
+        | Deed::SetDraft { .. }
+        | Deed::AskReviewers { .. }
+        | Deed::AskCopilot { .. } => review::make(hands, deed).await,
+        Deed::Merge { .. } => merge::make(hands, deed).await,
+        Deed::Rerun { .. } | Deed::Cancel { .. } | Deed::Start { .. } => {
+            runs::make(hands, deed).await
+        }
+        Deed::Deploy { .. } => deploy::make(hands, deed).await,
+    }
+}
+
+/// Looks for a deed that was sent at `since`. It gets nothing that could send it
+/// again.
+pub(super) async fn find(on: &Reader, deed: &Deed, since: Timestamp) -> Result<Found, Failed> {
+    match deed {
+        Deed::Link { .. } | Deed::ForgetLink { .. } | Deed::Answer { .. } => Err(stays_here()),
+        Deed::Comment { .. } | Deed::Reply { .. } | Deed::Resolve { .. } => {
+            talk::find(on, deed, since).await
+        }
+        Deed::Open { .. } | Deed::Describe { .. } => open::find(on, deed, since).await,
+        Deed::Review { .. }
+        | Deed::SetDraft { .. }
+        | Deed::AskReviewers { .. }
+        | Deed::AskCopilot { .. } => review::find(on, deed, since).await,
+        Deed::Merge { .. } => merge::find(on, deed, since).await,
+        Deed::Rerun { .. } | Deed::Cancel { .. } | Deed::Start { .. } => {
+            runs::find(on, deed, since).await
+        }
+        Deed::Deploy { .. } => deploy::find(on, deed, since).await,
+    }
+}
+
+fn stays_here() -> Failed {
+    Failed::NotSent("This stays on your computer and is nothing for GitHub.".into())
+}

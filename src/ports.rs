@@ -29,6 +29,14 @@ pub use not_connected::not_connected;
 /// that: nobody could tell what became of a change that is still on its way.
 pub const CHANGE_LIMIT: Duration = Duration::from_secs(20);
 
+/// The same for a deed on GitHub, which can need a read first and stands in line
+/// behind other changes.
+pub const DEED_LIMIT: Duration = Duration::from_secs(50);
+
+/// How long somebody waits for something to look at on GitHub. An adapter that
+/// runs out of time before that can still give what it has.
+pub const LOOK_LIMIT: Duration = Duration::from_secs(32);
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct JiraData {
     pub me: Person,

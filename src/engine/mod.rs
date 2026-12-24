@@ -18,6 +18,7 @@ mod ending;
 mod failure;
 mod hub;
 pub mod lifecycle;
+mod linking;
 pub(crate) mod lock;
 pub(crate) mod log;
 mod login;

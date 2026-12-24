@@ -5,7 +5,7 @@ use jiff::{SignedDuration, Timestamp};
 use super::hanging_disk::hang;
 use super::noted::run_sql;
 use super::*;
-use crate::domain::{Answered, Deed, Pr, PrId, RemarkHead, RemarkId, RemarkKind, Repo};
+use crate::domain::{Answered, Consent, Deed, Pr, PrId, RemarkHead, RemarkId, RemarkKind, Repo};
 use crate::ports::{GitHubAsk, GitHubData, GitHubFetched};
 
 async fn of_demo(t: &Setup) -> GitHubData {
@@ -126,7 +126,10 @@ fn answering(
     let (engine, me) = (t.engine.clone(), me.to_string());
     let answer = Answered::Rejected("We need it.".into());
     let deed = Deed::Answer { pr, remark, answer };
-    async move { engine.act_on_github(Some(&me), deed).await }
+    async move {
+        let (client, yes) = (Uuid::nil(), Consent::Yes);
+        engine.do_deed(client, 1, Some(&me), deed, &yes).await
+    }
 }
 
 /// An engine with these open remarks, and the ID of the user.

@@ -260,8 +260,12 @@ impl LogEntry {
     pub const UNKNOWN: &str = "cruisectl ended before it could save the result, so it's unclear \
         whether this worked. After the next sync, the board shows what Jira says.";
 
+    /// The same for a change on GitHub.
+    pub const UNKNOWN_ON_GITHUB: &str = "cruisectl ended before it could save the result, so \
+        it's unclear whether this worked. Look at it on GitHub.";
+
     pub fn is_unknown(&self) -> bool {
-        self.result == Self::UNKNOWN
+        [Self::UNKNOWN, Self::UNKNOWN_ON_GITHUB].contains(&self.result.as_str())
     }
 }
 

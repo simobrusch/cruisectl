@@ -13,6 +13,7 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::core::Engine;
+use super::deeds::is_on_github;
 use super::disk::Disk;
 use super::failure::Failure;
 use super::state::State;
@@ -99,6 +100,15 @@ fn finished(entry: LogEntry, result: &str) -> LogEntry {
     }
 }
 
+/// The result of an entry that has none, because the engine ended too early.
+fn unknown(entry: &LogEntry) -> &'static str {
+    if is_on_github(&entry.what) {
+        LogEntry::UNKNOWN_ON_GITHUB
+    } else {
+        LogEntry::UNKNOWN
+    }
+}
+
 impl State {
     fn site(&self) -> Option<String> {
         self.whose
@@ -126,8 +136,13 @@ impl State {
 
     /// Shows the change as in progress. [`Engine::note`] saves that.
     pub fn log_start(&mut self, change: u64, label: &Label) {
+        self.log_start_at(change, label, self.site());
+    }
+
+    /// The same for something that doesn't go to our own site in Jira.
+    pub fn log_start_at(&mut self, change: u64, label: &Label, site: Option<String>) {
         let running = Running {
-            entry: entry(label, self.site()),
+            entry: entry(label, site),
             id: Uuid::new_v4(),
             is_noted: false,
         };
@@ -136,8 +151,15 @@ impl State {
     }
 
     pub fn log_end(&mut self, change: u64, label: &Label, result: &str) {
+        if !self.log_end_of_begun(change, result) {
+            self.log_action(label, result);
+        }
+    }
+
+    /// Returns whether the change had begun. Otherwise there is nothing to end.
+    pub fn log_end_of_begun(&mut self, change: u64, result: &str) -> bool {
         let Some(running) = self.log.running.remove(&change) else {
-            return self.log_action(label, result);
+            return false;
         };
         let Running {
             entry,
@@ -151,6 +173,7 @@ impl State {
         };
         self.log.finish(id, entry.clone());
         self.store.add_entry(entry);
+        true
     }
 
     /// Saves what could not be saved before.
@@ -161,7 +184,10 @@ impl State {
     /// Also closes what was sent before the engine ended, for good.
     pub fn load_log(&mut self) {
         let close = |entry: LogEntry| match entry.stage {
-            Stage::Sent => finished(entry, LogEntry::UNKNOWN),
+            Stage::Sent => {
+                let unknown = unknown(&entry);
+                finished(entry, unknown)
+            }
             Stage::Finished => entry,
         };
         let open = self.store.open_log().unwrap_or_else(|error| {

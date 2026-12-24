@@ -40,8 +40,8 @@ pub fn run_sql(t: &Setup, sql: &str) {
 const SENT: Stage = Stage::Sent;
 const FINISHED: Stage = Stage::Finished;
 
-const BREAK: &str = "ALTER TABLE action_log RENAME TO gone";
-const REPAIR: &str = "ALTER TABLE gone RENAME TO action_log";
+pub const BREAK: &str = "ALTER TABLE action_log RENAME TO gone";
+pub const REPAIR: &str = "ALTER TABLE gone RENAME TO action_log";
 
 /// The old engine never hears of it, as after a crash.
 fn restart(t: &Setup) -> Engine {

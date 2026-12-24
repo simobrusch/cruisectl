@@ -69,6 +69,11 @@ impl Hub {
         self.names = Names::default();
     }
 
+    /// We changed this, so the next fetch asks for it by name.
+    pub fn read_again(&mut self, item: GitHubItem) {
+        self.names.want(item);
+    }
+
     /// What the next fetch has to ask for. Until its answer is taken, it counts
     /// as lost.
     pub fn next_ask(&mut self, now: Timestamp) -> GitHubAsk {

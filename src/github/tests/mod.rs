@@ -64,7 +64,7 @@ async fn client(fake: &Fake) -> Client {
     connected.expect("should connect").client
 }
 
-async fn start(data: Data) -> (Fake, Client) {
+pub(super) async fn start(data: Data) -> (Fake, Client) {
     let fake = Fake::start();
     fake.hold(data);
     let client = client(&fake).await;

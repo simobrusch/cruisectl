@@ -29,7 +29,7 @@ const PATIENCE: Duration = Duration::from_secs(30);
 const PATIENCE_OF_USER: Duration = Duration::from_secs(15);
 const WHOLE_READ: Duration = Duration::from_secs(90);
 /// Somebody looks at the screen meanwhile.
-const WHOLE_READ_OF_USER: Duration = Duration::from_secs(30);
+pub(super) const WHOLE_READ_OF_USER: Duration = Duration::from_secs(30);
 /// After an answer that GitHub has a problem.
 const FIRST_PAUSE: Duration = Duration::from_secs(2);
 

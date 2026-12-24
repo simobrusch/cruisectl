@@ -1,11 +1,10 @@
 //! What somebody looks at on GitHub, for as long as they do.
 
 use super::Engine;
-use super::core::CALL_LIMIT;
 use super::sync::{Feed, fetch};
 use super::trouble::Source;
 use crate::domain::{Content, Subject};
-use crate::ports::PortError;
+use crate::ports::{LOOK_LIMIT, PortError};
 
 const LOGIN_CHANGED: &str = "The login changed meanwhile.";
 
@@ -26,7 +25,7 @@ impl Engine {
             // First, so that nothing of an old login is ever told.
             biased;
             () = self.until_other_github_login(login) => return Err(LOGIN_CHANGED.into()),
-            answer = fetch(CALL_LIMIT, "GitHub", ask) => answer,
+            answer = fetch(LOOK_LIMIT, "GitHub", ask) => answer,
         };
         match answer {
             Ok(content) => Ok(Box::new(self.lock().github.with_answers(&at, content))),
@@ -40,7 +39,7 @@ impl Engine {
     }
 
     /// From here on nobody asks, and everybody sees why.
-    fn close_github(&self, login: u64, why: &PortError) {
+    pub(super) fn close_github(&self, login: u64, why: &PortError) {
         let mut state = self.lock();
         if state.stop.is_on || *self.github_logins().borrow() != login {
             return;
