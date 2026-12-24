@@ -91,6 +91,26 @@ async fn an_engine_that_stops_meanwhile_logs_what_is_done() {
     assert_eq!(saved.items[0].result, text);
 }
 
+/// The next try may find the story in its place, but nobody makes it any more.
+#[tokio::test(start_paused = true)]
+async fn an_engine_that_stops_before_another_try_says_what_jira_answered() {
+    let t = synced_engine().await;
+    t.act(set_sprint(&["PAY-155"], Some(43))).await;
+    t.fake.on_change(after(1));
+    let task = t.start(Action::undo()).await;
+    t.elsewhere(set_sprint(&["PAY-155"], None)).await;
+    t.fake.on_change(Reply::default());
+    wait_ms(1_500).await;
+    assert_eq!(t.now().putting_back, [key("PAY-155")]);
+
+    t.engine.give_up_running();
+
+    let text = "Only partly undone. PAY-155 was in Sprint 42 (at the end) and is now in the \
+                backlog. Someone else moved it. Done: PAY-155 to Sprint 42. \
+                Not done: PAY-155 before PAY-157.";
+    assert_eq!(task.await.expect("act"), failed(text));
+}
+
 /// Then nothing is half done, and the user can decide.
 #[tokio::test(start_paused = true)]
 async fn a_change_of_its_own_does_not_wait() {

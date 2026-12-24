@@ -8,6 +8,7 @@ mod ends;
 mod expected;
 mod places;
 mod told;
+mod tries;
 mod watcher;
 
 use jiff::{SignedDuration, Timestamp};
@@ -359,7 +360,8 @@ async fn play_and_stop(round: u64, endings: &mut Endings) {
     }
     let Game { t, mut watcher, .. } = game;
     watcher.look(&t).await;
-    let got = t.fake.got();
+    let sent = t.fake.got_count();
+    let got = watcher.got(&t);
     let logged = t.now().log.len();
 
     t.engine.give_up_running();
@@ -368,7 +370,7 @@ async fn play_and_stop(round: u64, endings: &mut Endings) {
     assert!(t.pending().is_empty(), "{when}");
     assert_eq!(t.now().log.len(), logged, "{when}");
     wait_ms(60_000).await;
-    assert_eq!(t.fake.got().len(), got.len(), "{when}");
+    assert_eq!(t.fake.got_count(), sent, "{when}");
     watcher.assert_one_line_each(&t, &when).await;
     for running in watcher.running {
         endings.check(running, &got, &when).await;
