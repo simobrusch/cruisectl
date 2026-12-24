@@ -23,7 +23,7 @@ use tokio::sync::oneshot;
 
 use super::outside::Outside;
 use super::proxy::{self, Listeners, Rules};
-use super::{Network, PORT, Refusals};
+use super::{Network, PROXY_PORT, Refusals};
 
 /// One for the proxy, and one for a port of this computer.
 const MOST_SOCKETS: usize = 2;
@@ -135,7 +135,9 @@ impl WayOut {
     }
 
     fn ports(&self) -> impl Iterator<Item = u16> {
-        [PORT].into_iter().chain(self.rules.network.local_port)
+        [PROXY_PORT]
+            .into_iter()
+            .chain(self.rules.network.local_port)
     }
 
     /// Takes the sockets once the sandbox says that it is ready, and lets the proxy

@@ -1,5 +1,5 @@
 mod proxy;
-pub(crate) mod sandbox;
+mod sandbox;
 
 use std::io::{self, ErrorKind};
 use std::net::{IpAddr, SocketAddr};
@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-pub(crate) use super::hello::tests::hello;
+use super::hello::tests::hello;
 use super::*;
 
 /// The one listed host, and an address on the internet that nobody here uses.
@@ -60,6 +60,18 @@ impl Outside for MadeUp {
         self.connected.lock().expect("no panic").push(address);
         TcpStream::connect(self.server).await
     }
+}
+
+/// Asks the proxy for this host in bash, says hello to the other one, and shows what
+/// comes back.
+pub(crate) fn ask(host: &str, named: &str) -> String {
+    let bytes = hello(named).into_iter();
+    let bytes: String = bytes.map(|byte| format!("\\x{byte:02x}")).collect();
+    format!(
+        "exec 9<>/dev/tcp/127.0.0.1/${{HTTPS_PROXY##*:}}
+         printf 'CONNECT {host}:443 HTTP/1.1\\r\\n\\r\\n{bytes}' >&9
+         head -n 3 <&9 | tr -d '\\r'; exec 9<&-"
+    )
 }
 
 /// A server that sends back all that it gets, after a greeting.

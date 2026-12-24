@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use super::super::quiet::ask_with;
 use super::super::*;
-use super::fake::{Fake, SECRET, has_sandbox, wait_until, with_variable};
+use super::fake::{Fake, SECRET, finish, has_sandbox, wait_until, with_variable};
 
 async fn sh(fake: &Fake, script: &str, may_write: bool) -> Reply {
     let mut question = fake.question("sh", &["-c", script]);

@@ -95,10 +95,15 @@ impl Values {
     }
 }
 
-/// Those of the login in use. It is an error if there are none.
+/// Those of the login that counts. It is an error if there are none.
 pub(super) fn in_use(data_dir: &Path, program: Program) -> io::Result<Values> {
-    let folders = Folders::new(data_dir, program);
-    let values = read(&folders.login)?;
+    let login = Folders::new(data_dir, program).login.join(LOGIN);
+    in_use_of(&plain::read(&login)?)
+}
+
+/// Those of the login in this file. It is an error if there are none.
+pub(super) fn in_use_of(login: &[u8]) -> io::Result<Values> {
+    let values = values(login)?;
     if values.0.is_empty() {
         return Err(ErrorKind::InvalidData.into());
     }
@@ -119,10 +124,14 @@ pub(super) fn is_too_large(folders: &Folders) -> bool {
 }
 
 fn read(folder: &Path) -> io::Result<Values> {
-    let login = plain::read(&folder.join(LOGIN))?;
+    values(&plain::read(&folder.join(LOGIN))?)
+}
+
+/// Those of the login in this file.
+pub(super) fn values(login: &[u8]) -> io::Result<Values> {
     let mut all = HashSet::new();
     if login.len() <= MOST_TEXT {
-        collect(&serde_json::from_slice(&login)?, "", &mut all);
+        collect(&serde_json::from_slice(login)?, "", &mut all);
         if all.len() <= MOST_VALUES {
             return Ok(Values(all));
         }

@@ -13,21 +13,20 @@ use tokio_util::sync::CancellationToken;
 use super::claude::Claude;
 use super::disks::{Room, room};
 use super::follow::{Cut, Followed, follow};
-use super::home::{self, HomeError, is_conversation_gone, login_command};
+use super::home::{HomeError, is_conversation_gone, login_command};
+use super::keeper::Verdict;
 use super::leak::{self, Values};
 use super::lines::Lines;
+use super::owner::{self, Registry};
 use super::passed::without_codes;
-use super::program::{Call, Program};
+use super::program::Program;
 use super::refusal::Refusal;
 use super::watch::{Limit, Watch};
 use super::words::Words;
-use super::{AgentEnd, AgentPlace, Rights, Sign, StepJob, StepRunner};
+use super::{AgentEnd, AgentPlace, Sign, StepJob, StepRunner};
 use crate::ai;
 use crate::domain::work::{LimitKind, StepEnd, WorkId};
-use crate::pty::{Launch, Limits, Network, Piped, Size, StartError, start_piped};
-
-/// What Claude Code takes on its standard input, in bytes.
-const MOST_INPUT: usize = 10_000_000;
+use crate::pty::{Launch, Limits, Piped, Size, StartError, start_piped};
 
 /// Starts a program, or says why not.
 type Start = Arc<dyn Fn(Launch, Vec<u8>) -> Result<Piped, StartError> + Send + Sync>;
@@ -35,24 +34,23 @@ type Start = Arc<dyn Fn(Launch, Vec<u8>) -> Result<Piped, StartError> + Send + S
 /// Runs agents, and the tests of a repo. There is no way to do it without the
 /// sandbox. At most one step of a conversation may run at a time.
 ///
-/// **Don't use it for the user yet.** What it runs can reach every port of this
-/// computer and of the local network, and many services there trust whoever can
-/// connect: a browser with remote control, Docker, a database. That has to be
-/// closed first.
+/// What it runs reaches only its service and what the settings of the user name for
+/// this repo. Each step has a copy of the login, and one that the program renews is
+/// only taken back if the service says that it belongs to the same account.
 ///
-/// All agents share one login, too, which has to end first as well. Each can
-/// change it for all others: one that replaces only the login, and not the name of
-/// the account beside it, isn't noticed at all, and one that changes both is only
-/// noticed at the next start, not by those that run already.
+/// **Don't use it for the user yet.** Nobody has tried with the real program whether
+/// it renews its login as we expect, and what it writes beside it.
 ///
 /// One command of an agent can fill the disk within a moment, before anybody
 /// looks. It is ended then, but what it wrote stays.
 pub struct Runner {
-    data_dir: PathBuf,
+    pub(super) data_dir: PathBuf,
     /// The values of the logins with which steps have begun. Only in memory.
-    seen: Arc<Mutex<Values>>,
+    pub(super) seen: Arc<Mutex<Values>>,
     pub(super) env: Vec<(String, String)>,
     pub(super) start: Start,
+    /// Knows whose login it is.
+    pub(super) registry: Arc<dyn Registry>,
     /// Tells how much is free on a disk.
     pub(super) room: Room,
 }
@@ -66,6 +64,7 @@ impl Runner {
             seen: Arc::default(),
             env,
             start: Arc::new(start_piped),
+            registry: Arc::new(owner::Claude),
             room,
         }
     }
@@ -78,12 +77,12 @@ impl Runner {
     /// nobody knows, so treat it like a yes. The answer says nothing else on
     /// purpose: don't tell where it was found together with the text there.
     ///
-    /// It knows the login of now and those with which steps of this runner began, so
-    /// it helps an agent nothing to replace it. Keep one runner for all steps: a new
-    /// one knows only the login of now.
+    /// It knows the login of now, those with which steps of this runner began, and
+    /// those that they renewed, so it helps an agent nothing to replace it. Keep one
+    /// runner for all steps: a new one knows only the login of now.
     ///
     /// This is a net and no wall. It doesn't find a value that was split or encoded,
-    /// nor one that came and went during a step. It reads files, so it may not be
+    /// nor one that came and went within moments. It reads files, so it may not be
     /// called where others wait.
     pub fn holds_login(
         &self,
@@ -149,59 +148,6 @@ impl Runner {
         watch
     }
 
-    async fn start_agent(
-        &self,
-        work: &WorkId,
-        place: &AgentPlace,
-        job: &StepJob,
-        program: &Claude,
-    ) -> Result<Piped, Refusal> {
-        let (data_dir, work) = (self.data_dir.clone(), *work);
-        let (chosen, conversation) = (job.choice.program, job.conversation.id);
-        let seen = self.seen.clone();
-        let opening = spawn_blocking(move || {
-            let home = home::open(&data_dir, chosen, &work, conversation)?;
-            // One that can't be read could not be found in a result later, and the
-            // program can't use it either.
-            let values = leak::in_use(&data_dir, chosen).map_err(|_| HomeError::NoLogin)?;
-            let mut seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
-            *seen = std::mem::take(&mut *seen).and(values);
-            Ok(home)
-        });
-        let crashed = |error| Refusal::Start(std::io::Error::other(error).into());
-        let mut home = opening.await.map_err(crashed)?.map_err(Refusal::Home)?;
-        let Call {
-            program,
-            arguments,
-            environment,
-            input,
-            hosts,
-        } = program.command(job, &home.folder);
-        if input.len() > MOST_INPUT {
-            return Err(Refusal::TooLarge);
-        }
-        for (name, value) in environment {
-            let value = value.into_string().map_err(|_| {
-                let why = "The folder for the data of cruisectl has a name that isn't text.";
-                Refusal::Home(HomeError::Unusable(why.into()))
-            })?;
-            home.variables.push((name.into(), value));
-        }
-        let args = arguments.into_iter().map(OsString::from).collect();
-        let may_write = job.rights == Rights::Write;
-        let mut hosts: Vec<_> = hosts.iter().copied().map(String::from).collect();
-        if may_write {
-            hosts.extend_from_slice(&place.network.hosts);
-        }
-        let network = Network {
-            hosts,
-            local_port: None,
-        };
-        let limits = place.limits(Some(home), may_write, network);
-        let launch = self.launch(program, args, place, limits);
-        self.start(move || Ok((launch, input.into_bytes()))).await
-    }
-
     fn refused(&self, refusal: &Refusal, job: &StepJob) -> AgentEnd {
         let end = match refusal {
             Refusal::Home(HomeError::NoLogin | HomeError::OtherAccount) => {
@@ -241,14 +187,15 @@ impl StepRunner for Runner {
         }
         let mut program = Claude::new(&job);
         let begun = Instant::now();
-        let piped = match self.start_agent(work, place, &job, &program).await {
-            Ok(piped) => piped,
+        let (piped, mut keeper) = match self.start_agent(work, place, &job, &program).await {
+            Ok(started) => started,
             Err(refusal) => return self.refused(&refusal, &job),
         };
         let mut watch = self.watch(place, job.limits.time, Some(job.limits.quiet));
         let mut lines = Lines::default();
         let mut is_strange = false;
-        let followed = follow(&piped, &mut watch, &stop, |piece, watch| {
+        let stop_all = stop.child_token();
+        let following = follow(&piped, &mut watch, &stop_all, |piece, watch| {
             for line in lines.take(piece) {
                 watch.heard();
                 for sign in program.read(&line) {
@@ -261,14 +208,39 @@ impl StepRunner for Runner {
             }
             !is_strange
         });
+        let followed = async {
+            tokio::pin!(following);
+            tokio::select! {
+                followed = &mut following => followed,
+                () = keeper.watch() => {
+                    stop_all.cancel();
+                    following.await
+                }
+            }
+        };
         let followed = followed.await;
+        let (login, is_outdated) = keeper.finish().await;
         if let Some(line) = lines.last() {
             let signs = program.read(&line);
             is_strange |= signs.iter().any(|sign| matches!(sign, Sign::Strange(_)));
         }
         let end = program.end(followed.code, begun.elapsed());
+        let how = self.how(end.end, &followed, is_strange, &job);
+        let how = match how {
+            how if followed.is_left || stop.is_cancelled() => how,
+            _ if login == Verdict::Foreign => {
+                let why = "The agent had the login of another account, so it was stopped".into();
+                StepEnd::Failed { why, again: false }
+            }
+            StepEnd::Login(_) if is_outdated => {
+                let why = "The login was renewed elsewhere while the agent worked".into();
+                StepEnd::Failed { why, again: true }
+            }
+            how => how,
+        };
         let end = AgentEnd {
-            end: self.how(end.end, &followed, is_strange, &job),
+            end: how,
+            about_login: about(login).map(Into::into),
             left_out: piped.left_out().to_vec(),
             blocked: piped.blocked(),
             is_memory_open: !piped.has_memory_limit(),
@@ -320,6 +292,24 @@ impl Runner {
                 }
             },
             (_, end) => end,
+        }
+    }
+}
+
+/// What the user should know about the login after a step.
+fn about(login: Verdict) -> Option<&'static str> {
+    match login {
+        Verdict::Ours => None,
+        Verdict::Unclear | Verdict::NoAnswer => Some(
+            "The agent changed its login, and nobody could confirm that it is still yours, so \
+             the old one was kept. If agents can't log in any more, log in for them again.",
+        ),
+        Verdict::Broken => Some(
+            "The agent left a login that can't be read, so the old one was kept. If agents \
+             can't log in any more, log in for them again.",
+        ),
+        Verdict::Foreign => {
+            Some("The agent changed its login to that of another account. The old one was kept.")
         }
     }
 }

@@ -71,9 +71,9 @@ use std::path::PathBuf;
 pub use child::{Running, WriteError, stop_all};
 pub use home::{AgentHome, HomeLock};
 pub use leftovers::clear_leftovers;
+pub use network::{FIRST_LOCAL_PORT, Network, PROXY_PORT, is_host, open_network};
 #[cfg(test)]
-pub(crate) use network::Internet;
-pub use network::{FIRST_LOCAL_PORT, Network, is_host, open_network};
+pub(crate) use network::{Internet, tests as network_tests};
 #[cfg(test)]
 pub(crate) use piped::start_piped_with;
 pub use piped::{Piped, start_piped};

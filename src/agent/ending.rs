@@ -48,6 +48,9 @@ pub struct AgentEnd {
     /// The names of the user's own proxies, which the agent doesn't use. Without
     /// them it may not reach its service, so show this.
     pub left_out: Vec<String>,
+    /// What to know about the login after this step: that a renewed one was not taken
+    /// back, and why. Show it.
+    pub about_login: Option<String>,
     /// What it wanted to reach and wasn't allowed to, or couldn't, as short sentences
     /// without a full stop. Show them, since they can explain a failure. The agent can
     /// ask for any name.
@@ -107,6 +110,7 @@ impl AgentEnd {
             is_conversation_lost: false,
             left_out: Vec::new(),
             blocked: Vec::new(),
+            about_login: None,
             is_memory_open: false,
         }
     }
@@ -257,6 +261,7 @@ mod tests {
                 is_conversation_lost: false,
                 left_out: Vec::new(),
                 blocked: Vec::new(),
+                about_login: None,
                 is_memory_open: false,
             };
             let text = format!("{end:?}");

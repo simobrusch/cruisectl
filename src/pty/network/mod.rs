@@ -1,7 +1,7 @@
 //! The only way out of a sandbox.
 //!
 //! A sandbox has a network of its own with nothing in it. If something in there may
-//! reach a service, it finds a proxy at [`PORT`] of its own computer. Nobody in the
+//! reach a service, it finds a proxy at [`PROXY_PORT`] of its own computer. Nobody in the
 //! sandbox runs that: a helper of ours makes the listening socket before the agent
 //! starts, hands it to the engine, and ends. So the agent can talk to the proxy, but
 //! it has nothing that leads anywhere else.
@@ -28,7 +28,7 @@ pub(super) use way_out::{Open, WayOut};
 
 /// Where the proxy listens in the sandbox. The system gives this port to nobody who
 /// doesn't ask for it by its number.
-pub(super) const PORT: u16 = 61_217;
+pub const PROXY_PORT: u16 = 61_217;
 /// Programs of users can't listen below, but services of the system do.
 pub const FIRST_LOCAL_PORT: u16 = 1024;
 /// How many different refusals are kept. A program could try any number.
@@ -51,7 +51,7 @@ impl Network {
         if self.hosts.is_empty() {
             return Vec::new();
         }
-        let proxy = format!("http://127.0.0.1:{PORT}");
+        let proxy = format!("http://127.0.0.1:{PROXY_PORT}");
         let mut all = Vec::new();
         for name in ["HTTPS_PROXY", "HTTP_PROXY"] {
             all.push((name.into(), proxy.clone()));
@@ -106,4 +106,4 @@ impl Refusals {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -253,6 +253,25 @@ The engine of the demo also ends on its own, 10 minutes after you close the UI, 
 
 Requests to Jira use the proxy in `HTTPS_PROXY` or `ALL_PROXY`. For a SOCKS proxy that should also look up names, write `socks5h://` instead of `socks5://`.
 
+## What agents and tests can reach
+
+cruisectl can't hand a story to an agent yet. This is how it will work, and the settings are read already.
+
+An agent that works by itself, and the tests that it runs, get a network of their own. Your other programs, your local network and the rest of the internet are not in it. An agent reaches only the service of its AI, and tests reach only the servers that they start themselves. If something else was needed, cruisectl names it.
+
+You can allow more for each repo:
+
+```toml
+[[repos]]
+path = "~/work/web"
+package_servers = ["registry.npmjs.org"] # for agents that change files, and for tests
+local_port = 5432 # a port of this computer, only for tests
+```
+
+**A server on this list can still receive data.** Whatever an agent or a test can read, such as your code, it could send there. So name only servers that you trust, and no port behind which something important lies.
+
+The connections go straight to the internet and don't use your own proxy.
+
 ## Files
 
 | What | Where |

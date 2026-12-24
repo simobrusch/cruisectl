@@ -8,6 +8,7 @@ use tokio::time::sleep;
 use super::*;
 use crate::ai::Program;
 use crate::domain::work::LimitKind;
+use crate::pty::network_tests::{HOST, ask, echo};
 use crate::pty::tests::fake::{SECRET, wait_until};
 use crate::pty::{Internet, start_piped_with};
 
@@ -308,4 +309,44 @@ async fn giving_up_ends_the_agent() {
     }
     wait_until(|| stage.running() == 0).await;
     sleep(Duration::from_millis(10)).await;
+}
+
+/// Its service is always there. What the settings name is only for those that work,
+/// and the port only for tests.
+#[tokio::test]
+async fn an_agent_reaches_its_service_and_not_much_else() {
+    if !has_sandbox() {
+        return;
+    }
+    let hosts = [
+        "api.anthropic.com",
+        "platform.claude.com",
+        HOST,
+        "evil.example",
+    ];
+    let asks = hosts.map(|host| ask(host, host)).join("\n");
+    let port = echo().await.port();
+    let mut stage = Stage::new();
+    stage.play(&format!(
+        "bash >\"$TMPDIR/answers\" 2>&1 <<'SCRIPT'\n{asks}
+         head -n 1 </dev/tcp/127.0.0.1/{port}\nSCRIPT"
+    ));
+    let internet = stage.with_internet().await;
+    stage.network = Network {
+        hosts: vec![HOST.into()],
+        local_port: Some(port),
+    };
+    for (rights, reached) in [(Rights::Write, 3), (Rights::Read, 2)] {
+        let mut job = job();
+        job.rights = rights;
+        let end = stage.run(job).await;
+        assert!(is_done(&end), "{:?}: {}", end.end, end.words);
+        let answers = stage.note("answers");
+        assert_eq!(answers.matches("welcome").count(), reached, "{answers}");
+        assert!(answers.contains("Connection refused"), "{answers}");
+        let missed = "evil.example isn't on the list of allowed hosts";
+        assert_eq!(end.blocked.last().map(String::as_str), Some(missed));
+        assert_eq!(end.blocked.len(), hosts.len() - reached);
+    }
+    assert_eq!(internet.connected().len(), 5);
 }
