@@ -58,6 +58,7 @@ impl State {
             }
         }
         change.progress = Progress::OnItsWay;
+        change.turned_down = None;
         change.sent_from = match &call {
             Call::Rank(rank) => Some(rank.expected.clone()),
             _ => None,
@@ -114,7 +115,7 @@ impl State {
         };
         let mut change = self.changes.remove(at);
         let failure = match mem::replace(&mut change.progress, Progress::NotSent) {
-            Progress::NotSent => Failure::NotSent,
+            Progress::NotSent => change.turned_down.take().unwrap_or(Failure::NotSent),
             Progress::OnItsWay => Failure::NoAnswer,
             Progress::Taken => {
                 change.done.extend(change.steps.pop_front());
