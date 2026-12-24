@@ -24,6 +24,8 @@ pub(crate) struct MadeUp {
     names: Mutex<Vec<Vec<IpAddr>>>,
     server: SocketAddr,
     pub connected: Mutex<Vec<SocketAddr>>,
+    /// Those that this computer has itself.
+    ours: Mutex<Vec<IpAddr>>,
 }
 
 impl MadeUp {
@@ -36,7 +38,14 @@ impl MadeUp {
             names: Mutex::new(names.collect()),
             server,
             connected: Mutex::default(),
+            ours: Mutex::default(),
         })
+    }
+
+    /// Lets this computer have this address.
+    pub fn has(&self, address: &str) {
+        let address = address.parse().expect("an address");
+        self.ours.lock().expect("no panic").push(address);
     }
 
     pub fn connected(&self) -> Vec<String> {
@@ -54,6 +63,10 @@ impl Outside for MadeUp {
             1 => Ok(names[0].clone()),
             _ => Ok(names.pop().unwrap_or_default()),
         }
+    }
+
+    fn is_ours(&self, address: IpAddr) -> bool {
+        self.ours.lock().expect("no panic").contains(&address)
     }
 
     async fn connect(&self, address: SocketAddr) -> io::Result<TcpStream> {

@@ -271,10 +271,12 @@ You can allow more for each repo:
 [[repos]]
 path = "~/work/web"
 package_servers = ["registry.npmjs.org"] # for agents that change files, and for tests
-local_port = 5432 # a port of this computer, only for tests
+local_port = 5432 # a port of this computer, for tests
 ```
 
-**A server on this list can still receive data.** Whatever an agent or a test can read, such as your code, it could send there. So name only servers that you trust, and no port behind which something important lies.
+**Every service that can be reached can still receive data**, a server on this list and also the service of the AI. Whatever an agent or a test can read, such as your code, it could send there, even to the account of somebody else. So name only servers that you trust.
+
+An agent can't use the local port itself, but it writes the tests, and those can. So name no port behind which something important lies.
 
 The connections go straight to the internet and don't use your own proxy.
 

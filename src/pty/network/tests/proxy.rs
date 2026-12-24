@@ -3,7 +3,11 @@
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
-use super::super::proxy::{Listeners, Rules, start};
+use rustix::process::{Resource, getrlimit};
+use tokio::sync::Semaphore;
+
+use super::super::hello::tests::answer;
+use super::super::proxy::{Listeners, Rules, most_together, start};
 use super::*;
 
 struct Proxy {
@@ -18,6 +22,10 @@ impl Proxy {
     }
 
     fn patient(outside: Arc<MadeUp>, patience: Duration) -> Self {
+        Self::sharing(outside, patience, &Arc::new(Semaphore::new(100)))
+    }
+
+    fn sharing(outside: Arc<MadeUp>, patience: Duration, together: &Arc<Semaphore>) -> Self {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let address = listener.local_addr().expect("an address");
         let refusals = Refusals::default();
@@ -29,6 +37,7 @@ impl Proxy {
             outside,
             refusals: refusals.clone(),
             patience,
+            together: Arc::clone(together),
         };
         let listeners = Listeners {
             proxy: listener,
@@ -171,6 +180,115 @@ async fn another_host_behind_the_same_address_is_refused() {
     let ask = format!("CONNECT {HOST}:443 HTTP/1.1\r\n\r\nGET / HTTP/1.1\r\n\r\n");
     let mut stream = proxy.send(ask.as_bytes()).await;
     assert_eq!(read_all(&mut stream).await, OPENED);
+}
+
+/// A server that wants another first message, and then sends back what it gets after
+/// the first one.
+async fn asking_again() -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let address = listener.local_addr().expect("an address");
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut first = vec![0; hello(HOST).len()];
+                let _ = stream.read_exact(&mut first).await;
+                let _ = stream.write_all(&answer(true)).await;
+                let (mut read, mut write) = stream.split();
+                let _ = tokio::io::copy(&mut read, &mut write).await;
+            });
+        }
+    });
+    address
+}
+
+/// What programs send before the second message: a piece without a meaning, and data
+/// that came too early.
+const BEFORE: &[u8] = &[20, 3, 3, 0, 1, 1, 23, 3, 3, 0, 2, 9, 9];
+
+#[tokio::test]
+async fn a_second_first_message_may_name_no_other_host() {
+    let outside = MadeUp::new(&[&[PUBLIC]], asking_again().await);
+    let proxy = Proxy::new(outside);
+    for before in [&[][..], BEFORE] {
+        for waits in [true, false] {
+            let mut stream = proxy.open(HOST, HOST).await;
+            let mut begin = vec![0; OPENED.len() + answer(true).len()];
+            if waits {
+                stream.read_exact(&mut begin).await.expect("it is open");
+            }
+            let second = [before, &hello("evil.example")].concat();
+            stream.write_all(&second).await.expect("should send");
+            if !waits {
+                stream.read_exact(&mut begin).await.expect("it is open");
+            }
+            let _ = stream.shutdown().await;
+            let mut rest = Vec::new();
+            let _ = timeout(LONG, stream.read_to_end(&mut rest)).await;
+            assert!(!rest.windows(4).any(|part| part == b"evil"), "{waits}");
+        }
+    }
+    let refused = proxy.refusals.all();
+    assert!(refused.len() == 1 && refused[0].contains(HOST));
+}
+
+#[tokio::test]
+async fn a_server_may_ask_for_a_second_first_message() {
+    let outside = MadeUp::new(&[&[PUBLIC]], asking_again().await);
+    let proxy = Proxy::new(outside);
+    let mut stream = proxy.open(HOST, HOST).await;
+    let mut begin = vec![0; OPENED.len() + answer(true).len()];
+    stream.read_exact(&mut begin).await.expect("it is open");
+    assert!(begin.ends_with(&answer(true)));
+    let second = [BEFORE, &hello(HOST), b"and more"].concat();
+    for byte in &second {
+        stream.write_all(&[*byte]).await.expect("should send");
+    }
+    stream.shutdown().await.expect("should close");
+    let mut rest = Vec::new();
+    stream.read_to_end(&mut rest).await.expect("should read");
+    assert_eq!(rest, second);
+    assert!(proxy.refusals.all().is_empty());
+}
+
+/// Nobody else may use up the open files of the engine.
+#[tokio::test]
+async fn all_steps_together_have_a_limit() {
+    let outside = MadeUp::new(&[&[PUBLIC]], echo().await);
+    let places = Arc::new(Semaphore::new(4));
+    let new = || Proxy::sharing(Arc::clone(&outside), LONG, &places);
+    let (one, two) = (new(), new());
+    let mut open = Vec::new();
+    for proxy in [&one, &one, &one, &two] {
+        let mut stream = proxy.open(HOST, HOST).await;
+        let mut begin = [0; OPENED.len() + 8];
+        stream.read_exact(&mut begin).await.expect("it is open");
+        open.push(stream);
+    }
+    let mut next = two.open(HOST, HOST).await;
+    let short = Duration::from_millis(200);
+    assert!(timeout(short, next.read(&mut [0; 8])).await.is_err());
+    // The end of a step makes room for the others.
+    drop(one);
+    let read = timeout(LONG, next.read(&mut [0; 8])).await;
+    assert_eq!(read.expect("it goes on").expect("should read"), 8);
+}
+
+#[test]
+fn most_open_files_stay_for_the_engine() {
+    let limit = getrlimit(Resource::Nofile).current.expect("a limit");
+    let most = u64::try_from(most_together()).expect("a number");
+    // Each connection has two.
+    assert!((8..=limit / 4).contains(&most), "{most} of {limit}");
+}
+
+/// Then another program on it could be reached.
+#[tokio::test]
+async fn a_public_address_of_this_computer_is_refused() {
+    let outside = MadeUp::new(&[&[PUBLIC]], echo().await);
+    outside.has(PUBLIC);
+    let proxy = Proxy::new(Arc::clone(&outside));
+    assert!(proxy.answer(HOST).await.contains("isn't on the internet"));
+    assert!(outside.connected().is_empty());
 }
 
 #[tokio::test]

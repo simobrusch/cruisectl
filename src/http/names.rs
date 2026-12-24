@@ -63,6 +63,8 @@ pub(crate) fn is_public(address: IpAddr) -> bool {
 fn is_public_v4(address: Ipv4Addr) -> bool {
     let is_special = match address.octets() {
         [0 | 240.., ..] | [192, 0, 0, _] | [198, 18 | 19, ..] => true,
+        // Once led to other networks, and a service inside of each machine of Azure.
+        [192, 88, 99, _] | [168, 63, 129, 16] => true,
         // Shared by the customers of a provider.
         [100, second, ..] => second & 0xc0 == 64,
         _ => false,
@@ -86,7 +88,8 @@ fn is_public_v6(address: Ipv6Addr) -> bool {
             inside(high, low)
         }
         [0x2002, high, low, ..] => inside(high, low),
-        [0x2001, 0xdb8, ..] => false,
+        // Parts with a use of their own, also some with an older address inside.
+        [0x2001, 0..0x200 | 0xdb8, ..] | [0x3fff, 0..0x1000, ..] => false,
         // Only this part belongs to the internet.
         [first, ..] => first & 0xe000 == 0x2000,
     }

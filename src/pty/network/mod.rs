@@ -9,7 +9,8 @@
 //! The proxy takes only encrypted connections to the hosts on the list of this step.
 //! It looks up the name itself, refuses every address that isn't on the internet,
 //! and connects to the address that it has checked. The name inside of the
-//! connection has to be the same, since many hosts can share one address.
+//! connection has to be the same, since many hosts can share one address. That also
+//! counts for the second first message that a server can ask for.
 //!
 //! **A host on the list can still receive data.** The proxy can't look into the
 //! connections.

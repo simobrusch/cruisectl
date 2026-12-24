@@ -5,10 +5,11 @@
 
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use rustix::process::{Resource, getrlimit};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{Semaphore, oneshot};
@@ -20,8 +21,10 @@ use super::request::{Refusal, target};
 use super::{Network, Refusals};
 
 pub(super) const THREAD: &str = "way out";
-/// More have to wait until one of these has ended.
+/// Of one step. More have to wait until one of these has ended.
 const MOST_CONNECTIONS: usize = 64;
+/// Of all steps together, if the system allows many open files.
+const MOST_TOGETHER: usize = 1024;
 /// How long a request may be, in bytes.
 const MOST_HEAD: usize = 8 * 1024;
 /// How long a program may take for its request, and then for its first message.
@@ -39,6 +42,23 @@ pub(super) struct Rules {
     pub outside: Arc<dyn Outside>,
     pub refusals: Refusals,
     pub patience: Duration,
+    /// The places for connections that all steps share.
+    pub together: Arc<Semaphore>,
+}
+
+/// For all steps of this process.
+pub(super) fn together() -> Arc<Semaphore> {
+    static ALL: LazyLock<Arc<Semaphore>> =
+        LazyLock::new(|| Arc::new(Semaphore::new(most_together())));
+    Arc::clone(&ALL)
+}
+
+/// Each connection takes two open files of the engine. At least half of them stay for
+/// all else, such as the database.
+pub(super) fn most_together() -> usize {
+    let limit = getrlimit(Resource::Nofile).current;
+    let limit = limit.and_then(|limit| usize::try_from(limit).ok());
+    limit.map_or(MOST_TOGETHER, |limit| (limit / 4).clamp(1, MOST_TOGETHER))
 }
 
 /// The sockets that listen in the sandbox.
@@ -65,11 +85,14 @@ pub(super) fn start(
         runtime.block_on(async {
             if let (Some(local), Some(port)) = (local, rules.network.local_port) {
                 let refusals = rules.refusals.clone();
-                tokio::spawn(serve(local, move |stream| {
+                let together = Arc::clone(&rules.together);
+                tokio::spawn(serve(local, together, move |stream| {
                     to_port(stream, port, refusals.clone())
                 }));
             }
-            tokio::spawn(serve(proxy, move |stream| to_host(stream, rules.clone())));
+            let together = Arc::clone(&rules.together);
+            let answer = move |stream| to_host(stream, rules.clone());
+            tokio::spawn(serve(proxy, together, answer));
             let _ = ended.await;
         });
         // Drops all that goes on.
@@ -85,11 +108,15 @@ fn listener(listener: TcpListener) -> io::Result<tokio::net::TcpListener> {
 
 async fn serve<F: Future<Output = ()> + Send + 'static>(
     listener: tokio::net::TcpListener,
+    together: Arc<Semaphore>,
     answer: impl Fn(TcpStream) -> F,
 ) {
     let places = Arc::new(Semaphore::new(MOST_CONNECTIONS));
     loop {
-        let Ok(place) = Arc::clone(&places).acquire_owned().await else {
+        let place = Arc::clone(&places).acquire_owned().await;
+        // Whoever waits for a connection has a place already, so each step gets one.
+        let shared = Arc::clone(&together).acquire_owned().await;
+        let (Ok(place), Ok(shared)) = (place, shared) else {
             return;
         };
         match listener.accept().await {
@@ -97,7 +124,7 @@ async fn serve<F: Future<Output = ()> + Send + 'static>(
                 let answered = answer(stream);
                 tokio::spawn(async move {
                     answered.await;
-                    drop(place);
+                    drop((place, shared));
                 });
             }
             Err(_) => sleep(PAUSE).await,
@@ -163,7 +190,7 @@ async fn refuse(stream: &mut TcpStream, refusal: &Refusal, refusals: &Refusals) 
     .await;
 }
 
-/// Checks the first message, and then hands on everything.
+/// Checks the first messages, and then hands on everything.
 async fn go_on(
     mut here: TcpStream,
     mut there: TcpStream,
@@ -179,23 +206,83 @@ async fn go_on(
     {
         return Ok(());
     }
-    loop {
-        match hello::read(&first, &host) {
-            Hello::Right => break,
-            Hello::More if first.len() < hello::MOST => {}
-            _ => return Err(Refusal::OtherName(host)),
+    let Some(size) = read_hello(&mut here, &mut first, &host, deadline).await? else {
+        return Ok(());
+    };
+    // What came too early has to wait until the server has said whether that counts.
+    let mut rest = first.split_off(size);
+    let begun = timeout(patience, async {
+        there.write_all(&first).await?;
+        let mut answer = Vec::new();
+        let asks_again = loop {
+            if there.read_buf(&mut answer).await? == 0 {
+                break false;
+            }
+            if let Some(asks_again) = hello::asks_again(&answer) {
+                break asks_again;
+            }
+        };
+        here.write_all(&answer).await?;
+        io::Result::Ok(asks_again)
+    });
+    let asks_again = match begun.await {
+        Ok(Ok(asks_again)) => asks_again,
+        Ok(Err(_)) => return Ok(()),
+        Err(_) => return Err(Refusal::NoAnswer(host)),
+    };
+    if asks_again {
+        let deadline = Instant::now() + patience;
+        loop {
+            while let Some(size) = hello::passes(&rest) {
+                let after = rest.split_off(size);
+                let sent = timeout_at(deadline, there.write_all(&rest)).await;
+                if !sent.is_ok_and(|sent| sent.is_ok()) {
+                    return Ok(());
+                }
+                rest = after;
+            }
+            if !rest.is_empty() && !hello::may_pass(&rest) {
+                break;
+            }
+            if !more(&mut here, &mut rest, deadline).await {
+                return Ok(());
+            }
         }
-        let read = timeout_at(deadline, here.read_buf(&mut first)).await;
-        // It may end without a word.
-        if !read.is_ok_and(|read| read.is_ok_and(|count| count > 0)) {
+        let second = read_hello(&mut here, &mut rest, &host, deadline).await?;
+        if second.is_none() {
             return Ok(());
         }
     }
-    let sent = timeout_at(deadline, there.write_all(&first)).await;
+    let sent = timeout(patience, there.write_all(&rest)).await;
     if sent.is_ok_and(|sent| sent.is_ok()) {
         both_ways(here, there).await;
     }
     Ok(())
+}
+
+/// Reads until the first message is complete, and says how long it is. `None` if the
+/// program ends without a word or takes too long.
+async fn read_hello(
+    here: &mut TcpStream,
+    bytes: &mut Vec<u8>,
+    host: &str,
+    deadline: Instant,
+) -> Result<Option<usize>, Refusal> {
+    loop {
+        match hello::read(bytes, host) {
+            Hello::Right(size) => return Ok(Some(size)),
+            Hello::More if bytes.len() < hello::MOST => {}
+            _ => return Err(Refusal::OtherName(host.into())),
+        }
+        if !more(here, bytes, deadline).await {
+            return Ok(None);
+        }
+    }
+}
+
+async fn more(here: &mut TcpStream, bytes: &mut Vec<u8>, deadline: Instant) -> bool {
+    let read = timeout_at(deadline, here.read_buf(bytes)).await;
+    read.is_ok_and(|read| read.is_ok_and(|count| count > 0))
 }
 
 async fn to_port(here: TcpStream, port: u16, refusals: Refusals) {

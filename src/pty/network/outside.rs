@@ -25,6 +25,11 @@ pub(crate) trait Outside: Send + Sync {
     /// All addresses of this name, whatever they are.
     async fn look_up(&self, host: &str) -> io::Result<Vec<IpAddr>>;
 
+    /// Whether this computer has the address itself.
+    fn is_ours(&self, address: IpAddr) -> bool {
+        is_ours(address)
+    }
+
     /// Only called with addresses that were checked.
     async fn connect(&self, address: SocketAddr) -> io::Result<TcpStream>;
 }
@@ -51,7 +56,8 @@ pub(super) async fn connect(outside: &Arc<dyn Outside>, host: &str) -> Result<Tc
     if found.is_empty() {
         return Err(Refusal::NotFound(host.into()));
     }
-    let mut may = found.into_iter().filter(|one| may_reach(*one)).peekable();
+    let may_reach = |one: &IpAddr| is_public(*one) && !outside.is_ours(*one);
+    let mut may = found.into_iter().filter(may_reach).peekable();
     if may.peek().is_none() {
         return Err(Refusal::NotPublic(host.into()));
     }
@@ -64,12 +70,7 @@ pub(super) async fn connect(outside: &Arc<dyn Outside>, host: &str) -> Result<Tc
     Err(Refusal::NoAnswer(host.into()))
 }
 
-fn may_reach(address: IpAddr) -> bool {
-    is_public(address) && !is_ours(address)
-}
-
-/// Whether this computer has the address itself, which can also be a public one.
-/// Then the system would use the same one as the sender. This sends nothing.
+/// An address of this computer can also be a public one. Then the system would use the same one as the sender. This sends nothing.
 fn is_ours(address: IpAddr) -> bool {
     let any: IpAddr = match address {
         IpAddr::V4(_) => [0; 4].into(),

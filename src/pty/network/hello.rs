@@ -9,8 +9,8 @@
 pub(super) enum Hello {
     /// The first message isn't complete.
     More,
-    /// It names this host and no other.
-    Right,
+    /// It names this host and no other. It ends after this many bytes.
+    Right(usize),
     /// It names another one, none, or hides a name.
     Wrong,
 }
@@ -20,13 +20,25 @@ pub(super) const MOST: usize = 32 * 1024;
 
 /// The largest piece of a message, in bytes.
 const MOST_PIECE: usize = 16 * 1024;
+/// How long the head of a piece is, in bytes.
+const PIECE_HEAD: usize = 5;
 /// The kinds of messages and extensions, as the standard numbers them.
+const CHANGE: u8 = 20;
+const ALERT: u8 = 21;
 const HANDSHAKE: u8 = 22;
+const DATA: u8 = 23;
 const CLIENT_HELLO: u8 = 1;
+const SERVER_HELLO: u8 = 2;
 const SERVER_NAME: u16 = 0;
 const HOST_NAME: u8 = 0;
 /// Both hold a second, encrypted message with the real name in it.
 const HIDDEN: [u16; 2] = [0xfe0d, 0xffce];
+/// A server that wants another first message has this in the place of its random
+/// number. It is the digest of "HelloRetryRequest".
+const ASKS_AGAIN: [u8; 32] = [
+    0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91,
+    0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c,
+];
 
 /// Reads the first message of a program that wants to reach this host.
 pub(super) fn read(bytes: &[u8], host: &str) -> Hello {
@@ -46,29 +58,66 @@ pub(super) fn read(bytes: &[u8], host: &str) -> Hello {
         }
         let there = size.min(rest.0.len());
         message.extend(rest.take(there).unwrap_or_default());
-        if let Some(hello) = complete(&message, host) {
-            return hello;
-        }
         if there < size {
             break;
+        }
+        match complete(&message, host) {
+            None => {}
+            Some(true) => return Hello::Right(bytes.len() - rest.0.len()),
+            Some(false) => return Hello::Wrong,
         }
     }
     Hello::More
 }
 
-/// `None` as long as something is missing.
-fn complete(message: &[u8], host: &str) -> Option<Hello> {
+/// Whether the server wants another first message, which then counts in place of the
+/// one before. `None` as long as its answer isn't complete.
+pub(super) fn asks_again(answer: &[u8]) -> Option<bool> {
+    let mut rest = Parts(answer);
+    if rest.number(1)? != u32::from(HANDSHAKE) {
+        return Some(false);
+    }
+    let (_version, size) = (rest.number(2)?, rest.number(2)?);
+    // A piece can end before the part that counts, but no server does that.
+    if size < 4 + 2 + 32 {
+        return Some(false);
+    }
+    let (kind, _size, _version) = (rest.number(1)?, rest.number(3)?, rest.number(2)?);
+    Some(kind == u32::from(SERVER_HELLO) && rest.take(32)? == ASKS_AGAIN)
+}
+
+/// How long the piece at the beginning is, if it can come before the second first
+/// message: one without a meaning, a warning, or data that was sent too early.
+pub(super) fn passes(bytes: &[u8]) -> Option<usize> {
+    let mut rest = Parts(bytes);
+    let kind = u8::try_from(rest.number(1)?).ok()?;
+    let _version = rest.number(2)?;
+    let text = rest.sized(2)?;
+    [CHANGE, ALERT, DATA]
+        .contains(&kind)
+        .then_some(PIECE_HEAD + text.len())
+}
+
+/// Whether a piece of that kind is only there in part.
+pub(super) fn may_pass(bytes: &[u8]) -> bool {
+    let kind = bytes.first();
+    kind.is_some_and(|kind| [CHANGE, ALERT, DATA].contains(kind))
+}
+
+/// Whether this is a first message for this host and nothing else. `None` as long as
+/// something is missing.
+fn complete(message: &[u8], host: &str) -> Option<bool> {
     let mut rest = Parts(message);
     if rest.number(1)? != u32::from(CLIENT_HELLO) {
-        return Some(Hello::Wrong);
+        return Some(false);
     }
     let size = usize::try_from(rest.number(3)?).unwrap_or(usize::MAX);
     if size > MOST {
-        return Some(Hello::Wrong);
+        return Some(false);
     }
     let body = rest.take(size)?;
     let is_right = names(body).is_some_and(|name| name.eq_ignore_ascii_case(host.as_bytes()));
-    Some(if is_right { Hello::Right } else { Hello::Wrong })
+    Some(is_right && rest.0.is_empty())
 }
 
 /// The host that this message names. `None` if that isn't exactly one, if there can
@@ -125,6 +174,8 @@ impl<'a> Parts<'a> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use sha2::{Digest, Sha256};
+
     use super::*;
 
     const NAME: u16 = 0;
@@ -169,11 +220,11 @@ pub(crate) mod tests {
     #[test]
     fn the_right_host_is_recognized() {
         let hello = hello("api.example.com");
-        assert_eq!(read(&hello, "api.example.com"), Hello::Right);
+        assert_eq!(read(&hello, "api.example.com"), Hello::Right(hello.len()));
         let more = [&hello[..], b"more"].concat();
-        assert_eq!(read(&more, "api.example.com"), Hello::Right);
+        assert_eq!(read(&more, "api.example.com"), Hello::Right(hello.len()));
         let large = super::tests::hello("API.example.com");
-        assert_eq!(read(&large, "api.example.com"), Hello::Right);
+        assert_eq!(read(&large, "api.example.com"), Hello::Right(large.len()));
     }
 
     #[test]
@@ -185,8 +236,41 @@ pub(crate) mod tests {
         let message = message(&[name("api.example.com")]);
         let (one, two) = message.split_at(50);
         let both = [record(one), record(two)].concat();
-        assert_eq!(read(&both, "api.example.com"), Hello::Right);
+        assert_eq!(read(&both, "api.example.com"), Hello::Right(both.len()));
         assert_eq!(read(&record(one), "api.example.com"), Hello::More);
+    }
+
+    /// The first message of a server, which can ask for another one of the program.
+    pub(crate) fn answer(asks_again: bool) -> Vec<u8> {
+        let random = if asks_again { ASKS_AGAIN } else { [7; 32] };
+        let body = [&[3, 3][..], &random, &[0, 0x13, 1, 0, 0, 0]].concat();
+        record(&[&[2][..], &sized(3, &body)].concat())
+    }
+
+    #[test]
+    fn a_server_that_asks_again_is_recognized() {
+        for asks_again in [true, false] {
+            let answer = answer(asks_again);
+            for end in 0..answer.len() {
+                let early = super::asks_again(&answer[..end]);
+                assert!(early.is_none() || early == Some(asks_again), "{end}");
+            }
+            let more = [&answer[..], b"more"].concat();
+            assert_eq!(super::asks_again(&more), Some(asks_again));
+        }
+        assert_eq!(ASKS_AGAIN[..], Sha256::digest("HelloRetryRequest")[..]);
+        for other in [&b"welcome"[..], &[21, 3, 3, 0, 2, 2, 40]] {
+            assert_eq!(super::asks_again(other), Some(false));
+        }
+        assert_eq!(super::asks_again(&[]), None);
+    }
+
+    /// Otherwise the second one could be sent before anybody looks for it.
+    #[test]
+    fn two_messages_in_one_piece_are_refused() {
+        let ours = message(&[name("api.example.com")]);
+        let both = record(&[&ours[..], &message(&[name("evil.example")])].concat());
+        assert_eq!(read(&both, "api.example.com"), Hello::Wrong);
     }
 
     #[test]

@@ -95,6 +95,7 @@ impl WayOut {
             outside,
             refusals,
             patience: proxy::PATIENCE,
+            together: proxy::together(),
         };
         let way = Self {
             rules,
@@ -192,4 +193,24 @@ fn receive(way: &UnixStream) -> io::Result<Vec<OwnedFd>> {
         _ => None,
     });
     Ok(sockets.flatten().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use rustix::io::{FdFlags, fcntl_getfd};
+
+    use super::*;
+
+    #[test]
+    fn no_other_program_inherits_the_sockets() {
+        let (ours, theirs) = UnixStream::pair().expect("a pair");
+        let listen = || TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
+        send(&theirs, &[listen(), listen()]).expect("should send");
+        let sockets = receive(&ours).expect("should arrive");
+        assert_eq!(sockets.len(), 2);
+        for socket in sockets {
+            let flags = fcntl_getfd(&socket).expect("it is open");
+            assert!(flags.contains(FdFlags::CLOEXEC));
+        }
+    }
 }
