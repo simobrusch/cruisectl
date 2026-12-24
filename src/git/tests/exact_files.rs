@@ -216,6 +216,16 @@ async fn a_folder_of_main_in_the_place_of_our_file_is_compared_too() {
     assert_eq!(solved, NOBODY);
 }
 
+/// Main has deleted the file, and we have changed it.
+#[tokio::test]
+async fn our_version_of_a_file_that_main_has_deleted_asks() {
+    let base: Step<'_> = &|to| write(to, "f", PAY);
+    let ours: Step<'_> = &|to| write(to, "f", PAY.replace("a = 1", "a = 9"));
+    let gone: Step<'_> = &|to| remove(to, "f");
+    assert_eq!(asked([base, ours, gone, ours]).await, ["f"]);
+    assert_eq!(asked([base, ours, gone, gone]).await, NOBODY);
+}
+
 /// We have deleted the file, and main has made it empty.
 #[tokio::test]
 async fn an_empty_file_of_main_in_a_conflict_asks() {

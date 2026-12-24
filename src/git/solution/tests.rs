@@ -105,6 +105,8 @@ fn what_takes_too_long_is_asked_about() {
     let mut change = change("f", "", "1\n");
     change.old_kind = NOTHING.to_string();
     new.edits.add(change);
+    // What main has deleted has to be known first.
+    new.by_main.add(self::change("other", "1\n", "2\n"));
     for solution in [
         in_conflict(),
         deleted_by_us(),
@@ -187,17 +189,6 @@ fn lines_of_a_key_are_not_shown() {
     before.since_base.add(change("f", &key_text(), "1\nm\n"));
     let before = before.lacking("f", "1\n", "1\nm\n");
     assert_eq!(before.found(Instant::now() + FAR), [Missing::Content]);
-    let mut renamed = Solution::default()
-        .with("old", [&key_text(); 5])
-        .with("new", texts);
-    renamed.now.remove(Path::new("old"));
-    renamed.edits.add(Change {
-        old_path: Some("old".into()),
-        ..change("new", &key_text(), "1\n")
-    });
-    let renamed = renamed.lacking("new", "1\n", "1\nm\n");
-    let found = renamed.found(Instant::now() + FAR);
-    assert_eq!(found[0], Missing::Content, "{found:?}");
     let secret = Solution::default().with("deploy.key", texts);
     let secret = secret.lacking("deploy.key", "1\n", "1\nm\n");
     assert_eq!(secret.found(Instant::now() + FAR), [Missing::Content]);

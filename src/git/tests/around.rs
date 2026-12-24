@@ -254,3 +254,19 @@ async fn a_new_line_of_both_sides_can_be_there_once() {
     ];
     assert_eq!(silent(texts, &solutions).await, ["once", "twice"]);
 }
+
+#[tokio::test]
+async fn a_file_in_conflict_is_compared_under_the_name_that_the_solution_gives_it() {
+    let base: Step<'_> = &|to| write(to, "f", PAY);
+    let ours: Step<'_> = &|to| write(to, "f", PAY.replace("a = 1", "a = 9"));
+    let main: Step<'_> = &|to| write(to, "f", PAY.replace("a = 1", "a = 1  # m"));
+    let both = PAY.replace("    a = 1\n", "    a = 9\n    a = 1  # m\n");
+    let lost = PAY.replace("a = 1", "a = 9");
+    for (text, expected) in [(both, vec![]), (lost, vec!["g".to_string()])] {
+        let solve: Step<'_> = &|to| {
+            remove(to, "f");
+            write(to, "g", &text);
+        };
+        assert_eq!(asked([base, ours, main, solve]).await, expected);
+    }
+}

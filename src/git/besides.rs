@@ -200,7 +200,6 @@ fn look_at_lines<'a>(path: &'a Path, texts: &Texts<'a>, report: &mut Report<'a>)
         let key = key(text);
         seen.add([key]);
         let needed = in_ours.get(key).max(expected.get(key));
-        let needed = needed.min(in_main.get(key));
         let is_needed = seen.get(key) + replaced.get(key) <= needed;
         if is_needed && !is_quiet(text) && left.take(key) == 0 && told.take(key) == 0 {
             let lacks = Lacks {
