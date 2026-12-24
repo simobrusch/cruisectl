@@ -12,15 +12,12 @@ use super::keys::{ByGh, Keys};
 use super::line::{Line, Pass, Webs, Whose, get};
 use crate::clean::clean;
 use crate::clock::since_start;
-use crate::domain::Person;
+use crate::domain::{Person, github_host};
 use crate::http::login::Login;
 use crate::http::web::{Reply, Web};
 use crate::ports::PortError;
 use crate::secrets::{Secret, encoded_forms};
 
-const GITHUB: &str = "github.com";
-/// Companies can have a name below this one.
-const OF_COMPANIES: &str = ".ghe.com";
 /// What GitHub says with a 403 after too many wrong logins.
 const TOO_MANY: &str = "login attempts";
 
@@ -311,15 +308,9 @@ pub(super) fn blocked(reply: &Reply) -> Option<Failed> {
 }
 
 fn line(webs: Webs, host: &str) -> Result<Line, Failed> {
-    let host = host.to_lowercase();
-    let is_name = |name: &str| {
-        let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
-        !name.is_empty() && name.chars().all(is_plain)
-    };
-    let is_ours = host == GITHUB || host.strip_suffix(OF_COMPANIES).is_some_and(is_name);
-    let base = format!("{}://api.{host}", webs.api.scheme());
-    let base = Url::parse(&base).ok().filter(|_| is_ours);
-    let base = base.ok_or_else(wrong_host)?;
+    let host = github_host(host).ok_or_else(wrong_host)?;
+    let base = Url::parse(&format!("{}://api.{host}", webs.api.scheme()));
+    let base = base.map_err(|_| wrong_host())?;
     Ok(Line::new(webs, base, host))
 }
 

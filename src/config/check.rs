@@ -1,6 +1,7 @@
 //! Turns the text of a settings file into [`Config`], collecting every mistake.
 
 mod ai;
+mod github;
 mod repo;
 mod templates;
 
@@ -12,7 +13,8 @@ use toml::de::{DeTable, DeValue};
 
 use super::{AiProject, Config, ConfigProblem, JiraConfig, cloud_site, is_email};
 
-const TOKEN_MESSAGE: &str = "Tokens don't belong in this file. Run: cruisectl login jira";
+const JIRA_LOGIN: &str = "cruisectl login jira";
+const GITHUB_LOGIN: &str = "cruisectl login github";
 const SITE_MESSAGE: &str = "Write the address of your site in Jira Cloud, like \
     example.atlassian.net. It's what your browser shows after https:// when Jira is open.";
 
@@ -54,7 +56,7 @@ pub(super) fn parse(text: &str, home: Option<&Path>) -> Result<Config, Vec<Confi
             return Err(checker.problems);
         }
     };
-    checker.find_tokens(document.get_ref());
+    checker.find_tokens(document.get_ref(), JIRA_LOGIN);
     let config = checker.config(document.get_ref());
     if checker.problems.is_empty() {
         return Ok(Config {
@@ -90,21 +92,24 @@ impl Checker<'_> {
         });
     }
 
-    fn find_tokens(&mut self, table: &DeTable<'_>) {
+    /// `login` is the command that takes the token instead.
+    fn find_tokens(&mut self, table: &DeTable<'_>, login: &str) {
         for (key, value) in table {
             if is_token(key.get_ref()) {
-                self.report(key.span().start, TOKEN_MESSAGE);
+                let message = format!("Tokens don't belong in this file. Run: {login}");
+                self.report(key.span().start, message);
             }
-            self.find_tokens_in(value);
+            let is_github = key.get_ref() == "github";
+            self.find_tokens_in(value, if is_github { GITHUB_LOGIN } else { login });
         }
     }
 
-    fn find_tokens_in(&mut self, value: &Value<'_>) {
+    fn find_tokens_in(&mut self, value: &Value<'_>, login: &str) {
         match value.get_ref() {
-            DeValue::Table(table) => self.find_tokens(table),
+            DeValue::Table(table) => self.find_tokens(table, login),
             DeValue::Array(items) => {
                 for item in items {
-                    self.find_tokens_in(item);
+                    self.find_tokens_in(item, login);
                 }
             }
             _ => {}
@@ -130,7 +135,15 @@ impl Checker<'_> {
     fn config(&mut self, document: &DeTable<'_>) -> Config {
         self.unknown_fields(
             document,
-            &["jira", "repos", "ai", "mouse", "leave_terminal", "keys"],
+            &[
+                "jira",
+                "github",
+                "repos",
+                "ai",
+                "mouse",
+                "leave_terminal",
+                "keys",
+            ],
         );
         let keys = document.get("keys");
         let repos = document
@@ -138,6 +151,7 @@ impl Checker<'_> {
             .map_or_else(Vec::new, |value| self.repos(value));
         Config {
             jira: document.get("jira").and_then(|value| self.jira(value)),
+            github: self.github(document),
             repos,
             // After the repos, which add to it.
             ai: self.ai(document),
