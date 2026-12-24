@@ -166,8 +166,19 @@ fn the_sprint_key_says_why_it_does_nothing() {
         assert_eq!(ui.keys("b"), []);
 
         assert_eq!(ui.bottom(), why);
+    }
+}
+
+#[test]
+fn the_help_has_the_backlog_key_only_where_it_does_something() {
+    for kind in KINDS {
+        // There is no hint for this key, so only the help can name it.
+        let mut ui = open(":board", kanban(kind));
+        // The whole help fits.
+        ui.size = (160, 200);
         ui.keys("?");
-        assert!(!ui.shows("Board or backlog"), "{}", ui.text());
+        let is_there = ui.shows("Board or backlog");
+        assert_eq!(is_there, kind.has_backlog(), "{kind:?}\n{}", ui.text());
     }
 }
 
