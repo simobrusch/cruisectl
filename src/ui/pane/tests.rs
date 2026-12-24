@@ -8,6 +8,8 @@ use super::*;
 use crate::terminal::{MouseAction, Screen};
 use crate::ui::theme::Theme;
 
+mod selecting;
+
 const SIZE: Size = Size {
     columns: 40,
     rows: 6,

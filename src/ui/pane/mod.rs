@@ -288,13 +288,17 @@ impl Pane {
     /// Shows what the program shows now.
     fn resume(&mut self) {
         self.reader = None;
+        self.pointer.forget_part();
         self.search.clear();
     }
 
     fn reader(&mut self) -> &mut Reader {
-        let size = self.size.get();
-        self.reader
-            .get_or_insert_with(|| Reader::new(&self.view, size))
+        if self.reader.is_none() {
+            // The button went down on another text than this one.
+            self.pointer.stop();
+            self.pointer.forget_part();
+        }
+        self.reader.get_or_insert_with(|| Reader::new(&self.view))
     }
 
     /// A command in navigation mode. What it needs of the engine follows with the

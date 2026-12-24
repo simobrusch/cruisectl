@@ -39,6 +39,7 @@ pub struct Reader {
     goal: Option<Goal>,
     /// Where the cursor was before the search that is being typed.
     search_start: Option<Place>,
+    /// That of the program. A pane can be smaller.
     size: Size,
 }
 
@@ -60,22 +61,21 @@ const NO_SEARCH: &str = "No search is on.";
 
 impl Reader {
     /// The cursor begins where the one of the program is.
-    pub fn new(view: &View, size: Size) -> Self {
+    pub fn new(view: &View) -> Self {
         let past = Past::of(view);
         let last = past.lines().len().saturating_sub(1);
         let cursor = Place {
             line: usize::from(view.cursor.row).min(last),
             column: view.cursor.column,
         };
-        let top = past.lines().len().saturating_sub(size.rows.into());
         Self {
             past,
-            top,
+            top: 0,
             cursor,
             anchor: None,
             goal: None,
             search_start: None,
-            size,
+            size: view.size,
         }
     }
 
@@ -125,6 +125,17 @@ impl Reader {
     pub fn place_at(&self, column: u16, row: u16) -> Place {
         let line = self.top + usize::from(row);
         self.settled(Place { line, column })
+    }
+
+    /// The number of the line, as the engine counts them.
+    pub fn number_of(&self, line: usize) -> u64 {
+        self.past.first().saturating_add(line as u64)
+    }
+
+    /// Where the line with this number is, if it is there.
+    pub fn place_of(&self, number: u64, column: u16) -> Option<Place> {
+        let line = usize::try_from(number.checked_sub(self.past.first())?).ok()?;
+        self.line(line).map(|_| Place { line, column })
     }
 
     /// The lines above are nearly in view, or something is looked for there.
