@@ -152,7 +152,7 @@ impl Data {
 }
 
 fn is(sprint: &Value, id: &str) -> bool {
-    sprint["id"].to_string() == id
+    id.parse().is_ok_and(|id: u64| sprint["id"] == id)
 }
 
 fn is_sub_task(issue: &Issue) -> bool {

@@ -60,19 +60,19 @@ pub(super) fn completed(
     place: &str,
     elsewhere: &[SprintItem],
 ) -> String {
-    let mut text = format!("Completed {name}.");
+    let mut text = vec![format!("Completed {name}.")];
     if !open.is_empty() {
-        text += &format!(" {} went to {place}.", who(open));
+        text.push(format!("{} went to {place}.", who(open)));
     }
     match elsewhere {
         [] => {}
-        [one] => text += &format!(" {} of another board went to its backlog.", one.key),
-        more => {
-            let who = who(more);
-            text += &format!(" {who} of other boards went to their backlogs.");
-        }
+        [one] => text.push(format!("{} of another board went to its backlog.", one.key)),
+        more => text.push(format!(
+            "{} of other boards went to their backlogs.",
+            who(more)
+        )),
     }
-    text
+    text.join(" ")
 }
 
 fn who(items: &[SprintItem]) -> String {

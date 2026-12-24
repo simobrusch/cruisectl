@@ -379,7 +379,7 @@ impl App {
             }
             ToUi::Sprint { ask, answer } => {
                 self.last_click = None;
-                self.on_sprint_answer(ask, answer);
+                self.on_sprint_answer(ask, *answer);
             }
             ToUi::Details { ask, key, answer } => self.on_details(ask, &key, answer),
             ToUi::Look { ask, answer, .. } => self.on_look(ask, answer),

@@ -58,7 +58,7 @@ struct Waiting {
 pub(super) enum Wish {
     Nothing,
     Close,
-    Send(SprintRequest),
+    Send(Box<SprintRequest>),
 }
 
 impl SprintBox {
@@ -193,7 +193,8 @@ impl SprintBox {
         if self.answers.len() < self.pages.len() {
             return Wish::Nothing;
         }
-        self.request(now, zone).map_or(Wish::Nothing, Wish::Send)
+        let request = self.request(now, zone);
+        request.map_or(Wish::Nothing, |request| Wish::Send(Box::new(request)))
     }
 
     fn check(&self, answer: &str) -> Result<(), &'static str> {

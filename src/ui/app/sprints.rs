@@ -188,7 +188,7 @@ impl App {
                 });
                 Vec::new()
             }
-            Wish::Send(request) => self.change_sprint(request),
+            Wish::Send(request) => self.change_sprint(*request),
         }
     }
 
@@ -262,7 +262,7 @@ impl App {
                 } else {
                     Yes::Look(report.sprint.id)
                 };
-                self.ask_sprint_question(text, yes);
+                self.ask_sprint_question(&text, yes);
             }
             SprintAnswer::NeedsConfirmation { question, active } => {
                 let sprint = self.sprint_box();
@@ -283,7 +283,7 @@ impl App {
                     ends,
                     agreed: Some(active),
                 };
-                self.ask_sprint_question(vec![question], Yes::Start(Box::new(request)));
+                self.ask_sprint_question(&[question], Yes::Start(Box::new(request)));
             }
             SprintAnswer::Done(text) => {
                 self.close_sprint_box();
@@ -302,16 +302,16 @@ impl App {
         let request = sprint.stop_waiting();
         if let Some(SprintRequest::Complete { seen, .. }) = request {
             self.close_sprint_box();
-            let text = vec![why.into(), String::new(), LOOK_AGAIN.into()];
-            self.ask_sprint_question(text, Yes::Look(seen.sprint.id));
+            let text = [why.into(), String::new(), LOOK_AGAIN.into()];
+            self.ask_sprint_question(&text, Yes::Look(seen.sprint.id));
         } else if !sprint.say_problem(why) {
             self.close_sprint_box();
             self.messages.fail(why);
         }
     }
 
-    fn ask_sprint_question(&mut self, text: Vec<String>, yes: Yes) {
-        let question = Question::sprint(&text, yes);
+    fn ask_sprint_question(&mut self, text: &[String], yes: Yes) {
+        let question = Question::sprint(text, yes);
         self.dialogs.push_front(question.into());
     }
 

@@ -6,7 +6,7 @@ use crate::domain::{SprintAnswer, SprintRequest};
 async fn told(client: &mut DuplexStream) -> (u64, SprintAnswer) {
     loop {
         match read(client).await.expect("should stay connected") {
-            ToUi::Sprint { ask, answer } => return (ask, answer),
+            ToUi::Sprint { ask, answer } => return (ask, *answer),
             ToUi::Bye => panic!("the engine stopped"),
             _ => {}
         }

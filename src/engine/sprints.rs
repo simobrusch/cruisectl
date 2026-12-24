@@ -95,7 +95,7 @@ impl Engine {
         {
             result = Ok(());
         }
-        self.end_log(logged, &result);
+        self.end_log(&logged, &result);
         self.check_jira().await;
         match result {
             Ok(()) => Ok(SprintAnswer::Done(format!("Created {name}."))),
@@ -151,7 +151,7 @@ impl Engine {
         let call = self.ask_jira(account, async move |jira| jira.start_sprint(&start).await);
         let result = call.await;
         let result = self.settled(account, id, SprintState::Active, result).await;
-        self.end_log(logged, &result);
+        self.end_log(&logged, &result);
         self.check_jira().await;
         match result {
             Ok(()) => Ok(SprintAnswer::Done(format!("Started {name}."))),
@@ -225,7 +225,7 @@ impl Engine {
         }
     }
 
-    fn end_log(&self, logged: Logged, result: &Result<(), PortError>) {
+    fn end_log(&self, logged: &Logged, result: &Result<(), PortError>) {
         let result = match result {
             Ok(()) => "ok".into(),
             Err(error) => one_line(&error.to_string()),

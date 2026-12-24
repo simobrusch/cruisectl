@@ -222,7 +222,7 @@ pub enum ToUi {
     },
     Sprint {
         ask: u64,
-        answer: SprintAnswer,
+        answer: Box<SprintAnswer>,
     },
     Look {
         ask: u64,

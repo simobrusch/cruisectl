@@ -55,6 +55,7 @@ fn report() -> SprintReport {
 }
 
 /// The only question to the engine, with its number.
+#[track_caller]
 fn asked(effects: &[Effect]) -> (u64, SprintRequest) {
     match effects {
         [Effect::Send(ToEngine::Sprint { ask, request, .. })] => (*ask, (**request).clone()),
@@ -63,6 +64,7 @@ fn asked(effects: &[Effect]) -> (u64, SprintRequest) {
 }
 
 fn answer(ui: &mut Ui, ask: u64, answer: SprintAnswer) {
+    let answer = Box::new(answer);
     ui.app.on_message(ToUi::Sprint { ask, answer });
 }
 
@@ -220,7 +222,7 @@ fn a_failed_end_is_told_in_full_and_offers_another_look() {
     let why = "Sprint 42 stays open. Jira didn't move PAY-129, and the others wait for you.";
     answer(&mut ui, ask, SprintAnswer::Failed(why.into()));
 
-    assert!(ui.shows("the others wait"), "{}", ui.text());
+    assert!(ui.shows("others wait for you."), "{}", ui.text());
     let (_, request) = asked(&ui.keys("y"));
     assert_eq!(request, SprintRequest::BeforeEnd { sprint: 42 });
 }
@@ -364,6 +366,7 @@ fn the_mouse_completes_a_sprint_too() {
     answer(&mut ui, ask, end);
     assert_eq!(ui.click("y Yes"), []);
     assert_eq!(ui.double_click("The backlog"), []);
+    ui.buffer();
     ui.app.on_paste("Sprint 42");
     let (ask, request) = asked(&ui.click("Enter Go on"));
     assert!(matches!(request, SprintRequest::Complete { to: None, .. }));

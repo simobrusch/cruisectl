@@ -184,6 +184,7 @@ impl Server {
                     self.begin(async move {
                         // It has many steps, so it's large.
                         let answer = Box::pin(engine.sprint(account, *request)).await;
+                        let answer = Box::new(answer);
                         place.send(ToUi::Sprint { ask, answer });
                     })
                     .await;

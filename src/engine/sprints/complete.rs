@@ -73,7 +73,7 @@ impl Engine {
         let logged = self.log_sprint("complete a sprint", &name).await?;
         let result = self.empty_and_close(account, &now, to).await;
         let error = result.as_ref().map_err(|failed| failed.error.clone());
-        self.end_log(logged, &error.copied());
+        self.end_log(&logged, &error.copied());
         self.check_jira().await;
         match result {
             Ok(()) => {
