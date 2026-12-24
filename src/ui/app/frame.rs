@@ -71,11 +71,13 @@ impl App {
         let [top, hints, body, bottom] =
             [top, hints, body, bottom].map(|area| area.inner(Margin::new(1, 0)));
         let work = self.snapshot.as_ref().map(work_list);
+        let numbers = self.names.numbers();
         let view = self.snapshot.as_ref().zip(work.as_ref());
         let view = view.map(|(snapshot, work)| View {
             snapshot,
             work,
             looks: &self.looks,
+            numbers: &numbers,
             now,
             time_zone: &self.time_zone,
             theme: self.theme,
@@ -83,18 +85,15 @@ impl App {
         });
         self.draw_header(frame, top, tabs, view.as_ref());
         let wide = Rect {
-            x: window.x,
-            width: window.width,
-            ..body
+            height: rule.height + body.height,
+            ..rule
         };
-        self.panes.area.set(wide);
-        match self.panes.open.as_ref().filter(|_| self.help.is_none()) {
-            Some(pane) => self.draw_pane(frame, rule, wide, pane),
-            None => {
-                let line = "─".repeat(usize::from(rule.width));
-                frame.render_widget(Line::styled(line, self.theme.dim()), rule);
-                self.draw_body(frame, body, view.as_ref());
-            }
+        if self.panes.is_shown && self.help.is_none() {
+            self.draw_panes(frame, wide, view.as_ref());
+        } else {
+            let line = "─".repeat(usize::from(rule.width));
+            frame.render_widget(Line::styled(line, self.theme.dim()), rule);
+            self.draw_body(frame, body, view.as_ref());
         }
         // A screen may offer other keys in a window of another size.
         self.draw_hints(frame, hints);
@@ -147,10 +146,13 @@ impl App {
             return help.draw(frame, area, self.theme, &self.hits);
         }
         if let (Some(detail), Some(view)) = (&self.detail, view) {
-            let keys = [Cmd::MoveLeft, Cmd::MoveRight].into_iter();
-            let keys = keys.filter_map(|cmd| Some((self.keys_for(cmd)?, cmd)));
-            return detail.draw(frame, area, view, &keys.collect::<Vec<_>>());
+            return detail.draw(frame, area, view, &self.switch_keys());
         }
+        self.draw_page(frame, area, view);
+    }
+
+    /// The open screen, without what lies on top of it.
+    pub(super) fn draw_page(&self, frame: &mut Frame, area: Rect, view: Option<&View>) {
         match (view, self.pages.get(self.open)) {
             (Some(view), Some(page)) => page.screen.draw(frame, area, view),
             _ if self.can_restart() => {}
@@ -182,7 +184,7 @@ impl App {
             return prompt.draw(frame, area, self.theme, note.as_deref(), Some(&self.hits));
         }
         let count = self.count.map(|count| count.to_string());
-        let is_holding = self.panes.open.as_ref().is_some_and(Pane::is_holding);
+        let is_holding = self.panes.open().is_some_and(Pane::is_holding);
         let held = if is_holding { HELD } else { "" };
         let pending = count.unwrap_or_default() + &display(&self.pending) + held;
         let room = usize::from(area.width).saturating_sub(width(&pending) + 1);
@@ -208,6 +210,9 @@ impl App {
 
     /// The most important message. It counts as seen.
     fn message(&self) -> Option<Message> {
+        if let Some(landing) = self.landing() {
+            return Some(Message::new(landing.text, self.theme.key()));
+        }
         if self.is_typing() && !self.dialogs.is_empty() {
             let keys = self.panes.way_out.shown();
             let text = format!("Something needs your answer. Press {keys} to see it.");

@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::list::{Entry, ListState};
 use super::table::{Column, Group, Table};
-use super::words::{Mark, age, notice, session_mark, story_title};
+use super::words::{Mark, age, needs_user, notice, session_mark, story_title};
 use super::{Screen, View};
 use crate::domain::{Action, ItemRef, Session, SessionState, Shell, Snapshot, Story};
 use crate::ui::Cmd;
@@ -219,9 +219,13 @@ fn cells(row: &Row, view: &View) -> Vec<Span<'static>> {
         style,
     } = session_mark(row.state, view.theme);
     let dim = view.theme.dim();
+    let what = match view.numbers.get(&row.id) {
+        Some(number) => format!("{} {number}", row.what),
+        None => row.what.clone(),
+    };
     vec![
         Span::styled(symbol, style),
-        Span::raw(row.what.clone()),
+        Span::raw(what),
         Span::raw(row.title.clone()),
         Span::styled(row.place.clone(), dim),
         Span::styled(word, style),
@@ -241,10 +245,8 @@ fn groups(s: &Snapshot) -> Vec<Group<Row<'_>>> {
             empty,
         }
     };
-    let wants_user =
-        |state: &SessionState| matches!(state, SessionState::Waiting(_) | SessionState::Stalled);
     vec![
-        group("Needs you", "Nothing waits for you.", &wants_user),
+        group("Needs you", "Nothing waits for you.", &needs_user),
         group("Running", "Nothing is running.", &SessionState::is_active),
         group("Ended", "Nothing has ended yet.", &SessionState::is_over),
     ]

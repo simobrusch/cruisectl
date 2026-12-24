@@ -4,7 +4,7 @@ expression: ui.text()
 ---
   DEMO    Sprint 42   4 days left                                                                                            6 need you   2 working   1 waiting
  My work  Board  Backlog  Pipelines  Agents  Log                                                                                                 synced 20s ago
- Enter Open   S New shell   x Stop   gs Story   / Filter   : Type a command   ? All keys
+ Enter Open   S New shell   x Stop   gs Story   / Filter   Ctrl+w v Split   Ctrl+w s Split below   Ctrl+w t New tab   : Type a command   ? All keys
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  Needs you  0
    Nothing waits for you.

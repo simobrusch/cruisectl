@@ -6,6 +6,7 @@ use super::App;
 use crate::domain::{Action, ItemRef, PrId, StoryKey};
 use crate::ui::Cmd;
 use crate::ui::hits::{Plan, RowId, Target};
+use crate::ui::layout::PaneId;
 use crate::ui::pane::Pane;
 use crate::ui::screens::detail::{Detail, Tab};
 use crate::ui::text::clean;
@@ -18,8 +19,8 @@ pub(super) struct Subject {
     /// The row with the cursor in the detail view.
     row: Option<RowId>,
     has_help: bool,
-    /// The open terminal.
-    pane: Option<Uuid>,
+    /// The pane with the focus, and its terminal.
+    pane: Option<(PaneId, Option<Uuid>)>,
     /// The session of the open terminal, or the one in the list, and its name.
     session: Option<(Uuid, String)>,
     /// The item under the cursor.
@@ -130,7 +131,10 @@ impl App {
             detail: self.detail.as_ref().map(Detail::place),
             row: detail.and_then(|(detail, s)| detail.row(s)),
             has_help: self.help.is_some(),
-            pane: self.panes.open.as_ref().and_then(Pane::session),
+            pane: self.panes.is_shown.then(|| {
+                let terminal = self.panes.open();
+                (self.panes.focused(), terminal.and_then(Pane::session))
+            }),
             session: session.and_then(|id| Some((id, self.session_name(id)?.0))),
             current: both.and_then(|(page, s)| page.screen.current(s)),
             selected: both.map_or(Vec::new(), |(page, s)| page.screen.selected(s)),

@@ -121,6 +121,11 @@ pub fn run_word(state: RunState) -> &'static str {
     }
 }
 
+/// Whether it goes on only with the user.
+pub fn needs_user(state: &SessionState) -> bool {
+    matches!(state, SessionState::Waiting(_) | SessionState::Stalled)
+}
+
 pub fn session_mark(state: &SessionState, theme: Theme) -> Mark {
     let (symbol, word, style) = match state {
         SessionState::Working => ("●", "working", theme.active()),

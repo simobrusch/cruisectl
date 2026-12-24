@@ -194,6 +194,22 @@ fn the_story_of_an_agent_opens_from_its_terminal() {
     assert!(ui.shows("1 Overview"), "{}", ui.text());
 }
 
+/// It may be gone before the next snapshot after it was opened.
+#[test]
+fn a_session_that_is_gone_leaves_at_once() {
+    let mut split = super::split_support::Split::new((80, 24));
+    split.open("alpha");
+    let mut data = super::split_support::with_shells(6);
+    data.shells.remove(0);
+    let snapshot = ToUi::Snapshot(Box::new(data));
+    split.ui.app.on_message(snapshot);
+    let text = split.ui.text();
+    assert!(
+        text.contains("This terminal ended with the engine."),
+        "{text}"
+    );
+}
+
 #[test]
 fn messages_about_other_sessions_change_nothing() {
     let mut open = Running::open("$ here", SMALL);

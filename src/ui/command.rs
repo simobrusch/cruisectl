@@ -1,5 +1,7 @@
 //! Commands: what a key or a `:` command asks the UI to do.
 
+use super::layout::{Arrangement, Direction, Flow};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenId {
     Work,
@@ -8,6 +10,29 @@ pub enum ScreenId {
     Pipelines,
     Agents,
     Log,
+}
+
+/// What can be done with panes and with the tabs that hold them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaneCmd {
+    /// The new pane lies in this direction beside the old one.
+    Split(Flow),
+    Move(Direction),
+    Swap,
+    Grow(Flow),
+    Shrink(Flow),
+    Equal,
+    Arrange(Arrangement),
+    /// Lets the pane cover the others, and shows them again.
+    Zoom,
+    Close,
+    NewTab,
+    ToNewTab,
+    NextTab,
+    PreviousTab,
+    /// Chooses the session for typing into several at once.
+    Choose,
+    TypeTogether,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +65,7 @@ pub enum Cmd {
     PaneDown,
     PaneUp,
     PaneRight,
+    Pane(PaneCmd),
     NextChange,
     PreviousChange,
     Help,
@@ -99,6 +125,9 @@ impl Cmd {
     /// not be run for data that the user hasn't seen, so new commands are not in
     /// this list by themselves.
     pub fn only_looks(self) -> bool {
+        if let Cmd::Pane(cmd) = self {
+            return !matches!(cmd, PaneCmd::Choose | PaneCmd::TypeTogether);
+        }
         matches!(
             self,
             Cmd::MoveLeft

@@ -34,9 +34,8 @@ fn a_shell_keeps_running_after_the_ui_is_closed() {
 
     let mut ui = home.open(&["--demo"]);
     ui.wait_for(&["DEMO", "PAY-155"]);
+    // It is in its pane again.
     ui.command(":agents");
-    ui.wait_for(&["shell"]);
-    ui.press("/shell\r\r");
     ui.wait_for(&["NAVIGATION", "ready"]);
     ui.press("i");
     ui.wait_for(&["TYPING"]);
@@ -197,5 +196,60 @@ fn the_key_in_the_settings_leads_out() {
     ui.wait_for(&["^Q", "TYPING"]);
     ui.press("\x1b[24~");
     ui.wait_for(&["NAVIGATION"]);
+    ui.quit();
+}
+
+/// Two shells side by side in a large window.
+fn two_shells(home: &Home) -> Ui {
+    let mut ui = home.open_sized(&["--demo"], 160, 45);
+    ui.wait_for(&["DEMO", "PAY-155"]);
+    ui.command(":shell");
+    ui.wait_for(&["TYPING"]);
+    ui.press("echo le''ft\r");
+    ui.wait_for(&["left"]);
+    leave(&mut ui);
+    ui.press("\x17v\x17L");
+    ui.command(":shell");
+    ui.wait_for(&["TYPING"]);
+    ui.press("echo rig''ht\r");
+    ui.wait_for(&["left", "right"]);
+    leave(&mut ui);
+    ui
+}
+
+fn kept_panes(home: &Home) -> std::path::PathBuf {
+    let profile = cruisectl::paths::Profile::demo();
+    home.paths(&profile).data_dir.join("panes.json")
+}
+
+#[test]
+fn panes_are_there_again_after_a_restart() {
+    let home = Home::new();
+    two_shells(&home).quit();
+
+    let mut ui = home.open_sized(&["--demo"], 160, 45);
+    ui.wait_for(&["DEMO", "PAY-155"]);
+    ui.command(":agents");
+    ui.wait_for(&["left", "right", "NAVIGATION", "│"]);
+    ui.quit();
+}
+
+/// Neither a damaged file nor sessions that are gone may keep anyone out.
+#[test]
+fn a_broken_arrangement_does_not_prevent_the_start() {
+    let home = Home::new();
+    two_shells(&home).quit();
+    home.kill_engine();
+    let mut ui = home.open_sized(&["--demo"], 160, 45);
+    ui.wait_for(&["DEMO", "PAY-155"]);
+    ui.command(":agents");
+    ui.wait_for(&["Sessions"]);
+    ui.quit();
+
+    std::fs::write(kept_panes(&home), "{\"version\":1,").expect("write");
+    let mut ui = home.open(&["--demo"]);
+    ui.wait_for(&["are damaged"]);
+    ui.command(":agents");
+    ui.wait_for(&["Running"]);
     ui.quit();
 }

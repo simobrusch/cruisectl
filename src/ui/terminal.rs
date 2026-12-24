@@ -52,6 +52,8 @@ pub enum Input {
     NotRestarted(String),
     /// This address could not be opened.
     NoBrowser(String),
+    /// The arrangement of the panes could not be kept, and why.
+    NotKept(String),
     /// The terminal can no longer be read.
     Broken(io::Error),
     /// The program was asked to end by a signal.
@@ -210,6 +212,7 @@ pub(super) fn handle(app: &mut App, input: Input) -> io::Result<Vec<Effect>> {
         Input::NewEngine => app.on_new_engine(),
         Input::NotRestarted(why) => app.on_failed_restart(&why),
         Input::NoBrowser(address) => app.on_no_browser(&address),
+        Input::NotKept(why) => app.on_not_kept(&why),
         Input::Broken(error) => return Err(error),
         Input::Ended => {
             let last = app.on_end().into_iter();

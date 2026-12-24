@@ -10,6 +10,16 @@ pub use crate::clean::clean;
 
 const CUT: &str = "…";
 
+/// [`clean()`] for a text beside marks of ours in one line: without anything that
+/// looks like the rules between them.
+pub fn plain(text: &str) -> String {
+    let is_rule = |c| {
+        matches!(c, '\u{2012}'..='\u{2015}' | '\u{2212}' | '\u{23af}'..='\u{23bd}'
+            | '\u{2500}'..='\u{257f}' | '\u{25ac}' | '\u{2e3a}' | '\u{2e3b}')
+    };
+    clean(text).replace(is_rule, "-")
+}
+
 /// How many columns the text takes.
 pub fn width(text: &str) -> usize {
     text.graphemes(true).map(UnicodeWidthStr::width).sum()

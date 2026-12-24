@@ -49,6 +49,18 @@ impl Node {
         }
     }
 
+    /// Whether any panes lie side by side.
+    pub fn has_row(&self) -> bool {
+        let Self::Split {
+            direction,
+            children,
+        } = self
+        else {
+            return false;
+        };
+        *direction == Flow::Row || children.iter().any(|(_, node)| node.has_row())
+    }
+
     /// How many splits lie inside each other.
     pub fn depth(&self) -> usize {
         match self {

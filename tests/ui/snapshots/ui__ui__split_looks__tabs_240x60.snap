@@ -1,0 +1,63 @@
+---
+source: tests/ui/split_looks.rs
+expression: look(size).ui.text()
+---
+  DEMO    Sprint 42   4 days left                                                                                                                                                                            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                                                                                                                                                                                 synced 20s ago
+ Esc Back   Enter Open   S New shell   gs Story   / Filter   Ctrl+w v Split   Ctrl+w s Split below   Ctrl+w q Close   Ctrl+w t New tab   Ctrl+w n Next tab   : Type a command   ? All keys
+ 1 shell in alpha  2 Sessions
+─ NAVIGATION ─ Sessions ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Running  8, 2 shown
+   ●    claude     PAY-151  Add rate limit           billing-api    working     12m
+   ●    copilot    PAY-148  Fix date parsing         billing-api    working      4m
+
+ Ended  1
+   ✓    claude     PAY-142  Retry failed webhooks    billing-api    finished    35m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ Filter: PAY                                                                                                                                                                                                                             3 of 3

@@ -160,6 +160,7 @@ fn clashes(bindings: &[Binding], overrides: &BTreeMap<String, Vec<String>>) -> V
         })
         .collect();
     let mut problems = Vec::new();
+    let mut starts: BTreeMap<(&str, String), usize> = BTreeMap::new();
     for (index, first) in used.iter().enumerate() {
         for second in &used[index + 1..] {
             // The default keys never clash, so the user changed one of the two.
@@ -167,11 +168,35 @@ fn clashes(bindings: &[Binding], overrides: &BTreeMap<String, Vec<String>>) -> V
                 .into_iter()
                 .find(|name| overrides.contains_key(*name));
             let name = changed.unwrap_or(first.0);
-            problems.extend(clash(*first, *second).map(|text| KeyProblem::new(name, text)));
+            let Some(text) = clash(*first, *second) else {
+                continue;
+            };
+            let short = if first.1.len() < second.1.len() {
+                first
+            } else {
+                second
+            };
+            if first.1.len() != second.1.len() {
+                let count = starts.entry((short.0, display(short.1))).or_default();
+                *count += 1;
+                if *count > MOST_ALIKE {
+                    continue;
+                }
+            }
+            problems.push(KeyProblem::new(name, text));
         }
     }
+    let many = starts.into_iter().filter(|(_, count)| *count > MOST_ALIKE);
+    problems.extend(many.map(|((name, start), count)| {
+        let more = count - MOST_ALIKE;
+        let text = format!("\"{start}\" ({name}) is also the start of {more} other keys.");
+        KeyProblem::new(name, text)
+    }));
     problems
 }
+
+/// So often one key may be named as the start of others.
+const MOST_ALIKE: usize = 3;
 
 fn clash(first: (&str, &Vec<Key>), second: (&str, &Vec<Key>)) -> Option<String> {
     let (short, long) = if first.1.len() <= second.1.len() {

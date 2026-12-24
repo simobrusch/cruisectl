@@ -53,6 +53,16 @@ mod ui {
     mod shell;
     mod size;
     mod skipping;
+    mod split_care;
+    mod split_kept;
+    mod split_looks;
+    mod split_mouse;
+    mod split_names;
+    mod split_panes;
+    mod split_random;
+    mod split_support;
+    mod split_tabs;
+    mod split_together;
     mod sub_tasks;
     mod support;
     mod terminal_keys;

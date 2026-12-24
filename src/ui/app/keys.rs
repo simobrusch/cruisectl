@@ -23,6 +23,11 @@ impl App {
         }
         self.note = None;
         self.last_click = None;
+        // Esc is for the drag then, and for nothing else.
+        if event.code == KeyCode::Esc && self.cancel_drag() {
+            return Vec::new();
+        }
+        self.end_drag();
         if self.too_small.get() {
             self.forget_keys();
             self.forget_way_out();
@@ -115,7 +120,7 @@ impl App {
         let prompt = self.unseen.prompt.take();
         let quits = prompt.is_some_and(|p| command::parse(p.text()) == Ok(Cmd::Quit));
         if typed == Typed::Submitted && quits {
-            return vec![Effect::Quit];
+            return self.quit();
         }
         Vec::new()
     }
@@ -174,7 +179,7 @@ impl App {
             Some(Dialog::Story(_)) => {
                 self.on_form(|form| form.on_paste(text));
             }
-            None if self.panes.open.is_some() => self.say_how_to_paste(),
+            None if self.panes.open().is_some() => self.say_how_to_paste(),
             _ => {}
         }
         Vec::new()
@@ -223,7 +228,7 @@ impl App {
             }
             Some(prompt) => {
                 self.set_filter(prompt.text());
-                if let Some(pane) = &mut self.panes.open {
+                if let Some(pane) = self.panes.open_mut() {
                     pane.keep_search();
                 }
                 Vec::new()
@@ -252,7 +257,7 @@ impl App {
     }
 
     fn set_filter(&mut self, text: &str) {
-        if let Some(pane) = &mut self.panes.open {
+        if let Some(pane) = self.panes.open_mut() {
             return pane.set_search(text);
         }
         match (&mut self.detail, &self.snapshot) {

@@ -1,11 +1,13 @@
 //! What a command does, whether it comes from a key, the prompt or the mouse.
 
+use super::panes::LIST;
 use super::{App, Effect, Engine};
 use crate::domain::{Action, ItemRef, Snapshot, Unsaved};
 use crate::protocol::ToEngine;
 use crate::ui::command::{self, Cmd, ScreenId};
 use crate::ui::hits::Target;
 use crate::ui::key::display;
+use crate::ui::layout::Direction;
 use crate::ui::screens::detail::Detail;
 use crate::ui::screens::help::Help;
 use crate::ui::screens::prompt::{Kind, Prompt};
@@ -46,13 +48,15 @@ impl App {
             }
             Cmd::Redraw => self.redraws += 1,
             Cmd::NewStory if self.help.is_none() => return self.write_story(),
-            Cmd::Quit => return vec![Effect::Quit],
+            Cmd::Quit => return self.quit(),
+            Cmd::Pane(cmd) if self.help.is_none() => return self.run_on_panes(cmd, None),
             Cmd::Shutdown => return self.shut_down(false),
             Cmd::Shell => return self.open_shell(),
             Cmd::LeaveTyping => {
-                if let Some(pane) = &mut self.panes.open {
+                if let Some(pane) = self.panes.open_mut() {
                     pane.leave_typing();
                 }
+                self.follow_typing();
             }
             Cmd::NotReady(_) => self.messages.inform(&cmd.notice().unwrap_or_default()),
             Cmd::Help => {
@@ -79,16 +83,43 @@ impl App {
     }
 
     pub(super) fn show(&mut self, id: ScreenId) {
-        if let Some(index) = self.pages.iter().position(|page| page.id == id) {
-            self.open = index;
-            self.help = None;
-            self.leave_stories();
-            self.panes.close();
+        let Some(index) = self.pages.iter().position(|page| page.id == id) else {
+            return;
+        };
+        self.help = None;
+        let (was_shown, is_shown) = (self.panes.is_shown, id == ScreenId::Agents);
+        if was_shown && is_shown {
+            // Who asks for the list again wants to see it.
+            return self.show_in_pane(LIST);
         }
+        if was_shown {
+            self.follow_story();
+            self.put_story_away();
+            self.end_drag();
+            self.end_together();
+        }
+        self.leave_stories();
+        self.open = index;
+        self.panes.is_shown = is_shown;
+        self.take_story_out();
+        self.panes.settle();
+        self.follow_typing();
+    }
+
+    /// What is not kept yet, and the end.
+    pub(super) fn quit(&mut self) -> Vec<Effect> {
+        self.end_drag();
+        self.keep_panes()
+            .into_iter()
+            .chain([Effect::Quit])
+            .collect()
     }
 
     fn run_on_screen(&mut self, cmd: Cmd) -> Vec<Effect> {
         if self.fell_back.get() {
+            return Vec::new();
+        }
+        if self.run_around_panes(cmd) {
             return Vec::new();
         }
         if let Some(effects) = self.run_on_session(cmd) {
@@ -143,6 +174,24 @@ impl App {
         self.dispatch(effects)
     }
 
+    /// For the way to another pane, and for a pane whose story isn't there yet.
+    /// `false` if the command is for something else.
+    fn run_around_panes(&mut self, cmd: Cmd) -> bool {
+        if self.panes.is_shown
+            && let Some(to) = direction(cmd)
+        {
+            self.go_to_pane(to);
+            return true;
+        }
+        let awaits = self.awaits_story();
+        if awaits && cmd == Cmd::Back {
+            let focused = self.panes.focused();
+            self.panes.awaited.remove(&focused);
+            self.follow_story();
+        }
+        awaits
+    }
+
     /// Fills in the key of an action that a notice names as `{action}`, because
     /// screens do not know the keys of the user.
     fn with_keys(&self, notice: String) -> String {
@@ -170,6 +219,16 @@ impl App {
         });
         let action = action.map(|binding| binding.action.cmd);
         action.or(screen).map(Target::Cmd)
+    }
+}
+
+fn direction(cmd: Cmd) -> Option<Direction> {
+    match cmd {
+        Cmd::PaneLeft => Some(Direction::Left),
+        Cmd::PaneDown => Some(Direction::Down),
+        Cmd::PaneUp => Some(Direction::Up),
+        Cmd::PaneRight => Some(Direction::Right),
+        _ => None,
     }
 }
 

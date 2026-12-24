@@ -6,12 +6,13 @@ use super::address::Address;
 use super::dialogs::Dialog;
 use super::menu::Menu;
 use super::{App, Effect, Engine, Note};
-use crate::domain::{Content, StoryDetails, StoryKey, Unread};
+use crate::domain::{Content, StoryDetails, StoryKey, Subject, Unread};
 use crate::ports::no_connection;
 use crate::protocol::ToEngine;
 use crate::ui::browser;
 use crate::ui::hits::{RowId, Target};
-use crate::ui::screens::detail::Link;
+use crate::ui::screens::detail::{Detail, Link};
+use crate::ui::screens::looks::Looks;
 use crate::ui::text::clean;
 
 impl App {
@@ -27,12 +28,16 @@ impl App {
         let kept = self.keep_story(now);
         let asked = self.ask_engine(now);
         let told = self.tell_panes(now);
-        kept.into_iter().chain(asked).chain(told).collect()
+        let panes = self.keep_panes();
+        let all = kept.into_iter().chain(asked).chain(told);
+        all.chain(panes).collect()
     }
 
     /// Call this before the program ends.
     pub fn on_end(&mut self) -> Vec<Effect> {
-        self.keep_now().into_iter().collect()
+        self.end_drag();
+        let panes = self.keep_panes();
+        self.keep_now().into_iter().chain(panes).collect()
     }
 
     fn ask_engine(&mut self, now: Timestamp) -> Vec<Effect> {
@@ -43,43 +48,58 @@ impl App {
         story.into_iter().chain(self.ask_for_look(now)).collect()
     }
 
+    /// The next one waits for the next tick.
     fn ask_for_story(&mut self, now: Timestamp) -> Option<Effect> {
-        let reading = self.detail.as_mut()?.reading_mut()?;
-        if !reading.is_due(now) {
-            return None;
-        }
-        self.last_ask += 1;
-        let known_comments = reading.ask(self.last_ask, now);
+        let ask = self.last_ask + 1;
+        let mut stories = self.stories_in_view().into_iter();
+        let reading = stories.find_map(|x| x.reading_mut().filter(|x| x.is_due(now)))?;
+        let key = reading.key().clone();
+        let known_comments = reading.ask(ask, now);
+        self.last_ask = ask;
         Some(Effect::Send(ToEngine::Details {
-            ask: self.last_ask,
-            key: reading.key().clone(),
+            ask,
+            key,
             known_comments,
         }))
     }
 
-    /// What the user sees counts, so the screen behind the detail view waits.
-    fn ask_for_look(&mut self, now: Timestamp) -> Option<Effect> {
-        let snapshot = self.snapshot.as_ref()?;
-        let (wanted, looks) = match &mut self.detail {
-            Some(detail) => (detail.looks_at(snapshot), detail.looks_mut()),
-            None => {
-                let screen = &self.pages[self.open].screen;
-                (screen.looks_at(snapshot), &mut self.looks)
-            }
-        };
-        let at = looks.due(wanted, now)?;
-        self.last_ask += 1;
-        looks.ask(self.last_ask, at.clone(), now);
-        Some(Effect::Send(ToEngine::Look {
-            ask: self.last_ask,
-            at,
-        }))
+    /// The open one first.
+    fn stories_in_view(&mut self) -> Vec<&mut Detail> {
+        let visible = self.panes.visible();
+        let others = self.panes.stories.iter_mut();
+        let others = others.filter(|(pane, _)| visible.contains(pane));
+        let others = others.map(|(_, shelved)| &mut shelved.detail);
+        self.detail.iter_mut().chain(others).collect()
     }
 
-    /// The question may be from the detail view or from the screen behind it.
+    /// What the user sees counts, so the screen behind a story waits.
+    fn ask_for_look(&mut self, now: Timestamp) -> Option<Effect> {
+        let ask = self.last_ask + 1;
+        let visible = self.panes.visible();
+        let snapshot = self.snapshot.as_ref()?;
+        let others = self.panes.stories.iter_mut();
+        let others = others.filter(|(pane, _)| visible.contains(pane));
+        let others = others.map(|(_, shelved)| &mut shelved.detail);
+        let mut stories = self.detail.iter_mut().chain(others).peekable();
+        let at = if stories.peek().is_none() {
+            let wanted = self.pages[self.open].screen.looks_at(snapshot);
+            due(&mut self.looks, wanted, ask, now)
+        } else {
+            stories.find_map(|detail| {
+                let wanted = detail.looks_at(snapshot);
+                due(detail.looks_mut(), wanted, ask, now)
+            })
+        }?;
+        self.last_ask = ask;
+        Some(Effect::Send(ToEngine::Look { ask, at }))
+    }
+
+    /// The question may be from a story or from the screen behind it.
     pub(super) fn on_look(&mut self, ask: u64, answer: Result<Box<Content>, String>) {
-        let detail = self.detail.as_mut();
-        let is_new = match detail.filter(|detail| detail.looks().waits_for(ask)) {
+        let others = self.panes.stories.values_mut();
+        let others = others.map(|shelved| &mut shelved.detail);
+        let mut stories = self.detail.iter_mut().chain(others);
+        let is_new = match stories.find(|detail| detail.looks().waits_for(ask)) {
             Some(detail) => detail.take_look(ask, answer),
             None => self.looks.answer(ask, answer),
         };
@@ -88,14 +108,21 @@ impl App {
         }
     }
 
+    /// Only the story that has asked with this number takes the answer.
     pub(super) fn on_details(
         &mut self,
         ask: u64,
         key: &StoryKey,
         answer: Result<Box<StoryDetails>, Unread>,
     ) {
-        let detail = self.detail.as_mut();
-        if detail.is_some_and(|detail| detail.read(ask, key, answer)) {
+        let others = self.panes.stories.values_mut();
+        let others = others.map(|shelved| &mut shelved.detail);
+        let mut stories = self.detail.iter_mut().chain(others);
+        let waits = |x: &&mut Detail| x.reading().is_some_and(|x| x.waits_for(ask));
+        if stories
+            .find(waits)
+            .is_some_and(|detail| detail.read(ask, key, answer))
+        {
             self.last_click = None;
         }
     }
@@ -217,4 +244,11 @@ impl App {
         self.dialogs
             .push_back(Dialog::Address(Address::new(address, self.mouse)));
     }
+}
+
+/// Notes the question if it is time for one.
+fn due(looks: &mut Looks, wanted: Vec<Subject>, ask: u64, now: Timestamp) -> Option<Subject> {
+    let at = looks.due(wanted, now)?;
+    looks.ask(ask, at.clone(), now);
+    Some(at)
 }

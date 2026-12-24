@@ -119,6 +119,12 @@ impl Reading {
         }
     }
 
+    /// Whether the question with this number is still open.
+    pub fn waits_for(&self, number: u64) -> bool {
+        let asked = self.asked.as_ref();
+        asked.is_some_and(|asked| asked.is_open && asked.number == number)
+    }
+
     /// Nobody will answer any more.
     pub fn forget_question(&mut self) {
         self.asked = None;

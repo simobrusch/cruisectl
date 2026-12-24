@@ -61,7 +61,7 @@ impl Pane {
         if shift {
             return Pointed::Wish(Wish::Say(""));
         }
-        let (column, row) = place_in(event, area);
+        let (column, row) = self.place_in(event, area);
         match event.kind {
             MouseEventKind::Down(MouseButton::Left) => {
                 self.pointer.start = Some(Start {
@@ -128,7 +128,7 @@ impl Pane {
             MouseEventKind::Up(button) => self.pointer.held.retain(|held| *held != button),
             _ => {}
         }
-        let (column, row) = place_in(event, area);
+        let (column, row) = self.place_in(event, area);
         let held = [
             (KeyModifiers::SHIFT, Held::SHIFT),
             (KeyModifiers::ALT, Held::ALT),
@@ -146,6 +146,18 @@ impl Pane {
         let mut told = self.flush();
         told.extend(self.send(vec![input]));
         Pointed::Sent(told)
+    }
+
+    /// The cell of the program under the pointer, or the nearest one.
+    fn place_in(&self, event: MouseEvent, area: Rect) -> (u16, u16) {
+        let column = event.column.saturating_sub(area.x);
+        let row = event.row.saturating_sub(area.y);
+        let last = |length: u16| length.saturating_sub(1);
+        let (first_column, first_row) = self.first_cell(area);
+        (
+            first_column.saturating_add(column.min(last(area.width))),
+            first_row.saturating_add(row.min(last(area.height))),
+        )
     }
 
     /// Selecting is reading, so the keys are for us from then on.
@@ -202,14 +214,6 @@ impl Pane {
         }
         Pointed::Wish(Wish::Say(""))
     }
-}
-
-/// The cell under the pointer, or the nearest one.
-fn place_in(event: MouseEvent, area: Rect) -> (u16, u16) {
-    let column = event.column.saturating_sub(area.x);
-    let row = event.row.saturating_sub(area.y);
-    let last = |length: u16| length.saturating_sub(1);
-    (column.min(last(area.width)), row.min(last(area.height)))
 }
 
 fn action(kind: MouseEventKind) -> Option<MouseAction> {

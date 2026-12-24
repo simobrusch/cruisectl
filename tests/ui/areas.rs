@@ -1,5 +1,7 @@
 //! What every screen has to make clickable, whatever it shows.
 
+use std::collections::BTreeMap;
+
 use cruisectl::domain::{Snapshot, work_list};
 use cruisectl::ui::hits::{Hits, Pane, Spot, Target};
 use cruisectl::ui::screens::looks::Looks;
@@ -23,6 +25,7 @@ fn draw(page: &Page, data: &Snapshot, (width, height): (u16, u16)) -> (Buffer, H
         snapshot: data,
         work: &work,
         looks: &looks,
+        numbers: &BTreeMap::new(),
         now: now(),
         time_zone: &TimeZone::UTC,
         theme: Theme::default(),

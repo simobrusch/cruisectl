@@ -13,6 +13,7 @@ use ratatui::layout::{Position, Rect};
 use uuid::Uuid;
 
 use super::Cmd;
+use super::layout::{Border, PaneId};
 use crate::domain::{Action, ItemRef, Snapshot, StoryKey};
 
 /// What a click does.
@@ -54,6 +55,12 @@ pub enum Target {
     Unsaved(Uuid, StoryStep),
     /// A part that the wheel can scroll.
     Pane(Pane),
+    /// Chooses the pane, or moves it.
+    Title(PaneId),
+    /// Makes the panes beside it larger or smaller.
+    Border(Border),
+    /// Opens the tab of panes with this place in the line.
+    PaneTab(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

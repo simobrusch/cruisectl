@@ -6,6 +6,7 @@
 use uuid::Uuid;
 
 use super::pane_input::{amount, judged};
+use super::pasted::Texts;
 use super::questions::{Answer, Question};
 use crate::terminal::{link_host, shown_paste};
 use crate::ui::text::clean;
@@ -13,15 +14,34 @@ use crate::ui::text::clean;
 impl Question {
     /// For a program that would take each line for Enter, or a text with signs
     /// that nobody can see.
-    pub fn paste(text: String) -> Self {
-        let shown = shown_paste(&text);
+    /// `names` are those of all the programs that would get it. Without any, there
+    /// is no doubt about the program.
+    pub fn paste(texts: Texts, names: &[String]) -> Self {
+        let shown = shown_paste(&texts.text);
         let lines: Vec<String> = shown.lines().map(clean).collect();
         let is_odd = shown.contains("<U+");
-        let first = match (lines.len(), is_odd) {
-            (_, true) => "Paste this text? It has hidden signs, shown as <U+...>.".into(),
-            (lines, _) => format!("Paste {lines} lines? The program may run each of them at once."),
+        let (into, who) = match names {
+            [] => (String::new(), "The program"),
+            [name] => (format!(" into {name}"), "The program"),
+            names => (format!(" into {} sessions", names.len()), "The programs"),
         };
-        Self::new(with_text(first, lines), Answer::Paste(text))
+        let what = match lines.len() {
+            _ if is_odd => "this text".into(),
+            1 => "1 line".into(),
+            lines => format!("{lines} lines"),
+        };
+        let first = if is_odd {
+            format!("Paste {what}{into}? It has hidden signs, shown as <U+...>.")
+        } else {
+            format!("Paste {what}{into}? {who} may run each of them at once.")
+        };
+        let mut paragraphs = vec![first];
+        if names.len() > 1 {
+            paragraphs.extend(names.iter().map(|name| format!("- {name}")));
+        }
+        paragraphs.push(String::new());
+        paragraphs.extend(lines);
+        Self::new(paragraphs, Answer::Paste(texts))
             .needs_reading(is_odd)
             .after_no("Nothing was pasted.")
     }

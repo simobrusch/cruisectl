@@ -72,6 +72,10 @@ impl App {
         self.lose_panes();
         let details = self.way.iter_mut().chain(&mut self.detail);
         details.for_each(Detail::forget_questions);
+        for shelved in self.panes.stories.values_mut() {
+            let details = shelved.way.iter_mut().chain([&mut shelved.detail]);
+            details.for_each(Detail::forget_questions);
+        }
         self.looks.forget_question();
         if let Some(snapshot) = &mut self.snapshot {
             snapshot.pending.clear();

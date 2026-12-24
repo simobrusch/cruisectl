@@ -22,20 +22,33 @@ fn table(heading: &str) -> Vec<(&'static str, &'static str)> {
 
 #[test]
 fn the_keys_are_the_default_keys() {
+    compare(&table("| Key | What it does |"));
+}
+
+#[test]
+fn all_keys_for_panes_are_there() {
+    let rows = table("| Key | What it does with panes |");
+    compare(&rows);
     let keymap = KeyMap::default();
-    let rows = table("| Key | What it does |");
+    let actions = keymap.bindings().iter().map(|binding| &binding.action);
+    let panes = actions.filter(|action| action.group == "Panes").count();
+    assert_eq!(rows.len(), panes);
+}
+
+fn compare(rows: &[(&str, &str)]) {
+    let keymap = KeyMap::default();
     assert!(rows.len() > 10, "{rows:?}");
 
     for (keys, what) in rows {
         let mut bindings = keymap.bindings().iter();
-        let binding = bindings.find(|binding| binding.action.description == what);
+        let binding = bindings.find(|binding| binding.action.description == *what);
         let binding = binding.unwrap_or_else(|| panic!("no action is called \"{what}\""));
         let real: Vec<_> = binding
             .keys
             .iter()
             .map(|k| format!("`{}`", display(k)))
             .collect();
-        assert_eq!(keys, real.join(" or "), "{what}");
+        assert_eq!(*keys, real.join(" or "), "{what}");
     }
 }
 

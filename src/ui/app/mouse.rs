@@ -54,6 +54,9 @@ impl App {
         if event.kind != MouseEventKind::Moved {
             self.forget_way_out();
         }
+        if let Some(effects) = self.on_split_mouse(event, now) {
+            return effects;
+        }
         if let Some(effects) = self.on_pane_mouse(event, now) {
             return effects;
         }
@@ -85,6 +88,18 @@ impl App {
     pub fn on_resize(&mut self) {
         self.last_click = None;
         self.hits.clear();
+        self.end_drag();
+    }
+
+    /// The first click on a session in another pane has selected it.
+    pub(super) fn note_click(&mut self, target: Target, place: Position, at: Timestamp) {
+        let snapshots = self.seen.borrow().as_ref().map(|seen| seen.snapshots);
+        self.last_click = Some(Click {
+            target,
+            place,
+            at,
+            snapshots,
+        });
     }
 
     /// Whether a click is the second one on something that can move.

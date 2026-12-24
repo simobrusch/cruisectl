@@ -1,0 +1,33 @@
+---
+source: tests/ui/split_looks.rs
+expression: look(size).ui.text()
+---
+  DEMO    Sprint 42   4 days left                                6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                                     synced 20s ago
+ Esc Back   Tab Next tab   / Search   o Browser   …   : Type a command   ? All keys
+─ NAV ─ PAY-151 ─────────────────────────────────│─ shell in alpha ─ ● running ─────────────────────
+ PAY-151  Add rate limit             In Progress │$ cargo test
+ 1 Overview   2 Story   3 Agent   4 Changes   5  │all fine in alpha
+                                                 │$
+ claude   ● working   12m   billing-api          │
+ Recorded output. Live terminals are in :agents. │
+                                                 │
+ I'll add the limiter as middleware so every     │
+ route gets it.                                  │
+                                                 │
+ ● Edit  src/http/limit.rs                       │
+   + pub struct RateLimit {                      │
+   +     per_minute: u32,                        │
+   + }                                           │
+                                                 │
+ ● Run   cargo test limit                        │
+▌  running 6 tests...                            │
+                                                 │
+                                                 │
+                                                 │
+                                                 │
+                                                 │
+                                                 │
+                                                 │
+                                                 │
+                                                 │

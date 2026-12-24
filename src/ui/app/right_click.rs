@@ -52,9 +52,10 @@ impl App {
     /// Lists what the header offers, also what has no room there.
     pub(super) fn open_menu(&mut self) {
         // The menu takes the keys from now on.
-        if let Some(pane) = &mut self.panes.open {
+        if let Some(pane) = self.panes.open_mut() {
             pane.leave_typing();
         }
+        self.follow_typing();
         let subject = self.subject();
         let (optional, fixed) = self.hints_behind();
         let hints = optional.into_iter().chain(fixed);

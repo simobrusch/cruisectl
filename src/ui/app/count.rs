@@ -55,6 +55,8 @@ impl App {
                 let down = self.repeat(Cmd::MoveDown, count.saturating_sub(1));
                 effects.into_iter().chain(down).collect()
             }
+            // As in Neovim, this many cells.
+            Cmd::Pane(cmd) if self.help.is_none() => self.run_on_panes(cmd, Some(count)),
             cmd if is_move(cmd) => self.repeat(cmd, count),
             cmd => self.run(cmd),
         }

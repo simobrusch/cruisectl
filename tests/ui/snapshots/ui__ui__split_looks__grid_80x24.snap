@@ -1,0 +1,28 @@
+---
+source: tests/ui/split_looks.rs
+expression: look(size).ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                 synced 20s ago
+ i Type   Esc Back   / Search   v Select   …   : Type a command   ? All keys
+─ NAVIGATION ─ 4 of 4 panes ─ shell in delta ─ ● running ───────────────────────
+$ cargo test
+all fine in delta
+$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ This window has room for one pane at a time.

@@ -57,7 +57,7 @@ pub struct Pane {
     /// The text of one moment, while the user reads in it.
     reader: Option<Reader>,
     search: String,
-    /// The room in the last frame.
+    /// The room for it.
     size: Cell<Size>,
     pointer: Pointer,
     /// Whether the program knows that the user looks at it.
@@ -180,6 +180,21 @@ impl Pane {
     /// How many newer lines are out of view, while it shows an older moment.
     pub fn below(&self) -> Option<usize> {
         self.reader.as_ref().map(Reader::below)
+    }
+
+    /// The room that it has from now on. What to do about it follows with the
+    /// next tick.
+    pub fn fit(&self, size: Size) {
+        self.size.set(size);
+    }
+
+    /// Nobody can see it any more. What it showed last stays, until the engine
+    /// is asked again. Returns whether it still sends its views.
+    pub fn hide(&mut self) -> bool {
+        // It was asked for all that has a view, also if that is the last one.
+        let is_open = matches!(self.way, Way::Open(_));
+        self.on_lost();
+        is_open
     }
 
     /// What to tell the engine, best before and after each frame. `has_focus` is

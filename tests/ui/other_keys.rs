@@ -146,7 +146,8 @@ fn u_undoes_from_everywhere() {
     for screen in everywhere() {
         let mut ui = open_any(screen, snapshot());
         assert_eq!(ui.keys("u"), [act(1, Action::undo(), false)], "{screen}");
-        ui.keys("?G");
+        ui.size = (120, 56);
+        ui.keys("?");
         assert!(ui.shows("Undo"), "{}", ui.text());
         assert_eq!(ui.keys("u"), [], "the help is only for reading");
     }

@@ -204,16 +204,21 @@ impl Pager {
 
     /// The first visible row, so that the cursor stays where it was drawn.
     fn scroll(&self, doc: &Doc, index: usize, height: usize) -> usize {
-        let end = doc.rows.len().saturating_sub(height);
+        // A pane can be so small that nothing fits.
+        let end = doc.rows.len().saturating_sub(height.max(1));
         let row = match self.place {
             Some(_) => self.row.get().min(height.saturating_sub(1)),
             None => index,
         };
         let top = index.saturating_sub(row).min(end);
         // Following a text keeps its last row at the bottom.
-        let top = if index - top >= height { end } else { top };
+        let top = if height > 0 && index - top >= height {
+            end
+        } else {
+            top
+        };
         self.height.set(height);
-        self.row.set(index - top);
+        self.row.set(index.saturating_sub(top));
         top
     }
 }

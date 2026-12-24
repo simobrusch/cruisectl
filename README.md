@@ -145,6 +145,51 @@ If a program needs `Ctrl+q`, choose another key at the top of your settings file
 leave_terminal = "ctrl+g"
 ```
 
+### Panes and tabs
+
+`:agents` can show several sessions, shells and stories side by side, so you can follow them at once. The keys are those of Neovim and work in **NAVIGATION**; while you type, `Ctrl+w` goes to the program. Press `Ctrl+w` and look at the hints at the top: they say what can follow.
+
+| Key | What it does with panes |
+|---|---|
+| `Ctrl+w h` | Left pane |
+| `Ctrl+w j` | Pane below |
+| `Ctrl+w k` | Pane above |
+| `Ctrl+w l` | Right pane |
+| `Ctrl+w v` | Split side by side |
+| `Ctrl+w s` | Split above and below |
+| `Ctrl+w q` | Close the pane |
+| `Ctrl+w z` | Full screen and back |
+| `Ctrl+w H` | Move the pane left |
+| `Ctrl+w J` | Move the pane down |
+| `Ctrl+w K` | Move the pane up |
+| `Ctrl+w L` | Move the pane right |
+| `Ctrl+w x` | Swap with next pane |
+| `Ctrl+w >` | Wider pane |
+| `Ctrl+w <` | Narrower pane |
+| `Ctrl+w +` | Taller pane |
+| `Ctrl+w -` | Shorter pane |
+| `Ctrl+w =` | Equal panes |
+| `Ctrl+w 1` | Panes in columns |
+| `Ctrl+w 2` | Panes in rows |
+| `Ctrl+w 3` | Panes in a grid |
+| `Ctrl+w 4` | One large pane |
+| `Ctrl+w t` | New tab for panes |
+| `Ctrl+w T` | Pane to a new tab |
+| `Ctrl+w n` | Next tab of panes |
+| `Ctrl+w p` | Previous tab of panes |
+| `Ctrl+w a` | Choose this pane |
+| `Ctrl+w b` | Type in chosen panes |
+
+A new pane shows the list of sessions. `Enter` opens one there, `gs` opens its story, and `Esc` leads back to the list. Closing a pane ends nothing: the session keeps running and stays in the list. A number before a size key is the number of columns or rows.
+
+The title of a pane says what runs there and how it is. **NEEDS YOU** marks one that waits for you. In a window with fewer than 100 columns, panes that lie side by side are shown one at a time, and all of them come back when the window grows. If several panes show the same session, it gets the size of the one you used last. If two sessions have the same name, both get a number, such as **shell in api 2**, and keep it.
+
+Your panes and tabs are there again after a restart of cruisectl. Nothing is started or typed because of that.
+
+To type into several sessions at once, choose each with `Ctrl+w a` and turn it on with `Ctrl+w b`. As long as **TYPING IN 3 SESSIONS** is shown, all of them get your keys. It ends when one of them is out of view or has ended, when you go to another tab, and with cruisectl. A paste that could run something asks first and names all of them.
+
+With the mouse, a first click chooses a pane. Drag a border to resize, a title to move its pane, or a session from the list to open it where you drop it. On the edge of a pane it gets a place of its own, and in the middle it takes the place of what is there, which keeps running. `Esc` cancels.
+
 ### Stories by an AI
 
 `:ai pay by invoice` writes the whole story from your note, in your template and in the language of the note, and creates it in the backlog. The writing is done by an AI program that you have installed: Claude Code, GitHub Copilot CLI or OpenCode. It gets no tools and never talks to Jira. Your note is a draft in the backlog before anything else happens. Before the first text goes to a program, cruisectl asks you, and names the address if your settings of the program have another one. If you say no, the draft stays.
@@ -213,7 +258,7 @@ Requests to Jira use the proxy in `HTTPS_PROXY` or `ALL_PROXY`. For a SOCKS prox
 | What | Where |
 |---|---|
 | Settings | `~/.config/cruisectl/<profile>.toml` |
-| Data and logs | `~/.local/share/cruisectl/<profile>/` |
+| Data, logs and your panes | `~/.local/share/cruisectl/<profile>/` |
 | Socket of the engine | `$XDG_RUNTIME_DIR/cruisectl/<profile>/` |
 
 The profile is `default` unless you choose one with `--profile`; the demo uses `demo`. To remove everything, stop the engine and delete these folders.

@@ -99,6 +99,10 @@ impl App {
 
     /// Hints that may be left out, and those that always stay.
     pub(super) fn hints(&self) -> (Vec<Hint>, Vec<Hint>) {
+        if self.can_cancel_drag() {
+            let esc = Target::key(crossterm::event::KeyCode::Esc);
+            return (Vec::new(), vec![Hint::new("Esc", "Cancel", esc)]);
+        }
         if let Some(prompt) = &self.prompt {
             return (Vec::new(), self.prompt_hints(prompt.kind));
         }
@@ -108,6 +112,9 @@ impl App {
         // The question shows its own keys.
         if self.dialog().is_some() {
             return (Vec::new(), Vec::new());
+        }
+        if let Some(following) = self.following_hints() {
+            return (following, Vec::new());
         }
         self.hints_behind()
     }
@@ -122,7 +129,7 @@ impl App {
                 key("Esc", "Cancel", Esc),
             ];
         }
-        let keep = match (&self.detail, &self.panes.open) {
+        let keep = match (&self.detail, self.panes.open()) {
             (Some(_), _) | (_, Some(_)) => "Keep the search",
             _ => "Keep the filter",
         };
@@ -148,10 +155,11 @@ impl App {
                 let key = self.restart_key();
                 vec![Hint::new(key, "Restart the engine", Target::Restart)]
             }
-            (Engine::Connected, ..) if self.panes.open.is_some() => {
-                let pane = self.panes.open.iter();
+            (Engine::Connected, ..) if self.panes.open().is_some() => {
+                let pane = self.panes.open().into_iter();
                 pane.flat_map(|pane| self.pane_hints(pane)).collect()
             }
+            (Engine::Connected, ..) if self.awaits_story() => self.key_hints(&[Cmd::Back]),
             (Engine::Connected, Some(snapshot), Some(page)) => {
                 let available = match &self.detail {
                     Some(detail) => detail.available(snapshot),
@@ -163,6 +171,11 @@ impl App {
                 self.key_hints(&available)
             }
             _ => Vec::new(),
+        };
+        let optional = if self.engine == Engine::Connected {
+            [optional, self.split_hints()].concat()
+        } else {
+            optional
         };
         (optional, self.key_hints(&[Cmd::CommandPrompt, Cmd::Help]))
     }

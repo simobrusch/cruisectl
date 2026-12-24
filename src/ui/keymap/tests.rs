@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::ui::ScreenId;
 use crate::ui::key::parse_sequence;
+use crate::ui::layout::{Arrangement, Direction, Flow};
+use crate::ui::{PaneCmd, ScreenId};
 
 /// Presses the keys of a sequence one after the other.
 fn type_keys(map: &KeyMap, sequence: &str) -> Press {
@@ -93,6 +94,86 @@ const DEFAULTS: &[(&str, &str, Cmd)] = &[
     ("pane_down", "ctrl+w j", Cmd::PaneDown),
     ("pane_up", "ctrl+w k", Cmd::PaneUp),
     ("pane_right", "ctrl+w l", Cmd::PaneRight),
+    (
+        "split_right",
+        "ctrl+w v",
+        Cmd::Pane(PaneCmd::Split(Flow::Row)),
+    ),
+    (
+        "split_below",
+        "ctrl+w s",
+        Cmd::Pane(PaneCmd::Split(Flow::Column)),
+    ),
+    ("close_pane", "ctrl+w q", Cmd::Pane(PaneCmd::Close)),
+    ("full_screen", "ctrl+w z", Cmd::Pane(PaneCmd::Zoom)),
+    (
+        "move_pane_left",
+        "ctrl+w H",
+        Cmd::Pane(PaneCmd::Move(Direction::Left)),
+    ),
+    (
+        "move_pane_down",
+        "ctrl+w J",
+        Cmd::Pane(PaneCmd::Move(Direction::Down)),
+    ),
+    (
+        "move_pane_up",
+        "ctrl+w K",
+        Cmd::Pane(PaneCmd::Move(Direction::Up)),
+    ),
+    (
+        "move_pane_right",
+        "ctrl+w L",
+        Cmd::Pane(PaneCmd::Move(Direction::Right)),
+    ),
+    ("swap_panes", "ctrl+w x", Cmd::Pane(PaneCmd::Swap)),
+    ("wider", "ctrl+w >", Cmd::Pane(PaneCmd::Grow(Flow::Row))),
+    (
+        "narrower",
+        "ctrl+w <",
+        Cmd::Pane(PaneCmd::Shrink(Flow::Row)),
+    ),
+    ("taller", "ctrl+w +", Cmd::Pane(PaneCmd::Grow(Flow::Column))),
+    (
+        "shorter",
+        "ctrl+w -",
+        Cmd::Pane(PaneCmd::Shrink(Flow::Column)),
+    ),
+    ("equal_panes", "ctrl+w =", Cmd::Pane(PaneCmd::Equal)),
+    (
+        "columns",
+        "ctrl+w 1",
+        Cmd::Pane(PaneCmd::Arrange(Arrangement::Columns)),
+    ),
+    (
+        "rows",
+        "ctrl+w 2",
+        Cmd::Pane(PaneCmd::Arrange(Arrangement::Rows)),
+    ),
+    (
+        "grid",
+        "ctrl+w 3",
+        Cmd::Pane(PaneCmd::Arrange(Arrangement::Grid)),
+    ),
+    (
+        "one_large",
+        "ctrl+w 4",
+        Cmd::Pane(PaneCmd::Arrange(Arrangement::Large)),
+    ),
+    ("new_pane_tab", "ctrl+w t", Cmd::Pane(PaneCmd::NewTab)),
+    ("pane_to_tab", "ctrl+w T", Cmd::Pane(PaneCmd::ToNewTab)),
+    ("next_pane_tab", "ctrl+w n", Cmd::Pane(PaneCmd::NextTab)),
+    (
+        "previous_pane_tab",
+        "ctrl+w p",
+        Cmd::Pane(PaneCmd::PreviousTab),
+    ),
+    ("choose_pane", "ctrl+w a", Cmd::Pane(PaneCmd::Choose)),
+    (
+        "type_together",
+        "ctrl+w b",
+        Cmd::Pane(PaneCmd::TypeTogether),
+    ),
     ("next_change", "] c", Cmd::NextChange),
     ("previous_change", "[ c", Cmd::PreviousChange),
     ("help", "?", Cmd::Help),
@@ -335,17 +416,15 @@ fn two_keys_can_be_swapped() {
 #[test]
 fn the_first_key_of_the_pane_keys_cannot_be_taken() {
     let found = problems(&[("comment", &["ctrl+w"])]);
-    assert_eq!(found.len(), 4, "{found:?}");
-    for (problem, pane) in found.iter().zip(["h", "j", "k", "l"]) {
-        assert!(
-            problem.starts_with(r#""Ctrl+w" (comment) is also the start of"#),
-            "{problem}"
-        );
-        assert!(
-            problem.contains(&format!(r#""Ctrl+w {pane}""#)),
-            "{problem}"
-        );
-    }
+    assert_eq!(
+        found,
+        [
+            r#""Ctrl+w" (comment) is also the start of "Ctrl+w h" (pane_left)."#,
+            r#""Ctrl+w" (comment) is also the start of "Ctrl+w j" (pane_down)."#,
+            r#""Ctrl+w" (comment) is also the start of "Ctrl+w k" (pane_up)."#,
+            r#""Ctrl+w" (comment) is also the start of 25 other keys."#,
+        ]
+    );
 }
 
 #[test]

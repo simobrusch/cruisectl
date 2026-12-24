@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 use super::typing::leave_signals_to_ui;
 use super::{Context, connect, is_missing};
 use crate::config::{Config, ConfigProblem, explain};
-use crate::ui::app::App;
+use crate::ui::app::{App, Effect};
 use crate::ui::editor::Editor;
 use crate::ui::inbox::{Sender, channel};
+use crate::ui::keeper::{self, Keeper};
 use crate::ui::keymap::{KeyMap, KeyProblem};
 use crate::ui::link::Link;
 use crate::ui::pane::way_out::WayOut;
@@ -38,17 +39,25 @@ pub(super) fn start(context: &mut Context, demo: bool) -> Result<(), String> {
     let folders = folders.collect();
     let (way_out, wrong) = way_out(settings.config.leave_terminal.as_deref());
     let warnings = settings.config.warnings.into_iter().chain(wrong).collect();
+    let panes = keeper::file_in(&context.paths.data_dir);
+    let kept = keeper::read(&panes);
+    let keeper = Keeper::start(panes, sender.clone());
     let app = App::new(settings.keymap)
         .for_demo(demo)
         .with_site(settings.site)
         .with_mouse(settings.config.mouse)
         .with_folders(folders, home())
         .with_way_out(way_out)
-        .with_warnings(warnings);
+        .with_warnings(warnings)
+        .with_kept_panes(kept.as_deref());
     leave_signals_to_ui();
     let editor = Editor::of_user(context.paths, |name| std::env::var_os(name));
-    let on_effect = |effect| link.on_effect(effect);
+    let on_effect = |effect| match effect {
+        Effect::KeepPanes(text) => keeper.keep(text),
+        effect => link.on_effect(effect),
+    };
     let result = terminal::run(app, sender, &inputs, &editor, on_effect);
+    keeper.close();
     link.close();
     result.map_err(|error| format!("Could not use this terminal: {}. Try again.", error.kind()))
 }

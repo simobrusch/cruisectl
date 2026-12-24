@@ -1,35 +1,34 @@
-//! Terminals on the screen: which one is open, and what the engine says of it.
+//! The panes on the screen of the agents: how they lie, and what runs in them.
 //!
-//! Open terminals lie on the screen of the agents. While the user types in one,
-//! nothing else takes a key: questions wait, and the message line says so.
+//! A pane is only a view. The arrangement in [`Tabs`] says what each one shows,
+//! and [`Panes::settle`] keeps the rest in line with it: each session in any pane
+//! has one terminal, which all its panes share, and the engine sends only what
+//! can be seen.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 
-use jiff::Timestamp;
 use ratatui::layout::Rect;
 use uuid::Uuid;
 
-use super::dialogs::Dialog;
-use super::pane_input::NO_STORY;
+use super::kept_panes::Kept;
 use super::pasted::Pasted;
-use super::{App, Effect, Engine, Note};
-use crate::domain::{ItemRef, Session, SessionState};
-use crate::protocol::ToEngine;
-use crate::terminal::{Colors, CursorShape, Size};
+use super::split_mouse::Drag;
+use super::split_stories::Shelved;
+use super::together::Together;
+use crate::terminal::{Colors, Size};
+use crate::ui::ScreenId;
+use crate::ui::layout::{Layout, PaneId, Placed, Shows, Space, Tab, Tabs};
 use crate::ui::pane::Pane;
 use crate::ui::pane::way_out::WayOut;
-use crate::ui::screens::detail::Detail;
-use crate::ui::screens::story_of_session;
-use crate::ui::text::clean;
-use crate::ui::{Cmd, ScreenId};
 
 /// Until the first frame has shown how much room there is.
-const FIRST_SIZE: Size = Size {
-    columns: 80,
-    rows: 19,
-};
+const FIRST_AREA: Rect = Rect::new(0, 0, 80, 20);
+/// In a narrower window, panes that lie side by side are shown one at a time.
+pub(super) const WIDE: u16 = 100;
+/// What a pane shows that has nothing else.
+pub(super) const LIST: Shows = Shows::Page(ScreenId::Agents);
 
 /// What the terminal around us can do and looks like.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -40,22 +39,36 @@ pub struct Outer {
     pub colors: Colors,
 }
 
-#[derive(Default)]
 pub(super) struct Panes {
-    pub open: Option<Pane>,
-    /// Where a pane was or would have been in the last frame.
+    pub tabs: Tabs,
+    /// Whether the screen of the agents is open.
+    pub is_shown: bool,
+    /// One for each session in any pane.
+    terminals: Vec<Pane>,
+    /// Shells that have no ID yet, or that could not start. Until there is one,
+    /// the arrangement has the list in their place.
+    starting: BTreeMap<PaneId, Pane>,
+    /// The stories in the panes without the focus. The one with the focus is
+    /// the open story of the app.
+    pub stories: BTreeMap<PaneId, Shelved>,
+    /// Panes with a story from the last time that hasn't been opened yet.
+    pub awaited: BTreeSet<PaneId>,
+    /// The room for all panes in the last frame, with their titles.
     pub area: Cell<Rect>,
+    pub drag: Option<Drag>,
+    pub together: Together,
+    pub kept: Kept,
     pub outer: Outer,
     pub way_out: WayOut,
     /// Whether the user looks at another window.
     pub is_away: bool,
     /// Whether the engine knows the colors.
-    told_colors: bool,
+    pub told_colors: bool,
     /// The folders of the repos, and the one for a shell without a repo.
     pub folders: Vec<PathBuf>,
     pub home: PathBuf,
     /// Those that the engine still sends views of.
-    to_close: Vec<Uuid>,
+    pub to_close: Vec<Uuid>,
     /// What the user said about each session that wants the clipboard.
     pub may_copy: HashMap<Uuid, bool>,
     /// The last texts on their way, in case the engine wants to ask about one.
@@ -64,262 +77,311 @@ pub(super) struct Panes {
     pub to_copy: Option<String>,
 }
 
-impl Panes {
-    fn size(&self) -> Size {
-        let area = self.area.get();
-        if area.is_empty() {
-            return FIRST_SIZE;
-        }
-        Size {
-            columns: area.width,
-            rows: area.height,
-        }
-    }
-
-    pub fn is_open(&self, session: Uuid) -> bool {
-        self.open.as_ref().is_some_and(|pane| pane.is_of(session))
-    }
-
-    pub fn of(&mut self, session: Uuid) -> Option<&mut Pane> {
-        self.open.as_mut().filter(|pane| pane.is_of(session))
-    }
-
-    pub fn close(&mut self) {
-        let closed = self.open.take();
-        let session = closed.and_then(|pane| pane.session());
-        self.to_close.extend(session.filter(|id| !id.is_nil()));
-    }
-
-    /// The program is gone. Whoever is typing gets no other screen, or the next
-    /// keys would be commands there.
-    pub fn end(&mut self) {
-        self.open.take_if(|pane| !pane.is_typing());
-        if let Some(pane) = &mut self.open {
-            pane.on_end();
+impl Default for Panes {
+    /// The list alone.
+    fn default() -> Self {
+        Self {
+            tabs: Tabs::new("", LIST),
+            is_shown: false,
+            terminals: Vec::new(),
+            starting: BTreeMap::new(),
+            stories: BTreeMap::new(),
+            awaited: BTreeSet::new(),
+            area: Cell::default(),
+            drag: None,
+            together: Together::default(),
+            kept: Kept::default(),
+            outer: Outer::default(),
+            way_out: WayOut::default(),
+            is_away: false,
+            told_colors: false,
+            folders: Vec::new(),
+            home: PathBuf::new(),
+            to_close: Vec::new(),
+            may_copy: HashMap::new(),
+            pasted: Pasted::default(),
+            to_copy: None,
         }
     }
 }
 
-impl App {
-    #[must_use]
-    pub fn with_outer(mut self, outer: Outer) -> Self {
-        self.panes.outer = outer;
-        self
+/// How the arrangement lies on the screen.
+impl Panes {
+    pub fn focused(&self) -> PaneId {
+        self.tabs.current().focused()
     }
 
-    /// The key that leads out of a terminal.
-    #[must_use]
-    pub fn with_way_out(mut self, way_out: WayOut) -> Self {
-        self.panes.way_out = way_out;
-        self
+    /// Whether there is nothing but one pane.
+    pub fn is_alone(&self) -> bool {
+        self.tabs.list().len() == 1 && self.count() == 1
     }
 
-    /// Where shells can start: in the folder of a repo, or else at home.
-    #[must_use]
-    pub fn with_folders(mut self, folders: Vec<PathBuf>, home: PathBuf) -> Self {
-        self.panes.folders = folders;
-        self.panes.home = home;
-        self
+    /// The number of panes in the open tab.
+    pub fn count(&self) -> usize {
+        self.tabs.current().root().count()
     }
 
-    /// Whether the ends of clicks and drags are of use.
-    pub fn wants_drags(&self) -> bool {
-        self.panes.open.is_some()
-    }
-
-    /// The shape of the cursor and whether it blinks, if a program has it.
-    pub fn cursor_shape(&self) -> Option<(CursorShape, bool)> {
-        let pane = self.panes.open.as_ref().filter(|_| self.is_typing());
-        pane?.cursor_shape()
-    }
-
-    /// The user went to another window, or came back.
-    pub fn on_focus(&mut self, has_focus: bool) {
-        self.panes.is_away = !has_focus;
-    }
-
-    /// Whether keys go to a program. The question about a paste interrupts that,
-    /// since the user has just asked for it.
-    pub(super) fn is_typing(&self) -> bool {
-        let pane = self.panes.open.as_ref();
-        pane.is_some_and(Pane::is_typing)
-            && self.help.is_none()
-            && self.prompt.is_none()
-            && !self.dialogs.front().is_some_and(Dialog::is_about_paste)
-    }
-
-    /// The question that is on the screen. While typing, it waits.
-    pub(super) fn dialog(&self) -> Option<&Dialog> {
-        self.dialogs.front().filter(|_| !self.is_typing())
-    }
-
-    /// Whether typing leads nowhere because nobody is there any more.
-    pub(super) fn is_pane_dead(&self) -> bool {
-        let has_ended = self.panes.open.as_ref().is_some_and(Pane::has_ended);
-        has_ended || self.engine != Engine::Connected
-    }
-
-    pub(super) fn tell_panes(&mut self, now: Timestamp) -> Vec<Effect> {
-        let copied = self.panes.to_copy.take().map(Effect::Copy);
-        let told = self.tell_engine(now);
-        let notice = self.panes.open.as_mut().and_then(Pane::take_notice);
-        if let Some(notice) = notice {
-            self.messages.inform(notice);
+    /// The line with the tabs, if there are several, and the rest.
+    pub fn areas(&self, tabs: &Tabs) -> (Option<Rect>, Rect) {
+        let area = self.area.get();
+        let area = if area.is_empty() { FIRST_AREA } else { area };
+        if tabs.list().len() < 2 {
+            return (None, area);
         }
-        copied.into_iter().chain(told).collect()
+        let line = Rect { height: 1, ..area };
+        let rest = Rect {
+            y: area.y + 1,
+            height: area.height - 1,
+            ..area
+        };
+        (Some(line), rest)
     }
 
-    fn tell_engine(&mut self, now: Timestamp) -> Vec<Effect> {
-        if self.engine != Engine::Connected {
+    pub fn space(&self) -> Space {
+        Space::new(self.areas(&self.tabs).1, true)
+    }
+
+    /// The open tab as the window can show it.
+    pub fn tab(&self) -> Tab {
+        self.fitted(&self.tabs)
+    }
+
+    fn fitted(&self, tabs: &Tabs) -> Tab {
+        let tab = tabs.current();
+        let is_narrow = self.areas(tabs).1.width < WIDE;
+        if is_narrow && !tab.is_zoomed() && tab.root().has_row() {
+            tab.zoom()
+        } else {
+            tab.clone()
+        }
+    }
+
+    pub fn layout(&self) -> Layout {
+        self.layout_of(&self.tabs)
+    }
+
+    pub fn layout_of(&self, tabs: &Tabs) -> Layout {
+        let space = Space::new(self.areas(tabs).1, true);
+        self.fitted(tabs).place(space)
+    }
+
+    /// Where this pane is, if it is in view.
+    pub fn place_of(&self, pane: PaneId) -> Option<Placed> {
+        let mut panes = self.layout().panes.into_iter();
+        panes.find(|placed| self.is_shown && placed.pane == pane)
+    }
+
+    /// The panes in view, the last used one first.
+    pub fn visible(&self) -> Vec<PaneId> {
+        if !self.is_shown {
             return Vec::new();
         }
-        let mut told = Vec::new();
-        let colors = &self.panes.outer.colors;
-        // Not before they are of use: an engine of another version gets nothing
-        // that it may not know.
-        if self.panes.open.is_some()
-            && !std::mem::replace(&mut self.panes.told_colors, true)
-            && *colors != Colors::default()
-        {
-            told.push(ToEngine::Colors(colors.clone()));
+        let layout = self.layout();
+        let is_there = |pane: &PaneId| layout.panes.iter().any(|placed| placed.pane == *pane);
+        let recent = self.tabs.current().recent().into_iter();
+        recent.filter(is_there).collect()
+    }
+}
+
+/// The terminals in the panes.
+impl Panes {
+    /// The session that a pane shows, unless it is still starting.
+    pub fn session_in(&self, pane: PaneId) -> Option<Uuid> {
+        if self.starting.contains_key(&pane) {
+            return None;
         }
-        let closed = self.panes.to_close.drain(..);
-        told.extend(closed.map(|session| ToEngine::Close { session }));
-        let has_focus = !self.panes.is_away && self.is_typing();
-        if let Some(pane) = &mut self.panes.open {
-            told.extend(pane.on_tick(has_focus, now));
-        }
-        told.into_iter().map(Effect::Send).collect()
+        session_of(self.tabs.shows(pane)?)
     }
 
-    /// With the connection, the engine forgets what this client had open.
-    pub(super) fn lose_panes(&mut self) {
-        self.panes.told_colors = false;
-        self.panes.to_close.clear();
-        self.panes.pasted.forget();
-        if let Some(pane) = &mut self.panes.open {
-            pane.on_lost();
-        }
-        if self
-            .panes
-            .open
-            .as_ref()
-            .is_some_and(|x| x.session().is_none())
-        {
-            self.panes.end();
-        }
+    pub fn terminal_in(&self, pane: PaneId) -> Option<&Pane> {
+        self.starting.get(&pane).or_else(|| {
+            let session = self.session_in(pane)?;
+            self.terminals.iter().find(|x| x.is_of(session))
+        })
     }
 
-    /// Opens the terminal of a session on the screen of the agents.
-    pub(super) fn open_pane(&mut self, session: Uuid, is_typing: bool) {
-        self.show(ScreenId::Agents);
-        let pane = Pane::new(session, self.panes.size());
-        let mut pane = pane.with_way_out(self.panes.way_out);
-        if is_typing {
-            pane.begin_typing();
+    pub fn terminal_in_mut(&mut self, pane: PaneId) -> Option<&mut Pane> {
+        if self.starting.contains_key(&pane) {
+            return self.starting.get_mut(&pane);
         }
-        self.panes.open = Some(pane);
+        let session = self.session_in(pane)?;
+        self.of(session)
     }
 
-    /// Asks in which folder if there are several.
-    pub(super) fn open_shell(&mut self) -> Vec<Effect> {
-        if self.engine != Engine::Connected {
-            self.note = Some(Note::NoEngine);
-            return Vec::new();
+    /// The terminal with the focus.
+    pub fn open(&self) -> Option<&Pane> {
+        self.terminal_in(self.focused()).filter(|_| self.is_shown)
+    }
+
+    pub fn open_mut(&mut self) -> Option<&mut Pane> {
+        if !self.is_shown {
+            return None;
         }
-        match &self.panes.folders[..] {
-            [] => self.start_shell(self.panes.home.clone()),
-            [folder] => self.start_shell(folder.clone()),
-            _ => {
-                self.ask_for_folder();
-                Vec::new()
+        self.terminal_in_mut(self.focused())
+    }
+
+    pub fn of(&mut self, session: Uuid) -> Option<&mut Pane> {
+        self.terminals.iter_mut().find(|pane| pane.is_of(session))
+    }
+
+    /// All of them, also the hidden ones.
+    pub fn terminals(&mut self) -> impl Iterator<Item = &mut Pane> {
+        self.terminals.iter_mut().chain(self.starting.values_mut())
+    }
+
+    pub fn sessions(&self) -> Vec<Uuid> {
+        self.terminals.iter().filter_map(Pane::session).collect()
+    }
+
+    /// The sessions in view, each with the size of its last used pane.
+    pub fn in_view(&self) -> Vec<(Uuid, Size)> {
+        let layout = self.layout();
+        let mut found: Vec<(Uuid, Size)> = Vec::new();
+        for pane in self.visible() {
+            let placed = layout.panes.iter().find(|placed| placed.pane == pane);
+            let both = self.session_in(pane).zip(placed);
+            if let Some((session, placed)) = both
+                && found.iter().all(|(id, _)| *id != session)
+            {
+                found.push((session, size_of(placed.inner)));
             }
         }
+        found
     }
 
-    pub(super) fn start_shell(&mut self, folder: PathBuf) -> Vec<Effect> {
-        self.show(ScreenId::Agents);
-        self.last_ask += 1;
-        let (ask, size) = (self.last_ask, self.panes.size());
-        let pane = Pane::starting(ask, size).with_way_out(self.panes.way_out);
-        self.panes.open = Some(pane);
-        self.dispatch(vec![Effect::Send(ToEngine::StartShell {
-            ask,
-            folder,
-            size,
-        })])
+    /// The room in the pane with the focus.
+    pub fn size(&self) -> Size {
+        let focused = self.focused();
+        let mut panes = self.layout().panes.into_iter();
+        let placed = panes.find(|placed| placed.pane == focused);
+        size_of(placed.map_or(FIRST_AREA, |placed| placed.inner))
     }
 
-    fn agent(&self, id: Uuid) -> Option<&Session> {
-        let mut sessions = self.snapshot.as_ref()?.sessions.iter();
-        sessions.find(|session| session.id == id)
-    }
-
-    /// Opens the story of an agent, at a tab. `false` if there is none.
-    pub(super) fn open_story(&mut self, session: Uuid, tab: Option<Cmd>) -> bool {
-        let Some(snapshot) = &self.snapshot else {
-            return false;
-        };
-        let agent = self.agent(session);
-        let item: Option<ItemRef> = agent.and_then(|agent| story_of_session(agent, snapshot));
-        let Some(Ok(mut detail)) = item.map(|item| Detail::open(&item, snapshot)) else {
-            return false;
-        };
-        if let Some(tab) = tab {
-            detail.on_cmd(tab, snapshot);
+    /// Programs hear of a new size only once a border is where it should be.
+    pub fn fit(&mut self) {
+        if self.drag.as_ref().is_some_and(Drag::is_of_border) {
+            return;
         }
-        self.leave_stories();
-        self.detail = Some(detail);
+        for (session, size) in self.in_view() {
+            if let Some(terminal) = self.of(session) {
+                terminal.fit(size);
+            }
+        }
+        let size = self.size();
+        if let Some(terminal) = self.starting.get(&self.tabs.current().focused()) {
+            terminal.fit(size);
+        }
+    }
+
+    /// For a shell that was asked for with the number `ask`.
+    pub fn start(&mut self, ask: u64) {
+        let terminal = Pane::starting(ask, self.size()).with_way_out(self.way_out);
+        self.starting.insert(self.focused(), terminal);
+    }
+
+    /// The shell has its ID now. `false` if nobody waits for it any more.
+    pub fn has_started(&mut self, ask: u64, session: Uuid) -> bool {
+        let mut starting = self.starting.iter();
+        let found = starting.find_map(|(pane, terminal)| terminal.awaits(ask).then_some(*pane));
+        let Some(pane) = found else {
+            return false;
+        };
+        if let Some(mut terminal) = self.starting.remove(&pane) {
+            terminal.has_started(ask, session);
+            self.terminals.push(terminal);
+        }
+        self.set(self.tabs.show(pane, Shows::Shell(session)));
         true
     }
 
-    /// The session that the keys are for: the open one, or the one in the list.
-    pub(super) fn current_session(&self) -> Option<Uuid> {
-        if let Some(pane) = &self.panes.open {
-            return pane.session();
-        }
-        let page = self.pages.get(self.open).filter(|_| self.detail.is_none());
-        page?.screen.session(self.snapshot.as_ref()?)
+    /// `false` if nobody waits for it any more.
+    pub fn has_not_started(&mut self, ask: u64) -> bool {
+        let mut starting = self.starting.iter();
+        let found = starting.find_map(|(pane, terminal)| terminal.awaits(ask).then_some(*pane));
+        found.inspect(|pane| self.end_start(*pane)).is_some()
     }
 
-    pub(super) fn has_list_of_sessions(&self) -> bool {
-        let page = self.pages.get(self.open);
-        self.detail.is_none() && page.is_some_and(|page| page.id == ScreenId::Agents)
+    /// The pane shows something else now.
+    pub fn forget_start(&mut self, pane: PaneId) {
+        self.starting.remove(&pane);
     }
 
-    pub(super) fn has_story(&self, session: Uuid) -> bool {
-        let both = self.agent(session).zip(self.snapshot.as_ref());
-        both.is_some_and(|(agent, snapshot)| story_of_session(agent, snapshot).is_some())
-    }
-
-    pub(super) fn show_story(&mut self, session: Uuid) {
-        if self.open_story(session, None) {
-            self.panes.close();
-        } else {
-            self.messages.inform(NO_STORY);
+    fn end_start(&mut self, pane: PaneId) {
+        match self.starting.get_mut(&pane) {
+            Some(terminal) if terminal.is_typing() => terminal.on_end(),
+            _ => drop(self.starting.remove(&pane)),
         }
     }
 
-    /// What the user calls it, and its state.
-    pub(super) fn session_name(&self, id: Uuid) -> Option<(String, &SessionState)> {
-        let snapshot = self.snapshot.as_ref()?;
-        if let Some(agent) = self.agent(id) {
-            let name = format!("{} on {}", agent.agent, snapshot.story_of(agent));
-            return Some((clean(&name), &agent.state));
+    /// The connection is gone, and with it all shells that were starting.
+    pub fn lose_starting(&mut self) {
+        let panes: Vec<_> = self.starting.keys().copied().collect();
+        for pane in panes {
+            self.end_start(pane);
         }
-        let shell = snapshot.shells.iter().find(|shell| shell.id == id)?;
-        Some((clean(&shell.name()), &shell.state))
     }
 
-    /// What the engine has to say about a session.
-    pub(super) fn session_notes(&self, id: Uuid) -> &[String] {
-        let Some(snapshot) = &self.snapshot else {
-            return &[];
-        };
-        if let Some(agent) = self.agent(id) {
-            return &agent.notes;
+    /// The panes in all tabs that show this session.
+    pub fn panes_of(&self, session: Uuid) -> Vec<PaneId> {
+        let tabs = self.tabs.list().iter();
+        let panes = tabs.flat_map(|tab| tab.root().panes());
+        panes
+            .filter(|pane| self.session_in(*pane) == Some(session))
+            .collect()
+    }
+
+    /// Takes another arrangement.
+    pub fn set(&mut self, tabs: Tabs) {
+        self.tabs = tabs;
+        self.drag = None;
+        self.settle();
+    }
+
+    /// Brings the terminals and stories in line with the arrangement and with
+    /// what is in view.
+    pub fn settle(&mut self) {
+        let tabs = &self.tabs;
+        let has_story = |pane: &PaneId| matches!(tabs.shows(*pane), Some(Shows::Item(_)));
+        self.starting.retain(|x, _| tabs.shows(*x) == Some(&LIST));
+        self.stories.retain(|x, _| has_story(x));
+        self.awaited.retain(has_story);
+
+        let panes = tabs.list().iter().flat_map(|tab| tab.root().panes());
+        let used: Vec<_> = panes
+            .filter_map(|pane| session_of(tabs.shows(pane)?))
+            .collect();
+        let in_view = self.in_view();
+        let is_seen = |id| in_view.iter().any(|(other, _)| *other == id);
+        for mut terminal in std::mem::take(&mut self.terminals) {
+            let Some(id) = terminal.session() else {
+                continue;
+            };
+            if !is_seen(id) && terminal.hide() {
+                self.to_close.push(id);
+            }
+            if used.contains(&id) {
+                self.terminals.push(terminal);
+            }
         }
-        let shell = snapshot.shells.iter().find(|shell| shell.id == id);
-        shell.map_or(&[], |shell| &shell.notes)
+        for (id, size) in in_view {
+            if self.of(id).is_none() {
+                let terminal = Pane::new(id, size).with_way_out(self.way_out);
+                self.terminals.push(terminal);
+            }
+        }
+    }
+}
+
+fn session_of(shows: &Shows) -> Option<Uuid> {
+    match shows {
+        Shows::Session(id) | Shows::Shell(id) => Some(*id),
+        Shows::Page(_) | Shows::Item(_) => None,
+    }
+}
+
+fn size_of(area: Rect) -> Size {
+    Size {
+        columns: area.width,
+        rows: area.height,
     }
 }

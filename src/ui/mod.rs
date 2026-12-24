@@ -8,6 +8,7 @@ pub mod command;
 pub mod editor;
 pub mod hits;
 pub mod inbox;
+pub mod keeper;
 pub mod key;
 pub mod keymap;
 pub mod layout;
@@ -20,4 +21,4 @@ pub mod text;
 pub mod theme;
 mod unsaved;
 
-pub use command::{Cmd, ScreenId};
+pub use command::{Cmd, PaneCmd, ScreenId};

@@ -12,6 +12,7 @@ use super::ideas::Ideas;
 use super::keys::is_plain;
 use super::menu::{Menu, Picked};
 use super::new_story::Writing;
+use super::pasted::Texts;
 use super::questions::{Answer, Question};
 use super::{App, Effect};
 use crate::domain::Action;
@@ -114,7 +115,17 @@ impl Dialog {
 
     /// Whether it asks about a text that the user has just pasted.
     pub fn is_about_paste(&self) -> bool {
-        matches!(self, Self::Question(question) if matches!(question.yes, Answer::Paste(_)))
+        self.pasted().is_some()
+    }
+
+    pub fn pasted(&self) -> Option<&Texts> {
+        match self {
+            Self::Question(question) => match &question.yes {
+                Answer::Paste(texts) => Some(texts),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     pub fn is_about_copy_of(&self, session: Uuid) -> bool {

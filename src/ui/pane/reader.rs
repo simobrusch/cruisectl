@@ -87,6 +87,16 @@ impl Reader {
         self.cursor
     }
 
+    /// The column and the row of the cursor on the screen.
+    pub fn cursor_in_view(&self) -> (u16, u16) {
+        let row = self.cursor.line.saturating_sub(self.top);
+        (self.cursor.column, u16::try_from(row).unwrap_or(u16::MAX))
+    }
+
+    pub fn size(&self) -> Size {
+        self.size
+    }
+
     pub fn has_selection(&self) -> bool {
         self.anchor.is_some()
     }

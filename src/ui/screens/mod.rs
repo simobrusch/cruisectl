@@ -19,7 +19,11 @@ mod words;
 mod work;
 
 pub(super) use agents::story_of_session;
-pub(super) use words::{AGENTS, GITHUB, is_about_connection, misses, notice, session_mark};
+pub(super) use words::{
+    AGENTS, GITHUB, is_about_connection, misses, needs_user, notice, session_mark,
+};
+
+use std::collections::BTreeMap;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -41,6 +45,8 @@ pub struct View<'a> {
     pub work: &'a WorkList,
     /// What [`Screen::looks_at`] named, as far as it is here.
     pub looks: &'a Looks,
+    /// The numbers of sessions that share their name with another one.
+    pub numbers: &'a BTreeMap<Uuid, usize>,
     pub now: Timestamp,
     /// For dates and times of day.
     pub time_zone: &'a TimeZone,

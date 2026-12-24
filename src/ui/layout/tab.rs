@@ -42,6 +42,15 @@ impl Tab {
         self.used.first().copied()
     }
 
+    /// All panes, the last used one first.
+    pub fn recent(&self) -> Vec<PaneId> {
+        let used = std::iter::once(self.focused).chain(self.used.iter().copied());
+        let used: Vec<_> = used.collect();
+        let others = self.root.panes().into_iter();
+        let others = others.filter(|pane| !used.contains(pane));
+        used.iter().copied().chain(others).collect()
+    }
+
     pub fn is_zoomed(&self) -> bool {
         self.zoomed
     }

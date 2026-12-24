@@ -18,12 +18,13 @@ const EMOJI_LOOK: char = '\u{fe0f}';
 /// Fewer columns say nothing.
 const LEAST: usize = 3;
 
-/// Draws a row into the first line of the area. `extra` is what lies over a
-/// column, such as the selection.
+/// Draws a row into the first line of the area, from the column `first` on.
+/// `extra` is what lies over a column of the row, such as the selection.
 pub fn draw_row(
     buffer: &mut Buffer,
     area: Rect,
     row: &Row,
+    first: u16,
     theme: Theme,
     extra: impl Fn(u16) -> Option<Style>,
 ) {
@@ -35,24 +36,30 @@ pub fn draw_row(
     for run in &row.runs {
         let style = theme.of_program(run.style);
         for (text, width) in run.cells() {
-            if column >= area.width {
+            let end = column + width;
+            let start = std::mem::replace(&mut column, end);
+            if end <= first {
+                continue;
+            }
+            let x = start.saturating_sub(first);
+            if x >= area.width {
                 return;
             }
-            let room = area.width - column;
-            let (text, width) = if width <= room {
-                (checked(text, width), width)
+            let shown = (end - first - x).min(area.width - x);
+            // A wide character that doesn't fit is left out, at both ends.
+            let text = if shown == width {
+                checked(text, width)
             } else {
-                (" ".into(), room)
+                " ".into()
             };
-            let style = extra(column).map_or(style, |extra| style.patch(extra));
-            put(buffer, (area.x + column, area.y), &text, width, style);
-            column += width;
+            let style = extra(start).map_or(style, |extra| style.patch(extra));
+            put(buffer, (area.x + x, area.y), &text, shown, style);
         }
     }
     // A selection also shows where nothing stands.
-    for column in column..area.width {
-        if let Some(style) = extra(column) {
-            put(buffer, (area.x + column, area.y), " ", 1, style);
+    for x in column.saturating_sub(first)..area.width {
+        if let Some(style) = extra(first + x) {
+            put(buffer, (area.x + x, area.y), " ", 1, style);
         }
     }
 }
@@ -123,7 +130,7 @@ mod tests {
 
     fn drawn(row: &Row, area: Rect) -> Buffer {
         let mut buffer = Buffer::filled(Rect::new(0, 0, 10, 3), ratatui::buffer::Cell::new("·"));
-        draw_row(&mut buffer, area, row, Theme::default(), |_| None);
+        draw_row(&mut buffer, area, row, 0, Theme::default(), |_| None);
         buffer
     }
 

@@ -1,6 +1,7 @@
 //! What goes away when the data is of another Jira account.
 
 use super::App;
+use super::panes::LIST;
 use crate::domain::JiraAccount;
 
 const STORY_CLOSED: &str = "The Jira account changed, so the open story is closed.";
@@ -23,6 +24,25 @@ impl App {
         let detail = self.detail.as_ref();
         if detail.is_some_and(|detail| detail.reading().is_some()) {
             self.close_detail(STORY_CLOSED);
+            self.follow_story();
+        }
+        self.forget_shelved_stories();
+    }
+
+    fn forget_shelved_stories(&mut self) {
+        let stories = self.panes.stories.iter_mut();
+        let mut closed = Vec::new();
+        for (pane, shelved) in stories {
+            shelved.way.clear();
+            if shelved.detail.reading().is_some() {
+                closed.push(*pane);
+            }
+        }
+        if !closed.is_empty() {
+            self.messages.inform(STORY_CLOSED);
+        }
+        for pane in closed {
+            self.panes.set(self.panes.tabs.show(pane, LIST));
         }
     }
 

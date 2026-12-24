@@ -154,12 +154,16 @@ impl Detail {
             }
             return Ok(());
         }
-        let name = match &self.item {
+        Err(format!("{} isn't there any more.", self.name()))
+    }
+
+    /// What the user calls the item.
+    pub fn name(&self) -> String {
+        match &self.item {
             ItemRef::Story(key) => clean(&key.0),
             ItemRef::Pr(id) => format!("#{}", id.number),
             ItemRef::Run(_) => "This run".into(),
-        };
-        Err(format!("{name} isn't there any more."))
+        }
     }
 
     pub(in crate::ui) fn reading(&self) -> Option<&Reading> {

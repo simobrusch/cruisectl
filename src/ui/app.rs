@@ -15,10 +15,12 @@ mod frame;
 mod header;
 mod hints;
 mod ideas;
+mod kept_panes;
 mod keys;
 mod menu;
 mod messages;
 mod mouse;
+mod names;
 mod new_story;
 mod pane_frame;
 mod pane_input;
@@ -26,12 +28,20 @@ mod pane_news;
 mod pane_questions;
 mod panes;
 mod pasted;
+mod pasting;
 mod pauses;
 mod questions;
 mod reading;
 mod right_click;
 mod shown;
+mod split;
+mod split_frame;
+mod split_hints;
+mod split_mouse;
+mod split_stories;
 mod subject;
+mod terminals;
+mod together;
 mod way;
 
 pub(super) use choices::list::List;
@@ -45,7 +55,6 @@ use std::collections::VecDeque;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-use super::Cmd;
 use super::hits::Hits;
 use super::key::Key;
 use super::keymap::KeyMap;
@@ -56,6 +65,7 @@ use super::screens::prompt::{Kind, Prompt};
 use super::screens::{self, Page};
 use super::theme::Theme;
 use super::unsaved::among_others;
+use super::{Cmd, ScreenId};
 use crate::domain::{Action, ItemRef, Snapshot};
 use crate::protocol::{ToEngine, ToUi};
 use crate::story_draft::EditedText;
@@ -63,7 +73,9 @@ use dialogs::{Dialog, Sent};
 use engine::Engine;
 use messages::Messages;
 use mouse::Click;
+use names::Names;
 use panes::Panes;
+use split_frame::Part;
 use subject::Seen;
 
 /// What the caller of [`App`] has to do.
@@ -84,6 +96,9 @@ pub enum Effect {
     Edit(Box<EditedText>),
     /// Put this into the clipboard. The user wants it or has agreed.
     Copy(String),
+    /// Keep this arrangement of panes for the next time, see
+    /// [`App::with_kept_panes`]. Only the last one counts.
+    KeepPanes(String),
 }
 
 impl Effect {
@@ -114,7 +129,8 @@ enum Note {
 pub struct Scene {
     page: usize,
     detail: Option<(ItemRef, Tab)>,
-    has_pane: bool,
+    /// Only on the screen of the agents.
+    panes: Option<Vec<Part>>,
     has_help: bool,
     redraws: usize,
 }
@@ -137,8 +153,9 @@ pub struct App {
     open: usize,
     /// Lies on top of the open screen, which stays as it is.
     detail: Option<Detail>,
-    /// Terminals, of which one can lie on top of the open screen as well.
+    /// What the screen of the agents shows: terminals and stories side by side.
     panes: Panes,
+    names: Names,
     /// The stories whose links led to the open one, oldest first.
     way: Vec<Detail>,
     /// Whether the detail view closed by itself and nobody has seen it yet.
@@ -207,6 +224,8 @@ impl App {
 
     /// With other screens than the usual ones. The first one opens.
     pub fn with_screens(keymap: KeyMap, pages: Vec<Page>) -> Self {
+        let mut panes = Panes::default();
+        panes.is_shown = pages.first().is_some_and(|x| x.id == ScreenId::Agents);
         Self {
             keymap,
             theme: Theme::default(),
@@ -216,7 +235,8 @@ impl App {
             pages,
             open: 0,
             detail: None,
-            panes: Panes::default(),
+            panes,
+            names: Names::default(),
             way: Vec::new(),
             fell_back: Cell::new(false),
             snapshot: None,
@@ -295,7 +315,7 @@ impl App {
         Scene {
             page: self.open,
             detail: self.detail.as_ref().map(Detail::scene),
-            has_pane: self.panes.open.is_some(),
+            panes: self.parts(),
             has_help: self.help.is_some(),
             redraws: self.redraws,
         }
@@ -324,14 +344,17 @@ impl App {
                     self.forget_account();
                     self.elsewhere = 0;
                 }
-                self.snapshot = Some(among_others(*snapshot));
+                let snapshot = among_others(*snapshot);
+                self.names.follow(&snapshot);
+                self.snapshot = Some(snapshot);
                 self.snapshots += 1;
                 self.busy = None;
                 self.leave_missing_item();
                 self.follow_unsaved();
                 self.close_saved_ideas();
                 self.tell_elsewhere();
-                self.leave_missing_pane();
+                self.follow_stories();
+                self.leave_missing_panes();
             }
             ToUi::Synced(ages) => {
                 if let Some(snapshot) = &mut self.snapshot {
@@ -364,6 +387,7 @@ impl App {
         };
         if let Err(text) = detail.follow(snapshot) {
             self.close_detail(&text);
+            self.follow_story();
         }
     }
 

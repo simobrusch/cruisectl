@@ -5,7 +5,7 @@ expression: look(size).ui.text()
   DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
  My work  Board  Backlog  Pipelines  Agents  Log                 synced 20s ago
 
-─ NAVIGATION ─ shell in api ─ ● running ─ ~/work/api ───────────────────────────
+─ NAVIGATION ─ shell in api ─ ● running ─ "~/work/api" ─────────────────────────
 $ ls
 docs  run.sh  日 本 語 .txt  👨‍ 👩‍ 👧  family
 $ cargo test
