@@ -57,7 +57,8 @@ fn plain_sandbox_works() -> bool {
 }
 
 /// Whether the systemd of the user limits the memory, `ours` with all that we ask
-/// it for. If it does so alone, ours has to work as well.
+/// it for. If it does so alone, ours has to work as well. In CI it has to work
+/// wherever systemd runs, which most containers don't have.
 pub fn has_memory_limit(ours: bool) -> bool {
     if !ours {
         let mut systemd = Command::new("systemd-run");
@@ -68,6 +69,12 @@ pub fn has_memory_limit(ours: bool) -> bool {
         let output = systemd.output();
         let alone = output.is_ok_and(|output| output.stdout == b"67108864\n");
         assert!(!alone, "systemd limits the memory, but not as we ask it to");
+        let is_ci = std::env::var_os("CI").is_some();
+        let is_running = Path::new("/run/systemd/system").exists();
+        assert!(
+            !(is_ci && is_running),
+            "CI has to test the limit, but systemd limits no memory"
+        );
         eprintln!("SKIPPED, because systemd limits no memory here");
     }
     ours
