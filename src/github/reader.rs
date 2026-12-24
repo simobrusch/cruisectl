@@ -2,6 +2,7 @@
 //! things.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use reqwest::Method;
 use serde::de::DeserializeOwned;
@@ -62,6 +63,22 @@ impl Reader {
         most: usize,
     ) -> Result<Found<Vec<T>>, Failed> {
         self.0.pages(parts, query, most).await
+    }
+
+    /// See [`Client::kept`].
+    pub fn kept<T: Send + Sync + 'static>(&self, parts: &[&str], mark: &str) -> Option<Arc<T>> {
+        self.0.kept(parts, mark)
+    }
+
+    /// See [`Client::keep`].
+    pub fn keep<T: Send + Sync + 'static>(
+        &self,
+        parts: &[&str],
+        mark: &str,
+        made: Arc<T>,
+        size: usize,
+    ) {
+        self.0.keep(parts, mark, made, size);
     }
 
     /// See [`Client::ask`].

@@ -4,7 +4,7 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
-use reqwest::header::{ETAG, IF_NONE_MATCH};
+use reqwest::header::{ETAG, HeaderValue, IF_NONE_MATCH};
 use reqwest::{Request, Url};
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::{Value, json};
@@ -144,6 +144,29 @@ impl Client {
             memory.keep(&url, etag, answer.clone(), size);
         }
         Ok(Fresh::New(answer))
+    }
+
+    /// What was made of the answers from here and kept with this mark. Nobody has
+    /// to read and understand them again.
+    pub fn kept<T: Send + Sync + 'static>(&self, parts: &[&str], mark: &str) -> Option<Arc<T>> {
+        let url = self.shared.line.address(parts, &[]).ok()?;
+        let (kept, made) = self.shared.memory.find::<T>(&url)?;
+        (kept == mark).then_some(made)
+    }
+
+    /// Keeps it until something else is made of the answers from here, or until
+    /// others need the room. `size` is in bytes.
+    pub fn keep<T: Send + Sync + 'static>(
+        &self,
+        parts: &[&str],
+        mark: &str,
+        made: Arc<T>,
+        size: usize,
+    ) {
+        let url = self.shared.line.address(parts, &[]);
+        if let (Ok(url), Ok(mark)) = (url, HeaderValue::from_str(mark)) {
+            self.shared.memory.keep(&url, mark, made, size);
+        }
     }
 
     /// What time it is for GitHub. If its last answer is too old to tell, it's asked
