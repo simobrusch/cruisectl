@@ -97,6 +97,8 @@ pub enum Right {
     Rank,
     /// Into a sprint and out of it.
     Plan,
+    /// To create, start and complete sprints.
+    Sprints,
 }
 
 /// A right that the user surely lacks for the stories of a project. A board can
@@ -287,10 +289,22 @@ impl Snapshot {
 
     /// The project of the story, if the user surely lacks this right there.
     pub fn denies(&self, right: Right, story: &StoryKey) -> Option<&str> {
-        let (project, _) = story.0.rsplit_once('-')?;
+        let project = story.project()?;
         let mut denied = self.denied.iter().filter(|denied| denied.right == right);
         let denied = denied.find(|denied| denied.project == project)?;
         Some(&denied.project)
+    }
+
+    /// The project whose sprints the user surely may not change.
+    pub fn denies_sprints(&self) -> Option<&str> {
+        let mut denied = self.denied.iter();
+        let denied = denied.find(|denied| denied.right == Right::Sprints)?;
+        Some(&denied.project)
+    }
+
+    /// Whether there are sprints to create, to start and to complete here.
+    pub fn can_change_sprints(&self) -> bool {
+        self.board.has_sprints() && self.denies_sprints().is_none()
     }
 
     /// The last column that has a status.

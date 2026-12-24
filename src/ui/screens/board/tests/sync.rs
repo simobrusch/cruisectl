@@ -95,7 +95,7 @@ fn without_an_active_sprint_it_says_what_to_do() {
         SMALL,
     );
 
-    assert!(ui.shows("No active sprint. Start one in Jira, or open :backlog."));
+    assert!(ui.shows("No active sprint. Start one with :sprint start, or open :backlog."));
     assert_eq!(ui.keys("jlLH"), []);
 }
 

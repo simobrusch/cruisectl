@@ -50,6 +50,11 @@ impl App {
             }
             Cmd::Redraw => self.redraws += 1,
             Cmd::NewStory if self.help.is_none() => return self.write_story(),
+            Cmd::Sprints if self.help.is_none() => return self.open_sprints(),
+            Cmd::Sprint(cmd) => {
+                self.help = None;
+                return self.run_on_sprints(cmd);
+            }
             Cmd::Quit => return self.ask_to_quit(),
             Cmd::Pane(cmd) if self.help.is_none() => return self.run_on_panes(cmd, None),
             Cmd::Shutdown => return self.shut_down(false),
@@ -59,9 +64,6 @@ impl App {
                     pane.leave_typing();
                 }
                 self.follow_typing();
-            }
-            Cmd::NotReady("sprint start" | "sprint close") if !self.board().has_sprints() => {
-                self.messages.inform("This board has no sprints.");
             }
             Cmd::NotReady(_) => self.messages.inform(&cmd.notice().unwrap_or_default()),
             // Their forms take the keys, so there has to be something to look at.

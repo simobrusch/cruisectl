@@ -25,6 +25,7 @@ const COMMANDS: &[(&str, &str)] = &[
     (":log", "Open the log"),
     (":new", "Write a new story"),
     (":ai", "Let an AI write or suggest"),
+    (":sprint", "Start or end a sprint"),
     (":sync", "Get the newest data now"),
     (":help", "All keys"),
     (":q, :quit", "Close, engine keeps running"),
@@ -162,7 +163,10 @@ fn place(action: &Action, board: BoardKind) -> (&'static str, &'static str) {
 /// The commands, because `:q` is what people look for first, and then the
 /// groups in the order in which they are first used.
 fn groups(keymap: &KeyMap, board: BoardKind) -> Vec<Group> {
+    let has_sprints = board.has_sprints();
+    let is_for_sprints = |names: &str| names == ":sprint";
     let commands = COMMANDS.iter();
+    let commands = commands.filter(|(names, _)| has_sprints || !is_for_sprints(names));
     let commands = commands.map(|(names, what)| Entry {
         keys: names.to_string(),
         what: match *names {
@@ -177,7 +181,12 @@ fn groups(keymap: &KeyMap, board: BoardKind) -> Vec<Group> {
         entries: commands.collect(),
     }];
     let bindings = keymap.bindings().iter();
-    for binding in bindings.filter(|x| board.has_backlog() || x.action.cmd != Cmd::ToggleSprint) {
+    let is_known = |cmd| match cmd {
+        Cmd::ToggleSprint => board.has_backlog(),
+        Cmd::Sprints => has_sprints,
+        _ => true,
+    };
+    for binding in bindings.filter(|x| is_known(x.action.cmd)) {
         let keys: Vec<_> = binding.keys.iter().map(|keys| display(keys)).collect();
         let keys = if keys.is_empty() {
             "no key".to_string()

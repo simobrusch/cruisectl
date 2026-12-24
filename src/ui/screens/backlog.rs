@@ -34,7 +34,7 @@ const HAS_NO_COLUMN: &str = "This board has no column for that. Look at its sett
 /// Jira's backlog has only stories that are still to do.
 const IS_FINISHED: &str = "Finished stories stay on the board.";
 const ONE_BY_ONE: &str = "On this board, stories go one at a time.";
-const NO_SPRINT: &str = "No active sprint. Start one in Jira first.";
+const NO_SPRINT: &str = "No active sprint. Start one with :sprint start.";
 
 pub(super) fn screen() -> Box<dyn Screen> {
     Box::new(Backlog {
@@ -141,7 +141,8 @@ impl Screen for Backlog {
         let changes = [Cmd::ToggleSprint, Cmd::RankDown, Cmd::RankUp].into_iter();
         let changes = changes.filter(|cmd| self.plan(*cmd, snapshot).is_some());
         let select = (has_story && takes_several(snapshot)).then_some(Cmd::Select);
-        let new = [Cmd::NewStory];
+        let sprints = snapshot.can_change_sprints().then_some(Cmd::Sprints);
+        let new = [Cmd::NewStory].into_iter().chain(sprints);
         let cmds = changes.chain(select).chain(self.list.hints());
         cmds.chain(new).collect()
     }

@@ -19,6 +19,12 @@ impl fmt::Display for IssueId {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct StoryKey(pub String);
 
+impl StoryKey {
+    pub fn project(&self) -> Option<&str> {
+        self.0.rsplit_once('-').map(|(project, _)| project)
+    }
+}
+
 impl fmt::Display for StoryKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)

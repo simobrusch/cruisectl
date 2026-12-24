@@ -1,0 +1,25 @@
+---
+source: tests/ui/sprints.rs
+expression: starting().text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                 synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────
+ Needs you  6
+   run      Nightly e2e  billing-api            Nightly e2e failed on main   6h
+   PAY-129  Token refresh                       your review                  2h
+   PAY-142  Retry failed webhooks               your check                  35m
+   run      Deploy production  billin… v2.14.0  deployment waits            25m
+   PAY-139  Rename export columns               Jonas commented              8m
+   PAY-157┌ Start Sprint 43 (1 of 3) ────────────────────────────────┐
+          │ Sprint 42 is still active. What is the first day of      │
+ Agents wo│ Sprint 43?                                               │
+   PAY-151│                                                          │      12m
+   PAY-148│ > 2026-03-10                                             │       4m
+          │                                                          │
+ Waiting f│ Enter Go on   Esc Cancel                                 │
+   PAY-133└──────────────────────────────────────────────────────────┘       1d
+
+ To do  1
+   PAY-155  Cache customer lookup               ready

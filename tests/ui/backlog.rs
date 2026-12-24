@@ -249,7 +249,7 @@ fn b_without_an_active_sprint_says_why_not() {
 
     assert_eq!(
         ui.bottom().trim(),
-        "No active sprint. Start one in Jira first."
+        "No active sprint. Start one with :sprint start."
     );
 }
 

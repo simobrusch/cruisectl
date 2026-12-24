@@ -1,5 +1,7 @@
 //! Guards the format of the messages between different versions.
 
+#[path = "sprint_sample_tests.rs"]
+mod sprint;
 #[path = "terminal_sample_tests.rs"]
 mod terminal;
 
@@ -133,7 +135,7 @@ fn snapshot() -> Snapshot {
         stories: stories(),
         unsaved: unsaved(),
         elsewhere: 1,
-        denied: [Right::Move, Right::Rank, Right::Plan]
+        denied: [Right::Move, Right::Rank, Right::Plan, Right::Sprints]
             .map(|right| Denied {
                 project: "PAY".into(),
                 right,
@@ -562,6 +564,7 @@ fn a_changed_format_needs_a_new_protocol_number() {
                 account: Some(account()),
                 request: Box::new(request),
             }).collect::<Vec<_>>()),
+            json!(sprint::to_engine()),
             json!(looks),
             json!(deeds_to_do()),
             json!(ToEngine::Settle {
@@ -586,6 +589,7 @@ fn a_changed_format_needs_a_new_protocol_number() {
             json!(drafted),
             json!(terminal::to_ui()),
             json!(story_answers().map(|answer| ToUi::NewStory { ask: 1, answer })),
+            json!(sprint::to_ui()),
         ],
     });
 

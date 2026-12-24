@@ -296,7 +296,7 @@ impl Data {
     }
 
     /// Changes the sprint of all that are not locked, and says if some are.
-    fn leave(&mut self, ids: &[u64], sprint: Option<u64>) -> bool {
+    pub(super) fn leave(&mut self, ids: &[u64], sprint: Option<u64>) -> bool {
         let (now, locked) = (self.clock.now(), self.writes.locked.clone());
         for issue in &mut self.issues {
             if ids.contains(&issue.id) && !locked.contains(&(issue.id - 10_000)) {

@@ -242,6 +242,16 @@ impl App {
                 choices.point(text, *limit, column(hit, place));
                 Vec::new()
             }
+            (Target::Input { text, limit }, Some(Dialog::Sprint(sprint))) => {
+                sprint.point(text, *limit, column(hit, place));
+                Vec::new()
+            }
+            (Target::Choice(id), Some(Dialog::Sprint(sprint))) => {
+                if sprint.select(id) && is_double {
+                    return self.on_dialog_key(KeyCode::Enter.into(), now);
+                }
+                Vec::new()
+            }
             (Target::Field { row, limit }, Some(Dialog::Story(_))) => {
                 self.on_form(|form| form.on_click(*row, *limit, column(hit, place)))
             }
@@ -310,6 +320,7 @@ impl App {
                 Vec::new()
             }
             Target::Unsaved(id, step) => self.on_step(id, step),
+            Target::Sprint(step) => self.on_sprint_step(step),
             Target::Item(item) => {
                 self.open_made(&item);
                 Vec::new()
