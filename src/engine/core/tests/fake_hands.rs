@@ -97,7 +97,7 @@ impl GitHubHands for Hands {
         answer.unwrap_or(Ok(Found::Unclear))
     }
 
-    fn now(&self) -> Option<Timestamp> {
+    async fn now(&self) -> Option<Timestamp> {
         *self.clock.lock().expect("lock")
     }
 }

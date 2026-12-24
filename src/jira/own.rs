@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use super::clock::Moment;
+use crate::clock::Moment;
 use crate::domain::{IssueId, Spot, Story, StoryKey, ranked};
 use crate::ports::Place;
 

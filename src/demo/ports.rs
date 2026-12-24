@@ -176,7 +176,7 @@ impl GitHubHands for Demo {
         Ok(Found::NotMade(None))
     }
 
-    fn now(&self) -> Option<Timestamp> {
+    async fn now(&self) -> Option<Timestamp> {
         Some(self.now)
     }
 }

@@ -15,7 +15,9 @@ mod trouble;
 mod waiting;
 mod writing;
 
+use std::cell::Cell;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::json;
@@ -54,7 +56,22 @@ fn web(fake: &Fake) -> Webs {
     Webs {
         api: web.clone(),
         outside: web,
+        clock: up,
     }
+}
+
+thread_local! {
+    /// How long the computer is on. Every test has a thread of its own.
+    static UP: Cell<Duration> = const { Cell::new(Duration::from_secs(5_000)) };
+}
+
+fn up() -> Duration {
+    UP.get()
+}
+
+/// Asleep or not.
+fn pass(seconds: u64) {
+    UP.set(UP.get() + Duration::from_secs(seconds));
 }
 
 /// A client with a token of its own.

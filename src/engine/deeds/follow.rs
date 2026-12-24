@@ -22,6 +22,7 @@ impl Engine {
         end: &End,
         next: &Order,
         first: &First,
+        since: Option<Timestamp>,
     ) -> Result<(), ActionOutcome> {
         let mut state = self.lock();
         if state.stop.is_on {
@@ -43,7 +44,7 @@ impl Engine {
             return Err(first.and(&not_sent(&label(then), &why), false));
         }
         state.deeds.goes_on(number, next, first.clone());
-        self.write_down(&mut state, number, next);
+        self.write_down(&mut state, number, next, since);
         Ok(())
     }
 

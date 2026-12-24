@@ -266,36 +266,58 @@ async fn an_error_inside_a_result_leaves_a_change_open() {
 
 const THEN: &str = "Tue, 05 Jan 2027 10:00:00 GMT";
 
+fn at(date: &str) -> jiff::Timestamp {
+    let told = jiff::fmt::rfc2822::DateTimeParser::new();
+    told.parse_timestamp(date).expect("a time")
+}
+
+/// A client that has read something at this time of GitHub.
+async fn told_at(date: &str) -> (Fake, Client) {
+    let (fake, client) = repo(vec![pay().header("Date", date)]).await;
+    client.get::<Named>(&REPO, &[]).await.expect("an answer");
+    (fake, client)
+}
+
 /// Our own clock is most of a year behind here, and says nothing about GitHub's.
 #[tokio::test(start_paused = true)]
 async fn the_time_of_github_comes_from_its_answers() {
-    let old = "Mon, 05 Jan 2015 10:00:00 GMT";
-    for date in [THEN, old] {
-        let named = Reply::json(200, &json!({"name": "pay"})).header("Date", date);
-        let (_fake, client) = repo(vec![named]).await;
-        client.get::<Named>(&REPO, &[]).await.expect("an answer");
-        tokio::time::advance(std::time::Duration::from_secs(90)).await;
+    for date in [THEN, "Mon, 05 Jan 2015 10:00:00 GMT"] {
+        let (fake, client) = told_at(date).await;
+        pass(59);
 
-        let now = client.time_of_github().expect("known");
+        let now = client.now().await.expect("known");
 
-        let told = jiff::fmt::rfc2822::DateTimeParser::new();
-        let told = told.parse_timestamp(date).expect("a time");
-        let passed = now.duration_since(told).as_secs();
-        assert!((90..=92).contains(&passed), "{passed} seconds later");
+        assert_eq!(now.duration_since(at(date)).as_secs(), 59);
+        assert_eq!(asked(&fake).len(), 1);
     }
 }
 
+/// The computer may have slept, or nothing was read for a while.
 #[tokio::test(start_paused = true)]
-async fn an_answer_without_a_time_changes_nothing() {
-    let first = Reply::json(200, &json!({"name": "pay"})).header("Date", THEN);
-    let (fake, client) = repo(vec![first]).await;
-    client.get::<Named>(&REPO, &[]).await.expect("an answer");
-    let before = client.time_of_github();
-    assert!(before.is_some());
-    let without = Reply::json(200, &json!({"name": "pay"})).header("Date", "soon");
-    fake.on("GET", API, PAY, without);
+async fn after_a_minute_github_is_asked_for_its_time() {
+    let later = "Tue, 05 Jan 2027 11:00:00 GMT";
+    let (fake, client) = told_at(THEN).await;
+    let no = Reply::json(404, &json!({"message": "Not Found"}));
+    fake.on("GET", API, "/rate_limit", no.header("Date", later));
+    pass(60);
 
-    client.get::<Named>(&REPO, &[]).await.expect("an answer");
+    assert_eq!(client.now().await, Some(at(later)));
 
-    assert_eq!(client.time_of_github(), before);
+    let paths: Vec<_> = asked(&fake).into_iter().map(|seen| seen.url).collect();
+    assert_eq!(paths.len(), 2);
+    assert_eq!(paths[1].path(), "/rate_limit");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_without_a_time_tells_none() {
+    let (fake, client) = told_at(THEN).await;
+    let without = || Reply::json(200, &json!({"name": "pay"})).header("Date", "soon");
+    fake.on("GET", API, PAY, without());
+    client.get::<Named>(&REPO, &[]).await.expect("an answer");
+    assert_eq!(client.now().await, Some(at(THEN)));
+
+    fake.on("GET", API, "/rate_limit", without());
+    pass(60);
+
+    assert_eq!(client.now().await, None);
 }

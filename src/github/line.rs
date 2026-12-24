@@ -31,6 +31,8 @@ const PATIENCE_OF_USER: Duration = Duration::from_secs(15);
 const WHOLE_READ: Duration = Duration::from_secs(90);
 /// Somebody looks at the screen meanwhile.
 pub(super) const WHOLE_READ_OF_USER: Duration = Duration::from_secs(30);
+/// How long an answer tells what time it is.
+const FRESH: Duration = Duration::from_secs(60);
 /// After an answer that GitHub has a problem.
 const FIRST_PAUSE: Duration = Duration::from_secs(2);
 
@@ -57,7 +59,11 @@ impl Whose {
 pub(crate) struct Webs {
     pub api: Web,
     pub outside: Web,
+    pub clock: Clock,
 }
+
+/// The time since some fixed moment. It goes on while the computer sleeps.
+pub(crate) type Clock = fn() -> Duration;
 
 /// A login, and all that has to stay hidden because of it.
 pub(super) struct Pass {
@@ -80,12 +86,21 @@ pub(super) struct Line {
     /// When the last change was over. Whoever holds this is the next one.
     pub changed: Mutex<Option<Instant>>,
     outdated: Outdated,
-    /// The time of GitHub in its last answer, and when that came.
-    clock: std::sync::Mutex<Option<(Timestamp, Instant)>>,
+    /// The time of GitHub in its last answer, and when that came by `clock`.
+    told: std::sync::Mutex<Option<(Timestamp, Duration)>>,
+    clock: Clock,
 }
 
 impl Line {
-    pub fn new(Webs { api, outside }: Webs, base: Url, host: String) -> Self {
+    pub fn new(
+        Webs {
+            api,
+            outside,
+            clock,
+        }: Webs,
+        base: Url,
+        host: String,
+    ) -> Self {
         Self {
             web: api,
             outside,
@@ -98,22 +113,27 @@ impl Line {
             refusals: Default::default(),
             changed: Mutex::default(),
             outdated: Outdated::default(),
-            clock: std::sync::Mutex::default(),
+            told: std::sync::Mutex::default(),
+            clock,
         }
     }
 
-    /// What time it is for GitHub. An answer is a moment old when it comes, and a
-    /// computer that slept counts no time, so it can only be too early.
+    /// What time it is for GitHub, if it has just told us. An answer is a moment old
+    /// when it comes, so it can only be too early.
     pub fn time_of_github(&self) -> Option<Timestamp> {
-        let clock = self.clock.lock().unwrap_or_else(PoisonError::into_inner);
-        let (told, at) = (*clock)?;
-        told.checked_add(at.elapsed()).ok()
+        let last = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        let (told, at) = (*last)?;
+        let passed = (self.clock)().checked_sub(at)?;
+        if passed >= FRESH {
+            return None;
+        }
+        told.checked_add(passed).ok()
     }
 
     fn note_time(&self, reply: &Reply) {
         if let Some(told) = told(&reply.headers) {
-            let mut clock = self.clock.lock().unwrap_or_else(PoisonError::into_inner);
-            *clock = Some((told, Instant::now()));
+            let mut last = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+            *last = Some((told, (self.clock)()));
         }
     }
 

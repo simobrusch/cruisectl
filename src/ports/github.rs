@@ -143,14 +143,15 @@ pub trait GitHubHands: Send + Sync {
     /// nobody could look, and says nothing about the deed.
     ///
     /// If only the time tells the deed from others, see [`Deed::is_sought_by_time`],
-    /// and `since` is missing, nothing found proves nothing: the answer is then
-    /// [`Found::Made`] or [`Found::Unclear`]. A deed that GitHub has only taken so
+    /// and `since` is missing, neither one that is found nor a missing one proves
+    /// anything: the answer is then [`Found::Unclear`]. A deed that GitHub has only taken so
     /// far can come without its texts.
     async fn find_out(&self, me: &str, deed: &Deed, sent: &Sent) -> Result<Found, PortError>;
 
-    /// What time it is for GitHub, as far as its answers have told. It may be a
-    /// moment too early, but never too late.
-    fn now(&self) -> Option<Timestamp>;
+    /// What time it is for GitHub. It may be a moment too early, but never too late.
+    /// It comes from an answer of the last minute, or GitHub is asked now. `None` if
+    /// that doesn't work.
+    async fn now(&self) -> Option<Timestamp>;
 }
 
 #[async_trait]
@@ -174,7 +175,7 @@ impl GitHubHands for NotConnected {
         Self::refuse("GitHub")
     }
 
-    fn now(&self) -> Option<Timestamp> {
+    async fn now(&self) -> Option<Timestamp> {
         None
     }
 }

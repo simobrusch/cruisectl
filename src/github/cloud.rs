@@ -70,16 +70,15 @@ impl GitHubHands for GitHubCloud {
         Ok(as_far_as_known(found, deed, sent))
     }
 
-    fn now(&self) -> Option<Timestamp> {
-        self.client.time_of_github()
+    async fn now(&self) -> Option<Timestamp> {
+        self.client.now().await
     }
 }
 
-/// Without the time, nobody can tell a comment that is missing from one that was
-/// there before.
+/// Without the time, nobody can tell a comment from one that was there before.
 fn as_far_as_known(found: Found, deed: &Deed, sent: &Sent) -> Found {
     match found {
-        Found::NotMade(_) if sent.since.is_none() && deed.is_sought_by_time() => Found::Unclear,
+        _ if sent.since.is_none() && deed.is_sought_by_time() => Found::Unclear,
         found => found,
     }
 }

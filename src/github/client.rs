@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use reqwest::header::{ETAG, IF_NONE_MATCH};
 use reqwest::{Request, Url};
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
@@ -146,8 +146,18 @@ impl Client {
         Ok(Fresh::New(answer))
     }
 
-    /// What time it is for GitHub, or `None` before its first answer.
-    pub fn time_of_github(&self) -> Option<jiff::Timestamp> {
+    /// What time it is for GitHub. If its last answer is too old to tell, it's asked
+    /// for something that counts towards no limit.
+    pub async fn now(&self) -> Option<jiff::Timestamp> {
+        let known = self.shared.line.time_of_github();
+        if known.is_some() {
+            return known;
+        }
+        // Every answer tells the time, also a no.
+        let _ = self
+            .for_user()
+            .get::<IgnoredAny>(&["rate_limit"], &[])
+            .await;
         self.shared.line.time_of_github()
     }
 

@@ -15,6 +15,8 @@ mod queue;
 mod texts;
 mod words;
 
+use std::time::Duration;
+
 use jiff::Timestamp;
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -48,6 +50,9 @@ const UNKNOWN_LOGIN: &str = "cruisectl doesn't know yet who is logged in to GitH
 const NOT_LOGGED: &str = "The action log couldn't be saved, so this wasn't sent to GitHub.";
 const NOT_KNOWN: &str = "This couldn't be saved on your computer, so it wasn't sent to GitHub. \
     Check the disk space, then try again.";
+
+/// How long a deed waits for the time of GitHub. It goes out without that too.
+const TIME_LIMIT: Duration = Duration::from_secs(10);
 
 /// A deed, and whose it is.
 #[derive(Clone)]
@@ -225,7 +230,8 @@ impl Engine {
         if !self.has_its_turn(number).await {
             return ActionOutcome::Failed(unchanged(STOPPING));
         }
-        if let Err(outcome) = self.check_again(number, order) {
+        let since = self.time_of_github().await;
+        if let Err(outcome) = self.check_again(number, order, since) {
             return outcome;
         }
         let Some(end) = self.send_off(number, order).await else {
@@ -237,7 +243,7 @@ impl Engine {
                     text: message(made, &label(&order.errand.deed)),
                     item: words::item(&order.errand.deed, made),
                 };
-                match self.finish_first(number, order, &end, &next, &first) {
+                match self.finish_first(number, order, &end, &next, &first, since) {
                     Ok(()) => self.go_on(number, &next, &first).await,
                     Err(outcome) => outcome,
                 }
@@ -248,6 +254,12 @@ impl Engine {
             self.drop_text(order.errand.text).await;
         }
         outcome
+    }
+
+    async fn time_of_github(&self) -> Option<Timestamp> {
+        let hands = self.ports().hands.clone();
+        let asked = timeout(TIME_LIMIT, async move { hands.now().await });
+        asked.await.ok().flatten()
     }
 
     /// Returns whether the deed may still go out once all before it at the same
@@ -268,14 +280,19 @@ impl Engine {
 
     /// While it waited, all can have changed that the user has agreed to. Then the
     /// deed ends here. Otherwise the log has it from now on.
-    fn check_again(&self, number: u64, order: &Order) -> Result<(), ActionOutcome> {
+    fn check_again(
+        &self,
+        number: u64,
+        order: &Order,
+        since: Option<Timestamp>,
+    ) -> Result<(), ActionOutcome> {
         let mut state = self.lock();
         if state.stop.is_on || state.deeds.is_next(number).is_none() {
             return Err(ActionOutcome::Failed(unchanged(STOPPING)));
         }
         let outcome = match self.question_now(&mut state, order) {
             Ok(question) if state.deeds.is_agreed(number, &question) => {
-                self.write_down(&mut state, number, order);
+                self.write_down(&mut state, number, order, since);
                 return Ok(());
             }
             Ok(question) => state.ask_about(order, question),
@@ -287,11 +304,10 @@ impl Engine {
     }
 
     /// The log and the table of deeds have it from now on. [`Engine::send_off`] waits
-    /// until both are on disk.
-    fn write_down(&self, state: &mut State, number: u64, order: &Order) {
+    /// until both are on disk. `since` is the time of GitHub.
+    fn write_down(&self, state: &mut State, number: u64, order: &Order, since: Option<Timestamp>) {
         let label = label(&order.errand.deed);
         let at = state.log_start_at(number, &label, None);
-        let since = self.ports().hands.now();
         let before = state.begin_deed_at(order, &label, at, since);
         state.deeds.begins(number, before);
         self.publish(state);
