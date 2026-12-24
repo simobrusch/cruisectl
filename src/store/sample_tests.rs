@@ -9,13 +9,14 @@ use super::*;
 use crate::domain::samples::*;
 use crate::domain::*;
 
-const SAMPLES: [&str; 6] = [
+const SAMPLES: [&str; 7] = [
     include_str!("sample_v1.json"),
     include_str!("sample_v2.json"),
     include_str!("sample_v3.json"),
     include_str!("sample_v4.json"),
     include_str!("sample_v5.json"),
     include_str!("sample_v6.json"),
+    include_str!("sample_v7.json"),
 ];
 
 const WHAT_TO_DO: &str = "Rows from an earlier version can no longer be read. \

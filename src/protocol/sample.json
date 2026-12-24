@@ -1,5 +1,5 @@
 {
-  "protocol": 12,
+  "protocol": 13,
   "to_engine": [
     [
       {
@@ -1200,12 +1200,22 @@
         "board": "Columns",
         "columns": [
           {
+            "limits": {
+              "least": null,
+              "most": null,
+              "skips_sub_tasks": false
+            },
             "name": "To Do",
             "statuses": [
               "to-do"
             ]
           },
           {
+            "limits": {
+              "least": null,
+              "most": null,
+              "skips_sub_tasks": false
+            },
             "name": "Closed",
             "statuses": [
               "done",
