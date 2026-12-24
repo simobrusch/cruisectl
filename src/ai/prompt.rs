@@ -31,15 +31,15 @@ pub(super) fn prompt(job: &Job, with_shape: bool, problem: Option<&str>) -> Stri
             "# Correction\n\nYour last answer could not be used: {problem}. Write it anew."
         ));
     }
-    parts.push(format!("# Data\n\n{}", quote(&job.data)));
+    parts.push(format!("# Data\n\n{}", quote(&job.data, clean_lines)));
     parts.join("\n\n")
 }
 
 /// Foreign text as JSON in one line, so that it can't pretend to be one of our
 /// own parts. An `@` is escaped as well, because some programs would read the
 /// file that is named after it.
-fn quote(data: &Value) -> String {
-    let data = json!({ "data": cleaned(data) });
+pub(crate) fn quote(data: &Value, clean: fn(&str) -> String) -> String {
+    let data = json!({ "data": with_texts(data, clean) });
     data.to_string().replace('@', "\\u0040")
 }
 
@@ -58,12 +58,17 @@ pub(super) fn judge(candidate: &Candidate, shape: &Shape) -> Result<Value, Strin
 }
 
 fn cleaned(value: &Value) -> Value {
+    with_texts(value, clean_lines)
+}
+
+/// The same value with each of its texts changed, also the names of fields.
+pub(crate) fn with_texts(value: &Value, change: fn(&str) -> String) -> Value {
     match value {
-        Value::String(text) => clean_lines(text).into(),
-        Value::Array(items) => items.iter().map(cleaned).collect(),
+        Value::String(text) => change(text).into(),
+        Value::Array(items) => items.iter().map(|item| with_texts(item, change)).collect(),
         Value::Object(fields) => {
             let fields = fields.iter();
-            let fields = fields.map(|(name, value)| (clean_lines(name), cleaned(value)));
+            let fields = fields.map(|(name, value)| (change(name), with_texts(value, change)));
             Value::Object(fields.collect())
         }
         _ => value.clone(),

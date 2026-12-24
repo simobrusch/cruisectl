@@ -33,10 +33,12 @@ use serde_json::Value;
 
 pub use environment::Environment;
 pub use error::AiError;
+pub(crate) use prompt::{quote, with_texts};
 pub use run::run;
 pub use services::Service;
 pub use shape::{Field, Shape};
 pub use status::{Login, Status, status};
+pub(crate) use version::Version;
 
 /// An AI program that cruisectl can ask, the default first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
