@@ -42,7 +42,7 @@ async fn an_undo_never_replaces_a_later_change_of_somebody_else() {
     e.send(&page).await;
     e.elsewhere(|input| input.title = "Theirs".into()).await;
     let outcome = e.t.undo().await;
-    let text = "Not undone: somebody changed PAY-157 since. This has another value now: Title.";
+    let text = "Not undone: somebody changed PAY-157 since. This has another value now: “Title”.";
     assert_eq!(outcome, failed(text));
     assert_eq!(e.jira(KEY).await.title, "Theirs");
 }

@@ -66,17 +66,20 @@ fn what_jira_did_not_take_goes_on_in_the_form() {
     let (ask, _) = asked(&ui.ctrl('s'));
     let mut page = edit_page(&[], true);
     page.input.title = "Merged with Lena".into();
-    page.notes = vec!["Not saved: Estimate. Not on this board.".into()];
-    let replaced = Some(Notice::new(format!("Title by Lena:\n{}", quoted("Theirs"))));
+    page.notes = vec!["Not saved: “Estimate”. Not on this board.".into()];
+    let replaced = Some(Notice::new(format!(
+        "“Title” by Lena:\n{}",
+        quoted("Theirs")
+    )));
     let answer_ = StoryAnswer::Partly {
         page: Box::new(page),
         replaced,
     };
     answer(&mut ui, ask, answer_.clone());
     assert!(ui.shows("│ Theirs"), "{}", ui.text());
-    assert_eq!(ui.keys("y"), []);
+    assert!(matches!(asked(&ui.keys("y")).1, StoryRequest::Shown { .. }));
     assert!(ui.shows("Merged with Lena"), "{}", ui.text());
-    assert!(ui.shows("Not saved: Estimate."), "{}", ui.text());
+    assert!(ui.shows("Not saved: “Estimate”."), "{}", ui.text());
 
     // The user closed the form meanwhile.
     let mut ui = edited_form();
@@ -85,8 +88,9 @@ fn what_jira_did_not_take_goes_on_in_the_form() {
     ui.key(KeyCode::Esc);
     answer(&mut ui, ask, answer_);
     assert!(ui.shows("│ Theirs"), "{}", ui.text());
-    let (_, request) = asked(&ui.keys("y"));
-    assert_eq!(request, StoryRequest::Edit { key: key() });
+    let effects = ui.keys("y");
+    assert_eq!(effects.len(), 2, "first what was shown: {effects:?}");
+    assert_eq!(asked(&effects[1..]).1, StoryRequest::Edit { key: key() });
 }
 
 #[test]
@@ -97,57 +101,89 @@ fn an_undo_shows_what_it_replaced() {
     let [Effect::Send(ToEngine::Act { id, .. })] = effects[..] else {
         panic!("an undo, not {effects:?}")
     };
-    let text = format!("Title by Lena:\n{}", quoted("Theirs"));
+    let text = format!("“Title” by Lena:\n{}", quoted("Theirs"));
     let replaced = ActionOutcome::Replaced {
         key: key(),
         notice: Notice::new(text),
     };
     ui.app.on_message(outcome(id, replaced));
     assert!(ui.shows("│ Theirs"), "{}", ui.text());
-    let (_, request) = asked(&ui.keys("y"));
-    assert_eq!(request, StoryRequest::Edit { key: key() });
+    let effects = ui.keys("y");
+    assert_eq!(effects.len(), 2, "first what was shown: {effects:?}");
+    assert_eq!(asked(&effects[1..]).1, StoryRequest::Edit { key: key() });
 }
 
-/// The engine keeps such a text until a window has shown it.
-#[test]
-fn a_window_says_what_it_has_shown() {
-    let notice = Notice::new(quoted("Theirs"));
+fn is_shown(effects: &[Effect], notice: &Notice) -> bool {
     let shown = StoryRequest::Shown { notice: notice.id };
+    let requests = effects.iter().filter_map(|effect| match effect {
+        Effect::Send(ToEngine::NewStory { request, .. }) => Some(&**request),
+        _ => None,
+    });
+    requests.filter(|request| **request == shown).count() == 1
+}
+
+/// Three ways to a window: the form goes on, it is over, or it was an undo.
+fn told(notice: &Notice) -> Vec<Ui> {
     let partly = StoryAnswer::Partly {
         page: Box::new(edit_page(&[], true)),
         replaced: Some(notice.clone()),
     };
-    for is_closed in [false, true] {
-        for answer_ in [partly.clone(), StoryAnswer::Replaced(notice.clone())] {
+    let answers = [partly, StoryAnswer::Replaced(notice.clone())];
+    let mut all: Vec<Ui> = answers
+        .into_iter()
+        .map(|answer_| {
             let mut ui = edited_form();
             ui.keys("!");
             let (ask, _) = asked(&ui.ctrl('s'));
-            if is_closed {
-                ui.key(KeyCode::Esc);
-            }
             answer(&mut ui, ask, answer_);
-            // What was typed may need a save too.
-            assert_eq!(asked(&tick(&mut ui, 0)[..1]).1, shown);
-            assert_eq!(tick(&mut ui, 0), []);
-        }
-    }
-
-    // It says so later if the engine is gone.
+            ui
+        })
+        .collect();
     let mut ui = Ui::demo();
     let effects = ui.keys("u");
     let [Effect::Send(ToEngine::Act { id, .. })] = effects[..] else {
         panic!("an undo, not {effects:?}")
     };
+    let notice = notice.clone();
     let replaced = ActionOutcome::Replaced { key: key(), notice };
     ui.app.on_message(outcome(id, replaced));
-    ui.app.on_disconnect();
-    assert_eq!(tick(&mut ui, 0), []);
-    ui.app.on_message(ToUi::Welcome {
-        protocol: cruisectl::protocol::PROTOCOL,
-        version: env!("CARGO_PKG_VERSION").into(),
-        busy: 0,
-    });
-    assert_eq!(asked(&tick(&mut ui, 0)).1, shown);
+    all.push(ui);
+    all
+}
+
+/// The engine keeps such a text until the user has closed the question with it.
+#[test]
+fn a_window_says_what_it_has_shown() {
+    let notice = Notice::new(quoted("Theirs"));
+    for close in ["y", "n"] {
+        for mut ui in told(&notice) {
+            assert!(!is_shown(&tick(&mut ui, 0), &notice), "too early");
+            assert!(ui.shows("│ Theirs"), "{}", ui.text());
+            assert!(!is_shown(&tick(&mut ui, 1), &notice), "too early");
+            assert!(is_shown(&ui.keys(close), &notice), "after {close}");
+            assert!(!is_shown(&tick(&mut ui, 2), &notice), "twice");
+        }
+    }
+}
+
+/// The engine stops during a save: its answer and its end come close together.
+#[test]
+fn what_was_never_on_the_screen_isnt_confirmed() {
+    let notice = Notice::new(quoted("Theirs"));
+    for was_drawn in [false, true] {
+        for mut ui in told(&notice) {
+            if was_drawn {
+                assert!(ui.shows("│ Theirs"), "{}", ui.text());
+            }
+            ui.app.on_message(ToUi::Bye);
+            ui.app.on_disconnect();
+            assert!(!is_shown(&tick(&mut ui, 0), &notice));
+            ui.app.on_message(same_version());
+            ui.app.on_message(ToUi::Snapshot(Box::new(snapshot())));
+            assert!(!ui.shows("│ Theirs"), "{}", ui.text());
+            assert!(!is_shown(&tick(&mut ui, 1), &notice), "nobody read it");
+        }
+    }
 }
 
 /// Each row of the box, also those of a line that doesn't fit.

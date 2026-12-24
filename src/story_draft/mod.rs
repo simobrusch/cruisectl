@@ -13,6 +13,7 @@
 //! Drafts hold what the user typed, letter by letter. Clean it before showing.
 
 mod ai;
+mod aside;
 mod draft;
 mod editing;
 mod edits;
@@ -34,6 +35,7 @@ mod wait;
 #[cfg(test)]
 pub(crate) use ai::note_hash;
 pub use ai::{AiAnswer, AiPart, EPIC};
+pub use aside::Aside;
 pub use draft::{Draft, Saved};
 pub use editing::{EditedText, EditorFile, EditorFiles, LeftText, LeftTexts};
 pub use edits::{EditState, EditStore, StoryEdit};

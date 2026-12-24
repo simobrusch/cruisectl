@@ -83,7 +83,7 @@ async fn the_same_field_changed_since_is_named_on_opening() {
     e.elsewhere(|input| input.title = "Theirs".into()).await;
     let again = e.open().await;
     assert_eq!(again.input.title, "Mine");
-    let note = "Somebody changed this in Jira since you began: Title.";
+    let note = "Somebody changed this in Jira since you began: “Title”.";
     assert!(again.notes.iter().any(|x| x == note), "{:?}", again.notes);
     let answer = e.send(&again).await;
     assert!(

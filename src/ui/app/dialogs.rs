@@ -278,9 +278,13 @@ impl App {
             }
             return Vec::new();
         }
+        let shown = question.notice;
         if yes {
             let answer = question.yes.clone();
-            return self.settle(answer);
+            // First, or the story would come with the same text again.
+            let shown = shown.map(|notice| self.say_shown(notice));
+            let settled = self.settle(answer);
+            return shown.into_iter().chain(settled).collect();
         }
         if let Answer::Copy(session, _) = question.yes {
             self.panes.may_copy.insert(session, false);
@@ -293,7 +297,8 @@ impl App {
         if let Some(id) = kept {
             self.settle_made(id);
         }
-        Vec::new()
+        let shown = shown.map(|notice| self.say_shown(notice));
+        shown.into_iter().collect()
     }
 
     fn settle(&mut self, answer: Answer) -> Vec<Effect> {

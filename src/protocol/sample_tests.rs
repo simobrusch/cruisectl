@@ -203,7 +203,10 @@ fn typing() -> Typing {
     Typing {
         seen: vec![Uuid::from_u128(2)],
         now: Uuid::from_u128(3),
-        edited: vec![Uuid::from_u128(4)],
+        edited: vec![KnownText {
+            file: Uuid::from_u128(4),
+            version: 1,
+        }],
         edits: Some(key()),
     }
 }
@@ -280,7 +283,10 @@ fn story_requests() -> Vec<StoryRequest> {
         StoryRequest::Drop {
             id,
             seen: Some(vec![id]),
-            confirmed: true,
+            known: Some(KnownDraft {
+                version: id,
+                doubt: Some(Doubt::Missing),
+            }),
             texts: vec![KnownText {
                 file: id,
                 version: 1,

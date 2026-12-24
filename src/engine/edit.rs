@@ -21,6 +21,7 @@ use uuid::Uuid;
 pub use self::desk::Edits;
 use self::desk::{EditEntry, note_of, rebased};
 pub(super) use self::undo::Latest;
+use self::words::field_name;
 use super::Engine;
 use super::create::{Account, Left, NO_DRAFTS, Typed, on_disk};
 use super::text::SLOW_DISK;
@@ -149,19 +150,28 @@ impl Engine {
         if seen.is_some_and(|seen| !seen.contains(&edit.version)) {
             return Err(CHANGED_ELSEWHERE.into());
         }
-        let left = self.left_for(|id| edit.is_from(id), &edit.input).await;
-        if !left.is_known(texts) {
-            return Ok(would_lose(&edit, seen, &left));
-        }
-        let answer = if let Some(notice) = &edit.to_show {
-            self.keep_notice(&edit, notice).await?
-        } else {
-            self.remove_edit(id).await?;
-            let text = if edit.may_arrive { MAY_ARRIVE } else { "" };
-            StoryAnswer::Done(text.into())
+        // An editor can save a text at this very moment.
+        let aside = loop {
+            let left = self.left_for(|id| edit.is_from(id), &edit.input).await;
+            if !left.is_known(texts) {
+                return Ok(would_lose(&edit, seen, &left));
+            }
+            if let Some(aside) = self.set_aside(left.all()).await? {
+                break aside;
+            }
         };
-        self.remove_texts(&left.files()).await;
-        Ok(answer)
+        let dropped = self.end_dropped(&edit).await;
+        self.end_aside(aside, dropped.is_ok()).await;
+        dropped
+    }
+
+    async fn end_dropped(&self, edit: &StoryEdit) -> Result<StoryAnswer, String> {
+        if let Some(notice) = &edit.to_show {
+            return self.keep_notice(edit, notice).await;
+        }
+        self.remove_edit(edit.id).await?;
+        let text = if edit.may_arrive { MAY_ARRIVE } else { "" };
+        Ok(StoryAnswer::Done(text.into()))
     }
 
     /// The text of the user goes, and what a window has to show stays.
@@ -236,14 +246,14 @@ impl Engine {
 fn would_lose(edit: &StoryEdit, seen: Option<&[Uuid]>, left: &Left) -> StoryAnswer {
     let (id, story) = (edit.id, &edit.story);
     let name = |field: Option<&str>| {
-        let field = story.name_of(field.unwrap_or(TEXT));
+        let field = field_name(story, field.unwrap_or(TEXT));
         format!("{}, {field}", story.key)
     };
     let texts = left.told(name).unwrap_or_default();
     let yes = StoryRequest::Drop {
         id,
-        seen: seen.map(<[Uuid]>::to_vec),
-        confirmed: true,
+        seen: Some(seen.map_or_else(|| vec![edit.version], <[Uuid]>::to_vec)),
+        known: None,
         texts: left.lost(),
     };
     StoryAnswer::WouldLose {

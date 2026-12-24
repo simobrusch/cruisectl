@@ -17,10 +17,13 @@ async fn a_text_that_was_replaced_unseen_is_shown_and_not_undone_blindly() {
     let StoryAnswer::Replaced(Notice { text, .. }) = e.send(&page).await else {
         panic!("a text of somebody else")
     };
-    assert!(text.contains("Title by Lena:\n│ What Lena wrote"), "{text}");
+    assert!(
+        text.contains("“Title” by Lena:\n│ What Lena wrote"),
+        "{text}"
+    );
     let result = &e.t.now().log[0].result;
     assert!(
-        result.contains("A change by Lena was replaced: Title."),
+        result.contains("A change by Lena was replaced: “Title”."),
         "{result}"
     );
     assert_eq!((e.stages(), e.on_disk().len()), (vec![], 0));
@@ -53,7 +56,7 @@ async fn what_jira_did_not_take_stays_as_a_change() {
     };
     let (id, why) = (left.id, &left.notes[0]);
     assert!(
-        why.contains("Not saved: Estimate. Not on this board."),
+        why.contains("Not saved: “Estimate”. Not on this board."),
         "{why}"
     );
     assert_ne!(id, page.id, "it starts from another story now");
@@ -74,7 +77,7 @@ async fn doubts_about_a_saved_change_are_said() {
         saved.differs = vec![TITLE.into()];
     });
     let page = e.titled("Mine").await;
-    let text = "Saved PAY-157. Jira has something else than you typed in: Title. Look at it. \
+    let text = "Saved PAY-157. Jira has something else than you typed in: “Title”. Look at it. \
                 It's unknown whether somebody else saved the same at that moment.";
     assert_eq!(e.send(&page).await, done(text));
 }

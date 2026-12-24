@@ -323,7 +323,7 @@ fn closing_keeps_a_draft_only_if_there_is_something_to_keep() {
         StoryRequest::Drop {
             id: ID,
             seen,
-            confirmed: true,
+            known: None,
             texts: Vec::new(),
         }
     );

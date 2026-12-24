@@ -98,7 +98,7 @@ async fn after_the_change_was_thrown_away() {
     let drop = StoryRequest::Drop {
         id: page.id,
         seen: Some(vec![page.version]),
-        confirmed: true,
+        known: None,
         texts: Vec::new(),
     };
     o.unseen(drop).await;
@@ -120,4 +120,48 @@ async fn an_undo_and_a_change_that_was_typed_meanwhile() {
     let answer = o.ask(edit()).await;
     assert!(format!("{answer:?}").contains(THEIRS), "{answer:?}");
     assert_eq!(o.open().await.input.title, "Another one of mine");
+}
+
+/// Two things to say: what was replaced, and that an older change can still arrive.
+#[tokio::test(start_paused = true)]
+async fn throwing_it_away_tells_both() {
+    let o = office(&["One"]).await;
+    o.server
+        .edit(|data| data.writes.loss = Some(Loss::BeforeIt));
+    let page = titled(&o, "Mine").await;
+    o.ask(send(&page, false)).await;
+    let (o, page) = partly_saved(o).await;
+    let answer = format!("{:?}", o.ask(throw_away(&page)).await);
+    assert!(answer.contains("can still arrive"), "{answer}");
+    assert!(answer.contains(THEIRS), "{answer}");
+}
+
+/// A change with a refused estimate, which replaced something.
+async fn partly_saved(o: Office) -> (Office, StoryPage) {
+    o.server.edit(|data| {
+        data.hide(POINTS);
+        let path = "/rest/agile/1.0/issue/10001/estimation";
+        data.once(path, Answer::error(400, "No."));
+    });
+    let mut page = titled(&o, "Mine").await;
+    page.input.estimate = Some(8.0);
+    in_the_gap(&o);
+    let answer = o.unseen(send(&page, false)).await;
+    let page = followed(&page, answer);
+    (o, page)
+}
+
+/// Jira took a part, and then the connection broke.
+#[tokio::test(start_paused = true)]
+async fn after_a_refused_estimate_without_a_new_look_at_the_story() {
+    let o = office(&["One"]).await;
+    o.server.edit(|data| {
+        data.writes.meanwhile = Some(|data| {
+            let path = "/rest/api/3/issue/PAY-1/editmeta";
+            data.once(path, Answer::error(500, "No."));
+        });
+    });
+    let (o, _) = partly_saved(o).await;
+    o.server.edit(|data| data.writes.meanwhile = None);
+    is_shown_next(o).await;
 }

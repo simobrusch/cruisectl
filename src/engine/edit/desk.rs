@@ -255,7 +255,7 @@ pub(super) fn merged(before: &StoryEdit, story: OpenStory) -> (StoryEdit, Vec<St
     let changed: Vec<String> = before.story.differs(&before.input).into_keys().collect();
     let old = &before.story.base;
     let named = |ids: Vec<&String>| {
-        let names = ids.into_iter().map(|id| story.name_of(id).to_string());
+        let names = ids.into_iter().map(|id| words::field_name(&story, id));
         names.collect::<Vec<_>>()
     };
     let is_new = |id: &&String| story.base.get(id) != old.get(id);

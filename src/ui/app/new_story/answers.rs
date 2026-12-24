@@ -127,9 +127,9 @@ impl App {
         if is_awaited {
             self.show_page(page);
             if let Some(notice) = replaced {
-                self.shown.push(notice.id);
                 let text = format!("{}\nGo on with what isn't saved yet?", notice.text);
-                self.ask_yes(&text, Yes::GoOn);
+                let question = Question::story(&text, Yes::GoOn).with_notice(notice.id);
+                self.dialogs.push_front(question.into());
             }
             return;
         }

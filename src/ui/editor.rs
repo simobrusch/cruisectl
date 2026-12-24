@@ -9,6 +9,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::domain::KnownText;
 use crate::paths::Paths;
 use crate::story_draft::{EditedText, EditorFile, EditorFiles};
 
@@ -102,8 +103,11 @@ impl Editor {
                 file: Some(file),
                 why: ended.err().map(|error| error.to_string()),
             },
-            (Ok(_) | Err(_), ended) => {
-                self.files.remove(file.id);
+            (read, ended) => {
+                // Without a look at it, it stays.
+                if let Ok(text) = read {
+                    self.files.remove(KnownText::of(file.id, &text));
+                }
                 Edited::nothing(&ended.err().unwrap_or(EditorError::Unchanged))
             }
         }

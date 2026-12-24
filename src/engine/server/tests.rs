@@ -6,6 +6,7 @@ mod login;
 mod look;
 mod new_stories;
 mod pace;
+mod replaced;
 mod slow_disk;
 mod stopping;
 mod terminals;

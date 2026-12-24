@@ -75,7 +75,9 @@ fn what_the_editor_saves_is_the_new_text_and_stays_until_it_is_safe() {
     assert_eq!(found[0].text, "Some words and more\n");
     assert_eq!(found[0].about, about("Some words"));
 
-    editor.files.remove(found[0].file);
+    editor
+        .files
+        .remove(KnownText::of(found[0].file, &found[0].text));
     assert_eq!(home.files(), [] as [PathBuf; 0]);
 }
 

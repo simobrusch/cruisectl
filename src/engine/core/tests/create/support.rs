@@ -106,6 +106,12 @@ impl Writer {
         answer
     }
 
+    /// From the card, with a yes to the question.
+    pub async fn throw_away(&self, id: Uuid) -> StoryAnswer {
+        let (_, yes) = would_lose(self.ask(drop_it(id)).await);
+        self.ask(yes).await
+    }
+
     pub async fn page(&self, sprint: Option<u64>) -> StoryPage {
         match self.ask(StoryRequest::Start { sprint }).await {
             StoryAnswer::Page(page) => *page,
@@ -211,12 +217,12 @@ pub fn would_lose(answer: StoryAnswer) -> (String, StoryRequest) {
     }
 }
 
-/// As from the card, after a question that named no text.
+/// As from the card, which shows only the title. So the engine asks.
 pub fn drop_it(id: Uuid) -> StoryRequest {
     StoryRequest::Drop {
         id,
         seen: None,
-        confirmed: true,
+        known: None,
         texts: Vec::new(),
     }
 }

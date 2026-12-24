@@ -53,7 +53,7 @@ async fn a_draft_is_kept_and_can_be_thrown_away() {
     assert_eq!(w.stages(), [UnsavedStage::Writing]);
     assert_eq!(w.on_disk()[0].title, TITLE);
 
-    assert_eq!(w.ask(drop_it(page.id)).await, done(""));
+    assert_eq!(w.throw_away(page.id).await, done(""));
     assert_eq!(w.stages(), []);
     assert_eq!(w.on_disk(), []);
     let gone = w.ask(StoryRequest::Open { id: page.id }).await;

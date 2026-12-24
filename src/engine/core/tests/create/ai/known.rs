@@ -106,7 +106,7 @@ async fn a_note_counts_for_a_day_also_after_a_restart() {
     let text = std::fs::read_to_string(file.next().expect("the file")).expect("readable");
     assert!(!text.contains("invoice"), "it has the note");
 
-    a.w.ask(drop_it(a.ids()[0])).await;
+    a.w.throw_away(a.ids()[0]).await;
     a.w.ahead.store(25 * 60 * 60, Ordering::Relaxed);
     a.ai.say(Ok(story("Something quite different", AI_TEXT)));
     let result = ended(a.ask(write(NOTE)).await);

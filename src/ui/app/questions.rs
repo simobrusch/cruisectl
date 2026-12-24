@@ -61,6 +61,9 @@ pub(super) struct Question {
     pub yes: Answer,
     /// What to tell the user after a no.
     pub after_no: Option<&'static str>,
+    /// What was replaced, if this shows it. The engine keeps it until the user has
+    /// closed this question.
+    pub notice: Option<Uuid>,
     /// Whether a yes has to wait until the end of the text was on the screen.
     needs_reading: bool,
     /// The first visible row of the text.
@@ -79,6 +82,7 @@ impl Question {
             rows: OnceCell::new(),
             yes,
             after_no: None,
+            notice: None,
             needs_reading: true,
             offset: 0,
             last_offset: Cell::new(None),
@@ -122,6 +126,13 @@ impl Question {
         Self::new(paragraphs, Answer::Story(yes))
     }
 
+    pub fn with_notice(self, notice: Uuid) -> Self {
+        Self {
+            notice: Some(notice),
+            ..self
+        }
+    }
+
     pub fn shutdown(running: Running) -> Self {
         let mut paragraphs = running.will_end();
         paragraphs.push("Stop the engine?".into());
@@ -158,6 +169,7 @@ impl Question {
     pub fn again(self) -> Self {
         Self {
             after_no: self.after_no,
+            notice: self.notice,
             needs_reading: self.needs_reading,
             ..Self::new(self.paragraphs, self.yes)
         }

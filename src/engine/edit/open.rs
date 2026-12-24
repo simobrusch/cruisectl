@@ -31,6 +31,11 @@ impl Engine {
             }
             before = self.edit_before(account, key).await;
         }
+        if let Some(edit) = before.as_ref().filter(|edit| edit.to_show.is_some()) {
+            // The window may have said right before this that it has shown it.
+            self.wait_for_turn(account, edit.id).await;
+            before = self.edit_before(account, key).await;
+        }
         if let Some(edit) = &before
             && let (EditState::Saved, Some(shown)) = (&edit.state, &edit.to_show)
         {
@@ -50,6 +55,14 @@ impl Engine {
             None => StoryAnswer::Page(page),
             replaced => StoryAnswer::Partly { page, replaced },
         })
+    }
+
+    /// Until all that was asked about this edit before is done.
+    async fn wait_for_turn(&self, account: &Account, id: Uuid) {
+        let turn = self.lock().edits.find(id, account).map(EditEntry::turn);
+        if let Some(turn) = turn {
+            drop(turn.lock_owned().await);
+        }
     }
 
     async fn page_with_left(&self, edit: &StoryEdit, notes: Vec<String>) -> StoryPage {

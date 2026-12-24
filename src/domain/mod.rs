@@ -96,8 +96,8 @@ pub use subject::{
     Thread, ThreadId, ThreadKind, ThreadRights, Workflow, Workflows,
 };
 pub use unsaved::{
-    FoundText, KnownText, Notice, StoryAnswer, StoryInput, StoryPage, StoryRequest, Typing,
-    Unsaved, UnsavedStage, start_of,
+    Doubt, FoundText, KnownDraft, KnownText, Notice, StoryAnswer, StoryInput, StoryPage,
+    StoryRequest, Typing, Unsaved, UnsavedStage, start_of,
 };
 
 // What the readers of GitHub's texts give.

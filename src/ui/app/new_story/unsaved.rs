@@ -64,7 +64,7 @@ impl App {
             StoryStep::Drop => StoryRequest::Drop {
                 id,
                 seen: None,
-                confirmed: false,
+                known: None,
                 texts: Vec::new(),
             },
         };

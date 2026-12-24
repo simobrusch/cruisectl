@@ -2,7 +2,7 @@
 
 use uuid::Uuid;
 
-use super::words::{beside, label, replaced, saved_text};
+use super::words::{beside, field_name, label, replaced, saved_text};
 use super::{Account, Engine};
 use crate::domain::{
     Action, Changed, Conflict, Landed, Notice, OpenStory, Replaced, SavedChange, StoryChange,
@@ -234,7 +234,9 @@ impl Engine {
                 (told(story, change, text, &saved.replaced), Next::Older)
             }
             Ok(Changed::Conflict(conflicts)) => {
-                let names = conflicts.iter().map(|x: &Conflict| story.name_of(&x.field));
+                let names = conflicts
+                    .iter()
+                    .map(|x: &Conflict| field_name(story, &x.field));
                 let names = names.collect::<Vec<_>>().join(", ");
                 let why = format!(
                     "Not undone: somebody changed {} since. This has another value now: {names}.",

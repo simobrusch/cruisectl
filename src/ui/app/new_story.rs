@@ -392,7 +392,7 @@ impl App {
             StoryRequest::Drop {
                 id,
                 seen,
-                confirmed: true,
+                known: None,
                 texts: Vec::new(),
             },
             What::Other,

@@ -6,6 +6,7 @@ mod drafts;
 mod found;
 mod protections;
 pub mod support;
+pub mod thrown;
 mod windows;
 
 use std::sync::atomic::{AtomicI64, Ordering};
