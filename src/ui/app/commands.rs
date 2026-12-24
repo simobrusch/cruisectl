@@ -2,7 +2,8 @@
 
 use super::panes::LIST;
 use super::{App, Effect, Engine};
-use crate::domain::{Action, ItemRef, Snapshot, Unsaved};
+use crate::domain::{Action, DeedId, ItemRef, Snapshot, Unsaved};
+use crate::protocol::ToEngine;
 use crate::ui::command::{self, Cmd, ScreenId};
 use crate::ui::hits::Target;
 use crate::ui::key::display;
@@ -49,7 +50,7 @@ impl App {
             }
             Cmd::Redraw => self.redraws += 1,
             Cmd::NewStory if self.help.is_none() => return self.write_story(),
-            Cmd::Quit => return self.quit(),
+            Cmd::Quit => return self.ask_to_quit(),
             Cmd::Pane(cmd) if self.help.is_none() => return self.run_on_panes(cmd, None),
             Cmd::Shutdown => return self.shut_down(false),
             Cmd::Shell => return self.open_shell(),
@@ -86,6 +87,14 @@ impl App {
             },
         }
         Vec::new()
+    }
+
+    /// What the cursor is on, if the user can say that it's settled.
+    pub(super) fn doubt(&self) -> Option<DeedId> {
+        let page = self.pages.get(self.open).filter(|_| {
+            self.detail.is_none() && self.help.is_none() && self.panes.open().is_none()
+        });
+        page?.screen.doubt(self.snapshot.as_ref()?)
     }
 
     pub(super) fn show(&mut self, id: ScreenId) {
@@ -136,6 +145,9 @@ impl App {
         }
         if cmd == Cmd::Reload && self.has_failed_look() {
             return self.look_again();
+        }
+        if let Some(id) = self.doubt().filter(|_| cmd == Cmd::Approve) {
+            return self.dispatch(vec![Effect::Send(ToEngine::Settle(id))]);
         }
         if let Some(effects) = self.run_on_github(cmd) {
             return effects;

@@ -195,6 +195,7 @@ impl App {
                 Cmd::Reload => "Reload",
                 Cmd::Shell => "New shell",
                 Cmd::Stop => "Stop",
+                Cmd::Approve if self.doubt().is_some() => "Settled",
                 Cmd::Story => "Story",
                 _ => binding.action.description,
             };

@@ -44,6 +44,8 @@ pub enum Target {
     Spot(Spot),
     /// Selects the row, or opens the link with this number in it.
     Row(RowId, Option<usize>),
+    /// Opens this, wherever the user is.
+    Item(ItemRef),
     /// Opens a shell in this folder.
     Folder(PathBuf),
     /// The option of a dialog with this ID.

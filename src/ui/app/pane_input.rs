@@ -127,7 +127,10 @@ impl App {
             | Answer::Deed(_)
             | Answer::Shutdown(_)
             | Answer::Restart(_)
-            | Answer::Story(_) => Vec::new(),
+            | Answer::Story(_)
+            | Answer::Quit
+            | Answer::OtherLogin(_)
+            | Answer::DropText(_) => Vec::new(),
         }
     }
 

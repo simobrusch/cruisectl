@@ -2,10 +2,18 @@ use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use jiff::SignedDuration;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use uuid::Uuid;
+
+mod account;
+mod doubts;
+mod drafts;
+mod made;
+mod quit;
+mod texts;
 
 use super::*;
 use crate::domain::fixtures::{alex, lena, snapshot};
-use crate::domain::{Person, Snapshot, Subject, Talk};
+use crate::domain::{Errand, Person, Snapshot, Subject, Talk};
 use crate::protocol::ToUi;
 use crate::ui::forms::probe::{Probe, comment, pr};
 use crate::ui::keymap::KeyMap;
@@ -23,6 +31,7 @@ fn data(me: Person) -> Snapshot {
     }
 }
 
+/// The ID of the text, which nobody can foresee, is not in it.
 fn sends(id: u64, text: &str, consent: Consent) -> Vec<Effect> {
     vec![Effect::Send(ToEngine::Do {
         id,
@@ -32,13 +41,23 @@ fn sends(id: u64, text: &str, consent: Consent) -> Vec<Effect> {
     })]
 }
 
+fn text_of(effects: &[Effect]) -> Option<Uuid> {
+    effects.iter().find_map(|effect| match effect {
+        Effect::Send(ToEngine::Do { errand, .. }) => errand.text,
+        _ => None,
+    })
+}
+
 impl Ui {
-    fn new() -> Self {
-        let app = App::new(KeyMap::default());
-        let mut ui = Self {
-            app,
+    fn empty() -> Self {
+        Self {
+            app: App::new(KeyMap::default()),
             now: Timestamp::from_second(1_000_000).expect("valid timestamp"),
-        };
+        }
+    }
+
+    fn new() -> Self {
+        let mut ui = Self::empty();
         ui.gets(ToUi::Snapshot(Box::new(data(alex()))));
         ui.app
             .show_form(Box::new(Probe::default()), Some(alex().id));
@@ -73,6 +92,11 @@ impl Ui {
     }
 
     fn press(&mut self, event: KeyEvent) -> Vec<Effect> {
+        self.press_with_text(event).into_iter().map(plain).collect()
+    }
+
+    /// The same with the ID of the text.
+    fn press_with_text(&mut self, event: KeyEvent) -> Vec<Effect> {
         self.now += SignedDuration::from_secs(1);
         let effects = self.app.on_key(event, self.now);
         self.text();
@@ -104,7 +128,7 @@ impl Ui {
         };
         let effects = self.app.on_mouse(event, self.now);
         self.text();
-        effects
+        effects.into_iter().map(plain).collect()
     }
 
     #[track_caller]
@@ -125,6 +149,30 @@ impl Ui {
     fn look(&mut self, ask: u64, answer: Result<Box<Content>, String>) {
         let at = Subject::Talk(pr());
         self.gets(ToUi::Look { ask, at, answer });
+    }
+}
+
+fn plain(effect: Effect) -> Effect {
+    match effect {
+        Effect::Send(ToEngine::Do {
+            id,
+            me,
+            errand,
+            consent,
+        }) => {
+            assert_eq!(errand.text.is_some(), errand.deed.has_text());
+            let errand = Box::new(Errand {
+                text: None,
+                ..*errand
+            });
+            Effect::Send(ToEngine::Do {
+                id,
+                me,
+                errand,
+                consent,
+            })
+        }
+        effect => effect,
     }
 }
 
@@ -229,22 +277,12 @@ fn the_text_outlives_the_engine() {
 
     ui.shows("text=<Thanks>");
     assert!(!ui.text().contains("Comment on"));
+    // Nobody had said yes, so nothing is unclear.
+    assert!(!ui.text().contains("Nobody knows"));
     // Nothing goes out without an engine.
     assert_eq!(ui.key(KeyCode::Enter), []);
     ui.types("!");
     ui.shows("text=<Thanks!>");
-}
-
-#[test]
-fn a_deed_names_the_login_of_the_open_form() {
-    let mut ui = Ui::new();
-    ui.types("Thanks");
-    ui.gets(ToUi::Snapshot(Box::new(data(lena()))));
-    ui.text();
-
-    // The engine sees that this isn't the present one, and sends nothing.
-    let expected = sends(1, "Thanks", Consent::None);
-    assert_eq!(ui.key(KeyCode::Enter), expected);
 }
 
 #[test]
@@ -320,7 +358,8 @@ fn the_text_from_the_editor_is_in_the_form() {
 fn a_deed_without_a_form_asks_as_well() {
     let mut ui = Ui::new();
     ui.key(KeyCode::Esc);
-    let effects = ui.app.send_new(Some(alex().id), comment("Hi"));
+    let effects = ui.app.send_new(Some(alex().id), comment("Hi").into());
+    let effects: Vec<Effect> = effects.into_iter().map(plain).collect();
     assert_eq!(effects, sends(1, "Hi", Consent::None));
 
     ui.answer(question());
@@ -346,6 +385,21 @@ fn a_look_that_failed_can_be_tried_again_at_once() {
     ui.look(second, Err("The gh program doesn't answer.".into()));
     assert_eq!(ui.click("Try again"), sync);
     assert!(ui.asks_to_read(0).is_some());
+}
+
+#[test]
+fn after_a_no_to_the_word_the_form_works_again() {
+    let mut ui = Ui::sent("Go");
+    ui.answer(ActionOutcome::NeedsTyped {
+        question: "Type production to go on.".into(),
+        word: "production".into(),
+    });
+
+    assert_eq!(ui.key(KeyCode::Esc), []);
+
+    ui.types("!");
+    ui.shows("text=<Go!>");
+    assert_eq!(ui.key(KeyCode::Enter), sends(2, "Go!", Consent::None));
 }
 
 /// The names in it can be long, and the end says what to type.

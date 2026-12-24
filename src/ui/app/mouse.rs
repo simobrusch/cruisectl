@@ -53,6 +53,7 @@ impl App {
         // Some terminals report every move.
         if event.kind != MouseEventKind::Moved {
             self.forget_way_out();
+            self.made = None;
         }
         if let Some(effects) = self.on_split_mouse(event, now) {
             return effects;
@@ -307,6 +308,10 @@ impl App {
                 Vec::new()
             }
             Target::Unsaved(id, step) => self.on_step(id, step),
+            Target::Item(item) => {
+                self.open_made(&item);
+                Vec::new()
+            }
             Target::Folder(folder) => self.start_shell(folder),
             Target::Row(row, link) => self.on_row(&row, link.filter(|_| is_double), is_double),
             _ => Vec::new(),

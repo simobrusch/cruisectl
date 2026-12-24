@@ -22,6 +22,7 @@ impl App {
             return self.on_key_up(event);
         }
         self.note = None;
+        self.made = None;
         self.last_click = None;
         // Esc is for the drag then, and for nothing else.
         if event.code == KeyCode::Esc && self.cancel_drag() {
@@ -120,6 +121,10 @@ impl App {
         let prompt = self.unseen.prompt.take();
         let quits = prompt.is_some_and(|p| command::parse(p.text()) == Ok(Cmd::Quit));
         if typed == Typed::Submitted && quits {
+            if self.has_text_at_risk() && !std::mem::replace(&mut self.unseen.was_warned, true) {
+                self.note = Some(Note::QuitAgain);
+                return Vec::new();
+            }
             return self.quit();
         }
         Vec::new()

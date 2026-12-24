@@ -10,7 +10,7 @@ use super::list::{Entry, ListState};
 use super::table::{Column, Group, Table};
 use super::words::notice;
 use super::{Screen, View};
-use crate::domain::{Action, Actor, ItemRef, LogEntry, Snapshot, Stage};
+use crate::domain::{Action, Actor, DeedId, ItemRef, LogEntry, Snapshot, Stage};
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
 use crate::ui::hits::{Pane, Spot};
@@ -93,8 +93,9 @@ impl Screen for Log {
         None
     }
 
-    fn available(&self, _: &Snapshot) -> Vec<Cmd> {
-        self.list.hints()
+    fn available(&self, snapshot: &Snapshot) -> Vec<Cmd> {
+        let settle = self.doubt(snapshot).map(|_| Cmd::Approve);
+        settle.into_iter().chain(self.list.hints()).collect()
     }
 
     fn select(&mut self, spot: &Spot, snapshot: &Snapshot) -> bool {
@@ -126,6 +127,20 @@ impl Screen for Log {
         story
             .map(|story| ItemRef::Story(story.key.clone()))
             .or_else(|| pr().map(|pr| ItemRef::Pr(pr.id.clone())))
+    }
+
+    /// The line of a deed has the time at which it was sent last.
+    fn doubt(&self, snapshot: &Snapshot) -> Option<DeedId> {
+        self.list.update(&rows(snapshot));
+        let id = self.list.current()?;
+        let mut rows = rows(snapshot).into_iter();
+        let entry = rows.find(|row| row.id == id)?.entry;
+        let mut doubts = snapshot.doubts.iter();
+        let doubt = doubts.find(|doubt| {
+            let has_target = entry.target.as_deref() == Some(&doubt.target);
+            doubt.at == entry.at && doubt.what == entry.what && has_target
+        });
+        doubt.map(|doubt| doubt.id.clone())
     }
 
     fn take_notice(&mut self) -> Option<String> {

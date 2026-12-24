@@ -36,7 +36,7 @@ use super::app::Effect;
 use super::hits::{Hits, Pane, Spot};
 use super::theme::Theme;
 use super::{Cmd, ScreenId};
-use crate::domain::{Action, ItemRef, Snapshot, StoryKey, Subject, WorkList};
+use crate::domain::{Action, DeedId, ItemRef, Snapshot, StoryKey, Subject, WorkList};
 use looks::Looks;
 
 /// What a screen needs to draw itself.
@@ -121,6 +121,12 @@ pub trait Screen {
 
     /// The session under the cursor, which `Enter` opens as a terminal.
     fn session(&self, _snapshot: &Snapshot) -> Option<Uuid> {
+        None
+    }
+
+    /// What the cursor is on if nobody knows whether it was made, which
+    /// [`Cmd::Approve`] settles for the user.
+    fn doubt(&self, _snapshot: &Snapshot) -> Option<DeedId> {
         None
     }
 

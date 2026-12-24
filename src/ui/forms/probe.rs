@@ -7,12 +7,13 @@ use super::*;
 use crate::ui::hits::Target;
 use crate::ui::screens::prompt::input::Input;
 
-/// `Enter` sends the text as a comment, `Tab` lets the editor have it, and `Ctrl+l`
-/// reads what others wrote.
+/// `Enter` sends the text as a comment, `Tab` lets the editor have it, `Ctrl+l`
+/// reads what others wrote, and `Ctrl+d` the user's own notes.
 #[derive(Debug, Default)]
 pub struct Probe {
     text: Input,
     seen: usize,
+    drafts: usize,
 }
 
 pub fn pr() -> PrId {
@@ -41,6 +42,7 @@ impl Form for Probe {
             ("Fill in".into(), Target::Choice("thanks".into())),
             ("Send".into(), Target::key(KeyCode::Enter)),
             (format!("seen={}", self.seen), Target::Nothing),
+            (format!("drafts={}", self.drafts), Target::Nothing),
         ];
         for (row, (text, target)) in area.rows().zip(lines) {
             view.hits.add(row, target);
@@ -51,10 +53,13 @@ impl Form for Probe {
     fn on_key(&mut self, key: KeyEvent) -> FormStep {
         match key.code {
             KeyCode::Esc => FormStep::Close,
-            KeyCode::Enter => FormStep::Send(Box::new(comment(self.text.text()))),
+            KeyCode::Enter => FormStep::Send(Box::new(comment(self.text.text()).into())),
             KeyCode::Tab => FormStep::Edit(self.text.text().into()),
             KeyCode::Char('l') if key.modifiers == KeyModifiers::CONTROL => {
                 FormStep::Look(Subject::Talk(pr()))
+            }
+            KeyCode::Char('d') if key.modifiers == KeyModifiers::CONTROL => {
+                FormStep::Draft(DraftRequest::Read(pr()))
             }
             _ => {
                 self.text.on_key(key);
@@ -82,5 +87,17 @@ impl Form for Probe {
 
     fn on_look(&mut self, _: &Content) {
         self.seen += 1;
+    }
+
+    fn on_draft(&mut self, _: Result<Option<&ReviewDraft>, &str>) {
+        self.drafts += 1;
+    }
+
+    fn on_kept(&mut self, deed: &Deed) -> bool {
+        let Deed::Comment { body, .. } = deed else {
+            return false;
+        };
+        self.text.set(body.clone());
+        true
     }
 }

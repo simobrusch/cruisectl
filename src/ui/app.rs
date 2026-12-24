@@ -126,6 +126,8 @@ const HOW_TO_QUIT: &str = "Type :q to quit.";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Note {
     HowToQuit,
+    /// Quitting would lose a text, and there is no room to ask.
+    QuitAgain,
     /// Something could not be sent. It also goes once the engine is there.
     NoEngine,
 }
@@ -146,6 +148,8 @@ pub struct Scene {
 struct Unseen {
     pending: Vec<Key>,
     prompt: Option<Prompt>,
+    /// Whether the user knows that quitting now can lose a text.
+    was_warned: bool,
 }
 
 pub struct App {
@@ -196,6 +200,11 @@ pub struct App {
     deeds: Vec<Asked>,
     /// Forms that the user closed while an answer was on its way.
     aside: Vec<OpenForm>,
+    /// What a deed has just made. It opens once the snapshot has it, if the user
+    /// does nothing else before that.
+    made: Option<ItemRef>,
+    /// Whether the user has heard of the texts from before.
+    told_texts: bool,
     last_id: u64,
     /// The number of the last question about a story or something on GitHub.
     last_ask: u64,
@@ -267,6 +276,8 @@ impl App {
             sent: Vec::new(),
             deeds: Vec::new(),
             aside: Vec::new(),
+            made: None,
+            told_texts: false,
             last_id: 0,
             last_ask: 0,
             elsewhere: 0,
@@ -368,6 +379,7 @@ impl App {
                 self.follow_stories();
                 self.leave_missing_panes();
                 self.follow_names();
+                self.follow_deeds();
             }
             ToUi::Synced(ages) => {
                 if let Some(snapshot) = &mut self.snapshot {
@@ -386,6 +398,7 @@ impl App {
                 self.on_story_answer(ask, answer);
             }
             ToUi::Details { ask, key, answer } => self.on_details(ask, &key, answer),
+            ToUi::Draft { ask, answer } => self.on_draft(ask, &answer),
             ToUi::Look { ask, answer, .. } => self.on_look(ask, answer),
             ToUi::Bye => self.on_disconnect(),
             message => self.on_session(message),
@@ -447,6 +460,7 @@ impl App {
     fn note_text(&self, note: Note) -> String {
         match (note, self.engine) {
             (Note::HowToQuit, _) => HOW_TO_QUIT.into(),
+            (Note::QuitAgain, _) => "Type :q again to quit: a text is on its way.".into(),
             (Note::NoEngine, Engine::Starting) => "The engine isn't ready yet.".into(),
             (Note::NoEngine, Engine::OtherVersion) => self.other_version(),
             (Note::NoEngine, _) => {

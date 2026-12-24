@@ -3,9 +3,11 @@
 //! nobody has to type a text twice.
 
 mod form;
+mod texts;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use jiff::Timestamp;
+use uuid::Uuid;
 
 pub(super) use form::OpenForm;
 use form::TRY_AGAIN;
@@ -15,11 +17,12 @@ use super::questions::Question;
 use super::shown::Shown;
 use super::typed::{TypedWord, Word};
 use super::{App, Effect, Engine, Note};
-use crate::domain::{Consent, Content, Deed, ItemRef};
+use crate::domain::{Consent, Content, Errand, ItemRef, MadeItem};
 use crate::protocol::{ActionOutcome, ToEngine};
 use crate::ui::Cmd;
 use crate::ui::editor::Edited;
 use crate::ui::forms::{self, Form, FormStep, Opened, Place};
+use crate::ui::hits::Target;
 
 const ASIDE: &str = "This goes on. If it doesn't work, your text comes back.";
 const NO_ANSWER: &str = "The engine asked something that this version doesn't know.";
@@ -30,7 +33,9 @@ pub(super) struct Asked {
     pub id: u64,
     /// The GitHub login that the user saw, which must not change on the way.
     pub me: Option<String>,
-    pub deed: Deed,
+    pub errand: Errand,
+    /// Whether the user has said yes, so that GitHub can have it.
+    pub is_agreed: bool,
 }
 
 impl App {
@@ -41,7 +46,7 @@ impl App {
         let me = snapshot.github_me.as_ref().map(|me| me.id.clone());
         match forms::open(&wanted, snapshot) {
             Ok(Opened::Form(form)) => self.show_form(form, me),
-            Ok(Opened::Deed(deed)) => return Some(self.send_new(me, *deed)),
+            Ok(Opened::Deed(errand)) => return Some(self.send_new(me, *errand)),
             // A command names itself, as long as it can't do anything.
             Err(why) => self.messages.inform(&cmd.notice().unwrap_or(why)),
         }
@@ -49,8 +54,8 @@ impl App {
     }
 
     pub(in crate::ui) fn show_form(&mut self, form: Box<dyn Form>, me: Option<String>) {
-        let form = Box::new(OpenForm::new(form, me));
-        self.dialogs.push_front(Dialog::Form(form));
+        let form = self.with_kept_text(form, me);
+        self.dialogs.push_front(Dialog::Form(Box::new(form)));
     }
 
     fn form_place(&self) -> Place {
@@ -123,24 +128,15 @@ impl App {
     pub(super) fn on_form_step(&mut self, step: FormStep) -> Vec<Effect> {
         match step {
             FormStep::Stay => {}
-            FormStep::Close => {
-                self.dialogs.pop_front();
-            }
+            FormStep::Close => self.leave_form(),
             FormStep::Look(at) => {
                 if let Some(form) = self.form() {
                     form.wanted = Some(at);
                 }
             }
             FormStep::Edit(text) => return vec![Effect::EditText(text)],
-            FormStep::Send(deed) => {
-                let me = self.form().and_then(|form| form.me.clone());
-                let effects = self.send_new(me, *deed);
-                let id = (!effects.is_empty()).then_some(self.last_id);
-                if let Some(form) = self.form() {
-                    form.waits_for = id;
-                }
-                return effects;
-            }
+            FormStep::Draft(request) => return self.ask_draft_for_form(request),
+            FormStep::Send(errand) => return self.send_from_form(*errand),
         }
         Vec::new()
     }
@@ -187,9 +183,20 @@ impl App {
         None
     }
 
-    fn send_new(&mut self, me: Option<String>, deed: Deed) -> Vec<Effect> {
+    fn send_new(&mut self, me: Option<String>, errand: Errand) -> Vec<Effect> {
+        let text = errand.deed.has_text().then(Uuid::new_v4);
+        let errand = Errand {
+            text: errand.text.or(text),
+            ..errand
+        };
         let id = self.last_id + 1;
-        let effects = self.send_deed(Asked { id, me, deed }, Consent::None);
+        let asked = Asked {
+            id,
+            me,
+            errand,
+            is_agreed: false,
+        };
+        let effects = self.send_deed(asked, Consent::None);
         if !effects.is_empty() {
             self.last_id = id;
         }
@@ -204,12 +211,13 @@ impl App {
             self.reopen_form(asked.id);
             return Vec::new();
         }
-        let Asked { id, me, deed } = asked.clone();
-        self.deeds.push(asked);
+        let Asked { id, me, errand, .. } = asked.clone();
+        let is_agreed = consent != Consent::None;
+        self.deeds.push(Asked { is_agreed, ..asked });
         vec![Effect::Send(ToEngine::Do {
             id,
             me,
-            errand: Box::new(deed.into()),
+            errand: Box::new(errand),
             consent,
         })]
     }
@@ -220,13 +228,23 @@ impl App {
         };
         let asked = self.deeds.remove(index);
         match outcome {
-            ActionOutcome::Done(text)
-            | ActionOutcome::Made { text, .. }
-            | ActionOutcome::Taken(text) => {
+            ActionOutcome::Done(text) => {
                 self.drop_form(id);
                 if !text.is_empty() {
                     self.messages.inform(&text);
                 }
+            }
+            ActionOutcome::Made {
+                text,
+                item,
+                is_whole,
+            } => {
+                self.drop_form(id);
+                self.tell_made(&text, item, is_whole);
+            }
+            ActionOutcome::Taken(text) => {
+                self.keep_taken(&asked);
+                self.messages.inform(&text);
             }
             ActionOutcome::NeedsConfirmation(text) => {
                 self.ask_first(id, Question::deed(&text, asked).into());
@@ -244,6 +262,24 @@ impl App {
                 self.reopen_form(id);
                 self.messages.fail(NO_ANSWER);
             }
+        }
+    }
+
+    /// A click on the message opens what was made. Something new opens by itself.
+    fn tell_made(&mut self, text: &str, item: Option<MadeItem>, is_whole: bool) {
+        let (item, is_new) = match item {
+            Some(MadeItem::Pr(pr)) => (Some(ItemRef::Pr(pr)), true),
+            Some(MadeItem::Run { id, .. }) => (Some(ItemRef::Run(id)), true),
+            // Who writes a comment has its pull request open.
+            Some(MadeItem::Comment { pr, .. }) => (Some(ItemRef::Pr(pr)), false),
+            None => (None, false),
+        };
+        self.made = item.clone().filter(|_| is_new);
+        let offer = item.map(Target::Item);
+        if is_whole {
+            self.messages.inform_with(text, offer);
+        } else {
+            self.messages.fail_with(text, offer);
         }
     }
 
@@ -292,6 +328,7 @@ impl App {
     fn come_back(&mut self, form: OpenForm) {
         let form = OpenForm {
             waits_for: None,
+            taken: None,
             shown: Shown::default(),
             ..form
         };
@@ -303,18 +340,6 @@ impl App {
         self.aside.retain(|form| !is_its(form));
         self.dialogs
             .retain(|dialog| !matches!(dialog, Dialog::Form(form) if is_its(form)));
-    }
-
-    /// Nobody will say what became of the deeds on their way. The texts stay.
-    pub(super) fn lose_deeds(&mut self) {
-        self.deeds.clear();
-        if let Some(form) = self.form() {
-            form.waits_for = None;
-            form.looks.forget_question();
-        }
-        for form in std::mem::take(&mut self.aside) {
-            self.come_back(form);
-        }
     }
 }
 

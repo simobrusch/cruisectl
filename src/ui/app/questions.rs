@@ -18,7 +18,7 @@ use super::hints::{Hint, place};
 use super::new_story::Yes;
 use super::pasted::Texts;
 use super::shown::Shown;
-use crate::domain::Action;
+use crate::domain::{Action, Errand, Person};
 use crate::ui::hits::{Hits, Pane, Target};
 use crate::ui::text::{clean, wrap};
 use crate::ui::theme::Theme;
@@ -52,6 +52,12 @@ pub(super) enum Answer {
     /// Open this address in the browser.
     Link(String),
     Stop(Uuid),
+    /// Close the program, though a text is on its way.
+    Quit,
+    /// Go on with this login on GitHub, and send this.
+    OtherLogin(Box<(Person, Errand)>),
+    /// Forget this text for GitHub, and close its form.
+    DropText(Uuid),
 }
 
 #[derive(Debug)]
@@ -134,6 +140,26 @@ impl Question {
             after_no: Some(UNCHANGED),
             ..Self::new(paragraphs, Answer::Deed(Box::new(asked)))
         }
+    }
+
+    pub fn quit() -> Self {
+        let text = "Your text is still on its way. Quit anyway?";
+        Self::new(vec![text.into()], Answer::Quit)
+    }
+
+    /// The form was opened for somebody else.
+    pub fn other_login(now: Person, errand: Errand) -> Self {
+        let text = format!(
+            "You are logged in to GitHub as {} now. Go on with this login?",
+            clean(&now.name)
+        );
+        let yes = Answer::OtherLogin(Box::new((now, errand)));
+        Self::new(vec![text], yes).after_no(UNCHANGED)
+    }
+
+    pub fn drop_text(id: Uuid) -> Self {
+        let text = "Throw your text away? If not, it is there again when you come back.";
+        Self::new(vec![text.into()], Answer::DropText(id))
     }
 
     /// About the new story that is open.

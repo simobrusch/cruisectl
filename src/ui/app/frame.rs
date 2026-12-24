@@ -226,7 +226,7 @@ impl App {
         }
         if let Some(note) = self.note {
             let (style, offer) = match note {
-                Note::HowToQuit => (Style::new(), Some(Target::Typed(QUIT))),
+                Note::HowToQuit | Note::QuitAgain => (Style::new(), Some(Target::Typed(QUIT))),
                 Note::NoEngine => (self.theme.danger(), self.offer_restart()),
             };
             let message = Message::new(self.note_text(note), style);

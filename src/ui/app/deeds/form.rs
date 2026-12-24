@@ -7,7 +7,9 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::Line;
 use ratatui::widgets::Clear;
+use uuid::Uuid;
 
+use super::texts::Taken;
 use crate::domain::Subject;
 use crate::ui::app::hints::{Hint, place};
 use crate::ui::app::shown::Shown;
@@ -32,6 +34,12 @@ pub struct OpenForm {
     pub looks: Looks,
     /// The number of its deed, as long as nobody knows how that ended.
     pub waits_for: Option<u64>,
+    /// Under which ID the engine keeps its text. It stays from try to try.
+    pub text: Uuid,
+    /// The number of the last question about notes.
+    pub draft_ask: Option<u64>,
+    /// Set once GitHub has taken its deed.
+    pub taken: Option<Taken>,
     pub shown: Shown,
 }
 
@@ -43,6 +51,9 @@ impl OpenForm {
             wanted: None,
             looks: Looks::default(),
             waits_for: None,
+            text: Uuid::new_v4(),
+            draft_ask: None,
+            taken: None,
             shown: Shown::default(),
         }
     }

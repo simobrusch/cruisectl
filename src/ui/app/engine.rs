@@ -6,6 +6,8 @@ use crate::protocol::{PROTOCOL, ToEngine};
 use crate::ui::screens::detail::Detail;
 
 const UNKNOWN_RESULT: &str = "The result of a change is unknown. The next sync will show it.";
+const UNKNOWN_DEED: &str = "Nobody knows yet whether this worked. Look at it on GitHub before you \
+    send it again.";
 const AFRESH: &str = "The demo started afresh, so your changes are gone.";
 
 /// The connection to the engine.
@@ -61,7 +63,10 @@ impl App {
     fn lose_engine(&mut self, engine: Engine) {
         self.engine = engine;
         self.lose_story_answers();
-        match self.sent.len() + self.deeds.len() {
+        if self.deeds.iter().any(|asked| asked.is_agreed) {
+            self.messages.fail(UNKNOWN_DEED);
+        }
+        match self.sent.len() {
             0 => {}
             1 => self.messages.fail(UNKNOWN_RESULT),
             many => self.messages.fail(&format!(

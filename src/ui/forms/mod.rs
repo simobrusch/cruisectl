@@ -20,7 +20,10 @@ use ratatui::layout::Rect;
 use super::Cmd;
 use super::screens::detail::Tab;
 use super::screens::{View, failure};
-use crate::domain::{Content, Deed, ItemRef, PrId, RunState, Snapshot, StoryKey, Subject};
+use crate::domain::{
+    Content, Deed, Errand, ItemRef, PrId, ReviewDraft, RunState, Snapshot, StoryKey, Subject,
+};
+use crate::protocol::DraftRequest;
 
 /// For what has no form yet.
 pub const NOT_YET: &str = "Not available yet.";
@@ -39,7 +42,10 @@ pub enum FormStep {
     Edit(String),
     /// The user has decided. The app asks what the engine wants to know, and
     /// closes the form once it's certain that this was done.
-    Send(Box<Deed>),
+    Send(Box<Errand>),
+    /// Read or change the notes of a review, which stay on this computer.
+    /// [`Form::on_draft`] gets the answer.
+    Draft(DraftRequest),
 }
 
 /// A form that takes all keys while it is open.
@@ -73,6 +79,16 @@ pub trait Form: Debug {
 
     /// What was read for [`FormStep::Look`].
     fn on_look(&mut self, _content: &Content) {}
+
+    /// The answer to [`FormStep::Draft`]: the notes as they are now, or why they
+    /// aren't saved. The app says that too.
+    fn on_draft(&mut self, _answer: Result<Option<&ReviewDraft>, &str>) {}
+
+    /// A deed that was not sent, or nobody knows. If it was written in a form like
+    /// this one, for the same thing on GitHub, fill in its texts and return `true`.
+    fn on_kept(&mut self, _deed: &Deed) -> bool {
+        false
+    }
 }
 
 /// What a command leads to.
@@ -80,7 +96,7 @@ pub trait Form: Debug {
 pub enum Opened {
     Form(Box<dyn Form>),
     /// Nothing has to be filled in. The engine still asks before it's done.
-    Deed(Box<Deed>),
+    Deed(Box<Errand>),
 }
 
 /// What the user has in front of them.

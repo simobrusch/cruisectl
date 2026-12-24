@@ -304,6 +304,7 @@ impl App {
             Answer::Deed(asked) => Some(asked.id),
             _ => None,
         };
+        let closes_form = matches!(question.yes, Answer::DropText(_));
         let kept = question.kept_story();
         if let Some(text) = question.after_no {
             self.messages.inform(text);
@@ -315,6 +316,9 @@ impl App {
         if let Some(id) = refused {
             self.reopen_form(id);
         }
+        if closes_form {
+            self.close_form();
+        }
         Vec::new()
     }
 
@@ -324,6 +328,17 @@ impl App {
             Answer::Deed(asked) => {
                 self.dialogs.pop_front();
                 self.send_deed(*asked, Consent::Yes)
+            }
+            Answer::Quit => self.quit(),
+            Answer::OtherLogin(both) => {
+                self.dialogs.pop_front();
+                let (now, errand) = *both;
+                self.go_on_as(&now, errand)
+            }
+            Answer::DropText(id) => {
+                self.dialogs.pop_front();
+                self.close_form();
+                self.drop_text(id)
             }
             // By now it would stop more than the user has read.
             Answer::Shutdown(named) if self.sessions_to_lose().has_more_than(&named) => {
