@@ -1,10 +1,13 @@
 //! What needs a yes, or a typed word, before it happens on GitHub.
 
-use super::{Consent, Deed, RerunWhat};
+use super::{Consent, Deed, Errand, RerunWhat};
+use crate::clean::clean;
 use crate::domain::{Cleanliness, MergeMethod, Pr, PrId, ReviewKind, Run, Sha, Snapshot};
 
 /// So many letters of a commit are enough to tell it from others.
 const SHORT: usize = 7;
+/// So many characters of a name still leave room for the question around it.
+const LONGEST: usize = 60;
 const NOBODY_KNOWS: &str = " Nobody knows whether it is clean.";
 
 /// What the user has to do first.
@@ -19,6 +22,17 @@ pub enum Ask {
 }
 
 impl Ask {
+    #[must_use]
+    pub fn map(self, change: impl FnOnce(String) -> String) -> Self {
+        match self {
+            Self::Yes(question) => Self::Yes(change(question)),
+            Self::Word { question, word } => Self::Word {
+                question: change(question),
+                word,
+            },
+        }
+    }
+
     /// A yes is never enough where a word is wanted, and no word is no answer.
     pub fn is_met_by(&self, consent: &Consent) -> bool {
         match (self, consent) {
@@ -32,6 +46,19 @@ impl Ask {
     }
 }
 
+/// One question for the deed and for what follows it.
+pub fn question_about(errand: &Errand, s: &Snapshot) -> Option<Ask> {
+    let first = question(&errand.deed, s)?;
+    let Some(then) = &errand.then else {
+        return Some(first);
+    };
+    // All that can follow needs only a yes.
+    let Ask::Yes(second) = question(then, s)? else {
+        return None;
+    };
+    Some(first.map(|text| format!("{text}\nAfter that: {second}")))
+}
+
 /// The question to ask before the deed, or `None` if it stays on this computer.
 /// Everything else can be seen by others and can't be taken back.
 pub fn question(deed: &Deed, s: &Snapshot) -> Option<Ask> {
@@ -42,19 +69,18 @@ pub fn question(deed: &Deed, s: &Snapshot) -> Option<Ask> {
             run,
             head,
             environments,
-            approve: true,
-            ..
-        } => return Some(deployment(&run_name(repo, *run, s), head, environments)),
-        Deed::Deploy {
-            repo,
-            run,
-            head,
-            environments,
-            approve: false,
+            approve,
             ..
         } => {
-            let (names, run, at) = (names(environments), run_name(repo, *run, s), short(head));
-            format!("Reject {names} for {run} at {at}? That ends the run.")
+            let run = format!("{} at {}", run_name(repo, *run, s), short(head));
+            if *approve {
+                let is_quick = is_quick(repo, environments, s);
+                return Some(deployment(&run, environments, is_quick));
+            }
+            format!(
+                "Reject {} for {run}? That ends the run.",
+                names(environments)
+            )
         }
         Deed::Comment { pr, .. } => format!("Post this comment on {}?", pr_name(pr, s)),
         Deed::Reply { pr, .. } => format!("Post this answer on {}?", pr_name(pr, s)),
@@ -77,6 +103,7 @@ pub fn question(deed: &Deed, s: &Snapshot) -> Option<Ask> {
             ..
         } => {
             let draft = if *draft { "a draft" } else { "a pull request" };
+            let (branch, base) = (quoted(branch), quoted(base));
             format!("Open {draft} in {repo}, from {branch} into {base}?")
         }
         Deed::SetDraft { pr, head, draft } => {
@@ -88,7 +115,7 @@ pub fn question(deed: &Deed, s: &Snapshot) -> Option<Ask> {
             }
         }
         Deed::AskReviewers { pr, head, people } => {
-            let (people, pr, at) = (people.join(", "), pr_name(pr, s), short(head));
+            let (people, pr, at) = (list(people.iter()), pr_name(pr, s), short(head));
             format!("Ask {people} to review {pr} at {at}? They get a message.")
         }
         Deed::AskCopilot { pr, head, .. } => {
@@ -97,6 +124,10 @@ pub fn question(deed: &Deed, s: &Snapshot) -> Option<Ask> {
         }
         Deed::Describe { pr, .. } => {
             format!("Change our part of the description of {}?", pr_name(pr, s))
+        }
+        Deed::DeleteBranch { pr, branch, head } => {
+            let (branch, at) = (quoted(branch), short(head));
+            format!("Delete the branch {branch} of {} at {at}?", pr_name(pr, s))
         }
         Deed::Merge {
             pr, head, method, ..
@@ -111,25 +142,68 @@ pub fn question(deed: &Deed, s: &Snapshot) -> Option<Ask> {
             };
             format!("Run {what} of {} again?", run_name(repo, *run, s))
         }
+        Deed::Cancel {
+            repo,
+            run,
+            force: true,
+            ..
+        } => format!(
+            "Force {} to end? Its jobs can't clean up then.",
+            run_name(repo, *run, s)
+        ),
         Deed::Cancel { repo, run, .. } => format!("Cancel {}?", run_name(repo, *run, s)),
         Deed::Start { repo, branch, .. } => {
-            format!("Start this workflow in {repo} on {branch}?")
+            format!("Start this workflow in {repo} on {}?", quoted(branch))
         }
     };
     Some(Ask::Yes(text))
 }
 
-fn deployment(run: &str, head: &Sha, environments: &[(u64, String)]) -> Ask {
-    let (word, at) = (names(environments), short(head));
+/// The user types the names as they are shown.
+fn deployment(run: &str, environments: &[(u64, String)], is_quick: bool) -> Ask {
+    let question = format!("Let {run} go to {}?", names(environments));
+    if is_quick {
+        return Ask::Yes(question);
+    }
+    let words = environments.iter().map(|(_, name)| one_line(name));
+    let word = words.collect::<Vec<_>>().join(", ");
     Ask::Word {
-        question: format!("Let {run} at {at} go to {word}? Type {word} to go on."),
+        question: format!("{question} Type {word} to go on."),
         word,
     }
 }
 
+/// Whether the user has set that a yes is enough for all of these.
+fn is_quick(repo: &str, environments: &[(u64, String)], s: &Snapshot) -> bool {
+    let known = s.repos.iter().find(|known| known.id == repo);
+    let quick = known.map_or(&[][..], |repo| &repo.quick_environments);
+    !environments.is_empty() && environments.iter().all(|(_, name)| quick.contains(name))
+}
+
 fn names(environments: &[(u64, String)]) -> String {
-    let names: Vec<&str> = environments.iter().map(|(_, name)| name.as_str()).collect();
-    names.join(", ")
+    list(environments.iter().map(|(_, name)| name))
+}
+
+fn list<'a>(names: impl Iterator<Item = &'a String>) -> String {
+    names
+        .map(|name| quoted(name))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn one_line(name: &str) -> String {
+    let name = clean(name);
+    name.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A name that somebody else may have chosen. It can't look like a part of the
+/// question, whatever is in it.
+pub fn quoted(name: &str) -> String {
+    let line = one_line(name).replace('"', "'");
+    match line.char_indices().nth(LONGEST) {
+        Some((end, _)) => format!("\"{}\u{2026}\"", &line[..end]),
+        None => format!("\"{line}\""),
+    }
 }
 
 fn review(pr: &PrId, head: &Sha, verdict: ReviewKind, notes: usize, s: &Snapshot) -> String {
@@ -163,7 +237,10 @@ fn merge(id: &PrId, head: &Sha, method: MergeMethod, s: &Snapshot) -> String {
         Cleanliness::NotClean { .. } => " It isn't clean.",
         Cleanliness::Clean(_) | Cleanliness::Unknown(_) => NOBODY_KNOWS,
     };
-    format!("Merge {name} at {at} into {} {how}?{doubt}", pr.base)
+    format!(
+        "Merge {name} at {at} into {} {how}?{doubt}",
+        quoted(&pr.base)
+    )
 }
 
 fn find<'a>(id: &PrId, s: &'a Snapshot) -> Option<&'a Pr> {
@@ -173,13 +250,13 @@ fn find<'a>(id: &PrId, s: &'a Snapshot) -> Option<&'a Pr> {
 /// With its title, so that a wrong number is noticed.
 fn pr_name(id: &PrId, s: &Snapshot) -> String {
     match find(id, s) {
-        Some(pr) => format!("{id} \"{}\"", pr.title),
+        Some(pr) => format!("{id} {}", quoted(&pr.title)),
         None => id.to_string(),
     }
 }
 
 fn run_name(repo: &str, id: u64, s: &Snapshot) -> String {
-    let named = |run: &Run| format!("{} on {}", run.workflow, run.branch);
+    let named = |run: &Run| format!("{} on {}", quoted(&run.workflow), quoted(&run.branch));
     let mut runs = s.runs.iter();
     let run = runs.find(|run| run.repo == repo && run.id == id);
     run.map_or_else(|| format!("run {id} of {repo}"), named)

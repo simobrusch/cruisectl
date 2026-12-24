@@ -62,6 +62,19 @@ pub enum RunState {
 }
 
 impl RunState {
+    /// Whether it is not over, or waits for somebody, as far as anybody knows.
+    pub fn may_go_on(self) -> bool {
+        matches!(
+            self,
+            Self::Queued
+                | Self::Running
+                | Self::WaitingForApproval
+                | Self::ActionRequired
+                // Nobody knows whether it is over.
+                | Self::Other
+        )
+    }
+
     /// Whether it ended badly by itself. One that was cancelled proves nothing,
     /// and neither does a state that says nothing about the outcome.
     pub fn has_failed(self) -> bool {

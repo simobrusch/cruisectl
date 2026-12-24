@@ -19,6 +19,7 @@ fn repo(id: &str) -> Repo {
         default_branch: Some("main".into()),
         right: RepoRight::Write,
         synced_at: None,
+        quick_environments: Vec::new(),
     }
 }
 

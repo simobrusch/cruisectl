@@ -1,6 +1,8 @@
 //! Every deed on GitHub.
 
-use super::{key, pr_id, review_draft, sha};
+use uuid::Uuid;
+
+use super::{alex, at, key, pr_id, review_draft, sha};
 use crate::domain::*;
 
 /// Fails to compile when a variant is added. Then add it below.
@@ -19,6 +21,7 @@ const _: fn(Deed, RerunWhat, Effort, Consent) = |deed, rerun, effort, consent| {
         | Deed::AskCopilot { .. }
         | Deed::Describe { .. }
         | Deed::Merge { .. }
+        | Deed::DeleteBranch { .. }
         | Deed::Rerun { .. }
         | Deed::Cancel { .. }
         | Deed::Start { .. }
@@ -41,6 +44,48 @@ pub fn consents() -> [Consent; 3] {
         Consent::Yes,
         Consent::Typed("production".into()),
     ]
+}
+
+/// A merge with what the user wants to happen after it.
+pub fn errand() -> Errand {
+    Errand {
+        deed: Deed::Merge {
+            pr: pr_id(),
+            head: sha(),
+            method: MergeMethod::Squash,
+            title: "Add card form".into(),
+            body: String::new(),
+        },
+        then: Some(Deed::DeleteBranch {
+            pr: pr_id(),
+            branch: "feat/card".into(),
+            head: sha(),
+        }),
+        text: Some(Uuid::nil().into()),
+    }
+}
+
+pub fn doubt() -> Doubt {
+    Doubt {
+        id: DeedId("0a1b".into()),
+        at: at(5),
+        what: "GitHub: comment".into(),
+        target: "shop/pay#12".into(),
+        since: at(6),
+        is_taken: false,
+    }
+}
+
+pub fn kept_text() -> KeptText {
+    KeptText {
+        id: Uuid::nil(),
+        me: Some(alex().id),
+        deed: Deed::Comment {
+            pr: pr_id(),
+            body: "Thanks!".into(),
+        },
+        at: at(5),
+    }
 }
 
 pub fn deeds() -> Vec<Deed> {
@@ -133,6 +178,11 @@ fn changes_of_the_pr() -> Vec<Deed> {
             title: "Add card form (#12)".into(),
             body: "Closes PAY-1".into(),
         },
+        Deed::DeleteBranch {
+            pr: pr_id(),
+            branch: "feat/card".into(),
+            head: sha(),
+        },
     ];
     others.into_iter().chain(copilot).chain(drafts).collect()
 }
@@ -160,6 +210,7 @@ fn runs() -> Vec<Deed> {
             repo: repo(),
             run: 7,
             attempt: 2,
+            force: false,
         },
         Deed::Start {
             repo: "shop/pay".into(),

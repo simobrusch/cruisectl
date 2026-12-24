@@ -14,6 +14,7 @@ use super::action_log::ActionLog;
 use super::board::{Step, find};
 use super::change::Change;
 use super::create::Entries;
+use super::deeds::{Deeds, Known, Reviews, Texts};
 use super::disk::Disk;
 use super::hub::Hub;
 use super::login::Whose;
@@ -80,6 +81,10 @@ pub struct State {
     /// The last saved age, and when that was.
     saved_age: Option<(Option<Timestamp>, Instant)>,
     pub github: Hub,
+    pub deeds: Deeds,
+    pub known: Known,
+    pub texts: Texts,
+    pub reviews: Reviews,
     /// Answers to remarks since the start, until they are surely on the disk.
     unsaved_answers: Vec<RemarkAnswer>,
     /// As the agents tell them.
@@ -126,6 +131,10 @@ impl State {
             synced_at: None,
             saved_age: None,
             github: Hub::default(),
+            deeds: Deeds::default(),
+            known: Known::default(),
+            texts: Texts::default(),
+            reviews: Reviews::default(),
             unsaved_answers: Vec::new(),
             sessions: Vec::new(),
             own: Own::default(),
@@ -190,6 +199,8 @@ impl State {
 
     fn load_others(&mut self) {
         self.load_github();
+        self.load_deeds();
+        self.load_reviews();
         self.sessions = self.loaded(Source::SavedSessions, self.store.load());
         self.load_log();
         self.load_own_sessions();
@@ -237,11 +248,16 @@ impl State {
             shells: self.own.shells(),
             pending: self.pending(),
             putting_back: self.putting_back(),
-            under_way: Vec::new(),
+            under_way: self.deeds.under_way(),
+            doubts: self.known.doubts(),
+            ended: self.known.ended(Timestamp::now()),
+            texts: self.shown_texts(),
+            cancelled: self.known.cancelled(),
             log: self.shown_log(),
             synced_at: self.synced_at,
             problems: self.trouble.lines(self.offline),
             pauses: self.trouble.pauses(),
+            is_cut: false,
         }
     }
 

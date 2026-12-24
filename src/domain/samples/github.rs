@@ -26,6 +26,7 @@ pub fn repo() -> Repo {
         default_branch: Some("main".into()),
         right: RepoRight::Write,
         synced_at: Some(at(5)),
+        quick_environments: vec!["staging".into()],
     }
 }
 
