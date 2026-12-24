@@ -879,7 +879,7 @@ async fn runs_without_an_answer_do_not_keep_out_the_others() {
         let (_, read) = repo.jobs_asked().await;
         let runs = read.runs.iter().filter(|run| run.jobs.is_some());
         known.extend(runs.map(|run| run.id));
-        tokio::time::sleep(Duration::from_mins(2)).await;
+        tokio::time::sleep(Duration::from_secs(120)).await;
     }
 
     assert_eq!(known, (3..=8).collect());
@@ -899,7 +899,7 @@ async fn named_runs_without_an_answer_do_not_keep_out_the_others() {
         assert!(round.runs.iter().any(|run| run.jobs.is_some()));
         assert!(round.gone.is_empty());
         read.extend(ids(&round));
-        tokio::time::sleep(Duration::from_mins(2)).await;
+        tokio::time::sleep(Duration::from_secs(120)).await;
     }
 
     assert!(read.contains(&3) && read.contains(&4), "{read:?}");
