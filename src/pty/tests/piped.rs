@@ -316,6 +316,30 @@ async fn nothing_goes_on_while_all_are_ended() {
     }
 }
 
+/// Each of these goes on as soon as its child stands still.
+#[tokio::test]
+async fn nobody_sees_that_another_one_is_frozen() {
+    if !has_sandbox() {
+        return;
+    }
+    let fake = Fake::new();
+    // 2 asks for children that were stopped as well.
+    let script = r#"exec perl -e '$| = 1; $SIG{INT} = "IGNORE";
+        for (1 .. 20) {
+            next if fork;
+            my $child = fork; exec "sleep", 1000 if !$child;
+            waitpid($child, 2); open(F, ">", "made"); exit;
+        }
+        print "begun\n"; sleep 1000'"#;
+    for _ in 0..30 {
+        let piped = begin(&fake, script, Vec::new());
+        assert_eq!(piped.read().await.as_deref(), Some(&b"begun\n"[..]));
+        piped.end_now();
+        assert_eq!(timeout(PATIENCE, piped.stop()).await, Ok(Stopped::Gone));
+        assert!(!fake.folder.join("made").exists());
+    }
+}
+
 #[tokio::test]
 async fn who_is_ended_at_once_is_not_asked() {
     if !has_sandbox() {

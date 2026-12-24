@@ -3,9 +3,11 @@
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rustix::process::Signal;
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 
@@ -155,6 +157,26 @@ async fn what_can_not_be_ended_is_named() {
     // That the terminal was closed, it heard from the system.
     assert!(shell.path("closed").exists());
     assert_eq!(running.wait().await, Ended::Code(4));
+}
+
+/// Nobody would wake it if we were killed before we could end it.
+#[tokio::test]
+async fn nothing_of_a_shell_is_ever_frozen() {
+    static SENT: Mutex<Vec<Signal>> = Mutex::new(Vec::new());
+    let shell = Shell::new();
+    let script = "trap '' HUP; echo ready; while :; do sleep 0.01; done";
+    let running = start_sending(shell.launch(script), None, |one, signal| {
+        SENT.lock().expect("a list").push(signal);
+        one.send(signal);
+    });
+    let running = running.expect("should start");
+    read_until(&running, "ready").await;
+
+    drop(running);
+    wait_until(|| shell.all().is_empty()).await;
+
+    let sent = SENT.lock().expect("a list");
+    assert!(sent.contains(&Signal::KILL) && !sent.contains(&Signal::STOP));
 }
 
 /// Such a child is not known by a variable or its parents.
