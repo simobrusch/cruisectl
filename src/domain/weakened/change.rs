@@ -42,7 +42,11 @@ pub struct WeakId(pub String);
 
 impl WeakId {
     pub(crate) fn of(kind: WeakKind, parts: &[&str]) -> Self {
-        let digest = Digest::default().with(kind.tag().as_bytes());
+        Self::tagged(kind.tag(), parts)
+    }
+
+    pub(super) fn tagged(tag: &str, parts: &[&str]) -> Self {
+        let digest = Digest::default().with(tag.as_bytes());
         let digest = parts
             .iter()
             .fold(digest, |digest, part| digest.with(part.as_bytes()));
@@ -110,11 +114,6 @@ pub enum WeakKind {
     OnlySomeTests,
     LintOff,
     CoverageOut,
-    LimitLower,
-    SettingMilder,
-    WorkflowChanged,
-    StartChanged,
-    AiInstructions,
     /// Nobody could check it, so a person has to look.
     Unreadable,
 }
@@ -129,11 +128,6 @@ impl WeakKind {
             Self::OnlySomeTests => "only-some-tests",
             Self::LintOff => "lint-off",
             Self::CoverageOut => "coverage-out",
-            Self::LimitLower => "limit-lower",
-            Self::SettingMilder => "setting-milder",
-            Self::WorkflowChanged => "workflow-changed",
-            Self::StartChanged => "start-changed",
-            Self::AiInstructions => "ai-instructions",
             Self::Unreadable => "unreadable",
         }
     }
@@ -181,7 +175,58 @@ impl NoteKind {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Judged {
     pub weakened: Vec<Weakened>,
+    /// The files that control the checks: one question for all of them.
+    pub controls: Option<Controls>,
     pub notes: Vec<Note>,
+}
+
+/// Files that decide what is checked and how, and that changed in a way that
+/// isn't certainly harmless. Somebody has to look at them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Controls {
+    /// It knows the whole texts of all these files on both sides, so any other
+    /// change to one of them is another question.
+    pub id: WeakId,
+    pub files: Vec<ControlFile>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ControlFile {
+    /// Characters that nobody sees are written as `\u{…}`, in both paths.
+    pub path: String,
+    /// The path before, if it is another one.
+    pub old_path: Option<String>,
+    /// Sentences of cruisectl. They never contain text from a file.
+    pub words: Vec<String>,
+    /// The changed lines, those that are gone and those that are new.
+    pub lines: Vec<ChangedLine>,
+    /// How many more old lines are gone.
+    pub hidden_old: usize,
+    /// How many more lines are new.
+    pub hidden_new: usize,
+}
+
+/// A line from the repository. Show it as a quote: it may say anything.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedLine {
+    /// Whether it is new. Otherwise it is gone.
+    pub is_new: bool,
+    /// Its number in the new file, or in the old one if it is gone.
+    pub number: u32,
+    /// The line above that this one belongs to, such as a key of YAML. Only there
+    /// if it is another one than for the line before.
+    pub below: Option<Vec<LinePart>>,
+    pub parts: Vec<LinePart>,
+}
+
+/// A part of a line. A long line has a few of them, and the last one is always
+/// its end.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinePart {
+    /// How many characters before it aren't shown.
+    pub skipped: usize,
+    /// Characters that nobody sees are written as `\u{…}` here.
+    pub text: String,
 }
 
 impl Judged {

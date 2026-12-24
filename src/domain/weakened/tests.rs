@@ -5,7 +5,9 @@ use super::*;
 
 mod alarms;
 mod along;
+mod controls;
 mod dead;
+mod dependencies;
 mod digest;
 mod doubt;
 mod examples;
@@ -13,10 +15,12 @@ mod exemptions;
 mod filled;
 mod gaps;
 mod go;
+mod harmless;
 mod hostile;
 mod java;
 mod languages;
 mod leaves;
+mod limits;
 mod lost_checks;
 mod markers;
 mod missed;
@@ -31,6 +35,10 @@ mod rust;
 mod script;
 mod texts;
 mod unsure;
+mod ways;
+mod ways_more;
+mod ways_named;
+mod ways_start;
 mod weaker;
 
 pub fn pair(path: &str, was: &str, now: &str) -> FilePair {
@@ -63,6 +71,22 @@ pub fn created(path: &str, now: &str) -> FilePair {
     }
 }
 
+/// What the checks use, if these are the texts of the base branch besides those
+/// of the changed files.
+pub fn used(files: &[FilePair], base: &[(&str, &str)], command: &str) -> UsedByChecks {
+    let mut texts: HashMap<&str, &str> = base.iter().copied().collect();
+    for file in files {
+        if let Some(Text::Whole(text)) = &file.was {
+            texts.insert(file.path_before(), text);
+        }
+    }
+    let mut wanted = WantedTexts::new(texts.keys().map(ToString::to_string).collect(), command);
+    for path in wanted.wanted() {
+        wanted.read(&path, &Text::Whole(texts[path.as_str()].into()));
+    }
+    wanted.done().expect("all texts")
+}
+
 /// The findings of one changed file.
 pub fn found(path: &str, was: &str, now: &str) -> Vec<Weakened> {
     weakened(&[pair(path, was, now)]).weakened
@@ -74,7 +98,9 @@ pub fn kinds(path: &str, was: &str, now: &str) -> Vec<WeakKind> {
 
 /// The kinds of all findings and of all notes.
 pub fn verdict(files: &[FilePair]) -> (Vec<WeakKind>, Vec<NoteKind>) {
-    let Judged { weakened, notes } = weakened(files);
+    let Judged {
+        weakened, notes, ..
+    } = weakened(files);
     let kinds = weakened.iter().map(|weak| weak.kind).collect();
     (kinds, notes.iter().map(|note| note.kind).collect())
 }

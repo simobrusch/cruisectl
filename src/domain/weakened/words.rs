@@ -9,9 +9,10 @@ const MAX_NAME: usize = 80;
 /// How many tests a sentence names.
 const MAX_NAMED: usize = 5;
 
-/// A name in quotes. Those of JavaScript and Go have their own.
+/// A name in quotes. Those of JavaScript and Go have their own. No quote inside of
+/// it can end it.
 pub(super) fn quoted(name: &str) -> String {
-    as_written(without_quotes(name))
+    as_written(&without_quotes(name).replace('"', "'"))
 }
 
 /// Some code in quotes. Its own quotes stay.
@@ -305,10 +306,6 @@ fn kind_of(kind: WeakKind) -> &'static str {
         WeakKind::OnlySomeTests => "tests that run alone",
         WeakKind::LintOff => "lint rules",
         WeakKind::CoverageOut => "the coverage",
-        WeakKind::LimitLower | WeakKind::SettingMilder => "settings",
-        WeakKind::WorkflowChanged => "workflows",
-        WeakKind::StartChanged => "commands that run at the start",
-        WeakKind::AiInstructions => "instructions for AI",
         WeakKind::Unreadable => "code that nobody could check",
     }
 }

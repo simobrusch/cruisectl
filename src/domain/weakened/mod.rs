@@ -10,6 +10,13 @@
 //! takes time and memory in line with their size, uses no recursion, and says
 //! [`WeakKind::Unreadable`] when it can't follow.
 //!
+//! # Files that control the checks
+//!
+//! Workflows, settings of the tools, commands and instructions for an AI are
+//! treated the other way round: any change to them is part of one question,
+//! [`Judged::controls`], unless it is on the closed list of `harmless.rs`. That
+//! includes files that are new, gone, somewhere else or not readable.
+//!
 //! # What this doesn't see
 //!
 //! No finding is no proof. A review has to read every change of a test, above
@@ -55,6 +62,17 @@
 //!   named. If its `mod` is gone and the file did not change, that is a note.
 //! - What `@generated` hides in a file that had it before: findings in it are
 //!   notes. A caller that knows `.gitattributes` can say more.
+//! - A script that only another script starts, or that only settings of more than
+//!   1 MB name. What counts is named by a file that controls the checks itself, so a
+//!   review has to look at every changed script.
+//! - Other files that the checks use: named in settings or instructions without a
+//!   `./`, `../`, `/` or `@` in front, by a pattern such as `src/*.ts`, by a
+//!   program that puts the name together, or in a folder that a tool reads by
+//!   itself.
+//! - `.gitignore`, though some tools skip what is in it, and templates of GitHub.
+//! - A dependency that behaves differently: a new one, or a newer version that
+//!   checks less. One that is gone or older asks.
+//! - Program code that switches off checks when it runs, `setup.py` for example.
 
 mod aliases;
 mod along;
@@ -67,10 +85,15 @@ mod change;
 mod checks;
 mod choices;
 mod code;
+mod code_lines;
 mod collector;
+mod commands;
 mod comments;
+mod controls;
 mod count;
+mod dependencies;
 mod differ;
+mod difference;
 mod digest;
 mod doc_tests;
 mod doubt;
@@ -85,6 +108,7 @@ mod go_scopes;
 mod go_steps;
 mod go_tables;
 mod groups;
+mod harmless;
 mod helpers;
 mod hidden;
 mod java;
@@ -95,12 +119,15 @@ mod lex;
 mod marks;
 mod modules;
 mod moved;
+mod named;
 mod names;
+mod numbers;
 mod other_tests;
 mod prints;
 mod python;
 mod python_lines;
 mod python_skip;
+mod question;
 mod ranges;
 mod reading;
 mod renamed;
@@ -113,8 +140,10 @@ mod sides;
 mod snapshots;
 mod statements;
 mod strength;
+mod tree;
 mod truth;
 mod unreached;
+mod used;
 mod whole;
 mod words;
 mod work;
@@ -124,7 +153,11 @@ mod tests;
 
 use std::collections::HashMap;
 
-pub use change::{FilePair, Judged, Note, NoteKind, Text, WeakId, WeakKind, Weakened};
+pub use change::{
+    ChangedLine, ControlFile, Controls, FilePair, Judged, LinePart, Note, NoteKind, Text, WeakId,
+    WeakKind, Weakened,
+};
+pub use used::{NotRead, UsedByChecks, WantedTexts};
 
 use code::Code;
 use generated::is_generated;
@@ -145,7 +178,19 @@ pub(crate) trait Rules {
 
 /// Judges all changed files of a branch. The findings are in the order of the
 /// files, and in each file in the order of the lines.
-pub fn weakened(files: &[FilePair]) -> Judged {
+///
+/// `used` is what the checks of the base branch use.
+///
+/// Many megabytes take many seconds, so call it where nothing else waits.
+pub fn weakened_from(files: &[FilePair], used: &UsedByChecks) -> Judged {
+    Judged {
+        controls: question::ask(files, used),
+        ..weakened(files)
+    }
+}
+
+/// Only the tests and the exceptions in the code.
+fn weakened(files: &[FilePair]) -> Judged {
     let code = Code::new(files);
     let rules: [&dyn Rules; 3] = [&code, &Snapshots, &OtherTests];
     files
@@ -174,6 +219,7 @@ fn judge(rules: &[&dyn Rules], file: &FilePair, all: &[FilePair]) -> Judged {
     Judged {
         weakened,
         notes: few_notes(notes),
+        ..Judged::default()
     }
 }
 
