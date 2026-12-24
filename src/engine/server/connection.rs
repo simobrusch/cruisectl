@@ -196,7 +196,11 @@ impl Server {
                     })
                     .await;
                 }
-                Some(ToEngine::Settle(id)) => self.engine.settle(&id),
+                Some(ToEngine::Settle { id, at, is_there }) => {
+                    let engine = self.engine.clone();
+                    self.begin(async move { engine.settle(&id, at, is_there).await })
+                        .await;
+                }
                 Some(ToEngine::Draft { ask, request }) => {
                     let place = outcomes.clone().try_reserve_owned();
                     let place = place.map_err(|_| ConnectionError::TooSlow)?;

@@ -74,10 +74,17 @@ impl Engine {
 
     /// Reads or changes a text for GitHub that is only on this computer.
     pub async fn draft(&self, request: DraftRequest) -> Notes {
-        if let DraftRequest::DropText(id) = request {
-            self.drop_text(Some(id)).await;
-            return Ok(None);
-        }
+        let request = match request {
+            DraftRequest::KeepText { text, me, deed } => {
+                self.keep_for_later(&text, me, *deed).await;
+                return Ok(None);
+            }
+            DraftRequest::DropText(text) => {
+                self.throw_away(&text).await;
+                return Ok(None);
+            }
+            request => request,
+        };
         let (pr, disk) = {
             let mut state = self.lock();
             if state.stop.is_on {
@@ -94,7 +101,7 @@ impl Engine {
                     state.change_review(&pr, None);
                     pr
                 }
-                DraftRequest::DropText(_) => return Ok(None),
+                DraftRequest::KeepText { .. } | DraftRequest::DropText(_) => return Ok(None),
             };
             self.save(&state.store);
             (pr, state.store.clone())

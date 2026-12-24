@@ -3,6 +3,7 @@
 //! nobody has to type a text twice.
 
 mod form;
+mod questions;
 mod texts;
 
 use crossterm::event::{KeyCode, KeyEvent};
@@ -17,7 +18,7 @@ use super::questions::Question;
 use super::shown::Shown;
 use super::typed::{TypedWord, Word};
 use super::{App, Effect, Engine, Note};
-use crate::domain::{Consent, Content, Errand, ItemRef, MadeItem};
+use crate::domain::{Consent, Content, Doubt, Errand, ItemRef, MadeItem};
 use crate::protocol::{ActionOutcome, ToEngine};
 use crate::ui::Cmd;
 use crate::ui::editor::Edited;
@@ -184,7 +185,7 @@ impl App {
     }
 
     fn send_new(&mut self, me: Option<String>, errand: Errand) -> Vec<Effect> {
-        let text = errand.deed.has_text().then(Uuid::new_v4);
+        let text = errand.deed.has_text().then(|| Uuid::new_v4().into());
         let errand = Errand {
             text: errand.text.or(text),
             ..errand
@@ -222,6 +223,13 @@ impl App {
         })]
     }
 
+    /// The user has looked for it on GitHub.
+    pub(super) fn settle_doubt(&mut self, doubt: Doubt, is_there: bool) -> Vec<Effect> {
+        self.dialogs.pop_front();
+        let Doubt { id, at, .. } = doubt;
+        vec![Effect::Send(ToEngine::Settle { id, at, is_there })]
+    }
+
     pub(super) fn on_deed_outcome(&mut self, id: u64, outcome: ActionOutcome) {
         let Some(index) = self.deeds.iter().position(|asked| asked.id == id) else {
             return;
@@ -242,9 +250,11 @@ impl App {
                 self.drop_form(id);
                 self.tell_made(&text, item, is_whole);
             }
-            ActionOutcome::Taken(text) => {
-                self.keep_taken(&asked);
+            ActionOutcome::Taken { text, since } => {
+                self.keep_taken(&asked, since);
                 self.messages.inform(&text);
+                // It can have ended before we heard of this.
+                self.follow_deeds();
             }
             ActionOutcome::NeedsConfirmation(text) => {
                 self.ask_first(id, Question::deed(&text, asked).into());

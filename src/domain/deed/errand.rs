@@ -16,9 +16,31 @@ pub struct Errand {
     pub deed: Deed,
     /// Only sent if `deed` was surely made.
     pub then: Option<Deed>,
-    /// Under which ID the engine keeps the user's text until it's sent, see
-    /// [`KeptText`].
-    pub text: Option<Uuid>,
+    /// How the engine names the user's text until it's sent, see [`KeptText`].
+    pub text: Option<TextRef>,
+}
+
+/// Names a text that the engine keeps for a form. Whoever changes a text gives it a
+/// new ID, because another window can have the old one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextRef {
+    pub id: Uuid,
+    /// The older versions, for which this one stands now.
+    pub instead: Vec<Uuid>,
+}
+
+impl TextRef {
+    /// Whether this is one of its versions.
+    pub fn names(&self, id: Uuid) -> bool {
+        self.id == id || self.instead.contains(&id)
+    }
+}
+
+impl From<Uuid> for TextRef {
+    fn from(id: Uuid) -> Self {
+        let instead = Vec::new();
+        Self { id, instead }
+    }
 }
 
 impl From<Deed> for Errand {
@@ -93,15 +115,28 @@ pub struct Doubt {
     pub at: Timestamp,
     pub what: String,
     pub target: String,
+    /// Since when this is what is known. It grows with every change, so it tells an
+    /// older state from a newer one.
+    pub since: Timestamp,
     /// GitHub has it but isn't done. Otherwise nobody knows whether it was made.
     pub is_taken: bool,
+}
+
+/// How a deed ended that nobody has to wait for any more.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ended {
+    pub id: DeedId,
+    /// Since when that is known.
+    pub since: Timestamp,
+    /// Otherwise it surely wasn't made.
+    pub is_made: bool,
 }
 
 /// A deed with a text that was not sent, or nobody knows. The form where it was
 /// written offers it again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeptText {
-    /// The same as long as the user goes on with the same text.
+    /// Another text has another one, see [`TextRef`].
     pub id: Uuid,
     /// The GitHub login that it was for.
     pub me: Option<String>,

@@ -7,13 +7,14 @@ use uuid::Uuid;
 mod account;
 mod doubts;
 mod drafts;
+mod ended;
 mod made;
 mod quit;
 mod texts;
 
 use super::*;
 use crate::domain::fixtures::{alex, lena, snapshot};
-use crate::domain::{Errand, Person, Snapshot, Subject, Talk};
+use crate::domain::{Errand, Person, Snapshot, Subject, Talk, TextRef};
 use crate::protocol::ToUi;
 use crate::ui::forms::probe::{Probe, comment, pr};
 use crate::ui::keymap::KeyMap;
@@ -41,9 +42,9 @@ fn sends(id: u64, text: &str, consent: Consent) -> Vec<Effect> {
     })]
 }
 
-fn text_of(effects: &[Effect]) -> Option<Uuid> {
+fn text_of(effects: &[Effect]) -> Option<TextRef> {
     effects.iter().find_map(|effect| match effect {
-        Effect::Send(ToEngine::Do { errand, .. }) => errand.text,
+        Effect::Send(ToEngine::Do { errand, .. }) => errand.text.clone(),
         _ => None,
     })
 }

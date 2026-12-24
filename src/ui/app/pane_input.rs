@@ -130,7 +130,8 @@ impl App {
             | Answer::Story(_)
             | Answer::Quit
             | Answer::OtherLogin(_)
-            | Answer::DropText(_) => Vec::new(),
+            | Answer::DropText
+            | Answer::Seen(_) => Vec::new(),
         }
     }
 

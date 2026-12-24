@@ -132,8 +132,13 @@ async fn what_github_only_took_is_not_called_done() {
     w.hands.answer(Ok(Made::Pending(None)));
     let first = w.agree(1, &merge(&w.pr())).await;
     let taken = "GitHub took this, but it isn't done yet. Look at it again in a moment.";
-    assert_eq!(first, ActionOutcome::Taken(taken.into()));
-    assert_eq!(w.last_line().result, taken);
+    let line = w.last_line();
+    let ActionOutcome::Taken { text: said, since } = first else {
+        panic!("{first:?}");
+    };
+    assert_eq!(said, taken);
+    assert_eq!(w.t.now().doubts[0].since, since);
+    assert_eq!(line.result, taken);
 
     let w = World::new().await;
     w.hands.answer(Ok(Made::Pending(None)));

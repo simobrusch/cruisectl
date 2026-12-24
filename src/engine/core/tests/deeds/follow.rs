@@ -3,7 +3,7 @@
 use super::*;
 use crate::domain::MadeItem;
 
-fn delete_branch(pr: &Pr) -> Deed {
+pub(super) fn delete_branch(pr: &Pr) -> Deed {
     Deed::DeleteBranch {
         pr: pr.id.clone(),
         branch: pr.branch.clone(),
@@ -12,7 +12,7 @@ fn delete_branch(pr: &Pr) -> Deed {
 }
 
 /// A merge, and the end of its branch.
-fn merge_and_delete(pr: &Pr) -> Errand {
+pub(super) fn merge_and_delete(pr: &Pr) -> Errand {
     Errand {
         deed: merge(pr),
         then: Some(delete_branch(pr)),
@@ -20,7 +20,7 @@ fn merge_and_delete(pr: &Pr) -> Errand {
     }
 }
 
-fn merged() -> Made {
+pub(super) fn merged() -> Made {
     Made::Merged(Sha("c".repeat(40)))
 }
 
@@ -97,7 +97,7 @@ async fn nothing_follows_unless_the_first_is_surely_made() {
 
         let outcome = w.agree_to(1, &errand).await;
 
-        let (ActionOutcome::Made { text, .. } | ActionOutcome::Taken(text)) = outcome else {
+        let (ActionOutcome::Made { text, .. } | ActionOutcome::Taken { text, .. }) = outcome else {
             panic!("{outcome:?}");
         };
         assert!(text.contains("wasn't sent"), "{made:?}: {text}");
@@ -167,7 +167,10 @@ async fn a_merge_is_looked_for_for_two_minutes() {
 
     let outcome = w.agree(1, &merge(&w.pr())).await;
 
-    assert!(matches!(outcome, ActionOutcome::Taken(_)), "{outcome:?}");
+    assert!(
+        matches!(outcome, ActionOutcome::Taken { .. }),
+        "{outcome:?}"
+    );
     let looks = w.hands.looks.lock().expect("lock").clone();
     let after: Vec<u64> = looks.iter().map(|at| (*at - start).as_secs()).collect();
     // After that, each fetch looks once.
@@ -214,7 +217,10 @@ async fn what_is_still_pending_is_not_sent_again() {
 
     let outcome = w.say(2, &deed, &Consent::None).await;
 
-    assert!(matches!(outcome, ActionOutcome::Taken(_)), "{outcome:?}");
+    assert!(
+        matches!(outcome, ActionOutcome::Taken { .. }),
+        "{outcome:?}"
+    );
     assert_eq!(w.hands.deeds().len(), 1);
 }
 

@@ -1,10 +1,10 @@
 //! Texts that aren't on GitHub yet are offered where they were written.
 
 use super::*;
-use crate::domain::{DeedId, Doubt, KeptText};
+use crate::domain::{Deed, KeptText};
 use crate::protocol::DraftRequest;
 
-fn kept(id: u128, text: &str) -> KeptText {
+pub(super) fn kept(id: u128, text: &str) -> KeptText {
     KeptText {
         id: Uuid::from_u128(id),
         me: Some(alex().id),
@@ -24,7 +24,7 @@ fn with(texts: Vec<KeptText>) -> Ui {
     ui
 }
 
-fn open(ui: &mut Ui) {
+pub(super) fn open(ui: &mut Ui) {
     ui.app
         .show_form(Box::new(Probe::default()), Some(alex().id));
     ui.text();
@@ -33,8 +33,24 @@ fn open(ui: &mut Ui) {
 fn drops(id: u128) -> Effect {
     Effect::Send(ToEngine::Draft {
         ask: 1,
-        request: DraftRequest::DropText(Uuid::from_u128(id)),
+        request: DraftRequest::DropText(Uuid::from_u128(id).into()),
     })
+}
+
+/// The text that the engine is told to keep.
+fn keeps(effects: &[Effect]) -> Option<(TextRef, Deed)> {
+    match effects {
+        [
+            Effect::Send(ToEngine::Draft {
+                request: DraftRequest::KeepText { text, me, deed },
+                ..
+            }),
+        ] => {
+            assert_eq!(*me, Some(alex().id));
+            Some((text.clone(), (**deed).clone()))
+        }
+        _ => None,
+    }
 }
 
 #[test]
@@ -47,19 +63,29 @@ fn a_kept_text_is_offered_where_it_was_written() {
 
     // It stays the same text, so that no second one is kept.
     let sent = ui.press_with_text(KeyCode::Enter.into());
-    assert_eq!(text_of(&sent), Some(Uuid::from_u128(7)));
+    assert_eq!(text_of(&sent), Some(Uuid::from_u128(7).into()));
 }
 
+/// Another window can have the old one.
 #[test]
-fn a_new_text_keeps_its_name_from_try_to_try() {
+fn a_changed_text_gets_another_name_and_the_same_one_keeps_it() {
     let mut ui = Ui::new();
     ui.types("Thanks");
-    let first = text_of(&ui.press_with_text(KeyCode::Enter.into()));
-    assert!(first.is_some());
-    ui.answer(ActionOutcome::Failed("Nothing was changed.".into()));
+    let mut tries = || {
+        let sent = text_of(&ui.press_with_text(KeyCode::Enter.into()));
+        let id = ui.app.last_id;
+        let outcome = ActionOutcome::Failed("Nothing was changed.".into());
+        ui.gets(ToUi::Outcome { id, outcome });
+        ui.text();
+        sent.expect("a text")
+    };
+    let first = tries();
+    assert_eq!(tries(), first);
+    assert!(first.instead.is_empty());
     ui.types("!");
-    let second = text_of(&ui.press_with_text(KeyCode::Enter.into()));
-    assert_eq!(second, first);
+    let second = text_of(&ui.press_with_text(KeyCode::Enter.into())).expect("a text");
+    assert_ne!(second.id, first.id);
+    assert_eq!(second.instead, [first.id]);
 }
 
 #[test]
@@ -68,6 +94,7 @@ fn a_kept_text_goes_only_after_a_yes() {
     open(&mut ui);
     assert_eq!(ui.key(KeyCode::Esc), []);
     ui.shows("Throw your text away?");
+    // The engine has it as it is.
     assert_eq!(ui.key(KeyCode::Char('n')), []);
     assert!(!ui.text().contains("text=<"));
 
@@ -78,40 +105,104 @@ fn a_kept_text_goes_only_after_a_yes() {
     assert!(!ui.text().contains("text=<"));
 }
 
-/// GitHub has it, but can still refuse it.
 #[test]
-fn a_text_that_github_only_took_comes_back_if_it_was_not_done() {
-    let doubt = Doubt {
-        id: DeedId::of(Some(&alex().id), &comment("Thanks")),
-        at: Timestamp::UNIX_EPOCH,
-        what: "GitHub: comment".into(),
-        target: "shop/pay#87".into(),
-        is_taken: true,
-    };
-    for is_done in [false, true] {
-        let mut ui = Ui::sent("Thanks");
-        ui.answer(question());
-        let sent = ui.press_with_text(KeyCode::Char('y').into());
-        let id = text_of(&sent).expect("a text");
-        ui.answer(ActionOutcome::Taken("GitHub took this.".into()));
-        assert!(!ui.text().contains("text=<"));
-        ui.shows("GitHub took this.");
-        let mut shows = |doubts: Vec<Doubt>, texts: Vec<KeptText>| {
-            let snapshot = Snapshot {
-                doubts,
-                texts,
-                ..data(alex())
-            };
-            ui.gets(ToUi::Snapshot(Box::new(snapshot)));
-            ui.text().contains("text=<Thanks>")
-        };
-        assert!(!shows(vec![doubt.clone()], Vec::new()));
-        let text = KeptText {
-            id,
-            ..kept(1, "Thanks")
-        };
-        let texts = if is_done { Vec::new() } else { vec![text] };
+fn a_no_keeps_the_text_as_it_is_now() {
+    for by_key in [true, false] {
+        let mut ui = with(vec![kept(7, "Hello")]);
+        open(&mut ui);
+        ui.types("!");
+        ui.key(KeyCode::Esc);
+        ui.shows("Throw your text away?");
 
-        assert_eq!(shows(Vec::new(), texts), !is_done);
+        let effects = if by_key {
+            ui.key(KeyCode::Char('n'))
+        } else {
+            ui.click("No")
+        };
+
+        let (text, deed) = keeps(&effects).expect("a text");
+        assert_eq!(deed, comment("Hello!"));
+        assert_ne!(text.id, Uuid::from_u128(7));
+        assert_eq!(text.instead, [Uuid::from_u128(7)]);
+        assert!(!ui.text().contains("text=<"));
     }
+}
+
+#[test]
+fn a_text_that_was_never_sent_goes_only_after_a_yes_too() {
+    let mut ui = Ui::new();
+    ui.types("Hi");
+    assert_eq!(ui.key(KeyCode::Esc), []);
+    ui.shows("Throw your text away?");
+    let kept = keeps(&ui.key(KeyCode::Esc)).expect("a text");
+    assert_eq!(kept.1, comment("Hi"));
+
+    let mut ui = Ui::new();
+    ui.types("Hi");
+    ui.key(KeyCode::Esc);
+    ui.key(KeyCode::Char('y'));
+    assert!(!ui.text().contains("text=<"));
+
+    for blank in ["", "  "] {
+        let mut ui = Ui::new();
+        ui.types(blank);
+        assert_eq!(ui.key(KeyCode::Esc), []);
+        assert!(!ui.text().contains("Throw your text away?"));
+        assert!(!ui.text().contains("text=<"));
+    }
+}
+
+/// It would be nowhere.
+#[test]
+fn without_an_engine_a_no_leaves_the_form_open() {
+    let mut ui = Ui::new();
+    ui.types("Hi");
+    ui.app.on_disconnect();
+    ui.key(KeyCode::Esc);
+    ui.shows("Throw your text away?");
+
+    assert_eq!(ui.key(KeyCode::Char('n')), []);
+
+    ui.shows("text=<Hi>");
+}
+
+/// Two forms with one text would become two comments.
+#[test]
+fn a_text_that_is_put_aside_is_not_offered_to_another_form() {
+    let mut ui = Ui::sent("Thanks");
+    ui.answer(question());
+    let sent = ui.press_with_text(KeyCode::Char('y').into());
+    let id = text_of(&sent).expect("a text").id;
+    ui.key(KeyCode::Esc);
+    let text = KeptText {
+        id,
+        ..kept(1, "Thanks")
+    };
+    let snapshot = Snapshot {
+        texts: vec![text],
+        ..data(alex())
+    };
+    ui.gets(ToUi::Snapshot(Box::new(snapshot)));
+
+    open(&mut ui);
+
+    ui.shows("text=<>");
+}
+
+/// What is missing in it can still be there.
+#[test]
+fn a_cut_snapshot_says_nothing_about_the_texts() {
+    let mut ui = Ui::empty();
+    let cut = Snapshot {
+        is_cut: true,
+        ..data(alex())
+    };
+    ui.gets(ToUi::Snapshot(Box::new(cut)));
+    let whole = Snapshot {
+        texts: vec![kept(7, "Hello")],
+        ..data(alex())
+    };
+    ui.gets(ToUi::Snapshot(Box::new(whole)));
+
+    ui.shows("One of your texts may not be on GitHub.");
 }

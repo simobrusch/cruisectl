@@ -7,15 +7,15 @@
 //! already.
 
 mod after;
+mod earlier;
 mod follow;
 mod known;
 mod local;
 mod objections;
 mod queue;
 mod texts;
+mod warning;
 mod words;
-
-use std::time::Duration;
 
 use jiff::Timestamp;
 use tokio::time::timeout;
@@ -27,10 +27,9 @@ use self::objections::{objection, objection_to_next};
 pub use self::queue::Deeds;
 use self::queue::{First, Question, item};
 pub use self::texts::Texts;
+use self::warning::with_past;
 pub use self::words::is_on_github;
-use self::words::{
-    End, ON_ITS_WAY, label, message, not_sent, refused, result, unchanged, with_past,
-};
+use self::words::{End, ON_ITS_WAY, label, message, not_sent, refused, result, unchanged};
 use super::Engine;
 use super::action_log::NOTE_LIMIT;
 use super::failure::Failure;
@@ -50,9 +49,6 @@ const UNKNOWN_LOGIN: &str = "cruisectl doesn't know yet who is logged in to GitH
 const NOT_LOGGED: &str = "The action log couldn't be saved, so this wasn't sent to GitHub.";
 const NOT_KNOWN: &str = "This couldn't be saved on your computer, so it wasn't sent to GitHub. \
     Check the disk space, then try again.";
-
-/// How long a deed waits for the time of GitHub. It goes out without that too.
-const TIME_LIMIT: Duration = Duration::from_secs(10);
 
 /// A deed, and whose it is.
 #[derive(Clone)]
@@ -173,23 +169,6 @@ impl Engine {
         Ok(Turn::Goes(number))
     }
 
-    /// Asks GitHub before the user. If that settles it, nobody has to decide.
-    async fn ask_github_first(&self, saved: &SavedDeed, order: &Order) -> ActionOutcome {
-        let deed = &order.errand.deed;
-        let end = self.look_for_known(saved, deed).await;
-        if let Some(End::Made(made)) = &end {
-            let next = order
-                .next()
-                .map(|next| not_sent(&label(&next.errand.deed), ""));
-            return outcome_of(deed, made, next.as_deref());
-        }
-        let mut state = self.lock();
-        match self.question_now(&mut state, order) {
-            Ok(question) => state.ask_about(order, question),
-            Err(outcome) => outcome,
-        }
-    }
-
     /// Whether the user still has the login that they saw, and GitHub can be asked.
     fn may_act(&self, state: &State, order: &Order) -> Result<(), ActionOutcome> {
         let past = state.known.past(&order.id(), Timestamp::now());
@@ -222,11 +201,17 @@ impl Engine {
         }
         let ask = question_about(&order.errand, &snapshot);
         let ask = ask.ok_or_else(|| ActionOutcome::Failed(unchanged(REPORT)))?;
-        Ok(Question { ask, past })
+        let me = order.me.as_deref();
+        let doubtful_login = state.known.doubtful_login(me, deed);
+        Ok(Question {
+            ask,
+            past,
+            doubtful_login,
+        })
     }
 
     async fn carry_out(&self, number: u64, order: &Order) -> ActionOutcome {
-        self.keep_text(order).await;
+        let text = self.keep_text(order).await;
         if !self.has_its_turn(number).await {
             return ActionOutcome::Failed(unchanged(STOPPING));
         }
@@ -250,16 +235,10 @@ impl Engine {
             }
             _ => self.finish_deed(number, order, &end),
         };
-        if matches!(&end, End::Made(made) if !matches!(made, Made::Pending(_))) {
-            self.drop_text(order.errand.text).await;
+        if end.made().is_some_and(is_over) {
+            self.drop_text(text).await;
         }
         outcome
-    }
-
-    async fn time_of_github(&self) -> Option<Timestamp> {
-        let hands = self.ports().hands.clone();
-        let asked = timeout(TIME_LIMIT, async move { hands.now().await });
-        asked.await.ok().flatten()
     }
 
     /// Returns whether the deed may still go out once all before it at the same
@@ -318,16 +297,17 @@ impl Engine {
         if let Err(why) = self.until_written(number).await {
             return Some(End::Not(PortError::NotSent(why)));
         }
-        let sent = {
+        let (sent, is_again) = {
             let mut state = self.lock();
             if state.stop.is_on || state.deeds.is_next(number).is_none() {
                 return None;
             }
             state.deeds.send_off(number);
             let saved = state.known.get(&order.id());
-            saved.map(SavedDeed::sent).unwrap_or_default()
+            let sent = saved.map(SavedDeed::sent).unwrap_or_default();
+            (sent, state.deeds.has_old_doubt(number))
         };
-        Some(self.make(order, sent).await)
+        Some(self.make(order, sent, is_again).await)
     }
 
     async fn until_written(&self, number: u64) -> Result<(), String> {
@@ -352,9 +332,7 @@ impl Engine {
         if let Some(before) = state.deeds.take_before(number) {
             state.end_deed(&order.id(), before, end);
         }
-        if let End::Made(made) = end
-            && is_sure(made)
-        {
+        if end.made().is_some_and(is_sure) {
             state.review_was_sent(deed);
         }
     }
@@ -373,8 +351,14 @@ impl Engine {
                 let next = order
                     .next()
                     .map(|next| not_sent(&label(&next.errand.deed), ""));
-                outcome_of(deed, made, next.as_deref())
+                let since = state.known.since(&order.id());
+                outcome_of(deed, made, next.as_deref(), since)
             }
+            End::OneOf(made) => ActionOutcome::Made {
+                text: words::one_of(&label(deed)),
+                item: words::item(deed, made),
+                is_whole: false,
+            },
             End::Not(why) => ActionOutcome::Failed(refused(&why.to_string(), past)),
             End::Absent(why) => ActionOutcome::Failed(unchanged(why)),
             End::Unclear => match self.question_now(&mut state, order) {
@@ -397,11 +381,11 @@ impl Engine {
         let engine = self.clone();
         tokio::spawn(async move { engine.read_after(over).await });
     }
+}
 
-    /// The user has looked at it and wants to hear no more of it.
-    pub fn settle(&self, id: &DeedId) {
-        self.change(|state| state.settle_deed(id));
-    }
+/// Whether GitHub has answered for good.
+fn is_over(made: &Made) -> bool {
+    !matches!(made, Made::Pending(_))
 }
 
 /// Whether GitHub is done with it.
@@ -409,12 +393,12 @@ fn is_sure(made: &Made) -> bool {
     !matches!(made, Made::Pending(_) | Made::Queued)
 }
 
-/// `left` says what should follow but wasn't sent.
-fn outcome_of(deed: &Deed, made: &Made, left: Option<&str>) -> ActionOutcome {
+/// `left` says what should follow but wasn't sent, and `since` how long this is known.
+fn outcome_of(deed: &Deed, made: &Made, left: Option<&str>, since: Timestamp) -> ActionOutcome {
     let text = message(made, &label(deed));
     let text = left.map_or(text.clone(), |left| format!("{text} {left}"));
     if let Made::Pending(_) = made {
-        return ActionOutcome::Taken(text);
+        return ActionOutcome::Taken { text, since };
     }
     ActionOutcome::Made {
         text,
@@ -435,8 +419,7 @@ impl State {
     }
 
     fn ask_about(&mut self, order: &Order, question: Question) -> ActionOutcome {
-        let shown = question.ask.clone();
-        let shown = with_past(shown, &order.errand.deed, question.past, Timestamp::now());
+        let shown = with_past(&question, &order.errand.deed, Timestamp::now());
         self.deeds.asks(order, question);
         match shown {
             Ask::Yes(question) => ActionOutcome::NeedsConfirmation(question),

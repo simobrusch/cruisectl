@@ -50,7 +50,8 @@ pub fn last_look(deed: &Deed) -> Duration {
 
 impl Engine {
     /// The only place that lets GitHub change anything.
-    pub(super) async fn make(&self, order: &Order, sent: Sent) -> End {
+    /// `is_again` is whether an older try may have worked too.
+    pub(super) async fn make(&self, order: &Order, sent: Sent, is_again: bool) -> End {
         let login = *self.github_logins().borrow();
         let (hands, wanted) = (self.ports().hands.clone(), order.clone());
         let making = async move {
@@ -62,7 +63,10 @@ impl Engine {
             Ok(made) => End::Made(made),
             // Only these leave open what happened.
             Err(PortError::NoAnswer(_) | PortError::Other(_)) => {
-                self.find_out(order, sent, false).await
+                match self.find_out(order, sent, false).await {
+                    End::Made(made) if is_again => End::OneOf(made),
+                    end => end,
+                }
             }
             Err(why) => {
                 if why.closes_service() {
@@ -87,7 +91,7 @@ impl Engine {
             end = self.look_once(me, deed, &sent, is_shown, is_taken).await;
             match &end {
                 End::Made(Made::Pending(id)) => sent.id = id.clone().or(sent.id),
-                End::Made(_) | End::Absent(_) => return end,
+                End::Made(_) | End::OneOf(_) | End::Absent(_) => return end,
                 End::Not(_) | End::Unclear => {}
             }
         }
@@ -118,13 +122,13 @@ impl Engine {
         // Without the time of GitHub, the deed may be one of those from before.
         let is_certain = sent.since.is_some() || !deed.is_sought_by_time();
         match fetch(LOOK_LIMIT, "GitHub", looking).await {
-            Ok(Found::Made(made)) => End::Made(made),
+            Ok(Found::Made(made)) if is_certain => End::Made(made),
             Ok(Found::NotMade(Some(why))) if is_certain => End::Absent(why),
             Ok(Found::NotMade(None)) if is_certain && is_shown => {
                 let why = if is_taken { NOT_DONE } else { NOT_ARRIVED };
                 End::Absent(why.into())
             }
-            Ok(Found::NotMade(_) | Found::Unclear) | Err(_) => End::Unclear,
+            Ok(_) | Err(_) => End::Unclear,
         }
     }
 
@@ -182,11 +186,9 @@ impl Engine {
 
 /// What a deed has made that wasn't there before.
 pub(super) fn item_of(deed: &Deed, end: &End) -> Option<GitHubItem> {
-    match (deed, end) {
-        (_, End::Made(Made::Opened(pr))) => Some(GitHubItem::Pr(pr.clone())),
-        (Deed::Start { repo, .. }, End::Made(Made::Started(Some(run)))) => {
-            Some(run_item(repo, *run))
-        }
+    match (deed, end.made()?) {
+        (_, Made::Opened(pr)) => Some(GitHubItem::Pr(pr.clone())),
+        (Deed::Start { repo, .. }, Made::Started(Some(run))) => Some(run_item(repo, *run)),
         _ => None,
     }
 }

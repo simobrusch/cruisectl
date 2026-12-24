@@ -1,9 +1,7 @@
 //! How deeds read in the log and in messages.
 
-use jiff::{SignedDuration, Timestamp};
-
 use super::known::Past;
-use crate::domain::{Ask, Deed, Made, MadeItem, PrId, RerunWhat, ReviewKind, Sha};
+use crate::domain::{Deed, Made, MadeItem, PrId, RerunWhat, ReviewKind, Sha};
 use crate::engine::text::{Label, one_line};
 use crate::ports::{LoginProblem, PortError};
 
@@ -26,12 +24,24 @@ const SSO: &str = "The organization wants you to log in through it first.";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum End {
     Made(Made),
+    /// This one or an older one was found, and nobody can tell which.
+    OneOf(Made),
     /// This try surely changed nothing. An earlier one still can have.
     Not(PortError),
     /// Whoever looked for it on GitHub knows that it isn't there, for this reason.
     Absent(String),
     /// Nobody could find out.
     Unclear,
+}
+
+impl End {
+    /// What is there now, whichever try it is from.
+    pub fn made(&self) -> Option<&Made> {
+        match self {
+            Self::Made(made) | Self::OneOf(made) => Some(made),
+            Self::Not(_) | Self::Absent(_) | Self::Unclear => None,
+        }
+    }
 }
 
 pub fn is_on_github(what: &str) -> bool {
@@ -59,6 +69,7 @@ pub fn result(end: &End, label: &Label) -> String {
             "ok".into()
         }
         End::Made(made) => one_line(&message(made, label)),
+        End::OneOf(_) => "One of the tries worked.".into(),
         // The text has a link that is as good as a login for a while.
         End::Not(PortError::Login {
             problem: LoginProblem::Sso,
@@ -79,6 +90,16 @@ pub fn message(made: &Made, label: &Label) -> String {
         Made::Queued => format!("GitHub merges {target} when its turn comes."),
         Made::Pending(_) => PENDING.into(),
     }
+}
+
+/// What the user reads if what is there can be from an older try.
+pub fn one_of(label: &Label) -> String {
+    let target = label.target.as_deref().unwrap_or_default();
+    let what = what(label);
+    format!(
+        "One of your tries worked, but nobody knows which one: {what}, {target}. Look at it on \
+         GitHub."
+    )
 }
 
 /// What a deed has made, if it can be opened.
@@ -104,6 +125,7 @@ pub fn item(deed: &Deed, made: &Made) -> Option<MadeItem> {
 pub fn what_followed(end: &End, label: &Label) -> String {
     match end {
         End::Made(made) => message(made, label),
+        End::OneOf(_) => one_of(label),
         End::Not(PortError::Login {
             problem: LoginProblem::Sso,
             ..
@@ -127,55 +149,8 @@ pub fn not_sent(label: &Label, why: &str) -> String {
     text.trim_end().into()
 }
 
-fn what(label: &Label) -> &str {
+pub fn what(label: &Label) -> &str {
     label.what.trim_start_matches(ON_GITHUB)
-}
-
-/// The question with what is known of the same deed from before.
-pub fn with_past(ask: Ask, deed: &Deed, past: Past, now: Timestamp) -> Ask {
-    let label = label(deed);
-    let target = label.target.as_deref().unwrap_or_default();
-    let warning = match past {
-        Past::None => return ask,
-        Past::Unclear => format!(
-            "Nobody knows whether this worked the last time: {}, {target}. Look at it on GitHub \
-             first. If you send it again, it may happen twice.",
-            what(&label)
-        ),
-        Past::Taken => format!(
-            "GitHub has this already and may still do it: {}, {target}. Look at it on GitHub \
-             first. If you send it again, it may happen twice.",
-            what(&label)
-        ),
-        Past::JustMade(at) => {
-            let (done, again) = same(deed);
-            let ago = ago(now.duration_since(at));
-            format!("The same {done} {ago}. {again} again?")
-        }
-    };
-    ask.map(|question| format!("{warning}\n{question}"))
-}
-
-/// How it reads that the same was done, and that it would be done again.
-fn same(deed: &Deed) -> (&'static str, &'static str) {
-    match deed {
-        Deed::Comment { .. } => ("comment was posted", "Post it"),
-        Deed::Reply { .. } => ("answer was posted", "Post it"),
-        Deed::Review { .. } => ("review was sent", "Send it"),
-        Deed::Start { .. } => ("workflow was started", "Start it"),
-        Deed::Deploy { .. } => ("decision was sent", "Send it"),
-        _ => ("change was made", "Make it"),
-    }
-}
-
-fn ago(passed: SignedDuration) -> String {
-    let (seconds, minutes) = (passed.as_secs(), passed.as_mins());
-    match (minutes, seconds) {
-        (..=0, ..=1) => "a moment ago".into(),
-        (..=0, _) => format!("{seconds} seconds ago"),
-        (1, _) => "a minute ago".into(),
-        _ => format!("{minutes} minutes ago"),
-    }
 }
 
 /// Never has a text that the user wrote.
@@ -381,22 +356,6 @@ mod tests {
         assert_eq!(result(&End::Unclear, &label), UNCLEAR);
         for end in [End::Made(Made::Done), End::Not(PortError::Offline)] {
             assert!(!result(&end, &label).contains("unclear"), "{end:?}");
-        }
-    }
-
-    #[test]
-    fn the_time_since_the_same_deed_reads_as_a_person_would_say_it() {
-        let after = |seconds| ago(SignedDuration::from_secs(seconds));
-        let expected = [
-            (-3, "a moment ago"),
-            (1, "a moment ago"),
-            (10, "10 seconds ago"),
-            (59, "59 seconds ago"),
-            (60, "a minute ago"),
-            (599, "9 minutes ago"),
-        ];
-        for (seconds, text) in expected {
-            assert_eq!(after(seconds), text);
         }
     }
 }

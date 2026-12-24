@@ -1,6 +1,7 @@
 //! The deeds that wait for their turn or are on their way, and what was asked
 //! about others.
 
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::known::{Before, Past};
@@ -73,6 +74,8 @@ enum Stage {
 pub struct Question {
     pub ask: Ask,
     pub past: Past,
+    /// Another login with which the same was sent, and nobody knows what became of it.
+    pub doubtful_login: Option<String>,
 }
 
 /// The first one of two that belong together.
@@ -209,6 +212,14 @@ impl Deeds {
         if let Some(line) = self.line(number) {
             line.before = Some(before);
         }
+    }
+
+    /// Whether an older try may have worked, so that what is found can be from that.
+    pub fn has_old_doubt(&self, number: u64) -> bool {
+        let line = self.lines.iter().find(|line| line.number == number);
+        let line = line.filter(|line| line.deed.is_sought_by_time());
+        let before = line.and_then(|line| line.before.as_ref());
+        before.is_some_and(|before| before.is_old_doubt(Timestamp::now()))
     }
 
     /// What was known before, for the one who notes how it ended.

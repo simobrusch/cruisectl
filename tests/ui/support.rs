@@ -67,6 +67,8 @@ pub fn snapshot() -> Snapshot {
         doubts: Vec::new(),
         texts: Vec::new(),
         cancelled: Vec::new(),
+        ended: Vec::new(),
+        is_cut: false,
         log: Vec::new(),
         synced_at: Some(now() - SignedDuration::from_secs(20)),
         problems: Vec::new(),

@@ -26,6 +26,8 @@ pub struct Hands {
     /// What went out, for whom and when.
     pub sent: Mutex<Vec<(String, Deed, Instant)>>,
     pub looks: Mutex<Vec<Instant>>,
+    /// How long a look takes.
+    pub looks_for: Mutex<Duration>,
     /// What each look was told about the deed.
     pub told: Mutex<Vec<Sent>>,
     /// What time it is for GitHub.
@@ -45,6 +47,7 @@ impl Hands {
             found: Mutex::default(),
             sent: Mutex::default(),
             looks: Mutex::default(),
+            looks_for: Mutex::default(),
             told: Mutex::default(),
             clock: Mutex::new(Some(Timestamp::now())),
             known: Mutex::default(),
@@ -93,6 +96,8 @@ impl GitHubHands for Hands {
     async fn find_out(&self, _: &str, _: &Deed, sent: &Sent) -> Result<Found, PortError> {
         self.told.lock().expect("lock").push(sent.clone());
         self.looks.lock().expect("lock").push(Instant::now());
+        let takes = *self.looks_for.lock().expect("lock");
+        sleep(takes).await;
         let answer = self.found.lock().expect("lock").pop_front();
         answer.unwrap_or(Ok(Found::Unclear))
     }

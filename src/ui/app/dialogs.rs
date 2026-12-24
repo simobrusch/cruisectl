@@ -187,7 +187,7 @@ impl App {
             // Only a deed gets the others.
             ActionOutcome::Failed(text)
             | ActionOutcome::Made { text, .. }
-            | ActionOutcome::Taken(text)
+            | ActionOutcome::Taken { text, .. }
             | ActionOutcome::NeedsTyped { question: text, .. } => self.messages.fail(&text),
             ActionOutcome::Choose { .. }
             | ActionOutcome::NeedsFields(_)
@@ -281,8 +281,12 @@ impl App {
             }
             return Vec::new();
         }
+        if let Some(doubt) = question.is_not_there(event, now) {
+            return self.settle_doubt(doubt, false);
+        }
         let yes = is_plain(event, 'y') && question.was_read() && question.takes_answers(now);
-        let no = is_plain(event, 'n') || event.code == KeyCode::Esc;
+        let can_say_no = !matches!(question.yes, Answer::Seen(_));
+        let no = can_say_no && is_plain(event, 'n') || event.code == KeyCode::Esc;
         if !(yes || no) {
             match event.code {
                 KeyCode::Down => question.scroll_down(),
@@ -304,7 +308,7 @@ impl App {
             Answer::Deed(asked) => Some(asked.id),
             _ => None,
         };
-        let closes_form = matches!(question.yes, Answer::DropText(_));
+        let keeps_text = matches!(question.yes, Answer::DropText);
         let kept = question.kept_story();
         if let Some(text) = question.after_no {
             self.messages.inform(text);
@@ -316,8 +320,8 @@ impl App {
         if let Some(id) = refused {
             self.reopen_form(id);
         }
-        if closes_form {
-            self.close_form();
+        if keeps_text {
+            return self.keep_text();
         }
         Vec::new()
     }
@@ -335,11 +339,11 @@ impl App {
                 let (now, errand) = *both;
                 self.go_on_as(&now, errand)
             }
-            Answer::DropText(id) => {
+            Answer::DropText => {
                 self.dialogs.pop_front();
-                self.close_form();
-                self.drop_text(id)
+                self.drop_text()
             }
+            Answer::Seen(doubt) => self.settle_doubt(*doubt, true),
             // By now it would stop more than the user has read.
             Answer::Shutdown(named) if self.sessions_to_lose().has_more_than(&named) => {
                 self.dialogs.pop_front();

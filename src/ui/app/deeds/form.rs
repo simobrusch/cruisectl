@@ -10,7 +10,7 @@ use ratatui::widgets::Clear;
 use uuid::Uuid;
 
 use super::texts::Taken;
-use crate::domain::Subject;
+use crate::domain::{Deed, Subject, TextRef};
 use crate::ui::app::hints::{Hint, place};
 use crate::ui::app::shown::Shown;
 use crate::ui::forms::{Form, FormStep};
@@ -34,8 +34,9 @@ pub struct OpenForm {
     pub looks: Looks,
     /// The number of its deed, as long as nobody knows how that ended.
     pub waits_for: Option<u64>,
-    /// Under which ID the engine keeps its text. It stays from try to try.
-    pub text: Uuid,
+    /// How the engine knows its text, and the deed with the text of that name.
+    pub text: TextRef,
+    pub named: Option<Deed>,
     /// The number of the last question about notes.
     pub draft_ask: Option<u64>,
     /// Set once GitHub has taken its deed.
@@ -51,11 +52,24 @@ impl OpenForm {
             wanted: None,
             looks: Looks::default(),
             waits_for: None,
-            text: Uuid::new_v4(),
+            text: Uuid::new_v4().into(),
+            named: None,
             draft_ask: None,
             taken: None,
             shown: Shown::default(),
         }
+    }
+
+    /// Names the text that it has now. It keeps its name as long as it's the same.
+    pub fn name(&mut self, deed: &Deed) -> TextRef {
+        if self.named.as_ref() != Some(deed) {
+            if self.named.is_some() {
+                self.text.instead.push(self.text.id);
+                self.text.id = Uuid::new_v4();
+            }
+            self.named = Some(deed.clone());
+        }
+        self.text.clone()
     }
 
     pub fn takes_answers(&self, now: Timestamp) -> bool {

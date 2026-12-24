@@ -5,11 +5,11 @@ use uuid::Uuid;
 use super::super::create::support::drafts;
 use super::*;
 use crate::domain::samples::review_draft;
-use crate::domain::{KeptText, ReviewDraft, ReviewKind};
+use crate::domain::{KeptText, ReviewDraft, ReviewKind, TextRef};
 use crate::engine::Desk;
 use crate::protocol::DraftRequest;
 
-async fn world() -> World {
+pub(super) async fn world() -> World {
     let w = World::new().await;
     w.t.engine
         .keep_drafts(Desk::new(drafts(&w.t.dir), None))
@@ -17,7 +17,7 @@ async fn world() -> World {
     w
 }
 
-async fn restarted(w: World) -> World {
+pub(super) async fn restarted(w: World) -> World {
     let w = w.after_a_crash().await;
     w.t.engine
         .keep_drafts(Desk::new(drafts(&w.t.dir), None))
@@ -27,12 +27,12 @@ async fn restarted(w: World) -> World {
 
 fn written(w: &World) -> Errand {
     Errand {
-        text: Some(Uuid::from_u128(7)),
+        text: Some(Uuid::from_u128(7).into()),
         ..comment(&w.pr().id).into()
     }
 }
 
-fn kept(w: &World) -> Vec<(Uuid, Deed)> {
+pub(super) fn kept(w: &World) -> Vec<(Uuid, Deed)> {
     let texts = w.t.now().texts.clone().into_iter();
     texts.map(|text: KeptText| (text.id, text.deed)).collect()
 }
@@ -126,12 +126,118 @@ async fn the_user_can_throw_a_text_away() {
 
     let answer =
         w.t.engine
-            .draft(DraftRequest::DropText(Uuid::from_u128(7)))
+            .draft(DraftRequest::DropText(Uuid::from_u128(7).into()))
             .await;
 
     assert_eq!(answer, Ok(None));
     assert_eq!(kept(&w), []);
     assert_eq!(kept(&restarted(w).await), []);
+}
+
+/// Two windows can have been offered the same text.
+#[tokio::test(start_paused = true)]
+async fn an_older_text_never_replaces_or_drops_a_newer_one() {
+    let w = world().await;
+    let newer = Deed::Comment {
+        pr: w.pr().id,
+        body: "Looks good to me. Thanks!".into(),
+    };
+    let keep = |id: u128, instead: Vec<Uuid>| DraftRequest::KeepText {
+        text: TextRef {
+            id: Uuid::from_u128(id),
+            instead,
+        },
+        me: Some(w.login()),
+        deed: Box::new(newer.clone()),
+    };
+    w.hands.answer(Err(PortError::Offline));
+    w.agree_to(1, &written(&w)).await;
+    assert_eq!(w.t.engine.draft(keep(7, Vec::new())).await, Ok(None));
+
+    let done = w.agree_to(2, &written(&w)).await;
+
+    assert!(matches!(done, ActionOutcome::Made { .. }), "{done:?}");
+    let left: Vec<Deed> = kept(&w).into_iter().map(|(_, deed)| deed).collect();
+    assert_eq!(left, std::slice::from_ref(&newer));
+    let w = restarted(w).await;
+    let left: Vec<Deed> = kept(&w).into_iter().map(|(_, deed)| deed).collect();
+    assert_eq!(left, [newer]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_changed_text_stands_for_its_older_versions() {
+    let w = world().await;
+    let changed = Deed::Comment {
+        pr: w.pr().id,
+        body: "Looks good to me. Thanks!".into(),
+    };
+    w.hands.answer(Err(PortError::Offline));
+    w.agree_to(1, &written(&w)).await;
+    let keep = DraftRequest::KeepText {
+        text: TextRef {
+            id: Uuid::from_u128(8),
+            instead: vec![Uuid::from_u128(7)],
+        },
+        me: Some(w.login()),
+        deed: Box::new(changed.clone()),
+    };
+
+    assert_eq!(w.t.engine.draft(keep).await, Ok(None));
+
+    let expected = [(Uuid::from_u128(8), changed)];
+    assert_eq!(kept(&w), expected);
+    assert_eq!(kept(&restarted(w).await), expected);
+}
+
+/// Another window threw it away, or has a newer version of it.
+#[tokio::test(start_paused = true)]
+async fn a_text_on_its_way_stays_until_that_is_over() {
+    let w = world().await;
+    let errand = written(&w);
+    w.hands.take_seconds(5);
+    w.hands.answer(Err(PortError::Offline));
+    w.order(1, &errand, &Consent::None).await;
+    let (engine, client, me) = (w.t.engine.clone(), w.t.me, w.login());
+    let sent = errand.clone();
+    let doing = async move { engine.do_deed(client, 1, Some(&me), sent, &YES).await };
+    let task = tokio::spawn(doing);
+    wait_ms(1_000).await;
+    let id = Uuid::from_u128(7);
+    let keep = DraftRequest::KeepText {
+        text: TextRef {
+            id: Uuid::from_u128(8),
+            instead: vec![id],
+        },
+        me: Some(w.login()),
+        deed: Box::new(merge(&w.pr())),
+    };
+    for request in [DraftRequest::DropText(id.into()), keep] {
+        assert_eq!(w.t.engine.draft(request).await, Ok(None));
+    }
+
+    task.await.expect("no panic");
+
+    assert!(kept(&w).contains(&(id, errand.deed)));
+    assert_eq!(kept(&restarted(w).await).len(), 2);
+}
+
+/// The same text was written once more after it was sent.
+#[tokio::test(start_paused = true)]
+async fn a_text_that_is_newer_than_the_result_stays() {
+    let w = world().await;
+    w.agree(1, &comment(&w.pr().id)).await;
+    w.t.engine.saved().await;
+    let text = KeptText {
+        id: Uuid::from_u128(7),
+        me: Some(w.login()),
+        deed: comment(&w.pr().id),
+        at: Timestamp::now(),
+    };
+    drafts(&w.t.dir).keep_text(&text).expect("saves");
+
+    let w = restarted(w).await;
+
+    assert_eq!(kept(&w), [(text.id, text.deed)]);
 }
 
 /// The first notes of the demo, for this pull request.

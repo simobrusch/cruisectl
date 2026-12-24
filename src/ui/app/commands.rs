@@ -1,9 +1,9 @@
 //! What a command does, whether it comes from a key, the prompt or the mouse.
 
 use super::panes::LIST;
+use super::questions::Question;
 use super::{App, Effect, Engine};
-use crate::domain::{Action, DeedId, ItemRef, Snapshot, Unsaved};
-use crate::protocol::ToEngine;
+use crate::domain::{Action, Doubt, ItemRef, Snapshot, Unsaved};
 use crate::ui::command::{self, Cmd, ScreenId};
 use crate::ui::hits::Target;
 use crate::ui::key::display;
@@ -90,7 +90,7 @@ impl App {
     }
 
     /// What the cursor is on, if the user can say that it's settled.
-    pub(super) fn doubt(&self) -> Option<DeedId> {
+    pub(super) fn doubt(&self) -> Option<Doubt> {
         let page = self.pages.get(self.open).filter(|_| {
             self.detail.is_none() && self.help.is_none() && self.panes.open().is_none()
         });
@@ -146,8 +146,9 @@ impl App {
         if cmd == Cmd::Reload && self.has_failed_look() {
             return self.look_again();
         }
-        if let Some(id) = self.doubt().filter(|_| cmd == Cmd::Approve) {
-            return self.dispatch(vec![Effect::Send(ToEngine::Settle(id))]);
+        if let Some(doubt) = self.doubt().filter(|_| cmd == Cmd::Approve) {
+            self.dialogs.push_front(Question::seen(doubt).into());
+            return Vec::new();
         }
         if let Some(effects) = self.run_on_github(cmd) {
             return effects;

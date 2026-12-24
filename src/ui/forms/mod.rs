@@ -84,6 +84,13 @@ pub trait Form: Debug {
     /// aren't saved. The app says that too.
     fn on_draft(&mut self, _answer: Result<Option<&ReviewDraft>, &str>) {}
 
+    /// What the user has written so far, as the deed that would be sent, even if it
+    /// isn't complete. `None` if there is nothing but white space, or only what was
+    /// filled in for them. If they leave the form, the app asks whether to keep it.
+    fn holds(&self) -> Option<Deed> {
+        None
+    }
+
     /// A deed that was not sent, or nobody knows. If it was written in a form like
     /// this one, for the same thing on GitHub, fill in its texts and return `true`.
     fn on_kept(&mut self, _deed: &Deed) -> bool {

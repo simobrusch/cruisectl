@@ -7,21 +7,28 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::Order;
 use super::after::last_look;
-use super::words::End;
-use crate::domain::{Cancelled, Deed, DeedId, Doubt, Made};
+use super::words::{End, label};
+use crate::domain::{Cancelled, Deed, DeedId, Doubt, Ended, Made};
 use crate::engine::state::State;
-use crate::engine::text::Label;
+use crate::engine::text::{Label, one_line};
 use crate::engine::trouble::Source;
 use crate::ports::Sent;
 use crate::store::{DeedState, SavedDeed, Store};
 
 /// How long the user hears that the same was just done.
 const JUST_NOW: SignedDuration = SignedDuration::from_mins(10);
+/// Only the result of so new a try answers another wish for the same.
+const SAME_TRY: SignedDuration = SignedDuration::from_mins(2);
+/// How long the windows hear how a deed ended.
+const TOLD: SignedDuration = SignedDuration::from_hours(24);
 /// How long a settled deed is remembered.
 const KEPT: SignedDuration = SignedDuration::from_hours(30 * 24);
 /// So long GitHub is asked about a deed that it has taken. After that, only the
 /// user can find out.
 const PATIENCE: SignedDuration = SignedDuration::from_hours(24);
+
+const SEEN: &str = "You saw it on GitHub.";
+const NOT_SEEN: &str = "You didn't see it on GitHub.";
 
 /// What became of the same deed before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,8 +38,10 @@ pub enum Past {
     Unclear,
     /// GitHub has it but isn't done.
     Taken,
-    /// It worked at this time, not long ago.
+    /// It was sent at this time, not long ago, and worked.
     JustMade(Timestamp),
+    /// It was sent at this time, and only now it came out that it worked.
+    Worked(Timestamp),
 }
 
 impl Past {
@@ -46,6 +55,14 @@ impl Past {
 #[derive(Clone)]
 pub struct Before(Option<SavedDeed>);
 
+impl Before {
+    /// Whether nobody knows about a try that is no answer to a new wish any more.
+    pub fn is_old_doubt(&self, now: Timestamp) -> bool {
+        let deed = self.0.as_ref();
+        deed.is_some_and(|deed| is_open(deed) && !deed.is_same_try(now))
+    }
+}
+
 #[derive(Default)]
 pub struct Known {
     deeds: BTreeMap<DeedId, SavedDeed>,
@@ -58,17 +75,23 @@ impl Known {
         self.deeds.get(id)
     }
 
+    /// Since when that is known what is known now.
+    pub fn since(&self, id: &DeedId) -> Timestamp {
+        self.get(id)
+            .map_or_else(Timestamp::now, |deed| deed.state_at)
+    }
+
     pub fn past(&self, id: &DeedId, now: Timestamp) -> Past {
         let Some(deed) = self.get(id) else {
             return Past::None;
         };
+        let is_new = |at: Timestamp| now.duration_since(at).abs() < JUST_NOW;
         match deed.state {
             // An older try that nobody follows any more.
             DeedState::OnItsWay | DeedState::Unclear => Past::Unclear,
             DeedState::Taken => Past::Taken,
-            DeedState::Made if now.duration_since(deed.state_at).abs() < JUST_NOW => {
-                Past::JustMade(deed.state_at)
-            }
+            DeedState::Made if is_new(deed.sent_at) => Past::JustMade(deed.sent_at),
+            DeedState::Made if is_new(deed.state_at) => Past::Worked(deed.sent_at),
             DeedState::Made | DeedState::NotMade => Past::None,
         }
     }
@@ -81,11 +104,35 @@ impl Known {
             at: deed.sent_at,
             what: deed.what.clone(),
             target: deed.target.clone(),
+            since: deed.state_at,
             is_taken: deed.state == DeedState::Taken,
         };
         let mut doubts: Vec<Doubt> = open.map(doubt).collect();
         doubts.sort_by_key(|doubt| std::cmp::Reverse(doubt.at));
         doubts
+    }
+
+    /// How those ended that were settled not long ago.
+    pub fn ended(&self, now: Timestamp) -> Vec<Ended> {
+        let deeds = self.deeds.values();
+        let ended = deeds
+            .filter(|deed| deed.state.is_settled() && now.duration_since(deed.state_at) < TOLD);
+        let ended = ended.map(|deed| Ended {
+            id: deed.id.clone(),
+            since: deed.state_at,
+            is_made: deed.state == DeedState::Made,
+        });
+        ended.collect()
+    }
+
+    /// The other login with which this was sent and nobody knows what became of it.
+    pub fn doubtful_login(&self, me: Option<&str>, deed: &Deed) -> Option<String> {
+        let mut others = self.deeds.values().filter(|saved| {
+            let its = saved.me.as_deref();
+            !saved.state.is_settled() && its != me && saved.id == DeedId::of(its, deed)
+        });
+        let name = others.next()?.name.clone();
+        Some(name.unwrap_or_else(|| "somebody else".into()))
     }
 
     pub fn cancelled(&self) -> Vec<Cancelled> {
@@ -129,6 +176,11 @@ impl SavedDeed {
             since: self.since,
             id: self.given.clone(),
         }
+    }
+
+    /// Whether a new wish for the same can still mean this one.
+    pub fn is_same_try(&self, now: Timestamp) -> bool {
+        now.duration_since(self.sent_at).abs() < SAME_TRY
     }
 
     /// Whether it was sent so long ago that GitHub would show it by now.
@@ -209,16 +261,24 @@ impl State {
             since: first.map_or(since, |first| first.since),
             id,
             me: order.me.clone(),
+            name: self.name_of(order),
             deed: order.errand.deed.without_text(),
             what: label.what.clone(),
             target: label.target.clone().unwrap_or_default(),
             sent_at: at,
-            given: None,
+            // It may still be the first one that is found.
+            given: first.and_then(|first| first.given.clone()),
             state: DeedState::OnItsWay,
-            state_at: at,
+            state_at: before.as_ref().map_or(at, |before| later(before, at)),
         };
         self.set_deed(deed);
         Before(before)
+    }
+
+    fn name_of(&self, order: &Order) -> Option<String> {
+        let me = self.github.data.me.as_ref();
+        let me = me.filter(|me| Some(&me.id) == order.me.as_ref())?;
+        Some(one_line(&me.name))
     }
 
     /// It surely wasn't sent, which says nothing about an earlier try.
@@ -241,7 +301,7 @@ impl State {
                 }
                 DeedState::Taken
             }
-            End::Made(_) => DeedState::Made,
+            End::Made(_) | End::OneOf(_) => DeedState::Made,
         };
         self.change_deed(id, state);
     }
@@ -281,26 +341,49 @@ impl State {
                 }
                 return false;
             }
-            End::Made(_) => DeedState::Made,
+            End::Made(_) | End::OneOf(_) => DeedState::Made,
             End::Absent(_) => DeedState::NotMade,
         };
         self.change_deed(&saved.id, state);
         true
     }
 
-    /// The user is done with it, unless it is just being sent again.
-    pub fn settle_deed(&mut self, id: &DeedId) {
-        let is_open = self.known.get(id).is_some_and(is_open);
-        if is_open && !self.deeds.has(id) {
-            self.drop_deed(id);
+    /// The user has looked for the try of this time. Does nothing if that isn't the
+    /// last one, or if it is just being sent again.
+    pub fn settle_deed(&mut self, id: &DeedId, at: Timestamp, is_there: bool) {
+        let saved = self.known.get(id);
+        let saved = saved.filter(|deed| is_open(deed) && deed.sent_at == at);
+        let Some(label) = saved.map(|deed| label(&deed.deed)) else {
+            return;
+        };
+        if self.deeds.has(id) {
+            return;
         }
+        let (state, saw) = if is_there {
+            (DeedState::Made, SEEN)
+        } else {
+            (DeedState::NotMade, NOT_SEEN)
+        };
+        self.change_deed(id, state);
+        self.log_action(&label, saw);
+    }
+
+    pub fn is_made(&self, id: &DeedId) -> bool {
+        let deed = self.known.get(id);
+        deed.is_some_and(|deed| deed.state == DeedState::Made)
     }
 }
 
 fn at_state(deed: SavedDeed, state: DeedState, now: Timestamp) -> SavedDeed {
     SavedDeed {
         state,
-        state_at: now,
+        state_at: later(&deed, now),
         ..deed
     }
+}
+
+/// Now, but surely after the last change, whatever our clock does.
+fn later(deed: &SavedDeed, now: Timestamp) -> Timestamp {
+    let next = deed.state_at + SignedDuration::from_nanos(1);
+    now.max(next)
 }

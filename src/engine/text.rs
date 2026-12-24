@@ -220,7 +220,7 @@ pub fn result(outcome: &ActionOutcome) -> String {
         }
         ActionOutcome::Done(_)
         | ActionOutcome::Made { .. }
-        | ActionOutcome::Taken(_)
+        | ActionOutcome::Taken { .. }
         | ActionOutcome::NeedsConfirmation(_)
         | ActionOutcome::NeedsTyped { .. } => "ok".into(),
     }

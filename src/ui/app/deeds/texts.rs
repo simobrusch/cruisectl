@@ -1,9 +1,14 @@
 //! The texts of forms. None gets lost before it's certain that GitHub has it.
 
+use std::mem;
+
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::{Asked, OpenForm};
-use crate::domain::{DeedId, Errand, ItemRef, KeptText, Person, ReviewDraft};
+use crate::domain::{
+    Deed, DeedId, Errand, ItemRef, KeptText, Person, ReviewDraft, Snapshot, TextRef,
+};
 use crate::protocol::{DraftRequest, ToEngine};
 use crate::ui::app::dialogs::Dialog;
 use crate::ui::app::questions::Question;
@@ -12,7 +17,10 @@ use crate::ui::forms::Form;
 use crate::ui::screens::detail::Detail;
 
 const BACK: &str = "Your last text is back. It may not be on GitHub.";
-const NOT_DONE: &str = "GitHub didn't do this, so your text is back. The log says why.";
+const NOT_DONE: &str = "This wasn't done, so you can go on with it here. The log says why.";
+const UNCLEAR: &str = "Nobody knows whether this worked. Look at it on GitHub before you send it \
+    again.";
+const CHANGED_AGAIN: &str = "The login changed again, so nothing was sent.";
 const NOT_LISTED: &str = "It isn't in the lists yet. Try again in a moment.";
 const STOPPED: &str = "The engine stopped before it answered.";
 
@@ -20,17 +28,31 @@ const STOPPED: &str = "The engine stopped before it answered.";
 #[derive(Debug)]
 pub struct Taken {
     id: DeedId,
-    /// Whether a snapshot had it. The first ones after the answer can be older.
-    was_seen: bool,
-    misses: u8,
+    since: Timestamp,
+}
+
+enum End {
+    Made,
+    NotMade,
+    Unclear,
 }
 
 impl Taken {
-    /// Whether the deed is settled, going by this snapshot.
-    fn is_settled(&mut self, is_listed: bool) -> bool {
-        self.was_seen |= is_listed;
-        self.misses += u8::from(!is_listed);
-        !is_listed && (self.was_seen || self.misses > 1)
+    /// How it ended, if the engine says so. An older snapshot can still have an older
+    /// state, and one that lacks the deed says nothing.
+    fn end(&self, snapshot: &Snapshot) -> Option<End> {
+        let is_it = |id: &DeedId, since: Timestamp| *id == self.id && since >= self.since;
+        let mut ended = snapshot.ended.iter();
+        if let Some(ended) = ended.find(|ended| is_it(&ended.id, ended.since)) {
+            return Some(if ended.is_made {
+                End::Made
+            } else {
+                End::NotMade
+            });
+        }
+        let mut doubts = snapshot.doubts.iter();
+        let is_unclear = doubts.any(|doubt| is_it(&doubt.id, doubt.since) && !doubt.is_taken);
+        is_unclear.then_some(End::Unclear)
     }
 }
 
@@ -44,31 +66,62 @@ impl App {
     ) -> OpenForm {
         let is_free = |text: &&KeptText| {
             let mut others = self.aside.iter();
-            others.all(|other| other.text != text.id)
+            others.all(|other| !other.text.names(text.id))
         };
         let texts = self.snapshot.iter().flat_map(|snapshot| &snapshot.texts);
         let mut texts = texts.filter(is_free);
-        let kept = texts.find(|text| form.on_kept(&text.deed)).map(|x| x.id);
+        let kept = texts.find(|text| form.on_kept(&text.deed));
+        let kept = kept.map(|kept| (kept.id, kept.deed.clone()));
         let form = OpenForm::new(form, me);
         match kept {
-            Some(text) => {
+            Some((id, deed)) => {
                 self.messages.inform(BACK);
-                OpenForm { text, ..form }
+                OpenForm {
+                    text: id.into(),
+                    named: Some(deed),
+                    ..form
+                }
             }
             None => form,
         }
     }
 
-    /// The user leaves the open form. A text that the engine has kept goes only
-    /// after a yes.
+    /// The user leaves the open form. What they wrote goes only after a yes.
     pub(super) fn leave_form(&mut self) {
-        let id = self.form().map(|form| form.text);
         let texts = self.snapshot.iter().flat_map(|snapshot| &snapshot.texts);
-        let is_kept = |id: &Uuid| texts.into_iter().any(|text| text.id == *id);
-        match id.filter(is_kept) {
-            Some(id) => self.dialogs.push_front(Question::drop_text(id).into()),
-            None => self.close_form(),
+        let kept: Vec<Uuid> = texts.map(|text| text.id).collect();
+        let has_text = self.form().is_some_and(|form| {
+            form.form.holds().is_some() || kept.iter().any(|id| form.text.names(*id))
+        });
+        if has_text {
+            self.dialogs.push_front(Question::drop_text().into());
+        } else {
+            self.close_form();
         }
+    }
+
+    /// The user goes on with it later. The form stays if nobody can keep its text.
+    pub(in crate::ui::app) fn keep_text(&mut self) -> Vec<Effect> {
+        let Some(form) = self.form() else {
+            return Vec::new();
+        };
+        let me = form.me.clone();
+        let held = form.form.holds().map(|deed| (form.name(&deed), deed));
+        let texts = self.snapshot.iter().flat_map(|snapshot| &snapshot.texts);
+        let is_kept = |text: &TextRef, deed: &Deed| {
+            let mut texts = texts.into_iter();
+            texts.any(|kept| kept.id == text.id && kept.deed == *deed)
+        };
+        let Some((text, deed)) = held.filter(|(text, deed)| !is_kept(text, deed)) else {
+            self.close_form();
+            return Vec::new();
+        };
+        let deed = Box::new(deed);
+        let Some((_, effect)) = self.ask_draft(DraftRequest::KeepText { text, me, deed }) else {
+            return Vec::new();
+        };
+        self.close_form();
+        vec![effect]
     }
 
     pub(in crate::ui::app) fn close_form(&mut self) {
@@ -77,11 +130,13 @@ impl App {
         }
     }
 
-    pub(in crate::ui::app) fn drop_text(&mut self, id: Uuid) -> Vec<Effect> {
-        self.ask_draft(DraftRequest::DropText(id))
-            .map(|(_, effect)| effect)
-            .into_iter()
-            .collect()
+    /// The user doesn't want it any more.
+    pub(in crate::ui::app) fn drop_text(&mut self) -> Vec<Effect> {
+        let named = self.form().filter(|form| form.named.is_some());
+        let text = named.map(|form| form.text.clone());
+        self.close_form();
+        let asked = text.and_then(|text| self.ask_draft(DraftRequest::DropText(text)));
+        asked.map(|(_, effect)| effect).into_iter().collect()
     }
 
     /// Returns the number of the question too.
@@ -127,7 +182,7 @@ impl App {
             return Vec::new();
         };
         let errand = Errand {
-            text: errand.deed.has_text().then_some(form.text),
+            text: errand.deed.has_text().then(|| form.name(&errand.deed)),
             ..errand
         };
         let me = form.me.clone();
@@ -150,6 +205,7 @@ impl App {
     pub(in crate::ui::app) fn go_on_as(&mut self, me: &Person, errand: Errand) -> Vec<Effect> {
         let now = self.snapshot.as_ref().and_then(|s| s.github_me.as_ref());
         if now.is_none_or(|now| now.id != me.id) {
+            self.messages.inform(CHANGED_AGAIN);
             return Vec::new();
         }
         if let Some(form) = self.form() {
@@ -159,7 +215,7 @@ impl App {
     }
 
     /// GitHub has the deed but can still refuse it, so its form only goes aside.
-    pub(super) fn keep_taken(&mut self, asked: &Asked) {
+    pub(super) fn keep_taken(&mut self, asked: &Asked, since: Timestamp) {
         let is_its = |form: &OpenForm| form.waits_for == Some(asked.id);
         let of_dialog =
             |dialog: &Dialog| matches!(dialog, Dialog::Form(form) if is_its(form.as_ref()));
@@ -171,8 +227,7 @@ impl App {
             form.waits_for = None;
             form.taken = Some(Taken {
                 id: DeedId::of(asked.me.as_deref(), &asked.errand.deed),
-                was_seen: false,
-                misses: 0,
+                since,
             });
         }
     }
@@ -182,7 +237,8 @@ impl App {
         let Some(snapshot) = &self.snapshot else {
             return;
         };
-        if !std::mem::replace(&mut self.told_texts, true) {
+        // What a cut one lacks can still be there.
+        if !snapshot.is_cut && !mem::replace(&mut self.told_texts, true) {
             match snapshot.texts.len() {
                 0 => {}
                 1 => self.messages.inform(
@@ -194,19 +250,20 @@ impl App {
                 )),
             }
         }
-        let is_settled = |form: &mut OpenForm| {
-            let is_listed = |id: &DeedId| snapshot.doubts.iter().any(|doubt| doubt.id == *id);
-            form.taken
-                .as_mut()
-                .is_some_and(|taken| taken.is_settled(is_listed(&taken.id)))
-        };
-        let settled: Vec<OpenForm> = self.aside.extract_if(.., is_settled).collect();
-        let texts: Vec<Uuid> = snapshot.texts.iter().map(|text| text.id).collect();
-        for form in settled {
-            // The engine keeps the text only if GitHub didn't do it.
-            if texts.contains(&form.text) {
-                self.come_back(form);
-                self.messages.fail(NOT_DONE);
+        let end = |form: &OpenForm| form.taken.as_ref()?.end(snapshot);
+        let ends: Vec<Option<End>> = self.aside.iter().map(end).collect();
+        for (form, end) in mem::take(&mut self.aside).into_iter().zip(ends) {
+            match end {
+                None => self.aside.push(form),
+                Some(End::Made) => {}
+                Some(End::NotMade) => {
+                    self.come_back(form);
+                    self.messages.fail(NOT_DONE);
+                }
+                Some(End::Unclear) => {
+                    self.come_back(form);
+                    self.messages.fail(UNCLEAR);
+                }
             }
         }
         if let Some(item) = self.made.clone()
@@ -237,7 +294,12 @@ impl App {
     /// Whether the end of the program could lose a text. What GitHub has taken is
     /// on disk.
     pub(in crate::ui::app) fn has_text_at_risk(&self) -> bool {
-        self.deeds.iter().any(|asked| asked.is_agreed)
+        // One in an open form can only be lost in a window without room.
+        let mut dialogs = self.dialogs.iter();
+        let is_open = dialogs
+            .any(|dialog| matches!(dialog, Dialog::Form(form) if form.form.holds().is_some()));
+        is_open
+            || self.deeds.iter().any(|asked| asked.is_agreed)
             || self.aside.iter().any(|form| form.taken.is_none())
     }
 

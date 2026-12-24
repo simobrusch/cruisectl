@@ -61,7 +61,7 @@ pub fn errand() -> Errand {
             branch: "feat/card".into(),
             head: sha(),
         }),
-        text: Some(Uuid::nil()),
+        text: Some(Uuid::nil().into()),
     }
 }
 
@@ -71,6 +71,7 @@ pub fn doubt() -> Doubt {
         at: at(5),
         what: "GitHub: comment".into(),
         target: "shop/pay#12".into(),
+        since: at(6),
         is_taken: false,
     }
 }

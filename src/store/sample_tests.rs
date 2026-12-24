@@ -86,6 +86,7 @@ pub(super) fn saved_deeds() -> Vec<SavedDeed> {
     let saved = |(number, deed): (usize, Deed)| SavedDeed {
         id: DeedId(format!("{number:02}")),
         me: Some(alex().id),
+        name: Some(alex().name),
         deed: deed.without_text(),
         what: "GitHub: comment".into(),
         target: "shop/pay#12".into(),

@@ -93,6 +93,11 @@ impl Form for Probe {
         self.drafts += 1;
     }
 
+    fn holds(&self) -> Option<Deed> {
+        let text = self.text.text();
+        (!text.trim().is_empty()).then(|| comment(text))
+    }
+
     fn on_kept(&mut self, deed: &Deed) -> bool {
         let Deed::Comment { body, .. } = deed else {
             return false;

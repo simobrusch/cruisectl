@@ -8,6 +8,7 @@ mod terminal;
 
 use std::path::PathBuf;
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -16,9 +17,9 @@ pub use terminal::{HISTORY_PAGE, Input, MAX_INPUT, Signal};
 
 use crate::cli::Service;
 use crate::domain::{
-    Action, Ages, Choice, Consent, Content, DeedId, Errand, FieldAsk, ItemRef, JiraAccount,
+    Action, Ages, Choice, Consent, Content, Deed, DeedId, Errand, FieldAsk, ItemRef, JiraAccount,
     MadeItem, PrId, ReviewDraft, Snapshot, StoryAnswer, StoryDetails, StoryKey, StoryRequest,
-    Subject, Unread,
+    Subject, TextRef, Unread,
 };
 use crate::terminal::{Changes, Colors, Page, Size};
 
@@ -41,7 +42,11 @@ pub enum ActionOutcome {
         is_whole: bool,
     },
     /// GitHub has it but isn't done. The text of the user is kept until then.
-    Taken(String),
+    Taken {
+        text: String,
+        /// As in its [`Doubt`](crate::domain::Doubt).
+        since: Timestamp,
+    },
     NeedsConfirmation(String),
     /// Nothing was changed: the user first has to type this word.
     NeedsTyped {
@@ -69,8 +74,15 @@ pub enum DraftRequest {
     Read(PrId),
     Keep(Box<ReviewDraft>),
     Drop(PrId),
+    /// The user leaves the form of this text, but wants to go on with it later.
+    KeepText {
+        text: TextRef,
+        /// The GitHub login that it is for.
+        me: Option<String>,
+        deed: Box<Deed>,
+    },
     /// The user doesn't want this [`KeptText`](crate::domain::KeptText) any more.
-    DropText(Uuid),
+    DropText(TextRef),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -119,9 +131,14 @@ pub enum ToEngine {
         errand: Box<Errand>,
         consent: Consent,
     },
-    /// The user has looked at a deed of which nobody knew what became, and wants to
-    /// hear no more of it.
-    Settle(DeedId),
+    /// The user has looked on GitHub for a deed of which nobody knew what became.
+    Settle {
+        id: DeedId,
+        /// The time of the [`Doubt`](crate::domain::Doubt), because the same deed can
+        /// have been sent again since.
+        at: Timestamp,
+        is_there: bool,
+    },
     /// Something about a text for GitHub that is only on this computer. Every one
     /// gets an answer with the same number.
     Draft {

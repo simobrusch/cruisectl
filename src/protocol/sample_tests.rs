@@ -70,11 +70,7 @@ fn check_that_the_sample_has_all_variants() {
             | FormKind::Parent => {}
         }
     };
-    let _ = |action: Action,
-             outcome: ActionOutcome,
-             block: Block,
-             item: MadeItem,
-             draft: DraftRequest| {
+    let _ = |action: Action, outcome: ActionOutcome, block: Block, item: MadeItem| {
         match block {
             Block::Paragraph(_)
             | Block::Heading(..)
@@ -98,23 +94,27 @@ fn check_that_the_sample_has_all_variants() {
         match item {
             MadeItem::Pr(_) | MadeItem::Run { .. } | MadeItem::Comment { .. } => {}
         }
-        match draft {
-            DraftRequest::Read(_)
-            | DraftRequest::Keep(_)
-            | DraftRequest::Drop(_)
-            | DraftRequest::DropText(_) => {}
-        }
         match outcome {
             ActionOutcome::Done(_)
             | ActionOutcome::Failed(_)
             | ActionOutcome::NeedsConfirmation(_)
             | ActionOutcome::Made { .. }
-            | ActionOutcome::Taken(_)
+            | ActionOutcome::Taken { .. }
             | ActionOutcome::NeedsTyped { .. }
             | ActionOutcome::Choose { .. }
             | ActionOutcome::NeedsFields(_)
             | ActionOutcome::Busy(_) => {}
         }
+    };
+}
+
+fn check_that_the_sample_has_all_drafts() {
+    let _ = |draft: DraftRequest| match draft {
+        DraftRequest::Read(_)
+        | DraftRequest::Keep(_)
+        | DraftRequest::Drop(_)
+        | DraftRequest::KeepText { .. }
+        | DraftRequest::DropText(_) => {}
     };
 }
 
@@ -149,6 +149,11 @@ fn snapshot() -> Snapshot {
         putting_back: vec![key()],
         under_way: vec![ItemRef::Pr(pr_id()), ItemRef::Run(7), ItemRef::Story(key())],
         doubts: vec![doubt()],
+        ended: vec![Ended {
+            id: doubt().id,
+            since: at(5),
+            is_made: true,
+        }],
         texts: vec![kept_text()],
         cancelled: vec![Cancelled {
             repo: "shop/pay".into(),
@@ -160,6 +165,7 @@ fn snapshot() -> Snapshot {
         synced_at: Some(at(7)),
         problems: vec!["You're offline.".into()],
         pauses: [Some(at(8)), None].map(pause).into(),
+        is_cut: true,
     }
 }
 
@@ -430,7 +436,10 @@ fn outcomes() -> Vec<ToUi> {
             item: None,
             is_whole: true,
         },
-        ActionOutcome::Taken("GitHub took this.".into()),
+        ActionOutcome::Taken {
+            text: "GitHub took this.".into(),
+            since: at(5),
+        },
         ActionOutcome::Busy("Try again.".into()),
         ActionOutcome::Failed("No.".into()),
     ];
@@ -473,12 +482,20 @@ fn deeds_to_do() -> Vec<ToEngine> {
     does.chain([whole]).collect()
 }
 
-fn drafts() -> ([ToEngine; 4], [ToUi; 3]) {
+fn drafts() -> ([ToEngine; 5], [ToUi; 3]) {
     let drafts = [
         DraftRequest::Read(pr_id()),
         DraftRequest::Keep(Box::new(review_draft())),
         DraftRequest::Drop(pr_id()),
-        DraftRequest::DropText(Uuid::nil()),
+        DraftRequest::KeepText {
+            text: TextRef {
+                id: Uuid::nil(),
+                instead: vec![Uuid::nil()],
+            },
+            me: Some("101".into()),
+            deed: Box::new(kept_text().deed),
+        },
+        DraftRequest::DropText(Uuid::nil().into()),
     ];
     let drafts = drafts.map(|request| ToEngine::Draft { ask: 1, request });
     let drafted = [
@@ -492,6 +509,7 @@ fn drafts() -> ([ToEngine; 4], [ToUi; 3]) {
 #[test]
 fn a_changed_format_needs_a_new_protocol_number() {
     check_that_the_sample_has_all_variants();
+    check_that_the_sample_has_all_drafts();
     let acts = actions().map(|action| ToEngine::Act {
         id: 1,
         account: Some(account()),
@@ -536,7 +554,11 @@ fn a_changed_format_needs_a_new_protocol_number() {
             }).collect::<Vec<_>>()),
             json!(looks),
             json!(deeds_to_do()),
-            json!(ToEngine::Settle(doubt().id)),
+            json!(ToEngine::Settle {
+                id: doubt().id,
+                at: doubt().at,
+                is_there: true,
+            }),
             json!(drafts),
             json!(screens),
             json!(ToEngine::Sync),

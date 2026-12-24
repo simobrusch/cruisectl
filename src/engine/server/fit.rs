@@ -120,6 +120,7 @@ fn with_problem(snapshot: Snapshot, problem: &str) -> Snapshot {
     let old = snapshot.problems.into_iter().filter(|old| old != problem);
     Snapshot {
         problems: old.chain([problem.into()]).collect(),
+        is_cut: true,
         ..snapshot
     }
 }
@@ -139,8 +140,10 @@ fn bare(snapshot: Snapshot) -> Snapshot {
         doubts: Vec::new(),
         texts: Vec::new(),
         cancelled: Vec::new(),
+        ended: Vec::new(),
         log: Vec::new(),
         problems: vec![TOO_MUCH.to_string()],
+        is_cut: true,
         ..snapshot
     }
 }
@@ -178,5 +181,6 @@ mod tests {
         assert_eq!(shown.texts, []);
         assert_eq!(shown.prs, whole.prs);
         assert_eq!(shown.problems, [LEFT_OUT]);
+        assert!(shown.is_cut);
     }
 }

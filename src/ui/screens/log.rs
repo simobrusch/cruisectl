@@ -10,7 +10,7 @@ use super::list::{Entry, ListState};
 use super::table::{Column, Group, Table};
 use super::words::notice;
 use super::{Screen, View};
-use crate::domain::{Action, Actor, DeedId, ItemRef, LogEntry, Snapshot, Stage};
+use crate::domain::{Action, Actor, Doubt, ItemRef, LogEntry, Snapshot, Stage};
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
 use crate::ui::hits::{Pane, Spot};
@@ -130,7 +130,7 @@ impl Screen for Log {
     }
 
     /// The line of a deed has the time at which it was sent last.
-    fn doubt(&self, snapshot: &Snapshot) -> Option<DeedId> {
+    fn doubt(&self, snapshot: &Snapshot) -> Option<Doubt> {
         self.list.update(&rows(snapshot));
         let id = self.list.current()?;
         let mut rows = rows(snapshot).into_iter();
@@ -140,7 +140,7 @@ impl Screen for Log {
             let has_target = entry.target.as_deref() == Some(&doubt.target);
             doubt.at == entry.at && doubt.what == entry.what && has_target
         });
-        doubt.map(|doubt| doubt.id.clone())
+        doubt.cloned()
     }
 
     fn take_notice(&mut self) -> Option<String> {

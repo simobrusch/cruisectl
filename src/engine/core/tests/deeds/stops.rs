@@ -1,5 +1,6 @@
 //! Deeds while the engine stops or crashes.
 
+use super::known::unclear;
 use super::*;
 use crate::domain::LogEntry;
 
@@ -73,6 +74,33 @@ async fn what_waits_at_a_stop_is_dropped_and_the_rest_may_finish() {
         ActionOutcome::Made { .. }
     ));
     assert_eq!(w.hands.deeds().len(), 1);
+}
+
+/// The second try isn't sent, but nobody knows yet about the first one.
+#[tokio::test(start_paused = true)]
+async fn a_stop_before_a_second_try_keeps_what_was_known() {
+    let w = World::new().await;
+    let deed = comment(&w.pr().id);
+    unclear(&w, 1, &deed).await;
+    let before = w.t.now().doubts[0].clone();
+    w.t.engine.saved().await;
+    let (engine, client, me) = (w.t.engine.clone(), w.t.me, w.login());
+    let errand = deed.clone().into();
+    let doing = async move { engine.do_deed(client, 1, Some(&me), errand, &YES).await };
+    let task = tokio::spawn(doing);
+    // It is written down now, but GitHub hasn't got it.
+    while w.last_line().stage != Stage::Sent {
+        tokio::task::yield_now().await;
+    }
+
+    w.t.engine.give_up_waiting();
+
+    let text = text(task.await.expect("no panic"));
+    assert!(text.contains("The engine is stopping."), "{text}");
+    assert_eq!(w.hands.deeds().len(), 1);
+    w.t.engine.saved().await;
+    let w = w.after_a_crash().await;
+    assert_eq!(w.t.now().doubts, [before]);
 }
 
 /// A window that closes doesn't take the deed with it.

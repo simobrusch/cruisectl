@@ -73,6 +73,24 @@ fn a_window_without_room_quits_only_the_second_time() {
     assert_eq!(quits().0, [Effect::Quit]);
 }
 
+/// It is nowhere but in the open form.
+#[test]
+fn a_window_without_room_warns_of_an_open_text_too() {
+    for (text, is_warned) in [("Hi", true), (" ", false)] {
+        let mut ui = Ui::new();
+        ui.types(text);
+        let mut small = Terminal::new(TestBackend::new(40, 5)).expect("test terminal");
+        small
+            .draw(|frame| ui.app.draw(frame, ui.now))
+            .expect("draw");
+        for c in ":quit".chars() {
+            ui.app.on_key(KeyCode::Char(c).into(), ui.now);
+        }
+        let effects = ui.app.on_key(KeyCode::Enter.into(), ui.now);
+        assert_eq!(effects.is_empty(), is_warned, "{text:?}");
+    }
+}
+
 #[test]
 fn a_lost_engine_says_that_nobody_knows() {
     let mut ui = Ui::sent("Thanks");

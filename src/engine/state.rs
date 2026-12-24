@@ -250,12 +250,14 @@ impl State {
             putting_back: self.putting_back(),
             under_way: self.deeds.under_way(),
             doubts: self.known.doubts(),
+            ended: self.known.ended(Timestamp::now()),
             texts: self.shown_texts(),
             cancelled: self.known.cancelled(),
             log: self.shown_log(),
             synced_at: self.synced_at,
             problems: self.trouble.lines(self.offline),
             pauses: self.trouble.pauses(),
+            is_cut: false,
         }
     }
 

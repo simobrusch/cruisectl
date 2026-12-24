@@ -13,12 +13,12 @@ use unicode_width::UnicodeWidthStr;
 use uuid::Uuid;
 
 use super::deeds::Asked;
-use super::dialogs::{SKIP, STILL_FIRST, UNCHANGED};
+use super::dialogs::{SKIP, STILL_FIRST};
 use super::hints::{Hint, place};
 use super::new_story::Yes;
 use super::pasted::Texts;
 use super::shown::Shown;
-use crate::domain::{Action, Errand, Person};
+use crate::domain::{Action, Doubt, Errand, Person};
 use crate::ui::hits::{Hits, Pane, Target};
 use crate::ui::text::{clean, wrap};
 use crate::ui::theme::Theme;
@@ -56,8 +56,10 @@ pub(super) enum Answer {
     Quit,
     /// Go on with this login on GitHub, and send this.
     OtherLogin(Box<(Person, Errand)>),
-    /// Forget this text for GitHub, and close its form.
-    DropText(Uuid),
+    /// Forget the text of the open form for GitHub, and close it.
+    DropText,
+    /// This is on GitHub. A no says that it isn't.
+    Seen(Box<Doubt>),
 }
 
 #[derive(Debug)]
@@ -133,33 +135,9 @@ impl Question {
         }
     }
 
-    /// About something on GitHub.
-    pub fn deed(text: &str, asked: Asked) -> Self {
-        let paragraphs = text.trim().lines().map(clean).collect();
-        Self {
-            after_no: Some(UNCHANGED),
-            ..Self::new(paragraphs, Answer::Deed(Box::new(asked)))
-        }
-    }
-
     pub fn quit() -> Self {
         let text = "Your text is still on its way. Quit anyway?";
         Self::new(vec![text.into()], Answer::Quit)
-    }
-
-    /// The form was opened for somebody else.
-    pub fn other_login(now: Person, errand: Errand) -> Self {
-        let text = format!(
-            "You are logged in to GitHub as {} now. Go on with this login?",
-            clean(&now.name)
-        );
-        let yes = Answer::OtherLogin(Box::new((now, errand)));
-        Self::new(vec![text], yes).after_no(UNCHANGED)
-    }
-
-    pub fn drop_text(id: Uuid) -> Self {
-        let text = "Throw your text away? If not, it is there again when you come back.";
-        Self::new(vec![text.into()], Answer::DropText(id))
     }
 
     /// About the new story that is open.
@@ -294,9 +272,15 @@ impl Question {
 
     /// The keys that work now.
     fn answers(&self, scrolls: bool) -> Vec<Hint> {
+        let is_seen = matches!(self.yes, Answer::Seen(_));
+        let (yes, no) = if is_seen {
+            ("It is there", "It isn't there")
+        } else {
+            ("Yes", "No")
+        };
         let hints = [
-            (self.was_read(), 'y', "Yes"),
-            (true, 'n', "No"),
+            (self.was_read(), 'y', yes),
+            (true, 'n', no),
             (self.undo().is_some(), SKIP, "Skip"),
             (scrolls, 'j', "Read on"),
             (scrolls, 'k', "Back up"),
@@ -306,7 +290,8 @@ impl Question {
             let target = Target::key(KeyCode::Char(key));
             Hint::new(key, what, target)
         };
-        shown.map(hint).collect()
+        let later = Hint::new("Esc", "Not now", Target::key(KeyCode::Esc));
+        shown.map(hint).chain(is_seen.then_some(later)).collect()
     }
 }
 

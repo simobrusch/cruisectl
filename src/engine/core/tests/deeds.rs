@@ -1,9 +1,11 @@
 //! A deed on GitHub happens once, for the user who wanted it, or not at all.
 
+mod again;
 mod ends;
 mod follow;
 mod guards;
 mod known;
+mod settled;
 mod stops;
 mod texts;
 

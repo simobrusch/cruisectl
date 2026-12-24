@@ -12,6 +12,8 @@ pub struct SavedDeed {
     pub id: DeedId,
     /// The ID of the GitHub login.
     pub me: Option<String>,
+    /// How the user knows this login.
+    pub name: Option<String>,
     /// The deed without the texts of the user.
     pub deed: Deed,
     /// As in the log.

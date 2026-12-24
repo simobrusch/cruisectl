@@ -6,8 +6,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    Cancelled, Doubt, ItemRef, JiraAccount, KeptText, Person, Pr, Repo, Review, Run, Session,
-    Shell, StatusId, Story, StoryKey, Unsaved, Verdict,
+    Cancelled, Doubt, Ended, ItemRef, JiraAccount, KeptText, Person, Pr, Repo, Review, Run,
+    Session, Shell, StatusId, Story, StoryKey, Unsaved, Verdict,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +121,8 @@ pub struct Snapshot {
     pub under_way: Vec<ItemRef>,
     /// What was sent to GitHub and is not settled, newest first.
     pub doubts: Vec<Doubt>,
+    /// How the others ended that were settled in the last day.
+    pub ended: Vec<Ended>,
     /// What the user wrote for GitHub and what is not there, newest first.
     pub texts: Vec<KeptText>,
     pub cancelled: Vec<Cancelled>,
@@ -130,6 +132,9 @@ pub struct Snapshot {
     pub synced_at: Option<Timestamp>,
     pub problems: Vec<String>,
     pub pauses: Vec<Pause>,
+    /// Some of it was too long and is left out, so what is missing here can still be
+    /// there.
+    pub is_cut: bool,
 }
 
 /// A service that nobody asks for new data right now.

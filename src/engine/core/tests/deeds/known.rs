@@ -5,15 +5,15 @@ use super::*;
 use crate::domain::{DeedId, ThreadId};
 use crate::store::DeedState;
 
-const UNSURE: &str = "Nobody knows whether this worked";
+pub(super) const UNSURE: &str = "Nobody knows whether this worked";
 
-fn saying(pr: &PrId, body: &str) -> Deed {
+pub(super) fn saying(pr: &PrId, body: &str) -> Deed {
     let (pr, body) = (pr.clone(), body.into());
     Deed::Comment { pr, body }
 }
 
 /// Without an answer, and nobody can tell what became of it.
-async fn unclear(w: &World, request: u64, deed: &Deed) -> String {
+pub(super) async fn unclear(w: &World, request: u64, deed: &Deed) -> String {
     w.hands.answer(Err(lost()));
     match w.agree(request, deed).await {
         NeedsConfirmation(question) => question,
@@ -246,7 +246,7 @@ async fn a_doubt_goes_once_the_user_is_done_with_it() {
     let line = w.last_line();
     assert_eq!((doubt.at, &doubt.what), (line.at, &line.what));
 
-    w.t.engine.settle(&doubt.id);
+    w.t.engine.settle(&doubt.id, doubt.at, false).await;
 
     assert!(w.t.now().doubts.is_empty());
     w.t.engine.saved().await;
@@ -288,12 +288,13 @@ async fn a_deed_is_looked_for_since_the_time_of_github() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn without_the_time_of_github_nothing_found_proves_nothing() {
+async fn without_the_time_of_github_a_look_proves_nothing() {
     let w = World::new().await;
     *w.hands.clock.lock().expect("lock") = None;
-    for _ in 0..3 {
-        w.hands.find(Ok(Found::NotMade(None)));
-    }
+    w.hands.find(Ok(Found::NotMade(None)));
+    // One that looks the same can be from before.
+    w.hands.find(Ok(Found::Made(Made::Done)));
+    w.hands.find(Ok(Found::NotMade(Some("No.".into()))));
     let question = unclear(&w, 1, &comment(&w.pr().id)).await;
     assert!(question.starts_with(UNSURE), "{question}");
 
@@ -313,12 +314,17 @@ async fn an_unclear_deed_that_github_has_is_followed_from_then_on() {
     let w = World::new().await;
     let deed = merge(&w.pr());
     unclear(&w, 1, &deed).await;
+    let doubt = w.t.now().doubts[0].clone();
     w.hands
         .find(Ok(Found::Made(Made::Pending(Some("m7".into())))));
 
     let outcome = w.say(2, &deed, &Consent::None).await;
 
-    assert!(matches!(outcome, ActionOutcome::Taken(_)), "{outcome:?}");
+    let ActionOutcome::Taken { since, .. } = outcome else {
+        panic!("{outcome:?}");
+    };
+    // A window tells the older state by that.
+    assert!(since > doubt.since);
     assert!(w.t.now().doubts[0].is_taken);
     w.hands.find(Ok(Found::Made(Made::Merged(w.pr().head))));
     w.t.engine.sync().await;

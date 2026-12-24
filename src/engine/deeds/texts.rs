@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::Order;
-use crate::domain::{DeedId, KeptText};
+use crate::domain::{Deed, DeedId, KeptText, TextRef};
 use crate::engine::Engine;
 use crate::engine::create::on_disk;
 use crate::engine::state::State;
@@ -40,9 +40,23 @@ impl State {
         let is_shown = |text: &&KeptText| {
             let id = id_of(text);
             let known = self.known.get(&id).map(|deed| deed.state);
-            !self.deeds.has(&id) && known != Some(DeedState::Taken)
+            !self.deeds.has(&id) && known != Some(DeedState::Taken) && !self.was_sent(text)
         };
         self.texts.0.iter().filter(is_shown).cloned().collect()
+    }
+
+    /// Whether GitHub has it. The same text can have been written again since.
+    fn was_sent(&self, text: &KeptText) -> bool {
+        let deed = self.known.get(&id_of(text));
+        deed.is_some_and(|deed| deed.state == DeedState::Made && deed.state_at >= text.at)
+    }
+
+    /// Those of them that a window may take away. What is on its way isn't, because
+    /// it's needed if that fails.
+    fn idle_texts(&self, ids: &[Uuid]) -> Vec<Uuid> {
+        let texts = self.texts.0.iter();
+        let idle = texts.filter(|text| ids.contains(&text.id) && !self.deeds.has(&id_of(text)));
+        idle.map(|text| text.id).collect()
     }
 }
 
@@ -52,17 +66,8 @@ impl Engine {
     pub async fn drop_sent_texts(&self) {
         let sent: Vec<Uuid> = {
             let state = self.lock();
-            let is_sent = |text: &&KeptText| {
-                let deed = state.known.get(&id_of(text));
-                deed.is_some_and(|deed| deed.state == DeedState::Made && deed.state_at >= text.at)
-            };
-            state
-                .texts
-                .0
-                .iter()
-                .filter(is_sent)
-                .map(|text| text.id)
-                .collect()
+            let sent = state.texts.0.iter().filter(|text| state.was_sent(text));
+            sent.map(|text| text.id).collect()
         };
         for id in sent {
             self.drop_text(Some(id)).await;
@@ -70,23 +75,57 @@ impl Engine {
     }
 
     /// If the disk doesn't take it, the deed goes on all the same: the window still
-    /// has the text.
-    pub(super) async fn keep_text(&self, order: &Order) {
-        let Some(id) = order.errand.text.filter(|_| order.errand.deed.has_text()) else {
-            return;
-        };
-        let text = KeptText {
-            id,
-            me: order.me.clone(),
-            deed: order.errand.deed.clone(),
-            at: Timestamp::now(),
-        };
-        {
-            let mut state = self.lock();
-            state.texts.0.retain(|known| known.id != id);
-            state.texts.0.insert(0, text.clone());
+    /// has the text. Returns under which ID it is.
+    pub(super) async fn keep_text(&self, order: &Order) -> Option<Uuid> {
+        let name = order.errand.text.as_ref()?;
+        let deed = &order.errand.deed;
+        if !deed.has_text() {
+            return None;
         }
-        self.write_text(move |store| store.keep_text(&text)).await;
+        Some(self.remember(name, order.me.clone(), deed.clone()).await)
+    }
+
+    /// The user goes on with it later.
+    pub(super) async fn keep_for_later(&self, name: &TextRef, me: Option<String>, deed: Deed) {
+        self.remember(name, me, deed).await;
+        let mut state = self.lock();
+        if !state.stop.is_on {
+            self.publish_news(&mut state);
+        }
+    }
+
+    /// Another text never loses its place to this one, whatever the window calls it.
+    async fn remember(&self, name: &TextRef, me: Option<String>, deed: Deed) -> Uuid {
+        let (text, old) = {
+            let mut state = self.lock();
+            let mut texts = state.texts.0.iter();
+            let is_other = texts.any(|text| text.id == name.id && text.deed != deed);
+            let id = if is_other { Uuid::new_v4() } else { name.id };
+            let at = Timestamp::now();
+            let text = KeptText { id, me, deed, at };
+            let mut old = state.idle_texts(&name.instead);
+            old.retain(|old| *old != id);
+            let texts = &mut state.texts.0;
+            texts.retain(|known| known.id != id && !old.contains(&known.id));
+            texts.insert(0, text.clone());
+            (text, old)
+        };
+        let id = text.id;
+        self.write_text(move |store| {
+            store.keep_text(&text)?;
+            old.into_iter().try_for_each(|old| store.drop_text(old))
+        })
+        .await;
+        id
+    }
+
+    /// The user doesn't want it any more.
+    pub(super) async fn throw_away(&self, name: &TextRef) {
+        let ids = [&[name.id], &name.instead[..]].concat();
+        let ids = self.lock().idle_texts(&ids);
+        for id in ids {
+            self.drop_text(Some(id)).await;
+        }
     }
 
     pub(super) async fn drop_text(&self, id: Option<Uuid>) {
@@ -103,11 +142,16 @@ impl Engine {
         self.write_text(move |store| store.drop_text(id)).await;
     }
 
-    /// The deed was found on GitHub, so nobody needs its text any more.
+    /// The deed was found on GitHub, so nobody needs its text any more. One that was
+    /// written again since stays.
     pub(super) async fn drop_text_of(&self, deed: &DeedId) {
         let ids: Vec<Uuid> = {
             let state = self.lock();
-            let its = state.texts.0.iter().filter(|text| id_of(text) == *deed);
+            let its = state
+                .texts
+                .0
+                .iter()
+                .filter(|text| id_of(text) == *deed && state.was_sent(text));
             its.map(|text| text.id).collect()
         };
         for id in ids {

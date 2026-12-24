@@ -1176,7 +1176,10 @@
                 "title": "Add card form"
               }
             },
-            "text": "00000000-0000-0000-0000-000000000000",
+            "text": {
+              "id": "00000000-0000-0000-0000-000000000000",
+              "instead": []
+            },
             "then": {
               "DeleteBranch": {
                 "branch": "feat/card",
@@ -1194,7 +1197,11 @@
       }
     ],
     {
-      "Settle": "0a1b"
+      "Settle": {
+        "at": "1970-01-01T00:00:05Z",
+        "id": "0a1b",
+        "is_there": true
+      }
     },
     [
       {
@@ -1256,7 +1263,35 @@
         "Draft": {
           "ask": 1,
           "request": {
-            "DropText": "00000000-0000-0000-0000-000000000000"
+            "KeepText": {
+              "deed": {
+                "Comment": {
+                  "body": "Thanks!",
+                  "pr": {
+                    "number": 12,
+                    "repo": "shop/pay"
+                  }
+                }
+              },
+              "me": "101",
+              "text": {
+                "id": "00000000-0000-0000-0000-000000000000",
+                "instead": [
+                  "00000000-0000-0000-0000-000000000000"
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "Draft": {
+          "ask": 1,
+          "request": {
+            "DropText": {
+              "id": "00000000-0000-0000-0000-000000000000",
+              "instead": []
+            }
           }
         }
       }
@@ -1463,15 +1498,24 @@
             "at": "1970-01-01T00:00:05Z",
             "id": "0a1b",
             "is_taken": false,
+            "since": "1970-01-01T00:00:06Z",
             "target": "shop/pay#12",
             "what": "GitHub: comment"
           }
         ],
         "elsewhere": 1,
+        "ended": [
+          {
+            "id": "0a1b",
+            "is_made": true,
+            "since": "1970-01-01T00:00:05Z"
+          }
+        ],
         "github_me": {
           "id": "a1",
           "name": "Alex"
         },
+        "is_cut": true,
         "log": [
           {
             "actor": "Me",
@@ -4510,7 +4554,10 @@
         "Outcome": {
           "id": 1,
           "outcome": {
-            "Taken": "GitHub took this."
+            "Taken": {
+              "since": "1970-01-01T00:00:05Z",
+              "text": "GitHub took this."
+            }
           }
         }
       },

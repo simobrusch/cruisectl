@@ -50,6 +50,7 @@ fn a_login_that_changes_during_the_question_changes_nothing() {
     // The answer was about Lena.
     assert_eq!(ui.key(KeyCode::Char('y')), []);
 
+    ui.shows("The login changed again, so nothing was sent.");
     ui.shows("text=<Thanks>");
     assert_eq!(ui.key(KeyCode::Enter), sends(1, "Thanks", Consent::None));
 }
