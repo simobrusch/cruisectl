@@ -1,6 +1,6 @@
 //! The changed files of a pull request.
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 use ratatui::text::Span;
 
@@ -22,7 +22,7 @@ pub fn draw(
     doc: &mut Doc,
     pr: &Pr,
     looks: &Looks,
-    folded: Option<&HashSet<String>>,
+    folded: Option<&BTreeSet<String>>,
     context: &Context,
 ) {
     let at = Subject::Changes(pr.id.clone());

@@ -1,6 +1,6 @@
 //! Folding the files of a pull request and selecting lines of them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 
 use super::doc::{About, Doc};
@@ -17,14 +17,14 @@ const NO_CODE: &str = "Go to a line of code first.";
 #[derive(Default)]
 pub(super) struct Picked {
     /// The paths of the files that show only their names.
-    folded: HashMap<PrId, HashSet<String>>,
+    folded: BTreeMap<PrId, BTreeSet<String>>,
     /// The other end of the selection than the cursor. It ends with the lines
     /// that the user saw, so it never means others.
     from: Option<Pager>,
 }
 
 impl Picked {
-    pub fn folded(&self, pr: &PrId) -> Option<&HashSet<String>> {
+    pub fn folded(&self, pr: &PrId) -> Option<&BTreeSet<String>> {
         self.folded.get(pr)
     }
 

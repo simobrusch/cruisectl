@@ -30,7 +30,7 @@ mod waiting;
 mod whole;
 
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use jiff::Timestamp;
@@ -81,7 +81,7 @@ pub struct Detail {
     /// What the tabs show from GitHub.
     looks: Looks,
     /// Pull requests with other changes than the user last saw here.
-    moved: HashSet<PrId>,
+    moved: BTreeSet<PrId>,
     picked: Picked,
     /// The rows for the present data.
     prepared: Prepared,
@@ -108,7 +108,7 @@ impl Detail {
             }),
             reading: None,
             looks: Looks::default(),
-            moved: HashSet::new(),
+            moved: BTreeSet::new(),
             picked: Picked::default(),
             prepared: Prepared::default(),
             facts: None,
