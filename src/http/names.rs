@@ -62,9 +62,13 @@ pub(crate) fn is_public(address: IpAddr) -> bool {
 
 fn is_public_v4(address: Ipv4Addr) -> bool {
     let is_special = match address.octets() {
-        [0 | 240.., ..] | [192, 0, 0, _] | [198, 18 | 19, ..] => true,
-        // Once led to other networks, and a service inside of each machine of Azure.
-        [192, 88, 99, _] | [168, 63, 129, 16] => true,
+        // The last two once led to other networks, and are a service inside of each
+        // machine of Azure.
+        [0 | 240.., ..]
+        | [192, 0, 0, _]
+        | [198, 18 | 19, ..]
+        | [192, 88, 99, _]
+        | [168, 63, 129, 16] => true,
         // Shared by the customers of a provider.
         [100, second, ..] => second & 0xc0 == 64,
         _ => false,
