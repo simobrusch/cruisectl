@@ -151,10 +151,12 @@ async fn a_login_that_nobody_confirms_is_not_taken_back() {
     assert!(!found.expect("can be read"));
 
     // Only the second token is another one, so nobody could say whose it is.
-    let swapped = a_login("the first login").replace("fresh", "other");
+    stage.people.belongs("the first login", "sam");
+    let swapped = a_login("the first login").replace("made-up-fresh", "made-up-other");
     stage.play(&renew(&swapped));
     let end = stage.run(job()).await;
-    assert!(is_done(&end) && said(&end).is_some());
+    assert!(is_done(&end));
+    assert!(said(&end).is_some_and(|said| said.contains("nobody could confirm")));
     assert!(stage.has_kept("the first login"));
     assert_eq!(stage.people.asked(), [a_token("unknown")]);
 }
