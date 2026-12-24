@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Snapshot, StatusId, Story, StoryKey};
+use super::{ON_BOARD, Snapshot, StatusId, Story, StoryKey};
 
 /// A question names no more stories than these and counts the rest.
 const MOST_NAMES: usize = 3;
@@ -170,8 +170,10 @@ fn what_goes_where(moves: &[(Vec<&str>, String)], to: &str) -> String {
 }
 
 fn sprint_name(id: Option<u64>, s: &Snapshot) -> String {
-    let Some(id) = id else {
-        return "the backlog".into();
+    let id = match id {
+        None => return "the backlog".into(),
+        Some(ON_BOARD) => return "the board".into(),
+        Some(id) => id,
     };
     let sprint = s.sprints.iter().find(|sprint| sprint.id == id);
     sprint.map_or("another sprint".into(), |sprint| sprint.name.clone())

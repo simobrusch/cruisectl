@@ -6,11 +6,13 @@ use std::time::Duration;
 use tokio::time::sleep;
 
 use super::*;
-use crate::domain::ON_BOARD;
+use crate::domain::{BoardKind, ON_BOARD};
 
 const TO_BOARD: &str = "/rest/agile/1.0/board/7/issue";
 const TO_BACKLOG: &str = "/rest/agile/1.0/backlog/7/issue";
 const BACKLOG: &str = "/rest/software/1.0/board/7/backlog";
+/// The stories of the board and of its backlog.
+const ALL: &str = "/rest/software/1.0/board/7/issue";
 const BOARD: Option<u64> = Some(ON_BOARD);
 
 async fn team() -> Reader {
@@ -173,5 +175,179 @@ async fn a_board_beside_its_backlog_has_no_sprints() {
 
     let text = "This board has no sprints, so stories can't be planned here.";
     assert_eq!(planned, Err(PortError::Refused(text.into()).into()));
+    assert_eq!(reader.changes(), Vec::<Value>::new());
+}
+
+/// The board counts only together with the backlog, so both have to be fresh.
+/// If the whole backlog takes too long, it's asked about these stories alone.
+#[tokio::test(start_paused = true)]
+async fn a_slow_backlog_does_not_stop_a_change() {
+    for (pages, seconds) in [(1, 1.2), (2, 0.6), (5, 0.3)] {
+        let mut data = Data::team_kanban();
+        data.page = 2;
+        for number in 5..3 + 2 * pages {
+            data.add(number, None);
+        }
+        let reader = Reader::once(data).await.0;
+        let slow = Duration::from_secs_f64(seconds);
+        reader
+            .fake
+            .edit(|data| data.slow.insert(BACKLOG.into(), slow));
+
+        let up = to_place(2, Place::Before(key(1)), BOARD, (Some(1), None));
+        assert_eq!(reader.jira.rank(&up).await, Ok(()), "{pages} pages");
+        let back = to_sprint([1], BOARD, None);
+        let back = reader.jira.set_sprint(&back).await;
+
+        assert_eq!(back, Ok(vec![]), "{pages} pages");
+        assert_eq!(reader.really(BOARD), ["PAY-2"]);
+    }
+}
+
+/// Then nobody knows where the story is.
+#[tokio::test(start_paused = true)]
+async fn an_answer_about_single_stories_can_be_too_old_as_well() {
+    let reader = team().await;
+    reader.fake.edit(|data| {
+        for (path, seconds) in [(BACKLOG, 3.0), (ALL, 1.5)] {
+            data.slow
+                .insert(path.into(), Duration::from_secs_f64(seconds));
+        }
+    });
+
+    let back = reader.jira.set_sprint(&to_sprint([1], BOARD, None)).await;
+
+    let text = "Jira answers too slowly to do this safely.";
+    assert_eq!(back, Err(PortError::NotSent(text.into()).into()));
+    assert_eq!(reader.changes(), Vec::<Value>::new());
+}
+
+/// Jira refuses to look for a story that is gone.
+#[tokio::test(start_paused = true)]
+async fn a_story_that_is_deleted_meanwhile_does_not_stop_the_others() {
+    let reader = team().await;
+    let slow = Duration::from_secs_f64(1.2);
+    reader
+        .fake
+        .edit(|data| data.slow.insert(BACKLOG.into(), slow));
+    let someone_else = async {
+        sleep(Duration::from_secs(1)).await;
+        reader.fake.edit(|data| data.remove(2));
+    };
+    let change = to_sprint([1, 2], BOARD, None);
+
+    let (planned, _) = tokio::join!(reader.jira.set_sprint(&change), someone_else);
+
+    let refused = planned.expect("an answer");
+    let refused: Vec<&StoryKey> = refused.iter().map(|x| &x.key).collect();
+    assert_eq!(refused, [&key(2)]);
+    assert!(reader.really(None).contains(&"PAY-1".into()));
+}
+
+/// The list of the board is fresh and has the story, but only because it has
+/// those of the backlog too. The backlog was read before the story came there.
+#[tokio::test(start_paused = true)]
+async fn an_old_backlog_does_not_tell_that_a_story_is_on_the_board() {
+    let reader = team().await;
+    reader.fake.edit(|data| {
+        let first = json!({"issues": [], "nextPageToken": "0"});
+        data.once(BACKLOG, Reply::json(200, &first));
+        for path in [BACKLOG, ALL] {
+            data.slow.insert(path.into(), Duration::from_secs(2));
+        }
+    });
+    let someone_else = async {
+        sleep(Duration::from_secs(1)).await;
+        reader.fake.edit(|data| {
+            data.issue(2).sprint = None;
+            data.slow.clear();
+        });
+    };
+    let up = to_place(2, Place::Before(key(1)), BOARD, (Some(1), None));
+
+    let (ranked, ()) = tokio::join!(reader.jira.rank(&up), someone_else);
+
+    let text = "Jira's list of the board doesn't show PAY-2, so it can't be ranked.";
+    assert_eq!(ranked, refused(text));
+    assert_eq!(reader.changes(), Vec::<Value>::new());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_story_is_named_although_it_can_not_be_looked_up() {
+    let reader = team().await;
+    reader.fake.edit(|data| {
+        data.writes.locked = vec![1];
+        let path = "/rest/agile/1.0/issue/10001";
+        data.broken.insert(path.into(), Reply::text(500, ""));
+    });
+
+    let planned = reader
+        .jira
+        .set_sprint(&to_sprint([1, 2], BOARD, None))
+        .await;
+
+    let why = "Jira can't rank this now.";
+    assert_eq!(planned, Ok(vec![refusal(1, why)]));
+}
+
+/// Whether there is a backlog is open until Jira tells, and here it has none.
+#[tokio::test(start_paused = true)]
+async fn a_rank_works_while_the_backlog_is_unclear() {
+    let mut data = Data::kanban();
+    data.columns[0]["statuses"] = json!([{"id": "9"}]);
+    data.broken.insert(BACKLOG.into(), Reply::text(500, ""));
+    let reader = Reader::new(data);
+    let read = reader.jira.fetch(&Ask::everything()).await;
+    let read = read.expect("should read").data.expect("data");
+    assert_eq!(read.board, BoardKind::Unclear);
+    reader.fake.edit(|data| {
+        let text = "Backlogs are not supported on this board";
+        data.broken.insert(BACKLOG.into(), Reply::error(400, text));
+    });
+
+    let up = to_place(2, Place::Before(key(1)), None, (Some(1), Some(3)));
+
+    assert_eq!(reader.jira.rank(&up).await, Ok(()));
+}
+
+/// Jira's backlog lists only stories that are still to do, so these would show
+/// up on the board again.
+#[tokio::test(start_paused = true)]
+async fn finished_stories_stay_on_the_board() {
+    let mut data = Data::team_kanban();
+    data.set(1, "status", json!({"id": "4", "name": "Done"}));
+    let reader = Reader::once(data).await.0;
+
+    let planned = reader
+        .jira
+        .set_sprint(&to_sprint([1, 2], BOARD, None))
+        .await;
+
+    let why = "It's finished, so it stays on the board.";
+    assert_eq!(planned, Ok(vec![refusal(1, why)]));
+    assert_eq!(reader.really(BOARD), ["PAY-1"]);
+}
+
+/// The way back of a move that was made before.
+#[tokio::test(start_paused = true)]
+async fn a_board_that_has_sprints_by_now_says_so() {
+    let mut data = Data::scrum();
+    data.issue(2).sprint = None;
+    let reader = Reader::once(data).await.0;
+
+    let there = reader.jira.set_sprint(&to_sprint([4], None, BOARD)).await;
+    let back = reader
+        .jira
+        .set_sprint(&to_sprint([1, 2], BOARD, None))
+        .await;
+
+    let text = "This board has sprints now. Choose one in :backlog.";
+    assert_eq!(there, Err(PortError::Refused(text.into()).into()));
+    let why = |place| format!("Someone else moved it from the board to {place}.");
+    let refused = vec![
+        refusal(1, &why("Sprint 1")),
+        refusal(2, &why("the backlog")),
+    ];
+    assert_eq!(back, Ok(refused));
     assert_eq!(reader.changes(), Vec::<Value>::new());
 }

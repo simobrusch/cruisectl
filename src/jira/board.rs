@@ -115,6 +115,8 @@ impl Parts {
         let is_apart = !self.sprints && self.backlog == Some(Backlog::Apart);
         match list {
             Some(ON_BOARD) if is_apart => vec![Source::BesideBacklog, Source::Backlog],
+            // It was the board before that got sprints, so nothing is there.
+            Some(ON_BOARD) => Vec::new(),
             Some(id) => vec![Source::Sprint(id)],
             None if self.sprints || is_apart => vec![Source::Backlog],
             None => self.all_sources(&[]),

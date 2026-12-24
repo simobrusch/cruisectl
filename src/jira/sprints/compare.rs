@@ -18,6 +18,8 @@ const MOST_LOOK_UPS: usize = 20;
 /// How many of them before each request: what they tell gets old quickly.
 const LOOK_UPS_AT_ONCE: usize = 6;
 
+const STAYS: &str = "It's finished, so it stays on the board.";
+
 /// Where stories are, or why Jira didn't tell.
 type Places = HashMap<IssueId, Result<Whereabouts, PortError>>;
 
@@ -113,7 +115,13 @@ impl Writer<'_> {
 
         let (mut movable, mut refused) = (Vec::new(), Vec::new());
         for story in &stories[..count] {
-            if let Some(why) = self.why_not(outline, facts, story) {
+            let is_finished = || {
+                let list = facts.list(story.expected);
+                let found = list.and_then(|list| list.find(&story.id));
+                to.is_none() && found.is_some_and(|found| outline.stays_on_board(found))
+            };
+            let why = self.why_not(outline, facts, story);
+            if let Some(why) = why.or_else(|| is_finished().then(|| STAYS.into())) {
                 let key = story.key.clone();
                 refused.push(Refusal { key, why });
             } else if story.expected != to {

@@ -82,7 +82,11 @@ impl Writer<'_> {
         // On the heap, since it lives through all of this.
         let outline = Box::new(self.limit.prepare(self.outline()).await?);
         if !outline.can_plan(change.to) {
-            let text = "This board has no sprints, so stories can't be planned here.";
+            let text = if outline.has_sprints() {
+                "This board has sprints now. Choose one in :backlog."
+            } else {
+                "This board has no sprints, so stories can't be planned here."
+            };
             return Err(PortError::Refused(text.into()).into());
         }
         let mut progress = Progress {

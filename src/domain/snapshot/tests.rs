@@ -190,6 +190,8 @@ fn a_list_has_a_name_on_every_board() {
     let apart = |list| list_name(list, &[], ColumnsAndBacklog);
     assert_eq!(apart(None), "the backlog");
     assert_eq!(apart(Some(ON_BOARD)), "the board");
+    // A change from before the board got sprints can still be named.
+    assert_eq!(name(Some(ON_BOARD)), "the board");
 }
 
 #[test]

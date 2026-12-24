@@ -194,3 +194,41 @@ async fn odd_limits_are_none() {
         assert_eq!(read.columns[0].limits.most, None, "{odd}");
     }
 }
+
+/// Until the backlog was read once, all of its stories seem to be on the board.
+#[tokio::test(start_paused = true)]
+async fn a_board_whose_backlog_was_never_read_is_not_told() {
+    let mut data = Data::team_kanban();
+    data.broken.insert(format!("{LISTS}/backlog"), trouble());
+    let reader = Reader::new(data);
+
+    let first = reader.jira.fetch(&Ask::everything()).await;
+
+    let missing = first.expect("should read").missing;
+    let lists = [None, Some(ON_BOARD)].map(Part::Stories);
+    assert_eq!(missing, lists);
+}
+
+/// Only a company-managed board names a column for a backlog that it lacks.
+#[tokio::test(start_paused = true)]
+async fn a_team_managed_board_keeps_an_empty_first_column() {
+    let mut data = Data::team_kanban();
+    let columns = data.columns.as_array_mut().expect("columns");
+    columns.insert(0, json!({"name": "Ideas", "statuses": []}));
+
+    let (_reader, read) = Reader::with(data).await;
+
+    assert_eq!(names(&read), ["Ideas", "To Do", "In Progress", "Done"]);
+}
+
+/// Like Jira's backlog. It would be the only card that can't go there.
+#[tokio::test(start_paused = true)]
+async fn an_epic_is_no_card_beside_a_backlog() {
+    let mut data = Data::team_kanban();
+    let epic = json!({"name": "Epic", "subtask": false, "hierarchyLevel": 1});
+    data.set(1, "issuetype", epic);
+
+    let (_reader, read) = Reader::with(data).await;
+
+    assert_eq!(order(&read, Some(ON_BOARD)), ["PAY-2"]);
+}

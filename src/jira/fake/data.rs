@@ -87,6 +87,8 @@ pub(crate) struct Data {
     pub(crate) page: usize,
     /// Answers for paths that don't work.
     pub(crate) broken: HashMap<String, Reply>,
+    /// How long the usual answers for these paths take.
+    pub(crate) slow: HashMap<String, Duration>,
     /// Answers that are given once each, before all others.
     pub(crate) once: HashMap<String, VecDeque<Reply>>,
     /// Whether the lists of IDs come with keys.
@@ -125,6 +127,7 @@ impl Data {
             denied: Vec::new(),
             page: 100,
             broken: HashMap::new(),
+            slow: HashMap::new(),
             once: HashMap::new(),
             ids_have_keys: false,
             clock: TestClock::new(),
@@ -246,6 +249,15 @@ impl Data {
     }
 
     pub(super) fn answer(&mut self, seen: &Seen) -> Option<Reply> {
+        let slow = self.slow.get(seen.url.path()).copied();
+        let reply = self.answer_now(seen)?;
+        Some(match slow {
+            Some(delay) => reply.after(delay),
+            None => reply,
+        })
+    }
+
+    fn answer_now(&mut self, seen: &Seen) -> Option<Reply> {
         let path = seen.url.path();
         let once = self.once.get_mut(path).and_then(VecDeque::pop_front);
         if once.is_some() {
@@ -408,13 +420,22 @@ impl Data {
 
     /// A page of stories. The token is the position of the next one.
     fn stories(&self, seen: &Seen, is_in: impl Fn(&Issue) -> bool) -> Reply {
-        let oldest = match param(seen, "jql") {
+        let jql = param(seen, "jql");
+        let only = jql.as_deref().and_then(only);
+        let oldest = match jql.as_deref() {
             None => Timestamp::MIN,
-            Some(jql) => match minutes(&jql) {
+            Some(_) if only.is_some() => Timestamp::MIN,
+            Some(jql) => match minutes(jql) {
                 Some(minutes) => self.clock.now() - Duration::from_secs(60 * minutes),
                 None => return Reply::error(400, "The fake doesn't know this JQL."),
             },
         };
+        let exists = |id: &u64| self.issues.iter().any(|x| x.id == *id);
+        if let Some(gone) = only.iter().flatten().find(|id| !exists(id)) {
+            let text = format!("An issue with key '{gone}' does not exist for field 'id'.");
+            return Reply::error(400, &text);
+        }
+        let is_asked = |x: &Issue| only.as_ref().is_none_or(|only| only.contains(&x.id));
         let named = seen
             .url
             .query_pairs()
@@ -425,7 +446,7 @@ impl Data {
         let all = self.visible(seen);
         let all: Vec<&Issue> = all
             .iter()
-            .filter(|x| self.shows(x) && is_in(x) && x.updated >= oldest)
+            .filter(|x| self.shows(x) && is_in(x) && is_asked(x) && x.updated >= oldest)
             .collect();
         let start = param(seen, "nextPageToken").map_or(0, |x| x.parse().expect("a token"));
         let asked: usize = param(seen, "maxResults").map_or(50, |x| x.parse().expect("a number"));
@@ -492,6 +513,12 @@ pub(super) fn shown(issue: &Issue, asked: &str) -> Value {
 fn minutes(jql: &str) -> Option<u64> {
     let minutes = jql.strip_prefix("updated >= \"-")?;
     minutes.strip_suffix("m\"")?.parse().ok()
+}
+
+/// The IDs of `id in (10001, 10002)`.
+fn only(jql: &str) -> Option<Vec<u64>> {
+    let ids = jql.strip_prefix("id in (")?.strip_suffix(')')?;
+    ids.split(',').map(|id| id.trim().parse().ok()).collect()
 }
 
 pub(super) fn param(seen: &Seen, name: &str) -> Option<String> {

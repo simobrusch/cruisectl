@@ -24,7 +24,7 @@ use crate::domain::{IssueId, Spot, Status, StatusId, StoryKey};
 use crate::jira::fake::Seen;
 use crate::jira::fake::data::{Data, Issue};
 use crate::jira::fake::writes::{Loss, Way, way};
-use crate::ports::{Jira, Moving, Place, RankMove, Refusal, SprintMove, StatusMove};
+use crate::ports::{Ask, Jira, Moving, Place, RankMove, Refusal, SprintMove, StatusMove};
 
 const RANK: &str = "/rest/agile/1.0/issue/rank";
 const TO_DO: &str = "1";
