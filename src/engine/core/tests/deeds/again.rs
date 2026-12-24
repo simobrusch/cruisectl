@@ -293,6 +293,17 @@ async fn a_refusal_of_the_first_try_says_nothing_about_the_second() {
     assert_eq!(w.t.now().doubts.len(), 1);
 }
 
+/// GitHub's own answer names the last try, so nobody has to wait for the next fetch.
+#[tokio::test(start_paused = true)]
+async fn a_refusal_of_the_last_try_is_told_at_once() {
+    let (w, deed) = sent_again(Ok(Made::Pending(Some("m8".into())))).await;
+    w.hands.find(Ok(refusal()));
+
+    let text = text(w.say(2, &deed, &YES).await);
+
+    assert_eq!(text, "Nothing was changed. A check failed.");
+}
+
 #[tokio::test(start_paused = true)]
 async fn what_the_name_of_the_first_try_finds_still_counts() {
     let (w, deed) = sent_again(Err(lost())).await;

@@ -3,6 +3,7 @@
 use uuid::Uuid;
 
 use super::super::create::support::drafts;
+use super::known::unclear;
 use super::*;
 use crate::domain::samples::review_draft;
 use crate::domain::{KeptText, ReviewDraft, ReviewKind, TextRef};
@@ -266,6 +267,26 @@ async fn a_text_written_again_stays_even_if_the_clock_was_set_back() {
     let expected = [(id, deed)];
     assert_eq!(kept(&w), expected);
     assert_eq!(kept(&restarted(w).await), expected);
+}
+
+/// Whichever try it was, GitHub has the text.
+#[tokio::test(start_paused = true)]
+async fn a_text_leaves_the_disk_once_one_of_its_tries_worked() {
+    let w = world().await;
+    let deed = comment(&w.pr().id);
+    unclear(&w, 1, &deed).await;
+    w.t.engine.saved().await;
+    w.wait_minutes(5);
+    let w = restarted(w).await;
+    unclear(&w, 2, &deed).await;
+    keep(&w, Uuid::from_u128(7), &deed).await;
+    assert_eq!(drafts(&w.t.dir).texts().expect("read").texts.len(), 1);
+    w.hands.find(Ok(Found::Made(Made::Done)));
+
+    let question = w.ask(3, &deed).await;
+
+    assert!(question.starts_with("One of your tries"), "{question}");
+    assert_eq!(drafts(&w.t.dir).texts().expect("read").texts, []);
 }
 
 /// The first notes of the demo, for this pull request.
