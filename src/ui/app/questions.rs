@@ -91,6 +91,14 @@ impl Question {
         }
     }
 
+    /// The same question in other words.
+    pub fn say(&mut self, paragraphs: Vec<String>) {
+        if self.paragraphs != paragraphs {
+            self.paragraphs = paragraphs;
+            self.rows = OnceCell::new();
+        }
+    }
+
     pub fn needs_reading(self, needs_reading: bool) -> Self {
         Self {
             needs_reading,

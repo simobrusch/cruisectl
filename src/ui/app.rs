@@ -358,6 +358,7 @@ impl App {
                 self.tell_elsewhere();
                 self.follow_stories();
                 self.leave_missing_panes();
+                self.follow_names();
             }
             ToUi::Synced(ages) => {
                 if let Some(snapshot) = &mut self.snapshot {

@@ -62,6 +62,7 @@ mod ui {
     mod split_names;
     mod split_panes;
     mod split_random;
+    mod split_select;
     mod split_support;
     mod split_tabs;
     mod split_together;
