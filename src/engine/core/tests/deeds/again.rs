@@ -191,10 +191,18 @@ async fn after_two_lost_answers_the_oldest_try_is_no_answer_either() {
     let start = "One of your tries worked, but nobody knows which one. Post it again?\nPost this";
     assert!(question.starts_with(start), "{question}");
     assert_eq!(w.last_line().result, "One of the tries worked.");
-    let sent = w.say(3, &deed, &YES).await;
+    assert_eq!(w.hands.deeds().len(), 2);
+}
+
+/// GitHub's own answer is about the last try alone.
+#[tokio::test(start_paused = true)]
+async fn a_try_that_github_answered_is_not_mixed_up_with_an_older_one() {
+    let (w, deed) = unclear_since(3 * DAYS).await;
+    let sent = w.agree(2, &deed).await;
     assert!(matches!(sent, ActionOutcome::Made { .. }), "{sent:?}");
-    // This answer is about the last one alone.
-    let question = w.ask(4, &deed).await;
+
+    let question = w.ask(3, &deed).await;
+
     let start = "The same comment was posted a moment ago.";
     assert!(question.starts_with(start), "{question}");
 }
