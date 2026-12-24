@@ -179,28 +179,71 @@ async fn a_board_beside_its_backlog_has_no_sprints() {
 }
 
 /// The board counts only together with the backlog, so both have to be fresh.
-/// If the whole backlog takes too long, it's asked about these stories alone.
+/// If the whole backlog takes too long, it's asked about these stories alone. If
+/// only one of the lists is slow, the other one is read again after it.
 #[tokio::test(start_paused = true)]
-async fn a_slow_backlog_does_not_stop_a_change() {
-    for (pages, seconds) in [(1, 1.2), (2, 0.6), (5, 0.3)] {
+async fn a_slow_list_does_not_stop_a_change() {
+    let slow_backlog = [(1, 1.2), (2, 0.6), (5, 0.3)].map(|(pages, x)| (BACKLOG, pages, x));
+    for (list, pages, seconds) in slow_backlog.into_iter().chain([(ALL, 1, 1.2)]) {
         let mut data = Data::team_kanban();
-        data.page = 2;
+        // The story and its neighbors are on one page of the board.
+        data.page = if list == ALL { 4 } else { 2 };
         for number in 5..3 + 2 * pages {
             data.add(number, None);
         }
         let reader = Reader::once(data).await.0;
         let slow = Duration::from_secs_f64(seconds);
-        reader
-            .fake
-            .edit(|data| data.slow.insert(BACKLOG.into(), slow));
+        reader.fake.edit(|data| data.slow.insert(list.into(), slow));
 
         let up = to_place(2, Place::Before(key(1)), BOARD, (Some(1), None));
-        assert_eq!(reader.jira.rank(&up).await, Ok(()), "{pages} pages");
+        assert_eq!(reader.jira.rank(&up).await, Ok(()), "{list}, {pages}");
         let back = to_sprint([1], BOARD, None);
         let back = reader.jira.set_sprint(&back).await;
 
-        assert_eq!(back, Ok(vec![]), "{pages} pages");
+        assert_eq!(back, Ok(vec![]), "{list}, {pages}");
         assert_eq!(reader.really(BOARD), ["PAY-2"]);
+    }
+}
+
+/// Jira's lists can lag behind, but not for stories that are named.
+#[tokio::test(start_paused = true)]
+async fn a_colleague_is_noticed_although_the_lists_lag() {
+    let up = to_place(2, Place::Before(key(1)), BOARD, (Some(1), None));
+    let back = to_sprint([2], BOARD, None);
+    for is_rank in [true, false] {
+        // The backlog has three pages.
+        let mut data = Data::team_kanban();
+        data.page = 2;
+        for number in 5..9 {
+            data.add(number, None);
+        }
+        let reader = Reader::once(data).await.0;
+        let slow = Duration::from_secs_f64(0.6);
+        reader
+            .fake
+            .edit(|data| data.slow.insert(BACKLOG.into(), slow));
+        let someone_else = async {
+            sleep(Duration::from_secs(1)).await;
+            reader.fake.edit(|data| {
+                data.lagging = Some(data.issues.clone());
+                data.issue(2).sprint = None;
+            });
+        };
+
+        let change = async {
+            if is_rank {
+                let ranked = reader.jira.rank(&up).await;
+                let text = "Jira's list of the board doesn't show PAY-2, so it can't be ranked.";
+                assert_eq!(ranked, refused(text));
+            } else {
+                let planned = reader.jira.set_sprint(&back).await;
+                let why = "Someone else moved it from the board to the backlog.";
+                assert_eq!(planned, Ok(vec![refusal(2, why)]));
+            }
+        };
+        tokio::join!(change, someone_else);
+
+        assert_eq!(reader.changes(), Vec::<Value>::new());
     }
 }
 
