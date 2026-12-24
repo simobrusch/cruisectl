@@ -12,7 +12,7 @@ use super::board::Board;
 use super::client::Question;
 use super::outline::Outline;
 use super::reading::{BATCH, MOST_NAMED, read_batch};
-use super::stories::{is_epic, story};
+use super::stories::story;
 use super::wire::{issue_id, list, text, unexpected};
 use super::writer::Writer;
 use crate::domain::{IssueId, SprintContents, SprintItem};
@@ -157,8 +157,7 @@ impl Writer<'_> {
 fn item(outline: &Outline, issue: &Value, on_board: &[IssueId]) -> Result<SprintItem, PortError> {
     let story = story(issue, None).ok_or_else(unexpected)?;
     let category = text(&issue["fields"]["status"]["statusCategory"]["key"]);
-    // An epic can be in a sprint, but no board shows it as a story.
-    let is_on_board = on_board.contains(&story.id) && !is_epic(issue);
+    let is_on_board = on_board.contains(&story.id);
     // This board counts what is in its last column. A status that it doesn't have
     // is only done where another board shows the story.
     let is_done = outline
