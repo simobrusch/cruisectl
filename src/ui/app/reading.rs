@@ -45,7 +45,11 @@ impl App {
             return Vec::new();
         }
         let story = self.ask_for_story(now);
-        story.into_iter().chain(self.ask_for_look(now)).collect()
+        let look = match self.ask_for_form(now) {
+            None if !self.has_form() => self.ask_for_look(now),
+            look => look,
+        };
+        story.into_iter().chain(look).collect()
     }
 
     /// The next one waits for the next tick.
@@ -96,6 +100,9 @@ impl App {
 
     /// The question may be from a story or from the screen behind it.
     pub(super) fn on_look(&mut self, ask: u64, answer: Result<Box<Content>, String>) {
+        let Some(answer) = self.take_form_look(ask, answer) else {
+            return;
+        };
         let others = self.panes.stories.values_mut();
         let others = others.map(|shelved| &mut shelved.detail);
         let mut stories = self.detail.iter_mut().chain(others);
@@ -106,6 +113,41 @@ impl App {
         if is_new {
             self.last_click = None;
         }
+    }
+
+    /// Whether something from GitHub that is on the screen couldn't be read.
+    pub(super) fn has_failed_look(&self) -> bool {
+        let Some(snapshot) = &self.snapshot else {
+            return false;
+        };
+        let has_failed = |detail: &Detail| detail.looks().has_failed(&detail.looks_at(snapshot));
+        let visible = self.panes.visible();
+        let others = self.panes.stories.iter();
+        let others = others.filter(|(pane, _)| visible.contains(pane));
+        let others = others.map(|(_, shelved)| &shelved.detail);
+        let mut stories = self.detail.iter().chain(others).peekable();
+        if stories.peek().is_some() {
+            return stories.any(has_failed);
+        }
+        let page = self.pages.get(self.open);
+        page.is_some_and(|page| self.looks.has_failed(&page.screen.looks_at(snapshot)))
+    }
+
+    pub(super) fn look_again(&mut self) -> Vec<Effect> {
+        self.messages.inform("Reading GitHub again.");
+        self.sync()
+    }
+
+    /// The engine tries a login anew that didn't work, so what failed is read
+    /// again at once.
+    pub(super) fn sync(&mut self) -> Vec<Effect> {
+        self.looks.retry();
+        let others = self.panes.stories.values_mut();
+        let others = others.map(|shelved| &mut shelved.detail);
+        for detail in self.detail.iter_mut().chain(others) {
+            detail.looks_mut().retry();
+        }
+        self.dispatch(vec![Effect::Send(ToEngine::Sync)])
     }
 
     /// Only the story that has asked with this number takes the answer.

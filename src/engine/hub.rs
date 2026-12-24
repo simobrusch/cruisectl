@@ -9,7 +9,7 @@ use std::mem;
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
-use self::names::{Names, may_go_on, name};
+use self::names::{Names, name};
 use super::parts::once;
 use crate::domain::{
     Answered, Content, ItemRef, Pr, PrId, RemarkId, Repo, RepoRight, Run, Subject,
@@ -67,6 +67,11 @@ impl Hub {
         self.login_changed();
         self.data = GitHubData::default();
         self.names = Names::default();
+    }
+
+    /// We changed this, so the next fetch asks for it by name.
+    pub fn read_again(&mut self, item: GitHubItem) {
+        self.names.want(item);
     }
 
     /// What the next fetch has to ask for. Until its answer is taken, it counts
@@ -244,7 +249,7 @@ fn kept_runs(fetched: &GitHubFetched, new: &GitHubData, old: Vec<Run>, now: Time
     let read: HashSet<u64> = new.runs.iter().map(|run| run.id).collect();
     let is_kept = |run: &Run| {
         let part = GitHubPart::Runs(run.repo.clone());
-        let is_recent = may_go_on(run.state) || now.duration_since(run.at) < KEPT;
+        let is_recent = run.state.may_go_on() || now.duration_since(run.at) < KEPT;
         let is_open = fetched.missing.contains(&part) || (fetched.cut.contains(&part) && is_recent);
         is_open && !read.contains(&run.id)
     };

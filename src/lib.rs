@@ -2,6 +2,7 @@ pub mod agent;
 pub mod ai;
 pub mod clean;
 pub mod cli;
+mod clock;
 pub mod commands;
 pub mod config;
 pub mod demo;

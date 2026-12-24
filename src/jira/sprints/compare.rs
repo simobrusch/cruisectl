@@ -3,8 +3,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::List;
+use crate::clock::Moment;
 use crate::domain::{IssueId, Story, StoryKey};
-use crate::jira::clock::Moment;
 use crate::jira::cursor::few_at_once;
 use crate::jira::outline::Outline;
 use crate::jira::own::not_yet;

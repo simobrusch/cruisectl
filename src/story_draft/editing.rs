@@ -82,6 +82,38 @@ impl EditorFile {
     }
 }
 
+/// A file with a text that the window still has.
+#[derive(Debug)]
+pub struct LoneFile(Option<PathBuf>);
+
+impl LoneFile {
+    pub fn path(&self) -> &Path {
+        self.0.as_deref().unwrap_or(Path::new(""))
+    }
+
+    pub fn read(&self) -> io::Result<String> {
+        read(self.path())
+    }
+
+    /// Leaves it there for the user.
+    pub fn keep(mut self) -> PathBuf {
+        self.0.take().unwrap_or_default()
+    }
+}
+
+impl Drop for LoneFile {
+    fn drop(&mut self) {
+        let removed = self.0.take().map(fs::remove_file);
+        if let Some(Err(error)) = removed.filter(|x| !is_missing(x)) {
+            tracing::warn!("could not remove the file of an editor: {}", error.kind());
+        }
+    }
+}
+
+fn is_missing(removed: &io::Result<()>) -> bool {
+    matches!(removed, Err(error) if error.kind() == ErrorKind::NotFound)
+}
+
 /// A text whose window is gone.
 #[derive(Debug, PartialEq)]
 pub struct LeftText {
@@ -127,6 +159,18 @@ impl EditorFiles {
             path,
             _lock: lock,
         })
+    }
+
+    /// The same for a text that belongs to no draft. Nobody looks for such a file
+    /// later: it goes when this is dropped.
+    pub fn lend_alone(&self, text: &str) -> io::Result<LoneFile> {
+        create_private_dir(&self.folder)?;
+        // With a name that `left` takes for none of the others.
+        let path = self.folder.join(format!("{}.text.{TEXT}", Uuid::new_v4()));
+        let mut written = create(&path)?;
+        let file = LoneFile(Some(path));
+        written.write_all(text.as_bytes())?;
+        Ok(file)
     }
 
     /// Call this once the text is safe, or if there is nothing new in it.

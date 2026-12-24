@@ -1,7 +1,8 @@
 //! What the views read from GitHub while they are open.
 
 use cruisectl::domain::*;
-use cruisectl::protocol::ToUi;
+use cruisectl::protocol::{ToEngine, ToUi};
+use cruisectl::ui::app::Effect;
 use jiff::SignedDuration;
 
 use super::detail_support::*;
@@ -65,6 +66,27 @@ fn a_tab_says_that_it_loads_and_why_it_cannot() {
 
         assert_eq!(asks(&mut ui, 19), None);
         assert!(asks(&mut ui, 20).is_some());
+    }
+}
+
+/// Such as after a problem with the login, which the engine tries anew then.
+#[test]
+fn what_failed_is_read_again_at_once_if_the_user_wants_it() {
+    let sync = [Effect::Send(ToEngine::Sync)];
+    let mut views = [
+        detail(snapshot(), story(142)),
+        open(":pipelines", snapshot()),
+    ];
+    views[0].keys("4");
+    for ui in &mut views {
+        ui.size = (120, 24);
+        assert!(!ui.shows("R Reload"));
+        fail(ui, 0);
+        assert_eq!(ui.click("R Reload"), sync);
+        assert_shows(ui, &["Reading GitHub again."]);
+        fail(ui, 1);
+        assert_eq!(ui.command(":sync"), sync);
+        assert!(asks(ui, 2).is_some());
     }
 }
 

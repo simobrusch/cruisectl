@@ -7,6 +7,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Wrap};
 
+use super::dialogs::Dialog;
 use super::pane_frame::HELD;
 use super::{App, Engine, Note, header};
 use crate::domain::{BoardKind, ItemRef, work_list};
@@ -23,6 +24,8 @@ const MIN_WIDTH: u16 = 80;
 const MIN_HEIGHT: u16 = 24;
 /// The command that closes the UI.
 const QUIT: &str = ":q";
+/// Between a message and what it offers.
+const GAP: &str = "   ";
 const TOO_SMALL: &str = "Please make the window at least 80x24.";
 
 /// What the message line says.
@@ -102,7 +105,10 @@ impl App {
             let waiting = self.dialogs.len() - 1;
             // Only its own keys work, so nothing else can be clicked either.
             self.hits.add(window, Target::Nothing);
-            dialog.draw(frame, body, self.theme, now, waiting, &self.hits);
+            match (dialog, view.as_ref()) {
+                (Dialog::Form(form), Some(view)) => form.draw(frame, body, view),
+                _ => dialog.draw(frame, body, self.theme, now, waiting, &self.hits),
+            }
         }
         self.remember_frame();
     }
@@ -204,9 +210,25 @@ impl App {
                 0 => String::new(),
                 more => format!(" ({more} more)"),
             };
-            let text = fit(&text, room.saturating_sub(width(&more))) + &more;
-            self.hits.add_row(area, [(width(&text), offer)]);
-            let line = Line::styled(text, style);
+            let undo = match &offer {
+                Some(Target::Undo(undo)) => {
+                    let wanted = width(&text) + width(&more) + GAP.len();
+                    self.draw_undo(undo, room.saturating_sub(wanted).max(room / 2))
+                }
+                _ => Vec::new(),
+            };
+            let taken: usize = undo.iter().map(Span::width).sum();
+            let gap = if undo.is_empty() { "" } else { GAP };
+            let room = room.saturating_sub(width(&more) + gap.len() + taken);
+            let text = fit(&text, room) + &more;
+            if undo.is_empty() {
+                self.hits.add_row(area, [(width(&text), offer)]);
+            } else {
+                let before = width(&text) + gap.len();
+                self.hits.add_row(area, [(before, None), (taken, offer)]);
+            }
+            let mut line = Line::from(vec![Span::styled(text, style), Span::raw(gap)]);
+            line.extend(undo);
             frame.render_widget(line, area);
         }
         let pending = Line::styled(pending, self.theme.key());
@@ -227,7 +249,7 @@ impl App {
         }
         if let Some(note) = self.note {
             let (style, offer) = match note {
-                Note::HowToQuit => (Style::new(), Some(Target::Typed(QUIT))),
+                Note::HowToQuit | Note::QuitAgain => (Style::new(), Some(Target::Typed(QUIT))),
                 Note::NoEngine => (self.theme.danger(), self.offer_restart()),
             };
             let message = Message::new(self.note_text(note), style);
@@ -241,7 +263,10 @@ impl App {
             };
             return Some(Message {
                 more: shown.more,
-                offer: shown.offer.cloned(),
+                offer: shown
+                    .offer
+                    .filter(|offer| self.still_offers(offer))
+                    .cloned(),
                 ..Message::new(shown.text.into(), style)
             });
         }
@@ -276,6 +301,14 @@ impl App {
             more: problems.len() - 1,
             ..first
         })
+    }
+
+    /// The engine may know of a newer change by now, or that this one is gone.
+    fn still_offers(&self, offer: &Target) -> bool {
+        match offer {
+            Target::Undo(undo) => self.shown_undo() == Some(undo),
+            _ => true,
+        }
     }
 
     fn offer_restart(&self) -> Option<Target> {

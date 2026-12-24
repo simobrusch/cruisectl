@@ -46,6 +46,11 @@ impl Kanban {
         self.engine.act(self.me, 0, action, confirmed).await
     }
 
+    async fn undo(&self) -> ActionOutcome {
+        let offer = self.engine.undo_offer(self.me).expect("an undo");
+        self.act(Action::undo(offer.change), true).await
+    }
+
     fn shown(&self, list: Option<u64>) -> Vec<String> {
         ranked(self.now().stories.clone(), list)
     }
@@ -84,7 +89,7 @@ async fn stories_go_to_the_board_and_an_undo_puts_them_back() {
     t.engine.sync().await;
     t.assert_lists(&["PAY-1", "PAY-2", "PAY-3"], &["PAY-4"]);
 
-    let back = t.act(Action::undo(), true).await;
+    let back = t.undo().await;
 
     assert_eq!(back, done("Undone: moved PAY-3 to the backlog."));
     t.assert_lists(&["PAY-1", "PAY-2"], &["PAY-3", "PAY-4"]);
@@ -101,7 +106,7 @@ async fn a_story_goes_to_the_backlog_and_an_undo_restores_its_place() {
     assert_eq!(there, done("Moved PAY-1 to the backlog."));
     t.assert_lists(&["PAY-2"], &["PAY-3", "PAY-4", "PAY-1"]);
 
-    let back = t.act(Action::undo(), true).await;
+    let back = t.undo().await;
 
     assert_eq!(back, done("Undone: moved PAY-1 to the board."));
     t.assert_lists(&["PAY-1", "PAY-2"], &["PAY-3", "PAY-4"]);
@@ -123,7 +128,7 @@ async fn a_column_is_left_and_an_undo_leads_back_into_it() {
     assert_eq!(t.act(to_board, true).await, done("Moved PAY-3 to To Do."));
     assert!(!is_in_backlog("PAY-3"));
 
-    let back = t.act(Action::undo(), true).await;
+    let back = t.undo().await;
     assert_eq!(back, done("Undone: moved PAY-3 to Backlog."));
     assert!(is_in_backlog("PAY-3"));
 }

@@ -5,8 +5,13 @@
 //! obey. Strings in the answers of the [`Client`] are still as GitHub sent them.
 
 mod budget;
+mod changes;
 mod client;
+mod cloud;
+mod deeds;
+mod deployments;
 mod error;
+mod failure;
 mod first_error;
 mod found;
 mod gh;
@@ -18,10 +23,19 @@ mod login;
 mod logs;
 mod memory;
 mod mentions;
+mod one;
 mod pages;
 mod patch;
+mod prs;
+mod reader;
+mod repos;
+mod rules;
+mod runs;
 mod shape;
+mod signal;
+mod talk;
 mod workflow_file;
+mod workflows;
 mod writing;
 
 #[cfg(test)]
@@ -33,6 +47,7 @@ mod tests;
 
 pub use budget::{Api, Pace};
 pub use client::{Answer, Client, Fresh};
+pub use cloud::GitHubCloud;
 pub use error::Failed;
 pub use first_error::{Annotation, Level, first_error};
 pub use found::{Denied, Found, Missing};
@@ -41,4 +56,5 @@ pub use login::{Abilities, Connected, Source, Token, TokenKind, connect, connect
 pub use logs::LogPart;
 pub use mentions::{Mention, Place, mentions};
 pub use patch::{BadPatch, patch};
+pub use reader::{Hands, Reader};
 pub use workflow_file::{BadWorkflow, inputs};

@@ -1,13 +1,13 @@
 //! Everything the engine knows at one moment.
 
-use jiff::{Timestamp, civil::Date};
+use jiff::{SignedDuration, Timestamp, civil::Date};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    ItemRef, JiraAccount, Person, Pr, Repo, Review, Run, Session, Shell, StatusId, Story, StoryKey,
-    Unsaved, Verdict,
+    Cancelled, Doubt, Ended, ItemRef, JiraAccount, KeptText, Person, Pr, Repo, Review, Run,
+    Session, Shell, StatusId, Story, StoryKey, Unsaved, Verdict,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +108,9 @@ pub struct Denied {
     pub right: Right,
 }
 
+/// How long an ordinary cancel has to end a run.
+const TIME_TO_CANCEL: SignedDuration = SignedDuration::from_mins(1);
+
 /// The state that the engine sends to the UI.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -143,12 +146,22 @@ pub struct Snapshot {
     pub putting_back: Vec<StoryKey>,
     /// Pull requests and runs that something is being done to on GitHub.
     pub under_way: Vec<ItemRef>,
+    /// What was sent to GitHub and is not settled, newest first.
+    pub doubts: Vec<Doubt>,
+    /// How the others ended that were settled in the last day.
+    pub ended: Vec<Ended>,
+    /// What the user wrote for GitHub and what is not there, newest first.
+    pub texts: Vec<KeptText>,
+    pub cancelled: Vec<Cancelled>,
     /// One entry for each action.
     pub log: Vec<LogEntry>,
     /// When Jira last answered.
     pub synced_at: Option<Timestamp>,
     pub problems: Vec<String>,
     pub pauses: Vec<Pause>,
+    /// Some of it was too long and is left out, so what is missing here can still be
+    /// there.
+    pub is_cut: bool,
 }
 
 /// A service that nobody asks for new data right now.
@@ -201,6 +214,20 @@ impl Snapshot {
                 repo.synced_at = *at;
             }
         }
+    }
+
+    /// Whether an ordinary cancel didn't work, so that the user may force it.
+    pub fn may_force(&self, repo: &str, run: u64, attempt: u32, now: Timestamp) -> bool {
+        let is_it = |known: &&Run| known.repo == repo && known.id == run;
+        let run_now = self.runs.iter().find(is_it);
+        let goes_on = run_now.is_some_and(|run| run.attempt == attempt && run.state.may_go_on());
+        let had_time = |cancelled: &Cancelled| {
+            cancelled.repo == repo
+                && cancelled.run == run
+                && cancelled.attempt == attempt
+                && now.duration_since(cancelled.at) >= TIME_TO_CANCEL
+        };
+        goes_on && self.cancelled.iter().any(had_time)
     }
 
     /// Whether this is about a review that the user has not given yet. A team
@@ -308,8 +335,12 @@ impl LogEntry {
     pub const UNKNOWN: &str = "cruisectl ended before it could save the result, so it's unclear \
         whether this worked. After the next sync, the board shows what Jira says.";
 
+    /// The same for a change on GitHub.
+    pub const UNKNOWN_ON_GITHUB: &str = "cruisectl ended before it could save the result, so \
+        it's unclear whether this worked. Look at it on GitHub.";
+
     pub fn is_unknown(&self) -> bool {
-        self.result == Self::UNKNOWN
+        [Self::UNKNOWN, Self::UNKNOWN_ON_GITHUB].contains(&self.result.as_str())
     }
 }
 

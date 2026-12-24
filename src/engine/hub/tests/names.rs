@@ -338,3 +338,38 @@ fn after_a_logout_nothing_is_asked_for_by_name() {
     let ask = hub.next_ask(at(500));
     assert_eq!((ask.changed, ask.runs), (Vec::new(), Vec::new()));
 }
+
+/// GitHub may have no word about it, such as for a repo that nobody may see any
+/// more. Then the places are for others again.
+#[test]
+fn what_nobody_tells_about_is_not_asked_for_forever() {
+    let mut hub = Hub::default();
+    let empty = || fetched(data(&[&repo_id()], 1), Vec::new());
+    sync(&mut hub, empty(), 1);
+    hub.read_again(GitHubItem::Pr(pr_id(9)));
+    let is_asked = |ask: &GitHubAsk| ask.changed.contains(&pr_id(9));
+
+    for second in 2..7 {
+        assert!(is_asked(&sync(&mut hub, empty(), second)), "{second}");
+    }
+    assert!(!is_asked(&sync(&mut hub, empty(), 7)));
+
+    hub.read_again(GitHubItem::Pr(pr_id(9)));
+    assert!(is_asked(&sync(&mut hub, empty(), 8)), "changed once more");
+}
+
+/// The answer to a question from before the change can have the old state.
+#[test]
+fn what_changed_during_a_fetch_is_asked_for_by_the_next_one() {
+    let repo = repo_id();
+    let mut hub = Hub::default();
+    let old = || fetched(data(&[&repo], 1), Vec::new());
+    let ask = hub.next_ask(at(1));
+    hub.read_again(GitHubItem::Pr(pr_id(1)));
+    hub.take(&ask, old(), at(2)).expect("data");
+
+    let ask = sync(&mut hub, old(), 3);
+
+    assert_eq!(ask.changed, [pr_id(1)]);
+    assert_eq!(sync(&mut hub, old(), 4).changed, []);
+}

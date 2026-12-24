@@ -26,7 +26,7 @@ impl Stop {
 
 impl Engine {
     /// Ends every running action as far as it got, with its log entry, and stops
-    /// the engine for good: it sends nothing more to Jira, fetches nothing, and
+    /// the engine for good: it sends nothing more to a service, fetches nothing, and
     /// refuses new actions. Answers that still arrive are ignored.
     pub fn give_up_running(&self) {
         let mut state = self.lock();
@@ -37,12 +37,15 @@ impl Engine {
             let outcome = state.finish(*id, Round::default());
             state.stop.outcomes.insert(*id, outcome);
         }
+        let deeds = state.end_deeds();
+        let has_ended = !(running.is_empty() && deeds.is_empty());
+        state.stop.outcomes.extend(deeds);
         if state.synced_at().is_some() {
             state.save_age();
         }
         state.stop.is_on = true;
         self.save(&state.store);
-        if !running.is_empty() {
+        if has_ended {
             self.publish(&mut state);
         }
         drop(state);
@@ -53,6 +56,7 @@ impl Engine {
     pub fn give_up_waiting(&self) {
         self.change(|state| {
             state.drop_waiting();
+            state.drop_waiting_deeds();
             state.new_stories.end_ai();
         });
     }

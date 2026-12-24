@@ -40,8 +40,8 @@ pub fn run_sql(t: &Setup, sql: &str) {
 const SENT: Stage = Stage::Sent;
 const FINISHED: Stage = Stage::Finished;
 
-const BREAK: &str = "ALTER TABLE action_log RENAME TO gone";
-const REPAIR: &str = "ALTER TABLE gone RENAME TO action_log";
+pub const BREAK: &str = "ALTER TABLE action_log RENAME TO gone";
+pub const REPAIR: &str = "ALTER TABLE gone RENAME TO action_log";
 
 /// The old engine never hears of it, as after a crash.
 fn restart(t: &Setup) -> Engine {
@@ -310,7 +310,7 @@ async fn an_undo_that_a_crash_cut_off_is_unknown() {
     let t = synced_engine().await;
     t.act(set_sprint(&["PAY-155", "PAY-157"], Some(43))).await;
     t.fake.on_change(after(1));
-    t.start(Action::undo()).await;
+    t.start(t.latest_undo()).await;
     wait_ms(1_500).await;
     let calls = t.fake.changes().len();
     assert_eq!(calls, 3, "in the second step");

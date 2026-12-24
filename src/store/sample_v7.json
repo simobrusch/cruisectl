@@ -56,6 +56,642 @@
       "what": "moved"
     }
   ],
+  "deed": [
+    {
+      "deed": {
+        "Link": {
+          "pr": {
+            "number": 12,
+            "repo": "shop/pay"
+          },
+          "story": "PAY-1"
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": null,
+      "id": "00",
+      "is_given_earlier": false,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": null,
+      "state": "OnItsWay",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "ForgetLink": {
+          "pr": {
+            "number": 12,
+            "repo": "shop/pay"
+          }
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "01",
+      "is_given_earlier": false,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "Unclear",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "Answer": {
+          "answer": "Seen",
+          "pr": {
+            "number": 12,
+            "repo": "shop/pay"
+          },
+          "remark": "IC_1"
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "02",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "Taken",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "Comment": {
+          "body": "",
+          "pr": {
+            "number": 12,
+            "repo": "shop/pay"
+          }
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "03",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "Made",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "Reply": {
+          "body": "",
+          "pr": {
+            "number": 12,
+            "repo": "shop/pay"
+          },
+          "thread": "PRRT_1"
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "04",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "NotMade",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "Resolve": {
+          "pr": {
+            "number": 12,
+            "repo": "shop/pay"
+          },
+          "resolved": true,
+          "thread": "PRRT_1"
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "05",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "OnItsWay",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "Review": {
+          "body": "",
+          "head": "a1b2c3",
+          "lines": [],
+          "pr": {
+            "number": 12,
+            "repo": "shop/pay"
+          },
+          "verdict": "Approve"
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "06",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "Unclear",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "Review": {
+          "body": "",
+          "head": "a1b2c3",
+          "lines": [],
+          "pr": {
+            "number": 12,
+            "repo": "shop/pay"
+          },
+          "verdict": "RequestChanges"
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "07",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "Taken",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "Review": {
+          "body": "",
+          "head": "a1b2c3",
+          "lines": [],
+          "pr": {
+            "number": 12,
+            "repo": "shop/pay"
+          },
+          "verdict": "Comment"
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "08",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "Made",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "Open": {
+          "base": "main",
+          "body": "",
+          "branch": "feat/card",
+          "draft": true,
+          "repo": "shop/pay",
+          "title": ""
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "09",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "NotMade",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "AskReviewers": {
+          "head": "a1b2c3",
+          "people": [
+            "lena"
+          ],
+          "pr": {
+            "number": 12,
+            "repo": "shop/pay"
+          }
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "10",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "OnItsWay",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "Describe": {
+          "part": "",
+          "pr": {
+            "number": 12,
+            "repo": "shop/pay"
+          },
+          "was": "9f8e"
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "11",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "Unclear",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "Merge": {
+          "body": "",
+          "head": "a1b2c3",
+          "method": "Squash",
+          "pr": {
+            "number": 12,
+            "repo": "shop/pay"
+          },
+          "title": ""
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "12",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "Taken",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "DeleteBranch": {
+          "branch": "feat/card",
+          "head": "a1b2c3",
+          "pr": {
+            "number": 12,
+            "repo": "shop/pay"
+          }
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "13",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "Made",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "AskCopilot": {
+          "effort": "Lite",
+          "head": "a1b2c3",
+          "pr": {
+            "number": 12,
+            "repo": "shop/pay"
+          }
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "14",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "NotMade",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "AskCopilot": {
+          "effort": "Balanced",
+          "head": "a1b2c3",
+          "pr": {
+            "number": 12,
+            "repo": "shop/pay"
+          }
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "15",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "OnItsWay",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "AskCopilot": {
+          "effort": "Max",
+          "head": "a1b2c3",
+          "pr": {
+            "number": 12,
+            "repo": "shop/pay"
+          }
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "16",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "Unclear",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "SetDraft": {
+          "draft": true,
+          "head": "a1b2c3",
+          "pr": {
+            "number": 12,
+            "repo": "shop/pay"
+          }
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "17",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "Taken",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "SetDraft": {
+          "draft": false,
+          "head": "a1b2c3",
+          "pr": {
+            "number": 12,
+            "repo": "shop/pay"
+          }
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "18",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "Made",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "Cancel": {
+          "attempt": 2,
+          "force": false,
+          "repo": "shop/pay",
+          "run": 7
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "19",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "NotMade",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "Start": {
+          "branch": "main",
+          "inputs": [],
+          "repo": "shop/pay",
+          "workflow": 3
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "20",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "OnItsWay",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "Rerun": {
+          "attempt": 2,
+          "repo": "shop/pay",
+          "run": 7,
+          "what": "All"
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "21",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "Unclear",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "Rerun": {
+          "attempt": 2,
+          "repo": "shop/pay",
+          "run": 7,
+          "what": "Failed"
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "22",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "Taken",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "Rerun": {
+          "attempt": 2,
+          "repo": "shop/pay",
+          "run": 7,
+          "what": {
+            "Job": 9
+          }
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "23",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "Made",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "Deploy": {
+          "approve": true,
+          "attempt": 2,
+          "comment": "",
+          "environments": [
+            [
+              5,
+              "production"
+            ]
+          ],
+          "head": "a1b2c3",
+          "repo": "shop/pay",
+          "run": 7
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "24",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "NotMade",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "Deploy": {
+          "approve": false,
+          "attempt": 2,
+          "comment": "",
+          "environments": [
+            [
+              5,
+              "production"
+            ]
+          ],
+          "head": "a1b2c3",
+          "repo": "shop/pay",
+          "run": 7
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "25",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "OnItsWay",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    }
+  ],
   "github_me": [
     {
       "id": "a1",
@@ -72,22 +708,12 @@
       "board": "Sprints",
       "columns": [
         {
-          "limits": {
-            "least": null,
-            "most": null,
-            "skips_sub_tasks": false
-          },
           "name": "To Do",
           "statuses": [
             "to-do"
           ]
         },
         {
-          "limits": {
-            "least": null,
-            "most": null,
-            "skips_sub_tasks": false
-          },
           "name": "Closed",
           "statuses": [
             "done",
@@ -100,6 +726,287 @@
         "name": "Alex"
       },
       "synced_at": "1970-01-01T00:00:07Z"
+    }
+  ],
+  "own_session": [
+    {
+      "account": {
+        "board": 7,
+        "email": "alex@example.com",
+        "site": "example.atlassian.net"
+      },
+      "conversation": "a1",
+      "folder": "/home/alex/pay",
+      "id": "00000000-0000-0000-0000-000000000003",
+      "notes": [
+        "It got no login."
+      ],
+      "program": {
+        "Agent": {
+          "agent": "claude",
+          "repo": "shop/pay",
+          "story": "PAY-1"
+        }
+      },
+      "since": "1970-01-01T00:00:05Z",
+      "state": {
+        "Running": {
+          "quiet_since": null
+        }
+      }
+    },
+    {
+      "account": null,
+      "conversation": null,
+      "folder": "/home/alex/pay",
+      "id": "00000000-0000-0000-0000-000000000003",
+      "notes": [
+        "It got no login."
+      ],
+      "program": "Shell",
+      "since": "1970-01-01T00:00:05Z",
+      "state": {
+        "Running": {
+          "quiet_since": "1970-01-01T00:00:04Z"
+        }
+      }
+    },
+    {
+      "account": {
+        "board": 7,
+        "email": "alex@example.com",
+        "site": "example.atlassian.net"
+      },
+      "conversation": "a1",
+      "folder": "/home/alex/pay",
+      "id": "00000000-0000-0000-0000-000000000003",
+      "notes": [
+        "It got no login."
+      ],
+      "program": {
+        "Agent": {
+          "agent": "claude",
+          "repo": "shop/pay",
+          "story": "PAY-1"
+        }
+      },
+      "since": "1970-01-01T00:00:05Z",
+      "state": "Working"
+    },
+    {
+      "account": null,
+      "conversation": null,
+      "folder": "/home/alex/pay",
+      "id": "00000000-0000-0000-0000-000000000003",
+      "notes": [
+        "It got no login."
+      ],
+      "program": "Shell",
+      "since": "1970-01-01T00:00:05Z",
+      "state": "Finished"
+    },
+    {
+      "account": {
+        "board": 7,
+        "email": "alex@example.com",
+        "site": "example.atlassian.net"
+      },
+      "conversation": "a1",
+      "folder": "/home/alex/pay",
+      "id": "00000000-0000-0000-0000-000000000003",
+      "notes": [
+        "It got no login."
+      ],
+      "program": {
+        "Agent": {
+          "agent": "claude",
+          "repo": "shop/pay",
+          "story": "PAY-1"
+        }
+      },
+      "since": "1970-01-01T00:00:05Z",
+      "state": {
+        "Failed": "No access."
+      }
+    },
+    {
+      "account": null,
+      "conversation": null,
+      "folder": "/home/alex/pay",
+      "id": "00000000-0000-0000-0000-000000000003",
+      "notes": [
+        "It got no login."
+      ],
+      "program": "Shell",
+      "since": "1970-01-01T00:00:05Z",
+      "state": "Stalled"
+    },
+    {
+      "account": {
+        "board": 7,
+        "email": "alex@example.com",
+        "site": "example.atlassian.net"
+      },
+      "conversation": "a1",
+      "folder": "/home/alex/pay",
+      "id": "00000000-0000-0000-0000-000000000003",
+      "notes": [
+        "It got no login."
+      ],
+      "program": {
+        "Agent": {
+          "agent": "claude",
+          "repo": "shop/pay",
+          "story": "PAY-1"
+        }
+      },
+      "since": "1970-01-01T00:00:05Z",
+      "state": {
+        "Waiting": {
+          "text": "Which one?",
+          "wants": "Unknown"
+        }
+      }
+    },
+    {
+      "account": null,
+      "conversation": null,
+      "folder": "/home/alex/pay",
+      "id": "00000000-0000-0000-0000-000000000003",
+      "notes": [
+        "It got no login."
+      ],
+      "program": "Shell",
+      "since": "1970-01-01T00:00:05Z",
+      "state": {
+        "Waiting": {
+          "text": "Which one?",
+          "wants": "Permission"
+        }
+      }
+    },
+    {
+      "account": {
+        "board": 7,
+        "email": "alex@example.com",
+        "site": "example.atlassian.net"
+      },
+      "conversation": "a1",
+      "folder": "/home/alex/pay",
+      "id": "00000000-0000-0000-0000-000000000003",
+      "notes": [
+        "It got no login."
+      ],
+      "program": {
+        "Agent": {
+          "agent": "claude",
+          "repo": "shop/pay",
+          "story": "PAY-1"
+        }
+      },
+      "since": "1970-01-01T00:00:05Z",
+      "state": {
+        "Waiting": {
+          "text": "Which one?",
+          "wants": "Answer"
+        }
+      }
+    },
+    {
+      "account": null,
+      "conversation": null,
+      "folder": "/home/alex/pay",
+      "id": "00000000-0000-0000-0000-000000000003",
+      "notes": [
+        "It got no login."
+      ],
+      "program": "Shell",
+      "since": "1970-01-01T00:00:05Z",
+      "state": {
+        "Waiting": {
+          "text": "Which one?",
+          "wants": "Login"
+        }
+      }
+    },
+    {
+      "account": {
+        "board": 7,
+        "email": "alex@example.com",
+        "site": "example.atlassian.net"
+      },
+      "conversation": "a1",
+      "folder": "/home/alex/pay",
+      "id": "00000000-0000-0000-0000-000000000003",
+      "notes": [
+        "It got no login."
+      ],
+      "program": {
+        "Agent": {
+          "agent": "claude",
+          "repo": "shop/pay",
+          "story": "PAY-1"
+        }
+      },
+      "since": "1970-01-01T00:00:05Z",
+      "state": {
+        "Waiting": {
+          "text": "Which one?",
+          "wants": "Turn"
+        }
+      }
+    },
+    {
+      "account": null,
+      "conversation": null,
+      "folder": "/home/alex/pay",
+      "id": "00000000-0000-0000-0000-000000000003",
+      "notes": [
+        "It got no login."
+      ],
+      "program": "Shell",
+      "since": "1970-01-01T00:00:05Z",
+      "state": {
+        "Ended": "Stopped"
+      }
+    },
+    {
+      "account": {
+        "board": 7,
+        "email": "alex@example.com",
+        "site": "example.atlassian.net"
+      },
+      "conversation": "a1",
+      "folder": "/home/alex/pay",
+      "id": "00000000-0000-0000-0000-000000000003",
+      "notes": [
+        "It got no login."
+      ],
+      "program": {
+        "Agent": {
+          "agent": "claude",
+          "repo": "shop/pay",
+          "story": "PAY-1"
+        }
+      },
+      "since": "1970-01-01T00:00:05Z",
+      "state": {
+        "Ended": "EngineStopped"
+      }
+    },
+    {
+      "account": null,
+      "conversation": null,
+      "folder": "/home/alex/pay",
+      "id": "00000000-0000-0000-0000-000000000003",
+      "notes": [
+        "It got no login."
+      ],
+      "program": "Shell",
+      "since": "1970-01-01T00:00:05Z",
+      "state": {
+        "Ended": "EngineLost"
+      }
     }
   ],
   "pr": [
@@ -2148,42 +3055,63 @@
     {
       "default_branch": "main",
       "id": "shop/pay",
+      "quick_environments": [
+        "staging"
+      ],
       "right": "Unknown",
       "synced_at": "1970-01-01T00:00:05Z"
     },
     {
       "default_branch": "main",
       "id": "shop/pay",
+      "quick_environments": [
+        "staging"
+      ],
       "right": "Read",
       "synced_at": "1970-01-01T00:00:05Z"
     },
     {
       "default_branch": "main",
       "id": "shop/pay",
+      "quick_environments": [
+        "staging"
+      ],
       "right": "Triage",
       "synced_at": "1970-01-01T00:00:05Z"
     },
     {
       "default_branch": "main",
       "id": "shop/pay",
+      "quick_environments": [
+        "staging"
+      ],
       "right": "Write",
       "synced_at": "1970-01-01T00:00:05Z"
     },
     {
       "default_branch": "main",
       "id": "shop/pay",
+      "quick_environments": [
+        "staging"
+      ],
       "right": "Maintain",
       "synced_at": "1970-01-01T00:00:05Z"
     },
     {
       "default_branch": "main",
       "id": "shop/pay",
+      "quick_environments": [
+        "staging"
+      ],
       "right": "Admin",
       "synced_at": "1970-01-01T00:00:05Z"
     },
     {
       "default_branch": null,
       "id": "shop/pay",
+      "quick_environments": [
+        "staging"
+      ],
       "right": "Unknown",
       "synced_at": null
     }
@@ -2874,287 +3802,6 @@
         "name": "To Do"
       },
       "title": "Pay by card"
-    }
-  ],
-  "own_session": [
-    {
-      "account": {
-        "board": 7,
-        "email": "alex@example.com",
-        "site": "example.atlassian.net"
-      },
-      "conversation": "a1",
-      "folder": "/home/alex/pay",
-      "id": "00000000-0000-0000-0000-000000000003",
-      "notes": [
-        "It got no login."
-      ],
-      "program": {
-        "Agent": {
-          "agent": "claude",
-          "repo": "shop/pay",
-          "story": "PAY-1"
-        }
-      },
-      "since": "1970-01-01T00:00:05Z",
-      "state": {
-        "Running": {
-          "quiet_since": null
-        }
-      }
-    },
-    {
-      "account": null,
-      "conversation": null,
-      "folder": "/home/alex/pay",
-      "id": "00000000-0000-0000-0000-000000000003",
-      "notes": [
-        "It got no login."
-      ],
-      "program": "Shell",
-      "since": "1970-01-01T00:00:05Z",
-      "state": {
-        "Running": {
-          "quiet_since": "1970-01-01T00:00:04Z"
-        }
-      }
-    },
-    {
-      "account": {
-        "board": 7,
-        "email": "alex@example.com",
-        "site": "example.atlassian.net"
-      },
-      "conversation": "a1",
-      "folder": "/home/alex/pay",
-      "id": "00000000-0000-0000-0000-000000000003",
-      "notes": [
-        "It got no login."
-      ],
-      "program": {
-        "Agent": {
-          "agent": "claude",
-          "repo": "shop/pay",
-          "story": "PAY-1"
-        }
-      },
-      "since": "1970-01-01T00:00:05Z",
-      "state": "Working"
-    },
-    {
-      "account": null,
-      "conversation": null,
-      "folder": "/home/alex/pay",
-      "id": "00000000-0000-0000-0000-000000000003",
-      "notes": [
-        "It got no login."
-      ],
-      "program": "Shell",
-      "since": "1970-01-01T00:00:05Z",
-      "state": "Finished"
-    },
-    {
-      "account": {
-        "board": 7,
-        "email": "alex@example.com",
-        "site": "example.atlassian.net"
-      },
-      "conversation": "a1",
-      "folder": "/home/alex/pay",
-      "id": "00000000-0000-0000-0000-000000000003",
-      "notes": [
-        "It got no login."
-      ],
-      "program": {
-        "Agent": {
-          "agent": "claude",
-          "repo": "shop/pay",
-          "story": "PAY-1"
-        }
-      },
-      "since": "1970-01-01T00:00:05Z",
-      "state": {
-        "Failed": "No access."
-      }
-    },
-    {
-      "account": null,
-      "conversation": null,
-      "folder": "/home/alex/pay",
-      "id": "00000000-0000-0000-0000-000000000003",
-      "notes": [
-        "It got no login."
-      ],
-      "program": "Shell",
-      "since": "1970-01-01T00:00:05Z",
-      "state": "Stalled"
-    },
-    {
-      "account": {
-        "board": 7,
-        "email": "alex@example.com",
-        "site": "example.atlassian.net"
-      },
-      "conversation": "a1",
-      "folder": "/home/alex/pay",
-      "id": "00000000-0000-0000-0000-000000000003",
-      "notes": [
-        "It got no login."
-      ],
-      "program": {
-        "Agent": {
-          "agent": "claude",
-          "repo": "shop/pay",
-          "story": "PAY-1"
-        }
-      },
-      "since": "1970-01-01T00:00:05Z",
-      "state": {
-        "Waiting": {
-          "text": "Which one?",
-          "wants": "Unknown"
-        }
-      }
-    },
-    {
-      "account": null,
-      "conversation": null,
-      "folder": "/home/alex/pay",
-      "id": "00000000-0000-0000-0000-000000000003",
-      "notes": [
-        "It got no login."
-      ],
-      "program": "Shell",
-      "since": "1970-01-01T00:00:05Z",
-      "state": {
-        "Waiting": {
-          "text": "Which one?",
-          "wants": "Permission"
-        }
-      }
-    },
-    {
-      "account": {
-        "board": 7,
-        "email": "alex@example.com",
-        "site": "example.atlassian.net"
-      },
-      "conversation": "a1",
-      "folder": "/home/alex/pay",
-      "id": "00000000-0000-0000-0000-000000000003",
-      "notes": [
-        "It got no login."
-      ],
-      "program": {
-        "Agent": {
-          "agent": "claude",
-          "repo": "shop/pay",
-          "story": "PAY-1"
-        }
-      },
-      "since": "1970-01-01T00:00:05Z",
-      "state": {
-        "Waiting": {
-          "text": "Which one?",
-          "wants": "Answer"
-        }
-      }
-    },
-    {
-      "account": null,
-      "conversation": null,
-      "folder": "/home/alex/pay",
-      "id": "00000000-0000-0000-0000-000000000003",
-      "notes": [
-        "It got no login."
-      ],
-      "program": "Shell",
-      "since": "1970-01-01T00:00:05Z",
-      "state": {
-        "Waiting": {
-          "text": "Which one?",
-          "wants": "Login"
-        }
-      }
-    },
-    {
-      "account": {
-        "board": 7,
-        "email": "alex@example.com",
-        "site": "example.atlassian.net"
-      },
-      "conversation": "a1",
-      "folder": "/home/alex/pay",
-      "id": "00000000-0000-0000-0000-000000000003",
-      "notes": [
-        "It got no login."
-      ],
-      "program": {
-        "Agent": {
-          "agent": "claude",
-          "repo": "shop/pay",
-          "story": "PAY-1"
-        }
-      },
-      "since": "1970-01-01T00:00:05Z",
-      "state": {
-        "Waiting": {
-          "text": "Which one?",
-          "wants": "Turn"
-        }
-      }
-    },
-    {
-      "account": null,
-      "conversation": null,
-      "folder": "/home/alex/pay",
-      "id": "00000000-0000-0000-0000-000000000003",
-      "notes": [
-        "It got no login."
-      ],
-      "program": "Shell",
-      "since": "1970-01-01T00:00:05Z",
-      "state": {
-        "Ended": "Stopped"
-      }
-    },
-    {
-      "account": {
-        "board": 7,
-        "email": "alex@example.com",
-        "site": "example.atlassian.net"
-      },
-      "conversation": "a1",
-      "folder": "/home/alex/pay",
-      "id": "00000000-0000-0000-0000-000000000003",
-      "notes": [
-        "It got no login."
-      ],
-      "program": {
-        "Agent": {
-          "agent": "claude",
-          "repo": "shop/pay",
-          "story": "PAY-1"
-        }
-      },
-      "since": "1970-01-01T00:00:05Z",
-      "state": {
-        "Ended": "EngineStopped"
-      }
-    },
-    {
-      "account": null,
-      "conversation": null,
-      "folder": "/home/alex/pay",
-      "id": "00000000-0000-0000-0000-000000000003",
-      "notes": [
-        "It got no login."
-      ],
-      "program": "Shell",
-      "since": "1970-01-01T00:00:05Z",
-      "state": {
-        "Ended": "EngineLost"
-      }
     }
   ]
 }

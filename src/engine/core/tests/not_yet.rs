@@ -15,7 +15,7 @@ async fn half_done() -> (Setup, JoinHandle<ActionOutcome>) {
     let t = synced_engine().await;
     t.act(set_sprint(&["PAY-155"], Some(43))).await;
     t.fake.on_change(after(5));
-    let task = t.start(Action::undo()).await;
+    let task = t.start(t.latest_undo()).await;
     t.fake.on_change(not_yet());
     wait_ms(6_000).await;
     (t, task)
@@ -97,7 +97,7 @@ async fn an_engine_that_stops_before_another_try_says_what_jira_answered() {
     let t = synced_engine().await;
     t.act(set_sprint(&["PAY-155"], Some(43))).await;
     t.fake.on_change(after(1));
-    let task = t.start(Action::undo()).await;
+    let task = t.start(t.latest_undo()).await;
     t.elsewhere(set_sprint(&["PAY-155"], None)).await;
     t.fake.on_change(Reply::default());
     wait_ms(1_500).await;

@@ -35,6 +35,7 @@ fn the_list_of_ways() {
 fn an_undo_that_can_be_skipped() {
     let mut ui = Ui::demo();
     ui.command(":board");
+    ui.app.on_message(can_undo(0, "PAY-155 to In Progress"));
     assert_eq!(ui.keys("u").len(), 1);
     ui.app.on_message(ways(1, &["Reopen", "Back to work"]));
     ui.keys("j");

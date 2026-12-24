@@ -18,11 +18,12 @@ impl Change {
         if let Some(Step::Move { to, .. }) = self.steps.front_mut() {
             if !to.statuses.contains(&picked.id) {
                 self.label.done = text::moved_on(&self.label.done, &picked.name);
+                self.place = format!("to {}", picked.name);
             }
             *to = Target::exactly(picked.clone());
         }
         let back = self.back.take();
-        self.back = back.map(|back| back.with_status(picked));
+        self.back = back.and_then(|back| back.with_status(picked));
     }
 
     /// Goes on without the stories that Jira refused. Returns whether any
