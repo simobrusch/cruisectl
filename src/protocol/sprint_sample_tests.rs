@@ -39,6 +39,7 @@ fn sprint_report() -> SprintReport {
         done: 2,
         open: vec![item("1", None)],
         elsewhere: vec![item("2", None)],
+        sub_tasks: vec![item("5", Some("1"))],
         blocking: vec![item("3", Some("4"))],
     }
 }

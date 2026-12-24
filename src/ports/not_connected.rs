@@ -11,7 +11,7 @@ use super::{
     SprintStart, StatusMove, Unplanned,
 };
 use crate::domain::{
-    Created, IssueId, NewStory, Session, SprintContents, SprintFacts, Status, StoryDetails,
+    Created, Denied, IssueId, NewStory, Session, SprintContents, SprintFacts, Status, StoryDetails,
     StoryForm, StoryKey,
 };
 
@@ -90,6 +90,10 @@ impl Jira for NotConnected {
     }
 
     async fn sprint_contents(&self, _: u64) -> Result<SprintContents, PortError> {
+        Self::refuse("Jira")
+    }
+
+    async fn denied(&self, _: &[String]) -> Result<Vec<Denied>, PortError> {
         Self::refuse("Jira")
     }
 

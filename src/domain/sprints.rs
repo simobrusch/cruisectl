@@ -1,5 +1,7 @@
 //! Sprints that are created, started and completed, and what is still open in one.
 
+use std::collections::HashSet;
+
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -53,6 +55,8 @@ pub struct SprintReport {
     pub open: Vec<SprintItem>,
     /// Unfinished stories that this board doesn't show.
     pub elsewhere: Vec<SprintItem>,
+    /// Open sub-tasks of the unfinished stories. They go wherever their story goes.
+    pub sub_tasks: Vec<SprintItem>,
     /// Open sub-tasks of stories that are done. Jira ends no sprint with them, and
     /// they can't go anywhere without their story.
     pub blocking: Vec<SprintItem>,
@@ -65,21 +69,36 @@ impl SprintReport {
             .into_iter()
             .partition(|item| item.sub_task_of.is_some());
         let (done, open): (Vec<_>, Vec<_>) = stories.into_iter().partition(|item| item.is_done);
-        // Sub-tasks go wherever their story goes.
         let moves = |parent: &StoryKey| open.iter().any(|story| story.key == *parent);
-        let stays = |item: &SprintItem| !item.sub_task_of.as_ref().is_some_and(moves);
-        let blocking = sub_tasks.into_iter();
-        let blocking = blocking
-            .filter(|item| !item.is_done && stays(item))
-            .collect();
+        let sub_tasks = sub_tasks.into_iter().filter(|item| !item.is_done);
+        let (sub_tasks, blocking) =
+            sub_tasks.partition(|item| item.sub_task_of.as_ref().is_some_and(moves));
         let (open, elsewhere) = open.into_iter().partition(|item| item.is_on_board);
         Self {
             sprint,
             done: done.len(),
             open,
             elsewhere,
+            sub_tasks,
             blocking,
         }
+    }
+
+    /// Whether the user would see the same here. The order is none of it: anybody can
+    /// rank a story, and Jira promises no order for those of other boards.
+    pub fn is_same(&self, other: &Self) -> bool {
+        let ids = |items: &[SprintItem]| -> HashSet<IssueId> {
+            items.iter().map(|item| item.id.clone()).collect()
+        };
+        let parts = |report: &Self| {
+            [
+                ids(&report.open),
+                ids(&report.elsewhere),
+                ids(&report.sub_tasks),
+                ids(&report.blocking),
+            ]
+        };
+        self.sprint == other.sprint && self.done == other.done && parts(self) == parts(other)
     }
 
     /// Whether nothing is left that would be lost from sight with the sprint.
@@ -87,7 +106,7 @@ impl SprintReport {
         self.left().next().is_none()
     }
 
-    /// Everything that is still open.
+    /// Everything that is still open, but for the sub-tasks that go with these.
     pub fn left(&self) -> impl Iterator<Item = &SprintItem> {
         let stories = self.open.iter().chain(&self.elsewhere);
         stories.chain(&self.blocking)
@@ -195,6 +214,7 @@ mod tests {
         assert_eq!(report.done, 2);
         assert_eq!(names(&report.open), ["PAY-2"]);
         assert_eq!(names(&report.elsewhere), ["WEB-1"]);
+        assert_eq!(names(&report.sub_tasks), ["PAY-5", "WEB-3"]);
         assert_eq!(names(&report.blocking), ["PAY-3", "WEB-4"]);
         assert!(!report.is_finished());
         assert_eq!(report.sprint.starts, Some(at(1)));

@@ -1,6 +1,6 @@
 //! What the user reads about a change of a sprint.
 
-use crate::domain::{SprintItem, StoryKey};
+use crate::domain::{Right, SprintItem, StoryKey};
 use crate::engine::text::{MAX_NAMED, one_line};
 use crate::ports::PortError;
 
@@ -29,6 +29,55 @@ pub(super) fn unclear(name: &str, what: &str, error: &PortError) -> String {
 
 pub(super) fn stays_open(name: &str, why: &str) -> String {
     format!("{name} stays open. {why}")
+}
+
+/// Without the right in this project, Jira ends no sprint, or moves no story.
+pub(super) fn may_not(right: Right, project: &str) -> String {
+    let what = match right {
+        Right::Sprints => "change sprints",
+        Right::Move | Right::Rank | Right::Plan => "plan stories",
+    };
+    let project = one_line(project);
+    format!("Your Jira account may not {what} of {project}. Ask a Jira administrator.")
+}
+
+pub(super) fn maybe_left(why: &str, stories: &[SprintItem]) -> String {
+    let keys: Vec<&StoryKey> = stories.iter().map(|item| &item.key).collect();
+    format!("{why} It's unclear whether {} left it.", some(&keys))
+}
+
+/// Adds where the stories went before something failed. Nothing takes them back,
+/// so this names every one of them.
+pub(super) fn already_gone(
+    why: &str,
+    moved: &[StoryKey],
+    place: &str,
+    dropped: &[StoryKey],
+) -> String {
+    let all = |keys: &[StoryKey]| {
+        let names: Vec<String> = keys.iter().map(ToString::to_string).collect();
+        listed(&names)
+    };
+    let mut parts = Vec::new();
+    if !moved.is_empty() {
+        parts.push(format!("{} to {place}", all(moved)));
+    }
+    if !dropped.is_empty() {
+        let theirs = match dropped {
+            [_] => "its own backlog",
+            _ => "their own backlogs",
+        };
+        parts.push(format!("{} to {theirs}", all(dropped)));
+    }
+    let what = match moved.len() + dropped.len() {
+        0 => return why.into(),
+        1 => "This story is",
+        _ => "These stories are",
+    };
+    format!(
+        "{why} {what} already gone from it: {}.",
+        parts.join(", and ")
+    )
 }
 
 /// For what is still in the sprint after everything should have left.

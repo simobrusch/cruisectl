@@ -8,32 +8,33 @@ use crate::domain::{
     Denied, Right, SprintAnswer, SprintFacts, SprintItem, SprintReport, SprintRequest, SprintState,
 };
 
-const START: i64 = 1_000_000;
-const END: i64 = 2_000_000;
+/// Long after any day on which these tests run.
+const START: i64 = 4_000_000_000;
+const END: i64 = 4_001_000_000;
 
-async fn ask(t: &Setup, request: SprintRequest) -> SprintAnswer {
+pub(super) async fn ask(t: &Setup, request: SprintRequest) -> SprintAnswer {
     let answer = t.engine.sprint(None, request).await;
     t.engine.saved().await;
     answer
 }
 
-async fn report(t: &Setup) -> SprintReport {
+pub(super) async fn report(t: &Setup) -> SprintReport {
     match ask(t, SprintRequest::BeforeEnd { sprint: 42 }).await {
         SprintAnswer::End { report, note: None } => report,
         other => panic!("a report, not {other:?}"),
     }
 }
 
-async fn complete(t: &Setup, seen: SprintReport, to: Option<u64>) -> SprintAnswer {
+pub(super) async fn complete(t: &Setup, seen: SprintReport, to: Option<u64>) -> SprintAnswer {
     let typed = "Sprint 42".into();
     ask(t, SprintRequest::Complete { seen, to, typed }).await
 }
 
-fn names(items: &[SprintItem]) -> Vec<&str> {
+pub(super) fn names(items: &[SprintItem]) -> Vec<&str> {
     items.iter().map(|item| item.key.0.as_str()).collect()
 }
 
-fn failure(answer: SprintAnswer) -> String {
+pub(super) fn failure(answer: SprintAnswer) -> String {
     match answer {
         SprintAnswer::Failed(why) => why,
         other => panic!("a failure, not {other:?}"),
@@ -41,18 +42,18 @@ fn failure(answer: SprintAnswer) -> String {
 }
 
 /// What Jira was told to change.
-fn changes(t: &Setup) -> Vec<String> {
+pub(super) fn changes(t: &Setup) -> Vec<String> {
     let mut calls = t.fake.changes();
     calls.retain(|call| !call.starts_with("look into"));
     calls
 }
 
-async fn state_of(t: &Setup, id: u64) -> SprintState {
+pub(super) async fn state_of(t: &Setup, id: u64) -> SprintState {
     let sprint = t.fake.world.jira.sprint(id).await;
     sprint.expect("a sprint").state
 }
 
-fn sub_task(name: &str, of: &str) -> SprintItem {
+pub(super) fn sub_task(name: &str, of: &str) -> SprintItem {
     SprintItem {
         id: IssueId(name.into()),
         key: key(name),
@@ -63,7 +64,7 @@ fn sub_task(name: &str, of: &str) -> SprintItem {
     }
 }
 
-fn done_story(t: &Setup) -> String {
+pub(super) fn done_story(t: &Setup) -> String {
     let now = t.now();
     let mut stories = now.stories.iter().filter(|x| x.sprint == Some(42));
     let done = stories.find(|x| now.column_of(x) == now.done_column());
@@ -230,10 +231,9 @@ async fn a_story_that_comes_while_the_others_move_keeps_the_sprint_open() {
 
     let why = failure(task.await.expect("an answer"));
 
-    assert_eq!(
-        why,
-        "Sprint 42 stays open, because PAY-160 is still open in it. Look at it again."
-    );
+    let text = "Sprint 42 stays open, because PAY-160 is still open in it. Look at it again. \
+        These stories are already gone from it: ";
+    assert!(why.starts_with(text), "{why}");
     assert_eq!(state_of(&t, 42).await, SprintState::Active);
 }
 
@@ -273,14 +273,14 @@ async fn after_a_lost_answer_jira_says_whether_the_sprint_is_closed() {
     }
 }
 
-async fn next_sprint(t: &Setup) -> (SprintFacts, Vec<String>) {
+pub(super) async fn next_sprint(t: &Setup) -> (SprintFacts, Vec<String>) {
     match ask(t, SprintRequest::BeforeStart { sprint: 43 }).await {
         SprintAnswer::Start { sprint, active } => (sprint, active),
         other => panic!("a sprint to start, not {other:?}"),
     }
 }
 
-async fn start(t: &Setup, seen: SprintFacts, agreed: Option<Vec<u64>>) -> SprintAnswer {
+pub(super) async fn start(t: &Setup, seen: SprintFacts, agreed: Option<Vec<u64>>) -> SprintAnswer {
     let at = |second| Timestamp::from_second(second).expect("a time");
     let request = SprintRequest::Start {
         seen,
@@ -438,10 +438,8 @@ async fn the_log_has_every_change_of_a_sprint() {
     start(&t, sprint, Some(vec![42])).await;
     t.fake.on_sprint(failing(PortError::Refused("No.".into())));
     let seen = report(&t).await;
-    assert_eq!(
-        failure(complete(&t, seen, None).await),
-        "Sprint 42 stays open. No."
-    );
+    let why = failure(complete(&t, seen, None).await);
+    assert!(why.starts_with("Sprint 42 stays open. No. "), "{why}");
 
     let log = t.now().log.clone();
     let lines = log.iter().filter(|line| line.what.ends_with("a sprint"));

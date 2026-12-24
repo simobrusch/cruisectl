@@ -20,8 +20,8 @@ use super::round::Round;
 use super::writer::Writer;
 use super::{create, details};
 use crate::domain::{
-    Created, IssueId, NewStory, Person, Sprint, SprintContents, SprintFacts, Status, StoryDetails,
-    StoryForm, StoryKey,
+    Created, Denied, IssueId, NewStory, Person, Sprint, SprintContents, SprintFacts, Status,
+    StoryDetails, StoryForm, StoryKey,
 };
 use crate::ports::{
     Ask, Fetched, Jira, JiraData, NewSprint, Part, PortError, RankMove, Refusal, SprintMove,
@@ -181,6 +181,10 @@ impl Jira for JiraCloud {
 
     async fn sprint_contents(&self, id: u64) -> Result<SprintContents, PortError> {
         self.writer(Limit::start()).sprint_contents(id).await
+    }
+
+    async fn denied(&self, projects: &[String]) -> Result<Vec<Denied>, PortError> {
+        super::rights::denied(&self.client, projects).await
     }
 
     async fn create_sprint(&self, sprint: &NewSprint) -> Result<(), PortError> {

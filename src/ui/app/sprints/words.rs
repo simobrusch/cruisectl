@@ -51,6 +51,7 @@ pub(super) fn report(report: &SprintReport, note: Option<&str>) -> Vec<String> {
         done,
         open,
         elsewhere,
+        sub_tasks,
         blocking,
     } = report;
     let name = clean(&sprint.name);
@@ -78,6 +79,10 @@ pub(super) fn report(report: &SprintReport, note: Option<&str>) -> Vec<String> {
     part(
         "Still open, but not on this board. They go to the backlogs of their own boards:".into(),
         elsewhere,
+    );
+    part(
+        "Open sub-tasks that go with their stories:".into(),
+        sub_tasks,
     );
     part(
         "Open sub-tasks of stories that are done. Finish them first:".into(),

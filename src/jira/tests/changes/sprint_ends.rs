@@ -17,14 +17,14 @@ fn described(item: &SprintItem) -> String {
     format!("{} {state}{place}{parent}", item.key)
 }
 
-async fn contents(reader: &Reader) -> Vec<String> {
+pub(super) async fn contents(reader: &Reader) -> Vec<String> {
     let contents = reader.jira.sprint_contents(1).await.expect("contents");
     assert_eq!(contents.sprint.name, "Sprint 1");
     contents.items.iter().map(described).collect()
 }
 
 /// PAY-1 is done but has an open sub-task, and OPS-7 and OPS-8 are of another board.
-fn mixed() -> Data {
+pub(super) fn mixed() -> Data {
     let mut data = Data::scrum();
     data.finish(1);
     data.add_sub_task(5, 1);
@@ -126,7 +126,7 @@ async fn a_story_that_cant_be_read_is_an_error() {
     assert!(matches!(error, PortError::NotYet(_)), "{error:?}");
 }
 
-async fn sprint(reader: &Reader, id: u64) -> SprintFacts {
+pub(super) async fn sprint(reader: &Reader, id: u64) -> SprintFacts {
     reader.jira.sprint(id).await.expect("a sprint")
 }
 
@@ -153,7 +153,11 @@ async fn a_new_sprint_stands_behind_the_others() {
     assert_eq!(sprints[2].goal, "Invoices");
 }
 
-async fn start(reader: &Reader, expected: SprintFacts, goal: &str) -> Result<(), PortError> {
+pub(super) async fn start(
+    reader: &Reader,
+    expected: SprintFacts,
+    goal: &str,
+) -> Result<(), PortError> {
     let start = SprintStart {
         expected,
         goal: goal.into(),

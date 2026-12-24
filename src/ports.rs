@@ -283,6 +283,12 @@ pub trait Jira: Send + Sync {
         Err(no_sprints())
     }
 
+    /// What the user surely may not do in these projects. A right that can't be
+    /// read isn't there, because that is no clear no.
+    async fn denied(&self, _projects: &[String]) -> Result<Vec<Denied>, PortError> {
+        Ok(Vec::new())
+    }
+
     /// Creates a sprint behind the others of the board. Jira would take the same
     /// one twice.
     async fn create_sprint(&self, _: &NewSprint) -> Result<(), PortError> {

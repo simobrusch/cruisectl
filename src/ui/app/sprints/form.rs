@@ -23,6 +23,8 @@ use crate::ui::theme::Theme;
 const BACKLOG: &str = "backlog";
 const USUAL_DAYS: i64 = 14;
 const NO_DATE: &str = "Write the day like 2026-01-31.";
+const TOO_FAR: &str = "That day is too far away.";
+const OVER: &str = "That day is already over.";
 const TOO_EARLY: &str = "The last day has to be after the first one.";
 const OTHER_NAME: &str = "That isn't the name of the sprint.";
 
@@ -185,7 +187,7 @@ impl SprintBox {
         let Some(answer) = entry.on_key(event) else {
             return Wish::Nothing;
         };
-        if let Err(why) = self.check(&answer) {
+        if let Err(why) = self.check(&answer, now, zone) {
             self.say_problem(why);
             return Wish::Nothing;
         }
@@ -197,10 +199,20 @@ impl SprintBox {
         request.map_or(Wish::Nothing, |request| Wish::Send(Box::new(request)))
     }
 
-    fn check(&self, answer: &str) -> Result<(), &'static str> {
+    fn check(&self, answer: &str, now: Timestamp, zone: &TimeZone) -> Result<(), &'static str> {
         match (&self.what, &self.answers[..]) {
-            (What::Start(_), []) => day(answer).map(drop),
-            (What::Start(_), [first]) if day(answer)? <= day(first)? => Err(TOO_EARLY),
+            (What::Start(_), []) => start_of(day(answer)?, zone).map(drop),
+            (What::Start(_), [first]) => {
+                let last = day(answer)?;
+                if last <= day(first)? {
+                    return Err(TOO_EARLY);
+                }
+                // The whole team would see it, and a wrong year is easy to type.
+                if last < zone.to_datetime(now).date() {
+                    return Err(OVER);
+                }
+                end_of(last, zone).map(drop)
+            }
             (What::Complete(report), before) => {
                 let is_name = before.len() + 1 == self.pages.len();
                 if is_name && !is_same_name(answer, &report.sprint.name) {
@@ -221,7 +233,7 @@ impl SprintBox {
             (What::Start(sprint), [first, last, goal]) => {
                 let (first, last) = (day(first).ok()?, day(last).ok()?);
                 let is_today = zone.to_datetime(now).date() == first;
-                let starts = zone.to_timestamp(first.at(0, 0, 0, 0)).ok()?;
+                let starts = start_of(first, zone).ok()?;
                 // The box shows a goal of several lines as one, which changes nothing.
                 let is_same = goal.split_whitespace().eq(sprint.goal.split_whitespace());
                 let goal = if is_same { &sprint.goal } else { goal };
@@ -229,8 +241,7 @@ impl SprintBox {
                     seen: sprint.clone(),
                     goal: goal.clone(),
                     starts: if is_today { now } else { starts },
-                    // Noon is the same day in nearly every other time zone.
-                    ends: zone.to_timestamp(last.at(12, 0, 0, 0)).ok()?,
+                    ends: end_of(last, zone).ok()?,
                     agreed: None,
                 })
             }
@@ -307,6 +318,17 @@ fn page(question: &str, entry: Entry) -> Page {
 
 fn day(text: &str) -> Result<Date, &'static str> {
     text.trim().parse().map_err(|_| NO_DATE)
+}
+
+fn start_of(first: Date, zone: &TimeZone) -> Result<Timestamp, &'static str> {
+    let starts = zone.to_timestamp(first.at(0, 0, 0, 0));
+    starts.map_err(|_| TOO_FAR)
+}
+
+/// Noon is the same day in nearly every other time zone.
+fn end_of(last: Date, zone: &TimeZone) -> Result<Timestamp, &'static str> {
+    let ends = zone.to_timestamp(last.at(12, 0, 0, 0));
+    ends.map_err(|_| TOO_FAR)
 }
 
 /// The sprint after this one is the usual place, and the backlog the last resort.

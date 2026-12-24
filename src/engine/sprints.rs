@@ -7,7 +7,9 @@
 mod complete;
 mod wording;
 
-use self::wording::{active_already, question, unclear};
+use jiff::{SignedDuration, Timestamp};
+
+use self::wording::{active_already, may_not, question, unclear};
 use super::Engine;
 use super::text::{Label, NOT_SENT, not_logged, one_line};
 use crate::domain::{
@@ -21,6 +23,7 @@ type Account = Option<JiraAccount>;
 const BUSY: &str = "Another change of a sprint is still on its way. Try again in a moment.";
 const NO_NAME: &str = "The sprint needs a name.";
 const NO_TIME: &str = "The sprint has to end after it starts.";
+const OVER: &str = "The last day of the sprint is already over.";
 const GONE: &str = "This sprint isn't on the board any more. Look at the board again.";
 
 /// A change of a sprint whose entry in the log has no result yet.
@@ -128,6 +131,10 @@ impl Engine {
         if start.starts >= start.ends {
             return Err(NO_TIME.into());
         }
+        // Only the user knows when a day ends for them.
+        if Timestamp::now().duration_since(start.ends) > SignedDuration::from_hours(24) {
+            return Err(OVER.into());
+        }
         let name = start.expected.name.clone();
         let sprints = self.open_sprints(account).await?;
         let now = sprints.iter().find(|x| x.id == start.expected.id);
@@ -189,12 +196,7 @@ impl Engine {
         let state = self.lock();
         let mut denied = state.board.denied.iter();
         let denied = denied.find(|denied| denied.right == Right::Sprints);
-        denied.map_or(Ok(()), |denied| {
-            Err(format!(
-                "Your Jira account may not change sprints of {}. Ask a Jira administrator.",
-                one_line(&denied.project)
-            ))
-        })
+        denied.map_or(Ok(()), |x| Err(may_not(x.right, &x.project)))
     }
 
     /// Returns once it is on disk that Jira gets this change.

@@ -1,7 +1,7 @@
 //! Creating, starting and completing sprints.
 
 use cruisectl::domain::{
-    Denied, IssueId, Right, Snapshot, SprintAnswer, SprintFacts, SprintItem, SprintReport,
+    Denied, IssueId, Right, Snapshot, Sprint, SprintAnswer, SprintFacts, SprintItem, SprintReport,
     SprintRequest, SprintState, StoryKey,
 };
 use cruisectl::protocol::{ToEngine, ToUi};
@@ -50,6 +50,7 @@ fn report() -> SprintReport {
             item("PAY-142", "Refunds"),
         ],
         elsewhere: vec![other],
+        sub_tasks: Vec::new(),
         blocking: Vec::new(),
     }
 }
@@ -319,6 +320,98 @@ fn days_that_make_no_sense_are_not_sent() {
     assert!(ui.shows("The last day has to be after"), "{}", ui.text());
     write(&mut ui, "2026-03-13");
     assert!(ui.shows("(3 of 3)"), "{}", ui.text());
+}
+
+/// The box for the start of a sprint that already has these days.
+fn planned(starts: &str, ends: &str) -> Ui {
+    let mut ui = Ui::demo();
+    let (ask, _) = asked(&ui.command(":sprint start"));
+    let sprint = SprintFacts {
+        starts: Some(at(starts)),
+        ends: Some(at(ends)),
+        ..sprint(43, SprintState::Future)
+    };
+    let active = Vec::new();
+    answer(&mut ui, ask, SprintAnswer::Start { sprint, active });
+    ui
+}
+
+#[test]
+fn the_planned_days_of_a_sprint_are_offered() {
+    let mut ui = planned("2026-03-16T09:00:00Z", "2026-03-27T16:00:00Z");
+    assert!(ui.shows("> 2026-03-16"), "{}", ui.text());
+    ui.key(ENTER);
+    assert!(ui.shows("> 2026-03-27"), "{}", ui.text());
+}
+
+/// The next sprint is the usual place, and the backlog the last resort.
+#[test]
+fn a_future_sprint_is_offered_before_an_active_one() {
+    let mut data = snapshot();
+    let active = data.sprints.iter().find(|x| x.active).expect("a sprint");
+    let other = Sprint {
+        id: 41,
+        name: "Sprint 41".into(),
+        ..active.clone()
+    };
+    data.sprints.insert(0, other);
+    let mut ui = Ui::showing(data);
+    ui.command(":sprint close");
+    let (ask, _) = asked(&ui.click("Complete Sprint 42"));
+    let end = SprintAnswer::End {
+        report: report(),
+        note: None,
+    };
+    answer(&mut ui, ask, end);
+    ui.keys("y");
+
+    let text = ui.text();
+    let at = |name: &str| text.find(name).unwrap_or_else(|| panic!("{name}\n{text}"));
+    assert!(at("1  Sprint 43") < at("2  Sprint 41"), "{text}");
+    assert!(at("2  Sprint 41") < at("3  The backlog"), "{text}");
+}
+
+#[test]
+fn a_day_that_no_clock_reaches_keeps_the_box() {
+    let mut ui = starting();
+    assert_eq!(write(&mut ui, "9999-12-31"), []);
+    assert!(ui.shows("That day is too far away."), "{}", ui.text());
+    write(&mut ui, "2026-03-12");
+    assert_eq!(write(&mut ui, "9999-12-31"), []);
+    assert!(ui.shows("That day is too far away."), "{}", ui.text());
+    assert!(ui.shows("> 9999-12-31"), "{}", ui.text());
+}
+
+/// A wrong year is easy to type, and the whole team would see it.
+#[test]
+fn a_sprint_that_is_already_over_does_not_start() {
+    let mut ui = starting();
+    // It may have begun without anybody telling Jira.
+    write(&mut ui, "2025-03-10");
+    assert_eq!(write(&mut ui, "2025-03-24"), []);
+    assert!(ui.shows("That day is already over."), "{}", ui.text());
+    write(&mut ui, "2026-03-09");
+    assert!(ui.shows("That day is already over."), "{}", ui.text());
+    write(&mut ui, "2026-03-10");
+    assert!(ui.shows("(3 of 3)"), "{}", ui.text());
+}
+
+#[test]
+fn open_sub_tasks_that_go_with_their_story_are_shown() {
+    let sub_task = SprintItem {
+        sub_task_of: Some(StoryKey("PAY-129".into())),
+        ..item("PAY-130", "Print the invoice")
+    };
+    let all = SprintReport {
+        sub_tasks: vec![sub_task],
+        ..report()
+    };
+    let mut ui = told(&all, None);
+    ui.size = (80, 40);
+    let text = "PAY-130 Print the invoice (of PAY-129)";
+    assert!(ui.shows(text), "{}", ui.text());
+    // They aren't stories.
+    assert!(ui.shows("and 3 not done."), "{}", ui.text());
 }
 
 #[test]

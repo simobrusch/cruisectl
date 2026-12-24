@@ -216,7 +216,7 @@ impl Snapshot {
 
     /// The project of the story, if the user surely lacks this right there.
     pub fn denies(&self, right: Right, story: &StoryKey) -> Option<&str> {
-        let (project, _) = story.0.rsplit_once('-')?;
+        let project = story.project()?;
         let mut denied = self.denied.iter().filter(|denied| denied.right == right);
         let denied = denied.find(|denied| denied.project == project)?;
         Some(&denied.project)

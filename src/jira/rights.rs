@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use super::client::Client;
 use super::wire::ends_all;
-use crate::domain::Right;
+use crate::domain::{Denied, Right};
 use crate::ports::PortError;
 
 const PERMISSIONS: &str = "/rest/api/3/mypermissions";
@@ -49,4 +49,28 @@ pub async fn rights(client: &Client, project: &str) -> Result<Rights, PortError>
         can_see: !lacks(SEE),
         denied: denied.map(|(right, _)| right).collect(),
     })
+}
+
+/// What the user may not do in projects whose stories they can see.
+pub async fn denied(client: &Client, projects: &[String]) -> Result<Vec<Denied>, PortError> {
+    let mut all = Vec::new();
+    for project in projects {
+        let found = match rights(client, project).await {
+            Ok(found) => found,
+            Err(error) if ends_all(&error) => return Err(error),
+            Err(error) => {
+                tracing::warn!("the permissions are unknown: {error}");
+                continue;
+            }
+        };
+        // Jira has just shown a story of it, so this answer is no clear no.
+        if !found.can_see {
+            continue;
+        }
+        all.extend(found.denied.into_iter().map(|right| Denied {
+            project: project.clone(),
+            right,
+        }));
+    }
+    Ok(all)
 }

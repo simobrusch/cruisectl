@@ -544,7 +544,17 @@
                   "name": "Sprint 1",
                   "starts": "1970-01-01T00:00:01Z",
                   "state": "Active"
-                }
+                },
+                "sub_tasks": [
+                  {
+                    "id": "5",
+                    "is_done": false,
+                    "is_on_board": true,
+                    "key": "PAY-1",
+                    "sub_task_of": "1",
+                    "title": "Pay by card"
+                  }
+                ]
               },
               "to": 2,
               "typed": "Sprint 42"
@@ -6017,7 +6027,17 @@
                   "name": "Sprint 1",
                   "starts": "1970-01-01T00:00:01Z",
                   "state": "Active"
-                }
+                },
+                "sub_tasks": [
+                  {
+                    "id": "5",
+                    "is_done": false,
+                    "is_on_board": true,
+                    "key": "PAY-1",
+                    "sub_task_of": "1",
+                    "title": "Pay by card"
+                  }
+                ]
               }
             }
           },
