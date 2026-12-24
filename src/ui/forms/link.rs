@@ -16,6 +16,7 @@ use crate::ui::screens::View;
 use crate::ui::screens::prompt::input::Input;
 use crate::ui::screens::words::link_text;
 use crate::ui::text::{clean, fit, pad, width};
+use crate::ui::unsaved::is_unsaved;
 
 const NOBODY: &str = "No story";
 const DECIDE: &str = "Let the branch and the title decide";
@@ -91,7 +92,9 @@ impl LinkForm {
             let mut named = pr.story.iter().chain(&pr.also);
             named.any(|key| *key == story.key)
         };
-        let (named, others): (Vec<_>, Vec<_>) = s.stories.iter().partition(is_named);
+        // One that Jira doesn't have yet has no key.
+        let stories = s.stories.iter().filter(|story| !is_unsaved(&story.key));
+        let (named, others): (Vec<_>, Vec<_>) = stories.partition(is_named);
         let decide = (pr.link == Link::Manual).then_some(Entry::Decide);
         let entries = named.into_iter().map(Entry::of);
         let entries = entries.chain(once(Entry::Nobody)).chain(decide);

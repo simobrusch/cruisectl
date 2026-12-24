@@ -16,6 +16,7 @@ use crate::config::edit::complete;
 use crate::config::setup::{self, SetupError, Target, ask_account};
 use crate::config::{Config, JiraConfig, TokenFrom, explain};
 use crate::domain::Person;
+use crate::engine::github_account::repos_on_github;
 use crate::files;
 use crate::jira::{Client, connect_over};
 use crate::paths::{Paths, create_private_dir};
@@ -41,11 +42,30 @@ struct Accepted {
 }
 
 pub(super) fn set_up(context: &mut Context) -> Result<(), String> {
+    if has_board(context)? {
+        let flags = &context.flags;
+        let jira = "Your settings have a Jira board already. For a new token, run:";
+        say(context, &format!("{jira} cruisectl login jira{flags}"))?;
+        return github::set_up(context);
+    }
     add_missing(context)?;
     github::set_up(context)?;
     let flags = &context.flags;
     let next = format!("Jira is connected. To see your board, run: cruisectl{flags}");
     say(context, &next)
+}
+
+/// Whether Jira is there already, and something is left to do for GitHub.
+fn has_board(context: &Context) -> Result<bool, String> {
+    if is_missing(&context.paths.config_file) {
+        return Ok(false);
+    }
+    let config = load(context)?;
+    let has_board = config
+        .jira
+        .as_ref()
+        .is_some_and(|jira| jira.board.is_some());
+    Ok(has_board && !repos_on_github(&config).is_empty())
 }
 
 /// Asks for all that is missing in the settings, and tests it.

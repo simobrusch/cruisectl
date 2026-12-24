@@ -16,6 +16,7 @@ use crate::clean::clean;
 use crate::clock::since_start;
 use crate::config::TokenFrom;
 use crate::domain::{Person, github_host};
+use crate::engine::log::Hidden;
 use crate::http::login::Login;
 use crate::http::web::{Reply, Web};
 use crate::ports::PortError;
@@ -23,6 +24,16 @@ use crate::secrets::{Secret, encoded_forms};
 
 /// What GitHub says with a 403 after too many wrong logins.
 const TOO_MANY: &str = "login attempts";
+
+/// Each of them lets a login read teams. GitHub names a scope only if no larger one
+/// has it already.
+const FOR_TEAMS: [&str; 5] = [
+    "read:org",
+    "write:org",
+    "admin:org",
+    "read:discussion",
+    "write:discussion",
+];
 
 /// Where the login comes from.
 #[derive(Clone, Debug)]
@@ -64,6 +75,9 @@ impl TokenKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Abilities {
     pub checks: bool,
+    /// Whether it may ask for the names of teams. GitHub refuses a whole question
+    /// with a field that the login has no scope for.
+    pub teams: bool,
     pub notifications: bool,
     pub kind: TokenKind,
 }
@@ -72,22 +86,32 @@ impl Abilities {
     fn of(token: &Secret, reply: &Reply) -> Self {
         let kind = TokenKind::of(token);
         let scopes = reply.headers.get(SCOPES).and_then(|x| x.to_str().ok());
-        let mut scopes = scopes.unwrap_or_default().split(',').map(str::trim);
-        let may_notify = scopes.any(|scope| matches!(scope, "repo" | "notifications"));
-        let is_whole = !matches!(kind, TokenKind::FineGrained | TokenKind::App);
+        let scopes = scopes.unwrap_or_default().split(',').map(str::trim);
+        let scopes: Vec<_> = scopes.collect();
+        let has = |any: &[&str]| scopes.iter().any(|scope| any.contains(scope));
+        // The others have rights instead of scopes. GitHub then only leaves out what
+        // they may not see.
+        let has_scopes = !matches!(kind, TokenKind::FineGrained | TokenKind::App);
         Self {
             checks: kind != TokenKind::FineGrained,
-            notifications: is_whole && may_notify,
+            teams: !has_scopes || has(&FOR_TEAMS),
+            notifications: has_scopes && has(&["repo", "notifications"]),
             kind,
         }
     }
 
     /// What the user should know before relying on this login.
     pub fn warning(self) -> Option<&'static str> {
-        (!self.checks).then_some(
-            "GitHub doesn't let a fine-grained token read checks, so cruisectl can't tell \
-             whether a pull request is clean. Log in with gh, or use a classic token with \
-             the scope repo.",
+        if !self.checks {
+            return Some(
+                "GitHub doesn't let a fine-grained token read checks, so cruisectl can't tell \
+                 whether a pull request is clean. Log in with gh, or use a classic token with \
+                 the scopes repo and read:org.",
+            );
+        }
+        (!self.teams).then_some(
+            "This login may not read teams, so cruisectl can't name a team that has to \
+             review. Log in with gh, or add the scope read:org to your token.",
         )
     }
 }
@@ -140,6 +164,9 @@ pub struct Wanted {
     pub from: TokenFrom,
     /// The token that the user made for cruisectl.
     pub own: Option<Secret>,
+    /// What the log blacks out. Every token gets in there before it is sent, also
+    /// one that `gh` renews later.
+    pub hidden: Hidden,
 }
 
 /// A login on its way.
@@ -157,7 +184,9 @@ pub(crate) async fn connect_as(webs: Webs, gh: &Gh, wanted: Wanted) -> Result<Co
         user,
         from,
         own,
+        hidden,
     } = wanted;
+    let webs = Webs { hidden, ..webs };
     match (from, own) {
         (TokenFrom::Any, own) => first_that_works(webs, gh, &host, user.as_deref(), own).await,
         (TokenFrom::Gh, _) => {
@@ -184,6 +213,7 @@ fn webs() -> Result<Webs, Failed> {
         api: Web::unpacking().map_err(refused)?,
         outside: Web::to_strangers().map_err(refused)?,
         clock: since_start,
+        hidden: Hidden::default(),
     })
 }
 
@@ -306,6 +336,7 @@ pub(super) async fn whose(
     let header = zeroize::Zeroizing::new(format!("Bearer {}", token.expose()));
     let login = Login::new(&line.base, &header).ok_or(Unknown::Rejected)?;
     let secrets = encoded_forms(&token);
+    line.hidden.add(secrets.clone());
     let pass = Pass { login, secrets };
     let url = line.address(&["user"], &[]).map_err(Unknown::Other)?;
     let reply = line.patiently(Api::Rest, ends, || async {

@@ -6,10 +6,11 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::domain::samples::deeds;
-use crate::github::connect_as;
-use crate::github::fake::{Data, Fake, Reply};
-use crate::github::tests::{no_gh, web};
+use crate::github::fake::{API, Data, Fake, Reply};
+use crate::github::tests::{no_gh, node, web};
+use crate::github::{Gh, connect_as};
 use crate::secrets::SecretStore;
+use crate::secrets::github::entry;
 use crate::secrets::tests::MemoryStore;
 
 const TOKEN: &str = "ghp_made-up-by-alex";
@@ -24,6 +25,7 @@ struct World {
     store: Arc<MemoryStore>,
     hidden: Hidden,
     logins: Arc<StdMutex<Vec<Asked>>>,
+    gh: Gh,
 }
 
 impl World {
@@ -43,6 +45,7 @@ impl World {
             store: Arc::default(),
             hidden: Hidden::default(),
             logins: Arc::default(),
+            gh: no_gh(),
         };
         world.write("", &["shop/pay"]);
         world.save(TOKEN);
@@ -70,8 +73,25 @@ impl World {
         fs::write(self.settings(), text).expect("write");
     }
 
+    /// From now on, `gh` has the token that is in this file.
+    fn with_gh(&mut self, token: &str) -> PathBuf {
+        let file = self.folder.path().join("token of gh");
+        fs::write(&file, token).expect("write");
+        let script = format!("cat '{}'", file.display());
+        self.gh = Gh::of(["/bin/sh", "-c", &script].map(Into::into).into());
+        file
+    }
+
+    /// What was sent to these paths.
+    fn asked(&self, path: &str) -> usize {
+        let seen = self.fake.seen();
+        seen.iter().filter(|seen| seen.url.path() == path).count()
+    }
+
     fn save(&self, token: &str) {
-        let saved = self.store.set(Service::Github, &Secret::new(token));
+        let saved = self
+            .store
+            .set(Service::Github, &entry("github.com", &Secret::new(token)));
         saved.expect("should save");
     }
 
@@ -80,21 +100,18 @@ impl World {
     }
 
     fn account_with(&self, store: Arc<dyn SecretStore>) -> GitHubAccount {
-        let (fake, logins, hidden) = (self.fake.clone(), self.logins.clone(), self.hidden.clone());
+        let gh = self.gh.clone();
+        let (fake, logins) = (self.fake.clone(), self.logins.clone());
         GitHubAccount::new(GitHubAccess {
             settings: self.settings(),
             flags: " --profile work".into(),
             store,
             env: Box::new(|_| None),
             connect: Box::new(move |wanted| {
-                if let Some(own) = &wanted.own {
-                    let shown = hidden.redact(own.expose());
-                    assert_eq!(shown, "***", "it's hidden before anything is sent");
-                }
                 let login = (wanted.from, wanted.user.clone());
                 logins.lock().expect("lock").push(login);
-                let fake = fake.clone();
-                Box::pin(async move { connect_as(web(&fake), &no_gh(), wanted).await })
+                let (fake, gh) = (fake.clone(), gh.clone());
+                Box::pin(async move { connect_as(web(&fake), &gh, wanted).await })
             }),
             hidden: self.hidden.clone(),
         })
@@ -194,6 +211,13 @@ async fn the_wrong_gh_account_is_named() {
         );
         let made = account.make(ALEX, &deeds()[0]).await;
         assert!(matches!(made, Err(PortError::NotSent(_))), "{made:?}");
+    }
+    let mut world = world;
+    world.with_gh(TOKEN);
+    for login in ["", "login = \"gh\"\n"] {
+        world.write(&format!("user = \"lena\"\n{login}"), &["shop/pay"]);
+        let error = problem(&world.account()).await;
+        assert!(error.contains("belongs to alex"), "gh, {login}: {error}");
     }
     let is_question = |seen: &crate::github::fake::Seen| seen.url.path() == "/user";
     assert!(
@@ -320,4 +344,197 @@ async fn mistakes_in_the_settings_are_explained() {
 
     assert!(error.contains("line 2: Write github.com"), "{error}");
     assert_eq!(world.logins(), 0);
+}
+
+/// The settings can name another host than the one it was made for.
+#[tokio::test]
+async fn an_own_token_goes_to_no_other_host() {
+    let world = World::new();
+    for (login, what) in [("own", "No connection"), ("gh", "gh"), ("any", "gh isn't")] {
+        let login = if login == "any" {
+            String::new()
+        } else {
+            format!("\nlogin = \"{login}\"")
+        };
+        world.write(&format!("host = \"example.ghe.com\"{login}"), &["shop/pay"]);
+
+        let error = problem(&world.account()).await;
+
+        assert!(error.contains(what), "{error}");
+        let is_named = error.contains("The token in your keyring is for another host.");
+        assert_eq!(is_named, !login.contains("gh"), "{error}");
+        let next = "cruisectl login github --profile work";
+        assert!(error.ends_with(next), "{error}");
+    }
+    assert_eq!(world.fake.seen().len(), 0);
+}
+
+/// "Try again in a moment" would never help.
+#[tokio::test]
+async fn a_deed_after_a_failed_login_says_what_is_wrong() {
+    let world = World::new();
+    world.save("ghp_expired");
+    let account = world.account();
+    let why = problem(&account).await;
+
+    let made = account.make(ALEX, &deeds()[0]).await;
+    assert_eq!(made, Err(PortError::NotSent(why)));
+
+    world.write("host = \"example.com\"", &["shop/pay"]);
+    let account = world.account();
+    let why = problem(&account).await;
+    let made = account.make(ALEX, &deeds()[0]).await;
+    assert_eq!(made, Err(PortError::NotSent(why)));
+}
+
+/// It could take a minute, and nobody can have seen anything to act on yet.
+#[tokio::test]
+async fn a_deed_does_not_wait_for_a_login() {
+    let world = World::new();
+
+    let made = world.account().make(ALEX, &deeds()[0]).await;
+
+    let soon = "GitHub isn't connected yet. Try again in a moment.";
+    assert_eq!(made, Err(PortError::NotSent(soon.into())));
+    assert_eq!(world.logins(), 0);
+}
+
+#[tokio::test]
+async fn the_log_knows_every_token_of_gh() {
+    let mut world = World::new();
+    let file = world.with_gh("gho_made-up-old");
+    let let_in = |token: &'static str| {
+        world.fake.edit(|data| data.let_in(token, 101, "alex"));
+    };
+    let_in("gho_made-up-old");
+    let account = world.account();
+    repos(&account).await.expect("data");
+    assert_eq!(world.hidden.redact("gho_made-up-old"), "***");
+
+    // GitHub refuses the old one, and gh has renewed it.
+    world.fake.edit(|data| data.expire("gho_made-up-old"));
+    let_in("gho_made-up-new");
+    fs::write(file, "gho_made-up-new").expect("write");
+    repos(&account).await.expect("data");
+
+    assert_eq!(world.hidden.redact("gho_made-up-new"), "***");
+}
+
+#[tokio::test]
+async fn a_token_is_hidden_even_if_github_refuses_it() {
+    let world = World::new();
+    world.save("ghp_expired");
+
+    problem(&world.account()).await;
+
+    assert_eq!(world.hidden.redact("ghp_expired"), "***");
+}
+
+#[tokio::test]
+async fn what_is_new_is_asked_for_if_the_login_may() {
+    let world = World::new();
+    let ask = GitHubAsk {
+        watched: true,
+        ..whole()
+    };
+
+    world.account().fetch(&ask).await.expect("data");
+
+    assert_eq!(world.asked("/notifications"), 1);
+    let seen = world.fake.seen();
+    let question = seen.iter().find(|x| x.url.path() == "/graphql");
+    let question = question.expect("a question").json();
+    let question = question["query"].as_str().expect("a text");
+    assert!(question.contains("on Team {"), "it may see their names");
+}
+
+#[tokio::test]
+async fn the_ai_reviewers_of_the_settings_count_from_the_start() {
+    let world = World::new();
+    world.write("ai_reviewers = [\"helper\"]", &["shop/pay"]);
+    let mut pr = node(7);
+    let helper = json!({"__typename": "User", "databaseId": 104, "login": "helper"});
+    pr["reviewRequests"] = json!({"totalCount": 1, "nodes": [{"requestedReviewer": helper}]});
+    let data = json!({"repository": {
+        "viewerPermission": "WRITE",
+        "defaultBranchRef": {"name": "main"},
+        "pullRequests": {"pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": [pr]},
+    }});
+    let data = Data::default()
+        .person(TOKEN, 101, "alex")
+        .query("OpenPrs", Reply::graph(&data, &[]));
+    world.fake.hold(data);
+
+    let fetched = world.account().fetch(&whole()).await.expect("data");
+
+    let prs = fetched.data.expect("data").prs;
+    let clean = format!("{:?}", prs[0].clean);
+    assert!(clean.contains("AiReviewPending(\"helper\")"), "{clean}");
+}
+
+#[tokio::test]
+async fn no_second_login_starts_while_one_is_on_its_way() {
+    let world = World::new();
+    let person = json!({"id": 101, "login": "alex"});
+    let slow = Reply::json(200, &person).after(std::time::Duration::from_millis(400));
+    world.fake.on("GET", API, "/user", slow);
+    let account = world.account();
+    let later = async {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        world.write("", &["shop/pay", "shop/web"]);
+        repos(&account).await
+    };
+
+    let (first, second) = tokio::join!(repos(&account), later);
+
+    assert!(first.is_ok() && second.is_ok());
+    assert_eq!(world.logins(), 1);
+}
+
+#[tokio::test]
+async fn a_keyring_without_a_token_is_asked_again_after_a_sync() {
+    let world = World::new();
+    world.write("login = \"own\"", &["shop/pay"]);
+    world.store.delete(Service::Github).expect("delete");
+    let account = world.account();
+    let error = problem(&account).await;
+    world.save(TOKEN);
+    assert_eq!(
+        problem(&account).await,
+        error,
+        "it isn't asked all the time"
+    );
+
+    account.try_login_again();
+
+    assert!(repos(&account).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_sync_by_hand_reads_the_lists_again() {
+    let world = World::new();
+    let account = world.account();
+    repos(&account).await.expect("data");
+    let next = GitHubAsk::default();
+    account.fetch(&next).await.expect("nothing new");
+    assert_eq!(world.asked("/graphql"), 1);
+
+    account.try_login_again();
+    account.fetch(&next).await.expect("data");
+
+    assert_eq!(world.asked("/graphql"), 2);
+}
+
+#[tokio::test]
+async fn the_time_of_github_is_known_once_somebody_is_logged_in() {
+    let world = World::new();
+    let date = "Thu, 24 Dec 2026 10:00:00 GMT";
+    let limits = Reply::json(200, &json!({})).header("Date", date);
+    world.fake.on("GET", API, "/rate_limit", limits);
+    let account = world.account();
+    assert_eq!(account.now().await, None);
+
+    repos(&account).await.expect("data");
+
+    assert!(account.now().await.is_some());
 }

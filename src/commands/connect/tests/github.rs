@@ -113,7 +113,9 @@ fn a_login_of_gh_that_goes_first_is_named() {
         output.contains("gh is logged in as lena, and cruisectl uses that first."),
         "{output}"
     );
-    assert!(output.contains("login = \"own\""), "{output}");
+    let next = "set login = \"own\" below [github] in ";
+    assert!(output.contains(next), "there is one already: {output}");
+    assert!(output.contains("sync once with :sync"), "{output}");
 
     let mut world = with_repos("login = \"own\"", &["shop/pay"]);
     world.gh = Some("typed-by-gh");
@@ -209,7 +211,7 @@ fn setup_goes_on_without_github() {
     let outcome = world.run(&["setup"], ANSWERS);
 
     assert_eq!(outcome.result, Ok(()), "{}", outcome.output);
-    let expected = "GitHub is not connected yet: gh isn't installed.";
+    let expected = "GitHub is not connected yet. gh isn't installed.";
     assert!(outcome.output.contains(expected), "{}", outcome.output);
     assert!(
         outcome.output.contains("Jira is connected."),
@@ -226,4 +228,85 @@ fn setup_leaves_github_alone_without_a_repo_there() {
 
     assert!(!outcome.output.contains("GitHub"), "{}", outcome.output);
     assert_eq!(asks_github(&world), 0);
+}
+
+/// Whoever follows it has settings that work.
+#[test]
+fn the_advice_for_settings_without_github_is_a_whole_table() {
+    let mut world = with_settings(JIRA);
+    world.gh = Some("typed-by-gh");
+    world
+        .github
+        .fake
+        .edit(|data| data.let_in("typed-by-gh", 102, "lena"));
+
+    let output = world.run(&["login", "github"], "").output;
+
+    let lines = "[github]\nlogin = \"own\"\n";
+    assert!(output.contains(lines), "{output}");
+    let settings = format!("{}\n{lines}", world.settings());
+    let config = crate::config::Config::parse(&settings, None).expect("fine");
+    assert_eq!(config.github.token, crate::config::TokenFrom::Own);
+}
+
+/// The settings can name another host than the one it was made for.
+#[test]
+fn setup_sends_a_token_to_no_other_host() {
+    let (world, settings) = set_up("login = \"own\"", &["shop/pay"]);
+    world.run(&["login", "github"], "");
+    let before = asks_github(&world);
+    let other = "[github]\nhost = \"example.ghe.com\"";
+    world.write(&settings.replace("[github]", other));
+
+    let outcome = world.run(&["setup"], ANSWERS);
+
+    assert_eq!(outcome.result, Ok(()), "{}", outcome.output);
+    let text = "The token in your keyring is for another host.";
+    assert!(outcome.output.contains(text), "{}", outcome.output);
+    assert_eq!(asks_github(&world), before);
+}
+
+#[test]
+fn setup_does_not_call_a_locked_keyring_empty() {
+    for login in ["login = \"own\"", ""] {
+        let (mut world, _) = set_up(login, &["shop/pay"]);
+        world.store = Arc::new(MemoryStore::broken());
+        world.env = Some((VARIABLE, "typed-token"));
+
+        let outcome = world.run(
+            &["setup"],
+            "example.atlassian.net\nalex@example.com\n\npay\n\n",
+        );
+
+        let output = format!("{} {:?}", outcome.output, outcome.result);
+        let github = output.split_once("Asking GitHub").map(|(_, rest)| rest);
+        let github = github.unwrap_or(&output);
+        assert!(github.contains("Could not reach your keyring."), "{output}");
+        assert!(github.contains("CRUISECTL_GITHUB_TOKEN"), "{output}");
+        assert!(!github.contains("There is no token"), "{output}");
+    }
+}
+
+/// Whoever has Jira already wants to know it too.
+#[test]
+fn setup_with_a_board_checks_github() {
+    let mut world = with_repos("", &["shop/pay", "shop/web"]);
+    world.gh = Some("typed-by-gh");
+    world
+        .github
+        .fake
+        .edit(|data| data.let_in("typed-by-gh", 102, "lena"));
+    let before = world.settings();
+
+    let outcome = world.run(&["setup"], "");
+
+    assert_eq!(outcome.result, Ok(()), "{}", outcome.output);
+    let expected = "Your settings have a Jira board already. \
+        For a new token, run: cruisectl login jira\n\
+        Asking GitHub...\n\
+        GitHub is connected as lena, with the login of gh.\n\
+        shop/web can't be read: Not found, or your login may not see it.\n";
+    assert_eq!(outcome.output, expected);
+    assert_eq!(world.settings(), before);
+    assert!(world.jira.paths().is_empty());
 }

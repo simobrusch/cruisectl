@@ -1,5 +1,8 @@
 //! Connects GitHub, with the login of gh or with a token of the user.
 
+use std::fs;
+use std::path::Path;
+
 use serde::de::IgnoredAny;
 use tokio::runtime::Runtime;
 
@@ -7,11 +10,13 @@ use super::super::background::{runtime, tell_of_login};
 use super::super::{Context, is_missing, say};
 use super::{load, nothing_saved, token};
 use crate::cli::Service;
-use crate::config::{Config, GitHubConfig, TokenFrom};
-use crate::engine::github_account::repos_on_github;
+use crate::config::{GitHubConfig, TokenFrom};
+use crate::engine::github_account::{Ways, repos_on_github};
+use crate::engine::log::Hidden;
 use crate::github::{Connected, Failed, Reader, Source, Wanted};
 use crate::ports::PortError;
-use crate::secrets::{Reading, Secret, choose};
+use crate::secrets::github::entry;
+use crate::secrets::{Reading, Secret};
 
 /// Saves a token, but only one that works and belongs to the right person.
 pub(super) fn login(context: &mut Context, from_pipe: bool) -> Result<(), String> {
@@ -32,7 +37,7 @@ pub(super) fn login(context: &mut Context, from_pipe: bool) -> Result<(), String
     let accepted = accepted.map_err(|error| nothing_saved(error.into(), &context.flags))?;
     say(context, &format!("Logged in as {}.", accepted.me.name))?;
     warn(context, &accepted)?;
-    token::save(context, Service::Github, &token)?;
+    token::save(context, Service::Github, &entry(&github.host, &token))?;
     tell_of_login(context, Service::Github)?;
     if github.token == TokenFrom::Own {
         return Ok(());
@@ -47,11 +52,25 @@ pub(super) fn login(context: &mut Context, from_pipe: bool) -> Result<(), String
         ),
         Err(error) => format!("cruisectl asks gh first, and that doesn't work: {error}"),
     };
-    let file = context.paths.config_file.display();
+    let file = &context.paths.config_file;
+    let how = if has_table(file) {
+        format!("set login = \"own\" below [github] in {}", file.display())
+    } else {
+        let file = file.display();
+        format!("add this to {file}:\n[github]\nlogin = \"own\"")
+    };
     let next = format!(
-        "{why}\nTo use your token instead, write this into {file}:\n[github]\nlogin = \"own\""
+        "{why}\nTo use your token instead, {how}\n\
+         If cruisectl is running, sync once with :sync after that."
     );
     say(context, &next)
+}
+
+/// Whether the settings have a table for GitHub. A second one would be a mistake.
+fn has_table(settings: &Path) -> bool {
+    let text = fs::read_to_string(settings).unwrap_or_default();
+    let table = text.parse::<toml::Table>();
+    table.is_ok_and(|table| table.contains_key("github"))
 }
 
 /// Shows as whom GitHub is used and which repos can't be read. Jira works without
@@ -63,14 +82,15 @@ pub(super) fn set_up(context: &mut Context) -> Result<(), String> {
         return Ok(());
     }
     let runtime = runtime()?;
-    let own = own_token(context, &runtime, &config);
     say(context, "Asking GitHub...")?;
-    let from = config.github.token;
-    let connected = match log_in(context, &runtime, &config.github, from, own) {
+    let connected = match connect(context, &runtime, &config.github) {
         Ok(connected) => connected,
         Err(error) => {
-            let error = PortError::from(error).in_profile(&context.flags);
-            return say(context, &format!("GitHub is not connected yet: {error}"));
+            let why = match error.in_profile(&context.flags) {
+                PortError::NotConnected { next, .. } => next,
+                other => other.to_string(),
+            };
+            return say(context, &format!("GitHub is not connected yet. {why}"));
         }
     };
     let how = match connected.source {
@@ -98,15 +118,19 @@ async fn try_to_read(reader: &Reader, repo: &str) -> Result<(), Failed> {
     reader.get::<IgnoredAny>(&path, &[]).await.map(drop)
 }
 
-/// A keyring that fails is no reason to stop, as gh may have a login.
-fn own_token(context: &Context, runtime: &Runtime, config: &Config) -> Option<Secret> {
-    if config.github.token == TokenFrom::Gh {
-        return None;
-    }
-    let service = Service::Github;
-    let reading = Reading::start(context.store.clone(), service);
-    let stored = runtime.block_on(reading.answer());
-    choose(stored, service, context.env).ok().flatten()
+/// The same login as the engine's, with the same texts if it fails.
+fn connect(
+    context: &Context,
+    runtime: &Runtime,
+    github: &GitHubConfig,
+) -> Result<Connected, PortError> {
+    let stored = (github.token != TokenFrom::Gh).then(|| {
+        let reading = Reading::start(context.store.clone(), Service::Github);
+        runtime.block_on(reading.answer())
+    });
+    let ways = Ways::new(github, stored, context.env, &context.flags)?;
+    let connected = runtime.block_on((context.github)(ways.wanted));
+    connected.map_err(|error| Ways::explained(ways.why_not_own, error))
 }
 
 fn warn(context: &mut Context, connected: &Connected) -> Result<(), String> {
@@ -126,6 +150,7 @@ fn log_in(
         user: github.user.clone(),
         from,
         own,
+        hidden: Hidden::default(),
     };
     runtime.block_on((context.github)(wanted))
 }

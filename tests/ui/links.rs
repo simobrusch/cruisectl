@@ -6,6 +6,7 @@ use cruisectl::protocol::{ActionOutcome, ToEngine, ToUi};
 use cruisectl::ui::app::Effect;
 
 use super::detail_support::*;
+use super::new_story_support::show;
 use super::support::*;
 
 fn key(number: u32) -> StoryKey {
@@ -174,4 +175,17 @@ fn the_form_for_a_link() {
     let mut ui = form(linked(Link::Guess, Some(142), &[133]));
     ui.key(KeyCode::Down);
     insta::assert_snapshot!(ui.text());
+}
+
+/// Jira doesn't have it, so it has no key to link.
+#[test]
+fn a_new_story_that_jira_does_not_have_is_not_offered() {
+    let mut ui = tab(snapshot(), pr(88), "1");
+    show(&mut ui, &[(1, None, UnsavedStage::Writing)]);
+    ui.command(":link");
+
+    ui.keys("pay by card");
+
+    assert!(!ui.shows("new 0000"), "{}", ui.text());
+    assert_eq!(ui.key(ENTER), []);
 }

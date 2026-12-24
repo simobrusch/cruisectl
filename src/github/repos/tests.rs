@@ -11,14 +11,14 @@ use super::*;
 use crate::domain::{ItemRef, PrId, PrState, RepoRight};
 use crate::engine::hub::Hub;
 use crate::github::GitHubCloud;
-use crate::github::fake::{Data, Fake, Reply};
+use crate::github::fake::{API, Data, Fake, Reply};
 use crate::github::tests::start;
 use crate::ports::{GitHub, GitHubItem, GitHubPart, PortError};
 
 const SHOP: [&str; 5] = ["shop/pay", "shop/web", "shop/api", "shop/ops", "shop/docs"];
 
 /// A pull request as GitHub gives it, with nothing special about it.
-pub(in crate::github) fn node(number: u32) -> Value {
+pub(crate) fn node(number: u32) -> Value {
     json!({
         "number": number,
         "url": format!("https://github.com/shop/pay/pull/{number}"),
@@ -59,6 +59,12 @@ fn merged(number: u32) -> Value {
 struct Shop {
     prs: HashMap<String, Vec<Value>>,
     broken: HashMap<String, Reply>,
+    /// What GitHub says about any single one.
+    one: Option<Reply>,
+    /// GitHub gives `null` for this one in the list.
+    left_out: Option<u32>,
+    /// Each page after this one fails.
+    last_page: Option<usize>,
 }
 
 impl Shop {
@@ -79,20 +85,37 @@ impl Shop {
             .map_or(0, |at| at.parse().expect("a number"));
         let first = usize::try_from(variables["first"].as_u64().expect("a number")).expect("small");
         let end = open.len().min(start + first);
+        if self.last_page.is_some_and(|last| start >= last * first) {
+            return Reply::says(500, "Oops");
+        }
+        let is_left_out =
+            |pr: &&&Value| Some(&pr["number"]) == self.left_out.map(Value::from).as_ref();
+        let nodes: Vec<_> = open[start..end]
+            .iter()
+            .map(|pr| Some(pr).filter(|pr| !is_left_out(pr)))
+            .collect();
+        let errors = if nodes.iter().all(Option::is_some) {
+            &[][..]
+        } else {
+            &[("FORBIDDEN", NODE_4)]
+        };
         Reply::graph(
             &json!({"repository": {
                 "viewerPermission": "WRITE",
                 "defaultBranchRef": {"name": "main"},
                 "pullRequests": {
                     "pageInfo": {"hasNextPage": end < open.len(), "endCursor": end.to_string()},
-                    "nodes": open[start..end],
+                    "nodes": nodes,
                 },
             }}),
-            &[],
+            errors,
         )
     }
 
     fn one(&self, variables: &Value) -> Reply {
+        if let Some(reply) = &self.one {
+            return reply.clone();
+        }
         let mut prs = self.prs.get(&Self::repo(variables)).into_iter().flatten();
         let pr = prs.find(|pr| pr["number"] == variables["number"]);
         let error = [("NOT_FOUND", "repository.pullRequest")];
@@ -120,6 +143,22 @@ impl World {
     }
 
     async fn with(repos: &[&str], numbers: &[u32], notifications: bool) -> Self {
+        let data = Data::default();
+        let watched = Watched {
+            teams: true,
+            notifications,
+            ..Watched::default()
+        };
+        Self::of(data, repos, numbers, watched).await
+    }
+
+    /// With a token that has only the scope `repo`.
+    pub async fn without_teams(repos: &[&str], numbers: &[u32]) -> Self {
+        let data = Data::default().scopes("repo");
+        Self::of(data, repos, numbers, Watched::default()).await
+    }
+
+    async fn of(data: Data, repos: &[&str], numbers: &[u32], watched: Watched) -> Self {
         let mut shop = Shop::default();
         for repo in repos {
             let prs = numbers.iter().copied().map(node).collect();
@@ -127,7 +166,7 @@ impl World {
         }
         let shop = Arc::new(Mutex::new(shop));
         let (lists, ones) = (shop.clone(), shop.clone());
-        let data = Data::default()
+        let data = data
             .person("ghp_made-up-by-alex", 101, "alex")
             .page("/notifications", json!([]))
             .answers("OpenPrs", move |asked| {
@@ -137,8 +176,7 @@ impl World {
         let (fake, client) = start(data).await;
         let watched = Watched {
             repos: repos.iter().map(ToString::to_string).collect(),
-            notifications,
-            ..Watched::default()
+            ..watched
         };
         let cloud = GitHubCloud::new(client, watched);
         Self { fake, shop, cloud }
@@ -162,6 +200,19 @@ impl World {
 
     pub async fn fetch(&self, ask: &GitHubAsk) -> GitHubFetched {
         self.cloud.fetch(ask).await.expect("an answer")
+    }
+
+    /// What GitHub gives instead of the list, with these pull requests and errors.
+    fn gives(&self, repo: &str, nodes: &[Value], next: Option<&str>, errors: &[(&str, &str)]) {
+        let data = json!({"repository": {
+            "viewerPermission": "WRITE",
+            "defaultBranchRef": {"name": "main"},
+            "pullRequests": {
+                "pageInfo": {"hasNextPage": next.is_some(), "endCursor": next},
+                "nodes": nodes,
+            },
+        }});
+        self.breaks(repo, Reply::graph(&data, errors));
     }
 
     /// The questions with this name, by repo.
@@ -568,4 +619,200 @@ async fn without_repos_there_is_nothing_to_read() {
     assert_eq!(data.me.map(|me| me.name).as_deref(), Some("alex"));
     assert_eq!((data.repos, data.prs), (vec![], vec![]));
     assert_eq!(world.asked("OpenPrs").len(), 0);
+}
+
+/// GitHub refuses a whole question if one field in it needs a scope that the token
+/// lacks, also if nobody has asked a team.
+#[tokio::test(start_paused = true)]
+async fn a_token_that_may_not_read_teams_reads_the_rest() {
+    let world = World::without_teams(&SHOP[..2], &[7]).await;
+    let ask = GitHubAsk {
+        changed: vec![id("shop/pay", 7)],
+        ..whole()
+    };
+
+    let fetched = world.fetch(&ask).await;
+
+    assert_eq!(ids(&fetched), ["shop/pay#7", "shop/web#7"]);
+    assert_eq!(fetched.problems, [""; 0]);
+    assert_eq!(world.asked("OnePr").len(), 1);
+}
+
+const NODE_4: &str = "repository.pullRequests.nodes.3.mergeStateStatus";
+
+/// A field that must not be `null` takes its whole pull request with it.
+#[tokio::test(start_paused = true)]
+async fn one_that_github_leaves_out_hides_no_others() {
+    let world = World::new(&SHOP[..1], &(1..=30).collect::<Vec<_>>()).await;
+    world.edit(|shop| shop.left_out = Some(4));
+
+    let fetched = world.fetch(&whole()).await;
+
+    assert_eq!(ids(&fetched).len(), 29);
+    assert_eq!(world.asked("OpenPrs").len(), 3);
+    assert_eq!(fetched.cut, [prs_of("shop/pay")]);
+    let problem = "shop/pay: GitHub left out some of the open pull requests. \
+                   GitHub doesn't let your login do this: Something is FORBIDDEN";
+    assert_eq!(fetched.problems, [problem]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn more_than_100_and_one_left_out_are_two_problems() {
+    let world = World::new(&SHOP[..1], &(1..=120).collect::<Vec<_>>()).await;
+    world.edit(|shop| shop.left_out = Some(4));
+
+    let fetched = world.fetch(&whole()).await;
+
+    assert_eq!(world.asked("OpenPrs").len(), 10);
+    let problems = fetched.problems.join(" ");
+    assert!(problems.contains("more than 100"), "{problems}");
+    assert!(problems.contains("GitHub left out some"), "{problems}");
+}
+
+/// Such as those of an organization that the login has no leave for.
+#[tokio::test(start_paused = true)]
+async fn a_list_that_github_shortens_is_cut() {
+    let world = World::new(&SHOP[..1], &[7]).await;
+    let list = world.edit(|shop| shop.list(&json!({"owner": "shop", "name": "pay", "first": 10})));
+    let sso = "partial-results; organizations=21955855";
+    world.breaks("shop/pay", list.header("X-GitHub-SSO", sso));
+
+    let fetched = world.fetch(&whole()).await;
+
+    assert_eq!(ids(&fetched), ["shop/pay#7"]);
+    assert_eq!(fetched.cut, [prs_of("shop/pay")]);
+    let problem = "shop/pay: GitHub left out some of the open pull requests. \
+                   Open the repo on GitHub to see all of them.";
+    assert_eq!(fetched.problems, [problem]);
+}
+
+/// The engine would take those that are missing for closed ones.
+#[tokio::test(start_paused = true)]
+async fn a_list_whose_second_page_fails_counts_as_not_read() {
+    let world = World::new(&SHOP[..1], &(1..=30).collect::<Vec<_>>()).await;
+    world.edit(|shop| shop.last_page = Some(1));
+
+    let fetched = world.fetch(&whole()).await;
+
+    assert_eq!(world.asked("OpenPrs").len(), 2);
+    assert!(fetched.missing.contains(&prs_of("shop/pay")));
+    assert_eq!(ids(&fetched), [""; 0]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_that_github_does_not_give_for_another_reason_is_not_gone() {
+    let world = World::new(&SHOP[..1], &[7]).await;
+    world.fetch(&whole()).await;
+    let data = json!({"repository": {
+        "viewerPermission": "WRITE",
+        "defaultBranchRef": {"name": "main"},
+        "pullRequest": null,
+    }});
+    let ask = GitHubAsk {
+        changed: vec![id("shop/pay", 7)],
+        ..next()
+    };
+    for errors in [
+        &[("FORBIDDEN", "repository.pullRequest.mergeStateStatus")][..],
+        &[],
+    ] {
+        let reply = Reply::graph(&data, errors);
+        world.fake.edit(|data| {
+            let old = std::mem::take(data).person("ghp_made-up-by-alex", 101, "alex");
+            *data = old.answers("OnePr", move |_| reply.clone());
+        });
+
+        let fetched = world.fetch(&ask).await;
+
+        assert_eq!((ids(&fetched), fetched.gone), (vec![], vec![]));
+        assert_eq!(fetched.problems.len(), 1, "{:?}", fetched.problems);
+    }
+}
+
+/// GitHub may have changed it between the two answers.
+#[tokio::test(start_paused = true)]
+async fn the_list_is_newer_than_what_was_read_by_name() {
+    let world = World::new(&SHOP[..1], &[7]).await;
+    let mut old = node(7);
+    old["title"] = json!("Old");
+    let one = Reply::graph(
+        &json!({"repository": {
+            "viewerPermission": "WRITE",
+            "defaultBranchRef": {"name": "main"},
+            "pullRequest": old,
+        }}),
+        &[],
+    );
+    world.gives("shop/pay", &[node(7)], None, &[]);
+    let ask = GitHubAsk {
+        changed: vec![id("shop/pay", 7)],
+        ..whole()
+    };
+    world.edit(|shop| shop.one = Some(one));
+
+    let prs = world.fetch(&ask).await.data.expect("data").prs;
+
+    let titles: Vec<_> = prs.iter().map(|pr| pr.title.as_str()).collect();
+    assert_eq!(titles, ["Retry failed webhooks"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_of_a_repo_that_left_the_settings_is_not_asked_for() {
+    let world = World::new(&SHOP[..1], &[7]).await;
+    let ask = GitHubAsk {
+        changed: vec![id("shop/web", 7)],
+        ..whole()
+    };
+
+    let fetched = world.fetch(&ask).await;
+
+    assert_eq!(world.asked("OnePr"), [""; 0]);
+    assert_eq!(fetched.problems, [""; 0]);
+}
+
+/// How many lists were read about a minute after the first round, when this came
+/// after that inbox.
+async fn lists_after(inbox: Value, new: Value) -> usize {
+    let numbers: Vec<u32> = (1..=95).collect();
+    let world = World::with(&SHOP[..3], &numbers, true).await;
+    world.fake.edit(|data| data.put("/notifications", inbox));
+    world.fetch(&whole()).await;
+    world.fake.edit(|data| data.put("/notifications", new));
+    after(65).await;
+    world.fetch(&next()).await;
+    // Each of them has ten pages.
+    world.asked("OpenPrs").len() / 10 - 3
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_first_notification_of_an_empty_inbox_counts() {
+    assert_eq!(
+        lists_after(json!([]), json!([news("shop/pay", 5)])).await,
+        1
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_news_about_pull_requests_and_checks_count() {
+    for (kind, lists) in [("CheckSuite", 1), ("PullRequest", 1), ("Issue", 0)] {
+        let mut new = news("shop/pay", 5);
+        new["subject"]["type"] = json!(kind);
+        let old = json!([news("shop/web", 1)]);
+        assert_eq!(lists_after(old, json!([new])).await, lists, "{kind}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn nobody_asks_for_news_with_the_last_requests() {
+    let world = World::with(&SHOP[..1], &[7], true).await;
+    let news = Reply::json(200, &json!([])).left("core", 100, 3_000);
+    world.fake.on("GET", API, "/notifications", news);
+    world.fetch(&whole()).await;
+
+    after(130).await;
+    world.fetch(&next()).await;
+
+    let seen = world.fake.seen();
+    let asked = seen.iter().filter(|x| x.url.path() == "/notifications");
+    assert_eq!(asked.count(), 1);
 }

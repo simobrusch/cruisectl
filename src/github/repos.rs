@@ -40,6 +40,8 @@ pub struct Watched {
     pub repos: Vec<String>,
     /// Accounts of people that count as an AI.
     pub ai_reviewers: Vec<String>,
+    /// Whether this login may ask for the names of teams.
+    pub teams: bool,
     /// Whether GitHub tells this login what is new.
     pub notifications: bool,
 }
@@ -112,6 +114,45 @@ impl Rhythm {
         let mut due: Vec<_> = repos.iter().filter(is_due).collect();
         due.sort_by_key(|repo| self.turns.get(*repo).map(|turn| turn.ended));
         due
+    }
+}
+
+/// What the list of a repo lacks.
+#[derive(Debug, Default)]
+struct Lacks {
+    /// There are more than we read.
+    has_more: bool,
+    /// GitHub didn't give all that we asked for.
+    has_holes: bool,
+    /// What GitHub says about that, if anything.
+    why: Option<String>,
+}
+
+impl Lacks {
+    /// The first reason counts, as the others are the same most of the time.
+    fn some(&mut self, why: Option<String>) {
+        self.has_holes = true;
+        self.why = self.why.take().or(why);
+    }
+
+    fn is_anything(&self) -> bool {
+        self.has_more || self.has_holes
+    }
+
+    fn text(self, repo: &str) -> Option<String> {
+        let more = self.has_more.then(|| {
+            format!(
+                "{repo} has more than {MOST_PRS} open pull requests. \
+                 Only the {MOST_PRS} that changed last are shown."
+            )
+        });
+        let next = "Open the repo on GitHub to see all of them.";
+        let holes = self.has_holes.then(|| {
+            let why = self.why.unwrap_or_else(|| next.into());
+            format!("{repo}: GitHub left out some of the open pull requests. {why}")
+        });
+        let texts: Vec<_> = more.into_iter().chain(holes).collect();
+        (!texts.is_empty()).then(|| texts.join(" "))
     }
 }
 
@@ -211,7 +252,8 @@ impl<'a> Round<'a> {
             return Ok(());
         }
         let variables = json!({"owner": owner, "name": name, "number": id.number});
-        let found = self.on.ask::<prs::Answer<WithOne>>(prs::ONE_PR, variables);
+        let question = prs::one_pr(self.watched.teams);
+        let found = self.on.ask::<prs::Answer<WithOne>>(question, variables);
         let (answer, missing) = match found.await {
             Ok(found) => found.split(),
             Err(error) if concerns_all(&error) => return Err(error),
@@ -239,14 +281,11 @@ impl<'a> Round<'a> {
     async fn read_list(&mut self, repo: &str) -> Result<Turn, Failed> {
         let mut pages = 0;
         let read = self.pages_of(repo, &mut pages).await;
+        if read.as_ref().is_ok_and(Lacks::is_anything) {
+            self.cut.push(GitHubPart::Prs(repo.into()));
+        }
         let problem = match read {
-            Ok(is_cut) => is_cut.then(|| {
-                self.cut.push(GitHubPart::Prs(repo.into()));
-                format!(
-                    "{repo} has more than {MOST_PRS} open pull requests. \
-                     Only the {MOST_PRS} that changed last are shown."
-                )
-            }),
+            Ok(lacks) => lacks.text(repo),
             Err(error) if concerns_all(&error) => return Err(error),
             Err(error) => Some(format!("{repo}: {error}")),
         };
@@ -257,48 +296,62 @@ impl<'a> Round<'a> {
         })
     }
 
-    /// Returns whether there are more.
-    async fn pages_of(&mut self, repo: &str, pages: &mut u32) -> Result<bool, Failed> {
+    async fn pages_of(&mut self, repo: &str, pages: &mut u32) -> Result<Lacks, Failed> {
         let (owner, name) = repo.split_once('/').unwrap_or((repo, ""));
+        let question = prs::open_prs(self.watched.teams);
         let mut after: Option<String> = None;
         let mut read: Vec<Pr> = Vec::new();
-        let path = "repository.pullRequests";
-        let is_cut = loop {
+        let mut lacks = Lacks::default();
+        // Also those that GitHub left out.
+        let mut count = 0;
+        loop {
             *pages += 1;
             let variables =
                 json!({"owner": owner, "name": name, "first": PER_PAGE, "after": after});
-            let found = self
-                .on
-                .ask::<prs::Answer<WithList>>(prs::OPEN_PRS, variables);
+            let found = self.on.ask::<prs::Answer<WithList>>(question, variables);
             let (answer, missing) = found.await?.split();
             let WithList {
                 about,
                 pull_requests: list,
             } = answer.repository;
-            let is_hidden = matches!(missing, Some(Missing::Items));
-            let mut is_cut = is_hidden || list.nodes.iter().any(Option::is_none);
+            count += list.nodes.len();
+            let is_empty = list.nodes.is_empty();
             for (index, node) in list.nodes.into_iter().enumerate() {
-                let path = format!("{path}.nodes.{index}");
-                let Some(node) = node else { continue };
-                read.push(self.pr(node, repo, &about, missing.as_ref(), &path));
+                let path = format!("repository.pullRequests.nodes.{index}");
+                if let Some(node) = node {
+                    read.push(self.pr(node, repo, &about, missing.as_ref(), &path));
+                } else {
+                    let why = prs::denied(missing.as_ref(), &path);
+                    lacks.some(why.first().map(|denied| denied.why.to_string()));
+                }
+            }
+            if matches!(missing, Some(Missing::Items)) {
+                lacks.some(None);
             }
             self.abouts.insert(repo.into(), about);
+            if !list.page_info.has_next_page {
+                break;
+            }
+            if count >= MOST_PRS {
+                lacks.has_more = true;
+                break;
+            }
             let next = list.page_info.end_cursor;
-            let next =
-                next.filter(|next| list.page_info.has_next_page && after.as_ref() != Some(next));
-            is_cut |= list.page_info.has_next_page && next.is_none();
-            if is_cut || next.is_none() || read.len() >= MOST_PRS {
-                break is_cut || next.is_some();
+            let next = next.filter(|next| !is_empty && after.as_ref() != Some(next));
+            if next.is_none() {
+                // There are more, but GitHub doesn't say how to get them.
+                lacks.some(None);
+                break;
             }
             after = next;
-        };
+        }
         read.truncate(MOST_PRS);
         // One that was also read by itself is older than the list by now.
         let is_older = |pr: &Pr| read.iter().any(|new| new.id == pr.id);
         self.prs.retain(|pr| !is_older(pr));
         self.prs.extend(read);
         self.read.insert(repo.into());
-        Ok(is_cut)
+        Ok(lacks)
     }
 
     fn pr(

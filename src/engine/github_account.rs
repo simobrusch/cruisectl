@@ -16,7 +16,10 @@ use crate::config::{Config, GitHubConfig, TokenFrom, explain};
 use crate::domain::{Content, Deed, Made, Subject};
 use crate::github::{Connecting, Failed, GitHubCloud, Wanted, Watched};
 use crate::ports::{Found, GitHub, GitHubAsk, GitHubFetched, GitHubHands, PortError, Sent};
-use crate::secrets::{Reading, Secret, SecretStore, choose, encoded_forms, or_variable};
+use crate::secrets::github::{GitHubToken, token_for};
+use crate::secrets::{Reading, Secret, SecretError, SecretStore, or_variable};
+
+const FOREIGN: &str = "The token in your keyring is for another host.";
 
 type Env = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 type Connect = Box<dyn Fn(Wanted) -> Connecting + Send + Sync>;
@@ -91,6 +94,62 @@ fn not_connected(next: String) -> PortError {
     PortError::NotConnected { service, next }
 }
 
+/// The ways to log in that the settings leave.
+pub struct Ways {
+    pub wanted: Wanted,
+    /// Why the user's own token isn't one of them, although there could be one.
+    pub why_not_own: Option<String>,
+}
+
+impl Ways {
+    /// `stored` is what the keyring said, or `None` if nobody asked it because the
+    /// settings want only `gh`.
+    pub fn new(
+        github: &GitHubConfig,
+        stored: Option<Result<Option<Secret>, SecretError>>,
+        env: &dyn Fn(&str) -> Option<String>,
+        flags: &str,
+    ) -> Result<Self, PortError> {
+        let found = stored.map(|stored| token_for(&github.host, stored, env));
+        let (own, why_not_own) = match found {
+            Some(Ok(GitHubToken::Found(token))) => (Some(token), None),
+            Some(Ok(GitHubToken::Foreign)) => (None, Some(FOREIGN.into())),
+            Some(Ok(GitHubToken::Missing)) | None => (None, None),
+            Some(Err(error)) => (None, Some(or_variable(error, Service::Github))),
+        };
+        if github.token == TokenFrom::Own && own.is_none() {
+            let login = format!("Run: cruisectl login github{flags}");
+            return Err(not_connected(match why_not_own {
+                None => login,
+                Some(why) if why == FOREIGN => format!("{why} {login}"),
+                // Another token wouldn't help.
+                Some(why) => why,
+            }));
+        }
+        let wanted = Wanted {
+            host: github.host.clone(),
+            user: github.user.clone(),
+            from: github.token,
+            own,
+            hidden: Hidden::default(),
+        };
+        Ok(Self {
+            wanted,
+            why_not_own,
+        })
+    }
+
+    /// What to tell the user after a failed login. The text of the error comes last,
+    /// as it can end with a command.
+    pub fn explained(why_not_own: Option<String>, error: Failed) -> PortError {
+        match (error, why_not_own) {
+            // Our own token may be fine, and only nobody could read it.
+            (Failed::Login(text), Some(why)) => Failed::Login(format!("{why} {text}")).into(),
+            (error, _) => error.into(),
+        }
+    }
+}
+
 /// Always uses the login that counts now.
 pub struct GitHubAccount {
     access: Arc<GitHubAccess>,
@@ -133,6 +192,8 @@ struct Login {
     cloud: Mutex<Option<Result<Arc<GitHubCloud>, PortError>>>,
     /// Whether GitHub took the login once and doesn't any more.
     is_refused: AtomicBool,
+    /// Why the last try to connect failed.
+    problem: StdMutex<Option<String>>,
 }
 
 impl Login {
@@ -143,6 +204,7 @@ impl Login {
             reading: StdMutex::default(),
             cloud: Mutex::default(),
             is_refused: AtomicBool::default(),
+            problem: StdMutex::default(),
         })
     }
 
@@ -153,6 +215,10 @@ impl Login {
 
     fn reading(&self) -> MutexGuard<'_, Option<Arc<Reading>>> {
         self.reading.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn problem(&self) -> MutexGuard<'_, Option<String>> {
+        self.problem.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether GitHub answered this login, or is asked just now.
@@ -222,6 +288,9 @@ impl Login {
             return known.clone();
         }
         let cloud = self.connect().await.map(Arc::new);
+        let problem = cloud.as_ref().err().cloned();
+        let problem = problem.map(|error| error.in_profile(&self.access.flags).to_string());
+        *self.problem() = problem;
         // Everything else can be better the next time.
         if matches!(cloud, Ok(_) | Err(PortError::Login { .. })) {
             *known = Some(cloud.clone());
@@ -231,49 +300,37 @@ impl Login {
 
     async fn connect(&self) -> Result<GitHubCloud, PortError> {
         let Settled { github, repos } = self.settings()?;
-        let own = match github.token {
-            TokenFrom::Gh => Ok(None),
-            TokenFrom::Any | TokenFrom::Own => self.own_token().await,
+        let stored = match github.token {
+            TokenFrom::Gh => None,
+            TokenFrom::Any | TokenFrom::Own => Some(self.stored().await),
         };
-        if github.token == TokenFrom::Own {
-            let flags = &self.access.flags;
-            let missing = || not_connected(format!("Run: cruisectl login github{flags}"));
-            let own = own.clone().map_err(not_connected)?;
-            own.ok_or_else(missing)?;
-        }
-        let wanted = Wanted {
-            host: github.host,
-            user: github.user,
-            from: github.token,
-            own: own.clone().ok().flatten(),
-        };
-        let connected = (self.access.connect)(wanted).await;
-        let connected = connected.map_err(|error| match (error, own) {
-            // Our own token may be fine, and only the keyring isn't.
-            (Failed::Login(text), Err(keyring)) => Failed::Login(format!("{keyring} {text}")),
-            (error, _) => error,
-        })?;
+        let ways = Ways::new(&github, stored, &*self.access.env, &self.access.flags)?;
+        let Ways {
+            wanted,
+            why_not_own,
+        } = ways;
+        let hidden = self.access.hidden.clone();
+        let connected = (self.access.connect)(Wanted { hidden, ..wanted }).await;
+        let connected = connected.map_err(|error| Ways::explained(why_not_own, error))?;
         self.reading().take();
         tracing::info!("connected to GitHub");
         let watched = Watched {
             repos,
             ai_reviewers: github.ai_reviewers,
+            teams: connected.abilities.teams,
             notifications: connected.abilities.notifications,
         };
         Ok(GitHubCloud::new(connected.client, watched))
     }
 
-    /// The token that the user made for cruisectl. The error says what to do.
-    async fn own_token(&self) -> Result<Option<Secret>, String> {
-        let service = Service::Github;
-        let start = || Arc::new(Reading::start(self.access.store.clone(), service));
+    /// What the keyring has, which is asked only once.
+    async fn stored(&self) -> Result<Option<Secret>, SecretError> {
+        let start = || {
+            let store = self.access.store.clone();
+            Arc::new(Reading::start(store, Service::Github))
+        };
         let reading = self.reading().get_or_insert_with(start).clone();
-        let found = choose(reading.answer().await, service, &*self.access.env);
-        let found = found.map_err(|error| or_variable(error, service))?;
-        if let Some(token) = &found {
-            self.access.hidden.add(encoded_forms(token));
-        }
-        Ok(found)
+        reading.answer().await
     }
 }
 
@@ -314,8 +371,9 @@ impl GitHubHands for GitHubAccount {
     async fn make(&self, me: &str, deed: &Deed) -> Result<Made, PortError> {
         let login = self.login_now();
         let Some(cloud) = login.cloud_now() else {
-            let text = "GitHub isn't connected yet. Try again in a moment.";
-            return Err(PortError::NotSent(text.into()));
+            let soon = || "GitHub isn't connected yet. Try again in a moment.".into();
+            let why = login.problem().clone().unwrap_or_else(soon);
+            return Err(PortError::NotSent(why));
         };
         login.noted(cloud.make(me, deed).await)
     }

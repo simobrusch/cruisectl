@@ -19,7 +19,7 @@ const PAUSE: Duration = Duration::from_secs(60);
 #[derive(Clone, Debug, Default)]
 pub(super) struct Signal {
     asked: Option<Instant>,
-    /// The newest one that is known. Older ones are no news.
+    /// The newest one that is known, once GitHub has answered. Older ones are no news.
     newest: Option<Timestamp>,
 }
 
@@ -66,7 +66,9 @@ impl Signal {
         };
         let (news, _) = news.as_ref().clone().split();
         let known = self.newest;
-        self.newest = news.iter().map(|x| x.updated_at).max().max(known);
+        let newest = news.iter().map(|x| x.updated_at).max().max(known);
+        // After an empty inbox, whatever comes is new.
+        self.newest = Some(newest.unwrap_or(Timestamp::MIN));
         // At the start, everything is read anyway.
         let is_new = |x: &&Notification| known.is_some_and(|known| x.updated_at > known);
         let is_ours = |x: &&Notification| matches!(&*x.subject.kind, "PullRequest" | "CheckSuite");

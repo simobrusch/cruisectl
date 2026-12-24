@@ -18,7 +18,7 @@ const MOST_KEYS: usize = 100;
 /// The fields of a pull request. Comments aren't among them: they would make the
 /// question cost eleven times as much.
 macro_rules! with_fields {
-    ($question:literal) => {
+    ($question:literal, $team:literal) => {
         concat!(
             $question,
             "fragment Shown on PullRequest {
@@ -33,7 +33,9 @@ macro_rules! with_fields {
       ...on User { databaseId login }
       ...on Bot { databaseId login }
       ...on Mannequin { databaseId login }
-      ...on Team { databaseId slug }
+",
+            $team,
+            "
     } }
   }
   latestOpinionatedReviews(first: 10) {
@@ -63,8 +65,26 @@ macro_rules! with_fields {
     };
 }
 
+/// The question without the names of teams, and the one with them.
+macro_rules! question {
+    ($question:literal) => {
+        [
+            with_fields!($question, ""),
+            with_fields!($question, "      ...on Team { databaseId slug }"),
+        ]
+    };
+}
+
+pub(super) fn open_prs(may_read_teams: bool) -> &'static str {
+    OPEN_PRS[usize::from(may_read_teams)]
+}
+
+pub(super) fn one_pr(may_read_teams: bool) -> &'static str {
+    ONE_PR[usize::from(may_read_teams)]
+}
+
 /// Those that changed last come first, so that a cut list has the busy ones.
-pub(super) const OPEN_PRS: &str = with_fields!(
+const OPEN_PRS: [&str; 2] = question!(
     "query OpenPrs($owner: String!, $name: String!, $first: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     viewerPermission
@@ -81,7 +101,7 @@ pub(super) const OPEN_PRS: &str = with_fields!(
 "
 );
 
-pub(super) const ONE_PR: &str = with_fields!(
+const ONE_PR: [&str; 2] = question!(
     "query OnePr($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     viewerPermission
@@ -219,6 +239,14 @@ struct Account {
     login: Option<String>,
 }
 
+impl Account {
+    /// GitHub doesn't say which scope the name of an `EnterpriseTeam` needs, and a
+    /// wrong guess would cost the whole question. So it's never asked for.
+    fn is_team(&self) -> bool {
+        matches!(&*self.kind, "Team" | "EnterpriseTeam")
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Request {
@@ -330,17 +358,22 @@ pub(super) struct Around<'a> {
     pub lacks_more: bool,
 }
 
-/// Whether GitHub didn't give the checks, and whether it didn't give anything else,
-/// below this path of an answer.
-pub(super) fn lacks(missing: Option<&Missing>, path: &str) -> (bool, bool) {
+/// What GitHub didn't give at this path of an answer or below it.
+pub(super) fn denied<'a>(missing: Option<&'a Missing>, path: &str) -> Vec<&'a Denied> {
     let Some(Missing::Denied(denied)) = missing else {
-        return (false, false);
+        return Vec::new();
     };
     let is_below = |denied: &&Denied| {
         let rest = denied.path.strip_prefix(path);
         rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
     };
-    let below: Vec<_> = denied.iter().filter(is_below).collect();
+    denied.iter().filter(is_below).collect()
+}
+
+/// Whether GitHub didn't give the checks, and whether it didn't give anything else,
+/// below this path of an answer.
+pub(super) fn lacks(missing: Option<&Missing>, path: &str) -> (bool, bool) {
+    let below = denied(missing, path);
     let is_check = |denied: &&&Denied| denied.path.contains(".statusCheckRollup");
     let checks = below.iter().filter(is_check).count();
     (checks > 0, checks < below.len())
@@ -588,13 +621,20 @@ fn reviewers(
             gaps.push(Gap::SourceFailed("all reviewers".into()));
             continue;
         };
+        if account.login.is_none() {
+            gaps.push(Gap::SourceFailed("all reviewers".into()));
+            // Of any other kind, nobody knows who has to answer.
+            if !account.is_team() {
+                continue;
+            }
+        }
         let person = person(Some(&account));
         if is_ai(&account, around.ai_reviewers) {
             gaps.push(Gap::AiReviewPending(person.name.clone()));
         }
         reviewers.push(Review {
             person,
-            is_team: account.kind == "Team",
+            is_team: account.is_team(),
             verdict: Verdict::Waiting,
             asked: None,
             commit: None,
@@ -636,13 +676,14 @@ fn is_ai(account: &Account, named: &[String]) -> bool {
     let plain = |name: &str| name.trim_end_matches("[bot]").to_lowercase();
     let login = account.login.as_deref().map(plain);
     let is_named = |login: String| named.iter().any(|name| plain(name) == login);
-    account.kind == "Bot" || (account.kind != "Team" && login.is_some_and(is_named))
+    account.kind == "Bot" || (!account.is_team() && login.is_some_and(is_named))
 }
 
 /// GitHub shows a deleted account as "ghost".
 fn person(account: Option<&Account>) -> Person {
     let name = account.and_then(|account| account.login.as_deref());
-    let name = clean(name.unwrap_or("ghost"));
+    let is_team = account.is_some_and(Account::is_team);
+    let name = clean(name.unwrap_or(if is_team { "unnamed" } else { "ghost" }));
     let id = account.and_then(|account| account.database_id);
     Person {
         id: id.map_or_else(|| name.clone(), |id| id.to_string()),

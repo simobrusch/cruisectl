@@ -463,3 +463,86 @@ async fn a_text_full_of_keys_is_not_kept_whole() {
     let pr = read(&[("/body", json!(keys.join(" ")))]).await;
     assert_eq!(pr.also.len(), 100);
 }
+
+/// GitHub doesn't say its name to a token that may not read teams.
+#[tokio::test(start_paused = true)]
+async fn a_team_without_a_name_is_shown_and_a_gap() {
+    for kind in ["Team", "EnterpriseTeam"] {
+        let world = World::without_teams(&[PAY], &[]).await;
+        let mut pr = node(7);
+        let team = json!({"requestedReviewer": {"__typename": kind}});
+        pr["reviewRequests"] = json!({"totalCount": 1, "nodes": [team]});
+
+        let pr = of_world(&world, pr).await;
+
+        let names: Vec<_> = pr.reviewers.iter().map(Review::name).collect();
+        assert_eq!(names, ["unnamed (team)"], "{kind}");
+        let unread = Gap::SourceFailed("all reviewers".into());
+        assert_eq!(gaps(&pr)[..2], [Gap::NotReadYet, unread], "{kind}");
+    }
+}
+
+/// GitHub may have others by now, and nobody is called a ghost for that.
+#[tokio::test(start_paused = true)]
+async fn a_reviewer_of_an_unknown_kind_is_a_gap() {
+    let asked = json!({"totalCount": 1, "nodes": [
+        {"requestedReviewer": {"__typename": "Oracle"}},
+    ]});
+    let pr = read(&[("/reviewRequests", asked)]).await;
+
+    assert_eq!(pr.reviewers, []);
+    let unread = Gap::SourceFailed("all reviewers".into());
+    assert!(gaps(&pr).contains(&unread), "{:?}", gaps(&pr));
+}
+
+/// The first gap would hide these until something reads the rest.
+#[tokio::test(start_paused = true)]
+async fn each_part_that_is_missing_is_a_gap() {
+    let cut = json!({"totalCount": 12, "nodes": []});
+    for (path, value, what) in [
+        ("/reviewRequests", cut.clone(), "all reviewers"),
+        ("/reviewRequests", Value::Null, "all reviewers"),
+        ("/latestOpinionatedReviews", cut, "all reviews"),
+        ("/latestOpinionatedReviews", Value::Null, "all reviews"),
+    ] {
+        let pr = read(&[(path, value)]).await;
+        let failed = Gap::SourceFailed(what.into());
+        assert_eq!(gaps(&pr)[..2], [Gap::NotReadYet, failed], "{path}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_field_that_github_refuses_is_a_gap() {
+    let world = World::new(&[PAY], &[]).await;
+    let data = json!({"repository": {
+        "viewerPermission": "WRITE",
+        "defaultBranchRef": {"name": "main"},
+        "pullRequests": {
+            "pageInfo": {"hasNextPage": false, "endCursor": null},
+            "nodes": [node(7), node(8)],
+        },
+    }});
+    let path = "repository.pullRequests.nodes.1.reviewDecision";
+    world.breaks(PAY, Reply::graph(&data, &[("FORBIDDEN", path)]));
+
+    let prs = world.fetch(&whole()).await.data.expect("data").prs;
+
+    let refused = Gap::SourceFailed("all of the pull request".into());
+    assert!(!gaps(&prs[0]).contains(&refused));
+    assert!(gaps(&prs[1]).contains(&refused));
+}
+
+/// A terminal would obey them.
+#[tokio::test(start_paused = true)]
+async fn codes_in_names_are_left_out() {
+    let odd = "le\u{1b}[31mna\u{202e}";
+    let asked = json!({"totalCount": 1, "nodes": [
+        {"requestedReviewer": {"__typename": "User", "databaseId": 103, "login": odd}},
+    ]});
+    let author = json!({"__typename": "User", "databaseId": 102, "login": odd});
+    let pr = read(&[("/author", author), ("/reviewRequests", asked)]).await;
+
+    // Without its first character, a code is only text.
+    assert_eq!(pr.author, person("102", "le[31mna"));
+    assert_eq!(pr.reviewers[0].person, person("103", "le[31mna"));
+}

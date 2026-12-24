@@ -29,6 +29,7 @@ use super::found::{Denied, Found, Missing};
 use super::gh::Gh;
 use super::line::Webs;
 use super::login::{Token, connect_over};
+use crate::engine::log::Hidden;
 use crate::http::web::Web;
 use crate::secrets::Secret;
 
@@ -46,6 +47,8 @@ fn alex() -> Data {
     Data::default().person(MINE, 101, "alex")
 }
 
+pub(crate) use super::repos::tests::node;
+
 /// A `gh` that isn't installed. The real one must never run here.
 pub(crate) fn no_gh() -> Gh {
     Gh::of(vec!["/nowhere/gh".into()])
@@ -57,6 +60,7 @@ pub(crate) fn web(fake: &Fake) -> Webs {
         api: web.clone(),
         outside: web,
         clock: up,
+        hidden: Hidden::default(),
     }
 }
 
