@@ -76,13 +76,17 @@ async fn a_warning_that_cannot_be_saved_comes_again_after_a_restart() {
     let w = writer().await;
     w.t.fake.find_as(UNKNOWN);
     lost_answer(&w).await;
-    let way = blocked(&w, w.on_disk()[0].mark);
+    let draft = w.on_disk().remove(0);
+    // A full disk takes neither the warning nor another draft.
+    let ways = [draft.mark, draft.id].map(|id| blocked(&w, id));
 
     wait_ms(3_000).await;
 
     assert_eq!(w.stages(), [PostStage::Arrived]);
     let w = w.restarted().await;
-    std::fs::remove_dir(way).expect("out of the way");
+    for way in ways {
+        std::fs::remove_dir(way).expect("out of the way");
+    }
     wait_ms(3_000).await;
     assert_eq!(w.stages(), [PostStage::Arrived], "somebody has to be told");
     assert_eq!(w.on_disk().len(), 1, "only the warning");
