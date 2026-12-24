@@ -439,7 +439,7 @@ async fn an_action_for_another_account_does_nothing() {
     let shown = engine.subscribe().borrow().clone();
     assert_ne!(shown.account, old);
 
-    for action in [move_to("PAY-142", "Done"), Action::undo()] {
+    for action in [move_to("PAY-142", "Done"), Action::undo(1)] {
         let outcome = engine.act_for(old.as_ref(), me, 1, action, true).await;
 
         assert_eq!(outcome, failed(NOT_SENT));
