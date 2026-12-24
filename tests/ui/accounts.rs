@@ -87,7 +87,9 @@ fn a_new_token_of_the_same_account_closes_nothing() {
 fn asked_for_two() -> Ui {
     let mut ui = Ui::probes();
     show(&mut ui, of("shop.example"));
-    assert_eq!(ui.keys("Lu").len(), 2);
+    assert_eq!(ui.keys("L").len(), 1);
+    ui.app.on_message(can_undo(1, "PAY-129 to Done"));
+    assert_eq!(ui.keys("u").len(), 1);
     ui
 }
 

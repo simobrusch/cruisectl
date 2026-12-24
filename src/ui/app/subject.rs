@@ -86,6 +86,10 @@ impl Subject {
     /// Whether the target still means the same. The row matters only for what
     /// is done with it.
     pub fn is_same_for(&self, target: &Target, now: &Self) -> bool {
+        // It names its change and not what is on the screen.
+        if matches!(target, Target::Undo(_)) {
+            return true;
+        }
         if matches!(target, Target::Row(..) | Target::Cmd(Cmd::Open)) {
             return self == now;
         }

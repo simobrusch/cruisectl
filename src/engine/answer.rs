@@ -18,6 +18,7 @@ impl Change {
         if let Some(Step::Move { to, .. }) = self.steps.front_mut() {
             if !to.statuses.contains(&picked.id) {
                 self.label.done = text::moved_on(&self.label.done, &picked.name);
+                self.place = format!("to {}", picked.name);
             }
             *to = Target::exactly(picked.clone());
         }

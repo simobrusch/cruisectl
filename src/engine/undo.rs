@@ -1,7 +1,8 @@
 //! The way back from a change.
 
 use super::board::{Step, Target, find, followers};
-use super::text::{OLD_PLACES, missing, moved_between};
+use super::change::Change;
+use super::text::{self, OLD_PLACES, missing, moved_between};
 use crate::domain::{Spot, Status, StatusId, Story, StoryKey, ranked};
 use crate::ports::JiraData;
 
@@ -40,7 +41,23 @@ pub struct Place {
 pub struct Undo {
     /// The number of the change. A higher one started later.
     pub id: u64,
+    /// The number that the client gave it.
+    pub request: u64,
+    /// What it did, for the user.
+    pub what: String,
     pub back: Back,
+}
+
+impl Undo {
+    /// `back` is the part of the change that Jira made.
+    pub fn of(change: &Change, back: Back) -> Self {
+        Self {
+            id: change.id,
+            request: change.request,
+            what: text::what_moved(&back.keys(), &change.place),
+            back,
+        }
+    }
 }
 
 /// The steps back and the place to name, such as `to Sprint 42`.

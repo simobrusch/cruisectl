@@ -37,7 +37,7 @@ async fn an_undo_that_is_cut_off_says_what_was_done() {
     let t = synced_engine().await;
     t.act(set_sprint(&["PAY-155", "PAY-157"], Some(43))).await;
     t.fake.on_change(after(1));
-    let task = t.start(Action::undo()).await;
+    let task = t.start(t.latest_undo()).await;
     t.fake.on_change(after(10));
     wait_ms(2_000).await;
     let sent = t.fake.changes();
@@ -77,7 +77,7 @@ async fn a_step_that_was_not_sent_is_not_done() {
     let t = synced_engine().await;
     t.act(set_sprint(&["PAY-155", "PAY-157"], Some(43))).await;
     t.fake.on_change(after(5));
-    let task = t.start(Action::undo()).await;
+    let task = t.start(t.latest_undo()).await;
     t.elsewhere(set_sprint(&["PAY-158"], None)).await;
     t.engine.sync().await;
 
@@ -107,7 +107,7 @@ async fn steps_after_one_that_jira_took_are_not_done() {
     let t = synced_engine().await;
     t.act(set_sprint(&["PAY-155", "PAY-157"], Some(43))).await;
     t.fake.on_change(after(1));
-    let task = t.start(Action::undo()).await;
+    let task = t.start(t.latest_undo()).await;
     t.fake.on_change(after(5));
     wait_ms(1_100).await;
     t.elsewhere(set_sprint(&["PAY-158"], None)).await;
@@ -190,7 +190,7 @@ async fn nothing_new_starts_after_a_stop() {
     let actions = [
         move_to("PAY-151", "Done"),
         move_to("PAY-999", "Done"),
-        Action::undo(),
+        t.latest_undo(),
     ];
     for action in actions {
         assert_eq!(t.act(action).await, failed(STOPPING));
@@ -267,7 +267,7 @@ async fn a_change_that_jira_took_completely_ends_as_done() {
 async fn a_stop_between_two_steps_does_not_count_the_next_one() {
     let t = synced_engine().await;
     t.act(set_sprint(&["PAY-155"], Some(43))).await;
-    let id = begin(&t, Action::undo());
+    let id = begin(&t, t.latest_undo());
     let state = || t.engine.lock();
     state().answered(id, Progress::Taken);
     state().step_done(id, false);

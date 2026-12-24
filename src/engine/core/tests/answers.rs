@@ -27,7 +27,7 @@ async fn an_answer_that_was_surely_not_sent_can_be_sent_again() {
             let (first, answer, end) = if is_undo {
                 t.act(finish(None)).await;
                 let end = "Undone: moved PAY-142 to In Progress.";
-                (Action::undo(), undo_via("51"), end)
+                (t.latest_undo(), undo_via("51"), end)
             } else {
                 (finish(None), finish(Some("51")), "Moved PAY-142 to Done.")
             };
