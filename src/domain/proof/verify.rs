@@ -56,45 +56,57 @@ fn test(path: &str, name: &str, facts: &ProofFacts) -> Result<Seen, Why> {
 /// A run, and what it says about one test.
 struct Part<'a> {
     run: &'a TestRun,
-    results: Vec<&'a TestResult>,
+    sure: Vec<&'a TestResult>,
+    /// These may be of another test with the same name.
+    doubtful: Vec<&'a TestResult>,
 }
 
-impl Part<'_> {
-    fn has(&self, end: TestEnd) -> bool {
-        self.results.iter().any(|result| result.end == end)
+impl<'a> Part<'a> {
+    fn of(run: &'a TestRun, path: &str, name: &str, tests: &HeadTests) -> Self {
+        let of = |wanted| {
+            let named = run.results.iter().filter(|result| result.name == name);
+            let owner = |it: &TestResult| owner(it.path.as_deref(), path, name, tests);
+            named.filter(|result| owner(result) == wanted).collect()
+        };
+        Self {
+            run,
+            sure: of(Owner::This),
+            doubtful: of(Owner::Unknown),
+        }
     }
 
+    fn all(&self) -> impl Iterator<Item = &'a TestResult> {
+        self.sure.iter().chain(&self.doubtful).copied()
+    }
+
+    /// Only a sure pass is one, and only if nothing in the run speaks against it.
     fn passes(&self, case: Option<&str>) -> bool {
-        let of_case = || self.results.iter().filter(|it| it.case.as_deref() == case);
-        let mut ends = of_case().map(|result| result.end);
-        self.run.is_whole && of_case().next().is_some() && ends.all(|end| end == TestEnd::Passed)
+        let is_case = |result: &TestResult| result.case.as_deref() == case;
+        let mut of_case = self.all().filter(|result| is_case(result));
+        self.run.is_whole
+            && self.sure.iter().any(|result| is_case(result))
+            && of_case.all(|result| result.end == TestEnd::Passed)
     }
 }
 
 /// Who saw the test pass on this commit, in each of its cases.
 fn who_saw(path: &str, name: &str, tests: &HeadTests, facts: &ProofFacts) -> Result<RunBy, Why> {
-    let runs = || facts.runs.iter().filter(|run| run.commit == facts.head);
-    let parts = |wanted: Owner| {
-        let of_wanted = move |result: &&TestResult| {
-            result.name == name && owner(result.path.as_deref(), path, name, tests) == wanted
-        };
-        runs().map(move |run| Part {
-            run,
-            results: run.results.iter().filter(of_wanted).collect(),
-        })
-    };
-    let ours: Vec<Part> = parts(Owner::This).collect();
-    let doubtful: Vec<Part> = parts(Owner::Unknown).collect();
-    let is_in = |parts: &[Part], end| parts.iter().any(|part| part.has(end));
-    if is_in(&ours, TestEnd::Failed) {
+    let of_head = facts.runs.iter().filter(|run| run.commit == facts.head);
+    let parts: Vec<Part> = of_head
+        .map(|run| Part::of(run, path, name, tests))
+        .collect();
+    let is_sure = |end| parts.iter().flat_map(|it| &it.sure).any(|it| it.end == end);
+    let mut doubtful = parts.iter().flat_map(|part| &part.doubtful).peekable();
+    let has_doubtful = doubtful.peek().is_some();
+    if is_sure(TestEnd::Failed) {
         return Err(Why::Failed);
     }
-    if is_in(&doubtful, TestEnd::Failed) {
+    if doubtful.any(|result| result.end == TestEnd::Failed) {
         return Err(Why::SeveralTests);
     }
-    let results = ours.iter().flat_map(|part| &part.results);
+    let results = parts.iter().flat_map(Part::all);
     let cases: BTreeSet<Option<&str>> = results.map(|result| result.case.as_deref()).collect();
-    let passes = |case| ours.iter().any(|part| part.passes(case));
+    let passes = |case| parts.iter().any(|part| part.passes(case));
     if !cases.is_empty() && cases.iter().copied().all(passes) {
         // The one that says most about the test. Others can look at CI too.
         let rank = |part: &&Part| {
@@ -102,15 +114,15 @@ fn who_saw(path: &str, name: &str, tests: &HeadTests, facts: &ProofFacts) -> Res
             let is_ci = matches!(part.run.by, RunBy::Ci(_));
             (cases.len() - passed, !is_ci)
         };
-        let shown = ours.iter().min_by_key(rank).ok_or(Why::NotSeen)?;
+        let shown = parts.iter().min_by_key(rank).ok_or(Why::NotSeen)?;
         return Ok(shown.run.by.clone());
     }
-    let is_cut = !facts.has_all_runs || runs().any(|run| !run.is_whole);
-    Err(if doubtful.iter().any(|part| !part.results.is_empty()) {
+    let is_cut = !facts.has_all_runs || parts.iter().any(|part| !part.run.is_whole);
+    Err(if has_doubtful {
         Why::SeveralTests
     } else if is_cut {
         Why::NotRead
-    } else if is_in(&ours, TestEnd::Skipped) {
+    } else if is_sure(TestEnd::Skipped) {
         Why::Skipped
     } else {
         Why::NotSeen

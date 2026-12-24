@@ -435,6 +435,48 @@ fn a_failure_that_may_be_of_the_test_stops_the_proof() {
 }
 
 #[test]
+fn a_skip_that_may_be_of_the_test_stops_the_proof() {
+    let in_file = |case_name: &str, end| TestResult {
+        path: Some(PAY.into()),
+        ..case(case_name, end)
+    };
+    let visa = in_file("visa", TestEnd::Passed);
+    let skipped = |case_name: &str| case(case_name, TestEnd::Skipped);
+    // Another case in another run, and the same case in the same run.
+    let runs = [
+        vec![ours(std::slice::from_ref(&visa)), in_ci(&[skipped("amex")])],
+        vec![ours(&[visa.clone(), skipped("visa")])],
+    ];
+    let one = head_test(PAY, "takes_visa");
+    let namesake = found(&[one.clone(), head_test("src/card.rs", "takes_visa")]);
+    let maybe = HeadTests {
+        unread: vec!["src/card.zig".into()],
+        ..found(&[one])
+    };
+
+    for runs in runs {
+        for (tests, why) in [
+            (facts().tests, Why::Skipped),
+            (Some(namesake.clone()), Why::SeveralTests),
+            (Some(maybe.clone()), Why::SeveralTests),
+        ] {
+            let facts = ProofFacts {
+                tests,
+                ..with_runs(&runs)
+            };
+            let state = verify(&takes_visa(), &facts);
+            assert_eq!(state, missing(why), "{facts:?}");
+        }
+    }
+    // A sure pass of the same case in another run answers for it.
+    let facts = ProofFacts {
+        tests: Some(namesake),
+        ..with_runs(&[ours(&[visa]), in_ci(&[skipped("visa")])])
+    };
+    assert_eq!(verify(&takes_visa(), &facts), test_seen(RunBy::Us));
+}
+
+#[test]
 fn what_is_surely_of_another_test_says_nothing() {
     let tests = HeadTests {
         unread: vec!["src/card.zig".into()],
