@@ -32,6 +32,7 @@ pub(super) struct Keeper {
     last: Option<(Tokens, Verdict, Instant)>,
     changes: usize,
     is_renewed: bool,
+    is_foreign: bool,
 }
 
 impl Keeper {
@@ -49,6 +50,7 @@ impl Keeper {
             last: None,
             changes: 0,
             is_renewed: false,
+            is_foreign: false,
         }
     }
 
@@ -80,6 +82,10 @@ impl Keeper {
     }
 
     pub(super) async fn look(&mut self, is_last: bool) -> Verdict {
+        // The agent can put the old one back before it ends.
+        if self.is_foreign {
+            return Verdict::Foreign;
+        }
         if self.changes > MOST_CHANGES {
             return Verdict::Restless;
         }
@@ -143,7 +149,10 @@ impl Keeper {
                     _ => Verdict::NoAnswer,
                 }
             }
-            Owner::Is(_) => Verdict::Foreign,
+            Owner::Is(_) => {
+                self.is_foreign = true;
+                Verdict::Foreign
+            }
             Owner::Nobody => Verdict::Unclear,
             Owner::NoAnswer => Verdict::NoAnswer,
         }

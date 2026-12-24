@@ -7,7 +7,8 @@ use rustix::process::{Resource, getrlimit};
 use tokio::sync::Semaphore;
 
 use super::super::hello::tests::answer;
-use super::super::proxy::{Listeners, Rules, most_together, start};
+use super::super::places::most_shared;
+use super::super::proxy::{Listeners, Rules, start};
 use super::*;
 
 struct Proxy {
@@ -25,7 +26,7 @@ impl Proxy {
         Self::sharing(outside, patience, &Arc::new(Semaphore::new(100)))
     }
 
-    fn sharing(outside: Arc<MadeUp>, patience: Duration, together: &Arc<Semaphore>) -> Self {
+    fn sharing(outside: Arc<MadeUp>, patience: Duration, shared: &Arc<Semaphore>) -> Self {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let address = listener.local_addr().expect("an address");
         let refusals = Refusals::default();
@@ -37,7 +38,7 @@ impl Proxy {
             outside,
             refusals: refusals.clone(),
             patience,
-            together: Arc::clone(together),
+            shared: Arc::clone(shared),
         };
         let listeners = Listeners {
             proxy: listener,
@@ -251,6 +252,23 @@ async fn a_server_may_ask_for_a_second_first_message() {
     assert!(proxy.refusals.all().is_empty());
 }
 
+/// Opens this many connections, one after the other.
+async fn open_many(proxy: &Proxy, count: usize) -> Vec<TcpStream> {
+    let mut open = Vec::new();
+    for _ in 0..count {
+        let mut stream = proxy.open(HOST, HOST).await;
+        assert!(is_answered(&mut stream, LONG).await, "{}", open.len());
+        open.push(stream);
+    }
+    open
+}
+
+async fn is_answered(stream: &mut TcpStream, patience: Duration) -> bool {
+    let mut begin = [0; OPENED.len() + 8];
+    let reading = timeout(patience, stream.read_exact(&mut begin)).await;
+    reading.is_ok_and(|read| read.is_ok())
+}
+
 /// Nobody else may use up the open files of the engine.
 #[tokio::test]
 async fn all_steps_together_have_a_limit() {
@@ -258,28 +276,41 @@ async fn all_steps_together_have_a_limit() {
     let places = Arc::new(Semaphore::new(4));
     let new = || Proxy::sharing(Arc::clone(&outside), LONG, &places);
     let (one, two) = (new(), new());
-    let mut open = Vec::new();
-    for proxy in [&one, &one, &one, &two] {
-        let mut stream = proxy.open(HOST, HOST).await;
-        let mut begin = [0; OPENED.len() + 8];
-        stream.read_exact(&mut begin).await.expect("it is open");
-        open.push(stream);
-    }
+    // Each has some of its own, and one takes all others.
+    let _first = open_many(&one, 16 + 4).await;
+    let _second = open_many(&two, 16).await;
     let mut next = two.open(HOST, HOST).await;
-    let short = Duration::from_millis(200);
-    assert!(timeout(short, next.read(&mut [0; 8])).await.is_err());
+    assert!(!is_answered(&mut next, Duration::from_millis(200)).await);
     // The end of a step makes room for the others.
     drop(one);
-    let read = timeout(LONG, next.read(&mut [0; 8])).await;
-    assert_eq!(read.expect("it goes on").expect("should read"), 8);
+    assert!(is_answered(&mut next, LONG).await);
+}
+
+#[tokio::test]
+async fn greedy_steps_leave_room_for_another() {
+    let outside = MadeUp::new(&[&[PUBLIC]], echo().await);
+    let places = Arc::new(Semaphore::new(32));
+    let new = || Proxy::sharing(Arc::clone(&outside), LONG, &places);
+    let greedy = [new(), new(), new()];
+    let mut open = Vec::new();
+    for proxy in &greedy {
+        for _ in 0..100 {
+            open.push(proxy.open(HOST, HOST).await);
+        }
+    }
+    // As much as they get.
+    assert!(is_answered(&mut open[0], LONG).await);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let honest = new();
+    open_many(&honest, 16).await;
 }
 
 #[test]
 fn most_open_files_stay_for_the_engine() {
     let limit = getrlimit(Resource::Nofile).current.expect("a limit");
-    let most = u64::try_from(most_together()).expect("a number");
+    let most = u64::try_from(most_shared()).expect("a number");
     // Each connection has two.
-    assert!((8..=limit / 4).contains(&most), "{most} of {limit}");
+    assert!((8..=limit / 8).contains(&most), "{most} of {limit}");
 }
 
 /// Then another program on it could be reached.

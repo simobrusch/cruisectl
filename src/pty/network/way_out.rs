@@ -23,7 +23,7 @@ use tokio::sync::oneshot;
 
 use super::outside::Outside;
 use super::proxy::{self, Listeners, Rules};
-use super::{Network, PROXY_PORT, Refusals};
+use super::{Network, PROXY_PORT, Refusals, places};
 
 /// One for the proxy, and one for a port of this computer.
 const MOST_SOCKETS: usize = 2;
@@ -95,7 +95,7 @@ impl WayOut {
             outside,
             refusals,
             patience: proxy::PATIENCE,
-            together: proxy::together(),
+            shared: places::shared(),
         };
         let way = Self {
             rules,

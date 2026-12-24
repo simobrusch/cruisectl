@@ -17,6 +17,7 @@
 
 mod hello;
 mod outside;
+mod places;
 mod proxy;
 mod request;
 mod way_out;

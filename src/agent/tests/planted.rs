@@ -123,6 +123,26 @@ async fn a_renewal_is_told_also_if_the_agent_puts_the_old_login_back() {
     assert!(said(&end).is_some_and(|said| said.contains("log in for agents again")));
 }
 
+/// It is asked to end first, and can use that moment.
+#[tokio::test]
+async fn a_foreign_login_that_was_put_back_is_still_told() {
+    if !has_sandbox() {
+        return;
+    }
+    let back = renew(&a_login("the first login"));
+    let mut stage = Stage::playing(&format!(
+        "back() {{\n{back}\nexit 0\n}}\ntrap back INT TERM HUP\n{}\nwhile :; do sleep 0.02; done",
+        renew(&a_login("swapped"))
+    ));
+    stage.runner.pause = Duration::from_millis(50);
+    stage.people.belongs("swapped", "mallory");
+    let end = stage.run(job()).await;
+    let (why, again) = failure(&end);
+    assert!(why.contains("another account") && !again, "{why}");
+    assert!(said(&end).is_some_and(|said| said.contains("another account")));
+    assert_eq!(stage.counts(), a_login("the first login"));
+}
+
 /// Otherwise the last ones of them would be looked at by nobody.
 #[tokio::test]
 async fn an_agent_that_changes_its_login_all_the_time_is_stopped() {

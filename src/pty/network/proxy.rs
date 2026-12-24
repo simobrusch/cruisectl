@@ -5,11 +5,10 @@
 
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use rustix::process::{Resource, getrlimit};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{Semaphore, oneshot};
@@ -17,14 +16,11 @@ use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 
 use super::hello::{self, Hello};
 use super::outside::{Outside, connect};
+use super::places::Places;
 use super::request::{Refusal, target};
 use super::{Network, Refusals};
 
 pub(super) const THREAD: &str = "way out";
-/// Of one step. More have to wait until one of these has ended.
-const MOST_CONNECTIONS: usize = 64;
-/// Of all steps together, if the system allows many open files.
-const MOST_TOGETHER: usize = 1024;
 /// How long a request may be, in bytes.
 const MOST_HEAD: usize = 8 * 1024;
 /// How long a program may take for its request, and then for its first message.
@@ -43,22 +39,7 @@ pub(super) struct Rules {
     pub refusals: Refusals,
     pub patience: Duration,
     /// The places for connections that all steps share.
-    pub together: Arc<Semaphore>,
-}
-
-/// For all steps of this process.
-pub(super) fn together() -> Arc<Semaphore> {
-    static ALL: LazyLock<Arc<Semaphore>> =
-        LazyLock::new(|| Arc::new(Semaphore::new(most_together())));
-    Arc::clone(&ALL)
-}
-
-/// Each connection takes two open files of the engine. At least half of them stay for
-/// all else, such as the database.
-pub(super) fn most_together() -> usize {
-    let limit = getrlimit(Resource::Nofile).current;
-    let limit = limit.and_then(|limit| usize::try_from(limit).ok());
-    limit.map_or(MOST_TOGETHER, |limit| (limit / 4).clamp(1, MOST_TOGETHER))
+    pub shared: Arc<Semaphore>,
 }
 
 /// The sockets that listen in the sandbox.
@@ -83,16 +64,15 @@ pub(super) fn start(
     drop(context);
     thread::Builder::new().name(THREAD.into()).spawn(move || {
         runtime.block_on(async {
+            let places = Places::new(&rules.shared);
             if let (Some(local), Some(port)) = (local, rules.network.local_port) {
                 let refusals = rules.refusals.clone();
-                let together = Arc::clone(&rules.together);
-                tokio::spawn(serve(local, together, move |stream| {
+                tokio::spawn(serve(local, places.clone(), move |stream| {
                     to_port(stream, port, refusals.clone())
                 }));
             }
-            let together = Arc::clone(&rules.together);
             let answer = move |stream| to_host(stream, rules.clone());
-            tokio::spawn(serve(proxy, together, answer));
+            tokio::spawn(serve(proxy, places, answer));
             let _ = ended.await;
         });
         // Drops all that goes on.
@@ -108,23 +88,16 @@ fn listener(listener: TcpListener) -> io::Result<tokio::net::TcpListener> {
 
 async fn serve<F: Future<Output = ()> + Send + 'static>(
     listener: tokio::net::TcpListener,
-    together: Arc<Semaphore>,
+    places: Places,
     answer: impl Fn(TcpStream) -> F,
 ) {
-    let places = Arc::new(Semaphore::new(MOST_CONNECTIONS));
-    loop {
-        let place = Arc::clone(&places).acquire_owned().await;
-        // Whoever waits for a connection has a place already, so each step gets one.
-        let shared = Arc::clone(&together).acquire_owned().await;
-        let (Ok(place), Ok(shared)) = (place, shared) else {
-            return;
-        };
+    while let Some(place) = places.next().await {
         match listener.accept().await {
             Ok((stream, _)) => {
                 let answered = answer(stream);
                 tokio::spawn(async move {
                     answered.await;
-                    drop((place, shared));
+                    drop(place);
                 });
             }
             Err(_) => sleep(PAUSE).await,
