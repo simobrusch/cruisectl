@@ -8,12 +8,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use serde_json::json;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::budget::{Api, Pace};
 use super::error::Failed;
-use super::found::Missing;
+use super::found::{Found, Missing};
 use super::prs::{self, About, Around, WithList, WithOne};
 use super::reader::Reader;
 use super::signal::Signal;
@@ -52,6 +53,8 @@ pub(super) struct Lists {
     watched: Mutex<Watched>,
     rhythm: Mutex<Rhythm>,
     is_urgent: AtomicBool,
+    /// GitHub refused a whole question, as the login has no right to something in it.
+    lacks_right: AtomicBool,
 }
 
 impl Lists {
@@ -66,6 +69,12 @@ impl Lists {
         let mut watched = lock(&self.watched);
         (watched.repos, watched.ai_reviewers) = (repos, ai_reviewers);
         self.read_all_soon();
+    }
+
+    /// Whether a new login might read more. The rights of a token can change while it
+    /// stays the same, and GitHub names them only at a login.
+    pub fn could_gain(&self) -> bool {
+        !lock(&self.watched).teams || self.lacks_right.load(Ordering::Relaxed)
     }
 
     /// The next round reads all of them, whenever that was done last.
@@ -159,6 +168,7 @@ impl Lacks {
 /// Everything that one round has read so far.
 struct Round<'a> {
     on: &'a Reader,
+    lists: &'a Lists,
     watched: &'a Watched,
     abouts: HashMap<String, About>,
     prs: Vec<Pr>,
@@ -181,7 +191,7 @@ pub(super) async fn fetch(
         rhythm.turns.clear();
     }
     rhythm.turns.retain(|repo, _| watched.repos.contains(repo));
-    let mut round = Round::new(on, &watched);
+    let mut round = Round::new(on, lists, &watched);
 
     for id in by_name(ask) {
         round.read_one(id).await?;
@@ -231,9 +241,10 @@ fn concerns_all(error: &Failed) -> bool {
 }
 
 impl<'a> Round<'a> {
-    fn new(on: &'a Reader, watched: &'a Watched) -> Self {
+    fn new(on: &'a Reader, lists: &'a Lists, watched: &'a Watched) -> Self {
         Self {
             on,
+            lists,
             watched,
             abouts: HashMap::new(),
             prs: Vec::new(),
@@ -242,6 +253,18 @@ impl<'a> Round<'a> {
             gone: Vec::new(),
             problems: Vec::new(),
         }
+    }
+
+    async fn ask<T: DeserializeOwned + Send + 'static>(
+        &self,
+        question: &'static str,
+        variables: Value,
+    ) -> Result<Found<T>, Failed> {
+        let found = self.on.ask(question, variables).await;
+        if matches!(found, Err(Failed::MissingRight { .. })) {
+            self.lists.lacks_right.store(true, Ordering::Relaxed);
+        }
+        found
     }
 
     async fn read_one(&mut self, id: &PrId) -> Result<(), Failed> {
@@ -253,7 +276,7 @@ impl<'a> Round<'a> {
         }
         let variables = json!({"owner": owner, "name": name, "number": id.number});
         let question = prs::one_pr(self.watched.teams);
-        let found = self.on.ask::<prs::Answer<WithOne>>(question, variables);
+        let found = self.ask::<prs::Answer<WithOne>>(question, variables);
         let (answer, missing) = match found.await {
             Ok(found) => found.split(),
             Err(error) if concerns_all(&error) => return Err(error),
@@ -308,7 +331,7 @@ impl<'a> Round<'a> {
             *pages += 1;
             let variables =
                 json!({"owner": owner, "name": name, "first": PER_PAGE, "after": after});
-            let found = self.on.ask::<prs::Answer<WithList>>(question, variables);
+            let found = self.ask::<prs::Answer<WithList>>(question, variables);
             let (answer, missing) = found.await?.split();
             let WithList {
                 about,

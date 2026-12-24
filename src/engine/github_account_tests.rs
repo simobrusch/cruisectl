@@ -5,6 +5,7 @@ use serde_json::json;
 use tempfile::TempDir;
 
 use super::*;
+use crate::domain::PrId;
 use crate::domain::samples::deeds;
 use crate::github::fake::{API, Data, Fake, Reply};
 use crate::github::tests::{no_gh, node, web};
@@ -88,6 +89,15 @@ impl World {
         seen.iter().filter(|seen| seen.url.path() == path).count()
     }
 
+    /// Whether the last question wants the names of teams.
+    fn asks_for_teams(&self) -> bool {
+        let seen = self.fake.seen();
+        let question = seen.iter().rfind(|seen| seen.url.path() == "/graphql");
+        let question = question.expect("a question").json();
+        let question = question["query"].as_str().expect("a text");
+        question.contains("on Team {")
+    }
+
     fn save(&self, token: &str) {
         let saved = self
             .store
@@ -133,6 +143,10 @@ async fn repos(account: &GitHubAccount) -> Result<Vec<String>, PortError> {
     let fetched = account.fetch(&whole()).await?;
     let repos = fetched.data.expect("data").repos.into_iter();
     Ok(repos.map(|repo| repo.id).collect())
+}
+
+async fn problems(account: &GitHubAccount, ask: &GitHubAsk) -> Vec<String> {
+    account.fetch(ask).await.expect("an answer").problems
 }
 
 async fn problem(account: &GitHubAccount) -> String {
@@ -441,11 +455,58 @@ async fn what_is_new_is_asked_for_if_the_login_may() {
     world.account().fetch(&ask).await.expect("data");
 
     assert_eq!(world.asked("/notifications"), 1);
-    let seen = world.fake.seen();
-    let question = seen.iter().find(|x| x.url.path() == "/graphql");
-    let question = question.expect("a question").json();
-    let question = question["query"].as_str().expect("a text");
-    assert!(question.contains("on Team {"), "it may see their names");
+    assert!(world.asks_for_teams(), "it may see their names");
+}
+
+/// GitHub changes the scopes of a token without a new one, so nobody logs in again.
+#[tokio::test]
+async fn a_sync_by_hand_notices_other_scopes() {
+    let none = "repo";
+    let teams = "read:org, repo";
+    for (old, new) in [(none, teams), (teams, none)] {
+        let world = World::new();
+        let may = |scopes| {
+            world
+                .fake
+                .edit(|data| *data = std::mem::take(data).scopes(scopes));
+        };
+        may(old);
+        let account = world.account();
+        assert_eq!(problems(&account, &whole()).await, [""; 0]);
+        may(new);
+        let is_refused = !problems(&account, &whole()).await.is_empty();
+        assert_eq!(is_refused, new == none, "GitHub refuses the whole question");
+
+        account.try_login_again();
+
+        assert_eq!(problems(&account, &whole()).await, [""; 0]);
+        assert_eq!(world.asks_for_teams(), new == teams);
+        assert_eq!(world.logins(), 2);
+    }
+}
+
+/// The list isn't read as often as the one on the screen.
+#[tokio::test]
+async fn a_single_question_that_is_refused_counts_too() {
+    let world = World::new();
+    let account = world.account();
+    repos(&account).await.expect("data");
+    world
+        .fake
+        .edit(|data| *data = std::mem::take(data).scopes("repo"));
+    let one = GitHubAsk {
+        changed: vec![PrId {
+            repo: "shop/pay".into(),
+            number: 7,
+        }],
+        ..GitHubAsk::default()
+    };
+    assert_eq!(problems(&account, &one).await.len(), 1);
+
+    account.try_login_again();
+    repos(&account).await.expect("data");
+
+    assert_eq!(world.logins(), 2);
 }
 
 #[tokio::test]

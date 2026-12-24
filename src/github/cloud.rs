@@ -41,6 +41,11 @@ impl GitHubCloud {
         self.lists.watch(repos, ai_reviewers);
     }
 
+    /// See [`Lists::could_gain`].
+    pub fn could_gain(&self) -> bool {
+        self.lists.could_gain()
+    }
+
     fn reader(&self) -> Reader {
         Reader::new(self.client.clone())
     }

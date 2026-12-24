@@ -233,12 +233,16 @@ impl Login {
     }
 
     /// Whether another try could end better.
-    fn has_failed(&self) -> bool {
+    fn could_gain(&self) -> bool {
         let found_nothing = self.reading().as_ref().is_some_and(|x| x.found_nothing());
-        let is_refused = |cloud: &Option<Result<_, _>>| matches!(cloud, Some(Err(_)));
+        let could_gain = |cloud: &Option<Result<Arc<GitHubCloud>, _>>| match cloud {
+            Some(Ok(cloud)) => cloud.could_gain(),
+            Some(Err(_)) => true,
+            None => false,
+        };
         self.is_refused.load(Ordering::Relaxed)
             || found_nothing
-            || self.cloud.try_lock().is_ok_and(|cloud| is_refused(&cloud))
+            || self.cloud.try_lock().is_ok_and(|cloud| could_gain(&cloud))
     }
 
     /// Takes other settings that don't change the login. Returns whether it could.
@@ -351,12 +355,12 @@ impl GitHub for GitHubAccount {
         *self.login() = Login::new(&self.access, settings);
     }
 
-    /// A login that works stays, and a keyring that hasn't answered yet isn't asked
-    /// a second time. The user may also have edited the settings.
+    /// A login that can read everything stays, and a keyring that hasn't answered yet
+    /// isn't asked a second time. The user may also have edited the settings.
     fn try_login_again(&self) {
         let settings = self.access.settings();
         let mut login = self.login();
-        if login.has_failed() || !login.goes_on_with(&settings) {
+        if login.could_gain() || !login.goes_on_with(&settings) {
             *login = Login::new(&self.access, settings);
         } else if let Some(cloud) = login.cloud_now() {
             cloud.try_login_again();

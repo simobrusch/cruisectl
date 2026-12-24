@@ -202,8 +202,8 @@ impl World {
         self.cloud.fetch(ask).await.expect("an answer")
     }
 
-    /// What GitHub gives instead of the list, with these pull requests and errors.
-    fn gives(&self, repo: &str, nodes: &[Value], next: Option<&str>, errors: &[(&str, &str)]) {
+    /// What GitHub gives for every page of the list.
+    fn gives(&self, repo: &str, nodes: &[Value], next: Option<&str>) {
         let data = json!({"repository": {
             "viewerPermission": "WRITE",
             "defaultBranchRef": {"name": "main"},
@@ -212,7 +212,7 @@ impl World {
                 "nodes": nodes,
             },
         }});
-        self.breaks(repo, Reply::graph(&data, errors));
+        self.breaks(repo, Reply::graph(&data, &[]));
     }
 
     /// The questions with this name, by repo.
@@ -686,6 +686,23 @@ async fn a_list_that_github_shortens_is_cut() {
     assert_eq!(fetched.problems, [problem]);
 }
 
+/// It would never end, or its other pull requests would count as closed.
+#[tokio::test(start_paused = true)]
+async fn a_list_whose_next_page_is_unknown_is_cut() {
+    for (nodes, pages) in [(vec![], 1), (vec![node(7)], 2)] {
+        let world = World::new(&SHOP[..1], &[7]).await;
+        world.gives("shop/pay", &nodes, Some("the same"));
+
+        let fetched = world.fetch(&whole()).await;
+
+        assert_eq!(world.asked("OpenPrs").len(), pages);
+        assert_eq!(fetched.cut, [prs_of("shop/pay")]);
+        let problem = "shop/pay: GitHub left out some of the open pull requests. \
+                       Open the repo on GitHub to see all of them.";
+        assert_eq!(fetched.problems, [problem]);
+    }
+}
+
 /// The engine would take those that are missing for closed ones.
 #[tokio::test(start_paused = true)]
 async fn a_list_whose_second_page_fails_counts_as_not_read() {
@@ -743,7 +760,7 @@ async fn the_list_is_newer_than_what_was_read_by_name() {
         }}),
         &[],
     );
-    world.gives("shop/pay", &[node(7)], None, &[]);
+    world.gives("shop/pay", &[node(7)], None);
     let ask = GitHubAsk {
         changed: vec![id("shop/pay", 7)],
         ..whole()

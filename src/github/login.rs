@@ -111,7 +111,8 @@ impl Abilities {
         }
         (!self.teams).then_some(
             "This login may not read teams, so cruisectl can't name a team that has to \
-             review. Log in with gh, or add the scope read:org to your token.",
+             review. Log in with gh, or add the scope read:org to your token. \
+             If cruisectl is running, sync once with :sync after that.",
         )
     }
 }

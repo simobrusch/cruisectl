@@ -43,7 +43,7 @@ impl Default for Data {
 }
 
 impl Data {
-    /// What every login may do.
+    /// What every login with scopes may do.
     pub(crate) fn scopes(self, scopes: &'static str) -> Self {
         Self { scopes, ..self }
     }
@@ -96,12 +96,14 @@ impl Data {
 
     /// GitHub looks for fields in the text of a question, whether the answer would
     /// have one of them or not.
-    fn lacks_scope(&self, question: &str) -> Option<Reply> {
+    fn lacks_scope(&self, token: &str, question: &str) -> Option<Reply> {
         let may_see_teams = |scope: &str| {
             let (_, of) = scope.split_once(':').unwrap_or_default();
             matches!(of, "org" | "discussion")
         };
-        let is_fine = !question.contains("on Team {") || self.scopes.split(", ").any(may_see_teams);
+        let is_fine = !question.contains("on Team {")
+            || !has_scopes(token)
+            || self.scopes.split(", ").any(may_see_teams);
         (!is_fine).then(|| {
             let message = format!(
                 "Your token has not been granted the required scopes to execute this query. \
@@ -116,7 +118,7 @@ impl Data {
     }
 
     fn asked(&mut self, seen: &Seen) -> Option<Reply> {
-        let refused = self.lacks_scope(seen.json()["query"].as_str()?);
+        let refused = self.lacks_scope(seen.bearer()?, seen.json()["query"].as_str()?);
         if refused.is_some() {
             return refused;
         }
@@ -148,6 +150,14 @@ impl Data {
     }
 }
 
+/// Fine-grained tokens and those of apps have rights instead, and GitHub names no
+/// scopes for them.
+fn has_scopes(token: &str) -> bool {
+    !["github_pat_", "ghu_"]
+        .iter()
+        .any(|start| token.starts_with(start))
+}
+
 impl Service for Data {
     fn refuses(&mut self, seen: &Seen) -> Option<Reply> {
         let is_known = seen.bearer().is_some_and(|x| self.people.contains_key(x));
@@ -159,10 +169,16 @@ impl Service for Data {
         if seen.url.host_str() != Some(API) {
             return None;
         }
-        let person = self.people.get(seen.bearer()?)?;
+        let token = seen.bearer()?;
+        let person = self.people.get(token)?;
         match (seen.method.as_str(), seen.url.path()) {
             ("GET", "/user") => {
-                Some(Reply::json(200, person).header("X-OAuth-Scopes", self.scopes))
+                let reply = Reply::json(200, person);
+                Some(if has_scopes(token) {
+                    reply.header("X-OAuth-Scopes", self.scopes)
+                } else {
+                    reply
+                })
             }
             ("POST", "/graphql") => self.asked(seen),
             ("GET", _) => self.read(seen),

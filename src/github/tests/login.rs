@@ -398,7 +398,10 @@ async fn a_login_that_may_not_read_teams_is_named() {
 
         let warning = connected.abilities.warning();
         assert_eq!(warning.is_none(), may, "{scopes}: {warning:?}");
-        assert!(warning.is_none_or(|text| text.contains("read:org")));
+        // An engine that runs learns of it only then.
+        let next = "add the scope read:org to your token. \
+                    If cruisectl is running, sync once with :sync after that.";
+        assert!(warning.is_none_or(|text| text.ends_with(next)));
     }
 }
 

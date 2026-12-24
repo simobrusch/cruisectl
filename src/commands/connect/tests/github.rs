@@ -6,7 +6,10 @@ use super::super::super::background::tests::engine_of;
 use super::*;
 use crate::domain::Pr;
 use crate::domain::samples::pr;
+use crate::github::fake as github;
 use crate::protocol::{PROTOCOL, ToEngine};
+use crate::secrets::SecretStore;
+use crate::secrets::github::{GitHubToken, token_for};
 use crate::store::Store;
 
 /// Settings with these repos, whose folders have no remote.
@@ -60,6 +63,28 @@ fn a_token_is_tested_before_it_replaces_the_old_one() {
     );
     assert!(!error.contains("wrong-token"), "{error}");
     assert_eq!(world.token(Service::Github).as_deref(), Some("typed-token"));
+}
+
+/// Otherwise it could be sent to another host later.
+#[test]
+fn a_token_is_saved_for_the_host_of_the_settings() {
+    let world = with_repos("host = \"example.ghe.com\"\nlogin = \"own\"", &["shop/pay"]);
+    let alex = github::Reply::json(200, &json!({"id": 101, "login": "alex"}));
+    let github = &world.github.fake;
+    github.on("GET", "api.example.ghe.com", "/user", alex);
+
+    let outcome = world.run(&["login", "github"], "");
+
+    assert_eq!(outcome.result, Ok(()), "{}", outcome.output);
+    let token_for = |host| {
+        let stored = world.store.get(Service::Github);
+        token_for(host, stored, &|_| None).expect("a keyring")
+    };
+    let GitHubToken::Found(token) = token_for("example.ghe.com") else {
+        panic!("it is for this host");
+    };
+    assert_eq!(token.expose(), "typed-token");
+    assert!(matches!(token_for("github.com"), GitHubToken::Foreign));
 }
 
 #[test]
