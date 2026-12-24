@@ -48,11 +48,13 @@ pub enum Target {
     Folder(PathBuf),
     /// The option of a dialog with this ID.
     Choice(String),
-    /// A row of the form for a new story, of whose value `limit` columns are
+    /// A row of the form for a new story or a comment, of whose value `limit` columns are
     /// visible.
     Field { row: usize, limit: usize },
     /// Does this with a story that Jira doesn't show.
     Unsaved(Uuid, StoryStep),
+    /// Goes on with a comment or logged time that Jira doesn't have.
+    Post(Uuid),
     /// A part that the wheel can scroll.
     Pane(Pane),
     /// Chooses the pane, or moves it.

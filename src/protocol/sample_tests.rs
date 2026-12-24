@@ -1,5 +1,7 @@
 //! Guards the format of the messages between different versions.
 
+#[path = "post_sample_tests.rs"]
+mod post;
 #[path = "terminal_sample_tests.rs"]
 mod terminal;
 
@@ -124,6 +126,7 @@ fn snapshot() -> Snapshot {
         stories: stories(),
         unsaved: unsaved(),
         edits: edits(),
+        posts: post::unsent(),
         elsewhere: 1,
         denied: [Right::Move, Right::Rank, Right::Plan]
             .map(|right| Denied {
@@ -528,6 +531,7 @@ fn a_changed_format_needs_a_new_protocol_number() {
             json!([Service::Jira, Service::Github].map(ToEngine::LoginChanged)),
             json!([Service::Jira, Service::Github].map(ToEngine::LoggedOut)),
             json!(terminal::to_engine()),
+            json!(post::to_engine()),
         ],
         "to_ui": [
             json!(ToUi::Snapshot(Box::new(snapshot()))),
@@ -537,6 +541,7 @@ fn a_changed_format_needs_a_new_protocol_number() {
             json!(seen),
             json!(terminal::to_ui()),
             json!(story_answers().map(|answer| ToUi::NewStory { ask: 1, answer })),
+            json!(post::to_ui()),
         ],
     });
 

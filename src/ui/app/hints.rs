@@ -189,6 +189,8 @@ impl App {
                 Cmd::Filter if self.detail.is_some() => "Search",
                 Cmd::Filter => "Filter",
                 Cmd::Browser => "Browser",
+                Cmd::Answer => "Answer",
+                Cmd::EditComment => "Edit comment",
                 Cmd::Reload => "Reload",
                 Cmd::Shell => "New shell",
                 Cmd::Stop => "Stop",

@@ -19,6 +19,7 @@ pub(crate) use crate::http::fake::{Reply, Seen};
 pub(crate) mod create;
 pub(crate) mod data;
 mod edit;
+pub(crate) mod posts;
 mod whole;
 pub(crate) mod writes;
 

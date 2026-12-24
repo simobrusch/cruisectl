@@ -1,0 +1,206 @@
+//! The unsent comments and times in memory.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use jiff::{Timestamp, ZonedDateTime};
+use tokio::sync::Mutex;
+use uuid::Uuid;
+
+use super::Account;
+use crate::domain::{Audience, PostForm, PostInput, PostKind, PostStage, StoryKey, UnsentPost};
+use crate::ports::{OpenPost, OpenedComment};
+use crate::story_draft::{PostDraft, PostState};
+
+/// Nobody has more windows with old texts than that.
+const MOST_GONE: usize = 50;
+
+/// How the day and time of logged work are typed.
+pub(super) const DAY_AND_TIME: &str = "%Y-%m-%d %H:%M";
+
+/// Held by whoever saves or sends one.
+type Turn = Arc<Mutex<()>>;
+
+/// The last question, and what a yes to it means.
+#[derive(Clone)]
+pub struct Asked {
+    pub number: Uuid,
+    /// The yes only counts for this text.
+    pub input: PostInput,
+    pub audience: Option<Audience>,
+    /// The comment of somebody else that may be replaced.
+    pub replaces: Option<OpenedComment>,
+}
+
+pub struct PostEntry {
+    pub draft: PostDraft,
+    /// What Jira said when it was opened last.
+    pub form: Option<PostForm>,
+    /// Whether the user typed something, so that it has to be on disk.
+    pub is_kept: bool,
+    pub is_on_disk: bool,
+    pub is_sending: bool,
+    pub asked: Option<Asked>,
+    turn: Turn,
+}
+
+impl PostEntry {
+    pub fn new(draft: PostDraft) -> Self {
+        Self {
+            draft,
+            form: None,
+            is_kept: false,
+            is_on_disk: false,
+            is_sending: false,
+            asked: None,
+            turn: Turn::default(),
+        }
+    }
+
+    /// One that is on disk.
+    pub fn kept(draft: PostDraft) -> Self {
+        Self {
+            is_kept: true,
+            is_on_disk: true,
+            ..Self::new(draft)
+        }
+    }
+
+    pub fn turn(&self) -> Turn {
+        self.turn.clone()
+    }
+
+    fn stage(&self) -> PostStage {
+        match &self.draft.state {
+            _ if self.is_sending => PostStage::Sending,
+            PostState::Writing => PostStage::Writing,
+            PostState::Sent => PostStage::Unclear,
+            PostState::Missing => PostStage::Missing,
+            PostState::Refused(why) => PostStage::Refused(why.clone()),
+        }
+    }
+}
+
+/// Those of all accounts.
+#[derive(Default)]
+pub struct Posts {
+    pub open: Vec<PostEntry>,
+    /// Those that Jira has or that were thrown away, for a window that still has
+    /// one of them open.
+    gone: Vec<PostDraft>,
+    /// Those that someone looks for in Jira.
+    pub sought: HashSet<Uuid>,
+}
+
+impl Posts {
+    pub fn find(&self, id: Uuid, account: &Account) -> Option<&PostEntry> {
+        let mut open = self.open.iter();
+        open.find(|entry| entry.draft.id == id && entry.draft.account == *account)
+    }
+
+    pub fn find_mut(&mut self, id: Uuid, account: &Account) -> Option<&mut PostEntry> {
+        let mut open = self.open.iter_mut();
+        open.find(|entry| entry.draft.id == id && entry.draft.account == *account)
+    }
+
+    pub fn draft(&self, id: Uuid, account: &Account) -> Option<PostDraft> {
+        self.find(id, account).map(|entry| entry.draft.clone())
+    }
+
+    pub fn turn(&self, id: Uuid, account: &Account) -> Option<Turn> {
+        self.find(id, account).map(PostEntry::turn)
+    }
+
+    pub fn is_sending(&self, id: Uuid) -> bool {
+        let mut open = self.open.iter();
+        open.any(|entry| entry.draft.id == id && entry.is_sending)
+    }
+
+    pub fn remove(&mut self, id: Uuid) {
+        let gone = self.open.extract_if(.., |entry| entry.draft.id == id);
+        self.gone.extend(gone.map(|entry| entry.draft));
+        let too_many = self.gone.len().saturating_sub(MOST_GONE);
+        self.gone.drain(..too_many);
+    }
+
+    pub fn find_gone(&self, id: Uuid, account: &Account) -> Option<&PostDraft> {
+        let mut gone = self.gone.iter();
+        gone.find(|draft| draft.id == id && draft.account == *account)
+    }
+
+    /// The oldest one of this kind that the user can go on with.
+    pub fn left(&self, key: &StoryKey, kind: &PostKind, account: &Account) -> Option<Uuid> {
+        let is_it = |entry: &&PostEntry| {
+            let draft = &entry.draft;
+            let is_here = draft.key == *key && draft.kind == *kind && draft.account == *account;
+            // One that is on its way doesn't keep anybody from writing another one.
+            let is_open = !entry.is_sending && draft.state != PostState::Sent;
+            is_here && is_open && entry.is_kept
+        };
+        self.open.iter().find(is_it).map(|entry| entry.draft.id)
+    }
+
+    /// Those to look for, because Jira's answer got lost.
+    pub fn unclear(&self, account: Option<&Account>) -> Vec<(Uuid, Account)> {
+        let is_open = |entry: &&PostEntry| {
+            let is_mine = account.is_none_or(|account| entry.draft.account == *account);
+            let is_unclear = entry.draft.state == PostState::Sent;
+            is_mine && is_unclear && !entry.is_sending && !self.sought.contains(&entry.draft.id)
+        };
+        let open = self.open.iter().filter(is_open);
+        open.map(|entry| (entry.draft.id, entry.draft.account.clone()))
+            .collect()
+    }
+
+    pub fn shown(&self, account: &Account) -> Vec<UnsentPost> {
+        let mine = self
+            .open
+            .iter()
+            .filter(|entry| entry.draft.account == *account && (entry.is_kept || entry.is_sending));
+        let shown = mine.map(|entry| UnsentPost {
+            id: entry.draft.id,
+            key: entry.draft.key.clone(),
+            kind: entry.draft.kind.clone(),
+            start: entry.draft.input.start(),
+            stage: entry.stage(),
+            since: entry.draft.since,
+            is_on_disk: entry.is_on_disk,
+        });
+        shown.collect()
+    }
+}
+
+/// An answer begins with the name of the person that it is for.
+pub(super) fn new_draft(
+    account: &Account,
+    key: &StoryKey,
+    kind: &PostKind,
+    open: &OpenPost,
+) -> PostDraft {
+    let mut input = PostInput::default();
+    if let Some(opened) = &open.opened {
+        input.text.clone_from(&opened.text);
+    }
+    let author = open.form.answered.as_ref().map(|x| &x.author);
+    if let Some(author) = author.and_then(|x| open.form.people.iter().find(|y| y.id == x.id)) {
+        input.text = format!("@{} ", author.name);
+        input.people.push(author.clone());
+    }
+    if *kind == PostKind::Time {
+        input.started = ZonedDateTime::now().strftime(DAY_AND_TIME).to_string();
+    }
+    PostDraft {
+        id: Uuid::new_v4(),
+        account: account.clone(),
+        key: key.clone(),
+        kind: kind.clone(),
+        audience: open.form.audience.clone(),
+        opened: open.opened.clone(),
+        input,
+        version: Uuid::new_v4(),
+        mark: Uuid::new_v4(),
+        state: PostState::Writing,
+        sent: None,
+        since: Timestamp::now(),
+    }
+}

@@ -73,7 +73,15 @@ pub enum Cmd {
     StartAgent,
     Approve,
     Stop,
+    /// Write a comment on a story.
     Comment,
+    /// Answer the comment under the cursor.
+    Answer,
+    /// Edit the user's own comment under the cursor.
+    EditComment,
+    LogTime,
+    /// The comments and the time that Jira doesn't have yet.
+    Unsent,
     Edit,
     Status,
     Rerun,
@@ -112,7 +120,6 @@ impl Cmd {
             self,
             Cmd::StartAgent
                 | Cmd::Approve
-                | Cmd::Comment
                 | Cmd::Status
                 | Cmd::Rerun
                 | Cmd::TakeOver
@@ -163,6 +170,7 @@ impl Cmd {
                 | Cmd::Browser
                 | Cmd::NewStory
                 | Cmd::Edit
+                | Cmd::Unsent
                 | Cmd::Redraw
                 | Cmd::Show(_)
                 | Cmd::Sync
@@ -188,7 +196,7 @@ const COMMANDS: &[(&str, Cmd)] = &[
     ("demo", Cmd::NotReady("demo")),
     ("help", Cmd::Help),
     ("log", Cmd::Show(ScreenId::Log)),
-    ("log-time", Cmd::NotReady("log-time")),
+    ("log-time", Cmd::LogTime),
     ("merge", Cmd::NotReady("merge")),
     ("new", Cmd::NewStory),
     ("pipelines", Cmd::Show(ScreenId::Pipelines)),
@@ -202,6 +210,7 @@ const COMMANDS: &[(&str, Cmd)] = &[
     ("sprint close", Cmd::NotReady("sprint close")),
     ("sprint start", Cmd::NotReady("sprint start")),
     ("sync", Cmd::Sync),
+    ("unsent", Cmd::Unsent),
     ("work", Cmd::Show(ScreenId::Work)),
 ];
 
@@ -279,6 +288,8 @@ mod tests {
             (":help", Cmd::Help),
             (":sync", Cmd::Sync),
             (":new", Cmd::NewStory),
+            (":log-time", Cmd::LogTime),
+            (":unsent", Cmd::Unsent),
             (":ai", Cmd::AskAi),
             (":q", Cmd::Quit),
             (":quit", Cmd::Quit),
@@ -336,7 +347,6 @@ mod tests {
             "pr",
             "sprint start",
             "sprint close",
-            "log-time",
         ] {
             let cmd = parse(&format!(":{name}"));
             assert_eq!(cmd, Ok(Cmd::NotReady(name)));
@@ -368,6 +378,7 @@ mod tests {
                 "board",
                 "help",
                 "log",
+                "log-time",
                 "new",
                 "pipelines",
                 "q",
@@ -375,6 +386,7 @@ mod tests {
                 "shell",
                 "shutdown",
                 "sync",
+                "unsent",
                 "work"
             ]
         );

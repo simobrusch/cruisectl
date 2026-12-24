@@ -4,6 +4,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use super::outline::Outline;
 use super::own::Own;
+use super::worklog::Tracking;
 
 /// Belongs to one account and its board.
 #[derive(Default)]
@@ -12,6 +13,8 @@ pub struct Memory {
     person: Mutex<Option<String>>,
     /// What the last fetch found out, for changes during the next one.
     outline: Mutex<Option<Outline>>,
+    /// How the site tracks time.
+    tracking: Mutex<Option<Tracking>>,
     pub(super) own: Own,
 }
 
@@ -23,6 +26,7 @@ impl Memory {
         if known.as_deref() != person {
             *known = person.map(String::from);
             *lock(&self.outline) = None;
+            *lock(&self.tracking) = None;
             self.own.forget();
         }
     }
@@ -33,6 +37,14 @@ impl Memory {
 
     pub(super) fn keep_outline(&self, outline: Outline) {
         *lock(&self.outline) = Some(outline);
+    }
+
+    pub(super) fn tracking(&self) -> Option<Tracking> {
+        *lock(&self.tracking)
+    }
+
+    pub(super) fn keep_tracking(&self, tracking: Tracking) {
+        *lock(&self.tracking) = Some(tracking);
     }
 }
 

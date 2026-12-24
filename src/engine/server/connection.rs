@@ -88,7 +88,11 @@ impl Server {
         let presence = Presence::new(self);
         let engine = self.engine.clone();
         // The window before this one may have been closed with an open editor.
-        self.begin(async move { engine.gather_texts().await }).await;
+        self.begin(async move {
+            engine.gather_texts().await;
+            engine.gather_posts().await;
+        })
+        .await;
         let (outcomes, mut queue) = mpsc::channel(OPEN_ACTIONS);
         // A place for one answer is enough: only the last one counts.
         let (answers, mut told) = mpsc::channel(1);
@@ -169,6 +173,20 @@ impl Server {
                     self.begin(async move {
                         let answer = engine.story(client, account, *request).await;
                         place.send(ToUi::NewStory { ask, answer });
+                    })
+                    .await;
+                }
+                Some(ToEngine::Post {
+                    ask,
+                    account,
+                    request,
+                }) => {
+                    let place = outcomes.clone().try_reserve_owned();
+                    let place = place.map_err(|_| ConnectionError::TooSlow)?;
+                    let engine = self.engine.clone();
+                    self.begin(async move {
+                        let answer = Box::pin(engine.post(account, *request)).await;
+                        place.send(ToUi::Post { ask, answer });
                     })
                     .await;
                 }

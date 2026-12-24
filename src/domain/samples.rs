@@ -316,6 +316,7 @@ pub fn details() -> StoryDetails {
             author: alex(),
             at: at(8),
             text: vec![Block::Paragraph(vec![text("Done?")])],
+            audience: Some(audience()),
         }],
         older_comments: 3,
         comment_total: 4,
@@ -327,5 +328,17 @@ pub fn details() -> StoryDetails {
             size: 2048,
         }],
         url: "https://shop.example/browse/PAY-1".into(),
+        closed: Closed {
+            comments: Some("Customers would see it.".into()),
+            time: Some("Off.".into()),
+        },
+    }
+}
+
+pub fn audience() -> Audience {
+    Audience {
+        kind: AudienceKind::Group,
+        id: Some("7f1a".into()),
+        name: "staff".into(),
     }
 }

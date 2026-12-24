@@ -1,0 +1,85 @@
+//! Texts that were in the user's editor when the window was closed.
+
+use super::*;
+use crate::domain::PostRequest;
+use crate::story_draft::{EditedPost, EditorFile};
+
+fn edit(w: &Writer, window: &Window, text: &str) -> EditorFile {
+    let about = EditedPost {
+        draft: window.page.id,
+        account: None,
+        key: window.page.key.clone(),
+        kind: window.page.kind.clone(),
+        input: window.input.clone(),
+    };
+    let store = w.store();
+    let file = store.posts().editing().lend(&about, &window.input.text);
+    let file = file.expect("a file");
+    std::fs::write(file.path(), text).expect("written");
+    file
+}
+
+fn left(w: &Writer) -> usize {
+    let store = w.store();
+    store.posts().editing().left_of::<EditedPost>().texts.len()
+}
+
+async fn gather(w: &Writer) {
+    w.t.engine.gather_posts().await;
+    w.t.engine.saved().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_text_from_a_closed_window_is_offered() {
+    let w = writer().await;
+    let mut window = w.start(STORY, PostKind::Comment).await.typed("One");
+    w.keep(&mut window).await;
+    let file = edit(&w, &window, "One and two");
+    gather(&w).await;
+    assert_eq!(w.open(window.page.id).await.page.found, None, "it is open");
+    let id = file.id;
+    drop(file);
+
+    let mut open = w.open(window.page.id).await;
+    let found = open.page.found.clone().expect("a text");
+    assert_eq!((&*found.text, found.file), ("One and two", id));
+    assert_eq!(w.texts(), ["One"]);
+
+    open.input.text = found.text;
+    let post = open.post(&[id]);
+    w.ask(PostRequest::Keep(post)).await;
+    assert_eq!((w.texts(), left(&w)), (vec!["One and two".into()], 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_text_whose_comment_is_gone_becomes_one() {
+    let w = writer().await;
+    // Never kept, so a new engine doesn't know it.
+    let window = w.start(STORY, PostKind::Comment).await;
+    drop(edit(&w, &window, "Only in the editor"));
+    let w = w.restarted().await;
+
+    assert_eq!(w.texts(), ["Only in the editor"]);
+    assert_eq!(left(&w), 0);
+    gather(&w).await;
+    assert_eq!(w.texts().len(), 1);
+    let again = w.start(STORY, PostKind::Comment).await;
+    assert_eq!(again.input.text, "Only in the editor");
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_was_thrown_away_or_sent_does_not_come_back() {
+    let w = writer().await;
+    let mut window = w.start(STORY, PostKind::Comment).await.typed("One");
+    w.keep(&mut window).await;
+    drop(edit(&w, &window, "One and two"));
+    w.ask(window.drop_it()).await;
+    assert_eq!(left(&w), 0);
+
+    let mut window = w.start(STORY, PostKind::Comment).await.typed("Done");
+    let file = edit(&w, &window, "Done");
+    assert_eq!(w.send_it(&mut window).await, done(SENT));
+    drop(file);
+    gather(&w).await;
+    assert_eq!((w.texts(), left(&w)), (vec![], 0));
+}

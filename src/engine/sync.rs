@@ -248,6 +248,7 @@ impl Engine {
             if round == Round::Worked {
                 self.seek_again();
                 self.seek_edits();
+                self.seek_posts();
             }
             round
         } else {

@@ -48,6 +48,7 @@ impl App {
             Engine::OtherVersion
         };
         self.find_engine();
+        self.find_engine_for_post();
         self.busy = Some(busy);
         self.engine_version = version.into();
         self.note = self.note.filter(|note| *note != Note::NoEngine);
@@ -61,6 +62,7 @@ impl App {
     fn lose_engine(&mut self, engine: Engine) {
         self.engine = engine;
         self.lose_story_answers();
+        self.lose_post_answers();
         match self.sent.len() {
             0 => {}
             1 => self.messages.fail(UNKNOWN_RESULT),

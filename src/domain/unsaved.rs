@@ -136,6 +136,12 @@ impl FoundText {
 
 /// The first lines of a text behind a bar, to know it again.
 pub fn start_of(text: &str) -> String {
+    first_lines(text).map_or_else(|| "It is empty.".into(), |start| quoted(&start))
+}
+
+/// The same without a bar, for a place where nothing of ours is. `None` if there
+/// is nothing in it.
+pub(super) fn first_lines(text: &str) -> Option<String> {
     const LINES: usize = 3;
     const LENGTH: usize = 50;
     let cut = |line: &str| {
@@ -146,10 +152,10 @@ pub fn start_of(text: &str) -> String {
     let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
     let mut start: Vec<String> = lines.by_ref().take(LINES).map(cut).collect();
     if start.is_empty() {
-        return "It is empty.".into();
+        return None;
     }
     start.extend(lines.next().map(|_| "…".into()));
-    quoted(&start.join("\n"))
+    Some(start.join("\n"))
 }
 
 /// A story that is open for writing.

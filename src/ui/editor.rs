@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::paths::Paths;
-use crate::story_draft::{EditedText, EditorFile, EditorFiles};
+use crate::story_draft::{EditedPost, EditedText, EditorFile, EditorFiles};
 
 /// Without a wish of the user, the first of these that is there.
 const USUAL: [&str; 3] = ["nvim", "vim", "vi"];
@@ -62,9 +62,24 @@ impl Edited {
     }
 }
 
+/// What a text belongs to.
+#[derive(Clone, Copy, Debug)]
+pub enum About<'a> {
+    Story(&'a EditedText),
+    Post(&'a EditedPost),
+}
+
+impl<'a> From<&'a EditedText> for About<'a> {
+    fn from(about: &'a EditedText) -> Self {
+        Self::Story(about)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Editor {
     files: EditorFiles,
+    /// The same for comments.
+    posts: EditorFiles,
     /// Programs with their arguments, the best one first.
     commands: Vec<Vec<OsString>>,
 }
@@ -79,14 +94,24 @@ impl Editor {
         let commands = wishes.chain(usual).filter(|words| !words.is_empty());
         Self {
             files: EditorFiles::new(paths),
+            posts: EditorFiles::of_posts(paths),
             commands: commands.collect(),
         }
     }
 
     /// Blocks until the editor ends. It gets the terminal of this program.
-    pub fn edit(&self, about: &EditedText) -> Edited {
-        let before = about.text_in(&about.input);
-        let file = match self.files.lend(about, before) {
+    pub fn edit<'a>(&self, about: impl Into<About<'a>>) -> Edited {
+        let (files, before, lent) = match about.into() {
+            About::Story(about) => {
+                let before = about.text_in(&about.input);
+                (&self.files, before, self.files.lend(about, before))
+            }
+            About::Post(about) => {
+                let before = &*about.input.text;
+                (&self.posts, before, self.posts.lend(about, before))
+            }
+        };
+        let file = match lent {
             Ok(file) => file,
             Err(source) => return Edited::nothing(&EditorError::File(source)),
         };
@@ -103,7 +128,7 @@ impl Editor {
                 why: ended.err().map(|error| error.to_string()),
             },
             (Ok(_) | Err(_), ended) => {
-                self.files.remove(file.id);
+                files.remove(file.id);
                 Edited::nothing(&ended.err().unwrap_or(EditorError::Unchanged))
             }
         }

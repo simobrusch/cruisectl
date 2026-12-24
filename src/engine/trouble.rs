@@ -33,6 +33,8 @@ pub enum Source {
     Drafts,
     /// Changes of stories that aren't in Jira yet.
     Edits,
+    /// Comments and logged time that aren't in Jira yet.
+    Posts,
     /// Which drafts became stories.
     Finished,
     /// Texts that were still in the user's editor.

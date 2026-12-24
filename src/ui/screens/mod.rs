@@ -13,6 +13,7 @@ mod log;
 pub mod looks;
 pub(super) mod new_story;
 mod pipelines;
+pub(super) mod post;
 pub(super) mod prompt;
 mod table;
 mod words;

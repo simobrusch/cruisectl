@@ -103,7 +103,11 @@ impl Link {
             Effect::RestartEngine => Order::Restart,
             Effect::Browse(address) => return self.browse(address),
             // These are for the terminal and the keeper.
-            Effect::Quit | Effect::Edit(_) | Effect::Copy(_) | Effect::KeepPanes(_) => return,
+            Effect::Quit
+            | Effect::Edit(_)
+            | Effect::EditPost(_)
+            | Effect::Copy(_)
+            | Effect::KeepPanes(_) => return,
         };
         // The thread only ends early by a panic, which ends the program.
         let _ = self.orders.send(order);

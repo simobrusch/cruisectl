@@ -14,12 +14,12 @@ use super::log::Hidden;
 use crate::cli::Service;
 use crate::config::{Config, JiraConfig, explain};
 use crate::domain::{
-    Created, IssueId, JiraAccount, NewStory, Status, StoryDetails, StoryForm, StoryKey,
+    Created, IssueId, JiraAccount, NewStory, PostKind, Status, StoryDetails, StoryForm, StoryKey,
 };
 use crate::jira::{JiraCloud, Limit, Memory, Web, Writer, connect_over, secret_forms};
 use crate::ports::{
-    AccountNow, Ask, Current, Fetched, Jira, PortError, RankMove, Refusal, SprintMove, StatusMove,
-    Unplanned,
+    AccountNow, Ask, Current, Fetched, Jira, LostPost, NewPost, NotPosted, OpenPost, PortError,
+    RankMove, Refusal, SprintMove, StatusMove, Unplanned,
 };
 use crate::secrets::jira::{JiraToken, token_for};
 use crate::secrets::{Reading, Secret, SecretStore, or_variable};
@@ -343,6 +343,23 @@ impl Jira for Login {
         self.change(async |jira| jira.take_back(key, mark, is_sure).await)
             .await
     }
+
+    async fn open_post(&self, key: &StoryKey, kind: &PostKind) -> Result<OpenPost, PortError> {
+        self.read(async |jira| jira.open_post(key, kind).await)
+            .await
+    }
+
+    async fn post(&self, post: &NewPost) -> Result<(), NotPosted> {
+        let sent = self.change(async |jira| match jira.post(post).await {
+            Err(NotPosted::Error(error)) => Err(error),
+            sent => Ok(sent),
+        });
+        sent.await?
+    }
+
+    async fn find_post(&self, lost: &LostPost) -> Result<bool, PortError> {
+        self.read(async |jira| jira.find_post(lost).await).await
+    }
 }
 
 #[async_trait]
@@ -394,6 +411,18 @@ impl Jira for Account {
 
     async fn take_back(&self, key: &StoryKey, mark: Uuid, is_sure: bool) -> Result<(), PortError> {
         self.login_now().take_back(key, mark, is_sure).await
+    }
+
+    async fn open_post(&self, key: &StoryKey, kind: &PostKind) -> Result<OpenPost, PortError> {
+        self.login_now().open_post(key, kind).await
+    }
+
+    async fn post(&self, post: &NewPost) -> Result<(), NotPosted> {
+        self.login_now().post(post).await
+    }
+
+    async fn find_post(&self, lost: &LostPost) -> Result<bool, PortError> {
+        self.login_now().find_post(lost).await
     }
 
     fn current(&self) -> Current {

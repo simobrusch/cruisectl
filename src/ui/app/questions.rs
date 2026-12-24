@@ -16,6 +16,7 @@ use super::dialogs::{SKIP, STILL_FIRST};
 use super::hints::{Hint, place};
 use super::new_story::Yes;
 use super::pasted::Texts;
+use super::posts::PostYes;
 use super::shown::Shown;
 use crate::domain::Action;
 use crate::ui::hits::{Hits, Pane, Target};
@@ -41,6 +42,8 @@ pub(super) enum Answer {
     Restart(Running),
     /// About the new story that is open.
     Story(Yes),
+    /// About the comment that is open.
+    Post(PostYes),
     /// Give this text to the programs that the question names.
     Paste(Texts),
     /// Let this session copy, from now on without a question. The text is the

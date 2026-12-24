@@ -179,6 +179,9 @@ impl App {
             Some(Dialog::Story(_)) => {
                 self.on_form(|form| form.on_paste(text));
             }
+            Some(Dialog::Post(_)) => {
+                self.on_sheet(|sheet| sheet.on_paste(text));
+            }
             None if self.panes.open().is_some() => self.say_how_to_paste(),
             _ => {}
         }

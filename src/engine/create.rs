@@ -88,6 +88,7 @@ impl Engine {
         };
         // First, since a text of an editor can belong to an edit.
         self.load_edits().await;
+        self.load_posts().await;
         self.gather_texts().await;
         for (id, account) in sent {
             self.seek(id, account);

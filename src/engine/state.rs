@@ -20,6 +20,7 @@ use super::hub::Hub;
 use super::login::Whose;
 use super::order::Orders;
 use super::parts::{Unread, fill_in, once};
+use super::post::Posts;
 use super::questions::Question;
 use super::recent::Recent;
 use super::sessions::Own;
@@ -100,6 +101,8 @@ pub struct State {
     pub new_stories: Entries,
     /// Changes of stories that aren't in Jira yet.
     pub edits: Edits,
+    /// Comments and logged time that aren't in Jira yet.
+    pub posts: Posts,
     pub stop: Stop,
     pub undo: HashMap<Uuid, Vec<Undo>>,
     /// Set by an offline error, until Jira answers anything again.
@@ -140,6 +143,7 @@ impl State {
             recent: Recent::default(),
             new_stories: Entries::default(),
             edits: Edits::default(),
+            posts: Posts::default(),
             stop: Stop::default(),
             undo: HashMap::new(),
             offline: false,
@@ -224,6 +228,7 @@ impl State {
         Snapshot {
             unsaved: self.new_stories.shown(account, has),
             edits: self.edits.shown(&self.whose.account),
+            posts: self.posts.shown(&self.whose.account),
             elsewhere: self.new_stories.elsewhere(account),
             revision: self.revision,
             demo: self.demo,

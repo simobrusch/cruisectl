@@ -13,8 +13,7 @@ use signal_hook::consts::SIGINT;
 use signal_hook::flag;
 
 use super::lifecycle::{Modes, active, enter, leave, restore};
-use crate::story_draft::EditedText;
-use crate::ui::editor::{Edited, Editor};
+use crate::ui::editor::{About, Edited, Editor};
 
 /// How long our other threads may take.
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -141,7 +140,7 @@ impl Drop for Stopped<'_> {
 /// be used any more.
 pub(super) fn edit(
     editor: &Editor,
-    about: &EditedText,
+    about: About<'_>,
     gate: &Gate,
     modes: Modes,
 ) -> io::Result<Edited> {

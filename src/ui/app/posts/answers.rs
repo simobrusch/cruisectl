@@ -1,0 +1,128 @@
+//! What the engine says about comments, and what if it says nothing any more.
+
+use uuid::Uuid;
+
+use super::{App, Engine, KEPT, PostSheet, PostYes, Question, What};
+use crate::domain::{PostAnswer, PostPage, StoryKey};
+
+const UNKNOWN: &str = "It's unclear whether Jira has your comment. cruisectl looks for it once \
+                       the engine runs again.";
+
+impl App {
+    pub(in crate::ui::app) fn on_post_answer(&mut self, ask: u64, answer: PostAnswer) {
+        let mut asked = self.posts.asked.iter();
+        let Some(at) = asked.position(|(number, _)| *number == ask) else {
+            return;
+        };
+        let (_, what) = self.posts.asked.remove(at);
+        let is_awaited = self
+            .posting()
+            .is_some_and(|posting| posting.waits_for.take_if(|x| *x == ask).is_some());
+        match answer {
+            PostAnswer::Page(page) if is_awaited => self.show_post(*page),
+            // The user has closed the form meanwhile.
+            PostAnswer::Page(_) => {}
+            PostAnswer::Kept { id, moved } => self.on_kept_post(ask, id, moved),
+            PostAnswer::Ask {
+                question, agree, ..
+            } if is_awaited => {
+                let question = Question::post(&question, PostYes::Send(agree));
+                self.dialogs.push_front(question.into());
+            }
+            PostAnswer::Ask { .. } => self.messages.inform(KEPT),
+            PostAnswer::NotSent { id, why } => self.on_unsent(ask, id, &why, is_awaited),
+            PostAnswer::Done(text) => {
+                // An older try that Jira has is what the user wanted too.
+                if is_awaited {
+                    self.close_posting();
+                }
+                self.messages.inform(&text);
+                if let What::Send(key) = what {
+                    self.read_after_post(&key);
+                }
+            }
+            PostAnswer::Failed(why) => {
+                if is_awaited {
+                    self.close_posting();
+                }
+                self.messages.forget_news();
+                self.messages.fail(&why);
+            }
+        }
+    }
+
+    fn show_post(&mut self, mut page: PostPage) {
+        let found = page.found.take();
+        if let Some(posting) = self.posting() {
+            posting.saves.begin(page.version);
+            posting.is_typed = page.is_kept;
+            posting.sheet = Some(PostSheet::new(page));
+        }
+        if let Some(found) = found {
+            self.offer_left(found);
+        }
+    }
+
+    fn on_kept_post(&mut self, ask: u64, id: Uuid, moved: Option<String>) {
+        let posting = self.posting();
+        let posting = posting.and_then(|posting| posting.saves.note_kept(ask).then_some(posting));
+        match posting.and_then(|posting| posting.sheet.as_mut()) {
+            Some(sheet) => {
+                sheet.id = id;
+                sheet.tell(moved);
+            }
+            // The form was closed meanwhile.
+            None => {
+                if let Some(why) = moved {
+                    self.messages.fail(&why);
+                }
+            }
+        }
+    }
+
+    /// The text is still there: in the form, or as a draft.
+    fn on_unsent(&mut self, ask: u64, id: Uuid, why: &str, is_awaited: bool) {
+        let posting = self.posting();
+        let posting = posting.and_then(|posting| {
+            let has_failed = posting.saves.has_failed(ask);
+            (has_failed || is_awaited).then_some(posting)
+        });
+        let Some(posting) = posting else {
+            self.messages.fail(&format!("Not sent: {why}"));
+            return;
+        };
+        // The next save may work.
+        posting.is_dirty = posting.is_typed;
+        if let Some(sheet) = &mut posting.sheet {
+            sheet.id = id;
+            sheet.problem = Some(why.into());
+        }
+    }
+
+    /// The next tick asks for the story with the new comment.
+    fn read_after_post(&mut self, key: &StoryKey) {
+        let reading = self.detail.as_mut().and_then(|detail| detail.reading_mut());
+        if let Some(reading) = reading.filter(|reading| reading.key() == key) {
+            reading.want_all();
+        }
+    }
+
+    pub(in crate::ui::app) fn lose_post_answers(&mut self) {
+        let mut asked = self.posts.asked.iter();
+        let is_unknown = asked.any(|(_, what)| matches!(what, What::Send(_)));
+        self.posts.asked.clear();
+        if is_unknown {
+            self.messages.fail(UNKNOWN);
+        }
+    }
+
+    pub(in crate::ui::app) fn find_engine_for_post(&mut self) {
+        let is_connected = self.engine == Engine::Connected;
+        if let Some(sheet) = self.posting().and_then(|posting| posting.sheet.as_mut()) {
+            sheet.is_alone = !is_connected;
+            if is_connected {
+                sheet.problem = None;
+            }
+        }
+    }
+}

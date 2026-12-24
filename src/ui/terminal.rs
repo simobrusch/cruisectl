@@ -22,11 +22,10 @@ use ratatui::Terminal;
 use ratatui::backend::{Backend, CrosstermBackend};
 
 use super::app::{App, Effect, Scene};
-use super::editor::{Edited, Editor};
+use super::editor::{About, Edited, Editor};
 use super::inbox::{Receiver, Sender};
 use super::theme::Theme;
 use crate::protocol::ToUi;
-use crate::story_draft::EditedText;
 use editing::Gate;
 pub use lifecycle::end_on_panic;
 use lifecycle::{Modes, Session, end_program, listen_for_signals};
@@ -103,7 +102,7 @@ pub fn run(
         }
         Ok(())
     };
-    let edit = |about: &EditedText| editing::edit(editor, about, &gate, modes);
+    let edit = |about: About<'_>| editing::edit(editor, about, &gate, modes);
     event_loop(&mut app, inputs, draw, edit, |effect| match effect {
         // A terminal that can't take it says nothing either.
         Effect::Copy(text) => drop(write::copy(&mut stdout(), &text)),
@@ -141,7 +140,7 @@ fn event_loop(
     app: &mut App,
     inputs: &Receiver,
     mut draw: impl FnMut(&App) -> io::Result<()>,
-    mut edit: impl FnMut(&EditedText) -> io::Result<Edited>,
+    mut edit: impl FnMut(About<'_>) -> io::Result<Edited>,
     mut on_effect: impl FnMut(Effect),
 ) -> io::Result<()> {
     // When the editor had the keys, which then were for it.
@@ -173,9 +172,10 @@ fn event_loop(
                     match effect {
                         Effect::Quit => return Ok(()),
                         Effect::Edit(about) => {
-                            let start = Timestamp::now();
-                            app.on_edited(edit(&about)?);
-                            away = Some(start..=Timestamp::now());
+                            away = Some(lend(app, About::Story(&about), &mut edit)?);
+                        }
+                        Effect::EditPost(about) => {
+                            away = Some(lend(app, About::Post(&about), &mut edit)?);
                         }
                         effect => on_effect(effect),
                     }
@@ -189,6 +189,17 @@ fn event_loop(
             }
         }
     }
+}
+
+/// Returns when the editor had the keys.
+fn lend(
+    app: &mut App,
+    about: About<'_>,
+    edit: &mut impl FnMut(About<'_>) -> io::Result<Edited>,
+) -> io::Result<RangeInclusive<Timestamp>> {
+    let start = Timestamp::now();
+    app.on_edited(edit(about)?);
+    Ok(start..=Timestamp::now())
 }
 
 fn is_for_editor(input: &Input, away: Option<&RangeInclusive<Timestamp>>) -> bool {

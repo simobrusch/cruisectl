@@ -9,6 +9,7 @@ use serde_json::Value;
 use tokio::time::{Instant, timeout_at};
 
 use super::client::Client;
+use super::comment::audience;
 use super::details::blocks;
 use super::wire::{list, number, text};
 use crate::domain::{Person, RichComment};
@@ -84,7 +85,7 @@ async fn page(client: &Client, path: &str, start: usize) -> Result<Page, PortErr
 
 fn read_page(mut page: Value) -> Result<Page, PortError> {
     let found = |value: &Value| {
-        let comment = comment(value);
+        let comment = rich_comment(value);
         Found {
             size: serde_json::to_vec(&comment).map_or(ROOM, |json| json.len()),
             comment,
@@ -158,7 +159,7 @@ fn to_u64(count: usize) -> u64 {
     u64::try_from(count).unwrap_or(u64::MAX)
 }
 
-fn comment(comment: &Value) -> RichComment {
+pub(super) fn rich_comment(comment: &Value) -> RichComment {
     let author = &comment["author"];
     let time = |name: &str| comment[name].as_str()?.parse::<Timestamp>().ok();
     RichComment {
@@ -172,5 +173,6 @@ fn comment(comment: &Value) -> RichComment {
             .or_else(|| time("updated"))
             .unwrap_or(Timestamp::UNIX_EPOCH),
         text: blocks(&comment["body"]),
+        audience: audience(comment),
     }
 }

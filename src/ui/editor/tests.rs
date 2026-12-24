@@ -5,7 +5,7 @@ use tempfile::TempDir;
 use uuid::Uuid;
 
 use super::*;
-use crate::domain::StoryInput;
+use crate::domain::{PostInput, PostKind, StoryInput, StoryKey};
 use crate::paths::{Folders, Profile};
 
 /// An editor that is a script of `/bin/sh`, whose file is `$1`.
@@ -35,6 +35,7 @@ impl Home {
         let words = ["/bin/sh", "-c", script, "editor"];
         Editor {
             files: EditorFiles::new(&self.paths()),
+            posts: EditorFiles::of_posts(&self.paths()),
             commands: vec![words.map(OsString::from).into()],
         }
     }
@@ -171,4 +172,25 @@ fn quotes_keep_spaces_and_nothing_goes_through_a_shell() {
     for (setting, expected) in cases {
         assert_eq!(words(OsStr::new(setting)), expected, "{setting}");
     }
+}
+
+#[test]
+fn a_comment_has_its_own_files() {
+    let home = Home::new();
+    let about = EditedPost {
+        draft: Uuid::from_u128(1),
+        account: None,
+        key: StoryKey("PAY-142".into()),
+        kind: PostKind::Comment,
+        input: PostInput {
+            text: "One\n".into(),
+            ..PostInput::default()
+        },
+    };
+    let edited = home.editor("echo Two >> $1").edit(About::Post(&about));
+    assert_eq!(edited.text.as_deref(), Some("One\nTwo\n"));
+    let file = edited.file.expect("its file");
+    let folder = home.paths().data_dir.join("editing-comments");
+    assert!(folder.is_dir());
+    drop(file);
 }

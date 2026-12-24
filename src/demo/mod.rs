@@ -7,6 +7,7 @@ mod data;
 mod edit;
 mod github;
 mod ports;
+mod posts;
 
 pub use ai::programs;
 pub use ports::ports;

@@ -13,6 +13,7 @@ use super::keys::is_plain;
 use super::menu::{Menu, Picked};
 use super::new_story::Writing;
 use super::pasted::Texts;
+use super::posts::Posting;
 use super::questions::{Answer, Question};
 use super::{App, Effect};
 use crate::domain::Action;
@@ -41,6 +42,8 @@ pub(super) enum Dialog {
     Menu(Menu),
     /// A new story that is being written.
     Story(Box<Writing>),
+    /// A comment that is being written, or time.
+    Post(Box<Posting>),
     /// What an AI suggests.
     Ideas(Box<Ideas>),
 }
@@ -93,6 +96,7 @@ impl Dialog {
             Self::Address(address) => address.draw(frame, body, theme, now, waiting, hits),
             Self::Menu(menu) => menu.draw(frame, body, theme, now, hits),
             Self::Story(writing) => writing.draw(frame, body, theme, now, waiting, hits),
+            Self::Post(posting) => posting.draw(frame, body, theme, now, hits),
             Self::Ideas(ideas) => ideas.draw(frame, body, theme, now, hits),
         }
     }
@@ -105,6 +109,7 @@ impl Dialog {
             Self::Address(address) => address.takes_answers(now),
             Self::Menu(menu) => menu.takes_answers(now),
             Self::Story(writing) => writing.takes_answers(now),
+            Self::Post(posting) => posting.takes_answers(now),
             Self::Ideas(ideas) => ideas.takes_answers(now),
         }
     }
@@ -136,10 +141,13 @@ impl Dialog {
     pub fn is_about_story(&self) -> bool {
         match self {
             Self::Question(question) => {
-                matches!(question.yes, Answer::Act(..) | Answer::Story(_))
+                matches!(
+                    question.yes,
+                    Answer::Act(..) | Answer::Story(_) | Answer::Post(_)
+                )
             }
             // It knows its account, and nobody wants to lose a text.
-            Self::Story(_) => false,
+            Self::Story(_) | Self::Post(_) => false,
             Self::Choices(_) | Self::Address(_) | Self::Menu(_) | Self::Ideas(_) => true,
         }
     }
@@ -149,7 +157,11 @@ impl Dialog {
         match self {
             Self::Question(question) => Self::Question(question.again()),
             Self::Choices(choices) => Self::Choices(choices.again()),
-            other @ (Self::Address(_) | Self::Menu(_) | Self::Story(_) | Self::Ideas(_)) => other,
+            other @ (Self::Address(_)
+            | Self::Menu(_)
+            | Self::Story(_)
+            | Self::Post(_)
+            | Self::Ideas(_)) => other,
         }
     }
 }
@@ -228,6 +240,7 @@ impl App {
                 }
             },
             Some(Dialog::Story(_)) => self.on_story_key(event),
+            Some(Dialog::Post(_)) => self.on_post_key(event),
             Some(Dialog::Ideas(ideas)) => {
                 let wish = ideas.on_key(event, now);
                 self.on_ideas_wish(wish)
@@ -316,6 +329,7 @@ impl App {
             }
             Answer::Restart(_) => self.restart_engine(),
             Answer::Story(yes) => self.on_yes(yes),
+            Answer::Post(yes) => self.on_post_yes(yes),
             answer => {
                 self.dialogs.pop_front();
                 self.settle_for_pane(answer)

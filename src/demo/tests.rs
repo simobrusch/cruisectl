@@ -8,6 +8,7 @@ use crate::ports::{Ask, Found, GitHubAsk, GitHubData, JiraData, PortError, Ports
 mod changes;
 mod details;
 mod github;
+mod posts;
 
 fn now() -> Timestamp {
     "2026-03-10T12:00:00Z".parse().expect("valid timestamp")
@@ -44,6 +45,7 @@ async fn snapshot(ports: &Ports) -> Snapshot {
         columns: jira.columns,
         unsaved: Vec::new(),
         edits: Vec::new(),
+        posts: Vec::new(),
         elsewhere: 0,
         denied: Vec::new(),
         stories: jira.stories,
