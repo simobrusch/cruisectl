@@ -737,6 +737,10 @@ fn without_a_known_commit_nothing_holds() {
     let nobody_knows = Sha(" ".into());
     let facts = ProofFacts {
         head: nobody_knows.clone(),
+        checks: Some(HeadChecks {
+            commit: nobody_knows.clone(),
+            all: vec![check("build", CheckState::Passed)],
+        }),
         ..facts()
     };
     let proposal = Proposal {
@@ -940,7 +944,12 @@ fn each_criterion_has_one_proof() {
         ),
         // An older review says nothing any more, not even a doubt.
         (
-            vec![of_before, check_named("deploy")],
+            vec![of_before.clone(), check_named("deploy")],
+            missing(Why::NotThere),
+        ),
+        // The branch went back to a commit that was reviewed before.
+        (
+            vec![check_named("deploy"), of_before],
             missing(Why::NotThere),
         ),
     ];
