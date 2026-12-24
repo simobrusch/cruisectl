@@ -39,6 +39,7 @@ pub use environment::Environment;
 pub use error::AiError;
 pub use programs::Programs;
 pub(crate) use prompt::{quote, with_texts};
+pub(crate) use run::is_model;
 pub use run::run;
 pub use services::Service;
 pub use shape::{Field, Shape};

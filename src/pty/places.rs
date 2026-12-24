@@ -6,14 +6,17 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 
+use super::AgentHome;
+
 /// A path as the caller named it, and where it really is.
-pub(super) struct Place {
-    pub named: PathBuf,
-    pub real: PathBuf,
+struct Place {
+    named: PathBuf,
+    real: PathBuf,
 }
 
-/// All but the logins are real paths, without links.
+/// All of these are real paths, without links.
 pub(super) struct Places {
+    /// The home folder of the user, which is hidden.
     pub home: Option<PathBuf>,
     pub folder: PathBuf,
     /// What is shown as `.git` in the folder.
@@ -23,7 +26,7 @@ pub(super) struct Places {
     pub covered: Vec<PathBuf>,
     /// What can be read, but not changed.
     pub reads: Vec<PathBuf>,
-    pub logins: Vec<Place>,
+    pub agent_home: Option<AgentHome>,
 }
 
 /// What the caller asks for.
@@ -35,7 +38,7 @@ pub(super) struct Wanted<'a> {
     pub temp: Option<&'a Path>,
     pub covered: &'a [PathBuf],
     pub reads: &'a [PathBuf],
-    pub logins: &'a [PathBuf],
+    pub agent_home: Option<&'a AgentHome>,
 }
 
 impl Places {
@@ -57,23 +60,14 @@ impl Places {
         check_place_for_git(&folder, git.is_some())?;
         let covered = wanted.covered.iter().map(|path| cover(path, &folder));
         let covered = outermost(covered.collect::<Result<_, _>>()?);
+        let agent_home = wanted.agent_home.map(|agent| agent.check(&homes, &written));
+        let agent_home = agent_home.transpose()?;
+        written.extend(agent_home.iter().flat_map(AgentHome::written));
         let mut reads = Vec::new();
         for path in wanted.reads {
-            let place = place(path, &homes)?;
-            let place = place.ok_or_else(|| format!("{} doesn't exist.", path.display()))?;
-            keep_real(&place)?;
-            keep_apart(&place.real, &written)?;
-            reads.push(place.real);
-        }
-        let mut logins = Vec::new();
-        for path in wanted.logins {
-            // There is nothing yet before the first login.
-            if let Some(place) = place(path, &homes)? {
-                keep_apart(&place.named, &written)?;
-                keep_apart(&place.real, &written)?;
-                keep_plain(&place.real)?;
-                logins.push(place);
-            }
+            let real = real(path, &homes)?;
+            keep_apart(&real, &written)?;
+            reads.push(real);
         }
         Ok(Self {
             home,
@@ -82,7 +76,7 @@ impl Places {
             temp,
             covered,
             reads,
-            logins,
+            agent_home,
         })
     }
 
@@ -169,7 +163,15 @@ fn plain(path: &Path) -> Result<PathBuf, String> {
     Err(format!("{} is not a full path.", path.display()))
 }
 
-fn open(path: &Path, homes: &[PathBuf]) -> Result<PathBuf, String> {
+/// A file or folder that has to be there.
+pub(super) fn real(path: &Path, homes: &[PathBuf]) -> Result<PathBuf, String> {
+    let place = place(path, homes)?;
+    let place = place.ok_or_else(|| format!("{} doesn't exist.", path.display()))?;
+    keep_real(&place)?;
+    Ok(place.real)
+}
+
+pub(super) fn open(path: &Path, homes: &[PathBuf]) -> Result<PathBuf, String> {
     let place = place(path, homes)?;
     let place = place.filter(|place| place.real.is_dir());
     let place = place.ok_or_else(|| format!("the folder {} doesn't exist.", path.display()))?;
@@ -217,7 +219,7 @@ fn keep_real(place: &Place) -> Result<(), String> {
 
 /// A pipe or socket can be written to even where files can't, and a device as
 /// well. Links are not followed: they lead nowhere in the sandbox.
-fn keep_plain(login: &Path) -> Result<(), String> {
+pub(super) fn keep_plain(login: &Path) -> Result<(), String> {
     if !login.is_dir() {
         // `place` has looked at it already.
         return Ok(());
@@ -242,7 +244,7 @@ fn keep_plain(login: &Path) -> Result<(), String> {
                 Ok(_) => {
                     let path = path.display();
                     return Err(format!(
-                        "the login has {path} in it, which is a pipe, socket or device."
+                        "the home of the agent has {path} in it, which is a pipe, socket or device."
                     ));
                 }
                 Err(error) if error.kind() == ErrorKind::NotFound => {}
@@ -253,7 +255,7 @@ fn keep_plain(login: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn keep_apart(one: &Path, others: &[&PathBuf]) -> Result<(), String> {
+pub(super) fn keep_apart(one: &Path, others: &[&PathBuf]) -> Result<(), String> {
     for other in others {
         if one.starts_with(other) || other.starts_with(one) {
             let (one, other) = (one.display(), other.display());
