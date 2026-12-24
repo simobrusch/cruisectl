@@ -9,6 +9,7 @@ use tokio::time::timeout;
 
 use super::client::Client;
 use super::comment::mark;
+use super::create::MARK;
 use super::details::path;
 use super::memory::Memory;
 use super::post_text::post_text;
@@ -37,7 +38,7 @@ impl Writer<'_> {
             let mut body = json!({
                 "started": started(&entry.started),
                 "timeSpentSeconds": entry.minutes * 60,
-                "properties": [mark(entry.mark)],
+                "properties": [mark(MARK, entry.mark)],
             });
             if !entry.text.trim().is_empty() {
                 let text = post_text(&entry.text, &entry.people, None);

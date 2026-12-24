@@ -2,8 +2,9 @@
 
 use uuid::Uuid;
 
-use super::{App, Engine, KEPT, PostSheet, PostYes, Question, What};
-use crate::domain::{PostAnswer, PostPage, StoryKey};
+use super::{App, Effect, Engine, KEPT, PostSheet, PostYes, Question, What};
+use crate::domain::{PostAnswer, PostNotice, PostPage, PostRequest, StoryKey};
+use crate::protocol::ToEngine;
 
 const UNKNOWN: &str = "It's unclear whether Jira has your comment. cruisectl looks for it once \
                        the engine runs again.";
@@ -24,8 +25,15 @@ impl App {
             PostAnswer::Page(_) => {}
             PostAnswer::Kept { id, moved } => self.on_kept_post(ask, id, moved),
             PostAnswer::Ask {
-                question, agree, ..
+                question,
+                agree,
+                audience,
+                ..
             } if is_awaited => {
+                let posting = self.posting();
+                if let Some(sheet) = posting.and_then(|posting| posting.sheet.as_mut()) {
+                    sheet.now_seen_by(audience);
+                }
                 let question = Question::post(&question, PostYes::Send(agree));
                 self.dialogs.push_front(question.into());
             }
@@ -40,9 +48,10 @@ impl App {
                 self.end_post(is_awaited, &what);
                 self.messages.inform(&text);
             }
-            PostAnswer::Careful(text) => {
+            PostAnswer::Careful(notice) => {
                 self.end_post(is_awaited, &what);
-                self.messages.fail(&text);
+                self.messages.forget_news();
+                self.tell_who_sees(*notice);
             }
             PostAnswer::Failed(why) => {
                 if is_awaited {
@@ -62,6 +71,32 @@ impl App {
         if let What::Send(key) = what {
             self.read_after_post(key);
         }
+    }
+
+    /// Asks, so that nothing hides it. The engine keeps it until the user answers.
+    fn tell_who_sees(&mut self, notice: PostNotice) {
+        let text = format!("{}\nOpen the story in your browser?", notice.text);
+        let question = Question::post(&text, PostYes::Look(Box::new(notice)));
+        self.dialogs.push_front(question.into());
+    }
+
+    /// The engine needn't keep these any more.
+    pub(in crate::ui::app) fn say_what_was_read(&mut self) -> Vec<Effect> {
+        if self.engine != Engine::Connected {
+            return Vec::new();
+        }
+        let account = self.account();
+        let read = std::mem::take(&mut self.posts.read).into_iter();
+        let tell = |id| {
+            // Nobody waits for the answer.
+            self.last_ask += 1;
+            Effect::Send(ToEngine::Post {
+                ask: self.last_ask,
+                account: account.clone(),
+                request: Box::new(PostRequest::Shown { id }),
+            })
+        };
+        read.map(tell).collect()
     }
 
     fn show_post(&mut self, mut page: PostPage) {

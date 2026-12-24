@@ -31,7 +31,7 @@ fn a_comment_and_time_reach_the_story() {
     ui.wait_for(&["Comment on PAY-142", "everybody who sees the story"]);
     ui.press("Ask @jon\r");
     ui.press("about it.\x13");
-    ui.wait_for(&["Send this comment to PAY-142?", "Gets a message: Jonas"]);
+    ui.wait_for(&["Send this comment to PAY-142?", "Gets a message: “Jonas"]);
     ui.answer("y");
     ui.wait_for(&["Your comment is on PAY-142."]);
 

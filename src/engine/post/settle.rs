@@ -5,10 +5,11 @@ use std::time::Duration;
 use tokio::time::{Instant, sleep_until};
 use uuid::Uuid;
 
+use super::notice::end_of;
 use super::{Account, Engine, GONE};
-use crate::domain::{PostAnswer, PostKind, readers};
+use crate::domain::{PostAnswer, PostKind, PostNotice};
 use crate::engine::text::Label;
-use crate::ports::{LostPost, PortError};
+use crate::ports::{LostPost, PortError, Posted};
 use crate::story_draft::{PostDraft, PostState, PostTry};
 
 /// When to look after the answer got lost. Jira shows a comment at once, but the
@@ -21,22 +22,24 @@ const LOOKS: [Duration; 5] = [
     Duration::from_secs(60),
 ];
 
+/// A try that Jira has, and who sees it.
+type There = (PostTry, Posted);
+
 /// One that Jira has.
 pub(super) struct Found {
     /// What to say to the user.
     pub text: String,
     /// Whether nothing else is left of the draft.
     pub is_all: bool,
-    /// Whether the user has to check who sees it.
-    pub is_unchecked: bool,
+    /// Says so too, if the user has to check who sees it.
+    pub notice: Option<PostNotice>,
 }
 
 impl Found {
     pub fn into_answer(self) -> PostAnswer {
-        if self.is_unchecked {
-            PostAnswer::Careful(self.text)
-        } else {
-            PostAnswer::Done(self.text)
+        match self.notice {
+            Some(notice) => PostAnswer::Careful(Box::new(notice)),
+            None => PostAnswer::Done(self.text),
         }
     }
 }
@@ -138,10 +141,10 @@ impl Engine {
         };
         let (mut there, mut missing, mut trouble) = (Vec::new(), Vec::new(), None);
         for one in &draft.tries {
-            match self.is_in_jira(account, &draft, one).await {
-                Ok(true) => there.push(one.clone()),
-                Ok(false) if had_time => missing.push(one.mark),
-                Ok(false) => {}
+            match self.find_in_jira(account, &draft, one).await {
+                Ok(Some(posted)) => there.push((one.clone(), posted)),
+                Ok(None) if had_time => missing.push(one.mark),
+                Ok(None) => {}
                 Err(why) => {
                     trouble = Some(why.to_string());
                     break;
@@ -159,18 +162,19 @@ impl Engine {
         trouble.map_or(Ok(None), Err)
     }
 
-    async fn is_in_jira(
+    async fn find_in_jira(
         &self,
         account: &Account,
         draft: &PostDraft,
         one: &PostTry,
-    ) -> Result<bool, PortError> {
+    ) -> Result<Option<Posted>, PortError> {
         let lost = LostPost {
             key: draft.key.clone(),
             kind: draft.kind.clone(),
             mark: one.mark,
             since: one.first,
             started: one.started,
+            audience: one.audience.clone(),
         };
         self.ask_jira(account, async move |jira| jira.find_post(&lost).await)
             .await
@@ -190,31 +194,42 @@ impl Engine {
     }
 
     /// `left` is the draft without the tries that are `there`.
-    async fn found_in_jira(&self, account: &Account, left: PostDraft, there: &[PostTry]) -> Found {
+    async fn found_in_jira(&self, account: &Account, left: PostDraft, there: &[There]) -> Found {
         let label = Label {
             what: format!("look for {}", left.kind.name()),
             target: Some(left.key.to_string()),
             done: String::new(),
         };
-        self.change(|state| state.log_action(&label, "ok, Jira has it"));
-        let is_all = there.iter().any(|x| x.input.says_the_same(&left.input));
-        let found = Found {
-            text: found_text(&left, is_all),
-            is_all,
-            is_unchecked: is_unchecked(&left),
-        };
+        let is_all = there
+            .iter()
+            .any(|(one, _)| one.input.says_the_same(&left.input));
+        let text = found_text(&left, is_all);
+        let mut notice = None;
+        for (one, posted) in there {
+            let end = match posted {
+                Posted::AsSaid => "ok, Jira has it",
+                posted => end_of(posted),
+            };
+            self.change(|state| state.log_action(&label, end));
+            let noted = self.note_lost_readers((&left, one), &text, posted);
+            notice = noted.await.or(notice);
+        }
         if is_all {
             self.finish_post(left.id).await;
         } else {
             self.put_post_back(account, left).await;
         }
-        found
+        Found {
+            text,
+            is_all,
+            notice,
+        }
     }
 }
 
 /// What a look has found out.
-fn after_look(draft: &PostDraft, there: &[PostTry], missing: &[Uuid]) -> PostDraft {
-    let is_there = |one: &&PostTry| there.iter().any(|x| x.mark == one.mark);
+fn after_look(draft: &PostDraft, there: &[There], missing: &[Uuid]) -> PostDraft {
+    let is_there = |one: &&PostTry| there.iter().any(|(x, _)| x.mark == one.mark);
     let tries = draft.tries.iter().filter(|one| !is_there(one));
     let tries = tries.map(|one| PostTry {
         is_missing: one.is_missing || missing.contains(&one.mark),
@@ -232,30 +247,16 @@ fn after_look(draft: &PostDraft, there: &[PostTry], missing: &[Uuid]) -> PostDra
     }
 }
 
-/// Only the answer to an edit says who sees the comment now, and it got lost.
-fn is_unchecked(draft: &PostDraft) -> bool {
-    matches!(draft.kind, PostKind::Edit(_)) && draft.audience.is_some()
-}
-
 fn found_text(draft: &PostDraft, is_all: bool) -> String {
     let what = match draft.kind {
         PostKind::Time => "your logged time",
         PostKind::Edit(_) => "your change",
         PostKind::Comment | PostKind::Reply(_) => "your comment",
     };
-    let mut parts = vec![format!(
-        "Jira's answer got lost, but {} has {what}.",
-        draft.key
-    )];
-    if is_unchecked(draft) {
-        parts.push(format!(
-            "Look at it in your browser: cruisectl doesn't know who sees it now. Before, it was \
-             {}.",
-            readers(draft.audience.as_ref())
-        ));
+    let there = format!("Jira's answer got lost, but {} has {what}.", draft.key);
+    if is_all {
+        there
+    } else {
+        format!("{there} What you changed since is kept on its own.")
     }
-    if !is_all {
-        parts.push("What you changed since is kept on its own.".into());
-    }
-    parts.join(" ")
 }

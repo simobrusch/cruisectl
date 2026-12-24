@@ -8,7 +8,7 @@ expression: ui.text()
 ────────────────────────────────────────────────────────────────────────────────
  ┌ Answer on PAY-142 ─────────────────────────────────────────────────────────┐
  │ │ Lena Brandt: Does it work offline?                                       │
- │ Who sees it: only the role Developers                                      │
+ │ Who sees it: only the role “Developers”                                    │
 ▌│                                                                            │
  │ It works.                                                                  │
  │                                                                            │

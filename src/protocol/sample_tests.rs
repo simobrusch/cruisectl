@@ -146,6 +146,7 @@ fn snapshot() -> Snapshot {
         log: [vec![sent_entry(), entry_elsewhere()], log()].concat(),
         synced_at: Some(at(7)),
         problems: vec!["You're offline.".into()],
+        is_bare: true,
         pauses: [Some(at(8)), None].map(pause).into(),
     }
 }

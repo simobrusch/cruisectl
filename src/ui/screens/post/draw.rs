@@ -7,7 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
 use super::{PostSheet, SPENT, STARTED, TEXT};
-use crate::domain::{PostKind, plain, readers};
+use crate::domain::{PostKind, plain};
 use crate::ui::app::{Hint, place};
 use crate::ui::hits::{Hits, Pane, Target};
 use crate::ui::screens::new_story::draw_frame;
@@ -82,12 +82,12 @@ impl PostSheet {
                 lines.push(Line::styled(row, theme.dim()));
             }
         }
-        let audience = self.page.form.audience.as_ref();
-        let who = clean(&format!("Who sees it: {}", readers(audience)));
-        let style = if audience.is_some() {
-            theme.warning()
-        } else {
+        let form = &self.page.form;
+        let who = clean(&format!("Who sees it: {}", form.readers()));
+        let style = if form.knows_readers && form.audience.is_none() {
             theme.dim()
+        } else {
+            theme.warning()
         };
         lines.push(Line::styled(fit(&who, columns), style));
         if self.is_time() {

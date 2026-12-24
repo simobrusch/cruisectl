@@ -76,8 +76,8 @@ pub use merging::{
 pub use new_story::{Created, FormField, FormKind, NewStory, StoryForm, cannot_fill_in, is_empty};
 pub use plain::{line as plain_line, plain, row as plain_row};
 pub use post::{
-    Audience, AudienceKind, Closed, PostAnswer, PostForm, PostInput, PostKind, PostPage,
-    PostRequest, PostStage, TypedPost, UnsentPost, WorkDay, readers,
+    Audience, AudienceKind, Closed, PostAnswer, PostForm, PostInput, PostKind, PostNotice,
+    PostPage, PostRequest, PostStage, TypedPost, UnsentPost, WorkDay, readers,
 };
 pub use pr::{AiReview, Link, Pr, PrId, PrState, RemarkHead, Review, Verdict};
 pub use quote::{BAR, in_line, named, quoted};

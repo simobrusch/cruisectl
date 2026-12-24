@@ -126,6 +126,7 @@ fn bare(snapshot: Snapshot) -> Snapshot {
         under_way: Vec::new(),
         log: Vec::new(),
         problems: vec![TOO_MUCH.to_string()],
+        is_bare: true,
         ..snapshot
     }
 }

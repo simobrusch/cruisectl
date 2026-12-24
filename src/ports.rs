@@ -301,9 +301,9 @@ pub trait Jira: Send + Sync {
         Err(cannot_post().into())
     }
 
-    /// Whether the service has this one, after an answer got lost. A `false`
-    /// soon after it was sent proves nothing.
-    async fn find_post(&self, _: &LostPost) -> Result<bool, PortError> {
+    /// What the service has of this one, after an answer got lost. A `None` soon
+    /// after it was sent proves nothing.
+    async fn find_post(&self, _: &LostPost) -> Result<Option<Posted>, PortError> {
         Err(cannot_post())
     }
 

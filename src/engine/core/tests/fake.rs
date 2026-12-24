@@ -137,6 +137,7 @@ pub struct Fake {
     refusal: Mutex<Option<NotPosted>>,
     /// What Jira has done with the next one, instead of what the demo says.
     outcome: Mutex<Option<Posted>>,
+    found_as: Mutex<Option<Posted>>,
     /// Changes what Jira says about a comment that somebody wants to write.
     openings: Mutex<fn(&mut OpenPost)>,
     /// The name of a field that every new story needs.
@@ -186,6 +187,7 @@ impl Fake {
             post_searches: Mutex::default(),
             refusal: Mutex::default(),
             outcome: Mutex::default(),
+            found_as: Mutex::default(),
             openings: Mutex::new(|_| ()),
             required: Mutex::default(),
             lacking: Mutex::default(),
@@ -264,6 +266,11 @@ impl Fake {
     /// For the next comment only.
     pub fn post_as(&self, outcome: Posted) {
         *self.outcome.lock().expect("lock") = Some(outcome);
+    }
+
+    /// Who sees those that a look finds.
+    pub fn find_as(&self, seen: Posted) {
+        *self.found_as.lock().expect("lock") = Some(seen);
     }
 
     pub fn on_open_post(&self, change: fn(&mut OpenPost)) {
@@ -699,11 +706,16 @@ impl Jira for Fake {
         Ok(reply.end(outcome.unwrap_or(Posted::AsSaid)).await?)
     }
 
-    async fn find_post(&self, lost: &LostPost) -> Result<bool, PortError> {
+    async fn find_post(&self, lost: &LostPost) -> Result<Option<Posted>, PortError> {
         self.note("look".into());
-        let found = self.world.jira.find_post(lost).await?;
         let hides = self.hides_new.load(SeqCst);
-        answer(&self.post_searches, found && !hides).await
+        let found = self.world.jira.find_post(lost).await?.filter(|_| !hides);
+        let seen = self.found_as.lock().expect("lock").clone();
+        answer(
+            &self.post_searches,
+            found.map(|as_said| seen.unwrap_or(as_said)),
+        )
+        .await
     }
 
     async fn take_back(&self, key: &StoryKey, mark: Uuid, is_sure: bool) -> Result<(), PortError> {

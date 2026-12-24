@@ -13,6 +13,9 @@ use super::writer::Writer;
 use crate::domain::{Audience, AudienceKind, StoryKey};
 use crate::ports::{CHANGE_LIMIT, CommentEdit, NewComment, NewPost, NotPosted, PortError, Posted};
 
+/// The mark of a change. A comment keeps its own one, so that it is still found
+/// if its answer got lost too.
+pub(super) const EDIT_MARK: &str = "cruisectl.edit";
 const DESK: &str = "service_desk";
 pub(super) const SERVICE: &str = "This is a story of a service project, where customers would see \
                                   the comment. Write it in your browser, where you can choose \
@@ -54,14 +57,14 @@ impl Writer<'_> {
                 }
             }
             let text = post_text(&new.text, &new.people, None).map_err(PortError::Refused)?;
-            let mut body = json!({"body": text.body, "properties": [mark(new.mark)]});
+            let mut body = json!({"body": text.body, "properties": [mark(MARK, new.mark)]});
             if let Some(audience) = &new.audience {
                 body["visibility"] = visibility(audience);
             }
             Ok(Ok(body))
         };
-        self.send_post(prepared, (Method::POST, &path, &[])).await?;
-        Ok(Posted::AsSaid)
+        let made = self.send_post(prepared, (Method::POST, &path, &[])).await?;
+        Ok(posted(made.as_ref(), new.audience.as_ref(), None))
     }
 
     /// Changes the comment, if it is still as the user opened it.
@@ -85,16 +88,13 @@ impl Writer<'_> {
             // Jira may refuse a change of `visibility`, so it isn't sent. Whether
             // it stays then is only known from the answer.
             Ok(Ok(
-                json!({"body": text.body, "properties": [mark(edit.mark)]}),
+                json!({"body": text.body, "properties": [mark(EDIT_MARK, edit.mark)]}),
             ))
         };
         let request = (Method::PUT, path.as_str(), [].as_slice());
         let changed = self.send_post(prepared, request).await?;
-        Ok(match changed.as_ref().map(audience) {
-            Some(Ok(readers)) if readers == edit.audience => Posted::AsSaid,
-            Some(Ok(readers)) => Posted::OtherReaders(readers),
-            Some(Err(_)) | None => Posted::UnknownReaders,
-        })
+        let (told, id) = (edit.audience.as_ref(), Some(&edit.comment));
+        Ok(posted(changed.as_ref(), told, id))
     }
 
     /// Sends it once, unless the preparation says that something is different now.
@@ -119,8 +119,35 @@ impl Writer<'_> {
 }
 
 /// Our mark as a property of a comment or of logged time.
-pub(super) fn mark(mark: Uuid) -> Value {
-    json!({"key": MARK, "value": {"id": mark}})
+pub(super) fn mark(key: &str, mark: Uuid) -> Value {
+    json!({"key": key, "value": {"id": mark}})
+}
+
+/// Compares who sees the comment with what the user was told. `id` is its ID, if
+/// that is known anyway.
+pub(super) fn posted(
+    comment: Option<&Value>,
+    told: Option<&Audience>,
+    id: Option<&String>,
+) -> Posted {
+    let named = comment.and_then(|comment| text(&comment["id"]));
+    // Without an ID, this isn't a comment, and says nothing about who sees it.
+    let now = comment.filter(|_| named.is_some()).map(audience);
+    let comment = id.cloned().or(named);
+    match now {
+        Some(Ok(now)) => {
+            let is_same = match (&now, told) {
+                (Some(now), Some(told)) => now.is_same(told),
+                (now, told) => now.is_none() && told.is_none(),
+            };
+            if is_same {
+                Posted::AsSaid
+            } else {
+                Posted::OtherReaders { now, comment }
+            }
+        }
+        Some(Err(_)) | None => Posted::UnknownReaders { comment },
+    }
 }
 
 /// `None` if it was deleted, or if the user may not see it any more.

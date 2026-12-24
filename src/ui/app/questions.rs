@@ -157,6 +157,14 @@ impl Question {
         }
     }
 
+    /// The notice that a no answers too: the user has read it.
+    pub fn notice(&self) -> Option<Uuid> {
+        match &self.yes {
+            Answer::Post(PostYes::Look(notice)) => Some(notice.id),
+            _ => None,
+        }
+    }
+
     /// As if it was never shown.
     pub fn again(self) -> Self {
         Self {

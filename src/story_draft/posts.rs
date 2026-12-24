@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::editing::EditorFiles;
 use super::record::write_through;
-use crate::domain::{Audience, JiraAccount, PostInput, PostKind, StoryKey};
+use crate::domain::{Audience, JiraAccount, PostInput, PostKind, PostNotice, StoryKey};
 use crate::paths::{Paths, create_private_dir};
 use crate::ports::OpenedComment;
 
@@ -62,6 +62,8 @@ pub enum PostState {
     Missing,
     /// Why Jira didn't take it.
     Refused(String),
+    /// Jira has it, and this is all that is left: the user has to read it.
+    Arrived(PostNotice),
 }
 
 impl PostDraft {
@@ -69,6 +71,13 @@ impl PostDraft {
     /// else is sent.
     pub fn is_unclear(&self) -> bool {
         self.tries.iter().any(|one| !one.is_missing)
+    }
+
+    pub fn notice(&self) -> Option<&PostNotice> {
+        match &self.state {
+            PostState::Arrived(notice) => Some(notice),
+            _ => None,
+        }
     }
 
     pub fn may_be_there(&self) -> bool {
@@ -86,6 +95,8 @@ pub struct PostTry {
     pub last: Timestamp,
     /// When the logged work began.
     pub started: Option<Timestamp>,
+    /// Who was to see it, as the user was told.
+    pub audience: Option<Audience>,
     /// Whether Jira didn't show it although it should have been there.
     pub is_missing: bool,
 }

@@ -8,6 +8,7 @@ mod check;
 mod desk;
 mod found;
 mod keep;
+mod notice;
 mod send;
 mod settle;
 
@@ -85,6 +86,7 @@ impl Engine {
                 self.drop_post(&account, id, &seen, (confirmed, &texts))
                     .await
             }
+            PostRequest::Shown { id } => self.was_read(&account, id).await,
         };
         result.unwrap_or_else(PostAnswer::Failed)
     }
@@ -120,6 +122,10 @@ impl Engine {
         if self.lock().posts.is_sending(id) {
             return Err(IS_SENT.into());
         }
+        let left = self.lock().posts.draft(id, account).ok_or(GONE)?;
+        if let Some(notice) = left.notice() {
+            return Ok(PostAnswer::Careful(Box::new(notice.clone())));
+        }
         let mut notes = Vec::new();
         match self.look_at_post(account, id).await {
             Some(found) if found.is_all => return Ok(found.into_answer()),
@@ -131,7 +137,7 @@ impl Engine {
         match &draft.state {
             PostState::Refused(why) => notes.push(why.clone()),
             PostState::Missing => notes.push(MISSING.into()),
-            PostState::Writing | PostState::Sent => {}
+            PostState::Writing | PostState::Sent | PostState::Arrived(_) => {}
         }
         let form = match self.reread_post(account, &draft).await {
             Ok(open) => self.with_news(account, id, open),
@@ -139,6 +145,7 @@ impl Engine {
                 notes.push(format!("cruisectl couldn't ask Jira about it: {why}"));
                 PostForm {
                     audience: draft.audience.clone(),
+                    knows_readers: draft.knows_readers,
                     ..PostForm::default()
                 }
             }

@@ -357,7 +357,7 @@ impl Jira for Login {
         sent.await?
     }
 
-    async fn find_post(&self, lost: &LostPost) -> Result<bool, PortError> {
+    async fn find_post(&self, lost: &LostPost) -> Result<Option<Posted>, PortError> {
         self.read(async |jira| jira.find_post(lost).await).await
     }
 }
@@ -421,7 +421,7 @@ impl Jira for Account {
         self.login_now().post(post).await
     }
 
-    async fn find_post(&self, lost: &LostPost) -> Result<bool, PortError> {
+    async fn find_post(&self, lost: &LostPost) -> Result<Option<Posted>, PortError> {
         self.login_now().find_post(lost).await
     }
 

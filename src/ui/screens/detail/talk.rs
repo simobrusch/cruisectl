@@ -7,7 +7,7 @@ use super::doc::Doc;
 use super::subject::Subject;
 use super::{Detail, Tab};
 use crate::domain::{PostKind, PostStage, RichComment, Snapshot, UnsentPost};
-use crate::ui::app::unsent_stage;
+use crate::ui::app::{unsent_heading, unsent_stage};
 
 impl Detail {
     /// The part of the text with the cursor.
@@ -59,7 +59,7 @@ pub fn draw(doc: &mut Doc, subject: &Subject) {
     }
     doc.gap();
     doc.part("unsent");
-    doc.heading("Not sent yet", &count.to_string());
+    doc.heading(unsent_heading(unsent_of(subject)), &count.to_string());
     for post in unsent_of(subject) {
         doc.part(part_of_unsent(post));
         let what = match post.kind {

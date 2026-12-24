@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use self::area::Area;
 use super::prompt::input::Input;
-use crate::domain::{Person, PostInput, PostKind, PostPage};
+use crate::domain::{Audience, Person, PostInput, PostKind, PostPage};
 
 /// The rows of time, before those of the text.
 const SPENT: usize = 0;
@@ -101,6 +101,12 @@ impl PostSheet {
 
     pub fn page(&self) -> &PostPage {
         &self.page
+    }
+
+    /// Jira has just said who will see it.
+    pub fn now_seen_by(&mut self, audience: Option<Audience>) {
+        self.page.form.audience = audience;
+        self.page.form.knows_readers = true;
     }
 
     fn is_time(&self) -> bool {

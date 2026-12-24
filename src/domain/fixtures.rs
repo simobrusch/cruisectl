@@ -54,6 +54,7 @@ pub fn snapshot() -> Snapshot {
         stories: Vec::new(),
         unsaved: Vec::new(),
         edits: Vec::new(),
+        is_bare: false,
         posts: Vec::new(),
         elsewhere: 0,
         denied: Vec::new(),

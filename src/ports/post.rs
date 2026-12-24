@@ -92,16 +92,24 @@ pub struct LostPost {
     pub since: Timestamp,
     /// For logged time.
     pub started: Option<Timestamp>,
+    /// Who was to see it.
+    pub audience: Option<Audience>,
 }
 
 /// Something that the service has now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Posted {
     AsSaid,
-    /// Others see it than before.
-    OtherReaders(Option<Audience>),
-    /// The answer doesn't say who sees it.
-    UnknownReaders,
+    /// Others see it than the user was told.
+    OtherReaders {
+        now: Option<Audience>,
+        /// Its ID, if it is known.
+        comment: Option<String>,
+    },
+    /// Nobody knows who sees it.
+    UnknownReaders {
+        comment: Option<String>,
+    },
 }
 
 /// Why something wasn't sent, or perhaps wasn't.

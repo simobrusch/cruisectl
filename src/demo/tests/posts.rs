@@ -38,6 +38,7 @@ fn lost(new: &NewComment) -> LostPost {
         mark: new.mark,
         since: now(),
         started: None,
+        audience: new.audience.clone(),
     }
 }
 
@@ -126,7 +127,7 @@ async fn only_own_comments_change_and_one_changed_meanwhile() {
 async fn one_answer_gets_lost_and_the_comment_is_found() {
     let ports = ports(now());
     let new = comment("PAY-148", "Done");
-    assert_eq!(ports.jira.find_post(&lost(&new)).await, Ok(false));
+    assert_eq!(ports.jira.find_post(&lost(&new)).await, Ok(None));
 
     let sent = ports.jira.post(&NewPost::Comment(new.clone())).await;
 
@@ -134,7 +135,8 @@ async fn one_answer_gets_lost_and_the_comment_is_found() {
         sent,
         Err(NotPosted::Error(PortError::NoAnswer(_)))
     ));
-    assert_eq!(ports.jira.find_post(&lost(&new)).await, Ok(true));
+    let found = ports.jira.find_post(&lost(&new)).await;
+    assert_eq!(found, Ok(Some(Posted::AsSaid)));
     let again = NewPost::Comment(comment("PAY-148", "Once more"));
     assert_eq!(ports.jira.post(&again).await, Ok(Posted::AsSaid));
 }

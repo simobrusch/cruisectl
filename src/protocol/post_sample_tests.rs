@@ -4,8 +4,8 @@ use uuid::Uuid;
 
 use crate::domain::samples::{account, alex, at, audience, key};
 use crate::domain::{
-    FoundText, KnownText, PostAnswer, PostForm, PostInput, PostKind, PostPage, PostRequest,
-    PostStage, TypedPost, Typing, UnsentPost, WorkDay,
+    FoundText, KnownText, PostAnswer, PostForm, PostInput, PostKind, PostNotice, PostPage,
+    PostRequest, PostStage, TypedPost, Typing, UnsentPost, WorkDay,
 };
 use crate::protocol::{ToEngine, ToUi};
 
@@ -18,7 +18,8 @@ const _: fn(PostRequest, PostAnswer, PostStage, PostKind) = |request, answer, st
         | PostRequest::Open { .. }
         | PostRequest::Keep(_)
         | PostRequest::Send { .. }
-        | PostRequest::Drop { .. } => {}
+        | PostRequest::Drop { .. }
+        | PostRequest::Shown { .. } => {}
     }
     match answer {
         PostAnswer::Page(_)
@@ -36,7 +37,8 @@ const _: fn(PostRequest, PostAnswer, PostStage, PostKind) = |request, answer, st
         | PostStage::Unclear
         | PostStage::Unknown(_)
         | PostStage::Missing
-        | PostStage::Refused(_) => {}
+        | PostStage::Refused(_)
+        | PostStage::Arrived => {}
     }
     match kind {
         PostKind::Comment | PostKind::Reply(_) | PostKind::Edit(_) | PostKind::Time => {}
@@ -84,6 +86,7 @@ pub fn unsent() -> Vec<UnsentPost> {
         PostStage::Unknown("Busy.".into()),
         PostStage::Missing,
         PostStage::Refused("No.".into()),
+        PostStage::Arrived,
     ];
     let post = |stage| UnsentPost {
         id: ID,
@@ -115,6 +118,7 @@ pub fn to_engine() -> Vec<ToEngine> {
                 version: 7,
             }],
         },
+        PostRequest::Shown { id: ID },
     ];
     let all = starts.into_iter().chain(others);
     all.map(|request| ToEngine::Post {
@@ -135,6 +139,7 @@ pub fn to_ui() -> Vec<ToUi> {
         may_be_there: true,
         form: PostForm {
             audience: Some(audience()),
+            knows_readers: true,
             people: vec![alex()],
             answered: None,
             day: Some(WorkDay {
@@ -160,6 +165,7 @@ pub fn to_ui() -> Vec<ToUi> {
             id: ID,
             question: "Send it?".into(),
             agree: Uuid::from_u128(5),
+            audience: Some(audience()),
         },
         PostAnswer::NotSent {
             id: ID,
@@ -170,7 +176,12 @@ pub fn to_ui() -> Vec<ToUi> {
             yes: Box::new(PostRequest::Open { id: ID }),
         },
         PostAnswer::Done("Sent.".into()),
-        PostAnswer::Careful("Look at it.".into()),
+        PostAnswer::Careful(Box::new(PostNotice {
+            id: ID,
+            key: key(),
+            comment: Some("10001".into()),
+            text: "Look at it.".into(),
+        })),
         PostAnswer::Failed("No.".into()),
     ];
     answers.map(|answer| ToUi::Post { ask: 1, answer }).into()

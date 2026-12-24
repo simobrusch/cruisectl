@@ -251,9 +251,9 @@ async fn an_answer_names_its_author_and_keeps_the_limits() {
 
     assert!(!agree.is_nil());
     let lines = [
-        "Send this answer to Priya on PAY-139?",
-        "Who sees it: only the role Developers.",
-        "Gets a message: Priya.",
+        "Send this answer to “Priya” on PAY-139?",
+        "Who sees it: only the role “Developers”.",
+        "Gets a message: “Priya”.",
         "It can't be undone here.",
     ];
     assert_eq!(question, lines.join("\n"));

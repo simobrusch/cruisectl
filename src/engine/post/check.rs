@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::desk::{Asked, DAY_AND_TIME};
 use crate::clean::{clean, clean_lines};
 use crate::domain::{
-    PostForm, PostInput, PostKind, StoryKey, quoted, readers, work_minutes, work_time,
+    PostForm, PostInput, PostKind, StoryKey, named, quoted, readers, work_minutes, work_time,
 };
 use crate::engine::text::Label;
 use crate::jira::{PostText, post_text};
@@ -160,7 +160,7 @@ pub(super) fn question(draft: &PostDraft, form: &PostForm, ready: &Ready, why: &
             answers: Some(_), ..
         }) => match &form.answered {
             Some(other) => {
-                let name = clean(&other.author.name);
+                let name = named(&clean(&other.author.name));
                 format!("Send this answer to {name} on {key}?")
             }
             None => format!("Send this answer on {key}?"),
@@ -204,9 +204,9 @@ pub(super) fn question(draft: &PostDraft, form: &PostForm, ready: &Ready, why: &
     lines.join("\n")
 }
 
-/// Others chose them, so each stays in its line.
+/// Others chose them, so nothing in them can pass for a word of ours.
 fn names(names: &[String]) -> String {
-    let names: Vec<_> = names.iter().map(|name| clean(name)).collect();
+    let names: Vec<_> = names.iter().map(|name| named(&clean(name))).collect();
     names.join(", ")
 }
 

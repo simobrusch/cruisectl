@@ -104,6 +104,7 @@ impl PostEntry {
             },
             PostState::Missing => PostStage::Missing,
             PostState::Refused(why) => PostStage::Refused(why.clone()),
+            PostState::Arrived(_) => PostStage::Arrived,
         }
     }
 }
@@ -161,7 +162,8 @@ impl Posts {
             let draft = &entry.draft;
             let is_here = draft.key == *key && draft.kind == *kind && draft.account == *account;
             // One that is on its way doesn't keep anybody from writing another one.
-            let is_open = !entry.is_sending && draft.state != PostState::Sent;
+            let is_past = draft.state == PostState::Sent || draft.notice().is_some();
+            let is_open = !entry.is_sending && !is_past;
             is_here && is_open && entry.is_kept
         };
         self.open.iter().find(is_it).map(|entry| entry.draft.id)

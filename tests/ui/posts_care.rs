@@ -58,6 +58,7 @@ fn a_question_is_answered_before_anything_is_sent() {
         id: ID,
         question: question.into(),
         agree: AGREE,
+        audience: None,
     };
     let mut ui = form();
     ui.keys("New");
@@ -104,7 +105,7 @@ fn throwing_a_text_away_asks_first() {
     ui.keys("No");
     assert_eq!(ui.ctrl('x'), []);
     assert!(ui.shows("Throw this text away?"));
-    let (_, request) = asked(&ui.keys("y"));
+    let (_, request) = dropped(&ui.keys("y"));
     assert!(matches!(request, PostRequest::Drop { id: ID, .. }));
     assert!(!ui.shows("Who sees it"));
 }

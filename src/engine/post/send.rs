@@ -6,8 +6,9 @@ use uuid::Uuid;
 
 use super::check::{Ready, Why, question, ready};
 use super::desk::Asked;
-use super::{Account, Engine, GONE, STILL_UNCLEAR};
-use crate::domain::{PostAnswer, PostForm, PostKind, TypedPost, readers};
+use super::notice::{end_of, notice};
+use super::{Account, Engine, GONE, STILL_UNCLEAR, check};
+use crate::domain::{PostAnswer, PostForm, PostKind, TypedPost};
 use crate::engine::failure::Failure;
 use crate::engine::text::{ACCOUNT_CHANGED, OFFLINE, STOPPING, not_logged, one_line};
 use crate::ports::{NewPost, NotPosted, OpenedComment, PortError, Posted};
@@ -71,7 +72,9 @@ impl Engine {
             };
             let ready = ready(&agreed, &form)?;
             if question(&agreed, &form, &ready, &asked.why) == asked.question {
-                return Ok(self.send_ready(account, &agreed, &form, ready).await);
+                // The draft keeps the version that the user opened: the yes
+                // counts for this one send.
+                return Ok(self.send_ready(account, &draft, &form, ready).await);
             }
         }
         let ready = ready(&draft, &form)?;
@@ -148,6 +151,7 @@ impl Engine {
             id,
             question,
             agree,
+            audience: draft.audience.clone(),
         }
     }
 
@@ -177,9 +181,7 @@ impl Engine {
         };
         let result = self.send_noted_post(account, log, &ready.post).await;
         let end = match &result {
-            Ok(Posted::AsSaid) => "ok".into(),
-            Ok(Posted::OtherReaders(_)) => "ok, but others see it now".into(),
-            Ok(Posted::UnknownReaders) => "ok, but it's unclear who sees it".into(),
+            Ok(posted) => end_of(posted).into(),
             Err(NotPosted::Audience(_) | NotPosted::Changed(_)) => ASKED.into(),
             Err(NotPosted::Error(PortError::NoAnswer(_) | PortError::Other(_))) => {
                 "Jira's answer got lost".into()
@@ -230,8 +232,17 @@ impl Engine {
         let id = draft.id;
         let error = match result {
             Ok(posted) => {
+                let done = &ready.label.done;
+                let told = draft.audience.as_ref();
+                let notice = notice(done, draft, (draft.mark, told), &posted);
+                if let Some(notice) = &notice {
+                    self.keep_post_notice(draft, notice).await;
+                }
                 self.finish_post(id).await;
-                return posted_answer(&ready.label.done, draft, &posted);
+                return notice.map_or_else(
+                    || PostAnswer::Done(done.clone()),
+                    |notice| PostAnswer::Careful(Box::new(notice)),
+                );
             }
             Err(NotPosted::Error(PortError::NoAnswer(_) | PortError::Other(_))) => {
                 self.seek_post(id, account.clone());
@@ -265,7 +276,10 @@ impl Engine {
                     has_other_readers: true,
                     ..Why::default()
                 };
-                self.ask_about(account, &now, form, ready, why)
+                match check::ready(&now, form) {
+                    Ok(ready) => self.ask_about(account, &now, form, &ready, why),
+                    Err(why) => PostAnswer::NotSent { id, why },
+                }
             }
         }
     }
@@ -309,6 +323,7 @@ fn with_try(draft: &PostDraft, started: Option<Timestamp>) -> PostDraft {
         first: same.first().map_or(now, |one| one.first),
         last: now,
         started,
+        audience: draft.audience.clone(),
         is_missing: false,
     };
     PostDraft {
@@ -316,22 +331,6 @@ fn with_try(draft: &PostDraft, started: Option<Timestamp>) -> PostDraft {
         tries: others.into_iter().chain([this]).collect(),
         ..draft.clone()
     }
-}
-
-/// Jira has it. Who sees it matters more than that it worked.
-fn posted_answer(done: &str, draft: &PostDraft, posted: &Posted) -> PostAnswer {
-    let before = readers(draft.audience.as_ref());
-    let why = match posted {
-        Posted::AsSaid => return PostAnswer::Done(done.into()),
-        Posted::OtherReaders(now) => format!(
-            "But who sees it is different now. Before: {before}. Now: {}.",
-            readers(now.as_ref())
-        ),
-        Posted::UnknownReaders => {
-            format!("But Jira doesn't say who sees it now. Before: {before}.")
-        }
-    };
-    PostAnswer::Careful(format!("{done} {why} Look at it in your browser."))
 }
 
 impl crate::engine::state::State {

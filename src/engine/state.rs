@@ -251,6 +251,7 @@ impl State {
             log: self.shown_log(),
             synced_at: self.synced_at,
             problems: self.trouble.lines(self.offline),
+            is_bare: false,
             pauses: self.trouble.pauses(),
         }
     }

@@ -202,7 +202,7 @@ impl Jira for JiraCloud {
         self.writer(Limit::start()).post(post).await
     }
 
-    async fn find_post(&self, lost: &LostPost) -> Result<bool, PortError> {
+    async fn find_post(&self, lost: &LostPost) -> Result<Option<Posted>, PortError> {
         post::find(&self.client, &self.me.id, lost).await
     }
 }

@@ -5,7 +5,9 @@ use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
 
 use super::client::Client;
-use super::comment::{GONE, audience, digits, must_be_open, must_be_own, one, project};
+use super::comment::{
+    EDIT_MARK, GONE, audience, digits, must_be_open, must_be_own, one, posted, project,
+};
 use super::create::MARK;
 use super::details::path;
 use super::memory::Memory;
@@ -14,7 +16,7 @@ use super::thread::rich_comment;
 use super::wire::{list, number, text, unexpected};
 use super::worklog::{TIME_IS_OFF, Tracking, tracking};
 use crate::domain::{Person, PostForm, PostKind, StoryKey};
-use crate::ports::{LostPost, OpenPost, PortError};
+use crate::ports::{LostPost, OpenPost, PortError, Posted};
 
 const PERMISSIONS: &str = "/rest/api/3/mypermissions";
 const PEOPLE: &str = "/rest/api/3/user/assignable/search";
@@ -72,6 +74,7 @@ pub(super) async fn open(
     let is_gone = is_answer && other.is_none();
     let form = PostForm {
         audience: audience(other.as_ref().unwrap_or(&Value::Null))?,
+        knows_readers: true,
         people,
         answered: other
             .filter(|_| is_answer)
@@ -130,25 +133,50 @@ async fn people(client: &Client, project: &str) -> Result<Vec<Person>, PortError
 }
 
 /// Looks for our mark. Only what is ours is looked at.
-pub(super) async fn find(client: &Client, me: &str, lost: &LostPost) -> Result<bool, PortError> {
+pub(super) async fn find(
+    client: &Client,
+    me: &str,
+    lost: &LostPost,
+) -> Result<Option<Posted>, PortError> {
     match (&lost.kind, lost.started) {
-        (PostKind::Edit(id), _) => {
-            has_mark(
-                client,
-                &format!("/rest/api/3/comment/{}", digits(id)?),
-                lost,
-            )
-            .await
-        }
+        (PostKind::Edit(id), _) => find_edit(client, id, lost).await,
         (PostKind::Time, started) => {
-            find_work(client, me, lost, started.unwrap_or(lost.since)).await
+            let started = started.unwrap_or(lost.since);
+            let is_there = find_work(client, me, lost, started).await?;
+            Ok(is_there.then_some(Posted::AsSaid))
         }
         (PostKind::Comment | PostKind::Reply(_), _) => find_comment(client, me, lost).await,
     }
 }
 
+async fn find_edit(
+    client: &Client,
+    id: &str,
+    lost: &LostPost,
+) -> Result<Option<Posted>, PortError> {
+    let path = format!("/rest/api/3/comment/{}", digits(id)?);
+    if !has_mark(client, &path, EDIT_MARK, lost).await? {
+        return Ok(None);
+    }
+    // Jira has it for sure. Without this answer, only who sees it is unknown.
+    let now = one(client, &lost.key, id).await.unwrap_or_else(|why| {
+        tracing::warn!("could not read who sees a comment: {why}");
+        None
+    });
+    let id = id.to_string();
+    Ok(Some(posted(
+        now.as_ref(),
+        lost.audience.as_ref(),
+        Some(&id),
+    )))
+}
+
 /// From the newest one on, until they are older than ours can be.
-async fn find_comment(client: &Client, me: &str, lost: &LostPost) -> Result<bool, PortError> {
+async fn find_comment(
+    client: &Client,
+    me: &str,
+    lost: &LostPost,
+) -> Result<Option<Posted>, PortError> {
     let path = format!("{}/comment", path(&lost.key)?);
     let oldest = lost
         .since
@@ -171,14 +199,14 @@ async fn find_comment(client: &Client, me: &str, lost: &LostPost) -> Result<bool
         // Each of them can need a request of its own.
         for comment in comments.iter().filter(is_mine).filter(|x| !is_older(x)) {
             if is_ours(client, "/rest/api/3/comment", comment, lost).await? {
-                return Ok(true);
+                return Ok(Some(posted(Some(comment), lost.audience.as_ref(), None)));
             }
         }
         start += comments.len();
         let is_old = comments.last().is_some_and(is_older);
         let is_all = number(&page["total"]).is_some_and(|total| start as u64 >= total);
         if comments.is_empty() || is_old || is_all {
-            return Ok(false);
+            return Ok(None);
         }
     }
     Err(unexpected())
@@ -234,11 +262,16 @@ async fn is_ours(
         return Ok(properties.iter().any(is_it));
     }
     let id = text(&entry["id"]).ok_or_else(unexpected)?;
-    has_mark(client, &format!("{path}/{}", digits(&id)?), lost).await
+    has_mark(client, &format!("{path}/{}", digits(&id)?), MARK, lost).await
 }
 
-async fn has_mark(client: &Client, path: &str, lost: &LostPost) -> Result<bool, PortError> {
-    let path = format!("{path}/properties/{MARK}");
+async fn has_mark(
+    client: &Client,
+    path: &str,
+    key: &str,
+    lost: &LostPost,
+) -> Result<bool, PortError> {
+    let path = format!("{path}/properties/{key}");
     match client.read::<Value>(&path, &[]).await {
         Ok(found) => Ok(found["value"]["id"] == lost.mark.to_string().as_str()),
         Err(failure) if failure.status == Some(404) => Ok(false),

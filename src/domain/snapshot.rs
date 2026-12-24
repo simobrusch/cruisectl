@@ -125,6 +125,9 @@ pub struct Snapshot {
     /// When Jira last answered.
     pub synced_at: Option<Timestamp>,
     pub problems: Vec<String>,
+    /// Whether most of it was left out, because there was too much. Then an empty
+    /// list says nothing.
+    pub is_bare: bool,
     pub pauses: Vec<Pause>,
 }
 

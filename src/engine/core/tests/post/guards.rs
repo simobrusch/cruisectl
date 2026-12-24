@@ -110,7 +110,7 @@ async fn a_yes_counts_only_for_the_readers_it_was_about() {
     let window = w.start(TALK, PostKind::Reply("23".into())).await;
     let mut window = window.typed("Thanks!");
     let (first, agree) = w.question(&mut window).await;
-    assert!(first.contains("only the role Developers"), "{first}");
+    assert!(first.contains("only the role “Developers”"), "{first}");
     // Another window hears that the limits are gone.
     w.t.fake.on_open_post(|open| open.form.audience = None);
     w.open(window.page.id).await;

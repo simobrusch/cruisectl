@@ -42,6 +42,17 @@ pub fn page_of(key: &StoryKey, site: &str) -> Option<String> {
     address(&page, site).filter(|_| key.0.chars().all(is_plain))
 }
 
+/// The same with one of its comments in view, if its ID is known.
+pub fn page_of_comment(key: &StoryKey, comment: Option<&str>, site: &str) -> Option<String> {
+    let page = page_of(key, site)?;
+    let is_number = |id: &&str| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit());
+    let id = comment.filter(is_number);
+    Some(id.map_or_else(
+        || page.clone(),
+        |id| format!("{page}?focusedCommentId={id}"),
+    ))
+}
+
 /// The program that opens addresses.
 #[derive(Clone, Debug)]
 pub struct Browser {
@@ -100,6 +111,20 @@ fn run(program: &Path, address: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_comment_has_an_address_of_its_own() {
+        let key = StoryKey("PAY-1".into());
+        let page = |comment| page_of_comment(&key, comment, "shop.example");
+        let story = "https://shop.example/browse/PAY-1";
+        assert_eq!(
+            page(Some("10001")),
+            Some(format!("{story}?focusedCommentId=10001"))
+        );
+        for odd in [None, Some(""), Some("1&x=2")] {
+            assert_eq!(page(odd).as_deref(), Some(story));
+        }
+    }
 
     #[test]
     fn an_opener_that_fails_or_is_missing_is_an_error() {

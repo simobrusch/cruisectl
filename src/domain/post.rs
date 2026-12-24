@@ -1,12 +1,14 @@
 //! Comments and logged time that the user writes, and what the UI and the engine
 //! say about them.
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::quote::named;
 use super::{FoundText, KnownText, Person, RichComment, StoryKey, Typing, unsaved::first_lines};
 
 /// Who sees a comment, if not everybody who sees the story.
@@ -24,6 +26,17 @@ pub enum AudienceKind {
     Group,
 }
 
+impl Audience {
+    /// A group can get another name, and a service can leave the ID out.
+    pub fn is_same(&self, other: &Self) -> bool {
+        let is_named = match (&self.id, &other.id) {
+            (Some(one), Some(other)) => one == other,
+            _ => self.name == other.name,
+        };
+        self.kind == other.kind && is_named
+    }
+}
+
 impl fmt::Display for Audience {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let kind = match self.kind {
@@ -34,11 +47,16 @@ impl fmt::Display for Audience {
     }
 }
 
-/// Such as `everybody who sees the story`.
+/// For a sentence of ours, such as `everybody who sees the story`. Others chose the
+/// names of roles and groups.
 pub fn readers(audience: Option<&Audience>) -> String {
     audience.map_or_else(
         || "everybody who sees the story".into(),
-        ToString::to_string,
+        |audience| {
+            let name = named(&audience.name);
+            let audience = audience.clone();
+            Audience { name, ..audience }.to_string()
+        },
     )
 }
 
@@ -91,10 +109,19 @@ impl PostInput {
         self.text.trim().is_empty() && self.spent.trim().is_empty()
     }
 
-    /// Whether Jira would get the same.
+    /// Whether Jira would get the same, and the same people a message.
     pub fn says_the_same(&self, other: &Self) -> bool {
         let words = |x: &Self| (x.text.trim().to_string(), x.spent.trim().to_string());
-        words(self) == words(other) && self.started.trim() == other.started.trim()
+        words(self) == words(other)
+            && self.started.trim() == other.started.trim()
+            && self.named() == other.named()
+    }
+
+    /// The IDs of those whose names are still in the text.
+    fn named(&self) -> BTreeSet<&str> {
+        let is_named = |person: &&Person| self.text.contains(&person.name);
+        let named = self.people.iter().filter(is_named);
+        named.map(|person| person.id.as_str()).collect()
     }
 
     pub fn start(&self) -> String {
@@ -114,6 +141,8 @@ pub struct WorkDay {
 pub struct PostForm {
     /// Who will see it, `None` for everybody who sees the story.
     pub audience: Option<Audience>,
+    /// Without this, nobody knows who will see it, and `audience` says nothing.
+    pub knows_readers: bool,
     /// Who can be mentioned.
     pub people: Vec<Person>,
     /// The comment that this one answers.
@@ -122,6 +151,17 @@ pub struct PostForm {
     pub day: Option<WorkDay>,
     /// What the user should know, such as a list that couldn't be read.
     pub notes: Vec<String>,
+}
+
+impl PostForm {
+    /// Such as `everybody who sees the story`.
+    pub fn readers(&self) -> String {
+        if self.knows_readers {
+            readers(self.audience.as_ref())
+        } else {
+            "not known".into()
+        }
+    }
 }
 
 /// A comment or logged time that is open for writing.
@@ -169,6 +209,20 @@ pub enum PostStage {
     Missing,
     /// Why Jira didn't take it.
     Refused(String),
+    /// Jira has it, but the user has to check who sees it.
+    Arrived,
+}
+
+/// Jira has something, but others may see it than the user was told. The engine
+/// keeps this until a window says with [`PostRequest::Shown`] that the user has
+/// read it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PostNotice {
+    pub id: Uuid,
+    pub key: StoryKey,
+    /// The ID of the comment, if it is known.
+    pub comment: Option<String>,
+    pub text: String,
 }
 
 /// What the UI wants from the engine for comments and time.
@@ -197,6 +251,8 @@ pub enum PostRequest {
         /// Those of the user's editor that the user knows to go with it.
         texts: Vec<KnownText>,
     },
+    /// The user has read the [`PostNotice`] with this ID.
+    Shown { id: Uuid },
 }
 
 /// What a window has, with all that is needed to keep it if nobody else knows it
@@ -223,6 +279,8 @@ pub enum PostAnswer {
         id: Uuid,
         question: String,
         agree: Uuid,
+        /// Who will see it, as the question says.
+        audience: Option<Audience>,
     },
     /// Nothing was sent, and it is still open for writing.
     NotSent {
@@ -237,7 +295,7 @@ pub enum PostAnswer {
     },
     Done(String),
     /// Jira has it, but not as the user was told. They have to look at it.
-    Careful(String),
+    Careful(Box<PostNotice>),
     Failed(String),
 }
 
@@ -254,9 +312,41 @@ mod tests {
         };
         let role = of(AudienceKind::Role, "Developers");
         let group = of(AudienceKind::Group, "staff");
-        assert_eq!(readers(Some(&role)), "only the role Developers");
-        assert_eq!(readers(Some(&group)), "only the group staff");
+        assert_eq!(readers(Some(&role)), "only the role “Developers”");
+        assert_eq!(readers(Some(&group)), "only the group “staff”");
+        let sly = of(AudienceKind::Group, "a”. Now: “b");
+        assert_eq!(readers(Some(&sly)), "only the group “a\". Now: \"b”");
         assert_eq!(readers(None), "everybody who sees the story");
+    }
+
+    #[test]
+    fn another_start_or_mention_is_not_the_same() {
+        let priya = Person {
+            id: "priya-1".into(),
+            name: "Priya".into(),
+        };
+        let input = PostInput {
+            text: "@Priya look".into(),
+            started: "2026-12-24 09:30".into(),
+            ..PostInput::default()
+        };
+        let later = PostInput {
+            started: "2026-12-24 10:30".into(),
+            ..input.clone()
+        };
+        let told = PostInput {
+            people: vec![priya.clone()],
+            ..input.clone()
+        };
+        assert!(!input.says_the_same(&later));
+        assert!(!input.says_the_same(&told));
+        // Whoever isn't named gets no message.
+        let quiet = |people: Vec<Person>| PostInput {
+            text: "Look".into(),
+            people,
+            ..PostInput::default()
+        };
+        assert!(quiet(vec![priya]).says_the_same(&quiet(Vec::new())));
     }
 
     #[test]

@@ -299,6 +299,7 @@ impl App {
             self.panes.may_copy.insert(session, false);
         }
         let kept = question.kept_story();
+        self.posts.read.extend(question.notice());
         if let Some(text) = question.after_no {
             self.messages.inform(text);
         }

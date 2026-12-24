@@ -18,8 +18,8 @@ pub(crate) struct Posts {
     /// Whether the lists leave the properties out, even if they are asked for
     /// them. The documentation isn't clear about that.
     pub(crate) hides_properties: bool,
-    /// Who sees a comment after an edit, instead of the same as before.
-    pub(crate) limits_after_edit: Option<Value>,
+    /// Who sees a comment after a change, instead of those who should.
+    pub(crate) limits_instead: Option<Value>,
     /// The people of the project.
     pub(crate) people: Vec<Value>,
     next: u64,
@@ -38,7 +38,7 @@ impl Posts {
                 },
             }),
             hides_properties: false,
-            limits_after_edit: None,
+            limits_instead: None,
             people: vec![person(ME, "Alex"), person("priya-1", "Priya")],
             next: 900,
         }
@@ -129,6 +129,10 @@ impl Data {
                 "You do not have the permission to comment on this issue.",
             );
         };
+        let mut entry = entry;
+        if let Some(limits) = self.posts.limits_instead.clone() {
+            entry["visibility"] = limits;
+        }
         self.added(key, entry, |data, issue| {
             data.comments.entry(issue).or_default()
         })
@@ -140,7 +144,7 @@ impl Data {
             Err(reply) => return reply,
         };
         let may = !self.denied.contains(&"EDIT_OWN_COMMENTS");
-        let limits = self.posts.limits_after_edit.clone();
+        let limits = self.posts.limits_instead.clone();
         let Some(comment) = self.comment_at(key, id) else {
             return gone();
         };
@@ -148,7 +152,7 @@ impl Data {
             return Reply::error(400, "You do not have permission to edit this comment.");
         }
         comment["body"] = body["body"].clone();
-        comment["properties"] = body["properties"].clone();
+        set_properties(comment, &body["properties"]);
         if let Some(limits) = limits {
             comment["visibility"] = limits;
         }
@@ -230,6 +234,16 @@ impl Data {
             &json!({"startAt": 0, "maxResults": 5000, "total": all.len(), "worklogs": all}),
         )
     }
+}
+
+/// The others stay. This is a guess: the documentation doesn't say it.
+fn set_properties(entry: &mut Value, new: &Value) {
+    let list = |x: &Value| x.as_array().cloned().unwrap_or_default();
+    let new = list(new);
+    let is_old = |x: &Value| new.iter().any(|one| one["key"] == x["key"]);
+    let kept = list(&entry["properties"]).into_iter();
+    let kept = kept.filter(|x| !is_old(x));
+    entry["properties"] = kept.chain(new.clone()).collect();
 }
 
 fn property<'a>(all: impl Iterator<Item = &'a Value>, id: &str, name: &str) -> Reply {

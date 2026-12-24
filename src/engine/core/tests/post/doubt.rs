@@ -2,7 +2,7 @@
 
 use super::super::fake::failing;
 use super::*;
-use crate::domain::{Audience, AudienceKind, PostRequest};
+use crate::domain::{Audience, AudienceKind, PostNotice, PostRequest};
 use crate::ports::{PortError, Posted};
 
 fn developers() -> Audience {
@@ -10,6 +10,15 @@ fn developers() -> Audience {
         kind: AudienceKind::Role,
         id: Some("10001".into()),
         name: "Developers".into(),
+    }
+}
+
+const UNKNOWN: Posted = Posted::UnknownReaders { comment: None };
+
+fn careful(answer: PostAnswer) -> PostNotice {
+    match answer {
+        PostAnswer::Careful(notice) => *notice,
+        other => panic!("a warning, not {other:?}"),
     }
 }
 
@@ -78,22 +87,24 @@ async fn an_edit_that_others_see_now_is_said_loudly() {
     let mut window = window.typed("No, never.");
     // The demo changes the comment before the first one arrives.
     let (_, agree) = question(w.send_it(&mut window).await);
-    w.t.fake.post_as(Posted::OtherReaders(None));
+    w.t.fake.post_as(Posted::OtherReaders {
+        now: None,
+        comment: None,
+    });
 
     let answer = w.send(&mut window, Some(agree)).await;
 
-    let PostAnswer::Careful(text) = answer else {
-        panic!("{answer:?}")
-    };
+    let notice = careful(answer);
     for part in [
         "Your comment on PAY-139 is changed.",
-        "who sees it is different now",
-        "Before: only the role Developers.",
+        "who sees it is different from what you were told",
+        "You were told: only the role “Developers”.",
         "Now: everybody who sees the story.",
     ] {
-        assert!(text.contains(part), "{part} in {text}");
+        assert!(notice.text.contains(part), "{part} in {}", notice.text);
     }
-    assert_eq!(w.on_disk(), [], "Jira has it");
+    assert_eq!(notice.comment.as_deref(), Some(MINE));
+    assert_eq!(w.stages(), [PostStage::Arrived], "until it was read");
     let log = w.t.now().log.clone();
     assert_eq!(log[0].result, "ok, but others see it now");
 }
@@ -110,14 +121,136 @@ async fn nobody_checked_who_sees_an_edit_with_a_lost_answer() {
     w.t.fake.hide_new(true);
     w.send(&mut window, Some(agree)).await;
     w.t.fake.hide_new(false);
+    w.t.fake.find_as(UNKNOWN);
 
-    let answer = w.ask(PostRequest::Open { id: window.page.id }).await;
+    let text = careful(w.ask(PostRequest::Open { id: window.page.id }).await).text;
 
-    let PostAnswer::Careful(text) = answer else {
-        panic!("{answer:?}")
-    };
-    let part = "Before, it was only the role Developers.";
-    assert!(text.contains(part), "{text}");
+    for part in [
+        "PAY-139 has your change",
+        "doesn't know who sees it now",
+        "You were told: only the role “Developers”.",
+    ] {
+        assert!(text.contains(part), "{part} in {text}");
+    }
+}
+
+/// The first look finds it, long before the user opens it again.
+#[tokio::test(start_paused = true)]
+async fn nobody_checked_who_sees_an_edit_that_a_look_found() {
+    let w = writer().await;
+    w.t.fake
+        .on_open_post(|open| open.form.audience = Some(developers()));
+    let window = w.start(TALK, PostKind::Edit(MINE.into())).await;
+    let mut window = window.typed("No, never.");
+    let (_, agree) = question(w.send_it(&mut window).await);
+    w.t.fake.on_post(lost(1));
+    w.t.fake.find_as(UNKNOWN);
+    w.send(&mut window, Some(agree)).await;
+
+    wait_ms(3_000).await;
+
+    assert_eq!(w.stages(), [PostStage::Arrived]);
+    let end = w.t.now().log[0].result.clone();
+    assert_eq!(end, "ok, but it's unclear who sees it");
+    let w = w.restarted().await;
+    let id = w.t.now().posts[0].id;
+    let notice = careful(w.ask(PostRequest::Open { id }).await);
+    assert!(notice.text.contains("doesn't know who sees it now"));
+    assert_eq!(w.stages(), [PostStage::Arrived], "nobody has read it yet");
+    let next = w.start(TALK, PostKind::Edit(MINE.into())).await;
+    assert_ne!(next.page.id, id, "it isn't a draft");
+
+    assert_eq!(w.ask(PostRequest::Shown { id }).await, done(""));
+    assert_eq!((w.stages(), w.on_disk()), (vec![], vec![]));
+}
+
+/// The look has compared who sees it.
+#[tokio::test(start_paused = true)]
+async fn nothing_is_left_of_a_lost_comment_that_the_right_people_see() {
+    let w = writer().await;
+    let window = w.start(TALK, PostKind::Reply("23".into())).await;
+    let mut window = window.typed("Thanks!");
+    w.t.fake.on_post(lost(1));
+    w.send_it(&mut window).await;
+
+    wait_ms(3_000).await;
+
+    assert_eq!((w.stages(), w.on_disk()), (vec![], vec![]));
+    assert_eq!(w.t.now().log[0].result, "ok, Jira has it");
+}
+
+/// Jira has the first words, and the newer ones are still a draft.
+#[tokio::test(start_paused = true)]
+async fn a_warning_does_not_take_the_newer_words() {
+    let w = writer().await;
+    let window = w.start(TALK, PostKind::Reply("23".into())).await;
+    let mut window = window.typed("Thanks!");
+    w.t.fake.on_post(lost(1));
+    w.t.fake.find_as(UNKNOWN);
+    w.send_it(&mut window).await;
+    window.input.text = "Thanks a lot!".into();
+    w.keep(&mut window).await;
+
+    wait_ms(3_000).await;
+
+    assert_eq!(w.stages(), [PostStage::Writing, PostStage::Arrived]);
+    assert_eq!(w.texts(), ["Thanks a lot!", "Thanks!"]);
+}
+
+/// The yes was for other words.
+#[tokio::test(start_paused = true)]
+async fn a_yes_to_replace_counts_for_one_send() {
+    let w = writer().await;
+    let window = w.start(TALK, PostKind::Edit(MINE.into())).await;
+    let mut window = window.typed("No, never.");
+    let (both, agree) = question(w.send_it(&mut window).await);
+    assert!(both.contains("Yours would take its place"), "{both}");
+    let refusal = PortError::Refused("Too long.".into());
+    w.t.fake.refuse_post(refusal.into());
+    assert_eq!(why(w.send(&mut window, Some(agree)).await), "Too long.");
+
+    let w = w.restarted().await;
+    let mut open = w.open(window.page.id).await.typed("Something else.");
+    let (question, _) = question(w.send_it(&mut open).await);
+
+    for part in ["changed in Jira since", "Something else.", "take its place"] {
+        assert!(question.contains(part), "{part} in {question}");
+    }
+    assert_eq!(w.count("post"), 3);
+}
+
+/// A crash while it is sent.
+#[tokio::test(start_paused = true)]
+async fn a_restart_drops_the_yes_to_replace() {
+    let w = writer().await;
+    let window = w.start(TALK, PostKind::Edit(MINE.into())).await;
+    let mut window = window.typed("No, never.");
+    let (_, agree) = question(w.send_it(&mut window).await);
+    let before = w.on_disk()[0].opened.clone();
+    w.t.fake.on_post(lost(0));
+
+    w.send(&mut window, Some(agree)).await;
+
+    assert_eq!(w.on_disk()[0].opened, before);
+}
+
+/// The first try had the same words, but they told nobody.
+#[tokio::test(start_paused = true)]
+async fn a_mention_that_was_added_after_a_lost_try_is_not_dropped() {
+    let w = writer().await;
+    let mut window = w.start(STORY, PostKind::Comment).await;
+    let person = window.page.form.people[0].clone();
+    window.input.text = format!("@{} look", person.name);
+    w.t.fake.on_post(lost(1));
+    w.t.fake.hide_new(true);
+    w.send_it(&mut window).await;
+    window.input.people = vec![person];
+    w.keep(&mut window).await;
+    w.t.fake.hide_new(false);
+
+    w.send(&mut window, None).await;
+
+    assert_eq!(w.on_disk().len(), 1, "the mention is still the user's");
 }
 
 /// Jira had it, but the engine ended before it could say so.
@@ -158,7 +291,7 @@ async fn an_answer_to_a_deleted_comment_goes_out_after_a_restart() {
     assert!(notes.contains("was deleted in Jira"), "{notes}");
     let (question, agree) = w.question(&mut open).await;
 
-    let readers = "Who sees it: only the role Developers.";
+    let readers = "Who sees it: only the role “Developers”.";
     assert!(question.contains(readers), "{question}");
     let sent = w.send(&mut open, Some(agree)).await;
     assert_eq!(sent, done("Your answer is on PAY-139."));
@@ -177,6 +310,8 @@ async fn an_answer_whose_readers_nobody_knows_is_not_sent() {
 
     assert!(reason.contains("doesn't know who saw it"), "{reason}");
     assert_eq!(w.texts(), ["Thanks!"]);
+    let open = w.open(window.page.id).await;
+    assert_eq!(open.page.form.readers(), "not known");
     let request = PostRequest::Start {
         key: crate::domain::StoryKey("PAY-133".into()),
         kind: PostKind::Comment,

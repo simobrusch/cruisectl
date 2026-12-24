@@ -127,8 +127,8 @@ impl Jira for Demo {
         posts.post(&story, post)
     }
 
-    async fn find_post(&self, lost: &LostPost) -> Result<bool, PortError> {
-        Ok(self.posts().has(lost))
+    async fn find_post(&self, lost: &LostPost) -> Result<Option<Posted>, PortError> {
+        Ok(self.posts().has(lost).then_some(Posted::AsSaid))
     }
 
     async fn move_story(&self, change: &StatusMove) -> Result<Status, PortError> {

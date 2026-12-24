@@ -70,7 +70,7 @@ fn the_form_shows_what_is_answered_and_who_will_see_it() {
     let ui = form_with(page);
     assert!(ui.shows("Answer on PAY-142"));
     assert!(ui.shows("Lena Brandt: Does it work offline?"));
-    assert!(ui.shows("Who sees it: only the role Developers"));
+    assert!(ui.shows("Who sees it: only the role “Developers”"));
 }
 
 #[test]

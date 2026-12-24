@@ -35,6 +35,71 @@ fn the_last_words_are_saved_when_the_program_ends() {
 }
 
 #[test]
+fn the_form_never_says_everybody_if_nobody_knows() {
+    let mut page = page(PostKind::Reply("31".into()));
+    page.form.knows_readers = false;
+    let ui = form_with(page);
+    assert!(ui.shows("Who sees it: not known"), "{}", ui.text());
+    assert!(!ui.shows("everybody"), "{}", ui.text());
+}
+
+#[test]
+fn after_a_no_the_form_has_the_readers_of_the_question() {
+    let mut page = page(PostKind::Reply("31".into()));
+    page.form.audience = Some(developers());
+    let mut ui = form_with(page);
+    ui.keys("Thanks");
+    for (audience, line) in [
+        (None, "Who sees it: everybody who sees the story"),
+        (Some(developers()), "Who sees it: only the role"),
+    ] {
+        let (ask, _) = asked(&ui.ctrl('s'));
+        let question = PostAnswer::Ask {
+            id: ID,
+            question: "Send?".into(),
+            agree: AGREE,
+            audience,
+        };
+        answer(&mut ui, ask, question);
+        ui.keys("n");
+        assert!(ui.shows(line), "{}", ui.text());
+    }
+}
+
+#[test]
+fn unsent_ones_are_not_denied_if_nobody_knows() {
+    let mut data = snapshot();
+    data.is_bare = true;
+    let mut ui = Ui::showing(data);
+    ui.command(":unsent");
+    assert!(ui.bottom().contains("too much data"), "{}", ui.bottom());
+
+    let mut ui = Ui::fresh();
+    ui.command(":unsent");
+    assert!(ui.bottom().contains("not known yet"), "{}", ui.bottom());
+}
+
+#[test]
+fn a_no_keeps_the_words_that_were_not_saved() {
+    let mut ui = form();
+    ui.keys("It works.");
+    ui.ctrl('x');
+    let effects = ui.keys("y");
+    let requests: Vec<_> = effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Send(ToEngine::Post { request, .. }) => Some((**request).clone()),
+            _ => None,
+        })
+        .collect();
+    let [PostRequest::Keep(kept), PostRequest::Drop { seen, .. }] = &requests[..] else {
+        panic!("saved, then thrown away: {requests:?}")
+    };
+    assert_eq!(kept.input.text, "It works.");
+    assert!(seen.contains(&kept.typing.now), "the engine knows it");
+}
+
+#[test]
 fn a_text_from_the_editor_is_not_free_before_it_is_saved() {
     let dir = tempfile::tempdir().expect("a folder");
     let folder = |name: &str| dir.path().join(name);
@@ -107,7 +172,7 @@ fn throwing_away_what_jira_may_have_says_so() {
     let mut ui = form_with(page);
     ui.ctrl('x');
     assert!(ui.shows("Jira may have this already"), "{}", ui.text());
-    let (_, request) = asked(&ui.keys("y"));
+    let (_, request) = dropped(&ui.keys("y"));
     let PostRequest::Drop { confirmed, .. } = request else {
         panic!("{request:?}")
     };
@@ -126,28 +191,64 @@ fn one_that_nobody_can_look_for_says_why() {
     assert!(ui.bottom().contains(":unsent"), "{}", ui.bottom());
 }
 
+fn careful() -> PostAnswer {
+    PostAnswer::Careful(Box::new(PostNotice {
+        id: ID,
+        key: StoryKey("PAY-142".into()),
+        comment: Some("10001".into()),
+        text: "Others see it now.".into(),
+    }))
+}
+
+fn has_read(effects: &[Effect]) -> bool {
+    let is_it = |effect: &Effect| match effect {
+        Effect::Send(ToEngine::Post { request, .. }) => **request == PostRequest::Shown { id: ID },
+        _ => false,
+    };
+    effects.iter().any(is_it)
+}
+
 #[test]
-fn a_careful_answer_closes_the_form_and_is_an_error() {
+fn a_careful_answer_closes_the_form_and_stays_until_it_was_read() {
     let mut ui = form();
+    ui.app = ui.app.with_site(Some("shop.example".into()));
     ui.keys("It works.");
     let (ask, _) = asked(&ui.ctrl('s'));
-    let text = "Others see it now.".to_string();
-    answer(&mut ui, ask, PostAnswer::Careful(text));
-    assert!(!ui.shows("Who sees it"));
-    assert!(
-        ui.bottom().contains("Others see it now."),
-        "{}",
-        ui.bottom()
-    );
+    answer(&mut ui, ask, careful());
+    assert!(!ui.shows("Who sees it"), "the form is closed");
+    assert!(ui.shows("Others see it now."), "{}", ui.text());
     let reads = |effect: &Effect| matches!(effect, Effect::Send(ToEngine::Details { .. }));
-    assert!(tick(&mut ui, 1).iter().any(reads));
-    // Other news don't hide it.
-    receive(&mut ui, unsent(PostStage::Missing));
-    assert!(
-        ui.bottom().contains("Others see it now."),
-        "{}",
-        ui.bottom()
-    );
+    let effects = tick(&mut ui, 1);
+    assert!(effects.iter().any(reads));
+    assert!(!has_read(&effects), "nobody has said that they read it");
+
+    let page = "https://shop.example/browse/PAY-142?focusedCommentId=10001";
+    assert_eq!(ui.keys("y"), [Effect::Browse(page.into())]);
+    assert!(has_read(&tick(&mut ui, 2)));
+    assert!(!has_read(&tick(&mut ui, 3)), "once is enough");
+}
+
+#[test]
+fn a_no_has_read_it_too() {
+    let mut ui = Ui::showing(unsent(PostStage::Arrived));
+    let says = "check who sees it. See :unsent";
+    assert!(ui.bottom().contains(says), "{}", ui.bottom());
+    ui.command(":unsent");
+    assert!(ui.shows("Not sent yet, or to check"), "{}", ui.text());
+    assert!(ui.shows("Comment on PAY-142 (check who sees it)"));
+    let (ask, request) = asked(&ui.keys("1"));
+    assert_eq!(request, PostRequest::Open { id: ID });
+    answer(&mut ui, ask, careful());
+    assert!(ui.shows("Others see it now."), "{}", ui.text());
+    ui.app.on_disconnect();
+    ui.app.on_message(same_version());
+    assert!(!has_read(&tick(&mut ui, 1)), "the engine keeps it");
+
+    ui.command(":unsent");
+    let (ask, _) = asked(&ui.keys("1"));
+    answer(&mut ui, ask, careful());
+    assert_eq!(ui.keys("n"), []);
+    assert!(has_read(&tick(&mut ui, 2)));
 }
 
 #[test]
@@ -199,7 +300,7 @@ fn a_loss_is_named_before_a_text_goes() {
     let mut ui = form();
     ui.keys("It works.");
     ui.ctrl('x');
-    let (ask, _) = asked(&ui.keys("y"));
+    let (ask, _) = dropped(&ui.keys("y"));
     let request = PostRequest::Drop {
         id: ID,
         seen: vec![VERSION],

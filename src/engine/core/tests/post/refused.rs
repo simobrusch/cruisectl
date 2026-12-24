@@ -121,8 +121,11 @@ async fn other_limits_are_asked_about_again() {
     let (_, agree) = w.question(&mut window).await;
     w.t.fake.refuse_post(limits);
 
-    let (question, agree) = question(w.send(&mut window, Some(agree)).await);
+    let answer = w.send(&mut window, Some(agree)).await;
 
+    let now = matches!(answer, PostAnswer::Ask { audience: None, .. });
+    assert!(now, "the form gets them too: {answer:?}");
+    let (question, agree) = question(answer);
     assert!(question.contains("Who sees it is different now."));
     assert!(question.contains("Who sees it: everybody who sees the story."));
     assert_eq!(w.stages(), [PostStage::Writing]);

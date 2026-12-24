@@ -76,6 +76,7 @@ pub fn page(kind: PostKind) -> PostPage {
         version: VERSION,
         form: PostForm {
             people: people.into(),
+            knows_readers: true,
             ..PostForm::default()
         },
         input: PostInput::default(),
@@ -98,6 +99,18 @@ pub fn asked(effects: &[Effect]) -> (u64, PostRequest) {
     let first = posts.next().expect("a question about a comment");
     assert!(posts.next().is_none(), "one question");
     first
+}
+
+/// The request to throw a comment away. What wasn't saved yet is saved before.
+pub fn dropped(effects: &[Effect]) -> (u64, PostRequest) {
+    let is_drop = |effect: &&Effect| match effect {
+        Effect::Send(ToEngine::Post { request, .. }) => {
+            matches!(**request, PostRequest::Drop { .. })
+        }
+        _ => false,
+    };
+    let last = effects.last().filter(is_drop).expect("it is thrown away");
+    asked(std::slice::from_ref(last))
 }
 
 /// What was sent, or saved.

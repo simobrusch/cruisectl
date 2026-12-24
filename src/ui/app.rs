@@ -48,7 +48,7 @@ mod way;
 pub(super) use choices::list::List;
 pub(super) use hints::{Hint, place};
 pub use panes::Outer;
-pub(super) use posts::unsent_stage;
+pub(super) use posts::{unsent_heading, unsent_stage};
 pub(super) use questions::{AROUND, draw_box};
 
 use std::cell::{Cell, RefCell};

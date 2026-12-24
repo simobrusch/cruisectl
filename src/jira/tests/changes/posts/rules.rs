@@ -1,7 +1,7 @@
 //! What must never happen with a comment, and what cruisectl doesn't know.
 
 use super::*;
-use crate::domain::StoryDetails;
+use crate::domain::{Audience, StoryDetails};
 use crate::jira::Memory;
 use crate::jira::fake::Reply;
 
@@ -21,6 +21,24 @@ fn limited() -> Data {
     mine["visibility"] = json!({"type": "group", "identifier": "7f1a", "value": "staff"});
     data.comment(1, vec![mine]);
     data
+}
+
+const UNKNOWN: Posted = Posted::UnknownReaders { comment: None };
+
+fn others(now: Option<Audience>) -> Posted {
+    Posted::OtherReaders { now, comment: None }
+}
+
+impl Posted {
+    /// The same about the comment with this ID.
+    fn of(self, id: Option<&str>) -> Self {
+        let comment = id.map(String::from);
+        match self {
+            Self::AsSaid => self,
+            Self::OtherReaders { now, .. } => Self::OtherReaders { now, comment },
+            Self::UnknownReaders { .. } => Self::UnknownReaders { comment },
+        }
+    }
 }
 
 fn refusal(result: &Result<Posted, NotPosted>) -> &str {
@@ -48,16 +66,141 @@ async fn an_edit_says_if_others_see_the_comment_now() {
     let odd = json!({"type": "planet", "value": "Mars"});
     for (after, expected) in [
         (None, Posted::AsSaid),
-        (Some(Value::Null), Posted::OtherReaders(None)),
-        (Some(odd), Posted::UnknownReaders),
+        (Some(Value::Null), others(None)),
+        (Some(odd), UNKNOWN),
     ] {
+        let expected = expected.of(Some("502"));
         let (reader, _) = Reader::once(limited()).await;
-        reader
-            .fake
-            .edit(|data| data.posts.limits_after_edit = after);
+        reader.fake.edit(|data| data.posts.limits_instead = after);
 
         assert_eq!(reader.change(limited_edit()).await, Ok(expected));
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_comment_says_if_others_see_it() {
+    for (after, expected) in [
+        (None, Posted::AsSaid),
+        (Some(Value::Null), others(None)),
+        (Some(json!({"type": "role"})), UNKNOWN),
+    ] {
+        for of in [new(), answer()] {
+            let (reader, _) = Reader::once(talked()).await;
+            reader
+                .fake
+                .edit(|data| data.posts.limits_instead.clone_from(&after));
+            let limited = NewComment {
+                answers: None,
+                audience: Some(staff()),
+                ..of
+            };
+
+            let expected = expected.clone().of(Some("901"));
+            assert_eq!(reader.add(limited).await, Ok(expected));
+        }
+    }
+}
+
+/// A new name of a group is no news, and Jira may add an ID.
+#[tokio::test(start_paused = true)]
+async fn the_same_group_by_another_name_is_no_news() {
+    let (reader, _) = Reader::once(talked()).await;
+    for limits in [
+        json!({"type": "group", "identifier": "7f1a", "value": "crew"}),
+        json!({"type": "group", "value": "staff"}),
+    ] {
+        reader
+            .fake
+            .edit(|data| data.posts.limits_instead = Some(limits));
+        let limited = NewComment {
+            audience: Some(staff()),
+            ..new()
+        };
+        assert_eq!(reader.add(limited).await, Ok(Posted::AsSaid));
+    }
+}
+
+/// The answer got lost, so the look has to say it.
+#[tokio::test(start_paused = true)]
+async fn a_look_says_who_sees_what_it_finds() {
+    let odd = json!({"type": "planet", "value": "Mars"});
+    for (after, expected) in [
+        (None, Posted::AsSaid),
+        (Some(Value::Null), others(None)),
+        (Some(odd), UNKNOWN),
+    ] {
+        for (kind, id) in [
+            (PostKind::Comment, "901"),
+            (PostKind::Edit("502".into()), "502"),
+        ] {
+            let (reader, _) = Reader::once(limited()).await;
+            let since = reader.time();
+            reader.fake.edit(|data| {
+                data.posts.limits_instead.clone_from(&after);
+                data.writes.loss = Some(Loss::AfterIt);
+            });
+            let limited_new = NewComment {
+                audience: Some(staff()),
+                ..new()
+            };
+            let result = match kind {
+                PostKind::Comment => reader.add(limited_new).await,
+                _ => reader.change(limited_edit()).await,
+            };
+            assert!(result.is_err());
+            let lost = LostPost {
+                audience: Some(staff()),
+                ..lost(kind, since)
+            };
+
+            let found = reader.jira.find_post(&lost).await;
+
+            assert_eq!(found, Ok(Some(expected.clone().of(Some(id)))));
+        }
+    }
+}
+
+/// The change is there for sure, but the comment can't be read any more.
+#[tokio::test(start_paused = true)]
+async fn a_found_change_that_cannot_be_read_has_unknown_readers() {
+    let (reader, _) = Reader::once(limited()).await;
+    let since = reader.time();
+    assert_eq!(reader.change(limited_edit()).await, Ok(Posted::AsSaid));
+    let path = "/rest/api/3/issue/PAY-1/comment/502";
+    reader.fake.edit(|data| {
+        data.broken.insert(path.into(), Reply::error(500, "No."));
+    });
+
+    let lost = lost(PostKind::Edit("502".into()), since);
+    let found = reader.jira.find_post(&lost).await;
+
+    assert_eq!(found, Ok(Some(UNKNOWN.of(Some("502")))));
+}
+
+/// Its answer got lost, and the user changed it before a look had found it.
+#[tokio::test(start_paused = true)]
+async fn a_lost_comment_that_was_changed_is_still_found() {
+    let (reader, _) = Reader::once(talked()).await;
+    let since = reader.time();
+    reader
+        .fake
+        .edit(|data| data.writes.loss = Some(Loss::AfterIt));
+    assert!(reader.add(new()).await.is_err());
+    let last = reader
+        .fake
+        .edit(|data| data.comments[&10_001].last().cloned())
+        .expect("a comment");
+    let changed = CommentEdit {
+        comment: last["id"].as_str().expect("an ID").into(),
+        opened: last["body"].clone(),
+        mark: uuid::Uuid::new_v4(),
+        ..edit()
+    };
+    assert_eq!(reader.change(changed).await, Ok(Posted::AsSaid));
+
+    let found = reader.jira.find_post(&lost(PostKind::Comment, since)).await;
+
+    assert_eq!(found, THERE);
 }
 
 #[tokio::test(start_paused = true)]
@@ -85,7 +228,7 @@ async fn comments_from_before_the_lost_one_are_not_looked_at() {
     let start = reader.fake.seen().len();
 
     let lost = lost(PostKind::Comment, reader.time());
-    assert_eq!(reader.jira.find_post(&lost).await, Ok(false));
+    assert_eq!(reader.jira.find_post(&lost).await, Ok(None));
 
     assert_eq!(reader.requests_since(start).len(), 1);
 }
@@ -98,7 +241,7 @@ async fn the_clock_of_jira_may_be_a_little_behind() {
 
     let found = reader.jira.find_post(&lost(PostKind::Comment, later)).await;
 
-    assert_eq!(found, Ok(true));
+    assert_eq!(found, THERE);
 }
 
 #[tokio::test(start_paused = true)]
@@ -117,7 +260,7 @@ async fn the_same_mark_from_somebody_else_does_not_count() {
 
     for kind in [PostKind::Comment, PostKind::Time] {
         let found = reader.jira.find_post(&lost(kind, since)).await;
-        assert_eq!(found, Ok(false));
+        assert_eq!(found, Ok(None));
     }
 }
 

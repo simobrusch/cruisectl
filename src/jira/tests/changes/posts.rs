@@ -84,6 +84,8 @@ fn work() -> WorkEntry {
     }
 }
 
+const THERE: Result<Option<Posted>, PortError> = Ok(Some(Posted::AsSaid));
+
 fn lost(kind: PostKind, since: Timestamp) -> LostPost {
     LostPost {
         key: key(1),
@@ -91,6 +93,7 @@ fn lost(kind: PostKind, since: Timestamp) -> LostPost {
         kind,
         mark: MARK,
         since,
+        audience: None,
     }
 }
 
@@ -219,7 +222,7 @@ async fn a_lost_comment_is_looked_up() {
             let is_unknown = matches!(result, Err(NotPosted::Error(PortError::NoAnswer(_))));
             assert!(is_unknown, "{result:?}");
             let found = reader.jira.find_post(&lost(PostKind::Comment, since)).await;
-            assert_eq!(found, Ok(is_there));
+            assert_eq!(found, Ok(is_there.then_some(Posted::AsSaid)));
             assert_eq!(reader.posted(COMMENTS).len(), 1);
         }
     }
@@ -240,7 +243,7 @@ async fn a_lost_comment_is_found_behind_many_newer_ones() {
     });
 
     let found = reader.jira.find_post(&lost(PostKind::Comment, since)).await;
-    assert_eq!(found, Ok(true));
+    assert_eq!(found, THERE);
 }
 
 #[tokio::test(start_paused = true)]
@@ -253,7 +256,7 @@ async fn a_lost_edit_and_lost_time_are_looked_up_too() {
         let since = reader.time();
         for kind in [PostKind::Edit("502".into()), PostKind::Time] {
             let lost = lost(kind.clone(), since);
-            assert_eq!(reader.jira.find_post(&lost).await, Ok(false));
+            assert_eq!(reader.jira.find_post(&lost).await, Ok(None));
             reader
                 .fake
                 .edit(|data| data.writes.loss = Some(Loss::AfterIt));
@@ -262,7 +265,7 @@ async fn a_lost_edit_and_lost_time_are_looked_up_too() {
                 _ => reader.change(edit()).await,
             };
             assert!(result.is_err());
-            assert_eq!(reader.jira.find_post(&lost).await, Ok(true));
+            assert_eq!(reader.jira.find_post(&lost).await, THERE);
         }
     }
 }

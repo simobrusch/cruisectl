@@ -1414,6 +1414,21 @@
             }
           }
         }
+      },
+      {
+        "Post": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Shown": {
+              "id": "00000000-0000-0000-0000-000000000001"
+            }
+          }
+        }
       }
     ]
   ],
@@ -1487,6 +1502,7 @@
           "id": "a1",
           "name": "Alex"
         },
+        "is_bare": true,
         "log": [
           {
             "actor": "Me",
@@ -1613,6 +1629,15 @@
             "stage": {
               "Refused": "No."
             },
+            "start": "Done."
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "is_on_disk": true,
+            "key": "PAY-1",
+            "kind": "Comment",
+            "since": "1970-01-01T00:00:07Z",
+            "stage": "Arrived",
             "start": "Done."
           }
         ],
@@ -6303,6 +6328,7 @@
                   "day": 480,
                   "week": 2400
                 },
+                "knows_readers": true,
                 "notes": [
                   "Jira didn't say who is there."
                 ],
@@ -6356,6 +6382,11 @@
           "answer": {
             "Ask": {
               "agree": "00000000-0000-0000-0000-000000000005",
+              "audience": {
+                "id": "7f1a",
+                "kind": "Group",
+                "name": "staff"
+              },
               "id": "00000000-0000-0000-0000-000000000001",
               "question": "Send it?"
             }
@@ -6400,7 +6431,12 @@
       {
         "Post": {
           "answer": {
-            "Careful": "Look at it."
+            "Careful": {
+              "comment": "10001",
+              "id": "00000000-0000-0000-0000-000000000001",
+              "key": "PAY-1",
+              "text": "Look at it."
+            }
           },
           "ask": 1
         }

@@ -65,6 +65,7 @@ impl Posts {
         Ok(OpenPost {
             form: PostForm {
                 audience: other.and_then(|comment| comment.audience.clone()),
+                knows_readers: true,
                 people: data::people().into(),
                 answered: other.filter(|_| !is_edit).cloned(),
                 day: (*kind == PostKind::Time).then_some(WorkDay {

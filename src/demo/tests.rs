@@ -45,6 +45,7 @@ async fn snapshot(ports: &Ports) -> Snapshot {
         columns: jira.columns,
         unsaved: Vec::new(),
         edits: Vec::new(),
+        is_bare: false,
         posts: Vec::new(),
         elsewhere: 0,
         denied: Vec::new(),

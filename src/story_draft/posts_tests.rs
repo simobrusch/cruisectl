@@ -47,6 +47,7 @@ fn post(number: u128, text: &str) -> PostDraft {
             first: Timestamp::UNIX_EPOCH,
             last: Timestamp::UNIX_EPOCH,
             started: Some(Timestamp::UNIX_EPOCH),
+            audience: Some(audience()),
         }],
         since: Timestamp::from_second(i64::try_from(number).expect("small")).expect("a time"),
     }
