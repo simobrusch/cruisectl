@@ -20,8 +20,8 @@ pub fn note(s: &Snapshot, now: Timestamp) -> Option<String> {
             .is_none_or(|at| now.duration_since(at) >= OLD)
     };
     let mut old: Vec<&Repo> = s.repos.iter().filter(is_old).collect();
-    // Then the empty screen says it, or every repo is on its way.
-    if old.len() == s.repos.len() && was_never_read(s) {
+    // Then the empty screen says it.
+    if s.runs.is_empty() && was_never_read(s) {
         return None;
     }
     old.sort_by_key(|repo| repo.synced_at);

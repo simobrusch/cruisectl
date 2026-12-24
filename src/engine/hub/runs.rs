@@ -10,7 +10,7 @@ use crate::domain::{Pr, Run};
 pub fn with_known_jobs(runs: Vec<Run>, old: &[Run]) -> Vec<Run> {
     let old: HashMap<u64, &Run> = old.iter().map(|run| (run.id, run)).collect();
     let with_known = |run: Run| {
-        let known = old.get(&run.id).filter(|old| old.repo == run.repo);
+        let known = old.get(&run.id);
         let is_same = |old: &&&Run| old.attempt == run.attempt && old.state == run.state;
         let jobs = known.filter(is_same).and_then(|old| old.jobs.clone());
         Run {

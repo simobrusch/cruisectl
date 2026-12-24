@@ -500,6 +500,19 @@ fn a_repo_that_was_never_read_is_named() {
 }
 
 #[test]
+fn runs_from_before_are_not_shown_as_all_there_are() {
+    let mut data = one_repo();
+    data.repos[0].synced_at = None;
+
+    let ui = open(":pipelines", data);
+
+    assert_shows(
+        &ui,
+        &["! shop/billing-api was not read yet.", "Nightly e2e"],
+    );
+}
+
+#[test]
 fn old_data_of_a_repo_says_so() {
     let mut data = with_repo(one_repo(), "shop/docs");
     data.repos[1].synced_at = Some(ago(9));
@@ -550,6 +563,7 @@ fn no_runs_are_only_claimed_after_an_answer() {
     data.repos[0].synced_at = None;
     let ui = open(":pipelines", data.clone());
     assert_shows(&ui, &["Loading..."]);
+    assert!(!ui.shows("not read yet"), "{}", ui.text());
 
     data.problems = vec!["GitHub: You're offline.".into()];
     let ui = open(":pipelines", data);
