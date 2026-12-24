@@ -439,8 +439,9 @@ fn changes_that_could_not_be_read_are_not_called_none() {
         is_cut: true,
         ..changes()
     };
-    let state = verify(&line(PAY, 7), &with_changes(cut));
-    assert_eq!(state, holds(Seen::Change));
+    let facts = with_changes(cut);
+    assert_eq!(verify(&line(PAY, 7), &facts), holds(Seen::Change));
+    assert_eq!(verify(&line(PAY, 8), &facts), missing(Why::NotThere));
 }
 
 #[test]
