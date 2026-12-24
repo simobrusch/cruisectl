@@ -7,7 +7,7 @@
 
 A terminal UI for Jira stories, GitHub pull requests, pipelines and coding agents in one place. You set the direction, the agents do the work.
 
-> **Early development.** The demo works, with a made-up sprint. With your own Jira you can look at your board and backlog, and move, rank and plan stories. You can also open shells that keep running in the background. GitHub is not connected yet, and coding agents cannot be started yet. Linux only.
+> **Early development.** The demo works, with a made-up sprint. With your own Jira you can look at your board and backlog, move, rank and plan stories, and start and complete sprints. You can also open shells that keep running in the background. GitHub is not connected yet, and coding agents cannot be started yet. Linux only.
 
 ## Try it
 
@@ -85,6 +85,7 @@ The most important ones. Press `?` in cruisectl for all of them.
 | `o` | Open in the browser |
 | `R` | Read the story again |
 | `w` | New story |
+| `B` | Start or end a sprint |
 | `S` | Open a shell |
 | `x` | Stop or reject |
 | `u` | Undo |
@@ -107,6 +108,9 @@ In a story, `Enter` also opens the link in the selected row, and `Esc` then goes
 | `:shell` | Open a shell |
 | `:new` | Write a new story |
 | `:ai` | Let an AI write a story from the words behind it, or suggest the next ones |
+| `:sprint create` | Create a sprint |
+| `:sprint start` | Start a sprint, with its dates and its goal |
+| `:sprint close` | Complete a sprint |
 | `:log` | Everything you and your agents did |
 | `:sync` | Get new data now |
 | `:q` | Close cruisectl; the engine keeps running |
@@ -117,6 +121,10 @@ In a story, `Enter` also opens the link in the selected row, and `Esc` then goes
 `w` opens a form for a new story. The description starts with the template of its work type, and `Enter` on it opens your editor: the one in `$VISUAL` or `$EDITOR`, or else `nvim`, `vim` or `vi`. `Ctrl+s` creates the story.
 
 What you type is kept as a draft on your computer until Jira has the story. Drafts stand in the backlog, or in the sprint you chose, marked as "not saved"; `Enter` opens them again. If Jira's answer gets lost, cruisectl looks for the story and never creates it a second time unless you say so. If a terminal closes while your editor is open, the next start offers what you saved there. If you change a draft in two windows, both texts stay.
+
+### Sprints
+
+`B` lists what you can do with the sprints of your board. Before a sprint ends, cruisectl shows what is still open in it, also stories that your board hides, and asks where those of your board go. Stories of other boards go to their own backlogs. It ends the sprint only after everything open has left it, and only after you typed its name, because Jira can't take that back. If anything goes wrong on the way, the sprint stays open.
 
 ### Terminals
 

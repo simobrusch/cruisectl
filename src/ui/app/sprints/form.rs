@@ -221,6 +221,9 @@ impl SprintBox {
                 let (first, last) = (day(first).ok()?, day(last).ok()?);
                 let is_today = zone.to_datetime(now).date() == first;
                 let starts = zone.to_timestamp(first.at(0, 0, 0, 0)).ok()?;
+                // The box shows a goal of several lines as one, which changes nothing.
+                let is_same = goal.split_whitespace().eq(sprint.goal.split_whitespace());
+                let goal = if is_same { &sprint.goal } else { goal };
                 Some(SprintRequest::Start {
                     seen: sprint.clone(),
                     goal: goal.clone(),

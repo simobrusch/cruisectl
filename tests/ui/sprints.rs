@@ -290,6 +290,26 @@ fn after_a_no_everything_typed_is_still_there() {
     assert!(ui.shows("Start Sprint 43 (1 of 3)"), "{}", ui.text());
 }
 
+/// Nobody wants to lose its lines only because a sprint starts.
+#[test]
+fn a_goal_of_several_lines_stays_as_it_is() {
+    let mut ui = Ui::demo();
+    let (ask, _) = asked(&ui.command(":sprint start"));
+    let sprint = SprintFacts {
+        goal: "Pay by card\nand by phone".into(),
+        ..sprint(43, SprintState::Future)
+    };
+    let active = Vec::new();
+    answer(&mut ui, ask, SprintAnswer::Start { sprint, active });
+    ui.key(ENTER);
+    ui.key(ENTER);
+    let (_, request) = asked(&ui.key(ENTER));
+    let SprintRequest::Start { goal, .. } = request else {
+        panic!("a start")
+    };
+    assert_eq!(goal, "Pay by card\nand by phone");
+}
+
 #[test]
 fn days_that_make_no_sense_are_not_sent() {
     let mut ui = starting();
