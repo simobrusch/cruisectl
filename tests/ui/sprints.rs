@@ -254,6 +254,7 @@ fn a_sprint_starts_with_dates_and_a_goal_after_a_yes() {
     };
     answer(&mut ui, ask, needs);
     assert!(ui.shows(question), "{}", ui.text());
+    assert!(!ui.shows("more)"), "the form is no question: {}", ui.text());
     let (ask, request) = asked(&ui.keys("y"));
     assert_eq!(request, start(Some(vec![42])));
     answer(

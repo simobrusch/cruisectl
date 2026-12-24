@@ -99,7 +99,8 @@ impl App {
         self.draw_hints(frame, hints);
         self.draw_bottom(frame, bottom);
         if let Some(dialog) = self.dialog().filter(|_| self.prompt.is_none()) {
-            let waiting = self.dialogs.len() - 1;
+            let behind = self.dialogs.iter().skip(1);
+            let waiting = behind.filter(|dialog| !dialog.is_sprint_form()).count();
             // Only its own keys work, so nothing else can be clicked either.
             self.hits.add(window, Target::Nothing);
             dialog.draw(frame, body, self.theme, now, waiting, &self.hits);

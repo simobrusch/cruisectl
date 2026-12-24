@@ -118,6 +118,12 @@ impl Dialog {
         matches!(self, Self::Question(question) if matches!(question.yes, Answer::Restart(_)))
     }
 
+    /// Whether it is the form that a question about its sprint lies on top of. It
+    /// is no question of its own.
+    pub fn is_sprint_form(&self) -> bool {
+        matches!(self, Self::Sprint(_))
+    }
+
     /// Whether it asks about a text that the user has just pasted.
     pub fn is_about_paste(&self) -> bool {
         self.pasted().is_some()
