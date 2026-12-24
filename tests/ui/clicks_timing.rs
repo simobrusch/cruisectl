@@ -284,33 +284,6 @@ fn a_click_that_fills_in_shutdown_makes_it_ask() {
     assert_eq!(Ui::demo().command(":shutdown"), stop, "typed");
 }
 
-fn moved(id: u64) -> cruisectl::protocol::ToUi {
-    outcome(
-        id,
-        ActionOutcome::Done("Moved PAY-158 to In Progress.".into()),
-    )
-}
-
-/// A card was moved with the key.
-fn after_a_move() -> Ui {
-    let mut ui = open(":board", snapshot());
-    ui.size = (160, 45);
-    ui.click("PAY-158");
-    assert_eq!(ui.keys("L").len(), 1);
-    ui
-}
-
-/// Only the engine knows what an undo would take back.
-#[test]
-fn a_change_offers_no_undo() {
-    let mut ui = after_a_move();
-    ui.app.on_message(moved(1));
-    assert_eq!(ui.bottom(), " Moved PAY-158 to In Progress.");
-    ui.right_click("PAY-155");
-    assert!(ui.shows("Card right ("), "{}", ui.text());
-    assert!(!ui.shows("Undo"), "{}", ui.text());
-}
-
 #[test]
 fn undo_in_the_help_says_what_to_do() {
     let mut ui = Ui::demo();

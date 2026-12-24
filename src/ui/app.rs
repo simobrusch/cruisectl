@@ -43,6 +43,7 @@ mod sprints;
 mod subject;
 mod terminals;
 mod together;
+mod undoing;
 mod way;
 
 pub(super) use choices::list::List;
@@ -68,7 +69,7 @@ use super::theme::Theme;
 use super::unsaved::among_others;
 use super::{Cmd, ScreenId};
 use crate::domain::{Action, ItemRef, Snapshot};
-use crate::protocol::{ToEngine, ToUi};
+use crate::protocol::{ToEngine, ToUi, UndoOffer};
 use crate::story_draft::EditedText;
 use dialogs::{Dialog, Sent};
 use engine::Engine;
@@ -188,6 +189,8 @@ pub struct App {
     /// Actions without a final outcome, by the ID they were sent with.
     sent: Vec<Sent>,
     last_id: u64,
+    /// The latest change that can be undone, as the engine says.
+    undo: Option<UndoOffer>,
     /// The number of the last question about a story or something on GitHub.
     last_ask: u64,
     /// How many drafts of other accounts the user has heard of.
@@ -259,6 +262,7 @@ impl App {
             messages: Messages::default(),
             sent: Vec::new(),
             last_id: 0,
+            undo: None,
             last_ask: 0,
             elsewhere: 0,
             asked: Vec::new(),
@@ -373,6 +377,7 @@ impl App {
                     self.last_click = None;
                 }
             }
+            ToUi::CanUndo(offer) => self.undo = offer,
             ToUi::NewStory { ask, answer } => {
                 self.last_click = None;
                 self.on_story_answer(ask, answer);

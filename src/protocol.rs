@@ -51,6 +51,17 @@ pub enum ActionOutcome {
     Failed(String),
 }
 
+/// The latest change of a client, as long as it can be undone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UndoOffer {
+    /// What [`Action::Undo`] has to name.
+    pub change: u64,
+    /// The number that the client gave the action behind it.
+    pub request: u64,
+    /// For the user, such as `PAY-158 to In Progress`.
+    pub what: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
     Hello {
@@ -174,6 +185,9 @@ pub enum ToUi {
         id: u64,
         outcome: ActionOutcome,
     },
+    /// What this client can undo now. Comes whenever that changes, and before the
+    /// outcome that changed it. At first there is nothing.
+    CanUndo(Option<UndoOffer>),
     Details {
         ask: u64,
         key: StoryKey,

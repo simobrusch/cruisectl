@@ -38,6 +38,7 @@ mod stop;
 mod sync;
 mod trouble;
 mod undo;
+mod undo_offer;
 mod waiting;
 
 use std::path::PathBuf;
@@ -60,11 +61,13 @@ use crate::engine::pace::By;
 use crate::engine::sync::Feed;
 use crate::ports::{PortError, StatusMove};
 use crate::protocol::ActionOutcome::{self, Done, Failed, NeedsConfirmation};
+use crate::protocol::UndoOffer;
 use crate::store::Store;
 
 const LISTS: [Option<u64>; 3] = [None, Some(42), Some(43)];
 const OFFLINE: &str = "You're offline. Nothing was changed.";
 const NOTHING_TO_UNDO: &str = "Nothing to undo.";
+const UNDO_GONE: &str = "This change can't be undone any more. Nothing was undone.";
 
 struct Setup {
     engine: Engine,
@@ -124,7 +127,16 @@ impl Setup {
     }
 
     async fn undo(&self) -> ActionOutcome {
-        self.act(Action::undo()).await
+        self.act(self.latest_undo()).await
+    }
+
+    fn offer(&self) -> Option<UndoOffer> {
+        self.engine.undo_offer(self.me)
+    }
+
+    /// What `u` sends now. No change has the number 0.
+    fn latest_undo(&self) -> Action {
+        Action::undo(self.offer().map_or(0, |offer| offer.change))
     }
 
     /// Starts the action and returns once it waits for Jira.
@@ -265,6 +277,10 @@ fn set_sprint(names: &[&str], sprint: Option<u64>) -> Action {
         keys: names.iter().map(|name| key(name)).collect(),
         sprint,
     }
+}
+
+fn is_undo(action: &Action) -> bool {
+    matches!(action, Action::Undo { .. })
 }
 
 fn done(text: &str) -> ActionOutcome {

@@ -70,7 +70,7 @@ async fn an_undo_that_waits_takes_back_what_was_not_refused() {
     });
     let both = t.start(set_sprint(&TWO, Some(43))).await;
     t.fake.on_change(Reply::default());
-    let undo = t.start(Action::undo()).await;
+    let undo = t.start(t.latest_undo()).await;
 
     both.await.expect("act");
 
@@ -95,6 +95,7 @@ fn resolution() -> ActionOutcome {
 
 fn answered(via: Option<&str>, fields: Vec<FieldAnswer>) -> Action {
     Action::Undo {
+        change: 0,
         via: via.map(Into::into),
         fields,
     }
@@ -109,7 +110,7 @@ async fn an_undo_that_needs_a_field_can_be_answered() {
     let t = synced_engine().await;
     move_out_of_done(&t).await;
 
-    let asked = ask(&t, 7, Action::undo(), false).await;
+    let asked = ask(&t, 7, t.latest_undo(), false).await;
 
     assert_eq!(asked, resolution());
     assert_eq!(t.status("PAY-148"), "To Do");
@@ -130,7 +131,7 @@ async fn an_undo_that_needs_a_field_can_be_answered() {
 async fn the_answers_are_for_the_undo_that_asked() {
     let t = synced_engine().await;
     move_out_of_done(&t).await;
-    ask(&t, 7, Action::undo(), false).await;
+    ask(&t, 7, t.latest_undo(), false).await;
     t.act(move_to("PAY-142", "Done")).await;
 
     let undone = ask(&t, 7, answered(None, vec![fixed()]), true).await;
@@ -144,8 +145,8 @@ async fn an_undo_without_an_answer_can_be_tried_again() {
     let t = synced_engine().await;
     move_out_of_done(&t).await;
 
-    assert_eq!(ask(&t, 7, Action::undo(), false).await, resolution());
-    assert_eq!(ask(&t, 8, Action::undo(), false).await, resolution());
+    assert_eq!(ask(&t, 7, t.latest_undo(), false).await, resolution());
+    assert_eq!(ask(&t, 8, t.latest_undo(), false).await, resolution());
 }
 
 #[tokio::test(start_paused = true)]
@@ -158,7 +159,7 @@ async fn the_way_that_was_chosen_for_an_undo_reaches_jira() {
     }];
     t.fake
         .on_change(failing(PortError::Choose(options.clone())));
-    let asked = ask(&t, 7, Action::undo(), false).await;
+    let asked = ask(&t, 7, t.latest_undo(), false).await;
     let question = "Which way should PAY-142 go to In Progress?".into();
     assert_eq!(asked, ActionOutcome::Choose { question, options });
     t.fake.on_change(Reply::default());
@@ -187,7 +188,8 @@ async fn an_undo_that_had_to_wait_can_be_answered_too() {
     t.fake.on_change(after(5));
     let first = t.start(move_to("PAY-148", "To Do")).await;
     let (engine, me) = (t.engine.clone(), t.me);
-    let undo = tokio::spawn(async move { engine.act(me, 7, Action::undo(), false).await });
+    let action = t.latest_undo();
+    let undo = tokio::spawn(async move { engine.act(me, 7, action, false).await });
     wait_ms(1).await;
     first.await.expect("act");
     assert_eq!(undo.await.expect("act"), resolution());

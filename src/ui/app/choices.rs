@@ -208,9 +208,17 @@ fn with_answer(action: Action, asks: &Asks, value: String) -> Action {
                 fields,
             }
         }
-        Action::Undo { via, fields } => {
+        Action::Undo {
+            change,
+            via,
+            fields,
+        } => {
             let (via, fields) = add(via, fields);
-            Action::Undo { via, fields }
+            Action::Undo {
+                change,
+                via,
+                fields,
+            }
         }
         // Jira asks nothing about these.
         other @ (Action::Rank { .. } | Action::SetSprint { .. } | Action::SkipUndo) => other,

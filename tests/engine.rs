@@ -114,12 +114,27 @@ async fn two_clients_see_the_same_change() {
     let (mut a, mut b) = (world.connect().await, world.connect().await);
 
     act(&mut a, 1, move_story(MINE, "In Progress")).await;
-    act(&mut b, 1, move_story(FREE, "In Progress")).await;
+    b.send(ToEngine::Act {
+        id: 1,
+        account: None,
+        action: move_story(FREE, "In Progress"),
+        confirmed: true,
+    })
+    .expect("should send");
+    let offer = |message| match message {
+        ToUi::CanUndo(offer) => offer,
+        _ => None,
+    };
+    let offer = find(&mut b, offer).await;
+    assert_eq!(offer.what, "PAY-158 to In Progress");
 
     let both = |s: &_| [MINE, FREE].map(|key| column(s, key)) == [Some("In Progress"); 2];
     snapshot(&mut a, both).await;
 
-    act(&mut b, 2, Action::undo()).await;
+    // The others hear nothing of what `b` can undo.
+    let outcome = act(&mut a, 2, Action::undo(offer.change)).await;
+    assert!(matches!(outcome, ActionOutcome::Failed(_)), "{outcome:?}");
+    act(&mut b, 2, Action::undo(offer.change)).await;
 
     let undone = snapshot(&mut a, |s| column(s, FREE) == Some("To Do")).await;
     assert_eq!(column(&undone, MINE), Some("In Progress"));

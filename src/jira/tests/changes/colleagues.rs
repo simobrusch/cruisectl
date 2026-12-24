@@ -94,14 +94,18 @@ async fn a_place_from_before_our_change_shows_once_a_list_knew_ours() {
 /// Our own changes of a story are over, whatever they were.
 #[tokio::test(start_paused = true)]
 async fn after_several_changes_a_colleagues_place_shows_and_stays() {
-    let there_and_back = [plan(6, Some(2)), Action::undo()];
+    let there = [plan(6, Some(2))];
     let ranked_before = [before(6, 4), plan(6, Some(2)), plan(6, None)];
-    for actions in [there_and_back.to_vec(), ranked_before.to_vec()] {
+    for (actions, is_undone) in [(&there[..], true), (&ranked_before[..], false)] {
         for has_read in [true, false] {
             let t = Together::with(backlog()).await;
-            for action in actions.clone() {
-                let made = t.act(action).await;
+            for action in actions {
+                let made = t.act(action.clone()).await;
                 assert!(matches!(made, Done(_)), "{made:?}");
+            }
+            if is_undone {
+                let undone = t.act(t.latest_undo()).await;
+                assert!(matches!(undone, Done(_)), "{undone:?}");
             }
             t.after(3).await;
 
@@ -286,7 +290,7 @@ async fn an_undo_leaves_the_story_that_a_colleague_moved() {
     };
     let refused = "PAY-5: Someone else moved it from the backlog to Sprint 2.";
     assert!(why.starts_with(refused), "{why}");
-    let undone = t.act(Action::undo()).await;
+    let undone = t.act(t.latest_undo()).await;
 
     assert!(matches!(undone, Done(_)), "{undone:?}");
     assert_eq!(t.shown(None), ["PAY-4", "PAY-6", "PAY-7"]);
