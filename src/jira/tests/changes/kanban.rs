@@ -242,7 +242,7 @@ async fn a_story_that_is_deleted_meanwhile_does_not_stop_the_others() {
     };
     let change = to_sprint([1, 2], BOARD, None);
 
-    let (planned, _) = tokio::join!(reader.jira.set_sprint(&change), someone_else);
+    let (planned, ()) = tokio::join!(reader.jira.set_sprint(&change), someone_else);
 
     let refused = planned.expect("an answer");
     let refused: Vec<&StoryKey> = refused.iter().map(|x| &x.key).collect();

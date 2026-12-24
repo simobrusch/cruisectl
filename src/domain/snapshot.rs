@@ -63,8 +63,7 @@ pub fn list_name(sprint: Option<u64>, sprints: &[Sprint], board: BoardKind) -> S
     let is_apart = board == BoardKind::ColumnsAndBacklog;
     let id = match sprint {
         None if board.has_sprints() || is_apart => return "the backlog".into(),
-        None => return "the board".into(),
-        Some(ON_BOARD) => return "the board".into(),
+        None | Some(ON_BOARD) => return "the board".into(),
         Some(id) => id,
     };
     let sprint = sprints.iter().find(|sprint| sprint.id == id);

@@ -125,9 +125,9 @@ fn others_question(moving: &[&Story], s: &Snapshot) -> Option<String> {
 }
 
 /// The question before one change of sprints, if the team sees it. Without
-/// sprints, stories go onto the board and off it, which is like any other move. Each step has
-/// its stories and their new sprint; an undo can have one for every old place.
-/// It names the stories, because a filter may hide them.
+/// sprints, stories go onto the board and off it, which is like any other move.
+/// Each step has its stories and their new sprint; an undo can have one for every
+/// old place. It names the stories, because a filter may hide them.
 pub fn sprint_question(
     steps: &[(&[StoryKey], Option<u64>)],
     is_undo: bool,
