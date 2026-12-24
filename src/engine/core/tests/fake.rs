@@ -151,6 +151,8 @@ pub struct Fake {
     drops: Mutex<Reply>,
     /// What goes wrong at each of the next looks into a sprint.
     looks: Mutex<VecDeque<Option<PortError>>>,
+    /// What someone else changed about the sprint itself.
+    sprint_edit: Mutex<Option<fn(&mut SprintFacts)>>,
     /// What the user may not do, or why Jira doesn't tell.
     rights: Mutex<Result<Vec<Denied>, PortError>>,
     /// What else is in every sprint, although the board doesn't show it.
@@ -206,6 +208,7 @@ impl Fake {
             sprint_changes: Mutex::default(),
             drops: Mutex::default(),
             looks: Mutex::default(),
+            sprint_edit: Mutex::default(),
             rights: Mutex::new(Ok(Vec::new())),
             beside: Mutex::default(),
             lags: AtomicUsize::default(),
@@ -271,6 +274,11 @@ impl Fake {
 
     pub fn on_looks(&self, errors: impl Into<VecDeque<Option<PortError>>>) {
         *self.looks.lock().expect("lock") = errors.into();
+    }
+
+    /// From now on, a look into a sprint shows it like this.
+    pub fn edit_sprint(&self, edit: fn(&mut SprintFacts)) {
+        *self.sprint_edit.lock().expect("lock") = Some(edit);
     }
 
     pub fn on_rights(&self, rights: Result<Vec<Denied>, PortError>) {
@@ -733,6 +741,9 @@ impl Jira for Fake {
             return Err(error);
         }
         let mut contents = self.world.jira.sprint_contents(id).await?;
+        if let Some(edit) = *self.sprint_edit.lock().expect("lock") {
+            edit(&mut contents.sprint);
+        }
         let mut beside = self.beside.lock().expect("lock").clone();
         let is_here = |story: &StoryKey| contents.items.iter().any(|x| x.key == *story);
         let has_left = |x: &SprintItem| x.sub_task_of.as_ref().is_some_and(|x| !is_here(x));

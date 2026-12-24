@@ -11,7 +11,7 @@ use super::sprints::{
 };
 use super::*;
 use crate::domain::{
-    Denied, NewStory, Right, SprintAnswer, SprintItem, SprintRequest, SprintState,
+    Denied, NewStory, Right, SprintAnswer, SprintFacts, SprintItem, SprintRequest, SprintState,
 };
 
 fn lost() -> PortError {
@@ -207,7 +207,8 @@ async fn after_a_lost_answer_jira_says_whether_the_other_stories_left() {
             assert!(matches!(answer, SprintAnswer::Done(_)), "{answer:?}");
         } else {
             let why = failure(answer);
-            assert!(why.contains("Jira didn't answer in time."), "{why}");
+            let unclear = "Jira didn't answer in time. It's unclear whether WEB-12 left it.";
+            assert!(why.contains(unclear), "{why}");
             assert!(!why.contains("WEB-12 to its own backlog"), "{why}");
             assert_eq!(state_of(&t, 42).await, SprintState::Active);
         }
@@ -216,6 +217,25 @@ async fn after_a_lost_answer_jira_says_whether_the_other_stories_left() {
             1
         );
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn if_the_look_after_a_lost_answer_fails_it_is_unclear_which_stories_left() {
+    let t = synced_engine().await;
+    let before = report(&t).await;
+    t.fake.on_drop(Reply {
+        takes: 1,
+        ..failing(lost())
+    });
+    // The first look compares it with what the user saw.
+    t.fake.on_looks([None, Some(PortError::Offline)]);
+
+    let why = failure(complete(&t, before, Some(43)).await);
+
+    let unclear = "Jira didn't answer in time. It's unclear whether WEB-12 left it.";
+    assert!(why.contains(unclear), "{why}");
+    assert!(!why.contains("WEB-12 to its own backlog"), "{why}");
+    assert_eq!(state_of(&t, 42).await, SprintState::Active);
 }
 
 /// Jira would only say so once the stories have moved.
@@ -273,6 +293,32 @@ async fn only_rights_that_the_end_needs_are_asked_for() {
     let answer = complete(&t, before, Some(43)).await;
 
     assert!(matches!(answer, SprintAnswer::Done(_)), "{answer:?}");
+}
+
+/// The user typed the name for the sprint as it was before.
+#[tokio::test(start_paused = true)]
+async fn a_sprint_that_somebody_edited_is_shown_again() {
+    let edits: [fn(&mut SprintFacts); 2] = [
+        |sprint| sprint.ends = "2030-01-31T12:00:00Z".parse().ok(),
+        |sprint| sprint.name = "Sprint 42b".into(),
+    ];
+    for edit in edits {
+        let t = synced_engine().await;
+        let before = report(&t).await;
+        t.fake.edit_sprint(edit);
+        let mut now = before.sprint.clone();
+        edit(&mut now);
+
+        let answer = complete(&t, before, Some(43)).await;
+
+        let SprintAnswer::End { report, note } = answer else {
+            panic!("{answer:?}")
+        };
+        assert_eq!(report.sprint, now);
+        let text = "The sprint changed in the meantime. Nothing was done. Look at it again.";
+        assert_eq!(note.as_deref(), Some(text));
+        assert_eq!(changes(&t), Vec::<String>::new());
+    }
 }
 
 /// Somebody ranks a story while the user types the name.
