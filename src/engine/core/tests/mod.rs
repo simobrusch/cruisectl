@@ -33,6 +33,8 @@ mod refused_undo;
 mod shape;
 mod silence;
 mod slow_disk;
+mod sprint_guards;
+mod sprints;
 mod steps;
 mod stop;
 mod sync;

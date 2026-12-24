@@ -55,10 +55,12 @@ pub(in crate::ui::app) enum Asks {
 #[derive(Debug)]
 pub(in crate::ui::app) enum Entry {
     List(List),
-    /// `is_missing` after `Enter` without a text.
     Text {
         input: Input,
-        is_missing: bool,
+        /// Whether nothing is an answer too.
+        is_optional: bool,
+        /// What is wrong with the text, since the last `Enter`.
+        problem: Option<String>,
     },
 }
 
@@ -111,7 +113,7 @@ impl Page {
                 lines.extend(list.lines(room, theme));
                 foot = list.position();
             }
-            Entry::Text { input, is_missing } => {
+            Entry::Text { input, problem, .. } => {
                 let (before, after) = input.visible(VISIBLE);
                 cursor = Some(2 + width(before));
                 let sign = Span::styled(SIGN, theme.key());
@@ -119,9 +121,8 @@ impl Page {
                     sign,
                     Span::raw(format!("{before}{after}")),
                 ]));
-                if *is_missing {
-                    lines.push(Line::styled(EMPTY, theme.warning()));
-                }
+                let rows = problem.iter().flat_map(|problem| wrap(problem, INNER));
+                lines.extend(rows.map(|row| Line::styled(row, theme.warning())));
             }
         }
         lines.push(Line::default());
@@ -198,7 +199,28 @@ impl Entry {
     pub fn text() -> Self {
         Self::Text {
             input: Input::default(),
-            is_missing: false,
+            is_optional: false,
+            problem: None,
+        }
+    }
+
+    /// With this text to begin with.
+    pub fn filled(text: &str) -> Self {
+        Self::with(text, false)
+    }
+
+    /// The same, but it can stay empty.
+    pub fn optional(text: &str) -> Self {
+        Self::with(text, true)
+    }
+
+    fn with(text: &str, is_optional: bool) -> Self {
+        let mut input = Input::default();
+        input.insert(text);
+        Self::Text {
+            input,
+            is_optional,
+            problem: None,
         }
     }
 
@@ -206,15 +228,20 @@ impl Entry {
     pub fn on_key(&mut self, event: KeyEvent) -> Option<String> {
         match self {
             Self::List(list) => list.on_key(event),
-            Self::Text { input, is_missing } => {
+            Self::Text {
+                input,
+                is_optional,
+                problem,
+            } => {
                 if event.code != KeyCode::Enter {
-                    *is_missing = false;
+                    *problem = None;
                     input.on_key(event);
                     return None;
                 }
                 let text = input.text().trim();
-                *is_missing = text.is_empty();
-                (!*is_missing).then(|| text.to_string())
+                let is_missing = text.is_empty() && !*is_optional;
+                *problem = is_missing.then(|| EMPTY.into());
+                (!is_missing).then(|| text.to_string())
             }
         }
     }

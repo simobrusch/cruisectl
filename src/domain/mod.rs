@@ -32,6 +32,7 @@ mod running;
 mod session;
 mod snapshot;
 mod spot;
+mod sprints;
 mod story;
 mod subject;
 mod unsaved;
@@ -86,6 +87,10 @@ pub use snapshot::{
     list_name,
 };
 pub use spot::{Spot, ranked};
+pub use sprints::{
+    SprintAnswer, SprintContents, SprintFacts, SprintItem, SprintReport, SprintRequest,
+    SprintState, is_same_name,
+};
 pub use story::{Comment, IssueId, Person, Readiness, Status, StatusId, Story, StoryKey};
 pub use subject::{
     ChangeBody, ChangeKind, Changes, Content, Deployment, Deployments, FailedJob, Failure,

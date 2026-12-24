@@ -14,12 +14,13 @@ use super::log::Hidden;
 use crate::cli::Service;
 use crate::config::{Config, JiraConfig, explain};
 use crate::domain::{
-    Created, IssueId, JiraAccount, NewStory, Status, StoryDetails, StoryForm, StoryKey,
+    Created, IssueId, JiraAccount, NewStory, SprintContents, SprintFacts, Status, StoryDetails,
+    StoryForm, StoryKey,
 };
 use crate::jira::{JiraCloud, Limit, Memory, Web, Writer, connect_over, secret_forms};
 use crate::ports::{
-    AccountNow, Ask, Current, Fetched, Jira, PortError, RankMove, Refusal, SprintMove, StatusMove,
-    Unplanned,
+    AccountNow, Ask, Current, Fetched, Jira, NewSprint, PortError, RankMove, Refusal, SprintMove,
+    SprintStart, StatusMove, Unplanned,
 };
 use crate::secrets::jira::{JiraToken, token_for};
 use crate::secrets::{Reading, Secret, SecretStore, or_variable};
@@ -343,6 +344,42 @@ impl Jira for Login {
         self.change(async |jira| jira.take_back(key, mark, is_sure).await)
             .await
     }
+
+    async fn sprints(&self) -> Result<Vec<SprintFacts>, PortError> {
+        self.read(async |jira| jira.sprints().await).await
+    }
+
+    async fn sprint(&self, id: u64) -> Result<SprintFacts, PortError> {
+        self.read(async |jira| jira.sprint(id).await).await
+    }
+
+    async fn sprint_contents(&self, id: u64) -> Result<SprintContents, PortError> {
+        self.read(async |jira| jira.sprint_contents(id).await).await
+    }
+
+    async fn create_sprint(&self, sprint: &NewSprint) -> Result<(), PortError> {
+        self.change(async |jira| jira.create_sprint(sprint).await)
+            .await
+    }
+
+    async fn start_sprint(&self, start: &SprintStart) -> Result<(), PortError> {
+        self.change(async |jira| jira.start_sprint(start).await)
+            .await
+    }
+
+    async fn drop_from_sprint(
+        &self,
+        sprint: u64,
+        stories: &[IssueId],
+    ) -> Result<Vec<IssueId>, PortError> {
+        self.change(async |jira| jira.drop_from_sprint(sprint, stories).await)
+            .await
+    }
+
+    async fn close_sprint(&self, sprint: &SprintFacts) -> Result<(), PortError> {
+        self.change(async |jira| jira.close_sprint(sprint).await)
+            .await
+    }
 }
 
 #[async_trait]
@@ -394,6 +431,38 @@ impl Jira for Account {
 
     async fn take_back(&self, key: &StoryKey, mark: Uuid, is_sure: bool) -> Result<(), PortError> {
         self.login_now().take_back(key, mark, is_sure).await
+    }
+
+    async fn sprints(&self) -> Result<Vec<SprintFacts>, PortError> {
+        self.login_now().sprints().await
+    }
+
+    async fn sprint(&self, id: u64) -> Result<SprintFacts, PortError> {
+        self.login_now().sprint(id).await
+    }
+
+    async fn sprint_contents(&self, id: u64) -> Result<SprintContents, PortError> {
+        self.login_now().sprint_contents(id).await
+    }
+
+    async fn create_sprint(&self, sprint: &NewSprint) -> Result<(), PortError> {
+        self.login_now().create_sprint(sprint).await
+    }
+
+    async fn start_sprint(&self, start: &SprintStart) -> Result<(), PortError> {
+        self.login_now().start_sprint(start).await
+    }
+
+    async fn drop_from_sprint(
+        &self,
+        sprint: u64,
+        stories: &[IssueId],
+    ) -> Result<Vec<IssueId>, PortError> {
+        self.login_now().drop_from_sprint(sprint, stories).await
+    }
+
+    async fn close_sprint(&self, sprint: &SprintFacts) -> Result<(), PortError> {
+        self.login_now().close_sprint(sprint).await
     }
 
     fn current(&self) -> Current {
