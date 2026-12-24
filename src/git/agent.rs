@@ -29,7 +29,7 @@ use super::submodules::index;
 use super::transfer::{pack, unpack};
 use super::walk::Place;
 use super::work_folder::{WorkFolder, WorkFolders, name_of};
-use crate::pty::Limits;
+use crate::pty::{AgentHome, Limits};
 
 /// What the sandbox of an agent has to show.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,15 +52,16 @@ pub struct AgentGit {
 }
 
 impl AgentGit {
-    /// For the sandbox. The logins and the temporary folder are those of
-    /// [`Limits::Agent`].
-    pub fn limits(&self, own_login: Vec<PathBuf>, temp: PathBuf) -> Limits {
+    /// For the sandbox of an agent that may change the files. The home and the
+    /// temporary folder are those of [`Limits::Agent`].
+    pub fn limits(&self, home: Option<AgentHome>, temp: PathBuf) -> Limits {
         Limits::Agent {
             folder: self.folder.clone(),
             git: self.git.clone(),
+            may_write: true,
             covered: self.submodules.clone(),
             reads: self.reads.clone(),
-            own_login,
+            home: home.map(Box::new),
             temp,
         }
     }

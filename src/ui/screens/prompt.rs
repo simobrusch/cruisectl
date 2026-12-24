@@ -15,6 +15,8 @@ use input::Input;
 
 /// The gap between two commands beside the text.
 const BETWEEN: &str = " ";
+/// Before the first one. With more, the whole list would need more than 80 columns.
+const BEFORE: &str = "  ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -149,9 +151,14 @@ impl Prompt {
     /// The matching commands, unless the only one is already there.
     fn other_matches(&self) -> Vec<&'static str> {
         let mut matches = self.matches();
-        // The whole list just fits with the short form of "quit" alone.
-        let twin = if self.text().is_empty() { "quit" } else { "q" };
-        matches.retain(|name| *name != twin);
+        // The whole list just fits with the short form of "quit" alone and without
+        // the help, whose key is always at the top.
+        let hidden: &[&str] = if self.text().is_empty() {
+            &["help", "quit"]
+        } else {
+            &["q"]
+        };
+        matches.retain(|name| !hidden.contains(name));
         if matches == [self.text()] {
             return Vec::new();
         }
@@ -188,7 +195,7 @@ impl Prompt {
             self.place(hits, area, (used, limit), &matches);
         }
         if !beside.is_empty() {
-            let beside = fit(&format!("   {beside}"), columns.saturating_sub(used));
+            let beside = fit(&format!("{BEFORE}{beside}"), columns.saturating_sub(used));
             spans.push(Span::styled(beside, theme.dim()));
         }
         frame.render_widget(Line::from(spans), area);
@@ -210,7 +217,7 @@ impl Prompt {
             limit,
         };
         hits.add_row(area, [(1, None), (usize::from(area.width), Some(text))]);
-        let mut parts = vec![(used + 3, None)];
+        let mut parts = vec![(used + BEFORE.len(), None)];
         for name in matches {
             let name_part = (width(name), Some(Target::Completion(name)));
             parts.extend([name_part, (BETWEEN.len(), None)]);

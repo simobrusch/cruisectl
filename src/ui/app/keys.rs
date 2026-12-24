@@ -180,6 +180,7 @@ impl App {
         }
         match self.dialogs.front_mut() {
             Some(Dialog::Choices(choices)) => choices.on_paste(text),
+            Some(Dialog::Sprint(sprint)) => sprint.on_paste(text),
             Some(Dialog::Ideas(ideas)) => ideas.on_paste(text),
             Some(Dialog::Form(form)) => form.on_paste(text),
             Some(Dialog::Typed(typed)) => typed.on_paste(text),

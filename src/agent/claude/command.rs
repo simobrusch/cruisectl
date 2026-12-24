@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use crate::agent::home::LOGIN;
 use crate::agent::program::Call;
 use crate::agent::words::readable;
 use crate::agent::{Rights, StepJob};
@@ -45,6 +46,7 @@ pub(super) fn command(job: &StepJob, home: &Path) -> Call {
     let mut add = |option: &str, value: String| arguments.extend([option.into(), value]);
     add("--tools", tools.clone());
     add("--allowedTools", tools);
+    add("--disallowedTools", denied(home));
     // Zero could mean that there is no limit.
     add("--max-turns", job.limits.turns.max(1).to_string());
     if let Some(dollars) = job.limits.dollars {
@@ -76,6 +78,22 @@ pub(super) fn command(job: &StepJob, home: &Path) -> Call {
         ],
         input: input(job),
     }
+}
+
+/// Keeps the tools away from the login, so that it can't get into a result. The
+/// rules for `Read` also count for `Glob` and `Grep`, and those for `Edit` for
+/// `Write`. A command of the agent can still read it.
+fn denied(home: &Path) -> String {
+    // The rule is a pattern in brackets, and a second slash begins a full path.
+    let special = |c: char| r"\[]*?!()".contains(c);
+    let mut folder = String::new();
+    for c in home.display().to_string().chars() {
+        folder.extend(special(c).then_some('\\'));
+        folder.push(c);
+    }
+    // Also if a strange name of a folder is read in another way.
+    let login = format!("//**/{LOGIN}");
+    format!("Read(/{folder}/**),Read({login}),Edit(/{folder}/**),Edit({login})")
 }
 
 fn input(job: &StepJob) -> String {

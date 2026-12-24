@@ -20,6 +20,7 @@ const OWN_TOOLS: [&str; 2] = [ANSWER_TOOL, "EndConversation"];
 /// In bytes.
 const MOST_VERSION: usize = 12;
 const MOST_NAME: usize = 40;
+const MOST_WAIT: SignedDuration = SignedDuration::from_hours(8 * 24);
 
 pub(super) fn read(claude: &mut Claude, line: &[u8]) -> Vec<Sign> {
     if line.trim_ascii().is_empty() {
@@ -36,6 +37,10 @@ pub(super) fn read(claude: &mut Claude, line: &[u8]) -> Vec<Sign> {
 
 fn take(claude: &mut Claude, event: &Value) -> Vec<Sign> {
     let text = |field: &str| event[field].as_str().unwrap_or_default();
+    claude.has_gone_on |= matches!(
+        (text("type"), text("subtype")),
+        ("system", "init") | ("assistant" | "user", _)
+    );
     match (text("type"), text("subtype")) {
         ("system", "init") => {
             claude.counts_on = counts_on(&event["claude_code_version"]);
@@ -161,17 +166,24 @@ fn texts(signs: &[Sign]) -> String {
 
 /// When it tries again. A limit names a moment, other faults a delay.
 fn retry_time(event: &Value, now: Timestamp) -> Option<Timestamp> {
-    let limit = moment(&event["usage_limit"]["resets_at"]);
+    let limit = moment(&event["usage_limit"]["resets_at"], now);
     limit.or_else(|| {
         let delay = event["retry_delay_ms"].as_u64()?;
         let delay = SignedDuration::from_millis(delay.try_into().ok()?);
-        now.checked_add(delay).ok()
+        now.checked_add(delay).ok().filter(|at| is_soon(*at, now))
     })
 }
 
-/// In whole seconds since 1970.
-fn moment(value: &Value) -> Option<Timestamp> {
-    Timestamp::from_second(value.as_i64()?).ok()
+/// In whole seconds since 1970. One that can't be the end of a limit is unknown.
+fn moment(value: &Value, now: Timestamp) -> Option<Timestamp> {
+    let moment = Timestamp::from_second(value.as_i64()?).ok();
+    moment.filter(|at| is_soon(*at, now))
+}
+
+/// No limit lasts longer than a week. An agent can write lines like those of its
+/// program, and that may not stop a work for years.
+fn is_soon(at: Timestamp, now: Timestamp) -> bool {
+    at.duration_since(now) <= MOST_WAIT
 }
 
 fn limit(claude: &mut Claude, info: &Value) -> Sign {
@@ -179,7 +191,7 @@ fn limit(claude: &mut Claude, info: &Value) -> Sign {
         Some("rejected") => {
             // Without credits, no time ends it: somebody has to buy some.
             let is_paid = info["errorCode"] != "credits_required";
-            let until = moment(&info["resetsAt"]).filter(|_| is_paid);
+            let until = moment(&info["resetsAt"], (claude.now)()).filter(|_| is_paid);
             claude.limit = Some(Limit { until });
             return Sign::Limit { until };
         }

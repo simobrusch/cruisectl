@@ -28,7 +28,7 @@ async fn run(world: &World, agent: &AgentGit, script: &str) -> (String, Ended) {
             rows: 24,
             columns: 80,
         },
-        limits: agent.limits(Vec::new(), temp),
+        limits: agent.limits(None, temp),
     });
     let running = running.expect("should start");
     let reading = async {

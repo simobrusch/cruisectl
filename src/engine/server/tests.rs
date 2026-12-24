@@ -7,6 +7,7 @@ mod look;
 mod new_stories;
 mod pace;
 mod slow_disk;
+mod sprints;
 mod stopping;
 mod terminals;
 mod too_large;
@@ -30,7 +31,8 @@ use crate::cli::Service;
 use crate::demo;
 use crate::domain::samples::status;
 use crate::domain::{
-    Action, Content, SessionState, Snapshot, Status, StoryDetails, StoryForm, StoryKey, Subject,
+    Action, Content, SessionState, Snapshot, SprintContents, Status, StoryDetails, StoryForm,
+    StoryKey, Subject,
 };
 use crate::ports::{
     Ask, Fetched, GitHub, GitHubAsk, GitHubFetched, Jira, PortError, Ports, RankMove, Refusal,
@@ -136,6 +138,10 @@ impl Jira for Watched {
 
     async fn set_sprint(&self, change: &SprintMove) -> Result<Vec<Refusal>, Unplanned> {
         self.demo.jira.set_sprint(change).await
+    }
+
+    async fn sprint_contents(&self, sprint: u64) -> Result<SprintContents, PortError> {
+        self.demo.jira.sprint_contents(sprint).await
     }
 
     fn login_changed(&self) {

@@ -2,8 +2,8 @@
 //!
 //! It doesn't work where a company gives everybody the same MCP servers through
 //! a `managed-mcp.json`: Claude Code refuses `--strict-mcp-config` there and
-//! ends at once. It says so only on its standard error, which isn't read here,
-//! so all that we know is that there was no result.
+//! ends at once. It says so only on its standard error, so here, all that is
+//! known is that there was no result. The runner adds those lines.
 
 mod command;
 mod events;
@@ -25,6 +25,8 @@ use refused::Refused;
 use result::Outcome;
 
 const NAME: &str = "Claude Code";
+/// What it says about a conversation that it doesn't have.
+const LOST: &str = "No conversation found with session ID";
 
 /// What came after the last result and needs another one.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -52,6 +54,8 @@ pub(crate) struct Claude {
     counts_on: bool,
     /// The agent has said something, so the conversation exists.
     has_answered: bool,
+    /// It has done anything at all, so it knew its conversation.
+    has_gone_on: bool,
     /// How it runs in another way than we asked for.
     strange: Option<String>,
     rest: Rest,
@@ -77,6 +81,7 @@ impl Claude {
             has_begun: false,
             counts_on: false,
             has_answered: false,
+            has_gone_on: false,
             strange: None,
             rest: Rest::Nothing,
             fault: None,
@@ -175,7 +180,19 @@ impl Program for Claude {
                 .map_or_else(|| words.unwrap_or(&self.words).text(), events::advice),
             refused: self.refused.list(),
             spent: self.spent(took),
+            is_conversation_lost: false,
+            left_out: Vec::new(),
+            is_memory_open: false,
         }
+    }
+
+    /// Only the program itself can say it, in its errors or in a result that is
+    /// one. The words of the agent don't count.
+    fn has_lost(&self, errors: &str) -> bool {
+        let result = self.last().filter(|outcome| outcome.is_error);
+        let result = result.is_some_and(|outcome| outcome.words.text().contains(LOST));
+        let is_going_on = self.conversation.is_started && !self.has_gone_on;
+        is_going_on && (result || errors.contains(LOST))
     }
 }
 

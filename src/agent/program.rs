@@ -67,6 +67,11 @@ pub(crate) trait Program: Send {
     /// signal ended the program. `took` is the measured time from its start to
     /// its end, because no program tells it reliably.
     fn end(&self, code: Option<i32>, took: Duration) -> AgentEnd;
+
+    /// Whether the program says that it doesn't know the conversation to go on
+    /// with. `errors` is what it wrote to its standard error. An agent can write
+    /// there too, so this alone proves nothing.
+    fn has_lost(&self, errors: &str) -> bool;
 }
 
 #[cfg(test)]

@@ -67,6 +67,17 @@ impl Outline {
         list_name(sprint, &self.sprints, self.kind)
     }
 
+    /// Whether stories in this status are done, which are those in the last column.
+    /// `None` if the board doesn't show the status.
+    pub fn is_done(&self, status: &StatusId) -> Option<bool> {
+        let mut columns = self.columns.iter().filter(|x| !x.statuses.is_empty());
+        let has_it = |column: &Column| column.statuses.contains(status);
+        let last = columns.next_back()?;
+        has_it(last)
+            .then_some(true)
+            .or_else(|| columns.any(has_it).then_some(false))
+    }
+
     /// How to call the target of a move: a single status, or a column.
     pub fn target_name(&self, to: &[StatusId]) -> String {
         let column = |id: &StatusId| {
