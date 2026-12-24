@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use jiff::{SignedDuration, Timestamp};
 
-use crate::domain::{Pr, PrId, Run, RunState};
+use crate::domain::{Pr, PrId, Run};
 use crate::ports::{GitHubData, GitHubFetched, GitHubItem, GitHubPart, RunId};
 
 /// Each of them costs a request of its own.
@@ -15,6 +15,9 @@ const OWN_PLACES: usize = 5;
 /// What was read so shortly ago is new enough. It only holds for lists that are
 /// cut: something that left a whole one has changed.
 const FRESH: SignedDuration = SignedDuration::from_mins(1);
+
+/// After so many answers without a word about it, GitHub won't tell.
+const MOST_MISSES: u32 = 5;
 
 /// Those that go first are asked for first, if they wait equally long.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -34,6 +37,8 @@ struct Lacking {
 
 struct Wanted {
     item: GitHubItem,
+    /// How many answers said nothing about it, though they were asked.
+    misses: u32,
     /// Whether the last fetch asked for it. The answer to an older one can be from
     /// before the change.
     is_asked: bool,
@@ -56,8 +61,11 @@ pub struct Names {
 impl Names {
     pub fn want(&mut self, item: GitHubItem) {
         self.wanted.retain(|known| known.item != item);
-        let is_asked = false;
-        self.wanted.push(Wanted { item, is_asked });
+        self.wanted.push(Wanted {
+            item,
+            misses: 0,
+            is_asked: false,
+        });
     }
 
     /// What the next fetch asks for by name: what we changed, and then the others,
@@ -114,7 +122,10 @@ impl Names {
         let lacking = prs.chain(runs).filter(|x| !read.contains(&x.item));
         self.lacking = lacking.collect();
         let is_known = |item: &GitHubItem| read.contains(item) || fetched.gone.contains(item);
-        self.wanted.retain(|x| !(x.is_asked && is_known(&x.item)));
+        self.wanted.retain_mut(|x| {
+            x.misses += u32::from(x.is_asked);
+            !x.is_asked || !(is_known(&x.item) || x.misses >= MOST_MISSES)
+        });
         self.read.extend(read.into_iter().map(|item| (item, now)));
         let known: HashSet<GitHubItem> = items(known).collect();
         self.read.retain(|item, _| known.contains(item));
@@ -169,25 +180,12 @@ fn lacking_pr(pr: &Pr, fetched: &GitHubFetched) -> Option<Lacking> {
     })
 }
 
-/// Whether a run is not over, or waits for somebody, as far as anybody knows.
-pub fn may_go_on(state: RunState) -> bool {
-    matches!(
-        state,
-        RunState::Queued
-            | RunState::Running
-            | RunState::WaitingForApproval
-            | RunState::ActionRequired
-            // Nobody knows whether it is over.
-            | RunState::Other
-    )
-}
-
 /// A run stays where it was in the list, whatever happens to it. So one that is
 /// not over, or can be started again, has to be asked for.
 fn lacking_run(run: &Run, fetched: &GitHubFetched) -> Option<Lacking> {
     let part = GitHubPart::Runs(run.repo.clone());
     let rank = match run.state {
-        state if may_go_on(state) => Rank::OpenRun,
+        state if state.may_go_on() => Rank::OpenRun,
         state if state.has_failed() => Rank::EndedRun,
         _ => return None,
     };
