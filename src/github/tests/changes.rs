@@ -12,7 +12,7 @@ const FILES: &str = "/repos/shop/pay/pulls/7/files";
 const PATCH: &str = "@@ -1 +1,2 @@\n-old\n+new\n+more";
 
 fn pull(head: &str, files: usize) -> Value {
-    json!({"head": {"sha": head}, "base": {"sha": "ba5e"}, "changed_files": files})
+    json!({"head": {"sha": head}, "base": {"sha": "b00c"}, "changed_files": files})
 }
 
 /// A file as GitHub describes it, without a patch.
@@ -263,7 +263,7 @@ async fn a_new_head_or_base_is_read_anew() {
     // The same commit against another branch changes something else.
     fake.edit(|github| {
         let mut other = pull("b2", 1);
-        other["base"]["sha"] = "0ther".into();
+        other["base"]["sha"] = "f00d".into();
         github.put(PULL, other);
         github.put(FILES, json!([patched("c.rs", PATCH)]));
     });

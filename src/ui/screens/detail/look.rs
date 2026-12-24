@@ -42,9 +42,17 @@ impl Detail {
 
     /// Takes what the engine read, and says whether the page reads differently.
     pub fn take_look(&mut self, ask: u64, answer: Result<Box<Content>, String>) -> bool {
+        let head = |detail: &Self| detail.changes().map(|changes| changes.head.clone());
+        let before = head(self);
         let is_new = self.looks.answer(ask, answer);
         if is_new {
             self.prepared = Prepared::default();
+            self.picked.end_selection();
+        }
+        let has_moved = before.is_some() && before != head(self);
+        if let Some(pr) = self.pr.as_ref().filter(|_| has_moved) {
+            let text = format!("#{} has new commits. These are its changes now.", pr.number);
+            self.notice = Some(text);
         }
         is_new
     }

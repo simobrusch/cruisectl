@@ -249,12 +249,12 @@ fn changes_have_signs_and_line_numbers() {
     for line in [
         "3 files   +17 -2",
         "@@ -38,3 +38,10 @@ impl Sender {",
-        "  38       async fn deliver(&self, hook: Hook) -> Result<()> {",
-        "  39 -         self.send(&hook).await",
-        "  39 +         for attempt in 0..self.max_retries {",
-        "  46 +         Err(Error::RetriesExhausted)",
-        "  47       }",
-        "   5 + max_retries = 5",
+        "  38   38       async fn deliver(&self, hook: Hook) -> Result<()> {",
+        "  39      -         self.send(&hook).await",
+        "       39 +         for attempt in 0..self.max_retries {",
+        "       46 +         Err(Error::RetriesExhausted)",
+        "  40   47       }",
+        "        5 + max_retries = 5",
     ] {
         assert!(ui.shows(line), "{line}\n{}", ui.text());
     }
@@ -284,15 +284,18 @@ fn odd_patches_are_shown_as_far_as_possible() {
     let ui = tab_with(snapshot(), story(142), "4", odd);
 
     assert!(ui.shows("No preview. The file is binary or too large."));
-    assert!(ui.shows("     + new"), "{}", ui.text());
+    assert!(ui.shows("          + new"), "{}", ui.text());
     assert!(ui.shows("\\ No newline at end of file"));
-    assert!(ui.shows("   1 +     key[31m = 1"), "{}", ui.text());
+    assert!(ui.shows("        1 +     key[31m = 1"), "{}", ui.text());
 }
 
 #[test]
 fn a_file_without_rows_says_why() {
     let reasons = [
-        (ChangeBody::OnlyRenamed, "Only the name changed."),
+        (
+            ChangeBody::OnlyRenamed,
+            "The name changed, but no line of text.",
+        ),
         (ChangeBody::TooLarge, "The change is too large."),
         (ChangeBody::Binary, "The file is binary."),
         (

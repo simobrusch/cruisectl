@@ -369,9 +369,11 @@ impl App {
         }
         let links = self.links_at_cursor().map(|(_, links)| links);
         let links = links.unwrap_or_default();
+        let both = self.detail.as_ref().zip(self.snapshot.as_ref());
+        let opens_file = both.is_some_and(|(detail, snapshot)| detail.opens_file(snapshot));
         match link.and_then(|number| links.get(number)) {
             Some((_, link)) => self.open_link(link),
-            None if links.is_empty() => Vec::new(),
+            None if links.is_empty() && !opens_file => Vec::new(),
             None => self.run(Cmd::Open),
         }
     }

@@ -106,10 +106,13 @@ impl App {
         let others = self.panes.stories.values_mut();
         let others = others.map(|shelved| &mut shelved.detail);
         let mut stories = self.detail.iter_mut().chain(others);
-        let is_new = match stories.find(|detail| detail.looks().waits_for(ask)) {
-            Some(detail) => detail.take_look(ask, answer),
-            None => self.looks.answer(ask, answer),
+        let (is_new, notice) = match stories.find(|detail| detail.looks().waits_for(ask)) {
+            Some(detail) => (detail.take_look(ask, answer), detail.take_notice()),
+            None => (self.looks.answer(ask, answer), None),
         };
+        if let Some(notice) = notice {
+            self.messages.inform(&notice);
+        }
         if is_new {
             self.last_click = None;
         }
@@ -187,9 +190,14 @@ impl App {
     }
 
     pub(super) fn open_page(&mut self) -> Vec<Effect> {
-        let reading = self.detail.as_ref().and_then(|detail| detail.reading());
-        let Some(reading) = reading else {
-            let text = "Only stories can be opened in the browser so far.";
+        let detail = self.detail.as_ref();
+        let pr = detail.zip(self.snapshot.as_ref());
+        if let Some((pr, has_changes)) = pr.and_then(|(detail, s)| detail.page(s)) {
+            let (number, page) = (pr.id.number, browser::page_of_pr(pr, has_changes));
+            return self.open_pull_request(number, page);
+        }
+        let Some(reading) = detail.and_then(|detail| detail.reading()) else {
+            let text = "Only stories and pull requests can be opened so far.";
             self.messages.inform(text);
             return Vec::new();
         };
@@ -210,6 +218,22 @@ impl App {
         };
         self.messages
             .inform(&format!("Opening {key} in the browser."));
+        vec![Effect::Browse(page)]
+    }
+
+    fn open_pull_request(&mut self, number: u32, page: Option<String>) -> Vec<Effect> {
+        if self.demo {
+            let text = "The pull requests of the demo have no page.";
+            self.messages.inform(text);
+            return Vec::new();
+        }
+        let Some(page) = page else {
+            let text = format!("The page of #{number} isn't on GitHub, so it wasn't opened.");
+            self.messages.fail(&text);
+            return Vec::new();
+        };
+        let text = format!("Opening #{number} in the browser.");
+        self.messages.inform(&text);
         vec![Effect::Browse(page)]
     }
 
