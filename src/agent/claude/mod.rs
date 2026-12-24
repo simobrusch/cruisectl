@@ -2,8 +2,8 @@
 //!
 //! It doesn't work where a company gives everybody the same MCP servers through
 //! a `managed-mcp.json`: Claude Code refuses `--strict-mcp-config` there and
-//! ends at once. It says so only on its standard error, which isn't read here,
-//! so all that we know is that there was no result.
+//! ends at once. It says so only on its standard error, so here, all that is
+//! known is that there was no result. The runner adds those lines.
 
 mod command;
 mod events;
@@ -175,6 +175,8 @@ impl Program for Claude {
                 .map_or_else(|| words.unwrap_or(&self.words).text(), events::advice),
             refused: self.refused.list(),
             spent: self.spent(took),
+            is_conversation_lost: false,
+            left_out: Vec::new(),
         }
     }
 }

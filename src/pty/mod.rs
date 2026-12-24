@@ -1,5 +1,5 @@
-//! Starts programs in pseudo-terminals and ends them with all that belongs to
-//! them.
+//! Starts programs in pseudo-terminals, or agents that nobody watches with
+//! pipes, and ends them with all that belongs to them.
 //!
 //! A shell has the rights of the user. When it ends, its terminal is closed, and
 //! what is still in its session after 3 s is killed. What the user detached
@@ -13,9 +13,9 @@
 //!
 //! An agent gets a sandbox that starts empty: the system's programs, its work
 //! folder with a Git folder of its own, a temp folder, the objects that this one
-//! borrows, and what the caller names as its login. Nothing else of this
-//! computer's files is there, and what isn't there needs no rule. Without a
-//! working sandbox no agent starts.
+//! borrows, and an [`AgentHome`] with a login that belongs to cruisectl. Nothing
+//! else of this computer's files is there, and what isn't there needs no rule.
+//! Without a working sandbox no agent starts, and there is no way around that.
 //!
 //! **An agent can use the network**, since it needs its service. So it can send
 //! away what it can read, and it reaches servers on this computer that listen on
@@ -41,6 +41,9 @@ mod crew;
 mod environment;
 mod filter;
 mod helper;
+mod home;
+mod output;
+mod piped;
 mod places;
 mod program;
 mod quiet;
@@ -48,6 +51,7 @@ mod sandbox;
 mod start;
 mod starter;
 mod stop;
+mod tail;
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -57,8 +61,13 @@ use std::io;
 use std::path::PathBuf;
 
 pub use child::{Running, WriteError, stop_all};
+pub use home::{AgentHome, HomeLock};
+#[cfg(test)]
+pub(crate) use piped::start_piped_with;
+pub use piped::{Piped, start_piped};
 pub use quiet::{Question, QuestionError, Reply, ask};
 pub use sandbox::sandbox_works;
+pub(crate) use tail::Tail;
 
 /// What to start. It has no `Debug`, since variables can hold secrets.
 pub struct Launch {
@@ -69,6 +78,7 @@ pub struct Launch {
     /// Variables of the user. The program only gets those that are on our list,
     /// so all of them may be handed over.
     pub env: Vec<(String, String)>,
+    /// Without a terminal it has no meaning.
     pub size: Size,
     pub limits: Limits,
 }
@@ -91,15 +101,18 @@ pub enum Limits {
         /// `core.pager`.
         in_work_folder: bool,
     },
-    /// Only this. All paths are full ones without links, except for the logins.
-    /// Nobody but the user may be able to put a link there meanwhile, so none of
-    /// them may be inside a folder that an agent can write to.
+    /// Only this. All paths are full ones without links. Nobody but the user
+    /// may be able to put a link there meanwhile, so none of them may be inside
+    /// a folder that an agent can write to.
     Agent {
         /// The work folder. It has a `.git` folder, which the agent never sees.
         folder: PathBuf,
         /// The agent's own Git folder, which is shown in place of that one. The
         /// agent can change all of it, so never use it outside of a sandbox.
         git: PathBuf,
+        /// Whether it may change these two. If not, it can only write into its
+        /// temp folder and its home.
+        may_write: bool,
         /// Folders in the work folder that are shown empty and can't be changed,
         /// such as those of submodules. One that is missing is made. The agent
         /// can't rename or delete a folder above them either, and to move
@@ -108,10 +121,8 @@ pub enum Limits {
         /// What else can be read, such as the folder with the objects that the
         /// Git folder borrows.
         reads: Vec<PathBuf>,
-        /// Files and folders that the agent may read, but not change. Those
-        /// that don't exist are left out. A folder with a pipe, socket or device
-        /// in it is refused, since those can be used without a right to write.
-        own_login: Vec<PathBuf>,
+        /// For a program that needs a login. Tests of a repo don't.
+        home: Option<Box<AgentHome>>,
         /// An existing folder that only this agent uses.
         temp: PathBuf,
     },

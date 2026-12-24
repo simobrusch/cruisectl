@@ -8,7 +8,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use super::places::Places;
-use super::{filter, helper};
+use super::{AgentHome, filter, helper};
 
 /// Where `bwrap` may be. A `PATH` could lead to another program.
 const BWRAP: [&str; 3] = ["/usr/bin/bwrap", "/bin/bwrap", "/usr/local/bin/bwrap"];
@@ -101,7 +101,7 @@ pub fn sandbox_works() -> Result<(), String> {
     Sandbox::empty(&bwrap).try_out(Instant::now() + MOST_TIME)
 }
 
-/// Whether the folder of the program can be changed.
+/// Whether the folder of the program and its Git folder can be changed.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Access {
     Read,
@@ -109,23 +109,52 @@ pub(super) enum Access {
 }
 
 impl Sandbox {
-    pub fn for_agent(bwrap: &Path, places: &Places) -> Self {
+    pub fn for_agent(bwrap: &Path, places: &Places, access: Access) -> Self {
         let mut sandbox = Self::empty(bwrap);
         if let Some(home) = &places.home {
             sandbox.memory(home);
         }
-        for login in &places.logins {
-            sandbox.show("--ro-bind", &login.real, &login.named);
+        if let Some(home) = &places.agent_home {
+            sandbox.show_home(home);
         }
-        sandbox.open(places, Access::Write);
+        sandbox.open(places, access);
         sandbox
+    }
+
+    /// The terminal of whoever started us is out of reach then.
+    pub fn without_terminal(&mut self) {
+        self.add(["--new-session"]);
+    }
+
+    /// What isn't for all agents lies on top of the shared folder. Nothing that
+    /// something is mounted on can be renamed or deleted in there.
+    fn show_home(&mut self, home: &AgentHome) {
+        self.show("--bind", &home.folder, &home.folder);
+        for (name, path) in &home.own {
+            self.bind("--bind", path, &home.folder.join(name));
+        }
+        for (name, file) in &home.fixed {
+            self.bind("--ro-bind", file, &home.folder.join(name));
+        }
+        for name in &home.empty {
+            self.cover(&home.folder.join(name));
+        }
+        for path in &home.reads {
+            self.show("--ro-bind", path, path);
+        }
+    }
+
+    /// Shows an empty folder there that can't be changed.
+    fn cover(&mut self, path: &Path) {
+        self.memory(path);
+        self.add([OsStr::new("--remount-ro"), path.as_os_str()]);
     }
 
     /// Without the network.
     pub fn for_question(bwrap: &Path, places: &Places, access: Access) -> Self {
         let mut sandbox = Self::empty(bwrap);
-        // The terminal of whoever started us is out of reach then.
-        sandbox.add(["--unshare-net", "--new-session"]);
+        sandbox.add(["--unshare-net"]);
+        sandbox.without_terminal();
         sandbox.open(places, access);
         sandbox.go_to(&places.folder);
         sandbox
@@ -150,8 +179,7 @@ impl Sandbox {
             self.bind(how, path, path);
         }
         for path in &places.covered {
-            self.memory(path);
-            self.add([OsStr::new("--remount-ro"), path.as_os_str()]);
+            self.cover(path);
         }
         if let Some(temp) = &places.temp {
             self.show("--bind", temp, temp);

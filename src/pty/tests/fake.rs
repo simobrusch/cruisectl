@@ -119,7 +119,8 @@ pub struct Fake {
     /// The work folder of another agent.
     pub other: PathBuf,
     pub temp: PathBuf,
-    pub logins: Vec<PathBuf>,
+    /// The folder with the login of the agent.
+    pub login: PathBuf,
 }
 
 impl Fake {
@@ -139,7 +140,7 @@ impl Fake {
             git: root.join("agents/story.git"),
             other: root.join("clones/other"),
             temp: root.join("temp"),
-            logins: vec![root.join("home/.agent")],
+            login: root.join("home/.agent"),
             _temp: temp,
             root,
         };
@@ -228,9 +229,10 @@ impl Fake {
         Limits::Agent {
             folder: self.folder.clone(),
             git: self.git.clone(),
+            may_write: true,
             covered: Vec::new(),
             reads: vec![self.objects()],
-            own_login: self.logins.clone(),
+            home: Some(Box::new(AgentHome::new(self.login.clone()))),
             temp: self.temp.clone(),
         }
     }

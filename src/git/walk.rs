@@ -308,7 +308,7 @@ fn entry(path: PathBuf, metadata: &Stat) -> Entry {
 }
 
 /// Deletes a folder and nothing that its links lead to.
-pub(super) fn delete(folder: &Path) -> io::Result<()> {
+pub(crate) fn delete(folder: &Path) -> io::Result<()> {
     let place = match Place::open(folder) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         place => place?,

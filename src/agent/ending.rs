@@ -34,6 +34,13 @@ pub struct AgentEnd {
     pub conversation_micro_dollars: Option<u64>,
     /// Whether the next run will surely count on from this total.
     pub is_total_saved: bool,
+    /// The program doesn't know the conversation that it should go on with. It
+    /// has to be begun anew, under the same ID.
+    pub is_conversation_lost: bool,
+    /// The variables that the agent didn't get, because they hold a login.
+    /// Without the address of a proxy it may not reach its service, so show
+    /// their names.
+    pub left_out: Vec<String>,
 }
 
 /// Leaves out all texts, because they may come from the agent or a repo.
@@ -73,6 +80,21 @@ pub enum PriceBefore {
 }
 
 impl AgentEnd {
+    /// Nothing is known but this, because the program didn't run.
+    pub(super) fn only(end: StepEnd) -> Self {
+        Self {
+            end,
+            answer: None,
+            words: String::new(),
+            refused: Vec::new(),
+            spent: Spent::default(),
+            conversation_micro_dollars: None,
+            is_total_saved: false,
+            is_conversation_lost: false,
+            left_out: Vec::new(),
+        }
+    }
+
     /// What this run has used up. Its price is unknown if it can't be told
     /// surely from that of the conversation.
     #[must_use]
@@ -216,6 +238,8 @@ mod tests {
                 spent: Spent::default(),
                 conversation_micro_dollars: None,
                 is_total_saved: false,
+                is_conversation_lost: false,
+                left_out: Vec::new(),
             };
             let text = format!("{end:?}");
             assert!(!text.contains("repo"), "{text}");
