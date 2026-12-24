@@ -300,6 +300,82 @@ fn strange_characters_in_an_offer_are_cleaned() {
     assert!(!ui.text().contains(['\u{1b}', '\u{202e}']));
 }
 
+/// In the question of an undo, the same key skips it and takes back an older one.
+#[test]
+fn the_question_of_an_undo_hides_the_offer() {
+    let mut ui = moved();
+    assert_eq!(ui.keys("u"), [act(2, undo(), false)]);
+    ui.click("PAY-157");
+    assert_eq!(ui.keys("L").len(), 1);
+    let ways = ActionOutcome::Choose {
+        question: "Which way?".into(),
+        options: vec![Choice {
+            via: "31".into(),
+            label: "Reopen".into(),
+        }],
+    };
+    ui.app.on_message(outcome(2, ways));
+
+    let what = "PAY-157 to In Progress";
+    ui.app.on_message(can_undo(3, what));
+    ui.app.on_message(told(3, "Moved PAY-157 to In Progress."));
+
+    assert!(ui.shows("u Skip"), "{}", ui.text());
+    assert_eq!(ui.bottom(), " Moved PAY-157 to In Progress.");
+}
+
+/// Neither the key nor a click would reach it.
+#[test]
+fn an_open_list_hides_the_offer() {
+    let mut ui = moving();
+    ui.right_click("PAY-155");
+    ui.app.on_message(can_undo(1, WHAT));
+    ui.app.on_message(told(1, DONE));
+
+    assert!(ui.shows("Card right ("), "{}", ui.text());
+    assert_eq!(ui.bottom(), format!(" {DONE}"));
+    assert!(!ui.shows("Undo:"), "the list is older: {}", ui.text());
+}
+
+/// The engine has not said that it can be undone.
+#[test]
+fn a_change_without_an_offer_shows_no_undo() {
+    let mut ui = moving();
+    ui.app.on_message(told(1, DONE));
+    assert_eq!(ui.bottom(), format!(" {DONE}"));
+
+    ui.right_click("PAY-155");
+
+    assert!(ui.shows("Card right ("), "{}", ui.text());
+    assert!(!ui.shows("Undo"), "{}", ui.text());
+}
+
+/// The second click was not meant for the change before it.
+#[test]
+fn a_double_click_does_not_undo_the_next_offer() {
+    let mut ui = moving();
+    ui.click("PAY-157");
+    assert_eq!(ui.keys("L").len(), 1);
+    ui.app.on_message(can_undo(1, WHAT));
+    ui.app.on_message(told(1, DONE));
+    let place = ui.place_of("Undo: PAY-158");
+    let first = ui.blind_mouse(LEFT, place, 60_000);
+    assert_eq!(first, [act(3, undo(), false)]);
+
+    let next = UndoOffer {
+        change: CHANGE + 1,
+        request: 2,
+        what: "PAY-157 to In Progress".into(),
+    };
+    ui.app.on_message(ToUi::CanUndo(Some(next)));
+    ui.app.on_message(told(2, "Moved PAY-157 to In Progress."));
+    assert_eq!(ui.place_of("Undo: PAY-157"), place);
+
+    assert_eq!(ui.blind_mouse(LEFT, place, 60_300), []);
+    let too_soon = " The second click came too soon, so it did nothing.";
+    assert_eq!(ui.bottom(), too_soon);
+}
+
 #[test]
 fn an_undo_without_a_key_can_still_be_clicked() {
     let unbound = [("undo".to_string(), Vec::new())].into();

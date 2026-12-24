@@ -23,7 +23,7 @@ impl Change {
             *to = Target::exactly(picked.clone());
         }
         let back = self.back.take();
-        self.back = back.map(|back| back.with_status(picked));
+        self.back = back.and_then(|back| back.with_status(picked));
     }
 
     /// Goes on without the stories that Jira refused. Returns whether any

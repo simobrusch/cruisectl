@@ -65,6 +65,7 @@ use crate::store::Store;
 const LISTS: [Option<u64>; 3] = [None, Some(42), Some(43)];
 const OFFLINE: &str = "You're offline. Nothing was changed.";
 const NOTHING_TO_UNDO: &str = "Nothing to undo.";
+const UNDO_GONE: &str = "This change can't be undone any more. Nothing was undone.";
 
 struct Setup {
     engine: Engine,

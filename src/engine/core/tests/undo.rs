@@ -63,7 +63,7 @@ async fn a_client_only_undoes_its_own_changes() {
 
     let other = t.engine.act(Uuid::new_v4(), 0, t.latest_undo(), true).await;
 
-    assert_eq!(other, failed(NOTHING_TO_UNDO));
+    assert_eq!(other, failed(UNDO_GONE));
     assert_eq!(t.column("PAY-142"), "Done");
 }
 

@@ -53,9 +53,13 @@ impl App {
     }
 
     /// What the key would undo now. In a terminal and in the help it undoes
-    /// nothing, and after an AI has made a story it is about that one.
+    /// nothing, in the question of an undo it skips that one, and after an AI has
+    /// made a story it is about that story.
     pub(super) fn shown_undo(&self) -> Option<&UndoOffer> {
-        let is_covered = self.help.is_some() || self.panes.open().is_some() || self.awaits_story();
+        let is_covered = self.help.is_some()
+            || self.dialog().is_some()
+            || self.panes.open().is_some()
+            || self.awaits_story();
         let is_for_change = !is_covered && !self.has_made_story();
         self.undo.as_ref().filter(|_| is_for_change)
     }

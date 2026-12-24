@@ -117,16 +117,16 @@ impl Back {
         }
     }
 
-    /// Jira picked this status for the story.
-    pub fn with_status(self, picked: &Status) -> Self {
+    /// Jira picked this status for the story; `None` if it is back where it was.
+    pub fn with_status(self, picked: &Status) -> Option<Self> {
         match self {
-            Self::Status { key, old, .. } => Self::Status {
+            Self::Status { key, old, .. } => (old.id != picked.id).then(|| Self::Status {
                 key,
                 old,
                 ours: picked.clone(),
                 possible: vec![picked.id.clone()],
-            },
-            other => other,
+            }),
+            other => Some(other),
         }
     }
 
@@ -151,7 +151,7 @@ impl Back {
             } => {
                 let story = find(stories, key)?;
                 let is_made = possible.contains(&story.status.id);
-                is_made.then(|| self.with_status(&story.status))
+                self.with_status(&story.status).filter(|_| is_made)
             }
             Self::Rank { ref old, ref ours } => Spot::of(stories, &old.key)
                 .is_some_and(|now| ours.is_same_place(&now))

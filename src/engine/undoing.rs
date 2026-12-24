@@ -13,7 +13,7 @@ use super::failure::Failure;
 use super::questions::nothing_to_undo;
 use super::state::State;
 use super::text::{self, Label};
-use super::undo::Undo;
+use super::undo::{Back, Undo};
 use super::wish::{is_dropped, overlap, unique};
 use crate::domain::{Action, StoryKey};
 use crate::ports::PortError;
@@ -39,6 +39,26 @@ impl Patience {
 enum Latest<'a> {
     Unfinished(&'a Change),
     Finished(&'a Undo),
+}
+
+impl Latest<'_> {
+    fn id(&self) -> u64 {
+        match self {
+            Self::Unfinished(change) => change.id,
+            Self::Finished(undo) => undo.id,
+        }
+    }
+
+    /// What it did, without older changes that would go back with it.
+    fn what(&self) -> String {
+        match self {
+            Self::Unfinished(change) => {
+                let moved = change.back.as_ref().map(Back::keys).unwrap_or_default();
+                text::what_moved(&moved, &change.place)
+            }
+            Self::Finished(undo) => undo.what.clone(),
+        }
+    }
 }
 
 impl Engine {
@@ -135,17 +155,17 @@ impl State {
             let key = undo.keys.first().cloned();
             return Err(Refusal::Busy(key.unwrap_or(StoryKey(String::new()))));
         }
-        let Some(offer) = asked.client.and_then(|client| self.undo_offer(client)) else {
-            return Err(nothing_to_undo(text::NOTHING_TO_UNDO));
-        };
-        if let Action::Undo { change, .. } = action
-            && *change != offer.change
-        {
-            return Err(if offer.change > *change {
-                nothing_to_undo(&text::newer_change(&offer.what))
-            } else {
-                nothing_to_undo(text::UNDO_GONE)
-            });
+        if let Action::Undo { change: seen, .. } = action {
+            let refused = match &latest {
+                Some(latest) if latest.id() == *seen => None,
+                Some(latest) if latest.id() > *seen => Some(text::newer_change(&latest.what())),
+                // No change has this number, so nobody saw an offer.
+                None if *seen == 0 => Some(text::NOTHING_TO_UNDO.into()),
+                _ => Some(text::UNDO_GONE.into()),
+            };
+            if let Some(why) = refused {
+                return Err(nothing_to_undo(&why));
+            }
         }
         match latest {
             Some(Latest::Finished(undo)) => {

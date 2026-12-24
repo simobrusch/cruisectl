@@ -133,6 +133,63 @@ async fn an_older_number_is_refused() {
     assert_eq!(t.act(old).await, done("Undone: moved PAY-155 to To Do."));
 }
 
+/// The user saw an offer, so that nothing is there to undo would be no answer.
+#[tokio::test(start_paused = true)]
+async fn a_number_that_is_gone_says_so_without_an_older_change() {
+    let t = synced_engine().await;
+    t.act(move_to("PAY-142", "Done")).await;
+    let latest = t.latest_undo();
+    assert!(matches!(t.act(latest.clone()).await, Done(_)));
+
+    assert_eq!(t.act(latest).await, failed(UNDO_GONE));
+
+    assert_eq!(t.undo().await, failed(NOTHING_TO_UNDO), "without a number");
+}
+
+/// What goes back with the newer change may include the one that was asked for.
+#[tokio::test(start_paused = true)]
+async fn the_refusal_names_only_the_newest_of_several_changes() {
+    let t = synced_engine().await;
+    t.fake.on_change(after(5));
+    let first = start(&t, 1, move_to("PAY-155", "In Progress")).await;
+    let old = t.latest_undo();
+    let second = start(&t, 2, set_sprint(&["PAY-155"], Some(43))).await;
+    let what = "the last changes of PAY-155";
+    assert_eq!(offered(&t).as_deref(), Some(what));
+
+    let outcome = act(&t, 3, old).await;
+
+    let why = "There is a newer change now: PAY-155 to Sprint 43. Nothing was undone.";
+    assert_eq!(outcome, failed(why));
+    first.await.expect("act");
+    second.await.expect("act");
+}
+
+/// The one on its way moves nothing, so there is nothing of it to take back.
+#[tokio::test(start_paused = true)]
+async fn a_change_that_waits_for_one_that_moves_nothing_can_be_undone() {
+    let t = synced_engine().await;
+    let own = t
+        .engine
+        .lock()
+        .board
+        .stories
+        .iter()
+        .find_map(|story| (story.key.0 == "PAY-155").then_some(story.sprint));
+    t.fake.on_change(after(5));
+    let first = start(&t, 1, set_sprint(&["PAY-155"], own.expect("a story"))).await;
+    let second = start(&t, 2, move_to("PAY-155", "In Progress")).await;
+    assert_eq!(offered(&t).as_deref(), Some("PAY-155 to In Progress"));
+
+    let undone = act(&t, 3, t.latest_undo()).await;
+
+    let text = "The change of PAY-155 wasn't sent yet, so it was dropped.";
+    assert_eq!(undone, done(text));
+    first.await.expect("act");
+    second.await.expect("act");
+    assert_eq!(t.column("PAY-155"), "To Do");
+}
+
 /// Nobody saw what the change before it was.
 #[tokio::test(start_paused = true)]
 async fn a_number_that_is_gone_does_not_undo_the_change_before_it() {
@@ -145,8 +202,7 @@ async fn a_number_that_is_gone_does_not_undo_the_change_before_it() {
 
     let outcome = t.act(latest).await;
 
-    let why = "This change can't be undone any more. Nothing was undone.";
-    assert_eq!(outcome, failed(why));
+    assert_eq!(outcome, failed(UNDO_GONE));
     assert_eq!(t.fake.changes().len(), sent);
     assert_eq!(t.column("PAY-155"), "In Progress");
 }
@@ -265,6 +321,6 @@ async fn a_client_is_only_offered_its_own_changes() {
 
     assert_eq!(t.engine.undo_offer(other), None);
     let outcome = t.engine.act(other, 0, t.latest_undo(), true).await;
-    assert_eq!(outcome, failed(NOTHING_TO_UNDO));
+    assert_eq!(outcome, failed(UNDO_GONE));
     assert_eq!(t.column("PAY-142"), "Done");
 }

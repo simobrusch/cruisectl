@@ -275,10 +275,6 @@ impl App {
                 Vec::new()
             }
             Target::Cmd(cmd) if self.is_still_meant(cmd) => self.run(cmd),
-            Target::Undo(_) if self.help.is_some() => {
-                self.say_what_help_is_for(Cmd::Undo);
-                Vec::new()
-            }
             Target::Undo(offer) => self.undo_offered(&offer),
             Target::Change(cmd, plan) => {
                 if self.plan(cmd).as_ref() == Some(&*plan) {
