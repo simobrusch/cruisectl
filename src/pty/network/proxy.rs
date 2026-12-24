@@ -210,7 +210,7 @@ async fn go_on(
         return Ok(());
     };
     // What came too early has to wait until the server has said whether that counts.
-    let mut rest = first.split_off(size);
+    let rest = first.split_off(size);
     let begun = timeout(patience, async {
         there.write_all(&first).await?;
         let mut answer = Vec::new();
