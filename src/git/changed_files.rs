@@ -28,8 +28,8 @@ impl Solution {
         }
         match (main, now, self.merged.get(path)) {
             // Git has made up this name, for a file in the place of a folder.
-            (None, None, Some(merged)) if !self.ours.contains_key(path) => {
-                if !self.known_to_us.contains(&merged.id) {
+            (None, None, Some(_)) if !self.ours.contains_key(path) => {
+                if !self.put_aside.contains(path) {
                     report.whole(path, Whole::Content);
                 }
             }
@@ -44,14 +44,17 @@ impl Solution {
         self.text(&self.merged, path).is_some() && self.ours.contains_key(path)
     }
 
-    /// Main's rights, or that it is a link, unless only we have changed that.
+    /// Whether it has main's rights, or is a link as in main. Only we can have changed
+    /// that, and then it is as we have it.
     fn look_at_kind<'a>(&'a self, path: &Path, after: &'a Path, report: &mut Report<'a>) {
         let (Some(main), Some(now)) = (self.in_main(path), self.now.get(after)) else {
             return;
         };
         let change = self.by_main_since_base(path);
         let is_by_main = change.is_none_or(|change| change.old_kind != main.kind);
-        if is_by_main && now.kind != main.kind {
+        let ours = self.ours.get(self.before_main(path));
+        let is_ours = !is_by_main && ours.is_some_and(|ours| ours.kind == now.kind);
+        if now.kind != main.kind && !is_ours {
             report.whole(after, Whole::Kind);
         }
     }

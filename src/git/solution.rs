@@ -48,8 +48,9 @@ pub(super) struct Solution {
     /// How main calls files in conflict that we have given another name.
     pub names_in_main: HashMap<PathBuf, PathBuf>,
     pub texts: Texts,
-    /// Those contents in `merged` that we have too, whatever their names are.
-    pub known_to_us: HashSet<String>,
+    /// Files of ours to which Git has given another name in `merged`, since main has
+    /// a folder in their place.
+    pub put_aside: HashSet<PathBuf>,
     pub all_main: Listing,
 }
 

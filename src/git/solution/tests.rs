@@ -194,6 +194,19 @@ fn lines_of_a_key_are_not_shown() {
     assert_eq!(secret.found(Instant::now() + FAR), [Missing::Content]);
 }
 
+/// Nothing is lost, but something else in the file was changed.
+#[test]
+fn lines_besides_a_key_are_not_shown() {
+    let [old, now] = ["a = 1\n", "a = 2\nsecret\n"].map(|text| text.to_string() + &key_text());
+    let mut solution = Solution::default().with("f", [&old, &old, &old, &old, &now]);
+    solution.edits.add(change("f", &old, &now));
+    let found = solution.found(Instant::now() + FAR);
+    let [Missing::Besides { places, .. }] = &found[..] else {
+        panic!("{found:?}");
+    };
+    assert_eq!(places[..], []);
+}
+
 #[test]
 fn a_deleted_line_that_comes_from_a_file_with_a_key_is_not_shown() {
     let key = key_text() + "one + two == three\n";

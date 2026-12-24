@@ -11,7 +11,8 @@ use std::time::Instant;
 
 use super::hunks::{Lines, Part};
 use super::joined::Both;
-use super::text_lines::{Alignment, Counts, Gap, aligned, is_quiet, key};
+use super::text_lines::{Alignment, Counts, Gap, aligned, is_quiet, key, more_in};
+use super::versions::Sides;
 
 /// In a bigger change, nobody can tell which line stands for which one.
 const FEW: usize = 16;
@@ -111,10 +112,8 @@ impl<'a> Place<'a> {
         };
         let (old, new): (Vec<_>, Vec<_>) = look.by_main.iter().cloned().unzip();
         let has_words = is_loud(&self.base, &old) || is_loud(&self.main, &new);
-        let mut lacks = Lacks {
-            removed: look.removed(),
-            ..look.added(until)?
-        };
+        let mut lacks = look.added(until)?;
+        lacks.removed = look.removed(&lacks.joined, until)?;
         if has_words {
             lacks.added.retain(|line| !is_quiet(line));
             lacks.removed.retain(|line| !is_quiet(line));
@@ -123,11 +122,20 @@ impl<'a> Place<'a> {
     }
 }
 
+/// Where the lines are that one of the solution is made of, and that line itself
+/// among the new ones.
+struct Joined {
+    base: usize,
+    ours: usize,
+    now: usize,
+}
+
 /// A place with all that is counted and compared only once.
 struct Look<'a, 'b> {
     place: &'b Place<'a>,
     base: Counts<'a>,
     main: Counts<'a>,
+    ours: Counts<'a>,
     /// What we have added, but not where main has made the same change.
     by_us: Counts<'a>,
     now: Counts<'a>,
@@ -135,7 +143,6 @@ struct Look<'a, 'b> {
     our_gaps: Vec<Gap>,
     to_ours: Alignment,
     main_in_now: Alignment,
-    ours_in_now: Alignment,
 }
 
 impl<'a, 'b> Look<'a, 'b> {
@@ -159,9 +166,9 @@ impl<'a, 'b> Look<'a, 'b> {
             place,
             by_us: Counts::of(by_us.copied()),
             main_in_now: aligned(&main, &now, until)?,
-            ours_in_now: aligned(&ours, &now, until)?,
             base: Counts::of(base),
             main: Counts::of(main),
+            ours: Counts::of(ours),
             now: Counts::of(now),
             by_main,
             our_gaps,
@@ -209,7 +216,7 @@ impl<'a, 'b> Look<'a, 'b> {
         self.without_joined(missing, &new, until)
     }
 
-    fn removed(&self) -> Lines<'a> {
+    fn removed(&self, joined: &Lines<'a>, until: Instant) -> Option<Lines<'a>> {
         let mut removed = Vec::new();
         let mut left: HashMap<&[u8], usize> = HashMap::new();
         let old = self.by_main.iter().flat_map(|(old, _)| old.clone());
@@ -226,39 +233,45 @@ impl<'a, 'b> Look<'a, 'b> {
                 removed.push(line);
             }
         }
-        removed.extend(self.changed_by_us());
-        removed
+        removed.extend(self.changed_by_us(joined, until)?);
+        Some(removed)
     }
 
     /// Lines that main has deleted, but that we have changed: they are still there in
-    /// our version, or in a new one.
-    fn changed_by_us(&self) -> Lines<'a> {
-        let fresh = self.fresh();
-        let mut kept = Vec::new();
-        for (old, new) in &self.our_gaps {
-            let first = self
-                .by_main
-                .partition_point(|(gap, _)| gap.end <= old.start);
-            let theirs = self.by_main[first..].iter();
-            let theirs = theirs.take_while(|(gap, _)| gap.start < old.end);
-            let mut gone = theirs.filter(|(_, new)| new.is_empty());
-            let is_gone = |line: &&[u8]| self.main.get(key(line)) < self.base.get(key(line));
-            let is_deleted = gone.any(|(gap, _)| {
-                let both = gap.start.max(old.start)..gap.end.min(old.end);
-                self.place.base[both].iter().any(is_gone)
-            });
-            if !is_deleted || new.is_empty() {
-                continue;
-            }
-            let ours = self.place.ours[new.clone()].iter().copied();
-            let ours: Lines<'a> = ours.filter(|line| self.main.get(key(line)) == 0).collect();
-            let is_there = self.ours_in_now.new[new.clone()]
-                .iter()
-                .all(Option::is_some);
-            let still = if is_there { &ours } else { &fresh };
-            kept.extend(still.iter().copied().take(old.len()));
+    /// our version, or in a new one that isn't `joined`.
+    fn changed_by_us(&self, joined: &Lines<'a>, until: Instant) -> Option<Lines<'a>> {
+        let sides = Sides {
+            base: &self.place.base,
+            main: &self.place.main,
+            ours: &self.place.ours,
+            by_main: &self.by_main,
+            by_us: &self.our_gaps,
+        };
+        let all = sides.of_deleted(until)?;
+        let ours = |at: &usize| self.place.ours[*at];
+        let mut allowed = self.by_us.clone();
+        for at in all.iter().flat_map(|versions| &versions.ours) {
+            allowed.take(key(ours(at)));
         }
-        kept
+        let mut fresh = more_in(&self.fresh(), joined);
+        let mut kept = Vec::new();
+        let mut taken = Counts::default();
+        for versions in &all {
+            let mut is_there = false;
+            for line in versions.ours.iter().map(ours) {
+                let key = key(line);
+                let needed = self.main.get(key) + allowed.get(key) + taken.get(key);
+                if self.now.get(key) > needed {
+                    taken.add([key]);
+                    kept.push(line);
+                    is_there = true;
+                }
+            }
+            if !is_there {
+                kept.extend(fresh.drain(..versions.count.min(fresh.len())));
+            }
+        }
+        Some(kept)
     }
 
     /// The lines of the solution that no side has.
@@ -270,7 +283,7 @@ impl<'a, 'b> Look<'a, 'b> {
     }
 
     /// `missing` has places in main. Each line of the solution can only stand for
-    /// one of them.
+    /// one of them, and each old one and each of ours can only be used for one.
     fn without_joined(
         &self,
         missing: Vec<usize>,
@@ -278,6 +291,7 @@ impl<'a, 'b> Look<'a, 'b> {
         until: Instant,
     ) -> Option<Lacks<'a>> {
         let mut fresh = self.fresh();
+        let mut used = [HashSet::new(), HashSet::new()];
         let mut lacks = Lacks::default();
         for at in missing {
             if Instant::now() >= until {
@@ -285,13 +299,15 @@ impl<'a, 'b> Look<'a, 'b> {
             }
             let line = self.place.main[at];
             let joined = if new[at] && !is_quiet(line) && fresh.len() <= FEW {
-                self.joined(at, &fresh, until)
+                self.joined(at, &fresh, &used, until)
             } else {
                 None
             };
             match joined {
-                Some(joined) => {
-                    lacks.joined.push(fresh.remove(joined));
+                Some(Joined { base, ours, now }) => {
+                    used[0].insert(base);
+                    used[1].insert(ours);
+                    lacks.joined.push(fresh.remove(now));
                     lacks.replaced.push(line);
                 }
                 None => lacks.added.push(line),
@@ -302,7 +318,13 @@ impl<'a, 'b> Look<'a, 'b> {
 
     /// Which of the new lines of the solution has this line of main and one of
     /// ours, if both sides have changed the same old line.
-    fn joined(&self, at: usize, fresh: &[&'a [u8]], until: Instant) -> Option<usize> {
+    fn joined(
+        &self,
+        at: usize,
+        fresh: &[&'a [u8]],
+        [used_base, used_ours]: &[HashSet<usize>; 2],
+        until: Instant,
+    ) -> Option<Joined> {
         let gap = self.by_main.partition_point(|(_, new)| new.end <= at);
         let (old, _) = self.by_main.get(gap)?;
         let after = self
@@ -314,18 +336,24 @@ impl<'a, 'b> Look<'a, 'b> {
         }
         let both = old.start.max(other.start)..old.end.min(other.end);
         let main = self.place.main[at];
-        for base in &self.place.base[both] {
-            for ours in &self.place.ours[ours.clone()] {
+        // One that is there by itself stands for nothing else.
+        let is_left = |at: &usize| {
+            let line = key(self.place.ours[*at]);
+            !used_ours.contains(at) && self.now.get(line) < self.ours.get(line)
+        };
+        for base in both.filter(|at| !used_base.contains(at)) {
+            for ours in ours.clone().filter(is_left) {
                 if Instant::now() >= until {
                     return None;
                 }
-                let both = Both::of(base, main, ours, until);
+                let lines = (self.place.base[base], self.place.ours[ours]);
+                let both = Both::of(lines.0, main, lines.1, until);
                 let found = both.and_then(|both| {
                     let mut fresh = fresh.iter();
                     fresh.position(|now| Instant::now() < until && both.are_in(now))
                 });
-                if found.is_some() {
-                    return found;
+                if let Some(now) = found {
+                    return Some(Joined { base, ours, now });
                 }
             }
         }

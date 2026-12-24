@@ -8,10 +8,16 @@
 //! What this doesn't find, all in a file that was in conflict:
 //! - new lines right after those of main, or before a line that both sides have,
 //! - our own old value after main's one,
+//! - our version of a line that main has replaced by a completely different one,
+//! - lines that both sides have, in another order or moved to another place,
 //! - a bracket of main that is at another line, or gone next to other changes.
 //!
-//! And a new file asks only if it has something that main has deleted, though it
-//! can also be read in the place of another one.
+//! And two things in other files:
+//! - A new file asks only if it has something that main has deleted, though it can
+//!   also be read in the place of another one.
+//! - A deleted line that is back there asks only as main had it, not in our version,
+//!   and only with 4 words and signs or more. `debug: true` has 3 and is in many
+//!   files, see `returned`.
 
 use std::path::Path;
 use std::time::Instant;
@@ -19,17 +25,21 @@ use std::time::Instant;
 use super::changed_files::found;
 use super::differ::Change;
 use super::hunks::{Hunk, Lines, Part, has_conflict, lines, with_side};
+use super::line_ends::{self, Text};
 use super::missing::Found;
 use super::place::Lacks;
 use super::returned::add;
 use super::solution::{Report, Solution, Whole};
 use super::text_lines::{Alignment, Counts, aligned, is_quiet, key, more_in};
+use super::traces::traces;
+use super::versions::Sides;
 
 /// A file in conflict on each side, and its solution.
 struct Texts<'a> {
-    main: Lines<'a>,
-    ours: Lines<'a>,
-    now: Lines<'a>,
+    base: Text<'a>,
+    main: Text<'a>,
+    ours: Text<'a>,
+    now: Text<'a>,
     expected: Counts<'a>,
 }
 
@@ -43,8 +53,8 @@ impl Solution {
         let Some(texts) = self.texts_of(path, after) else {
             return;
         };
-        let is_done = self
-            .look_at_ends(path, &texts, report)
+        let is_done = look_at_ends(after, &texts, report)
+            .and_then(|()| look_at_versions(after, &texts, report))
             .and_then(|()| look_at_lines(after, &texts, report));
         if is_done.is_none() {
             report.whole(after, Whole::TooLong);
@@ -56,7 +66,7 @@ impl Solution {
         let parts = self.parts(path);
         let side = |text: Option<&'a [u8]>, side: for<'b> fn(&'b Hunk<'a>) -> &'b Lines<'a>| {
             let marked = || has_conflict(&parts).then(|| with_side(&parts, side));
-            text.map(lines).or_else(marked)
+            text.map(Text::of).or_else(|| marked().map(Text::of_lines))
         };
         let main = self.in_main(path).filter(|main| main.is_file());
         let main = main.and_then(|main| self.content(&main.id));
@@ -66,43 +76,11 @@ impl Solution {
         let now = self.now.get(after).map(|_| self.text(&self.now, after));
         Some(Texts {
             expected: expected(&parts),
-            now: lines(now.unwrap_or(Some(b""))?),
+            base: Text::of(self.base_text(path).unwrap_or_default()),
+            now: Text::of(now.unwrap_or(Some(b""))?),
             main,
             ours,
         })
-    }
-
-    /// Main has changed only the end of a line, and the solution has another one.
-    fn look_at_ends<'a>(
-        &'a self,
-        path: &'a Path,
-        texts: &Texts<'a>,
-        report: &mut Report<'a>,
-    ) -> Option<()> {
-        let base = lines(self.base_text(path).unwrap_or_default());
-        let to_main = between(&base, &texts.main, report.until)?;
-        let is_changed = |at: usize| to_main.old[at].is_some_and(|old| base[old] != texts.main[at]);
-        let changed: Vec<usize> = (0..texts.main.len()).filter(|at| is_changed(*at)).collect();
-        if changed.is_empty() {
-            return Some(());
-        }
-        let to_now = between(&texts.main, &texts.now, report.until)?;
-        let end = |line: &'a [u8]| &line[key(line).len()..];
-        let is_lost = |at: usize| match to_now.new[at] {
-            Some(now) => texts.now[now] != texts.main[at],
-            None => {
-                // We have changed the line too, and it is somewhere in this place.
-                let before = to_now.new[..at].iter().rev().find_map(|now| *now);
-                let after = to_now.new[at..].iter().find_map(|now| *now);
-                let place = before.map_or(0, |at| at + 1)..after.unwrap_or(texts.now.len());
-                let mut ends = texts.now[place.clone()].iter().map(|line| end(line));
-                !place.is_empty() && ends.all(|now| now != end(texts.main[at]))
-            }
-        };
-        if changed.into_iter().any(is_lost) {
-            report.whole(self.after(path), Whole::LineEnds);
-        }
-        Some(())
     }
 
     /// A file that was in no conflict, and that isn't as Git has merged it.
@@ -174,6 +152,52 @@ fn expected<'a>(parts: &[Part<'a>]) -> Counts<'a> {
     all
 }
 
+fn look_at_ends<'a>(path: &'a Path, texts: &Texts<'a>, report: &mut Report<'a>) -> Option<()> {
+    let sides = line_ends::Sides {
+        base: &texts.base,
+        main: &texts.main,
+        ours: &texts.ours,
+        now: &texts.now,
+        replaced: &report.lines(path, |lacks| &lacks.replaced),
+    };
+    if sides.has_lost(report.until)? {
+        report.whole(path, Whole::LineEnds);
+    }
+    Some(())
+}
+
+/// Our versions of lines that main has deleted, wherever they are now.
+fn look_at_versions<'a>(path: &'a Path, texts: &Texts<'a>, report: &mut Report<'a>) -> Option<()> {
+    let Texts {
+        base, main, ours, ..
+    } = texts;
+    let [by_main, by_us] = [main, ours].map(|side| base.to(side, report.until));
+    let sides = Sides {
+        base: &base.lines,
+        main: &main.lines,
+        ours: &ours.lines,
+        by_main: &by_main?.gaps(),
+        by_us: &by_us?.gaps(),
+    };
+    let versions = sides.of_deleted(report.until)?;
+    let versions = versions.iter().flat_map(|versions| &versions.ours);
+    let versions: Lines<'a> = versions.map(|at| ours.lines[*at]).collect();
+    let by_us = more_in(&more_in(&ours.lines, &base.lines), &versions);
+    let versions = versions.iter().map(|line| key(line)).collect();
+    let told = report.lines(path, |lacks| &lacks.removed);
+    let now = &texts.now.lines;
+    let mut found = Vec::new();
+    for at in traces(&versions, [&main.lines, &by_us], now, report.until)? {
+        if told.get(key(now[at])) == 0 {
+            add(&mut found, at + 1, now[at]);
+        }
+    }
+    for found in found {
+        report.place(path, Some(found));
+    }
+    Some(())
+}
+
 /// Lines of main that the solution doesn't have as often as it needs them, and new
 /// ones right before one of main.
 fn look_at_lines<'a>(path: &'a Path, texts: &Texts<'a>, report: &mut Report<'a>) -> Option<()> {
@@ -182,10 +206,12 @@ fn look_at_lines<'a>(path: &'a Path, texts: &Texts<'a>, report: &mut Report<'a>)
         ours,
         now,
         expected,
+        ..
     } = texts;
-    let to_main = between(main, now, report.until)?;
-    let to_ours = between(ours, now, report.until)?;
-    let [in_main, in_ours, in_now] = [main, ours, now].map(|lines| Counts::of_lines(lines));
+    let to_main = main.to(now, report.until)?;
+    let to_ours = ours.to(now, report.until)?;
+    let [in_main, in_ours, in_now] = [main, ours, now].map(|text| Counts::of_lines(&text.lines));
+    let (main, now) = (&main.lines, &now.lines);
     let replaced = report.lines(path, |lacks| &lacks.replaced);
 
     let mut left = in_now.clone();

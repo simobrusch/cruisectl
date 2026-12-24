@@ -49,6 +49,19 @@ fn a_solution_with_all_of_main_lacks_nothing() {
         ["x f(a) y", "x f(a,m) y", "o f(a,o) y", "o f(a,o,m) y"],
         // Both have made the same change there.
         ["x y", "x2 y m", "x2 y o", "x2 y o m"],
+        // Main has deleted a line, and we have changed the one next to it.
+        ["a() c=3", "c=30", "a() c=3 o", "c=30 o"],
+        ["a() c=3", "c=3", "a() c=4", "c=4"],
+        ["a() c=3 d=4", "c=30 d=4", "a(o) c=3 d=5", "c=30 d=5"],
+        ["a() f(a)", "f(a,m)", "a(o) f(a,o)", "f(a,o,m)"],
+        // Main has another line in the place of the old one.
+        ["q a()", "q b(1)", "q a(o)", "q b(1) a(o)"],
+        [
+            "f(u) f(v)",
+            "f(u,m) f(v,m)",
+            "f(u,o) f(v,o)",
+            "f(u,o,m) f(v,o,m)",
+        ],
     ] {
         assert_eq!(lacks(versions), both("", ""), "{versions:?}");
     }
@@ -81,6 +94,40 @@ fn what_is_missing_is_named() {
         // We have changed what main has deleted.
         (["a", "", "o1", "o1"], "", "o1"),
         (["a", "", "o1", "new"], "", "new"),
+        // Main has changed the next line, or the one before it, too.
+        (["a() c=3", "c=30", "a(o) c=3", "a(o) c=30"], "", "a(o)"),
+        (["c=3 a()", "c=30", "c=3 a(o)", "c=30 a(o)"], "", "a(o)"),
+        (["a() c=3", "c=30", "a(o) c=3", "a(o,n) c=30"], "", "a(o,n)"),
+        // Nobody can tell which of the two is gone.
+        (["a(1) a(2)", "a(3)", "a(1) a(o)", "a(3) a(o)"], "", "a(o)"),
+        // Only some of our lines are there.
+        (["a()", "", "a(o) log(x)", "a(o)"], "", "a(o)"),
+        (["a() b()", "", "a(o) b(o)", "b(o)"], "", "b(o)"),
+        (["a(1,2)", "", "a(1) a(2)", "a(2)"], "", "a(2)"),
+        // Each old line and each of ours stands for one line of main.
+        (
+            ["f(u,s)", "f(u,s,m) f(v,s,m)", "f(u)", "f(u,m) f(v,m)"],
+            "f(v,s,m)",
+            "",
+        ),
+        (
+            ["f(u,s)", "f(u,s,m) f(v,s)", "f(u)", "f(u,m) f(v)"],
+            "f(v,s)",
+            "",
+        ),
+        (["f(u,s)", "f(v,s)", "f(u)", "f(u) f(v)"], "f(v,s)", ""),
+        (
+            ["f(u,s)", "f(u,s,m) f(v,s)", "f(u) f(u)", "f(u,m) f(v)"],
+            "f(v,s)",
+            "",
+        ),
+        (
+            ["f(u,s) f(u,s)", "f(u,s,m) f(v,s)", "f(u)", "f(u,m) f(v)"],
+            "f(v,s)",
+            "f(v)",
+        ),
+        // It is there once, so it is told once.
+        (["a() x b()", "x", "c(o) x c(o)", "x c(o)"], "", "c(o)"),
         (["", "}", "o1", "o1"], "}", ""),
         (["", "m1 ---", "o1", "o1 m1"], "---", ""),
     ] {

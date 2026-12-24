@@ -145,6 +145,32 @@ async fn rights_of_main_that_are_lost_in_a_conflict_ask() {
     assert_eq!(asked([link, &ours, &main, &solved]).await, ["p"]);
 }
 
+/// An agent that writes a file anew can lose them.
+#[tokio::test]
+async fn rights_that_all_sides_have_are_not_lost_in_a_conflict() {
+    let set = |text: &'static str, rights| {
+        move |to: &Path| {
+            remove(to, "run");
+            write(to, "run", text);
+            mode(to, "run", rights);
+        }
+    };
+    for (rights, other) in [(0o755, 0o644), (0o644, 0o755)] {
+        let (base, ours) = (set("base\n", rights), set("ours\n", rights));
+        let main = set("main\n", rights);
+        for text in ["ours\nmain\n", "main\n"] {
+            let solved = set(text, other);
+            assert_eq!(asked([&base, &ours, &main, &solved]).await, ["run"]);
+        }
+        let solved = set("ours\nmain\n", rights);
+        assert_eq!(asked([&base, &ours, &main, &solved]).await, NOBODY);
+        // Only we have changed them.
+        let ours = set("ours\n", other);
+        let solved = set("ours\nmain\n", other);
+        assert_eq!(asked([&base, &ours, &main, &solved]).await, NOBODY);
+    }
+}
+
 #[tokio::test]
 async fn a_solution_that_is_no_text_asks() {
     let set = |text: &'static str| move |to: &Path| write(to, "f", text);
@@ -196,6 +222,21 @@ async fn a_file_in_the_place_of_our_folder_that_is_dropped_asks() {
     let files = files_of(&case.missing().await);
     assert_eq!(files.len(), 1);
     assert!(files[0].to_string_lossy().starts_with("place"));
+}
+
+/// The same content under another name of ours says nothing about main's file.
+#[tokio::test]
+async fn a_dropped_file_asks_even_if_we_have_the_same_content_elsewhere() {
+    for text in ["", "rule of main\n"] {
+        let base: Step<'_> = &|to| write(to, "same", text);
+        let ours: Step<'_> = &|to| write(to, "place/ours.rs", "ours\n");
+        let main: Step<'_> = &|to| write(to, "place", text);
+        let files = asked([base, ours, main, &without_made_up_names]).await;
+        assert!(
+            files.len() == 1 && files[0].starts_with("place"),
+            "{files:?}"
+        );
+    }
 }
 
 #[tokio::test]

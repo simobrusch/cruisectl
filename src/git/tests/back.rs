@@ -181,3 +181,107 @@ async fn a_line_that_main_has_moved_can_be_in_a_new_file() {
     let solve: Step<'_> = &|to| write(to, "c", format!("if x: {line}"));
     assert_eq!(asked([base, nothing, main, solve]).await, NOBODY);
 }
+
+/// Main has deleted a line that we have changed.
+#[tokio::test]
+async fn our_version_of_a_deleted_line_asks_wherever_it_is() {
+    for (name, texts, solution) in [
+        (
+            "main has changed the next line too",
+            [
+                "s\nallow()\nc = 3\nz\n",
+                "s\nallow(users)\nc = 3\nz\n",
+                "s\nc = 30\nz\n",
+            ],
+            "s\nallow(users)\nc = 30\nz\n",
+        ),
+        (
+            "main has changed the line before it too",
+            [
+                "s\nc = 3\nallow()\nz\n",
+                "s\nc = 3\nallow(users)\nz\n",
+                "s\nc = 30\nz\n",
+            ],
+            "s\nc = 30\nallow(users)\nz\n",
+        ),
+        (
+            "a value",
+            [
+                "auth:\n  debug: true\n  port: 1\nend: 1\n",
+                "auth:\n  debug: yes\n  port: 1\nend: 1\n",
+                "auth:\n  port: 2\nend: 1\n",
+            ],
+            "auth:\n  debug: yes\n  port: 2\nend: 1\n",
+        ),
+        (
+            "another line of ours is gone",
+            ["s\nallow()\nz\n", "s\nallow(users)\nlog(x)\nz\n", "s\nz\n"],
+            "s\nallow(users)\nz\n",
+        ),
+        (
+            "only the second one is left",
+            [
+                "s\nallow()\nopen()\nz\n",
+                "s\nallow(users)\nopen(users)\nz\n",
+                "s\nz\n",
+            ],
+            "s\nopen(users)\nz\n",
+        ),
+        (
+            "we have made two of it",
+            [
+                "s\nallow(a, b)\nz\n",
+                "s\nallow(a)\nallow(b)\nz\n",
+                "s\nz\n",
+            ],
+            "s\nallow(b)\nz\n",
+        ),
+        (
+            "at another place",
+            [
+                "s\nallow()\nz\ny\nx\nw\n",
+                "s\nallow(users)\nz\ny\nx\nw\n",
+                "s\nz\ny\nx\nw\n",
+            ],
+            "s\nz\ny\nx\nallow(users)\nw\n",
+        ),
+        (
+            "deeper at another place",
+            [
+                "s\nallow()\nz\ny\nx\nw\n",
+                "s\nallow(users)\nz\ny\nx\nw\n",
+                "s\nz\ny\nx\nw\n",
+            ],
+            "s\nz\ny\nx\nw\nif w:\n  allow(users)\n",
+        ),
+    ] {
+        let solutions = [(name, solution.to_string())];
+        assert_eq!(silent(texts, &solutions).await, NOBODY);
+    }
+}
+
+#[tokio::test]
+async fn a_solution_without_our_version_of_a_deleted_line_does_not_ask() {
+    let base = "s\nallow()\nc = 3\nz\n";
+    let ours = "s\nallow(users)\nc = 3\nmore\nz\n";
+    let solutions = [("good", "s\nc = 30\nmore\nz\n".to_string())];
+    let texts = [base, ours, "s\nc = 30\nz\n"];
+    assert_eq!(silent(texts, &solutions).await, ["good"]);
+}
+
+#[tokio::test]
+async fn our_version_of_a_deleted_line_is_told_once_and_only_as_often_as_it_is_back() {
+    let texts = [
+        "s\nallow()\nz\ny\nx\nw\n",
+        "s\nallow(users)\nz\ny\nx\nallow(users)\nw\n",
+        "s\nz\ny\nx\nw\n",
+    ];
+    // We have added the other one ourselves.
+    let good = [("good", "s\nz\ny\nx\nallow(users)\nw\n".to_string())];
+    assert_eq!(silent(texts, &good).await, ["good"]);
+
+    let case = Case::texts(texts).await;
+    case.story.write("f", texts[1]);
+    let missing = format!("{:?}", case.missing().await);
+    assert_eq!(missing.matches("allow(users)").count(), 1, "{missing}");
+}

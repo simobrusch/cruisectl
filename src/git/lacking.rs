@@ -11,7 +11,9 @@
 //! nothing. That is on purpose: the other way round, a change would be lost.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 
 use super::blobs::{Blob, Most, one_line, read_blobs};
 use super::compare::parted;
@@ -94,9 +96,7 @@ pub(super) async fn lacking(
     let paths = paths.chain(names_in_main.values()).cloned();
     let paths: HashSet<PathBuf> = paths.collect();
     let merged = lists.merged.pick(&paths);
-    let ids: HashSet<&str> = merged.values().map(|entry| entry.id.as_str()).collect();
-    let known_to_us = lists.ours.ids().filter(|id| ids.contains(id));
-    let known_to_us = known_to_us.map(str::to_string).collect();
+    let put_aside = put_aside(&lists.ours, &merged, &conflicts);
     let mut solution = Solution {
         ours: lists.ours.pick(&paths),
         main: lists.main.pick(&paths),
@@ -113,7 +113,7 @@ pub(super) async fn lacking(
         since_base: since_base.into(),
         names_in_main,
         texts: Texts::new(),
-        known_to_us,
+        put_aside,
         all_main: lists.main,
     };
     for (path, entry) in clean {
@@ -209,6 +209,25 @@ async fn names_in_main(
     let main = main.pick(&paths.collect());
     names.retain(|path, old| !main.contains_key(path) && main.contains_key(old));
     Ok(names)
+}
+
+/// Git calls a file `name~commit` if a folder has its name. These are the ones that
+/// come from us.
+fn put_aside(ours: &Listing, merged: &Entries, conflicts: &BTreeSet<PathBuf>) -> HashSet<PathBuf> {
+    let names = |path: &Path| {
+        let name = path.as_os_str().as_bytes();
+        let signs = name.iter().enumerate().filter(|(_, sign)| **sign == b'~');
+        let names = signs.map(|(end, _)| PathBuf::from(OsStr::from_bytes(&name[..end])));
+        names.collect::<Vec<_>>()
+    };
+    let all = conflicts.iter().flat_map(|path| names(path)).collect();
+    let ours = ours.pick(&all);
+    let is_ours = |path: &&PathBuf| {
+        let new = merged.get(*path);
+        let mut old = names(path).into_iter().map(|name| ours.get(&name));
+        new.is_some() && old.any(|old| old == new)
+    };
+    conflicts.iter().filter(is_ours).cloned().collect()
 }
 
 struct Lists {

@@ -65,3 +65,75 @@ async fn ends_of_lines_are_a_question_of_their_own() {
         );
     }
 }
+
+/// Main doesn't have to change an end for it to be main's.
+#[tokio::test]
+async fn ends_of_lines_that_main_has_are_not_lost_in_a_conflict() {
+    let [base, ours, main] = ["1\n2\n3\n", "1\n2 o\n3\n", "1\n2 m\nnew\n3\n"].map(returns);
+    let good = "1\n2 o\n2 m\nnew\n3\n";
+    let solutions = [
+        ("all", good.to_string()),
+        ("main's new line", returns(good).replace("new\r", "new")),
+        ("an old line", returns(good).replace("3\r", "3")),
+    ];
+    let texts = [&*base, &*ours, &*main];
+    assert_eq!(silent(texts, &solutions).await, NOBODY);
+    assert_eq!(silent(texts, &[("good", returns(good))]).await, ["good"]);
+
+    let texts = [
+        "one\ntwo\nthree\n",
+        "one\nzwei\nthree\n",
+        "one\nnew  \nmore\nthree\n",
+    ];
+    let good = "one\nzwei\nnew  \nmore\nthree\n";
+    let solutions = [
+        ("space", good.replace("new  ", "new")),
+        (
+            "space of a moved line",
+            "one\nmore\nzwei\nnew\nthree\n".into(),
+        ),
+    ];
+    assert_eq!(silent(texts, &solutions).await, NOBODY);
+    assert_eq!(silent(texts, &[("good", good.into())]).await, ["good"]);
+}
+
+/// A line with both changes needs main's end too.
+#[tokio::test]
+async fn the_end_of_a_line_with_both_changes_is_as_main_has_it() {
+    let texts = ["s\nf(a)\nz\n", "s\nf(a, o)\nz\n", "s\nf(a, m)  \nz\n"];
+    let solutions = [("none", "s\nf(a, o, m)\nz\n".to_string())];
+    assert_eq!(silent(texts, &solutions).await, NOBODY);
+    let good = [("main's", "s\nf(a, o, m)  \nz\n".to_string())];
+    assert_eq!(silent(texts, &good).await, ["main's"]);
+}
+
+#[tokio::test]
+async fn the_end_of_the_last_line_that_main_has_is_not_lost_in_a_conflict() {
+    let texts = ["1\n2", "1 o\n2", "1 m\n2\n"];
+    let solutions = [("none", "1 o\n1 m\n2".to_string())];
+    assert_eq!(silent(texts, &solutions).await, NOBODY);
+    let good = [("main's", "1 o\n1 m\n2\n".to_string())];
+    assert_eq!(silent(texts, &good).await, ["main's"]);
+
+    // Main has taken it away.
+    let texts = ["1\n2\n", "1 o\n2\n", "1 m\n2"];
+    assert_eq!(silent(texts, &good).await, NOBODY);
+    let good = [("main's", "1 o\n1 m\n2".to_string())];
+    assert_eq!(silent(texts, &good).await, ["main's"]);
+}
+
+#[tokio::test]
+async fn ends_of_lines_that_only_we_have_changed_do_not_ask() {
+    let base = "one\ntwo\nthree\nfour";
+    let ours = "one  \nzwei\nthree\nfour\n";
+    let main = "one\nnew\nthree\nfour";
+    let good = [("ours", "one  \nzwei\nnew\nthree\nfour\n".to_string())];
+    assert_eq!(silent([base, ours, main], &good).await, ["ours"]);
+
+    // The other way round.
+    let base = "one  \ntwo\nthree\nfour\n";
+    let ours = "one\nzwei\nthree\nfour";
+    let main = "one  \nnew\nthree\nfour\n";
+    let good = [("ours", "one\nzwei\nnew\nthree\nfour".to_string())];
+    assert_eq!(silent([base, ours, main], &good).await, ["ours"]);
+}

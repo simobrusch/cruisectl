@@ -252,7 +252,7 @@ async fn other_ends_of_lines_are_found() {
     assert_eq!(missing[0].what, Missing::LineEnds);
 }
 
-/// Whoever solves it can write other ends, but the lines have to be there.
+/// The ends are a question of their own, and don't hide the line.
 #[tokio::test]
 async fn a_loss_is_found_in_a_solution_with_other_ends_of_lines() {
     let merge = both_at_the_end().await;
@@ -264,8 +264,10 @@ async fn a_loss_is_found_in_a_solution_with_other_ends_of_lines() {
     let missing = merge.lacks(&["a.rs"]).await;
 
     assert_eq!(told(&missing[0]).0, ["    done();"]);
+    assert_eq!(missing[1].what, Missing::LineEnds);
     merge.story.write("a.rs", both);
-    merge.is_fine().await;
+    let missing = merge.lacks(&["a.rs"]).await;
+    assert_eq!(missing[0].what, Missing::LineEnds);
 }
 
 /// We changed what main has deleted.

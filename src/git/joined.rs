@@ -9,7 +9,7 @@ use super::text_lines::{Gap, aligned, token_places};
 
 /// Nobody writes a longer line, and it would take long to compare it.
 const MOST: usize = 2000;
-const LONGEST: usize = 10_000;
+pub(super) const LONGEST: usize = 10_000;
 
 /// The words and signs of a line, each with the space before it.
 struct Tokens<'a> {
@@ -134,7 +134,10 @@ enum Side {
 struct Last {
     side: Side,
     has_added: bool,
-    has_sign: bool,
+    /// Whatever comes next belongs to another entry of a list.
+    ends_entry: bool,
+    /// It has no comment or string, and each bracket or entry in it is whole.
+    is_plain: bool,
 }
 
 /// The joined line as far as it is known.
@@ -240,6 +243,9 @@ impl<'a, 'b> Line<'a, 'b> {
                     main: None,
                     ours: None,
                 });
+                if let Some(last) = &mut line.last {
+                    last.ends_entry = true;
+                }
                 line.add(second.0, second.1)?;
                 next = line;
             }
@@ -271,19 +277,21 @@ impl<'a, 'b> Line<'a, 'b> {
             Side::Ours => &self.both.ours,
         };
         let added = &from.all[new.clone()];
-        let has_sign = has_sign(added) || has_sign(&self.both.base.all[old.clone()]);
+        let deleted = &self.both.base.all[old.clone()];
+        let has_sign = has_sign(added) || has_sign(deleted);
+        // Without its comma, an entry is a part of the one next to it.
+        let is_plain = !has_sign && is_balanced(deleted) && *deleted != [b","];
+        let edits = || [deleted, added].into_iter().filter(|edit| !edit.is_empty());
         if side == Side::Main && self.has_our_sign {
             return None;
         }
         if let Some(last) = self.last.filter(|last| last.side != side) {
-            let is_deletion = !last.has_added && added.is_empty();
-            let has_comma = || {
-                let before = self.tokens.last().map(|token| token.text);
-                before == Some(b",") || added.first() == Some(&&b","[..])
-            };
-            let is_list = !last.has_sign && !has_sign && has_comma();
-            let are_both = last.has_added && !added.is_empty();
-            if is_deletion || (are_both && !is_list) {
+            // What one side has added belongs to a word next to it, and the other
+            // side may have taken that word out.
+            let are_deletions = !last.has_added && added.is_empty();
+            let begins_entry = edits().all(|edit| edit.first() == Some(&&b","[..]));
+            let is_list = last.is_plain && is_plain && (last.ends_entry || begins_entry);
+            if are_deletions || !is_list {
                 return None;
             }
         }
@@ -303,7 +311,8 @@ impl<'a, 'b> Line<'a, 'b> {
         self.last = Some(Last {
             side,
             has_added: !added.is_empty(),
-            has_sign,
+            ends_entry: edits().all(|edit| edit.last() == Some(&&b","[..])),
+            is_plain,
         });
         Some(())
     }
@@ -324,9 +333,24 @@ fn is_one_of(token: &[u8], signs: &[u8]) -> bool {
     token.len() == 1 && signs.contains(&token[0])
 }
 
+/// Whether each bracket is there together with its other half.
+fn is_balanced(tokens: &[&[u8]]) -> bool {
+    let mut open = Vec::new();
+    tokens.iter().all(|token| match token {
+        [sign @ (b'(' | b'[' | b'{')] => {
+            open.push(*sign);
+            true
+        }
+        [b')'] => open.pop() == Some(b'('),
+        [b']'] => open.pop() == Some(b'['),
+        [b'}'] => open.pop() == Some(b'{'),
+        _ => true,
+    }) && open.is_empty()
+}
+
 /// Whether a comment or a string can begin or end here, in whatever language.
 fn has_sign(tokens: &[&[u8]]) -> bool {
-    tokens.iter().any(|token| is_one_of(token, b"#/\"'`;"))
+    tokens.iter().any(|token| is_one_of(token, b"#%/\"'`;"))
         || tokens.windows(2).any(|pair| pair == [b"-", b"-"])
 }
 
@@ -359,6 +383,10 @@ mod tests {
             ["f(a)", "f(a, m)", "f(o, a)", "f(o, a, m)"],
             ["c = 3;", "c = 30;", "c = 3; # why", "c = 30; # why"],
             ["f(a)", "f(a, m)", "f(a + o)", "f(a + o, m)"],
+            // One side has taken out something of a list, right next to it.
+            ["f(a, b, c)", "f(a, b, -c)", "f(a, c)", "f(a, -c)"],
+            ["f(a, b)", "f(a.s(), b)", "f(a)", "f(a.s())"],
+            ["f(a, b)", "f(a, b, m)", "f(a, o)", "f(a, o, m)"],
         ] {
             assert!(joined(versions), "{versions:?}");
         }
@@ -378,6 +406,7 @@ mod tests {
             [" f(a)", " f(a, m)", " f(a, o)", "f(a, m, o)"],
             // Each has taken out something else, and nobody can tell which comma.
             ["f(a, b, c)", "f(a, b)", "f(a, c)", "f(a)"],
+            ["f(a, b, c, d)", "f(a, c, d)", "f(a, b, d)", "f(a, d)"],
             // One change is missing.
             ["f(a)", "f(a, m)", "f(a, o)", "f(a,o)"],
             ["f(a, b)", "f(a)", "f(a, b, o)", "f(a, b,o)"],
@@ -419,6 +448,23 @@ mod tests {
                 "x = a # + b + m",
             ],
             ["f(a, b)", "f(a, b, m)", "f(a, 'b)", "f(a, 'b, m)"],
+            // Main's change belongs to a word that we have taken out.
+            ["if a and b:", "if not a and b:", "if b:", "if not b:"],
+            ["x = b + c", "x = -b + c", "x = c", "x = -c"],
+            ["if a and b:", "if a and b(m):", "if a:", "if a(m):"],
+            ["f(a, b)", "f(a, b.m())", "f(a)", "f(a.m())"],
+            ["f(a, b)", "f(a, b * 2)", "f(a)", "f(a * 2)"],
+            ["f(a, b)", "f(a, b(m))", "f(a, )", "f(a, (m))"],
+            ["f(a, b)", "f(a, b(m))", "f(a, o,)", "f(a, o,(m))"],
+            ["g(f(a), b)", "g(f(a, m), b)", "g(a, b)", "g(a, m, b)"],
+            ["g(f(a, b), c)", "g(f(a, m, b), c)", "g(a, c)", "g(a, m, c)"],
+            ["g(f(a, b), c)", "g(f(a, m, b), c)", "g(b, c)", "g(m, b, c)"],
+            ["f(a, b)", "f(a, -b)", "f(a b)", "f(a -b)"],
+            // The same with the sides the other way round.
+            ["if a and b:", "if b:", "if not a and b:", "if not b:"],
+            ["f(a, b)", "f(a)", "f(a, b * 2)", "f(a * 2)"],
+            // A comment of TeX.
+            ["a b", "a b m", "a % b", "a % b m"],
             // Twice.
             ["if (a)", "if (!a)", "if (!a && b)", "if (!!a && b)"],
             // Main's space is gone.
