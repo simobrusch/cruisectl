@@ -51,7 +51,7 @@ impl Engine {
         if !is_early || !self.lock().is_half_undone(id) || !patience.allows_another_try() {
             return false;
         }
-        self.change(|state| state.put_back_later(id));
+        self.change(|state| state.put_back_later(id, failure));
         sleep(PAUSE).await;
         true
     }
@@ -128,10 +128,12 @@ impl State {
     }
 
     /// Jira surely didn't make the next step, which is sent once more later.
-    fn put_back_later(&mut self, id: u64) {
+    /// `NotYet` only says to try again, which is no news about the story.
+    fn put_back_later(&mut self, id: u64, failure: &Failure) {
         if let Some(change) = self.changes.iter_mut().find(|change| change.id == id) {
             change.progress = Progress::NotSent;
             change.waits_for_lists = true;
+            change.turned_down = Some(failure.clone()).filter(Failure::is_changed);
         }
     }
 
@@ -189,6 +191,7 @@ impl State {
             expected: Vec::new(),
             refused: Vec::new(),
             waits_for_lists: false,
+            turned_down: None,
             undoes: Some(undo.id),
         };
         self.admit_or_ask(change, asked, None, Some(undo))
@@ -226,6 +229,7 @@ fn waiting_undo(asked: Asked, undone: &Change) -> Change {
         expected: Vec::new(),
         refused: Vec::new(),
         waits_for_lists: false,
+        turned_down: None,
         undoes: Some(undone.id),
     }
 }

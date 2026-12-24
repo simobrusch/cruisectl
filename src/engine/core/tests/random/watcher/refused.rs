@@ -1,6 +1,5 @@
 //! Undos of which Jira refuses some stories.
 
-use super::super::super::fake::Answer;
 use super::*;
 
 /// An undo that was sent. If Jira refuses some of its stories, the others go
@@ -26,7 +25,8 @@ impl Undone {
 }
 
 impl Watcher {
-    pub fn allow_other_neighbors(&mut self, got: &[(String, Answer)]) {
+    pub fn allow_other_neighbors(&mut self, t: &Setup) {
+        let got = self.got(t);
         for running in &mut self.running {
             let Some(undone) = &mut running.undone else {
                 continue;
@@ -39,6 +39,7 @@ impl Watcher {
             let mut left = undone.moved.clone();
             left.retain(|name| !facts.refused.contains(&name.as_str()));
             let reverse = self.changes[&undone.id].reverse(&left, &undone.before);
+            self.tries.allow(&reverse.calls, t.fake.got_count());
             for call in reverse.calls {
                 *self.allowed.entry(call).or_default() += 1;
             }
