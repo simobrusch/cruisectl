@@ -260,8 +260,8 @@ async fn what_github_still_works_on_is_the_answer_however_old_it_is() {
     assert_eq!(w.hands.deeds().len(), 1);
 }
 
-fn refusal() -> Result<Found, PortError> {
-    Ok(Found::NotMade(Some("A check failed.".into())))
+fn refusal() -> Found {
+    Found::NotMade(Some("A check failed.".into()))
 }
 
 /// GitHub named the first try m7, and the user has agreed to send it again.
@@ -279,7 +279,7 @@ async fn sent_again(answer: Result<Made, PortError>) -> (World, Deed) {
 async fn a_refusal_of_the_first_try_says_nothing_about_the_second() {
     let (w, deed) = sent_again(Err(lost())).await;
     for _ in 0..8 {
-        w.hands.find(refusal());
+        w.hands.find(Ok(refusal()));
     }
 
     let outcome = w.say(2, &deed, &YES).await;
@@ -314,7 +314,7 @@ async fn a_late_refusal_counts_only_for_the_try_that_github_named() {
             "{outcome:?}"
         );
         wait_ms(100).await;
-        w.hands.find(refusal());
+        w.hands.find(Ok(refusal()));
 
         w.t.engine.sync().await;
         wait_ms(100).await;
@@ -332,7 +332,7 @@ async fn a_name_that_a_look_finds_is_that_of_the_last_try_only_if_it_is_new() {
         let working = || Ok(Found::Made(Made::Pending(Some(name.into()))));
         let (w, deed) = sent_again(Err(lost())).await;
         w.hands.find(working());
-        w.hands.find(refusal());
+        w.hands.find(Ok(refusal()));
         for _ in 0..5 {
             w.hands.find(working());
         }
@@ -354,7 +354,7 @@ async fn the_name_from_the_last_look_is_the_one_that_counts_later() {
         }
         w.say(2, &deed, &YES).await;
         wait_ms(100).await;
-        w.hands.find(refusal());
+        w.hands.find(Ok(refusal()));
 
         w.t.engine.sync().await;
         wait_ms(100).await;
