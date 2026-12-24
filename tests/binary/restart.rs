@@ -56,7 +56,7 @@ fn a_new_engine_ends_what_a_killed_one_left() {
     let left = left.arg("1000").env("CRUISECTL_SESSION", mark);
     let mut left = left.spawn().expect("should start");
 
-    let mut ui = demo(&home);
+    let ui = demo(&home);
     until("nothing is left", || {
         left.try_wait().expect("should look").is_some()
     });
