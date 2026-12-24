@@ -12,7 +12,7 @@ use super::Account;
 use super::check::Why;
 use crate::domain::{Audience, PostForm, PostInput, PostKind, PostStage, StoryKey, UnsentPost};
 use crate::ports::OpenPost;
-use crate::story_draft::{PostDraft, PostState};
+use crate::story_draft::{PostDraft, PostState, PostTry};
 
 /// Nobody has more windows with old texts than that.
 const MOST_GONE: usize = 50;
@@ -53,6 +53,9 @@ pub struct PostEntry {
     pub sent_at: Instant,
     /// Why Jira doesn't say what became of a try that should be there by now.
     pub trouble: Option<String>,
+    /// For a notice that the disk didn't take: the draft whose file still has this
+    /// try, so that the next start looks for it and warns again.
+    pub kept_in: Option<(Uuid, PostTry)>,
     turn: Turn,
 }
 
@@ -67,6 +70,7 @@ impl PostEntry {
             asked: None,
             sent_at: Instant::now(),
             trouble: None,
+            kept_in: None,
             turn: Turn::default(),
         }
     }
@@ -154,6 +158,40 @@ impl Posts {
     pub fn find_gone(&self, id: Uuid, account: &Account) -> Option<&PostDraft> {
         let mut gone = self.gone.iter();
         gone.find(|draft| draft.id == id && draft.account == *account)
+    }
+
+    /// The tries that the file of this draft has to keep for a notice.
+    fn kept_for_notices(&self, id: Uuid) -> impl Iterator<Item = &PostTry> {
+        let kept = self.open.iter().filter_map(|entry| entry.kept_in.as_ref());
+        kept.filter(move |(draft, _)| *draft == id)
+            .map(|(_, one)| one)
+    }
+
+    /// What has to stay on disk once this draft is gone.
+    pub fn rest_of(&self, id: Uuid) -> Option<PostDraft> {
+        let is_kept_here = |entry: &&PostEntry| {
+            let kept_in = entry.kept_in.as_ref();
+            kept_in.is_some_and(|(draft, _)| *draft == id)
+        };
+        // It has the words that Jira has.
+        let notice = self.open.iter().find(is_kept_here)?;
+        Some(PostDraft {
+            id,
+            state: PostState::Sent,
+            tries: self.kept_for_notices(id).cloned().collect(),
+            ..notice.draft.clone()
+        })
+    }
+
+    /// The draft as the disk gets it.
+    pub fn for_disk(&self, draft: &PostDraft) -> PostDraft {
+        let mut draft = draft.clone();
+        for one in self.kept_for_notices(draft.id) {
+            if draft.tries.iter().all(|known| known.mark != one.mark) {
+                draft.tries.push(one.clone());
+            }
+        }
+        draft
     }
 
     /// The oldest one of this kind that the user can go on with.

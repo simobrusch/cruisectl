@@ -2,25 +2,8 @@
 
 use super::super::fake::failing;
 use super::*;
-use crate::domain::{Audience, AudienceKind, PostNotice, PostRequest};
+use crate::domain::PostRequest;
 use crate::ports::{PortError, Posted};
-
-fn developers() -> Audience {
-    Audience {
-        kind: AudienceKind::Role,
-        id: Some("10001".into()),
-        name: "Developers".into(),
-    }
-}
-
-const UNKNOWN: Posted = Posted::UnknownReaders { comment: None };
-
-fn careful(answer: PostAnswer) -> PostNotice {
-    match answer {
-        PostAnswer::Careful(notice) => *notice,
-        other => panic!("a warning, not {other:?}"),
-    }
-}
 
 async fn lost_one(w: &Writer) -> Window {
     w.t.fake.on_post(lost(0));

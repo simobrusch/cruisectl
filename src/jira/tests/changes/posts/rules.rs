@@ -101,6 +101,21 @@ async fn a_new_comment_says_if_others_see_it() {
     }
 }
 
+/// It says nothing about limits, which isn't the same as that there are none.
+#[test]
+fn an_answer_without_a_comment_is_not_everybody() {
+    for told in [None, Some(staff())] {
+        for body in [
+            None,
+            Some(json!({})),
+            Some(json!({"id": null, "visibility": null})),
+        ] {
+            let posted = crate::jira::comment::posted(body.as_ref(), told.as_ref(), None);
+            assert_eq!(posted, UNKNOWN, "{body:?}");
+        }
+    }
+}
+
 /// A new name of a group is no news, and Jira may add an ID.
 #[tokio::test(start_paused = true)]
 async fn the_same_group_by_another_name_is_no_news() {

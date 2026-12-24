@@ -138,6 +138,8 @@ pub struct Fake {
     /// What Jira has done with the next one, instead of what the demo says.
     outcome: Mutex<Option<Posted>>,
     found_as: Mutex<Option<Posted>>,
+    /// The last one that a look was for.
+    sought: Mutex<Option<LostPost>>,
     /// Changes what Jira says about a comment that somebody wants to write.
     openings: Mutex<fn(&mut OpenPost)>,
     /// The name of a field that every new story needs.
@@ -188,6 +190,7 @@ impl Fake {
             refusal: Mutex::default(),
             outcome: Mutex::default(),
             found_as: Mutex::default(),
+            sought: Mutex::default(),
             openings: Mutex::new(|_| ()),
             required: Mutex::default(),
             lacking: Mutex::default(),
@@ -271,6 +274,10 @@ impl Fake {
     /// Who sees those that a look finds.
     pub fn find_as(&self, seen: Posted) {
         *self.found_as.lock().expect("lock") = Some(seen);
+    }
+
+    pub fn sought(&self) -> Option<LostPost> {
+        self.sought.lock().expect("lock").clone()
     }
 
     pub fn on_open_post(&self, change: fn(&mut OpenPost)) {
@@ -708,6 +715,7 @@ impl Jira for Fake {
 
     async fn find_post(&self, lost: &LostPost) -> Result<Option<Posted>, PortError> {
         self.note("look".into());
+        *self.sought.lock().expect("lock") = Some(lost.clone());
         let hides = self.hides_new.load(SeqCst);
         let found = self.world.jira.find_post(lost).await?.filter(|_| !hides);
         let seen = self.found_as.lock().expect("lock").clone();

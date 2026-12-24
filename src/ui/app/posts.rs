@@ -8,6 +8,8 @@ mod unsent;
 
 pub(in crate::ui) use self::unsent::{heading as unsent_heading, stage as unsent_stage};
 
+use std::collections::HashSet;
+
 use crossterm::event::{KeyCode, KeyEvent};
 use jiff::Timestamp;
 use ratatui::Frame;
@@ -66,8 +68,8 @@ pub(super) struct Posting {
 pub(super) struct Posts {
     /// What the engine hasn't answered.
     asked: Vec<(u64, What)>,
-    /// How many unsent ones the user has heard of.
-    told: usize,
+    /// Those that the user has heard of, and whether each was one to check.
+    told: HashSet<(Uuid, bool)>,
     /// The notices that the user has read and the engine still keeps.
     pub read: Vec<Uuid>,
 }

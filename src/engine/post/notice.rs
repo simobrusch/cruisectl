@@ -61,7 +61,8 @@ pub(super) fn notice(
 }
 
 impl Engine {
-    /// Call this before the draft goes.
+    /// Call this before the draft goes. If the disk doesn't take the notice, the
+    /// file of the draft stays in its place.
     pub(super) async fn keep_post_notice(&self, draft: &PostDraft, notice: &PostNotice) {
         let kept = PostDraft {
             id: notice.id,
@@ -74,11 +75,17 @@ impl Engine {
         };
         let saved = self.save_post(&kept).await;
         if let Err(why) = &saved {
-            tracing::warn!("who sees a comment is only noted in memory: {why}");
+            tracing::warn!("who sees a comment has to be looked up again: {why}");
         }
         let mut entry = PostEntry::kept(kept);
         entry.is_on_disk = saved.is_ok();
         self.change(|state| {
+            if saved.is_err() {
+                let sent = state.posts.draft(draft.id, &draft.account);
+                let mut tries = sent.into_iter().flat_map(|sent| sent.tries);
+                let one = tries.find(|one| one.mark == notice.id);
+                entry.kept_in = one.map(|one| (draft.id, one));
+            }
             state.posts.open.retain(|old| old.draft.id != notice.id);
             state.posts.open.push(entry);
         });
@@ -103,10 +110,32 @@ impl Engine {
 
     /// Somebody has read it.
     pub(super) async fn was_read(&self, account: &Account, id: Uuid) -> Result<PostAnswer, String> {
-        let draft = self.lock().posts.draft(id, account);
-        if draft.is_some_and(|draft| draft.notice().is_some()) {
+        let kept_in = {
+            let state = self.lock();
+            let entry = state.posts.find(id, account);
+            let entry = entry.filter(|entry| entry.draft.notice().is_some());
+            entry.map(|entry| entry.kept_in.as_ref().map(|(draft, _)| *draft))
+        };
+        if let Some(kept_in) = kept_in {
             self.remove_post(id).await?;
+            if let Some(draft) = kept_in {
+                self.forget_try(account, draft).await?;
+            }
         }
         Ok(PostAnswer::Done(String::new()))
+    }
+
+    /// The file of the draft was there for a notice too, which somebody has read.
+    async fn forget_try(&self, account: &Account, id: Uuid) -> Result<(), String> {
+        let turn = self.lock().posts.turn(id, account);
+        let _turn = match turn {
+            Some(turn) => Some(turn.lock_owned().await),
+            None => None,
+        };
+        let draft = self.lock().posts.draft(id, account);
+        match draft {
+            Some(draft) => self.save_post(&draft).await,
+            None => self.remove_post(id).await,
+        }
     }
 }

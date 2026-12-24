@@ -1,9 +1,12 @@
-//! The comments and the time that Jira doesn't have yet.
+//! The comments and the time that Jira doesn't have yet, or that others may see
+//! than the user was told.
+
+use std::collections::HashSet;
 
 use uuid::Uuid;
 
 use super::{App, Dialog, Effect, title};
-use crate::domain::{PostRequest, PostStage, Snapshot, UnsentPost};
+use crate::domain::{PostRequest, PostStage, UnsentPost};
 use crate::ui::app::menu::Menu;
 use crate::ui::hits::Target;
 use crate::ui::text::clean;
@@ -52,37 +55,45 @@ impl App {
 
     /// Says once that there are some, also after a new start.
     pub(in crate::ui::app) fn tell_unsent(&mut self) {
+        // The first snapshot tells about all.
+        let is_first = self.snapshots == 1;
         let is_open = |post: &&UnsentPost| {
-            // The user has just written these.
-            matches!(
+            // The user has just written the others.
+            let is_left = matches!(
                 post.stage,
                 PostStage::Missing
                     | PostStage::Refused(_)
                     | PostStage::Unknown(_)
                     | PostStage::Arrived
-            )
+            );
+            is_first || is_left
         };
-        let count = |s: &Snapshot| match self.posts.told {
-            // The first snapshot tells about all.
-            0 if self.snapshots == 1 => s.posts.len(),
-            _ => s.posts.iter().filter(is_open).count(),
-        };
-        let count = self.snapshot.as_ref().map_or(0, count);
-        if count > self.posts.told {
-            let mut posts = self.snapshot.iter().flat_map(|s| &s.posts);
-            let is_to_check = posts.any(|x| x.stage == PostStage::Arrived);
-            let text = match count {
-                _ if is_to_check => {
-                    "Jira has your comment, but check who sees it. See :unsent.".to_string()
-                }
-                1 => "1 comment or log entry isn't in Jira yet. See :unsent.".to_string(),
-                _ => format!("{count} comments or log entries aren't in Jira yet. See :unsent."),
-            };
+        let posts = self.snapshot.iter().flat_map(|s| &s.posts);
+        let open: HashSet<_> = posts
+            .filter(is_open)
+            .map(|post| (post.id, post.stage == PostStage::Arrived))
+            .collect();
+        if !open.is_subset(&self.posts.told) {
+            let to_check = open.iter().filter(|(_, is_to_check)| *is_to_check).count();
+            let text = news(open.len() - to_check, to_check);
             let offer = Some(Target::Typed(":unsent"));
             self.messages.inform_with(&text, offer);
         }
-        self.posts.told = count;
+        self.posts.told = open;
     }
+}
+
+/// Counts those that Jira doesn't have, and those that it has for other readers.
+fn news(unsent: usize, to_check: usize) -> String {
+    let text = match (unsent, to_check) {
+        (1, 0) => "1 comment or log entry isn't in Jira yet.".into(),
+        (_, 0) => format!("{unsent} comments or log entries aren't in Jira yet."),
+        (0, 1) => "Jira has your comment, but check who sees it.".into(),
+        (0, _) => format!("Jira has {to_check} of your comments, but check who sees them."),
+        // Longer sentences would be cut off at 80 columns.
+        _ => format!("Not in Jira yet: {unsent}. In Jira, but check who sees it: {to_check}."),
+    };
+    format!("{text} See :unsent.")
 }
 
 /// What a list with these is.

@@ -3,6 +3,7 @@
 mod doubt;
 mod found;
 mod guards;
+mod notices;
 mod refused;
 mod support;
 mod tries;

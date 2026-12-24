@@ -129,7 +129,7 @@ impl Engine {
         let mut notes = Vec::new();
         match self.look_at_post(account, id).await {
             Some(found) if found.is_all => return Ok(found.into_answer()),
-            Some(found) => notes.push(found.text),
+            Some(found) => notes.push(found.into_note()),
             None => {}
         }
         let draft = self.lock().posts.draft(id, account).ok_or(GONE)?;
@@ -266,7 +266,7 @@ impl Engine {
 
     pub(super) async fn save_post(&self, draft: &PostDraft) -> Result<(), String> {
         let desk = self.desk().ok_or(NO_DRAFTS)?;
-        let (store, draft) = (desk.posts.clone(), draft.clone());
+        let (store, draft) = (desk.posts.clone(), self.lock().posts.for_disk(draft));
         let saved = on_disk(move || store.save(&draft)).await;
         saved.unwrap_or_else(|_| Err(SLOW_DISK.into()))
     }
@@ -274,8 +274,12 @@ impl Engine {
     /// The caller has its turn.
     pub(super) async fn remove_post(&self, id: Uuid) -> Result<(), String> {
         let desk = self.desk().ok_or(NO_DRAFTS)?;
-        let store = desk.posts.clone();
-        on_disk(move || store.remove(id)).await??;
+        let (store, rest) = (desk.posts.clone(), self.lock().posts.rest_of(id));
+        on_disk(move || match rest {
+            Some(rest) => store.save(&rest),
+            None => store.remove(id),
+        })
+        .await??;
         self.change(|state| state.posts.remove(id));
         Ok(())
     }

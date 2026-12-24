@@ -57,7 +57,7 @@ fn a_comment_whose_answer_gets_lost_is_found() {
     let mut ui = story(&home, "PAY-148");
 
     ui.press("c");
-    ui.wait_for(&["Comment on PAY-148"]);
+    ui.wait_for(&["Comment on PAY-148", "Who sees it"]);
     ui.press("Only once.\x13");
     ui.wait_for(&["Send this comment to PAY-148?"]);
     ui.answer("y");
@@ -76,7 +76,7 @@ fn a_text_is_still_there_after_a_restart() {
     let home = Home::new();
     let mut ui = story(&home, "PAY-142");
     ui.press("c");
-    ui.wait_for(&["Comment on PAY-142"]);
+    ui.wait_for(&["Comment on PAY-142", "Who sees it"]);
     ui.press("Half a thought");
     ui.press("\x1b");
     ui.wait_for(&["Kept as a draft"]);

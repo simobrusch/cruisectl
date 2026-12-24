@@ -252,6 +252,60 @@ fn a_no_has_read_it_too() {
 }
 
 #[test]
+fn what_was_read_is_said_once_the_engine_is_back() {
+    let mut ui = form();
+    ui.keys("It works.");
+    let (ask, _) = asked(&ui.ctrl('s'));
+    answer(&mut ui, ask, careful());
+    ui.keys("n");
+    ui.app.on_disconnect();
+    assert!(!has_read(&tick(&mut ui, 1)), "nobody hears it");
+
+    ui.app.on_message(same_version());
+
+    assert!(has_read(&tick(&mut ui, 2)));
+}
+
+#[test]
+fn one_to_check_is_told_although_the_number_is_the_same() {
+    for before in [
+        PostStage::Unknown("Jira is closed.".into()),
+        PostStage::Missing,
+    ] {
+        let mut ui = Ui::showing(unsent(before.clone()));
+        receive(&mut ui, unsent(before));
+        receive(&mut ui, unsent(PostStage::Arrived));
+        let says = "Jira has your comment, but check who sees it. See :unsent.";
+        assert!(ui.bottom().contains(says), "{}", ui.bottom());
+    }
+}
+
+#[test]
+fn one_to_check_does_not_hide_a_refused_one() {
+    let mut ui = Ui::showing(unsent(PostStage::Arrived));
+    let mut data = unsent(PostStage::Arrived);
+    let refused = UnsentPost {
+        id: AGREE,
+        stage: PostStage::Refused("Too long.".into()),
+        ..data.posts[0].clone()
+    };
+    data.posts.push(refused);
+
+    receive(&mut ui, data.clone());
+
+    let says = "Not in Jira yet: 1. In Jira, but check who sees it: 1. See :unsent.";
+    assert!(ui.bottom().contains(says), "{}", ui.bottom());
+    ui.keys("j");
+    receive(&mut ui, data.clone());
+    assert!(!ui.bottom().contains(":unsent"), "once: {}", ui.bottom());
+
+    // One was read, and another one came at the same time.
+    data.posts[0].id = VERSION;
+    receive(&mut ui, data);
+    assert!(ui.bottom().contains(says), "{}", ui.bottom());
+}
+
+#[test]
 fn every_list_offers_a_comment_and_time_for_its_story() {
     for (screen, title) in [
         (":work", "Retry failed webhooks"),

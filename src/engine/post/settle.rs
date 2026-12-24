@@ -42,6 +42,11 @@ impl Found {
             None => PostAnswer::Done(self.text),
         }
     }
+
+    /// For the page of what is left.
+    pub fn into_note(self) -> String {
+        self.notice.map_or(self.text, |notice| notice.text)
+    }
 }
 
 impl Engine {

@@ -112,7 +112,7 @@ In a story, `Enter` also opens the link in the selected row, and `Esc` then goes
 | `:shell` | Open a shell |
 | `:new` | Write a new story |
 | `:log-time` | Log time on the story |
-| `:unsent` | Comments and time that Jira doesn't have yet |
+| `:unsent` | Comments and time that Jira doesn't have yet, and comments to check |
 | `:ai` | Let an AI write a story from the words behind it, or suggest the next ones |
 | `:log` | Everything you and your agents did |
 | `:sync` | Get new data now |
@@ -140,6 +140,8 @@ A change that isn't in Jira yet is kept on your computer. The story says "change
 The form says who will see the comment. An answer to a comment that only some people can see stays among them.
 
 What you type is kept as a draft until Jira has it, and `:unsent` lists what is left. If Jira's answer gets lost, cruisectl looks for the comment and never sends it a second time unless you say so. If your comment was changed in Jira while you were editing it, cruisectl shows both texts and asks.
+
+If other people can see your comment than the form said, or cruisectl can't find out who can, it warns you. The warning stays in `:unsent` until you have read it.
 
 ### Terminals
 

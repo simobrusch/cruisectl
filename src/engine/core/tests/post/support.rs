@@ -6,16 +6,35 @@ use super::super::create::drafts;
 use super::super::fake::{Reply, failing};
 use super::super::{Setup, open_store, synced_engine};
 use crate::domain::{
-    PostAnswer, PostInput, PostKind, PostPage, PostRequest, PostStage, StoryKey, TypedPost, Typing,
+    Audience, AudienceKind, PostAnswer, PostInput, PostKind, PostNotice, PostPage, PostRequest,
+    PostStage, StoryKey, TypedPost, Typing,
 };
 use crate::engine::{Desk, Engine};
-use crate::ports::PortError;
+use crate::ports::{PortError, Posted};
 use crate::story_draft::PostDraft;
 
 pub const STORY: &str = "PAY-142";
 pub const TALK: &str = "PAY-139";
 /// A comment of the user in the talk.
 pub const MINE: &str = "1";
+
+pub fn developers() -> Audience {
+    Audience {
+        kind: AudienceKind::Role,
+        id: Some("10001".into()),
+        name: "Developers".into(),
+    }
+}
+
+/// For a look that can't read who sees it.
+pub const UNKNOWN: Posted = Posted::UnknownReaders { comment: None };
+
+pub fn careful(answer: PostAnswer) -> PostNotice {
+    match answer {
+        PostAnswer::Careful(notice) => *notice,
+        other => panic!("a warning, not {other:?}"),
+    }
+}
 
 pub struct Writer {
     pub t: Setup,
