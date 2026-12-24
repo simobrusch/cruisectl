@@ -115,6 +115,8 @@ const MIGRATIONS: &[&str] = &[
         json TEXT NOT NULL
     );
 ",
+    // Runs got what tells which of them can replace each other.
+    "DELETE FROM cache WHERE kind = 'run'",
 ];
 
 #[derive(Debug, Error)]

@@ -6,8 +6,8 @@ use jiff::Timestamp;
 
 use super::{Pr, PrId, Run, RunState, Snapshot};
 
-/// Repo, workflow and branch.
-type Workflow<'a> = (&'a str, &'a str, &'a str);
+/// Repo, series and branch.
+type Series<'a> = (&'a str, &'a str, &'a str);
 /// When a run started, its ID, and whether it passed or failed.
 type Sibling = (Timestamp, u64, bool);
 
@@ -16,7 +16,7 @@ pub struct RunIndex<'a> {
     by_pr: HashMap<&'a PrId, Vec<&'a Run>>,
     /// Runs that name no pull request, by repo and then by branch.
     by_branch: HashMap<&'a str, HashMap<&'a str, Vec<&'a Run>>>,
-    siblings: HashMap<Workflow<'a>, Vec<Sibling>>,
+    siblings: HashMap<Series<'a>, Vec<Sibling>>,
 }
 
 impl<'a> RunIndex<'a> {
@@ -35,7 +35,7 @@ impl<'a> RunIndex<'a> {
                 }
             }
             let is_finished = run.state == RunState::Passed || run.state.has_failed();
-            let siblings = index.siblings.entry(workflow(run)).or_default();
+            let siblings = index.siblings.entry(series(run)).or_default();
             siblings.push((run.at, run.id, is_finished));
         }
         index
@@ -56,7 +56,7 @@ impl<'a> RunIndex<'a> {
     /// started again, so an older one never replaces a newer one: it is about an
     /// older commit.
     pub fn is_superseded(&self, run: &Run) -> bool {
-        let siblings = self.siblings.get(&workflow(run));
+        let siblings = self.siblings.get(&series(run));
         siblings.into_iter().flatten().any(|(at, id, is_finished)| {
             let is_newer = *at >= run.at && *id > run.id;
             is_newer && (*is_finished || !run.state.has_failed())
@@ -64,8 +64,8 @@ impl<'a> RunIndex<'a> {
     }
 }
 
-fn workflow(run: &Run) -> Workflow<'_> {
-    (&run.repo, &run.workflow, &run.branch)
+fn series(run: &Run) -> Series<'_> {
+    (&run.repo, &run.series, &run.branch)
 }
 
 #[cfg(test)]
@@ -103,6 +103,28 @@ mod tests {
 
         assert_eq!(runs_of(&pr(1), runs.clone()), [4, 1]);
         assert_eq!(runs_of(&pr(2), runs), [2]);
+    }
+
+    /// It can get another name, and that of another one.
+    #[test]
+    fn the_name_of_a_workflow_does_not_say_what_replaces_what() {
+        let of = |id, state, workflow: &str, series: &str| Run {
+            workflow: workflow.into(),
+            series: series.into(),
+            ..run(id, state)
+        };
+        let s = Snapshot {
+            runs: vec![
+                of(1, RunState::Failed, "Build", "7"),
+                of(2, RunState::Failed, "CI", "8"),
+                of(3, RunState::Passed, "CI", "7"),
+            ],
+            ..snapshot()
+        };
+        let index = RunIndex::new(&s);
+
+        let replaced = [0, 1, 2].map(|run| index.is_superseded(&s.runs[run]));
+        assert_eq!(replaced, [true, false, false]);
     }
 
     #[test]

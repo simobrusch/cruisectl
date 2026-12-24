@@ -200,6 +200,7 @@ async fn a_run_says_what_github_says() {
         attempt: 3,
         repo: "shop/pay".into(),
         workflow: "CI".into(),
+        series: "7".into(),
         branch: "feat/card".into(),
         head: Sha("c04".into()),
         event: "pull_request".into(),
@@ -383,7 +384,7 @@ async fn workflows_with_the_same_name_are_told_apart() {
     let read = repo.read(RunRound::default()).await;
     assert_eq!(find(&read, 1).workflow, "CI");
 
-    // The older one keeps its name. Nobody changes it in the runs that were kept.
+    // The older one keeps its name.
     let other = json!({"workflow_id": 8, "path": ".github/workflows/nightly.yml@main"});
     repo.put(with(passed(2), other));
     for _ in 0..2 {
@@ -430,6 +431,35 @@ async fn the_list_of_workflows_is_only_read_for_a_reason() {
     let read = repo.read(round()).await;
     assert_eq!(find(&read, 1).workflow, "Release");
     assert!(matches!(read.trouble, Some(Failed::NoAnswer(_))));
+}
+
+/// The one that passed is no longer read, so it keeps the name from before.
+#[tokio::test(start_paused = true)]
+async fn a_replaced_failure_stays_replaced_when_the_workflow_gets_another_name() {
+    let repo = Repo::with([failed(1), passed(2)]).await;
+    let before = repo.read(RunRound::default()).await.runs;
+    assert_eq!(superseded(before.clone()), [1]);
+
+    for id in 3..=30 {
+        repo.put(with(passed(id), json!({"head_branch": "feat"})));
+    }
+    let build = json!({"id": 7, "name": "Build", "path": ".github/workflows/ci.yml"});
+    repo.fake
+        .edit(|github| github.actions.put_workflow(PAY, build));
+    let due = RunsDue {
+        workflows: true,
+        ..RunsDue::default()
+    };
+    let round = RunRound {
+        named: vec![1],
+        due,
+        ..RunRound::default()
+    };
+    let read = repo.read(round).await;
+
+    let both = vec![find(&read, 1).clone(), before[0].clone()];
+    assert_eq!([&both[0].workflow, &both[1].workflow], ["Build", "CI"]);
+    assert_eq!(superseded(both), [1]);
 }
 
 /// Such as with `run-name`.
@@ -482,12 +512,19 @@ async fn a_workflow_that_is_gone_goes_by_its_file() {
     repo.fake
         .edit(|github| github.actions.delete_workflow(PAY, &json!(7)));
 
-    let read = repo.read(RunRound::default()).await;
-
-    assert_eq!(find(&read, 1).workflow, "ci.yml");
+    // The second time, there is nothing new to learn about it.
+    for _ in 0..2 {
+        let read = repo.read(RunRound::default()).await;
+        assert_eq!(find(&read, 1).workflow, "ci.yml");
+        assert_eq!(read.trouble, None);
+        repo.break_down(WORKFLOWS);
+    }
+    let seen = repo.seen().into_iter();
+    let lists = seen.filter(|seen| seen.url.path() == WORKFLOWS);
+    assert_eq!(lists.count(), 1);
 }
 
-/// Under another name than usual, a run would replace nothing.
+/// Under another name than usual, nobody would know it.
 #[tokio::test(start_paused = true)]
 async fn a_run_of_an_unknown_workflow_is_not_shown_under_a_wrong_name() {
     let repo = Repo::with([passed(25)]).await;

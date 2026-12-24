@@ -105,7 +105,7 @@ impl Runs {
         let mut raw = newest_copies(raw.chain(alone.iter().map(|run| value(run))));
         if let Err(failed) = self.learn(&mut asking, &raw, false).await {
             asking.or_trouble::<()>(Err(failed));
-            // Under another name, a run would seem to be of another workflow.
+            // Under another name, a run would look like one of another workflow.
             self.with_memory(round.repo, |memory| {
                 raw.retain(|run| !memory.lacks_workflow(run));
             });

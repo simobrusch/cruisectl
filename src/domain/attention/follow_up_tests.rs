@@ -335,6 +335,7 @@ fn only_a_run_of_the_same_repo_workflow_and_branch_clears() {
         },
         Run {
             workflow: "lint".into(),
+            series: "2".into(),
             ..newer.clone()
         },
         Run {

@@ -119,6 +119,7 @@ fn run(id: u64, workflow: &str, state: RunState, at: Timestamp, jobs: Vec<Job>) 
         attempt: 1,
         repo: REPO.into(),
         workflow: workflow.into(),
+        series: super::workflows::id(workflow).to_string(),
         branch: MAIN.into(),
         head: head(MAIN),
         event: "push".into(),

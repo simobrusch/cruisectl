@@ -72,10 +72,9 @@ impl Memory {
         }
     }
 
-    /// The name of its workflow, the same for all of its runs. If an older workflow
-    /// has the same one, the file tells them apart. Otherwise a run of one would seem
-    /// to replace a failed one of the other. The older one keeps its name, because
-    /// nobody changes it in the runs from before.
+    /// The name to show for its workflow, the same for all of its runs. If an older
+    /// workflow has the same one, the file tells them apart. The older one keeps its
+    /// name, so that it still looks the same.
     pub fn workflow(&self, run: &RawRun) -> String {
         if let Some(name) = run.special_workflow() {
             return name;

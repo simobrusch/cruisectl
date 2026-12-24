@@ -154,7 +154,7 @@ fn of_a_copy_only_the_board_can_go() {
 fn every_later_migration_keeps_the_account() {
     for sql in &MIGRATIONS[4..] {
         let empties = sql.contains("DELETE FROM cache");
-        let keeps = ["kind <> 'account'", "kind = 'session'"];
+        let keeps = ["kind <> 'account'", "kind = 'session'", "kind = 'run'"];
         assert!(!empties || keeps.iter().any(|x| sql.contains(x)), "{sql}");
     }
 }

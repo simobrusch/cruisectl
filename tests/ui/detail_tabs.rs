@@ -357,6 +357,10 @@ fn failed_runs_and_jobs_come_first_with_their_log() {
         let other = |id, workflow: &str, state, minutes| Run {
             id,
             workflow: workflow.into(),
+            series: match workflow {
+                "CI" => failed.series.clone(),
+                other => other.into(),
+            },
             state,
             at: ago(minutes),
             ..failed.clone()

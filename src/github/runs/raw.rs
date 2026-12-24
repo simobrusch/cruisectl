@@ -104,6 +104,15 @@ impl RawRun {
         }
     }
 
+    /// What only runs share that can replace each other. The ID of a workflow stays the
+    /// same when it gets another name.
+    fn series(&self) -> String {
+        match self.special_workflow() {
+            Some(name) => format!("{} {name}", self.workflow_id),
+            None => self.workflow_id.to_string(),
+        }
+    }
+
     /// The run in the repo that was asked for, without its jobs.
     pub fn to_run(&self, repo: &str, workflow: String) -> Run {
         Run {
@@ -111,6 +120,7 @@ impl RawRun {
             attempt: self.run_attempt,
             repo: repo.into(),
             workflow,
+            series: self.series(),
             branch: self.branch(),
             head: Sha(self.head_sha.clone()),
             event: self.event.clone(),
