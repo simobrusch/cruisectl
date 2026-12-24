@@ -57,9 +57,15 @@ fn a_new_engine_ends_what_a_killed_one_left() {
     let mut left = left.spawn().expect("should start");
 
     let ui = demo(&home);
-    until("nothing is left", || {
-        left.try_wait().expect("should look").is_some()
-    });
+    let begun = Instant::now();
+    let mut has_ended = || left.try_wait().expect("should look").is_some();
+    while !has_ended() && begun.elapsed() < Duration::from_secs(10) {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let was_ended = has_ended();
+    let _ = left.kill();
+    let _ = left.wait();
+    assert!(was_ended);
     ui.quit();
 }
 
