@@ -43,7 +43,14 @@ pub fn part(file: &FileChange) -> String {
 
 fn draw_files(doc: &mut Doc, changes: &Changes, is_folded: impl Fn(&FileChange) -> bool) {
     let files = &changes.files;
-    if files.is_empty() && !changes.is_cut {
+    if files.is_empty() && changes.is_cut {
+        doc.prose_note(
+            "GitHub listed no files, but there are some. \
+             Open the pull request in the browser to see them.",
+        );
+        return;
+    }
+    if files.is_empty() {
         doc.note("No changed files.");
         return;
     }

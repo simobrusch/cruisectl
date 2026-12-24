@@ -39,6 +39,7 @@ fn read_later(ui: &mut Ui, seconds: i64, change: impl Fn(&mut Changes)) {
     }
     let answer = Ok(Box::new(content));
     ui.app.on_message(ToUi::Look { ask, at, answer });
+    ui.app.on_tick(now() + SignedDuration::from_secs(seconds));
 }
 
 /// The rows that are drawn as selected, without the names of the tabs.
@@ -154,6 +155,31 @@ fn a_search_looks_into_folded_files() {
 }
 
 #[test]
+fn a_search_says_that_it_missed_a_folded_file() {
+    // Folded before the search, or after it.
+    for is_before in [true, false] {
+        let mut ui = on_line(INSIDE);
+        if is_before {
+            ui.key(ENTER);
+            ui.keys("1/for attempt");
+            ui.key(ENTER);
+            ui.keys("4");
+        } else {
+            ui.keys("/for attempt");
+            ui.key(ENTER);
+            assert!(ui.shows("1 of 1"), "{}", ui.text());
+            ui.key(ENTER);
+        }
+        let text = "Search: for attempt   no match, 1 file is folded";
+        assert!(ui.shows(text), "{is_before}\n{}", ui.text());
+
+        ui.keys("n");
+        assert!(cursor(&ui).contains(INSIDE), "{}", ui.text());
+        assert!(ui.shows("1 of 1") && !ui.shows("folded"), "{}", ui.text());
+    }
+}
+
+#[test]
 fn the_next_change_skips_a_folded_file() {
     let mut ui = on_line(INSIDE);
     ui.key(ENTER);
@@ -216,6 +242,39 @@ fn a_line_that_is_cut_on_the_screen_is_copied_whole() {
 }
 
 #[test]
+fn copied_code_has_its_tabs() {
+    let change = files(|files| files[0].body = rows(&[(RowKind::Added, Some(1), "\tgo run")]));
+    let mut ui = tab_with(snapshot(), story(142), "4", change);
+    ui.click("1 +     go run");
+
+    assert_eq!(ui.keys("y"), [Effect::Copy("\tgo run".into())]);
+}
+
+/// The mark at its end is no code, and the user has to know what is missing.
+#[test]
+fn copying_says_if_a_line_was_cut() {
+    let whole = "x".repeat(4_000);
+    let cut = format!("{whole} [cut]");
+    let line = |number, text| (RowKind::Added, Some(number), text);
+    let lines = [line(1, &cut[..]), line(2, "fits"), line(3, &cut[..])];
+    let change = files(|files| files[0].body = rows(&lines));
+    let mut ui = tab_with(snapshot(), story(142), "4", change);
+
+    ui.click("1 + xxx");
+    assert_eq!(ui.keys("y"), [Effect::Copy(whole.clone())]);
+    let text = " Copied 4000 characters. The line was too long and is cut.";
+    assert_eq!(ui.bottom(), text);
+    let both = format!("{whole}\nfits");
+    assert_eq!(ui.keys("Vjy"), [Effect::Copy(both)]);
+    let text = " Copied 2 lines. One was too long and is cut.";
+    assert_eq!(ui.bottom(), text);
+    ui.click("1 + xxx");
+    ui.keys("Vjjy");
+    let text = " Copied 3 lines. 2 were too long and are cut.";
+    assert_eq!(ui.bottom(), text);
+}
+
+#[test]
 fn escape_ends_the_selection_before_the_view() {
     let mut ui = on_line(INSIDE);
     ui.keys("Vjj");
@@ -262,6 +321,63 @@ fn a_selection_ends_where_it_could_mean_something_else() {
 }
 
 #[test]
+fn a_selection_does_not_go_on_in_another_pull_request() {
+    let mut ui = detail(two_prs(), story(142));
+    ui.size = (80, 90);
+    ui.keys("4l");
+    read_older(&mut ui);
+    ui.keys("h");
+    ui.read();
+    ui.click(INSIDE);
+    ui.keys("V");
+    assert_eq!(selected(&ui).len(), 1);
+
+    // Somebody merged it, so the other one is shown.
+    let mut data = two_prs();
+    data.prs.retain(|pr| pr.id != pr_id(88));
+    ui.app.on_message(ToUi::Snapshot(Box::new(data)));
+
+    assert!(ui.shows("use crate::hook;"), "{}", ui.text());
+    assert_eq!(selected(&ui), [""; 0]);
+    assert!(!ui.shows("selected"), "{}", ui.text());
+}
+
+#[test]
+fn a_new_head_is_announced_where_its_changes_are() {
+    let text = " #88 has new commits. These are its changes now.";
+    // The answer comes while another pull request or another tab is in front.
+    for (away, back) in [("l", "h"), ("1", "4")] {
+        let mut ui = detail(two_prs(), story(142));
+        ui.size = (80, 90);
+        ui.keys("4");
+        ui.read();
+        let at = now() + SignedDuration::from_secs(20);
+        let (ask, about) = ui.looks_for(at).expect("a question");
+        let answer = wait(cruisectl::demo::ports(now()).github.look(&about));
+        let Ok(Content::Changes(mut changes)) = answer else {
+            panic!("no changes");
+        };
+        changes.head = Sha("f00d".into());
+        ui.keys(away);
+        let answer = Ok(Box::new(Content::Changes(changes)));
+        ui.app.on_message(ToUi::Look {
+            ask,
+            at: about,
+            answer,
+        });
+        ui.app.on_tick(at);
+        assert_ne!(ui.bottom(), text, "{away}");
+
+        ui.keys(back);
+        ui.app.on_tick(at);
+        assert_eq!(ui.bottom(), text, "{back}");
+        ui.keys("j");
+        ui.app.on_tick(at);
+        assert_ne!(ui.bottom(), text, "only once");
+    }
+}
+
+#[test]
 fn a_new_head_while_reading_is_announced() {
     let text = " #88 has new commits. These are its changes now.";
     let mut ui = changes();
@@ -292,6 +408,42 @@ fn a_file_says_what_happened_to_it() {
     let empty = files(|files| files[0].body = ChangeBody::Rows(Vec::new()));
     let ui = tab_with(snapshot(), story(142), "4", empty);
     assert!(ui.shows("The file is empty."), "{}", ui.text());
+}
+
+/// GitHub describes a script that became executable like a binary file.
+#[test]
+fn a_change_of_the_rights_is_not_ruled_out() {
+    let shown = |kind| {
+        let change = files(|files| {
+            files[0].kind = kind;
+            files[0].body = ChangeBody::NoPatch;
+        });
+        let mut ui = tab_with(snapshot(), story(142), "4", change);
+        ui.size = (160, 90);
+        ui.text()
+    };
+    let text = "No preview. The file is binary or too large, or only its rights changed.";
+    for kind in [ChangeKind::Modified, ChangeKind::Other] {
+        assert!(shown(kind).contains(text), "{}", shown(kind));
+    }
+    // It has none from before.
+    assert!(shown(ChangeKind::Added).contains("No preview. The file is binary or too large. "));
+}
+
+#[test]
+fn files_that_did_not_come_are_not_called_missing_changes() {
+    let none = |content: &mut Content| {
+        if let Content::Changes(changes) = content {
+            changes.files.clear();
+            changes.is_cut = true;
+        }
+    };
+    let ui = tab_with(snapshot(), story(142), "4", none);
+
+    assert!(!ui.shows("No changed files."), "{}", ui.text());
+    assert!(!ui.shows("0 files"), "{}", ui.text());
+    let text = "GitHub listed no files, but there are some.";
+    assert!(ui.shows(text), "{}", ui.text());
 }
 
 #[test]

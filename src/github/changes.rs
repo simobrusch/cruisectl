@@ -1,10 +1,13 @@
 //! The changed files of a pull request.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::Deserialize;
+use tokio::time::Instant;
 
 use super::error::Failed;
+use super::line::WHOLE_READ_OF_USER;
 use super::log_text::tidy;
 use super::patch::patch;
 use super::reader::Reader;
@@ -21,6 +24,11 @@ const MOST_ROWS: usize = 50_000;
 const MOST_TEXT: usize = 4 * 1024 * 1024;
 /// How often the files are read if somebody pushes meanwhile.
 const TRIES: usize = 2;
+/// What is left for the question whether somebody pushed meanwhile. Without its
+/// answer all files would be lost.
+const LAST_QUESTION: Duration = Duration::from_secs(6);
+/// How long a list stays cut before it is read again.
+const PAUSE: Duration = Duration::from_secs(10 * 60);
 /// What Git calls a file without content.
 const EMPTY: &str = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
 
@@ -56,6 +64,41 @@ struct Listed {
     patch: Option<String>,
 }
 
+/// What was read, for the next look.
+#[derive(Clone)]
+struct Kept {
+    changes: Changes,
+    /// About how many bytes it takes.
+    size: usize,
+    /// When to try again to get more. None if there is no more to get for these
+    /// commits.
+    again: Option<Instant>,
+}
+
+impl Kept {
+    fn is_due(&self) -> bool {
+        self.again.is_some_and(|again| Instant::now() >= again)
+    }
+
+    fn has_less_than(&self, other: &Self) -> bool {
+        self.changes.is_cut && self.changes.files.len() < other.changes.files.len()
+    }
+
+    /// The same, but the next try has to wait again.
+    fn for_later(&self) -> Self {
+        Self {
+            again: Some(Instant::now() + PAUSE),
+            ..self.clone()
+        }
+    }
+}
+
+enum Read {
+    Done(Kept),
+    /// Somebody pushed meanwhile.
+    Moved(Pull),
+}
+
 /// If nobody pushed since the last look, this costs one request.
 pub(super) async fn read(on: &Reader, pr: &PrId) -> Result<Changes, Failed> {
     let Some((owner, name)) = pr.repo.split_once('/') else {
@@ -63,33 +106,65 @@ pub(super) async fn read(on: &Reader, pr: &PrId) -> Result<Changes, Failed> {
     };
     let number = pr.number.to_string();
     let at = ["repos", owner, name, "pulls", &number, "files"];
-    let mut pull = newest(on, &at).await?;
-    for _ in 0..TRIES {
+    let end = Instant::now() + WHOLE_READ_OF_USER;
+    let end_of_files = end - LAST_QUESTION;
+    let on = on.until(end);
+    let mut pull = newest(&on, &at).await?;
+    for round in 0..TRIES {
         let mark = pull.mark();
-        if let Some(kept) = on.kept::<Changes>(&at, &mark) {
-            return Ok(kept.as_ref().clone());
+        let known = on.kept::<Kept>(&at, &mark);
+        if let Some(known) = known.as_ref().filter(|known| !known.is_due()) {
+            return Ok(known.changes.clone());
         }
-        let (files, missing) = on.pages::<Listed>(&at, &[], MOST_FILES).await?.split();
-        let after = newest(on, &at).await?;
-        if after.mark() != mark {
-            pull = after;
-            continue;
-        }
-        let is_cut = missing.is_some() || files.len() < pull.changed_files;
-        let (files, size) = described(files).await?;
-        let changes = Changes {
-            head: Sha(tidy(&pull.head.sha)),
-            files,
-            is_cut,
+        let read = match (read_files(&on, &at, &pull, end_of_files).await, known) {
+            (Ok(Read::Moved(after)), _) => {
+                pull = after;
+                continue;
+            }
+            (Ok(Read::Done(new)), Some(known)) if new.has_less_than(&known) => known.for_later(),
+            (Ok(Read::Done(new)), _) => new,
+            // What is known still fits these commits.
+            (Err(_), Some(known)) => known.for_later(),
+            (Err(_), None) if round > 0 && Instant::now() >= end_of_files => break,
+            (Err(why), None) => return Err(why),
         };
-        // Also if some are missing: a list that takes too long would be read from
-        // the start again and again while somebody looks at it.
-        on.keep(&at, &mark, Arc::new(changes.clone()), size);
+        let changes = read.changes.clone();
+        let size = read.size;
+        on.keep(&at, &mark, Arc::new(read), size);
         return Ok(changes);
     }
     Err(Failed::Conflict(
         "New commits came while this was read. cruisectl tries it again soon.".into(),
     ))
+}
+
+async fn read_files(
+    on: &Reader,
+    at: &[&str; 6],
+    pull: &Pull,
+    end: Instant,
+) -> Result<Read, Failed> {
+    let files = on.until(end).pages::<Listed>(at, &[], MOST_FILES).await?;
+    let (files, missing) = files.split();
+    let after = newest(on, at).await?;
+    if after.mark() != pull.mark() {
+        return Ok(Read::Moved(after));
+    }
+    let is_cut = missing.is_some() || files.len() < pull.changed_files;
+    // Also a cut list is kept. An open view would otherwise read it from the start
+    // every few seconds.
+    let can_grow = is_cut && files.len() < MOST_FILES;
+    let (files, size) = described(files).await?;
+    let changes = Changes {
+        head: Sha(tidy(&pull.head.sha)),
+        files,
+        is_cut,
+    };
+    Ok(Read::Done(Kept {
+        changes,
+        size,
+        again: can_grow.then(|| Instant::now() + PAUSE),
+    }))
 }
 
 /// The pull request whose files are `at` this place, as it is now.

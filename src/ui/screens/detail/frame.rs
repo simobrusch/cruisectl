@@ -113,6 +113,11 @@ impl Detail {
         } else if !self.search.is_empty() {
             let rows = search::starts(&matches);
             let found = found(&rows, pager.index(doc));
+            let found = match self.folded_count() {
+                0 => found,
+                1 => format!("{found}, 1 file is folded"),
+                more => format!("{found}, {more} files are folded"),
+            };
             let name = clean(&self.search);
             let name = fit(&name, room.saturating_sub(width(&found) + 11));
             let text = format!("Search: {name}   {found}");

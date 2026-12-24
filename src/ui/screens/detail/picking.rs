@@ -89,18 +89,13 @@ impl Detail {
             }
             Cmd::Copy => {
                 let lines = self.picked_lines(subject);
+                let code: Vec<&str> = lines.iter().map(|(code, _)| *code).collect();
+                let cut = lines.iter().filter(|(_, is_cut)| *is_cut).count();
+                let notice = copied(&code, cut);
+                let effect = Effect::Copy(code.join("\n"));
                 self.picked.end_selection();
-                self.notice = Some(match &lines[..] {
-                    [line] => {
-                        let characters = line.chars().count();
-                        format!(
-                            "Copied {}.",
-                            words::count(characters, "character", "characters")
-                        )
-                    }
-                    lines => format!("Copied {} lines.", lines.len()),
-                });
-                return vec![Effect::Copy(lines.join("\n"))];
+                self.notice = Some(notice);
+                return vec![effect];
             }
             _ => {}
         }
@@ -128,6 +123,17 @@ impl Detail {
         }
     }
 
+    /// How many files in front show only their names, so that a search misses
+    /// what is in them.
+    pub(super) fn folded_count(&self) -> usize {
+        let changes = self.changes().filter(|_| self.tab == Tab::Changes);
+        let files = changes.map_or(&[][..], |changes| &changes.files);
+        files
+            .iter()
+            .filter(|file| self.is_folded(&file.path))
+            .count()
+    }
+
     /// A search has to see everything.
     pub(super) fn unfold_all(&mut self) {
         let folded = self
@@ -150,14 +156,15 @@ impl Detail {
         Some(from.min(to)..=from.max(to))
     }
 
-    /// The selected lines, or else the one with the cursor.
-    fn picked_lines(&self, subject: &Subject) -> Vec<String> {
+    /// The selected lines, or else the one with the cursor, and whether each was
+    /// cut.
+    fn picked_lines(&self, subject: &Subject) -> Vec<(&str, bool)> {
         let doc = self.doc(subject);
         let at = self.pagers[Tab::Changes.index()].index(&doc);
         let rows = self.selection(&doc).unwrap_or(at..=at);
         let rows = doc.rows.get(rows).unwrap_or_default();
         let lines = rows.iter().filter_map(|row| self.line(row.about?));
-        lines.map(|line| line.text.clone()).collect()
+        lines.map(Row::code).collect()
     }
 
     fn line(&self, about: About) -> Option<&Row> {
@@ -193,4 +200,19 @@ impl Detail {
     pub(super) fn changes(&self) -> Option<&Changes> {
         self.looks.changes(self.pr.as_ref()?)
     }
+}
+
+/// What to say about copied lines, of which some were `cut`.
+fn copied(lines: &[&str], cut: usize) -> String {
+    let what = match lines {
+        [line] => words::count(line.chars().count(), "character", "characters"),
+        lines => format!("{} lines", lines.len()),
+    };
+    let missing = match cut {
+        0 => String::new(),
+        1 if lines.len() == 1 => " The line was too long and is cut.".into(),
+        1 => " One was too long and is cut.".into(),
+        cut => format!(" {cut} were too long and are cut."),
+    };
+    format!("Copied {what}.{missing}")
 }

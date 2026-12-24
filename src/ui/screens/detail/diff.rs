@@ -54,12 +54,13 @@ fn why_no_lines(kind: ChangeKind, body: &ChangeBody) -> &'static str {
         ChangeBody::Binary => {
             "No preview. The file is binary. Open the pull request in the browser to see it."
         }
-        ChangeBody::NoPatch if kind == ChangeKind::Other => {
-            "No preview. Perhaps only the rights of the file changed. \
+        // It had no other rights before, or has none any more.
+        ChangeBody::NoPatch if matches!(kind, ChangeKind::Added | ChangeKind::Removed) => {
+            "No preview. The file is binary or too large. \
              Open the pull request in the browser to see it."
         }
         ChangeBody::NoPatch => {
-            "No preview. The file is binary or too large. \
+            "No preview. The file is binary or too large, or only its rights changed. \
              Open the pull request in the browser to see it."
         }
         ChangeBody::Unreadable => {

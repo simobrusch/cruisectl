@@ -30,6 +30,7 @@ mod waiting;
 mod whole;
 
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use jiff::Timestamp;
@@ -79,6 +80,8 @@ pub struct Detail {
     reading: Option<Reading>,
     /// What the tabs show from GitHub.
     looks: Looks,
+    /// Pull requests with other changes than the user last saw here.
+    moved: HashSet<PrId>,
     picked: Picked,
     /// The rows for the present data.
     prepared: Prepared,
@@ -105,6 +108,7 @@ impl Detail {
             }),
             reading: None,
             looks: Looks::default(),
+            moved: HashSet::new(),
             picked: Picked::default(),
             prepared: Prepared::default(),
             facts: None,
@@ -142,6 +146,7 @@ impl Detail {
     /// Finds the item in new data. The error is what to say if it is gone.
     pub fn follow(&mut self, s: &Snapshot) -> Result<(), String> {
         if let Some(subject) = Subject::find(&self.item, s) {
+            let before = (self.tab, self.pr.clone());
             let facts = Some(Facts::of(&subject));
             if self.facts != facts {
                 self.facts = facts;
@@ -153,6 +158,9 @@ impl Detail {
             }
             // A newer pull request must not push away the one that is shown.
             self.pr = self.shown_pr(&subject).map(|(_, pr)| pr.id.clone());
+            if before != (self.tab, self.pr.clone()) {
+                self.picked.end_selection();
+            }
             let key = subject.story.map(|story| &story.key);
             if self.reading.as_ref().map(Reading::key) != key {
                 self.reading = key.cloned().map(Reading::of);
@@ -236,7 +244,12 @@ impl Detail {
                     tabs.for_each(|tab| self.pagers[tab.index()] = Pager::default());
                 }
             }
-            _ => self.move_in_text(cmd, &subject),
+            _ => {
+                if self.tab == Tab::Changes && matches!(cmd, Cmd::NextMatch | Cmd::PreviousMatch) {
+                    self.unfold_all();
+                }
+                self.move_in_text(cmd, &subject);
+            }
         }
         if before != (self.tab, self.pr.clone()) {
             self.picked.end_selection();

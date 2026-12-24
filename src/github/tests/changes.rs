@@ -1,11 +1,15 @@
 //! What a pull request changes.
 
+use std::time::Duration;
+
 use serde_json::Value;
+use tokio::time::{Instant, advance, timeout};
 
 use super::*;
 use crate::domain::{ChangeBody, ChangeKind, Changes, FileChange, PrId};
 use crate::github::changes::read as read_changes;
 use crate::github::reader::Reader;
+use crate::ports::LOOK_LIMIT;
 
 const PULL: &str = "/repos/shop/pay/pulls/7";
 const FILES: &str = "/repos/shop/pay/pulls/7/files";
@@ -56,6 +60,22 @@ async fn with_file(file: Value) -> FileChange {
     let mut changes = with_files(vec![file]).await;
     assert_eq!(changes.files.len(), 1);
     changes.files.remove(0)
+}
+
+/// Page after page of the files, with one file on each.
+fn page(number: usize, all: usize) -> Reply {
+    let files = json!([patched(&format!("{number}.rs"), PATCH)]);
+    let reply = Reply::json(200, &files);
+    let next = format!("<http://{API}{FILES}?page={}>; rel=\"next\"", number + 1);
+    if number == all {
+        reply
+    } else {
+        reply.header("Link", &next)
+    }
+}
+
+fn too_slow() -> Reply {
+    Reply::text(503, "").after(Duration::from_secs(60))
 }
 
 /// The paths that were asked for after the login.
@@ -122,7 +142,12 @@ async fn a_file_without_lines_is_not_explained_by_a_guess() {
         ("changed", ChangeKind::Other),
         ("something-new", ChangeKind::Other),
     ] {
-        let file = with_file(file("logo.png", status, 0, 0)).await;
+        let mut file = file("logo.png", status, 0, 0);
+        if status == "modified" {
+            // As GitHub describes a file of which only the rights changed.
+            file["sha"] = Value::Null;
+        }
+        let file = with_file(file).await;
         assert_eq!(
             (file.kind, file.body),
             (kind, ChangeBody::NoPatch),
@@ -189,6 +214,12 @@ async fn three_thousand_files_say_cut() {
 
         // GitHub stops there and has no next page.
         assert_eq!((changes.files.len(), changes.is_cut), (3000, is_cut));
+
+        // So nothing more will ever come for this commit.
+        advance(Duration::from_secs(3600)).await;
+        let before = asked(&fake).len();
+        assert_eq!(read_seven(&client).await.expect("changes"), changes);
+        assert_eq!(asked(&fake).len(), before + 1);
     }
 }
 
@@ -242,6 +273,89 @@ async fn a_second_look_costs_one_request() {
     // And that one is free if nothing changed.
     assert_eq!(later[0].url.path(), PULL);
     assert!(later[0].headers.contains_key("if-none-match"));
+}
+
+/// One bad moment of GitHub must not hide files until the next push, but the open
+/// view must not read them again every few seconds either.
+#[tokio::test(start_paused = true)]
+async fn a_list_that_was_cut_by_a_slow_answer_is_completed_later() {
+    let (fake, client) = start(alex().page(PULL, pull("a1", 2))).await;
+    for reply in [page(1, 2), too_slow(), page(1, 2), page(2, 2)] {
+        fake.on("GET", API, FILES, reply);
+    }
+
+    let first = read_seven(&client).await.expect("changes");
+    assert_eq!((first.files.len(), first.is_cut), (1, true));
+    advance(Duration::from_secs(9 * 60)).await;
+    let before = asked(&fake).len();
+    assert_eq!(read_seven(&client).await.expect("changes"), first);
+    assert_eq!(asked(&fake).len(), before + 1);
+
+    advance(Duration::from_secs(2 * 60)).await;
+    let later = read_seven(&client).await.expect("changes");
+    assert_eq!((later.files.len(), later.is_cut), (2, false));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_worse_answer_does_not_replace_a_better_one() {
+    let (fake, client) = start(alex().page(PULL, pull("a1", 3))).await;
+    let trouble = || Reply::text(500, "");
+    for reply in [page(1, 3), page(2, 3), too_slow(), page(1, 3), too_slow()] {
+        fake.on("GET", API, FILES, reply);
+    }
+    let first = read_seven(&client).await.expect("changes");
+    assert_eq!((first.files.len(), first.is_cut), (2, true));
+
+    // First only one file, then none at all.
+    for _ in 0..2 {
+        advance(Duration::from_secs(11 * 60)).await;
+        assert_eq!(read_seven(&client).await.as_ref(), Ok(&first));
+        let before = asked(&fake).len();
+        assert_eq!(read_seven(&client).await.as_ref(), Ok(&first));
+        assert_eq!(asked(&fake).len(), before + 1, "not again at once");
+        (0..9).for_each(|_| fake.on("GET", API, FILES, trouble()));
+    }
+}
+
+/// Otherwise the engine would stop waiting, and the next look would begin anew.
+#[tokio::test(start_paused = true)]
+async fn a_long_list_from_a_slow_github_is_shown_in_part() {
+    for seconds in [1, 2, 5] {
+        let slowly = |reply: Reply| reply.after(Duration::from_secs(seconds));
+        let (fake, client) = start(alex()).await;
+        for _ in 0..3 {
+            let pull = Reply::json(200, &pull("a1", 40));
+            fake.on("GET", API, PULL, slowly(pull));
+        }
+        (1..=40).for_each(|number| fake.on("GET", API, FILES, slowly(page(number, 40))));
+
+        let read = timeout(LOOK_LIMIT, read_seven(&client)).await;
+
+        let changes = read.expect("in time").expect("changes");
+        assert!(changes.is_cut, "{seconds}");
+        let most = 25 / usize::try_from(seconds).expect("small");
+        let count = changes.files.len();
+        assert!(count > 0 && count + 2 >= most - 1, "{seconds}: {count}");
+        let before = asked(&fake).len();
+        assert_eq!(read_seven(&client).await, Ok(changes));
+        assert_eq!(asked(&fake).len(), before + 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_push_that_leaves_no_time_ends_with_a_word() {
+    let slowly = |reply: Reply| reply.after(Duration::from_secs(2));
+    let (fake, client) = start(alex()).await;
+    for head in ["a1", "b2", "b2"] {
+        fake.on("GET", API, PULL, slowly(Reply::json(200, &pull(head, 40))));
+    }
+    (1..=40).for_each(|number| fake.on("GET", API, FILES, slowly(page(number, 40))));
+    let begin = Instant::now();
+
+    let read = read_seven(&client).await;
+
+    assert!(matches!(read, Err(Failed::Conflict(_))), "{read:?}");
+    assert!(begin.elapsed() < LOOK_LIMIT, "{:?}", begin.elapsed());
 }
 
 #[tokio::test(start_paused = true)]

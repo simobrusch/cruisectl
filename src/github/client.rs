@@ -36,6 +36,8 @@ const MOST_PAGES: usize = 50;
 pub struct Client {
     pub(super) shared: Arc<Shared>,
     whose: Whose,
+    /// See [`Client::until`].
+    until: Option<Instant>,
 }
 
 pub(super) struct Shared {
@@ -83,6 +85,7 @@ impl Client {
         Self {
             shared: Arc::new(Shared { line, keys, memory }),
             whose: Whose::Nobody,
+            until: None,
         }
     }
 
@@ -93,7 +96,22 @@ impl Client {
         Self {
             shared: self.shared.clone(),
             whose: Whose::User,
+            until: self.until,
         }
+    }
+
+    /// The same client for several reads that have to be over by then together.
+    #[must_use]
+    pub fn until(&self, end: Instant) -> Self {
+        Self {
+            until: Some(end),
+            ..self.clone()
+        }
+    }
+
+    fn end(&self) -> Instant {
+        let end = self.whose.end();
+        self.until.map_or(end, |until| end.min(until))
     }
 
     /// Whose login every request goes out with. This never changes: if `gh` gets
@@ -128,7 +146,7 @@ impl Client {
             }
             request
         };
-        let ends = self.whose.end();
+        let ends = self.end();
         let heard = self.read(Api::Rest, ends, &request).await?;
         if heard.reply.status == 304 {
             let (_, answer) = known.ok_or_else(unreadable)?;
@@ -200,7 +218,7 @@ impl Client {
         let mut url = line.address(parts, &[query, size].concat())?;
         let mut items = Vec::new();
         let mut is_cut = false;
-        let ends = self.whose.end();
+        let ends = self.end();
         for page in 0..MOST_PAGES {
             let heard = match self.read(Api::Rest, ends, &|| get(&url)).await {
                 Err(error) if page > 0 && is_over(&error, ends) => break,
@@ -238,7 +256,7 @@ impl Client {
         }
         let line = &self.shared.line;
         let url = line.address(&["graphql"], &[])?;
-        let ends = self.whose.end();
+        let ends = self.end();
         let mut heard = self.question(&url, query, &variables, ends).await?;
         if matches!(heard.reply.status, 502 | 504)
             && let Some(smaller) = halved(&variables)
@@ -280,7 +298,7 @@ impl Client {
     pub async fn log(&self, parts: &[&str], range: Option<Range<u64>>) -> Result<LogPart, Failed> {
         let line = &self.shared.line;
         let url = line.address(parts, &[])?;
-        let ends = self.whose.end();
+        let ends = self.end();
         let heard = self.read(Api::Rest, ends, &|| get(&url)).await?;
         if heard.reply.status != 302 {
             self.good(heard)?;

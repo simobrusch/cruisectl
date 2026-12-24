@@ -283,7 +283,7 @@ fn odd_patches_are_shown_as_far_as_possible() {
     });
     let ui = tab_with(snapshot(), story(142), "4", odd);
 
-    assert!(ui.shows("No preview. The file is binary or too large."));
+    assert!(ui.shows("No preview. The file is binary or too large, or only"));
     assert!(ui.shows("          + new"), "{}", ui.text());
     assert!(ui.shows("\\ No newline at end of file"));
     assert!(ui.shows("        1 +     key[31m = 1"), "{}", ui.text());

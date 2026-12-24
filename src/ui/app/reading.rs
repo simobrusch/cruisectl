@@ -25,6 +25,7 @@ impl App {
     /// Call this after every change and at least once a second.
     pub fn on_tick(&mut self, now: Timestamp) -> Vec<Effect> {
         self.messages.on_tick(now);
+        self.tell_new_commits();
         let kept = self.keep_story(now);
         let asked = self.ask_engine(now);
         let told = self.tell_panes(now);
@@ -38,6 +39,15 @@ impl App {
         self.end_drag();
         let panes = self.keep_panes();
         self.keep_now().into_iter().chain(panes).collect()
+    }
+
+    /// Here and not with the answer of GitHub, since the way to the changes can lead
+    /// through any command.
+    fn tell_new_commits(&mut self) {
+        let mut stories = self.stories_in_view().into_iter();
+        if let Some(news) = stories.find_map(Detail::news) {
+            self.messages.inform(&news);
+        }
     }
 
     fn ask_engine(&mut self, now: Timestamp) -> Vec<Effect> {
@@ -106,13 +116,10 @@ impl App {
         let others = self.panes.stories.values_mut();
         let others = others.map(|shelved| &mut shelved.detail);
         let mut stories = self.detail.iter_mut().chain(others);
-        let (is_new, notice) = match stories.find(|detail| detail.looks().waits_for(ask)) {
-            Some(detail) => (detail.take_look(ask, answer), detail.take_notice()),
-            None => (self.looks.answer(ask, answer), None),
+        let is_new = match stories.find(|detail| detail.looks().waits_for(ask)) {
+            Some(detail) => detail.take_look(ask, answer),
+            None => self.looks.answer(ask, answer),
         };
-        if let Some(notice) = notice {
-            self.messages.inform(&notice);
-        }
         if is_new {
             self.last_click = None;
         }

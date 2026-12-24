@@ -7,6 +7,7 @@ use std::sync::Arc;
 use reqwest::Method;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use tokio::time::Instant;
 
 use super::budget::{Api, Pace};
 use super::client::{Answer, Client, Fresh};
@@ -29,6 +30,12 @@ impl Reader {
     #[must_use]
     pub fn for_user(&self) -> Self {
         Self(self.0.for_user())
+    }
+
+    /// See [`Client::until`].
+    #[must_use]
+    pub fn until(&self, end: Instant) -> Self {
+        Self(self.0.until(end))
     }
 
     /// See [`Client::me`].
