@@ -398,6 +398,12 @@ mod tests {
             // Both have put something in the same place.
             ["c = 1", "c = 5", "c = 3", "c = 3, 5"],
             ["f(a)", "f(m)", "f(o)", "f(o, m)"],
+            ["f(a)", "f(m)", "f(o,)", "f(o, m)"],
+            ["a b c", "x c", "a y", "x c"],
+            // Each has taken out one of two words, and nobody can tell what is left.
+            ["x a b y", "x b y", "x a y", "x y"],
+            // Main's text can end somewhere else.
+            ["f(a)", "f(a, 'm')", "f(a, o)", "f(a, o, 'm')"],
             // Both have added something at one place, without a comma.
             ["r = 3", "r = 3 * m", "r = 3  # o", "r = 3  # o * m"],
             ["u = h", "u = h + p", "u = h + \"/a\"", "u = h + \"/a + p\""],

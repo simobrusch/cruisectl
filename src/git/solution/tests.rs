@@ -1,3 +1,4 @@
+use super::super::differ::NOTHING;
 use super::super::listing::Entry;
 use super::*;
 
@@ -92,11 +93,24 @@ fn what_takes_too_long_is_asked_about() {
     let changed = || Solution::default().with("f", ["1\n", "1\nm\n", "1\nm\n", "1\nm\n", "1\n2\n"]);
     let mut returned = changed();
     returned.edits.add(change("f", "1\nm\n", "1\n2\n"));
+    let mut new = Solution::default().with("f", ["", "", "", "", "1\n"]);
+    for entries in [
+        &mut new.ours,
+        &mut new.main,
+        &mut new.merged,
+        &mut new.clean,
+    ] {
+        entries.clear();
+    }
+    let mut change = change("f", "", "1\n");
+    change.old_kind = NOTHING.to_string();
+    new.edits.add(change);
     for solution in [
         in_conflict(),
         deleted_by_us(),
         changed().lacking("f", "1\n2\n", "1\nm\n2\n"),
         returned,
+        new,
     ] {
         assert_eq!(solution.found(Instant::now()), [Missing::TooLong]);
     }
@@ -167,6 +181,23 @@ fn lines_of_a_key_are_not_shown() {
         .with("f", texts)
         .lacking("f", "1\n", &key_text());
     assert_eq!(shown.found(Instant::now() + FAR), [Missing::Content]);
+    let mut before = Solution::default()
+        .with("f", texts)
+        .with("other", [&key_text(); 5]);
+    before.since_base.add(change("f", &key_text(), "1\nm\n"));
+    let before = before.lacking("f", "1\n", "1\nm\n");
+    assert_eq!(before.found(Instant::now() + FAR), [Missing::Content]);
+    let mut renamed = Solution::default()
+        .with("old", [&key_text(); 5])
+        .with("new", texts);
+    renamed.now.remove(Path::new("old"));
+    renamed.edits.add(Change {
+        old_path: Some("old".into()),
+        ..change("new", &key_text(), "1\n")
+    });
+    let renamed = renamed.lacking("new", "1\n", "1\nm\n");
+    let found = renamed.found(Instant::now() + FAR);
+    assert_eq!(found[0], Missing::Content, "{found:?}");
     let secret = Solution::default().with("deploy.key", texts);
     let secret = secret.lacking("deploy.key", "1\n", "1\nm\n");
     assert_eq!(secret.found(Instant::now() + FAR), [Missing::Content]);
@@ -226,4 +257,23 @@ fn what_was_found_too_late_to_tell_takes_too_long() {
     let found = changed.lacks_until(Instant::now() + FAR, Instant::now());
     let found: Vec<_> = found.into_iter().map(|change| change.what).collect();
     assert_eq!(found, [Missing::TooLong]);
+}
+
+/// Such as when both have given it another name. Our side has the line too, so it
+/// looks as if only we had dropped it.
+#[test]
+fn a_line_of_both_sides_is_missed_without_a_mark_too() {
+    let texts = ["1\nboth\n2\n", "1\nboth\n2\nm\n"];
+    let solution = |now| {
+        let texts = [texts[0], texts[1], texts[1], texts[1], now];
+        let mut solution = Solution::default().with("f", texts);
+        solution.conflicts.insert("f".into());
+        solution.found(Instant::now() + FAR)
+    };
+    let missing = solution("1\n2\nm\n");
+    let [Missing::Lines { places, .. }] = &missing[..] else {
+        panic!("{missing:?}");
+    };
+    assert_eq!(places[0].added, ["both"]);
+    assert_eq!(solution("1\nboth\nnew\n2\nm\n"), []);
 }

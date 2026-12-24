@@ -30,8 +30,7 @@ struct Texts<'a> {
     main: Lines<'a>,
     ours: Lines<'a>,
     now: Lines<'a>,
-    /// How often each line of main is there if none is lost.
-    needed: Counts<'a>,
+    expected: Counts<'a>,
 }
 
 impl Solution {
@@ -66,7 +65,7 @@ impl Solution {
         let ours = side(ours, |hunk| &hunk.ours).unwrap_or_default();
         let now = self.now.get(after).map(|_| self.text(&self.now, after));
         Some(Texts {
-            needed: needed(&main, &ours, &parts),
+            expected: expected(&parts),
             now: lines(now.unwrap_or(Some(b""))?),
             main,
             ours,
@@ -159,32 +158,20 @@ impl Solution {
     }
 }
 
-/// Lines that both sides have, and those that main adds in a conflict to others that
-/// are the same.
-fn needed<'a>(main: &Lines<'a>, ours: &Lines<'a>, parts: &[Part<'a>]) -> Counts<'a> {
-    let (mut clean, mut in_hunks, mut new) = <(Counts<'_>, Counts<'_>, Counts<'_>)>::default();
-    // Without a mark, it is the text of one side only.
+/// The lines as if each conflict had all that main adds to it. Without a mark, the
+/// text is that of one side only, and tells nothing.
+fn expected<'a>(parts: &[Part<'a>]) -> Counts<'a> {
+    let mut all = Counts::default();
     let parts = if has_conflict(parts) { parts } else { &[] };
     for part in parts {
         match part {
-            Part::Clean(lines) => clean.add(lines.iter().map(|line| key(line))),
+            Part::Clean(lines) => all.add(lines.iter().map(|line| key(line))),
             Part::Conflict(hunk) => {
-                in_hunks.add(hunk.main.iter().map(|line| key(line)));
-                new.add(more_in(&hunk.main, &hunk.base).into_iter().map(key));
+                all.add(more_in(&hunk.main, &hunk.base).into_iter().map(key));
             }
         }
     }
-    let ours = Counts::of_lines(ours);
-    let of_main = Counts::of_lines(main);
-    let lines = of_main.iter().flat_map(|(line, count)| {
-        // What only we have added isn't main's.
-        let clean = clean
-            .get(line)
-            .min(count.saturating_sub(in_hunks.get(line)));
-        let needed = ours.get(line).min(count).max(clean + new.get(line));
-        std::iter::repeat_n(line, needed)
-    });
-    Counts::of(lines)
+    all
 }
 
 /// Lines of main that the solution doesn't have as often as it needs them, and new
@@ -194,7 +181,7 @@ fn look_at_lines<'a>(path: &'a Path, texts: &Texts<'a>, report: &mut Report<'a>)
         main,
         ours,
         now,
-        needed,
+        expected,
     } = texts;
     let to_main = between(main, now, report.until)?;
     let to_ours = between(ours, now, report.until)?;
@@ -212,7 +199,9 @@ fn look_at_lines<'a>(path: &'a Path, texts: &Texts<'a>, report: &mut Report<'a>)
         }
         let key = key(text);
         seen.add([key]);
-        let is_needed = seen.get(key) + replaced.get(key) <= needed.get(key);
+        let needed = in_ours.get(key).max(expected.get(key));
+        let needed = needed.min(in_main.get(key));
+        let is_needed = seen.get(key) + replaced.get(key) <= needed;
         if is_needed && !is_quiet(text) && left.take(key) == 0 && told.take(key) == 0 {
             let lacks = Lacks {
                 added: vec![*text],

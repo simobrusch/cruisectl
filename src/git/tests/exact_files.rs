@@ -23,6 +23,23 @@ async fn a_deleted_file_that_comes_back_asks() {
     let gone: Step<'_> = &|to| remove(to, picture);
     let back: Step<'_> = &|to| write(to, copy, "\0picture");
     assert_eq!(asked([base, nothing, gone, back]).await, [copy]);
+    let changed: Step<'_> = &|to| write(to, picture, "\0another picture");
+    assert_eq!(asked([base, nothing, gone, changed]).await, [picture]);
+}
+
+/// Main still has the same file under another name.
+#[tokio::test]
+async fn a_copy_of_what_main_has_does_not_ask() {
+    let nothing: Step<'_> = &|_| {};
+    for text in ["debug: true\nport: 1\n", "\0picture"] {
+        let base = |to: &Path| {
+            write(to, "a", text);
+            write(to, "b", text);
+        };
+        let gone: Step<'_> = &|to| remove(to, "a");
+        let copy = |to: &Path| write(to, "c", text);
+        assert_eq!(asked([&base, nothing, gone, &copy]).await, NOBODY);
+    }
 }
 
 const GUARD: &str = "fn guard() {\n    require_admin(request, realm);\n}\n";
@@ -156,6 +173,17 @@ async fn a_new_version_of_what_only_main_changed_asks() {
     assert_eq!(changed, ["p"]);
 }
 
+/// Git gives a file another name if a folder is in its place.
+fn without_made_up_names(folder: &Path) {
+    for entry in fs::read_dir(folder).expect("list") {
+        let name = entry.expect("entry").file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("place~") {
+            remove(folder, &name);
+        }
+    }
+}
+
 /// Main has a file where our folder is, so Git puts it under another name.
 #[tokio::test]
 async fn a_file_in_the_place_of_our_folder_that_is_dropped_asks() {
@@ -164,16 +192,28 @@ async fn a_file_in_the_place_of_our_folder_that_is_dropped_asks() {
         write(to, "place", "rule of main\n");
     });
     let case = case.await;
-    for entry in fs::read_dir(case.story.folder.path()).expect("list") {
-        let name = entry.expect("entry").file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with("place~") {
-            remove(case.story.folder.path(), &name);
-        }
-    }
+    without_made_up_names(case.story.folder.path());
     let files = files_of(&case.missing().await);
     assert_eq!(files.len(), 1);
     assert!(files[0].to_string_lossy().starts_with("place"));
+}
+
+#[tokio::test]
+async fn a_folder_of_main_in_the_place_of_our_file_is_compared_too() {
+    let base: Step<'_> = &|to| write(to, "place", PAY);
+    let ours: Step<'_> = &|to| write(to, "place", PAY.replace("a = 1", "a = 9"));
+    let main: Step<'_> = &|to| {
+        remove(to, "place");
+        write(to, "place/main.rs", "rule of main\n");
+    };
+    let dropped: Step<'_> = &|to| {
+        without_made_up_names(to);
+        write(to, "place/main.rs", "rule of nobody\n");
+    };
+    let files = asked([base, ours, main, dropped]).await;
+    assert_eq!(files, ["place/main.rs"]);
+    let solved = asked([base, ours, main, &without_made_up_names]).await;
+    assert_eq!(solved, NOBODY);
 }
 
 /// We have deleted the file, and main has made it empty.

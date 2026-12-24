@@ -60,6 +60,24 @@ async fn any_other_change_of_a_file_without_a_conflict_asks() {
     assert_eq!(asked([base, nothing, nothing, new]).await, NOBODY);
 }
 
+#[tokio::test]
+async fn rights_that_were_changed_besides_a_loss_are_told_too() {
+    let main = PAY.replace("d = 4", "d = 40");
+    let case = Case::texts([PAY, PAY, &main]).await;
+    case.story.write("f", PAY);
+    mode(case.story.folder.path(), "f", 0o755);
+    let missing = case.missing().await;
+    let kinds = missing.iter().map(|change| &change.what);
+    let kinds: Vec<_> = kinds.collect();
+    assert!(
+        matches!(
+            kinds[..],
+            [Missing::Lines { .. }, Missing::Besides { places, .. }] if places.is_empty()
+        ),
+        "{kinds:?}"
+    );
+}
+
 /// It is no loss by itself, so the question doesn't say so.
 #[tokio::test]
 async fn what_was_changed_besides_is_told_apart_from_a_loss() {

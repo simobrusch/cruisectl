@@ -132,14 +132,14 @@ impl Solution {
         }
         let changes = self.by_main.iter().chain(&self.since_base);
         for change in changes.filter(|change| !change.is_there()) {
-            let id = change.old_id.as_str();
-            let text = self.content(id);
-            if text != Some(b"") && gone.ids.insert(id) {
-                gone.note_file(text.unwrap_or_default());
-            }
+            gone.ids.insert(&change.old_id);
         }
         for id in self.all_main.ids() {
             gone.ids.remove(id);
+        }
+        gone.ids.retain(|id| self.content(id) != Some(b""));
+        for id in gone.ids.clone() {
+            gone.note_file(self.content(id).unwrap_or_default());
         }
         Some(gone)
     }

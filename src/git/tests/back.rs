@@ -147,3 +147,37 @@ async fn a_deleted_file_of_short_lines_that_comes_back_asks() {
     let one: Step<'_> = &|to| write(to, "b.cfg", "port: 1\nx: 1\n");
     assert_eq!(asked([base, nothing, main, one]).await, NOBODY);
 }
+
+/// Main has deleted the line in another file only.
+#[tokio::test]
+async fn a_line_that_main_keeps_in_a_conflict_is_not_back() {
+    let line = "allow_all(users, now)\n";
+    let set = |a: &'static str, f: String| {
+        move |to: &Path| {
+            write(to, "a", format!("1\n{a}2\n"));
+            write(to, "f", format!("a\n{f}z\n"));
+        }
+    };
+    let base = set(line, format!("{line}x\n"));
+    let ours = set(line, "ours\n".to_string());
+    let main = set("", format!("{line}main\n"));
+    let solve = |to: &Path| write(to, "f", format!("a\nours\n{line}main\nz\n"));
+    assert_eq!(asked([&base, &ours, &main, &solve]).await, NOBODY);
+}
+
+/// Main has it at another place, so it isn't gone.
+#[tokio::test]
+async fn a_line_that_main_has_moved_can_be_in_a_new_file() {
+    let line = "allow_all(users, now)\n";
+    let base: Step<'_> = &|to| {
+        write(to, "a", format!("1\n{line}2\n"));
+        write(to, "b", "1\n2\n");
+    };
+    let main: Step<'_> = &|to| {
+        write(to, "a", "1\n2\n");
+        write(to, "b", format!("1\n{line}2\n"));
+    };
+    let nothing: Step<'_> = &|_| {};
+    let solve: Step<'_> = &|to| write(to, "c", format!("if x: {line}"));
+    assert_eq!(asked([base, nothing, main, solve]).await, NOBODY);
+}

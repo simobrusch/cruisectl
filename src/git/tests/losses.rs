@@ -348,6 +348,40 @@ async fn a_line_of_two_files_has_to_be_in_both() {
     assert_eq!(told(&missing[0]).0, ["limit(10);"]);
 }
 
+/// Or somebody could think that no file has lost it.
+#[tokio::test]
+async fn a_line_that_is_there_once_is_named_for_one_file_only() {
+    let main = with_end("limit(10);\n");
+    let others = [("b.rs", main.as_str())];
+    let merge = Merge::new(&with_end("ours();\n"), &main, &others, &[]).await;
+    merge.story.write("a.rs", with_end("ours();\n"));
+    merge.story.write("b.rs", START);
+    merge.story.write("notes.rs", "limit(10);\n");
+
+    let missing = merge.lacks(&["a.rs", "b.rs"]).await;
+
+    assert_eq!(moved_to(&missing[0]), [("notes.rs", 1)]);
+    assert!(missing[1].moved_to.is_empty(), "{missing:?}");
+}
+
+#[tokio::test]
+async fn a_line_that_was_there_before_is_no_new_place() {
+    let line = "limit(10);\n";
+    let story = Story::with_files(&[("a.rs", START), ("c.rs", line)]).await;
+    story.write("a.rs", with_end("ours();\n"));
+    let ours = story.commit(&story.start).await;
+    let main = with_end(line);
+    let main = story.main_moves(&[("a.rs", main.as_str())], &[]).await;
+    conflict(story.merge(&ours, &main).await);
+    let merge = Merge { story, ours, main };
+    merge.story.write("a.rs", with_end("ours();\n"));
+    merge.story.write("c.rs", format!("{line}more();\n"));
+
+    let missing = merge.lacks(&["a.rs", "c.rs"]).await;
+
+    assert!(missing[0].moved_to.is_empty(), "{missing:?}");
+}
+
 #[tokio::test]
 async fn a_function_that_was_moved_on_is_named_with_its_new_place() {
     let merge = both_at_the_end().await;

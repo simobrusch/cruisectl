@@ -52,14 +52,16 @@ async fn space_at_the_end_that_main_has_added_is_not_lost_in_a_conflict() {
 #[tokio::test]
 async fn ends_of_lines_are_a_question_of_their_own() {
     let main = returns(&PAY.replace("c = 3", "c = 30"));
-    let ours = PAY.replace("a = 1", "a = 9");
-    let case = Case::texts([PAY, &ours, &main]).await;
-    case.story.write("f", &ours);
-    let missing = case.missing().await;
-    let has = |is: fn(&Missing) -> bool| missing.iter().any(|change| is(&change.what));
-    assert!(has(|what| *what == Missing::LineEnds), "{missing:?}");
-    assert!(
-        has(|what| matches!(what, Missing::Lines { .. })),
-        "{missing:?}"
-    );
+    // With a conflict, and without one.
+    for ours in [PAY.replace("a = 1", "a = 9"), PAY.to_string()] {
+        let case = Case::texts([PAY, &ours, &main]).await;
+        case.story.write("f", &ours);
+        let missing = case.missing().await;
+        let has = |is: fn(&Missing) -> bool| missing.iter().any(|change| is(&change.what));
+        assert!(has(|what| *what == Missing::LineEnds), "{missing:?}");
+        assert!(
+            has(|what| matches!(what, Missing::Lines { .. })),
+            "{missing:?}"
+        );
+    }
 }
