@@ -29,6 +29,10 @@ impl App {
                 let question = Question::post(&question, PostYes::Send(agree));
                 self.dialogs.push_front(question.into());
             }
+            PostAnswer::WouldLose { question, yes } => {
+                let question = Question::post(&question, PostYes::Drop(yes)).after_no(KEPT);
+                self.dialogs.push_front(question.into());
+            }
             PostAnswer::Ask { .. } => self.messages.inform(KEPT),
             PostAnswer::NotSent { id, why } => self.on_unsent(ask, id, &why, is_awaited),
             PostAnswer::Done(text) => {
@@ -108,10 +112,13 @@ impl App {
         }
     }
 
-    /// The next tick asks for the story with the new comment.
+    /// The next tick asks for the story with the new comment, in whatever pane.
     fn read_after_post(&mut self, key: &StoryKey) {
-        let reading = self.detail.as_mut().and_then(|detail| detail.reading_mut());
-        if let Some(reading) = reading.filter(|reading| reading.key() == key) {
+        let others = self.panes.stories.values_mut();
+        let others = others.map(|shelved| &mut shelved.detail);
+        let stories = self.detail.iter_mut().chain(others);
+        let readings = stories.filter_map(|detail| detail.reading_mut());
+        for reading in readings.filter(|reading| reading.key() == key) {
             reading.want_all();
         }
     }

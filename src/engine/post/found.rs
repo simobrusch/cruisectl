@@ -5,7 +5,7 @@ use uuid::Uuid;
 use super::desk::PostEntry;
 use super::{Account, Engine};
 use crate::domain::FoundText;
-use crate::engine::create::on_disk;
+use crate::engine::create::{Left, on_disk};
 use crate::engine::trouble::Source;
 use crate::story_draft::{EditedPost, LeftText, LeftTexts, PostDraft, PostState};
 
@@ -110,12 +110,16 @@ impl Engine {
         })
     }
 
-    /// The user doesn't want this any more.
-    pub(super) async fn drop_post_texts(&self, id: Uuid) {
-        let left = self.left_posts().await;
-        let mine = left.texts.iter().filter(|x| x.about.draft == id);
-        let files: Vec<Uuid> = mine.map(|x| x.file).collect();
-        self.remove_post_texts(&files).await;
+    /// All that closed windows left for this draft.
+    pub(super) async fn left_for_post(&self, draft: &PostDraft) -> Left<EditedPost> {
+        let left = self.left_posts().await.texts.into_iter();
+        // Such a draft was made from the text, and has its ID.
+        let mine = left.filter(|x| x.about.draft == draft.id || x.file == draft.id);
+        let has_it = |x: &LeftText<EditedPost>| {
+            x.file == draft.id || x.text.trim() == draft.input.text.trim()
+        };
+        let (taken, waiting): (Vec<_>, Vec<_>) = mine.partition(has_it);
+        Left::new(waiting, taken.iter().map(|x| x.file).collect())
     }
 
     /// These are part of a draft on disk now.

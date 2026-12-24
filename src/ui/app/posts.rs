@@ -30,7 +30,7 @@ use crate::ui::screens::new_story::draw_frame;
 use crate::ui::screens::post::{PostSheet, PostWish, title};
 use crate::ui::text::clean;
 use crate::ui::theme::Theme;
-use crate::ui::unsaved::is_unsaved;
+use crate::ui::unsaved::{is_unsaved, off_the_board};
 
 const LOADING: &str = "Asking Jira...";
 const KEPT: &str = "Kept as a draft. It's in the story, and in :unsent.";
@@ -80,11 +80,13 @@ enum What {
 }
 
 /// What the user said yes to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum PostYes {
     /// Send it. This is the number of the question.
     Send(Uuid),
     ThrowAway,
+    /// Throw it away, with all that the question named.
+    Drop(Box<PostRequest>),
     /// What the user's editor left.
     UseText,
 }
@@ -155,7 +157,8 @@ impl App {
         }
         let page = self.pages.get(self.open)?;
         match page.screen.current(self.snapshot.as_ref()?)? {
-            ItemRef::Story(key) if !is_unsaved(&key) => Some(key),
+            ItemRef::Story(key) if is_unsaved(&key) => off_the_board(&key),
+            ItemRef::Story(key) => Some(key),
             _ => None,
         }
     }
@@ -367,14 +370,24 @@ impl App {
         let known = sheet.map(|sheet| (sheet.id, sheet.page().may_be_there));
         self.close_posting();
         let is_connected = self.engine == Engine::Connected;
-        let Some((id, is_warned)) = known.filter(|_| is_connected) else {
+        let Some((id, confirmed)) = known.filter(|_| is_connected) else {
             return Vec::new();
         };
         let request = PostRequest::Drop {
             id,
             seen,
-            is_warned,
+            confirmed,
+            texts: Vec::new(),
         };
+        vec![self.ask_post(account, request, What::Drop)]
+    }
+
+    fn drop_known_post(&mut self, request: PostRequest) -> Vec<Effect> {
+        if self.engine != Engine::Connected {
+            self.note = Some(Note::NoEngine);
+            return Vec::new();
+        }
+        let account = self.account();
         vec![self.ask_post(account, request, What::Drop)]
     }
 
@@ -383,6 +396,7 @@ impl App {
         match yes {
             PostYes::Send(number) => self.send_post(Some(number)),
             PostYes::ThrowAway => self.throw_post_away(),
+            PostYes::Drop(request) => self.drop_known_post(*request),
             PostYes::UseText => {
                 self.use_left_text();
                 Vec::new()

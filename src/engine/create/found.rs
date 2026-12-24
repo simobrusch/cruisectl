@@ -12,17 +12,21 @@ use super::desk::{Entry, input, on_disk, with_input};
 use super::{Account, Engine, Source, State};
 use crate::domain::{FoundText, KnownText, StoryInput, named, start_of};
 use crate::engine::text::one_line;
-use crate::story_draft::{Draft, DraftStage, LeftText, LeftTexts, Template};
+use crate::story_draft::{Draft, DraftStage, EditedText, LeftText, LeftTexts, Template};
 
 /// What closed windows left for one draft or edit.
-pub(in crate::engine) struct Left {
+pub(in crate::engine) struct Left<A = EditedText> {
     /// The draft doesn't have these. The oldest one first.
-    waiting: Vec<LeftText>,
+    waiting: Vec<LeftText<A>>,
     /// The files of those that it has.
     taken: Vec<Uuid>,
 }
 
-impl Left {
+impl<A> Left<A> {
+    pub fn new(waiting: Vec<LeftText<A>>, taken: Vec<Uuid>) -> Self {
+        Self { waiting, taken }
+    }
+
     pub fn is_nothing(&self) -> bool {
         self.waiting.is_empty()
     }
@@ -34,7 +38,7 @@ impl Left {
 
     /// Those that would be lost.
     pub fn lost(&self) -> Vec<KnownText> {
-        let known = |text: &LeftText| {
+        let known = |text: &LeftText<A>| {
             let mut version = DefaultHasher::new();
             text.text.hash(&mut version);
             KnownText {
@@ -50,16 +54,15 @@ impl Left {
         waiting.chain(self.taken.iter().copied()).collect()
     }
 
-    /// Names each text that would be lost. `name` is for the ID of a field, which
-    /// is `None` for the description.
-    pub fn told(&self, name: impl Fn(Option<&str>) -> String) -> Option<String> {
+    /// Names each text that would be lost.
+    pub fn told(&self, name: impl Fn(&A) -> String) -> Option<String> {
         let start = match self.waiting.len() {
             0 => return None,
             1 => "This text was still in your editor and goes with it:",
             _ => "These texts were still in your editor and go with it:",
         };
         let texts = self.waiting.iter().map(|text| {
-            let name = name(text.about.field.as_deref());
+            let name = name(&text.about);
             format!("{name}:\n{}", start_of(&text.text))
         });
         let lines: Vec<String> = [start.into()].into_iter().chain(texts).collect();
@@ -212,8 +215,8 @@ impl Engine {
 
 /// What to ask before this draft goes. `None` if the user can't miss anything.
 pub(super) fn loss(draft: &Draft, left: &Left) -> Option<String> {
-    let texts = left.told(|field| {
-        let field = field.map_or("Description", |id| {
+    let texts = left.told(|about| {
+        let field = about.field.as_deref().map_or("Description", |id| {
             draft.names.get(id).map_or(id, String::as_str)
         });
         match one_line(draft.title.trim()).as_str() {

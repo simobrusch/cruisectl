@@ -100,13 +100,20 @@ async fn an_edit_that_a_new_engine_never_heard_of_is_compared_with_jira() {
     let kept = w.keep(&mut window).await;
     assert_eq!(id(&kept), window.page.id);
 
-    let (question, _) = w.question(&mut window).await;
+    let (first, agree) = w.question(&mut window).await;
 
     assert!(
-        question.contains("In Jira now:\nNo, only in new ones."),
-        "{question}"
+        first.contains("In Jira now:\n│ No, only in new ones."),
+        "{first}"
     );
     assert_eq!(w.count("post"), 0);
+
+    // The yes is enough, but the demo changes the comment right then.
+    let (question, agree) = question(w.send(&mut window, Some(agree)).await);
+    assert!(question.contains("│ Sorry, I meant"), "{question}");
+    assert_eq!(w.count("post"), 1);
+    let changed = w.send(&mut window, Some(agree)).await;
+    assert_eq!(changed, done("Your comment on PAY-139 is changed."));
 }
 
 #[tokio::test(start_paused = true)]

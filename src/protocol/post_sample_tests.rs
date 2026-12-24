@@ -4,8 +4,8 @@ use uuid::Uuid;
 
 use crate::domain::samples::{account, alex, at, audience, key};
 use crate::domain::{
-    FoundText, PostAnswer, PostForm, PostInput, PostKind, PostPage, PostRequest, PostStage,
-    TypedPost, Typing, UnsentPost, WorkDay,
+    FoundText, KnownText, PostAnswer, PostForm, PostInput, PostKind, PostPage, PostRequest,
+    PostStage, TypedPost, Typing, UnsentPost, WorkDay,
 };
 use crate::protocol::{ToEngine, ToUi};
 
@@ -25,6 +25,7 @@ const _: fn(PostRequest, PostAnswer, PostStage, PostKind) = |request, answer, st
         | PostAnswer::Kept { .. }
         | PostAnswer::Ask { .. }
         | PostAnswer::NotSent { .. }
+        | PostAnswer::WouldLose { .. }
         | PostAnswer::Done(_)
         | PostAnswer::Careful(_)
         | PostAnswer::Failed(_) => {}
@@ -108,7 +109,11 @@ pub fn to_engine() -> Vec<ToEngine> {
         PostRequest::Drop {
             id: ID,
             seen: vec![Uuid::from_u128(2)],
-            is_warned: true,
+            confirmed: true,
+            texts: vec![KnownText {
+                file: Uuid::from_u128(4),
+                version: 7,
+            }],
         },
     ];
     let all = starts.into_iter().chain(others);
@@ -159,6 +164,10 @@ pub fn to_ui() -> Vec<ToUi> {
         PostAnswer::NotSent {
             id: ID,
             why: "No.".into(),
+        },
+        PostAnswer::WouldLose {
+            question: "Throw it away?".into(),
+            yes: Box::new(PostRequest::Open { id: ID }),
         },
         PostAnswer::Done("Sent.".into()),
         PostAnswer::Careful("Look at it.".into()),

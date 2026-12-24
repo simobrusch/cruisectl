@@ -57,17 +57,25 @@ impl Engine {
             return Err(STILL_UNCLEAR.into());
         }
         let (form, base) = self.form_of_post(account, &draft).await?;
-        if let Some(base) = base {
+        let asked = self.lock().take_asked(account, id, agreed);
+        let agreed_to = asked.as_ref().and_then(|asked| asked.why.changed.as_ref());
+        if let Some(base) = base.filter(|base| agreed_to != Some(base)) {
             return self.ask_to_replace(account, id, &form, base);
         }
-        let asked = self.lock().take_asked(account, id, agreed);
         let draft = self.lock().posts.draft(id, account).ok_or(GONE)?;
-        let ready = ready(&draft, &form)?;
-        if asked {
-            Ok(self.send_ready(account, &draft, &form, ready).await)
-        } else {
-            Ok(self.ask_about(account, &draft, &form, &ready, Why::default()))
+        if let Some(asked) = asked {
+            let replaces = asked.why.changed.clone();
+            let agreed = PostDraft {
+                opened: replaces.or_else(|| draft.opened.clone()),
+                ..draft.clone()
+            };
+            let ready = ready(&agreed, &form)?;
+            if question(&agreed, &form, &ready, &asked.why) == asked.question {
+                return Ok(self.send_ready(account, &agreed, &form, ready).await);
+            }
         }
+        let ready = ready(&draft, &form)?;
+        Ok(self.ask_about(account, &draft, &form, &ready, Why::default()))
     }
 
     fn post_objection(&self, account: &Account) -> Option<&'static str> {
@@ -131,7 +139,7 @@ impl Engine {
     ) -> PostAnswer {
         let id = draft.id;
         let question = question(draft, form, ready, &why);
-        let asked = Asked::about(draft, why.changed);
+        let asked = Asked::about(draft, &question, why);
         let agree = asked.number;
         if let Some(entry) = self.lock().posts.find_mut(id, account) {
             entry.asked = Some(asked);
@@ -327,24 +335,15 @@ fn posted_answer(done: &str, draft: &PostDraft, posted: &Posted) -> PostAnswer {
 }
 
 impl crate::engine::state::State {
-    /// Whether the user said yes to the last question about this text. What it
-    /// was about is taken over.
-    fn take_asked(&mut self, account: &Account, id: Uuid, agreed: Option<Uuid>) -> bool {
-        let Some(entry) = self.posts.find_mut(id, account) else {
-            return false;
-        };
+    /// The last question about this text, if the user said yes to it.
+    fn take_asked(&mut self, account: &Account, id: Uuid, agreed: Option<Uuid>) -> Option<Asked> {
+        let entry = self.posts.find_mut(id, account)?;
         let asked = entry.asked.take();
         let is_it = |asked: &Asked| {
             Some(asked.number) == agreed
                 && asked.input == entry.draft.input
                 && (asked.audience == entry.draft.audience)
         };
-        let Some(asked) = asked.filter(is_it) else {
-            return false;
-        };
-        if asked.replaces.is_some() {
-            entry.draft.opened = asked.replaces;
-        }
-        true
+        asked.filter(is_it)
     }
 }

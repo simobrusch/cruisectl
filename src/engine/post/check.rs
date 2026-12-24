@@ -6,8 +6,10 @@ use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
 use super::desk::{Asked, DAY_AND_TIME};
-use crate::clean::clean;
-use crate::domain::{PostForm, PostInput, PostKind, StoryKey, readers, work_minutes, work_time};
+use crate::clean::{clean, clean_lines};
+use crate::domain::{
+    PostForm, PostInput, PostKind, StoryKey, quoted, readers, work_minutes, work_time,
+};
 use crate::engine::text::Label;
 use crate::jira::{PostText, post_text};
 use crate::ports::{CommentEdit, NewComment, NewPost, OpenedComment, WorkEntry};
@@ -136,8 +138,8 @@ fn label(key: &StoryKey, kind: &PostKind, post: &NewPost) -> Label {
 }
 
 /// Why the user is asked, besides that nothing here can be undone.
-#[derive(Default)]
-pub(super) struct Why {
+#[derive(Clone, Default)]
+pub struct Why {
     /// The comment changed in Jira to this.
     pub changed: Option<OpenedComment>,
     /// Others will see it than the last question said.
@@ -157,7 +159,10 @@ pub(super) fn question(draft: &PostDraft, form: &PostForm, ready: &Ready, why: &
         NewPost::Comment(NewComment {
             answers: Some(_), ..
         }) => match &form.answered {
-            Some(other) => format!("Send this answer to {} on {key}?", other.author.name),
+            Some(other) => {
+                let name = clean(&other.author.name);
+                format!("Send this answer to {name} on {key}?")
+            }
             None => format!("Send this answer on {key}?"),
         },
         NewPost::Comment(_) => format!("Send this comment to {key}?"),
@@ -181,14 +186,14 @@ pub(super) fn question(draft: &PostDraft, form: &PostForm, ready: &Ready, why: &
     }
     lines.push(format!(
         "Who sees it: {}.",
-        readers(draft.audience.as_ref())
+        clean(&readers(draft.audience.as_ref()))
     ));
     if let Some(text) = &ready.text {
         if !text.mentions.is_empty() {
-            lines.push(format!("Gets a message: {}.", text.mentions.join(", ")));
+            lines.push(format!("Gets a message: {}.", names(&text.mentions)));
         }
         if !text.gone.is_empty() {
-            lines.push(format!("You took this out: {}.", text.gone.join(", ")));
+            lines.push(format!("You took this out: {}.", names(&text.gone)));
         }
     }
     lines.push(if draft.kind == PostKind::Time {
@@ -199,12 +204,15 @@ pub(super) fn question(draft: &PostDraft, form: &PostForm, ready: &Ready, why: &
     lines.join("\n")
 }
 
+/// Others chose them, so each stays in its line.
+fn names(names: &[String]) -> String {
+    let names: Vec<_> = names.iter().map(|name| clean(name)).collect();
+    names.join(", ")
+}
+
 /// Whole, since nobody knows where they differ. The question can be scrolled.
 fn both(theirs: &str, ours: &str) -> String {
-    let whole = |text: &str| {
-        let lines: Vec<_> = text.trim().lines().map(clean).collect();
-        lines.join("\n")
-    };
+    let whole = |text: &str| quoted(&clean_lines(text.trim()));
     format!(
         "This comment changed in Jira since you opened it.\nIn Jira now:\n{}\nYours:\n{}\nYours \
          would take its place.",
@@ -214,12 +222,13 @@ fn both(theirs: &str, ours: &str) -> String {
 }
 
 impl Asked {
-    pub fn about(draft: &PostDraft, replaces: Option<OpenedComment>) -> Self {
+    pub fn about(draft: &PostDraft, question: &str, why: Why) -> Self {
         Self {
             number: Uuid::new_v4(),
             input: draft.input.clone(),
             audience: draft.audience.clone(),
-            replaces,
+            question: question.into(),
+            why,
         }
     }
 }

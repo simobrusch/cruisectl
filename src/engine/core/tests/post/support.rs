@@ -83,7 +83,8 @@ impl Window {
         PostRequest::Drop {
             id: self.page.id,
             seen: self.seen.clone(),
-            is_warned: self.page.may_be_there,
+            confirmed: self.page.may_be_there,
+            texts: Vec::new(),
         }
     }
 }
@@ -193,6 +194,14 @@ pub fn question(answer: PostAnswer) -> (String, Uuid) {
             question, agree, ..
         } => (question, agree),
         other => panic!("a question, not {other:?}"),
+    }
+}
+
+/// What would be lost, and the request that a yes sends.
+pub fn loss(answer: PostAnswer) -> (String, PostRequest) {
+    match answer {
+        PostAnswer::WouldLose { question, yes } => (question, *yes),
+        other => panic!("a warning, not {other:?}"),
     }
 }
 

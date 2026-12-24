@@ -2,12 +2,13 @@
 
 use cruisectl::domain::*;
 use cruisectl::paths::{Folders, Paths, Profile};
-use cruisectl::protocol::ToEngine;
+use cruisectl::protocol::{ToEngine, ToUi};
 use cruisectl::story_draft::{EditedPost, EditorFiles};
 use cruisectl::ui::app::Effect;
 use cruisectl::ui::editor::Edited;
 
 use super::posts_support::*;
+use super::split_support::{LARGE, Split, with_shells};
 use super::support::*;
 
 const EVIL: &str = "\u{1b}[31mred\u{202e}";
@@ -107,10 +108,10 @@ fn throwing_away_what_jira_may_have_says_so() {
     ui.ctrl('x');
     assert!(ui.shows("Jira may have this already"), "{}", ui.text());
     let (_, request) = asked(&ui.keys("y"));
-    let PostRequest::Drop { is_warned, .. } = request else {
+    let PostRequest::Drop { confirmed, .. } = request else {
         panic!("{request:?}")
     };
-    assert!(is_warned);
+    assert!(confirmed);
 }
 
 #[test]
@@ -191,4 +192,103 @@ fn a_narrow_window_still_shows_how_to_comment() {
     for hint in ["Esc Back", "o Browser", "c Comment", "? All keys"] {
         assert!(header.contains(hint), "{hint} in {header}");
     }
+}
+
+#[test]
+fn a_loss_is_named_before_a_text_goes() {
+    let mut ui = form();
+    ui.keys("It works.");
+    ui.ctrl('x');
+    let (ask, _) = asked(&ui.keys("y"));
+    let request = PostRequest::Drop {
+        id: ID,
+        seen: vec![VERSION],
+        confirmed: true,
+        texts: vec![KnownText {
+            file: AGREE,
+            version: 7,
+        }],
+    };
+    let lossy = || PostAnswer::WouldLose {
+        question: "This text goes with it:\n│ In the editor\nThrow it away?".into(),
+        yes: Box::new(request.clone()),
+    };
+    answer(&mut ui, ask, lossy());
+    assert!(ui.shows("│ In the editor"), "{}", ui.text());
+    let (ask, sent) = asked(&ui.keys("y"));
+    assert_eq!(sent, request);
+
+    answer(&mut ui, ask, lossy());
+    assert_eq!(ui.keys("n"), []);
+    assert!(ui.bottom().contains("Kept as a draft"), "{}", ui.bottom());
+}
+
+/// It isn't on the board any more, but Jira still has it.
+#[test]
+fn a_story_that_only_has_a_change_can_be_commented() {
+    let mut data = snapshot();
+    data.edits = vec![UnsavedEdit {
+        story: IssueId("99".into()),
+        key: StoryKey("OPS-5".into()),
+        title: "Moved away".into(),
+        stage: EditStage::Writing,
+    }];
+    let mut ui = Ui::showing(data);
+    ui.size = (160, 45);
+    ui.command(":backlog");
+    ui.keys("/OPS-5");
+    ui.key(ENTER);
+    let (_, request) = asked(&ui.keys("c"));
+    let PostRequest::Start { key, .. } = request else {
+        panic!("{request:?}")
+    };
+    assert_eq!(key.0, "OPS-5");
+}
+
+#[test]
+fn a_story_in_another_pane_is_read_again_too() {
+    let mut split = Split::new(LARGE);
+    split.open("alpha");
+    split.window("v");
+    split.keys("/PAY-151");
+    split.key(ENTER);
+    split.keys("gs");
+    split.tick();
+    let (ask, key) = read(&mut split).pop().expect("the story");
+    let answer_of = |ask| ToUi::Details {
+        ask,
+        key: key.clone(),
+        answer: Ok(Box::new(StoryDetails {
+            key: key.clone(),
+            ..talk()
+        })),
+    };
+    split.ui.app.on_message(answer_of(ask));
+    split.window("l");
+    let mut data = with_shells(6);
+    data.posts = unsent(PostStage::Missing).posts;
+    data.posts[0].key = key.clone();
+    receive(&mut split.ui, data);
+    split.ui.command(":unsent");
+    let (ask, _) = asked(&split.ui.keys("1"));
+    let mut page = page(PostKind::Comment);
+    page.key = key.clone();
+    page.input.text = "Done".into();
+    answer(&mut split.ui, ask, PostAnswer::Page(Box::new(page)));
+    let (ask, _) = asked(&split.ui.ctrl('s'));
+    assert_eq!(read(&mut split), []);
+    answer(&mut split.ui, ask, PostAnswer::Done("Sent.".into()));
+    split.tick();
+    let again: Vec<_> = read(&mut split).into_iter().map(|(_, key)| key).collect();
+    assert_eq!(again, [key]);
+}
+
+/// Which stories the app asked for since the last look.
+fn read(split: &mut Split) -> Vec<(u64, StoryKey)> {
+    let told = split.told().into_iter();
+    told.filter_map(|message| match message {
+        ToEngine::Details { ask, key, .. } => Some((ask, key)),
+        _ => None,
+    })
+    .collect()
 }

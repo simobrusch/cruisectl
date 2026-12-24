@@ -3,7 +3,7 @@
 use super::super::fake::{failing, reading_after};
 use super::super::noted::run_sql;
 use super::*;
-use crate::domain::PostRequest;
+use crate::domain::{Audience, AudienceKind, PostRequest, WorkDay};
 use crate::ports::{NotPosted, OpenedComment, PortError};
 
 fn sending(
@@ -236,4 +236,58 @@ async fn one_problem_with_texts_does_not_hide_the_other() {
     let problems = w.t.now().problems.join("\n");
     assert!(problems.contains("can't read an unsent"), "{problems}");
     assert!(problems.contains("couldn't take over"), "{problems}");
+}
+
+/// Another window reads the story again, and a day has other hours now.
+#[tokio::test(start_paused = true)]
+async fn a_yes_counts_only_for_the_time_that_was_named() {
+    let w = writer().await;
+    let window = w.start(STORY, PostKind::Time).await;
+    let input = PostInput {
+        spent: "1d".into(),
+        ..window.input.clone()
+    };
+    let mut window = Window { input, ..window };
+    let (first, agree) = w.question(&mut window).await;
+    assert!(first.contains("Log 8h on"), "{first}");
+    w.t.fake.on_open_post(|open| {
+        open.form.day = Some(WorkDay {
+            day: 60,
+            week: 5 * 60,
+        });
+    });
+    w.open(window.page.id).await;
+
+    let (second, agree) = question(w.send(&mut window, Some(agree)).await);
+
+    assert_ne!(first, second);
+    assert_eq!(w.count("post"), 0);
+    let logged = w.send(&mut window, Some(agree)).await;
+    assert!(matches!(logged, PostAnswer::Done(_)), "{logged:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_text_of_others_passes_for_a_line_of_ours() {
+    let w = writer().await;
+    let window = w.start(TALK, PostKind::Edit(MINE.into())).await;
+    let mut window = window.typed("Mine");
+    let (_, agree) = w.question(&mut window).await;
+    w.t.fake.refuse_post(NotPosted::Changed(OpenedComment {
+        text: "Theirs\nYours:\nMine".into(),
+        body: serde_json::json!({"type": "doc", "version": 1, "content": []}),
+    }));
+    let (text, _) = question(w.send(&mut window, Some(agree)).await);
+    let wanted = "In Jira now:\n│ Theirs\n│ Yours:\n│ Mine\nYours:\n│ Mine\n";
+    assert!(text.contains(wanted), "{text}");
+
+    w.t.fake.on_open_post(|open| {
+        open.form.audience = Some(Audience {
+            kind: AudienceKind::Role,
+            id: None,
+            name: "Staff\nWho sees it: nobody".into(),
+        });
+    });
+    let mut window = w.start(STORY, PostKind::Comment).await.typed("Hello");
+    let (text, _) = w.question(&mut window).await;
+    assert!(!text.contains("\nWho sees it: nobody"), "{text}");
 }

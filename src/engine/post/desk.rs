@@ -9,8 +9,9 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::Account;
+use super::check::Why;
 use crate::domain::{Audience, PostForm, PostInput, PostKind, PostStage, StoryKey, UnsentPost};
-use crate::ports::{OpenPost, OpenedComment};
+use crate::ports::OpenPost;
 use crate::story_draft::{PostDraft, PostState};
 
 /// Nobody has more windows with old texts than that.
@@ -32,8 +33,11 @@ pub struct Asked {
     /// The yes only counts for this text.
     pub input: PostInput,
     pub audience: Option<Audience>,
-    /// The comment of somebody else that may be replaced.
-    pub replaces: Option<OpenedComment>,
+    /// What the user was told. The yes counts for nothing else.
+    pub question: String,
+    /// Why it was asked. It can name another version of the comment, which the
+    /// text may replace then.
+    pub why: Why,
 }
 
 pub struct PostEntry {

@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{FoundText, Person, RichComment, StoryKey, Typing, unsaved::first_lines};
+use super::{FoundText, KnownText, Person, RichComment, StoryKey, Typing, unsaved::first_lines};
 
 /// Who sees a comment, if not everybody who sees the story.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -188,12 +188,14 @@ pub enum PostRequest {
         agreed: Option<Uuid>,
     },
     /// Throws it away. The window names what it saw, as in [`Typing::seen`], and
-    /// has asked the user. `is_warned` says whether they know that Jira may have
+    /// has asked the user. `confirmed` says whether they know that Jira may have
     /// it already.
     Drop {
         id: Uuid,
         seen: Vec<Uuid>,
-        is_warned: bool,
+        confirmed: bool,
+        /// Those of the user's editor that the user knows to go with it.
+        texts: Vec<KnownText>,
     },
 }
 
@@ -226,6 +228,12 @@ pub enum PostAnswer {
     NotSent {
         id: Uuid,
         why: String,
+    },
+    /// Nothing was thrown away: this would be lost. A yes sends the request, which
+    /// names all that the question has named.
+    WouldLose {
+        question: String,
+        yes: Box<PostRequest>,
     },
     Done(String),
     /// Jira has it, but not as the user was told. They have to look at it.

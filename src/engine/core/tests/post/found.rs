@@ -73,8 +73,11 @@ async fn what_was_thrown_away_or_sent_does_not_come_back() {
     let mut window = w.start(STORY, PostKind::Comment).await.typed("One");
     w.keep(&mut window).await;
     drop(edit(&w, &window, "One and two"));
-    w.ask(window.drop_it()).await;
-    assert_eq!(left(&w), 0);
+    let (question, yes) = loss(w.ask(window.drop_it()).await);
+    assert!(question.contains("│ One and two"), "{question}");
+    assert_eq!((w.texts(), left(&w)), (vec!["One".into()], 1));
+    assert_eq!(w.ask(yes).await, done(""));
+    assert_eq!((w.texts(), left(&w)), (vec![], 0));
 
     let mut window = w.start(STORY, PostKind::Comment).await.typed("Done");
     let file = edit(&w, &window, "Done");
@@ -82,4 +85,25 @@ async fn what_was_thrown_away_or_sent_does_not_come_back() {
     drop(file);
     gather(&w).await;
     assert_eq!((w.texts(), left(&w)), (vec![], 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_yes_throws_away_only_the_texts_that_were_named() {
+    let w = writer().await;
+    let mut window = w.start(STORY, PostKind::Comment).await.typed("One");
+    w.keep(&mut window).await;
+    drop(edit(&w, &window, "One and two"));
+    let (_, yes) = loss(w.ask(window.drop_it()).await);
+    drop(edit(&w, &window, "Two and\nthree"));
+
+    let (question, yes) = loss(w.ask(yes).await);
+
+    let both = ["│ One and two", "│ Two and\n│ three"];
+    assert!(
+        both.iter().all(|text| question.contains(text)),
+        "{question}"
+    );
+    assert_eq!((w.texts(), left(&w)), (vec!["One".into()], 2));
+    assert_eq!(w.ask(yes).await, done(""));
+    assert_eq!(left(&w), 0);
 }

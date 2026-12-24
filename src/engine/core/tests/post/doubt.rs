@@ -60,9 +60,9 @@ async fn what_jira_may_have_is_only_thrown_away_after_a_warning() {
     let window = lost_one(&w).await;
     assert!(!window.page.may_be_there);
 
-    let reason = why(w.ask(window.drop_it()).await);
+    let (question, _) = loss(w.ask(window.drop_it()).await);
 
-    assert!(reason.starts_with("Jira may have this"), "{reason}");
+    assert!(question.starts_with("Jira may have this"), "{question}");
     assert_eq!(w.texts(), ["Done"]);
     let open = w.open(window.page.id).await;
     assert_eq!(w.ask(open.drop_it()).await, done(""));

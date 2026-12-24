@@ -4,7 +4,7 @@ expression: ui.text()
 ---
   DEMO                                                                                                                       6 need you   2 working   1 waiting
  My work  Board  Backlog  Pipelines  Agents  Log                                                                                                 synced 20s ago
- L Card right   / Filter   Enter Open   w New story   e Edit   : Type a command   ? All keys
+ L Card right   / Filter   Enter Open   w New story   e Edit   c Comment   T Log time   : Type a command   ? All keys
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  The stories of the backlog are in these columns too.
  To Do                                7  In Progress                          3  In Review                            3  Done                                 1

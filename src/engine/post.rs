@@ -19,7 +19,7 @@ use super::Engine;
 use super::create::{Account, on_disk};
 use super::text::SLOW_DISK;
 use super::trouble::Source;
-use crate::domain::{PostAnswer, PostForm, PostKind, PostPage, PostRequest, StoryKey};
+use crate::domain::{KnownText, PostAnswer, PostForm, PostKind, PostPage, PostRequest, StoryKey};
 use crate::ports::{OpenPost, PortError};
 use crate::story_draft::{PostDraft, PostState};
 
@@ -29,8 +29,7 @@ const IS_SENT: &str = "This is on its way to Jira. Try again in a moment.";
 const STILL_UNCLEAR: &str = "Jira's answer got lost, and it's too early to say whether Jira has \
                              this. cruisectl goes on looking, and your text stays here.";
 const MISSING: &str = "Jira doesn't show this, so it probably wasn't sent. You can send it again.";
-const MAY_BE_THERE: &str = "Jira may have this already, so it was not thrown away. Open it again \
-                            to decide.";
+const MAY_BE_THERE: &str = "Jira may have this already. Then it stays there.";
 const ANSWERED_GONE: &str = "The comment that you answer was deleted in Jira. Yours can still go \
                              out, for the same people.";
 const NO_READERS: &str = "The comment that you answer was deleted in Jira, and cruisectl doesn't \
@@ -38,6 +37,16 @@ const NO_READERS: &str = "The comment that you answer was deleted in Jira, and c
 const DELETED: &str = "This comment was deleted in Jira.";
 const CHANGED_ELSEWHERE: &str =
     "This was changed in another window meanwhile, so it was not thrown away.";
+
+/// Such as `Your comment on PAY-142`.
+fn title_of(draft: &PostDraft) -> String {
+    let what = match draft.kind {
+        PostKind::Comment | PostKind::Edit(_) => "comment",
+        PostKind::Reply(_) => "answer",
+        PostKind::Time => "logged time",
+    };
+    format!("Your {what} on {}", draft.key)
+}
 
 impl Engine {
     /// Reads what is left from before.
@@ -70,8 +79,12 @@ impl Engine {
             PostRequest::Drop {
                 id,
                 seen,
-                is_warned,
-            } => self.drop_post(&account, id, (&seen, is_warned)).await,
+                confirmed,
+                texts,
+            } => {
+                self.drop_post(&account, id, &seen, (confirmed, &texts))
+                    .await
+            }
         };
         result.unwrap_or_else(PostAnswer::Failed)
     }
@@ -206,25 +219,41 @@ impl Engine {
         })
     }
 
-    /// `seen` are the versions that the window knows. It has asked the user, and
-    /// has said that Jira may have it if `is_warned`.
+    /// `seen` are the versions that the window knows. The user knows of the `texts`
+    /// that go too, and that Jira may have it if `confirmed`.
     async fn drop_post(
         &self,
         account: &Account,
         id: Uuid,
-        (seen, is_warned): (&[Uuid], bool),
+        seen: &[Uuid],
+        (confirmed, texts): (bool, &[KnownText]),
     ) -> Result<PostAnswer, String> {
         let turn = self.lock().posts.turn(id, account).ok_or(GONE)?;
         let _turn = turn.lock_owned().await;
         let draft = self.lock().posts.draft(id, account).ok_or(GONE)?;
-        if !draft.tries.is_empty() && !is_warned {
-            return Err(MAY_BE_THERE.into());
-        }
         if !seen.contains(&draft.version) {
             return Err(CHANGED_ELSEWHERE.into());
         }
+        let left = self.left_for_post(&draft).await;
+        let is_unclear = !draft.tries.is_empty() && !confirmed;
+        if is_unclear || !left.is_known(texts) {
+            let name = title_of(&draft);
+            let doubt = is_unclear.then(|| MAY_BE_THERE.to_string());
+            let lines = doubt.into_iter().chain(left.told(|_| name.clone()));
+            let lines: Vec<String> = lines.collect();
+            let yes = PostRequest::Drop {
+                id,
+                seen: seen.into(),
+                confirmed: true,
+                texts: left.lost(),
+            };
+            return Ok(PostAnswer::WouldLose {
+                question: format!("{}\nThrow it away?", lines.join("\n")),
+                yes: Box::new(yes),
+            });
+        }
         self.remove_post(id).await?;
-        self.drop_post_texts(id).await;
+        self.remove_post_texts(&left.files()).await;
         Ok(PostAnswer::Done(String::new()))
     }
 
