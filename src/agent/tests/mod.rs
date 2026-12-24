@@ -2,6 +2,8 @@
 //! the program, so nothing here talks to a provider.
 
 mod home;
+mod limits;
+mod login;
 mod run;
 mod test_run;
 
@@ -19,6 +21,8 @@ use crate::git::{AgentGit, LeftBehind};
 use crate::pty::tests::fake::{Fake, has_sandbox, script, write};
 
 const WORK: WorkId = WorkId(Uuid::from_u128(1));
+/// Says whose login it is.
+const ACCOUNT: &str = r#"{"oauthAccount":{"accountUuid":"sam"}}"#;
 /// What Claude Code wrote in a run that worked.
 const GOOD: &str = include_str!("../claude/tests/lines/build.jsonl");
 
@@ -42,6 +46,10 @@ impl Stage {
             data,
         };
         write(&stage.login(), "the first login");
+        for file in ["login/.claude.json", "account.json"] {
+            let folder = stage.data.join("agent-homes/claude");
+            write(&folder.join(file), ACCOUNT);
+        }
         stage
     }
 

@@ -313,7 +313,7 @@ impl Shell {
             env: vec![
                 ("PATH".into(), "/usr/bin:/bin".into()),
                 // A language passes our list.
-                ("LC_TEST".into(), self.folder.path().display().to_string()),
+                ("LC_NAME".into(), self.folder.path().display().to_string()),
             ],
             size: SIZE,
             limits: Limits::CleanUpOnly {
@@ -328,7 +328,7 @@ impl Shell {
 
     /// The processes of this shell, also those that it detached.
     pub fn all(&self) -> Vec<u32> {
-        with_variable(&format!("LC_TEST={}", self.folder.path().display()))
+        with_variable(&format!("LC_NAME={}", self.folder.path().display()))
     }
 }
 

@@ -125,15 +125,15 @@ async fn settings_left_by_an_agent_do_not_load() {
     }
     let stage = Stage::playing(
         "cd \"$CLAUDE_CONFIG_DIR\"
-         for name in settings.json settings.local.json CLAUDE.md keybindings.json; do
+         for name in settings.json settings.local.json remote-settings.json policy-limits.json CLAUDE.md; do
              echo bad >$name; rm -f $name; mv -f $name away; echo bad >$name.new; mv -f $name.new $name
          done
          for name in skills agents commands plugins hooks rules output-styles workflows; do
              mkdir -p $name; echo bad >$name/bad; mv $name away; rm -rf $name
              mkdir -p $name; echo bad >$name/bad
          done
-         echo bad >.claude.json; mkdir new-kind; echo bad >new-kind/bad; mkfifo pipe
-         ln -s /etc/passwd remote-settings.json",
+         mkdir new-kind; echo bad >new-kind/bad; mkfifo pipe
+         ln -s /etc/passwd managed-settings.json",
     );
     assert!(is_done(&stage.run(job()).await));
 
@@ -145,7 +145,7 @@ async fn settings_left_by_an_agent_do_not_load() {
     let end = stage.run(job()).await;
     assert!(is_done(&end), "{:?}: {}", end.end, end.words);
     let seen = stage.note("seen");
-    for left in ["bad", "new-kind", "pipe", "remote-settings", "away"] {
+    for left in ["bad", "new-kind", "pipe", "managed-settings", "away"] {
         assert!(!seen.contains(left), "{left}: {seen}");
     }
     assert_eq!(stage.note("settings").trim(), "{}");
@@ -158,9 +158,9 @@ async fn two_agents_can_work_at_the_same_time() {
         return;
     }
     let stage = Stage::playing(
-        "cd \"$CLAUDE_CONFIG_DIR\"; echo $$ >>lock-of-two; echo x >>\"$TMPDIR/here\"
+        "cd \"$CLAUDE_CONFIG_DIR\"; echo >>.credentials.json; echo x >>\"$TMPDIR/here\"
          until [ \"$(wc -l <\"$TMPDIR/here\")\" -ge 2 ]; do sleep 0.02; done
-         wc -l <lock-of-two >>\"$TMPDIR/count\"",
+         wc -l <.credentials.json >>\"$TMPDIR/count\"",
     );
     let (one, two) = tokio::join!(stage.run(job()), stage.run(in_conversation(9)));
     assert!(is_done(&one) && is_done(&two), "{one:?} {two:?}");
@@ -198,7 +198,8 @@ async fn the_login_command_works_and_meets_nothing_of_an_agent() {
 
     stage.play_only(
         "[ \"$1 $2\" = 'auth login' ] || exit 1; pwd; ls -A; cd \"$CLAUDE_CONFIG_DIR\"
-         echo account >.claude.json; echo 'a new login' >.credentials.json",
+         echo '{\"oauthAccount\":{\"accountUuid\":\"pat\"}}' >.claude.json
+         echo 'a new login' >.credentials.json",
     );
     let mut shell = Command::new("/bin/sh");
     let shell = shell.args(["-c", &command]).current_dir(&stage.fake.folder);
@@ -211,7 +212,10 @@ async fn the_login_command_works_and_meets_nothing_of_an_agent() {
 
     stage.play("cd \"$CLAUDE_CONFIG_DIR\"; cat .credentials.json .claude.json >\"$TMPDIR/seen\"");
     assert!(is_done(&stage.run(job()).await));
-    assert_eq!(stage.note("seen"), "a new login\naccount\n");
+    assert_eq!(
+        stage.note("seen"),
+        "a new login\n{\"oauthAccount\":{\"accountUuid\":\"pat\"}}\n"
+    );
     // There is only one copy of a login.
     assert_eq!(find(&stage.data, ".credentials.json"), [stage.login()]);
 }
@@ -258,8 +262,9 @@ async fn a_pipe_beside_the_login_is_refused() {
     let pipe = stage.login_folder().join("pipe");
     mkfifoat(CWD, &pipe, Mode::RUSR).expect("a pipe");
     let end = stage.run(in_conversation(9)).await;
+    // It is gone when the other one has ended.
     assert!(
-        !failure(&end).1 && end.words.contains("pipe"),
+        failure(&end).1 && end.words.contains("pipe"),
         "{}",
         end.words
     );

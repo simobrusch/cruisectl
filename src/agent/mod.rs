@@ -4,15 +4,19 @@
 //! What an agent says can end a step, but it never proves that the work is
 //! done. Only Git, the tests and GitHub show that.
 
+mod account;
 mod claude;
 mod ending;
 mod fake;
 mod follow;
 mod home;
 mod job;
+mod leak;
 mod lines;
 mod passed;
+mod plain;
 mod program;
+mod refusal;
 mod run;
 mod runner;
 #[cfg(test)]
@@ -27,6 +31,7 @@ pub use ending::{AgentEnd, PriceBefore};
 pub use fake::{Act, FakeRunner};
 pub use home::login_command;
 pub use job::{Rights, StepJob, StepLimits};
+pub use leak::holds_login;
 pub use program::Sign;
 pub use run::Runner;
 pub use runner::{AgentPlace, StepRunner};

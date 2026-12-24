@@ -311,6 +311,11 @@ fn entry(path: PathBuf, metadata: &Stat) -> Entry {
 pub(crate) fn delete(folder: &Path) -> io::Result<()> {
     let place = match Place::open(folder) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        // Whoever had it may have closed it.
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            let above = Place::open(folder.parent().unwrap_or(Path::new("/")))?;
+            above.open_up(folder.file_name().unwrap_or_default())?
+        }
         place => place?,
     };
     fchmod(&place.0, Mode::RWXU)?;

@@ -288,26 +288,6 @@ async fn a_failure_comes_with_the_last_errors() {
     assert!(!end.words.contains('\u{1b}') && !end.is_conversation_lost);
 }
 
-#[tokio::test]
-async fn a_lost_conversation_is_told() {
-    if !has_sandbox() {
-        return;
-    }
-    let stage = Stage::new();
-    stage.play_only("echo \"No conversation found with session ID: x\" >&2; exit 1");
-    let mut job = job();
-    assert!(!stage.run(job.clone()).await.is_conversation_lost);
-    job.conversation.is_started = true;
-    assert!(stage.run(job.clone()).await.is_conversation_lost);
-
-    // The agent says it itself.
-    stage.play_only(&format!(
-        "echo 'No conversation found with session ID' >&2\n{}\nexit 1",
-        good()
-    ));
-    assert!(!stage.run(job).await.is_conversation_lost);
-}
-
 /// Nothing goes on when nobody waits for the end any more.
 #[tokio::test]
 async fn giving_up_ends_the_agent() {

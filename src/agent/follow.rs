@@ -56,6 +56,10 @@ pub(super) async fn follow(
             Next::Over => break None,
         }
     };
+    if cut == Some(Cut::Limit(Limit::Room)) {
+        // It could go on writing while it takes its time.
+        piped.end_now();
+    }
     // Its last words can still say what it has cost. And if nobody read them, it
     // could wait for that instead of ending.
     let rest = async {

@@ -1,9 +1,8 @@
 //! Runs a real agent for one step, in the sandbox and with nobody watching.
 
 use std::ffi::OsString;
-use std::fmt;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use tokio::task::spawn_blocking;
@@ -11,11 +10,12 @@ use tokio_util::sync::CancellationToken;
 
 use super::claude::Claude;
 use super::follow::{Cut, Followed, follow};
-use super::home::{self, HomeError, login_command};
+use super::home::{self, HomeError, is_conversation_gone, login_command};
 use super::lines::Lines;
 use super::passed::without_codes;
 use super::program::{Call, Program};
-use super::watch::{Limit, Watch};
+use super::refusal::Refusal;
+use super::watch::{Limit, Room, Watch, room};
 use super::words::Words;
 use super::{AgentEnd, AgentPlace, Rights, Sign, StepJob, StepRunner};
 use crate::ai;
@@ -24,65 +24,23 @@ use crate::pty::{Launch, Limits, Piped, Size, StartError, start_piped};
 
 /// What Claude Code takes on its standard input, in bytes.
 const MOST_INPUT: usize = 10_000_000;
-/// What it says about a conversation that it doesn't have.
-const LOST: &str = "No conversation found with session ID";
 
 /// Starts a program, or says why not.
 type Start = fn(Launch, Vec<u8>) -> Result<Piped, StartError>;
 
 /// Runs agents, and the tests of a repo. There is no way to do it without the
 /// sandbox. At most one step of a conversation may run at a time.
+///
+/// **Don't use it for the user yet.** What it runs can reach every port of this
+/// computer and of the local network, and many services there trust whoever can
+/// connect: a browser with remote control, Docker, a database. That has to be
+/// closed first.
 pub struct Runner {
     data_dir: PathBuf,
     pub(super) env: Vec<(String, String)>,
     pub(super) start: Start,
-}
-
-/// Why nothing was started.
-pub(super) enum Refusal {
-    Home(HomeError),
-    TooLarge,
-    Start(StartError),
-}
-
-impl fmt::Display for Refusal {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Home(HomeError::NoLogin) => f.write_str("There is no login for agents yet."),
-            Self::Home(HomeError::Unusable(why)) => f.write_str(why),
-            Self::TooLarge => f.write_str("The agent can't be told more than 10 MB."),
-            Self::Start(error) => error.fmt(f),
-        }
-    }
-}
-
-impl Refusal {
-    /// In a few words, and whether it helps to try again.
-    fn why(&self) -> (&'static str, bool) {
-        match self {
-            Self::Home(_) => ("The home of the agents can't be used", false),
-            Self::TooLarge => (
-                "The task is larger than the 10 MB that an agent takes",
-                false,
-            ),
-            Self::Start(error) => match error {
-                StartError::NoProgram(_) => ("The program of the agent isn't installed", false),
-                StartError::NoSandbox(_) => (
-                    "Agents only run in a sandbox, and it doesn't work here",
-                    false,
-                ),
-                StartError::Unsafe(_) => (
-                    "The agent was not started, because its limits would not hold",
-                    false,
-                ),
-                StartError::NoFolder(_) => ("The folder of the work can't be opened", false),
-                StartError::NotRunnable(_) | StartError::NoInterpreter { .. } => {
-                    ("The program of the agent can't be run", false)
-                }
-                StartError::Io(_) => ("The system could not start the agent", true),
-            },
-        }
-    }
+    /// Tells how much is free on a disk.
+    pub(super) room: Room,
 }
 
 impl Runner {
@@ -93,6 +51,7 @@ impl Runner {
             data_dir: data_dir.into(),
             env,
             start: start_piped,
+            room,
         }
     }
 
@@ -131,6 +90,21 @@ impl Runner {
         starting.await.map_err(crashed)?
     }
 
+    /// The limits that we hold ourselves. None of them trusts what runs.
+    pub(super) fn watch(
+        &self,
+        place: &AgentPlace,
+        time: Duration,
+        quiet: Option<Duration>,
+    ) -> Watch {
+        let folders = vec![place.folder.clone(), place.git.clone(), place.temp.clone()];
+        let mut disks = folders.clone();
+        disks.push(self.data_dir.clone());
+        let mut watch = Watch::new(time, quiet, folders);
+        watch.guard(disks, self.room);
+        watch
+    }
+
     async fn start_agent(
         &self,
         work: &WorkId,
@@ -166,14 +140,19 @@ impl Runner {
     }
 
     fn refused(&self, refusal: &Refusal, job: &StepJob) -> AgentEnd {
-        if matches!(refusal, Refusal::Home(HomeError::NoLogin)) {
-            return AgentEnd::only(StepEnd::Login(self.login_command(job)));
-        }
-        let (why, again) = refusal.why();
-        let why = why.into();
+        let end = match refusal {
+            Refusal::Home(HomeError::NoLogin | HomeError::OtherAccount) => {
+                StepEnd::Login(self.login_command(job))
+            }
+            _ => {
+                let (why, again) = refusal.why();
+                let why = why.into();
+                StepEnd::Failed { why, again }
+            }
+        };
         AgentEnd {
             words: Words::of(&refusal.to_string()).text(),
-            ..AgentEnd::only(StepEnd::Failed { why, again })
+            ..AgentEnd::only(end)
         }
     }
 
@@ -203,8 +182,7 @@ impl StepRunner for Runner {
             Ok(piped) => piped,
             Err(refusal) => return self.refused(&refusal, &job),
         };
-        let folders = vec![place.folder.clone(), place.git.clone(), place.temp.clone()];
-        let mut watch = Watch::new(job.limits.time, Some(job.limits.quiet), folders);
+        let mut watch = self.watch(place, job.limits.time, Some(job.limits.quiet));
         let mut lines = Lines::default();
         let mut is_strange = false;
         let followed = follow(&piped, &mut watch, &stop, |piece, watch| {
@@ -229,15 +207,37 @@ impl StepRunner for Runner {
         let end = AgentEnd {
             end: self.how(end.end, &followed, is_strange, &job),
             left_out: piped.left_out().to_vec(),
+            is_memory_open: !piped.has_memory_limit(),
             ..end
         };
-        explain(end, &piped.errors().await, job.conversation.is_started)
+        let errors = piped.errors().await;
+        let is_failure = matches!(end.end, StepEnd::Failed { .. });
+        let is_lost = is_failure && program.has_lost(&errors) && self.is_gone(*work, &job).await;
+        AgentEnd {
+            is_conversation_lost: is_lost,
+            ..explain(end, &errors)
+        }
     }
 }
 
 impl Runner {
+    /// Whether the conversation of this job has no file any more. The program and
+    /// the agent may say what they want.
+    async fn is_gone(&self, work: WorkId, job: &StepJob) -> bool {
+        let data_dir = self.data_dir.clone();
+        let (program, conversation) = (job.choice.program, job.conversation.id);
+        let look = move || is_conversation_gone(&data_dir, program, &work, conversation);
+        spawn_blocking(look).await.unwrap_or(false)
+    }
+
     /// What we did to the program counts more than what it says itself.
-    fn how(&self, end: StepEnd, followed: &Followed, is_strange: bool, job: &StepJob) -> StepEnd {
+    pub(super) fn how(
+        &self,
+        end: StepEnd,
+        followed: &Followed,
+        is_strange: bool,
+        job: &StepJob,
+    ) -> StepEnd {
         if followed.is_left {
             let why = "Some processes of the agent could not be ended".into();
             return StepEnd::Failed { why, again: false };
@@ -249,6 +249,11 @@ impl Runner {
             (Some(Cut::Limit(limit)), _) if !is_strange => match limit {
                 Limit::Time => StepEnd::Limit(LimitKind::Time),
                 Limit::Quiet => StepEnd::Stalled,
+                Limit::Room => {
+                    let why = "The disk of this computer is nearly full, so the step was stopped";
+                    let (why, again) = (why.into(), false);
+                    StepEnd::Failed { why, again }
+                }
             },
             (_, end) => end,
         }
@@ -276,18 +281,13 @@ fn check(job: &StepJob) -> Result<(), String> {
     Ok(())
 }
 
-/// Adds what only the errors of the program tell.
-fn explain(end: AgentEnd, errors: &str, is_started: bool) -> AgentEnd {
+/// Adds what only the errors of the program tell. There is no answer if the step
+/// wasn't done, also if we ended it.
+fn explain(end: AgentEnd, errors: &str) -> AgentEnd {
     let answer = end.answer.filter(|_| matches!(end.end, StepEnd::Done(_)));
-    let is_failure = matches!(end.end, StepEnd::Failed { .. });
-    let is_lost = is_failure
-        && is_started
-        // Otherwise, the agent could have said it.
-        && end.spent.turns.is_none()
-        && (errors.contains(LOST) || end.words.contains(LOST));
     let errors = without_codes(errors);
     let errors = errors.trim();
-    let words = if is_failure && !errors.is_empty() {
+    let words = if matches!(end.end, StepEnd::Failed { .. }) && !errors.is_empty() {
         [end.words.as_str(), &Words::of(errors).text()]
             .join("\n\n")
             .trim()
@@ -298,7 +298,6 @@ fn explain(end: AgentEnd, errors: &str, is_started: bool) -> AgentEnd {
     AgentEnd {
         answer,
         words,
-        is_conversation_lost: is_lost,
         ..end
     }
 }

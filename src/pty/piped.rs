@@ -12,6 +12,7 @@ use tokio::task::AbortHandle;
 
 use super::crew::Crew;
 use super::environment::with_login;
+use super::memory;
 use super::output::Output;
 use super::quiet::{self, Started};
 use super::sandbox;
@@ -35,6 +36,7 @@ pub struct Piped {
     state: watch::Receiver<State>,
     wish: watch::Sender<Wish>,
     left_out: Vec<String>,
+    has_memory_limit: bool,
 }
 
 /// Starts an agent, writes `input` to its standard input, and closes that then.
@@ -57,7 +59,13 @@ pub(crate) fn start_piped_with(
     };
     let home = home.clone();
     let left_out = with_login(&launch.env);
-    let plan = plan(launch, bwrap, &left_out, false)?;
+    let bus = memory::bus(&launch.env);
+    let mut plan = plan(launch, bwrap, &left_out, false)?;
+    let group = memory::group(&bus);
+    let has_memory_limit = group.is_some();
+    if let Some(group) = group {
+        plan.enter_group(group);
+    }
     let started = on_lasting_thread({
         let runtime = runtime.clone();
         move || {
@@ -68,7 +76,9 @@ pub(crate) fn start_piped_with(
     let mut started = started?.map_err(StartError::from)?;
     started.session = started.session.keep(home);
     let _runtime = runtime.enter();
-    Ok(Piped::new(started, input, left_out))
+    let mut piped = Piped::new(started, input, left_out);
+    piped.has_memory_limit = has_memory_limit;
+    Ok(piped)
 }
 
 impl Piped {
@@ -94,6 +104,7 @@ impl Piped {
             state,
             wish,
             left_out,
+            has_memory_limit: false,
         }
     }
 
@@ -101,6 +112,12 @@ impl Piped {
     /// the address of its proxy, it may not reach its service. So show this.
     pub fn left_out(&self) -> &[String] {
         &self.left_out
+    }
+
+    /// Whether something limits the memory of the agent with all its children.
+    /// Without systemd nothing does. So show this.
+    pub fn has_memory_limit(&self) -> bool {
+        self.has_memory_limit
     }
 
     /// The next piece of what the program writes, and `None` at the end. It may
@@ -130,6 +147,22 @@ impl Piped {
         // Before the first pause, so that it counts even if this is given up.
         Wish::Stop.tell(&self.wish);
         State::done(&mut self.state.clone()).await.1
+    }
+
+    /// Says at the end that something of it still runs, though nothing does. No
+    /// test can start something that nobody can end.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn pretend_left(mut self) -> Self {
+        let mut real = self.state.clone();
+        let (says, state) = watch::channel(State::Runs);
+        tokio::spawn(async move {
+            let (ended, _) = State::done(&mut real).await;
+            let processes = Vec::new();
+            says.send_replace(State::Done(ended, Stopped::Left { processes }));
+        });
+        self.state = state;
+        self
     }
 
     /// Ends everything without asking.

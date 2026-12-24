@@ -67,6 +67,7 @@ impl AgentHome {
             lock: None,
         }
     }
+
     /// The same with only what is there. `homes` are the home folders of the
     /// user, and `written` is what the agent can change besides.
     pub(super) fn check(&self, homes: &[PathBuf], written: &[&PathBuf]) -> Result<Self, String> {
@@ -75,11 +76,19 @@ impl AgentHome {
         keep_plain(&folder)?;
         let mut others = written.to_vec();
         others.push(&folder);
-        for (name, path) in self.own.iter().chain(&self.fixed) {
+        let check = |name: &str, path: &Path| {
             let path = real(path, homes)?;
             keep_apart(&path, &others)?;
             keep_plain(&path)?;
-            self.check_place(name, path.is_dir())?;
+            self.check_place(name, path.is_dir())
+        };
+        for (name, path) in &self.own {
+            // No other agent has these, so another one can still start.
+            let help = |why| format!("{why} Only a new conversation helps.");
+            check(name, path).map_err(help)?;
+        }
+        for (name, path) in &self.fixed {
+            check(name, path)?;
         }
         for name in &self.empty {
             self.check_place(name, true)?;

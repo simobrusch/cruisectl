@@ -3,6 +3,8 @@
 use std::fs;
 use std::os::unix::fs::symlink;
 
+use rustix::fs::{CWD, Mode, mkfifoat};
+
 use super::super::*;
 use super::fake::{Fake, SECRET, finish, has_sandbox, write};
 
@@ -160,4 +162,35 @@ async fn one_that_only_reads_changes_no_file_of_the_work() {
     assert!(!config.contains("bad"));
     assert!(fake.temp.join("note").exists() && fake.login.join("note").exists());
     assert!(!text.contains(SECRET));
+}
+
+/// What else it reads could otherwise be changed by the agent itself, or be a
+/// way to another program.
+#[tokio::test]
+async fn only_plain_files_out_of_its_reach_are_read_besides() {
+    if !has_sandbox() {
+        return;
+    }
+    let fake = Fake::new();
+    let good = home(&fake);
+    let with_pipe = fake.root.join("with pipe");
+    fs::create_dir(&with_pipe).expect("create");
+    mkfifoat(CWD, with_pipe.join("pipe"), Mode::RUSR).expect("a pipe");
+    let inside = fake.folder.join("inside");
+    write(&inside, "x");
+    for (why, path) in [
+        ("the work folder", &inside),
+        ("the login", &fake.login),
+        ("a pipe", &with_pipe),
+    ] {
+        let home = AgentHome {
+            reads: vec![path.clone()],
+            ..good.clone()
+        };
+        let error = start(fake.launch("echo started", limits(&fake, home))).err();
+        assert!(
+            matches!(error, Some(StartError::Unsafe(_))),
+            "{why}: {error:?}"
+        );
+    }
 }

@@ -202,8 +202,8 @@ async fn it_has_limits_for_time_and_size() {
         return;
     }
     let fake = Fake::new();
-    let mark = format!("LC_TEST={}", fake.root.display());
-    let env = vec![("LC_TEST".to_string(), fake.root.display().to_string())];
+    let mark = format!("LC_NAME={}", fake.root.display());
+    let env = vec![("LC_NAME".to_string(), fake.root.display().to_string())];
     let slow = "sleep 1000 & setsid sleep 1000 & exec >&- 2>&-; sleep 1000";
     let start = Instant::now();
     for (script, expected) in [
@@ -229,10 +229,10 @@ async fn one_that_is_given_up_is_stopped() {
         return;
     }
     let fake = Fake::new();
-    let mark = format!("LC_TEST={}", fake.root.display());
+    let mark = format!("LC_NAME={}", fake.root.display());
     let mut question = fake.question("sh", &["-c", "sleep 1000 & sleep 1000"]);
     let root = fake.root.display().to_string();
-    question.env = vec![("LC_TEST".to_string(), root)];
+    question.env = vec![("LC_NAME".to_string(), root)];
     tokio::select! {
         _ = ask(question) => panic!("should not end"),
         () = wait_until(|| with_variable(&mark).len() >= 3) => {}

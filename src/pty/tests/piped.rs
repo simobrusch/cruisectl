@@ -1,12 +1,13 @@
 //! Agents without a terminal.
 
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::time::{Duration, Instant};
 
 use tokio::time::{sleep, timeout};
 
 use super::super::*;
-use super::fake::{Fake, PATIENCE, Shell, has_sandbox, wait_until, with_variable};
+use super::fake::{Fake, PATIENCE, Shell, has_sandbox, script, wait_until, with_variable};
 
 fn begin(fake: &Fake, script: &str, input: Vec<u8>) -> Piped {
     start_piped(fake.launch(script, fake.agent()), input).expect("should start")
@@ -176,4 +177,85 @@ async fn all_that_runs_can_be_found_by_its_mark() {
     piped.end_now();
     assert_eq!(piped.stop().await, Stopped::Gone);
     assert!(with_variable(&mark).is_empty());
+}
+
+/// An agent could leave a program with this name for the next one.
+#[tokio::test]
+async fn no_program_comes_from_where_an_agent_can_write() {
+    if !has_sandbox() {
+        return;
+    }
+    let fake = Fake::new();
+    let good = fake.root.join("good");
+    script(&good.join("tool"), "#!/bin/sh\necho \"good $PATH\"");
+    let link = fake.root.join("link");
+    symlink(&fake.folder, &link).expect("link");
+    let mut folders = vec![fake.folder.join("bin"), link.join("bin")];
+    folders.extend([fake.temp.clone(), fake.login.clone(), fake.git.clone()]);
+    for folder in &folders {
+        script(&folder.join("tool"), "#!/bin/sh\necho \"bad $PATH\"");
+    }
+    folders.extend([good.clone(), "/usr/bin".into()]);
+    let path = std::env::join_paths(&folders).expect("no colon");
+    let mut launch = fake.launch("", with_login(&fake));
+    launch.program = "tool".into();
+    launch.args = Vec::new();
+    launch.env[1].1 = path.into_string().expect("text");
+    let piped = start_piped(launch, Vec::new()).expect("should start");
+    let (output, _, _) = finish(&piped).await;
+    let expected = format!("good {}:/usr/bin\n", good.display());
+    // Without the paths in the message.
+    assert!(output.lines().eq(expected.lines()));
+}
+
+fn with_login(fake: &Fake) -> Limits {
+    let mut limits = fake.agent();
+    if let Limits::Agent { home, .. } = &mut limits {
+        *home = Some(Box::new(AgentHome::new(fake.login.clone())));
+    }
+    limits
+}
+
+#[tokio::test]
+async fn only_the_real_settings_of_a_language_pass() {
+    if !has_sandbox() {
+        return;
+    }
+    let fake = Fake::new();
+    let mut launch = fake.launch("env", fake.agent());
+    for name in ["LC_TIME", "LC_MY_KEY", "LC_"] {
+        launch.env.push((name.into(), "made up".into()));
+    }
+    let piped = start_piped(launch, Vec::new()).expect("should start");
+    let (output, _, _) = finish(&piped).await;
+    assert!(output.contains("LC_TIME=made up") && output.contains("LC_ALL=C"));
+    assert!(
+        !output.contains("LC_MY_KEY") && !output.contains("LC_="),
+        "{output}"
+    );
+}
+
+/// Where systemd can limit the memory, the agent runs in a group of its own and
+/// doesn't learn the way to systemd.
+#[tokio::test]
+async fn the_memory_is_limited_where_that_works() {
+    if !has_sandbox() {
+        return;
+    }
+    let fake = Fake::new();
+    let script = "x=whole; echo \"${x}\"; env; exec sleep 1000";
+    let mut launch = fake.launch(script, fake.agent());
+    for name in ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"] {
+        let value = std::env::var(name).ok();
+        launch.env.extend(value.map(|value| (name.into(), value)));
+    }
+    let piped = start_piped(launch, Vec::new()).expect("should start");
+    let text = piped.read().await.expect("the variables");
+    let text = String::from_utf8_lossy(&text).into_owned();
+    assert!(text.starts_with("whole\n"));
+    assert!(!text.contains("XDG_RUNTIME_DIR") && !text.contains("DBUS_"));
+    if !piped.has_memory_limit() {
+        eprintln!("SKIPPED, because systemd limits no memory here");
+    }
+    assert_eq!(piped.stop().await, Stopped::Gone);
 }

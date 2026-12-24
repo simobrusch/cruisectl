@@ -54,6 +54,61 @@ async fn a_command_can_have_several_lines_and_a_comment() {
 }
 
 #[tokio::test]
+async fn every_line_and_every_part_counts() {
+    if !has_sandbox() {
+        return;
+    }
+    let stage = Stage::new();
+    for script in [
+        "false\necho second",
+        "false | cat",
+        "cd missing\necho second",
+    ] {
+        let end = stage.test(script, LONG).await;
+        assert_eq!(end.how, TestStop::Ended, "{script}");
+        assert!(end.code.is_some_and(|code| code != 0), "{script}");
+        assert!(!end.output.contains("second"), "{script}");
+    }
+}
+
+/// A command can call the same test twice, or retry it.
+#[tokio::test]
+async fn a_test_that_also_failed_has_not_passed() {
+    if !has_sandbox() {
+        return;
+    }
+    let script = "echo 'test a ... ok'; echo 'test b ... ok'; echo 'test a ... FAILED'
+         echo 'test c ... FAILED'; echo 'test c ... ok'";
+    let end = Stage::new().test(script, LONG).await;
+    assert_eq!(end.passed, ["b"]);
+}
+
+#[tokio::test]
+async fn too_many_names_are_left_out() {
+    if !has_sandbox() {
+        return;
+    }
+    let stage = Stage::new();
+    let end = stage
+        .test("seq 10005 | sed 's/.*/test t& ... ok/'", LONG)
+        .await;
+    assert_eq!(end.passed.len(), 10_000);
+    // So nobody knows which ones have failed.
+    let script = "echo 'test a ... ok'; seq 10005 | sed 's/.*/test t& ... FAILED/'";
+    assert!(stage.test(script, LONG).await.passed.is_empty());
+}
+
+#[tokio::test]
+async fn a_run_that_we_cut_has_no_code() {
+    if !has_sandbox() {
+        return;
+    }
+    let script = "trap 'exit 3' INT; while :; do sleep 0.05; done";
+    let end = Stage::new().test(script, Duration::from_secs(1)).await;
+    assert_eq!((end.how, end.code), (TestStop::TimeUp, None));
+}
+
+#[tokio::test]
 async fn long_tests_are_stopped_with_all_they_started() {
     if !has_sandbox() {
         return;
@@ -80,7 +135,7 @@ async fn only_the_end_of_much_output_is_kept() {
         return;
     }
     let script = "echo 'test early ... ok'; head -c 5000000 /dev/zero | tr '\\0' x; echo
-         yes line | head -n 100000; printf '\\033[31mlast\\033[0m\\n'";
+         for n in $(seq 100000); do echo line; done; printf '\\033[31mlast\\033[0m\\n'";
     let end = Stage::new().test(script, LONG).await;
     assert!(end.output.starts_with('['), "{}", &end.output[..80]);
     assert!(end.output.contains("bytes left out") && end.output.ends_with("line\nlast\n"));

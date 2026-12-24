@@ -15,6 +15,8 @@
 //! folder with a Git folder of its own, a temp folder, the objects that this one
 //! borrows, and an [`AgentHome`] with a login that belongs to cruisectl. Nothing
 //! else of this computer's files is there, and what isn't there needs no rule.
+//! What an agent can still learn are the names of the folders that are shown, and
+//! with them that of the user: the system lists them in `/proc/self/mountinfo`.
 //! Without a working sandbox no agent starts, and there is no way around that.
 //!
 //! **An agent can use the network**, since it needs its service. So it can send
@@ -42,6 +44,7 @@ mod environment;
 mod filter;
 mod helper;
 mod home;
+mod memory;
 mod output;
 mod piped;
 mod places;

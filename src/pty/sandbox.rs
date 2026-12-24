@@ -67,8 +67,9 @@ done
 exec "$@""#;
 /// Runs inside. There, the limit only counts what is in the sandbox (since Linux
 /// 5.14; before, it counts all processes of the user). It fails if less is
-/// allowed already.
+/// allowed already. The second is for the size of a single file, in kB.
 const WITH_LIMIT: &str = r#"ulimit -u 4096 2>/dev/null
+ulimit -f 8388608 2>/dev/null
 exec "$@""#;
 
 /// How to start something in `bwrap`.

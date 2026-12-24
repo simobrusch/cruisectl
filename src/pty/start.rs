@@ -14,8 +14,9 @@ use uuid::Uuid;
 
 use super::child::Running;
 use super::crew::{Crew, Send};
-use super::environment::{CAREFUL_GIT, Variables, get, passed, with_login};
+use super::environment::{CAREFUL_GIT, Variables, get, keep_path_out_of, passed, with_login};
 use super::helper::id_of;
+use super::memory::Group;
 use super::places::{Places, Wanted};
 use super::program::{check_interpreter, find};
 use super::sandbox::{self, Access as Change, MOST_TIME, Sandbox};
@@ -95,6 +96,22 @@ pub(super) fn plan(
     env.retain(|(name, _)| !left_out.contains(name));
     let is_agent = matches!(limits, Limits::Agent { .. });
     let mut variables = passed(env, is_agent);
+    if let Limits::Agent {
+        folder,
+        git,
+        temp,
+        home,
+        ..
+    } = &limits
+    {
+        let mut written = vec![folder.as_path(), git, temp];
+        written.extend(
+            home.iter()
+                .flat_map(|home| home.written())
+                .map(PathBuf::as_path),
+        );
+        keep_path_out_of(&written, &mut variables);
+    }
     let program = find(&program, get(&variables, "PATH"), &folder)?;
     let sandbox = match limits {
         Limits::CleanUpOnly { in_work_folder } => {
@@ -184,6 +201,14 @@ fn for_agent(
 }
 
 impl Plan {
+    /// Puts the group with its limit around all of it.
+    pub fn enter_group(&mut self, mut group: Group) {
+        group.arguments.push(self.program.clone().into());
+        group.arguments.append(&mut self.arguments);
+        (self.program, self.arguments) = (group.program, group.arguments);
+        self.variables.extend(group.variables);
+    }
+
     /// Puts the sandbox around the program, and tries it out until the deadline.
     pub fn enter(&mut self, mut sandbox: Sandbox, deadline: Instant) -> Result<(), StartError> {
         self.program = sandbox.show_program(&self.program);
