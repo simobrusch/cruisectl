@@ -169,13 +169,24 @@ impl Data {
         Reply::json(201, &json!({"id": issue.id.to_string(), "key": issue.key}))
     }
 
-    /// Only for stories of ours, which are those with properties.
+    /// Of the general queries, only the one for stories of ours, which are those with
+    /// properties.
     fn search(&self, seen: &Seen) -> Reply {
-        let names = ["jql", "fields", "properties", "maxResults", "nextPageToken"];
+        let names = [
+            "jql",
+            "fields",
+            "properties",
+            "maxResults",
+            "nextPageToken",
+            "reconcileIssues",
+        ];
         let body = match body(seen, &names) {
             Ok(body) => body,
             Err(reply) => return reply,
         };
+        if let Some(found) = self.searched(&body) {
+            return self.search_page(&found.iter().collect::<Vec<_>>(), &body);
+        }
         let jql = body["jql"].as_str().expect("a query");
         let start = "project = \"PAY\" AND creator = currentUser() AND created >= -";
         let minutes = jql.strip_prefix(start);
@@ -187,6 +198,10 @@ impl Data {
         let is_found =
             |x: &&Issue| !self.forms.hides_new && !x.properties.is_empty() && x.created >= oldest;
         let found: Vec<&Issue> = self.issues.iter().rev().filter(is_found).collect();
+        self.search_page(&found, &body)
+    }
+
+    fn search_page(&self, found: &[&Issue], body: &Value) -> Reply {
         let start = body["nextPageToken"].as_str();
         let start = start.map_or(0, |x| x.parse::<usize>().expect("a token"));
         let shown = |x: &&Issue| {

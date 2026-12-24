@@ -248,20 +248,29 @@ fn the_top_lists_only_moves_that_are_possible() {
     let filter = Cmd::Filter;
     assert_eq!(
         board.available(&snapshot),
-        [Cmd::CardRight, filter, Cmd::NewStory]
+        [Cmd::CardRight, filter, Cmd::NewStory, Cmd::Sprints]
     );
 
     board.on_cmd(Cmd::MoveRight, &snapshot);
     assert_eq!(
         board.available(&snapshot),
-        [Cmd::CardRight, filter, Cmd::CardLeft, Cmd::NewStory]
+        [
+            Cmd::CardRight,
+            filter,
+            Cmd::CardLeft,
+            Cmd::NewStory,
+            Cmd::Sprints
+        ]
     );
     board.on_cmd(Cmd::MoveRight, &snapshot);
     assert_eq!(
         board.available(&snapshot),
-        [filter, Cmd::CardLeft, Cmd::NewStory]
+        [filter, Cmd::CardLeft, Cmd::NewStory, Cmd::Sprints]
     );
-    assert_eq!(board.available(&nothing()), [filter, Cmd::NewStory]);
+    assert_eq!(
+        board.available(&nothing()),
+        [filter, Cmd::NewStory, Cmd::Sprints]
+    );
 }
 
 #[test]
@@ -271,19 +280,25 @@ fn the_top_says_how_to_clear_a_filter() {
     board.set_filter("PAY-1");
     assert_eq!(
         board.available(&snapshot),
-        [Cmd::CardRight, Cmd::Filter, Cmd::Back, Cmd::NewStory]
+        [
+            Cmd::CardRight,
+            Cmd::Filter,
+            Cmd::Back,
+            Cmd::NewStory,
+            Cmd::Sprints
+        ]
     );
 
     // Also where the filter hides every card.
     board.on_cmd(Cmd::MoveRight, &snapshot);
     assert_eq!(
         board.available(&snapshot),
-        [Cmd::Filter, Cmd::Back, Cmd::NewStory]
+        [Cmd::Filter, Cmd::Back, Cmd::NewStory, Cmd::Sprints]
     );
     board.set_filter("nobody");
     assert_eq!(
         board.available(&snapshot),
-        [Cmd::Filter, Cmd::Back, Cmd::NewStory]
+        [Cmd::Filter, Cmd::Back, Cmd::NewStory, Cmd::Sprints]
     );
 }
 
@@ -317,10 +332,11 @@ fn the_current_item_is_the_card_under_the_cursor() {
 #[test]
 fn actions_without_permission_are_not_offered() {
     let mut snapshot = three_columns();
-    snapshot.denied = vec![Denied {
+    let denied = [Right::Move, Right::Sprints].map(|right| Denied {
         project: "PAY".into(),
-        right: Right::Move,
-    }];
+        right,
+    });
+    snapshot.denied = denied.into();
     let mut screen = board();
     screen.on_cmd(Cmd::MoveRight, &snapshot);
     assert_eq!(screen.available(&snapshot), [Cmd::Filter, Cmd::NewStory]);

@@ -53,7 +53,7 @@ fn the_backlog_adds_up_without_sprints() {
     let total = "Backlog  14 stories, 37 points, 3 without an estimate";
     assert_shows(&ui, &[total, "PAY-155"]);
     ui.keys("b");
-    assert_shows(&ui, &["No active sprint. Start one in Jira first."]);
+    assert_shows(&ui, &["No active sprint. Start one with :sprint start."]);
 }
 
 #[test]
