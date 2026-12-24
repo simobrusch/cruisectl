@@ -167,8 +167,7 @@ impl Server {
                     let place = place.map_err(|_| ConnectionError::TooSlow)?;
                     let engine = self.engine.clone();
                     self.begin(async move {
-                        // It has many steps, so it's large.
-                        let answer = Box::pin(engine.new_story(account, *request)).await;
+                        let answer = engine.story(client, account, *request).await;
                         place.send(ToUi::NewStory { ask, answer });
                     })
                     .await;

@@ -66,7 +66,7 @@ use super::screens::{self, Page};
 use super::theme::Theme;
 use super::unsaved::among_others;
 use super::{Cmd, ScreenId};
-use crate::domain::{Action, ItemRef, Snapshot};
+use crate::domain::{Action, ItemRef, Snapshot, StoryKey};
 use crate::protocol::{ToEngine, ToUi};
 use crate::story_draft::EditedText;
 use dialogs::{Dialog, Sent};
@@ -193,6 +193,8 @@ pub struct App {
     elsewhere: usize,
     /// What the engine hasn't answered about new stories.
     asked: Vec<new_story::Asked>,
+    /// The story in which a change of somebody else was replaced.
+    replaced: Option<StoryKey>,
     /// What the screens show from GitHub. The detail view has its own.
     looks: Looks,
     ai: new_story::AiStories,
@@ -259,6 +261,7 @@ impl App {
             last_ask: 0,
             elsewhere: 0,
             asked: Vec::new(),
+            replaced: None,
             looks: Looks::default(),
             ai: new_story::AiStories::default(),
             site: None,

@@ -49,6 +49,7 @@ fn about(text: &str) -> EditedText {
     EditedText {
         draft: Uuid::from_u128(1),
         account: None,
+        edits: None,
         field: None,
         input: StoryInput {
             text: text.into(),

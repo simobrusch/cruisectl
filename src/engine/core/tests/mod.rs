@@ -5,6 +5,7 @@ mod answers;
 mod create;
 mod crossing;
 mod dropped;
+mod edit;
 mod fake;
 mod github;
 mod hanging_disk;

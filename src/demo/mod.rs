@@ -4,6 +4,7 @@ mod agents;
 mod ai;
 mod create;
 mod data;
+mod edit;
 mod github;
 mod ports;
 

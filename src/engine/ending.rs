@@ -360,6 +360,7 @@ impl State {
 
     pub fn forget_client(&mut self, client: Uuid) {
         self.undo.remove(&client);
+        self.edits.undo.remove(&client);
         self.questions.retain(|(asked, _), _| *asked != client);
         let waiting = self.wishes.iter_mut().map(|wish| &mut wish.change);
         for change in self.changes.iter_mut().chain(waiting) {

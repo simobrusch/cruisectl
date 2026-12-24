@@ -16,6 +16,7 @@ mod criteria;
 mod deed;
 mod details;
 mod draft;
+mod edit;
 mod entries;
 mod likeness;
 mod merging;
@@ -60,6 +61,10 @@ pub use criteria::{CriteriaReading, criteria, has_definition_of_done, pieces, re
 pub use deed::{Ask, Consent, Deed, Effort, Made, PartHash, RerunWhat, question};
 pub use details::{Attachment, Linked, RichComment, StoryDetails, Unread};
 pub use draft::{LineRemark, ReviewDraft, ReviewKind, Side};
+pub use edit::{
+    Changed, Conflict, ESTIMATE, EditPart, EditStage, Landed, OpenStory, Replaced, SavedChange,
+    StoryChange, StoryValues, TEXT, TITLE, UnsavedEdit, estimate_value,
+};
 pub use entries::{Entries, valid_line, valid_row};
 pub use likeness::Likeness;
 pub use merging::{

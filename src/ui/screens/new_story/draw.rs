@@ -17,6 +17,8 @@ use crate::ui::theme::Theme;
 const CURSOR: &str = "▌";
 /// Columns for the names of the rows, with the cursor and a gap.
 const LABELS: u16 = 18;
+/// Behind a value that can't be changed.
+const LOCKED: &str = " (locked)";
 const MOST_NOTES: usize = 4;
 /// The rows of the form get at least this many.
 const LEAST_ROWS: u16 = 5;
@@ -44,10 +46,13 @@ impl Form {
     }
 
     fn title(&self, waiting: usize) -> String {
-        let project = clean(&self.page.form.project);
+        let title = match &self.page.edit {
+            Some(edit) => format!("Edit {}", clean(&edit.key.0)),
+            None => format!("New story in {}", clean(&self.page.form.project)),
+        };
         match waiting {
-            0 => format!("New story in {project}"),
-            more => format!("New story in {project} ({more} more)"),
+            0 => title,
+            more => format!("{title} ({more} more)"),
         }
     }
 
@@ -101,9 +106,10 @@ impl Form {
             Span::styled(pad(&label, room), style),
         ];
         frame.render_widget(Line::from(name_line), name);
-        let limit = usize::from(value.width).saturating_sub(1);
+        let lock = if row.locked.is_some() { LOCKED } else { "" };
+        let limit = usize::from(value.width).saturating_sub(1 + width(lock));
         let text = match &row.entry {
-            Entry::Line(line) if is_here => {
+            Entry::Line(line) if is_here && lock.is_empty() => {
                 let (before, after) = line.visible(limit);
                 let column = u16::try_from(width(before)).unwrap_or(0);
                 if self.picker.is_none() {
@@ -123,7 +129,8 @@ impl Form {
             }
             Entry::Long(text) => Span::styled(fit(&size_of(text), limit), theme.dim()),
         };
-        frame.render_widget(Line::from(text), value);
+        let text = [text, Span::styled(lock, theme.dim())];
+        frame.render_widget(Line::from_iter(text), value);
         hits.add(area, Target::Field { row: at, limit: 0 });
         hits.add(value, Target::Field { row: at, limit });
     }
@@ -159,7 +166,9 @@ impl Form {
         let similar = self.similar.join(", ");
         let similar = (!similar.is_empty()).then(|| format!("Similar: {similar}"));
         let news = self.page.notes.iter().chain(&self.remarks).cloned();
+        let locked = self.rows[self.focus].locked.iter().cloned();
         let bad = bad.map(|text| (text, theme.danger()));
+        let bad = bad.chain(locked.map(|text| (text, theme.warning())));
         let similar = similar.map(|text| (text, theme.warning()));
         let news = news.map(|text| (text, theme.warning()));
         let all = bad.chain(similar).chain(news);
@@ -177,7 +186,9 @@ impl Form {
             let event = KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
             Hint::new(keys, what, Target::Key(event))
         };
-        let enter = match &self.rows[self.focus].entry {
+        let row = &self.rows[self.focus];
+        let enter = match &row.entry {
+            _ if row.locked.is_some() => "Browser",
             Entry::Line(_) => "Go on",
             Entry::Pick { .. } => "Choose",
             Entry::Long(_) => "Write",
@@ -185,7 +196,8 @@ impl Form {
         let main = if self.is_alone {
             ctrl("Ctrl+r", "Restart", 'r')
         } else {
-            ctrl("Ctrl+s", "Create", 's')
+            let what = if self.is_edit() { "Save" } else { "Create" };
+            ctrl("Ctrl+s", what, 's')
         };
         vec![
             key("Tab", "Next", KeyCode::Tab),

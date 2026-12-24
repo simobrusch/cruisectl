@@ -9,6 +9,7 @@ pub fn edit(w: &Writer, page: &StoryPage, text: &str) -> EditorFile {
     let about = EditedText {
         draft: page.id,
         account: None,
+        edits: None,
         field: None,
         input: page.input.clone(),
     };

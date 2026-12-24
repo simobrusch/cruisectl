@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use super::draft::{Draft, Saved};
 use super::editing::EditorFiles;
+use super::edits::EditStore;
 use super::hints::TextProblem;
 use super::keep::{copy_id, discard};
 use super::plan::{OnDisk, plan};
@@ -40,6 +41,7 @@ pub struct DraftStore {
     pub(super) folder: PathBuf,
     pub(super) profile: String,
     editing: EditorFiles,
+    edits: EditStore,
     disk: Disk,
     /// How long one change of others may take.
     patience: Duration,
@@ -151,6 +153,7 @@ impl DraftStore {
             folder: paths.data_dir.join("drafts"),
             profile: paths.profile.name().into(),
             editing: EditorFiles::new(paths),
+            edits: EditStore::new(paths),
             disk: Disk {
                 write: write_through,
                 rename: |from, to| fs::rename(from, to),
@@ -172,9 +175,15 @@ impl DraftStore {
         &self.editing
     }
 
+    /// The changes of stories that Jira has.
+    pub fn edits(&self) -> EditStore {
+        self.edits.clone()
+    }
+
     /// Removes everything, for the demo.
     pub fn clear(&self) -> io::Result<()> {
         self.editing.clear()?;
+        self.edits.clear()?;
         match fs::remove_dir_all(&self.folder) {
             Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
             _ => Ok(()),

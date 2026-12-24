@@ -62,6 +62,7 @@ impl Window {
             seen,
             now,
             edited: Vec::new(),
+            edits: None,
         }
     }
 
@@ -190,6 +191,7 @@ pub fn typing(page: &StoryPage) -> Typing {
         seen: vec![page.version],
         now: page.version,
         edited: Vec::new(),
+        edits: None,
     }
 }
 

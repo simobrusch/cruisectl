@@ -133,9 +133,9 @@ impl Screen for Backlog {
         let changes = changes.filter(|cmd| self.plan(*cmd, snapshot).is_some());
         // Only sprints take several at once.
         let select = (has_story && snapshot.board.has_sprints()).then_some(Cmd::Select);
-        let new = [Cmd::NewStory];
+        let edit = has_story.then_some(Cmd::Edit);
         let cmds = changes.chain(select).chain(self.list.hints());
-        cmds.chain(new).collect()
+        cmds.chain([Cmd::NewStory]).chain(edit).collect()
     }
 
     fn select(&mut self, spot: &Spot, snapshot: &Snapshot) -> bool {

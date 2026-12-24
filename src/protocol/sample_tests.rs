@@ -21,6 +21,7 @@ fn check_that_the_sample_has_all_variants() {
             StoryRequest::Start { .. }
             | StoryRequest::Kind { .. }
             | StoryRequest::Open { .. }
+            | StoryRequest::Edit { .. }
             | StoryRequest::Keep { .. }
             | StoryRequest::Send { .. }
             | StoryRequest::LookAgain { .. }
@@ -46,6 +47,7 @@ fn check_that_the_sample_has_all_variants() {
             | StoryAnswer::Ideas(_)
             | StoryAnswer::NotSent { .. }
             | StoryAnswer::Done(_)
+            | StoryAnswer::Replaced(_)
             | StoryAnswer::Failed(_) => {}
         }
         match stage {
@@ -117,6 +119,7 @@ fn snapshot() -> Snapshot {
         ],
         stories: stories(),
         unsaved: unsaved(),
+        edits: edits(),
         elsewhere: 1,
         denied: [Right::Move, Right::Rank, Right::Plan]
             .map(|right| Denied {
@@ -138,6 +141,18 @@ fn snapshot() -> Snapshot {
         problems: vec!["You're offline.".into()],
         pauses: [Some(at(8)), None].map(pause).into(),
     }
+}
+
+fn edits() -> Vec<UnsavedEdit> {
+    let edit = |number: u32, stage| UnsavedEdit {
+        key: StoryKey(format!("PAY-{number}")),
+        stage,
+    };
+    vec![
+        edit(1, EditStage::Writing),
+        edit(2, EditStage::Saving),
+        edit(3, EditStage::Unclear),
+    ]
 }
 
 fn unsaved() -> Vec<Unsaved> {
@@ -182,6 +197,7 @@ fn typing() -> Typing {
         seen: vec![Uuid::from_u128(2)],
         now: Uuid::from_u128(3),
         edited: vec![Uuid::from_u128(4)],
+        edits: Some(key()),
     }
 }
 
@@ -236,6 +252,7 @@ fn story_requests() -> Vec<StoryRequest> {
             kind: "Bug".into(),
         },
         StoryRequest::Open { id },
+        StoryRequest::Edit { key: key() },
         StoryRequest::Keep {
             id,
             typing: typing(),
@@ -263,7 +280,7 @@ fn story_requests() -> Vec<StoryRequest> {
     requests.into_iter().chain(ai).collect()
 }
 
-fn story_answers() -> [StoryAnswer; 11] {
+fn story_answers() -> [StoryAnswer; 12] {
     let id = Uuid::from_u128(1);
     let options = || {
         vec![Choice {
@@ -308,6 +325,12 @@ fn story_answers() -> [StoryAnswer; 11] {
             field: Some("customfield_1".into()),
             text: "Found".into(),
         }),
+        edit: Some(EditPart {
+            key: key(),
+            url: "https://example.com/browse/PAY-1".into(),
+            locked: [("summary".to_string(), "No.".to_string())].into(),
+            is_changed: true,
+        }),
     };
     let texts = || vec!["Still empty: Why.".to_string()];
     [
@@ -325,6 +348,7 @@ fn story_answers() -> [StoryAnswer; 11] {
         },
         StoryAnswer::Done("Created PAY-1.".into()),
         StoryAnswer::Failed("No.".into()),
+        StoryAnswer::Replaced("Somebody saved this too.".into()),
         StoryAnswer::NeedsAiConsent {
             question: "May it?".into(),
             target: Box::new(target()),

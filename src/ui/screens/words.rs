@@ -11,7 +11,7 @@ use crate::ports::no_connection;
 use crate::ui::Cmd;
 use crate::ui::text::clean;
 use crate::ui::theme::Theme;
-use crate::ui::unsaved::{is_saving, is_unsaved, key_text};
+use crate::ui::unsaved::{edit_mark, is_saving, is_unsaved, key_text};
 
 pub const LOADING: &str = "Loading...";
 pub const LOADING_STORY: &str = "Loading the whole story...";
@@ -56,6 +56,15 @@ pub fn story_title(story: &Story) -> String {
         ""
     };
     format!("{mark}{}", clean(&story.title))
+}
+
+/// The title of a row, after a word on a change that Jira doesn't have.
+pub fn marked_title(story: &Story, s: &Snapshot) -> String {
+    let title = story_title(story);
+    match edit_mark(&story.key, s) {
+        Some(mark) => format!("[{mark}] {title}"),
+        None => title,
+    }
 }
 
 /// `1 story` or `3 stories`.

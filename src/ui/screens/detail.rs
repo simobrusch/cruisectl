@@ -331,6 +331,7 @@ impl Detail {
             (Cmd::NextMatch, !self.search.is_empty()),
             (Cmd::NextChange, self.tab == Tab::Changes && has_changes()),
             (Cmd::Filter, true),
+            (Cmd::Edit, subject.story.is_some()),
             (Cmd::Browser, subject.story.is_some()),
         ]
         .into_iter()

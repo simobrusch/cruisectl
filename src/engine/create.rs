@@ -19,9 +19,11 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
-use self::claim::{Claimed, Typed};
+use self::claim::Claimed;
+pub(super) use self::claim::Typed;
+pub(super) use self::desk::on_disk;
 pub use self::desk::{Desk, Entries};
-use self::desk::{Entry, input, on_disk};
+use self::desk::{Entry, input};
 use super::Engine;
 use super::core::CALL_LIMIT;
 use super::state::State;
@@ -32,14 +34,14 @@ use crate::domain::{FoundText, JiraAccount, StoryAnswer, StoryForm, StoryPage, S
 use crate::ports::{Jira, PortError};
 use crate::story_draft::{Draft, DraftStage, Removal};
 
-const NO_DRAFTS: &str = "Stories can't be written here.";
+pub(super) const NO_DRAFTS: &str = "Stories can't be written here.";
 const GONE: &str = "This story isn't here any more. It was thrown away, or Jira has it.";
 const IS_SENT: &str = "This story is on its way to Jira, so it can't be changed now.";
 const CHANGED_ELSEWHERE: &str =
     "This story was changed in another window meanwhile, so it was not thrown away.";
 const LOGIN_CHANGED: &str = "The login changed meanwhile.";
 
-type Account = Option<JiraAccount>;
+pub(super) type Account = Option<JiraAccount>;
 
 impl Engine {
     /// Drafts are kept there from now on. Reads those from before.
@@ -81,6 +83,8 @@ impl Engine {
             sent.map(|draft| (draft.id, draft.account.clone()))
                 .collect()
         };
+        // First, since a text of an editor can belong to an edit.
+        self.load_edits().await;
         self.gather_texts().await;
         for (id, account) in sent {
             self.seek(id, account);
@@ -137,6 +141,7 @@ impl Engine {
                 seen,
                 confirmed,
             } => self.drop_story(&account, id, seen, confirmed).await,
+            StoryRequest::Edit { .. } => Err(NO_DRAFTS.into()),
             StoryRequest::Ai(request) => self.ask_ai(&account, request).await,
         };
         result.unwrap_or_else(StoryAnswer::Failed)
@@ -366,7 +371,7 @@ impl Engine {
     }
 
     /// Calls Jira with the login of this account, or not at all.
-    async fn ask_jira<T, F>(
+    pub(super) async fn ask_jira<T, F>(
         &self,
         account: &Account,
         call: impl FnOnce(Arc<dyn Jira>) -> F,
@@ -432,6 +437,7 @@ fn page_with(
         input: input(draft),
         notes,
         found,
+        edit: None,
     }))
 }
 

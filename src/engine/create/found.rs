@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::claim::already;
 use super::desk::{Entry, input, on_disk, with_input};
 use super::{Account, Engine, Source, State};
-use crate::domain::FoundText;
+use crate::domain::{FoundText, StoryInput};
 use crate::story_draft::{Draft, DraftStage, LeftText, LeftTexts, Template};
 
 /// What to do with such a text.
@@ -71,10 +71,18 @@ impl Engine {
 
     /// The first one for this draft.
     pub(super) async fn found_text(&self, draft: &Draft) -> Option<FoundText> {
-        let typed = input(draft);
+        self.found_in(draft.id, &input(draft)).await
+    }
+
+    /// The same for a draft or an edit with this ID and what was typed in it.
+    pub(in crate::engine) async fn found_in(
+        &self,
+        id: Uuid,
+        typed: &StoryInput,
+    ) -> Option<FoundText> {
         let left = self.left_texts().await;
-        let mut mine = left.texts.into_iter().filter(|x| x.about.draft == draft.id);
-        let found = mine.find(|x| x.about.text_in(&typed).trim() != x.text.trim())?;
+        let mut mine = left.texts.into_iter().filter(|x| x.about.draft == id);
+        let found = mine.find(|x| x.about.text_in(typed).trim() != x.text.trim())?;
         Some(FoundText {
             file: found.file,
             field: found.about.field,
@@ -98,7 +106,7 @@ impl Engine {
     }
 
     /// The user doesn't want this draft any more.
-    pub(super) async fn drop_texts(&self, draft: Uuid) {
+    pub(in crate::engine) async fn drop_texts(&self, draft: Uuid) {
         let left = self.left_texts().await;
         let mine = left
             .texts
@@ -109,7 +117,7 @@ impl Engine {
     }
 
     /// These are part of a draft on disk now.
-    pub(super) async fn remove_texts(&self, files: &[Uuid]) {
+    pub(in crate::engine) async fn remove_texts(&self, files: &[Uuid]) {
         let Some(desk) = self.desk().filter(|_| !files.is_empty()) else {
             return;
         };
@@ -155,6 +163,10 @@ impl State {
                 Next::Save(left.file)
             };
         }
+        if let Some(entry) = self.edits.find(about.draft, account) {
+            let is_there = about.text_in(&entry.edit.input).trim() == left.text.trim();
+            return if is_there { Next::Remove } else { Next::Wait };
+        }
         let entry = self.new_stories.find(about.draft, account.as_ref());
         if let Some(entry) = entry.filter(|entry| entry.is_kept || entry.is_sending) {
             let is_there = about.text_in(&input(&entry.draft)).trim() == left.text.trim();
@@ -169,7 +181,13 @@ impl State {
         if finished.is_some_and(|one| one.has_text_of(&draft)) {
             return Next::Remove;
         }
-        draft.doubt = finished.map(|one| already(&one.key));
+        let edited = about.edits.as_ref().map(|key| {
+            format!(
+                "This text was for {key}, but that change isn't here any more. Copy what you \
+                 need, then throw this away."
+            )
+        });
+        draft.doubt = finished.map(|one| already(&one.key)).or(edited);
         self.new_stories.open.push(Entry {
             is_kept: true,
             ..Entry::new(draft, None)

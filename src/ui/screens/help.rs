@@ -298,7 +298,7 @@ mod tests {
             .map(|entry| entry.keys.as_str())
             .collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["a", "c", "e", "m", "p", "s", "t"]);
+        assert_eq!(keys, ["a", "c", "m", "p", "s", "t"]);
         // This is all that `r` does so far.
         let mut entries = groups.iter().flat_map(|group| &group.entries);
         let is_restart = |entry: &Entry| entry.what == "Restart stopped engine";

@@ -113,7 +113,6 @@ impl Cmd {
             Cmd::StartAgent
                 | Cmd::Approve
                 | Cmd::Comment
-                | Cmd::Edit
                 | Cmd::Status
                 | Cmd::Rerun
                 | Cmd::TakeOver
@@ -163,6 +162,7 @@ impl Cmd {
                 | Cmd::Reload
                 | Cmd::Browser
                 | Cmd::NewStory
+                | Cmd::Edit
                 | Cmd::Redraw
                 | Cmd::Show(_)
                 | Cmd::Sync

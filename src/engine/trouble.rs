@@ -31,6 +31,8 @@ pub enum Source {
     SavedLog,
     /// Stories in the making.
     Drafts,
+    /// Changes of stories that aren't in Jira yet.
+    Edits,
     /// Which drafts became stories.
     Finished,
     /// Texts that were still in the user's editor.

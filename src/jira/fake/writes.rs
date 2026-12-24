@@ -50,6 +50,8 @@ pub(crate) struct Writes {
     pub(crate) lags: bool,
     /// What happens to the next change.
     pub(crate) loss: Option<Loss>,
+    /// What someone else does right before the next change.
+    pub(crate) just_before: Option<fn(&mut Data)>,
     /// What someone else does right after the next change.
     pub(crate) meanwhile: Option<fn(&mut Data)>,
     /// The stories that Jira leaves out of a change of several.
@@ -71,6 +73,7 @@ impl Writes {
             can_move: true,
             lags: false,
             loss: None,
+            just_before: None,
             meanwhile: None,
             locked: Vec::new(),
             unranked: Vec::new(),
@@ -145,6 +148,9 @@ impl Data {
         }
         if self.writes.lags && self.lagging.is_none() {
             self.lagging = Some(self.issues.clone());
+        }
+        if let Some(just_before) = self.writes.just_before.take() {
+            just_before(self);
         }
         let reply = change(self);
         if let Some(meanwhile) = self.writes.meanwhile.take() {

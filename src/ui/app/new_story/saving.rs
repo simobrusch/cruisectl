@@ -53,6 +53,7 @@ impl Writing {
             seen,
             now,
             edited: self.carried.iter().map(|one| one.id).collect(),
+            edits: self.edits.clone(),
         }
     }
 
@@ -107,7 +108,8 @@ impl App {
         let (account, id, input) = self.typed()?;
         let typing = self.writing()?.typing();
         let version = typing.now;
-        let name = input.title.trim().to_string();
+        let title = input.title.trim().to_string();
+        let name = self.edited_key().unwrap_or(title);
         let request = StoryRequest::Keep { id, typing, input };
         let effect = self.ask(account, request, What::Keep, &name);
         let ask = self.last_ask;
@@ -118,14 +120,57 @@ impl App {
         Some(effect)
     }
 
+    pub(super) fn send_story(&mut self, confirmed: bool) -> Vec<Effect> {
+        let is_connected = self.engine == Engine::Connected;
+        let Some(form) = self.writing().and_then(|writing| writing.form.as_mut()) else {
+            return Vec::new();
+        };
+        if let Some(why) = form.objection() {
+            form.problem = Some(why);
+            return Vec::new();
+        }
+        if !is_connected {
+            self.say_alone();
+            return Vec::new();
+        }
+        form.problem = None;
+        let agreed = self.writing().is_some_and(|writing| writing.is_agreed);
+        let Some((account, id, input)) = self.typed() else {
+            return Vec::new();
+        };
+        let Some(typing) = self.writing().map(Writing::typing) else {
+            return Vec::new();
+        };
+        let title = input.title.trim().to_string();
+        let name = self.edited_key().unwrap_or(title);
+        let request = StoryRequest::Send {
+            id,
+            typing,
+            input,
+            agreed,
+            confirmed,
+        };
+        let effect = self.ask(account, request, What::Send, &name);
+        let ask = self.last_ask;
+        if let Some(writing) = self.writing() {
+            writing.waits_for = Some(ask);
+            writing.note_sent(ask);
+            writing.is_dirty = false;
+            writing.is_typed = true;
+        }
+        vec![effect]
+    }
+
     /// Lends a text to the user's editor. The rest is saved before.
     pub(super) fn edit(&mut self, field: Option<String>) -> Vec<Effect> {
         let saved = self.keep_now();
         let typed = self.typed();
+        let edits = self.writing().and_then(|writing| writing.edits.clone());
         let edit = typed.map(|(account, draft, input)| {
             Effect::Edit(Box::new(EditedText {
                 draft,
                 account,
+                edits,
                 field,
                 input,
             }))

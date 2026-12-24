@@ -137,6 +137,9 @@ impl App {
             }
             return self.dispatch(vec![Effect::act(Action::undo())]);
         }
+        if cmd == Cmd::Edit {
+            return self.edit_here();
+        }
         let (effects, notice) = match &mut self.detail {
             Some(detail) if cmd == Cmd::Back => {
                 if !detail.end_search() {

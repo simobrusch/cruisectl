@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::{AiIdeas, AiRequest, AiResult, AiTarget, StoryForm, StoryKey};
+use super::{AiIdeas, AiRequest, AiResult, AiTarget, EditPart, StoryForm, StoryKey};
 
 /// A story of the user that Jira doesn't have, or that the board doesn't show yet.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -88,6 +88,9 @@ pub struct Typing {
     /// The files of the user's editor whose text is part of this one. They go once
     /// it is on disk.
     pub edited: Vec<Uuid>,
+    /// The story of Jira that is edited, `None` for a new one. What is typed must
+    /// never become the other.
+    pub edits: Option<StoryKey>,
 }
 
 /// A text that nobody saved: it was still in the user's editor when its window was
@@ -137,9 +140,12 @@ pub struct StoryPage {
     /// What the user should know, such as a mistake in a template.
     pub notes: Vec<String>,
     pub found: Option<FoundText>,
+    /// `None` for a new story.
+    pub edit: Option<EditPart>,
 }
 
-/// What the UI wants from the engine for a new story.
+/// What the UI wants from the engine for a new story, or for a story that is
+/// edited. Those have IDs too, so what is typed goes the same way.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum StoryRequest {
     /// A new draft with the template of this work type, or of the usual one.
@@ -154,13 +160,15 @@ pub enum StoryRequest {
     },
     /// Goes on with a draft.
     Open { id: Uuid },
+    /// Edits a story of Jira, or goes on with that.
+    Edit { key: StoryKey },
     /// Saves what was typed on this computer.
     Keep {
         id: Uuid,
         typing: Typing,
         input: StoryInput,
     },
-    /// Creates the story. `agreed` means that the user knows the problems of the
+    /// Creates the story, or changes the one that is edited. `agreed` means that the user knows the problems of the
     /// text, and `confirmed` that the whole team may see it.
     Send {
         id: Uuid,
@@ -207,6 +215,9 @@ pub enum StoryAnswer {
         why: String,
     },
     Done(String),
+    /// The change is in Jira. But this text of somebody else came in at the same
+    /// moment and isn't in the story any more.
+    Replaced(String),
     Failed(String),
     /// A story that an AI wrote can't be deleted again, and this is why.
     Stays(String),

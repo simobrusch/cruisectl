@@ -1,5 +1,5 @@
 {
-  "protocol": 12,
+  "protocol": 13,
   "to_engine": [
     [
       {
@@ -144,6 +144,7 @@
                 "edited": [
                   "00000000-0000-0000-0000-000000000004"
                 ],
+                "edits": "PAY-1",
                 "now": "00000000-0000-0000-0000-000000000003",
                 "seen": [
                   "00000000-0000-0000-0000-000000000002"
@@ -177,6 +178,21 @@
           },
           "ask": 1,
           "request": {
+            "Edit": {
+              "key": "PAY-1"
+            }
+          }
+        }
+      },
+      {
+        "NewStory": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
             "Keep": {
               "id": "00000000-0000-0000-0000-000000000001",
               "input": {
@@ -196,6 +212,7 @@
                 "edited": [
                   "00000000-0000-0000-0000-000000000004"
                 ],
+                "edits": "PAY-1",
                 "now": "00000000-0000-0000-0000-000000000003",
                 "seen": [
                   "00000000-0000-0000-0000-000000000002"
@@ -235,6 +252,7 @@
                 "edited": [
                   "00000000-0000-0000-0000-000000000004"
                 ],
+                "edits": "PAY-1",
                 "now": "00000000-0000-0000-0000-000000000003",
                 "seen": [
                   "00000000-0000-0000-0000-000000000002"
@@ -1226,6 +1244,20 @@
           {
             "project": "PAY",
             "right": "Plan"
+          }
+        ],
+        "edits": [
+          {
+            "key": "PAY-1",
+            "stage": "Writing"
+          },
+          {
+            "key": "PAY-2",
+            "stage": "Saving"
+          },
+          {
+            "key": "PAY-3",
+            "stage": "Unclear"
           }
         ],
         "elsewhere": 1,
@@ -5526,6 +5558,14 @@
         "NewStory": {
           "answer": {
             "Page": {
+              "edit": {
+                "is_changed": true,
+                "key": "PAY-1",
+                "locked": {
+                  "summary": "No."
+                },
+                "url": "https://example.com/browse/PAY-1"
+              },
               "form": {
                 "cannot": [
                   "Region"
@@ -5698,6 +5738,14 @@
         "NewStory": {
           "answer": {
             "Failed": "No."
+          },
+          "ask": 1
+        }
+      },
+      {
+        "NewStory": {
+          "answer": {
+            "Replaced": "Somebody saved this too."
           },
           "ask": 1
         }

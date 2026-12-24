@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::domain::{JiraAccount, StoryInput};
+use crate::domain::{JiraAccount, StoryInput, StoryKey};
 use crate::paths::{Paths, create_private_dir};
 
 /// More than Jira would ever take.
@@ -34,6 +34,9 @@ pub struct EditorFiles {
 pub struct EditedText {
     pub draft: Uuid,
     pub account: Option<JiraAccount>,
+    /// The story of Jira that is edited, `None` for a new one.
+    #[serde(default)]
+    pub edits: Option<StoryKey>,
     /// The ID of its field, `None` for the description.
     pub field: Option<String>,
     /// All of the story, as it was before the editor started.

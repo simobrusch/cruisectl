@@ -5,7 +5,9 @@
 
 use uuid::Uuid;
 
-use crate::domain::{IssueId, Readiness, Snapshot, Status, Story, StoryKey, Unsaved, UnsavedStage};
+use crate::domain::{
+    EditStage, IssueId, Readiness, Snapshot, Status, Story, StoryKey, Unsaved, UnsavedStage,
+};
 
 /// No key of Jira has a space.
 const PREFIX: &str = "new ";
@@ -50,6 +52,16 @@ pub fn key_text<'a>(key: &'a StoryKey, s: &'a Snapshot) -> &'a str {
 /// What a filter looks at instead of the key.
 pub fn filter_text(key: &StoryKey) -> &str {
     if is_unsaved(key) { NOT_SAVED } else { &key.0 }
+}
+
+/// What to say on a story whose change isn't in Jira.
+pub fn edit_mark(key: &StoryKey, s: &Snapshot) -> Option<&'static str> {
+    let edit = s.edits.iter().find(|edit| edit.key == *key)?;
+    Some(match edit.stage {
+        EditStage::Writing => "change not saved",
+        EditStage::Saving => "saving a change",
+        EditStage::Unclear => "change unclear",
+    })
 }
 
 /// How far it is, in a word or two.

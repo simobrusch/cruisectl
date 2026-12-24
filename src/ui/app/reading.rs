@@ -151,17 +151,25 @@ impl App {
             self.messages.inform(text);
             return Vec::new();
         };
+        let key = reading.key().clone();
+        let url = reading.details().map(|details| details.url.clone());
+        self.browse(&clean(&key.0), |site| match &url {
+            Some(url) => browser::address(url, site),
+            None => browser::page_of(&key, site),
+        })
+    }
+
+    /// Opens the page of this story, if it is on the user's site.
+    pub(super) fn browse(
+        &mut self,
+        key: &str,
+        page: impl FnOnce(&str) -> Option<String>,
+    ) -> Vec<Effect> {
         let Some(site) = self.jira_site().map(String::from) else {
             self.say_no_site();
             return Vec::new();
         };
-        let key = reading.key();
-        let page = match reading.details() {
-            Some(details) => browser::address(&details.url, &site),
-            None => browser::page_of(key, &site),
-        };
-        let key = clean(&key.0);
-        let Some(page) = page else {
+        let Some(page) = page(&site) else {
             let text = format!("The page of {key} isn't on {site}, so it wasn't opened.");
             self.messages.fail(&text);
             return Vec::new();

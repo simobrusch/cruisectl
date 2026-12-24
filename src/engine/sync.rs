@@ -247,6 +247,7 @@ impl Engine {
         if self.take_jira(login, answer) {
             if round == Round::Worked {
                 self.seek_again();
+                self.seek_edits();
             }
             round
         } else {

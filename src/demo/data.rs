@@ -94,6 +94,11 @@ pub(super) fn key(number: u32) -> StoryKey {
     StoryKey(format!("PAY-{number}"))
 }
 
+/// Everybody who works on the stories.
+pub(super) fn people() -> [Person; 4] {
+    [alex(), lena(), jonas(), priya()]
+}
+
 fn alex() -> Person {
     person("alex", "Alex")
 }

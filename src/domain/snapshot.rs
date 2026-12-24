@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::{
     ItemRef, JiraAccount, Person, Pr, Repo, Review, Run, Session, Shell, StatusId, Story, StoryKey,
-    Unsaved, Verdict,
+    Unsaved, UnsavedEdit, Verdict,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,6 +98,8 @@ pub struct Snapshot {
     pub stories: Vec<Story>,
     /// Those of the user that aren't in Jira yet, or not on the board.
     pub unsaved: Vec<Unsaved>,
+    /// Changes of stories that aren't in Jira yet.
+    pub edits: Vec<UnsavedEdit>,
     /// How many more there are of another account or board.
     pub elsewhere: usize,
     /// Empty as long as nobody knows.

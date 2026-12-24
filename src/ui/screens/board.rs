@@ -121,6 +121,7 @@ impl Screen for BoardScreen {
             (Cmd::CardLeft, plans(Cmd::CardLeft)),
             (Cmd::Back, !self.filter.is_empty()),
             (Cmd::NewStory, true),
+            (Cmd::Edit, self.current(snapshot).is_some()),
         ]
         .into_iter()
         .filter_map(|(cmd, works)| works.then_some(cmd))

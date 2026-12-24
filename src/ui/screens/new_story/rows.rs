@@ -2,7 +2,9 @@
 
 use serde_json::Value;
 
-use crate::domain::{Choice, FormField, FormKind, Sprint, StoryForm, StoryInput};
+use crate::domain::{
+    Choice, ESTIMATE, EditPart, FormField, FormKind, Sprint, StoryForm, StoryInput, TEXT, TITLE,
+};
 use crate::ui::screens::prompt::input::Input;
 use crate::ui::text::clean;
 
@@ -40,6 +42,8 @@ pub(super) struct Row {
     pub entry: Entry,
     /// Until then, the value stays as it came.
     pub is_changed: bool,
+    /// Why it can't be changed.
+    pub locked: Option<String>,
 }
 
 impl Row {
@@ -48,6 +52,7 @@ impl Row {
             slot,
             entry,
             is_changed: false,
+            locked: None,
         }
     }
 
@@ -109,6 +114,17 @@ impl Row {
         })
     }
 
+    /// The ID by which an edit knows its field.
+    fn field_id(&self) -> Option<&str> {
+        match &self.slot {
+            Slot::Kind | Slot::Sprint => None,
+            Slot::Title => Some(TITLE),
+            Slot::Text => Some(TEXT),
+            Slot::Estimate => Some(ESTIMATE),
+            Slot::Field(field) => Some(&field.id),
+        }
+    }
+
     /// The ID of its field in Jira, `None` for the usual ones.
     pub fn long_field(&self) -> Option<&str> {
         match &self.slot {
@@ -131,6 +147,18 @@ fn estimate(typed: &str) -> Result<Option<f32>, String> {
     let number = typed.parse::<f32>().ok();
     let number = number.filter(|number| number.is_finite() && *number >= 0.0);
     number.map(Some).ok_or_else(|| WRONG_ESTIMATE.into())
+}
+
+/// The rows for a story that Jira has. Its work type and its sprint aren't
+/// changed here.
+pub(super) fn rows_to_edit(form: &StoryForm, input: &StoryInput, edit: &EditPart) -> Vec<Row> {
+    let all = rows(form, input, &[]).into_iter();
+    let shown = all.filter(|row| row.slot != Slot::Kind);
+    let with_lock = shown.map(|row| Row {
+        locked: row.field_id().and_then(|id| edit.locked.get(id).cloned()),
+        ..row
+    });
+    with_lock.collect()
 }
 
 /// A row for each part that the form has. `sprints` is empty without sprints.

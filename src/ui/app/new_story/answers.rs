@@ -2,7 +2,7 @@
 
 use uuid::Uuid;
 
-use super::{App, Dialog, Engine, Form, KEPT, UNKNOWN, What, Writing, Yes};
+use super::{App, Asked, Dialog, Engine, Form, KEPT, UNKNOWN, What, Writing, Yes, edit};
 use crate::domain::{StoryAnswer, StoryPage};
 use crate::ui::app::questions::Question;
 use crate::ui::text::fit;
@@ -70,11 +70,23 @@ impl App {
                 self.messages.forget_news();
                 self.messages.fail(&why);
             }
+            (StoryAnswer::Replaced(text), _) => {
+                self.end_send(What::Send, is_awaited);
+                self.messages.forget_news();
+                self.tell_replaced(&text, &asked.name);
+            }
+            (StoryAnswer::NeedsConfirmation(_), What::Send) if asked.is_edit => {
+                let text = format!(
+                    "{} isn't saved: Jira has a question. Edit it again.",
+                    asked.name
+                );
+                self.messages.fail(&text);
+            }
             (StoryAnswer::NeedsAgreement(_) | StoryAnswer::NeedsConfirmation(_), _) => {
                 self.messages.inform(KEPT);
             }
-            (StoryAnswer::NotSent { id, why }, what) => {
-                self.on_not_sent(ask, id, &why, is_awaited, what, &asked.name);
+            (StoryAnswer::NotSent { id, why }, _) => {
+                self.on_not_sent(id, &why, is_awaited, &asked);
             }
             (StoryAnswer::Done(text), what) => {
                 self.end_send(what, is_awaited);
@@ -113,6 +125,7 @@ impl App {
         let snapshot = self.snapshot.take();
         if let Some(writing) = self.writing() {
             writing.seen = vec![page.version];
+            writing.is_typed |= page.edit.as_ref().is_some_and(|edit| edit.is_changed);
             writing.form = Some(match writing.form.take() {
                 Some(form) => {
                     // The engine has it only in memory so far.
@@ -151,15 +164,8 @@ impl App {
     }
 
     /// The text is still there: in the form, or as a draft.
-    fn on_not_sent(
-        &mut self,
-        ask: u64,
-        id: Uuid,
-        why: &str,
-        is_awaited: bool,
-        what: What,
-        name: &str,
-    ) {
+    fn on_not_sent(&mut self, id: Uuid, why: &str, is_awaited: bool, asked: &Asked) {
+        let (ask, what) = (asked.ask, asked.what);
         let writing = self.writing();
         let has_failed =
             |writing: &Writing| writing.keeping.is_some_and(|keeping| keeping.ask == ask);
@@ -175,11 +181,12 @@ impl App {
             return;
         }
         // The news first: a long title would push it out of a small window.
-        let name = match name {
+        let name = match asked.name.as_str() {
             "" => String::new(),
             name => format!(" ({})", fit(name, NAME)),
         };
         let text = match what {
+            _ if asked.is_edit => format!("Not in Jira: {why}{name}"),
             What::Keep => format!("Not saved: {why}{name}"),
             // An earlier try may have worked, so it says only what is known.
             What::Anyway(_) => why.into(),
@@ -191,15 +198,16 @@ impl App {
     /// The forms stay without an engine, with a word about what is unknown.
     pub(in crate::ui::app) fn lose_story_answers(&mut self) {
         let mut asked = self.asked.iter();
-        let is_unknown = asked.any(|x| matches!(x.what, What::Send | What::Anyway(_)));
+        let sent = asked.find(|x| matches!(x.what, What::Send | What::Anyway(_)));
+        let unknown = sent.map(|x| if x.is_edit { edit::UNKNOWN } else { UNKNOWN });
         self.asked.clear();
         self.dialogs.retain_mut(|dialog| match dialog {
             Dialog::Story(writing) => writing.lose_engine(),
             Dialog::Ideas(_) => true,
             _ => false,
         });
-        if is_unknown {
-            self.messages.fail(UNKNOWN);
+        if let Some(unknown) = unknown {
+            self.messages.fail(unknown);
         }
         self.lose_ai();
     }

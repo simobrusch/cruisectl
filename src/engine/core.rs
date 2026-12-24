@@ -12,12 +12,13 @@ use super::board::Step;
 use super::call::{Call, Reply};
 use super::change::Progress;
 use super::create::Desk;
+use super::edit::Latest;
 use super::failure::Failure;
 use super::pace::MIN_PAUSE;
 use super::sessions::Terminals;
 use super::state::State;
 use super::sync::{Round, Sources, ask};
-use super::text::{ACCOUNT_CHANGED, STOPPING};
+use super::text::{ACCOUNT_CHANGED, REPORT, STOPPING};
 use super::undoing::Patience;
 use super::wish::Turn;
 use crate::domain::{Action, Ages, ItemRef, JiraAccount, Snapshot};
@@ -106,8 +107,14 @@ impl Engine {
         action: Action,
         confirmed: bool,
     ) -> ActionOutcome {
-        let begun = self.begin(&mut self.lock(), client, request, action, confirmed);
-        self.follow(begun).await
+        let begun = {
+            let mut state = self.lock();
+            match state.edit_to_undo(client, &action) {
+                Some(edit) => Err(edit),
+                None => Ok(self.begin(&mut state, client, request, action, confirmed)),
+            }
+        };
+        self.end(client, begun).await
     }
 
     /// The same for an action that is only meant for this account. If another one
@@ -125,9 +132,25 @@ impl Engine {
             if state.whose.account.as_ref() != account {
                 return ActionOutcome::Failed(ACCOUNT_CHANGED.into());
             }
-            self.begin(&mut state, client, request, action, confirmed)
+            match state.edit_to_undo(client, &action) {
+                Some(edit) => Err(edit),
+                None => Ok(self.begin(&mut state, client, request, action, confirmed)),
+            }
         };
-        self.follow(begun).await
+        self.end(client, begun).await
+    }
+
+    /// An edit isn't one of the changes that wait for each other, so it has its
+    /// own way back.
+    async fn end(&self, client: Uuid, begun: Result<Begun, Latest>) -> ActionOutcome {
+        let latest = match begun {
+            Ok(begun) => return self.follow(begun).await,
+            Err(latest) => latest,
+        };
+        let engine = self.clone();
+        let task = tokio::spawn(async move { engine.undo_edit(client, latest).await });
+        task.await
+            .unwrap_or_else(|_| ActionOutcome::Failed(REPORT.into()))
     }
 
     async fn follow(&self, begun: Begun) -> ActionOutcome {

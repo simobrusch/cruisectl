@@ -1,5 +1,6 @@
-//! The form for a new story. It knows what was typed and says what a key asks
-//! for; the app talks to the engine and to the user's editor.
+//! The form for a new story, and for one that is edited. It knows what was typed
+//! and says what a key asks for; the app talks to the engine and to the user's
+//! editor.
 
 mod draw;
 mod rows;
@@ -14,7 +15,7 @@ use uuid::Uuid;
 
 use crate::domain::{Snapshot, Sprint, StoryInput, StoryPage};
 use crate::ui::app::List;
-use rows::{Entry, Row, Slot, rows};
+use rows::{Entry, Row, Slot, rows, rows_to_edit};
 
 /// What a key asks for.
 #[derive(Debug, PartialEq)]
@@ -28,6 +29,8 @@ pub(in crate::ui) enum Wish {
     /// description.
     Edit(Option<String>),
     Send,
+    /// Opens the page of the story in Jira.
+    Browse(String),
     Close,
     Drop,
     Restart,
@@ -61,8 +64,12 @@ impl Form {
             .map_or(&[], |s| &s.sprints);
         let form = Self {
             id: page.id,
-            rows: rows(&page.form, &page.input, sprints),
-            focus: 1,
+            rows: match &page.edit {
+                Some(edit) => rows_to_edit(&page.form, &page.input, edit),
+                None => rows(&page.form, &page.input, sprints),
+            },
+            // The title.
+            focus: usize::from(page.edit.is_none()),
             picker: None,
             edited: None,
             remarks: Vec::new(),
@@ -94,8 +101,16 @@ impl Form {
 
     /// Looks for stories with a similar title.
     pub fn compare(&mut self, snapshot: Option<&Snapshot>) {
+        if self.is_edit() {
+            return;
+        }
         let title = self.input().title;
         self.similar = snapshot.map_or(Vec::new(), |s| similar::similar(&title, s));
+    }
+
+    /// Whether Jira has this story already.
+    pub fn is_edit(&self) -> bool {
+        self.page.edit.is_some()
     }
 
     /// What was typed. A row with a mistake counts as empty.
@@ -126,7 +141,10 @@ impl Form {
         let empty = self
             .rows
             .iter()
-            .position(|row| row.is_required() && is_empty(row));
+            // What a story of Jira lacks already is no reason not to change it.
+            .position(|row| {
+                (row.is_changed || !self.is_edit()) && row.is_required() && is_empty(row)
+            });
         let empty = empty.map(|at| match &self.rows[at].slot {
             Slot::Title => (at, "The story needs a title.".to_string()),
             _ => {
@@ -170,6 +188,10 @@ impl Form {
 
     /// Opens what is in focus, or goes on to the next row.
     fn enter(&mut self) -> Wish {
+        if self.rows[self.focus].locked.is_some() {
+            let edit = self.page.edit.as_ref();
+            return edit.map_or(Wish::Nothing, |edit| Wish::Browse(edit.url.clone()));
+        }
         match &self.rows[self.focus].entry {
             Entry::Line(_) => {
                 self.focus = (self.focus + 1).min(self.rows.len() - 1);
@@ -224,6 +246,9 @@ impl Form {
         let Entry::Line(line) = &mut row.entry else {
             return Wish::Nothing;
         };
+        if row.locked.is_some() {
+            return Wish::Nothing;
+        }
         let before = line.text().to_string();
         change(line);
         if line.text() == before {
@@ -240,6 +265,9 @@ impl Form {
             return Wish::Nothing;
         }
         let row = &mut self.rows[self.focus];
+        if row.locked.is_some() {
+            return Wish::Nothing;
+        }
         if let Entry::Long(long) = &mut row.entry {
             long.push_str(&text.replace("\r\n", "\n").replace('\r', "\n"));
             row.is_changed = true;
@@ -254,7 +282,9 @@ impl Form {
     }
 
     fn long_row(&self, field: Option<&str>) -> Option<usize> {
-        let is_it = |row: &Row| matches!(row.entry, Entry::Long(_)) && row.long_field() == field;
+        let is_it = |row: &Row| {
+            matches!(row.entry, Entry::Long(_)) && row.long_field() == field && row.locked.is_none()
+        };
         self.rows.iter().position(is_it)
     }
 
@@ -291,8 +321,15 @@ impl Form {
         if self.picker.is_some() || at >= self.rows.len() {
             return Wish::Nothing;
         }
+        let was_here = self.focus == at;
         self.focus = at;
-        if let Entry::Line(line) = &mut self.rows[at].entry {
+        if self.rows[at].locked.is_some() && !was_here {
+            // The first click shows why.
+            return Wish::Nothing;
+        }
+        if self.rows[at].locked.is_none()
+            && let Entry::Line(line) = &mut self.rows[at].entry
+        {
             let text = line.text().to_string();
             line.point(&text, limit, column);
             return Wish::Nothing;

@@ -1,8 +1,9 @@
-//! Writing a new story: the form, what the engine says about it, and the
+//! Writing a new story or a change of one: the form, what the engine says about it, and the
 //! stories that Jira doesn't have yet.
 
 mod ai;
 mod answers;
+mod edit;
 mod saving;
 mod unsaved;
 
@@ -20,7 +21,7 @@ use super::hints::{Hint, place};
 use super::questions::Question;
 use super::shown::Shown;
 use super::{App, Effect, Engine, Note};
-use crate::domain::{JiraAccount, StoryRequest};
+use crate::domain::{JiraAccount, StoryKey, StoryRequest};
 use crate::protocol::ToEngine;
 use crate::ui::hits::{Hits, Target};
 use crate::ui::screens::new_story::{Form, Wish, draw_frame};
@@ -40,6 +41,8 @@ const UNKNOWN: &str = "It's unclear whether the story was created. Look at the b
 pub(super) struct Writing {
     /// Whose story it is. It never goes to another account.
     account: Option<JiraAccount>,
+    /// The story of Jira that is edited, `None` for a new one.
+    edits: Option<StoryKey>,
     /// `None` until Jira has said what it wants.
     form: Option<Form>,
     /// The question whose answer the user has to wait for.
@@ -66,6 +69,8 @@ pub(super) struct Asked {
     what: What,
     /// How the user knows the story.
     name: String,
+    /// Whether it is about a change of a story that Jira has.
+    is_edit: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +105,8 @@ pub(super) enum Yes {
     Drop(Uuid),
     /// What the user's editor left.
     UseText,
+    /// Edit the story once more.
+    EditAgain,
     /// The texts of this request may go to the AI program.
     LetAi(u64),
     /// Delete the story that was made from this draft.
@@ -107,9 +114,15 @@ pub(super) enum Yes {
 }
 
 impl Writing {
-    fn new(account: Option<JiraAccount>, ask: u64, is_typed: bool) -> Self {
+    fn new(
+        account: Option<JiraAccount>,
+        edits: Option<StoryKey>,
+        ask: u64,
+        is_typed: bool,
+    ) -> Self {
         Self {
             account,
+            edits,
             form: None,
             waits_for: Some(ask),
             keeping: None,
@@ -141,8 +154,9 @@ impl Writing {
         if let Some(form) = &self.form {
             form.draw(frame, body, theme, waiting, hits);
         } else {
-            let inside = draw_frame(frame, body, theme, "New story");
-            frame.render_widget(LOADING, inside);
+            let (title, text) = self.while_loading();
+            let inside = draw_frame(frame, body, theme, &title);
+            frame.render_widget(text, inside);
             let close = [Hint::new("Esc", "Close", Target::key(KeyCode::Esc))];
             if let Some(row) = inside.rows().next_back() {
                 let line: Line = close.iter().flat_map(|hint| hint.draw(theme)).collect();
@@ -180,8 +194,12 @@ impl App {
             return Vec::new();
         }
         let account = self.account();
+        let edits = match &request {
+            StoryRequest::Edit { key } => Some(key.clone()),
+            _ => None,
+        };
         let effect = self.ask(account.clone(), request, What::Page, name);
-        let writing = Writing::new(account, self.last_ask, is_typed);
+        let writing = Writing::new(account, edits, self.last_ask, is_typed);
         self.dialogs.push_front(Dialog::Story(Box::new(writing)));
         vec![effect]
     }
@@ -194,7 +212,15 @@ impl App {
         name: &str,
     ) -> Effect {
         self.last_ask += 1;
+        let is_edit = match &request {
+            StoryRequest::Edit { .. } => true,
+            StoryRequest::Keep { typing, .. } | StoryRequest::Send { typing, .. } => {
+                typing.edits.is_some()
+            }
+            _ => false,
+        };
         self.asked.push(Asked {
+            is_edit,
             ask: self.last_ask,
             what,
             name: clean(name),
@@ -237,9 +263,10 @@ impl App {
     fn stop_waiting(&mut self) -> Vec<Effect> {
         // The words before another work type may not be on disk yet.
         let saved = self.keep_now();
+        let kept = self.kept_text();
         self.close_writing();
         if saved.is_some() {
-            self.messages.inform(KEPT);
+            self.messages.inform(&kept);
         }
         saved.into_iter().collect()
     }
@@ -262,9 +289,11 @@ impl App {
             Wish::Kind(kind) => self.change_kind(kind),
             Wish::Edit(field) => self.edit(field),
             Wish::Send => self.send_story(false),
+            Wish::Browse(url) => self.open_edited_page(&url),
             Wish::Close => self.leave_story(),
             Wish::Drop => {
-                let question = Question::story("Throw this story away?", Yes::ThrowAway);
+                let text = self.drop_question();
+                let question = Question::story(&text, Yes::ThrowAway);
                 self.dialogs.push_front(question.into());
                 Vec::new()
             }
@@ -315,48 +344,13 @@ impl App {
 
     fn say_alone(&mut self) {
         if let Some(form) = self.writing().and_then(|writing| writing.form.as_mut()) {
-            form.problem = Some(NOT_KEPT.into());
+            let text = if form.is_edit() {
+                edit::NOT_KEPT
+            } else {
+                NOT_KEPT
+            };
+            form.problem = Some(text.into());
         }
-    }
-
-    fn send_story(&mut self, confirmed: bool) -> Vec<Effect> {
-        let is_connected = self.engine == Engine::Connected;
-        let Some(form) = self.writing().and_then(|writing| writing.form.as_mut()) else {
-            return Vec::new();
-        };
-        if let Some(why) = form.objection() {
-            form.problem = Some(why);
-            return Vec::new();
-        }
-        if !is_connected {
-            self.say_alone();
-            return Vec::new();
-        }
-        form.problem = None;
-        let agreed = self.writing().is_some_and(|writing| writing.is_agreed);
-        let Some((account, id, input)) = self.typed() else {
-            return Vec::new();
-        };
-        let Some(typing) = self.writing().map(Writing::typing) else {
-            return Vec::new();
-        };
-        let name = input.title.trim().to_string();
-        let request = StoryRequest::Send {
-            id,
-            typing,
-            input,
-            agreed,
-            confirmed,
-        };
-        let effect = self.ask(account, request, What::Send, &name);
-        let ask = self.last_ask;
-        if let Some(writing) = self.writing() {
-            writing.waits_for = Some(ask);
-            writing.note_sent(ask);
-            writing.is_dirty = false;
-            writing.is_typed = true;
-        }
-        vec![effect]
     }
 
     /// Closes the form. What was typed stays as a draft.
@@ -374,8 +368,9 @@ impl App {
         }
         let mistake = writing.form.as_ref().and_then(Form::mistake);
         let saved = self.keep_now();
+        let kept = self.kept_text();
         self.close_writing();
-        self.messages.inform(KEPT);
+        self.messages.inform(&kept);
         if let Some(mistake) = mistake {
             self.messages
                 .fail(&format!("One thing wasn't kept: {mistake}"));
@@ -418,6 +413,7 @@ impl App {
             Yes::Drop(id) => self.drop_unsaved(id, true),
             Yes::LetAi(ask) => self.on_ai_allowed(ask),
             Yes::TakeBack(id) => self.ask_back(id, true),
+            Yes::EditAgain => self.edit_replaced(),
             Yes::UseText => {
                 self.use_offer();
                 Vec::new()

@@ -120,6 +120,7 @@ fn bare(snapshot: Snapshot) -> Snapshot {
         prs: Vec::new(),
         runs: Vec::new(),
         sessions: Vec::new(),
+        edits: Vec::new(),
         pending: Vec::new(),
         under_way: Vec::new(),
         log: Vec::new(),
