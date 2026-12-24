@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{Changes, Check, Sha};
+use crate::clean::clean;
 pub use verify::verify;
 
 /// Changes with how the ID is made. All saved proofs become old then.
@@ -245,32 +246,56 @@ impl CriterionId {
 
 /// One proof for each criterion that the story has now, in its order.
 ///
-/// Of several proposals for one, the first that holds counts, or else the first.
-/// If a review of this commit has said something, older ones don't count.
+/// The proposals have to come in the order of the reviews, the oldest first. For
+/// each criterion only those about `head` count, or without any those about the
+/// commit that was reviewed last. Leave out what a later review of the same
+/// commit replaces.
+///
+/// Of several that count, one that says "not met" is shown, or else the first
+/// that holds, or else the first.
 pub fn proofs(proposals: &[Proposal], facts: &ProofFacts) -> Vec<Proof> {
-    let states: Vec<_> = proposals.iter().map(|it| (it, verify(it, facts))).collect();
     let criteria = facts.criteria.iter();
-    criteria
-        .map(|criterion| proof(criterion, &states))
-        .collect()
+    let proof = |criterion| proof(criterion, proposals, facts);
+    criteria.map(proof).collect()
 }
 
-fn proof(criterion: &CriterionId, states: &[(&Proposal, ProofState)]) -> Proof {
-    let about = states.iter().filter(|(it, _)| it.criterion == *criterion);
-    let (old, new): (Vec<_>, Vec<_>) = about.partition(|(_, state)| *state == ProofState::Old);
-    let counted = if new.is_empty() { old } else { new };
-    let holds = |state: &ProofState| matches!(state, ProofState::Holds { .. });
-    let first_that_holds = counted.iter().find(|(_, state)| holds(state));
-    let (target, state) = match first_that_holds.or(counted.first()) {
+fn proof(criterion: &CriterionId, proposals: &[Proposal], facts: &ProofFacts) -> Proof {
+    let about = || proposals.iter().filter(|it| it.criterion == *criterion);
+    let is_new = about().any(|it| it.commit == facts.head);
+    let last = about().next_back().map(|it| &it.commit);
+    let commit = if is_new { Some(&facts.head) } else { last };
+    let counted: Vec<_> = about()
+        .filter(|it| Some(&it.commit) == commit)
+        .map(|it| (it, verify(it, facts)))
+        .collect();
+    // The smallest is shown.
+    let rank = |state: &ProofState| match state {
+        ProofState::Missing(Why::NotMet) => 0,
+        ProofState::Holds { .. } => 1,
+        _ => 2,
+    };
+    let shown = counted.iter().min_by_key(|(_, state)| rank(state));
+    let (target, state) = match shown {
         Some((proposal, state)) => (proposal.target.clone(), state.clone()),
         None => (None, ProofState::Missing(Why::NotReviewed)),
     };
+    let mut disputes: Vec<String> = Vec::new();
+    for dispute in counted.iter().filter_map(|(it, _)| it.dispute.as_ref()) {
+        if !is_blank(dispute) && !disputes.contains(dispute) {
+            disputes.push(dispute.clone());
+        }
+    }
     Proof {
         criterion: criterion.clone(),
         target,
         state,
-        disputes: Vec::new(),
+        disputes,
     }
+}
+
+/// Whether nobody would see anything of the text.
+fn is_blank(text: &str) -> bool {
+    clean(text).trim().is_empty()
 }
 
 /// Leaves out all texts, because they come from an agent.

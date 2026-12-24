@@ -1,18 +1,25 @@
 //! Compares one proposal with the facts.
 
+use std::collections::BTreeSet;
+
 use super::{
-    CiJob, HeadTests, ProofFacts, ProofState, Proposal, RunBy, Seen, Target, TestEnd, TestResult,
-    TestRun, Why,
+    Answer, CiJob, HeadTests, ProofFacts, ProofState, Proposal, RunBy, Seen, Target, TestEnd,
+    TestResult, TestRun, Why, is_blank,
 };
 use crate::domain::checks::Outcome;
 use crate::domain::{ChangeBody, Changes, Check, RowKind, newest};
 
 pub fn verify(proposal: &Proposal, facts: &ProofFacts) -> ProofState {
-    if facts.head.0.trim().is_empty() {
+    if is_blank(&facts.head.0) {
         return ProofState::Missing(Why::NotRead);
     }
     if proposal.commit != facts.head || !facts.criteria.contains(&proposal.criterion) {
         return ProofState::Old;
+    }
+    match proposal.answer {
+        Answer::Met => {}
+        Answer::NotMet => return ProofState::Missing(Why::NotMet),
+        Answer::Unsure => return ProofState::Missing(Why::Unsure),
     }
     let seen = match &proposal.target {
         None => Err(Why::NoTarget),
@@ -28,18 +35,13 @@ pub fn verify(proposal: &Proposal, facts: &ProofFacts) -> ProofState {
 
 fn test(path: &str, name: &str, facts: &ProofFacts) -> Result<Seen, Why> {
     let tests = facts.tests.as_ref().ok_or(Why::NotRead)?;
-    let mut here = tests
-        .found
-        .iter()
-        .filter(|test| test.path == path && test.name == name);
-    let Some(test) = here.next() else {
-        let is_unread = tests.unread.iter().any(|unread| unread == path);
-        return Err(if is_unread {
-            Why::NotRead
-        } else {
-            Why::NotThere
-        });
-    };
+    let is_unread = tests.unread.iter().any(|unread| unread == path);
+    if is_unread || tests.commit != facts.head {
+        return Err(Why::NotRead);
+    }
+    let of_file = tests.found.iter().filter(|test| test.path == path);
+    let mut here = of_file.filter(|test| test.name == name);
+    let test = here.next().ok_or(Why::NotThere)?;
     if here.next().is_some() {
         return Err(Why::SeveralTests);
     }
@@ -51,53 +53,90 @@ fn test(path: &str, name: &str, facts: &ProofFacts) -> Result<Seen, Why> {
     Ok(Seen::Test { line, by })
 }
 
-/// Who saw the test pass on this commit.
-fn who_saw(path: &str, name: &str, tests: &HeadTests, facts: &ProofFacts) -> Result<RunBy, Why> {
-    let named = tests.found.iter().filter(|test| test.name == name);
-    let is_only_one = named.count() == 1 && tests.unread.is_empty();
-    let of_head = facts.runs.iter().filter(|run| run.commit == facts.head);
-    let ends: Vec<_> = of_head
-        .map(|run| (run, end_in(run, path, name, is_only_one)))
-        .collect();
-    let has = |why| ends.iter().any(|(_, end)| *end == Err(why));
-    if has(Why::Failed) {
-        return Err(Why::Failed);
-    }
-    let passed = || {
-        let passed = ends.iter().filter(|(_, end)| end.is_ok());
-        passed.map(|(run, _)| &run.by)
-    };
-    // Others can look at CI too.
-    let in_ci = passed().find(|by| matches!(by, RunBy::Ci(_)));
-    if let Some(by) = in_ci.or_else(|| passed().next()) {
-        return Ok(by.clone());
-    }
-    let reasons = [Why::SeveralTests, Why::Skipped];
-    Err(reasons
-        .into_iter()
-        .find(|why| has(*why))
-        .unwrap_or(Why::NotSeen))
+/// A run, and what it says about one test.
+struct Part<'a> {
+    run: &'a TestRun,
+    results: Vec<&'a TestResult>,
 }
 
-/// How a run ended for this test, which has to pass in all its cases.
-fn end_in(run: &TestRun, path: &str, name: &str, is_only_one: bool) -> Result<(), Why> {
-    let is_here = |of_run: &Option<String>| of_run.as_deref().is_none_or(|it| it == path);
-    let all = run.results.iter();
-    let results: Vec<_> = all
-        .filter(|result| result.name == name && is_here(&result.path))
-        .collect();
-    let is_certain = |result: &TestResult| is_only_one || result.path.is_some();
-    let has = |end| results.iter().any(|it| it.end == end && is_certain(it));
-    if results.is_empty() {
-        Err(Why::NotSeen)
-    } else if has(TestEnd::Failed) {
-        Err(Why::Failed)
-    } else if !results.iter().all(|result| is_certain(result)) {
-        Err(Why::SeveralTests)
-    } else if has(TestEnd::Skipped) {
-        Err(Why::Skipped)
+impl Part<'_> {
+    fn has(&self, end: TestEnd) -> bool {
+        self.results.iter().any(|result| result.end == end)
+    }
+
+    fn passes(&self, case: Option<&str>) -> bool {
+        let of_case = || self.results.iter().filter(|it| it.case.as_deref() == case);
+        let mut ends = of_case().map(|result| result.end);
+        self.run.is_whole && of_case().next().is_some() && ends.all(|end| end == TestEnd::Passed)
+    }
+}
+
+/// Who saw the test pass on this commit, in each of its cases.
+fn who_saw(path: &str, name: &str, tests: &HeadTests, facts: &ProofFacts) -> Result<RunBy, Why> {
+    let runs = || facts.runs.iter().filter(|run| run.commit == facts.head);
+    let parts = |wanted: Owner| {
+        let of_wanted = move |result: &&TestResult| {
+            result.name == name && owner(result.path.as_deref(), path, name, tests) == wanted
+        };
+        runs().map(move |run| Part {
+            run,
+            results: run.results.iter().filter(of_wanted).collect(),
+        })
+    };
+    let ours: Vec<Part> = parts(Owner::This).collect();
+    let doubtful: Vec<Part> = parts(Owner::Unknown).collect();
+    let is_in = |parts: &[Part], end| parts.iter().any(|part| part.has(end));
+    if is_in(&ours, TestEnd::Failed) {
+        return Err(Why::Failed);
+    }
+    if is_in(&doubtful, TestEnd::Failed) {
+        return Err(Why::SeveralTests);
+    }
+    let results = ours.iter().flat_map(|part| &part.results);
+    let cases: BTreeSet<Option<&str>> = results.map(|result| result.case.as_deref()).collect();
+    let passes = |case| ours.iter().any(|part| part.passes(case));
+    if !cases.is_empty() && cases.iter().copied().all(passes) {
+        // The one that says most about the test. Others can look at CI too.
+        let rank = |part: &&Part| {
+            let passed = cases.iter().filter(|case| part.passes(**case)).count();
+            let is_ci = matches!(part.run.by, RunBy::Ci(_));
+            (cases.len() - passed, !is_ci)
+        };
+        let shown = ours.iter().min_by_key(rank).ok_or(Why::NotSeen)?;
+        return Ok(shown.run.by.clone());
+    }
+    let is_cut = !facts.has_all_runs || runs().any(|run| !run.is_whole);
+    Err(if doubtful.iter().any(|part| !part.results.is_empty()) {
+        Why::SeveralTests
+    } else if is_cut {
+        Why::NotRead
+    } else if is_in(&ours, TestEnd::Skipped) {
+        Why::Skipped
     } else {
-        Ok(())
+        Why::NotSeen
+    })
+}
+
+/// Which test a result with the right name is about.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Owner {
+    This,
+    Other,
+    Unknown,
+}
+
+fn owner(of_result: Option<&str>, path: &str, name: &str, tests: &HeadTests) -> Owner {
+    let named = || tests.found.iter().filter(|test| test.name == name);
+    let is_only_one = named().count() == 1 && tests.unread.is_empty();
+    let is_known = |file: &str| {
+        named().any(|test| test.path == file) || tests.unread.iter().any(|unread| unread == file)
+    };
+    match of_result {
+        Some(file) if file == path => Owner::This,
+        Some(file) if is_known(file) => Owner::Other,
+        None if is_only_one => Owner::This,
+        // The run may name the file in another way.
+        _ => Owner::Unknown,
     }
 }
 
@@ -121,7 +160,7 @@ fn is_changed(changes: &Changes, path: &str, line: u32) -> bool {
         ChangeBody::Rows(hunks) => hunks.iter().flat_map(|hunk| &hunk.lines).collect(),
         _ => Vec::new(),
     });
-    rows.any(|row| row.kind == RowKind::Added && row.new == Some(line))
+    rows.any(|row| row.kind == RowKind::Added && row.new == Some(line) && !is_blank(&row.text))
 }
 
 /// Whether the file may have more changes than we know.
@@ -147,8 +186,11 @@ fn bodies<'a>(changes: &'a Changes, path: &str) -> impl Iterator<Item = &'a Chan
 /// Every check of this name has to pass, because nobody can tell which one is
 /// meant.
 fn check(name: &str, facts: &ProofFacts) -> Result<Seen, Why> {
-    let checks = &facts.checks.as_ref().ok_or(Why::NotRead)?.all;
-    let named = newest(checks.clone())
+    let checks = facts.checks.as_ref().ok_or(Why::NotRead)?;
+    if checks.commit != facts.head {
+        return Err(Why::NotRead);
+    }
+    let named = newest(checks.all.clone())
         .into_iter()
         .filter(|check| check.name == name);
     let named: Vec<Check> = named.collect();

@@ -422,7 +422,8 @@ fn a_failure_that_may_be_of_the_test_stops_the_proof() {
     ];
 
     for (tests, failure) in cases {
-        for ci in [in_ci(&[failure.clone()]), cut(in_ci(&[failure]))] {
+        let whole = in_ci(&[failure]);
+        for ci in [whole.clone(), cut(whole)] {
             let facts = ProofFacts {
                 tests: Some(tests.clone()),
                 ..with_runs(&[ci, ours(&[result_in(PAY, TestEnd::Passed)])])
