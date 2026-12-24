@@ -16,7 +16,7 @@ mod details;
 mod disk;
 mod ending;
 mod failure;
-mod hub;
+pub(crate) mod hub;
 pub mod lifecycle;
 mod linking;
 pub(crate) mod lock;

@@ -117,7 +117,9 @@ impl Links {
     /// The pull request with its story. As it comes from GitHub, `also` has the
     /// keys of all its texts.
     pub fn linked(&self, pr: Pr, stories: &HashSet<StoryKey>) -> Pr {
-        let mut named = mentions(&pr.branch, &pr.title, "");
+        // The branch of a fork comes with its owner, whose name can look like a key.
+        let branch = pr.branch.rsplit(':').next().unwrap_or_default();
+        let mut named = mentions(branch, &pr.title, "");
         for key in &pr.also {
             if !named.iter().any(|known| known.key == *key) {
                 let (key, place) = (key.clone(), Place::Body);

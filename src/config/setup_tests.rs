@@ -265,6 +265,38 @@ fn the_host_may_be_written_in_any_case_or_use_port_443() {
     );
 }
 
+#[test]
+fn a_company_has_its_own_host() {
+    let root = TempDir::new().expect("temp dir");
+    let ours = make_repo(root.path(), "a", "shop@shop.ghe.com:shop/pay.git");
+    let public = make_repo(root.path(), "b", "git@github.com:shop/web.git");
+
+    let on = |folder: &Path, host| github_remote(folder, host);
+    assert_eq!(on(&ours, "shop.ghe.com").as_deref(), Some("shop/pay"));
+    assert_eq!(on(&ours, "github.com"), None);
+    assert_eq!(on(&public, "github.com").as_deref(), Some("shop/web"));
+    assert_eq!(on(&public, "shop.ghe.com"), None);
+    assert_eq!(on(root.path(), "github.com"), None, "it is no repo");
+}
+
+/// As `git worktree add` makes it.
+#[test]
+fn a_second_working_folder_has_the_remote_of_its_repo() {
+    let root = TempDir::new().expect("temp dir");
+    let repo = make_repo(root.path(), "pay", "git@github.com:shop/pay.git");
+    let (data, folder) = (repo.join(".git/worktrees/fix"), root.path().join("fix"));
+    fs::create_dir_all(&data).expect("create");
+    fs::create_dir(&folder).expect("create");
+    fs::write(data.join("commondir"), "../..\n").expect("write");
+    let place = format!("gitdir: {}\n", data.display());
+    fs::write(folder.join(".git"), place).expect("write");
+
+    let found = github_remote(&folder, "github.com");
+
+    assert_eq!(found.as_deref(), Some("shop/pay"));
+    assert_eq!(names(&find_repos(root.path(), 3)), ["shop/pay"], "listed once");
+}
+
 /// A folder may be called anything, also something that a terminal obeys.
 #[test]
 fn a_folder_name_cannot_control_the_terminal() {

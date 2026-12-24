@@ -10,7 +10,7 @@ const ALEX: &str = "101";
 async fn cloud() -> (Fake, GitHubCloud) {
     let data = Data::default().person("ghp_made-up-by-alex", 101, "alex");
     let (fake, client) = start(data).await;
-    (fake, GitHubCloud::new(client))
+    (fake, GitHubCloud::new(client, Watched::default()))
 }
 
 /// Each of these would compile no more if a type that only reads could change
@@ -62,8 +62,6 @@ async fn what_is_not_built_yet_says_so_and_asks_nothing() {
     let before = fake.seen().len();
     let expected = PortError::NotSent("This is not available yet.".into());
 
-    let fetched = cloud.fetch(&GitHubAsk::default()).await;
-    assert_eq!(fetched, Err(expected.clone()));
     for at in subjects() {
         assert_eq!(cloud.look(&at).await, Err(expected.clone()), "{at:?}");
     }

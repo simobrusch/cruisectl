@@ -3,6 +3,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::domain::is_github_repo;
+
+const GITHUB: &str = "github.com";
 const SKIPPED: [&str; 2] = ["node_modules", "target"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,7 +24,10 @@ pub fn find_repos(root: &Path, depth: usize) -> Vec<FoundRepo> {
 }
 
 fn search(folder: &Path, depth: usize, found: &mut Vec<FoundRepo>) {
-    if let Some(github) = github_remote(folder) {
+    // Not a second working folder of a repo, whose first one is found by itself.
+    let git = folder.join(".git");
+    let is_repo = git.symlink_metadata().is_ok_and(|git| git.is_dir());
+    if let Some(github) = is_repo.then(|| remote_in(&git, GITHUB)).flatten() {
         found.push(FoundRepo {
             path: folder.to_path_buf(),
             github,
@@ -47,11 +53,23 @@ fn search(folder: &Path, depth: usize, found: &mut Vec<FoundRepo>) {
     }
 }
 
-fn github_remote(folder: &Path) -> Option<String> {
+/// `owner/name` of the first remote on this host of GitHub. `None` if the folder has
+/// none, or is no repo.
+pub fn github_remote(folder: &Path, host: &str) -> Option<String> {
     let git = folder.join(".git");
-    if !git.symlink_metadata().is_ok_and(|git| git.is_dir()) {
-        return None;
+    if git.is_dir() {
+        return remote_in(&git, host);
     }
+    // A second working folder only names the place of its data, and that names the
+    // one that all of them share.
+    let place = fs::read_to_string(&git).ok()?;
+    let place = folder.join(place.trim().strip_prefix("gitdir:")?.trim());
+    let shared = fs::read_to_string(place.join("commondir"));
+    let shared = shared.map_or_else(|_| place.clone(), |shared| place.join(shared.trim()));
+    remote_in(&shared, host)
+}
+
+fn remote_in(git: &Path, host: &str) -> Option<String> {
     let config = fs::read_to_string(git.join("config")).ok()?;
     let mut in_remote = false;
     for line in config.lines().map(str::trim) {
@@ -60,7 +78,7 @@ fn github_remote(folder: &Path) -> Option<String> {
         } else if in_remote
             && let Some((key, url)) = line.split_once('=')
             && key.trim() == "url"
-            && let Some(name) = on_github(url.trim())
+            && let Some(name) = on_github(url.trim(), host)
         {
             return Some(name);
         }
@@ -68,21 +86,19 @@ fn github_remote(folder: &Path) -> Option<String> {
     None
 }
 
-/// `owner/name` if the address is on github.com.
-fn on_github(url: &str) -> Option<String> {
+/// `owner/name` if the address is on this host.
+fn on_github(url: &str, wanted: &str) -> Option<String> {
     let (host, path) = match url.split_once("://") {
         Some((_, rest)) => rest.split_once('/')?,
         None => url.split_once(':')?,
     };
     let host = host.rsplit('@').next()?;
     // The second one is GitHub's address for SSH over the HTTPS port.
-    let hosts = ["github.com", "ssh.github.com:443"];
-    if !hosts.iter().any(|known| host.eq_ignore_ascii_case(known)) {
+    let is_other_port = wanted == GITHUB && host.eq_ignore_ascii_case("ssh.github.com:443");
+    if !(host.eq_ignore_ascii_case(wanted) || is_other_port) {
         return None;
     }
     let path = path.trim_end_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
-    let (owner, name) = path.split_once('/')?;
-    let plain = !owner.is_empty() && !name.is_empty() && !name.contains('/');
-    plain.then(|| path.to_string())
+    is_github_repo(path).then(|| path.to_string())
 }

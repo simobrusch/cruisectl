@@ -108,6 +108,15 @@ fn the_keys_of_the_text_are_those_that_no_other_place_has() {
     assert_eq!(linked.also, [key("PAY-1")]);
 }
 
+/// Names of accounts can look like a key.
+#[test]
+fn the_owner_of_a_fork_names_no_story() {
+    let pr = from_github(7, "pay-7:PAY-142-retry", &["PAY-142"]);
+    let pr = Links::default().linked(pr, &stories(&["PAY-7", "PAY-142"]));
+    let expected = to(Link::Branch, "PAY-142", &[]);
+    assert_eq!((pr.link, pr.story, pr.also), expected);
+}
+
 #[test]
 fn a_fork_with_the_same_branch_is_another_pr() {
     let known = stories(&["PAY-1", "PAY-2"]);

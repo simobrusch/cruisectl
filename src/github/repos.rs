@@ -1,10 +1,367 @@
 //! All repos of the settings, as the engine keeps them.
+//!
+//! The engine asks every few seconds, and what is due is decided here: a list costs
+//! GitHub much more time than one pull request.
 
-use super::cloud::not_yet;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use serde_json::json;
+use tokio::time::Instant;
+
+use super::budget::{Api, Pace};
 use super::error::Failed;
+use super::found::Missing;
+use super::prs::{self, About, Around, WithList, WithOne};
 use super::reader::Reader;
-use crate::ports::{GitHubAsk, GitHubFetched};
+use super::signal::Signal;
+use crate::domain::{ItemRef, Pr, PrId, Repo};
+use crate::ports::{GitHubAsk, GitHubData, GitHubFetched, GitHubItem, GitHubPart};
 
-pub(super) async fn fetch(_: &Reader, _: &GitHubAsk) -> Result<GitHubFetched, Failed> {
-    not_yet().await
+/// GitHub took up to 9 of its 10 seconds for a page of 20.
+const PER_PAGE: usize = 10;
+const MOST_PRS: usize = 100;
+/// Between two looks at the list of a repo.
+const PAUSE: Duration = Duration::from_secs(60);
+/// A list with many pages waits longer: this for each of them, from all repos.
+const PAUSE_PER_PAGE: Duration = Duration::from_secs(4);
+/// No further list starts after this time, so that what is there gets shown and
+/// what is on the screen stays fresh. The others come in the next round.
+const ROUND: Duration = Duration::from_secs(15);
+const NEARLY_USED_UP: &str = "Most of what GitHub allows per hour is used up. \
+    The pull requests are read again later.";
+
+/// What a login looks after.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Watched {
+    /// With their owners, such as `shop/pay`.
+    pub repos: Vec<String>,
+    /// Accounts of people that count as an AI.
+    pub ai_reviewers: Vec<String>,
+    /// Whether GitHub tells this login what is new.
+    pub notifications: bool,
 }
+
+/// What was read when.
+#[derive(Debug, Default)]
+pub(super) struct Lists {
+    watched: Mutex<Watched>,
+    rhythm: Mutex<Rhythm>,
+    is_urgent: AtomicBool,
+}
+
+impl Lists {
+    pub fn new(watched: Watched) -> Self {
+        Self {
+            watched: Mutex::new(watched),
+            ..Self::default()
+        }
+    }
+
+    pub fn watch(&self, watched: Watched) {
+        *lock(&self.watched) = watched;
+        self.read_all_soon();
+    }
+
+    /// The next round reads all of them, whenever that was done last.
+    pub fn read_all_soon(&self) {
+        self.is_urgent.store(true, Ordering::Relaxed);
+    }
+}
+
+fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[derive(Clone, Debug, Default)]
+struct Rhythm {
+    turns: HashMap<String, Turn>,
+    signal: Signal,
+    /// Repos in small letters that have news.
+    news: HashSet<String>,
+}
+
+/// The last look at the list of a repo.
+#[derive(Clone, Debug)]
+struct Turn {
+    ended: Instant,
+    pages: u32,
+    /// It stays until the next look, since the engine forgets it every time.
+    problem: Option<String>,
+}
+
+impl Rhythm {
+    /// The repos whose turn it is, those first that waited longest.
+    fn due<'a>(&self, repos: &'a [String], pace: Pace) -> Vec<&'a String> {
+        let pages: u32 = self.turns.values().map(|turn| turn.pages).sum();
+        let pause = PAUSE.max(PAUSE_PER_PAGE * pages);
+        let pause = match pace {
+            Pace::Normal => pause,
+            Pace::Slow => pause * 2,
+            Pace::OnlyUser => return Vec::new(),
+        };
+        let is_due = |repo: &&String| {
+            let has_news = self.news.contains(&repo.to_lowercase());
+            let pause = if has_news { pause / 2 } else { pause };
+            let turn = self.turns.get(*repo);
+            turn.is_none_or(|turn| turn.ended.elapsed() >= pause)
+        };
+        let mut due: Vec<_> = repos.iter().filter(is_due).collect();
+        due.sort_by_key(|repo| self.turns.get(*repo).map(|turn| turn.ended));
+        due
+    }
+}
+
+/// Everything that one round has read so far.
+struct Round<'a> {
+    on: &'a Reader,
+    watched: &'a Watched,
+    abouts: HashMap<String, About>,
+    prs: Vec<Pr>,
+    read: HashSet<String>,
+    cut: Vec<GitHubPart>,
+    gone: Vec<GitHubItem>,
+    problems: Vec<String>,
+}
+
+pub(super) async fn fetch(
+    on: &Reader,
+    lists: &Lists,
+    ask: &GitHubAsk,
+) -> Result<GitHubFetched, Failed> {
+    let started = Instant::now();
+    let is_urgent = lists.is_urgent.swap(false, Ordering::Relaxed);
+    let watched = lock(&lists.watched).clone();
+    let mut rhythm = lock(&lists.rhythm).clone();
+    if ask.whole || is_urgent {
+        rhythm.turns.clear();
+    }
+    rhythm.turns.retain(|repo, _| watched.repos.contains(repo));
+    let mut round = Round::new(on, &watched);
+
+    for id in by_name(ask) {
+        round.read_one(id).await?;
+    }
+    if watched.notifications && ask.watched {
+        rhythm.news.extend(rhythm.signal.look(on).await);
+    }
+    let pace = on.pace(Api::GraphQl);
+    for repo in rhythm.due(&watched.repos, pace) {
+        if started.elapsed() >= ROUND {
+            break;
+        }
+        let turn = round.read_list(repo).await?;
+        rhythm.news.remove(&repo.to_lowercase());
+        rhythm.turns.insert(repo.clone(), turn);
+    }
+    // Only a round that comes to its end counts.
+    let problems = watched
+        .repos
+        .iter()
+        .filter_map(|repo| rhythm.turns.get(repo));
+    let problems = problems.filter_map(|turn| turn.problem.clone());
+    round.problems.extend(problems);
+    if pace == Pace::OnlyUser {
+        round.problems.push(NEARLY_USED_UP.into());
+    }
+    *lock(&lists.rhythm) = rhythm;
+    Ok(round.fetched(ask))
+}
+
+/// What the user looks at, and what the engine names.
+fn by_name(ask: &GitHubAsk) -> Vec<&PrId> {
+    let shown = match &ask.on_screen {
+        Some(ItemRef::Pr(id)) => Some(id),
+        _ => None,
+    };
+    let others = ask.changed.iter().filter(|id| Some(*id) != shown);
+    shown.into_iter().chain(others).collect()
+}
+
+/// Whether the other repos would fail in the same way.
+fn concerns_all(error: &Failed) -> bool {
+    matches!(
+        error,
+        Failed::Offline | Failed::Login(_) | Failed::Limit { .. } | Failed::NotSent(_)
+    )
+}
+
+impl<'a> Round<'a> {
+    fn new(on: &'a Reader, watched: &'a Watched) -> Self {
+        Self {
+            on,
+            watched,
+            abouts: HashMap::new(),
+            prs: Vec::new(),
+            read: HashSet::new(),
+            cut: Vec::new(),
+            gone: Vec::new(),
+            problems: Vec::new(),
+        }
+    }
+
+    async fn read_one(&mut self, id: &PrId) -> Result<(), Failed> {
+        let Some((owner, name)) = id.repo.split_once('/') else {
+            return Ok(());
+        };
+        if !self.watched.repos.contains(&id.repo) {
+            return Ok(());
+        }
+        let variables = json!({"owner": owner, "name": name, "number": id.number});
+        let found = self.on.ask::<prs::Answer<WithOne>>(prs::ONE_PR, variables);
+        let (answer, missing) = match found.await {
+            Ok(found) => found.split(),
+            Err(error) if concerns_all(&error) => return Err(error),
+            Err(error) => {
+                self.problems.push(format!("{id}: {error}"));
+                return Ok(());
+            }
+        };
+        let path = "repository.pullRequest";
+        let repo = answer.repository;
+        if let Some(node) = repo.pull_request {
+            let pr = self.pr(node, &id.repo, &repo.about, missing.as_ref(), path);
+            self.prs.push(pr);
+        } else if is_not_found(missing.as_ref(), path) {
+            self.gone.push(GitHubItem::Pr(id.clone()));
+        } else {
+            self.problems.push(format!("{id}: Couldn't be read."));
+        }
+        self.abouts.insert(id.repo.clone(), repo.about);
+        Ok(())
+    }
+
+    /// Reads the open ones of a repo. If a page fails, none of them count: the
+    /// engine would take those that are missing for closed ones.
+    async fn read_list(&mut self, repo: &str) -> Result<Turn, Failed> {
+        let mut pages = 0;
+        let read = self.pages_of(repo, &mut pages).await;
+        let problem = match read {
+            Ok(is_cut) => is_cut.then(|| {
+                self.cut.push(GitHubPart::Prs(repo.into()));
+                format!(
+                    "{repo} has more than {MOST_PRS} open pull requests. \
+                     Only the {MOST_PRS} that changed last are shown."
+                )
+            }),
+            Err(error) if concerns_all(&error) => return Err(error),
+            Err(error) => Some(format!("{repo}: {error}")),
+        };
+        Ok(Turn {
+            ended: Instant::now(),
+            pages,
+            problem,
+        })
+    }
+
+    /// Returns whether there are more.
+    async fn pages_of(&mut self, repo: &str, pages: &mut u32) -> Result<bool, Failed> {
+        let (owner, name) = repo.split_once('/').unwrap_or((repo, ""));
+        let mut after: Option<String> = None;
+        let mut read: Vec<Pr> = Vec::new();
+        let path = "repository.pullRequests";
+        let is_cut = loop {
+            *pages += 1;
+            let variables =
+                json!({"owner": owner, "name": name, "first": PER_PAGE, "after": after});
+            let found = self
+                .on
+                .ask::<prs::Answer<WithList>>(prs::OPEN_PRS, variables);
+            let (answer, missing) = found.await?.split();
+            let WithList {
+                about,
+                pull_requests: list,
+            } = answer.repository;
+            let is_hidden = matches!(missing, Some(Missing::Items));
+            let mut is_cut = is_hidden || list.nodes.iter().any(Option::is_none);
+            for (index, node) in list.nodes.into_iter().enumerate() {
+                let path = format!("{path}.nodes.{index}");
+                let Some(node) = node else { continue };
+                read.push(self.pr(node, repo, &about, missing.as_ref(), &path));
+            }
+            self.abouts.insert(repo.into(), about);
+            let next = list.page_info.end_cursor;
+            let next =
+                next.filter(|next| list.page_info.has_next_page && after.as_ref() != Some(next));
+            is_cut |= list.page_info.has_next_page && next.is_none();
+            if is_cut || next.is_none() || read.len() >= MOST_PRS {
+                break is_cut || next.is_some();
+            }
+            after = next;
+        };
+        read.truncate(MOST_PRS);
+        // One that was also read by itself is older than the list by now.
+        let is_older = |pr: &Pr| read.iter().any(|new| new.id == pr.id);
+        self.prs.retain(|pr| !is_older(pr));
+        self.prs.extend(read);
+        self.read.insert(repo.into());
+        Ok(is_cut)
+    }
+
+    fn pr(
+        &self,
+        node: prs::Node,
+        repo: &str,
+        about: &About,
+        missing: Option<&Missing>,
+        path: &str,
+    ) -> Pr {
+        let (lacks_checks, lacks_more) = prs::lacks(missing, path);
+        let around = Around {
+            repo,
+            right: about.right(),
+            ai_reviewers: &self.watched.ai_reviewers,
+            lacks_checks,
+            lacks_more,
+        };
+        prs::pr(node, &around)
+    }
+
+    fn fetched(self, ask: &GitHubAsk) -> GitHubFetched {
+        let is_named = !(ask.changed.is_empty() && ask.runs.is_empty());
+        let has_data = ask.whole || is_named || !(self.read.is_empty() && self.prs.is_empty());
+        let mut missing = Vec::new();
+        let mut repos = Vec::new();
+        for id in &self.watched.repos {
+            if !self.read.contains(id) {
+                missing.push(GitHubPart::Prs(id.clone()));
+            }
+            // Nothing reads them yet.
+            missing.push(GitHubPart::Runs(id.clone()));
+            let about = self.abouts.get(id).cloned().unwrap_or_default();
+            repos.push(Repo {
+                id: id.clone(),
+                default_branch: about.default_branch(),
+                right: about.right(),
+                synced_at: None,
+                quick_environments: Vec::new(),
+            });
+        }
+        let data = GitHubData {
+            me: Some(self.on.me().clone()),
+            repos,
+            prs: self.prs,
+            runs: Vec::new(),
+        };
+        GitHubFetched {
+            data: has_data.then_some(data),
+            missing: if has_data { missing } else { Vec::new() },
+            cut: self.cut,
+            gone: self.gone,
+            problems: self.problems,
+        }
+    }
+}
+
+fn is_not_found(missing: Option<&Missing>, path: &str) -> bool {
+    let Some(Missing::Denied(denied)) = missing else {
+        return false;
+    };
+    let is_it = |x: &super::found::Denied| x.path == path && x.why == Failed::NotFound;
+    denied.iter().any(is_it)
+}
+
+#[cfg(test)]
+pub(super) mod tests;

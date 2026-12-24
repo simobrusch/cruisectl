@@ -23,7 +23,11 @@ pub(crate) struct Data {
     people: HashMap<String, Value>,
     pages: HashMap<String, Value>,
     queries: HashMap<String, VecDeque<Reply>>,
+    answers: HashMap<String, Answer>,
 }
+
+/// Makes the answer to a question from its variables.
+type Answer = Box<dyn FnMut(&Value) -> Reply + Send>;
 
 impl Data {
     /// From now on, this token belongs to the person with this ID and login.
@@ -62,8 +66,22 @@ impl Data {
         self
     }
 
+    /// The same if the answer depends on what is asked for.
+    pub(crate) fn answers(
+        mut self,
+        name: &str,
+        answer: impl FnMut(&Value) -> Reply + Send + 'static,
+    ) -> Self {
+        self.answers.insert(name.into(), Box::new(answer));
+        self
+    }
+
     fn asked(&mut self, seen: &Seen) -> Option<Reply> {
-        let replies = self.queries.get_mut(&seen.operation()?)?;
+        let name = seen.operation()?;
+        if let Some(answer) = self.answers.get_mut(&name) {
+            return Some(answer(&seen.json()["variables"]));
+        }
+        let replies = self.queries.get_mut(&name)?;
         if replies.len() > 1 {
             replies.pop_front()
         } else {
@@ -151,7 +169,7 @@ impl Seen {
     }
 
     /// The name of the question or change in GraphQL.
-    fn operation(&self) -> Option<String> {
+    pub(crate) fn operation(&self) -> Option<String> {
         let body = self.json();
         let name = body["query"].as_str()?.split_whitespace().nth(1)?;
         Some(name.split(['(', '{']).next()?.to_string())
