@@ -1,5 +1,5 @@
 {
-  "protocol": 13,
+  "protocol": 14,
   "to_engine": [
     [
       {
@@ -71,6 +71,7 @@
           },
           "action": {
             "Undo": {
+              "change": 7,
               "fields": [],
               "via": "41"
             }
@@ -4324,6 +4325,18 @@
             "Failed": "No."
           }
         }
+      }
+    ],
+    [
+      {
+        "CanUndo": {
+          "change": 7,
+          "request": 1,
+          "what": "PAY-1 to Done"
+        }
+      },
+      {
+        "CanUndo": null
       }
     ],
     [

@@ -324,6 +324,11 @@ impl App {
         self.ai.made.retain(|story| story.id != id);
     }
 
+    /// Whether `u` is about a story that an AI has made.
+    pub(in crate::ui::app) fn has_made_story(&self) -> bool {
+        !self.ai.made.is_empty()
+    }
+
     /// Something else was done since, so `u` is about that.
     pub(in crate::ui::app) fn forget_made(&mut self) {
         self.ai.made.clear();

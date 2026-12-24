@@ -1,5 +1,7 @@
 //! Takes the last edit back, as long as the story still has it.
 
+use std::cmp::Ordering;
+
 use uuid::Uuid;
 
 use super::words::{beside, field_name, label, replaced, saved_text};
@@ -11,7 +13,10 @@ use crate::domain::{
 use crate::engine::state::State;
 use crate::engine::text::{self, Label, one_line};
 use crate::ports::PortError;
-use crate::protocol::ActionOutcome;
+use crate::protocol::{ActionOutcome, UndoOffer};
+
+/// An edit is no action of a window, and those begin with 1.
+const NO_ACTION: u64 = 0;
 
 /// A finished edit.
 #[derive(Clone)]
@@ -74,9 +79,34 @@ impl EditUndo {
 pub enum Latest {
     /// It is still on its way.
     Busy(StoryKey),
+    /// It is an undo itself, and still on its way.
+    Undoing(StoryKey),
     /// Its answer got lost, so an older one may not be the last.
     Unclear(StoryKey),
     Edit(EditUndo),
+    /// The user saw the offer for an older change than this edit.
+    Unseen(StoryKey),
+}
+
+impl Latest {
+    /// Also if it can't be taken back now: then the undo says why, and an older
+    /// change is never offered in its place.
+    pub(in crate::engine) fn offer(&self, number: u64) -> Option<UndoOffer> {
+        // Nobody can undo an undo.
+        let is_undo = matches!(self, Self::Undoing(_));
+        (!is_undo).then(|| UndoOffer {
+            change: number,
+            request: NO_ACTION,
+            what: text::what_edited(self.key()),
+        })
+    }
+
+    fn key(&self) -> &StoryKey {
+        match self {
+            Self::Busy(key) | Self::Undoing(key) | Self::Unclear(key) | Self::Unseen(key) => key,
+            Self::Edit(undo) => &undo.key,
+        }
+    }
 }
 
 impl State {
@@ -99,11 +129,36 @@ impl State {
         client: Uuid,
         action: &Action,
     ) -> Option<Latest> {
-        if *action != Action::undo() {
+        let Action::Undo { change: seen, .. } = action else {
+            return None;
+        };
+        if action.is_answered_undo() {
             return None;
         }
+        let (number, latest) = self.latest_edit(client)?;
+        if matches!(latest, Latest::Undoing(_)) {
+            return Some(latest);
+        }
+        match number.cmp(seen) {
+            Ordering::Equal => {}
+            Ordering::Greater => return Some(Latest::Unseen(latest.key().clone())),
+            // It is gone, and the undo of a move says so.
+            Ordering::Less => return None,
+        }
+        if let Latest::Edit(undo) = &latest {
+            self.forget_edit(client, undo.id);
+            let number = self.next_id();
+            let running = (number, undo.key.clone());
+            self.edits.undoing.insert(client, running);
+        }
+        Some(latest)
+    }
+
+    /// The last thing that this window did, with its number. `None` if that isn't
+    /// an edit.
+    pub(in crate::engine) fn latest_edit(&self, client: Uuid) -> Option<(u64, Latest)> {
         let undoing = self.edits.undoing.get(&client);
-        let undoing = undoing.map(|(number, key)| (*number, Latest::Busy(key.clone())));
+        let undoing = undoing.map(|(number, key)| (*number, Latest::Undoing(key.clone())));
         let open = self.edits.open.iter().filter_map(|entry| {
             let sender = entry.sender.filter(|sender| sender.client == client)?;
             let key = entry.edit.story.key.clone();
@@ -118,25 +173,8 @@ impl State {
         let done = done.map(|undo| (undo.id, Latest::Edit(undo.clone())));
         let all = open.chain(undoing).chain(done);
         let (number, latest) = all.max_by_key(|(number, _)| *number)?;
-        if self.last_move(client).is_some_and(|last| last > number) {
-            return None;
-        }
-        if let Latest::Edit(undo) = &latest {
-            self.forget_edit(client, undo.id);
-            let number = self.next_id();
-            let running = (number, undo.key.clone());
-            self.edits.undoing.insert(client, running);
-        }
-        Some(latest)
-    }
-
-    /// The number of the newest move of this window.
-    fn last_move(&self, client: Uuid) -> Option<u64> {
-        let done = self.undo.get(&client).into_iter().flatten();
-        let waiting = self.wishes.iter().map(|wish| &wish.change);
-        let running = self.changes.iter().chain(waiting);
-        let running = running.filter(|change| change.client == Some(client));
-        done.map(|undo| undo.id).chain(running.map(|x| x.id)).max()
+        let is_older = self.latest_move(client).is_some_and(|last| last > number);
+        (!is_older).then_some((number, latest))
     }
 
     fn forget_edit(&mut self, client: Uuid, id: u64) {
@@ -149,7 +187,13 @@ impl State {
 impl Engine {
     pub(in crate::engine) async fn undo_edit(&self, client: Uuid, latest: Latest) -> ActionOutcome {
         let undo = match latest {
-            Latest::Busy(key) => return ActionOutcome::Busy(text::busy(&key)),
+            Latest::Busy(key) | Latest::Undoing(key) => {
+                return ActionOutcome::Busy(text::busy(&key));
+            }
+            Latest::Unseen(key) => {
+                let what = text::what_edited(&key);
+                return ActionOutcome::Failed(text::newer_change(&what));
+            }
             Latest::Unclear(key) => return ActionOutcome::Failed(unclear(&key)),
             Latest::Edit(undo) => undo,
         };

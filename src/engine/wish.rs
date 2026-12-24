@@ -71,11 +71,28 @@ fn nothing_to_tell() -> ActionOutcome {
     ActionOutcome::Done(String::new())
 }
 
+/// Whether an undo by this client drops the waiting change: it is one of its own
+/// for the `keys`, or builds on what was `dropped` so far.
+pub fn is_dropped(
+    change: &Change,
+    client: Option<Uuid>,
+    keys: &[StoryKey],
+    dropped: &mut Vec<StoryKey>,
+) -> bool {
+    let is_meant = change.client == client && overlap(&change.keys, keys);
+    // An undo is about a change that was sent, so it does not.
+    let builds_on = change.undoes.is_none() && overlap(&change.keys, dropped);
+    if is_meant || builds_on {
+        dropped.extend(change.keys.iter().cloned());
+    }
+    is_meant || builds_on
+}
+
 pub fn overlap(a: &[StoryKey], b: &[StoryKey]) -> bool {
     a.iter().any(|key| b.contains(key))
 }
 
-fn unique<'a>(keys: impl Iterator<Item = &'a StoryKey>) -> Vec<StoryKey> {
+pub fn unique<'a>(keys: impl Iterator<Item = &'a StoryKey>) -> Vec<StoryKey> {
     let mut unique: Vec<StoryKey> = Vec::new();
     for key in keys {
         if !unique.contains(key) {
@@ -222,16 +239,9 @@ impl State {
         told: &[StoryKey],
     ) -> Vec<StoryKey> {
         let mut all: Vec<StoryKey> = Vec::new();
-        let dropped = self.wishes.extract_if(.., |wish| {
-            let change = &wish.change;
-            let is_meant = change.client == client && overlap(&change.keys, keys);
-            // An undo is about a change that was sent, so it does not.
-            let builds_on = change.undoes.is_none() && overlap(&change.keys, &all);
-            if is_meant || builds_on {
-                all.extend(change.keys.iter().cloned());
-            }
-            is_meant || builds_on
-        });
+        let dropped = self
+            .wishes
+            .extract_if(.., |wish| is_dropped(&wish.change, client, keys, &mut all));
         let (mut ours, others): (Vec<_>, Vec<_>) =
             dropped.partition(|wish| wish.change.client == client);
         self.end_unsent(others, text::not_sent_after);

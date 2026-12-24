@@ -75,6 +75,7 @@ async fn an_undo_can_ask_for_the_way_and_for_a_reason() {
     t.act(to_done(1)).await;
 
     let undo = |via: &str, value: Option<&str>| Action::Undo {
+        change: 0,
         via: Some(via.into()),
         fields: value
             .map(|value| FieldAnswer {
@@ -84,7 +85,7 @@ async fn an_undo_can_ask_for_the_way_and_for_a_reason() {
             .into_iter()
             .collect(),
     };
-    let asked = t.act(Action::undo()).await;
+    let asked = t.act(t.latest_undo()).await;
     let ActionOutcome::Choose { options, .. } = asked else {
         panic!("{asked:?}");
     };

@@ -13,6 +13,7 @@ impl App {
         // Even the same key would be another story.
         self.hits.clear();
         self.last_click = None;
+        self.undo = None;
         for page in &mut self.pages {
             page.screen.forget_items();
         }

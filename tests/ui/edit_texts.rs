@@ -97,6 +97,7 @@ fn what_jira_did_not_take_goes_on_in_the_form() {
 fn an_undo_shows_what_it_replaced() {
     let mut ui = Ui::demo();
     ui.command(":backlog");
+    ui.app.on_message(can_undo(0, "the edit of PAY-142"));
     let effects = ui.keys("u");
     let [Effect::Send(ToEngine::Act { id, .. })] = effects[..] else {
         panic!("an undo, not {effects:?}")
@@ -140,6 +141,7 @@ fn told(notice: &Notice) -> Vec<Ui> {
         })
         .collect();
     let mut ui = Ui::demo();
+    ui.app.on_message(can_undo(0, "the edit of PAY-142"));
     let effects = ui.keys("u");
     let [Effect::Send(ToEngine::Act { id, .. })] = effects[..] else {
         panic!("an undo, not {effects:?}")

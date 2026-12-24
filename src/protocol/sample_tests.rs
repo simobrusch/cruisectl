@@ -436,11 +436,21 @@ fn actions() -> [Action; 5] {
             sprint: Some(1),
         },
         Action::Undo {
+            change: 7,
             via: Some("41".into()),
             fields: Vec::new(),
         },
         Action::SkipUndo,
     ]
+}
+
+fn undo_offers() -> [ToUi; 2] {
+    let offer = UndoOffer {
+        change: 7,
+        request: 1,
+        what: "PAY-1 to Done".into(),
+    };
+    [Some(offer), None].map(ToUi::CanUndo)
 }
 
 fn outcomes() -> [ActionOutcome; 8] {
@@ -540,6 +550,7 @@ fn a_changed_format_needs_a_new_protocol_number() {
             json!(ToUi::Snapshot(Box::new(snapshot()))),
             json!(ToUi::Synced(snapshot().ages())),
             json!(outcomes),
+            json!(undo_offers()),
             json!(answers),
             json!(seen),
             json!(terminal::to_ui()),

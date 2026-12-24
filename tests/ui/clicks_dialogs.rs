@@ -1,6 +1,6 @@
 //! Clicking while something is asked.
 
-use cruisectl::domain::{Action, SessionState};
+use cruisectl::domain::SessionState;
 use cruisectl::protocol::ToEngine;
 use cruisectl::ui::app::Effect;
 
@@ -120,10 +120,7 @@ fn a_click_within_400_ms_is_no_answer() {
     assert_eq!(ui.blind_mouse(LEFT, place, 9000), [], "nobody saw it");
     ui.buffer();
     assert_eq!(ui.blind_mouse(LEFT, place, 399), []);
-    assert_eq!(
-        ui.blind_mouse(LEFT, place, 400),
-        [act(2, Action::undo(), true)]
-    );
+    assert_eq!(ui.blind_mouse(LEFT, place, 400), [act(2, undo(), true)]);
 }
 
 #[test]

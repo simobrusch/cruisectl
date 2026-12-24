@@ -1,7 +1,7 @@
 //! Questions from the engine, and their answers.
 
 use crossterm::event::KeyCode;
-use cruisectl::domain::{Action, StoryKey};
+use cruisectl::domain::StoryKey;
 use cruisectl::protocol::{ActionOutcome, ToUi};
 
 use super::support::*;
@@ -116,7 +116,7 @@ fn questions_are_asked_one_after_the_other() {
     ui.app.on_message(asks(1));
 
     assert!(ui.shows("Question 2?"));
-    assert_eq!(ui.keys("y"), [act(2, Action::undo(), true)]);
+    assert_eq!(ui.keys("y"), [act(2, undo(), true)]);
     assert!(ui.shows("Question 1?"));
     assert_eq!(ui.keys("y"), [act(1, move_story("PAY-129"), true)]);
 }
@@ -128,7 +128,7 @@ fn a_yes_counts_only_after_a_moment() {
     let mut ui = two_on_their_way();
     ui.app.on_message(asks(2));
     ui.app.on_message(asks(1));
-    assert_eq!(ui.keys("y"), [act(2, Action::undo(), true)]);
+    assert_eq!(ui.keys("y"), [act(2, undo(), true)]);
 
     for soon in [0, 1, 399] {
         assert_eq!(ui.key_after(soon, y), [], "after {soon} ms");
@@ -170,7 +170,7 @@ fn a_doubled_y_confirms_only_the_question_that_was_shown() {
     }
     assert!(ui.shows("Question 2?"));
     assert!(!ui.shows("more)"));
-    assert_eq!(ui.keys("y"), [act(2, Action::undo(), true)]);
+    assert_eq!(ui.keys("y"), [act(2, undo(), true)]);
 }
 
 #[test]

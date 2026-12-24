@@ -39,7 +39,7 @@ async fn a_second_undo_waits_for_the_first_one() {
     page.input.estimate = Some(13.0);
     e.send(&page).await;
     e.t.fake.on_edit(after(5));
-    let first = e.t.start(Action::undo()).await;
+    let first = e.t.start(e.t.latest_undo()).await;
     assert_eq!(e.t.undo().await, busy(KEY));
     assert!(matches!(first.await.expect("no panic"), Done(_)));
     assert!(matches!(e.t.undo().await, Done(_)));
@@ -56,7 +56,7 @@ async fn an_undo_belongs_to_the_account_of_its_change() {
         delay: Duration::from_secs(5),
         ..failing(PortError::NotSent("Not now.".into()))
     });
-    let undo = e.t.start(Action::undo()).await;
+    let undo = e.t.start(e.t.latest_undo()).await;
     let other = crate::domain::JiraAccount {
         site: "other.example".into(),
         email: "x@example.com".into(),

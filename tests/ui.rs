@@ -79,6 +79,7 @@ mod ui {
     mod terminals;
     mod totals;
     mod trouble;
+    mod undoing;
     mod unsaved;
     mod way_back;
     mod wheel;

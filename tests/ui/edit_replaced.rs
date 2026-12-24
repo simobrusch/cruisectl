@@ -58,7 +58,8 @@ fn edits(effects: &[Effect], name: &str) -> bool {
 }
 
 /// The number of an undo on its way.
-fn undo(ui: &mut Ui) -> u64 {
+fn undo_on_its_way(ui: &mut Ui) -> u64 {
+    ui.app.on_message(can_undo(0, "the edit of PAY-139"));
     match ui.keys("u")[..] {
         [Effect::Send(ToEngine::Act { id, .. })] => id,
         ref other => panic!("an undo, not {other:?}"),
@@ -131,7 +132,7 @@ fn a_yes_edits_the_story_of_its_own_question() {
         let (mut ui, ask) = sent();
         ui.key(KeyCode::Esc);
         ui.key(KeyCode::Esc);
-        let id = undo(&mut ui);
+        let id = undo_on_its_way(&mut ui);
         answer(&mut ui, ask, replaced("In 142"));
         ui.app.on_message(undone(id, OTHER, "In 139"));
         assert!(ui.shows("│ In 139"), "{}", ui.text());
@@ -248,7 +249,7 @@ fn what_was_replaced_in_another_account_stays_there() {
     }
 
     let mut ui = Ui::demo();
-    let id = undo(&mut ui);
+    let id = undo_on_its_way(&mut ui);
     change_the_account(&mut ui);
     ui.app.on_message(undone(id, KEY, "Theirs"));
     assert!(!ui.shows("Theirs"), "{}", ui.text());

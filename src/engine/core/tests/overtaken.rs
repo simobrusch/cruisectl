@@ -164,14 +164,15 @@ async fn a_yes_undoes_the_change_that_the_question_was_about() {
     let first = t.start(set_sprint(&["PAY-155"], Some(43))).await;
     t.fake.on_change(Reply::default());
     let (engine, me) = (t.engine.clone(), t.me);
-    let undo = tokio::spawn(async move { engine.act(me, 7, Action::undo(), false).await });
+    let action = t.latest_undo();
+    let undo = tokio::spawn(async move { engine.act(me, 7, action, false).await });
     wait_ms(1).await;
     let other = t.act(rank("PAY-158", None)).await;
     let outcomes = all(vec![first, undo]).await;
     assert!(matches!(outcomes[1], NeedsConfirmation(_)), "{outcomes:?}");
     assert_eq!(other, done("Moved PAY-158 to the end."));
 
-    let undone = t.engine.act(t.me, 7, Action::undo(), true).await;
+    let undone = t.engine.act(t.me, 7, t.latest_undo(), true).await;
 
     assert_eq!(undone, done("Undone: moved PAY-155 to Sprint 42."));
     assert!(t.ranked(Some(42)).contains(&"PAY-155".to_string()));
@@ -184,12 +185,12 @@ async fn a_yes_that_comes_too_late_undoes_nothing_else() {
     let t = synced_engine().await;
     t.act(rank("PAY-158", None)).await;
     t.act(set_sprint(&["PAY-155"], Some(43))).await;
-    let asked = t.engine.act(t.me, 7, Action::undo(), false).await;
+    let asked = t.engine.act(t.me, 7, t.latest_undo(), false).await;
     assert!(matches!(asked, NeedsConfirmation(_)), "{asked:?}");
     t.undo().await;
     let sent = t.fake.changes().len();
 
-    let late = t.engine.act(t.me, 7, Action::undo(), true).await;
+    let late = t.engine.act(t.me, 7, t.latest_undo(), true).await;
 
     let text = "The change of PAY-155 can't be undone any more.";
     assert_eq!(late, failed(text));
@@ -223,7 +224,7 @@ async fn what_an_undo_drops_besides_is_told_too() {
     let first = t.start(move_to("PAY-155", "In Progress")).await;
     let both = t.start(set_sprint(&["PAY-155", "PAY-158"], Some(43))).await;
 
-    let undo = t.start(Action::undo()).await;
+    let undo = t.start(t.latest_undo()).await;
 
     let outcomes = all(vec![first, both, undo]).await;
     let text = "The changes of PAY-155, PAY-158 weren't sent yet, so they were dropped.";
@@ -242,7 +243,7 @@ async fn an_undo_also_drops_what_another_ui_built_on_it() {
     let theirs = tokio::spawn(async move { engine.act(other, 1, theirs, true).await });
     wait_ms(1).await;
 
-    let undo = t.start(Action::undo()).await;
+    let undo = t.start(t.latest_undo()).await;
 
     let outcomes = all(vec![first, mine, theirs, undo]).await;
     assert!(matches!(&outcomes[2], Failed(text) if text.contains("wasn't sent")));

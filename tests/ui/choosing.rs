@@ -254,6 +254,7 @@ fn a_second_question_keeps_the_first_answer() {
 #[test]
 fn an_undo_can_be_answered() {
     let undo = |via: Option<&str>, fields| Action::Undo {
+        change: CHANGE,
         via: via.map(Into::into),
         fields,
     };

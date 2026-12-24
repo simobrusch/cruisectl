@@ -212,3 +212,31 @@ async fn a_replaced_text_that_nobody_saw_comes_again_until_somebody_has() {
     assert!(!next.text().contains(THEIRS), "{}", next.text());
     assert_eq!(server.engine.subscribe().borrow().edits, []);
 }
+
+/// The window only sends what the engine has offered.
+#[tokio::test(start_paused = true)]
+async fn the_key_for_undo_takes_a_saved_change_back() {
+    let office = Office::new();
+    let server = office.engine().await;
+    let mut window = Window::open(&server).await;
+    let title = || {
+        let snapshot = server.engine.subscribe().borrow().clone();
+        let mut stories = snapshot.stories.iter();
+        let story = stories.find(|story| story.key.0 == "PAY-1");
+        story.expect("a story").title.clone()
+    };
+    let old = title();
+    window.edit().await;
+    window.hear_an_answer().await;
+    window.key('!').await;
+    let save = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    window.press(save).await;
+    window.hear_an_answer().await;
+    assert_ne!(title(), old);
+
+    window.key('u').await;
+    window
+        .hear_until(|message| matches!(message, ToUi::Outcome { .. }))
+        .await;
+    assert_eq!(title(), old);
+}
