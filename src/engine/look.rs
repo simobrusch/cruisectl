@@ -10,8 +10,8 @@ const LOGIN_CHANGED: &str = "The login changed meanwhile.";
 
 impl Engine {
     /// Asks GitHub, but not as long as for a sync: somebody waits for it. Nothing
-    /// of it is kept, except that nobody may ask now: an open view asks again and
-    /// again. The error is for the user.
+    /// of it is kept but a plan for a merge, whose question needs it, and that nobody may
+    /// ask now: an open view asks again and again. The error is for the user.
     pub async fn look_at(&self, at: Subject) -> Result<Box<Content>, String> {
         let turns = self.sources().turns(Feed::GitHub);
         if let Some(why) = turns.closed() {
@@ -20,6 +20,7 @@ impl Engine {
         let github = self.ports().github.clone();
         let login = *self.github_logins().borrow();
         let asked = at.clone();
+        let since = self.lock().github.begins_look();
         let ask = async move { github.look(&asked).await };
         let answer = tokio::select! {
             // First, so that nothing of an old login is ever told.
@@ -28,7 +29,16 @@ impl Engine {
             answer = fetch(LOOK_LIMIT, "GitHub", ask) => answer,
         };
         match answer {
-            Ok(content) => Ok(Box::new(self.lock().github.with_answers(&at, content))),
+            Ok(content) => {
+                let mut state = self.lock();
+                let is_same_login = *self.github_logins().borrow() == login;
+                if let (Subject::MergePlan(id), Content::MergePlan(plan)) = (&at, &content)
+                    && is_same_login
+                {
+                    state.github.keep_plan(id, plan, since);
+                }
+                Ok(Box::new(state.github.with_answers(&at, content)))
+            }
             Err(why) => {
                 if why.closes_service() {
                     self.close_github(login, &why);

@@ -6,7 +6,7 @@ use ratatui::layout::Rect;
 
 use super::list::{Entry, List};
 use super::page::{Page, hint};
-use crate::domain::{Deed, RerunWhat, Run, RunState};
+use crate::domain::{Deed, RerunWhat, Run, RunState, in_quotes};
 use crate::ui::forms::{Form, FormStep};
 use crate::ui::screens::View;
 use crate::ui::screens::words::run_word;
@@ -50,10 +50,10 @@ impl AgainForm {
             run: run.id,
             attempt: run.attempt,
             title: format!(
-                "Run \"{}\" in {} on \"{}\" again?",
-                clean(&run.workflow),
+                "Run {} in {} on {} again?",
+                in_quotes(&run.workflow),
                 clean(&run.repo),
-                clean(&run.branch)
+                in_quotes(&run.branch)
             ),
             about: [commit].into_iter().chain(no_jobs).collect(),
             list: List::new(entries.chain(jobs).collect()),

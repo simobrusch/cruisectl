@@ -10,7 +10,7 @@ use super::start::list::{draw_input, row_line, scrolled};
 use super::start::page::{Page, draw_long_trouble, hint};
 use super::{Form, FormStep, Opened};
 use crate::domain::{
-    Content, Deed, Deployment, Deployments, Run, RunState, Sha, Snapshot, Subject,
+    Content, Deed, Deployment, Deployments, Run, RunState, Sha, Snapshot, Subject, in_quotes,
 };
 use crate::ui::app::hints::Hint;
 use crate::ui::hits::Target;
@@ -27,8 +27,6 @@ const NOT_YOURS: &str = "Nothing was sent. The reason is above.";
 const GAP: &str = "  ";
 /// So many letters of a commit are enough to tell it from others.
 const SHORT: usize = 7;
-/// A name or a title in so many columns leaves room for what stands behind it.
-const LONGEST: usize = 60;
 
 /// For a run and whether it may go on.
 pub fn open(run: u64, approve: bool, s: &Snapshot) -> Result<Opened, String> {
@@ -66,9 +64,9 @@ impl DeployForm {
         let what = if approve { "Approve" } else { "Reject" };
         let title = format!(
             "{what} {} in {} on {}",
-            quoted(&run.workflow),
+            in_quotes(&run.workflow),
             clean(&run.repo),
-            quoted(&run.branch)
+            in_quotes(&run.branch)
         );
         Self {
             repo: run.repo.clone(),
@@ -168,7 +166,7 @@ impl DeployForm {
         let title = if clean(&seen.title).trim().is_empty() {
             String::new()
         } else {
-            format!(", {}", quoted(&seen.title))
+            format!(", {}", in_quotes(&seen.title))
         };
         let by = match &seen.started_by {
             _ if seen.is_mine => "Started by you.".into(),
@@ -234,42 +232,6 @@ impl DeployForm {
             view.hits.add(row, target);
         }
     }
-}
-
-/// A name or a title that somebody else chose. They can't end the quotes, or the rest
-/// could pass for words of ours.
-fn quoted(text: &str) -> String {
-    let text = clean(text).replace(is_like_a_quote, "'");
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    format!("\"{}\"", fit(&text, LONGEST))
-}
-
-/// Whether a reader could take it for the sign that ends a quotation.
-fn is_like_a_quote(c: char) -> bool {
-    matches!(
-        c,
-        '"' | '\u{ab}'
-            | '\u{bb}'
-            | 'ʺ'
-            | '\u{2dd}'
-            | '\u{2ee}'
-            | '\u{2f5}'
-            | '\u{2f6}'
-            | '\u{5f4}'
-            | '\u{201c}'..='\u{201f}'
-            | '\u{2033}'
-            | '\u{2034}'
-            | '\u{2036}'
-            | '\u{2037}'
-            | '\u{2057}'
-            | '\u{275d}'
-            | '\u{275e}'
-            | '\u{2e42}'
-            | '\u{3003}'
-            | '\u{301d}'..='\u{301f}'
-            | '\u{ff02}'
-            | '\u{1f676}'..='\u{1f678}'
-    )
 }
 
 /// A few words about what the environment waits for.
@@ -363,7 +325,7 @@ impl Form for DeployForm {
             self.choose(place);
             self.problem = problem;
         } else if let Some((_, name)) = self.chosen.take() {
-            self.problem = Some(format!("{} doesn't wait any more.", quoted(&name)));
+            self.problem = Some(format!("{} doesn't wait any more.", in_quotes(&name)));
         } else if is_first {
             let mut waiting = self.waiting().iter();
             let mine = waiting.position(|its| self.refusal(its).is_none());

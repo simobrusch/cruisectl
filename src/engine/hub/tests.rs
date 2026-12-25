@@ -2,11 +2,12 @@ use super::*;
 use crate::domain::fixtures::{alex, at, lena, pr, pr_id, remark, run};
 use crate::domain::{
     Answered, Cleanliness, Flaw, MergePlan, MergeState, Person, PrState, RemarkHead, RepoRight,
-    RunState,
+    RunState, ThreadHead,
 };
 use crate::ports::GitHubItem;
 
 mod names;
+mod plans;
 mod runs;
 
 const DAY: i64 = 24 * 60 * 60;
@@ -57,43 +58,96 @@ fn fetched(data: GitHubData, missing: Vec<GitHubPart>) -> GitHubFetched {
     }
 }
 
-#[test]
-fn the_plan_for_a_merge_knows_the_own_answers() {
-    let remark = RemarkHead {
-        from_ai: true,
-        ..remark(lena(), 1)
-    };
-    let of_pr = Pr {
-        remarks: Some(vec![remark.clone()]),
-        ..pr(1)
-    };
-    let flaws = vec![Flaw::OpenAiRemark(remark.id.clone())];
-    let gaps = Vec::new();
-    let plan = MergePlan {
-        head: of_pr.head.clone(),
+fn plan_with(remarks: Vec<RemarkHead>, clean: Cleanliness) -> MergePlan {
+    MergePlan {
+        head: pr(1).head,
         base: "main".into(),
         merge: MergeState::Ready,
-        clean: Cleanliness::NotClean { flaws, gaps },
+        clean,
+        remarks: Some(remarks),
         ways: Vec::new(),
         has_queue: false,
         is_stacked: false,
+        deletes_branch: false,
+    }
+}
+
+/// What is shown of the plan while the list has these remarks.
+fn shown_plan(hub: &Hub, plan: MergePlan) -> Cleanliness {
+    let at = Subject::MergePlan(pr_id(1));
+    match hub.with_answers(&at, Content::MergePlan(plan)) {
+        Content::MergePlan(plan) => plan.clean,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn hub_with(remarks: Vec<RemarkHead>) -> Hub {
+    let listed = Pr {
+        remarks: Some(remarks),
+        ..pr(1)
     };
-    let mut hub = Hub::of_saved(GitHubData {
-        prs: vec![of_pr.clone()],
+    Hub::of_saved(GitHubData {
+        prs: vec![listed.remembering(None)],
         ..GitHubData::default()
-    });
+    })
+}
+
+fn of_ai(number: i64) -> RemarkHead {
+    RemarkHead {
+        from_ai: true,
+        ..remark(lena(), number)
+    }
+}
+
+fn not_clean(open: &RemarkHead) -> Cleanliness {
+    Cleanliness::NotClean {
+        flaws: vec![Flaw::OpenAiRemark(open.id.clone())],
+        gaps: Vec::new(),
+    }
+}
+
+#[test]
+fn the_plan_for_a_merge_knows_the_own_answers() {
+    let remark = of_ai(1);
+    let mut hub = hub_with(vec![remark.clone()]);
     let answer = OwnAnswer {
         answer: Answered::Rejected("We need it.".into()),
         at: Timestamp::UNIX_EPOCH,
         edited: None,
     };
-    hub.load_answers([(pr_id(1), remark.id, answer)]);
+    hub.load_answers([(pr_id(1), remark.id.clone(), answer)]);
 
-    let at = Subject::MergePlan(pr_id(1));
-    let shown = hub.with_answers(&at, Content::MergePlan(plan.clone()));
+    let plan = plan_with(vec![remark.clone()], not_clean(&remark));
+    assert_eq!(shown_plan(&hub, plan), Cleanliness::Clean(pr(1).head));
 
-    let clean = Cleanliness::Clean(of_pr.head);
-    assert_eq!(shown, Content::MergePlan(MergePlan { clean, ..plan }));
+    // The list doesn't know yet that the AI has changed it since.
+    let edited = RemarkHead {
+        edited: Some(at(5)),
+        ..remark.clone()
+    };
+    let plan = plan_with(vec![edited], not_clean(&remark));
+    assert_eq!(shown_plan(&hub, plan), not_clean(&remark));
+}
+
+/// GitHub leaves the thread resolved, and the list hasn't read the new remark yet.
+#[test]
+fn the_plan_for_a_merge_sees_a_remark_that_the_list_lacks() {
+    let resolved = |number| RemarkHead {
+        open: false,
+        thread: Some(ThreadHead {
+            id: ThreadId("PRRT_1".into()),
+            is_resolved: true,
+        }),
+        ..of_ai(number)
+    };
+    let (old, new) = (resolved(1), resolved(2));
+    let hub = hub_with(vec![old.clone()]);
+    let clean = Cleanliness::Clean(pr(1).head);
+
+    let same = plan_with(vec![old.clone()], clean.clone());
+    assert_eq!(shown_plan(&hub, same), clean);
+    let later = plan_with(vec![old, new.clone()], clean);
+    assert_eq!(shown_plan(&hub, later), not_clean(&new));
 }
 
 /// Asks, takes the answer, and returns the question.
