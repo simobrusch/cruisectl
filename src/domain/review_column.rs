@@ -1,0 +1,484 @@
+//! Finds the status of Jira in which a story waits for the team's review, or says
+//! why that isn't clear.
+//!
+//! Each team names its columns and statuses as it likes and in its own language.
+//! A story in the wrong column misleads the whole team, while one that stays only
+//! costs the user a move. So in doubt it stays, and the setting `review_column`
+//! decides.
+
+use std::fmt;
+
+use icu_normalizer::ComposingNormalizerBorrowed;
+
+use super::{Column, Status, named};
+use crate::clean::clean;
+
+/// What Jira and the settings say about one story.
+#[derive(Clone, Copy, Debug)]
+pub struct ReviewFacts<'a> {
+    /// `review_column` of the repo: a column of the board, or else a status.
+    pub setting: Option<&'a str>,
+    /// Those of the board from left to right. Empty as long as nobody has read them.
+    pub columns: &'a [Column],
+    /// All that a story of this project and work type can have, also those that the
+    /// workflow doesn't allow right now. The board can have others, which belong to
+    /// other projects. `None` if they could not be read. One without a name counts as
+    /// not read, since it could be the right one.
+    pub statuses: Option<&'a [Status]>,
+    pub now: &'a Status,
+    /// Where Jira lets the user move the story from there. `None` if that could not
+    /// be read.
+    pub ways: Option<&'a [Status]>,
+}
+
+/// What to do with a story that goes to the team.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReviewMove {
+    /// Move it to exactly this status. Another one in the same column can mean
+    /// something else.
+    Go {
+        to: Status,
+        /// Where the board shows it, if it does.
+        column: Option<String>,
+    },
+    /// It is there already.
+    There,
+    /// Leave it where it is.
+    Stay(Why),
+}
+
+/// Why nobody can tell where the story should go, or why it can't go there. To show
+/// it, format it: that cleans the names, which are from Jira.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Why {
+    NotRead(Part),
+    /// Neither a column nor a status has a name that says it.
+    NothingFits,
+    /// These could all be meant.
+    Several(Vec<String>),
+    /// The name has to do with a review, but perhaps with another one, such as
+    /// `Legal Review`.
+    Unsure(String),
+    /// The story would vanish from the board.
+    OffBoard(String),
+    /// The status is in the last column, whose stories count as done.
+    CountsAsDone(String),
+    /// The setting names nothing where this story can be.
+    WrongSetting(String),
+    /// The story is in a column after it.
+    Past {
+        now: String,
+        target: String,
+    },
+    /// The workflow doesn't lead there from where the story is.
+    NoWay {
+        now: String,
+        target: String,
+    },
+    /// Jira offers no move at all.
+    NoMoves(String),
+}
+
+/// What could not be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Columns,
+    Statuses,
+    Ways,
+}
+
+/// Words that say that somebody looks at the work of others. Revising it, as in
+/// `Needs revision`, is something else.
+const REVIEW: [&str; 9] = [
+    "review",
+    "reviewing",
+    "codereview",
+    "überprüfung",
+    "revue",
+    "revisión",
+    "revisão",
+    "revisione",
+    "ревью",
+];
+/// Words that can mean it, but also a test or a correction.
+const PERHAPS: [&str; 7] = [
+    "reviews",
+    "prüfung",
+    "révision",
+    "relecture",
+    "beoordeling",
+    "проверка",
+    "проверке",
+];
+/// What can stand beside such a word without making it another review. The letters
+/// `pr` are also short for a pull request.
+const BESIDE: [&str; 51] = [
+    "attente",
+    "auf",
+    "awaiting",
+    "aguardando",
+    "bereit",
+    "by",
+    "code",
+    "codice",
+    "código",
+    "de",
+    "del",
+    "der",
+    "des",
+    "di",
+    "em",
+    "en",
+    "espera",
+    "for",
+    "für",
+    "im",
+    "in",
+    "klaar",
+    "lista",
+    "listo",
+    "need",
+    "needed",
+    "needs",
+    "op",
+    "para",
+    "peer",
+    "pending",
+    "pendente",
+    "pendiente",
+    "por",
+    "pour",
+    "pr",
+    "pronto",
+    "prêt",
+    "ready",
+    "team",
+    "the",
+    "to",
+    "under",
+    "voor",
+    "waiting",
+    "wacht",
+    "wartet",
+    "zum",
+    "zur",
+    "код",
+    "на",
+];
+/// Signs that put two things into one name, such as `Review / Testing`.
+const BOTH: [char; 5] = ['/', '&', '+', ',', '|'];
+
+/// Finds where the story goes. It never picks one of several places, and never one
+/// that only might be right.
+pub fn review_move(facts: &ReviewFacts) -> ReviewMove {
+    match target(facts) {
+        Ok(found) => found,
+        Err(why) => ReviewMove::Stay(why),
+    }
+}
+
+/// A status in which the story could be with the team.
+#[derive(Clone, Copy)]
+struct Place<'a> {
+    status: &'a Status,
+    /// The position of its column.
+    column: Option<usize>,
+    /// The name that says so, if it isn't certain.
+    doubt: Option<&'a str>,
+}
+
+fn target(facts: &ReviewFacts) -> Result<ReviewMove, Why> {
+    if facts.columns.is_empty() {
+        return Err(Why::NotRead(Part::Columns));
+    }
+    let has_names = |all: &&[Status]| all.iter().all(|status| !plain(&status.name).is_empty());
+    let statuses = facts.statuses.filter(|all| !all.is_empty());
+    let statuses = statuses.filter(has_names);
+    let statuses = statuses.ok_or(Why::NotRead(Part::Statuses))?;
+    let mut places: Vec<Place> = Vec::new();
+    // The story can have been moved since the others were read.
+    let ways = facts.ways.unwrap_or_default();
+    for status in statuses.iter().chain(ways).chain([facts.now]) {
+        if places.iter().all(|place| place.status.id != status.id) {
+            places.push(Place {
+                status,
+                column: column_of(status, facts.columns),
+                doubt: None,
+            });
+        }
+    }
+    let fitting = match facts.setting {
+        Some(setting) => set_places(places, setting, facts.columns)?,
+        None => named_places(&places, facts.columns)?,
+    };
+    let is_now = |place: &Place| place.status.id == facts.now.id;
+    if fitting.iter().any(|x| is_now(x) && x.doubt.is_none()) {
+        return Ok(ReviewMove::There);
+    }
+    let place = match facts.setting {
+        Some(setting) => reachable(&fitting, setting, facts)?,
+        None => only(&fitting)?,
+    };
+    let (now, to) = (&facts.now.name, place.status);
+    let column = place.column.map(|at| facts.columns[at].name.clone());
+    // Only a column that the user set can still have several.
+    let target = || match &column {
+        Some(column) if fitting.len() > 1 => column.clone(),
+        _ => to.name.clone(),
+    };
+    if column_of(facts.now, facts.columns) > place.column && place.column.is_some() {
+        let (now, target) = (now.clone(), target());
+        return Err(Why::Past { now, target });
+    }
+    if facts.setting.is_none() && place.column == last_column(facts.columns) {
+        return Err(Why::CountsAsDone(target()));
+    }
+    let ways = facts.ways.ok_or(Why::NotRead(Part::Ways))?;
+    if ways.is_empty() {
+        return Err(Why::NoMoves(now.clone()));
+    }
+    if ways.iter().all(|way| way.id != to.id) {
+        let (now, target) = (now.clone(), target());
+        return Err(Why::NoWay { now, target });
+    }
+    Ok(ReviewMove::Go {
+        to: to.clone(),
+        column,
+    })
+}
+
+/// Those in the column that the user set, or else the status of that name.
+fn set_places<'a>(
+    places: Vec<Place<'a>>,
+    setting: &str,
+    columns: &[Column],
+) -> Result<Vec<Place<'a>>, Why> {
+    let is_set = |name: &str| plain(name) == plain(setting);
+    let has_column = columns.iter().any(|column| is_set(&column.name));
+    let fits = |place: &Place| match place.column {
+        _ if !has_column => is_set(&place.status.name),
+        Some(at) => is_set(&columns[at].name),
+        None => false,
+    };
+    let fitting: Vec<_> = places.into_iter().filter(fits).collect();
+    if fitting.is_empty() {
+        return Err(Why::WrongSetting(setting.into()));
+    }
+    Ok(fitting)
+}
+
+/// Those whose own name fits. A column counts by its name only if none of its
+/// statuses does.
+fn named_places<'a>(places: &[Place<'a>], columns: &'a [Column]) -> Result<Vec<Place<'a>>, Why> {
+    let by_own_name = |place: &Place<'a>| fitting(*place, &place.status.name);
+    let has_own = |at: usize| {
+        let mut inside = places.iter().filter(|place| place.column == Some(at));
+        inside.any(|place| by_own_name(place).is_some())
+    };
+    let by_column = |place: &Place<'a>| {
+        let at = place.column.filter(|at| !has_own(*at))?;
+        fitting(*place, &columns[at].name)
+    };
+    let found = places.iter();
+    let found = found.filter_map(|place| by_own_name(place).or_else(|| by_column(place)));
+    let found: Vec<_> = found.collect();
+    if found.is_empty() {
+        return Err(Why::NothingFits);
+    }
+    Ok(found)
+}
+
+fn fitting<'a>(place: Place<'a>, name: &'a str) -> Option<Place<'a>> {
+    let doubt = match meaning(name) {
+        Meaning::Review => None,
+        Meaning::Perhaps => Some(name),
+        Meaning::Other => return None,
+    };
+    Some(Place { doubt, ..place })
+}
+
+/// The place, if nothing else could be meant. That the workflow allows only one of
+/// several right now doesn't make that one right.
+fn only<'a>(fitting: &[Place<'a>]) -> Result<Place<'a>, Why> {
+    let [place] = fitting else {
+        return Err(several(fitting));
+    };
+    if let Some(name) = place.doubt {
+        return Err(Why::Unsure(name.into()));
+    }
+    if place.column.is_none() {
+        return Err(Why::OffBoard(place.status.name.clone()));
+    }
+    Ok(*place)
+}
+
+/// Where the user wants the story, there is no doubt about the column. So the
+/// workflow may decide between its statuses, and then their names.
+fn reachable<'a>(
+    fitting: &[Place<'a>],
+    setting: &str,
+    facts: &ReviewFacts,
+) -> Result<Place<'a>, Why> {
+    let ways = facts.ways.unwrap_or_default();
+    let has_way = |place: &&Place| ways.iter().any(|way| way.id == place.status.id);
+    let open: Vec<Place> = fitting.iter().filter(has_way).copied().collect();
+    let left = if open.is_empty() { fitting } else { &open };
+    let has_name = |place: &&Place| plain(&place.status.name) == plain(setting);
+    match left {
+        [place] => Ok(*place),
+        _ if open.is_empty() => Ok(left[0]),
+        _ => left
+            .iter()
+            .find(has_name)
+            .copied()
+            .ok_or_else(|| several(left)),
+    }
+}
+
+fn several(places: &[Place]) -> Why {
+    let names = places.iter().map(|place| place.status.name.clone());
+    Why::Several(names.collect())
+}
+
+fn column_of(status: &Status, columns: &[Column]) -> Option<usize> {
+    let has_it = |column: &Column| column.statuses.contains(&status.id);
+    columns.iter().position(has_it)
+}
+
+/// The last one that has a status.
+fn last_column(columns: &[Column]) -> Option<usize> {
+    columns
+        .iter()
+        .rposition(|column| !column.statuses.is_empty())
+}
+
+enum Meaning {
+    Review,
+    Perhaps,
+    Other,
+}
+
+/// Looks at whole words, since `Preview` and `Reviewed` are something else.
+fn meaning(name: &str) -> Meaning {
+    let name = plain(name).replace("pull request", "pr");
+    let words = name.split(|c: char| !c.is_alphanumeric());
+    let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
+    let is_review = |word: &&str| REVIEW.contains(word);
+    let is_known = |word: &&str| is_review(word) || BESIDE.contains(word);
+    let is_one = !name.contains(BOTH) && words.iter().all(is_known);
+    if words.iter().any(is_review) {
+        return if is_one {
+            Meaning::Review
+        } else {
+            Meaning::Perhaps
+        };
+    }
+    if words.iter().any(|word| PERHAPS.contains(word)) {
+        return Meaning::Perhaps;
+    }
+    Meaning::Other
+}
+
+/// The name as people read it: without the signs that nobody sees, and the same in
+/// whatever way its accents and capitals are written.
+fn plain(name: &str) -> String {
+    let name = clean(name).to_lowercase();
+    let name = ComposingNormalizerBorrowed::new_nfc().normalize(&name);
+    name.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// More of them don't help anybody to choose.
+const MOST_NAMES: usize = 4;
+
+impl fmt::Display for Why {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let set = "set review_column for this repo in your settings";
+        match self {
+            Self::NotRead(part) => {
+                let what = match part {
+                    Part::Columns => "the columns of the board",
+                    Part::Statuses => "which statuses this story can have",
+                    Part::Ways => "where Jira lets you move this story",
+                };
+                write!(
+                    f,
+                    "cruisectl couldn't read {what}, so the story stays where it is. Try again."
+                )
+            }
+            Self::NothingFits => write!(
+                f,
+                "No column or status has a name that says review, so the story stays where it \
+                 is. If one is meant for it, {set}."
+            ),
+            Self::Several(names) => write!(
+                f,
+                "The story could go to {}, so it stays where it is. To choose one, \
+                 set its name as review_column in your settings.",
+                choice(names)
+            ),
+            Self::Unsure(name) => write!(
+                f,
+                "{} may be for another review, so the story stays where it is. If it's the \
+                 right one, {set}.",
+                shown(name)
+            ),
+            Self::OffBoard(name) => write!(
+                f,
+                "The board doesn't show {}, so the story stays where it is. If it should go \
+                 there, {set}.",
+                shown(name)
+            ),
+            Self::CountsAsDone(name) => write!(
+                f,
+                "{} is in the last column, where stories count as done, so the story stays \
+                 where it is. If it should go there, {set}.",
+                shown(name)
+            ),
+            Self::WrongSetting(name) => write!(
+                f,
+                "This story can't be in {}, which your settings name as review_column, so it \
+                 stays where it is. Correct the name.",
+                shown(name)
+            ),
+            Self::Past { now, target } => write!(
+                f,
+                "The story is in {}, which comes after {}, so it stays there.",
+                shown(now),
+                shown(target)
+            ),
+            Self::NoWay { now, target } => write!(
+                f,
+                "Jira's workflow has no way from {} to {}, so the story stays where it is. \
+                 Move it yourself, one step at a time.",
+                shown(now),
+                shown(target)
+            ),
+            Self::NoMoves(now) => write!(
+                f,
+                "Jira offers you no way out of {}, so the story stays there. You may lack \
+                 the permission to move stories.",
+                shown(now)
+            ),
+        }
+    }
+}
+
+fn shown(name: &str) -> String {
+    named(clean(name).trim())
+}
+
+/// Such as `“A”, “B” or “C”`.
+fn choice(names: &[String]) -> String {
+    let mut shown: Vec<String> = names.iter().take(MOST_NAMES).map(|x| shown(x)).collect();
+    let more = names.len().saturating_sub(MOST_NAMES);
+    if more > 0 {
+        shown.push(format!("{more} more"));
+    }
+    match shown.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+        _ => shown.concat(),
+    }
+}
+
+#[cfg(test)]
+mod tests;
