@@ -487,7 +487,7 @@ fn a_note_in_a_text_for_later_is_kept_with_that() {
 }
 
 /// A note that the user kept for later, about this commit.
-fn kept_note(about: Sha, note: LineRemark) -> Snapshot {
+fn kept_note(about: &Sha, note: &LineRemark) -> Snapshot {
     with(|s| {
         s.texts.push(KeptText {
             id: uuid::Uuid::from_u128(1),
@@ -508,7 +508,7 @@ fn kept_note(about: Sha, note: LineRemark) -> Snapshot {
 #[test]
 fn a_kept_note_can_still_be_reached_after_new_commits() {
     const HINT: &str = "You wrote this about an older commit.";
-    let mut ui = changes(kept_note(head(), note("A long note")));
+    let mut ui = changes(kept_note(&head(), &note("A long note")));
     form(&mut ui, "c", None);
     shows(&ui, &["A long note"]);
     assert!(!ui.shows(HINT), "{}", ui.text());
@@ -518,7 +518,7 @@ fn a_kept_note_can_still_be_reached_after_new_commits() {
         line: 900,
         ..note("A long note")
     };
-    let mut ui = changes(kept_note(Sha("0ld".into()), older));
+    let mut ui = changes(kept_note(&Sha("0ld".into()), &older));
     form(&mut ui, "c", None);
     shows(&ui, &["A long note", HINT]);
 
@@ -527,7 +527,7 @@ fn a_kept_note_can_still_be_reached_after_new_commits() {
         code: "gone();".into(),
         ..note("A long note")
     };
-    let mut ui = changes(kept_note(Sha("0ld".into()), gone));
+    let mut ui = changes(kept_note(&Sha("0ld".into()), &gone));
     form(&mut ui, "c", None);
     assert!(!ui.shows("A long note"), "{}", ui.text());
     ui.key(ESC);

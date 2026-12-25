@@ -39,6 +39,12 @@ pub fn open(pr: &Pr, head: &Sha, lines: LineRemark) -> Opened {
 }
 
 #[derive(Debug)]
+enum Change {
+    Save(LineRemark),
+    Delete,
+}
+
+#[derive(Debug)]
 struct NoteForm {
     pr: PrId,
     head: Sha,
@@ -50,7 +56,7 @@ struct NoteForm {
     is_old: bool,
     is_saving: bool,
     /// What to save once the engine has heard that the other notes moved.
-    waiting: Option<Option<LineRemark>>,
+    waiting: Option<Change>,
     /// Whether the text was written about an older commit.
     is_of_older: bool,
     problem: Option<&'static str>,
@@ -92,7 +98,7 @@ impl NoteForm {
     }
 
     /// Lets the engine keep this one instead of the older one there, or take that out.
-    fn keep(&mut self, note: Option<LineRemark>) -> FormStep {
+    fn keep(&mut self, change: Change) -> FormStep {
         self.problem = if self.is_old {
             Some(NEW_COMMITS)
         } else if !matches!(self.notes, Notes::Here(..)) {
@@ -104,15 +110,19 @@ impl NoteForm {
             return FormStep::Stay;
         }
         if let Some(step) = self.notes.to_move() {
-            self.waiting = Some(note);
+            self.waiting = Some(change);
             return step;
         }
         self.is_saving = true;
+        let now = match change {
+            Change::Save(note) => Some(Box::new(note)),
+            Change::Delete => None,
+        };
         FormStep::Draft(DraftRequest::Note {
             pr: self.pr.clone(),
             head: self.head.clone(),
             was: self.was.clone().map(Box::new),
-            now: note.map(Box::new),
+            now,
         })
     }
 
@@ -121,7 +131,7 @@ impl NoteForm {
             self.problem = Some(EMPTY);
             return FormStep::Stay;
         }
-        self.keep(Some(self.note()))
+        self.keep(Change::Save(self.note()))
     }
 
     fn hints(&self) -> Vec<Hint> {
@@ -169,7 +179,7 @@ impl Form for NoteForm {
         } else if key == SEND {
             return self.save();
         } else if key == DELETE && self.was.is_some() {
-            return self.keep(None);
+            return self.keep(Change::Delete);
         } else if let Some(text) = self.fields.to_edit().filter(|_| key == EDIT) {
             return FormStep::Edit(text);
         }
@@ -206,7 +216,7 @@ impl Form for NoteForm {
         let (notes, next) = Notes::take(draft, &self.head);
         self.notes = notes;
         match (self.waiting.take(), &next) {
-            (Some(note), FormStep::Stay) => self.keep(note),
+            (Some(change), FormStep::Stay) => self.keep(change),
             // Another window was faster, so the notes have to find their places again.
             (Some(_), _) => {
                 self.problem = Some(CHANGED);

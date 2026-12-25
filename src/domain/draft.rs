@@ -254,11 +254,10 @@ impl LineRemark {
             .filter(|(_, spot)| near.is_beside(spot));
         match (beside.next(), beside.next()) {
             (Some((at, _)), None) => Some(spots.swap_remove(at)),
-            (Some(_), Some(_)) => None,
             (None, _) if near.is_alone && spots.len() == 1 => {
                 spots.pop().filter(|spot| near.is_known_at(spot))
             }
-            (None, _) => None,
+            _ => None,
         }
     }
 
