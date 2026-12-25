@@ -245,6 +245,36 @@ fn runs_that_have_failed_are_seldom_asked_for() {
     assert!(ask.runs.contains(&run_id(7)), "the user looks at it");
 }
 
+/// GitHub may still show the old attempt right after we started it again.
+#[test]
+fn a_run_that_we_started_again_is_followed_closely_for_a_while() {
+    let failed = || cut_runs(vec![run(7, RunState::Failed)]);
+    let mut hub = Hub::default();
+    sync(&mut hub, failed(), 0);
+    sync(&mut hub, cut_runs(Vec::new()), 1);
+    hub.read_again(GitHubItem::Run(run_id(7)));
+
+    let mut asked = Vec::new();
+    for second in (20..=2_400).step_by(20) {
+        let ask = hub.next_ask(at(second));
+        let is_asked = ask.runs == [run_id(7)];
+        // The list itself never reaches down to it.
+        let answer = if is_asked {
+            failed()
+        } else {
+            cut_runs(Vec::new())
+        };
+        hub.take(&ask, answer, at(second)).expect("data");
+        if is_asked {
+            asked.push(second);
+        }
+    }
+
+    let closely: Vec<i64> = (0..10).map(|times| 20 + times * MINUTE).collect();
+    assert_eq!(asked[..10], closely);
+    assert_eq!(asked[10..], [1_160, 1_760, 2_360], "like any other then");
+}
+
 #[test]
 fn a_fetch_asks_for_twenty_things_at_most() {
     let failed = (1..=30).map(|id| run(id, RunState::Failed));
