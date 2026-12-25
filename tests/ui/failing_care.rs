@@ -34,8 +34,8 @@ fn of_failure(change: impl Fn(&mut Failure)) -> impl Fn(&mut Content) {
 }
 
 /// All three places that tell why a run failed.
-fn all_with(change: impl Fn(&mut Failure)) -> [Ui; 3] {
-    [
+fn all_with(change: impl Fn(&mut Failure)) -> Vec<Ui> {
+    vec![
         why_with(FAILED, &change),
         checks_with(&change),
         side_with(&change),
@@ -333,13 +333,13 @@ fn after_the_log_the_reason_is_read_again() {
 #[test]
 fn the_name_of_a_step_brings_no_codes_into_the_title() {
     let mut ui = why_with(FAILED, |failure| {
-        failure.jobs[0].step.as_mut().expect("a step").name = "a\u{1b}]0;title\u{7}b".into();
+        failure.jobs[0].step.as_mut().expect("a step").name = "a\tb\u{202e}c".into();
     });
 
     ui.key(ENTER);
 
-    assert_shows(&ui, &["Log of a"]);
-    assert!(!ui.text().contains(['\u{1b}', '\u{7}']));
+    assert_shows(&ui, &["Log of a bc"]);
+    assert!(!ui.text().contains('\u{202e}'));
 }
 
 #[test]
@@ -361,4 +361,34 @@ fn a_message_that_is_cut_beside_the_list_has_a_mark() {
         ui.text()
     );
     assert!(!ui.shows("row 40"));
+}
+
+/// A lot is missing, and each of it is told once.
+#[test]
+fn it_looks_tidy_if_much_is_missing() {
+    let change = |failure: &mut Failure| {
+        let mut guess = failure.jobs[0].clone();
+        (guess.id, guess.name) = (101, "build".into());
+        guess.finding.as_mut().expect("a finding").is_sure = false;
+        failure.jobs.push(guess);
+        let why = "GitHub doesn't let your login do this: Must have admin rights to Repository.";
+        let first = &mut failure.jobs[0];
+        first.finding.as_mut().expect("a finding").from = Source::Annotation;
+        first.finding.as_mut().expect("a finding").is_sure = false;
+        first.lacks_notes = true;
+        first.log = Log {
+            missing: Some(NoLog::Refused(why.into())),
+            ..Log::default()
+        };
+        failure.missing = Some(NoJobs::Failed);
+    };
+    let mut form = why_with(FAILED, change);
+    let mut checks = checks_with(change);
+    let side = side_with(change);
+    form.size = (80, 24);
+    checks.size = (80, 24);
+
+    insta::assert_snapshot!("failure_missing_80x24", form.text());
+    insta::assert_snapshot!("failure_missing_checks_80x24", checks.text());
+    insta::assert_snapshot!("failure_missing_pipelines_160x45", side.text());
 }

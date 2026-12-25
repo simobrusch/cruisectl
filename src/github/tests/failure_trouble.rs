@@ -88,7 +88,7 @@ async fn a_log_that_the_login_may_not_read_is_not_asked_for_again_and_again() {
     }
     assert_eq!(count(&fake, STEP_LOG), 2);
 
-    tokio::time::advance(Duration::from_mins(2)).await;
+    tokio::time::advance(Duration::from_secs(120)).await;
     let _ = failure(&client).await;
     assert_eq!(count(&fake, STEP_LOG), 3);
 }
@@ -375,4 +375,14 @@ async fn a_log_that_says_nothing_is_called_empty() {
         assert!(read.jobs[0].log.is_empty(), "{read:?}");
         assert!(read.is_final());
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn empty_lines_at_the_end_do_not_hide_the_others() {
+    let log = format!("the end\n{}", "\n".repeat(30));
+    let (_fake, client) = with_log(one_failed(), ok(log)).await;
+
+    let read = failure(&client).await.expect("a failure");
+
+    assert_eq!(texts(&read.jobs[0].log), ["the end"]);
 }

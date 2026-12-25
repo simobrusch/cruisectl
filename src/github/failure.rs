@@ -37,7 +37,7 @@ const MOST_TEXT: usize = 4 * 1024 * 1024;
 const UNTIL_READY: SignedDuration = SignedDuration::from_mins(10);
 /// A refusal stays until somebody changes something on GitHub, so it isn't asked
 /// for with every look. Whoever did that waits no longer than this.
-const UNTIL_ALLOWED: Duration = Duration::from_mins(2);
+const UNTIL_ALLOWED: Duration = Duration::from_secs(120);
 
 /// An attempt to run a workflow, which can end without a single job.
 #[derive(Deserialize)]

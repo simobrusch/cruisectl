@@ -1,0 +1,48 @@
+---
+source: tests/ui/failing_care.rs
+expression: side.text()
+---
+  DEMO    Sprint 42   4 days left                                                                                            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                                                                                                 synced 20s ago
+ / Filter   Enter Open   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Failed  2                                                         │  CI
+   ✗  CI                 billing-api  #90 PAY-148   4m             │  shop/billing-api   PAY-148-fix-date-parsing   4m ago
+   ✗  Nightly e2e        billing-api  main          6h             │  #90 PAY-148   Fix date parsing
+                                                                   │
+ Waiting for approval  1                                           │  Jobs  2 of 4 passed
+   !  Deploy production  billing-api  v2.14.0      25m             │    ✓  build        2m 10s
+                                                                   │    ✓  lint         31s
+ Running  2                                                        │    ✗  unit tests   3m 2s
+   ●  Deploy preview     web-shop     trunk         2m             │    –  integration  cancelled
+   ●  CI                 billing-api  #85 PAY-139   3m             │
+                                                                   │  Probably why unit tests failed
+ Passed today  3                                                   │    src/date.rs:41
+   ✓  CI                 billing-api  #88 PAY-142  34m             │    The log of unit tests can't be read. GitHub doesn't let your login do this: Must have
+   ✓  CI                 web-shop     trunk        50m             │    admin rights to Repository.
+   ✓  Deploy staging     billing-api  main          2h             │    What GitHub noted about this job could not be read, and may name another reason.
+                                                                   │    cruisectl tries it again.
+                                                                   │    GitHub didn't send all jobs, so another one may have failed first. cruisectl tries it
+                                                                   │    again.
+                                                                   │    parse_date_utc FAILED
+                                                                   │      expected 2026-03-29T01:00
+                                                                   │      got      2026-03-29T02:00
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
+                                                                   │
