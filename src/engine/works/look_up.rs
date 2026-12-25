@@ -73,6 +73,10 @@ impl Look<'_> {
         Ok(if Some(&newest.commit) == head {
             Found::NotDone
         } else if head.is_some() && is_child && has_files {
+            if newest.has_open_merge {
+                // Only another try ends the merge, and it takes the same commit.
+                return Ok(Found::NotDone);
+            }
             Found::Done(Yield::Commit(Some(newest.commit)))
         } else {
             Found::Unclear
@@ -112,6 +116,9 @@ impl Look<'_> {
         Ok(if Some(&newest.commit) == head {
             Found::NotDone
         } else if head.is_some() && is_merge {
+            if newest.has_open_merge {
+                return Ok(Found::NotDone);
+            }
             Found::Done(Yield::MergedMain(Merged::Done {
                 commit: newest.commit,
                 tree: newest.tree,

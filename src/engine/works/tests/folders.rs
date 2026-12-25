@@ -73,6 +73,7 @@ impl Folders for World {
     }
 
     async fn agent_place(&self, work: &WorkPlace) -> Result<AgentPlace, Failure> {
+        self.truth().places += 1;
         Ok(AgentPlace {
             folder: work.branch.clone().into(),
             git: "git".into(),
@@ -81,6 +82,15 @@ impl Folders for World {
             temp: "temp".into(),
             network: Network::default(),
         })
+    }
+
+    async fn leave_place(&self, _: &AgentPlace) {
+        self.point().await;
+        self.truth().places -= 1;
+    }
+
+    async fn clean_up(&self) {
+        self.truth().cleaned += 1;
     }
 
     async fn test(&self, work: &WorkPlace, stop: CancellationToken) -> Result<Cut<bool>, Failure> {
@@ -99,15 +109,17 @@ impl Folders for World {
             return Err(missing());
         }
         let look = |truth: &mut Truth| {
+            let folder = truth.folder(work);
             let Commit {
                 sha,
                 parents,
                 files,
-            } = newest(truth.folder(work)).clone();
+            } = newest(folder).clone();
             Newest {
                 commit: sha,
                 parents,
                 tree: Tree(files),
+                has_open_merge: folder.half_merge.is_some(),
             }
         };
         Ok(self.in_folder(work, look).await)
@@ -124,17 +136,25 @@ impl Folders for World {
         let commit_all = |truth: &mut Truth| {
             let folder = truth.folder(work);
             assert_eq!(folder.files, files.0, "other files than were tested");
+            let is_merge = folder.half_merge.is_some();
+            if is_merge && newest(folder).parents == [since.clone(), main_branch()] {
+                return Some(newest(folder).sha.clone());
+            }
             assert_eq!(newest(folder).sha, *since);
             if newest(folder).files == folder.files {
                 return None;
             }
-            let merged = folder.half_merge.take().map(|_| main_branch());
+            let merged = is_merge.then(main_branch);
             let parents = [newest(folder).sha.clone()].into_iter().chain(merged);
             let commit = commit(parents.collect(), &folder.files);
             folder.commits.push(commit.clone());
             Some(commit.sha)
         };
-        Ok(self.in_folder(work, commit_all).await)
+        let commit = self.in_folder(work, commit_all).await;
+        // As in Git, the merge is only over some steps after its commit.
+        self.in_folder(work, |truth| truth.folder(work).half_merge = None)
+            .await;
+        Ok(commit)
     }
 
     async fn inspect(&self, work: &WorkPlace) -> Result<Vec<WeakId>, Failure> {
@@ -151,6 +171,12 @@ impl Folders for World {
             return Err(Failure {
                 why: "a hook of the repo said no".into(),
                 again: true,
+            });
+        }
+        if self.truth().folder(work).half_merge.is_some() {
+            return Err(Failure {
+                why: "a merge is still open".into(),
+                again: false,
             });
         }
         let push = |truth: &mut Truth| {

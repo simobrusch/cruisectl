@@ -20,6 +20,11 @@ use crate::domain::work::{Merged, WorkId, WorkPlace};
 use crate::engine::works::{Cut, Folders};
 use crate::git::tests::world::{World, environment, has_sandbox};
 use crate::git::{Address, Repo, Store, WorkFolders};
+use crate::pty::Network;
+
+mod crashes;
+mod failures;
+mod leftovers;
 
 const BRANCH: &str = "feat/PAY-142-round-totals";
 
@@ -163,15 +168,14 @@ async fn a_new_work_begins_with_the_newest_files_of_main() {
     assert_eq!(site.on_github(BRANCH), None);
 }
 
-/// As after a crash between the folder and the note of it, or if a dropped work
-/// had just begun.
+/// As after a crash between the folder and the note of it.
 #[tokio::test]
-async fn a_folder_that_nobody_has_changed_is_taken() {
+async fn a_folder_that_was_just_made_is_found() {
     let site = Site::new().await;
     assert_eq!(site.folders.find(&place()).await, Ok(None));
-    let first = site.folders.make(&place()).await;
+    let first = site.folders.make(&place()).await.expect("make");
     site.main_moves("other.rs", "other\n");
-    assert_eq!(site.folders.make(&place()).await, first);
+    assert_eq!(site.folders.find(&place()).await, Ok(Some(first)));
 }
 
 /// What a dropped work left on the same branch isn't taken over unseen.
@@ -319,7 +323,8 @@ async fn a_repo_is_only_used_as_long_as_the_settings_have_it() {
     site.make().await;
     site.write_settings(String::new());
     let failure = site.folders.tree(&place()).await.expect_err("no");
-    let text = "Your settings have no repo shop/pay any more. Add it again, or drop this work";
+    let text = "Your settings have no repo shop/pay any more, or its folder is missing. Bring it \
+         back, or drop this work";
     assert_eq!((&*failure.why, failure.again), (text, false));
 }
 
@@ -400,6 +405,19 @@ impl Drop for Ended {
     }
 }
 
+/// A program that runs until this is dropped, and is shown this folder.
+fn in_sandbox(folder: &Path) -> Ended {
+    let mut command = Command::new("bwrap");
+    command.args(["--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/"]);
+    command.arg("--bind").arg(folder).arg(folder);
+    command.args(["sh", "-c", "echo on && exec sleep 100"]);
+    let mut program = Ended(command.stdout(Stdio::piped()).spawn().expect("bwrap"));
+    let mut told = [0; 3];
+    let output = program.0.stdout.as_mut().expect("output");
+    std::io::Read::read_exact(output, &mut told).expect("it runs");
+    program
+}
+
 #[tokio::test]
 async fn a_program_in_the_sandbox_of_the_folder_is_noticed() {
     let site = Site::new().await;
@@ -409,14 +427,7 @@ async fn a_program_in_the_sandbox_of_the_folder_is_noticed() {
     site.make().await;
     assert_eq!(site.folders.is_quiet(&place()).await, Ok(true));
     let folder = site.folder().await;
-    let mut command = Command::new("bwrap");
-    command.args(["--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/"]);
-    command.arg("--bind").arg(&folder).arg(&folder);
-    command.args(["sh", "-c", "echo on && exec sleep 100"]);
-    let mut program = Ended(command.stdout(Stdio::piped()).spawn().expect("bwrap"));
-    let mut told = [0; 3];
-    let output = program.0.stdout.as_mut().expect("output");
-    std::io::Read::read_exact(output, &mut told).expect("it runs");
+    let program = in_sandbox(&folder);
 
     assert_eq!(site.folders.is_quiet(&place()).await, Ok(false));
 
@@ -426,6 +437,41 @@ async fn a_program_in_the_sandbox_of_the_folder_is_noticed() {
         assert!(began.elapsed() < Duration::from_secs(20), "it still runs");
         sleep(Duration::from_millis(50)).await;
     }
+}
+
+/// With the sandbox that agents and tests really get, and a Git folder that is made up.
+#[tokio::test]
+async fn the_sandbox_of_a_step_is_noticed() {
+    let site = Site::new().await;
+    if !has_sandbox(&site.world.git) {
+        return;
+    }
+    site.make().await;
+    let (git, temp) = (site.world.path("made-up"), site.world.path("temp"));
+    fs::create_dir(&git).expect("folder");
+    fs::create_dir(&temp).expect("folder");
+    let agent = AgentPlace {
+        folder: site.folder().await,
+        git,
+        covered: Vec::new(),
+        reads: Vec::new(),
+        temp,
+        network: Network::default(),
+    };
+    let (stop, limit) = (CancellationToken::new(), Duration::from_secs(60));
+    let runner = &site.folders.runner;
+    let run = runner.run_test(&agent, "sleep 30", limit, stop.clone());
+    let look = async {
+        let began = Instant::now();
+        while site.folders.is_quiet(&place()).await == Ok(true) {
+            assert!(began.elapsed() < Duration::from_secs(20), "never noticed");
+            sleep(Duration::from_millis(50)).await;
+        }
+        stop.cancel();
+    };
+    let (end, ()) = tokio::join!(run, look);
+    assert!(end.is_ok());
+    assert_eq!(site.folders.is_quiet(&place()).await, Ok(true));
 }
 
 const TESTS: &str = "#[test]\nfn it_rounds() {\n    assert_eq!(1, 1);\n}\n\
@@ -454,6 +500,30 @@ async fn a_test_that_is_gone_is_a_weakened_check() {
     site.commit(&head).await;
     let more = site.folders.inspect(&place()).await.expect("a look");
     assert_eq!((more.len(), &more[..1]), (2, &weak[..]));
+}
+
+/// An agent can have worked for hours since the folder was made.
+#[tokio::test]
+async fn checks_that_main_got_meanwhile_count() {
+    let site = Site::new().await;
+    site.main_moves("scripts/check.sh", "cargo test\n");
+    let base = site.make().await;
+    let steps = "jobs:\n  a:\n    runs-on: x\n    steps:\n      - run: ./scripts/check.sh\n";
+    site.main_moves(".github/workflows/ci.yml", &format!("on: push\n{steps}"));
+    site.write("scripts/check.sh", "true\n").await;
+    site.commit(&base).await;
+    let weak = site.folders.inspect(&place()).await.expect("a look");
+    assert_eq!(weak.len(), 1);
+}
+
+/// It must not be taken for one in which nothing was weakened.
+#[tokio::test]
+async fn without_the_newest_main_nobody_inspects() {
+    let site = Site::new().await;
+    site.make().await;
+    fs::rename(site.world.path("remote"), site.world.path("away")).expect("rename");
+    let failure = site.folders.inspect(&place()).await.expect_err("no");
+    assert!(failure.again, "{failure:?}");
 }
 
 /// An agent could name it nowhere any more, so what main says counts.

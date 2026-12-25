@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::folders::GitFolders;
+use super::folders::{Beside, GitFolders};
 use super::unbuilt::Unbuilt;
 use super::{Host, ReadSettings};
 use crate::agent::Runner;
@@ -27,7 +27,7 @@ impl Host {
         let ports = engine.ports();
         let outside = Outside {
             runner: runner.clone(),
-            folders: Arc::new(folders),
+            folders: Arc::new(Beside::new(folders)),
             github: ports.github.clone(),
             hands: Arc::new(FewHands::new(ports.hands.clone())),
             clock: Arc::new(RealClock),

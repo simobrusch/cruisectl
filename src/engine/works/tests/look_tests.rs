@@ -47,6 +47,27 @@ async fn a_lost_request_is_also_found_by_its_time() {
     assert_eq!(asked, 1, "{deeds:?}");
 }
 
+/// Else they would only get more, and each can have gigabytes.
+#[tokio::test(start_paused = true)]
+async fn an_agent_gives_its_place_back_however_it_ends() {
+    let plan = Plan {
+        loses_conversation: true,
+        needs_fix: true,
+        ..Plan::default()
+    };
+    let (stage, ids) = Stage::with(plan, settings(), 1).await;
+    stage.until_step(ids[0], Step::Build).await;
+    sleep(SHORT * 5).await;
+    assert_eq!(stage.world.truth().places, 1);
+    stage.wish(ids[0], Wish::Pause).await;
+    sleep(LONG).await;
+    assert_eq!(stage.world.truth().places, 0, "after a stop");
+
+    stage.wish(ids[0], Wish::Go).await;
+    stage.until_phase(ids[0], Phase::Clean).await;
+    assert_eq!(stage.world.truth().places, 0);
+}
+
 /// A second request would only cost more.
 #[tokio::test(start_paused = true)]
 async fn copilot_is_not_asked_if_it_reviews_by_itself() {

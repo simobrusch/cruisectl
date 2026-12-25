@@ -4,20 +4,24 @@
 //! in the folder of a work. What the user has to decide first is an error that ends in
 //! a question, and by then nothing has changed.
 
+mod beside;
 mod failure;
 mod inspect;
 mod linked;
 mod quiet;
+mod temp;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 
+pub(super) use self::beside::Beside;
 use self::failure::{failed, question};
 use self::linked::Linked;
+use self::temp::Temps;
 use super::ReadSettings;
 use crate::agent::{AgentPlace, Runner, TestEnd, TestStop};
 use crate::clean::clean;
@@ -26,17 +30,13 @@ use crate::domain::work::{Merged, Tree, WeakId, WorkPlace};
 use crate::engine::create::on_disk;
 use crate::engine::works::{Cut, Failure, Folders, Newest, Start};
 use crate::git::{
-    AgreedFiles, Commit, GitError, Head, MainMerged, Taken, WorkFolder, WorkFolders, delete_folder,
+    Agreed, AgreedFiles, Commit, GitError, Head, Kept, MainMerged, Taken, WorkFolder, WorkFolders,
 };
-use crate::paths::create_private_dir;
-
-/// Where the folders are that agents and tests get for their own files.
-const TEMP: &str = "agent-temp";
 
 pub(super) struct GitFolders {
     linked: Linked,
     runner: Arc<Runner>,
-    temp: PathBuf,
+    temps: Temps,
 }
 
 impl GitFolders {
@@ -45,7 +45,7 @@ impl GitFolders {
         Self {
             linked: Linked::new(data_dir, settings),
             runner,
-            temp: data_dir.join(TEMP),
+            temps: Temps::new(data_dir),
         }
     }
 
@@ -64,22 +64,6 @@ impl GitFolders {
         let folder = folder_of(&folders, work).await?;
         Ok((folders, folder))
     }
-
-    async fn empty_temp(&self, work: &WorkPlace) -> Result<PathBuf, Failure> {
-        let folder = self.temp.join(work.id.0.to_string());
-        let made = on_disk(move || {
-            if folder.symlink_metadata().is_ok() {
-                delete_folder(&folder)?;
-            }
-            create_private_dir(&folder)?;
-            folder.canonicalize()
-        });
-        let made = made.await.map_err(|why| Failure { why, again: true })?;
-        made.map_err(|error| Failure {
-            why: format!("The folder for temporary files can't be used: {error}"),
-            again: true,
-        })
-    }
 }
 
 #[async_trait]
@@ -93,16 +77,10 @@ impl Folders for GitFolders {
                 Ok(start(&newest))
             }
             Err(GitError::Taken(Taken::WorkFolder(folder))) => {
-                // Commits of an agent that nobody has taken over yet are changes too.
-                folders.import(&folder).await.map_err(failed)?;
-                let start = untouched(&folders, &folder).await?;
-                start.ok_or_else(|| {
-                    question(format!(
-                        "There are changes from earlier in the work folder {}. Move it elsewhere, \
-                         then go on",
-                        folder.path().display()
-                    ))
-                })
+                make_room(&folders, &folder).await?;
+                let created = folders.create(&work.branch, &main).await.map_err(failed)?;
+                let newest = folders.newest(&created.folder).await.map_err(failed)?;
+                Ok(start(&newest))
             }
             Err(error) => Err(failed(error)),
         }
@@ -122,12 +100,7 @@ impl Folders for GitFolders {
         let Some(folder) = folders.find(&work.branch).await.map_err(failed)? else {
             return Ok(true);
         };
-        let looked = on_disk(move || quiet::is_quiet(folder.path())).await;
-        let looked = looked.map_err(|why| Failure { why, again: true })?;
-        looked.map_err(|error| Failure {
-            why: format!("The programs that run here can't be listed: {error}"),
-            again: true,
-        })
+        is_folder_quiet(&folder).await
     }
 
     async fn tree(&self, work: &WorkPlace) -> Result<Tree, Failure> {
@@ -140,11 +113,20 @@ impl Folders for GitFolders {
         let (folders, folder) = self.open(work).await?;
         let (_, repo) = self.linked.settings_of(&work.repo).await?;
         let git = folders.prepare_agent(&folder).await.map_err(failed)?;
-        let temp = self.empty_temp(work).await?;
+        let temp = self.temps.create().await?;
         Ok(AgentPlace {
             network: repo.network,
             ..AgentPlace::new(&git, temp)
         })
+    }
+
+    async fn leave_place(&self, place: &AgentPlace) {
+        self.temps.delete(&place.temp).await;
+    }
+
+    async fn clean_up(&self) {
+        self.temps.delete_old().await;
+        self.linked.clean_up().await;
     }
 
     async fn test(&self, work: &WorkPlace, stop: CancellationToken) -> Result<Cut<bool>, Failure> {
@@ -155,28 +137,23 @@ impl Folders for GitFolders {
         let place = self.agent_place(work).await?;
         let limit = Duration::from_secs(u64::from(config.of_loop.minutes) * 60);
         let run = self.runner.run_test(&place, &command, limit, stop).await;
+        self.leave_place(&place).await;
         let TestEnd { how, code, .. } = run.map_err(|why| Failure {
             why: without_stop(&why),
             again: true,
         })?;
-        match how {
-            TestStop::Stopped => Ok(Cut::Stopped),
-            TestStop::DiskFull => Err(Failure {
-                why: "The disk is nearly full, so the tests were stopped".into(),
-                again: true,
-            }),
-            // An agent can have written a loop without an end, and can repair it.
-            TestStop::Ended | TestStop::TimeUp => Ok(Cut::Done(code == Some(0))),
-        }
+        result_of(how, code)
     }
 
     async fn newest(&self, work: &WorkPlace) -> Result<Newest, Failure> {
         let (folders, folder) = self.open(work).await?;
+        let half = folders.half_merge(&folder).await.map_err(failed)?;
         let newest = folders.newest(&folder).await.map_err(failed)?;
         Ok(Newest {
             commit: sha(&newest.commit),
             parents: newest.parents.iter().map(sha).collect(),
             tree: tree_of(&newest.tree),
+            has_open_merge: half.is_some(),
         })
     }
 
@@ -207,7 +184,9 @@ impl Folders for GitFolders {
     }
 
     async fn inspect(&self, work: &WorkPlace) -> Result<Vec<WeakId>, Failure> {
-        let (folders, folder) = self.open(work).await?;
+        // The last fetch can be hours ago, and what the checks use can have changed since.
+        let folders = self.linked.newest(&work.repo).await?;
+        let folder = folder_of(&folders, work).await?;
         let (_, repo) = self.linked.settings_of(&work.repo).await?;
         let main = main_of(&folders).await?;
         let command = repo.test.unwrap_or_default();
@@ -252,11 +231,18 @@ impl Folders for GitFolders {
 
     async fn leave_merge(&self, work: &WorkPlace, head: Option<&Sha>) -> Result<(), Failure> {
         let (folders, folder) = self.open(work).await?;
-        let undone = folders.undo_merge(&folder).await.map_err(failed)?;
-        match (undone, head) {
-            (Some(undone), Some(head)) if sha(&undone.to) != *head => Err(question(
-                "The branch has other commits than before the merge of the main branch",
-            )),
+        let Some(half) = folders.half_merge(&folder).await.map_err(failed)? else {
+            return Ok(());
+        };
+        let is_other = |commit: &Commit| head.is_some_and(|head| sha(commit) != *head);
+        let other =
+            || question("The branch has other commits than before the merge of the main branch");
+        if is_other(&half.ours) {
+            return Err(other());
+        }
+        match folders.undo_merge(&folder).await.map_err(failed)? {
+            // Somebody has rewritten the commit from before meanwhile.
+            Some(undone) if is_other(&undone.to) => Err(other()),
             _ => Ok(()),
         }
     }
@@ -265,6 +251,49 @@ impl Folders for GitFolders {
 async fn folder_of(folders: &WorkFolders, work: &WorkPlace) -> Result<WorkFolder, Failure> {
     let folder = folders.find(&work.branch).await.map_err(failed)?;
     folder.ok_or_else(|| question("The work folder is gone. It was moved or deleted"))
+}
+
+async fn is_folder_quiet(folder: &WorkFolder) -> Result<bool, Failure> {
+    let path = folder.path().to_path_buf();
+    let looked = on_disk(move || quiet::is_quiet(&path)).await;
+    let looked = looked.map_err(|why| Failure {
+        why: without_stop(&why),
+        again: true,
+    })?;
+    looked.map_err(|error| Failure {
+        why: format!("The programs that run here can't be listed: {error}"),
+        again: true,
+    })
+}
+
+/// Moves the folder of a work that was dropped to the trash, where it stays for two weeks.
+/// It can be of an old main branch. Only one that nobody has changed: the rest is a
+/// question, also files that Git ignores, since they can be all that the user has of them.
+async fn make_room(folders: &WorkFolders, folder: &WorkFolder) -> Result<(), Failure> {
+    let path = folder.path().display();
+    let move_it = |what| {
+        format!(
+            "There are {what} from earlier in the work folder {path}. Move it elsewhere, then go on"
+        )
+    };
+    if !is_folder_quiet(folder).await? {
+        return Err(Failure {
+            why: format!("A program from earlier still runs in the work folder {path}"),
+            again: true,
+        });
+    }
+    // Commits of an agent that nobody has taken over yet are changes too.
+    folders.import(folder).await.map_err(failed)?;
+    if untouched(folders, folder).await?.is_none() {
+        return Err(question(move_it("changes")));
+    }
+    match folders.remove(folder, &Agreed::default(), None).await {
+        Ok(_) => Ok(()),
+        Err(Kept::Busy(busy)) => Err(failed(busy.into())),
+        Err(Kept::Unknown(error)) => Err(failed(error)),
+        Err(Kept::Ignored(_)) => Err(question(move_it("files that Git ignores"))),
+        Err(_) => Err(question(move_it("changes"))),
+    }
 }
 
 /// The newest commit of the main branch at the last fetch.
@@ -313,6 +342,19 @@ fn tree_of(tree: &crate::git::Tree) -> Tree {
 
 fn commit_of(sha: &Sha) -> Result<Commit, Failure> {
     Commit::parse(&sha.0).ok_or_else(|| question("Nobody knows which commit it is about"))
+}
+
+fn result_of(how: TestStop, code: Option<i32>) -> Result<Cut<bool>, Failure> {
+    match how {
+        TestStop::Stopped => Ok(Cut::Stopped),
+        TestStop::DiskFull => Err(Failure {
+            why: "The disk is nearly full, so the tests were stopped".into(),
+            again: true,
+        }),
+        // An agent can have written a loop without an end, and can repair it.
+        TestStop::TimeUp => Ok(Cut::Done(false)),
+        TestStop::Ended => Ok(Cut::Done(code == Some(0))),
+    }
 }
 
 fn without_stop(text: &str) -> String {

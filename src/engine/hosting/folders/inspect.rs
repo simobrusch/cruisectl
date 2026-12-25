@@ -6,7 +6,7 @@
 use tokio::task::spawn_blocking;
 
 use super::failure::failed;
-use crate::domain::weakened::{self, Text, WantedTexts, weakened_from};
+use crate::domain::weakened::{self, NotRead, Text, WantedTexts, weakened_from};
 use crate::domain::work::WeakId;
 use crate::engine::works::Failure;
 use crate::git::{self, Commit, FilePair, FileSide, GitError, Store, WorkFolder, WorkFolders};
@@ -30,23 +30,39 @@ pub(super) async fn weakened(
         return Ok(Vec::new());
     }
     let paths = folders.store().paths_at(main).await.map_err(failed)?;
-    let mut wanted = WantedTexts::new(paths, command);
-    for path in wanted.wanted() {
+    let command = command.to_string();
+    let wanted = beside(move || {
+        let wanted = WantedTexts::new(paths, &command);
+        (wanted.wanted(), wanted)
+    });
+    let (needed, mut wanted) = wanted.await?;
+    let mut texts = Vec::new();
+    for path in needed {
         let text = text_at(folders.store(), main, &path).await?;
-        wanted.read(&path, &text);
+        texts.push((path, text));
     }
-    let used = wanted.done().map_err(|error| Failure {
+    let judged = beside(move || {
+        for (path, text) in texts {
+            wanted.read(&path, &text);
+        }
+        Ok(weakened_from(&changes, &wanted.done()?))
+    });
+    let judged = judged.await?.map_err(|error: NotRead| Failure {
         why: error.to_string(),
         again: true,
     })?;
-    // It can take seconds.
-    let judged = spawn_blocking(move || weakened_from(&changes, &used)).await;
-    let judged = judged.map_err(|_| Failure {
-        why: "The changes couldn't be checked, because something went wrong in cruisectl".into(),
-        again: false,
-    })?;
     let ids = judged.weakened.into_iter().map(|weak| weak.id);
     Ok(ids.chain(judged.controls.map(|all| all.id)).collect())
+}
+
+/// In a large repo, it can take seconds.
+async fn beside<T: Send + 'static>(
+    judge: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, Failure> {
+    spawn_blocking(judge).await.map_err(|_| Failure {
+        why: "The changes couldn't be checked, because something went wrong in cruisectl".into(),
+        again: false,
+    })
 }
 
 /// One that nobody can read could name any file, so it counts as too large.

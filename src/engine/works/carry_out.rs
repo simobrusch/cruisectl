@@ -278,7 +278,9 @@ impl Task {
         let run = outside
             .runner
             .run(&id, &agent_place, job, self.stop.clone());
-        Ok(run.await)
+        let end = run.await;
+        outside.folders.leave_place(&agent_place).await;
+        Ok(end)
     }
 
     /// What the step has given, as Git and the answer show it. That the program

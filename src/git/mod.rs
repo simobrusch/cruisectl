@@ -116,7 +116,7 @@ mod stand_in;
 mod state;
 mod status;
 #[cfg(test)]
-mod stops;
+pub(crate) mod stops;
 mod store;
 mod submodules;
 mod swap;
@@ -143,6 +143,7 @@ pub use branch::{NameError, branch_name, check_branch};
 pub use commit::Committed;
 pub use compare::{FileKind, FilePair, FileSide, Text};
 pub use create::Created;
+pub(crate) use error::brought_back;
 pub use error::{Busy, GitError, Operation, Taken, TooBig};
 pub use forget::{ForgottenMerge, StillOpen};
 pub use half_merge::HalfMerge;

@@ -2,7 +2,7 @@
 
 use super::without_stop;
 use crate::engine::works::Failure;
-use crate::git::{Busy, GitError, Refused};
+use crate::git::{Busy, GitError, Refused, brought_back};
 
 const NOT_TESTED: &str = "The files have changed since the tests ran. Take the work over and hand it \
      back, so that they run again";
@@ -20,13 +20,21 @@ pub(super) fn failed(error: GitError) -> Failure {
     let why = match error {
         GitError::Refused(Refused::NotTested) => NOT_TESTED.into(),
         // Nobody can say yes to it here, but a commit that is there already is fine.
-        deleted @ GitError::Deleted(_) => {
-            let why = deleted.to_string();
-            let why = why.strip_suffix("Push again if you want it.");
-            format!(
-                "{}Push it yourself if you want that, then go on",
-                why.unwrap_or_default()
-            )
+        GitError::Deleted(branches) => format!(
+            "{} Push it yourself if you want that, then go on",
+            brought_back(&branches)
+        ),
+        GitError::Refused(Refused::Rewritten(commit)) => format!(
+            "The branch was rewritten: the commit {commit} is no longer part of it. Put it back, \
+             or drop this work"
+        ),
+        // The next try undoes the merge first.
+        GitError::Refused(Refused::Unfinished(why)) => format!(
+            "Only a part of the files could be written. {}",
+            without_stop(&why.to_string())
+        ),
+        GitError::Refused(Refused::MergeCutOff) => {
+            "The merge of the main branch was cut off".into()
         }
         other => without_stop(&other.to_string()),
     };
@@ -35,16 +43,20 @@ pub(super) fn failed(error: GitError) -> Failure {
 
 /// Whether it can be over in a while, or the next look says better what it is.
 fn may_pass(error: &GitError) -> bool {
+    if let GitError::Refused(Refused::Unfinished(why)) = error {
+        return may_pass(why);
+    }
     matches!(
         error,
         GitError::TimedOut
+            | GitError::TookTooLong(_)
             | GitError::RemoteTooSlow
             | GitError::StoreBusy
             | GitError::PushCut(_)
             | GitError::InUse(_)
             | GitError::AlreadyWorking
             | GitError::Busy(Busy::GitRunning)
-            | GitError::Refused(Refused::Touched(_))
+            | GitError::Refused(Refused::Touched(_) | Refused::MergeCutOff)
             | GitError::Rejected(_)
             | GitError::Failed(_)
             | GitError::File { .. }

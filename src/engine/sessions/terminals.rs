@@ -12,13 +12,13 @@ use uuid::Uuid;
 use super::begin::{CRASHED, Place, Start, begin};
 use super::pace::Busy;
 use super::status::Patience;
-use super::thread::TerminalThread;
 use super::viewers::{Client, Viewers};
 #[cfg(test)]
 use super::worker::Steps;
 use super::worker::{Command, is_typed};
 use super::{TOO_LONG, Told};
 use crate::domain::How;
+use crate::engine::own_thread::OwnThread;
 use crate::protocol::{Input, MAX_INPUT};
 use crate::pty::{self, Leftover, Running, Stopped};
 use crate::terminal::{Size, View};
@@ -41,7 +41,7 @@ pub struct Shared {
     /// For all sessions together, in bytes.
     history: usize,
     /// Only started with the first session.
-    thread: Mutex<Option<TerminalThread>>,
+    thread: Mutex<Option<OwnThread>>,
     /// Never locked for longer than a look.
     pub sessions: Mutex<Sessions>,
     /// For the history of each session, in bytes.
@@ -111,7 +111,7 @@ impl Terminals {
         if let Some(thread) = &*thread {
             return Ok(thread.handle().clone());
         }
-        let started = TerminalThread::start();
+        let started = OwnThread::start("terminals");
         let started = started.map_err(|error| {
             format!(
                 "Could not start the terminals: {}. Try again.",

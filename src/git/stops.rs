@@ -13,7 +13,7 @@ thread_local! {
 }
 
 /// Goes on, unless a test wants to stop here.
-pub(super) async fn here() {
+pub(crate) async fn here() {
     EACH.with_borrow_mut(|each| {
         if let Some(each) = each {
             each();
@@ -29,7 +29,7 @@ pub(super) async fn here() {
 
 /// Calls `each` before every step of this, so that a test can do something in
 /// between, as another program would.
-pub(super) async fn watch<T>(each: impl FnMut() + 'static, work: impl Future<Output = T>) -> T {
+pub(crate) async fn watch<T>(each: impl FnMut() + 'static, work: impl Future<Output = T>) -> T {
     EACH.set(Some(Box::new(each)));
     let done = work.await;
     EACH.set(None);
@@ -37,7 +37,7 @@ pub(super) async fn watch<T>(each: impl FnMut() + 'static, work: impl Future<Out
 }
 
 /// Runs this up to its step number `after`. `None` if it was stopped there.
-pub(super) async fn run_until<T>(after: usize, work: impl Future<Output = T>) -> Option<T> {
+pub(crate) async fn run_until<T>(after: usize, work: impl Future<Output = T>) -> Option<T> {
     LEFT.set(Some(after));
     IS_REACHED.set(false);
     let mut work = pin!(work);

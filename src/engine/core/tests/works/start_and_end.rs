@@ -31,6 +31,15 @@ async fn works_under_way_go_on_after_the_next_start() {
     assert_eq!(work.story, key(STORY));
 }
 
+#[tokio::test(start_paused = true)]
+async fn each_start_cleans_up_once() {
+    let mut office = left_behind().await;
+    assert_eq!(office.world.truth().cleaned, 1);
+    office.run();
+    office.until_phase(Phase::Clean).await;
+    assert_eq!(office.world.truth().cleaned, 2);
+}
+
 /// The step ends in order, and the next start finds that nothing has failed.
 #[tokio::test(start_paused = true)]
 async fn a_stop_ends_the_steps_and_saves_them() {

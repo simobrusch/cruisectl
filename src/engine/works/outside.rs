@@ -72,6 +72,9 @@ pub struct Newest {
     pub commit: Sha,
     pub parents: Vec<Sha>,
     pub tree: Tree,
+    /// A merge of the main branch isn't over yet, though its commit can be there already.
+    /// Until then, nothing can be pushed.
+    pub has_open_merge: bool,
 }
 
 /// The work folders, and all that Git and the tests do in them. Every call ends
@@ -90,8 +93,17 @@ pub trait Folders: Send + Sync {
     /// The files that are there now.
     async fn tree(&self, work: &WorkPlace) -> Result<Tree, Failure>;
 
-    /// What an agent gets to see, with an empty folder for this step.
+    /// What an agent gets to see, with an empty folder for this step. Give it back with
+    /// [`Folders::leave_place`].
     async fn agent_place(&self, work: &WorkPlace) -> Result<AgentPlace, Failure>;
+
+    /// Deletes what a step that is over has left in the folder for itself. If that isn't
+    /// possible now, the next start of the engine does it.
+    async fn leave_place(&self, place: &AgentPlace);
+
+    /// Deletes what earlier engines and agents have left and nobody needs any more. Steps
+    /// can run meanwhile.
+    async fn clean_up(&self);
 
     /// Runs our tests. Returns whether they passed, also if there are none.
     async fn test(&self, work: &WorkPlace, stop: CancellationToken) -> Result<Cut<bool>, Failure>;

@@ -16,7 +16,6 @@ pub mod running;
 mod signals;
 mod status;
 mod terminals;
-mod thread;
 mod viewers;
 mod watch;
 mod worker;

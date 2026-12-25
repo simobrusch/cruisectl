@@ -21,7 +21,8 @@ pub struct Commit {
 pub struct Folder {
     pub commits: Vec<Commit>,
     pub files: String,
-    /// The files from before a merge that isn't finished.
+    /// The files from before a merge that isn't finished. Until it is gone, nothing can be
+    /// pushed.
     pub half_merge: Option<String>,
     /// How many use it now.
     users: usize,
@@ -108,6 +109,10 @@ pub struct Truth {
     pub prices: HashMap<Uuid, u64>,
     /// The steps that agents did.
     pub runs: Vec<(WorkId, String)>,
+    /// The places that agents got and that nobody has given back.
+    pub places: usize,
+    /// How often old things were cleaned up.
+    pub cleaned: usize,
     pub agents: usize,
     pub most_agents: usize,
     pub looks: usize,

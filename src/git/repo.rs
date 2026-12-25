@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use super::address::Address;
 use super::call::{Call, Settings};
 use super::error::GitError;
-use super::files::path_in;
+use super::files::{on_disk, path_in};
 use super::program::Git;
 
 /// A repo that the user linked.
@@ -68,7 +68,7 @@ impl Git {
     /// Where the repo pushes to, to be asked when the user links it. `None` if
     /// it has no remote `origin`.
     pub async fn address(&self, path: &Path) -> Result<Option<Address>, GitError> {
-        let settings = RepoSettings::read(self, &shared_folder(path)?).await?;
+        let settings = RepoSettings::read(self, &shared_folder(path).await?).await?;
         let written = settings.get("remote.origin.pushurl");
         let written = written.or_else(|| settings.get("remote.origin.url"));
         written.map(Address::parse).transpose()
@@ -76,7 +76,12 @@ impl Git {
 }
 
 /// The Git folder of a repo, also if `path` is only one of its worktrees.
-pub(super) fn shared_folder(path: &Path) -> Result<PathBuf, GitError> {
+pub(super) async fn shared_folder(path: &Path) -> Result<PathBuf, GitError> {
+    let path = path.to_path_buf();
+    on_disk(move || shared_folder_of(&path)).await
+}
+
+fn shared_folder_of(path: &Path) -> Result<PathBuf, GitError> {
     let not_a_repo = || GitError::NotARepo(path.to_path_buf());
     let inside = path.join(".git");
     let own = match path_in_folder(&inside)? {

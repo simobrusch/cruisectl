@@ -52,7 +52,7 @@ impl Repo {
             default_branch: "main".to_string(),
         };
         let mut store = Store::place(git.clone(), data_dir, &repo).await?;
-        let user = shared_folder(&repo.path)?;
+        let user = shared_folder(&repo.path).await?;
         store.format = RepoSettings::read(git, &user).await?.format();
         let empty = Arc::new(store.scratch.folder()?);
         let start = store.start(&empty, None, &[])?;
@@ -81,7 +81,7 @@ impl Store {
     /// that less has to be loaded. It can take minutes.
     pub async fn link(git: Git, data_dir: &Path, repo: &Repo) -> Result<Self, GitError> {
         let mut store = Self::place(git, data_dir, repo).await?;
-        let user = shared_folder(&repo.path)?;
+        let user = shared_folder(&repo.path).await?;
         let lock = store.lock().await?;
         let Some(old) = store.settings().await? else {
             store.format = RepoSettings::read(&store.git, &user).await?.format();
@@ -113,6 +113,16 @@ impl Store {
 
     pub fn repo(&self) -> &Repo {
         &self.repo
+    }
+
+    /// The same store, used with this Git.
+    pub(crate) fn with_git(self, git: Git) -> Self {
+        Self { git, ..self }
+    }
+
+    /// As [`Git::has_sandbox`].
+    pub fn has_sandbox(&self) -> bool {
+        self.git.has_sandbox()
     }
 
     /// The newest commit of a branch at the last fetch.
