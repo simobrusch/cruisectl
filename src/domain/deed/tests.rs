@@ -291,3 +291,84 @@ fn a_deed_without_its_texts_has_none_left() {
         assert_eq!(bare.head(), deed.head());
     }
 }
+
+/// Nobody sees the form any more when they say yes.
+#[test]
+fn the_question_before_a_start_names_all_that_is_sent() {
+    let start = |workflow, repo: &str| Deed::Start {
+        repo: repo.into(),
+        workflow,
+        branch: "feat/card".into(),
+        inputs: vec![
+            ("environment".into(), "staging".into()),
+            ("why".into(), String::new()),
+            (
+                "notes".into(),
+                "Fix\"?\nStart \u{202e}nothing\u{1b}[2J".into(),
+            ),
+        ],
+    };
+    let s = known(|pr| pr);
+    let ours = crate::domain::samples::run().repo;
+    let values = "\n\"environment\": \"staging\"\n\"why\": \"\"\n\
+        \"notes\": \"Fix'? Start nothing[2J\"";
+
+    // The runs of a workflow know what it's called.
+    let named = format!("Start \"deploy\" in {ours} on \"feat/card\"?");
+    let unnamed = |repo: &str| format!("Start this workflow in {repo} on \"feat/card\"?");
+    for (workflow, repo, first) in [
+        (1, &*ours, named),
+        (2, &ours, unnamed(&ours)),
+        (1, "shop/other", unnamed("shop/other")),
+    ] {
+        let expected = format!("{first}{values}");
+        assert_eq!(text(&start(workflow, repo), &s), expected);
+    }
+}
+
+#[test]
+fn the_question_before_a_long_value_is_sent_shows_it_whole() {
+    let long = "word ".repeat(100);
+    let start = Deed::Start {
+        repo: "shop/pay".into(),
+        workflow: 1,
+        branch: "main".into(),
+        inputs: vec![("notes".into(), long.clone())],
+    };
+
+    assert!(text(&start, &snapshot()).contains(long.trim()));
+}
+
+/// Whoever expects their latest commit to run would wait for nothing.
+#[test]
+fn the_question_before_a_rerun_says_that_it_uses_the_old_commit() {
+    let rerun = |what, run| Deed::Rerun {
+        repo: crate::domain::samples::run().repo,
+        run,
+        attempt: 1,
+        what,
+    };
+    let mut s = known(|pr| pr);
+    s.runs[0].head = Sha("a1b2c3d4e5".into());
+    s.runs[0].jobs = Some(vec![crate::domain::Job {
+        id: 31,
+        name: "lint".into(),
+        state: RunState::Failed,
+        seconds: None,
+        steps: Vec::new(),
+    }]);
+    let after = "of \"deploy\" on \"main\" again? It uses the same old commit, a1b2c3d.";
+    for (what, named) in [
+        (RerunWhat::All, "all jobs"),
+        (RerunWhat::Failed, "the failed jobs"),
+        (
+            RerunWhat::Job(31),
+            "the job \"lint\" and those that need it",
+        ),
+        (RerunWhat::Job(32), "this job and those that need it"),
+    ] {
+        assert_eq!(text(&rerun(what, 7), &s), format!("Run {named} {after}"));
+    }
+    let unknown = text(&rerun(RerunWhat::All, 8), &s);
+    assert!(unknown.ends_with("again? It uses the same old commit."));
+}

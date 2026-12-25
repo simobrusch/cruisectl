@@ -135,12 +135,24 @@ pub fn question(deed: &Deed, s: &Snapshot) -> Option<Ask> {
         Deed::Rerun {
             repo, run, what, ..
         } => {
+            let known = known_run(repo, *run, s);
             let what = match what {
-                RerunWhat::All => "all jobs",
-                RerunWhat::Failed => "the failed jobs",
-                RerunWhat::Job(_) => "this job",
+                RerunWhat::All => "all jobs".into(),
+                RerunWhat::Failed => "the failed jobs".into(),
+                RerunWhat::Job(id) => {
+                    let mut jobs = known.iter().flat_map(|run| run.known_jobs());
+                    let job = jobs.find(|job| job.id == *id);
+                    let job = job.map(|job| format!("the job {}", quoted(&job.name)));
+                    let job = job.unwrap_or_else(|| "this job".into());
+                    format!("{job} and those that need it")
+                }
             };
-            format!("Run {what} of {} again?", run_name(repo, *run, s))
+            let at = known.map(|run| format!(", {}", short(&run.head)));
+            format!(
+                "Run {what} of {} again? It uses the same old commit{}.",
+                run_name(repo, *run, s),
+                at.unwrap_or_default()
+            )
         }
         Deed::Cancel {
             repo,
@@ -152,9 +164,12 @@ pub fn question(deed: &Deed, s: &Snapshot) -> Option<Ask> {
             run_name(repo, *run, s)
         ),
         Deed::Cancel { repo, run, .. } => format!("Cancel {}?", run_name(repo, *run, s)),
-        Deed::Start { repo, branch, .. } => {
-            format!("Start this workflow in {repo} on {}?", quoted(branch))
-        }
+        Deed::Start {
+            repo,
+            workflow,
+            branch,
+            inputs,
+        } => start(repo, *workflow, branch, inputs, s),
     };
     Some(Ask::Yes(text))
 }
@@ -257,9 +272,32 @@ fn pr_name(id: &PrId, s: &Snapshot) -> String {
 
 fn run_name(repo: &str, id: u64, s: &Snapshot) -> String {
     let named = |run: &Run| format!("{} on {}", quoted(&run.workflow), quoted(&run.branch));
+    known_run(repo, id, s).map_or_else(|| format!("run {id} of {repo}"), named)
+}
+
+fn known_run<'a>(repo: &str, id: u64, s: &'a Snapshot) -> Option<&'a Run> {
     let mut runs = s.runs.iter();
-    let run = runs.find(|run| run.repo == repo && run.id == id);
-    run.map_or_else(|| format!("run {id} of {repo}"), named)
+    runs.find(|run| run.repo == repo && run.id == id)
+}
+
+/// With all values, each whole and on a line of its own.
+fn start(
+    repo: &str,
+    workflow: u64,
+    branch: &str,
+    inputs: &[(String, String)],
+    s: &Snapshot,
+) -> String {
+    let series = workflow.to_string();
+    let mut runs = s.runs.iter();
+    let run = runs.find(|run| run.repo == repo && run.series == series);
+    let name = run.map_or_else(|| "this workflow".into(), |run| quoted(&run.workflow));
+    let mut text = format!("Start {name} in {repo} on {}?", quoted(branch));
+    for (name, value) in inputs {
+        let value = one_line(value).replace('"', "'");
+        text.push_str(&format!("\n{}: \"{value}\"", quoted(name)));
+    }
+    text
 }
 
 fn short(sha: &Sha) -> String {
