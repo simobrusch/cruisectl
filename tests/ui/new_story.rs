@@ -1,7 +1,7 @@
 //! Writing a new story.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use cruisectl::domain::{JiraAccount, StoryAnswer, StoryInput, StoryRequest, UnsavedStage};
+use cruisectl::domain::{JiraAccount, Sprint, StoryAnswer, StoryInput, StoryRequest, UnsavedStage};
 use cruisectl::protocol::{ToEngine, ToUi};
 use cruisectl::ui::app::Effect;
 use cruisectl::ui::editor::Edited;
@@ -458,4 +458,46 @@ fn letters_are_text() {
     ui.app.on_key(shifted, now() + SignedDuration::from_secs(1));
     ui.keys(":w?/");
     assert_eq!(typed(&tick(&mut ui, 1)).title, "Q:w?/");
+}
+
+#[test]
+fn the_form_tells_sprints_with_the_same_name_apart() {
+    let mut data = snapshot();
+    let mut add = |id: u64, name: &str, active: bool| {
+        let first = data.sprints[0].clone();
+        data.sprints.push(Sprint {
+            id,
+            name: name.into(),
+            active,
+            ..first
+        });
+    };
+    add(51, "Same", true);
+    add(52, "Same", false);
+    add(53, "Other", true);
+    // It looks like the entry of the one before.
+    add(54, "Other (active)", false);
+    add(55, "Backlog", false);
+    data.sprints.retain(|sprint| sprint.id > 50);
+    let mut ui = Ui::showing(data);
+    ui.command(":backlog");
+    let (ask, _) = asked(&ui.keys("w"));
+    answer(&mut ui, ask, StoryAnswer::Page(Box::new(page())));
+    ui.click("Sprint  ");
+    for entry in [
+        "1  Backlog  ",
+        "2  Same (active)  ID 51",
+        "3  Same  ID 52",
+        "4  Other (active)  ",
+        "5  Other (active)  ID 54",
+        "6  Backlog  ID 55",
+    ] {
+        assert!(ui.shows(entry), "{entry}\n{}", ui.text());
+    }
+    assert!(!ui.shows("ID 53"), "{}", ui.text());
+
+    ui.keys("3");
+    assert!(ui.shows("Same  ID 52"), "{}", ui.text());
+    assert!(!ui.shows("ID 51"), "the list is closed: {}", ui.text());
+    assert_eq!(typed(&tick(&mut ui, 1)).sprint, Some(52));
 }
