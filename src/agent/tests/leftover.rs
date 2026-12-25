@@ -2,7 +2,7 @@
 
 use super::super::copy::StepCopy;
 use super::super::home::prepare;
-use super::super::keeper::Keeper;
+use super::super::keeper::{Keeper, settle};
 use super::super::verdict::Verdict;
 use super::*;
 use crate::ai::Program;
@@ -12,6 +12,29 @@ impl Stage {
     fn copy(&self) -> StepCopy {
         let folders = prepare(&self.data, Program::Claude).expect("folders");
         StepCopy::new(&folders, WORK).expect("a copy")
+    }
+
+    /// What the next step says about those of before.
+    fn told_later(&self) -> Option<&'static str> {
+        *self.runner.about_left.lock().expect("no panic")
+    }
+
+    /// A step renewed its login, which counts now, and then the engine ended.
+    async fn crashed_after_renewal(&self) {
+        self.people.belongs("renewed", "sam");
+        let copy = self.copy();
+        write(&copy.home().join(".credentials.json"), &a_login("renewed"));
+        let registry = Arc::clone(&self.people) as _;
+        let mut keeper = Keeper::new(copy, registry, Arc::default(), Duration::ZERO);
+        keeper.look(false).await;
+        assert_eq!(self.counts(), half_renewed("renewed"));
+    }
+
+    fn user_logs_in(&self, name: &str) {
+        let folder = self.data.join("agent-homes/claude/sign-in");
+        fs::create_dir_all(&folder).expect("create");
+        write(&folder.join(".claude.json"), ACCOUNT);
+        write(&folder.join(".credentials.json"), &a_login(name));
     }
 
     fn crashed_with(&self, login: &str) {
@@ -92,6 +115,125 @@ async fn the_next_step_tells_what_became_of_a_left_login() {
     }
 }
 
+/// What was taken over counts already, and only a part of it could be checked.
+#[tokio::test]
+async fn a_renewal_is_told_also_if_the_engine_ends_after_it() {
+    for (later, what) in [
+        (a_login("renewed"), "as it was"),
+        (a_login("swapped"), "another account"),
+        ("{}".into(), "broken"),
+        (a_login("the first login"), "the old one"),
+    ] {
+        let stage = Stage::new();
+        stage.people.belongs("renewed", "sam");
+        stage.people.belongs("swapped", "mallory");
+        let copy = stage.copy();
+        let login = copy.home().join(".credentials.json");
+        write(&login, &a_login("renewed"));
+        let registry = Arc::clone(&stage.people) as _;
+        let mut keeper = Keeper::new(copy, registry, Arc::default(), Duration::ZERO);
+        keeper.look(false).await;
+        write(&login, &later);
+        drop(keeper);
+
+        stage.runner.settle_logins(Program::Claude).await;
+
+        assert_eq!(stage.counts(), half_renewed("renewed"), "{what}");
+        assert_eq!(stage.copies(), 0, "{what}");
+        let told = stage.told_later().expect(what);
+        assert!(told.contains("log in for agents again"), "{what}: {told}");
+        assert!(!told.contains("could not be taken over"), "{what}: {told}");
+    }
+}
+
+/// The renewed login is in its place, or not yet, and nothing after that was written.
+#[tokio::test]
+async fn a_renewal_is_told_also_if_the_engine_ends_during_it() {
+    for is_in_place in [true, false] {
+        let stage = Stage::new();
+        stage.people.belongs("renewed", "sam");
+        let copy = stage.copy();
+        write(&copy.home().join(".credentials.json"), &a_login("renewed"));
+        copy.will_count(half_renewed("renewed").as_bytes());
+        if is_in_place {
+            write(&stage.login(), &half_renewed("renewed"));
+        }
+        drop(copy);
+
+        stage.runner.settle_logins(Program::Claude).await;
+
+        assert_eq!(stage.counts(), half_renewed("renewed"));
+        assert_eq!(stage.copies(), 0);
+        let told = stage.told_later().expect("something to tell");
+        assert!(told.contains("log in for agents again"), "{told}");
+    }
+}
+
+/// Then the text would cost them a login for nothing.
+#[tokio::test]
+async fn a_new_login_of_the_user_ends_what_was_to_be_told() {
+    if !has_sandbox() {
+        return;
+    }
+    for is_settled_before in [true, false] {
+        let stage = Stage::playing("");
+        stage.crashed_after_renewal().await;
+        if is_settled_before {
+            stage.runner.settle_logins(Program::Claude).await;
+            assert!(stage.told_later().is_some());
+        }
+        stage.user_logs_in("new");
+
+        let end = stage.run(job()).await;
+
+        assert!(is_done(&end));
+        assert_eq!(stage.counts(), a_login("new"));
+        assert_eq!(said(&end), None, "settled before: {is_settled_before}");
+    }
+}
+
+/// Another step took the new login while this one still asked about the old one.
+#[tokio::test]
+async fn nothing_is_told_about_a_login_that_no_longer_counts() {
+    let stage = Stage::new();
+    stage.crashed_after_renewal().await;
+    let folders = prepare(&stage.data, Program::Claude).expect("folders");
+    let left = StepCopy::left(&folders).expect("copies");
+    assert_eq!(left.len(), 1);
+    stage.user_logs_in("new");
+    drop(stage.copy());
+
+    let registry = Arc::clone(&stage.people) as _;
+    assert_eq!(settle(left, &registry, &Arc::default()).await, None);
+}
+
+/// The other step began with the renewed login, and left something broken.
+#[tokio::test]
+async fn a_renewal_is_told_also_beside_another_left_step() {
+    let folders = |stage: &Stage| prepare(&stage.data, Program::Claude).expect("folders");
+    for is_first in [true, false] {
+        let stage = Stage::new();
+        stage.crashed_after_renewal().await;
+        stage.crashed_with("{}");
+        let mut left = StepCopy::left(&folders(&stage)).expect("copies");
+        assert_eq!(left.len(), 2);
+        left.sort_by_key(|copy| copy.is_renewed != is_first);
+        let registry = Arc::clone(&stage.people) as _;
+        let told = settle(left, &registry, &Arc::default()).await;
+        let told = told.expect("something to tell");
+        assert!(told.contains("log in for agents again"), "{told}");
+    }
+
+    // Also if the other one is settled later.
+    let stage = Stage::new();
+    stage.crashed_after_renewal().await;
+    stage.runner.settle_logins(Program::Claude).await;
+    stage.crashed_with("{}");
+    stage.runner.settle_logins(Program::Claude).await;
+    let told = stage.told_later().expect("something to tell");
+    assert!(told.contains("log in for agents again"), "{told}");
+}
+
 /// Another engine asks later, and has to know for whose results the token counts.
 #[tokio::test]
 async fn a_left_token_that_nobody_confirms_counts_for_its_work() {
@@ -108,10 +250,12 @@ async fn a_left_token_that_nobody_confirms_counts_for_its_work() {
 #[tokio::test]
 async fn what_can_not_be_looked_at_is_not_deleted() {
     let stage = Stage::new();
-    for name in ["lock", "began", "work"] {
+    for name in ["lock", "began", "work", "renewed"] {
         let copy = stage.copy();
         let folder = copy.home().parent().expect("a folder").to_path_buf();
-        fs::remove_file(folder.join(name)).expect("remove");
+        if name != "renewed" {
+            fs::remove_file(folder.join(name)).expect("remove");
+        }
         fs::create_dir(folder.join(name)).expect("create");
         if name != "lock" {
             drop(copy);
@@ -128,14 +272,13 @@ async fn what_can_not_be_looked_at_is_not_deleted() {
 
 /// Otherwise a full disk would cost the only copy of it.
 #[tokio::test]
-async fn a_renewed_login_counts_before_anything_else_is_written() {
+async fn a_renewed_login_counts_also_if_nothing_else_can_be_written() {
     let stage = Stage::new();
     stage.people.belongs("renewed", "sam");
     let copy = stage.copy();
     write(&copy.home().join(".credentials.json"), &a_login("renewed"));
-    let began = copy.home().parent().expect("a folder").join("began");
-    fs::remove_file(&began).expect("remove");
-    fs::create_dir(&began).expect("create");
+    let note = copy.home().parent().expect("a folder").join("renewed");
+    fs::create_dir(&note).expect("create");
     let registry = Arc::clone(&stage.people) as _;
     let keeper = Keeper::new(copy, registry, Arc::default(), Duration::ZERO);
     assert_eq!(keeper.finish().await.verdict, Verdict::Renewed);

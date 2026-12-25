@@ -14,7 +14,7 @@ use super::copy::{StepCopy, Taken};
 use super::leak::{self, Seen};
 use super::login::Tokens;
 use super::owner::{Owner, Registry};
-use super::verdict::Verdict;
+use super::verdict::{Verdict, more_urgent};
 
 /// How long to wait before the service is asked about the same login again.
 const NEXT_TRY: Duration = Duration::from_secs(30);
@@ -53,13 +53,13 @@ impl Keeper {
         pause: Duration,
     ) -> Self {
         Self {
+            is_renewed: copy.is_renewed,
             copy,
             registry,
             seen,
             pause,
             last: None,
             changes: 0,
-            is_renewed: false,
             is_foreign: false,
         }
     }
@@ -194,8 +194,15 @@ pub(super) async fn settle(
     for copy in left {
         let (registry, seen) = (Arc::clone(registry), Arc::clone(seen));
         let keeper = Keeper::new(copy, registry, seen, Duration::ZERO);
-        let verdict = keeper.finish().await.verdict;
-        told = verdict.text_of_left().or(told);
+        let Finished {
+            verdict,
+            was_renewed,
+            is_outdated,
+        } = keeper.finish().await;
+        // If another login counts by now, there is nothing to do about this one.
+        if let Some(text) = verdict.text_of_left(was_renewed).filter(|_| !is_outdated) {
+            told = Some(more_urgent(told, text));
+        }
         if verdict == Verdict::NoAnswer {
             break;
         }
