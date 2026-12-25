@@ -7,6 +7,9 @@ mod ai;
 mod ai_tests;
 mod check;
 pub mod edit;
+mod github;
+#[cfg(test)]
+mod github_tests;
 pub mod setup;
 #[cfg(test)]
 mod tests;
@@ -19,8 +22,9 @@ use std::path::{Path, PathBuf};
 use icu_normalizer::ComposingNormalizerBorrowed;
 
 pub use ai::{AiConfig, AiProject, AiStories};
+pub use github::{GitHubConfig, TokenFrom};
 
-pub(crate) use crate::domain::cloud_site;
+pub(crate) use crate::domain::{cloud_site, github_host};
 use crate::paths::with_profile;
 use crate::pty::Network;
 
@@ -29,6 +33,7 @@ pub const DEFAULT_BRANCH: &str = "{type}/{key}-{title}";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub jira: Option<JiraConfig>,
+    pub github: GitHubConfig,
     pub repos: Vec<RepoConfig>,
     pub ai: AiConfig,
     /// Whether cruisectl reacts to clicks.
@@ -55,6 +60,8 @@ pub struct JiraConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoConfig {
     pub path: PathBuf,
+    /// `owner/name` on GitHub. Without it, the remote of the folder says it.
+    pub github: Option<String>,
     pub jira_projects: Vec<String>,
     /// The agents that may see this code. Empty means none.
     pub agents: Vec<AgentEntry>,
@@ -95,6 +102,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             jira: None,
+            github: GitHubConfig::default(),
             repos: Vec::new(),
             ai: AiConfig::default(),
             mouse: true,

@@ -11,6 +11,7 @@ use super::gh::{Gh, NoLogin};
 use super::line::{Line, Whose};
 use super::login::{Held, Unknown, gh_is_refused, no_login, own_is_refused, whose};
 use crate::domain::Person;
+use crate::secrets::Secret;
 
 /// After a problem of `gh`. It may be over by itself, such as a locked keyring.
 const PAUSE: Duration = Duration::from_secs(60);
@@ -94,6 +95,10 @@ impl Keys {
 
     pub fn me(&self) -> &Person {
         &self.me
+    }
+
+    pub fn token(&self) -> Secret {
+        self.now().held.token.clone()
     }
 
     /// Waits for a turn, but not after `latest`, and returns it with the login to

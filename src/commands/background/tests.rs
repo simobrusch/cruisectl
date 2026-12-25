@@ -272,15 +272,21 @@ fn it_says_that_it_waits_for_the_end() {
 
 /// An engine that starts right now may use the database already.
 #[test]
-fn the_board_is_only_deleted_while_nobody_has_the_lock() {
+fn the_database_is_only_used_while_nobody_has_the_lock() {
     let world = World::new();
     let paths = world.paths();
     paths.create_dirs().expect("folders");
     let lock = Lock::take(&paths.lock).expect("try").expect("free");
 
-    assert!(matches!(delete_board(&paths), Ok(false)));
+    assert!(matches!(
+        with_store(&paths, |store| store.forget_board(Copies::Delete)),
+        Ok(false)
+    ));
     assert!(!paths.database.exists());
 
     drop(lock);
-    assert!(matches!(delete_board(&paths), Ok(true)));
+    assert!(matches!(
+        with_store(&paths, |store| store.forget_board(Copies::Delete)),
+        Ok(true)
+    ));
 }

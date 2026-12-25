@@ -144,6 +144,7 @@ async fn a_log_comes_over_the_way_for_addresses_of_others() {
         api: Web::unpacking_to_fake(&inside),
         outside: Web::unpacking_to_fake(&outside),
         clock: up,
+        hidden: Hidden::default(),
     };
     let own = Token::Own(Secret::new(MINE));
     let connected = connect_over(webs, &no_gh(), "github.com", own).await;

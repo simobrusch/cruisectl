@@ -337,6 +337,7 @@ impl App {
             Target::Unsaved(id, step) => self.on_step(id, step),
             Target::Post(id) => self.open_unsent(id),
             Target::Sprint(step) => self.on_sprint_step(step),
+            Target::ToSprint(name, plan) => self.move_to_sprint(&name, &plan),
             Target::Item(item) => {
                 self.open_made(&item);
                 Vec::new()

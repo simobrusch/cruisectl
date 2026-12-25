@@ -450,7 +450,7 @@ fn the_key_lists_everything_that_can_be_done() {
 fn the_mouse_completes_a_sprint_too() {
     let mut ui = Ui::demo();
     ui.command(":backlog");
-    ui.size = (160, 45);
+    ui.size = (200, 45);
     assert_eq!(ui.click("B Sprints"), []);
     let (ask, _) = asked(&ui.click("Complete Sprint 42"));
     let end = SprintAnswer::End {

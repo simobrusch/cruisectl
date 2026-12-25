@@ -15,6 +15,7 @@ use tokio::time::{Instant, sleep};
 use super::budget::{Api, Budget, asked, remaining, unasked};
 use super::error::{Failed, sso, words_of_github};
 use super::shape::shape;
+use crate::engine::log::Hidden;
 use crate::http::address;
 use crate::http::login::Login;
 use crate::http::outdated::Outdated;
@@ -60,6 +61,8 @@ pub(crate) struct Webs {
     pub api: Web,
     pub outside: Web,
     pub clock: Clock,
+    /// Learns every token before it is sent.
+    pub hidden: Hidden,
 }
 
 /// The time since some fixed moment. It goes on while the computer sleeps.
@@ -89,6 +92,7 @@ pub(super) struct Line {
     /// The time of GitHub in its last answer, and when that came by `clock`.
     told: std::sync::Mutex<Option<(Timestamp, Duration)>>,
     clock: Clock,
+    pub hidden: Hidden,
 }
 
 impl Line {
@@ -97,6 +101,7 @@ impl Line {
             api,
             outside,
             clock,
+            hidden,
         }: Webs,
         base: Url,
         host: String,
@@ -115,6 +120,7 @@ impl Line {
             outdated: Outdated::default(),
             told: std::sync::Mutex::default(),
             clock,
+            hidden,
         }
     }
 

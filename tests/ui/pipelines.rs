@@ -583,6 +583,7 @@ fn no_runs_are_only_claimed_after_an_answer() {
     assert_shows(&ui, &["No pipeline runs yet."]);
 
     data.repos[0].synced_at = None;
+    data.github_me = None;
     let ui = open(":pipelines", data.clone());
     assert_shows(&ui, &["Loading..."]);
     assert!(!ui.shows("not read yet"), "{}", ui.text());

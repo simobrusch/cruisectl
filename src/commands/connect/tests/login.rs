@@ -77,7 +77,8 @@ fn a_github_token_is_saved() {
     let outcome = world.run(&["login", "github"], "");
 
     assert_eq!(outcome.result, Ok(()));
-    let output = "GitHub API token (it is not shown): Saved your GitHub token in the keyring.\n";
+    let output = "GitHub API token (it is not shown): Logged in as alex.\n\
+        Saved your GitHub token in the keyring.\n";
     assert_eq!(outcome.output, output);
     assert_eq!(world.token(Service::Github).as_deref(), Some("typed-token"));
     assert!(world.jira.paths().is_empty());

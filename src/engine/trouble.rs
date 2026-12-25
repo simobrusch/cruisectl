@@ -25,6 +25,8 @@ pub enum Source {
     SavedPrs,
     /// What the user said to remarks.
     SavedAnswers,
+    /// What the user said about the stories of pull requests.
+    SavedLinks,
     /// What was sent to GitHub.
     SavedDeeds,
     /// The notes of reviews that aren't sent yet.

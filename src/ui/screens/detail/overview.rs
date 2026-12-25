@@ -9,8 +9,8 @@ use super::doc::{Doc, GAP, LABEL};
 use super::shorten::{Long, name};
 use super::subject::Subject;
 use super::waiting::waits;
-use super::words::{age, open_threads, pr_state, run_mark, verdict_mark};
-use crate::domain::{Pr, Readiness, Run, RunState, Story};
+use super::words::{age, link_text, open_threads, pr_state, run_mark, verdict_mark};
+use crate::domain::{Link, Pr, Readiness, Run, RunState, Story};
 use crate::ui::text::{clean, pad, width};
 use crate::ui::theme::Theme;
 
@@ -129,6 +129,14 @@ fn draw_pr(doc: &mut Doc, subject: &Subject, pr: &Pr) {
     let title = format!("#{} {}", pr.id.number, clean(&pr.title));
     let state = doc.dim(format!("{GAP}{}", pr_state(pr)));
     doc.field_with("Pull request", Long::text(Span::raw(title)), vec![state]);
+    // What the branch or the title says needs no word.
+    if !matches!(pr.link, Link::Branch | Link::Title) {
+        doc.field("Story", vec![Span::raw(link_text(pr))]);
+    }
+    if !pr.also.is_empty() {
+        let also: Vec<String> = pr.also.iter().map(|key| clean(&key.0)).collect();
+        doc.long_field("Also names", &also.join(", "), Style::new());
+    }
     if !subject.is_me(&pr.author) {
         doc.field("Author", vec![Span::raw(clean(&pr.author.name))]);
     }

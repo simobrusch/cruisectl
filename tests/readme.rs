@@ -1,6 +1,6 @@
 //! What the README promises about keys and commands.
 
-use cruisectl::config::Config;
+use cruisectl::config::{Config, TokenFrom};
 use cruisectl::ui::Cmd;
 use cruisectl::ui::command;
 use cruisectl::ui::key::display;
@@ -109,6 +109,18 @@ fn the_example_for_the_network_works() {
 fn the_example_for_jira_works() {
     let config = Config::parse(&example("## Connect Jira"), None).expect("valid settings");
     assert_eq!(config.jira.expect("an account").board, Some(42));
+}
+
+#[test]
+fn the_example_for_github_works() {
+    let home = tempfile::tempdir().expect("temp dir");
+    std::fs::create_dir_all(home.path().join("work/pay")).expect("create");
+    let text = example("## Connect GitHub");
+    let config = Config::parse(&text, Some(home.path())).expect("valid settings");
+    assert_eq!(config.github.user.as_deref(), Some("alex"));
+    assert_eq!(config.github.token, TokenFrom::Own);
+    assert_eq!(config.github.ai_reviewers, ["review-helper"]);
+    assert_eq!(config.repos[0].github.as_deref(), Some("shop/pay"));
 }
 
 #[test]

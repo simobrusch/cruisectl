@@ -34,7 +34,10 @@ async fn every_deed_is_asked_about_or_answered_with_a_plain_no() {
     let setup = Setup::synced().await;
     let (mut client, _served) = setup.connect(1 << 20).await;
 
-    let is_kept_here = |deed: &Deed| matches!(deed, Deed::Answer { .. });
+    let is_kept_here = |deed: &Deed| {
+        let kept = matches!(deed, Deed::Answer { .. });
+        kept || matches!(deed, Deed::Link { .. } | Deed::ForgetLink { .. })
+    };
     for deed in deeds().into_iter().filter(|deed| !is_kept_here(deed)) {
         let first = answer_to(&mut client, Some(me(&setup)), deed.clone()).await;
         let last = match first {

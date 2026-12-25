@@ -9,11 +9,15 @@ use crate::ui::hits::Spot;
 use crate::ui::screens::list::Entry;
 use crate::ui::screens::table::Group;
 use crate::ui::screens::words::{count, marked_title, story_key};
-use crate::ui::text::clean;
+use crate::ui::text::{clean, fit};
 use crate::ui::theme::Theme;
 use crate::ui::unsaved::is_unsaved;
 
 const NO_BACKLOG: &str = "No stories in the backlog.";
+const BACKLOG: &str = "Backlog";
+/// Columns for a name in a list to choose from, so that what tells it apart from
+/// another one still fits behind it.
+const NAME: usize = 30;
 
 pub(super) struct Row<'a> {
     pub story: &'a Story,
@@ -112,19 +116,41 @@ pub(super) fn groups(s: &Snapshot) -> Vec<Group<Row<'_>>> {
     let sprints = in_order(s).map(|sprint| {
         let rows = rows(s, |story| story.sprint == Some(sprint.id));
         let active = if sprint.active { "active, " } else { "" };
+        let id = id_if_needed(s, sprint);
         Group {
             name: clean(&sprint.name),
-            note: active.to_string() + &total(&rows),
+            note: format!("{id}{active}{}", total(&rows)),
             entries: rows,
             empty: "No stories in this sprint.",
         }
     });
     let rest = rows(s, |story| story.sprint.is_none());
-    let backlog = group("Backlog", rest, NO_BACKLOG);
+    let backlog = group(BACKLOG, rest, NO_BACKLOG);
     let is_known = |id| s.sprints.iter().any(|sprint| sprint.id == id);
     let others = rows(s, |story| story.sprint.is_some_and(|id| !is_known(id)));
     let others = (!others.is_empty()).then(|| group("Other sprints", others, ""));
     sprints.chain([backlog]).chain(others).collect()
+}
+
+/// The heading of a list for a line of a menu.
+pub(super) fn label(group: &Group<Row>) -> String {
+    format!("{}  {}", short(&group.name), group.note)
+}
+
+fn short(name: &str) -> String {
+    fit(clean(name).trim(), NAME)
+}
+
+/// The ID in Jira, if another list looks the same by its name. Sprints of two
+/// teams on one board often do, and they can agree in all numbers as well.
+fn id_if_needed(s: &Snapshot, sprint: &Sprint) -> String {
+    let name = short(&sprint.name);
+    let others = s.sprints.iter().filter(|other| other.id != sprint.id);
+    let mut names = others.map(|other| short(&other.name));
+    if name == BACKLOG || names.any(|other| other == name) {
+        return format!("ID {}, ", sprint.id);
+    }
+    String::new()
 }
 
 fn groups_without_sprints(s: &Snapshot) -> Vec<Group<Row<'_>>> {
@@ -133,7 +159,7 @@ fn groups_without_sprints(s: &Snapshot) -> Vec<Group<Row<'_>>> {
         let backlog = rows(s, |story| s.is_in_backlog(story));
         return vec![
             group("Board", on_board, "No stories on the board."),
-            group("Backlog", backlog, NO_BACKLOG),
+            group(BACKLOG, backlog, NO_BACKLOG),
         ];
     }
     let name = if s.board == BoardKind::Unclear {
