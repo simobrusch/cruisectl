@@ -42,7 +42,7 @@ pub fn lines(row: &Row, view: &View, area: Rect) -> Vec<Line<'static>> {
     lines.extend(if row.run.jobs.is_none() {
         vec![Line::styled("  Jobs not read yet.", theme.dim())]
     } else if jobs.is_empty() || jobs.len() + log.len() <= room {
-        all_jobs(jobs, columns, theme)
+        all_jobs(row.run, columns, theme)
     } else {
         let room = room.saturating_sub(log.len().min(LEAST_LOG));
         some_jobs(jobs, columns, room, theme)
@@ -60,7 +60,7 @@ fn head(row: &Row, view: &View, columns: usize) -> Vec<Line<'static>> {
     let workflow = fit(&clean(&run.workflow), columns);
     let mut lines = vec![
         Line::styled(workflow, theme.title()),
-        Line::styled(origin(run, view, columns), theme.dim()),
+        Line::styled(origin(row, view, columns), theme.dim()),
     ];
     if let Some(pr) = row.pr {
         let text = format!("{}{GAP}{}", row.place, clean(&pr.title));
@@ -82,22 +82,35 @@ fn head(row: &Row, view: &View, columns: usize) -> Vec<Line<'static>> {
 }
 
 /// The repo, the branch and the age. The age is never cut, and the repo only if
-/// it takes more than half of the line.
-fn origin(run: &Run, view: &View, columns: usize) -> String {
-    let [repo, branch] = [&run.repo, &run.branch].map(|text| clean(text));
+/// it takes more than half of the line. If the list names it, that is enough.
+fn origin(row: &Row, view: &View, columns: usize) -> String {
+    let run = row.run;
+    let [mut repo, branch] = [&run.repo, &run.branch].map(|text| clean(text));
     let started = match age(view.now, run.at).as_str() {
         "now" => "now".to_string(),
         age => format!("{age} ago"),
     };
     let room = columns.saturating_sub(width(&started) + 2 * GAP.len());
+    if !row.repo.is_empty() && width(&repo) + width(&branch) > room {
+        repo.clone_from(&row.repo);
+    }
     let repo = fit(&repo, (room / 2).max(room.saturating_sub(width(&branch))));
     let branch = fit(&branch, room.saturating_sub(width(&repo)));
     [repo, branch, started].join(GAP)
 }
 
-fn all_jobs(jobs: &[Job], columns: usize, theme: Theme) -> Vec<Line<'static>> {
+fn all_jobs(run: &Run, columns: usize, theme: Theme) -> Vec<Line<'static>> {
+    let jobs = run.known_jobs();
     if jobs.is_empty() {
-        return vec![Line::styled("  No jobs yet.", theme.dim())];
+        let text = match run.state {
+            RunState::Queued
+            | RunState::Running
+            | RunState::WaitingForApproval
+            | RunState::ActionRequired
+            | RunState::Other => "No jobs yet.",
+            _ => "No job ran.",
+        };
+        return vec![Line::styled(format!("{INDENT}{text}"), theme.dim())];
     }
     job_lines(&jobs.iter().collect::<Vec<_>>(), columns, theme)
 }

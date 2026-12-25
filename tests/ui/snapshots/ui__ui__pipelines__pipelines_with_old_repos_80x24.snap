@@ -1,0 +1,23 @@
+---
+source: tests/ui/pipelines.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                 synced 20s ago
+ Ctrl+w l Right pane   / Filter   Enter Open   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────
+ ! shop/billing-api was not read yet. 1 more repo is old.
+ Failed  2
+   ✗  CI                 billing-api  #90 PAY-148  unit tests          4m
+   ✗  Nightly e2e        billing-api  main         checkout flow       6h
+
+ Waiting for approval  1
+   !  Deploy production  billing-api  v2.14.0      deploy production  25m
+
+ Running  1
+   ●  CI                 billing-api  #85 PAY-139  unit tests          3m
+
+ Passed today  3
+   ✓  CI                 billing-api  #88 PAY-142  14 jobs            34m
+   ✓  Publish            docs         trunk        2 jobs              2h
+   ✓  Deploy staging     billing-api  main         2 jobs              2h

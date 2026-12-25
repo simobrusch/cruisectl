@@ -6,24 +6,17 @@ use jiff::Timestamp;
 
 use super::{Pr, PrId, Run, RunState, Snapshot};
 
-/// Repo, workflow and branch.
-type Workflow<'a> = (&'a str, &'a str, &'a str);
-/// Of two runs, the later one is newer. With the same time, the ID decides.
-type Age = (Timestamp, u64);
-
-/// The newest runs of a workflow on a branch.
-struct Newest {
-    of_all: Age,
-    /// Only those that passed or failed.
-    finished: Option<Age>,
-}
+/// Repo, series and branch.
+type Series<'a> = (&'a str, &'a str, &'a str);
+/// When a run started, its ID, and whether it passed or failed.
+type Sibling = (Timestamp, u64, bool);
 
 /// The runs of a snapshot, prepared for many questions about them.
 pub struct RunIndex<'a> {
     by_pr: HashMap<&'a PrId, Vec<&'a Run>>,
     /// Runs that name no pull request, by repo and then by branch.
     by_branch: HashMap<&'a str, HashMap<&'a str, Vec<&'a Run>>>,
-    newest: HashMap<Workflow<'a>, Newest>,
+    siblings: HashMap<Series<'a>, Vec<Sibling>>,
 }
 
 impl<'a> RunIndex<'a> {
@@ -31,7 +24,7 @@ impl<'a> RunIndex<'a> {
         let mut index = Self {
             by_pr: HashMap::new(),
             by_branch: HashMap::new(),
-            newest: HashMap::new(),
+            siblings: HashMap::new(),
         };
         for run in &s.runs {
             match &run.pr {
@@ -42,12 +35,8 @@ impl<'a> RunIndex<'a> {
                 }
             }
             let is_finished = run.state == RunState::Passed || run.state.has_failed();
-            let newest = index.newest.entry(workflow(run)).or_insert(Newest {
-                of_all: age(run),
-                finished: None,
-            });
-            newest.of_all = newest.of_all.max(age(run));
-            newest.finished = newest.finished.max(is_finished.then(|| age(run)));
+            let siblings = index.siblings.entry(series(run)).or_default();
+            siblings.push((run.at, run.id, is_finished));
         }
         index
     }
@@ -63,24 +52,20 @@ impl<'a> RunIndex<'a> {
 
     /// Whether a newer run of the same workflow on the same branch replaces this
     /// one. A failure is only replaced by a newer pass or failure, so it counts
-    /// until the workflow has come to an end again.
+    /// until the workflow has come to an end again. A run keeps its ID when it is
+    /// started again, so an older one never replaces a newer one: it is about an
+    /// older commit.
     pub fn is_superseded(&self, run: &Run) -> bool {
-        self.newest.get(&workflow(run)).is_some_and(|newest| {
-            if run.state.has_failed() {
-                newest.finished > Some(age(run))
-            } else {
-                newest.of_all > age(run)
-            }
+        let siblings = self.siblings.get(&series(run));
+        siblings.into_iter().flatten().any(|(at, id, is_finished)| {
+            let is_newer = *at >= run.at && *id > run.id;
+            is_newer && (*is_finished || !run.state.has_failed())
         })
     }
 }
 
-fn workflow(run: &Run) -> Workflow<'_> {
-    (&run.repo, &run.workflow, &run.branch)
-}
-
-fn age(run: &Run) -> Age {
-    (run.at, run.id)
+fn series(run: &Run) -> Series<'_> {
+    (&run.repo, &run.series, &run.branch)
 }
 
 #[cfg(test)]
@@ -120,6 +105,28 @@ mod tests {
         assert_eq!(runs_of(&pr(2), runs), [2]);
     }
 
+    /// It can get another name, and that of another one.
+    #[test]
+    fn the_name_of_a_workflow_does_not_say_what_replaces_what() {
+        let of = |id, state, workflow: &str, series: &str| Run {
+            workflow: workflow.into(),
+            series: series.into(),
+            ..run(id, state)
+        };
+        let s = Snapshot {
+            runs: vec![
+                of(1, RunState::Failed, "Build", "7"),
+                of(2, RunState::Failed, "CI", "8"),
+                of(3, RunState::Passed, "CI", "7"),
+            ],
+            ..snapshot()
+        };
+        let index = RunIndex::new(&s);
+
+        let replaced = [0, 1, 2].map(|run| index.is_superseded(&s.runs[run]));
+        assert_eq!(replaced, [true, false, false]);
+    }
+
     #[test]
     fn only_a_newer_end_replaces_a_failure() {
         use RunState::*;
@@ -144,5 +151,41 @@ mod tests {
             assert_eq!(index.is_superseded(&s.runs[0]), replaced, "{old:?} {new:?}");
             assert!(!index.is_superseded(&s.runs[1]));
         }
+    }
+
+    /// A run keeps its ID and its commit when it is started again.
+    #[test]
+    fn starting_an_older_run_again_says_nothing_about_a_newer_commit() {
+        use RunState::*;
+        let superseded = |older, newer| {
+            let again = Run {
+                attempt: 2,
+                at: at(9),
+                ..run(1, older)
+            };
+            let newer = Run {
+                at: at(5),
+                ..run(2, newer)
+            };
+            let s = Snapshot {
+                runs: vec![newer, again],
+                ..snapshot()
+            };
+            let index = RunIndex::new(&s);
+            [&s.runs[0], &s.runs[1]].map(|run| index.is_superseded(run))
+        };
+
+        for (older, newer) in [
+            (Passed, Failed),
+            // The newer commit still counts, whatever becomes of the older one.
+            (Passed, Passed),
+            (Running, Passed),
+            (Running, Running),
+        ] {
+            assert!(!superseded(older, newer)[0], "{older:?} {newer:?}");
+        }
+        // Such as going back to an older version, which didn't work.
+        assert!(!superseded(Failed, Passed)[1]);
+        assert!(!superseded(WaitingForApproval, Passed)[1]);
     }
 }
