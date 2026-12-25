@@ -22,6 +22,8 @@ use crate::paths::{Paths, create_private_dir};
 const LONGEST: u64 = 4 << 20;
 /// What a text belongs to.
 pub(super) const ABOUT: &str = "json";
+/// The same before it has its lock.
+const NEW: &str = "new";
 /// Many editors show Markdown better if the file is called so.
 pub(super) const TEXT: &str = "md";
 
@@ -34,6 +36,9 @@ pub struct EditorFiles {
     /// An editor saves this right before the next file is taken away.
     #[cfg(test)]
     pub just_before: Arc<Mutex<Option<(PathBuf, String)>>>,
+    /// Another program does this after each step in which a file is created.
+    #[cfg(test)]
+    meanwhile: Option<fn(&EditorFiles)>,
 }
 
 /// Which text of which story this is.
@@ -181,6 +186,8 @@ impl EditorFiles {
             turn: Arc::default(),
             #[cfg(test)]
             just_before: Arc::default(),
+            #[cfg(test)]
+            meanwhile: None,
         }
     }
 
@@ -204,8 +211,16 @@ impl EditorFiles {
     pub fn lend(&self, about: &impl Serialize, text: &str) -> io::Result<EditorFile> {
         create_private_dir(&self.folder)?;
         let id = Uuid::new_v4();
-        let mut lock = create(&self.path(id, ABOUT))?;
+        // With its real name but no lock yet, another program would take it for one
+        // that was left behind. It's still empty, so a crash here leaves no text.
+        let new = self.path(id, NEW);
+        let mut lock = create(&new)?;
+        #[cfg(test)]
+        self.let_others_work();
         lock.try_lock()?;
+        fs::rename(new, self.path(id, ABOUT))?;
+        #[cfg(test)]
+        self.let_others_work();
         lock.write_all(&serde_json::to_vec(about)?)?;
         let path = self.path(id, TEXT);
         create(&path)?.write_all(text.as_bytes())?;
@@ -270,6 +285,13 @@ impl EditorFiles {
                 text,
             }),
             _ => left.unreadable.push(path),
+        }
+    }
+
+    #[cfg(test)]
+    fn let_others_work(&self) {
+        if let Some(work) = self.meanwhile {
+            work(self);
         }
     }
 
