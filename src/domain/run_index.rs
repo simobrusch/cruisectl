@@ -1,10 +1,10 @@
 //! Which runs belong to a pull request, and which of them still count.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
 
-use super::{Check, CheckState, Gap, Pr, PrId, Run, RunState, Snapshot};
+use super::{Check, CheckState, Gap, Pr, PrId, Run, RunState, Snapshot, newest};
 
 /// Repo, series and branch.
 type Series<'a> = (&'a str, &'a str, &'a str);
@@ -75,6 +75,51 @@ impl<'a> RunIndex<'a> {
         };
         let (replaced, current) = runs.iter().partition(|run| is_replaced(run));
         (current, replaced)
+    }
+
+    /// The checks of a pull request that belong to none of its known runs. Only the
+    /// newest runs of a repo are read, and other services have none.
+    pub fn other_checks(&self, pr: &Pr) -> Vec<Check> {
+        let known: HashSet<u64> = self.runs_of(pr).map(|run| run.id).collect();
+        let is_known = |check: &Check| check.run.is_some_and(|run| known.contains(&run));
+        let mut others = newest(pr.checks.clone());
+        others.retain(|check| !is_known(check));
+        others
+    }
+
+    /// The state of each job of a pull request that counts, and of its other checks,
+    /// with the time of its run. Whoever says how the checks stand asks here, so that
+    /// no two places disagree.
+    pub fn check_states(&self, pr: &Pr) -> Vec<(RunState, Option<Timestamp>)> {
+        let (runs, _) = self.sorted_runs_of(pr);
+        let of_runs = runs.into_iter().flat_map(|run| {
+            let jobs = run.known_jobs().iter().map(|job| job.state);
+            let mut states: Vec<_> = jobs.collect();
+            // The run counts as a job itself if none of them says how it stands. Jobs
+            // are only listed once they exist.
+            if !states.iter().any(|job| is_told_by(run.state, *job)) {
+                states.push(run.state);
+            }
+            states.into_iter().map(|state| (state, Some(run.at)))
+        });
+        let others = self.other_checks(pr).into_iter();
+        let others = others.map(|check| (check.state.into(), check.at));
+        of_runs.chain(others).collect()
+    }
+
+    pub fn has_failed_checks(&self, pr: &Pr) -> bool {
+        let states = self.check_states(pr);
+        states.iter().any(|(state, _)| state.has_failed())
+    }
+}
+
+/// Whether a job in the state `job` shows that its run is in the state `run`.
+fn is_told_by(run: RunState, job: RunState) -> bool {
+    match run {
+        RunState::Passed | RunState::Neutral | RunState::Skipped => true,
+        run if run.has_failed() => job.has_failed(),
+        run if run.may_go_on() => job.may_go_on(),
+        run => job == run,
     }
 }
 

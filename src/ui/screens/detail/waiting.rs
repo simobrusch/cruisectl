@@ -6,7 +6,7 @@ use super::shorten::name as short;
 use super::subject::Subject;
 use super::words::{count, open_threads};
 use crate::domain::{
-    Person, Pr, Readiness, Run, RunState, Session, SessionState, Verdict, Wants, is_mergeable,
+    Person, Pr, Readiness, RunState, Session, SessionState, Verdict, Wants, is_mergeable,
 };
 use crate::ui::text::clean;
 
@@ -103,14 +103,17 @@ fn wait_for_author(subject: &Subject, pr: &Pr) -> Vec<Wait> {
     if subject.is_agent_working() {
         return waits;
     }
-    let (runs, _) = subject.runs_of(pr);
-    if let Some(run) = runs.iter().find(|run| run.state.has_failed()) {
-        waits.push(wait(format!("Fix the checks of #{number}"), run.at));
+    let states = subject.run_index.check_states(pr).into_iter();
+    let failed = states.filter(|(state, _)| state.has_failed());
+    // One that has no time comes before all others.
+    if let Some(newest) = failed.map(|(_, at)| at).max() {
+        let what = format!("Fix the checks of #{number}");
+        waits.push(Wait::new(author.clone(), what, newest));
     }
-    let is_cut_off = |run: &&&Run| matches!(run.state, RunState::Cancelled | RunState::Stale);
-    for run in runs.iter().filter(is_cut_off) {
-        let workflow = short(&run.workflow);
-        waits.push(wait(format!("Run again for #{number}: {workflow}"), run.at));
+    let is_cut_off = |run: &Progress| matches!(run.state, RunState::Cancelled | RunState::Stale);
+    for run in all_runs(subject, pr).into_iter().filter(is_cut_off) {
+        let what = format!("Run again for #{number}: {}", run.workflow);
+        waits.push(Wait::new(author.clone(), what, run.at));
     }
     for review in &pr.reviewers {
         if review.verdict == Verdict::ChangesRequested {
@@ -144,9 +147,8 @@ fn waits_for_reviewers(subject: &Subject, pr: &Pr) -> Vec<Wait> {
 }
 
 fn waits_for_runs(subject: &Subject, pr: &Pr) -> Vec<Wait> {
-    let (current, _) = subject.runs_of(pr);
-    let wait = |run: &&crate::domain::Run| {
-        let workflow = short(&run.workflow);
+    let wait = |run: Progress| {
+        let workflow = run.workflow;
         let (who, what) = match run.state {
             RunState::Running => (workflow, format!("Runs for #{}", pr.id.number)),
             RunState::Queued => (workflow, format!("Waits to start for #{}", pr.id.number)),
@@ -156,9 +158,64 @@ fn waits_for_runs(subject: &Subject, pr: &Pr) -> Vec<Wait> {
             }
             _ => return None,
         };
-        Some(Wait::new(who, what, Some(run.at)))
+        Some(Wait::new(who, what, run.at))
     };
-    current.iter().filter_map(wait).collect()
+    let runs = all_runs(subject, pr).into_iter();
+    runs.filter_map(wait).collect()
+}
+
+/// A run, as far as it matters who has to do something about it.
+struct Progress {
+    workflow: String,
+    state: RunState,
+    at: Option<Timestamp>,
+}
+
+/// The runs that count, and those that only their checks tell about.
+fn all_runs(subject: &Subject, pr: &Pr) -> Vec<Progress> {
+    let (known, _) = subject.runs_of(pr);
+    let known = known.into_iter().map(|run| Progress {
+        workflow: short(&run.workflow),
+        state: run.state,
+        at: Some(run.at),
+    });
+    let mut unknown: Vec<(Option<u64>, Progress)> = Vec::new();
+    for check in subject.run_index.other_checks(pr) {
+        let state = check.state.into();
+        let same = unknown
+            .iter_mut()
+            .find(|(id, _)| id.is_some() && *id == check.run);
+        if let Some((_, run)) = same {
+            run.at = run.at.into_iter().chain(check.at).min();
+            if weight(state) < weight(run.state) {
+                run.state = state;
+            }
+            continue;
+        }
+        let run = Progress {
+            workflow: short(check.workflow.as_ref().unwrap_or(&check.name)),
+            state,
+            at: check.at,
+        };
+        unknown.push((check.run, run));
+    }
+    known
+        .chain(unknown.into_iter().map(|(_, run)| run))
+        .collect()
+}
+
+/// The lightest job says how its run stands: what somebody has to do comes first,
+/// then what goes on, and how it ended last.
+fn weight(state: RunState) -> u8 {
+    match state {
+        RunState::WaitingForApproval => 0,
+        RunState::ActionRequired | RunState::Other => 1,
+        RunState::Running => 2,
+        RunState::Queued => 3,
+        RunState::Failed | RunState::TimedOut | RunState::StartupFailure => 4,
+        RunState::Cancelled | RunState::Stale => 5,
+        RunState::Passed | RunState::Neutral | RunState::Skipped => 6,
+    }
 }
 
 /// The next step where nothing is going on.

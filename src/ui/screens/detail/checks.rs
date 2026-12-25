@@ -22,7 +22,7 @@ pub fn part(id: u64) -> String {
 
 pub fn draw(doc: &mut Doc, subject: &Subject, pr: &Pr, looks: &Looks, context: &Context) {
     let (current, earlier) = subject.runs_of(pr);
-    let others = subject.other_checks(pr);
+    let others = subject.run_index.other_checks(pr);
     if current.is_empty() && others.is_empty() {
         doc.note(match subject.no_checks(pr) {
             NoChecks::Unread => "Not read yet.",
@@ -48,9 +48,10 @@ pub fn draw(doc: &mut Doc, subject: &Subject, pr: &Pr, looks: &Looks, context: &
 }
 
 /// Those without a known run, so there is no more to tell about them.
-fn draw_others(doc: &mut Doc, checks: Vec<(RunState, Check)>, context: &Context) {
-    for (state, check) in checks {
-        let mark = run_mark(state, context.theme);
+fn draw_others(doc: &mut Doc, mut checks: Vec<Check>, context: &Context) {
+    checks.sort_by_key(|check| urgency(check.state.into()));
+    for check in checks {
+        let mark = run_mark(check.state.into(), context.theme);
         let symbol = Span::styled(format!("{} ", mark.symbol), mark.style);
         let word = Span::styled(format!("{GAP}{}", mark.word), mark.style);
         let at = check.at.map(|at| format!("{GAP}{}", age(context.now, at)));
@@ -169,7 +170,7 @@ fn draw_log(doc: &mut Doc, failure: &Failure) {
     doc.gap();
 }
 
-pub fn urgency(state: RunState) -> u8 {
+fn urgency(state: RunState) -> u8 {
     match state {
         RunState::Failed | RunState::TimedOut | RunState::StartupFailure => 0,
         RunState::WaitingForApproval | RunState::ActionRequired | RunState::Other => 1,

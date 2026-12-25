@@ -104,6 +104,8 @@ fn with_runs(states: &[RunState]) -> Snapshot {
     let runs = (1..).zip(states).map(|(age, state)| Run {
         id: age,
         state: *state,
+        // Those of the copied run have failed.
+        jobs: None,
         at: now() + SignedDuration::from_mins(i64::try_from(age).expect("a small number")),
         ..failed.clone()
     });

@@ -9,15 +9,6 @@ fn overview(number: u32) -> Ui {
     tab(snapshot(), story(number), "1")
 }
 
-/// The value next to a label.
-fn value(ui: &Ui, label: &str) -> String {
-    let lines = body(ui);
-    let mut texts = lines.iter().map(|line| line.trim_matches(['▌', ' ']));
-    let found = texts.find_map(|line| line.strip_prefix(label));
-    let found = found.unwrap_or_else(|| panic!("no {label} in\n{}", ui.text()));
-    found.trim().to_string()
-}
-
 #[test]
 fn the_overview_shows_the_state() {
     let ui = overview(142);
@@ -321,25 +312,6 @@ fn checks_that_nobody_has_read_are_not_called_missing() {
     assert!(tab(of_other, story(133), "6").shows("No checks ran yet."));
 }
 
-/// A check of #83 that ended like this in a run of GitHub Actions, or elsewhere.
-fn check(name: &str, state: CheckState, run: Option<u64>) -> Check {
-    Check {
-        name: name.into(),
-        workflow: None,
-        workflow_id: None,
-        event: None,
-        pr: None,
-        app: None,
-        run,
-        attempt: None,
-        state,
-        need: Need::Optional,
-        job: None,
-        url: None,
-        at: Some(ago(60)),
-    }
-}
-
 /// Only the newest runs of a repo are read, and other services have none at all.
 #[test]
 fn checks_without_a_known_run_are_shown() {
@@ -397,25 +369,6 @@ fn a_check_counts_once_beside_the_known_runs() {
     assert!(checks.shows("✗ Preview"), "{}", checks.text());
     let checks = tab(snapshot(), story(142), "6");
     assert!(!checks.shows("Other checks"), "{}", checks.text());
-}
-
-/// A run of the only workflow of #83, without its jobs.
-fn run_of(id: u64, state: RunState, head: &str, minutes: i64) -> Run {
-    let mut data = snapshot();
-    let pr = pr_in(&mut data, 83).clone();
-    Run {
-        id,
-        repo: pr.id.repo,
-        workflow: "CI".into(),
-        series: "7".into(),
-        branch: pr.branch,
-        head: Sha(head.into()),
-        pr: None,
-        state,
-        jobs: None,
-        at: ago(minutes),
-        ..data.runs[0].clone()
-    }
 }
 
 /// Its branch goes on, as `develop` does after each release.

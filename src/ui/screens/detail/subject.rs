@@ -2,11 +2,10 @@
 
 use std::cmp::Reverse;
 
-use super::checks::urgency;
 use super::tab::Tab;
 use crate::domain::{
-    Check, CheckState, Gap, ItemRef, Person, Pr, PrId, Run, RunIndex, RunState, Session, Snapshot,
-    Story, StoryKey, is_done, is_unstarted, newest, newest_sessions,
+    Gap, ItemRef, Person, Pr, PrId, Run, RunIndex, Session, Snapshot, Story, StoryKey, is_done,
+    is_unstarted, newest_sessions,
 };
 
 /// Why no check of a pull request is known.
@@ -146,46 +145,6 @@ impl<'a> Subject<'a> {
         } else {
             NoChecks::NoneFound
         }
-    }
-
-    /// The checks of a pull request that belong to none of its known runs, the most
-    /// urgent first. Only the newest runs of a repo are read, and other services
-    /// have none.
-    pub fn other_checks(&self, pr: &Pr) -> Vec<(RunState, Check)> {
-        let known: Vec<u64> = self.run_index.runs_of(pr).map(|run| run.id).collect();
-        let is_known = |check: &Check| check.run.is_some_and(|run| known.contains(&run));
-        let mut others = newest(pr.checks.clone());
-        others.retain(|check| !is_known(check));
-        let with_state = others
-            .into_iter()
-            .map(|check| (state_of(check.state), check));
-        let mut others: Vec<_> = with_state.collect();
-        others.sort_by_key(|(state, _)| urgency(*state));
-        others
-    }
-
-    pub fn has_failed_run(&self, pr: &Pr) -> bool {
-        let (current, _) = self.runs_of(pr);
-        current.iter().any(|run| run.state.has_failed())
-    }
-}
-
-/// The same state as that of a run, so that both look alike.
-fn state_of(check: CheckState) -> RunState {
-    match check {
-        CheckState::Waiting => RunState::Queued,
-        CheckState::Running => RunState::Running,
-        CheckState::Passed => RunState::Passed,
-        CheckState::Skipped => RunState::Skipped,
-        CheckState::Neutral => RunState::Neutral,
-        CheckState::Failed => RunState::Failed,
-        CheckState::TimedOut => RunState::TimedOut,
-        CheckState::Cancelled => RunState::Cancelled,
-        CheckState::ActionRequired => RunState::ActionRequired,
-        CheckState::StartupFailure => RunState::StartupFailure,
-        CheckState::AwaitingApproval => RunState::WaitingForApproval,
-        CheckState::Stale => RunState::Stale,
-        CheckState::Other => RunState::Other,
     }
 }
 

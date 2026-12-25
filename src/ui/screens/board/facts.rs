@@ -150,8 +150,6 @@ impl<'a> Facts<'a> {
     }
 
     fn checks_failed(&self, key: &StoryKey) -> bool {
-        self.open_prs(key)
-            .flat_map(|pr| self.runs.sorted_runs_of(pr).0)
-            .any(|run| run.state.has_failed())
+        self.open_prs(key).any(|pr| self.runs.has_failed_checks(pr))
     }
 }

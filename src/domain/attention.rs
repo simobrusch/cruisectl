@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use index::Index;
-use runs::run_reasons;
+use runs::{check_reasons, run_reasons};
 pub use sessions::newest_sessions;
 use sessions::{agents_working, stopped_sessions};
 
@@ -83,6 +83,7 @@ fn needs_you(s: &Index) -> Vec<WorkItem> {
         .chain(reviews)
         .chain(changes)
         .chain(run_reasons(s))
+        .chain(check_reasons(s))
         .collect();
     // `ready to merge` gives way to every reason above, but not to `unclear`.
     let ready = ready_to_merge(s, &reasons);

@@ -1,6 +1,7 @@
 //! One test per rule, each with a snapshot of one item.
 
 use super::*;
+use crate::domain::checks::tests::check;
 use crate::domain::fixtures::*;
 use crate::domain::*;
 
@@ -223,6 +224,42 @@ fn a_run_waiting_for_approval_needs_you() {
 
     let expected = work_item(ItemRef::Run(4), "deployment waits", at(1));
     assert_eq!(list.needs_you, [expected]);
+}
+
+/// Its run isn't among the known ones, so only the pull request can be named.
+#[test]
+fn a_check_waiting_for_approval_needs_you() {
+    let waiting = |run| Check {
+        run: Some(run),
+        ..check("deploy", CheckState::AwaitingApproval)
+    };
+    let with = |state, runs: Vec<Run>| {
+        let pr = Pr {
+            state,
+            // One reason is enough for both.
+            checks: vec![waiting(7), waiting(8)],
+            ..pr(1)
+        };
+        let prs = vec![pr];
+        let s = Snapshot {
+            prs,
+            runs,
+            ..snapshot()
+        };
+        work_list(&s).needs_you
+    };
+
+    let expected = work_item(ItemRef::Pr(pr_id(1)), "deployment waits", at(1));
+    assert_eq!(with(PrState::Open, Vec::new()), [expected]);
+    assert_eq!(with(PrState::Closed(at(9)), Vec::new()), []);
+    let known = [7, 8].map(|id| Run {
+        pr: Some(pr_id(1)),
+        series: id.to_string(),
+        ..run(id, RunState::WaitingForApproval)
+    });
+    let runs = [7, 8].map(|id| ItemRef::Run(id));
+    let items = with(PrState::Open, known.to_vec()).into_iter();
+    assert_eq!(items.map(|work| work.item).collect::<Vec<_>>(), runs);
 }
 
 #[test]

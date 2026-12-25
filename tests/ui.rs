@@ -21,6 +21,7 @@ mod ui {
     mod clicks_timing;
     mod counts;
     mod detail;
+    mod detail_checks;
     mod detail_long;
     mod detail_looks;
     mod detail_overview;
