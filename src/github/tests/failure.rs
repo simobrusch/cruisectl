@@ -377,11 +377,16 @@ async fn a_huge_log_stays_small_in_memory() {
 /// Then nobody knows how much more comes.
 #[tokio::test(start_paused = true)]
 async fn a_host_without_parts_is_not_heard_to_the_end() {
-    let (_fake, client) = with_log(one_failed(), ok(vec![b'x'; 33 * MB])).await;
+    let notes = json!([note("failure", "src/pay.rs", 12, "expected 5, got 4")]);
+    let data = one_failed().notes(51, notes);
+    let (_fake, client) = with_log(data, ok(vec![b'x'; 33 * MB])).await;
 
     let log = log_of(&client, 51, Some(3)).await.expect("an answer");
-
     assert_eq!((log.lines.len(), log.missing), (0, Some(NoLog::TooLarge)));
+
+    let failure = failure(&client).await.expect("a failure");
+    let finding = failure.jobs[0].finding.as_ref().expect("the annotation");
+    assert!(!finding.is_sure, "nobody read the log");
 }
 
 /// The first message may stand in what was left out.

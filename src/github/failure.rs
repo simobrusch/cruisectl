@@ -437,10 +437,10 @@ impl<'a> Asking<'a> {
 async fn judged(notes: Vec<Annotation>, raw: RawLog) -> Result<(Option<Finding>, Log), Failed> {
     parsed(raw, move |log| {
         let finding = match (&log.lines[..], &log.missing) {
-            // Without lines, the notes stand alone.
-            ([], _) => first_error(&notes, None),
-            (lines, None) => first_error(&notes, Some(lines)),
             (lines, Some(_)) => guess_from_end(&notes, lines),
+            // Without lines, the notes stand alone.
+            ([], None) => first_error(&notes, None),
+            (lines, None) => first_error(&notes, Some(lines)),
         };
         log.around(finding)
     })
