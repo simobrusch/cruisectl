@@ -63,9 +63,11 @@ pub fn lines(row: &Row, view: &View, area: Rect) -> Vec<Line<'static>> {
 fn head(row: &Row, view: &View, columns: usize) -> Vec<Line<'static>> {
     let (run, theme) = (row.run, view.theme);
     let workflow = fit(&clean(&run.workflow), columns);
+    let number = format!("Run {}, attempt {}", run.id, run.attempt);
     let mut lines = vec![
         Line::styled(workflow, theme.title()),
         Line::styled(origin(row, view, columns), theme.dim()),
+        Line::styled(fit(&number, columns), theme.dim()),
     ];
     if let Some(pr) = row.pr {
         let text = format!("{}{GAP}{}", row.place, clean(&pr.title));
