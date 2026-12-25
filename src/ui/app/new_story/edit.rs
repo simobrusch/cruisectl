@@ -13,7 +13,6 @@ pub(super) const UNKNOWN: &str = "It's unclear whether the change was saved. Edi
 /// The engine keeps the text until a window with that account has shown it.
 pub(in crate::ui::app) const NOT_HERE: &str =
     "Somebody's text was replaced. Edit the story in its own account to see it.";
-pub(super) const ON_ITS_WAY: &str = "This change is on its way to Jira.";
 const NO_STORY: &str = "Only stories can be edited.";
 
 impl Writing {
@@ -99,15 +98,6 @@ impl App {
         edits.find(|edit| edit.key == key).map(|edit| edit.stage)
     }
 
-    /// What to say if the form leaves the story as it is.
-    pub(super) fn unchanged_text(&mut self) -> Option<String> {
-        let writing = self.writing()?;
-        let input = writing.form.as_ref()?.input();
-        let is_same = writing.unchanged.as_ref() == Some(&input);
-        let key = self.edited_key().filter(|_| is_same)?;
-        Some(no_change(&key))
-    }
-
     /// Whether Jira may get, or have by now, a change from before the one that is open.
     fn can_older_arrive(&mut self) -> bool {
         let form = self.writing().and_then(|writing| writing.form.as_ref());
@@ -142,7 +132,13 @@ impl App {
     }
 }
 
-/// About a story with this key, whose text is the one that Jira has.
+/// The snapshot doesn't say whose change of the story it is. The words of the form
+/// can be in another one, which stays.
+pub(super) fn on_its_way(key: &str) -> String {
+    format!("A change of {key} is on its way to Jira. Edit it again to see what is left.")
+}
+
+/// Jira has it, the user took it back, or another window threw it away.
 pub(super) fn no_change(key: &str) -> String {
-    format!("{key} has no change to save.")
+    format!("{key} has no unsaved change any more.")
 }

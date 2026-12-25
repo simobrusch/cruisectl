@@ -131,9 +131,10 @@ impl App {
     }
 
     /// Whether a later question has all words of this one. Then only its answer
-    /// counts.
-    fn is_post_asked_again(&self, asked: &Asked) -> bool {
-        let is_later = |x: &Asked| x.draft == asked.draft && x.ask > asked.ask;
+    /// counts. `id` is the draft in the answer to this one, which can be a copy that
+    /// no other question is about.
+    fn is_post_asked_again(&self, asked: &Asked, id: Uuid) -> bool {
+        let is_later = |x: &Asked| x.draft == Some(id) && x.ask > asked.ask;
         self.posts.asked.iter().any(is_later)
     }
 
@@ -145,7 +146,7 @@ impl App {
             (has_failed || is_awaited).then_some(posting)
         });
         let Some(posting) = posting else {
-            if asked.what == What::Keep && self.is_post_asked_again(asked) {
+            if asked.what == What::Keep && self.is_post_asked_again(asked, id) {
                 return;
             }
             let is_kept = asked.kept.is_some();

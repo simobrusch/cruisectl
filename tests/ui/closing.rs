@@ -13,6 +13,9 @@ use crossterm::event::KeyCode;
 const DISK: &str = "The disk is full.";
 const SAVING: &str = "Saving...";
 const GONE: &str = "This isn't here any more. Jira has it, or it was thrown away.";
+const NO_CHANGE: &str = "PAY-142 has no unsaved change any more.";
+/// It may be one of another window, while the words of this one stay.
+const SENT: &str = "A change of PAY-142 is on its way to Jira. Edit it again to see what is left.";
 const TEXT: &str = "Half a thought";
 
 /// A comment from before that was opened again, over this snapshot.
@@ -179,12 +182,14 @@ fn a_draft_that_another_window_ended_is_not_called_kept() {
         comment_over(comment(PostStage::Arrived, true)),
         story_over(snapshot()),
         story_over(story(UnsavedStage::Created(key), true)),
-        change_over(no_change()),
     ];
     for mut ui in ended {
         assert_eq!(ui.key(ESC), []);
         assert!(ui.bottom().contains(GONE), "{}", ui.bottom());
     }
+    let mut ui = change_over(no_change());
+    assert_eq!(ui.key(ESC), []);
+    assert!(ui.bottom().contains(NO_CHANGE), "{}", ui.bottom());
 }
 
 #[test]
@@ -192,10 +197,14 @@ fn a_draft_that_another_window_sends_is_on_its_way() {
     let post = comment_over(comment(PostStage::Sending, true));
     let new = story_over(story(UnsavedStage::Saving, true));
     let edit = change_over(change(EditStage::Saving, true));
-    let forms = vec![post, new, edit];
-    for mut ui in forms {
+    let forms = vec![
+        (post, "This is still on its way to Jira."),
+        (new, "This story is on its way to Jira."),
+        (edit, SENT),
+    ];
+    for (mut ui, text) in forms {
         assert_eq!(ui.key(ESC), []);
-        assert!(ui.bottom().contains("on its way to Jira"), "{}", ui.text());
+        assert!(ui.bottom().contains(text), "{}", ui.text());
     }
 }
 
@@ -262,7 +271,7 @@ fn a_saved_text_is_called_kept_only_if_it_is_still_a_draft() {
         assert!(!ui.shows("Kept"), "{}", ui.text());
     }
     let told = [
-        (change(EditStage::Saving, true), "on its way to Jira"),
+        (change(EditStage::Saving, true), SENT),
         (change(EditStage::Writing, true), "Kept, but PAY-142"),
     ];
     for (data, text) in told {
@@ -275,12 +284,14 @@ fn a_saved_text_is_called_kept_only_if_it_is_still_a_draft() {
     }
 }
 
-/// The user typed something and took it back, so nothing waits for Jira.
+/// The user typed something and took it back, so nothing waits for Jira. That
+/// can be a change from before too.
 #[test]
-fn a_story_left_as_it_is_has_no_change_to_save() {
-    let told = "PAY-142 has no change to save.";
-    for is_answered_first in [true, false] {
-        let mut ui = form_of(edit_page(&[], false));
+fn a_story_left_as_it_is_has_no_unsaved_change() {
+    for (is_from_before, is_answered_first) in
+        [(false, true), (false, false), (true, true), (true, false)]
+    {
+        let mut ui = form_of(edit_page(&[], is_from_before));
         ui.keys("!");
         ui.key(KeyCode::Backspace);
         let save = |ui: &mut Ui, effects: &[Effect]| {
@@ -296,7 +307,7 @@ fn a_story_left_as_it_is_has_no_change_to_save() {
             let effects = ui.key(ESC);
             save(&mut ui, &effects);
         }
-        assert!(ui.bottom().contains(told), "{}", ui.bottom());
+        assert!(ui.bottom().contains(NO_CHANGE), "{}", ui.bottom());
     }
 }
 
@@ -370,6 +381,32 @@ fn story_again(ui: &mut Ui) {
     let (ask, _) = stories::asked(&ui.key(ENTER));
     let page = StoryAnswer::Page(Box::new(stories::page()));
     stories::answer(ui, ask, page);
+}
+
+/// Another window had typed more, so the engine made a draft of its own out of
+/// the words. The later save is about the first one.
+#[test]
+fn a_failed_copy_is_news_although_the_first_draft_is_saved_again() {
+    let copy = uuid::Uuid::from_u128(1234);
+    let forms = vec![
+        comment_over(comment(PostStage::Writing, true)),
+        story_over(story(UnsavedStage::Writing, true)),
+        change_over(change(EditStage::Writing, true)),
+    ];
+    for (at, mut ui) in forms.into_iter().enumerate() {
+        ui.keys("a");
+        let older = number(&stories::tick(&mut ui, 10));
+        ui.keys("b");
+        number(&ui.key(ESC));
+        let why = DISK.to_string();
+        if at == 0 {
+            posts::answer(&mut ui, older, PostAnswer::NotSent { id: copy, why });
+        } else {
+            stories::answer(&mut ui, older, StoryAnswer::NotSent { id: copy, why });
+        }
+        let told = format!("Not saved: {DISK}");
+        assert!(ui.bottom().contains(&told), "{}", ui.bottom());
+    }
 }
 
 /// Jira's answer isn't about the words, so the user has to know it.

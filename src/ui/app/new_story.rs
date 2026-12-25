@@ -23,7 +23,7 @@ use super::kept::{GONE, Rest};
 use super::questions::Question;
 use super::shown::Shown;
 use super::{App, Effect, Engine, Note};
-use crate::domain::{JiraAccount, StoryInput, StoryKey, StoryRequest};
+use crate::domain::{JiraAccount, StoryKey, StoryRequest};
 use crate::protocol::ToEngine;
 use crate::ui::hits::{Hits, Target};
 use crate::ui::screens::new_story::{Form, Wish, draw_frame};
@@ -61,8 +61,6 @@ pub(super) struct Writing {
     /// Whether there is something new to save, and whether there ever was.
     is_dirty: bool,
     is_typed: bool,
-    /// What Jira has, if the story had no change when the form opened.
-    unchanged: Option<StoryInput>,
     /// Whether the user knows what is wrong with the text.
     is_agreed: bool,
     shown: Shown,
@@ -161,7 +159,6 @@ impl Writing {
             kept_at: None,
             is_dirty: false,
             is_typed,
-            unchanged: None,
             is_agreed: false,
             shown: Shown::default(),
         }
@@ -349,15 +346,14 @@ impl App {
     /// else `rest` does.
     fn close_kept(&mut self, rest: Rest) {
         let kept = self.kept_text();
-        let is_edit = self.edited_key().is_some();
-        let unchanged = self.unchanged_text().filter(|_| rest == Rest::Gone);
+        let key = self.edited_key();
         let last = self.writing().and_then(|writing| writing.keeping);
         self.close_writing();
         let mut asked = self.asked.iter_mut();
         let asked = asked.find(|asked| last.is_some_and(|last| last.ask == asked.ask));
         let text = match (asked, rest) {
             (Some(asked), _) => Self::wait_for_save(kept, &mut asked.kept),
-            (None, _) => unchanged.unwrap_or_else(|| where_it_is(rest, is_edit, &kept)),
+            (None, _) => where_it_is(rest, key.as_deref(), &kept),
         };
         self.messages.inform(&text);
     }
@@ -528,13 +524,14 @@ impl App {
     }
 }
 
-/// What to say about a text whose form is closed. `kept` is for one that waits.
-fn where_it_is(rest: Rest, is_edit: bool, kept: &str) -> String {
-    let text = match rest {
-        Rest::OnItsWay if is_edit => edit::ON_ITS_WAY,
-        Rest::OnItsWay => ON_ITS_WAY,
-        Rest::InJira | Rest::Gone => GONE,
-        Rest::OnDisk | Rest::InMemory | Rest::Unknown => kept,
-    };
-    text.into()
+/// What to say about a text whose form is closed: a new story, or a change of the
+/// story with this key. `kept` is for one that waits.
+fn where_it_is(rest: Rest, key: Option<&str>, kept: &str) -> String {
+    match (rest, key) {
+        (Rest::OnItsWay, Some(key)) => edit::on_its_way(key),
+        (Rest::OnItsWay, None) => ON_ITS_WAY.into(),
+        (Rest::InJira | Rest::Gone, Some(key)) => edit::no_change(key),
+        (Rest::InJira | Rest::Gone, None) => GONE.into(),
+        (Rest::OnDisk | Rest::InMemory | Rest::Unknown, _) => kept.into(),
+    }
 }

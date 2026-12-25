@@ -1,6 +1,6 @@
 //! The same story in two windows of the demo.
 
-use std::fs;
+use std::{fs, io};
 
 use super::home::Home;
 use super::ui::Ui;
@@ -38,9 +38,15 @@ fn two_windows(home: &Home) -> (Ui, Ui) {
 /// All changes on the disk.
 fn changes(home: &Home) -> Vec<String> {
     let folder = home.path().join(".local/share/cruisectl/demo/edits");
-    let files = fs::read_dir(folder).expect("the folder").flatten();
-    let texts = files.map(|file| fs::read_to_string(file.path()).expect("a change"));
-    texts.collect()
+    let files = fs::read_dir(folder).expect("the folder");
+    let text = |file: io::Result<fs::DirEntry>| {
+        match fs::read_to_string(file.expect("a file").path()) {
+            // The engine has removed it since the folder was read.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            text => Some(text.expect("a change")),
+        }
+    };
+    files.filter_map(text).collect()
 }
 
 /// It has old words, but nobody typed them in this window.
@@ -76,7 +82,8 @@ fn closing_an_old_window_brings_nothing_back() {
     old.press("\x1b");
     // It may not have heard of that yet.
     old.wait_until("it is closed", |text| {
-        text.contains("This isn't here any more.") || text.contains("Kept, but PAY-142")
+        text.contains("PAY-142 has no unsaved change any more.")
+            || text.contains("Kept, but PAY-142")
     });
     assert_eq!(changes(&home), Vec::<String>::new());
     other.quit();

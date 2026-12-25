@@ -176,8 +176,6 @@ impl App {
                 // Its story may have another key by now.
                 writing.edits = Some(edit.key.clone());
             }
-            let is_changed = page.edit.as_ref().is_none_or(|edit| edit.is_changed);
-            writing.unchanged = (!is_changed).then(|| page.input.clone());
             writing.is_typed |= page.edit.as_ref().is_some_and(|edit| edit.is_changed);
             writing.form = Some(match writing.form.take() {
                 Some(form) => {
@@ -207,11 +205,9 @@ impl App {
             // The form was closed meanwhile.
             let edits = asked.edits.as_ref();
             let rest = self.rest_of_draft(asked.account.as_ref(), edits, id);
-            let kept = asked.kept.as_deref().map(|kept| match edits {
-                // The engine has the text, but nothing in it is new to Jira.
-                Some(key) if rest == Rest::Gone => edit::no_change(&clean(&key.0)),
-                _ => where_it_is(rest, edits.is_some(), kept),
-            });
+            let key = edits.map(|key| clean(&key.0));
+            let kept = asked.kept.as_deref();
+            let kept = kept.map(|kept| where_it_is(rest, key.as_deref(), kept));
             self.say_kept(kept.as_deref(), moved.as_deref(), is_foreign);
             return;
         };
@@ -241,7 +237,7 @@ impl App {
             }
             return;
         }
-        if what == What::Keep && self.is_asked_again(asked) {
+        if what == What::Keep && self.is_asked_again(asked, id) {
             return;
         }
         // The news first: a long title would push it out of a small window.
@@ -264,9 +260,10 @@ impl App {
     }
 
     /// Whether a later question has all words of this one. Then only its answer
-    /// counts.
-    fn is_asked_again(&self, asked: &Asked) -> bool {
-        let is_later = |x: &Asked| x.draft == asked.draft && x.ask > asked.ask;
+    /// counts. `id` is the draft in the answer to this one, which can be a copy that
+    /// no other question is about.
+    fn is_asked_again(&self, asked: &Asked, id: Uuid) -> bool {
+        let is_later = |x: &Asked| x.draft == Some(id) && x.ask > asked.ask;
         self.asked.iter().any(is_later)
     }
 
