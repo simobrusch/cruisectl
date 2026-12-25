@@ -147,6 +147,10 @@ impl Runner {
         place: &AgentPlace,
         stop: &CancellationToken,
     ) -> Option<Total> {
+        // Whoever stops a step doesn't want to wait for this.
+        if stop.is_cancelled() {
+            return None;
+        }
         match self.look_at(step, place, stop).await {
             Ok(Session::Known { total, .. }) => total.since(step.before),
             Ok(Session::Missing) | Err(_) => None,

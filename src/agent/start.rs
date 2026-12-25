@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 use super::about;
 use super::claude::Claude;
 use super::copy::StepCopy;
-use super::follow::{Cut, Followed};
+use super::follow::Followed;
 use super::home::{self, Folders, HomeError};
 use super::keeper::{Finished, Keeper, Settled, settle};
 use super::leak;
@@ -100,16 +100,9 @@ impl Runner {
         stop: &CancellationToken,
     ) {
         if let (Agent::OpenCode(program), Care::Key(step)) = (agent, care) {
-            // Whoever stops a step doesn't want to wait for this.
-            let is_wanted = followed.cut != Some(Cut::Stopped) && !followed.is_left;
-            let total = if is_wanted {
-                self.total_of(step, place, stop).await
-            } else {
-                None
-            };
-            let was_ended = followed.cut.is_some() || is_over;
-            program.count(match total {
-                Some(total) if was_ended => Count::AtLeast(total),
+            let is_open = followed.cut.is_some() || followed.is_left || is_over;
+            program.count(match self.total_of(step, place, stop).await {
+                Some(total) if is_open => Count::AtLeast(total),
                 Some(total) => Count::All(total),
                 None => Count::Unknown,
             });

@@ -6,9 +6,11 @@ use std::process::Command;
 use serde_json::json;
 
 use super::*;
+use crate::agent::disks::Space;
 use crate::ai::Program;
 use crate::domain::work::LimitKind;
 use crate::pty::network_tests::ask;
+use crate::pty::start_piped;
 use crate::pty::tests::fake::{SECRET, wait_until};
 
 const BUILD: &str = include_str!("../opencode/tests/lines/build.jsonl");
@@ -48,9 +50,10 @@ impl Open {
              --version) echo '{version}'; exit;;
              auth) cat \"${{OPENCODE_DB%/*}}/logins\" 2>/dev/null || echo '[]'; exit;;
              api) [ \"$2 $5\" = 'session.get --standalone' ] || exit 2
-                 id=${{4#sessionID=}}; . \"${{OPENCODE_DB%/*}}/session\" 2>/dev/null
+                 id=${{4#sessionID=}}; more=\"${{OPENCODE_DB%/*}}/session\"
+                 [ ! -e \"$more\" ] || . \"$more\"
                  echo \"{{\\\"data\\\": {{\\\"id\\\": \\\"$id\\\", \\\"cost\\\": ${{cost:-0.025}},\"
-                 echo \"\\\"tokens\\\": {{\\\"input\\\": 2000}} $more}}}}\"; exit $code;;
+                 echo \"\\\"tokens\\\": {{\\\"input\\\": 2000}} $rights}}}}\"; exit $code;;
              esac
              {body}\n"
         );
@@ -123,6 +126,7 @@ async fn opencode_does_a_step() {
     assert!(is_done(&end), "{:?}: {}", end.end, end.words);
     assert_eq!(end.words, "The total now has the discount.");
     assert_eq!(end.spent.micro_dollars, Some(25_000));
+    assert!(end.spent.is_price_complete);
     assert!(stage.0.note("task").contains("Build this story."));
     assert!(stage.0.note("options").starts_with("run --standalone "));
     assert_eq!(stage.0.note("key"), KEY);
@@ -561,7 +565,7 @@ async fn rights_that_an_agent_put_there_are_not_used() {
     let rule = json!([{"action": "*", "resource": "*", "effect": "allow"}]);
     let stage = Open::playing(&format!(
         "echo said >\"$OPENCODE_DB\"
-         cat >\"${{OPENCODE_DB%/*}}/session\" <<'MORE'\nmore=', \"permissions\": {rule}'\nMORE"
+         cat >\"${{OPENCODE_DB%/*}}/session\" <<'MORE'\nrights=', \"permissions\": {rule}'\nMORE"
     ));
     assert!(is_done(&stage.run(open_job()).await));
     stage.play("touch \"$TMPDIR/started\"");
@@ -632,4 +636,74 @@ async fn an_answer_with_an_error_does_not_count() {
         assert!(failure(&end).1 && !end.is_conversation_lost, "{question}");
         assert!(!stage.0.fake.temp.join("started").exists());
     }
+}
+
+#[tokio::test]
+async fn nothing_is_asked_after_a_stop() {
+    if !has_sandbox() {
+        return;
+    }
+    let mut stage = Open::new();
+    stage.play_only("touch \"$TMPDIR/here\"; sleep 1000");
+    let started = Arc::new(Mutex::new(Vec::new()));
+    let notes = Arc::clone(&started);
+    stage.0.runner.start = Arc::new(move |launch, input| {
+        let first = launch.args[0].to_string_lossy().into_owned();
+        notes.lock().expect("no panic").push(first);
+        start_piped(launch, input)
+    });
+    let stop = CancellationToken::new();
+    let place = stage.0.place();
+    let running = stage.0.runner.run(&WORK, &place, open_job(), stop.clone());
+    let stopping = async {
+        wait_until(|| stage.0.fake.temp.join("here").exists()).await;
+        stop.cancel();
+    };
+
+    let (end, ()) = tokio::join!(running, stopping);
+
+    assert_eq!(end.end, StepEnd::Stopped);
+    assert!(!end.spent.is_price_complete);
+    assert_eq!(*started.lock().expect("no panic"), ["--version", "run"]);
+}
+
+/// What still runs may still cost something.
+#[tokio::test]
+async fn a_price_is_open_while_something_still_runs() {
+    if !has_sandbox() {
+        return;
+    }
+    let mut stage = Open::playing("true");
+    stage.0.runner.start = Arc::new(|launch, input| Ok(start_piped(launch, input)?.pretend_left()));
+
+    let end = stage.run(open_job()).await;
+
+    assert_eq!(end.spent.micro_dollars, Some(25_000));
+    assert!(!end.spent.is_price_complete);
+}
+
+#[tokio::test]
+async fn a_full_disk_is_named_before_the_start_too() {
+    if !has_sandbox() {
+        return;
+    }
+    let mut stage = Open::new();
+    script(
+        &stage.0.fake.root.join("bin/opencode"),
+        "#!/bin/sh\nsleep 1000\n",
+    );
+    stage.0.runner.room = |_| {
+        Some(Space {
+            free: 0,
+            all: 1000,
+            free_files: 0,
+            files: 0,
+        })
+    };
+
+    let end = stage.run(open_job()).await;
+
+    let (why, again) = failure(&end);
+    assert!(why.contains("disk of this computer is nearly full") && !again);
+    assert!(end.words.contains("Make room"), "{}", end.words);
 }
