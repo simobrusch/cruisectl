@@ -41,6 +41,24 @@ async fn no_window_writes_over_the_text_of_another_one() {
     assert_eq!(e.stages(), [EditStage::Writing]);
 }
 
+/// A form that is closed again without a change saves its text once more.
+#[tokio::test(start_paused = true)]
+async fn saving_the_same_text_again_disturbs_no_other_window() {
+    let e = editor().await;
+    let first = e.titled("Mine").await;
+    e.ask(keep(&first)).await;
+    let second = e.open().await;
+
+    let (_, request) = typed(&first, "Mine");
+    let answer = e.ask(request).await;
+    assert!(matches!(answer, StoryAnswer::Kept { moved: None, .. }));
+
+    let (_, request) = typed(&second, "Mine and more");
+    let answer = e.ask(request).await;
+    assert!(matches!(answer, StoryAnswer::Kept { moved: None, .. }));
+    assert_eq!(e.on_disk().len(), 1);
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_old_window_never_brings_back_what_others_changed() {
     let e = editor().await;

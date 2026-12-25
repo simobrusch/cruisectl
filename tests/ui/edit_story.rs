@@ -42,18 +42,18 @@ pub fn edit_page(locked: &[&str], is_changed: bool) -> StoryPage {
 }
 
 /// The account of these forms.
-pub fn account() -> Option<JiraAccount> {
-    Some(JiraAccount {
+pub fn account() -> JiraAccount {
+    JiraAccount {
         site: "example.atlassian.net".into(),
         email: "alex@example.com".into(),
         board: 1,
-    })
+    }
 }
 
 /// The details of the story with its form over them.
 pub fn form_of(page: StoryPage) -> Ui {
     let mut data = snapshot();
-    data.account = account();
+    data.account = Some(account());
     let mut ui = Ui::showing(data);
     ui.command(":backlog");
     ui.keys(&format!("/{KEY}"));

@@ -109,7 +109,7 @@ fn a_failed_save_says_where_the_text_still_is() {
         data.edits = with_edit(EditStage::Writing).edits;
         if next.contains(KEY) {
             // Those of another account are elsewhere.
-            data.account = account();
+            data.account = Some(account());
         }
         posts::receive(&mut ui, data);
         ui.size = (80, 24);
@@ -133,7 +133,7 @@ fn a_draft_on_disk_is_called_kept_at_once() {
 #[test]
 fn a_draft_that_another_window_ended_is_not_called_kept() {
     let key = StoryKey("PAY-170".into());
-    let ended = [
+    let ended = vec![
         comment_over(snapshot()),
         comment_over(comment(PostStage::Arrived, true)),
         story_over(snapshot()),
@@ -163,7 +163,7 @@ fn a_snapshot_that_lacks_something_leaves_it_to_the_engine() {
         ..snapshot()
     };
     let other = || Snapshot {
-        account: account(),
+        account: Some(account()),
         ..snapshot()
     };
     for data in [cut(), other()] {
@@ -262,19 +262,29 @@ fn nothing_is_called_kept_while_another_form_is_saved() {
 }
 
 #[test]
-fn a_story_waits_for_the_save_of_a_comment_too() {
-    let mut ui = posts::form();
-    ui.keys("First");
-    let (first, _) = posts::asked(&ui.key(ESC));
-    let (page, _) = stories::asked(&ui.keys("e"));
-    let edit = edit_page(&[], false);
-    stories::answer(&mut ui, page, StoryAnswer::Page(Box::new(edit)));
-    ui.keys("!");
-    let (second, _) = stories::asked(&ui.key(ESC));
-    stories::kept(&mut ui, second);
-    assert!(ui.bottom().contains(SAVING), "{}", ui.bottom());
-    posts::kept(&mut ui, first);
-    assert!(ui.bottom().contains("Kept as a draft."), "{}", ui.bottom());
+fn a_comment_and_a_story_wait_for_each_other() {
+    for is_story_first in [true, false] {
+        let mut ui = posts::form();
+        ui.keys("First");
+        let (post, _) = posts::asked(&ui.key(ESC));
+        let (page, _) = stories::asked(&ui.keys("e"));
+        let edit = edit_page(&[], false);
+        stories::answer(&mut ui, page, StoryAnswer::Page(Box::new(edit)));
+        ui.keys("!");
+        let (story, _) = stories::asked(&ui.key(ESC));
+        if is_story_first {
+            stories::kept(&mut ui, story);
+        } else {
+            posts::kept(&mut ui, post);
+        }
+        assert!(ui.bottom().contains(SAVING), "{}", ui.bottom());
+        if is_story_first {
+            posts::kept(&mut ui, post);
+        } else {
+            stories::kept(&mut ui, story);
+        }
+        assert!(ui.bottom().contains("Kept"), "{}", ui.bottom());
+    }
 }
 
 /// It is told only once.

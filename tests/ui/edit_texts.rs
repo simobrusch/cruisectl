@@ -261,7 +261,7 @@ fn a_mark_follows_the_story_and_not_its_key() {
 fn closing_an_unclear_change_claims_nothing() {
     let mut ui = form_of(edit_page(&[], true));
     let mut data = with_edit(EditStage::Unclear);
-    data.account = account();
+    data.account = Some(account());
     ui.app.on_message(ToUi::Snapshot(Box::new(data)));
     let (ask, _) = asked(&ui.key(KeyCode::Esc));
     kept(&mut ui, ask);
