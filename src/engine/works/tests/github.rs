@@ -1,0 +1,162 @@
+//! GitHub in the made-up world.
+
+use super::world::*;
+use super::*;
+
+#[async_trait]
+impl GitHub for World {
+    async fn fetch(&self, ask: &GitHubAsk) -> Result<GitHubFetched, PortError> {
+        self.point().await;
+        sleep(SHORT).await;
+        let truth = self.truth();
+        let prs = truth.prs.iter().filter(|pr| ask.changed.contains(&pr.id));
+        let data = GitHubData {
+            prs: prs.map(as_pr).collect(),
+            ..GitHubData::default()
+        };
+        Ok(GitHubFetched {
+            data: Some(data),
+            missing: Vec::new(),
+            cut: Vec::new(),
+            gone: Vec::new(),
+            problems: Vec::new(),
+        })
+    }
+
+    async fn look(&self, _: &Subject) -> Result<Content, PortError> {
+        Err(PortError::Offline)
+    }
+}
+
+fn as_pr(pr: &FakePr) -> Pr {
+    let copilot = Person {
+        id: "77".into(),
+        name: "Copilot".into(),
+    };
+    let review = |head: &Sha| Review {
+        verdict: Said::Commented,
+        commit: Some(head.clone()),
+        ..fixtures::review(copilot.clone(), 1)
+    };
+    Pr {
+        id: pr.id.clone(),
+        branch: pr.branch.clone(),
+        state: pr.state,
+        reviewers: pr.asked.iter().map(review).collect(),
+        ..fixtures::pr(pr.id.number)
+    }
+}
+
+impl World {
+    /// Whether the answer to a deed that was just made gets lost.
+    fn loses_answer(&self) -> bool {
+        std::mem::take(&mut self.truth().plan.loses_answer)
+    }
+}
+
+#[async_trait]
+impl LoopHands for World {
+    async fn make(&self, me: &str, deed: &LoopDeed) -> Result<Made, PortError> {
+        assert_eq!(me, ME);
+        self.point().await;
+        sleep(SHORT).await;
+        let made = self.truth().make(deed);
+        self.point().await;
+        if self.loses_answer() {
+            return Err(PortError::NoAnswer("The connection broke off.".into()));
+        }
+        Ok(made)
+    }
+
+    async fn find_out(&self, me: &str, deed: &LoopDeed, sent: &Sent) -> Result<Sought, PortError> {
+        assert_eq!(me, ME);
+        self.point().await;
+        sleep(SHORT).await;
+        Ok(self.truth().find(deed, sent))
+    }
+
+    async fn now(&self) -> Option<Timestamp> {
+        self.point().await;
+        Some(self.time())
+    }
+}
+
+impl Truth {
+    pub fn pr(&mut self, id: &PrId) -> &mut FakePr {
+        let mut prs = self.prs.iter_mut();
+        prs.find(|pr| pr.id == *id).expect("a pull request")
+    }
+
+    fn make(&mut self, deed: &LoopDeed) -> Made {
+        let is_new = match deed {
+            LoopDeed::Describe { pr, part, .. } => self.pr(pr).part.as_ref() != Some(part),
+            _ => true,
+        };
+        // The same text once more changes nothing.
+        self.deeds.extend(is_new.then(|| format!("{deed:?}")));
+        match deed {
+            LoopDeed::Open {
+                repo,
+                branch,
+                title,
+                ..
+            } => {
+                let is_same = |pr: &FakePr| pr.branch == *branch;
+                assert!(!self.prs.iter().any(is_same), "a second pull request");
+                let id = PrId {
+                    repo: repo.clone(),
+                    number: u32::try_from(self.prs.len() + 1).expect("few"),
+                };
+                self.prs.push(FakePr {
+                    id: id.clone(),
+                    branch: branch.clone(),
+                    title: title.clone(),
+                    state: State::Open,
+                    part: None,
+                    asked: Vec::new(),
+                });
+                return Made::Opened(id);
+            }
+            LoopDeed::Describe { pr, part, was } => {
+                let pr = self.pr(pr);
+                assert_eq!(pr.part, was.0, "somebody else changed it");
+                pr.part = Some(part.clone());
+            }
+            LoopDeed::AskCopilot { pr, head, .. } => {
+                let pr = self.pr(pr);
+                assert!(!pr.asked.contains(head), "Copilot is asked twice");
+                pr.asked.push(head.clone());
+            }
+            LoopDeed::Rerun { run, attempt, .. } => {
+                let now = self.attempts.get_mut(run).expect("a run");
+                assert_eq!(now, attempt, "it is started twice");
+                *now += 1;
+            }
+            LoopDeed::Answer { .. } => panic!("GitHub gets an answer"),
+        }
+        Made::Done
+    }
+
+    fn find(&mut self, deed: &LoopDeed, sent: &Sent) -> Sought {
+        if Deed::from(deed.clone()).is_sought_by_time() && sent.since.is_none() {
+            return Sought::Unclear;
+        }
+        let is_done = match deed {
+            LoopDeed::Open { branch, .. } => {
+                let pr = self.prs.iter().find(|pr| pr.branch == *branch);
+                return pr.map_or(Sought::NotMade(None), |pr| {
+                    Sought::Made(Made::Opened(pr.id.clone()))
+                });
+            }
+            LoopDeed::Describe { pr, part, .. } => self.pr(pr).part.as_ref() == Some(part),
+            LoopDeed::AskCopilot { pr, head, .. } => self.pr(pr).asked.contains(head),
+            LoopDeed::Rerun { run, attempt, .. } => self.attempts[run] > *attempt,
+            LoopDeed::Answer { .. } => panic!("GitHub is asked for an answer"),
+        };
+        if is_done {
+            Sought::Made(Made::Done)
+        } else {
+            Sought::NotMade(None)
+        }
+    }
+}

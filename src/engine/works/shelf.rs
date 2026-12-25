@@ -1,0 +1,201 @@
+//! All works as they are saved, for those who look at them.
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use tokio::sync::{Mutex as TurnMutex, OwnedMutexGuard, Semaphore, mpsc::UnboundedSender, watch};
+use tokio_util::sync::CancellationToken;
+
+use super::drive::Mail;
+use super::outside::{Outside, Settings};
+use crate::domain::work::{LoopRules, WorkId, WorkPlace};
+use crate::store::SavedWork;
+
+/// So many works may look up at once what became of their steps after a start.
+const LOOKS_AT_ONCE: usize = 2;
+
+/// A work as others see it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkState {
+    /// As it was saved last.
+    pub saved: SavedWork,
+    /// Why it does nothing although it could, for the user.
+    pub trouble: Option<String>,
+    /// Whether a step runs or is being looked up. While it does, nobody else may
+    /// use the folder.
+    pub is_busy: bool,
+}
+
+struct Entry {
+    state: WorkState,
+    mail: UnboundedSender<Mail>,
+}
+
+#[derive(Default)]
+struct Shelf {
+    entries: Vec<Entry>,
+    queue: Vec<WorkId>,
+}
+
+/// What the works share.
+pub(super) struct Hub {
+    pub outside: Outside,
+    pub looks: Semaphore,
+    pub closing: CancellationToken,
+    /// Its number says nothing but that something is new.
+    pub changed: watch::Sender<u64>,
+    settings: Mutex<Settings>,
+    shelf: Mutex<Shelf>,
+    /// Whoever adds a work or changes the queue has to be alone.
+    pub entrance: TurnMutex<()>,
+    folders: Mutex<Vec<(Branch, Arc<TurnMutex<()>>)>>,
+}
+
+/// Each branch of a repo has one folder. GitHub doesn't tell repos apart by
+/// large and small letters.
+#[derive(Clone, PartialEq, Eq)]
+struct Branch {
+    repo: String,
+    branch: String,
+}
+
+impl Branch {
+    fn of(place: &WorkPlace) -> Self {
+        Self {
+            repo: place.repo.to_ascii_lowercase(),
+            branch: place.branch.clone(),
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Nothing in here panics halfway through a change.
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Hub {
+    pub fn new(outside: Outside, settings: Settings) -> Self {
+        Self {
+            outside,
+            looks: Semaphore::new(LOOKS_AT_ONCE),
+            closing: CancellationToken::new(),
+            changed: watch::Sender::new(0),
+            settings: Mutex::new(settings),
+            shelf: Mutex::default(),
+            entrance: TurnMutex::default(),
+            folders: Mutex::default(),
+        }
+    }
+
+    pub fn settings(&self) -> Settings {
+        lock(&self.settings).clone()
+    }
+
+    pub fn set_settings(&self, settings: Settings) {
+        *lock(&self.settings) = settings;
+        self.has_changed();
+    }
+
+    pub fn rules_of(&self, repo: &str) -> LoopRules {
+        lock(&self.settings).rules_of(repo)
+    }
+
+    fn has_changed(&self) {
+        self.changed
+            .send_modify(|number| *number = number.wrapping_add(1));
+    }
+
+    pub fn put(&self, saved: SavedWork, mail: UnboundedSender<Mail>) {
+        let state = WorkState {
+            saved,
+            trouble: None,
+            is_busy: false,
+        };
+        lock(&self.shelf).entries.push(Entry { state, mail });
+        self.has_changed();
+    }
+
+    pub fn states(&self) -> Vec<WorkState> {
+        let shelf = lock(&self.shelf);
+        shelf
+            .entries
+            .iter()
+            .map(|entry| entry.state.clone())
+            .collect()
+    }
+
+    pub fn queue(&self) -> Vec<WorkId> {
+        lock(&self.shelf).queue.clone()
+    }
+
+    pub fn set_queue(&self, queue: Vec<WorkId>) {
+        lock(&self.shelf).queue = queue;
+        self.has_changed();
+    }
+
+    pub fn mail_of(&self, id: WorkId) -> Option<UnboundedSender<Mail>> {
+        let shelf = lock(&self.shelf);
+        let mut entries = shelf.entries.iter();
+        let entry = entries.find(|entry| entry.state.saved.work.id == id);
+        entry.map(|entry| entry.mail.clone())
+    }
+
+    /// Changes the state of a work, and tells the others if it is another one now.
+    fn change(&self, id: WorkId, change: impl FnOnce(&mut WorkState)) {
+        let mut shelf = lock(&self.shelf);
+        let mut entries = shelf.entries.iter_mut();
+        let Some(entry) = entries.find(|entry| entry.state.saved.work.id == id) else {
+            return;
+        };
+        let before = entry.state.clone();
+        change(&mut entry.state);
+        let is_new = entry.state != before;
+        drop(shelf);
+        if is_new {
+            self.has_changed();
+        }
+    }
+
+    /// Both at once, or somebody could take a folder for free in between.
+    pub fn publish(&self, saved: &SavedWork, is_busy: bool) {
+        self.change(saved.work.id, |state| {
+            state.saved = saved.clone();
+            state.is_busy = is_busy;
+        });
+    }
+
+    pub fn set_trouble(&self, id: WorkId, trouble: Option<String>) {
+        self.change(id, |state| state.trouble = trouble);
+    }
+
+    pub fn set_busy(&self, id: WorkId, is_busy: bool) {
+        self.change(id, |state| state.is_busy = is_busy);
+    }
+
+    /// The other work that has this folder and isn't over yet.
+    pub fn owner(&self, place: &WorkPlace) -> Option<WorkPlace> {
+        let shelf = lock(&self.shelf);
+        let works = shelf.entries.iter().map(|entry| &entry.state.saved.work);
+        let places = works
+            .filter(|work| !work.phase.is_over())
+            .map(|work| work.place());
+        let mut others = places.filter(|other| other.id != place.id);
+        others.find(|other| Branch::of(other) == Branch::of(place))
+    }
+
+    /// Waits until nothing else happens in the folder. It is free again when this
+    /// is dropped.
+    pub async fn folder(&self, place: &WorkPlace) -> OwnedMutexGuard<()> {
+        let branch = Branch::of(place);
+        let turn = {
+            let mut folders = lock(&self.folders);
+            let known = folders.iter().find(|(known, _)| *known == branch);
+            let known = known.map(|(_, turn)| turn.clone());
+            known.unwrap_or_else(|| {
+                let turn = Arc::<TurnMutex<()>>::default();
+                folders.push((branch, turn.clone()));
+                turn
+            })
+        };
+        turn.lock_owned().await
+    }
+}

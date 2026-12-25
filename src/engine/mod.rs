@@ -45,6 +45,7 @@ mod turns;
 mod undo;
 mod undoing;
 mod wish;
+pub mod works;
 
 pub use self::core::Engine;
 pub use self::create::Desk;
