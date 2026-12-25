@@ -14,6 +14,11 @@ impl Stage {
         StepCopy::new(&folders, WORK).expect("a copy")
     }
 
+    /// What the next step says about those of before.
+    fn told_later(&self) -> Option<&'static str> {
+        *self.runner.about_left.lock().expect("no panic")
+    }
+
     fn crashed_with(&self, login: &str) {
         write(&self.copy().home().join(".credentials.json"), login);
     }
@@ -92,6 +97,60 @@ async fn the_next_step_tells_what_became_of_a_left_login() {
     }
 }
 
+/// What was taken over counts already, and only a part of it could be checked.
+#[tokio::test]
+async fn a_renewal_is_told_also_if_the_engine_ends_after_it() {
+    for (later, what) in [
+        (a_login("renewed"), "as it was"),
+        (a_login("swapped"), "another account"),
+        ("{}".into(), "broken"),
+        (a_login("the first login"), "the old one"),
+    ] {
+        let stage = Stage::new();
+        stage.people.belongs("renewed", "sam");
+        stage.people.belongs("swapped", "mallory");
+        let copy = stage.copy();
+        let login = copy.home().join(".credentials.json");
+        write(&login, &a_login("renewed"));
+        let registry = Arc::clone(&stage.people) as _;
+        let mut keeper = Keeper::new(copy, registry, Arc::default(), Duration::ZERO);
+        keeper.look(false).await;
+        write(&login, &later);
+        drop(keeper);
+
+        stage.runner.settle_logins(Program::Claude).await;
+
+        assert_eq!(stage.counts(), half_renewed("renewed"), "{what}");
+        assert_eq!(stage.copies(), 0, "{what}");
+        let told = stage.told_later().expect(what);
+        assert!(told.contains("log in for agents again"), "{what}: {told}");
+        assert!(!told.contains("could not be taken over"), "{what}: {told}");
+    }
+}
+
+/// The renewed login is in its place, or not yet, and nothing after that was written.
+#[tokio::test]
+async fn a_renewal_is_told_also_if_the_engine_ends_during_it() {
+    for is_in_place in [true, false] {
+        let stage = Stage::new();
+        stage.people.belongs("renewed", "sam");
+        let copy = stage.copy();
+        write(&copy.home().join(".credentials.json"), &a_login("renewed"));
+        copy.will_count(half_renewed("renewed").as_bytes());
+        if is_in_place {
+            write(&stage.login(), &half_renewed("renewed"));
+        }
+        drop(copy);
+
+        stage.runner.settle_logins(Program::Claude).await;
+
+        assert_eq!(stage.counts(), half_renewed("renewed"));
+        assert_eq!(stage.copies(), 0);
+        let told = stage.told_later().expect("something to tell");
+        assert!(told.contains("log in for agents again"), "{told}");
+    }
+}
+
 /// Another engine asks later, and has to know for whose results the token counts.
 #[tokio::test]
 async fn a_left_token_that_nobody_confirms_counts_for_its_work() {
@@ -108,10 +167,12 @@ async fn a_left_token_that_nobody_confirms_counts_for_its_work() {
 #[tokio::test]
 async fn what_can_not_be_looked_at_is_not_deleted() {
     let stage = Stage::new();
-    for name in ["lock", "began", "work"] {
+    for name in ["lock", "began", "work", "renewed"] {
         let copy = stage.copy();
         let folder = copy.home().parent().expect("a folder").to_path_buf();
-        fs::remove_file(folder.join(name)).expect("remove");
+        if name != "renewed" {
+            fs::remove_file(folder.join(name)).expect("remove");
+        }
         fs::create_dir(folder.join(name)).expect("create");
         if name != "lock" {
             drop(copy);
@@ -128,14 +189,13 @@ async fn what_can_not_be_looked_at_is_not_deleted() {
 
 /// Otherwise a full disk would cost the only copy of it.
 #[tokio::test]
-async fn a_renewed_login_counts_before_anything_else_is_written() {
+async fn a_renewed_login_counts_also_if_nothing_else_can_be_written() {
     let stage = Stage::new();
     stage.people.belongs("renewed", "sam");
     let copy = stage.copy();
     write(&copy.home().join(".credentials.json"), &a_login("renewed"));
-    let began = copy.home().parent().expect("a folder").join("began");
-    fs::remove_file(&began).expect("remove");
-    fs::create_dir(&began).expect("create");
+    let note = copy.home().parent().expect("a folder").join("renewed");
+    fs::create_dir(&note).expect("create");
     let registry = Arc::clone(&stage.people) as _;
     let keeper = Keeper::new(copy, registry, Arc::default(), Duration::ZERO);
     assert_eq!(keeper.finish().await.verdict, Verdict::Renewed);

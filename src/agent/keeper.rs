@@ -53,13 +53,13 @@ impl Keeper {
         pause: Duration,
     ) -> Self {
         Self {
+            is_renewed: copy.is_renewed,
             copy,
             registry,
             seen,
             pause,
             last: None,
             changes: 0,
-            is_renewed: false,
             is_foreign: false,
         }
     }
@@ -194,8 +194,12 @@ pub(super) async fn settle(
     for copy in left {
         let (registry, seen) = (Arc::clone(registry), Arc::clone(seen));
         let keeper = Keeper::new(copy, registry, seen, Duration::ZERO);
-        let verdict = keeper.finish().await.verdict;
-        told = verdict.text_of_left().or(told);
+        let Finished {
+            verdict,
+            was_renewed,
+            ..
+        } = keeper.finish().await;
+        told = verdict.text_of_left(was_renewed).or(told);
         if verdict == Verdict::NoAnswer {
             break;
         }

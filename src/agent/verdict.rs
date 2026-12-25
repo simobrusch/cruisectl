@@ -46,11 +46,14 @@ impl Verdict {
     }
 
     /// The same for a step that nobody ended. A later one tells it.
-    pub fn text_of_left(self) -> Option<&'static str> {
+    pub fn text_of_left(self, was_renewed: bool) -> Option<&'static str> {
         match self {
             // The next one that starts asks again.
             Self::Ours | Self::NoAnswer => None,
             Self::Renewed => Some(RENEWED),
+            // The second token never comes back, so what is left always differs from the
+            // login that counts. That is no reason to call it lost.
+            _ if was_renewed => Some(RENEWED),
             Self::Unclear | Self::Broken | Self::Foreign | Self::Restless => Some(
                 "An agent was cut off earlier, and its login could not be taken over. If \
                  agents can't log in any more, log in for them again.",

@@ -29,6 +29,9 @@ const WORK: &str = "work";
 /// Tells with which login the step began, without holding it. It is written last, so
 /// without it the step has never begun.
 const BEGAN: &str = "began";
+/// The same for each login that the step renewed, in lines. If the engine ends, the next
+/// one knows by it that the login that counts is from this step.
+const RENEWED: &str = "renewed";
 
 /// The folder of one step. As long as somebody has its lock, nobody else touches it.
 #[derive(Clone)]
@@ -41,6 +44,8 @@ pub(super) struct StepCopy {
     pub account: Account,
     /// The login that the step has, as far as we know.
     pub login: Vec<u8>,
+    /// Whether that is one that the step renewed.
+    pub is_renewed: bool,
 }
 
 /// What came of a renewed login.
@@ -71,6 +76,7 @@ impl StepCopy {
             work,
             account,
             login,
+            is_renewed: false,
         };
         let named = plain::read(&folders.account)?;
         let named = account::only_account(&named).ok_or(HomeError::OtherAccount)?;
@@ -113,12 +119,15 @@ impl StepCopy {
         let work = if_there(fs::read_to_string(folder.join(WORK)))?;
         let work = work.and_then(|work| Uuid::parse_str(&work).ok());
         let began = if_there(fs::read_to_string(folder.join(BEGAN)))?;
+        let renewed = if_there(fs::read_to_string(folder.join(RENEWED)))?;
         let login = if_there(plain::read(&folders.login.join(LOGIN)))?;
         let (Some(work), Some(login)) = (work, login) else {
             delete(folder);
             return Ok(None);
         };
-        if began != Some(digest(&login)) {
+        let counts = digest(&login);
+        let is_renewed = renewed.is_some_and(|all| all.lines().any(|one| one == counts));
+        if !is_renewed && began != Some(counts) {
             // The user or another step has a newer one.
             delete(folder);
             return Ok(None);
@@ -132,6 +141,7 @@ impl StepCopy {
             work: WorkId(work),
             account,
             login,
+            is_renewed,
         }))
     }
 
@@ -161,12 +171,23 @@ impl StepCopy {
         if counts != self.login {
             return Ok((Taken::TooLate, result));
         }
+        self.will_count(&result);
         files::replace(&place, &result)?;
-        // Not before, or a copy that isn't taken back would count as an old one.
-        if let Err(error) = files::replace(&self.folder.join(BEGAN), digest(&result)) {
+        Ok((Taken::Yes, result))
+    }
+
+    /// Notes a renewed login before it takes the place of the one that counts, so there
+    /// is no moment in which nobody would know where it is from.
+    pub(super) fn will_count(&self, login: &[u8]) {
+        let file = self.folder.join(RENEWED);
+        let noted = if_there(fs::read_to_string(&file)).and_then(|before| {
+            let before = before.unwrap_or_default();
+            files::replace(&file, format!("{before}{}\n", digest(login)))
+        });
+        // The login is worth more than the note.
+        if let Err(error) = noted {
             tracing::warn!("could not note a renewed login: {}", error.kind());
         }
-        Ok((Taken::Yes, result))
     }
 
     /// Whether the login that counts is another one than the step knows of.
