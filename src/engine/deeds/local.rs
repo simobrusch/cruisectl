@@ -230,7 +230,13 @@ impl State {
         match (place, now) {
             (Some(at), Some(now)) => {
                 let id = draft.lines[at].id;
-                draft.lines[at] = LineRemark { id, ..now };
+                let now = LineRemark { id, ..now };
+                // The user has changed it back to what is on GitHub already.
+                if self.known.has_sent(&now) {
+                    draft.lines.remove(at);
+                } else {
+                    draft.lines[at] = now;
+                }
             }
             (Some(at), None) => {
                 draft.lines.remove(at);
@@ -240,8 +246,15 @@ impl State {
             (None, Some(now)) => {
                 let is_it = |note: &LineRemark| note.is_at(&now) && note.body == now.body;
                 if !draft.lines.iter().any(is_it) {
-                    let id = Uuid::new_v4();
-                    draft.lines.push(LineRemark { id, ..now });
+                    // It stays the same note, so that its old text is known if that went out.
+                    let old = was.map(|was| was.id).filter(|id| !id.is_nil());
+                    let mut all = draft.lines.iter().chain(&draft.lost);
+                    let is_free = |id: &Uuid| !all.any(|note| note.id == *id);
+                    let id = old.filter(is_free).unwrap_or_else(Uuid::new_v4);
+                    let now = LineRemark { id, ..now };
+                    if !self.known.has_sent(&now) {
+                        draft.lines.push(now);
+                    }
                 }
             }
             (None, None) => {}

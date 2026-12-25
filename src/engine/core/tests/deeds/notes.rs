@@ -292,7 +292,6 @@ async fn the_form_of_a_note_never_brings_sent_ones_back() {
     change(&w, Some(&one), Some(&two)).await.expect("saves");
     assert_eq!(left(&w).await.0, texts(&["Two"]));
     let two = read(&w).await.expect("a draft").lines.remove(0);
-    assert_ne!(two.id, one.id);
     // It goes out once too, and the engine still knows it after a restart.
     w.agree_to(2, &self::review(&w, "Second", std::slice::from_ref(&two)))
         .await;
@@ -302,6 +301,43 @@ async fn the_form_of_a_note_never_brings_sent_ones_back() {
         let refused = change(&w, Some(&note), Some(&note)).await;
         assert_eq!(refused, Err(sent.into()));
     }
+    assert_eq!(read(&w).await, None);
+}
+
+/// The same text would go out a second time, with the next review.
+#[tokio::test(start_paused = true)]
+async fn a_note_that_is_changed_back_to_what_went_out_goes() {
+    // The user changes it while the review is on its way, or after that.
+    for is_late in [false, true] {
+        let w = world().await;
+        let one = write(&w, 5, "One").await;
+        let task = on_its_way(&w, &review(&w, "First", std::slice::from_ref(&one))).await;
+        if is_late {
+            wait_ms(9_000).await;
+        }
+        let two = note(5, "Two");
+        change(&w, Some(&one), Some(&two)).await.expect("saves");
+        task.await.expect("no panic");
+        assert_eq!(left(&w).await.0, texts(&["Two"]));
+
+        let two = read(&w).await.expect("a draft").lines.remove(0);
+        change(&w, Some(&two), Some(&one)).await.expect("saves");
+
+        assert_eq!(read(&w).await, None, "late: {is_late}");
+    }
+}
+
+/// It is the same one, so it goes once the review is there.
+#[tokio::test(start_paused = true)]
+async fn a_note_that_is_deleted_and_saved_again_goes_out_once() {
+    let w = world().await;
+    let one = write(&w, 5, "One").await;
+    let task = on_its_way(&w, &review(&w, "First", std::slice::from_ref(&one))).await;
+    change(&w, Some(&one), None).await.expect("deleted");
+    change(&w, Some(&one), Some(&one)).await.expect("saves");
+
+    task.await.expect("no panic");
+
     assert_eq!(read(&w).await, None);
 }
 
