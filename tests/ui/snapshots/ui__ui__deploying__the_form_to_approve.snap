@@ -7,7 +7,7 @@ expression: ui.text()
 
 ────────────────────────────────────────────────────────────────────────────────
  Approve "Deploy production" in shop/billing-api on "v2.14.0"
- Commit 2a95cf7, "Release 2.14.0". Started by lena.
+ This is run 3, attempt 1. Commit 2a95cf7, "Release 2.14.0". Started by lena.
  One of its reviewers is enough: alex, jonas.
 
  Comment >

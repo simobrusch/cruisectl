@@ -96,9 +96,8 @@ fn a_deployment_needs_the_typed_name() {
     let s = known(|pr| pr);
 
     let ask = question(&deed(true), &s).expect("a question");
-    let question_text = "Let \"deploy\" in shop/pay on \"main\" at a1b2c3d go to \
-        \"production\"? \
-        Type production to go on.";
+    let question_text = "Let \"deploy\" in shop/pay on \"main\" (run 7, attempt 1) \
+        at a1b2c3d go to \"production\"? Type production to go on.";
     let expected = Ask::Word {
         question: question_text.into(),
         word: "production".into(),
@@ -110,8 +109,8 @@ fn a_deployment_needs_the_typed_name() {
     assert!(ask.is_met_by(&Consent::Typed(" production ".into())));
 
     let ask = question(&deed(false), &s).expect("a question");
-    let expected = "Reject \"production\" for \"deploy\" in shop/pay on \"main\" at a1b2c3d? \
-        That ends the run.";
+    let expected = "Reject \"production\" for \"deploy\" in shop/pay on \"main\" \
+        (run 7, attempt 1) at a1b2c3d? That ends the run.";
     assert_eq!(ask, Ask::Yes(expected.into()));
     assert!(ask.is_met_by(&Consent::Yes));
     assert!(!ask.is_met_by(&Consent::Typed("production".into())));
@@ -326,6 +325,15 @@ fn two_runs_are_never_asked_about_with_the_same_words() {
     other.id = 8;
     s.runs.push(other);
     let repo = &s.runs[0].repo;
+    let deploy = |run, attempt, approve| Deed::Deploy {
+        repo: repo.clone(),
+        run,
+        attempt,
+        head: s.runs[0].head.clone(),
+        environments: vec![(5, "production".into())],
+        approve,
+        comment: String::new(),
+    };
     let (cancel, rerun) = (
         |run, attempt, force| Deed::Cancel {
             repo: repo.clone(),
@@ -347,8 +355,13 @@ fn two_runs_are_never_asked_about_with_the_same_words() {
             cancel(run, attempt, false),
             cancel(run, attempt, true),
             rerun(run, attempt),
+            deploy(run, attempt, true),
+            deploy(run, attempt, false),
         ] {
-            let text = text(&deed, &s);
+            let Some(Ask::Yes(text) | Ask::Word { question: text, .. }) = question(&deed, &s)
+            else {
+                panic!("no question about {deed:?}");
+            };
             assert!(text.contains(&format!("run {run}")), "{text}");
             assert!(text.contains(&format!("attempt {attempt}")), "{text}");
         }
