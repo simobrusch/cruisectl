@@ -363,6 +363,55 @@ async fn commits_of_an_agent_that_nobody_watches_are_not_taken_over() {
         .expect("the next one");
 }
 
+/// Its files are those from before, so nobody would see that something is missing.
+#[tokio::test]
+async fn a_stash_of_an_agent_that_nobody_watches_is_named_once() {
+    let story = Story::new().await;
+    if !has_sandbox(&story.world.git) {
+        return;
+    }
+    let folders = &story.world.folders;
+    let agent = folders.prepare_unattended(&story.folder).await;
+    let agent = agent.expect("should prepare");
+    story.write("total.rs", "changed\n");
+    story.world.agent_git(&agent, &["stash", "--quiet"]);
+
+    assert_stash_is_named(&story).await;
+}
+
+/// Git may also keep its name in a list, and a list that can't be read hides one.
+#[tokio::test]
+async fn a_stash_that_could_be_there_is_named_too() {
+    let commit = "1".repeat(40);
+    let packed = format!("{commit} refs/heads/main\n{commit} refs/stash\n");
+    let too_long = "\n".repeat(100_000);
+    for (name, text) in [
+        ("refs/stash", format!("{commit}\n")),
+        ("packed-refs", packed),
+        ("packed-refs", too_long),
+    ] {
+        let story = Story::new().await;
+        if !has_sandbox(&story.world.git) {
+            return;
+        }
+        let agent = story.world.folders.prepare_unattended(&story.folder);
+        let agent = agent.await.expect("should prepare");
+        fs::create_dir_all(agent.git.join("refs")).expect("folder");
+        fs::write(agent.git.join(name), text).expect("write");
+
+        assert_stash_is_named(&story).await;
+    }
+}
+
+async fn assert_stash_is_named(story: &Story) {
+    let folders = &story.world.folders;
+    let error = folders.tree(&story.folder).await.expect_err("a stash");
+    let old = folders.old_agents().await.expect("list");
+    assert_eq!(old.len(), 1, "it is kept");
+    assert_eq!(error, GitError::Stash(old[0].path.clone()));
+    story.tree().await;
+}
+
 /// The next one can be an agent that the user talks to.
 #[tokio::test]
 async fn commits_of_the_next_agent_count_again() {

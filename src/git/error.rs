@@ -97,6 +97,13 @@ pub enum GitError {
          aside: taking it over would bring them back."
     )]
     AgentWork,
+    /// With its Git folder, which is out of the way now.
+    #[error(
+        "The agent may have put work into a Git stash, so the files lack it. It is kept in \
+         {}. Get it from there, or go on without it.",
+        .0.display()
+    )]
+    Stash(PathBuf),
     #[error("You have staged changes. Commit or unstage them first. The first one is {}.", .0[0].display())]
     Staged(Vec<PathBuf>),
     #[error(

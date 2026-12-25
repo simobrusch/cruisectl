@@ -15,7 +15,7 @@ use jiff::Timestamp;
 use super::call::{Call, Settings};
 use super::deadline::Deadline;
 use super::error::GitError;
-use super::files::{on_disk, private_folder, rename};
+use super::files::{is_missing, on_disk, private_folder, read_small, rename};
 use super::import::{Imported, WAITING, drop_ref};
 use super::layout::{Layout, core, quoted};
 use super::lost::lost_commits;
@@ -152,26 +152,35 @@ impl WorkFolders {
                 lock
             }
         };
-        self.set_aside(branch).await
+        self.set_aside(branch).await.map(drop)
     }
 
     /// Leaves the commits of an agent that nobody watched where nobody looks for new ones.
+    /// If it can have a stash, that is an error this one time, or its work would be missing
+    /// in the files without a word.
     pub(super) async fn leave_unattended(&self, folder: &WorkFolder) -> Result<(), GitError> {
-        if folder.data().join(UNATTENDED).exists() {
-            self.set_aside(&folder.branch).await?;
+        if !folder.data().join(UNATTENDED).exists() {
+            return Ok(());
         }
-        Ok(())
+        let git = self.agent_of(&folder.branch);
+        let has_stash = on_disk(move || Ok(may_have_stash(&git))).await?;
+        match self.set_aside(&folder.branch).await? {
+            Some(old) if has_stash => Err(GitError::Stash(old)),
+            _ => Ok(()),
+        }
     }
 
-    /// Also called for a branch whose work folder is gone.
-    pub(super) async fn set_aside(&self, branch: &str) -> Result<(), GitError> {
+    /// Also called for a branch whose work folder is gone. Returns where the folder is now.
+    pub(super) async fn set_aside(&self, branch: &str) -> Result<Option<PathBuf>, GitError> {
         let git = self.agent_of(branch);
         if !git.exists() {
-            return Ok(());
+            return Ok(None);
         }
         let place = private_folder(&self.place("git/old"))?;
         let now = Timestamp::now().as_millisecond();
-        rename(&git, &place.join(format!("{now}~{}", name_of(branch)))).await
+        let old = place.join(format!("{now}~{}", name_of(branch)));
+        rename(&git, &old).await?;
+        Ok(Some(old))
     }
 
     /// Fails if the last agent has begun something, or has submodules or commits
@@ -283,6 +292,24 @@ impl WorkFolders {
         }
         Ok(text)
     }
+}
+
+/// Whether an agent has put work into a stash, as far as its files tell without Git. What
+/// can't be read could name one.
+fn may_have_stash(git: &Path) -> bool {
+    let is_there = match fs::symlink_metadata(git.join("refs/stash")) {
+        Ok(_) => true,
+        Err(error) => !is_missing(&error),
+    };
+    let names_it = |list: &[u8]| {
+        let mut lines = list.split(|byte| *byte == b'\n');
+        lines.any(|line| line.ends_with(b" refs/stash"))
+    };
+    let is_packed = match read_small(&git.join("packed-refs")) {
+        Ok(list) => list.is_some_and(|list| names_it(&list)),
+        Err(_) => true,
+    };
+    is_there || is_packed
 }
 
 /// Notes whose commits the next Git folder of an agent will have.

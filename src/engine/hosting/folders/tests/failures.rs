@@ -82,6 +82,15 @@ fn what_says_try_again_is_tried_again() {
     assert!(failure.again, "{failure:?}");
 }
 
+/// Another try would find nothing any more, and nobody would hear of it.
+#[test]
+fn a_stash_of_an_agent_is_a_question() {
+    let failure = failed(GitError::Stash("/data/git/old/pay".into()));
+    let text = "The agent may have put work into a Git stash, so the files lack it. It is kept in \
+         /data/git/old/pay. Get it from there, or go on without it";
+    assert_eq!((&*failure.why, failure.again), (text, false));
+}
+
 /// Nobody can say yes to it here.
 #[test]
 fn a_push_that_brings_commits_back_says_how_to_do_it() {
