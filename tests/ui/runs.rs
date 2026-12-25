@@ -239,6 +239,24 @@ fn the_form_to_run_something_again_names_the_run_and_its_attempt() {
     assert!(ui.shows("This is run 1, attempt 2."), "{}", ui.text());
 }
 
+/// Whoever opens a pull request chooses the name of its branch.
+#[test]
+fn a_name_can_not_pass_for_words_of_the_form_to_run_something_again() {
+    for quote in ["\"", "\u{bb}", "\u{201d}", "\u{ff02}"] {
+        let s = in_run(
+            |run| {
+                run.workflow = format!("CI{quote} is fine");
+                run.branch = format!("PAY-148{quote}.\u{a0}Yours");
+            },
+            FAILED,
+        );
+        let mut ui = on(FAILED, s);
+        ui.keys("r");
+        let title = format!("Run \"CI' is fine\" in {REPO} on \"PAY-148'. Yours\" again?");
+        assert!(ui.shows(&title), "{}", ui.text());
+    }
+}
+
 #[test]
 fn a_right_click_leads_to_all_of_it() {
     let mut ui = on(FAILED, snapshot());

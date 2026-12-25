@@ -23,6 +23,7 @@ mod login;
 mod logs;
 mod memory;
 mod mentions;
+mod merge_plan;
 mod one;
 mod pages;
 mod patch;

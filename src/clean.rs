@@ -47,6 +47,12 @@ pub fn clean_lines(text: &str) -> String {
     text.split('\n').map(clean).collect::<Vec<_>>().join("\n")
 }
 
+/// The same for a text that the user goes on writing. Tabs become spaces, since
+/// nobody would see where they end.
+pub fn clean_draft(text: &str) -> String {
+    clean_lines(&text.replace("\r\n", "\n").replace('\t', "    "))
+}
+
 /// The text with a name such as `<U+202E>` for all that [`clean`] would hide,
 /// so that a user can judge it. Tabs and line breaks stay.
 pub fn show_hidden(text: &str) -> String {

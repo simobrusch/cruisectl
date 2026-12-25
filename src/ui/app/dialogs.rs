@@ -170,7 +170,11 @@ impl Dialog {
             Self::Question(question) => {
                 matches!(
                     question.yes,
-                    Answer::Act(..) | Answer::Story(_) | Answer::Post(_) | Answer::Sprint(_)
+                    Answer::Act(..)
+                        | Answer::Move(_)
+                        | Answer::Story(_)
+                        | Answer::Post(_)
+                        | Answer::Sprint(_)
                 )
             }
             // It knows its account, and nobody wants to lose a text. The others are
@@ -398,6 +402,10 @@ impl App {
     fn settle(&mut self, answer: Answer) -> Vec<Effect> {
         match answer {
             Answer::Act(id, action) => self.act_again(id, action, true),
+            Answer::Move(action) => {
+                self.dialogs.pop_front();
+                self.dispatch(vec![Effect::act(*action)])
+            }
             Answer::Deed(asked) => {
                 self.dialogs.pop_front();
                 self.send_deed(*asked, Consent::Yes)

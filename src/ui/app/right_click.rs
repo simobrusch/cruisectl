@@ -9,7 +9,10 @@ use super::hints::Hint;
 use super::menu::Menu;
 use super::subject::Subject;
 use super::{App, Effect};
+use crate::domain::PrId;
 use crate::ui::Cmd;
+use crate::ui::forms::Wanted;
+use crate::ui::forms::review::Wish;
 use crate::ui::hits::{Spot, Target};
 use crate::ui::text::clean;
 
@@ -70,6 +73,7 @@ impl App {
         let entries = entries.chain(self.undo_entry());
         let entries = entries.chain(self.link_entry());
         let entries = entries.chain(self.run_entries());
+        let entries = entries.chain(self.pr_entries());
         let entries = entries.chain(fixed.into_iter().filter_map(entry));
         let title = subject.name().unwrap_or_else(|| "What to do".into());
         let entries = entries.collect();
@@ -107,6 +111,43 @@ impl App {
         ];
         let works = all.into_iter().filter(|(cmd, _)| self.works_on_runs(*cmd));
         works.map(entry).collect()
+    }
+
+    /// What can be done with the code of a pull request. The header has room for little of
+    /// it.
+    fn pr_entries(&self) -> Vec<(String, Target)> {
+        let snapshot = self.snapshot.as_ref();
+        let me = snapshot.and_then(|s| s.github_me.as_ref());
+        let is_mine = |id: &PrId| {
+            let prs = snapshot.map(|s| &s.prs[..]).unwrap_or_default();
+            let mut prs = prs.iter().filter(|pr| pr.id == *id);
+            prs.any(|pr| me.is_some_and(|me| me.id == pr.author.id))
+        };
+        let entry = |(cmd, keys): (Cmd, Option<&str>)| {
+            let what = match self.wants_on_pr(cmd)? {
+                Wanted::Review(id, Wish::Approve, _) if is_mine(&id) => "Comment on the code",
+                Wanted::Review(id, Wish::RequestChanges, _) if is_mine(&id) => return None,
+                Wanted::Review(_, Wish::Approve, _) => "Approve the code",
+                Wanted::Review(_, Wish::RequestChanges, _) => "Request changes",
+                Wanted::Review(_, Wish::Note, _) => "Write a note on these lines",
+                Wanted::Review(_, Wish::SendToTeam, _) => "Send to the team",
+                Wanted::Merge(..) => "Merge",
+                Wanted::Open(Some(_)) => "Open a pull request",
+                _ => return None,
+            };
+            let keys = keys.map(Into::into).or_else(|| self.keys_for(cmd));
+            let label = keys.map_or_else(|| what.into(), |keys| format!("{what} ({keys})"));
+            Some((label, Target::Cmd(cmd)))
+        };
+        let all = [
+            (Cmd::Comment, None),
+            (Cmd::Approve, None),
+            (Cmd::Stop, None),
+            (Cmd::SendToTeam, None),
+            (Cmd::Merge, Some(":merge")),
+            (Cmd::OpenPr, Some(":pr")),
+        ];
+        all.into_iter().filter_map(entry).collect()
     }
 
     /// For a new shell.

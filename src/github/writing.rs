@@ -56,6 +56,31 @@ impl Client {
         self.send_until(None, me, method, parts, body).await
     }
 
+    /// Like [`Client::send_until`], but a refusal with this status comes back as an answer
+    /// if it has a body for which `is_answer` is true.
+    pub async fn send_or(
+        &self,
+        me: &str,
+        method: Method,
+        parts: &[&str],
+        body: &Value,
+        (status, is_answer): (u16, fn(&Value) -> bool),
+        latest: Instant,
+    ) -> Result<Answer, Failed> {
+        let shared = &*self.shared;
+        let url = shared.line.address(parts, &[])?;
+        let request = || with_body(method.clone(), &url, body);
+        let written = shared.write(me, Api::Rest, Some(latest), &request).await?;
+        if written.reply.status == status
+            && let Ok(body) = serde_json::from_slice(&written.reply.body)
+            && is_answer(&body)
+        {
+            let body = Some(body);
+            return Ok(Answer { status, body });
+        }
+        shared.answer(&written)
+    }
+
     /// The same, but nothing goes out after `latest`, because what the caller has read
     /// before may be wrong by then. That also counts for the second time with a new token.
     pub async fn send_until(
@@ -69,27 +94,14 @@ impl Client {
         let shared = &*self.shared;
         let url = shared.line.address(parts, &[])?;
         let request = || with_body(method.clone(), &url, body);
-        let Written { reply, held } = shared.write(me, Api::Rest, latest, &request).await?;
-        if !reply.is_success() {
-            return Err(shared.refusal(&reply, &held));
-        }
-        let status = reply.status;
-        if reply.body.is_empty() {
-            return Ok(Answer { status, body: None });
-        }
-        // Whatever this is, it did not come from GitHub.
-        let body = serde_json::from_slice(&reply.body);
-        let body = body.map_err(|_| write_failed(Failure::Lost))?;
-        Ok(Answer {
-            status,
-            body: Some(body),
-        })
+        shared.answer(&shared.write(me, Api::Rest, latest, &request).await?)
     }
 
     /// The same for a change in GraphQL. Returns the results of its `data`, at least
     /// one of which is there. If others are missing, the errors say why.
     pub async fn change(
         &self,
+        latest: Option<Instant>,
         me: &str,
         mutation: &'static str,
         variables: Value,
@@ -98,7 +110,7 @@ impl Client {
         let url: Url = shared.line.address(&["graphql"], &[])?;
         let body = json!({"query": mutation, "variables": variables});
         let request = || with_body(Method::POST, &url, &body);
-        let Written { reply, held } = shared.write(me, Api::GraphQl, None, &request).await?;
+        let Written { reply, held } = shared.write(me, Api::GraphQl, latest, &request).await?;
         if !reply.is_success() {
             return Err(shared.refusal(&reply, &held));
         }
@@ -119,6 +131,23 @@ impl Client {
 }
 
 impl Shared {
+    fn answer(&self, Written { reply, held }: &Written) -> Result<Answer, Failed> {
+        if !reply.is_success() {
+            return Err(self.refusal(reply, held));
+        }
+        let status = reply.status;
+        if reply.body.is_empty() {
+            return Ok(Answer { status, body: None });
+        }
+        // Whatever this is, it did not come from GitHub.
+        let body = serde_json::from_slice(&reply.body);
+        let body = body.map_err(|_| write_failed(Failure::Lost))?;
+        Ok(Answer {
+            status,
+            body: Some(body),
+        })
+    }
+
     async fn write(
         &self,
         me: &str,

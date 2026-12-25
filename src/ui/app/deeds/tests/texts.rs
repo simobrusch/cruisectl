@@ -7,6 +7,7 @@ use crate::protocol::DraftRequest;
 
 pub(super) fn kept(id: u128, text: &str) -> KeptText {
     KeptText {
+        notes: Vec::new(),
         id: Uuid::from_u128(id),
         me: Some(alex().id),
         deed: comment(text),
@@ -71,6 +72,7 @@ fn a_kept_text_is_offered_where_it_was_written() {
 #[test]
 fn a_kept_reason_has_nothing_to_do_with_github() {
     let reason = KeptText {
+        notes: Vec::new(),
         deed: Deed::Answer {
             pr: pr_id(1),
             remark: RemarkId("IC_1".into()),
@@ -192,6 +194,7 @@ fn a_text_that_is_put_aside_is_not_offered_to_another_form() {
     let id = text_of(&sent).expect("a text").id;
     ui.key(KeyCode::Esc);
     let text = KeptText {
+        notes: Vec::new(),
         id,
         ..kept(1, "Thanks")
     };

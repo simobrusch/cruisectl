@@ -244,7 +244,11 @@ fn missing_right(headers: &HeaderMap, secrets: &[Secret]) -> Option<String> {
 /// GitHub's own message, and what it says about single fields.
 pub(super) fn words_of_github(body: &[u8], secrets: &[Secret]) -> Option<String> {
     let body: Value = serde_json::from_slice(body).ok()?;
-    let message = body["message"].as_str().unwrap_or_default();
+    // What becomes of a merge has it one level deeper.
+    let message = body["message"]
+        .as_str()
+        .or(body["details"]["message"].as_str());
+    let message = message.unwrap_or_default();
     let errors = body["errors"].as_array().into_iter().flatten();
     let errors: Vec<_> = errors.filter_map(about_field).collect();
     let text = match (message, errors.join("; ")) {

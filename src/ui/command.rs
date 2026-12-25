@@ -135,10 +135,7 @@ pub enum Cmd {
 impl Cmd {
     /// Whether its key does nothing yet on any screen.
     pub fn is_later(self) -> bool {
-        matches!(
-            self,
-            Cmd::StartAgent | Cmd::Status | Cmd::TakeOver | Cmd::SendToTeam
-        )
+        matches!(self, Cmd::StartAgent | Cmd::Status | Cmd::TakeOver)
     }
 
     /// Whether it changes nothing but what the user sees. Everything else must
@@ -198,8 +195,6 @@ impl Cmd {
     pub fn notice(self) -> Option<String> {
         match self {
             Cmd::NotReady(name) => Some(not_yet(name)),
-            Cmd::Merge => Some(not_yet("merge")),
-            Cmd::OpenPr => Some(not_yet("pr")),
             _ => None,
         }
     }
@@ -376,14 +371,7 @@ mod tests {
     #[test]
     fn later_commands_say_they_are_not_available() {
         for name in ["report", "demo"] {
-            let cmd = parse(&format!(":{name}"));
-            assert_eq!(cmd, Ok(Cmd::NotReady(name)));
-        }
-        for (name, cmd) in [
-            ("demo", Cmd::NotReady("demo")),
-            ("merge", Cmd::Merge),
-            ("pr", Cmd::OpenPr),
-        ] {
+            let cmd = Cmd::NotReady(name);
             assert_eq!(parse(&format!(":{name}")), Ok(cmd));
             let notice = format!("\":{name}\" isn't available yet.");
             assert_eq!(cmd.notice(), Some(notice));
@@ -418,8 +406,10 @@ mod tests {
                 "link",
                 "log",
                 "log-time",
+                "merge",
                 "new",
                 "pipelines",
+                "pr",
                 "q",
                 "quit",
                 "run",

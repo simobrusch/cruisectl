@@ -19,14 +19,14 @@ use crate::cli::Service;
 use crate::domain::work::WorkRequest;
 use crate::domain::{
     Action, AgentAnswer, AgentRequest, Ages, Choice, Consent, Content, Deed, DeedId, Errand,
-    FieldAsk, ItemRef, JiraAccount, MadeItem, Notice, PostAnswer, PostRequest, PrId, ReviewDraft,
-    Snapshot, SprintAnswer, SprintRequest, StoryAnswer, StoryDetails, StoryKey, StoryRequest,
-    Subject, TextRef, Unread,
+    FieldAsk, ItemRef, JiraAccount, LineRemark, MadeItem, Notice, PostAnswer, PostRequest, PrId,
+    ReviewDraft, Sha, Snapshot, SprintAnswer, SprintRequest, StoryAnswer, StoryDetails, StoryKey,
+    StoryRequest, Subject, TextRef, Unread,
 };
 use crate::terminal::{Changes, Colors, Page, Size};
 
 /// Grows whenever another message changes shape, which a stored sample checks.
-pub const PROTOCOL: u32 = 29;
+pub const PROTOCOL: u32 = 30;
 
 /// What became of an action, in words for the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,8 +79,21 @@ pub enum ActionOutcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DraftRequest {
     Read(PrId),
-    Keep(Box<ReviewDraft>),
-    Drop(PrId),
+    /// Adds the note `now`, puts it in the place of `was`, or takes `was` out. One at a
+    /// time, because another window or a review on its way can have changed the others.
+    Note {
+        pr: PrId,
+        /// The commit that the user sees.
+        head: Sha,
+        was: Option<Box<LineRemark>>,
+        now: Option<Box<LineRemark>>,
+    },
+    /// New commits have moved the notes. If they aren't as in `was` any more, nothing
+    /// changes, and the answer has them as they are.
+    Move {
+        was: Box<ReviewDraft>,
+        now: Box<ReviewDraft>,
+    },
     /// The user leaves the form of this text, but wants to go on with it later.
     KeepText {
         text: TextRef,

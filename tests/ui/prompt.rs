@@ -125,9 +125,9 @@ fn an_unknown_command_is_explained() {
 #[test]
 fn a_command_that_comes_later_says_so() {
     let mut ui = Ui::demo();
-    ui.command(":merge");
+    ui.command(":report");
 
-    assert_eq!(bottom(&ui), "\":merge\" isn't available yet.");
+    assert_eq!(bottom(&ui), "\":report\" isn't available yet.");
 }
 
 #[test]

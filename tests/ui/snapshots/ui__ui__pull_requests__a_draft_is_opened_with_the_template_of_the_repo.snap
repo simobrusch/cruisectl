@@ -1,0 +1,27 @@
+---
+source: tests/ui/pull_requests.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board                                                  synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────
+ Open a pull request
+ In shop/billing-api, from "PAY-151-rate-limit", now at 4f06d3a.
+
+ Title > PAY-151 rate limit
+ Into  > main
+ State > [Draft]    Ready for review
+
+ ## Why
+
+ ## How to test
+
+
+
+
+
+▌
+
+
+ Ctrl+s Open   Tab Next   Ctrl+e Editor   Esc Cancel

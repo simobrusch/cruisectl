@@ -67,10 +67,10 @@ pub use clean::{
 pub use criteria::{CriteriaReading, criteria, has_definition_of_done, pieces, read_criteria};
 pub use deed::{
     Ask, Cancelled, Consent, Deed, DeedId, Doubt, Effort, Ended, Errand, KeptText, Made, MadeItem,
-    PartHash, RerunWhat, StartNames, TextRef, question, question_about,
+    PartHash, RerunWhat, StartNames, TextRef, is_copilot, question, question_about,
 };
 pub use details::{Attachment, Linked, RichComment, StoryDetails, Unread};
-pub use draft::{LineRemark, ReviewDraft, ReviewKind, Side};
+pub use draft::{LineRemark, Near, ReviewDraft, ReviewKind, SentNote, Side};
 pub use edit::{
     Base, Changed, Conflict, ESTIMATE, EditPart, EditStage, HistoryMark, Landed, OpenStory,
     Replaced, SavedChange, StoryChange, StoryValues, TEXT, TITLE, UnsavedEdit, estimate_value,
@@ -88,7 +88,7 @@ pub use post::{
     PostPage, PostRequest, PostStage, TypedPost, UnsentPost, WorkDay, readers,
 };
 pub use pr::{AiReview, Link, Pr, PrId, PrState, RemarkHead, Review, ThreadHead, Verdict};
-pub use quote::{BAR, in_line, named, quoted};
+pub use quote::{BAR, in_line, in_quotes, named, quoted};
 pub use ready::{Fingerprint, LeftOut, ReadyAnswer, ReadyBy, ReadyRecord};
 pub use repo::{Repo, RepoRight};
 pub use rich::{

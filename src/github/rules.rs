@@ -3,19 +3,25 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::cloud::not_yet;
 use super::error::{Failed, NOT_IN_PLAN, unreadable};
 use super::found::{Found, Missing};
 use super::prs::Answer;
 use super::reader::Reader;
-use crate::domain::{MergePlan, PrId, Required, Rule};
+use crate::domain::{MergeMethod, Required, Rule};
 
 /// Of all rulesets together.
 const MOST_RULES: usize = 500;
 
+/// As GitHub calls them.
+pub(super) const METHODS: [(MergeMethod, &str); 3] = [
+    (MergeMethod::Squash, "squash"),
+    (MergeMethod::Merge, "merge"),
+    (MergeMethod::Rebase, "rebase"),
+];
+
 /// These rules say who may change a branch and what its commits look like. None of
 /// them waits for something to run.
-const ABOUT_NO_CHECK: [&str; 17] = [
+const ABOUT_NO_CHECK: [&str; 16] = [
     "branch_name_pattern",
     "commit_author_email_pattern",
     "commit_message_pattern",
@@ -30,7 +36,6 @@ const ABOUT_NO_CHECK: [&str; 17] = [
     "max_file_size",
     "merge_queue",
     "non_fast_forward",
-    "required_linear_history",
     "tag_name_pattern",
     "update",
 ];
@@ -43,6 +48,8 @@ pub(super) struct Rules {
     pub required: Vec<Required>,
     /// What it wants beside the checks.
     pub demands: Vec<Rule>,
+    /// How nobody may merge into it.
+    pub refused_methods: Vec<MergeMethod>,
     /// Whether it also asks for something that can't be compared with the checks, such
     /// as a workflow of another repo, or for something that cruisectl doesn't know.
     pub has_others: bool,
@@ -52,7 +59,7 @@ const PROTECTION: &str = "query Protection($owner: String!, $name: String!, $bra
   repository(owner: $owner, name: $name) {
     ref(qualifiedName: $branch) { refUpdateRule {
       requiredStatusCheckContexts requiresCodeOwnerReviews
-      requiresConversationResolution requiresSignatures
+      requiresConversationResolution requiresLinearHistory requiresSignatures
     } }
   }
 }";
@@ -79,6 +86,8 @@ struct Protection {
     required_status_check_contexts: Option<Vec<Option<String>>>,
     requires_code_owner_reviews: bool,
     requires_conversation_resolution: bool,
+    #[serde(default)]
+    requires_linear_history: bool,
     requires_signatures: bool,
 }
 
@@ -97,6 +106,8 @@ struct OfReviews {
     require_code_owner_review: bool,
     require_last_push_approval: bool,
     required_review_thread_resolution: bool,
+    /// `None` if it says nothing about that.
+    allowed_merge_methods: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -124,6 +135,14 @@ impl Rules {
         }
     }
 
+    fn refuses(&mut self, methods: impl IntoIterator<Item = MergeMethod>) {
+        for method in methods {
+            if !self.refused_methods.contains(&method) {
+                self.refused_methods.push(method);
+            }
+        }
+    }
+
     fn add(&mut self, raw: Raw) -> Result<(), Failed> {
         match raw.kind.as_str() {
             "required_status_checks" => {
@@ -139,7 +158,15 @@ impl Rules {
                 self.has(Rule::CodeOwnerReview, of.require_code_owner_review);
                 self.has(Rule::LastPushApproval, of.require_last_push_approval);
                 self.has(Rule::ResolvedThreads, of.required_review_thread_resolution);
+                if let Some(allowed) = of.allowed_merge_methods {
+                    let is_refused = |(_, name): &(MergeMethod, &str)| {
+                        !allowed.iter().any(|allowed| allowed == name)
+                    };
+                    let refused = METHODS.into_iter().filter(is_refused);
+                    self.refuses(refused.map(|(method, _)| method));
+                }
             }
+            "required_linear_history" => self.refuses([MergeMethod::Merge]),
             "required_signatures" => self.has(Rule::SignedCommits, true),
             kind if ABOUT_NO_CHECK.contains(&kind) => {}
             // Such as `workflows` or `code_scanning`, and whatever GitHub adds later.
@@ -156,6 +183,9 @@ impl Rules {
         self.has(Rule::CodeOwnerReview, old.requires_code_owner_reviews);
         self.has(Rule::ResolvedThreads, old.requires_conversation_resolution);
         self.has(Rule::SignedCommits, old.requires_signatures);
+        if old.requires_linear_history {
+            self.refuses([MergeMethod::Merge]);
+        }
     }
 }
 
@@ -191,8 +221,4 @@ pub(super) async fn read(on: &Reader, repo: &str, branch: &str) -> Result<Rules,
         rules.add_protection(old);
     }
     Ok(rules)
-}
-
-pub(super) async fn plan(_: &Reader, _: &PrId) -> Result<MergePlan, Failed> {
-    not_yet().await
 }

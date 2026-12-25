@@ -232,7 +232,7 @@ async fn read(text: String) -> Result<Result<Option<Vec<Input>>, BadWorkflow>, F
 
 /// An answer that lacks something is none, since what is missing would look like a
 /// branch or a file that isn't there.
-fn whole<T>(found: Found<T>) -> Result<T, Failed> {
+pub(super) fn whole<T>(found: Found<T>) -> Result<T, Failed> {
     match found.split() {
         (value, None) => Ok(value),
         (_, Some(Missing::Denied(denied))) => {
