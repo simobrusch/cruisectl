@@ -4,12 +4,12 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
-use super::fields::{EDIT, Fields, SEND, one_row, short};
+use super::fields::{EDIT, Fields, SEND, short};
 use super::start::page::{Page, draw_long_trouble, hint};
 use super::{After, Form, FormStep, Opened};
 use crate::domain::{
     Cleanliness, Content, Deed, MergeMethod, MergePlan, MergeState, MergeWay, Pr, PrId, Sha,
-    Snapshot, StoryKey, Subject, is_done,
+    Snapshot, StoryKey, Subject, in_quotes, is_done,
 };
 use crate::ui::app::hints::Hint;
 use crate::ui::hits::Target;
@@ -86,7 +86,7 @@ impl MergeForm {
     fn new(pr: &Pr, head: &Sha, (branch, story): (Option<String>, Option<StoryKey>)) -> Self {
         Self {
             pr: pr.id.clone(),
-            name: one_row(&pr.title, 60),
+            name: in_quotes(&pr.title),
             head: head.clone(),
             branch,
             story,
@@ -310,7 +310,7 @@ fn listed(all: &[String], most: usize) -> Vec<String> {
 impl Form for MergeForm {
     fn draw(&self, frame: &mut Frame, area: Rect, view: &View) {
         let page = Page {
-            title: &format!("Merge {} \"{}\"", self.pr, self.name),
+            title: &format!("Merge {} {}", self.pr, self.name),
             about: &self.about(),
             problem: self.problem.or_else(|| self.refusal()),
             hints: &self.hints(),

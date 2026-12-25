@@ -13,7 +13,7 @@ use super::fields::{EDIT, Fields, SEND, one_row, short};
 use super::start::page::{Page, hint};
 use super::{Form, FormStep, Opened};
 use crate::domain::{
-    Content, Deed, LineRemark, Pr, PrId, ReviewDraft, ReviewKind, Sha, Snapshot, Subject,
+    Content, Deed, LineRemark, Pr, PrId, ReviewDraft, ReviewKind, Sha, Snapshot, Subject, in_quotes,
 };
 use crate::protocol::DraftRequest;
 use crate::ui::app::hints::Hint;
@@ -152,7 +152,7 @@ impl ReviewForm {
         let fields = Fields::default().choice(VERDICT, names, place.unwrap_or(0));
         Self {
             pr: pr.id.clone(),
-            name: one_row(&pr.title, 60),
+            name: in_quotes(&pr.title),
             head: head.clone(),
             is_mine,
             kinds: kinds.into_iter().map(|(kind, _)| kind).collect(),
@@ -308,7 +308,7 @@ pub(in crate::ui) fn place(note: &LineRemark) -> String {
 impl Form for ReviewForm {
     fn draw(&self, frame: &mut Frame, area: Rect, view: &View) {
         let page = Page {
-            title: &format!("Review {} \"{}\"", self.pr, self.name),
+            title: &format!("Review {} {}", self.pr, self.name),
             about: &self.about(),
             problem: self.problem.or(self.is_old.then_some(NEW_COMMITS)),
             hints: &self.hints(),

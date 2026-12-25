@@ -2,7 +2,7 @@
 //! is a question of its own, and none is asked before it makes sense.
 
 use super::{Asked, OpenForm};
-use crate::domain::{Action, Deed, PrId, Sha, Snapshot, StoryKey, is_done};
+use crate::domain::{Action, Deed, PrId, Sha, Snapshot, StoryKey, in_quotes, is_done};
 use crate::ui::app::questions::{Answer, Question};
 use crate::ui::app::{App, Effect, Engine};
 use crate::ui::forms::{After, FormStep};
@@ -135,9 +135,9 @@ fn finish(key: &StoryKey, s: &Snapshot) -> Option<Question> {
     let text = vec![
         format!("The pull request of {} is merged.", clean(&key.0)),
         format!(
-            "Move the story from \"{}\" to \"{}\"?",
-            clean(&story.status.name),
-            clean(&column.name)
+            "Move the story from {} to {}?",
+            in_quotes(&story.status.name),
+            in_quotes(&column.name)
         ),
     ];
     Some(Question::new(text, Answer::Move(Box::new(action))))

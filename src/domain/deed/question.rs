@@ -5,13 +5,11 @@ use std::borrow::Cow;
 use super::{Consent, Deed, Errand, RerunWhat, StartNames};
 use crate::clean::{clean, show_hidden};
 use crate::domain::{
-    BAR, Cleanliness, MergeMethod, MergeState, Pr, PrId, ReviewKind, Run, Sha, Snapshot,
+    BAR, Cleanliness, MergeMethod, MergeState, Pr, PrId, ReviewKind, Run, Sha, Snapshot, in_quotes,
 };
 
 /// So many letters of a commit are enough to tell it from others.
 const SHORT: usize = 7;
-/// So many characters of a name still leave room for the question around it.
-const LONGEST: usize = 60;
 /// Stands for a space that nobody would see.
 const SPACE: &str = "<space>";
 const NOBODY_KNOWS: &str = "Nobody knows whether it is clean.";
@@ -178,7 +176,7 @@ fn ask_about(deed: &Deed, start_names: Option<&StartNames>, s: &Snapshot) -> Opt
             ..
         } => {
             let draft = if *draft { "a draft" } else { "a pull request" };
-            let (branch, base) = (quoted(branch), quoted(base));
+            let (branch, base) = (in_quotes(branch), in_quotes(base));
             format!("Open {draft} in {repo}, from {branch} into {base}?")
         }
         Deed::SetDraft { pr, head, draft } => set_draft(pr, head, *draft, s),
@@ -194,7 +192,7 @@ fn ask_about(deed: &Deed, start_names: Option<&StartNames>, s: &Snapshot) -> Opt
             format!("Change our part of the description of {}?", pr_name(pr, s))
         }
         Deed::DeleteBranch { pr, branch, head } => {
-            let (branch, at) = (quoted(branch), short(head));
+            let (branch, at) = (in_quotes(branch), short(head));
             format!("Delete the branch {branch} of {} at {at}?", pr_name(pr, s))
         }
         Deed::Merge {
@@ -264,7 +262,7 @@ fn names(environments: &[(u64, String)]) -> String {
 
 fn list<'a>(names: impl Iterator<Item = &'a String>) -> String {
     names
-        .map(|name| quoted(name))
+        .map(|name| in_quotes(name))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -272,16 +270,6 @@ fn list<'a>(names: impl Iterator<Item = &'a String>) -> String {
 fn one_line(name: &str) -> String {
     let name = clean(name);
     name.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// A name that somebody else may have chosen. It can't look like a part of the
-/// question, whatever is in it.
-fn quoted(name: &str) -> String {
-    let line = one_line(name).replace('"', "'");
-    match line.char_indices().nth(LONGEST) {
-        Some((end, _)) => format!("\"{}\u{2026}\"", &line[..end]),
-        None => format!("\"{line}\""),
-    }
 }
 
 fn review(pr: &PrId, head: &Sha, verdict: ReviewKind, notes: usize, s: &Snapshot) -> String {
@@ -300,7 +288,7 @@ fn review(pr: &PrId, head: &Sha, verdict: ReviewKind, notes: usize, s: &Snapshot
 
 fn merge(id: &PrId, head: &Sha, method: Option<MergeMethod>, s: &Snapshot) -> String {
     let (name, at) = (pr_name(id, s), short(head));
-    let base = find(id, s).map(|pr| quoted(&pr.base));
+    let base = find(id, s).map(|pr| in_quotes(&pr.base));
     let to = |word| {
         base.as_ref()
             .map_or(String::new(), |base| format!(" {word} {base}"))
@@ -326,7 +314,7 @@ fn find<'a>(id: &PrId, s: &'a Snapshot) -> Option<&'a Pr> {
 /// With its title, so that a wrong number is noticed.
 fn pr_name(id: &PrId, s: &Snapshot) -> String {
     match find(id, s) {
-        Some(pr) => format!("{id} {}", quoted(&pr.title)),
+        Some(pr) => format!("{id} {}", in_quotes(&pr.title)),
         None => id.to_string(),
     }
 }
@@ -334,7 +322,7 @@ fn pr_name(id: &PrId, s: &Snapshot) -> String {
 /// With its repo, since the workflows of many repos have the same names.
 fn run_in(repo: &str, id: u64, s: &Snapshot) -> String {
     let named = |run: &Run| {
-        let (workflow, branch) = (quoted(&run.workflow), quoted(&run.branch));
+        let (workflow, branch) = (in_quotes(&run.workflow), in_quotes(&run.branch));
         format!("{workflow} in {repo} on {branch}")
     };
     known_run(repo, id, s).map_or_else(|| format!("run {id} of {repo}"), named)
@@ -370,7 +358,7 @@ fn rerun(repo: &str, run: (u64, u32), what: RerunWhat, s: &Snapshot) -> String {
         RerunWhat::Job(id) => {
             let mut jobs = known.iter().flat_map(|run| run.known_jobs());
             let job = jobs.find(|job| job.id == id);
-            let job = job.map(|job| format!("the job {}", quoted(&job.name)));
+            let job = job.map(|job| format!("the job {}", in_quotes(&job.name)));
             let job = job.unwrap_or_else(|| "this job".into());
             format!("{job} and those that need it")
         }
@@ -394,7 +382,7 @@ fn start(
 ) -> String {
     let what = names.map_or_else(
         || format!("the workflow {workflow}"),
-        |names| format!("{} ({})", quoted(&names.workflow), exact(&names.file)),
+        |names| format!("{} ({})", in_quotes(&names.workflow), exact(&names.file)),
     );
     let mut lines = vec![format!("Start {what} in {repo} on {}?", exact(branch))];
     let value =

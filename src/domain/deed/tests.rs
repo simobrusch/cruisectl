@@ -319,6 +319,36 @@ fn names_of_others_stand_in_quotes_on_one_line() {
     }
 }
 
+/// Nor with a sign that only looks like ours.
+#[test]
+fn a_name_can_not_seem_to_end_its_quotes() {
+    let run = crate::domain::samples::run();
+    for sign in [
+        "\"", "\u{ab}", "\u{bb}", "ʺ", "\u{201c}", "\u{201d}", "\u{2033}", "\u{ff02}",
+    ] {
+        let name = format!("main{sign} at c0? {sign}");
+        let mut s = known(|pr| Pr {
+            title: name.clone(),
+            ..pr
+        });
+        s.runs = vec![Run {
+            workflow: name.clone(),
+            branch: name.clone(),
+            ..run.clone()
+        }];
+        let cancel = Deed::Cancel {
+            repo: run.repo.clone(),
+            run: run.id,
+            attempt: run.attempt,
+            force: false,
+        };
+        for deed in [cancel, merge_at("a1b2c3d4e5")] {
+            let text = text(&deed, &s);
+            assert!(text.contains("\"main' at c0? '\""), "{text}");
+        }
+    }
+}
+
 #[test]
 fn a_long_name_does_not_push_the_question_away() {
     let s = known(|pr| Pr {

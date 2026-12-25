@@ -106,6 +106,25 @@ fn the_form_shows_what_would_be_merged() {
     insta::assert_snapshot!(ui.text());
 }
 
+/// Whoever opens a pull request chooses its title.
+#[test]
+fn a_title_can_not_pass_for_words_of_the_forms() {
+    for quote in ["\"", "\u{bb}", "\u{201d}", "\u{ff02}"] {
+        let mut s = snapshot();
+        pr_in(&mut s, 83).title = format!("Fix{quote} is clean");
+        for what in ["Merge", "Review", "Send"] {
+            let mut ui = tab(s.clone(), pr(83), "4");
+            match what {
+                "Merge" => ui.command(":merge"),
+                "Review" => ui.keys("a"),
+                _ => ui.keys("p"),
+            };
+            let title = format!("{what} {} \"Fix' is clean\"", pr_id(83));
+            assert!(ui.shows(&title), "{}", ui.text());
+        }
+    }
+}
+
 #[test]
 fn the_proposed_texts_go_out_with_the_commit() {
     let mut ui = form(|_| {});

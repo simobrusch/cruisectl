@@ -5,9 +5,9 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 
-use crate::domain::{Cleanliness, Deed, Effort, Errand, Pr, PrId, Sha, Snapshot};
+use crate::domain::{Cleanliness, Deed, Effort, Errand, Pr, PrId, Sha, Snapshot, in_quotes};
 use crate::ui::app::hints::Hint;
-use crate::ui::forms::fields::{Fields, SEND, one_row, short};
+use crate::ui::forms::fields::{Fields, SEND, short};
 use crate::ui::forms::merge::doubts;
 use crate::ui::forms::start::page::{Page, hint};
 use crate::ui::forms::{After, Form, FormStep, Opened};
@@ -51,7 +51,7 @@ impl TeamForm {
         let copilot = EFFORTS.map(|(_, name)| name).into();
         Self {
             pr: pr.id.clone(),
-            name: one_row(&pr.title, 60),
+            name: in_quotes(&pr.title),
             head: head.clone(),
             is_draft: pr.draft,
             clean: pr.clean.clone(),
@@ -174,7 +174,7 @@ fn known(pr: &Pr, s: &Snapshot) -> Vec<String> {
 impl Form for TeamForm {
     fn draw(&self, frame: &mut Frame, area: Rect, view: &View) {
         let page = Page {
-            title: &format!("Send {} \"{}\" to the team", self.pr, self.name),
+            title: &format!("Send {} {} to the team", self.pr, self.name),
             about: &self.about(),
             problem: self.problem.as_deref(),
             hints: &self.hints(),

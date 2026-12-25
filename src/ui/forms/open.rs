@@ -8,7 +8,7 @@ use super::fields::{EDIT, Fields, SEND, short};
 use super::start::list::{Entry, List};
 use super::start::page::{Page, draw_long_trouble, hint};
 use super::{Form, FormStep, Opened};
-use crate::domain::{Content, Deed, NewPr, Pr, Repo, Snapshot, StoryKey, Subject};
+use crate::domain::{Content, Deed, NewPr, Pr, Repo, Snapshot, StoryKey, Subject, in_quotes};
 use crate::ui::app::hints::Hint;
 use crate::ui::hits::Target;
 use crate::ui::screens::View;
@@ -259,11 +259,11 @@ impl OpenPrForm {
             Step::Repo => vec!["Choose the repo.".into()],
             Step::Branch => vec![format!("In {repo}. The branch has to be on GitHub.")],
             Step::Texts => {
-                let branch = self.branch.as_deref().map(clean).unwrap_or_default();
+                let branch = self.branch.as_deref().map(in_quotes).unwrap_or_default();
                 let head = self.plan.as_ref().and_then(|plan| plan.head.as_ref());
                 let head = head.map(|head| format!(", now at {}", short(head)));
                 let head = head.unwrap_or_default();
-                vec![format!("In {repo}, from \"{branch}\"{head}.")]
+                vec![format!("In {repo}, from {branch}{head}.")]
             }
         }
     }
