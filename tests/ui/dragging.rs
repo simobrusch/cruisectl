@@ -17,6 +17,14 @@ use super::support::*;
 
 const SMALL: (u16, u16) = (80, 24);
 const LARGE: (u16, u16) = (160, 45);
+/// Where it happens, the story, and where that goes.
+type Drop = (fn() -> Ui, &'static str, &'static str);
+/// One of each kind.
+const DROPS: [Drop; 3] = [
+    (board, "PAY-155", "Done  "),
+    (tall, "PAY-155", "PAY-142"),
+    (tall, "PAY-155", "Sprint 43  2"),
+];
 const GONE: &str = " This has changed, so nothing was done.";
 
 fn board() -> Ui {
@@ -376,11 +384,8 @@ fn a_sprint_that_jira_did_not_name_takes_nothing() {
 
 #[test]
 fn escape_sends_nothing() {
-    for (mut ui, story, to) in vec![
-        (board(), "PAY-155", "Done  "),
-        (tall(), "PAY-155", "PAY-142"),
-        (tall(), "PAY-155", "Sprint 43  2"),
-    ] {
+    for (open, story, to) in DROPS {
+        let mut ui = open();
         ui.click(story);
         let before = ui.text();
         let place = carry(&mut ui, story, to);
@@ -552,11 +557,8 @@ fn only_stories_of_the_board_and_the_backlog_can_be_dragged() {
 /// `u` takes back the change that the engine made of the drop.
 #[test]
 fn each_drop_can_be_undone() {
-    for (mut ui, story, to) in vec![
-        (board(), "PAY-155", "Done  "),
-        (tall(), "PAY-155", "PAY-142"),
-        (tall(), "PAY-155", "Sprint 43  2"),
-    ] {
+    for (open, story, to) in DROPS {
+        let mut ui = open();
         assert_eq!(drag(&mut ui, story, to).len(), 1, "one change");
         ui.app.on_message(can_undo(1, "PAY-155"));
         let done = ActionOutcome::Done("PAY-155 has moved.".into());
