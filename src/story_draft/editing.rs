@@ -15,6 +15,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::aside::delete;
 use crate::domain::{JiraAccount, PostInput, PostKind, StoryInput, StoryKey};
 use crate::paths::{Paths, create_private_dir};
 
@@ -22,6 +23,8 @@ use crate::paths::{Paths, create_private_dir};
 const LONGEST: u64 = 4 << 20;
 /// What a text belongs to.
 pub(super) const ABOUT: &str = "json";
+/// The same before it has its lock.
+const NEW: &str = "new";
 /// Many editors show Markdown better if the file is called so.
 pub(super) const TEXT: &str = "md";
 
@@ -34,6 +37,10 @@ pub struct EditorFiles {
     /// An editor saves this right before the next file is taken away.
     #[cfg(test)]
     pub just_before: Arc<Mutex<Option<(PathBuf, String)>>>,
+    /// Another program does this after each step in which a file is created. An error
+    /// is one of the disk.
+    #[cfg(test)]
+    meanwhile: Option<fn(&EditorFiles) -> io::Result<()>>,
 }
 
 /// Which text of which story this is.
@@ -181,6 +188,8 @@ impl EditorFiles {
             turn: Arc::default(),
             #[cfg(test)]
             just_before: Arc::default(),
+            #[cfg(test)]
+            meanwhile: None,
         }
     }
 
@@ -204,16 +213,56 @@ impl EditorFiles {
     pub fn lend(&self, about: &impl Serialize, text: &str) -> io::Result<EditorFile> {
         create_private_dir(&self.folder)?;
         let id = Uuid::new_v4();
-        let mut lock = create(&self.path(id, ABOUT))?;
-        lock.try_lock()?;
-        lock.write_all(&serde_json::to_vec(about)?)?;
+        let mut note = self.create_note(id)?;
         let path = self.path(id, TEXT);
-        create(&path)?.write_all(text.as_bytes())?;
+        if let Err(error) = self.fill(id, &mut note, about, text) {
+            // While the note still has its lock, or a part of the text would be offered
+            // as one that the user wrote.
+            delete(&path);
+            self.forget(id);
+            return Err(error);
+        }
         Ok(EditorFile {
             id,
             path,
-            _lock: lock,
+            _lock: note,
         })
+    }
+
+    fn fill(
+        &self,
+        id: Uuid,
+        note: &mut File,
+        about: &impl Serialize,
+        text: &str,
+    ) -> io::Result<()> {
+        note.write_all(&serde_json::to_vec(about)?)?;
+        let mut file = create(&self.path(id, TEXT))?;
+        #[cfg(test)]
+        self.let_others_work()?;
+        file.write_all(text.as_bytes())
+    }
+
+    /// An empty file for what a text belongs to, with a lock. With its real name but no
+    /// lock yet, another program would take it for one that was left behind.
+    pub(super) fn create_note(&self, id: Uuid) -> io::Result<File> {
+        let new = self.path(id, NEW);
+        let note = create(&new)?;
+        let named = self.lock_and_name(&note, &new, id);
+        if named.is_err() {
+            delete(&new);
+        }
+        named.map(|()| note)
+    }
+
+    fn lock_and_name(&self, note: &File, new: &Path, id: Uuid) -> io::Result<()> {
+        #[cfg(test)]
+        self.let_others_work()?;
+        note.try_lock()?;
+        fs::rename(new, self.path(id, ABOUT))?;
+        #[cfg(test)]
+        self.let_others_work()?;
+        Ok(())
     }
 
     /// The same for a text that belongs to no draft. Nobody looks for such a file
@@ -271,6 +320,11 @@ impl EditorFiles {
             }),
             _ => left.unreadable.push(path),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn let_others_work(&self) -> io::Result<()> {
+        self.meanwhile.map_or(Ok(()), |work| work(self))
     }
 
     pub(super) fn path(&self, id: Uuid, end: &str) -> PathBuf {
