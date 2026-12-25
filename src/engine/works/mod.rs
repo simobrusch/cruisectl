@@ -14,7 +14,7 @@ mod look_up;
 mod outside;
 mod shelf;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 mod wake;
 
 use std::sync::atomic::Ordering;
@@ -25,15 +25,16 @@ use tokio::task::JoinSet;
 use uuid::Uuid;
 
 pub use self::book::StoreBook;
-use self::drive::{Driver, MISTAKE, Mail, trouble};
+use self::drive::{Driver, MISTAKE, Mail, NOTHING_CHANGED, trouble};
 pub use self::outside::{
     Book, Clock, Cut, Failure, Folders, Newest, Outside, Page, Reading, RealClock, Script,
     Settings, Start,
 };
 use self::shelf::Hub;
 pub use self::shelf::WorkState;
-use crate::domain::StoryKey;
-use crate::domain::work::{Event, Wish, Work, WorkId};
+use crate::clean::clean;
+use crate::domain::work::{Event, Hold, WeakId, Wish, Work, WorkId};
+use crate::domain::{JiraAccount, StoryKey};
 use crate::store::{Beside, Loaded, SavedWork, StoreError};
 
 const LOADING: &str = "cruisectl is still loading. Try again in a moment.";
@@ -72,12 +73,18 @@ impl Works {
     /// engine of this profile runs. Returns what couldn't be read, for the user.
     pub async fn start(&self) -> Result<Vec<String>, StoreError> {
         let _alone = self.hub.entrance.lock().await;
+        if self.hub.closing.is_cancelled() {
+            return Ok(Vec::new());
+        }
         let book = &self.hub.outside.book;
         let works = book.works().await?;
         let queue = book.queue().await.unwrap_or_else(|_| Loaded {
             items: Vec::new(),
             problems: vec![NO_QUEUE.into()],
         });
+        if self.hub.closing.is_cancelled() {
+            return Ok(Vec::new());
+        }
         self.hub.set_queue(queue.items);
         for saved in works.items {
             self.drive(saved, Driver::after_restart);
@@ -99,15 +106,22 @@ impl Works {
         tasks.spawn(task);
     }
 
+    /// Before that, nobody knows which works there are.
+    pub fn is_loaded(&self) -> bool {
+        self.hub.is_loaded.load(Ordering::Acquire)
+    }
+
     fn check_loaded(&self) -> Result<(), String> {
-        let is_loaded = self.hub.is_loaded.load(Ordering::Acquire);
-        is_loaded.then_some(()).ok_or_else(|| LOADING.into())
+        self.is_loaded().then_some(()).ok_or_else(|| LOADING.into())
     }
 
     /// Puts a story at the end of the queue. An error is for the user.
     pub async fn add(&self, new: NewWork) -> Result<WorkId, String> {
         let _alone = self.hub.entrance.lock().await;
         self.check_loaded()?;
+        if self.hub.closing.is_cancelled() {
+            return Err(ENDING.into());
+        }
         let id = WorkId(Uuid::new_v4());
         let now = self.hub.outside.clock.now();
         let work = Work::new(id, new.story, new.repo, new.branch, now);
@@ -115,6 +129,12 @@ impl Works {
             return Err(format!(
                 "{} already works on the branch {}. Finish or drop that first.",
                 owner.story.0, owner.branch
+            ));
+        }
+        if self.has(&work.story, new.beside.account.as_ref()) {
+            let story = work.story;
+            return Err(format!(
+                "{story} is with an agent already. Finish or drop that first."
             ));
         }
         let saved = SavedWork {
@@ -134,6 +154,19 @@ impl Works {
             tracing::warn!("the queue of the works could not be saved");
         }
         Ok(id)
+    }
+
+    /// Whether another work has this story and isn't over. Its branch can have another
+    /// name.
+    fn has(&self, story: &StoryKey, account: Option<&JiraAccount>) -> bool {
+        let is_same = |saved: &SavedWork| {
+            let is_same_site = match (&saved.beside.account, account) {
+                (Some(its), Some(new)) => its.has_same_site(new),
+                (its, new) => its.is_none() && new.is_none(),
+            };
+            is_same_site && saved.work.story == *story && !saved.work.phase.is_over()
+        };
+        self.states().iter().any(|state| is_same(&state.saved))
     }
 
     /// Moves a work that hasn't begun to this place among those that wait. An error
@@ -163,6 +196,42 @@ impl Works {
     /// Tells a work what the user wants. It counts once this returns without an
     /// error, which is for the user.
     pub async fn wish(&self, id: WorkId, wish: Wish) -> Result<(), String> {
+        self.send(id, wish, None).await
+    }
+
+    /// Lets these weakened checks pass. The reason is saved with them.
+    pub async fn accept(
+        &self,
+        id: WorkId,
+        checks: Vec<WeakId>,
+        reason: &str,
+    ) -> Result<(), String> {
+        let reason = Some(reason.to_string());
+        self.send(id, Wish::Accept(checks), reason).await
+    }
+
+    /// Gives a work back that the user had taken over, with the files that are in its
+    /// folder now.
+    pub async fn hand_back(&self, id: WorkId) -> Result<(), String> {
+        self.check_loaded()?;
+        let states = self.states();
+        let state = states.iter().find(|state| state.saved.work.id == id);
+        let work = &state.ok_or(GONE)?.saved.work;
+        if work.hold != Some(Hold::TakenOver) {
+            return Err(NOTHING_CHANGED.into());
+        }
+        let place = work.place();
+        // The step that the user has cut short can still be at its end.
+        let _folder = self.hub.folder(&place).await;
+        let tree = self.hub.outside.folders.tree(&place).await;
+        let tree = tree.map_err(|failure| {
+            let why = clean(&failure.why);
+            format!("Could not look at the work folder: {why}. Nothing was changed.")
+        })?;
+        self.wish(id, Wish::HandBack(tree)).await
+    }
+
+    async fn send(&self, id: WorkId, wish: Wish, reason: Option<String>) -> Result<(), String> {
         self.check_loaded()?;
         let mail = self.hub.mail_of(id).ok_or(GONE)?;
         let (sender, saved) = oneshot::channel();
@@ -173,7 +242,12 @@ impl Works {
             let is_closing = self.hub.closing.is_cancelled();
             if is_closing { ENDING } else { MISTAKE }.to_string()
         };
-        mail.send(Mail { event, done }).map_err(|_| unheard())?;
+        mail.send(Mail {
+            event,
+            done,
+            reason,
+        })
+        .map_err(|_| unheard())?;
         saved.await.unwrap_or_else(|_| Err(unheard()))
     }
 
@@ -192,13 +266,18 @@ impl Works {
     }
 
     pub fn set_settings(&self, settings: Settings) {
-        self.hub.set_settings(settings);
+        if self.hub.settings() != settings {
+            self.hub.set_settings(settings);
+        }
     }
 
     /// Lets no step begin any more, stops those that run and waits until their
     /// ends are saved. The next start goes on with them.
     pub async fn close(&self) {
         self.hub.closing.cancel();
+        // Whoever loads or adds a work has to be done with it, or its driver would be
+        // missed here.
+        let _alone = self.hub.entrance.lock().await;
         let mut tasks = {
             let mut tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
             std::mem::take(&mut *tasks)

@@ -437,7 +437,7 @@ fn outcome_of(deed: &Deed, made: &Made, left: Option<&str>, since: Timestamp) ->
 
 impl State {
     /// Whether the user still has the login that they saw.
-    fn may_act(&self, me: Option<&str>) -> Result<(), &'static str> {
+    pub(super) fn may_act(&self, me: Option<&str>) -> Result<(), &'static str> {
         match (self.github.me_now.as_deref(), me) {
             _ if self.stop.is_on => Err(STOPPING),
             (None, _) => Err(UNKNOWN_LOGIN),

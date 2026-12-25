@@ -1534,6 +1534,148 @@
     },
     [
       {
+        "Work": {
+          "id": 1,
+          "request": {
+            "Start": {
+              "account": {
+                "board": 7,
+                "email": "alex@example.com",
+                "site": "example.atlassian.net"
+              },
+              "agent": "claude",
+              "me": "a1",
+              "repo": "shop/pay",
+              "story": "PAY-2"
+            }
+          }
+        }
+      },
+      {
+        "Work": {
+          "id": 1,
+          "request": {
+            "Start": {
+              "account": null,
+              "agent": null,
+              "me": null,
+              "repo": "shop/pay",
+              "story": "PAY-2"
+            }
+          }
+        }
+      },
+      {
+        "Work": {
+          "id": 1,
+          "request": {
+            "Move": {
+              "place": 1,
+              "work": "00000000-0000-0000-0000-000000000001"
+            }
+          }
+        }
+      },
+      {
+        "Work": {
+          "id": 1,
+          "request": {
+            "Tell": {
+              "what": "Pause",
+              "work": "00000000-0000-0000-0000-000000000001"
+            }
+          }
+        }
+      },
+      {
+        "Work": {
+          "id": 1,
+          "request": {
+            "Tell": {
+              "what": "Go",
+              "work": "00000000-0000-0000-0000-000000000001"
+            }
+          }
+        }
+      },
+      {
+        "Work": {
+          "id": 1,
+          "request": {
+            "Tell": {
+              "what": "TakeOver",
+              "work": "00000000-0000-0000-0000-000000000001"
+            }
+          }
+        }
+      },
+      {
+        "Work": {
+          "id": 1,
+          "request": {
+            "Tell": {
+              "what": "HandBack",
+              "work": "00000000-0000-0000-0000-000000000001"
+            }
+          }
+        }
+      },
+      {
+        "Work": {
+          "id": 1,
+          "request": {
+            "Tell": {
+              "what": {
+                "Accept": {
+                  "checks": [
+                    "w1"
+                  ],
+                  "reason": "It was a bad test"
+                }
+              },
+              "work": "00000000-0000-0000-0000-000000000001"
+            }
+          }
+        }
+      },
+      {
+        "Work": {
+          "id": 1,
+          "request": {
+            "Tell": {
+              "what": "Undo",
+              "work": "00000000-0000-0000-0000-000000000001"
+            }
+          }
+        }
+      },
+      {
+        "Work": {
+          "id": 1,
+          "request": {
+            "Tell": {
+              "what": {
+                "SendBack": "Also for Visa"
+              },
+              "work": "00000000-0000-0000-0000-000000000001"
+            }
+          }
+        }
+      },
+      {
+        "Work": {
+          "id": 1,
+          "request": {
+            "Tell": {
+              "what": "Drop",
+              "work": "00000000-0000-0000-0000-000000000001"
+            }
+          }
+        }
+      }
+    ],
+    [
+      {
         "Draft": {
           "ask": 1,
           "request": {
@@ -6009,6 +6151,1206 @@
               "Created": "PAY-1"
             },
             "title": "Pay by card"
+          }
+        ],
+        "works": [
+          {
+            "account": {
+              "board": 7,
+              "email": "alex@example.com",
+              "site": "example.atlassian.net"
+            },
+            "agent": "claude",
+            "branch": "feat/pay-1",
+            "hold": null,
+            "id": "00000000-0000-0000-0000-000000000001",
+            "last_run": {
+              "about_login": "Log in again",
+              "blocked": [
+                "example.com was not allowed"
+              ],
+              "is_memory_open": true,
+              "left_out": [
+                "HTTPS_PROXY"
+              ],
+              "refused": [
+                "git push"
+              ],
+              "step": "00000000-0000-0000-0000-000000000014",
+              "words": "I built the form."
+            },
+            "phase": {
+              "Doing": "Fix"
+            },
+            "place": 0,
+            "pr": {
+              "number": 12,
+              "repo": "shop/pay"
+            },
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": false,
+              "micro_dollars": 4,
+              "seconds": 9,
+              "tokens": 3,
+              "turns": 2
+            },
+            "step": {
+              "Rerun": {
+                "attempt": 1,
+                "run": 5
+              }
+            },
+            "story": "PAY-1",
+            "trouble": "The disk is full.",
+            "wait": {
+              "since": "1970-01-01T00:00:03Z",
+              "until": "1970-01-01T00:00:09Z",
+              "why": "UsageLimit"
+            }
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": null,
+            "id": "00000000-0000-0000-0000-000000000002",
+            "last_run": null,
+            "phase": "Queued",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": null,
+            "id": "00000000-0000-0000-0000-000000000003",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": null,
+            "id": "00000000-0000-0000-0000-000000000004",
+            "last_run": null,
+            "phase": "Clean",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": null,
+            "id": "00000000-0000-0000-0000-000000000005",
+            "last_run": null,
+            "phase": "WithTeam",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": null,
+            "id": "00000000-0000-0000-0000-000000000006",
+            "last_run": null,
+            "phase": "Merged",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": null,
+            "id": "00000000-0000-0000-0000-000000000007",
+            "last_run": null,
+            "phase": "Dropped",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": "Paused",
+            "id": "00000000-0000-0000-0000-000000000008",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": "TakenOver",
+            "id": "00000000-0000-0000-0000-000000000009",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": "AskPush",
+            "id": "00000000-0000-0000-0000-00000000000a",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Weakened": [
+                "w1"
+              ]
+            },
+            "id": "00000000-0000-0000-0000-00000000000b",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": {
+                "StepFailed": {
+                  "step": "Push",
+                  "why": "no"
+                }
+              }
+            },
+            "id": "00000000-0000-0000-0000-00000000000c",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": {
+                "Stalled": "Plan"
+              }
+            },
+            "id": "00000000-0000-0000-0000-00000000000d",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": {
+                "StepLimit": {
+                  "kind": "Turns",
+                  "step": "Build"
+                }
+              }
+            },
+            "id": "00000000-0000-0000-0000-00000000000e",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": "UsageLimit"
+            },
+            "id": "00000000-0000-0000-0000-00000000000f",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": {
+                "Login": "claude /login"
+              }
+            },
+            "id": "00000000-0000-0000-0000-000000000010",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": {
+                "GaveUp": "I can't"
+              }
+            },
+            "id": "00000000-0000-0000-0000-000000000011",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": {
+                "StepUnclear": "Open"
+              }
+            },
+            "id": "00000000-0000-0000-0000-000000000012",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": "TestsRed"
+            },
+            "id": "00000000-0000-0000-0000-000000000013",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": "NoChange"
+            },
+            "id": "00000000-0000-0000-0000-000000000014",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": {
+                "WorkLimit": "Price"
+              }
+            },
+            "id": "00000000-0000-0000-0000-000000000015",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": {
+                "RoundsUsed": [
+                  {
+                    "Wish": {
+                      "id": 1,
+                      "text": "Also for Visa"
+                    }
+                  },
+                  {
+                    "Undo": {
+                      "check": "w1",
+                      "id": 2
+                    }
+                  },
+                  {
+                    "Check": {
+                      "job": null,
+                      "name": "build",
+                      "run": 5
+                    }
+                  },
+                  {
+                    "Remark": "IC_1"
+                  },
+                  {
+                    "Finding": "f1"
+                  },
+                  {
+                    "Conflict": [
+                      "a.rs"
+                    ]
+                  },
+                  {
+                    "Weakened": "w2"
+                  }
+                ]
+              }
+            },
+            "id": "00000000-0000-0000-0000-000000000016",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": {
+                "NoProgress": {
+                  "open": [
+                    {
+                      "Wish": {
+                        "id": 1,
+                        "text": "Also for Visa"
+                      }
+                    },
+                    {
+                      "Undo": {
+                        "check": "w1",
+                        "id": 2
+                      }
+                    },
+                    {
+                      "Check": {
+                        "job": null,
+                        "name": "build",
+                        "run": 5
+                      }
+                    },
+                    {
+                      "Remark": "IC_1"
+                    },
+                    {
+                      "Finding": "f1"
+                    },
+                    {
+                      "Conflict": [
+                        "a.rs"
+                      ]
+                    },
+                    {
+                      "Weakened": "w2"
+                    }
+                  ],
+                  "sign": "OldTree"
+                }
+              }
+            },
+            "id": "00000000-0000-0000-0000-000000000017",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": {
+                "RerunsUsed": {
+                  "run": 5
+                }
+              }
+            },
+            "id": "00000000-0000-0000-0000-000000000018",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": "MergesUsed"
+            },
+            "id": "00000000-0000-0000-0000-000000000019",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": "ReviewsUsed"
+            },
+            "id": "00000000-0000-0000-0000-00000000001a",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": {
+                "NotFinished": {
+                  "left": {
+                    "change": "Yes",
+                    "commit": "a1b2c3",
+                    "done": [
+                      {
+                        "Wish": {
+                          "id": 1,
+                          "text": "Also for Visa"
+                        }
+                      }
+                    ],
+                    "orders": [
+                      {
+                        "Wish": {
+                          "id": 1,
+                          "text": "Also for Visa"
+                        }
+                      },
+                      {
+                        "Undo": {
+                          "check": "w1",
+                          "id": 2
+                        }
+                      },
+                      {
+                        "Check": {
+                          "job": null,
+                          "name": "build",
+                          "run": 5
+                        }
+                      },
+                      {
+                        "Remark": "IC_1"
+                      },
+                      {
+                        "Finding": "f1"
+                      },
+                      {
+                        "Conflict": [
+                          "a.rs"
+                        ]
+                      },
+                      {
+                        "Weakened": "w2"
+                      }
+                    ]
+                  },
+                  "points": [
+                    {
+                      "Wish": {
+                        "id": 1,
+                        "text": "Also for Visa"
+                      }
+                    },
+                    {
+                      "Undo": {
+                        "check": "w1",
+                        "id": 2
+                      }
+                    },
+                    {
+                      "Check": {
+                        "job": null,
+                        "name": "build",
+                        "run": 5
+                      }
+                    },
+                    {
+                      "Remark": "IC_1"
+                    },
+                    {
+                      "Finding": "f1"
+                    },
+                    {
+                      "Conflict": [
+                        "a.rs"
+                      ]
+                    },
+                    {
+                      "Weakened": "w2"
+                    }
+                  ]
+                }
+              }
+            },
+            "id": "00000000-0000-0000-0000-00000000001b",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": "ForeignCommit"
+            },
+            "id": "00000000-0000-0000-0000-00000000001c",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": {
+                "PrClosed": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                }
+              }
+            },
+            "id": "00000000-0000-0000-0000-00000000001d",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": "ConflictUnclear"
+            },
+            "id": "00000000-0000-0000-0000-00000000001e",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": {
+                "CheckNeedsYou": "deploy"
+              }
+            },
+            "id": "00000000-0000-0000-0000-00000000001f",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": {
+                "Unproven": [
+                  {
+                    "ChecksChanged": "a.yml"
+                  }
+                ]
+              }
+            },
+            "id": "00000000-0000-0000-0000-000000000020",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": {
+                "NotCleanWithTeam": [
+                  {
+                    "Wish": {
+                      "id": 1,
+                      "text": "Also for Visa"
+                    }
+                  },
+                  {
+                    "Undo": {
+                      "check": "w1",
+                      "id": 2
+                    }
+                  },
+                  {
+                    "Check": {
+                      "job": null,
+                      "name": "build",
+                      "run": 5
+                    }
+                  },
+                  {
+                    "Remark": "IC_1"
+                  },
+                  {
+                    "Finding": "f1"
+                  },
+                  {
+                    "Conflict": [
+                      "a.rs"
+                    ]
+                  },
+                  {
+                    "Weakened": "w2"
+                  }
+                ]
+              }
+            },
+            "id": "00000000-0000-0000-0000-000000000021",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": {
+                "WaitedTooLong": "AiReview"
+              }
+            },
+            "id": "00000000-0000-0000-0000-000000000022",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
+          },
+          {
+            "account": null,
+            "agent": null,
+            "branch": "feat/pay-1",
+            "hold": {
+              "Needs": {
+                "NotReadable": [
+                  "phase"
+                ]
+              }
+            },
+            "id": "00000000-0000-0000-0000-000000000023",
+            "last_run": null,
+            "phase": "Checking",
+            "place": null,
+            "pr": null,
+            "repo": "shop/pay",
+            "round": 2,
+            "since": "1970-01-01T00:00:01Z",
+            "spent": {
+              "is_price_complete": true,
+              "micro_dollars": null,
+              "seconds": 0,
+              "tokens": null,
+              "turns": null
+            },
+            "step": null,
+            "story": "PAY-1",
+            "trouble": null,
+            "wait": null
           }
         ]
       }

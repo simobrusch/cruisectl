@@ -19,6 +19,7 @@ use super::{Desk, Engine};
 use crate::ai::{Environment, Host, Limits, Programs};
 use crate::cli::Service;
 use crate::demo;
+use crate::engine::hosting::Host as WorkHost;
 use crate::paths::{Paths, Profile, SocketTooLong};
 use crate::ports::Ports;
 use crate::pty::clear_leftovers;
@@ -142,6 +143,12 @@ async fn serve(paths: &Paths, lock: &Lock, ports: Ports, demo: bool) -> Result<(
     engine.keep_drafts(desk).await;
     let server = Server::new(engine.clone());
     let mut socket = Socket::open(paths, lock).map_err(file_error(&paths.runtime_dir))?;
+    if !demo {
+        engine.set_host(WorkHost::of_computer(&engine, paths));
+        let engine = engine.clone();
+        // It ends with the works when the server closes.
+        tokio::spawn(async move { engine.run_works().await });
+    }
     if demo && let Some(folder) = paths.database.parent() {
         engine.start_demo(folder).await;
     }

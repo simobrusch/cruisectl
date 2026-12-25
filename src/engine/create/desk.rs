@@ -22,7 +22,7 @@ use crate::story_draft::{
 };
 
 /// How long the disk may take.
-pub(super) const DISK_LIMIT: Duration = Duration::from_secs(15);
+pub(in crate::engine) const DISK_LIMIT: Duration = Duration::from_secs(15);
 /// How long a new story may stay beside the board. By then Jira's lists have it,
 /// or the board leaves it out.
 pub(super) const LAG: Duration = Duration::from_secs(2 * 60);

@@ -14,6 +14,7 @@ use std::time::Duration;
 use crate::clean::clean_lines;
 use crate::cli::{Cli, Command, Service};
 use crate::config::setup::Talk;
+use crate::files::is_missing;
 use crate::github::{Connecting, Wanted, connect as connect_to_github};
 use crate::jira::Web;
 use crate::paths::{PathError, Paths, Profile};
@@ -76,7 +77,7 @@ pub fn run(cli: &Cli) -> ExitCode {
             let home = std::env::home_dir();
             let mut context = Context {
                 paths: &paths,
-                flags: profile_flags(&profile),
+                flags: profile.flags(),
                 home: home.as_deref(),
                 interactive: stdin.is_terminal(),
                 has_screen: io::stdout().is_terminal(),
@@ -142,21 +143,6 @@ fn dispatch(cli: &Cli, context: &mut Context) -> Result<(), String> {
         }
         None => start::start(context, cli.demo),
     }
-}
-
-fn profile_flags(profile: &Profile) -> String {
-    if *profile == Profile::default() {
-        return String::new();
-    }
-    // Its name is reserved, so no command takes it.
-    if *profile == Profile::demo() {
-        return " --demo".into();
-    }
-    format!(" --profile {}", profile.name())
-}
-
-fn is_missing(file: &Path) -> bool {
-    matches!(file.symlink_metadata(), Err(error) if error.kind() == io::ErrorKind::NotFound)
 }
 
 fn name_of(service: Service) -> &'static str {

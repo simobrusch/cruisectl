@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use uuid::Uuid;
 
+use super::about;
 use super::account;
 use super::copy::StepCopy;
 use super::plain::{self, is_file_with_text};
@@ -111,7 +112,7 @@ pub fn login_command(data_dir: &Path, program: Program) -> String {
 
 #[derive(Clone)]
 pub(super) struct Folders {
-    all: PathBuf,
+    pub all: PathBuf,
     /// Has only the login that counts. No agent ever sees it.
     pub login: PathBuf,
     /// Only for the user.
@@ -242,18 +243,29 @@ pub(super) fn is_conversation_gone(
 /// Moves a new login of the user to its place, and says whether there was one. The
 /// lock has to be held.
 pub(super) fn take_new_login(folders: &Folders) -> io::Result<bool> {
-    let new = folders.sign_in.join(LOGIN);
-    if !is_file_with_text(&new) {
-        return Ok(false);
-    }
-    let account = plain::read(&folders.sign_in.join(ACCOUNT));
-    // The program may still be writing whose login it is.
-    let Some(account) = account.ok().filter(|file| account::is_named(file)) else {
+    let Some((new, account)) = new_login(folders) else {
         return Ok(false);
     };
     files::replace(&folders.account, &account)?;
     fs::rename(new, folders.login.join(LOGIN))?;
+    // It names the login that it is about, so it does no harm if it stays.
+    if let Err(error) = about::forget(folders) {
+        let kind = error.kind();
+        tracing::warn!("could not delete what was known of the last login: {kind}");
+    }
     Ok(true)
+}
+
+/// The file of a login that waits for the next step, and whose it is.
+pub(super) fn new_login(folders: &Folders) -> Option<(PathBuf, Vec<u8>)> {
+    let new = folders.sign_in.join(LOGIN);
+    if !is_file_with_text(&new) {
+        return None;
+    }
+    let account = plain::read(&folders.sign_in.join(ACCOUNT));
+    // The program may still be writing whose login it is.
+    let account = account.ok().filter(|file| account::is_named(file))?;
+    Some((new, account))
 }
 
 /// Something else in this place is found out before the start.

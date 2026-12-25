@@ -16,6 +16,7 @@ pub use frame::{FrameError, MAX_FRAME, read_frame, write_frame};
 pub use terminal::{HISTORY_PAGE, Input, MAX_INPUT, Signal};
 
 use crate::cli::Service;
+use crate::domain::work::WorkRequest;
 use crate::domain::{
     Action, Ages, Choice, Consent, Content, Deed, DeedId, Errand, FieldAsk, ItemRef, JiraAccount,
     MadeItem, Notice, PostAnswer, PostRequest, PrId, ReviewDraft, Snapshot, SprintAnswer,
@@ -163,6 +164,11 @@ pub enum ToEngine {
         me: Option<String>,
         errand: Box<Errand>,
         consent: Consent,
+    },
+    /// Something about the works of agents. Its answer is an [`ToUi::Outcome`] too.
+    Work {
+        id: u64,
+        request: Box<WorkRequest>,
     },
     /// The user has looked on GitHub for a deed of which nobody knew what became.
     Settle {

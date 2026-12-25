@@ -1,0 +1,179 @@
+//! What the user wants from the works.
+
+use super::Host;
+use crate::clean::clean;
+use crate::config::{AgentEntry, Config, RepoConfig};
+use crate::domain::Story;
+use crate::domain::work::{HandOver, UserWish, Wish, WorkId, WorkRequest};
+use crate::engine::Engine;
+use crate::engine::text::missing;
+use crate::engine::works::NewWork;
+use crate::git::branch_name;
+use crate::protocol::ActionOutcome;
+use crate::store::Beside;
+
+const ONLY_A_DEMO: &str = "In the demo, no agent builds a story for real. Nothing was changed.";
+const OTHER_ACCOUNT: &str =
+    "The account changed, so no agent has begun. Look at the story again first.";
+const NO_REASON: &str = "Write why this is fine.";
+
+impl Engine {
+    /// Counts once this returns, also after a crash. The user sees it by then.
+    pub async fn work(&self, request: WorkRequest) -> ActionOutcome {
+        let Some(host) = self.host() else {
+            return ActionOutcome::Failed(ONLY_A_DEMO.into());
+        };
+        let nothing_to_say = |()| String::new();
+        let result = match request {
+            WorkRequest::Start(order) => self.hand_over(&host, order).await,
+            WorkRequest::Move { work, place } => {
+                host.works.move_to(work, place).await.map(nothing_to_say)
+            }
+            WorkRequest::Tell { work, what } => host.pass_on(work, what).await.map(nothing_to_say),
+        };
+        self.show_works(&host);
+        result.map_or_else(ActionOutcome::Failed, ActionOutcome::Done)
+    }
+
+    async fn hand_over(&self, host: &Host, order: HandOver) -> Result<String, String> {
+        if let Some(why) = host.closed {
+            return Err(why.into());
+        }
+        let config = self.loop_settings(host).await?;
+        let repo = repo_of(&config, &order.repo)?;
+        let agent = agent_of(&config, repo, order.agent.as_deref())?;
+        let story = self.story_for(&order)?;
+        let branch = branch_name(&repo.branch, &story.key, &story.title, &story.kind);
+        let new = NewWork {
+            story: story.key,
+            repo: repo.github.clone().unwrap_or(order.repo),
+            branch: branch.map_err(|error| error.to_string())?,
+            beside: Beside {
+                account: order.account,
+                agent: Some(agent.clone()),
+                me: order.me,
+                ..Beside::default()
+            },
+        };
+        let text = format!("{} is handed to {agent}.", new.story);
+        host.works.add(new).await?;
+        Ok(text)
+    }
+
+    /// The story, if the user still has the accounts that they saw.
+    fn story_for(&self, order: &HandOver) -> Result<Story, String> {
+        let state = self.lock();
+        state.may_act(order.me.as_deref())?;
+        let snapshot = self.updates().borrow();
+        if snapshot.account != order.account {
+            return Err(OTHER_ACCOUNT.into());
+        }
+        let mut stories = snapshot.stories.iter();
+        let story = stories.find(|story| story.key == order.story);
+        story.cloned().ok_or_else(|| missing(&order.story))
+    }
+}
+
+impl Host {
+    async fn pass_on(&self, work: WorkId, wish: UserWish) -> Result<(), String> {
+        let wish = match wish {
+            UserWish::Pause => Wish::Pause,
+            UserWish::Go => Wish::Go,
+            UserWish::TakeOver => Wish::TakeOver,
+            UserWish::HandBack => return self.works.hand_back(work).await,
+            UserWish::Accept { checks, reason } => {
+                let reason = clean(&reason);
+                let reason = reason.trim();
+                if reason.is_empty() {
+                    return Err(NO_REASON.into());
+                }
+                return self.works.accept(work, checks, reason).await;
+            }
+            UserWish::Undo => Wish::Undo,
+            UserWish::SendBack(text) => Wish::SendBack(text),
+            UserWish::Drop => Wish::Drop,
+        };
+        self.works.wish(work, wish).await
+    }
+}
+
+fn repo_of<'a>(config: &'a Config, name: &str) -> Result<&'a RepoConfig, String> {
+    let is_it = |repo: &&RepoConfig| {
+        let github = repo.github.as_ref();
+        github.is_some_and(|github| github.eq_ignore_ascii_case(name))
+    };
+    config.repos.iter().find(is_it).ok_or_else(|| {
+        let name = clean(name);
+        format!("Your settings have no repo {name}. Add it with the agents that may see its code.")
+    })
+}
+
+/// A folder of a repo and the agents that may see the code there.
+type Folder<'a> = (String, &'a [AgentEntry]);
+
+fn may_see((_, agents): &Folder<'_>, agent: &str) -> bool {
+    agents.iter().any(|entry| entry.name == agent)
+}
+
+/// The program for the work. It may see the code only if the user has said so for every
+/// folder of the repo, also for one that is missing right now.
+fn agent_of(config: &Config, repo: &RepoConfig, wanted: Option<&str>) -> Result<String, String> {
+    let name = repo.github.as_deref().unwrap_or_default();
+    let is_it = |github: &str| github.eq_ignore_ascii_case(name);
+    let repos = config.repos.iter();
+    let repos = repos.filter(|other| other.github.as_deref().is_some_and(is_it));
+    let named: Vec<&str> = repos.clone().filter_map(|x| x.agent.as_deref()).collect();
+    let folders = repos.map(|other| (other.path.display().to_string(), &*other.agents));
+    let missing = config.missing_repos.iter().filter(|x| is_it(&x.github));
+    let missing = missing.map(|other| (other.folder.clone(), &*other.agents));
+    let folders: Vec<Folder<'_>> = folders.chain(missing).collect();
+
+    let github = clean(name);
+    let agent = match (wanted, &named[..]) {
+        (Some(agent), _) => agent,
+        (None, []) => only_agent(&github, &folders)?,
+        (None, [first, rest @ ..]) if rest.iter().all(|other| other == first) => first,
+        (None, _) => {
+            return Err(format!(
+                "Your settings name several agents for {github}. Name the same \"agent\" in all \
+                 folders of it."
+            ));
+        }
+    };
+    let Some((folder, _)) = folders.iter().find(|folder| !may_see(folder, agent)) else {
+        return Ok(agent.to_string());
+    };
+    let (agent, folder) = (clean(agent), clean(folder));
+    let place = if folders.len() == 1 {
+        github
+    } else {
+        format!("{folder}, which has {github} too")
+    };
+    Err(format!(
+        "Your settings don't allow {agent} in {place}. Add it to \"agents\" there."
+    ))
+}
+
+/// The one that every folder allows. If no agent is allowed everywhere, it is one that a
+/// folder allows, so that the user hears which other one doesn't.
+fn only_agent<'a>(github: &str, folders: &[Folder<'a>]) -> Result<&'a str, String> {
+    let all = folders.iter().flat_map(|(_, agents)| *agents);
+    let mut all: Vec<&str> = all.map(|entry| &*entry.name).collect();
+    all.sort_unstable();
+    all.dedup();
+    let is_everywhere = |agent: &&&str| folders.iter().all(|folder| may_see(folder, agent));
+    let allowed: Vec<&str> = all.iter().filter(is_everywhere).copied().collect();
+    match (&allowed[..], &all[..]) {
+        ([only], _) | ([], [only, ..]) => Ok(only),
+        ([], []) => Err(format!(
+            "Your settings allow no agent in {github}. Add one to \"agents\" there."
+        )),
+        ([first, ..], _) => Err(format!(
+            "Your settings allow several agents in {github}. Name one there, like \
+             agent = \"{first}\"."
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests;

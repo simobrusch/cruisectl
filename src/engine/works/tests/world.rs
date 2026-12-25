@@ -89,6 +89,10 @@ pub struct Plan {
     pub facts_take: Option<Duration>,
     /// The next look for a deed gets this answer.
     pub bad_look: Option<PortError>,
+    /// The ID of a check that the agent weakened, until somebody accepts it.
+    pub weakened: Option<String>,
+    /// The login that the works act for, if it isn't [`ME`].
+    pub me: Option<String>,
 }
 
 #[derive(Default)]

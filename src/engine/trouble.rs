@@ -45,6 +45,12 @@ pub enum Source {
     Posts,
     /// Which drafts became stories.
     Finished,
+    /// Logins of agents that an engine before left.
+    AgentLogins,
+    /// The settings of the works.
+    LoopSettings,
+    /// The saved data of the works.
+    Works,
     /// Texts that were still in the user's editor.
     Editor,
     /// The same for comments.

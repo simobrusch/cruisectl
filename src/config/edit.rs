@@ -53,10 +53,13 @@ fn is_same_besides_jira(new: &Config, old: &Config) -> bool {
         let leave = config.leave_terminal.clone();
         let (repos, keys) = (config.repos.clone(), config.keys.clone());
         let missing = config.missing_repos.clone();
+        let (ai, of_loop) = (config.ai.clone(), config.of_loop);
+        let github = config.github.clone();
         (
-            repos,
-            missing,
-            config.github.clone(),
+            (repos, missing),
+            github,
+            ai,
+            of_loop,
             config.mouse,
             leave,
             keys,
