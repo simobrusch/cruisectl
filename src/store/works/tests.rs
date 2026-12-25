@@ -112,6 +112,15 @@ fn beside() -> Beside {
             since: Some(at(5)),
         }),
         last_run: Some(run_notes()),
+        told: Some(told()),
+    }
+}
+
+fn told() -> ToldStory {
+    ToldStory {
+        title: "Pay by card".into(),
+        print: crate::domain::Fingerprint::of_details(&crate::domain::samples::details()),
+        changed: Some(at(6)),
     }
 }
 
@@ -353,7 +362,7 @@ const NO_NOTES: &str = "Could not read some notes about 1 work, such as what its
 fn a_damaged_part_beside_a_work_takes_no_other_with_it() {
     let saved = saved_works().remove(0);
     let default = Beside::default();
-    let cases: [(&str, &str, Beside); 6] = [
+    let cases: [(&str, &str, Beside); 7] = [
         (
             "me",
             NO_LOGIN,
@@ -399,6 +408,14 @@ fn a_damaged_part_beside_a_work_takes_no_other_with_it() {
             NO_NOTES,
             Beside {
                 last_run: default.last_run,
+                ..saved.beside.clone()
+            },
+        ),
+        (
+            "told",
+            NO_NOTES,
+            Beside {
+                told: default.told,
                 ..saved.beside.clone()
             },
         ),

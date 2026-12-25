@@ -94,6 +94,14 @@ pub struct Plan {
     pub weakened: Option<String>,
     /// The login that the works act for, if it isn't [`ME`].
     pub me: Option<String>,
+    /// The message of all commits, if it isn't the usual one.
+    pub message: Option<String>,
+    /// Our tests fail until the files have this.
+    pub tests_want: Option<String>,
+    /// The settings name no tests.
+    pub has_no_tests: bool,
+    /// The guide on the main branch.
+    pub guide: Guide,
 }
 
 #[derive(Default)]

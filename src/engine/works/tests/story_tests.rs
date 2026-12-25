@@ -1,0 +1,526 @@
+//! A story from its plan to its commit, with the words that real agents get.
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::ai::Program;
+
+/// The message of a commit for the story of the tests.
+fn plan() -> Plan {
+    Plan {
+        message: Some("PAY-1 Pay by card".into()),
+        ..Plan::default()
+    }
+}
+
+async fn office(plan: Plan, turns: impl IntoIterator<Item = Turn>) -> (Stage, WorkId) {
+    let stage = Stage::with_team(plan, settings(), Some(Team::new(turns)));
+    stage.start().await;
+    let id = stage.works.add(new_work(1)).await.expect("add");
+    (stage, id)
+}
+
+fn team(stage: &Stage) -> &Team {
+    stage.team.as_ref().expect("a team")
+}
+
+fn jobs(stage: &Stage) -> Vec<StepJob> {
+    team(stage).jobs()
+}
+
+/// What our tests said last, as it is saved.
+fn tests(stage: &Stage, id: WorkId) -> Value {
+    let store = stage.store.lock().expect("the store");
+    let notes = store.notes(NoteKind::Proof, id).expect("load").items;
+    assert_eq!(notes.len(), 1);
+    assert_eq!((notes[0].id.as_str(), notes[0].version), ("tests", 1));
+    notes[0].json.clone()
+}
+
+fn commits(stage: &Stage) -> usize {
+    stage.world.truth().folders["feat/pay-1"].commits.len()
+}
+
+fn assert_nothing_is_out(stage: &Stage) {
+    let truth = stage.world.truth();
+    assert_eq!(truth.deeds, Vec::<String>::new());
+    assert_eq!(truth.prs, []);
+}
+
+fn gave_up(words: &str) -> Hold {
+    Hold::Needs(Need::GaveUp(words.into()))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_story_goes_from_its_plan_to_a_commit_on_github() {
+    let (stage, id) = office(plan(), [Turn::plans(), Turn::builds("+form")]).await;
+
+    let hold = stage.until_held(id).await;
+
+    // Opening the pull request comes with a later version.
+    let Hold::Needs(Need::StepFailed { step, why }) = hold else {
+        panic!("{hold:?}");
+    };
+    assert_eq!(step, Step::Open);
+    assert_eq!(why, "This version of cruisectl can't do that yet");
+    assert_eq!(stage.world.truth().deeds, ["push start+form"]);
+    let jobs = jobs(&stage);
+    assert_eq!(jobs.len(), 2);
+    let (plan, build) = (&jobs[0], &jobs[1]);
+    assert_eq!((plan.rights, build.rights), (Rights::Read, Rights::Write));
+    assert_eq!(plan.conversation.id, build.conversation.id);
+    assert!(!plan.conversation.is_started && build.conversation.is_started);
+    for job in &jobs {
+        assert_eq!(job.data["story"]["title"], "Pay by card");
+        assert_eq!(job.data["story"]["criteria"], json!(["Visa works"]));
+        assert_eq!(job.data["test_command"], "just test");
+        assert_eq!(job.limits.turns, 50);
+        assert_eq!(job.limits.time, Duration::from_secs(60 * 60));
+        assert_eq!(job.limits.quiet, Duration::from_secs(10 * 60));
+        assert_eq!(job.limits.dollars, Some(20.0));
+        assert_eq!(job.choice.program, Program::Claude);
+    }
+    assert_eq!(plan.data.get("plan"), None);
+    let expected = "Steps\n1. Add a form\n2. Send it\n\nTests\n- The form pays\n\n\
+        Risks\n- The service can be slow";
+    assert_eq!(build.data["plan"], expected);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_rules_are_in_the_words_of_each_step() {
+    let (stage, id) = office(plan(), [Turn::plans(), Turn::builds("+form")]).await;
+    stage.until_held(id).await;
+
+    let jobs = jobs(&stage);
+
+    let (plan, build) = (&jobs[0].instructions, &jobs[1].instructions);
+    for (job, rules) in [
+        (plan, &["only read", "`cannot`", "`steps`", "`guide`"][..]),
+        (
+            build,
+            &[
+                "Never change, skip or delete a test to make it pass",
+                "Never weaken a check",
+                "Don't commit",
+                "`cannot`",
+                "`plan`",
+                "`guide`",
+            ],
+        ),
+    ] {
+        for rule in rules {
+            assert!(job.contains(rule), "{rule} is missing in:\n{job}");
+        }
+        // Text of others is only in the data.
+        assert!(!job.contains("Pay by card"), "{job}");
+    }
+    for job in &jobs {
+        let shape = job.shape.as_ref().expect("a shape");
+        assert!(shape["properties"].get("cannot").is_some());
+        assert_eq!(shape["additionalProperties"], false);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn cannot_is_a_question_not_a_pr() {
+    let cannot =
+        |why: &str| Turn::answers(json!({ "steps": [], "tests": [], "risks": [], "cannot": why }));
+    let (stage, id) = office(plan(), [cannot("Which \u{202e}cards?\u{1b}")]).await;
+    assert_eq!(stage.until_held(id).await, gave_up("Which cards?"));
+    assert_nothing_is_out(&stage);
+
+    let half = Turn {
+        adds: "+half",
+        ..Turn::answers(json!({ "cannot": "The service has no such call." }))
+    };
+    let (stage, id) = office(plan(), [Turn::plans(), half]).await;
+    let hold = stage.until_held(id).await;
+    assert_eq!(hold, gave_up("The service has no such call."));
+    assert_nothing_is_out(&stage);
+    assert_eq!(commits(&stage), 1);
+}
+
+/// The answer of the user reaches the agent, in the same conversation.
+#[tokio::test(start_paused = true)]
+async fn the_agent_hears_what_the_user_answers() {
+    let asks = Turn::answers(json!({ "steps": [], "tests": [], "risks": [], "cannot": "Which?" }));
+    let turns = [asks, Turn::plans(), Turn::builds("+form")];
+    let (stage, id) = office(plan(), turns).await;
+    stage.until_held(id).await;
+
+    stage.wish(id, Wish::SendBack("Only Visa".into())).await;
+    stage
+        .until(id, "pushed", |state| state.saved.work.pushed.is_some())
+        .await;
+
+    let jobs = jobs(&stage);
+    assert_eq!(jobs[0].data.get("orders"), None);
+    for job in &jobs[1..] {
+        assert_eq!(job.data["orders"], json!(["Only Visa"]));
+        assert!(job.instructions.contains("`orders`"));
+        assert_eq!(job.conversation.id, jobs[0].conversation.id);
+    }
+    assert_eq!(stage.work(id).open, []);
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_change_is_never_done() {
+    let (stage, id) = office(plan(), [Turn::plans(), Turn::builds("")]).await;
+
+    let hold = stage.until_held(id).await;
+
+    assert_eq!(hold, Hold::Needs(Need::NoChange));
+    assert_nothing_is_out(&stage);
+    assert_eq!(commits(&stage), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn red_tests_are_never_committed() {
+    let plan = Plan {
+        tests_want: Some("+repair".into()),
+        ..plan()
+    };
+    let turns = [
+        Turn::plans(),
+        Turn::builds("+a"),
+        Turn::builds("+b"),
+        Turn::builds("+c"),
+    ];
+    let (stage, id) = office(plan, turns).await;
+
+    let hold = stage.until_held(id).await;
+
+    assert_eq!(hold, Hold::Needs(Need::TestsRed));
+    assert_nothing_is_out(&stage);
+    assert_eq!(commits(&stage), 1);
+    let jobs = jobs(&stage);
+    assert_eq!(jobs[1].data.get("failed_tests"), None);
+    for job in &jobs[2..] {
+        assert_eq!(job.conversation.id, jobs[0].conversation.id);
+        assert!(job.conversation.is_started);
+        assert_eq!(
+            job.data["failed_tests"],
+            json!({
+                "command": "just test",
+                "how": "It ended with the code 101",
+                "output": "the form is missing",
+                "blocked": ["It wanted to reach example.com"],
+            })
+        );
+        assert!(job.instructions.contains("`failed_tests`"));
+    }
+    let saved = tests(&stage, id);
+    assert_eq!(saved["tree"], "start+a+b+c");
+    assert_eq!(saved["passed"], false);
+}
+
+#[tokio::test(start_paused = true)]
+async fn repaired_tests_are_committed_with_what_they_said() {
+    let plan = Plan {
+        tests_want: Some("+repair".into()),
+        ..plan()
+    };
+    let turns = [
+        Turn::plans(),
+        Turn::builds("+form"),
+        Turn::builds("+repair"),
+    ];
+    let (stage, id) = office(plan, turns).await;
+
+    stage
+        .until(id, "pushed", |state| state.saved.work.pushed.is_some())
+        .await;
+
+    let saved = tests(&stage, id);
+    assert_eq!(saved["tree"], "start+form+repair");
+    assert_eq!(saved["command"], "just test");
+    assert_eq!(saved["passed"], true);
+    assert_eq!(saved["code"], 0);
+    assert_eq!(saved["names"], json!(["pays", "refunds"]));
+    assert_eq!(saved["output"], "2 passed");
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_a_test_command_it_says_so() {
+    let plan = Plan {
+        has_no_tests: true,
+        ..plan()
+    };
+    let (stage, id) = office(plan, [Turn::plans(), Turn::builds("+form")]).await;
+    team(&stage)
+        .means
+        .lock()
+        .expect("means")
+        .as_mut()
+        .expect("means")
+        .test = None;
+
+    stage
+        .until(id, "pushed", |state| state.saved.work.pushed.is_some())
+        .await;
+
+    let saved = tests(&stage, id);
+    assert_eq!(saved["command"], Value::Null);
+    assert_eq!(saved["passed"], Value::Null, "nobody has tested anything");
+    for job in jobs(&stage) {
+        assert_eq!(job.data["test_command"], Value::Null);
+        assert!(job.instructions.contains("no command for tests"));
+    }
+}
+
+/// Only the first run of the agent has cost something so far.
+#[tokio::test(start_paused = true)]
+async fn an_agent_gets_only_the_money_that_is_left() {
+    let costs = Turn {
+        micro_dollars: Some(12_500_000),
+        ..Turn::plans()
+    };
+    let (stage, id) = office(plan(), [costs, Turn::builds("+form")]).await;
+    stage.until_held(id).await;
+
+    let dollars: Vec<_> = jobs(&stage).iter().map(|job| job.limits.dollars).collect();
+    assert_eq!(dollars, [Some(20.0), Some(7.5)]);
+}
+
+/// Anybody can write into a story, and GitHub would start no checks then.
+#[tokio::test(start_paused = true)]
+async fn a_title_can_not_keep_the_checks_from_running() {
+    let plan = Plan {
+        message: Some("PAY-1 Pay (Skip CI) by card".into()),
+        ..plan()
+    };
+    let (stage, id) = office(plan, [Turn::plans(), Turn::builds("+form")]).await;
+    team(&stage).change_story(|story| story.title = "Pay [Skip CI]\n by card".into());
+
+    stage
+        .until(id, "pushed", |state| state.saved.work.pushed.is_some())
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn agents_get_the_guide_and_hear_what_is_missing_of_it() {
+    let guide = Guide {
+        files: vec![
+            ("AGENTS.md".into(), "Use tabs.".into()),
+            ("CLAUDE.md".into(), "ä".repeat(100_000)),
+        ],
+        left_out: vec!["OTHER.md, since it is no text".into()],
+    };
+    let plan = Plan { guide, ..plan() };
+    let (stage, id) = office(plan, [Turn::plans(), Turn::builds("+form")]).await;
+    stage.until_held(id).await;
+
+    let jobs = jobs(&stage);
+    assert_eq!(jobs.len(), 2);
+    for job in jobs {
+        let guide = &job.data["guide"];
+        assert_eq!(
+            guide[0],
+            json!({ "file": "AGENTS.md", "text": "Use tabs." })
+        );
+        let long = guide[1]["text"].as_str().expect("a text");
+        assert_eq!(long.len(), 64 * 1024);
+        let left_out = [
+            "OTHER.md, since it is no text",
+            "the end of CLAUDE.md, which is too long",
+        ];
+        assert_eq!(job.data["left_out"], json!(left_out));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_story_changed_meanwhile_is_told() {
+    let plan = Plan {
+        tests_want: Some("+repair".into()),
+        ..plan()
+    };
+    let turns = [
+        Turn::plans(),
+        Turn::builds("+form"),
+        Turn::builds("+repair"),
+    ];
+    let (stage, id) = office(plan, turns).await;
+    stage.until_step(id, Step::Build).await;
+    assert_eq!(stage.saved(id).beside.told.expect("told").changed, None);
+
+    team(&stage).change_story(|story| story.criteria.push("Amex works".into()));
+    stage
+        .until(id, "pushed", |state| state.saved.work.pushed.is_some())
+        .await;
+
+    let has_changed = |job: &StepJob| job.instructions.contains("has changed since");
+    let jobs = jobs(&stage);
+    assert_eq!(
+        jobs.iter().map(has_changed).collect::<Vec<_>>(),
+        [false, false, true]
+    );
+    let criteria = &jobs[2].data["story"]["criteria"];
+    assert_eq!(*criteria, json!(["Visa works", "Amex works"]));
+    // For the user.
+    assert!(stage.saved(id).beside.told.expect("told").changed.is_some());
+}
+
+/// An agent that never read the story can't have missed a change.
+#[tokio::test(start_paused = true)]
+async fn an_agent_that_failed_has_read_no_story() {
+    let failed = StepEnd::Failed {
+        why: "it could not start".into(),
+        again: true,
+    };
+    let (stage, id) = office(plan(), [Turn::ends(failed)]).await;
+    stage.until_step(id, Step::Plan).await;
+    let is_second = |state: &WorkState| state.saved.work.counts.failed == 1;
+    stage.until(id, "failed once", is_second).await;
+
+    assert_eq!(stage.saved(id).beside.told, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_without_its_form_is_another_try() {
+    let odd = [
+        Turn::ends(StepEnd::Done(Yield::Nothing)),
+        Turn::answers(json!({ "steps": [], "tests": [], "risks": [], "cannot": null })),
+        Turn::plans(),
+    ];
+    let turns = odd.into_iter().chain([Turn::builds("+form")]);
+    let (stage, id) = office(plan(), turns).await;
+
+    stage
+        .until(id, "pushed", |state| state.saved.work.pushed.is_some())
+        .await;
+
+    assert_eq!(jobs(&stage).len(), 4);
+}
+
+/// Everything the agent has to know is told again.
+#[tokio::test(start_paused = true)]
+async fn a_new_conversation_gets_the_plan_too() {
+    let lost = Turn {
+        is_lost: true,
+        ..Turn::ends(StepEnd::Failed {
+            why: "it knows no such conversation".into(),
+            again: false,
+        })
+    };
+    let turns = [Turn::plans(), lost, Turn::builds("+form")];
+    let (stage, id) = office(plan(), turns).await;
+    stage
+        .until(id, "pushed", |state| state.saved.work.pushed.is_some())
+        .await;
+
+    let jobs = jobs(&stage);
+    assert!(jobs[1].conversation.is_started && !jobs[2].conversation.is_started);
+    assert_eq!(jobs[1].data, jobs[2].data);
+    assert!(
+        jobs[2].data["plan"]
+            .as_str()
+            .is_some_and(|plan| plan.contains("Add a form"))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_the_story_or_the_settings_no_agent_begins() {
+    let failure = Failure {
+        why: "Your settings don't allow claude in shop/pay".into(),
+        again: false,
+    };
+    for is_story in [true, false] {
+        let (stage, id) = office(plan(), []).await;
+        if is_story {
+            *team(&stage).story.lock().expect("a story") = Err(failure.clone());
+        } else {
+            *team(&stage).means.lock().expect("means") = Err(failure.clone());
+        }
+
+        let hold = stage.until_held(id).await;
+
+        let why = failure.why.clone();
+        assert_eq!(
+            hold,
+            Hold::Needs(Need::StepFailed {
+                step: Step::Plan,
+                why
+            })
+        );
+        assert_eq!(jobs(&stage).len(), 0);
+        assert_eq!(stage.world.truth().places, 0);
+    }
+}
+
+/// Jira can be away for minutes, and the user can want the folder.
+#[tokio::test(start_paused = true)]
+async fn a_work_that_waits_for_its_story_can_be_stopped() {
+    let (stage, id) = office(plan(), []).await;
+    team(&stage).is_silent.store(true, Ordering::Relaxed);
+    stage.until_step(id, Step::Plan).await;
+    sleep(Duration::from_secs(5)).await;
+
+    stage.wish(id, Wish::Pause).await;
+    stage.until(id, "quiet", |state| !state.is_busy).await;
+
+    assert_eq!(stage.work(id).counts.failed, 0);
+}
+
+/// Only an agent that knows more than the point itself can help there.
+#[tokio::test(start_paused = true)]
+async fn points_of_github_need_a_later_version() {
+    let words = words(&office(plan(), []).await.0);
+    let (saved, mut record) = failed_check();
+    for step in [Step::Fix, Step::Build] {
+        record.step = step;
+        let told = words.job(&saved, &record).await.map(drop);
+        let why = "This version of cruisectl can't do that yet".into();
+        assert_eq!(told, Err(Failure { why, again: false }));
+    }
+    record.step = Step::Fix;
+    record.before.told = vec![Open::Undo {
+        id: OrderId(1),
+        check: WeakId("w1".into()),
+    }];
+    let told = words.job(&saved, &record).await.expect("a job").job;
+    assert!(told.instructions.contains("Put every check back"));
+    assert_eq!(told.data["base"], "abc");
+}
+
+fn words(stage: &Stage) -> Words {
+    let team = stage.team.clone().expect("a team");
+    Words {
+        sources: team,
+        folders: stage.world.clone(),
+        book: stage.book.clone(),
+        clock: stage.world.clone(),
+    }
+}
+
+fn failed_check() -> (SavedWork, StepRecord) {
+    let check = Open::Check {
+        name: "build".into(),
+        run: Some(1),
+        job: Some(1),
+    };
+    let new = new_work(1);
+    let id = WorkId(Uuid::from_u128(1));
+    let mut work = Work::new(id, new.story, new.repo, new.branch, fixtures::at(1));
+    work.base = Some(Sha("abc".into()));
+    let record = StepRecord {
+        id: Uuid::from_u128(2),
+        step: Step::Fix,
+        attempt: 1,
+        before: Before {
+            conversation: Some(Conversation {
+                id: Uuid::from_u128(3),
+                is_started: true,
+            }),
+            told: vec![check],
+            ..Before::default()
+        },
+        began: fixtures::at(1),
+        is_left: false,
+        is_stopped: false,
+        is_counted: false,
+        is_gone: false,
+        why: None,
+    };
+    let beside = new.beside;
+    (SavedWork { work, beside }, record)
+}

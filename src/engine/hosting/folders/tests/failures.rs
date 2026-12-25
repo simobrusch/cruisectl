@@ -104,11 +104,29 @@ fn a_push_that_brings_commits_back_says_how_to_do_it() {
 /// An agent can repair a loop without an end, but not a full disk.
 #[test]
 fn only_a_full_disk_is_no_failure_of_the_tests() {
-    assert_eq!(result_of(TestStop::Ended, Some(0)), Ok(Cut::Done(true)));
-    assert_eq!(result_of(TestStop::Ended, Some(1)), Ok(Cut::Done(false)));
-    assert_eq!(result_of(TestStop::Ended, None), Ok(Cut::Done(false)));
-    assert_eq!(result_of(TestStop::TimeUp, None), Ok(Cut::Done(false)));
-    assert_eq!(result_of(TestStop::Stopped, None), Ok(Cut::Stopped));
-    let failure = result_of(TestStop::DiskFull, None).expect_err("no result");
+    let has_passed = |how, code| {
+        let end = TestEnd {
+            how,
+            code,
+            output: "2 passed".into(),
+            passed: vec!["pays".into()],
+            is_memory_open: false,
+            blocked: Vec::new(),
+        };
+        let cut = result_of(Tree("abc".into()), "just test", end)?;
+        Ok::<_, Failure>(match cut {
+            Cut::Stopped => None,
+            Cut::Done(tested) => {
+                assert_eq!(tested.tree, Tree("abc".into()));
+                Some(tested.is_fine())
+            }
+        })
+    };
+    assert_eq!(has_passed(TestStop::Ended, Some(0)), Ok(Some(true)));
+    assert_eq!(has_passed(TestStop::Ended, Some(1)), Ok(Some(false)));
+    assert_eq!(has_passed(TestStop::Ended, None), Ok(Some(false)));
+    assert_eq!(has_passed(TestStop::TimeUp, None), Ok(Some(false)));
+    assert_eq!(has_passed(TestStop::Stopped, None), Ok(None));
+    let failure = has_passed(TestStop::DiskFull, None).expect_err("no result");
     assert!(failure.again, "{failure:?}");
 }

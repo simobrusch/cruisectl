@@ -235,6 +235,13 @@ impl Work {
         }
     }
 
+    /// What all steps together may still cost.
+    pub fn micro_dollars_left(&self, rules: &LoopRules) -> u64 {
+        let times = u64::from(self.counts.more).saturating_add(1);
+        let limit = rules.micro_dollars.saturating_mul(times);
+        limit.saturating_sub(self.spent.micro_dollars.unwrap_or(0))
+    }
+
     /// An ID that this work has never had. The time keeps it apart even if the
     /// count was lost, the count if the clock was set back.
     pub(super) fn next_id(&self, now: Timestamp) -> Uuid {

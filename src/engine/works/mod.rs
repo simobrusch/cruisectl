@@ -6,16 +6,21 @@
 //! of it before it does anything again.
 
 mod book;
+mod build;
 mod carry_out;
+mod commit;
 mod deeds;
 mod drive;
 mod entries;
 mod look_up;
 mod outside;
+mod plan;
 mod shelf;
+mod test_run;
 #[cfg(test)]
 pub(super) mod tests;
 mod wake;
+mod words;
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -27,11 +32,12 @@ use uuid::Uuid;
 pub use self::book::StoreBook;
 use self::drive::{Driver, MISTAKE, Mail, NOTHING_CHANGED, trouble};
 pub use self::outside::{
-    Book, Clock, Cut, Failure, Folders, Newest, Outside, Page, Reading, RealClock, Script,
-    Settings, Start,
+    Assignment, Book, Clock, Cut, Failure, Folders, Guide, Newest, Outside, Page, Reading,
+    RealClock, Script, Settings, Start, TestRun, Tested,
 };
 use self::shelf::Hub;
 pub use self::shelf::WorkState;
+pub use self::words::{Means, Sources, Words};
 use crate::clean::clean;
 use crate::domain::work::{Event, Hold, WeakId, Wish, Work, WorkId};
 use crate::domain::{JiraAccount, StoryKey};

@@ -22,6 +22,11 @@ impl Site {
         self.world.path("works").join("agent-temp")
     }
 
+    /// How many folders steps and tests have for their own files.
+    pub fn temps(&self) -> usize {
+        names_in(&self.agent_temp()).len()
+    }
+
     /// The engine after this one.
     fn next(&self) -> GitFolders {
         folders(&self.world, &self.settings)

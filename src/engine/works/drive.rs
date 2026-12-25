@@ -24,7 +24,7 @@ use crate::domain::work::{
     Event, FACTS_EVERY, Hold, Next, Order, Phase, RunNotes, Step, StepRecord, Work, WorkId,
     after_restart, next,
 };
-use crate::store::{Beside, Note, NoteKind, SavedWork, SentDeed, StoreError};
+use crate::store::{Beside, Note, NoteKind, SavedWork, SentDeed, StoreError, ToldStory};
 
 /// How long a deed waits for the time of GitHub. Without it, one whose answer
 /// gets lost can be harder to find.
@@ -50,6 +50,8 @@ pub(super) struct Outcome {
     /// What the conversation has cost by now.
     pub price: Option<(Uuid, PriceBefore)>,
     pub run: Option<RunNotes>,
+    /// The story that the agent was told.
+    pub story: Option<ToldStory>,
     pub notes: Vec<(NoteKind, Note)>,
 }
 
@@ -59,6 +61,7 @@ impl From<Event> for Outcome {
             event,
             price: None,
             run: None,
+            story: None,
             notes: Vec::new(),
         }
     }

@@ -141,7 +141,7 @@ impl Hub {
     }
 
     /// The works that count for the number of agents and pull requests.
-    pub fn works_in_use(&self) -> Vec<Work> {
+    pub fn works_in_use(&self) -> Vec<SavedWork> {
         let shelf = lock(&self.shelf);
         // After a mistake of ours nobody drives a work any more, and its agent has
         // ended. But colleagues still see its pull request.
@@ -149,9 +149,7 @@ impl Hub {
             !entry.mail.is_closed() || entry.state.saved.work.phase == Phase::WithTeam
         };
         let entries = shelf.entries.iter().filter(is_in_use);
-        entries
-            .map(|entry| entry.state.saved.work.clone())
-            .collect()
+        entries.map(|entry| entry.state.saved.clone()).collect()
     }
 
     pub fn set_queue(&self, queue: Vec<WorkId>) {

@@ -46,6 +46,20 @@ fn the_fingerprint_never_changes_by_itself() {
     assert_eq!(print(&details()), expected);
 }
 
+/// A new comment changes nothing that an agent was told.
+#[test]
+fn the_same_text_with_another_comment_is_still_the_same_text() {
+    let before = Fingerprint::of_details(&details());
+    let mut story = details();
+    story.comments.push(comment("Any news?"));
+    let commented = Fingerprint::of_details(&story);
+    assert!(commented != before && commented.has_same_text(&before));
+
+    let title = "Pay by invoice".into();
+    let renamed = Fingerprint::of_details(&StoryDetails { title, ..story });
+    assert!(!renamed.has_same_text(&before));
+}
+
 #[test]
 fn a_changed_story_loses_its_answer() {
     let old = print(&details());

@@ -119,10 +119,17 @@ A repo can have more settings:
 path = "~/work/web"
 agents = ["claude"] # who may see the code; with several folders of a repo, all have to allow it
 ask_before_push = true # look at the commits before anything is pushed
+test = "npm ci && npm test" # what has to pass before anything is committed
 copilot_review = "lite" # or "balanced"; each review costs money, so it is off unless you set it
 pr_title = "{type}: {title} ({key})" # without it, titles look like the ones that the repo has
 review_column = "In Review" # where stories wait for the team
 ```
+
+An agent first reads the code and writes a plan, then it builds the story. If it can't go on without you, it asks. It gets the story, the files `CLAUDE.md` and `AGENTS.md` from the main branch of the repo and what you have written to it. It gets no comments and no attachments. Before each of these steps, cruisectl reads the story again and looks whether your settings still allow the agent.
+
+After that, cruisectl runs your `test` command in a copy of the files. The copy has only what a commit would have, so files that Git ignores aren't there, such as installed packages or the output of a build. Let the command install what it needs, and allow the servers for that as the next section says. Submodules are empty. If the tests fail, the agent gets their output and tries to repair the code. After the third time in a row, cruisectl asks you. Nothing is committed before the tests pass. Without a `test` command, nobody tests the files, and the story goes on without it.
+
+Only Claude Code can work by itself so far. If you name a model, as in `"claude: opus"`, all folders of the repo have to allow the same one.
 
 Changes count within a minute. If the settings have a mistake or the file is gone, the last good ones stay, and after a start no work goes on before you have fixed it.
 
