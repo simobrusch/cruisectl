@@ -909,3 +909,23 @@ async fn settings_on_a_slow_disk_still_lead_to_a_login() {
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert!(repos(&account).await.is_ok());
 }
+
+/// An approval can't be undone, so what the settings said a moment ago doesn't count.
+#[tokio::test]
+async fn a_late_answer_never_makes_an_environment_quick() {
+    let world = World::new();
+    let account = world.account();
+    repos(&account).await.expect("a connection");
+    let without = fs::read_to_string(world.settings()).expect("settings");
+    world.add("quick_environments = [\"staging\"]");
+    let with = fs::read_to_string(world.settings()).expect("settings");
+    let longer_than_anybody_waits = Duration::from_millis(2_500);
+
+    slow_down(&world.settings(), longer_than_anybody_waits, &with);
+    assert_eq!(account.quick_environments("shop/pay"), [""; 0], "too late");
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+
+    slow_down(&world.settings(), longer_than_anybody_waits, &without);
+    let quick = account.quick_environments("shop/pay");
+    assert_eq!(quick, [""; 0], "taken out meanwhile");
+}
