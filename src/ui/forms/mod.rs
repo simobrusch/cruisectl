@@ -127,6 +127,8 @@ pub struct Place {
     pub pr: Option<PrId>,
     /// The run under the cursor, by its ID.
     pub run: Option<u64>,
+    /// The remark under the cursor.
+    pub said: Option<Box<text::Said>>,
 }
 
 /// What a command is about. Each part belongs to one file.
@@ -135,7 +137,8 @@ pub enum Wanted {
     Link(PrId),
     /// A new pull request, for this story if there is one.
     Open(Option<StoryKey>),
-    Text(PrId, text::Wish),
+    /// Also what it is about, if the cursor is on a remark.
+    Text(PrId, text::Wish, Option<Box<text::Said>>),
     Review(PrId, review::Wish),
     Merge(PrId),
     Start(start::Wish),
@@ -163,7 +166,7 @@ pub fn wanted(cmd: Cmd, place: &Place, s: &Snapshot) -> Option<Wanted> {
         return Some(wanted);
     }
     let review = |wish| Some(Wanted::Review(pr.clone(), wish));
-    let text = |wish| Some(Wanted::Text(pr.clone(), wish));
+    let text = |wish| Some(Wanted::Text(pr.clone(), wish, place.said.clone()));
     match (cmd, place.tab) {
         (Cmd::Link, _) => Some(Wanted::Link(pr)),
         (Cmd::Merge, _) => Some(Wanted::Merge(pr)),
@@ -248,7 +251,7 @@ pub fn open(wanted: &Wanted, s: &Snapshot) -> Result<Opened, String> {
     match wanted {
         Wanted::Link(pr) => link::open(pr, s),
         Wanted::Open(story) => open::open(story.as_ref(), s),
-        Wanted::Text(pr, wish) => text::open(pr, *wish, s),
+        Wanted::Text(pr, wish, said) => text::open(pr, *wish, said.as_deref()),
         Wanted::Review(pr, wish) => review::open(pr, *wish, s),
         Wanted::Merge(pr) => merge::open(pr, s),
         Wanted::Start(wish) => start::open(wish, s),

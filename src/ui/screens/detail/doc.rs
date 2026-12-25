@@ -269,6 +269,14 @@ impl Doc {
         }
     }
 
+    /// Whoever looks for a part with this name finds the last row, because the part isn't
+    /// shown.
+    pub fn stands_for(&mut self, part: String) {
+        if let Some(last) = self.rows.len().checked_sub(1) {
+            self.starts.entry(part).or_insert(last);
+        }
+    }
+
     /// Makes parts of the last row links.
     pub fn link(&mut self, links: Links) {
         if let Some(row) = self.rows.last_mut() {

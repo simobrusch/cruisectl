@@ -23,7 +23,8 @@ expression: ui.text()
  State         ✗ Not clean
                ✗ The check "unit tests" didn't pass. Open it to see why.
                ✗ The check "integration" was cancelled. Start it again.
+               ✗ A comment of an AI is open. Fix it, or reject it with a reason. (2 times)
  Merge         ! Blocked: still a draft, "unit tests" failed, an approval is missing
  Checks        ✗ 1 failed, 1 cancelled, 2 passed
  Reviews       Nobody was asked yet
- Comments      None
+ Comments      2 open

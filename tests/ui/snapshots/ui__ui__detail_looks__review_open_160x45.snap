@@ -4,7 +4,7 @@ expression: ui.text()
 ---
   DEMO    Sprint 42   4 days left                                                                                            6 need you   2 working   1 waiting
  My work  Board                                                                                                                                  synced 20s ago
- Esc Back   e Edit   c Comment   o Browser   / Search   Tab Next tab   T Log time   : Type a command   ? All keys
+ Esc Back   c Comment   e Edit   o Browser   / Search   Tab Next tab   T Log time   : Type a command   ? All keys
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  PAY-139  Rename export columns                                                                                                                       In Review
  1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks
@@ -15,10 +15,22 @@ expression: ui.text()
  ● Jonas   waiting   50m
 
  Open  2
- src/export.rs:52   Jonas   8m
+ ▾ src/export.rs:52
+   51   51       let header = [
+   52      -         "customer",
+        52 +         "customer_ref",
+   Jonas   8m
    Finance imports the old name. Can we keep both until March?
+   Suggested change
+   52      -         "customer_ref",
+        52 +         "customer",
+        53 +         "customer_ref",
 
- tests/export.rs:12   Lena   5m
+ ▾ tests/export.rs:12   outdated
+   12   12       let header = export_header();
+   Lena   5m
    A shorter test name would be easier to read.
 
- No resolved comments.
+ Answered  2
+ ▸ General   Lena   40m   Does the API use the new name already?
+ ▸ General   Alex (you)   30m   Yes, since the last release.

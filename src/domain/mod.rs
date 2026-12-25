@@ -60,8 +60,8 @@ pub use attention::{
 };
 pub use checks::{Check, CheckState, Need, Required, Sha, newest};
 pub use clean::{
-    AiRemark, Answered, Cleanliness, Evidence, Flaw, Gap, NextStep, RemarkId, RemarkKind,
-    cleanliness, settles,
+    AiRemark, Answered, Cleanliness, Evidence, Flaw, Gap, NextStep, OwnAnswer, RemarkId,
+    RemarkKind, ResolvedThread, cleanliness, settles,
 };
 pub use criteria::{CriteriaReading, criteria, has_definition_of_done, pieces, read_criteria};
 pub use deed::{
@@ -85,7 +85,7 @@ pub use post::{
     Audience, AudienceKind, Closed, PostAnswer, PostForm, PostInput, PostKind, PostNotice,
     PostPage, PostRequest, PostStage, TypedPost, UnsentPost, WorkDay, readers,
 };
-pub use pr::{AiReview, Link, Pr, PrId, PrState, RemarkHead, Review, Verdict};
+pub use pr::{AiReview, Link, Pr, PrId, PrState, RemarkHead, Review, ThreadHead, Verdict};
 pub use quote::{BAR, in_line, named, quoted};
 pub use ready::{Fingerprint, LeftOut, ReadyAnswer, ReadyBy, ReadyRecord};
 pub use repo::{Repo, RepoRight};
@@ -109,7 +109,8 @@ pub use story::{Comment, IssueId, Person, Readiness, Status, StatusId, Story, St
 pub use subject::{
     ChangeBody, ChangeKind, Changes, Content, Deployment, Deployments, FailedJob, FailedStep,
     Failure, FileChange, Inputs, Log, MergeMethod, MergePlan, MergeWay, NewPr, NoJobs, NoLog,
-    Remark, Subject, Talk, Thread, ThreadId, ThreadKind, ThreadRights, Workflow, Workflows,
+    Remark, SeenRemark, Subject, Talk, Thread, ThreadId, ThreadKind, ThreadRights, Workflow,
+    Workflows,
 };
 pub use unsaved::{
     DraftDoubt, FoundText, KnownDraft, KnownText, Notice, StoryAnswer, StoryInput, StoryPage,

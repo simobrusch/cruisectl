@@ -17,6 +17,8 @@ use crate::ui::forms::Form;
 use crate::ui::screens::detail::Detail;
 
 const BACK: &str = "Your last text is back. It may not be on GitHub.";
+/// GitHub never gets this one.
+const REASON_BACK: &str = "Your last text is back.";
 const NOT_DONE: &str = "This wasn't done, so you can go on with it here. The log says why.";
 const UNCLEAR: &str = "Nobody knows whether this worked. Look at it on GitHub before you send it \
     again.";
@@ -75,7 +77,9 @@ impl App {
         let form = OpenForm::new(form, me);
         match kept {
             Some((id, deed)) => {
-                self.messages.inform(BACK);
+                let is_reason = is_reason(&deed);
+                self.messages
+                    .inform(if is_reason { REASON_BACK } else { BACK });
                 OpenForm {
                     text: id.into(),
                     named: Some(deed),
@@ -239,8 +243,15 @@ impl App {
         };
         // What a cut one lacks can still be there.
         if !snapshot.is_cut && !mem::replace(&mut self.told_texts, true) {
+            let has_reason = snapshot.texts.iter().any(|text| is_reason(&text.deed));
             match snapshot.texts.len() {
                 0 => {}
+                1 if has_reason => self
+                    .messages
+                    .inform("One of your texts is kept. Go on where you wrote it."),
+                many if has_reason => self.messages.inform(&format!(
+                    "{many} of your texts are kept. Go on where you wrote them."
+                )),
                 1 => self.messages.inform(
                     "One of your texts may not be on GitHub. Go on where you wrote it, or see \
                      the log.",
@@ -328,4 +339,9 @@ impl App {
             self.come_back(form);
         }
     }
+}
+
+/// Why the user rejects a remark, which never goes to GitHub.
+fn is_reason(deed: &Deed) -> bool {
+    matches!(deed, Deed::Answer { .. })
 }

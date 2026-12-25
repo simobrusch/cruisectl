@@ -3,8 +3,12 @@
 use std::slice;
 
 use super::*;
-use crate::domain::{Answered, RemarkKind, Talk, ThreadKind};
-use crate::github::one::TALK;
+use crate::domain::{
+    Answered, Content, PrId, RemarkKind, RowKind, Subject, Talk, Thread, ThreadHead, ThreadId,
+    ThreadKind, ThreadRights,
+};
+use crate::github::fake::Reply;
+use jiff::Timestamp;
 
 const EARLY: &str = "2026-12-23T08:00:00Z";
 const LATE: &str = "2026-12-23T09:00:00Z";
@@ -43,8 +47,13 @@ fn thread(is_resolved: bool, comments: &[Value]) -> Value {
         "path": "src/webhook.rs",
         "line": 42,
         "originalLine": 40,
+        "originalStartLine": null,
+        "diffSide": "RIGHT",
+        "startDiffSide": null,
+        "subjectType": "LINE",
         "viewerCanReply": true,
-        "viewerCanResolve": true,
+        "viewerCanResolve": !is_resolved,
+        "viewerCanUnresolve": is_resolved,
         "comments": {"totalCount": comments.len(), "nodes": comments},
     })
 }
@@ -127,7 +136,7 @@ async fn a_draft_is_no_answer() {
 
     assert_eq!(open(&pr), [("1", true)]);
     assert_eq!(pr.reviewers, []);
-    assert!(world.talk().has_pending_review);
+    assert!(world.talk().await.has_pending_review);
 }
 
 /// Whoever approves has seen what became of their words.
@@ -297,31 +306,111 @@ async fn when_a_review_was_asked_for_is_known() {
     assert_eq!(pr.reviewers[0].asked, Some(LATE.parse().expect("a time")));
 }
 
-/// Reading them again would only take time.
+/// The lists have no texts, so these are read once somebody opens them.
 #[tokio::test(start_paused = true)]
-async fn the_texts_are_kept_for_whoever_opens_them() {
+async fn all_three_kinds_are_shown() {
     let odd = "Look \u{1b}[31mhere\u{202e}\n\n```suggestion\nlet x = 1;\n```";
     let mut said = comment("1", &robot(), EARLY);
     said["body"] = json!(odd);
     said["diffHunk"] = json!("@@ -40,2 +40,2 @@ fn retry() {\n-let y = 0;\n+let y = 1;");
     let threads = [thread(true, &[said])];
     let comments = [comment("2", &jonas(), LATE)];
-    let world = world(with(&json!({"threads": threads, "comments": comments}))).await;
-    world.fetch(&whole()).await;
+    let reviews = [review("3", &jonas(), "COMMENTED", LATE, "Nearly there.")];
+    let lists = json!({"threads": threads, "comments": comments, "reviews": reviews});
 
-    let talk = world.talk();
+    let talk = world(with(&lists)).await.talk().await;
 
-    assert_eq!(talk.threads.len(), 2);
+    let kinds = talk.threads.iter().map(|thread| thread.kind);
+    let kinds: Vec<_> = kinds.collect();
+    let expected = [
+        ThreadKind::Lines,
+        ThreadKind::Conversation,
+        ThreadKind::Review,
+    ];
+    assert_eq!(kinds, expected);
     let first = &talk.threads[0];
-    assert_eq!((first.kind, first.is_resolved), (ThreadKind::Lines, true));
+    assert!(first.is_resolved);
     assert_eq!(first.place.as_ref().and_then(|place| place.line), Some(42));
-    assert_eq!(first.lines.len(), 2);
+    let kinds: Vec<_> = first.lines.iter().map(|row| row.kind).collect();
+    assert_eq!(kinds, [RowKind::Removed, RowKind::Added]);
     let text = &first.remarks[0].text;
     assert!(text.ends_with("```suggestion\nlet x = 1;\n```"), "{text:?}");
     assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text:?}");
     assert_eq!(first.remarks[0].answer, Some(Answered::Resolved));
-    assert_eq!(talk.threads[1].kind, ThreadKind::Conversation);
+    let is_ai: Vec<_> = talk.threads.iter().map(|x| x.remarks[0].from_ai).collect();
+    assert_eq!(is_ai, [true, false, false]);
+    let open: Vec<_> = talk.threads.iter().map(|x| x.remarks[0].open).collect();
+    assert_eq!(open, [false, true, true]);
     assert!(!talk.is_cut);
+}
+
+/// Each look asks GitHub, or an answer would only show after the next round.
+#[tokio::test(start_paused = true)]
+async fn a_new_answer_shows_at_the_next_look() {
+    let ask = comment("1", &jonas(), EARLY);
+    let world = world(with(
+        &json!({"threads": [thread(false, slice::from_ref(&ask))]}),
+    ))
+    .await;
+    assert_eq!(world.talk().await.threads[0].remarks.len(), 1);
+
+    let answer = comment("2", &lena(), LATE);
+    world.put(
+        PAY,
+        with(&json!({"threads": [thread(false, &[ask, answer])]})),
+    );
+
+    assert_eq!(world.talk().await.threads[0].remarks.len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_talk_knows_its_lines_and_what_the_user_may_do() {
+    let of = async |changes: &[(&str, Value)]| -> Thread {
+        let mut thread = thread(false, &[comment("1", &jonas(), EARLY)]);
+        for (name, value) in changes {
+            thread[*name] = value.clone();
+        }
+        let world = world(with(&json!({"threads": [thread]}))).await;
+        world.talk().await.threads.remove(0)
+    };
+
+    let one = of(&[]).await;
+    assert_eq!(one.about, Some((40, 40)));
+    let expected = ThreadRights {
+        reply: true,
+        resolve: true,
+        reopen: false,
+    };
+    assert_eq!(one.can, expected);
+    let several = ("originalStartLine", json!(38));
+    assert_eq!(of(&[several]).await.about, Some((38, 40)));
+    for unknown in [
+        ("diffSide", json!("LEFT")),
+        ("startDiffSide", json!("LEFT")),
+        ("subjectType", json!("FILE")),
+        ("originalLine", json!(null)),
+    ] {
+        assert_eq!(
+            of(slice::from_ref(&unknown)).await.about,
+            None,
+            "{unknown:?}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_talk_is_read_to_its_end() {
+    let comments = (1..=130).map(|id| comment(&id.to_string(), &jonas(), EARLY));
+    let comments: Vec<_> = comments.collect();
+    let talk = world(with(&json!({"comments": comments})))
+        .await
+        .talk()
+        .await;
+    assert_eq!((talk.threads.len(), talk.is_cut), (130, false));
+
+    let hidden = json!({"totalCount": 3, "nodes": [comment("1", &jonas(), EARLY)]});
+    let talk = world(with(&json!({"comments": hidden}))).await.talk().await;
+    assert!(talk.is_cut);
 }
 
 /// Nobody would know whether the rest is settled.
@@ -337,10 +426,113 @@ async fn a_thread_with_too_many_comments_is_a_doubt() {
     assert!(is_clean(&pr), "{:?}", pr.clean);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_changed_text_is_told_apart_from_the_old_one() {
+    let mut threads = vec![thread(false, &[comment("1", &copilot(), EARLY)])];
+    let mut below = comment("2", &copilot(), EARLY);
+    let mut text = review("3", &jonas(), "COMMENTED", EARLY, "Almost there.");
+    let talk_and_heads = async |lists: &Value| {
+        let world = world(with(lists)).await;
+        let pr = only(world.fetch(&whole()).await);
+        let heads = pr.remarks.expect("remarks").into_iter();
+        let heads: Vec<_> = heads.map(|head| head.edited).collect();
+        let talk = world.talk().await.threads.into_iter();
+        let remarks = talk.flat_map(|thread| thread.remarks);
+        let remarks: Vec<_> = remarks.map(|remark| remark.edited).collect();
+        assert_eq!(heads, remarks);
+        heads
+    };
+    let lists = json!({"threads": threads, "comments": [below], "reviews": [text]});
+    assert_eq!(talk_and_heads(&lists).await, [None; 3]);
+
+    threads[0]["comments"]["nodes"][0]["lastEditedAt"] = json!(LATE);
+    below["lastEditedAt"] = json!(LATE);
+    text["lastEditedAt"] = json!(LATE);
+    let lists = json!({"threads": threads, "comments": [below], "reviews": [text]});
+    let late: Timestamp = LATE.parse().expect("a time");
+    assert_eq!(talk_and_heads(&lists).await, [Some(late); 3]);
+}
+
+/// The engine compares it with what it knew.
+#[tokio::test(start_paused = true)]
+async fn a_remark_about_lines_names_its_thread() {
+    for is_resolved in [true, false] {
+        let threads = [thread(is_resolved, &[comment("1", &copilot(), EARLY)])];
+        let below = [comment("2", &jonas(), LATE)];
+        let pr = read(with(&json!({"threads": threads, "comments": below}))).await;
+
+        let heads = pr.remarks.expect("remarks").into_iter();
+        let threads: Vec<_> = heads.map(|head| head.thread).collect();
+        let its = ThreadHead {
+            id: ThreadId("PRRT_1".into()),
+            is_resolved,
+        };
+        assert_eq!(threads, [Some(its), None]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn refused_comments_are_not_taken_for_too_many() {
+    let ask = thread(false, &[comment("1", &jonas(), LATE)]);
+    let world = world(with(&json!({"threads": [ask]}))).await;
+    let data = json!({"repository": {"pullRequest": {
+        "headRefOid": "a1", "author": null, "reviewRequests": null,
+        "threads": null, "comments": null, "reviews": null,
+    }}});
+    let path = "repository.pullRequest.threads";
+    let refused = Reply::graph(&data, &[("FORBIDDEN", path)]);
+    world.edit(|shop| shop.whole = Some(refused));
+
+    let talk = world.talk().await;
+
+    assert_eq!((talk.is_cut, talk.is_refused), (true, true));
+    assert_eq!(talk.threads, []);
+}
+
+/// Up to as many as somebody still reads.
+#[tokio::test(start_paused = true)]
+async fn all_lines_that_a_comment_is_about_are_there() {
+    for (count, expected) in [(1, 20), (25, 25), (30, 30), (40, 30)] {
+        let mut ask = comment("1", &jonas(), EARLY);
+        let lines: Vec<_> = (1..=60).map(|line| format!("+line {line}")).collect();
+        ask["diffHunk"] = json!(format!("@@ -0,0 +1,60 @@\n{}", lines.join("\n")));
+        let mut about = thread(false, &[ask]);
+        about["originalLine"] = json!(60);
+        about["originalStartLine"] = json!(61 - count);
+        let world = world(with(&json!({"threads": [about]}))).await;
+
+        let lines = world.talk().await.threads.remove(0).lines;
+
+        assert_eq!(lines.len(), expected, "about {count}");
+        assert_eq!(lines.last().and_then(|row| row.new), Some(60));
+    }
+}
+
+/// A mark in the text would look like a part of it.
+#[tokio::test(start_paused = true)]
+async fn a_text_that_goes_on_says_so_beside_it() {
+    for (count, is_cut) in [(100, false), (101, true)] {
+        let mut ask = comment("1", &jonas(), EARLY);
+        ask["body"] = json!(vec!["let a = 1;"; count].join("\n"));
+        let world = world(with(&json!({"comments": [ask]}))).await;
+
+        let remark = world.talk().await.threads.remove(0).remarks.remove(0);
+
+        assert_eq!(remark.is_cut, is_cut);
+        assert_eq!(remark.text, vec!["let a = 1;"; 100].join("\n"));
+    }
+}
+
 impl World {
-    /// What was kept about the pull request 7 of `shop/pay`.
-    fn talk(&self) -> Arc<Talk> {
-        let at = ["repos", "shop", "pay", "pulls", "7", TALK];
-        self.client.kept(&at, TALK).expect("it was read")
+    /// What was said about the pull request 7 of `shop/pay`.
+    async fn talk(&self) -> Talk {
+        let at = Subject::Talk(PrId {
+            repo: PAY.into(),
+            number: 7,
+        });
+        match self.cloud.look(&at).await {
+            Ok(Content::Talk(talk)) => talk,
+            other => panic!("{other:?}"),
+        }
     }
 }

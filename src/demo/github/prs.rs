@@ -3,6 +3,7 @@
 
 use jiff::Timestamp;
 
+use super::talk::Talks;
 use super::{ACTIONS, MAIN, PAGE, ago, alex, jonas, key, lena, pr_id, runs, talk};
 use crate::domain::{
     Check, Cleanliness, Evidence, Gap, Link, MergeFacts, MergeQueue, MergeState, MergeStatus,
@@ -12,7 +13,7 @@ use crate::domain::{
 
 const REQUIRED: [&str; 2] = ["build", "unit tests"];
 
-pub(super) fn prs(now: Timestamp, runs: &[Run]) -> Vec<Pr> {
+pub(super) fn prs(now: Timestamp, runs: &[Run], talks: &Talks) -> Vec<Pr> {
     let prs = [
         audit_log(now),
         export_columns(now),
@@ -22,7 +23,7 @@ pub(super) fn prs(now: Timestamp, runs: &[Run]) -> Vec<Pr> {
     ];
     let judged = |pr: Pr| {
         let run = runs.iter().find(|run| run.pr.as_ref() == Some(&pr.id));
-        judged(pr, run, now)
+        judged(pr, run, talks)
     };
     prs.map(judged).into()
 }
@@ -48,14 +49,15 @@ fn pr(number: u32, story: u32, title: &str, branch: &str, updated: Timestamp) ->
         merge: MergeState::Unknown(vec![Gap::NotReadYet]),
         remarks: None,
         open_threads: None,
+        resolved: Vec::new(),
         updated,
     }
 }
 
 /// With all that follows from its run and from what was said about it.
-pub(super) fn judged(pr: Pr, run: Option<&Run>, now: Timestamp) -> Pr {
+pub(super) fn judged(pr: Pr, run: Option<&Run>, talks: &Talks) -> Pr {
     let checks = run.map(runs::checks).unwrap_or_default();
-    let talk = talk::of(pr.id.number, now);
+    let talk = talk::of(&pr, talks);
     let evidence = Evidence {
         head: pr.head.clone(),
         checks: checks.clone(),
@@ -69,7 +71,7 @@ pub(super) fn judged(pr: Pr, run: Option<&Run>, now: Timestamp) -> Pr {
     Pr {
         clean: cleanliness(&evidence),
         merge: merge_state(&facts(&pr, &checks)),
-        remarks: Some(talk.heads(&pr.author, &[])),
+        remarks: Some(talk.heads()),
         open_threads: Some(talk::open_threads(&talk)),
         checks,
         ..pr

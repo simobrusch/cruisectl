@@ -131,6 +131,7 @@ async fn a_warning_is_only_for_the_very_same_deed() {
         pr: pr.clone(),
         thread: thread(id),
         resolved: true,
+        seen: Vec::new(),
     };
     let start = |value: &str| Deed::Start {
         repo: pr.repo.clone(),

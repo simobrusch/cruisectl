@@ -18,11 +18,11 @@ use super::questions::Question;
 use super::shown::Shown;
 use super::typed::{TypedWord, Word};
 use super::{App, Effect, Engine, Note};
-use crate::domain::{Consent, Content, Doubt, Errand, ItemRef, MadeItem};
+use crate::domain::{Consent, Content, Deed, Doubt, Errand, ItemRef, MadeItem, PrId, Subject};
 use crate::protocol::{ActionOutcome, ToEngine};
 use crate::ui::Cmd;
 use crate::ui::editor::Edited;
-use crate::ui::forms::{self, Form, FormStep, Opened, Place};
+use crate::ui::forms::{self, Form, FormStep, Opened, Place, Wanted, text};
 use crate::ui::hits::Target;
 
 const ASIDE: &str = "This goes on. If it doesn't work, your text comes back.";
@@ -48,8 +48,19 @@ impl App {
         match forms::open(&wanted, snapshot) {
             Ok(Opened::Form(form)) => self.show_form(form, me),
             Ok(Opened::Deed(errand)) => return Some(self.send_new(me, *errand)),
-            // A command names itself, as long as it can't do anything.
-            Err(why) => self.messages.inform(&cmd.notice().unwrap_or(why)),
+            Err(why) => {
+                if why == text::BEGUN {
+                    // They can have sent it by now.
+                    if let Wanted::Text(pr, ..) = &wanted {
+                        self.read_talk_again(pr);
+                    }
+                }
+                // A command names itself, as long as it can't do anything.
+                let why = cmd.notice().unwrap_or(why);
+                let offer = self.offer_in(&why);
+                let why = self.with_keys(why);
+                self.messages.inform_with(&why, offer);
+            }
         }
         Some(Vec::new())
     }
@@ -78,6 +89,7 @@ impl App {
                 _ => None,
             },
             tab: None,
+            said: None,
             item,
         }
     }
@@ -97,11 +109,27 @@ impl App {
         let place = self.form_place();
         let is_there = place.run.is_some() || place.pr.is_some();
         let wanted = forms::wanted(cmd, &place, snapshot).filter(|_| is_there);
-        let is_for_run = |wanted: &forms::Wanted| {
-            matches!(wanted, forms::Wanted::Start(_) | forms::Wanted::Deploy(..))
-        };
+        let is_for_run = |wanted: &Wanted| matches!(wanted, Wanted::Start(_) | Wanted::Deploy(..));
         let wanted = wanted.filter(is_for_run);
         wanted.is_some_and(|wanted| forms::open(&wanted, snapshot).is_ok())
+    }
+
+    /// Whether the Review tab is in front, where a comment is for the pull request.
+    pub(super) fn is_in_talk(&self) -> bool {
+        let snapshot = self.snapshot.as_ref();
+        let wanted = snapshot.and_then(|s| forms::wanted(Cmd::Comment, &self.form_place(), s));
+        !self.shows_no_item() && matches!(wanted, Some(Wanted::Text(..)))
+    }
+
+    /// What is on the screen is old now, and the next key must not be about that.
+    fn read_talk_again(&mut self, pr: &PrId) {
+        let at = Subject::Talk(pr.clone());
+        self.looks.read_again(&at);
+        let others = self.panes.stories.values_mut();
+        let others = others.map(|shelved| &mut shelved.detail);
+        for detail in self.detail.iter_mut().chain(others) {
+            detail.looks_mut().read_again(&at);
+        }
     }
 
     /// Whether a command has nothing that it could be for.
@@ -259,6 +287,9 @@ impl App {
             return;
         };
         let asked = self.deeds.remove(index);
+        if let Some(pr) = talked_about(&asked.errand.deed) {
+            self.read_talk_again(pr);
+        }
         match outcome {
             ActionOutcome::Done(text) => {
                 self.drop_form(id);
@@ -376,6 +407,19 @@ impl App {
         self.aside.retain(|form| !is_its(form));
         self.dialogs
             .retain(|dialog| !matches!(dialog, Dialog::Form(form) if is_its(form)));
+    }
+}
+
+/// The pull request, if the deed changes what was said about it.
+fn talked_about(deed: &Deed) -> Option<&PrId> {
+    match deed {
+        Deed::Answer { pr, .. }
+        | Deed::ForgetAnswer { pr, .. }
+        | Deed::Comment { pr, .. }
+        | Deed::Reply { pr, .. }
+        | Deed::Resolve { pr, .. }
+        | Deed::Review { pr, .. } => Some(pr),
+        _ => None,
     }
 }
 

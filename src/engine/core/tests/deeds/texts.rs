@@ -6,7 +6,7 @@ use super::super::create::support::drafts;
 use super::known::unclear;
 use super::*;
 use crate::domain::samples::review_draft;
-use crate::domain::{KeptText, ReviewDraft, ReviewKind, TextRef};
+use crate::domain::{Answered, KeptText, RemarkId, ReviewDraft, ReviewKind, TextRef};
 use crate::engine::Desk;
 use crate::protocol::DraftRequest;
 
@@ -69,6 +69,30 @@ async fn a_text_is_on_disk_until_it_is_surely_sent() {
     let outcome = task.await.expect("no panic");
     assert!(matches!(outcome, ActionOutcome::Made { .. }), "{outcome:?}");
     assert_eq!(drafts(&w.t.dir).texts().expect("read").texts, []);
+    assert_eq!(kept(&w), []);
+}
+
+/// GitHub never gets it, but the user has typed it too.
+#[tokio::test(start_paused = true)]
+async fn a_reason_is_kept_until_it_counts() {
+    let w = world().await;
+    let id = Uuid::from_u128(7);
+    let reject = Deed::Answer {
+        pr: w.pr().id,
+        remark: RemarkId("IC_1".into()),
+        answer: Answered::Rejected("It is on purpose.".into()),
+        edited: None,
+    };
+    keep(&w, id, &reject).await;
+    assert_eq!(kept(&w), [(id, reject.clone())]);
+
+    let errand = Errand {
+        text: Some(id.into()),
+        ..reject.into()
+    };
+    let outcome = w.order(1, &errand, &Consent::None).await;
+
+    assert_eq!(outcome, ActionOutcome::Done(String::new()));
     assert_eq!(kept(&w), []);
 }
 

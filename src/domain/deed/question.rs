@@ -71,7 +71,10 @@ pub fn question(deed: &Deed, s: &Snapshot) -> Option<Ask> {
 
 fn ask_about(deed: &Deed, start_names: Option<&StartNames>, s: &Snapshot) -> Option<Ask> {
     let text = match deed {
-        Deed::Link { .. } | Deed::ForgetLink { .. } | Deed::Answer { .. } => return None,
+        Deed::Link { .. }
+        | Deed::ForgetLink { .. }
+        | Deed::Answer { .. }
+        | Deed::ForgetAnswer { .. } => return None,
         Deed::Deploy {
             repo,
             run,
@@ -116,14 +119,7 @@ fn ask_about(deed: &Deed, start_names: Option<&StartNames>, s: &Snapshot) -> Opt
             let (branch, base) = (quoted(branch), quoted(base));
             format!("Open {draft} in {repo}, from {branch} into {base}?")
         }
-        Deed::SetDraft { pr, head, draft } => {
-            let (pr, at) = (pr_name(pr, s), short(head));
-            if *draft {
-                format!("Turn {pr} back into a draft?")
-            } else {
-                format!("Send {pr} at {at} to the team? Its reviewers get a message.")
-            }
-        }
+        Deed::SetDraft { pr, head, draft } => set_draft(pr, head, *draft, s),
         Deed::AskReviewers { pr, head, people } => {
             let (people, pr, at) = (list(people.iter()), pr_name(pr, s), short(head));
             format!("Ask {people} to review {pr} at {at}? They get a message.")
@@ -168,6 +164,15 @@ fn ask_about(deed: &Deed, start_names: Option<&StartNames>, s: &Snapshot) -> Opt
         } => start(repo, *workflow, branch, inputs, start_names),
     };
     Some(Ask::Yes(text))
+}
+
+fn set_draft(pr: &PrId, head: &Sha, draft: bool, s: &Snapshot) -> String {
+    let (pr, at) = (pr_name(pr, s), short(head));
+    if draft {
+        format!("Turn {pr} back into a draft?")
+    } else {
+        format!("Send {pr} at {at} to the team? Its reviewers get a message.")
+    }
 }
 
 /// The user types the names as they are shown.
