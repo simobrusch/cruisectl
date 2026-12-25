@@ -7,7 +7,7 @@
 
 A terminal UI for Jira stories, GitHub pull requests, pipelines and coding agents in one place. You set the direction, the agents do the work.
 
-> **Early development.** The demo works, with a made-up sprint. With your own Jira you can look at your board and backlog, move, rank and plan stories, and start and complete sprints. You can also open shells that keep running in the background. From GitHub, you see the open pull requests of your repos and what they change, but no comments and no pipeline runs yet, and cruisectl can't change anything there yet. Coding agents cannot be started yet either. Linux only.
+> **Early development.** The demo works, with a made-up sprint. With your own Jira you can look at your board and backlog, move, rank and plan stories, and start and complete sprints. You can also open shells that keep running in the background. From GitHub, you see the open pull requests of your repos and what they change, and their pipeline runs, but no comments yet, and cruisectl can't change anything there yet. Coding agents cannot be started yet either. Linux only.
 
 ## Try it
 
@@ -88,7 +88,7 @@ github = "shop/pay" # if the remote of the folder is another repo
 
 Without `login`, the login of gh comes first, and your token counts only if gh isn't installed or nobody is logged in there. For GitHub Enterprise Cloud with an address of its own, add `host = "example.ghe.com"`. A saved token belongs to the host it was saved for, and cruisectl sends it only to the API of that host.
 
-Without `read:org`, cruisectl can't name a team that has to review. If you add a scope to a token later, type `:sync` once. A fine-grained token works too, but GitHub doesn't let it read checks, so cruisectl can't tell whether a pull request is clean.
+Without `read:org`, cruisectl can't name a team that has to review. If you add a scope to a token later, type `:sync` once. A fine-grained token works too, but GitHub doesn't let it read checks, so cruisectl can't tell whether a pull request is clean. For the pipeline runs it needs the permission to read Actions.
 
 `cruisectl logout github` removes the token, and the saved pull requests with it. A login of gh ends only with `gh auth logout`.
 
@@ -145,7 +145,7 @@ In a story, `Enter` also opens the link in the selected row, and `Esc` then goes
 | `:work` | What needs you, and what is next |
 | `:board` | The board of the sprint, or the whole board if it has no sprints |
 | `:backlog` | The sprints and the backlog in order |
-| `:pipelines` | Runs of GitHub Actions, so far only in the demo |
+| `:pipelines` | Runs of GitHub Actions |
 | `:agents` | Coding agents and shells |
 | `:shell` | Open a shell |
 | `:new` | Write a new story |
