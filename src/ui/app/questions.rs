@@ -67,6 +67,16 @@ pub(super) enum Answer {
     Seen(Box<Doubt>),
 }
 
+/// A text that the engine keeps until the user has closed the question that shows it,
+/// by its ID.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum ToShow {
+    /// What a change of a story has replaced.
+    Replaced(Uuid),
+    /// That others may see a comment than the user was told.
+    Readers(Uuid),
+}
+
 #[derive(Debug)]
 pub(super) struct Question {
     /// Each paragraph starts on its own line.
@@ -77,9 +87,8 @@ pub(super) struct Question {
     pub yes: Answer,
     /// What to tell the user after a no.
     pub after_no: Option<&'static str>,
-    /// What was replaced, if this shows it. The engine keeps it until the user has
-    /// closed this question.
-    pub notice: Option<Uuid>,
+    /// What only this question shows.
+    pub notice: Option<ToShow>,
     /// Whether a yes has to wait until the end of the text was on the screen.
     needs_reading: bool,
     /// The first visible row of the text.
@@ -155,7 +164,7 @@ impl Question {
         Self::new(paragraphs, Answer::Story(yes))
     }
 
-    pub fn with_notice(self, notice: Uuid) -> Self {
+    pub fn with_notice(self, notice: ToShow) -> Self {
         Self {
             notice: Some(notice),
             ..self
@@ -196,14 +205,6 @@ impl Question {
     pub fn kept_story(&self) -> Option<Uuid> {
         match self.yes {
             Answer::Story(Yes::TakeBack(id)) => Some(id),
-            _ => None,
-        }
-    }
-
-    /// The notice that a no answers too: the user has read it.
-    pub fn notice(&self) -> Option<Uuid> {
-        match &self.yes {
-            Answer::Post(PostYes::Look(notice)) => Some(notice.id),
             _ => None,
         }
     }

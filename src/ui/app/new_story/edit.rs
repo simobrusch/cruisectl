@@ -1,11 +1,8 @@
 //! Editing a story that Jira has, in the same form as a new one.
 
-use uuid::Uuid;
-
 use super::{App, Effect, Form, KEPT, LOADING, Writing, Yes};
 use crate::domain::{EditStage, ItemRef, Notice, StoryKey, StoryRequest};
-use crate::protocol::ToEngine;
-use crate::ui::app::questions::Question;
+use crate::ui::app::questions::{Question, ToShow};
 use crate::ui::text::clean;
 use crate::ui::unsaved::{is_unsaved, off_the_board};
 
@@ -117,18 +114,8 @@ impl App {
             "{}\nEdit the story again to put something back?",
             notice.text
         );
-        let question = Question::story(&text, Yes::EditAgain(key.clone())).with_notice(notice.id);
+        let question = Question::story(&text, Yes::EditAgain(key.clone()))
+            .with_notice(ToShow::Replaced(notice.id));
         self.dialogs.push_front(question.into());
-    }
-
-    /// The user has closed the question with this text, so the engine needn't keep
-    /// it any more. Nobody waits for the answer.
-    pub(in crate::ui::app) fn say_shown(&mut self, notice: Uuid) -> Effect {
-        self.last_ask += 1;
-        Effect::Send(ToEngine::NewStory {
-            ask: self.last_ask,
-            account: self.account(),
-            request: Box::new(StoryRequest::Shown { notice }),
-        })
     }
 }

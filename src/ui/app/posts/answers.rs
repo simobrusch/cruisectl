@@ -2,20 +2,25 @@
 
 use uuid::Uuid;
 
-use super::{App, Effect, Engine, KEPT, PostSheet, PostYes, Question, What};
-use crate::domain::{PostAnswer, PostNotice, PostPage, PostRequest, StoryKey};
-use crate::protocol::ToEngine;
+use super::{App, Asked, Engine, KEPT, PostSheet, PostYes, Question, What};
+use crate::domain::{PostAnswer, PostNotice, PostPage, StoryKey};
+use crate::ui::app::questions::ToShow;
 
 const UNKNOWN: &str = "It's unclear whether Jira has your comment. cruisectl looks for it once \
                        the engine runs again.";
 
+/// The engine keeps it until a window with that account has shown it.
+const NOT_HERE: &str = "Check who sees your comment: see :unsent in its own account.";
+const NOT_DROPPED: &str = "Not thrown away: see :unsent in its own account.";
+
 impl App {
     pub(in crate::ui::app) fn on_post_answer(&mut self, ask: u64, answer: PostAnswer) {
         let mut asked = self.posts.asked.iter();
-        let Some(at) = asked.position(|(number, _)| *number == ask) else {
+        let Some(at) = asked.position(|asked| asked.ask == ask) else {
             return;
         };
-        let (_, what) = self.posts.asked.remove(at);
+        let Asked { account, what, .. } = self.posts.asked.remove(at);
+        let is_foreign = account != self.account();
         let is_awaited = self
             .posting()
             .is_some_and(|posting| posting.waits_for.take_if(|x| *x == ask).is_some());
@@ -37,6 +42,7 @@ impl App {
                 let question = Question::post(&question, PostYes::Send(agree));
                 self.dialogs.push_front(question.into());
             }
+            PostAnswer::WouldLose { .. } if is_foreign => self.messages.fail(NOT_DROPPED),
             PostAnswer::WouldLose { question, yes } => {
                 let question = Question::post(&question, PostYes::Drop(yes)).after_no(KEPT);
                 self.dialogs.push_front(question.into());
@@ -51,7 +57,11 @@ impl App {
             PostAnswer::Careful(notice) => {
                 self.end_post(is_awaited, &what);
                 self.messages.forget_news();
-                self.tell_who_sees(*notice);
+                if is_foreign {
+                    self.messages.fail(NOT_HERE);
+                } else {
+                    self.tell_who_sees(*notice);
+                }
             }
             PostAnswer::Failed(why) => {
                 if is_awaited {
@@ -76,27 +86,10 @@ impl App {
     /// Asks, so that nothing hides it. The engine keeps it until the user answers.
     fn tell_who_sees(&mut self, notice: PostNotice) {
         let text = format!("{}\nOpen the story in your browser?", notice.text);
+        let to_show = ToShow::Readers(notice.id);
         let question = Question::post(&text, PostYes::Look(Box::new(notice)));
+        let question = question.with_notice(to_show);
         self.dialogs.push_front(question.into());
-    }
-
-    /// The engine needn't keep these any more.
-    pub(in crate::ui::app) fn say_what_was_read(&mut self) -> Vec<Effect> {
-        if self.engine != Engine::Connected {
-            return Vec::new();
-        }
-        let account = self.account();
-        let read = std::mem::take(&mut self.posts.read).into_iter();
-        let tell = |id| {
-            // Nobody waits for the answer.
-            self.last_ask += 1;
-            Effect::Send(ToEngine::Post {
-                ask: self.last_ask,
-                account: account.clone(),
-                request: Box::new(PostRequest::Shown { id }),
-            })
-        };
-        read.map(tell).collect()
     }
 
     fn show_post(&mut self, mut page: PostPage) {
@@ -160,7 +153,7 @@ impl App {
 
     pub(in crate::ui::app) fn lose_post_answers(&mut self) {
         let mut asked = self.posts.asked.iter();
-        let is_unknown = asked.any(|(_, what)| matches!(what, What::Send(_)));
+        let is_unknown = asked.any(|asked| matches!(asked.what, What::Send(_)));
         self.posts.asked.clear();
         if is_unknown {
             self.messages.fail(UNKNOWN);

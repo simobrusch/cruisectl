@@ -15,11 +15,11 @@ use super::menu::{Menu, Picked};
 use super::new_story::{NOT_HERE, Writing};
 use super::pasted::Texts;
 use super::posts::Posting;
-use super::questions::{Answer, Question};
+use super::questions::{Answer, Question, ToShow};
 use super::sprints::SprintBox;
 use super::typed::TypedWord;
 use super::{App, Effect};
-use crate::domain::{Action, Consent};
+use crate::domain::{Action, Consent, PostRequest, StoryRequest};
 use crate::protocol::{ActionOutcome, ToEngine};
 use crate::ui::hits::Hits;
 use crate::ui::theme::Theme;
@@ -355,7 +355,6 @@ impl App {
         };
         let keeps_text = matches!(question.yes, Answer::DropText);
         let kept = question.kept_story();
-        self.posts.read.extend(question.notice());
         if let Some(text) = question.after_no {
             self.messages.inform(text);
         }
@@ -371,6 +370,25 @@ impl App {
         }
         let shown = shown.map(|notice| self.say_shown(notice));
         shown.into_iter().collect()
+    }
+
+    /// The user has closed the question with this, so the engine needn't keep it any
+    /// more. Nobody waits for the answer.
+    fn say_shown(&mut self, notice: ToShow) -> Effect {
+        self.last_ask += 1;
+        let (ask, account) = (self.last_ask, self.account());
+        Effect::Send(match notice {
+            ToShow::Replaced(notice) => ToEngine::NewStory {
+                ask,
+                account,
+                request: Box::new(StoryRequest::Shown { notice }),
+            },
+            ToShow::Readers(id) => ToEngine::Post {
+                ask,
+                account,
+                request: Box::new(PostRequest::Shown { id }),
+            },
+        })
     }
 
     fn settle(&mut self, answer: Answer) -> Vec<Effect> {

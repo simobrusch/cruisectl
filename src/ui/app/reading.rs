@@ -30,8 +30,7 @@ impl App {
         let told = self.tell_panes(now);
         let panes = self.keep_panes();
         let post = self.keep_post(now);
-        let read = self.say_what_was_read();
-        let all = read.into_iter().chain(kept).chain(post).chain(asked);
+        let all = kept.into_iter().chain(post).chain(asked);
         all.chain(told).chain(panes).collect()
     }
 

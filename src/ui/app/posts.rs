@@ -67,11 +67,18 @@ pub(super) struct Posting {
 #[derive(Debug, Default)]
 pub(super) struct Posts {
     /// What the engine hasn't answered.
-    asked: Vec<(u64, What)>,
+    asked: Vec<Asked>,
     /// Those that the user has heard of, and whether each was one to check.
     told: HashSet<(Uuid, bool)>,
-    /// The notices that the user has read and the engine still keeps.
-    pub read: Vec<Uuid>,
+}
+
+/// A question that the engine hasn't answered.
+#[derive(Debug)]
+struct Asked {
+    ask: u64,
+    /// By now, the user can see another one.
+    account: Option<JiraAccount>,
+    what: What,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -232,7 +239,11 @@ impl App {
         what: What,
     ) -> Effect {
         self.last_ask += 1;
-        self.posts.asked.push((self.last_ask, what));
+        self.posts.asked.push(Asked {
+            ask: self.last_ask,
+            account: account.clone(),
+            what,
+        });
         Effect::Send(ToEngine::Post {
             ask: self.last_ask,
             account,
@@ -369,7 +380,6 @@ impl App {
                 Vec::new()
             }
             PostYes::Look(notice) => {
-                self.posts.read.push(notice.id);
                 let comment = notice.comment.as_deref();
                 self.browse(&clean(&notice.key.0), |site| {
                     page_of_comment(&notice.key, comment, site)

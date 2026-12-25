@@ -1,5 +1,6 @@
 //! What a window does so that no text gets lost and nobody is misled.
 
+use crossterm::event::KeyCode;
 use cruisectl::domain::*;
 use cruisectl::paths::{Folders, Paths, Profile};
 use cruisectl::protocol::{ToEngine, ToUi};
@@ -191,13 +192,43 @@ fn one_that_nobody_can_look_for_says_why() {
     assert!(ui.bottom().contains(":unsent"), "{}", ui.bottom());
 }
 
+/// With the words of the engine.
+#[test]
+fn a_note_about_earlier_words_leaves_room_for_others() {
+    let mut page = page(PostKind::Comment);
+    page.form.notes = [
+        "PAY-142 has your earlier words, but check who sees them. See :unsent.",
+        "Too long for Jira.",
+        "Nobody can be mentioned now: Jira didn't say who there is.",
+    ]
+    .map(String::from)
+    .into();
+    let mut ui = form_with(page);
+    ui.size = (80, 24);
+    for text in ["See :unsent.", "Too long", "Nobody can be mentioned"] {
+        assert!(ui.shows(text), "{}", ui.text());
+    }
+}
+
 fn careful() -> PostAnswer {
+    careful_about("Others see it now.")
+}
+
+fn careful_about(text: &str) -> PostAnswer {
     PostAnswer::Careful(Box::new(PostNotice {
         id: ID,
         key: StoryKey("PAY-142".into()),
         comment: Some("10001".into()),
-        text: "Others see it now.".into(),
+        text: text.into(),
     }))
+}
+
+/// A sent comment, and the number of the question.
+fn sent() -> (Ui, u64) {
+    let mut ui = form();
+    ui.keys("It works.");
+    let (ask, _) = asked(&ui.ctrl('s'));
+    (ui, ask)
 }
 
 fn has_read(effects: &[Effect]) -> bool {
@@ -223,9 +254,10 @@ fn a_careful_answer_closes_the_form_and_stays_until_it_was_read() {
     assert!(!has_read(&effects), "nobody has said that they read it");
 
     let page = "https://shop.example/browse/PAY-142?focusedCommentId=10001";
-    assert_eq!(ui.keys("y"), [Effect::Browse(page.into())]);
-    assert!(has_read(&tick(&mut ui, 2)));
-    assert!(!has_read(&tick(&mut ui, 3)), "once is enough");
+    let effects = ui.keys("y");
+    assert!(has_read(&effects));
+    assert_eq!(effects.last(), Some(&Effect::Browse(page.into())));
+    assert!(!has_read(&tick(&mut ui, 2)), "once is enough");
 }
 
 #[test]
@@ -247,23 +279,108 @@ fn a_no_has_read_it_too() {
     ui.command(":unsent");
     let (ask, _) = asked(&ui.keys("1"));
     answer(&mut ui, ask, careful());
-    assert_eq!(ui.keys("n"), []);
-    assert!(has_read(&tick(&mut ui, 2)));
+    assert!(has_read(&ui.keys("n")));
+}
+
+/// The user was still about to press it for something else.
+#[test]
+fn a_key_that_was_meant_for_the_form_reads_no_warning() {
+    for key in [ESC, KeyCode::Char('n'), KeyCode::Char('y')] {
+        let (mut ui, ask) = sent();
+        answer(&mut ui, ask, careful());
+        assert_eq!(ui.key_after(1, key), [], "{key}");
+        assert_eq!(ui.key_after(399, key), [], "{key}");
+        assert!(ui.shows("Others see it now."), "{key}");
+        assert!(has_read(&ui.key_after(400, key)), "{key}");
+    }
 }
 
 #[test]
-fn what_was_read_is_said_once_the_engine_is_back() {
+fn words_for_another_comment_read_no_warning() {
+    let (mut ui, ask) = sent();
+    ui.key(ESC);
+    let (next, _) = asked(&ui.keys("c"));
+    let mut other = page(PostKind::Comment);
+    other.id = AGREE;
+    answer(&mut ui, next, PostAnswer::Page(Box::new(other)));
+    ui.keys("Now it ca");
+
+    answer(&mut ui, ask, careful());
+
+    assert!(!has_read(&ui.key_after(1, KeyCode::Char('n'))));
+    assert!(ui.shows("Others see it now."), "{}", ui.text());
+}
+
+#[test]
+fn a_long_warning_has_to_be_read_to_its_end() {
+    let long = format!("{}\nThe end of it.", "Others see it now.\n".repeat(30));
+    for key in [ESC, KeyCode::Char('n')] {
+        let (mut ui, ask) = sent();
+        ui.size = (80, 24);
+        answer(&mut ui, ask, careful_about(&long));
+        assert!(!ui.shows("The end of it."), "{}", ui.text());
+        assert!(!ui.shows("n No"), "{}", ui.text());
+        assert_eq!(ui.key(key), [], "{key}");
+        for _ in 0..40 {
+            ui.keys("j");
+        }
+        assert!(ui.shows("The end of it."), "{}", ui.text());
+        assert!(has_read(&ui.key(key)), "{key}");
+    }
+
+    let (mut ui, ask) = sent();
+    ui.size = (80, 24);
+    answer(&mut ui, ask, careful_about(&long));
+    for _ in 0..40 {
+        ui.keys("j");
+    }
+    assert!(has_read(&ui.click("n No")));
+}
+
+/// It is about the comment of somebody else's login, and the engine keeps it.
+#[test]
+fn a_warning_of_another_account_stays_there() {
+    for is_closed in [false, true] {
+        let (mut ui, ask) = sent();
+        if is_closed {
+            ui.key(ESC);
+        }
+        receive(&mut ui, of_another_account());
+        answer(&mut ui, ask, careful());
+        assert!(!ui.shows("Others see it now."), "{}", ui.text());
+        let says = "Check who sees your comment: see :unsent in its own account.";
+        assert!(ui.bottom().contains(says), "{}", ui.bottom());
+        let effects = ui.keys("n");
+        assert!(!has_read(&effects), "{effects:?}");
+    }
+}
+
+#[test]
+fn a_loss_in_another_account_is_not_asked_about() {
     let mut ui = form();
     ui.keys("It works.");
-    let (ask, _) = asked(&ui.ctrl('s'));
-    answer(&mut ui, ask, careful());
-    ui.keys("n");
-    ui.app.on_disconnect();
-    assert!(!has_read(&tick(&mut ui, 1)), "nobody hears it");
+    ui.ctrl('x');
+    let (ask, request) = dropped(&ui.keys("y"));
+    receive(&mut ui, of_another_account());
+    let lossy = PostAnswer::WouldLose {
+        question: "This text goes with it:\n│ In the editor\nThrow it away?".into(),
+        yes: Box::new(request),
+    };
+    answer(&mut ui, ask, lossy);
+    assert!(!ui.shows("In the editor"), "{}", ui.text());
+    let says = "Not thrown away: see :unsent in its own account.";
+    assert!(ui.bottom().contains(says), "{}", ui.bottom());
+}
 
-    ui.app.on_message(same_version());
-
-    assert!(has_read(&tick(&mut ui, 2)));
+fn of_another_account() -> Snapshot {
+    Snapshot {
+        account: Some(JiraAccount {
+            site: "other.example".into(),
+            email: "alex@example.com".into(),
+            board: 1,
+        }),
+        ..snapshot()
+    }
 }
 
 #[test]

@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use super::{App, Asked, Dialog, Engine, Form, KEPT, NOT_HERE, UNKNOWN, What, Writing, Yes, edit};
 use crate::domain::{Notice, StoryAnswer, StoryKey, StoryPage};
-use crate::ui::app::questions::Question;
+use crate::ui::app::questions::{Question, ToShow};
 use crate::ui::text::fit;
 
 /// Columns for a title in a message.
@@ -130,7 +130,8 @@ impl App {
                 self.messages.fail(NOT_HERE);
             } else if let Some(notice) = replaced {
                 let text = format!("{}\nGo on with what isn't saved yet?", notice.text);
-                let question = Question::story(&text, Yes::GoOn).with_notice(notice.id);
+                let question =
+                    Question::story(&text, Yes::GoOn).with_notice(ToShow::Replaced(notice.id));
                 self.dialogs.push_front(question.into());
             }
             return;
