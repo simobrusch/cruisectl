@@ -8,7 +8,7 @@ use tokio::net::UnixListener;
 use super::*;
 use crate::domain::{Consent, Deed, Deployments, RunState};
 use crate::pty::start;
-use crate::pty::tests::fake::{Fake, finish, has_sandbox, read_until};
+use crate::pty::tests::fake::{Fake, PATIENCE, finish, has_sandbox, read_until};
 
 /// Sends the messages in each file to a socket, and then reads what became of the deed
 /// 1. In Perl, which Git needs anyway.
@@ -104,7 +104,9 @@ async fn no_agent_can_approve_a_deployment() {
     assert_eq!(waits_for(&setup, run).await.waiting.len(), 1);
     // Outside of the sandbox, the same program does it.
     let mut outside = tokio::process::Command::new("sh");
-    let outside = outside.args(["-c", &client]).output().await.expect("perl");
+    let outside = outside.args(["-c", &client]).kill_on_drop(true).output();
+    let outside = timeout(PATIENCE, outside).await.expect("should end");
+    let outside = outside.expect("perl");
     let outside = String::from_utf8_lossy(&outside.stdout).into_owned();
     assert_eq!(outside, "NeedsTyped\nMade\n");
     assert_eq!(waits_for(&setup, run).await.waiting, []);

@@ -228,11 +228,17 @@ async fn what_was_checked_too_long_ago_is_not_sent() {
     };
 
     let deed = deploy(true);
-    let (made, other) = tokio::join!(send(&client, &deed), other);
+    let mine = async {
+        let begin = tokio::time::Instant::now();
+        (send(&client, &deed).await, begin.elapsed())
+    };
+    let ((made, took), other) = tokio::join!(mine, other);
 
     assert!(other.is_ok(), "{other:?}");
     let why = "The last look at GitHub is too old by now. Try again.";
     assert_eq!(made, Err(Failed::NotSent(why.into())));
+    // The user doesn't wait for what can't be sent any more.
+    assert!(took < Duration::from_secs(6), "{took:?}");
     let sent = changes(&fake);
     assert!(sent.iter().all(|seen| seen.url.path() == OTHER), "{sent:?}");
 }
