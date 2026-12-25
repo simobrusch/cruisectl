@@ -29,7 +29,7 @@ use super::Engine;
 use super::core::CALL_LIMIT;
 use super::state::State;
 use super::sync::{Feed, fetch};
-use super::text::{ACCOUNT_CHANGED, SLOW_DISK, STOPPING};
+use super::text::{ACCOUNT_CHANGED, STOPPING};
 use super::trouble::Source;
 use crate::domain::{
     FoundText, JiraAccount, KnownDraft, KnownText, StoryAnswer, StoryForm, StoryPage, StoryRequest,
@@ -311,8 +311,8 @@ impl Engine {
             entry.turn.clone()
         };
         let _turn = turn.lock().await;
-        if self.settle_late_save(account, id).await.is_err() {
-            return Err(SLOW_DISK.into());
+        if let Err(late) = self.settle_late(account, id).await {
+            return Err(self.lock().note_unwritten(id, account, late).into());
         }
         loop {
             let dropped = self.try_drop(account, id, seen.as_deref(), known).await;
@@ -382,9 +382,8 @@ impl Engine {
         texts: &[KnownText],
     ) -> Result<bool, String> {
         let mut kept = None;
-        if let Some((draft, desk)) = draft.zip(self.desk()) {
-            let store = desk.store.clone();
-            let removed = on_disk(move || store.remove(&draft)).await?;
+        if let Some(draft) = draft {
+            let removed = self.remove_from_disk(&draft).await?;
             if let Removal::Kept { kept: ours, other } =
                 removed.map_err(|error| error.to_string())?
             {

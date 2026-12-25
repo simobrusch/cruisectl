@@ -190,6 +190,19 @@ fn details_that_do_not_fit_show_what_went_wrong() {
     assert!(!ui.shows("coverage"), "{}", ui.text());
 }
 
+/// The questions about a run name them too, and two runs can look the same otherwise.
+#[test]
+fn the_details_name_the_run_and_its_attempt() {
+    let mut data = snapshot();
+    data.runs.truncate(1);
+    (data.runs[0].id, data.runs[0].attempt) = (20_412_345_679, 3);
+
+    assert_shows(
+        &wide(open(":pipelines", data)),
+        &["Run 20412345679, attempt 3"],
+    );
+}
+
 #[test]
 fn a_run_without_jobs_says_so() {
     let mut data = snapshot();

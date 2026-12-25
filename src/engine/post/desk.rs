@@ -10,7 +10,9 @@ use uuid::Uuid;
 
 use super::Account;
 use super::check::Why;
-use crate::domain::{Audience, PostForm, PostInput, PostKind, PostStage, StoryKey, UnsentPost};
+use crate::domain::{
+    Audience, KnownText, PostForm, PostInput, PostKind, PostStage, StoryKey, UnsentPost,
+};
 use crate::ports::OpenPost;
 use crate::story_draft::{PostDraft, PostState, PostTry};
 
@@ -44,6 +46,9 @@ pub struct PostEntry {
     pub draft: PostDraft,
     /// What Jira said when it was opened last.
     pub form: Option<PostForm>,
+    /// The text of the editor that it began with. Its words come from there, so
+    /// nobody needs that one any more.
+    pub made_from: Option<KnownText>,
     /// Whether the user typed something, so that it has to be on disk.
     pub is_kept: bool,
     pub is_on_disk: bool,
@@ -64,6 +69,7 @@ impl PostEntry {
         Self {
             draft,
             form: None,
+            made_from: None,
             is_kept: false,
             is_on_disk: false,
             is_sending: false,
@@ -86,6 +92,16 @@ impl PostEntry {
 
     pub fn turn(&self) -> Turn {
         self.turn.clone()
+    }
+
+    /// Whether the user, or whoever saves it now, still needs it.
+    pub fn stays(&self) -> bool {
+        self.is_kept || self.is_sending || self.turn.try_lock().is_err()
+    }
+
+    /// Whether the disk has exactly these words. During a save, nobody knows.
+    pub fn is_surely_on_disk(&self) -> bool {
+        self.is_on_disk && (self.is_sending || self.turn.try_lock().is_ok())
     }
 
     /// Whether every try has arrived by now, if it ever does. The clock of the
@@ -118,8 +134,8 @@ impl PostEntry {
 pub struct Posts {
     pub open: Vec<PostEntry>,
     /// Those that Jira has or that were thrown away, for a window that still has
-    /// one of them open.
-    gone: Vec<PostDraft>,
+    /// one of them open, and the text of the editor that each began with.
+    gone: Vec<(PostDraft, Option<KnownText>)>,
     /// Those that someone looks for in Jira.
     pub sought: HashSet<Uuid>,
 }
@@ -150,14 +166,36 @@ impl Posts {
 
     pub fn remove(&mut self, id: Uuid) {
         let gone = self.open.extract_if(.., |entry| entry.draft.id == id);
-        self.gone.extend(gone.map(|entry| entry.draft));
+        self.gone
+            .extend(gone.map(|entry| (entry.draft, entry.made_from)));
         let too_many = self.gone.len().saturating_sub(MOST_GONE);
         self.gone.drain(..too_many);
     }
 
     pub fn find_gone(&self, id: Uuid, account: &Account) -> Option<&PostDraft> {
-        let mut gone = self.gone.iter();
+        let mut gone = self.gone.iter().map(|(draft, _)| draft);
         gone.find(|draft| draft.id == id && draft.account == *account)
+    }
+
+    /// Whether Jira has this from one of these drafts, or the user threw it away.
+    /// `text` is the one of the editor.
+    pub fn has_gone(
+        &self,
+        ids: [Uuid; 2],
+        account: &Account,
+        (input, text): (&PostInput, KnownText),
+    ) -> bool {
+        self.gone.iter().any(|(draft, made_from)| {
+            let is_same = || *made_from == Some(text) || draft.input.says_the_same(input);
+            ids.contains(&draft.id) && draft.account == *account && is_same()
+        })
+    }
+
+    /// Nobody knows whether the disk still has it.
+    pub fn not_on_disk(&mut self, id: Uuid) {
+        for entry in self.open.iter_mut().filter(|entry| entry.draft.id == id) {
+            entry.is_on_disk = false;
+        }
     }
 
     /// The tries that the file of this draft has to keep for a notice.
