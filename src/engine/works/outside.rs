@@ -98,16 +98,18 @@ pub trait Folders: Send + Sync {
 
     async fn newest(&self, work: &WorkPlace) -> Result<Newest, Failure>;
 
-    /// Commits all files if they are still these. `None` if they are the same as
-    /// in the newest commit.
+    /// Commits all files if they are still these, or ends the merge that waits with
+    /// them. Commits that an agent has made after `since` stay. `None` if there is
+    /// nothing new.
     async fn commit(
         &self,
         work: &WorkPlace,
+        since: &Sha,
         files: &Tree,
         message: &str,
     ) -> Result<Option<Sha>, Failure>;
 
-    /// The weakened checks that nobody has accepted.
+    /// The weakened checks, also those that the user has accepted.
     async fn inspect(&self, work: &WorkPlace) -> Result<Vec<WeakId>, Failure>;
 
     /// Pushes this commit, and never over one that somebody else has pushed.
@@ -116,7 +118,9 @@ pub trait Folders: Send + Sync {
     /// The commit that the branch has on GitHub, if it is there.
     async fn remote(&self, work: &WorkPlace) -> Result<Option<Sha>, Failure>;
 
-    async fn merge_main(&self, work: &WorkPlace) -> Result<Merged, Failure>;
+    /// Merges the newest main branch into the one of the work, whose newest commit is
+    /// this.
+    async fn merge_main(&self, work: &WorkPlace, since: &Sha) -> Result<Merged, Failure>;
 
     /// Leaves a merge that is half done, so that this is the newest commit again
     /// and the files are the ones from before the merge. Does nothing if there is
@@ -168,6 +172,9 @@ pub trait Book: Send + Sync {
     async fn works(&self) -> Result<Loaded<SavedWork>, StoreError>;
 
     async fn queue(&self) -> Result<Loaded<WorkId>, StoreError>;
+
+    /// The weakened checks of a work that the user has accepted.
+    async fn accepted(&self, work: WorkId) -> Result<Vec<WeakId>, StoreError>;
 
     async fn save(&self, page: Page) -> Result<(), StoreError>;
 

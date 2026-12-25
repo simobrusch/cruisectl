@@ -73,6 +73,7 @@ impl WorkFolders {
         let tip = self.begin(&own, folder, since).await?;
         let files = self.files_now(&own, folder, None, &Purpose::Commit);
         let files = files.await?;
+        agreed.check_tested(&files.tree)?;
         let old = tree_of(&own, &tip).await?;
         let start = tree_of(&own, since).await?;
         let mut olds = vec![start.to_string()];

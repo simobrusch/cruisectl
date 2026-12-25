@@ -60,6 +60,19 @@ impl Address {
         &self.0
     }
 
+    /// Whether this is an address of a repo with this name, such as `shop/pay`, on
+    /// whatever host.
+    pub fn is_of(&self, repo: &str) -> bool {
+        let path = self.0.trim_end_matches('/');
+        let path = path.strip_suffix(".git").unwrap_or(path);
+        let start = path.len().checked_sub(repo.len());
+        let split = start.and_then(|start| path.split_at_checked(start));
+        // Whatever comes before has to end where the name of a folder begins.
+        split.is_some_and(|(before, name)| {
+            name.eq_ignore_ascii_case(repo) && before.ends_with(['/', ':'])
+        })
+    }
+
     /// For the settings of a work folder, where an agent can read it. The name
     /// in an SSH address stays, since nothing works without it.
     pub(super) fn without_login(&self) -> String {

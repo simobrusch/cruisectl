@@ -96,7 +96,7 @@ const FILES: [&str; 3] = [
 ];
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Times {
+pub(crate) struct Times {
     pub quick: Duration,
     /// For a checkout, for loading a whole repo, and to wait for others who do.
     pub long: Duration,

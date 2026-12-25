@@ -90,6 +90,7 @@ mod missing;
 mod moved;
 mod named_changes;
 mod nested;
+mod newest;
 mod place;
 mod private;
 mod program;
@@ -133,7 +134,7 @@ mod way;
 mod work_folder;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use address::Address;
 pub use agent::AgentGit;
@@ -153,6 +154,7 @@ pub use merge::MainMerged;
 pub use missing::{Missing, MissingChange, MissingLines};
 pub use moved::Spot;
 pub use nested::{Guarded, NestedRepo};
+pub use newest::Newest;
 pub use program::Git;
 pub use push::DroppedBranch;
 pub use refused::{Doubt, Doubtful, Refused};

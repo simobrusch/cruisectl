@@ -1,6 +1,7 @@
 //! Runs the works of agents in the engine: it starts them, tells them the settings,
 //! shows them and passes on what the user wants.
 
+mod folders;
 mod logins;
 mod real;
 mod requests;

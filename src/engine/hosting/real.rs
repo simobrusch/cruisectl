@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use super::folders::GitFolders;
 use super::unbuilt::Unbuilt;
 use super::{Host, ReadSettings};
 use crate::agent::Runner;
@@ -18,17 +19,6 @@ impl Host {
     pub fn of_computer(engine: &Engine, paths: &Paths) -> Self {
         // One for all steps, since it knows the logins that they had.
         let runner = Arc::new(Runner::new(&paths.data_dir, environment()));
-        let ports = engine.ports();
-        let unbuilt = Arc::new(Unbuilt);
-        let outside = Outside {
-            runner: runner.clone(),
-            folders: unbuilt.clone(),
-            github: ports.github.clone(),
-            hands: Arc::new(FewHands::new(ports.hands.clone())),
-            clock: Arc::new(RealClock),
-            script: unbuilt,
-            book: Arc::new(engine.book()),
-        };
         let (file, flags) = (paths.config_file.clone(), paths.profile.flags());
         let settings: ReadSettings = Arc::new(move || {
             if file.exists() {
@@ -38,6 +28,17 @@ impl Host {
                 Ok(Config::default())
             }
         });
+        let folders = GitFolders::new(&paths.data_dir, runner.clone(), settings.clone());
+        let ports = engine.ports();
+        let outside = Outside {
+            runner: runner.clone(),
+            folders: Arc::new(folders),
+            github: ports.github.clone(),
+            hands: Arc::new(FewHands::new(ports.hands.clone())),
+            clock: Arc::new(RealClock),
+            script: Arc::new(Unbuilt),
+            book: Arc::new(engine.book()),
+        };
         Self::new(outside, runner, settings).closed(NOT_YET)
     }
 }

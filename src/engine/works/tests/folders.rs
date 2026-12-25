@@ -116,6 +116,7 @@ impl Folders for World {
     async fn commit(
         &self,
         work: &WorkPlace,
+        since: &Sha,
         files: &Tree,
         message: &str,
     ) -> Result<Option<Sha>, Failure> {
@@ -123,6 +124,7 @@ impl Folders for World {
         let commit_all = |truth: &mut Truth| {
             let folder = truth.folder(work);
             assert_eq!(folder.files, files.0, "other files than were tested");
+            assert_eq!(newest(folder).sha, *since);
             if newest(folder).files == folder.files {
                 return None;
             }
@@ -174,11 +176,12 @@ impl Folders for World {
         Ok(self.in_folder(work, look).await)
     }
 
-    async fn merge_main(&self, work: &WorkPlace) -> Result<Merged, Failure> {
+    async fn merge_main(&self, work: &WorkPlace, since: &Sha) -> Result<Merged, Failure> {
         // It can be cut short in the middle.
         self.in_folder(work, |truth| {
             let folder = truth.folder(work);
             assert_eq!(folder.half_merge, None, "a merge into a half one");
+            assert_eq!(newest(folder).sha, *since);
             folder.half_merge = Some(folder.files.clone());
             folder.files = format!("{}+conflict", folder.files);
         })

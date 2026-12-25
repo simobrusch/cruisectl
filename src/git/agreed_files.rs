@@ -2,8 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
+use super::error::GitError;
 use super::markers::ExampleMarks;
 use super::missing::MissingChange;
+use super::refused::Refused;
+use super::tree::Tree;
 
 /// Each question has an answer of its own, so nobody agrees to one that they
 /// haven't seen.
@@ -19,10 +22,20 @@ pub struct AgreedFiles {
     /// Files with examples of marks, which were a
     /// [`Refused::Markers`](super::Refused::Markers).
     pub examples: Vec<ExampleMarks>,
+    /// If given, only exactly these files are committed. Otherwise it is
+    /// [`Refused::NotTested`](super::Refused::NotTested), and nothing has changed.
+    pub tested: Option<Tree>,
 }
 
 impl AgreedFiles {
     pub(super) fn has_doubt(&self, path: &Path) -> bool {
         self.doubts.iter().any(|known| known == path)
+    }
+
+    pub(super) fn check_tested(&self, files: &Tree) -> Result<(), GitError> {
+        match &self.tested {
+            Some(tested) if tested != files => Err(Refused::NotTested.into()),
+            _ => Ok(()),
+        }
     }
 }
