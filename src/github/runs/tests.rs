@@ -207,7 +207,8 @@ async fn a_run_says_what_github_says() {
         url: "https://github.com/shop/pay/actions/runs/4".into(),
         pr: None,
         state: RunState::Failed,
-        jobs: None,
+        // Those of a later attempt are read at once, and this one has none.
+        jobs: Some(Vec::new()),
         // The time of this attempt, not of the first one.
         at: "2026-12-24T11:30:00Z".parse().expect("a time"),
     };
@@ -648,6 +649,47 @@ async fn whoever_has_no_answer_gets_the_jobs_of_an_ended_run_again() {
     for (whole, expected) in [(false, true), (false, false), (true, true)] {
         let read = repo.read(RunRound { whole, ..due() }).await;
         assert_eq!(find(&read, 1).jobs.is_some(), expected);
+    }
+}
+
+/// GitHub copies the jobs that weren't started again with their old start. Only this
+/// list tells that they are of the new attempt.
+#[tokio::test(start_paused = true)]
+async fn the_jobs_of_a_rerun_are_read_at_once_and_then_as_those_of_others() {
+    let again = |run| with(run, json!({"run_attempt": 2}));
+    let of_attempt = |attempt: u32| {
+        let job = job(10, "lint", "completed", Some("failure"));
+        vec![with(job, json!({"run_attempt": attempt}))]
+    };
+    for run in [passed(1), failed(1), running(1)] {
+        let repo = Repo::with([again(run), passed(2)]).await;
+        repo.put_jobs(1, of_attempt(2));
+
+        let read = repo.read(RunRound::default()).await;
+        assert_eq!(names(find(&read, 1)), Some(vec!["lint"]));
+        assert_eq!(names(find(&read, 2)), None);
+
+        let count = repo.asked().len();
+        repo.read(RunRound::default()).await;
+        assert_eq!(repo.asked()[count..], ["runs"]);
+    }
+
+    // One whose jobs can't be had is asked for again, but not in every round.
+    let repo = Repo::with([again(passed(1))]).await;
+    repo.put_jobs(1, of_attempt(1));
+    for (round, jobs) in [
+        (RunRound::default(), 1),
+        (RunRound::default(), 0),
+        (due(), 1),
+    ] {
+        let count = repo.asked().len();
+        let read = repo.read(round).await;
+        assert_eq!(find(&read, 1).jobs, None);
+        let asked = repo.asked().split_off(count);
+        assert_eq!(
+            asked.iter().filter(|path| path.ends_with("jobs")).count(),
+            jobs
+        );
     }
 }
 

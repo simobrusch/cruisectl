@@ -100,7 +100,7 @@ impl Memory {
             seen.round = self.round;
             seen.went_on |= run.state.may_go_on();
             let is_on_screen = round.on_screen == Some(run.id);
-            if is_on_screen || seen.is_due(run.state, round.due.jobs) {
+            if is_on_screen || seen.is_due(run, round.due.jobs) {
                 due.push((!is_on_screen, seen.asked, key));
             }
         }
@@ -121,14 +121,18 @@ impl Memory {
 }
 
 impl Seen {
-    fn is_due(&self, state: RunState, is_time: bool) -> bool {
-        match state {
+    fn is_due(&self, run: &Run, is_time: bool) -> bool {
+        // Those of its jobs that weren't started again keep their old start, so their
+        // checks look like those of the attempt before until the jobs are read.
+        let is_rerun = run.attempt > 1;
+        let is_time = is_time || is_rerun && self.asked.is_none();
+        match run.state {
             // One that waits can go on, and then wait for something else.
             RunState::Queued | RunState::Running | RunState::WaitingForApproval => is_time,
             // Its workflow has not begun, or nobody knows what this is.
             RunState::ActionRequired | RunState::Other => false,
             // How it ended is worth a last look.
-            _ => self.went_on && self.read != Some(state),
+            _ => (self.went_on || is_rerun && is_time) && self.read != Some(run.state),
         }
     }
 }
