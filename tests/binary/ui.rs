@@ -55,6 +55,21 @@ impl Ui {
         columns: u16,
         rows: u16,
     ) -> Self {
+        Self::start_in(program, args, env, (columns, rows), ANSWERS)
+    }
+
+    /// In a terminal of 80x24 that answers no question by itself.
+    pub fn start_unanswered(program: &Path, args: &[&str], env: &[(&str, String)]) -> Self {
+        Self::start_in(program, args, env, (80, 24), b"")
+    }
+
+    fn start_in(
+        program: &Path,
+        args: &[&str],
+        env: &[(&str, String)],
+        (columns, rows): (u16, u16),
+        answers: &'static [u8],
+    ) -> Self {
         let size = PtySize {
             rows,
             cols: columns,
@@ -78,8 +93,8 @@ impl Ui {
         let keys = terminal.master.take_writer().expect("writer");
         let keys: Keys = Arc::new(Mutex::new(keys));
         let written = Arc::default();
-        let (shown, noted, answers) = (screen.clone(), Arc::clone(&written), keys.clone());
-        thread::spawn(move || show(output, &shown, &noted, &answers));
+        let (shown, noted, typed) = (screen.clone(), Arc::clone(&written), keys.clone());
+        thread::spawn(move || show(output, &shown, &noted, &typed, answers));
         let child = terminal.slave.spawn_command(command).expect("start");
         Self {
             terminal,
@@ -254,6 +269,7 @@ fn show(
     screen: &Mutex<Parser>,
     written: &Mutex<Vec<u8>>,
     keys: &Mutex<Box<dyn Write + Send>>,
+    answers: &[u8],
 ) {
     let mut bytes = [0; 4096];
     let mut has_answered = false;
@@ -273,7 +289,7 @@ fn show(
             has_answered = true;
             let mut keys = keys.lock().expect("lock");
             // The program may have ended already.
-            let _ = keys.write_all(ANSWERS).and_then(|()| keys.flush());
+            let _ = keys.write_all(answers).and_then(|()| keys.flush());
         }
     }
 }

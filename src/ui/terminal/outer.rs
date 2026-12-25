@@ -1,15 +1,18 @@
 //! Asks the terminal around us what it can do and which colors it has.
 //!
 //! This has to happen before crossterm reads keys: it takes answers that it
-//! doesn't know for typed text. What the user types meanwhile isn't lost.
+//! doesn't know for typed text. What the user types meanwhile isn't lost, and
+//! [`Late`] looks for answers that come too late.
 
 use std::io::{self, Write};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use jiff::Timestamp;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 
+use super::late::Late;
 use crate::terminal::{Colors, Rgb};
 use crate::ui::app::Outer;
 
@@ -30,16 +33,26 @@ pub struct Answers {
     pub outer: Outer,
     /// Keys that the user pressed in the meantime.
     pub typed: Vec<KeyEvent>,
+    /// Looks for the answers that are missing, if there are any.
+    pub late: Option<Late>,
     /// Whether the answer to the last question is there.
     is_done: bool,
+}
+
+/// What the colors are called that we ask for: text, background, cursor, and
+/// those with a number.
+pub(super) fn color_names() -> impl Iterator<Item = String> {
+    let special = ["10", "11", "12"].map(String::from);
+    special.into_iter().chain((0..16).map(|i| format!("4;{i}")))
 }
 
 /// The colors, Kitty's protocol, and at last a question that each terminal
 /// knows.
 fn questions() -> String {
-    let indexed: String = (0..16).map(|i| format!("\x1b]4;{i};?\x1b\\")).collect();
-    let special = "\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b]12;?\x1b\\";
-    format!("{special}{indexed}\x1b[?u\x1b[c")
+    let colors: String = color_names()
+        .map(|name| format!("\x1b]{name};?\x1b\\"))
+        .collect();
+    format!("{colors}\x1b[?u\x1b[c")
 }
 
 /// Whether a terminal of this kind (`TERM`) answers. The console of Linux would
@@ -92,7 +105,7 @@ fn is_answering(chunk: &[u8]) -> bool {
     chunk.windows(2).any(is_start)
 }
 
-/// Takes answers and keys apart. What isn't complete yet is left out.
+/// Takes answers and keys apart. What isn't complete yet is left to [`Late`].
 fn read(bytes: &[u8]) -> Answers {
     let mut answers = Answers::default();
     let mut rest = bytes;
@@ -104,12 +117,17 @@ fn read(bytes: &[u8]) -> Answers {
         let taken = match (first, rest.get(1)) {
             (&ESC, Some(b']' | b'P' | b'_')) => read_text(rest, &mut answers.outer.colors),
             (&ESC, Some(b'[')) => read_sequence(rest, &mut answers),
+            // The key, or the start of the next answer.
+            (&ESC, None) if !answers.is_done => None,
             _ => read_key(rest, &mut answers.typed),
         };
         let Some(taken) = taken else {
             break;
         };
         rest = &rest[taken..];
+    }
+    if !answers.is_done {
+        answers.late = Some(Late::new(rest, Timestamp::now()));
     }
     answers
 }
@@ -231,6 +249,8 @@ fn read_key(bytes: &[u8], typed: &mut Vec<KeyEvent>) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    use crossterm::event::Event;
+
     use super::*;
 
     #[test]
@@ -263,6 +283,29 @@ mod tests {
             assert!(!read(&all[..end]).is_done, "{end}");
         }
         assert!(read(all).is_done);
+    }
+
+    #[test]
+    fn missing_answers_are_looked_for_later() {
+        assert_eq!(read(b"j\x1b[?1c").late, None);
+        let now = Timestamp::now();
+        for cut in ["", "\x1b]11;rgb:1e", "\x1b[?62;"] {
+            let answers = read(format!("j\x1b[?0u{cut}").as_bytes());
+            assert_eq!(answers.late, Some(Late::new(cut.as_bytes(), now)));
+        }
+    }
+
+    /// Nobody can say yet whether it starts an answer.
+    #[test]
+    fn a_last_escape_is_not_lost() {
+        let mut answers = read(b"j\x1b");
+        assert_eq!(answers.typed, [KeyEvent::from(KeyCode::Char('j'))]);
+        let held = answers.late.as_mut().expect("no answer came");
+        let keys = held.on_silence(Timestamp::now());
+        assert!(matches!(keys[..], [(Event::Key(key), _)] if key == KeyCode::Esc.into()));
+
+        // After the last answer, it's only a key.
+        assert_eq!(read(b"\x1b[?1c\x1b").typed, [KeyCode::Esc.into()]);
     }
 
     #[test]
