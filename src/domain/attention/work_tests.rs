@@ -19,12 +19,12 @@ fn row(name: &str, reason: &str, since: i64) -> WorkItem {
     work_item(ItemRef::Story(key(name)), reason, at(since))
 }
 
-fn waits_for(why: Why) -> Option<Waiting> {
-    Some(Waiting {
+fn waits_for(why: Why) -> Waiting {
+    Waiting {
         why,
         since: at(5),
         until: None,
-    })
+    }
 }
 
 #[test]
@@ -75,11 +75,11 @@ fn a_work_that_waits_needs_nobody() {
         ..work("PAY-1", Phase::Queued, 5)
     };
     let slot = WorkView {
-        wait: waits_for(Why::Slot),
+        wait: Some(waits_for(Why::Slot)),
         ..work("PAY-1", Phase::Doing(Step::Build), 5)
     };
     let checks = WorkView {
-        wait: waits_for(Why::ChecksRunning),
+        wait: Some(waits_for(Why::ChecksRunning)),
         ..work("PAY-1", Phase::Checking, 5)
     };
     for (work, reason) in [

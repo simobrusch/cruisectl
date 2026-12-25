@@ -16,7 +16,10 @@ use super::details::{Asking, write_details};
 use super::fit::write_snapshot;
 use super::looking::Looking;
 use crate::cli::Service;
-use crate::domain::{Action, JiraAccount, PostRequest, Snapshot, SprintRequest, StoryRequest};
+use crate::domain::work::WorkRequest;
+use crate::domain::{
+    Action, Consent, Errand, JiraAccount, PostRequest, Snapshot, SprintRequest, StoryRequest,
+};
 use crate::engine::sessions::Desk;
 use crate::engine::sync::Feed;
 use crate::protocol::{FrameError, PROTOCOL, ToEngine, ToUi, read_frame, write_frame};
@@ -199,23 +202,12 @@ impl Server {
                     consent,
                 }) => {
                     let place = place_in(&outcomes)?;
-                    let engine = self.engine.clone();
-                    self.begin(async move {
-                        let doing = engine.do_deed(client, id, me.as_deref(), *errand, &consent);
-                        // It has many steps, so it's large.
-                        let outcome = Box::pin(doing).await;
-                        place.send(ToUi::Outcome { id, outcome });
-                    })
-                    .await;
+                    self.do_deed((client, id, me), *errand, consent, place)
+                        .await;
                 }
                 Some(ToEngine::Work { id, request }) => {
                     let place = place_in(&outcomes)?;
-                    let engine = self.engine.clone();
-                    self.begin(async move {
-                        let outcome = Box::pin(engine.work(*request)).await;
-                        place.send(ToUi::Outcome { id, outcome });
-                    })
-                    .await;
+                    self.ask_of_works(id, *request, place).await;
                 }
                 Some(ToEngine::Settle { id, at, is_there }) => {
                     let engine = self.engine.clone();
@@ -251,6 +243,32 @@ impl Server {
         }
         drop((outcomes, asking));
         pending().await
+    }
+
+    async fn do_deed(
+        &self,
+        (client, id, me): (Uuid, u64, Option<String>),
+        errand: Errand,
+        consent: Consent,
+        place: mpsc::OwnedPermit<ToUi>,
+    ) {
+        let engine = self.engine.clone();
+        self.begin(async move {
+            let doing = engine.do_deed(client, id, me.as_deref(), errand, &consent);
+            // It has many steps, so it's large.
+            let outcome = Box::pin(doing).await;
+            place.send(ToUi::Outcome { id, outcome });
+        })
+        .await;
+    }
+
+    async fn ask_of_works(&self, id: u64, request: WorkRequest, place: mpsc::OwnedPermit<ToUi>) {
+        let engine = self.engine.clone();
+        self.begin(async move {
+            let outcome = Box::pin(engine.work(request)).await;
+            place.send(ToUi::Outcome { id, outcome });
+        })
+        .await;
     }
 
     /// Begins the action before it returns, so that actions keep their order.
