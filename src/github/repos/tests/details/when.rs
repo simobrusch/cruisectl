@@ -161,6 +161,30 @@ async fn a_run_that_never_ends_is_looked_at_less_and_less() {
     assert!((5..=8).contains(&read), "{read} times in an hour");
 }
 
+/// Only a few are read at a time, and repeated tries must not take all of them.
+#[tokio::test(start_paused = true)]
+async fn those_that_nobody_has_read_come_before_another_try() {
+    let world = World::new(&[PAY], &[]).await;
+    let mut old = numbered(1);
+    old["updatedAt"] = json!("2026-12-23T09:00:00Z");
+    world.put(PAY, old);
+    for number in 2..=100 {
+        let mut pr = numbered(number);
+        pr["whole"]["suites"] = json!([suite("CI", "IN_PROGRESS", None)]);
+        world.put(PAY, pr);
+    }
+    world.fetch(&whole()).await;
+    // Eight in each round, so all of them had their turn after 13.
+    for _ in 0..13 {
+        after(20).await;
+        world.fetch(&next()).await;
+    }
+    let mut read = world.in_full();
+    read.sort_unstable();
+    read.dedup();
+    assert_eq!(read.len(), 100);
+}
+
 /// The list still has the old commit, which nobody should merge any more.
 #[tokio::test(start_paused = true)]
 async fn a_push_between_two_pages_makes_a_clean_one_doubtful() {

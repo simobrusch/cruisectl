@@ -189,6 +189,8 @@ impl Details {
             (
                 !is_shown(id),
                 !is_waited_for,
+                // Another try must not keep one from its first.
+                detail.looks > 0,
                 Reverse(detail.mark.updated),
                 *id,
             )
