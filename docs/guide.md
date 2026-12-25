@@ -72,7 +72,7 @@ If you leave the form, it asks whether to keep your text. If GitHub's answer get
 
 To review one, open its Changes tab. `c` writes a note on the line under the cursor, or on the lines you selected with `V`. Your notes stay on this computer until `a` or `x` sends them all in one review: `a` approves, `x` asks for changes, and you can also choose only to comment. On your own pull request, GitHub only lets you comment.
 
-If new commits came in between, your notes move along with their lines, and the form says how many have moved and which line each was on before. A note only moves if the lines around it show that it is the same place. If those have changed too, or other code reads the same, the note is listed without a line, and `Ctrl+t` puts it into the text. Check the lines before you send: cruisectl compares only the code, not what it means.
+If new commits came in between, your notes move along with their lines, and the form says how many have moved and which line each was on before. A note only moves if the nearest lines with words or numbers around it show that it is the same place. If those have changed too, or other code reads the same, the note is listed without a line, and `Ctrl+t` puts it into the text. Check the lines before you send: cruisectl compares only the code, not what it means.
 
 `p` sends a pull request to the team: it is no draft any more, and the people and teams you name are asked for a review. You can ask Copilot too. That can cost money, so it has a field and a question of its own.
 
@@ -83,7 +83,7 @@ Some things to know:
 - Before anything goes out, a question names the pull request and the commit, and what isn't clean or not known about it. A yes means that you want it anyway.
 - A review, a merge and `p` are for the commit you saw. If there is a newer one, nothing is sent. The same goes for a merge if the pull request goes into another branch by then. GitHub can't check that branch itself, so a change in the last seconds before a merge can go unnoticed.
 - cruisectl never merges past the rules of a repo, and not a pull request that is part of a stack. Do that in the browser.
-- One review of a pull request goes out at a time. If GitHub's answer to one got lost, the question before the next one says so first. Its notes stay until you or cruisectl have found out what became of it.
+- One review of a pull request goes out at a time. If GitHub's answer to one got lost, the question before the next one says so first. Its notes stay until you or cruisectl have found out what became of it. A note that went out can only be changed on GitHub. If you still have it open here and write something else, that becomes a new note.
 - "In the queue" isn't merged. The log says what became of it.
 - Where a deployment waits, `a` and `x` are about the deployment. The code is approved in the Changes tab.
 

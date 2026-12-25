@@ -148,6 +148,14 @@ impl Known {
         deeds.any(|saved| !saved.state.is_settled() && saved.id != *id && is_of_it(&saved.deed))
     }
 
+    /// Whether this note, with just this text, surely went out with a review.
+    pub fn has_sent(&self, note: &LineRemark) -> bool {
+        let sent = note.as_sent();
+        let mut made = self.deeds.values();
+        !note.id.is_nil()
+            && made.any(|saved| saved.state == DeedState::Made && saved.notes.contains(&sent))
+    }
+
     pub fn cancelled(&self) -> Vec<Cancelled> {
         let made = self.deeds.values();
         let made = made.filter(|deed| deed.state == DeedState::Made);

@@ -60,10 +60,11 @@ pub struct LineRemark {
     pub body: String,
 }
 
-/// The lines around some code, as the user saw them.
+/// The nearest lines around some code that have a letter or a digit, as the user saw
+/// them. Brackets are everywhere, so they say nothing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Near {
-    /// `None` where the shown part of the file begins or ends.
+    /// `None` if the shown part of the file has none there.
     pub before: Option<String>,
     pub after: Option<String>,
     /// Whether the code was only there in the whole change of the file.
@@ -87,23 +88,17 @@ struct Spot {
 }
 
 impl Near {
+    /// Whether all that is known of the lines around it is the same there. Where a shown
+    /// part ends, more can follow.
     fn is_beside(&self, spot: &Spot) -> bool {
-        (&self.before, &self.after) == (&spot.before, &spot.after)
+        let is_same = |was: &Option<String>, now: &Option<String>| was.is_none() || was == now;
+        is_same(&self.before, &spot.before) && is_same(&self.after, &spot.after)
     }
 
-    /// Whether at least one line beside it says that this is the same place. A bracket
-    /// says nothing.
+    /// Whether at least one line around it says that this is the same place.
     fn is_known_at(&self, spot: &Spot) -> bool {
-        let pairs = [(&self.before, &spot.before), (&self.after, &spot.after)];
-        let says = |line: &str| line.chars().any(char::is_alphanumeric);
-        let is_telling = |(was, _): &(&Option<String>, &Option<String>)| {
-            was.as_ref().is_some_and(|was| says(was))
-        };
-        let mut telling = pairs.into_iter().filter(is_telling).peekable();
-        if telling.peek().is_none() {
-            return self.before.is_none() && self.after.is_none();
-        }
-        telling.any(|(was, now)| was == now)
+        let is_same = |was: &Option<String>, now: &Option<String>| was.is_some() && was == now;
+        is_same(&self.before, &spot.before) || is_same(&self.after, &spot.after)
     }
 }
 
@@ -195,8 +190,11 @@ impl LineRemark {
             after: own.after.clone(),
             is_alone: spots.len() == 1,
         });
-        let near =
-            near.filter(|near| spots.iter().filter(|spot| near.is_beside(spot)).count() == 1);
+        let is_telling = |near: &Near| {
+            let has_lines = near.before.is_some() || near.after.is_some();
+            has_lines && spots.iter().filter(|spot| near.is_beside(spot)).count() == 1
+        };
+        let near = near.filter(is_telling);
         Self { near, ..self }
     }
 
@@ -273,7 +271,8 @@ impl LineRemark {
         let hunks = hunks.iter().filter(move |_| is_known);
         let spots = hunks.flat_map(move |hunk| {
             let all = self.rows_of(hunk);
-            let text = |at: Option<usize>| Some(all.get(at?)?.code().0.to_string());
+            let says = |row: &&&Row| row.code().0.chars().any(char::is_alphanumeric);
+            let text = |row: Option<&&Row>| row.map(|row| row.code().0.to_string());
             let places = all.windows(length).enumerate().filter(|(_, rows)| {
                 let has_change =
                     self.side == Side::New || rows.iter().any(|row| row.kind == RowKind::Removed);
@@ -283,8 +282,8 @@ impl LineRemark {
                 Some(Spot {
                     from: self.side.number(rows.first()?)?,
                     line: self.side.number(rows.last()?)?,
-                    before: text(at.checked_sub(1)),
-                    after: text(Some(at + length)),
+                    before: text(all[..at].iter().rev().find(says)),
+                    after: text(all[at + length..].iter().find(says)),
                 })
             });
             spots.collect::<Vec<_>>()

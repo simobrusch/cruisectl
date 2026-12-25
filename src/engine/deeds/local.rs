@@ -29,6 +29,7 @@ const LINK_NOT_SAVED: &str = "This counts for now, but it isn't saved yet. If th
 const OTHER_COMMIT: &str = "Your other notes are about another commit by now. Close this and open \
     it again.";
 const OTHER_TEXT: &str = "Another window has changed this note. Close this and open it again.";
+const SENT: &str = "This note went out with your review. Change or delete it on GitHub.";
 const OTHER_NOTES: &str = "Your notes have changed since. Close this and open it again.";
 const NOTES_NOT_SAVED: &str = "Your notes are kept for now, but they aren't saved yet. If the \
     engine stops before that, they are lost.";
@@ -215,6 +216,17 @@ impl State {
             return Err(OTHER_COMMIT);
         }
         let place = was.and_then(|was| draft.lines.iter().position(|note| note.is_same(was)));
+        let is_new = |now: &LineRemark| was.is_none_or(|was| was.body.trim() != now.body.trim());
+        if let (None, Some(was)) = (place, was)
+            && !now.as_ref().is_some_and(is_new)
+        {
+            // The window has nothing of its own to save, only what was there before.
+            if draft.lines.iter().any(|note| note.id == was.id) {
+                return Err(OTHER_TEXT);
+            } else if self.known.has_sent(was) {
+                return Err(SENT);
+            }
+        }
         match (place, now) {
             (Some(at), Some(now)) => {
                 let id = draft.lines[at].id;
@@ -232,12 +244,7 @@ impl State {
                     draft.lines.push(LineRemark { id, ..now });
                 }
             }
-            (None, None) => {
-                let is_it = |note: &LineRemark| was.is_some_and(|was| was.id == note.id);
-                if draft.lines.iter().any(is_it) {
-                    return Err(OTHER_TEXT);
-                }
-            }
+            (None, None) => {}
         }
         self.keep_review(draft);
         Ok(())

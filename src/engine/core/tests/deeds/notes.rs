@@ -3,6 +3,7 @@
 
 use uuid::Uuid;
 
+use super::super::create::support::paths;
 use super::texts::{kept, restarted, world};
 use super::*;
 use crate::domain::samples::review_draft;
@@ -171,6 +172,8 @@ async fn two_windows_never_overwrite_the_notes_of_each_other() {
     let refused = change(&w, Some(&first), None).await;
     let expected = "Another window has changed this note. Close this and open it again.";
     assert_eq!(refused, Err(expected.into()));
+    let unchanged = change(&w, Some(&first), Some(&first)).await;
+    assert_eq!(unchanged, Err(expected.into()));
     let mine = note(5, "Mine");
     change(&w, Some(&first), Some(&mine)).await.expect("saves");
     let all = texts(&["Newer", "Window 2", "Mine"]);
@@ -276,13 +279,80 @@ async fn the_form_of_a_note_never_brings_sent_ones_back() {
     let review = review(&w, "First", std::slice::from_ref(&one));
     w.agree_to(1, &review).await;
 
+    // It would go out a second time, and nobody can take it back from here.
+    let sent = "This note went out with your review. Change or delete it on GitHub.";
+    let refused = change(&w, Some(&one), Some(&one)).await;
+    assert_eq!(refused, Err(sent.into()));
+    let refused = change(&w, Some(&one), None).await;
+    assert_eq!(refused, Err(sent.into()));
+    assert_eq!(read(&w).await, None);
+
     // What the user wrote in place of the sent one is new.
     let two = note(5, "Two");
     change(&w, Some(&one), Some(&two)).await.expect("saves");
     assert_eq!(left(&w).await.0, texts(&["Two"]));
-    let gone = change(&w, Some(&one), None).await;
-    gone.expect("nothing to take out");
-    assert_eq!(left(&w).await.0, texts(&["Two"]));
+    let two = read(&w).await.expect("a draft").lines.remove(0);
+    assert_ne!(two.id, one.id);
+    // It goes out once too, and the engine still knows it after a restart.
+    w.agree_to(2, &self::review(&w, "Second", std::slice::from_ref(&two)))
+        .await;
+    w.t.engine.saved().await;
+    let w = restarted(w).await;
+    for note in [one, two] {
+        let refused = change(&w, Some(&note), Some(&note)).await;
+        assert_eq!(refused, Err(sent.into()));
+    }
+    assert_eq!(read(&w).await, None);
+}
+
+/// Then the user still wants it here.
+#[tokio::test(start_paused = true)]
+async fn a_note_that_another_window_has_deleted_can_be_saved_again() {
+    let w = world().await;
+    let one = write(&w, 5, "One").await;
+    change(&w, Some(&one), None).await.expect("deleted");
+    let again = change(&w, Some(&one), None).await;
+    again.expect("nothing to take out");
+
+    change(&w, Some(&one), Some(&one)).await.expect("saves");
+
+    assert_eq!(left(&w).await.0, texts(&["One"]));
+}
+
+/// Until the review is surely there, its notes can still change here.
+#[tokio::test(start_paused = true)]
+async fn a_note_of_a_review_in_doubt_can_be_saved_as_it_is() {
+    let (w, notes) = lost_review().await;
+
+    change(&w, Some(&notes[0]), Some(&notes[0]))
+        .await
+        .expect("saves");
+
+    assert_eq!(left(&w).await.0, texts(&["One", "Two"]));
+    settle(&w, true).await;
+    assert_eq!(read(&w).await, None);
+}
+
+/// The text of the review has the words of the note, but not on the disk.
+#[tokio::test(start_paused = true)]
+async fn a_note_stays_if_the_disk_does_not_take_the_text() {
+    let (w, _, errand) = with_lost_note().await;
+    // A file is where the folder for the texts has to be.
+    let folder = paths(&w.t.dir).data_dir.join("drafts/github");
+    std::fs::create_dir_all(folder.parent().expect("a parent")).expect("a folder");
+    std::fs::write(&folder, "").expect("a file");
+    let keep = DraftRequest::KeepText {
+        text: errand.text.expect("a name"),
+        me: Some(w.login()),
+        deed: Box::new(errand.deed),
+    };
+
+    let _ = w.t.engine.draft(keep).await;
+
+    assert_eq!(left(&w).await.1, texts(&["One"]));
+    let w = restarted(w).await;
+    assert_eq!(kept(&w), []);
+    assert_eq!(left(&w).await.1, texts(&["One"]));
 }
 
 #[tokio::test(start_paused = true)]

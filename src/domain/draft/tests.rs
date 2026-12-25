@@ -110,9 +110,9 @@ fn a_note_is_about_one_side_of_the_change() {
 
 #[test]
 fn a_note_goes_along_with_its_lines() {
-    let new = rows(10, &["+let a = 1;", "+let b = 2;"]);
-    let new = note(&new).within(&file(PATH, &[new]));
-    let old = note_in(&[rows(10, &["-let a = 1;"])], "let a = 1;");
+    let new = rows(9, &[" fn pay() {", "+let a = 1;", "+let b = 2;"]);
+    let new = note(&new[1..]).within(&file(PATH, &[new]));
+    let old = note_in(&[rows(9, &[" fn pay() {", "-let a = 1;"])], "let a = 1;");
     let later = rows(
         20,
         &[" fn pay() {", "-let a = 1;", "+let a = 1;", "+let b = 2;"],
@@ -131,7 +131,7 @@ fn a_note_goes_along_with_its_lines() {
 
 #[test]
 fn a_note_follows_its_file_to_another_name() {
-    let line = rows(10, &["+let a = 1;"]);
+    let line = rows(9, &[" fn pay() {", "+let a = 1;"]);
     let renamed = FileChange {
         old_path: Some(PATH.into()),
         ..file("src/cash.rs", std::slice::from_ref(&line))
@@ -146,7 +146,7 @@ fn a_note_follows_its_file_to_another_name() {
 /// It must not stand at lines that the user didn't mean.
 #[test]
 fn a_note_without_a_certain_place_is_lost_but_kept() {
-    let line = rows(10, &["+return None;"]);
+    let line = rows(9, &["+fn pay() {", "+return None;"]);
     let note = note_in(std::slice::from_ref(&line), "return None;");
     let too_large = FileChange {
         body: ChangeBody::TooLarge,
@@ -155,10 +155,13 @@ fn a_note_without_a_certain_place_is_lost_but_kept() {
     for later in [
         vec![],
         vec![file("src/other.rs", std::slice::from_ref(&line))],
-        vec![file(PATH, &[rows(10, &["+return Some(1);"])])],
+        vec![file(PATH, &[rows(9, &["+fn pay() {", "+return Some(1);"])])],
         // It only went, or didn't.
-        vec![file(PATH, &[rows(10, &["-return None;"])])],
-        vec![file(PATH, &[line.clone(), rows(30, &["+return None;"])])],
+        vec![file(PATH, &[rows(9, &["-fn pay() {", "-return None;"])])],
+        vec![file(
+            PATH,
+            &[line.clone(), rows(30, &["+fn pay() {", "+return None;"])],
+        )],
         vec![too_large],
     ] {
         let moved = draft(note.clone()).moved_to(&changes("b2", later));
@@ -219,6 +222,49 @@ fn a_note_never_goes_to_other_code_that_reads_the_same() {
     // Nobody knows about a note of an older version whether it was there only once.
     let old = LineRemark { near: None, ..note };
     assert_eq!(after(old, &[first]), None);
+}
+
+/// So ends nearly every function, and the brackets there say nothing.
+#[test]
+fn a_note_between_brackets_stays_with_its_function() {
+    const END: &str = "    Ok(())";
+    let function = |from, name: &str, says: &str| {
+        let head = format!("+fn {name}() {{");
+        let says = format!("+        {says};");
+        rows(
+            from,
+            &[&head, "+    if ok {", &says, "+    }", "+    Ok(())", "+}"],
+        )
+    };
+    let both = |from| {
+        [
+            function(from, "pay", "charge()"),
+            function(from + 70, "refund", "give_back()"),
+        ]
+    };
+    let note = note_in(&both(10), END);
+    assert_eq!(note.line, 14);
+    assert_eq!(after(note.clone(), &both(10)[1..]), None);
+    let alone = note_in(&both(10)[..1], END);
+    assert_eq!(after(alone, &both(10)[1..]), None);
+    let moved = after(note, &both(20)).expect("a place");
+    assert_eq!((moved.line, moved.written_at), (24, Some(14)));
+
+    // Nothing else shows where it was.
+    let bare = |from| rows(from, &["+    }", "+    Ok(())", "+}"]);
+    let note = note_in(&[bare(10)], END);
+    assert_eq!(after(note, &[bare(80)]), None);
+
+    // The shown part ends behind the note, and in another one more follows.
+    let cut = |from| rows(from, &["+    log();", "+    Ok(())", "+}"]);
+    let longer = |from| {
+        rows(
+            from,
+            &["+    log();", "+    Ok(())", "+}", "+fn refund() {"],
+        )
+    };
+    let note = note_in(&[cut(10), longer(80)], END);
+    assert_eq!(after(note, &[cut(80)]), None);
 }
 
 #[test]
