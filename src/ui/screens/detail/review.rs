@@ -27,6 +27,7 @@ const FENCE: &str = "```";
 const NOT_SENT: &str = "You began a review on GitHub and didn't send it. Until you send or delete \
     it there, you can't answer in a conversation.";
 const LACKS_LINES: &str = "GitHub didn't send the lines that this is about.";
+const NO_TEXT: &str = "Without a text.";
 const ONLY_HERE: &str = "Only this computer knows.";
 
 /// Which conversations the user folded or unfolded.
@@ -172,7 +173,7 @@ fn draw_folded(doc: &mut Doc, thread: &Thread, reader: &Reader, context: &Contex
         return;
     };
     doc.part(part_of(thread));
-    let place = fit_path(&place(thread), doc.width / 2);
+    let place = fit_path(&place(thread), doc.width * 2 / 5);
     let mut row = vec![
         Span::raw(FOLDED),
         Span::styled(place, context.theme.key()),
@@ -184,11 +185,10 @@ fn draw_folded(doc: &mut Doc, thread: &Thread, reader: &Reader, context: &Contex
         row.push(doc.dim(format!("{GAP}{all}")));
     }
     let mut lines = first.text.lines().map(clean);
-    let line = lines.find(|line| !line.trim().is_empty());
-    row.push(Span::raw(format!(
-        "{GAP}{}",
-        line.unwrap_or_default().trim()
-    )));
+    row.push(match lines.find(|line| !line.trim().is_empty()) {
+        Some(line) => Span::raw(format!("{GAP}{}", line.trim())),
+        None => doc.dim(format!("{GAP}{NO_TEXT}")),
+    });
     doc.line(row);
     for remark in &thread.remarks {
         doc.stands_for(part_of_remark(remark));
@@ -273,7 +273,7 @@ fn draw_code(doc: &mut Doc, thread: &Thread) {
 
 fn draw_text(doc: &mut Doc, thread: &Thread, remark: &Remark) {
     if clean(&remark.text).trim().is_empty() {
-        doc.note("  Without a text.");
+        doc.note(&format!("{}{NO_TEXT}", " ".repeat(INDENT)));
         return;
     }
     if thread.kind != ThreadKind::Lines {

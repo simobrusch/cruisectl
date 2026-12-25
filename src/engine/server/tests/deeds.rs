@@ -144,7 +144,7 @@ async fn a_remark_of_a_person_is_not_settled_here() {
     let text = text(answer_to(&mut client, Some(me(&setup)), deed).await);
 
     let expected = "Nothing was changed. A person wrote this. \
-                    Answer it on GitHub, or mark it as seen.";
+                    Answer it, or mark it as seen.";
     assert_eq!(text, expected);
     assert!(is_open(&setup, &remark));
 }

@@ -110,7 +110,7 @@ fn a_conversation_shows_its_code_and_all_that_was_said() {
     let places = [
         "src/export.rs:52",
         "\"customer_ref\",",
-        "Jonas",
+        "Finance imports",
         "Good point.",
     ];
     let places = places.map(|text| position(&ui, text));
@@ -273,11 +273,12 @@ fn a_begun_review_is_named_before_anybody_types() {
     });
     go_to(&mut ui, "Finance imports the old name");
     assert_eq!(ui.keys("c"), []);
-    assert!(ui.bottom().contains("You began a review"), "{}", ui.text());
+    let text = "You began a review on GitHub. Send or delete it there first. Press o.";
+    assert_eq!(ui.bottom().trim(), text);
     assert!(!ui.shows("Answer Jonas"), "{}", ui.text());
     // They can have sent it since the last look.
     assert_eq!(looks_again(&mut ui), Some(Subject::Talk(pr_id(85))));
-    let effects = ui.click("You began a review");
+    let effects = ui.click("Press o.");
     assert!(matches!(effects[..], [Effect::Browse(_)]), "{effects:?}");
 
     // Below the pull request, GitHub takes a text.
@@ -503,26 +504,45 @@ fn github_is_asked_again_as_soon_as_something_was_done() {
     assert_eq!(looks_again(&mut ui), Some(Subject::Talk(pr_id(85))));
 }
 
+/// What GitHub says 20 seconds later.
+fn later(ui: &mut Ui, change: impl Fn(&mut Vec<Thread>)) {
+    let later = now() + SignedDuration::from_secs(21);
+    let (ask, at) = ui.looks_for(later).expect("a question");
+    let github = cruisectl::demo::ports(now()).github;
+    let mut content = wait(github.look(&at)).expect("an answer");
+    threads(change)(&mut content);
+    let answer = Ok(Box::new(content));
+    ui.app.on_message(ToUi::Look { ask, at, answer });
+}
+
 /// The next key would be about something else otherwise.
 #[test]
 fn the_cursor_stays_on_a_conversation_that_moves() {
     let mut ui = people();
     go_to(&mut ui, "Finance imports the old name");
-    let later = now() + SignedDuration::from_secs(21);
-    let (ask, at) = ui.looks_for(later).expect("a question");
-    let github = cruisectl::demo::ports(now()).github;
-    let mut content = wait(github.look(&at)).expect("an answer");
-    threads(|all| {
+    later(&mut ui, |all| {
         let thread = jonas(all);
         thread.is_resolved = true;
         thread.remarks[0].open = false;
         thread.remarks[0].answer = Some(Answered::Resolved);
-    })(&mut content);
-    let answer = Ok(Box::new(content));
-    ui.app.on_message(ToUi::Look { ask, at, answer });
+    });
 
-    assert!(cursor(&ui).contains("src/export.rs:52"), "{}", ui.text());
-    assert!(cursor(&ui).contains('▸'), "{}", ui.text());
+    assert!(cursor(&ui).contains("▸ src/export.rs:52"), "{}", ui.text());
+}
+
+#[test]
+fn a_click_is_never_about_another_conversation() {
+    let goes = |all: &mut Vec<Thread>| all.retain(|thread| thread.id.0 != "PRRT_8530");
+    let mut ui = people();
+    ui.right_click("Finance imports the old name");
+    later(&mut ui, goes);
+    assert_eq!(ui.click("Resolve (a)"), []);
+
+    let mut ui = people();
+    go_to(&mut ui, "Finance imports the old name");
+    let place = ui.place_of("a Resolve");
+    later(&mut ui, goes);
+    assert_eq!(ui.blind_mouse(LEFT, place, 100_000), []);
 }
 
 #[test]

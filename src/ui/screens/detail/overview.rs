@@ -277,8 +277,8 @@ fn comments(pr: &Pr) -> String {
     let open = remarks.iter().filter(|c| c.open).count();
     match (open, remarks.len() - open) {
         (0, 0) => "None".into(),
-        (0, resolved) => format!("{resolved} resolved"),
+        (0, done) => format!("{done} done"),
         (open, 0) => format!("{open} open"),
-        (open, resolved) => format!("{open} open, {resolved} resolved"),
+        (open, done) => format!("{open} open, {done} done"),
     }
 }

@@ -1,0 +1,48 @@
+---
+source: tests/ui/detail_looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left                                                                                            6 need you   2 working   1 waiting
+ My work  Board                                                                                                                                  synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Answer Jonas in src/export.rs:52
+ Jonas: Finance imports the old name. Can we keep both until March? ```suggestion "customer", "customer_ref", ```
+
+ Until March, then the old name goes.
+
+
+
+
+
+
+
+
+
+
+▌
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ Ctrl+s Send   Ctrl+e Editor   Esc Cancel

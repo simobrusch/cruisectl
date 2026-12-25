@@ -373,13 +373,13 @@ impl Detail {
         let in_talk = |cmd| self.name_in_talk(cmd, s).is_some();
         [
             (Cmd::Back, true),
+            (Cmd::Approve, in_talk(Cmd::Approve)),
+            (Cmd::Stop, in_talk(Cmd::Stop)),
+            (Cmd::Comment, in_talk(Cmd::Comment)),
             (
                 Cmd::Open,
                 self.tab == Tab::Review && self.picks(Cmd::Open, &subject),
             ),
-            (Cmd::Approve, in_talk(Cmd::Approve)),
-            (Cmd::Stop, in_talk(Cmd::Stop)),
-            (Cmd::Comment, in_talk(Cmd::Comment)),
             (Cmd::Open, self.has_link(&subject)),
             (Cmd::Open, self.name_of_logs(s).is_some()),
             (Cmd::Reload, self.reading().is_some_and(Reading::lacks_text)),

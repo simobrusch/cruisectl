@@ -15,7 +15,7 @@ use crate::engine::trouble::Source;
 use crate::protocol::{ActionOutcome, DraftRequest};
 use crate::store::Store;
 
-const OF_PERSON: &str = "Nothing was changed. A person wrote this. Answer it on GitHub, or \
+const OF_PERSON: &str = "Nothing was changed. A person wrote this. Answer it, or \
     mark it as seen.";
 const NO_REASON: &str = "Nothing was changed. Say why you reject this, or nobody can tell later.";
 const NOT_SAVED: &str = "Your answer counts for now, but it isn't saved yet. If the engine stops \

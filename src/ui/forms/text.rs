@@ -212,9 +212,15 @@ struct TextForm {
 impl TextForm {
     fn new(pr: &PrId, to: To, title: String, said: Option<&Said>, note: Option<&str>) -> Self {
         let quote = said.map(|said| {
-            let words = said.remark.text.split_whitespace();
-            let text = words.collect::<Vec<_>>().join(" ");
-            format!("{}: {}", author(said), clean(&text))
+            let text = &said.remark.text;
+            // Code in one row says nothing.
+            let prose = text
+                .split("```")
+                .next()
+                .filter(|prose| !prose.trim().is_empty());
+            let words = prose.unwrap_or(text).split_whitespace();
+            let words = words.collect::<Vec<_>>().join(" ");
+            format!("{}: {}", author(said), clean(&words))
         });
         Self {
             pr: pr.clone(),
@@ -264,7 +270,7 @@ impl TextForm {
             To::Remark(remark) => Deed::Answer {
                 pr,
                 remark: remark.clone(),
-                answer: Answered::Rejected(body),
+                answer: Answered::Rejected(body.trim().into()),
             },
         }
     }
