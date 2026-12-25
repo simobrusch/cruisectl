@@ -55,6 +55,8 @@ pub(super) struct Shown<'a> {
     /// How many failures wait behind it.
     pub more: usize,
     pub offer: Option<&'a Target>,
+    /// Whether these are our own words, and not those of a program.
+    pub is_ours: bool,
 }
 
 impl Programs {
@@ -171,6 +173,7 @@ impl Messages {
                 failed: true,
                 more: self.failures.len() - 1,
                 offer: offer.as_ref(),
+                is_ours: true,
             });
         }
         let (Message { text, offer }, seen) = match (&self.news, &self.programs.shown) {
@@ -183,6 +186,7 @@ impl Messages {
             failed: false,
             more: 0,
             offer: offer.as_ref(),
+            is_ours: self.news.is_some(),
         })
     }
 }

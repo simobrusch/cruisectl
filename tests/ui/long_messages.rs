@@ -1,0 +1,210 @@
+//! Messages that are longer than a row.
+
+use crossterm::event::MouseEventKind;
+use cruisectl::domain::Snapshot;
+use cruisectl::protocol::{ActionOutcome, Signal, ToEngine};
+
+use super::lists::*;
+use super::split_support::{DRAG, LARGE, SMALL, Split, UP, with_shells};
+use super::support::*;
+use super::terminal_support::Running;
+
+/// As long as GitHub's own ones are.
+const REFUSAL: &str = "GitHub doesn't let your login do this: Resource not accessible by personal \
+                       access token (needs deployments: write). Nothing was changed on GitHub.";
+
+/// The last rows as one text.
+fn last(ui: &Ui, rows: usize) -> String {
+    let lines = ui.lines();
+    let rows = lines[lines.len() - rows..].iter();
+    let words: Vec<&str> = rows.flat_map(|row| row.split_whitespace()).collect();
+    words.join(" ")
+}
+
+/// With two changes that have no answer yet, 1 and 2.
+fn waiting(size: (u16, u16)) -> Ui {
+    waiting_with(snapshot(), size)
+}
+
+fn waiting_with(data: Snapshot, size: (u16, u16)) -> Ui {
+    let mut ui = open(":board", data);
+    ui.size = (160, 45);
+    for story in ["PAY-158", "PAY-155"] {
+        ui.click(story);
+        assert_eq!(ui.keys("L").len(), 1, "{}", ui.text());
+    }
+    ui.size = size;
+    ui
+}
+
+#[test]
+fn a_long_refusal_can_be_read_to_its_end() {
+    for (size, rows) in [((80, 24), 2), ((110, 30), 2), ((200, 45), 1)] {
+        let mut ui = waiting(size);
+        let before = ui.text();
+        ui.app.on_message(failed(1, REFUSAL));
+        assert_eq!(last(&ui, rows), REFUSAL, "{}", ui.text());
+
+        // It goes with the next key, and gives the rows back.
+        ui.key(ESC);
+        // Only the card is back in its place.
+        let same = |text: &str| text.lines().skip(22).map(String::from).collect::<Vec<_>>();
+        assert_eq!(same(&ui.text()), same(&before));
+    }
+}
+
+#[test]
+fn a_long_refusal_says_how_many_wait_behind_it() {
+    let mut ui = waiting((80, 24));
+    ui.app.on_message(failed(1, REFUSAL));
+    ui.app.on_message(failed(2, "Try again."));
+    assert_eq!(last(&ui, 3), format!("{REFUSAL} (1 more)"));
+}
+
+#[test]
+fn a_long_message_hides_neither_the_cursor_nor_a_question() {
+    let mut ui = open(":backlog", snapshot());
+    ui.size = (80, 24);
+    ui.keys("G");
+    let row = ui.lines()[22].clone();
+    assert!(row.contains("PAY-"), "{}", ui.text());
+    ui.keys("b");
+    ui.app.on_message(failed(1, REFUSAL));
+    assert_shows(&ui, &[row.trim_end()]);
+    assert_eq!(last(&ui, 2), REFUSAL);
+
+    // The help takes all the room that it gets.
+    ui.keys("?");
+    let end = ui.lines()[23].clone();
+    let mut ui = open(":backlog", snapshot());
+    ui.size = (80, 24);
+    ui.keys("b?");
+    assert_eq!(ui.lines()[23], end);
+    ui.app.on_message(failed(1, REFUSAL));
+    assert_eq!(last(&ui, 2), REFUSAL, "{}", ui.text());
+}
+
+/// Half of the window is enough for one of them.
+#[test]
+fn an_endless_message_leaves_room_for_the_rest() {
+    let mut ui = waiting((80, 24));
+    ui.app.on_message(failed(1, &"word ".repeat(1_000)));
+    let lines = ui.lines();
+    assert!(!lines[11].contains("word word"), "{}", ui.text());
+    assert!(lines[12].contains("word word"), "{}", ui.text());
+    assert!(lines[23].ends_with('…'), "{}", ui.text());
+}
+
+#[test]
+fn news_and_problems_of_a_service_can_be_read_to_their_end_too() {
+    let mut ui = waiting((80, 24));
+    let done = ActionOutcome::Done(REFUSAL.into());
+    ui.app.on_message(outcome(1, done));
+    assert_eq!(last(&ui, 2), REFUSAL);
+
+    let ui = Ui::showing(Snapshot {
+        problems: vec![REFUSAL.into(), "Jira is slow.".into()],
+        ..snapshot()
+    });
+    assert_eq!(last(&ui, 3), format!("{REFUSAL} (1 more)"));
+}
+
+/// A program would have to draw everything anew in a smaller pane, twice.
+#[test]
+fn a_long_message_changes_no_pane() {
+    for size in [SMALL, LARGE] {
+        let mut split = Split::of(waiting_with(with_shells(2), size));
+        split.open("alpha");
+        split.window("v");
+        split.window("L");
+        split.open("bravo");
+        let (text, before) = (split.ui.text(), split.size_of("bravo"));
+        let long = format!("{REFUSAL} {REFUSAL}");
+        split.ui.app.on_message(failed(1, &long));
+        split.tick();
+        let rows = if size == SMALL { 4 } else { 2 };
+        assert_eq!(last(&split.ui, rows), long, "{}", split.ui.text());
+        assert_eq!(split.size_of("bravo"), before);
+
+        split.mouse(LEFT, (10, size.1 - 2));
+        assert_eq!(split.ui.text(), text);
+    }
+}
+
+/// It lies over them, and only takes itself away.
+#[test]
+fn a_click_on_a_long_message_does_not_reach_the_pane_behind_it() {
+    for from in [0, 10, 100] {
+        let mut split = Split::of(waiting_with(with_shells(2), LARGE));
+        split.open("alpha");
+        split.window("v");
+        split.window("L");
+        split.open("bravo");
+        split.write("alpha", "\x1b[?1000h");
+        split.write("bravo", "\x1b[?1000h");
+        split.keys("i");
+        split.told();
+        let told = |split: &mut Split| {
+            let is_input = |message: &ToEngine| matches!(message, ToEngine::Input { .. });
+            split.told().iter().filter(|x| is_input(x)).count()
+        };
+        let long = format!("{REFUSAL} {REFUSAL}");
+        let text = split.ui.text();
+        let place = (from, 43);
+
+        split.ui.app.on_message(failed(1, &long));
+        assert_eq!(last(&split.ui, 2), long, "{}", split.ui.text());
+        split.mouse(MouseEventKind::ScrollDown, place);
+        split.mouse(LEFT, place);
+        assert_eq!(told(&mut split), 0);
+        assert_eq!(split.ui.text(), text);
+
+        // Now it does.
+        split.mouse(LEFT, (100, 43));
+        split.mouse(UP, (100, 43));
+        assert_ne!(told(&mut split), 0);
+    }
+}
+
+/// It can stay for hours.
+#[test]
+fn a_long_problem_never_covers_a_program() {
+    let data = Snapshot {
+        problems: vec![REFUSAL.into()],
+        ..with_shells(1)
+    };
+    let mut split = Split::of(Ui::showing(data));
+    split.open("alpha");
+    assert!(split.ui.bottom().ends_with('…'), "{}", split.ui.text());
+    assert!(split.ui.bottom().contains("GitHub doesn't"));
+    assert_eq!(split.ui.text().matches("GitHub doesn't").count(), 1);
+}
+
+#[test]
+fn a_program_gets_only_one_row_for_its_words() {
+    let mut open = Running::open("$ ", (80, 24));
+    open.signal(Signal::Attention(REFUSAL.into()));
+    open.ui.app.on_tick(now());
+    assert!(open.ui.bottom().starts_with(" "), "{}", open.ui.text());
+    assert!(open.ui.bottom().contains("GitHub doesn't"));
+    assert!(open.ui.bottom().ends_with('…'), "{}", open.ui.text());
+}
+
+/// Else the rows would move away under the pointer.
+#[test]
+fn a_long_message_waits_until_the_drag_is_over() {
+    let mut ui = open(":backlog", snapshot());
+    ui.size = LARGE;
+    ui.click("PAY-157");
+    ui.keys("b");
+    let from = ui.place_of("PAY-160");
+    let to = ui.place_of("Sprint 42  act");
+    ui.mouse(LEFT, from);
+    ui.mouse(DRAG, to);
+    let before = ui.text();
+    ui.app.on_message(failed(1, REFUSAL));
+    assert_eq!(ui.text(), before);
+
+    ui.mouse(UP, from);
+    assert_eq!(last(&ui, 2), REFUSAL, "{}", ui.text());
+}

@@ -63,6 +63,7 @@ use std::collections::VecDeque;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use ratatui::layout::Rect;
 
 use super::hits::Hits;
 use super::key::Key;
@@ -240,6 +241,8 @@ pub struct App {
     redraws: usize,
     /// Whether the last frame had no room for anything but a hint.
     too_small: Cell<bool>,
+    /// Where a message of several rows lies over what else is there.
+    covered: Cell<Rect>,
     /// When the last frame was drawn.
     drawn_at: Cell<Timestamp>,
     /// The frame before it, for clicks that were meant for that one.
@@ -315,6 +318,7 @@ impl App {
             site: None,
             redraws: 0,
             too_small: Cell::new(false),
+            covered: Cell::new(Rect::ZERO),
             drawn_at: Cell::new(Timestamp::UNIX_EPOCH),
             before: RefCell::new(None),
             hits: Hits::default(),

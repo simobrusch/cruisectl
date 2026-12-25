@@ -230,7 +230,8 @@ impl App {
             terminal.is_some_and(|x| x.has_pointer(event.kind))
         });
         let focused = self.panes.place_of(self.panes.focused());
-        let here = focused.filter(|x| x.inner.contains(place)).map(|x| x.pane);
+        let here = focused.filter(|x| x.inner.contains(place) && !self.is_behind_message(place));
+        let here = here.map(|x| x.pane);
         let pane = holder.or(here).filter(|_| !is_covered)?;
         self.panes.terminal_in(pane)?;
         // The terminal may not have been there yet.

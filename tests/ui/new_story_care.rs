@@ -124,13 +124,10 @@ fn a_failure_comes_before_the_title() {
         why: why.into(),
     };
     answer(&mut ui, ask, answered);
-    assert!(
-        ui.bottom()
-            .trim_start()
-            .starts_with("Nothing was sent, because Jira couldn't be searched"),
-        "{}",
-        ui.bottom()
-    );
+    // It takes two rows, and the title comes behind it.
+    let above = ui.lines()[22].clone();
+    assert!(above.starts_with(" Nothing was sent, because"), "{above}");
+    assert!(ui.bottom().contains("You're offline."), "{}", ui.bottom());
 }
 
 #[test]

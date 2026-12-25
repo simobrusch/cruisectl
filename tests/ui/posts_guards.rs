@@ -75,7 +75,7 @@ fn unsent_ones_are_not_denied_if_nobody_knows() {
     data.is_cut = true;
     let mut ui = Ui::showing(data);
     ui.command(":unsent");
-    assert!(ui.bottom().contains("too much data"), "{}", ui.bottom());
+    assert!(ui.shows("too much data"), "{}", ui.text());
 
     let mut ui = Ui::fresh();
     ui.command(":unsent");

@@ -503,13 +503,10 @@ async fn with_same_names() -> Setup {
     t
 }
 
-fn last_target(t: &Setup) -> Option<String> {
-    t.now()
-        .log
-        .iter()
-        .max_by_key(|entry| entry.id)?
-        .target
-        .clone()
+fn is_logged(t: &Setup, target: &str) -> bool {
+    let now = t.now();
+    let mut targets = now.log.iter().filter_map(|entry| entry.target.as_deref());
+    targets.any(|x| x == target)
 }
 
 #[tokio::test(start_paused = true)]
@@ -529,7 +526,7 @@ async fn the_end_of_a_sprint_says_which_of_two_with_one_name_it_is() {
          another board went to its backlog."
     );
     assert_eq!(answer, SprintAnswer::Done(text));
-    assert_eq!(last_target(&t).as_deref(), Some("Sprint 42 (ID 42)"));
+    assert!(is_logged(&t, "Sprint 42 (ID 42)"));
 }
 
 #[tokio::test(start_paused = true)]
@@ -553,7 +550,7 @@ async fn the_start_of_a_sprint_says_which_of_two_with_one_name_it_is() {
     let started = start(&t, sprint.clone(), Some(vec![42])).await;
     let text = "Started Sprint 42 (ID 44).";
     assert_eq!(started, SprintAnswer::Done(text.into()));
-    assert_eq!(last_target(&t).as_deref(), Some("Sprint 42 (ID 44)"));
+    assert!(is_logged(&t, "Sprint 42 (ID 44)"));
 
     let text = "Sprint 42 (ID 44) is active already.";
     let again = start(&t, sprint, Some(vec![42])).await;

@@ -17,7 +17,7 @@ use crate::ui::pane::Pane;
 use crate::ui::screens::detail::Tab;
 use crate::ui::screens::{AGENTS, GITHUB, is_about_connection, misses};
 use crate::ui::screens::{Page, View};
-use crate::ui::text::{clean, fit, width};
+use crate::ui::text::{clean, fit, width, wrap};
 use crate::ui::{Cmd, ScreenId};
 
 const MIN_WIDTH: u16 = 80;
@@ -36,6 +36,20 @@ struct Message {
     style: Style,
     /// What a click on it does.
     offer: Option<Target>,
+    /// Whether it takes more rows if one is too short for it.
+    may_grow: bool,
+}
+
+/// The last rows of the window.
+struct Bottom {
+    /// Always at least one.
+    rows: Vec<String>,
+    style: Style,
+    offer: Option<Target>,
+    /// Behind the message, instead of a click on it.
+    undo: Vec<Span<'static>>,
+    /// The keys so far, on the right.
+    pending: String,
 }
 
 impl Message {
@@ -45,8 +59,28 @@ impl Message {
             more: 0,
             style,
             offer: None,
+            may_grow: true,
         }
     }
+}
+
+/// The text in rows of `columns`, with `more` at its end. The last row has only
+/// `room` for it. If it takes more than `most` rows, it is cut.
+fn in_rows(text: &str, more: &str, columns: usize, room: usize, most: usize) -> Vec<String> {
+    let cut = |text: &str| fit(text, room.saturating_sub(width(more))) + more;
+    if most <= 1 || width(text) + width(more) <= room {
+        return vec![cut(text)];
+    }
+    let mut rows = wrap(&format!("{text}{more}"), columns);
+    if rows.last().is_some_and(|last| width(last) > room) {
+        rows.push(String::new());
+    }
+    if rows.len() > most {
+        rows.truncate(most);
+        let last = rows.pop().unwrap_or_default();
+        rows.push(cut(&format!("{last} …")));
+    }
+    rows
 }
 
 impl App {
@@ -56,6 +90,7 @@ impl App {
         let window = frame.area();
         let too_small = window.width < MIN_WIDTH || window.height < MIN_HEIGHT;
         self.too_small.set(too_small);
+        self.covered.set(Rect::ZERO);
         self.fell_back.set(self.fell_back.get() && too_small);
         if too_small {
             self.draw_too_small(frame, window);
@@ -87,11 +122,29 @@ impl App {
             hits: &self.hits,
         });
         self.draw_header(frame, top, tabs, view.as_ref());
+        // What a drop would do is only known once the rest is drawn.
+        let is_dragging = self.is_dragging_story() || self.is_dragging();
+        let columns = usize::from(bottom.width);
+        // Asking for it counts as showing it.
+        let is_told = !is_dragging && self.prompt.is_none();
+        let message = is_told.then(|| self.message()).flatten();
+        let words = self.bottom(message, columns, usize::from(window.height / 2));
+        let extra = u16::try_from(words.rows.len() - 1).unwrap_or(0);
+        let bottom = Rect {
+            y: bottom.y - extra,
+            height: bottom.height + extra,
+            ..bottom
+        };
         let wide = Rect {
             height: rule.height + body.height,
             ..rule
         };
-        if self.panes.is_shown && self.help.is_none() {
+        let body = Rect {
+            height: body.height - extra,
+            ..body
+        };
+        if self.has_panes_in_view() {
+            // Their programs would draw everything anew in another size.
             self.draw_panes(frame, wide, view.as_ref());
         } else {
             let line = "─".repeat(usize::from(rule.width));
@@ -100,7 +153,13 @@ impl App {
         }
         // A screen may offer other keys in a window of another size.
         self.draw_hints(frame, hints);
-        self.draw_bottom(frame, bottom);
+        let words = if is_dragging {
+            let message = self.prompt.is_none().then(|| self.message());
+            self.bottom(message.flatten(), columns, 1)
+        } else {
+            words
+        };
+        self.draw_bottom(frame, bottom, words);
         if let Some(dialog) = self.dialog().filter(|_| self.prompt.is_none()) {
             let behind = self.dialogs.iter().skip(1);
             let waiting = behind.filter(|dialog| !dialog.is_sprint_form()).count();
@@ -190,50 +249,95 @@ impl App {
         frame.render_widget(names, area);
     }
 
-    fn draw_bottom(&self, frame: &mut Frame, area: Rect) {
+    /// The message and the keys so far. `area` has a row for each part of it.
+    fn draw_bottom(&self, frame: &mut Frame, area: Rect, bottom: Bottom) {
         if let Some(prompt) = &self.prompt {
             let note = self.note.map(|note| self.note_text(note));
             return prompt.draw(frame, area, self.theme, note.as_deref(), Some(&self.hits));
         }
+        let Bottom {
+            rows,
+            style,
+            offer,
+            undo,
+            pending,
+        } = bottom;
+        if rows.len() > 1 {
+            // Panes don't make room for it.
+            let whole = area.outer(Margin::new(1, 0));
+            frame.render_widget(Clear, whole);
+            self.hits.add(whole, Target::Nothing);
+            self.covered.set(whole);
+        }
+        for (text, row) in rows.iter().zip(area.rows()) {
+            let offer = offer.clone().filter(|_| undo.is_empty());
+            self.hits.add_row(row, [(width(text), offer)]);
+            frame.render_widget(Span::styled(text.as_str(), style), row);
+        }
+        let Some(last) = area.rows().next_back() else {
+            return;
+        };
+        if !undo.is_empty() {
+            let text = rows.last().map_or(0, |text| width(text));
+            let before = if text == 0 { 0 } else { text + GAP.len() };
+            let taken = undo.iter().map(Span::width).sum();
+            self.hits.add_row(last, [(before, None), (taken, offer)]);
+            let from = u16::try_from(before).unwrap_or(u16::MAX);
+            let place = Rect {
+                x: last.x.saturating_add(from),
+                width: last.width.saturating_sub(from),
+                ..last
+            };
+            frame.render_widget(Line::from(undo), place);
+        }
+        let pending = Line::styled(pending, self.theme.key());
+        frame.render_widget(pending.right_aligned(), last);
+    }
+
+    /// What the last rows say, in `columns` and in at most `most` rows. More than
+    /// one is only for a message that would be cut otherwise.
+    fn bottom(&self, message: Option<Message>, columns: usize, most: usize) -> Bottom {
         let count = self.count.map(|count| count.to_string());
         let is_holding = self.panes.open().is_some_and(Pane::is_holding);
         let held = if is_holding { HELD } else { "" };
         let pending = count.unwrap_or_default() + &display(&self.pending) + held;
-        let room = usize::from(area.width).saturating_sub(width(&pending) + 1);
-        if let Some(Message {
-            text,
-            more,
-            style,
-            offer,
-        }) = self.message()
-        {
-            let more = match more {
-                0 => String::new(),
-                more => format!(" ({more} more)"),
+        let room = columns.saturating_sub(width(&pending) + 1);
+        let Some(message) = message else {
+            return Bottom {
+                rows: vec![String::new()],
+                style: Style::new(),
+                offer: None,
+                undo: Vec::new(),
+                pending,
             };
-            let undo = match &offer {
-                Some(Target::Undo(undo)) => {
-                    let wanted = width(&text) + width(&more) + GAP.len();
-                    self.draw_undo(undo, room.saturating_sub(wanted).max(room / 2))
-                }
-                _ => Vec::new(),
+        };
+        let Message { text, more, .. } = message;
+        let more = match more {
+            0 => String::new(),
+            more => format!(" ({more} more)"),
+        };
+        let most = if message.may_grow { most } else { 1 };
+        let wanted = width(&text) + width(&more);
+        let (mut undo, mut left) = (Vec::new(), room);
+        if let Some(Target::Undo(offer)) = &message.offer {
+            let beside = |columns| {
+                let undo = self.draw_undo(offer, columns);
+                let taken: usize = undo.iter().map(Span::width).sum();
+                (undo, room.saturating_sub(GAP.len() + taken))
             };
-            let taken: usize = undo.iter().map(Span::width).sum();
-            let gap = if undo.is_empty() { "" } else { GAP };
-            let room = room.saturating_sub(width(&more) + gap.len() + taken);
-            let text = fit(&text, room) + &more;
-            if undo.is_empty() {
-                self.hits.add_row(area, [(width(&text), offer)]);
-            } else {
-                let before = width(&text) + gap.len();
-                self.hits.add_row(area, [(before, None), (taken, offer)]);
+            (undo, left) = beside(room.saturating_sub(wanted + GAP.len()).max(room / 2));
+            if most > 1 && wanted > left {
+                // It has a row for itself then, if it needs that.
+                (undo, left) = beside(room);
             }
-            let mut line = Line::from(vec![Span::styled(text, style), Span::raw(gap)]);
-            line.extend(undo);
-            frame.render_widget(line, area);
         }
-        let pending = Line::styled(pending, self.theme.key());
-        frame.render_widget(pending.right_aligned(), area);
+        Bottom {
+            rows: in_rows(&text, &more, columns, left, most),
+            style: message.style,
+            offer: message.offer,
+            undo,
+            pending,
+        }
     }
 
     /// The most important message. It counts as seen.
@@ -268,6 +372,7 @@ impl App {
                     .offer
                     .filter(|offer| self.still_offers(offer))
                     .cloned(),
+                may_grow: shown.is_ours,
                 ..Message::new(shown.text.into(), style)
             });
         }
@@ -300,8 +405,14 @@ impl App {
         let first = Message::new(clean(problems.first()?), self.theme.warning());
         Some(Message {
             more: problems.len() - 1,
+            // It can stay for long, and would hide what a program shows.
+            may_grow: !self.has_panes_in_view(),
             ..first
         })
+    }
+
+    fn has_panes_in_view(&self) -> bool {
+        self.panes.is_shown && self.help.is_none()
     }
 
     /// The engine may know of a newer change by now, or that this one is gone.
@@ -356,5 +467,33 @@ impl App {
             (ItemRef::Pr(_) | ItemRef::Run(_), _) => true,
             (ItemRef::Story(_), tab) => matches!(tab, Tab::Changes | Tab::Review | Tab::Checks),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_takes_more_rows_only_if_it_would_be_cut() {
+        let rows = |text, more, room, most| in_rows(text, more, 10, room, most);
+        assert_eq!(rows("one two", "", 10, 5), ["one two"]);
+        assert_eq!(rows("one  two", " (1)", 12, 5), ["one  two (1)"]);
+        assert_eq!(
+            rows("one two three", " (1)", 10, 5),
+            ["one two", "three (1)"]
+        );
+        // Without room for its end beside something else, that has a row for itself.
+        assert_eq!(rows("one two three", "", 5, 5), ["one two", "three"]);
+        assert_eq!(rows("one two three", "", 4, 5), ["one two", "three", ""]);
+        // A word that is wider than the window loses nothing either.
+        assert_eq!(rows("abcdefghijklm", "", 10, 5), ["abcdefghij", "klm"]);
+    }
+
+    #[test]
+    fn a_text_that_is_cut_says_so() {
+        assert_eq!(in_rows("one two three", " (1)", 10, 10, 1), ["one t… (1)"]);
+        let text = "one two three four five six";
+        assert_eq!(in_rows(text, "", 10, 10, 2), ["one two", "three fou…"]);
     }
 }
