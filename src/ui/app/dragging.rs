@@ -88,6 +88,7 @@ impl App {
             MouseEventKind::Up(MouseButton::Left) => return Some(self.drop_story(place, now)),
             MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
                 carry.has_scrolled = true;
+                self.last_click = None;
                 let is_down = event.kind == MouseEventKind::ScrollDown;
                 let key = if is_down { KeyCode::Down } else { KeyCode::Up };
                 return Some(self.on_wheel(place, key, now));
