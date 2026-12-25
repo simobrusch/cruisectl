@@ -1,23 +1,26 @@
-//! What the user does with the runs of the demo. It all happens at once, and nothing
+//! What the user does on the GitHub of the demo. It all happens at once, and nothing
 //! of it leaves this computer.
 
 use jiff::Timestamp;
 
-use super::{deployments, prs, runs, workflows};
-use crate::domain::{Deed, Input, Job, Made, RerunWhat, Run, RunState};
+use super::{Site, deployments, prs, runs, talk, workflows};
+use crate::domain::{
+    Deed, Input, Job, Made, PrId, Remark, RemarkId, RerunWhat, Run, RunState, Talk, Thread,
+    ThreadId, ThreadKind,
+};
 use crate::ports::{GitHubData, PortError};
 
 /// `now` is the time of the demo.
 pub(in crate::demo) fn make(
     deed: &Deed,
-    data: &mut GitHubData,
+    site: &mut Site,
     now: Timestamp,
 ) -> Result<Made, PortError> {
     match deed {
         Deed::Cancel {
             repo, run, attempt, ..
         } => {
-            let run = known(data, repo, *run, *attempt)?;
+            let run = known(&mut site.data, repo, *run, *attempt)?;
             if !run.state.may_go_on() {
                 return Err(refused("This run is over already."));
             }
@@ -28,7 +31,7 @@ pub(in crate::demo) fn make(
                 }
             }
             let run = run.clone();
-            note(&run, data, now);
+            note(&run, site);
             Ok(Made::Done)
         }
         Deed::Rerun {
@@ -37,7 +40,7 @@ pub(in crate::demo) fn make(
             attempt,
             what,
         } => {
-            let run = known(data, repo, *run, *attempt)?;
+            let run = known(&mut site.data, repo, *run, *attempt)?;
             if run.state.may_go_on() {
                 return Err(refused("This run isn't over yet."));
             }
@@ -61,7 +64,7 @@ pub(in crate::demo) fn make(
             run.state = RunState::Queued;
             run.at = Timestamp::now();
             let run = run.clone();
-            note(&run, data, now);
+            note(&run, site);
             Ok(Made::Done)
         }
         Deed::Start {
@@ -69,7 +72,7 @@ pub(in crate::demo) fn make(
             workflow,
             branch,
             inputs,
-        } => start(data, repo, *workflow, branch, inputs),
+        } => start(&mut site.data, repo, *workflow, branch, inputs),
         Deed::Deploy {
             repo,
             run,
@@ -79,7 +82,7 @@ pub(in crate::demo) fn make(
             approve,
             ..
         } => {
-            let run = known(data, repo, *run, *attempt)?;
+            let run = known(&mut site.data, repo, *run, *attempt)?;
             let known = deployments::of(run);
             let waiting = known.waiting.into_iter();
             let waiting: Vec<_> = waiting.map(|its| (its.environment, its.name)).collect();
@@ -99,11 +102,92 @@ pub(in crate::demo) fn make(
                 }
             }
             let run = run.clone();
-            note(&run, data, now);
+            note(&run, site);
             Ok(Made::Done)
         }
+        deed => answer(deed, site, now),
+    }
+}
+
+/// What changes the talk about a pull request.
+fn answer(deed: &Deed, site: &mut Site, now: Timestamp) -> Result<Made, PortError> {
+    match deed {
+        Deed::Comment { pr, body } => {
+            let remark = said(site, body, now)?;
+            let id = remark.id.clone();
+            change(site, pr, |talk| {
+                talk.threads.push(Thread {
+                    id: ThreadId(remark.id.0.clone()),
+                    ..talk::below(remark, ThreadKind::Conversation)
+                });
+                Ok(Made::Commented(id))
+            })
+        }
+        Deed::Reply { pr, thread, body } => {
+            let remark = said(site, body, now)?;
+            let id = remark.id.clone();
+            change(site, pr, |talk| {
+                known_thread(talk, thread)?.remarks.push(remark);
+                Ok(Made::Commented(id))
+            })
+        }
+        Deed::Resolve {
+            pr,
+            thread,
+            resolved,
+            seen,
+        } => change(site, pr, |talk| {
+            let thread = known_thread(talk, thread)?;
+            let last = thread.remarks.last();
+            if *resolved && last.is_some_and(|last| !seen.contains(&last.as_seen())) {
+                return Err(refused(
+                    "Somebody has written here since. Look at it again.",
+                ));
+            }
+            if thread.is_resolved == *resolved {
+                return Err(refused("This conversation is like that already."));
+            }
+            *thread = talk::resolved(thread.clone(), *resolved);
+            Ok(Made::Done)
+        }),
         _ => Err(refused("The demo can't do this yet.")),
     }
+}
+
+/// Something new that the user says.
+fn said(site: &Site, body: &str, now: Timestamp) -> Result<Remark, PortError> {
+    let me = site.data.me.clone();
+    let me = me.ok_or_else(|| refused("Nobody is logged in."))?;
+    let known = site.talks.values().flat_map(|talk| &talk.threads);
+    let count: usize = known.map(|thread| thread.remarks.len()).sum();
+    // The demo can lie in the past, but nobody answers before the question.
+    let at = now.max(Timestamp::now());
+    Ok(Remark {
+        id: RemarkId(format!("PRRC_new_{count}")),
+        ..talk::remark(me, at, body)
+    })
+}
+
+/// The pull request shows at once what was said about it.
+fn change(
+    site: &mut Site,
+    id: &PrId,
+    change: impl FnOnce(&mut Talk) -> Result<Made, PortError>,
+) -> Result<Made, PortError> {
+    let mut prs = site.data.prs.iter_mut();
+    let pr = prs.find(|pr| pr.id == *id);
+    let pr = pr.ok_or_else(|| refused("The demo doesn't have this pull request."))?;
+    let made = change(site.talks.entry(id.number).or_insert_with(talk::none))?;
+    let mut runs = site.data.runs.iter();
+    let run = runs.find(|run| run.pr.as_ref() == Some(id));
+    *pr = prs::judged(pr.clone(), run, &site.talks);
+    Ok(made)
+}
+
+fn known_thread<'a>(talk: &'a mut Talk, id: &ThreadId) -> Result<&'a mut Thread, PortError> {
+    let mut threads = talk.threads.iter_mut();
+    let known = threads.find(|thread| thread.id == *id && thread.kind == ThreadKind::Lines);
+    known.ok_or_else(|| refused("The demo doesn't have this conversation."))
 }
 
 fn start(
@@ -145,10 +229,10 @@ fn known<'a>(
 }
 
 /// The pull request of the run shows its checks too.
-fn note(run: &Run, data: &mut GitHubData, now: Timestamp) {
-    let its = data.prs.iter_mut();
+fn note(run: &Run, site: &mut Site) {
+    let its = site.data.prs.iter_mut();
     for pr in its.filter(|pr| run.pr.as_ref() == Some(&pr.id)) {
-        *pr = prs::judged(pr.clone(), Some(run), now);
+        *pr = prs::judged(pr.clone(), Some(run), &site.talks);
     }
 }
 

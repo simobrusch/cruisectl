@@ -30,4 +30,4 @@ expression: ui.text()
  Merge         ! Blocked: an approval is missing, "unit tests" isn't finished
  Checks        ● 1 running, 2 queued, 1 passed
  Reviews       ● Jonas waiting
- Comments      2 open
+ Comments      2 open, 2 done

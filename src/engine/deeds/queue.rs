@@ -25,6 +25,7 @@ impl Place {
             Deed::Link { pr, .. }
             | Deed::ForgetLink { pr }
             | Deed::Answer { pr, .. }
+            | Deed::ForgetAnswer { pr, .. }
             | Deed::Comment { pr, .. }
             | Deed::Reply { pr, .. }
             | Deed::Resolve { pr, .. }

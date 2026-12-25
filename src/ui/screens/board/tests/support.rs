@@ -76,6 +76,8 @@ pub fn alarming_sprint(name: &str, commenter: &str) -> Snapshot {
                 at: now(),
                 place: None,
                 open: true,
+                edited: None,
+                thread: None,
             }])
         } else {
             pr.remarks.clone()

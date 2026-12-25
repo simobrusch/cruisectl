@@ -98,6 +98,13 @@ impl Subject {
         if matches!(target, Target::Row(..) | Target::Cmd(Cmd::Open)) {
             return self == now;
         }
+        // These are about the remark under the cursor.
+        let is_for_remark = matches!(target, Target::Cmd(Cmd::Approve | Cmd::Stop | Cmd::Comment))
+            && matches!(self.detail, Some((_, Tab::Review, _)));
+        let part = |x: &Self| x.row.as_ref().map(|row| row.part.clone());
+        if is_for_remark && part(self) != part(now) {
+            return false;
+        }
         *self
             == Self {
                 row: self.row.clone(),

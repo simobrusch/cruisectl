@@ -17,6 +17,7 @@ pub(super) mod new_story;
 mod pipelines;
 pub(super) mod post;
 pub(super) mod prompt;
+pub(super) mod sprint_name;
 mod table;
 pub(in crate::ui) mod words;
 mod work;

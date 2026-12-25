@@ -99,6 +99,21 @@ fn a_folded_file_and_selected_lines() {
 fn review() {
     check("review", story(142), "5");
     check("review_open", story(139), "5");
+    check("review_of_an_ai", story(148), "5");
+}
+
+#[test]
+fn the_form_for_an_answer() {
+    for size in SIZES {
+        let mut ui = detail(snapshot(), story(139));
+        ui.app = ui.app.with_time_zone(TimeZone::UTC);
+        ui.size = size;
+        ui.keys("5");
+        ui.read();
+        ui.click("Finance imports");
+        ui.keys("cUntil March, then the old name goes.");
+        save("answer", &ui);
+    }
 }
 
 #[test]

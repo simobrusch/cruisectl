@@ -128,6 +128,7 @@ pub fn pr(number: u32) -> Pr {
         merge: MergeState::Unknown(vec![Gap::NotReadYet]),
         remarks: None,
         open_threads: None,
+        resolved: Vec::new(),
         updated: at(1),
     }
 }
@@ -142,6 +143,8 @@ pub fn remark(author: Person, second: i64) -> RemarkHead {
         at: at(second),
         place: None,
         open: true,
+        edited: None,
+        thread: None,
     }
 }
 

@@ -8,7 +8,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
 
-use super::words;
+use super::words::{self, Named};
 use crate::domain::{Choice, Sprint, SprintFacts, SprintReport, SprintRequest, is_same_name};
 use crate::ui::app::choices::list::List;
 use crate::ui::app::choices::page::{Asks, Entry, Page};
@@ -16,6 +16,7 @@ use crate::ui::app::hints::{Hint, place};
 use crate::ui::app::questions::{INNER, draw_box};
 use crate::ui::app::shown::Shown;
 use crate::ui::hits::{Hits, Pane, Target};
+use crate::ui::screens::sprint_name::THE_BACKLOG;
 use crate::ui::text::wrap;
 use crate::ui::theme::Theme;
 
@@ -27,6 +28,7 @@ const TOO_FAR: &str = "That day is too far away.";
 const OVER: &str = "That day is already over.";
 const TOO_EARLY: &str = "The last day has to be after the first one.";
 const OTHER_NAME: &str = "That isn't the name of the sprint.";
+const OTHER_ID: &str = "That isn't the name with the ID of the sprint.";
 
 #[derive(Debug)]
 pub(in crate::ui::app) struct SprintBox {
@@ -46,7 +48,7 @@ enum What {
     Look,
     Create,
     Start(SprintFacts),
-    Complete(SprintReport),
+    Complete(SprintReport, Named),
 }
 
 #[derive(Debug)]
@@ -88,7 +90,13 @@ impl SprintBox {
     }
 
     /// `active` are the names of the sprints that are active already.
-    pub fn start(sprint: SprintFacts, active: &[String], today: Date, zone: &TimeZone) -> Self {
+    pub fn start(
+        title: String,
+        sprint: SprintFacts,
+        active: &[String],
+        today: Date,
+        zone: &TimeZone,
+    ) -> Self {
         let day = |at: Option<Timestamp>| at.map(|at| zone.to_datetime(at).date());
         let first = day(sprint.starts).unwrap_or(today).max(today);
         let planned = day(sprint.ends).filter(|last| *last > first);
@@ -104,12 +112,12 @@ impl SprintBox {
             ),
             page(words::GOAL, Entry::optional(&sprint.goal)),
         ];
-        Self::new(words::start(&sprint.name), What::Start(sprint), pages)
+        Self::new(title, What::Start(sprint), pages)
     }
 
     /// `sprints` are those of the board, where the open stories can go.
     pub fn complete(report: SprintReport, sprints: &[Sprint]) -> Self {
-        let name = &report.sprint.name;
+        let name = Named::new(report.sprint.id, &report.sprint.name, sprints);
         let mut pages = Vec::new();
         let places = List::new(places(sprints, report.sprint.id));
         if let Some(places) = places.filter(|_| !report.open.is_empty()) {
@@ -118,8 +126,8 @@ impl SprintBox {
                 Entry::List(places),
             ));
         }
-        pages.push(page(&words::type_name(name), Entry::text()));
-        Self::new(words::complete(name), What::Complete(report), pages)
+        pages.push(page(&words::type_name(&name), Entry::text()));
+        Self::new(name.complete(), What::Complete(report, name), pages)
     }
 
     pub fn waits_for(&self) -> Option<u64> {
@@ -213,10 +221,14 @@ impl SprintBox {
                 }
                 end_of(last, zone).map(drop)
             }
-            (What::Complete(report), before) => {
+            (What::Complete(_, name), before) => {
                 let is_name = before.len() + 1 == self.pages.len();
-                if is_name && !is_same_name(answer, &report.sprint.name) {
-                    return Err(OTHER_NAME);
+                if is_name && !is_same_name(answer, &name.to_type()) {
+                    return Err(if name.needs_id() {
+                        OTHER_ID
+                    } else {
+                        OTHER_NAME
+                    });
                 }
                 Ok(())
             }
@@ -245,10 +257,10 @@ impl SprintBox {
                     agreed: None,
                 })
             }
-            (What::Complete(report), [places @ .., typed]) => Some(SprintRequest::Complete {
+            (What::Complete(report, name), [places @ .., typed]) => Some(SprintRequest::Complete {
                 seen: report.clone(),
                 to: places.first().and_then(|place| place.parse().ok()),
-                typed: typed.clone(),
+                typed: name.typed_name(typed),
             }),
             _ => None,
         }
@@ -337,11 +349,11 @@ fn places(sprints: &[Sprint], ends: u64) -> Vec<Choice> {
     let (active, future): (Vec<&Sprint>, Vec<_>) = others.partition(|sprint| sprint.active);
     let choice = |sprint: &Sprint| Choice {
         via: sprint.id.to_string(),
-        label: words::named(&sprint.name),
+        label: Named::new(sprint.id, &sprint.name, sprints).entry(),
     };
     let backlog = Choice {
         via: BACKLOG.into(),
-        label: "The backlog".into(),
+        label: THE_BACKLOG.into(),
     };
     let sprints = future.into_iter().chain(active).map(choice);
     sprints.chain([backlog]).collect()

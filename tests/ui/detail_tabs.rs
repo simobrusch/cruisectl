@@ -237,7 +237,7 @@ fn empty_tabs_say_what_is_missing() {
         assert!(ui.shows(text), "{}", ui.text());
     }
     assert!(tab(snapshot(), story(133), "6").shows("No checks ran yet."));
-    assert!(tab(snapshot(), story(148), "5").shows("No comments."));
+    assert!(tab(snapshot(), story(133), "5").shows("No comments."));
     let without_files = tab_with(snapshot(), story(142), "4", files(Vec::clear));
     assert!(without_files.shows("No changed files."));
 }
@@ -332,23 +332,28 @@ fn a_list_that_is_cut_says_so() {
 #[test]
 fn a_comment_without_words_says_so() {
     for text in ["", "\u{200b}\n"] {
-        let silent = threads(|threads| threads[0].remarks[0].text = text.into());
-        let ui = tab_with(snapshot(), story(139), "5", silent);
-        assert!(ui.shows("Without a text."), "{}", ui.text());
+        for index in [0, 2] {
+            let silent = threads(|threads| threads[index].remarks[0].text = text.into());
+            let ui = tab_with(snapshot(), story(139), "5", silent);
+            assert!(ui.shows("Without a text."), "{}", ui.text());
+        }
     }
 }
 
 #[test]
 fn the_review_groups_comments() {
-    let resolved = threads(|threads| threads[1].is_resolved = true);
+    let resolved = threads(|threads| {
+        threads[3].is_resolved = true;
+        threads[3].remarks[0].open = false;
+    });
     let ui = tab_with(snapshot(), story(139), "5", resolved);
     let text = ui.text();
 
     let at = |part: &str| text.find(part).unwrap_or_else(|| panic!("{part}\n{text}"));
     assert!(ui.shows("● Jonas   waiting   50m"), "{text}");
-    assert!(at("Open  1") < at("src/export.rs:52   Jonas   8m"));
+    assert!(at("Open  1") < at("▾ src/export.rs:52"));
     assert!(at("Finance imports the old name.") < at("Resolved  1"));
-    assert!(at("Resolved  1") < at("tests/export.rs:12   Lena   5m"));
+    assert!(at("Resolved  1") < at("▸ tests/export.rs:12   Lena   5m"));
 }
 
 #[test]

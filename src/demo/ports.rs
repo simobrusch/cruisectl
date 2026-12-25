@@ -18,10 +18,9 @@ use crate::domain::{
     StoryForm, StoryKey, Subject, ranked,
 };
 use crate::ports::{
-    Agents, Ask, DemoAgent, Fetched, Found, GitHub, GitHubAsk, GitHubData, GitHubFetched,
-    GitHubHands, Jira, JiraData, LostPost, Moving, NewPost, NewSprint, NotPosted, OpenPost, Place,
-    PortError, Ports, Posted, RankMove, Refusal, Sent, SprintMove, SprintStart, StatusMove,
-    Unplanned,
+    Agents, Ask, DemoAgent, Fetched, Found, GitHub, GitHubAsk, GitHubFetched, GitHubHands, Jira,
+    JiraData, LostPost, Moving, NewPost, NewSprint, NotPosted, OpenPost, Place, PortError, Ports,
+    Posted, RankMove, Refusal, Sent, SprintMove, SprintStart, StatusMove, Unplanned,
 };
 
 /// The story that the demo never lets into the last column, to show a refusal.
@@ -40,7 +39,7 @@ pub fn ports(now: Timestamp) -> Ports {
         now,
         sprints: Mutex::new(Sprints::new(now, &jira)),
         jira: Mutex::new(jira),
-        github: Mutex::new(github::github(now)),
+        github: Mutex::new(github::site(now)),
         sessions: data::sessions(now),
         made: Mutex::default(),
         fresh: Mutex::default(),
@@ -60,7 +59,7 @@ struct Demo {
     jira: Mutex<JiraData>,
     /// Locked only after `jira`.
     sprints: Mutex<Sprints>,
-    github: Mutex<GitHubData>,
+    github: Mutex<github::Site>,
     sessions: Vec<Session>,
     /// New stories by their marks.
     made: Mutex<Vec<(Uuid, Created)>>,
@@ -101,13 +100,13 @@ impl Demo {
         self.sprints.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn github(&self) -> MutexGuard<'_, GitHubData> {
+    fn github(&self) -> MutexGuard<'_, github::Site> {
         self.github.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn check_login(&self, me: &str) -> Result<(), PortError> {
         let github = self.github();
-        if github.me.as_ref().is_some_and(|now| now.id == me) {
+        if github.data.me.as_ref().is_some_and(|now| now.id == me) {
             return Ok(());
         }
         let text = "Nothing was sent. The demo is logged in to GitHub as somebody else.";
@@ -260,7 +259,7 @@ impl Jira for Demo {
 impl GitHub for Demo {
     async fn fetch(&self, _: &GitHubAsk) -> Result<GitHubFetched, PortError> {
         Ok(GitHubFetched {
-            data: Some(self.github().clone()),
+            data: Some(self.github().data.clone()),
             missing: Vec::new(),
             cut: Vec::new(),
             gone: Vec::new(),
@@ -269,7 +268,7 @@ impl GitHub for Demo {
     }
 
     async fn look(&self, at: &Subject) -> Result<Content, PortError> {
-        github::look(at, &self.github(), self.now)
+        github::look(at, &self.github())
     }
 }
 

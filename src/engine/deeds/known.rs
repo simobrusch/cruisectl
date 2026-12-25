@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use jiff::{SignedDuration, Timestamp};
 
 use super::Order;
-use super::words::{End, label};
+use super::words::{End, label, result};
 use crate::domain::{Cancelled, Deed, DeedId, Doubt, Ended, Made};
 use crate::engine::state::State;
 use crate::engine::text::{Label, one_line};
@@ -66,6 +66,10 @@ pub struct Known {
 impl Known {
     pub fn get(&self, id: &DeedId) -> Option<&SavedDeed> {
         self.deeds.get(id)
+    }
+
+    pub fn all(&self) -> impl Iterator<Item = &SavedDeed> {
+        self.deeds.values()
     }
 
     /// Since when that is known what is known now.
@@ -337,7 +341,7 @@ impl State {
 
     /// What a later look has found. Returns whether that settles the deed, or its
     /// state changed since the look began.
-    pub fn found(&mut self, saved: &SavedDeed, end: &End) -> bool {
+    fn found(&mut self, saved: &SavedDeed, end: &End) -> bool {
         if self.known.get(&saved.id) != Some(saved) {
             return false;
         }
@@ -369,6 +373,20 @@ impl State {
         true
     }
 
+    /// Notes what a later look has found. Returns whether that settles the deed, which it
+    /// can't if something has changed there since.
+    pub fn note_found(&mut self, saved: &SavedDeed, deed: &Deed, end: &End) -> bool {
+        let is_settled = self.found(saved, end);
+        if is_settled {
+            let label = label(deed);
+            self.log_action(&label, &result(end, &label));
+            if end.made().is_some() {
+                self.turn_was_made(&saved.id);
+            }
+        }
+        is_settled
+    }
+
     /// The user has looked for the try of this time. Does nothing if that isn't the
     /// last one, or if it is just being sent again.
     pub fn settle_deed(&mut self, id: &DeedId, at: Timestamp, is_there: bool) {
@@ -387,6 +405,9 @@ impl State {
         };
         self.change_deed(id, state);
         self.log_action(&label, saw);
+        if is_there {
+            self.turn_was_made(id);
+        }
     }
 
     pub fn is_made(&self, id: &DeedId) -> bool {

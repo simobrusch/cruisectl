@@ -62,6 +62,7 @@ fn links_drafts_and_works_survive_the_migration() {
         remark: RemarkId("IC_1".into()),
         answer: Answered::Seen,
         at: samples::at(5),
+        edited: None,
     };
     let draft = samples::review_draft();
     let mut store = Store::open(&path).expect("open");
