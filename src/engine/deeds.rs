@@ -105,7 +105,11 @@ impl Engine {
                 | Deed::Answer { .. }
                 | Deed::ForgetAnswer { .. }
         ) {
-            return self.do_here(me, errand.deed).await;
+            let outcome = self.do_here(me, errand.deed).await;
+            if let (ActionOutcome::Done(_), Some(text)) = (&outcome, &errand.text) {
+                self.throw_away(text).await;
+            }
+            return outcome;
         }
         let order = Order {
             by: (client, request),

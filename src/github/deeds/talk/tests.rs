@@ -145,7 +145,7 @@ async fn a_pending_review_is_named_first() {
     assert_eq!(
         why,
         "You began a review on GitHub and didn't send it. Until then, GitHub takes no answer. \
-         Open the pull request with o and send or delete the review."
+         Open the pull request in the browser and send or delete the review."
     );
 }
 

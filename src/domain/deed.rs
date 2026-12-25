@@ -166,6 +166,10 @@ impl Deed {
             }
             Self::Describe { part, .. } => is_there(part),
             Self::Deploy { comment, .. } => is_there(comment),
+            Self::Answer {
+                answer: Answered::Rejected(why),
+                ..
+            } => is_there(why),
             _ => false,
         }
     }
@@ -188,6 +192,10 @@ impl Deed {
             Self::Describe { part, .. } => part.clear(),
             Self::Deploy { comment, .. } => comment.clear(),
             Self::Start { inputs, .. } => inputs.clear(),
+            Self::Answer {
+                answer: Answered::Rejected(why),
+                ..
+            } => why.clear(),
             Self::Link { .. }
             | Self::ForgetLink { .. }
             | Self::Answer { .. }

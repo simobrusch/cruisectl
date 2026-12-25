@@ -21,6 +21,7 @@ mod ui {
     mod clicks_screens;
     mod clicks_timing;
     mod closing;
+    mod conversations;
     mod counts;
     mod deploying;
     mod detail;

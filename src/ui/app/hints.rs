@@ -196,12 +196,20 @@ impl App {
         self.detail.as_ref()?.name_of_open(self.snapshot.as_ref()?)
     }
 
+    fn name_in_talk(&self, cmd: Cmd) -> Option<&'static str> {
+        self.detail
+            .as_ref()?
+            .name_in_talk(cmd, self.snapshot.as_ref()?)
+    }
+
     /// Commands without a key are left out.
     fn key_hints(&self, cmds: &[Cmd]) -> Vec<Hint> {
         let hint = |cmd: &Cmd| {
             let mut bindings = self.keymap.bindings().iter();
             let binding = bindings.find(|binding| binding.action.cmd == *cmd)?;
+            let in_talk = self.name_in_talk(*cmd);
             let what = match cmd {
+                _ if in_talk.is_some() => in_talk.unwrap_or_default(),
                 Cmd::Filter if self.detail.is_some() => "Search",
                 Cmd::Filter => "Filter",
                 Cmd::Browser => "Browser",

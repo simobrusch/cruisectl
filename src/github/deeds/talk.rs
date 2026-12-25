@@ -205,7 +205,7 @@ async fn reply(
     let (now, has_pending_review) = read_before(hands, pr, thread).await?;
     let why = if has_pending_review {
         "You began a review on GitHub and didn't send it. Until then, GitHub takes no answer. \
-         Open the pull request with o and send or delete the review."
+         Open the pull request in the browser and send or delete the review."
     } else if !now.viewer_can_reply {
         "GitHub lets nobody answer here, or not you. The conversation may be locked."
     } else {

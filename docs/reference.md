@@ -47,6 +47,8 @@ On a run, `r` runs the failed jobs, all of them or a single one again, on the sa
 
 On a run that waits for an approval, `a` approves and `x` rejects it. You see the commit, who started the run and who may approve, and to approve you type the name of the environment.
 
+In the Review tab, `c` answers the comment under the cursor, `a` resolves its conversation or opens it again, and `x` rejects a comment of an AI with a reason. The [guide](guide.md#comments-on-a-pull-request) says more.
+
 In a story, `Enter` also opens the link in the selected row, and `Esc` then goes back to the story before.
 
 On a failed run in the Checks tab, `Enter` shows why it failed, with the lines of the log around the message. `Enter` again shows the whole log of the step, where `/` searches. Of a run that isn't over yet, you see the steps that are done.

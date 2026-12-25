@@ -58,6 +58,7 @@ impl Detail {
             tab: Some(tab),
             pr: shown,
             run: at_cursor.or(opened),
+            said: self.said_at_cursor(s).map(Box::new),
         }
     }
 

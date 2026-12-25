@@ -46,11 +46,25 @@ A column with a limit shows `3/4`. With `! 5/4` it has too many stories, and wit
 
 ## Pull requests and their stories
 
-cruisectl can't show comments on pull requests yet. It can't open, review or merge them either. On GitHub, it can only start, rerun and cancel workflows, and approve or reject deployments so far.
+cruisectl can't open, review or merge pull requests yet. On GitHub, it can answer and resolve comments, start, rerun and cancel workflows, and approve or reject deployments so far.
 
 The board shows the open pull requests of a story, and `:work` those that wait for you. For each repo, cruisectl reads at most 100.
 
 A pull request belongs to the story whose key is in its branch, or else in its title. A key that is only in its text is a guess, marked with `?`. If that is wrong, select the pull request in `:work` or open it, and type `:link`. It offers the stories of your board, "No story", and later also to let the branch and the title decide again. This changes nothing on GitHub.
+
+## Comments on a pull request
+
+The Review tab shows all comments of a pull request by conversation: first those where somebody waits, then the answered ones, then the resolved ones. A conversation about a line shows the code that it is about. If that code has changed since, it is marked as outdated and shows the lines as they were. A suggestion is shown as a change. Comments of an AI are marked with "(AI)", yours with "(you)".
+
+`Enter` folds a conversation or shows all of it. For the comment under the cursor:
+
+- `c` writes an answer. A general comment has no conversation on GitHub, so the answer goes below the pull request. While you have a review on GitHub that you began and didn't send, GitHub takes no answers in conversations.
+- `a` resolves the conversation, or opens it again. If GitHub doesn't let you, or there is nothing to resolve, it marks the comment as seen, so that it no longer counts under "Needs you". Press `a` again to take that back.
+- `x` rejects a comment of an AI. You have to say why.
+
+That you have seen or rejected a comment stays on your computer, and on GitHub nothing changes. A comment of an AI that asks for a change has to be resolved or rejected before the pull request is `clean`; to have seen it isn't enough. If the AI writes something new in a conversation that you rejected, that waits for you again.
+
+If you leave the form, it asks whether to keep your text. If GitHub's answer gets lost, cruisectl looks for your comment and doesn't send it a second time by itself.
 
 ## What a pull request waits for
 
