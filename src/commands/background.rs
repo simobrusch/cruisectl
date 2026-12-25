@@ -8,7 +8,7 @@ use jiff::Timestamp;
 use tokio::runtime::{Builder, Runtime};
 use tokio::time::{sleep, timeout};
 
-use super::{Context, is_missing, say};
+use super::{Context, say};
 use crate::clean::clean;
 use crate::cli::Service;
 use crate::demo;
@@ -18,6 +18,8 @@ use crate::engine::github_account::{GitHubAccess, GitHubAccount};
 use crate::engine::lifecycle::{EngineError, run_engine};
 use crate::engine::lock::Lock;
 use crate::engine::log::Hidden;
+use crate::engine::settings_file::SettingsFile;
+use crate::files::is_missing;
 use crate::github::connect;
 use crate::jira::Web;
 use crate::paths::Paths;
@@ -43,12 +45,13 @@ pub(super) fn engine(context: &mut Context, demo: bool) -> Result<(), String> {
     // Leaves the terminal, so that closing it does not reach the engine. This
     // fails if a shell started it as a job of its own, and is not needed then.
     let _ = rustix::process::setsid();
+    let settings = || SettingsFile::new(context.paths.config_file.clone(), &context.flags);
     let ports = |hidden: &Hidden| {
         if demo {
             demo::ports(Timestamp::now())
         } else {
             let github = GitHubAccess {
-                settings: context.paths.config_file.clone(),
+                settings: settings(),
                 flags: context.flags.clone(),
                 store: context.store.clone(),
                 env: Box::new(|name| std::env::var(name).ok()),
@@ -58,7 +61,7 @@ pub(super) fn engine(context: &mut Context, demo: bool) -> Result<(), String> {
             // Whoever acts there has to be the one who reads.
             let github = Arc::new(GitHubAccount::new(github));
             let access = Access {
-                settings: context.paths.config_file.clone(),
+                settings: settings(),
                 flags: context.flags.clone(),
                 store: context.store.clone(),
                 env: Box::new(|name| std::env::var(name).ok()),

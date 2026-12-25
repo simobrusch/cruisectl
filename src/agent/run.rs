@@ -10,11 +10,11 @@ use async_trait::async_trait;
 use tokio::task::spawn_blocking;
 use tokio_util::sync::CancellationToken;
 
-use super::about::{self, About};
+use super::about::About;
 use super::claude::Claude;
 use super::disks::{Room, room};
 use super::follow::{Cut, Followed, follow};
-use super::home::{Folders, HomeError, is_conversation_gone, login_command};
+use super::home::{HomeError, is_conversation_gone, login_command};
 use super::leak::{self, Seen};
 use super::lines::Lines;
 use super::owner::{self, Registry};
@@ -256,9 +256,6 @@ impl StepRunner for Runner {
             }
             (how, None) => how,
         };
-        if matches!(how, StepEnd::Done(_)) {
-            self.login_works(&job).await;
-        }
         let end = AgentEnd {
             end: how,
             about_login: self.about_login(login.verdict.text(login.was_renewed)),
@@ -285,20 +282,6 @@ impl Runner {
         let (program, conversation) = (job.choice.program, job.conversation.id);
         let look = move || is_conversation_gone(&data_dir, program, &work, conversation);
         spawn_blocking(look).await.unwrap_or(false)
-    }
-
-    /// The program answered, so the service took the login.
-    async fn login_works(&self, job: &StepJob) {
-        let folders = Folders::new(&self.data_dir, job.choice.program);
-        let noting = spawn_blocking(move || {
-            let _all = folders.lock()?;
-            about::works(&folders)
-        });
-        // Then the user reads a doubt that is over, which costs them little.
-        if let Err(error) = noting.await.map_err(io::Error::other).flatten() {
-            let kind = error.kind();
-            tracing::warn!("could not note that the login of agents works: {kind}");
-        }
     }
 
     /// What the user should know, also about logins that were left before.

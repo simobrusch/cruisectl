@@ -51,8 +51,17 @@ impl fmt::Debug for WorkView {
 impl WorkView {
     /// Whether it goes on by itself, now or once something else has come to its end.
     pub fn is_under_way(&self) -> bool {
-        let is_doing = matches!(self.phase, Phase::Doing(_) | Phase::Checking);
-        is_doing && self.hold.is_none() && self.trouble.is_none()
+        self.goes_on_later() && self.trouble.is_none()
+    }
+
+    /// The same after the next start of the engine, which tries again what failed.
+    pub fn goes_on_later(&self) -> bool {
+        matches!(self.phase, Phase::Doing(_) | Phase::Checking) && self.hold.is_none()
+    }
+
+    /// Whether it begins by itself as soon as there is a place for it.
+    pub fn waits_to_begin(&self) -> bool {
+        self.phase == Phase::Queued && self.hold.is_none()
     }
 }
 

@@ -2,7 +2,7 @@
 
 use super::Host;
 use crate::clean::clean;
-use crate::config::{Config, RepoConfig};
+use crate::config::{AgentEntry, Config, RepoConfig};
 use crate::domain::Story;
 use crate::domain::work::{HandOver, UserWish, Wish, WorkId, WorkRequest};
 use crate::engine::Engine;
@@ -41,7 +41,7 @@ impl Engine {
         }
         let config = self.loop_settings(host).await?;
         let repo = repo_of(&config, &order.repo)?;
-        let agent = agent_of(repo, order.agent.as_deref())?;
+        let agent = agent_of(&config, repo, order.agent.as_deref())?;
         let story = self.story_for(&order)?;
         let branch = branch_name(&repo.branch, &story.key, &story.title, &story.kind);
         let new = NewWork {
@@ -108,30 +108,72 @@ fn repo_of<'a>(config: &'a Config, name: &str) -> Result<&'a RepoConfig, String>
     })
 }
 
-/// The program for the work, which may see the code only if the user has said so.
-fn agent_of(repo: &RepoConfig, wanted: Option<&str>) -> Result<String, String> {
-    let github = repo.github.as_deref().unwrap_or_default();
-    let names: Vec<&str> = repo.agents.iter().map(|agent| &*agent.name).collect();
-    let name = match (wanted.or(repo.agent.as_deref()), &names[..]) {
-        (Some(name), _) => name,
-        (None, [only]) => only,
-        (None, []) => {
+/// A folder of a repo and the agents that may see the code there.
+type Folder<'a> = (String, &'a [AgentEntry]);
+
+fn may_see((_, agents): &Folder<'_>, agent: &str) -> bool {
+    agents.iter().any(|entry| entry.name == agent)
+}
+
+/// The program for the work. It may see the code only if the user has said so for every
+/// folder of the repo, also for one that is missing right now.
+fn agent_of(config: &Config, repo: &RepoConfig, wanted: Option<&str>) -> Result<String, String> {
+    let name = repo.github.as_deref().unwrap_or_default();
+    let is_it = |github: &str| github.eq_ignore_ascii_case(name);
+    let repos = config.repos.iter();
+    let repos = repos.filter(|other| other.github.as_deref().is_some_and(is_it));
+    let named: Vec<&str> = repos.clone().filter_map(|x| x.agent.as_deref()).collect();
+    let folders = repos.map(|other| (other.path.display().to_string(), &*other.agents));
+    let missing = config.missing_repos.iter().filter(|x| is_it(&x.github));
+    let missing = missing.map(|other| (other.folder.clone(), &*other.agents));
+    let folders: Vec<Folder<'_>> = folders.chain(missing).collect();
+
+    let github = clean(name);
+    let agent = match (wanted, &named[..]) {
+        (Some(agent), _) => agent,
+        (None, []) => only_agent(&github, &folders)?,
+        (None, [first, rest @ ..]) if rest.iter().all(|other| other == first) => first,
+        (None, _) => {
             return Err(format!(
-                "Your settings allow no agent in {github}. Add one to \"agents\" there."
-            ));
-        }
-        (None, [.., last]) => {
-            return Err(format!(
-                "Your settings allow several agents in {github}. Name one there, like \
-                 agent = \"{last}\"."
+                "Your settings name several agents for {github}. Name the same \"agent\" in all \
+                 folders of it."
             ));
         }
     };
-    if names.contains(&name) {
-        return Ok(name.to_string());
-    }
-    let name = clean(name);
+    let Some((folder, _)) = folders.iter().find(|folder| !may_see(folder, agent)) else {
+        return Ok(agent.to_string());
+    };
+    let (agent, folder) = (clean(agent), clean(folder));
+    let place = if folders.len() == 1 {
+        github
+    } else {
+        format!("{folder}, which has {github} too")
+    };
     Err(format!(
-        "Your settings don't allow {name} in {github}. Add it to \"agents\" there."
+        "Your settings don't allow {agent} in {place}. Add it to \"agents\" there."
     ))
 }
+
+/// The one that every folder allows. If no agent is allowed everywhere, it is one that a
+/// folder allows, so that the user hears which other one doesn't.
+fn only_agent<'a>(github: &str, folders: &[Folder<'a>]) -> Result<&'a str, String> {
+    let all = folders.iter().flat_map(|(_, agents)| *agents);
+    let mut all: Vec<&str> = all.map(|entry| &*entry.name).collect();
+    all.sort_unstable();
+    all.dedup();
+    let is_everywhere = |agent: &&&str| folders.iter().all(|folder| may_see(folder, agent));
+    let allowed: Vec<&str> = all.iter().filter(is_everywhere).copied().collect();
+    match (&allowed[..], &all[..]) {
+        ([only], _) | ([], [only, ..]) => Ok(only),
+        ([], []) => Err(format!(
+            "Your settings allow no agent in {github}. Add one to \"agents\" there."
+        )),
+        ([first, ..], _) => Err(format!(
+            "Your settings allow several agents in {github}. Name one there, like \
+             agent = \"{first}\"."
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -24,11 +24,11 @@ pub(super) trait Folders {
 
     /// Hands each folder to `each` in this order, as Git stores it. An error of
     /// `each` ends the reading.
-    async fn read<'a>(
+    fn read(
         &mut self,
-        ids: impl Iterator<Item = &'a Id> + Clone,
-        each: impl FnMut(Vec<u8>) -> Result<(), GitError>,
-    ) -> Result<(), GitError>;
+        ids: &[Id],
+        each: impl FnMut(Vec<u8>) -> Result<(), GitError> + Send,
+    ) -> impl Future<Output = Result<(), GitError>> + Send;
 }
 
 /// Asks one Git command for all of them.
@@ -53,13 +53,16 @@ impl Folders for FromGit<'_> {
         self.length
     }
 
-    async fn read<'a>(
+    async fn read(
         &mut self,
-        ids: impl Iterator<Item = &'a Id> + Clone,
-        each: impl FnMut(Vec<u8>) -> Result<(), GitError>,
+        ids: &[Id],
+        each: impl FnMut(Vec<u8>) -> Result<(), GitError> + Send,
     ) -> Result<(), GitError> {
-        let names = ids.map(|id| hex(&id[..self.length]) + "\n");
-        if names.clone().nth(MANY).is_some() {
+        let names = Names {
+            ids,
+            length: self.length,
+        };
+        if ids.len() > MANY {
             let mut talk = self.stand_in.talk(["cat-file", "--batch", "--buffer"])?;
             return ask(&mut talk, names, each, true).await;
         }
@@ -74,22 +77,34 @@ impl Folders for FromGit<'_> {
     }
 }
 
+/// The IDs as Git writes them.
+#[derive(Clone, Copy)]
+struct Names<'a> {
+    ids: &'a [Id],
+    length: usize,
+}
+
+impl Names<'_> {
+    fn of(self, id: &Id) -> String {
+        hex(&id[..self.length])
+    }
+}
+
 /// Asks for all of these and hands the answers on. After the `last` ones, Git
 /// gets no more questions.
 async fn ask(
     talk: &mut Talk,
-    names: impl Iterator<Item = String> + Clone,
+    names: Names<'_>,
     mut each: impl FnMut(Vec<u8>) -> Result<(), GitError>,
     last: bool,
 ) -> Result<(), GitError> {
     let (questions, answers) = (&mut talk.questions, &mut talk.answers);
-    let mut left = names.clone();
     let ask = async {
-        loop {
-            let lines: String = left.by_ref().take(AT_ONCE).collect();
-            let Some(open) = questions.as_mut().filter(|_| !lines.is_empty()) else {
+        for some in names.ids.chunks(AT_ONCE) {
+            let Some(open) = questions.as_mut() else {
                 break;
             };
+            let lines: String = some.iter().map(|id| names.of(id) + "\n").collect();
             let sent = open.write_all(lines.as_bytes()).await;
             sent.map_err(|error| failed(&error))?;
         }
@@ -99,8 +114,8 @@ async fn ask(
         Ok(())
     };
     let answer = async {
-        for name in names {
-            let folder = read_one(answers, name.trim_end()).await;
+        for id in names.ids {
+            let folder = read_one(answers, &names.of(id)).await;
             each(folder.map_err(|error| failed(&error))?)?;
         }
         Ok(())

@@ -1,5 +1,6 @@
 //! Whose sessions a snapshot has, and which of them still run.
 
+use super::work::WorkView;
 use super::{JiraAccount, Session, Shell, Snapshot, StoryKey};
 
 impl Snapshot {
@@ -50,23 +51,48 @@ impl Snapshot {
         }
     }
 
-    /// The stories with which agents go on by themselves, also after a stop of the
-    /// engine.
-    pub fn stories_under_way(&self) -> Vec<String> {
+    fn stories_of_works(&self, are_meant: impl Fn(&WorkView) -> bool) -> Vec<String> {
         let works = self.works.iter().flatten();
-        let works = works.filter(|work| work.is_under_way());
+        let works = works.filter(|work| are_meant(work));
         works
             .map(|work| self.name_of(&work.story, work.account.as_ref()))
             .collect()
     }
 
-    /// What a stop of the engine means for them, if there are any.
+    /// What agents do by themselves after a start of the engine, if anything.
+    pub fn works_at_start(&self) -> Option<String> {
+        let going_on = self.stories_of_works(WorkView::goes_on_later).join(", ");
+        let waiting = self.stories_of_works(WorkView::waits_to_begin).join(", ");
+        match (&*going_on, &*waiting) {
+            ("", "") => None,
+            (_, "") => Some(format!("Agents go on with {going_on}.")),
+            ("", _) => Some(format!("Agents will begin {waiting} by themselves.")),
+            _ => Some(format!(
+                "Agents go on with {going_on} and will begin {waiting} by themselves."
+            )),
+        }
+    }
+
+    /// What a stop of the engine means for the works, if there are any.
     pub fn works_at_stop(&self) -> Option<String> {
-        let stories = self.stories_under_way();
-        let names = (!stories.is_empty()).then(|| stories.join(", "))?;
-        Some(format!(
-            "Agents work on {names}. They stop now and go on after the next start."
-        ))
+        let going_on = self.stories_of_works(WorkView::goes_on_later);
+        let going_on = (!going_on.is_empty()).then(|| {
+            let names = going_on.join(", ");
+            format!("Agents work on {names}. They stop now and go on after the next start.")
+        });
+        let waiting = self.stories_of_works(WorkView::waits_to_begin);
+        let waiting = match &waiting[..] {
+            [] => None,
+            [one] => Some(format!(
+                "{one} waits to begin and will do so by itself after the next start."
+            )),
+            all => Some(format!(
+                "{} wait to begin and will do so by themselves after the next start.",
+                all.join(", ")
+            )),
+        };
+        let lines: Vec<String> = going_on.into_iter().chain(waiting).collect();
+        (!lines.is_empty()).then(|| lines.join(" "))
     }
 
     pub fn running_shells(&self) -> Vec<String> {

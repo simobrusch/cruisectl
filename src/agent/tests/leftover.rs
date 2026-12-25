@@ -358,24 +358,29 @@ async fn a_renewal_of_a_step_that_ended_is_known_after_a_restart() {
     assert!(about.contains("log in for agents again"), "{about}");
 }
 
-/// It was only about a login that may not work any more.
+/// The one that was cut off may have used up the second half of the login, and nobody
+/// notices before the first half is over.
 #[tokio::test]
-async fn a_step_that_worked_ends_the_doubt_about_the_login() {
+async fn a_step_that_worked_does_not_end_the_doubt_about_the_login() {
     if !has_sandbox() {
         return;
     }
     let stage = Stage::playing("");
     stage.crashed_with(&a_login("unknown"));
-    let logins = stage.runner.settle_logins(Program::Claude).await;
-    assert!(logins.about.is_some());
+    let doubt = stage.runner.settle_logins(Program::Claude).await;
+    assert!(doubt.about.is_some());
 
     assert!(is_done(&stage.run(job()).await));
+    let logins = stage.runner.settle_logins(Program::Claude).await;
+    assert_eq!(logins, doubt);
 
+    stage.user_logs_in("new");
+    assert!(is_done(&stage.run(job()).await));
     let logins = stage.runner.settle_logins(Program::Claude).await;
     assert_eq!(logins, Logins::default());
 }
 
-/// But a renewed one surely ends some hours later.
+/// A renewed one surely ends some hours later.
 #[tokio::test]
 async fn a_step_that_worked_does_not_end_what_is_known_of_a_renewal() {
     if !has_sandbox() {

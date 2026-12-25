@@ -77,15 +77,6 @@ pub(super) fn read(folders: &Folders) -> io::Result<Option<About>> {
     }
 }
 
-/// A step did its work with the login that counts, so there is no doubt about it. The
-/// lock has to be held.
-pub(super) fn works(folders: &Folders) -> io::Result<()> {
-    match read(folders)? {
-        Some(About::CutOff) => forget(folders),
-        Some(About::Renewed) | None => Ok(()),
-    }
-}
-
 /// Another login counts from now on. The lock has to be held.
 pub(super) fn forget(folders: &Folders) -> io::Result<()> {
     match fs::remove_file(file(folders)) {

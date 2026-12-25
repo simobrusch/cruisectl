@@ -36,6 +36,7 @@ mod save_queue;
 mod saving;
 mod server;
 pub(crate) mod sessions;
+pub(crate) mod settings_file;
 pub(crate) mod socket;
 mod sprints;
 mod state;

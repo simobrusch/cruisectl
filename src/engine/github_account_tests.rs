@@ -1,6 +1,8 @@
 use std::fs;
 use std::os::unix::fs::symlink;
+use std::path::PathBuf;
 use std::sync::Mutex as StdMutex;
+use std::time::Instant;
 
 use serde_json::json;
 use tempfile::TempDir;
@@ -8,6 +10,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::domain::PrId;
 use crate::domain::samples::deeds;
+use crate::engine::blocking::tests::{HANGS, hang};
 use crate::github::fake::{API, Data, Fake, Reply};
 use crate::github::tests::{no_gh, node, web};
 use crate::github::{Gh, connect_as};
@@ -129,7 +132,7 @@ impl World {
         let gh = self.gh.clone();
         let (fake, logins) = (self.fake.clone(), self.logins.clone());
         GitHubAccount::new(GitHubAccess {
-            settings: self.settings(),
+            settings: SettingsFile::new(self.settings(), " --profile work"),
             flags: " --profile work".into(),
             store,
             env: Box::new(|_| None),
@@ -856,4 +859,27 @@ async fn the_time_of_github_is_known_once_somebody_is_logged_in() {
     repos(&account).await.expect("data");
 
     assert!(account.now().await.is_some());
+}
+
+/// Else the whole engine would stand still, and nobody could even stop it.
+#[tokio::test]
+async fn settings_that_hang_hold_nobody_up() {
+    let world = World::new();
+    let account = world.account();
+    hang(&world.settings());
+    let start = Instant::now();
+
+    // What was read before still counts.
+    assert_eq!(repos(&account).await, Ok(vec!["shop/pay".to_string()]));
+    for _ in 0..10 {
+        assert_eq!(account.quick_environments("shop/pay"), [""; 0]);
+    }
+    assert!(start.elapsed() < HANGS / 2);
+
+    let account = world.account();
+    for _ in 0..10 {
+        let why = problem(&account).await;
+        assert_eq!(why, "The disk took too long.");
+    }
+    assert!(start.elapsed() < HANGS);
 }

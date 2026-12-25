@@ -102,8 +102,8 @@ Nothing begins by itself: an agent works on a story only after you hand it over.
 
 ```toml
 [loop]
-agents = 2 # how many work at the same time
-waiting_prs = 2 # no other story begins while so many of your pull requests wait for the team
+agents = 2 # how many work at the same time, for each profile
+waiting_prs = 2 # no other story begins while so many pull requests that agents built wait for the team
 minutes = 60 # for one step of an agent
 turns = 200 # also for one step
 hours = 4 # for all steps of a story together
@@ -115,16 +115,16 @@ A repo can have more settings:
 ```toml
 [[repos]]
 path = "~/work/web"
-agents = ["claude"] # who may see the code
+agents = ["claude"] # who may see the code; with several folders of a repo, all have to allow it
 ask_before_push = true # look at the commits before anything is pushed
 copilot_review = "lite" # or "balanced"; each review costs money, so it is off unless you set it
 pr_title = "{type}: {title} ({key})" # without it, titles look like the ones that the repo has
 review_column = "In Review" # where stories wait for the team
 ```
 
-Changes count within a minute. If the settings have a mistake, the last good ones stay, and after a start no work goes on before you have fixed it.
+Changes count within a minute. If the settings have a mistake or the file is gone, the last good ones stay, and after a start no work goes on before you have fixed it.
 
-When the engine stops, the steps that run are ended, and the work goes on after the next start. cruisectl names these stories both times.
+When the engine stops, the steps that run are ended, and the work goes on after the next start. Stories that wait to begin still do so then. cruisectl names all of them both times.
 
 ## What agents and tests can reach
 

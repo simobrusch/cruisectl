@@ -2,10 +2,12 @@
 
 use std::sync::Arc;
 
-use crate::config::{Config, RepoConfig};
+use crate::config::Config;
 use crate::domain::work::{LoopLimits, LoopRules};
-use crate::engine::create::on_disk;
-use crate::engine::github_account::name_on_github;
+use crate::engine::blocking::Repeated;
+use crate::engine::create::{DISK_LIMIT, on_disk};
+use crate::engine::github_account::with_names;
+use crate::engine::text::SLOW_DISK;
 use crate::engine::works::Settings;
 
 /// Reads the settings anew. The error is for the user.
@@ -13,24 +15,34 @@ pub type ReadSettings = Arc<dyn Fn() -> Result<Config, String> + Send + Sync>;
 
 const MICROS: u64 = 1_000_000;
 
-/// In the settings that this returns, each repo has its name on GitHub if it has one.
-pub(super) async fn read(settings: ReadSettings) -> Result<(Config, Settings), String> {
-    on_disk(move || {
-        let config = with_names(settings()?);
-        let settings = settings_of(&config);
-        Ok((config, settings))
-    })
-    .await?
+type Found = Result<(Config, Settings), String>;
+
+/// Reads the settings again and again. That goes to the folders of the repos, and one of
+/// them can be on a disk that is gone.
+pub(super) struct Reader {
+    settings: ReadSettings,
+    calls: Arc<Repeated<Found>>,
 }
 
-fn with_names(config: Config) -> Config {
-    let named = |repo: &RepoConfig| RepoConfig {
-        github: name_on_github(repo, &config.github.host),
-        ..repo.clone()
-    };
-    Config {
-        repos: config.repos.iter().map(named).collect(),
-        ..config
+impl Reader {
+    pub fn new(settings: ReadSettings) -> Self {
+        let calls = Arc::default();
+        Self { settings, calls }
+    }
+
+    /// In the settings that this returns, each repo has its name on GitHub if it has one.
+    pub async fn read(&self) -> Found {
+        let (settings, calls) = (self.settings.clone(), self.calls.clone());
+        let read = move || {
+            let config = with_names(settings()?);
+            let settings = settings_of(&config);
+            Ok((config, settings))
+        };
+        on_disk(move || {
+            let found = calls.within(DISK_LIMIT, read);
+            found.unwrap_or_else(|_| Err(SLOW_DISK.into()))
+        })
+        .await?
     }
 }
 

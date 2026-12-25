@@ -46,6 +46,9 @@ enum Order {
     Restart,
 }
 
+/// Says which program to start as the engine. Asked again each time.
+type Program = Box<dyn Fn() -> Result<PathBuf, LinkError> + Send>;
+
 /// The way from the UI to the engine.
 pub struct Link {
     orders: UnboundedSender<Order>,
@@ -64,9 +67,20 @@ impl Link {
         inputs: Sender,
         on_wait: impl FnOnce(),
     ) -> Result<Self, LinkError> {
+        Self::open_with(Box::new(program), paths, demo, inputs, on_wait)
+    }
+
+    fn open_with(
+        program: Program,
+        paths: &Paths,
+        demo: bool,
+        inputs: Sender,
+        on_wait: impl FnOnce(),
+    ) -> Result<Self, LinkError> {
         let runtime = Builder::new_current_thread().enable_all().build();
         let runtime = runtime.map_err(LinkError::Start)?;
         let worker = Worker {
+            program,
             paths: paths.clone(),
             demo,
             inputs: inputs.clone(),
@@ -135,6 +149,7 @@ impl Link {
 }
 
 struct Worker {
+    program: Program,
     paths: Paths,
     demo: bool,
     inputs: Sender,
@@ -142,7 +157,7 @@ struct Worker {
 
 impl Worker {
     async fn connect(&self) -> Result<Client, LinkError> {
-        Ok(connect_or_start(&program()?, &self.paths, self.demo).await?)
+        Ok(connect_or_start(&(self.program)()?, &self.paths, self.demo).await?)
     }
 
     fn tell(&self, input: Input) {
@@ -209,7 +224,7 @@ impl Worker {
 
     async fn replace(&self, old: Option<Client>) -> Result<Client, LinkError> {
         // An engine that nothing can replace had better go on.
-        program()?;
+        (self.program)()?;
         if let Some(old) = old {
             old.shut_down(&self.paths).await?;
         }

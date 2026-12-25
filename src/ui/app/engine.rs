@@ -52,7 +52,7 @@ impl App {
         self.works_news = WorksNews::ToTell;
     }
 
-    /// Says once with which stories agents go on after a start of the engine, as soon
+    /// Says once what agents do by themselves after a start of the engine, as soon
     /// as it is known and nothing else is said.
     pub(super) fn tell_works(&mut self) {
         let snapshot = self
@@ -62,13 +62,13 @@ impl App {
         let Some(snapshot) = snapshot.filter(|snapshot| snapshot.works.is_some()) else {
             return;
         };
-        let stories = snapshot.stories_under_way();
-        if stories.is_empty() {
-            self.works_news = WorksNews::Known;
-        } else if !self.messages.has_news() {
-            self.works_news = WorksNews::Known;
-            let text = format!("Agents go on with {}.", stories.join(", "));
-            self.messages.inform(&text);
+        match snapshot.works_at_start() {
+            None => self.works_news = WorksNews::Known,
+            Some(text) if !self.messages.has_news() => {
+                self.works_news = WorksNews::Known;
+                self.messages.inform(&text);
+            }
+            Some(_) => {}
         }
     }
 

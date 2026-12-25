@@ -11,13 +11,13 @@ use super::without_stop;
 use crate::clean::clean;
 use crate::config::{Config, RepoConfig};
 use crate::engine::hosting::ReadSettings;
-use crate::engine::hosting::settings::read;
+use crate::engine::hosting::settings::Reader;
 use crate::engine::works::Failure;
 use crate::git::{Git, GitError, Repo, RepoName, Store, WorkFolders};
 
 pub(super) struct Linked {
     data_dir: PathBuf,
-    settings: ReadSettings,
+    settings: Reader,
     git: OnceCell<Git>,
     /// By the name that the work has for its repo.
     repos: Mutex<HashMap<String, WorkFolders>>,
@@ -27,7 +27,7 @@ impl Linked {
     pub fn new(data_dir: &Path, settings: ReadSettings) -> Self {
         Self {
             data_dir: data_dir.into(),
-            settings,
+            settings: Reader::new(settings),
             git: OnceCell::new(),
             repos: Mutex::default(),
         }
@@ -43,7 +43,7 @@ impl Linked {
 
     /// What the user has set for a repo. Without it, nothing happens there any more.
     pub async fn settings_of(&self, repo: &str) -> Result<(Config, RepoConfig), Failure> {
-        let config = read(self.settings.clone()).await;
+        let config = self.settings.read().await;
         let (config, _) = config.map_err(|why| Failure {
             why: without_stop(&why),
             again: true,

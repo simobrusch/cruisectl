@@ -9,7 +9,8 @@ mod settings;
 mod shown;
 mod unbuilt;
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::watch;
@@ -18,13 +19,14 @@ use tokio_util::sync::CancellationToken;
 
 pub use self::logins::AgentLogins;
 pub use self::settings::ReadSettings;
-use self::settings::read;
+use self::settings::Reader;
 use self::shown::view;
 use super::Engine;
 use super::state::State;
 use super::trouble::Source;
 use super::works::{Outside, Settings, StoreBook, Works};
 use crate::config::Config;
+use crate::store::SavedWork;
 
 /// How often the settings are read again, and the logins are looked at.
 const PAUSE: Duration = Duration::from_secs(60);
@@ -35,7 +37,9 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(5 * 60);
 pub struct Host {
     works: Works,
     logins: Arc<dyn AgentLogins>,
-    settings: ReadSettings,
+    settings: Reader,
+    /// Whether works wait for the settings, or may do so.
+    has_waiting: AtomicBool,
     /// Why no story can be handed over at all.
     closed: Option<&'static str>,
     ending: CancellationToken,
@@ -48,7 +52,8 @@ impl Host {
         Self {
             works: Works::new(outside, Settings::default()),
             logins,
-            settings,
+            settings: Reader::new(settings),
+            has_waiting: AtomicBool::default(),
             closed: None,
             ending: CancellationToken::new(),
             is_settled: watch::Sender::new(false),
@@ -71,12 +76,24 @@ impl Engine {
         StoreBook::new(self.lock().store.shared())
     }
 
+    /// Whether an engine before has left works that aren't over, or may have.
+    fn has_open_works(&self) -> bool {
+        let store = self.lock().store.shared();
+        let store = store.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_open = |saved: &SavedWork| !saved.work.phase.is_over();
+        store.works().map_or(true, |works| {
+            !works.problems.is_empty() || works.items.iter().any(is_open)
+        })
+    }
+
     /// Runs the works until the engine stops. Call it once, when surely no other
     /// engine of this profile runs.
     pub(super) async fn run_works(&self) {
         let Some(host) = self.host() else {
             return;
         };
+        let has_waiting = self.has_open_works();
+        host.has_waiting.store(has_waiting, Ordering::Relaxed);
         let loops = async { tokio::join!(self.look_after_logins(&host), self.drive(&host)) };
         host.ending.run_until_cancelled(loops).await;
     }
@@ -134,14 +151,23 @@ impl Engine {
     async fn start(&self, host: &Host) {
         let started = host.works.start().await;
         let problems = started.unwrap_or_else(|error| vec![error.to_string()]);
+        let has_waiting = !host.works.is_loaded();
+        host.has_waiting.store(has_waiting, Ordering::Relaxed);
         self.tell(Source::Works, problems);
     }
 
     /// Reads the settings, which count for the works from now on. If they can't be
     /// read, the last ones stay, and the user hears why.
     async fn loop_settings(&self, host: &Host) -> Result<Config, String> {
-        let result = read(host.settings.clone()).await;
-        let why = result.as_ref().err().cloned();
+        let result = host.settings.read().await;
+        let has_waiting = host.has_waiting.load(Ordering::Relaxed);
+        let why = result.as_ref().err().map(|why| {
+            if has_waiting {
+                format!("No agent goes on before this is fixed: {why}")
+            } else {
+                why.clone()
+            }
+        });
         self.tell(Source::LoopSettings, why.into_iter().collect());
         let (config, settings) = result?;
         host.works.set_settings(settings);

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use crossterm::event::KeyCode;
 use cruisectl::domain::Snapshot;
+use cruisectl::domain::work::{Hold, Phase, Step};
 use cruisectl::protocol::{ActionOutcome, PROTOCOL, ToEngine, ToUi};
 use cruisectl::ui::app::{App, Effect};
 use cruisectl::ui::keymap::KeyMap;
@@ -115,6 +116,28 @@ fn a_new_engine_tells_with_which_stories_agents_go_on() {
     ui.app.on_message(same_version());
     ui.app.on_message(loaded());
     assert_eq!(ui.bottom().trim(), told);
+}
+
+#[test]
+fn a_new_engine_tells_which_stories_wait_to_begin() {
+    let started = |works: &[_]| {
+        let mut ui = Ui::fresh();
+        ui.app.on_started_engine();
+        ui.app.on_message(same_version());
+        let snapshot = showing_works(quiet_snapshot(), works);
+        ui.app.on_message(ToUi::Snapshot(Box::new(snapshot)));
+        ui.bottom().trim().to_string()
+    };
+    let first = ("PAY-151", Phase::Doing(Step::Build), None);
+    let next = ("PAY-157", Phase::Queued, None);
+    let held = ("PAY-158", Phase::Queued, Some(Hold::Paused));
+
+    let both = started(&[first, next.clone(), held.clone()]);
+    let expected = "Agents go on with PAY-151 and will begin PAY-157 by themselves.";
+    assert_eq!(both, expected);
+    let one = started(&[next, held.clone()]);
+    assert_eq!(one, "Agents will begin PAY-157 by themselves.");
+    assert_eq!(started(&[held]), "");
 }
 
 /// Then somebody else has seen it, or nothing has stopped.
