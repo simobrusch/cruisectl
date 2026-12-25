@@ -41,6 +41,7 @@ fn repo(id: &str, default_branch: &str, now: Timestamp) -> Repo {
         default_branch: Some(default_branch.into()),
         right: RepoRight::Write,
         synced_at: Some(now),
+        knows_prs: true,
         quick_environments: Vec::new(),
     }
 }

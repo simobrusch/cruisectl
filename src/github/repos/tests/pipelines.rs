@@ -1,8 +1,10 @@
 //! The pipeline runs in the rounds of the engine.
 
+use jiff::SignedDuration;
+
 use super::*;
 use crate::domain::{Repo, Run};
-use crate::github::runs::tests::{failed, job, passed, waiting};
+use crate::github::runs::tests::{failed, job, passed, waiting, with};
 use crate::ports::RunId;
 
 fn runs_of(repo: &str) -> GitHubPart {
@@ -223,6 +225,7 @@ async fn a_repo_whose_runs_can_not_be_read_hides_no_others() {
         .map(|x| x.synced_at.is_some())
         .collect();
     assert_eq!(read, [false, true]);
+    assert!(hub.data.repos.iter().all(|repo| repo.knows_prs));
 
     // The engine forgets the problems of each round, and it's still there.
     after(20).await;
@@ -257,6 +260,46 @@ async fn a_part_of_the_runs_that_fails_is_named() {
     };
     let text = "shop/pay: Some of the pipeline runs couldn't be read. ";
     assert!(problem.starts_with(text), "{problem}");
+}
+
+/// Each of them has to be asked for by name, since they are behind the newest 20.
+#[tokio::test(start_paused = true)]
+async fn a_hundred_old_failures_cost_little() {
+    let world = World::new(&SHOP, &[7]).await;
+    let (began, now) = (Instant::now(), Timestamp::now());
+    let clock = || now + SignedDuration::try_from(began.elapsed()).expect("short");
+    let mut hub = Hub::default();
+    let round = async |hub: &mut Hub| {
+        let ask = hub.next_ask(clock());
+        let fetched = world.fetch(&ask).await;
+        hub.take(&ask, fetched, clock()).expect("data");
+    };
+    let at = now.to_string();
+    let put = |id: u64, run: Value| {
+        let repo = SHOP[usize::try_from(id % 5).expect("small")];
+        let at = json!({"created_at": at, "run_started_at": at, "updated_at": at});
+        world.run(repo, with(run, at));
+    };
+    (1..=100).for_each(|id| put(id, failed(id)));
+    round(&mut hub).await;
+    (101..=225).for_each(|id| put(id, passed(id)));
+    after(65).await;
+    round(&mut hub).await;
+    assert_eq!(hub.data.runs.len(), 200, "20 of each kind in each repo");
+    let before = world.fake.seen().len();
+
+    for _ in 0..180 {
+        after(20).await;
+        round(&mut hub).await;
+    }
+
+    let seen = world.fake.seen();
+    let runs = seen[before..].iter().filter(|seen| {
+        let path = seen.url.path();
+        path.contains("/actions/runs/") && !path.ends_with("/jobs")
+    });
+    let runs = runs.count();
+    assert!((500..=700).contains(&runs), "{runs} of 5,000");
 }
 
 /// The engine gives up after 5 minutes, and the pull requests would be lost too.
@@ -331,6 +374,59 @@ async fn the_run_on_the_screen_comes_before_slow_repos() {
     assert_eq!(SHOP.iter().filter(missing).count(), 3);
 }
 
+/// The next round has time for the runs, and until then nothing is wrong.
+#[tokio::test(start_paused = true)]
+async fn runs_that_nobody_had_time_for_are_not_called_unreadable() {
+    let world = World::new(&SHOP[..1], &(1..=20).collect::<Vec<_>>()).await;
+    world.run("shop/pay", passed(1));
+    world.edit(|shop| {
+        let one = json!({"owner": "shop", "name": "pay", "number": 1});
+        shop.one = Some(shop.one(&one).after(Duration::from_secs(13)));
+    });
+    let ask = GitHubAsk {
+        changed: (1..=20).map(|number| id("shop/pay", number)).collect(),
+        ..whole()
+    };
+
+    let fetched = world.fetch(&ask).await;
+
+    assert_eq!(fetched.problems, [""; 0]);
+    assert!(fetched.missing.contains(&runs_of("shop/pay")));
+    assert_eq!(world.asked_actions("shop/pay", "runs"), 0);
+    after(20).await;
+    assert_eq!(run_ids(&world.fetch(&next()).await), [1]);
+}
+
+/// The engine gives up 5 minutes after the start of the round, and not after that
+/// of the runs.
+#[tokio::test(start_paused = true)]
+async fn slow_pull_requests_and_slow_runs_end_in_time_together() {
+    let world = World::new(&SHOP[..1], &(1..=15).collect::<Vec<_>>()).await;
+    world.edit(|shop| {
+        let one = json!({"owner": "shop", "name": "pay", "number": 1});
+        shop.one = Some(shop.one(&one).after(Duration::from_secs(13)));
+    });
+    for id in 1..=10 {
+        world.run("shop/pay", running(id));
+        let path = format!("/repos/shop/pay/actions/runs/{id}/jobs");
+        let jobs = Reply::json(200, &json!({"total_count": 0, "jobs": []}));
+        let slow = jobs.after(Duration::from_secs(19));
+        world.fake.on("GET", API, &path, slow);
+    }
+    let ask = GitHubAsk {
+        changed: (1..=15).map(|number| id("shop/pay", number)).collect(),
+        ..whole()
+    };
+    let started = Instant::now();
+
+    let fetched = world.fetch(&ask).await;
+
+    let took = started.elapsed();
+    assert!(took > Duration::from_secs(3 * 60), "{took:?}");
+    assert!(took < Duration::from_secs(5 * 60), "{took:?}");
+    assert_eq!(run_ids(&fetched).len(), 10);
+}
+
 /// Many slow pull requests must not keep out the runs either.
 #[tokio::test(start_paused = true)]
 async fn slow_pull_requests_leave_time_for_the_runs() {
@@ -377,6 +473,23 @@ async fn a_refused_login_ends_the_round() {
 
     let is_login = matches!(fetched, Err(PortError::Login { .. }));
     assert!(is_login, "{fetched:?}");
+}
+
+/// The others would only take the same time to find it out.
+#[tokio::test(start_paused = true)]
+async fn a_lost_network_ends_the_round() {
+    let world = World::new(&SHOP[..1], &[7]).await;
+    // After this last answer, there is no open connection left to use.
+    let none = Reply::json(200, &json!({"total_count": 0, "workflows": []}));
+    let workflows = "/repos/shop/pay/actions/workflows";
+    world.fake.on("GET", API, workflows, none.without_length());
+    world.fetch(&whole()).await;
+    after(25).await;
+    world.fake.disappear();
+
+    let fetched = world.cloud.fetch(&on_screen("shop/pay", 1)).await;
+
+    assert!(matches!(fetched, Err(PortError::Offline)), "{fetched:?}");
 }
 
 #[tokio::test(start_paused = true)]

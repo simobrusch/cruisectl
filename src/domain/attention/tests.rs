@@ -242,6 +242,7 @@ fn the_default_branch_need_not_be_main() {
                 default_branch: default_branch.map(String::from),
                 right: RepoRight::Read,
                 synced_at: None,
+                knows_prs: false,
                 quick_environments: Vec::new(),
             }],
             runs: vec![Run {

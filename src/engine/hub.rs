@@ -255,6 +255,7 @@ fn with_old(new: Repo, old: &Repo) -> Repo {
             RepoRight::Unknown => old.right,
             known => known,
         },
+        knows_prs: new.knows_prs || old.knows_prs,
         ..new
     }
 }

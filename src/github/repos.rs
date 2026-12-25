@@ -432,6 +432,7 @@ impl<'a> Round<'a> {
                 right: about.right(),
                 // Of what isn't missing.
                 synced_at: Some(now),
+                knows_prs: self.read.contains(id),
                 quick_environments: Vec::new(),
             });
         }

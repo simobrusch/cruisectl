@@ -404,6 +404,7 @@ impl App {
                 if let Some(snapshot) = &mut self.snapshot {
                     snapshot.take_ages(&ages);
                 }
+                self.follow_stories();
             }
             ToUi::Outcome { id, outcome } => {
                 let before = self.dialogs.len();

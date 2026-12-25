@@ -20,6 +20,7 @@ fn repo(id: &str) -> Repo {
         default_branch: Some("main".into()),
         right: RepoRight::Write,
         synced_at: None,
+        knows_prs: false,
         quick_environments: Vec::new(),
     }
 }
@@ -362,6 +363,29 @@ fn a_repo_that_could_not_be_read_keeps_what_was_known() {
     };
     sync(&mut hub, fetched(with(read.clone()), Vec::new()), 9);
     assert_eq!(hub.data.repos, [read]);
+}
+
+/// Such as with a login that may not read the runs.
+#[test]
+fn whoever_never_reads_the_runs_still_knows_the_pull_requests() {
+    let id = "shop/pay";
+    let of = |knows_prs| GitHubData {
+        repos: vec![Repo {
+            knows_prs,
+            ..repo(id)
+        }],
+        ..data(&[id], 1)
+    };
+    let mut hub = Hub::default();
+    let runs = || GitHubPart::Runs(id.into());
+    sync(&mut hub, fetched(of(true), vec![runs()]), 1);
+    assert!(hub.data.repos[0].knows_prs);
+
+    let missing = vec![GitHubPart::Prs(id.into()), runs()];
+    sync(&mut hub, fetched(of(false), missing), 2);
+
+    assert!(hub.data.repos[0].knows_prs, "it still does");
+    assert_eq!(hub.data.repos[0].synced_at, None);
 }
 
 #[test]
