@@ -13,7 +13,7 @@ mod plan;
 mod talk;
 
 pub use changes::{ChangeBody, ChangeKind, Changes, FileChange};
-pub use failure::{FailedJob, Failure, Log, NoLog};
+pub use failure::{FailedJob, FailedStep, Failure, Log, NoLog};
 pub use plan::{MergeMethod, MergePlan, MergeWay, NewPr};
 pub use talk::{Remark, Talk, Thread, ThreadId, ThreadKind, ThreadRights};
 

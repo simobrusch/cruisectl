@@ -1,7 +1,8 @@
 //! Why the runs failed, and the logs of their jobs.
 
 use crate::domain::{
-    FailedJob, Failure, Finding, Job, LineKind, Log, LogLine, NoLog, Run, RunState, Source,
+    FailedJob, FailedStep, Failure, Finding, Job, LineKind, Log, LogLine, NoLog, Run, RunState,
+    Source,
 };
 
 const DATE_LOG: &str = "\
@@ -18,6 +19,7 @@ pub(super) fn of(run: &Run) -> Failure {
     Failure {
         jobs: failed.map(failed_job).collect(),
         is_workflow_broken: false,
+        is_running: run.state == RunState::Running,
     }
 }
 
@@ -34,7 +36,10 @@ fn failed_job(job: &Job) -> FailedJob {
     FailedJob {
         id: job.id,
         name: job.name.clone(),
-        step: step.map(|step| step.name.clone()),
+        step: step.map(|step| FailedStep {
+            number: step.number,
+            name: step.name.clone(),
+        }),
         finding,
         log,
     }

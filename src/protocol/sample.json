@@ -1,5 +1,5 @@
 {
-  "protocol": 19,
+  "protocol": 20,
   "to_engine": [
     [
       {
@@ -5635,6 +5635,7 @@
           "answer": {
             "Ok": {
               "Failure": {
+                "is_running": true,
                 "is_workflow_broken": true,
                 "jobs": [
                   {
@@ -5709,7 +5710,10 @@
                       "missing": null
                     },
                     "name": "build",
-                    "step": "Run tests"
+                    "step": {
+                      "name": "Run tests",
+                      "number": 4
+                    }
                   },
                   {
                     "finding": {
@@ -5730,7 +5734,10 @@
                       "missing": "Gone"
                     },
                     "name": "build",
-                    "step": "Run tests"
+                    "step": {
+                      "name": "Run tests",
+                      "number": 4
+                    }
                   },
                   {
                     "finding": {
@@ -5751,7 +5758,10 @@
                       "missing": "StillRunning"
                     },
                     "name": "build",
-                    "step": "Run tests"
+                    "step": {
+                      "name": "Run tests",
+                      "number": 4
+                    }
                   },
                   {
                     "finding": {
@@ -5772,7 +5782,10 @@
                       "missing": "TooLarge"
                     },
                     "name": "build",
-                    "step": "Run tests"
+                    "step": {
+                      "name": "Run tests",
+                      "number": 4
+                    }
                   },
                   {
                     "finding": {
@@ -5793,7 +5806,10 @@
                       "missing": "Failed"
                     },
                     "name": "build",
-                    "step": "Run tests"
+                    "step": {
+                      "name": "Run tests",
+                      "number": 4
+                    }
                   }
                 ]
               }

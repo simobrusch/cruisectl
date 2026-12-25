@@ -100,9 +100,9 @@ pub use sprints::{
 };
 pub use story::{Comment, IssueId, Person, Readiness, Status, StatusId, Story, StoryKey};
 pub use subject::{
-    ChangeBody, ChangeKind, Changes, Content, Deployment, Deployments, FailedJob, Failure,
-    FileChange, Inputs, Log, MergeMethod, MergePlan, MergeWay, NewPr, NoLog, Remark, Subject, Talk,
-    Thread, ThreadId, ThreadKind, ThreadRights, Workflow, Workflows,
+    ChangeBody, ChangeKind, Changes, Content, Deployment, Deployments, FailedJob, FailedStep,
+    Failure, FileChange, Inputs, Log, MergeMethod, MergePlan, MergeWay, NewPr, NoLog, Remark,
+    Subject, Talk, Thread, ThreadId, ThreadKind, ThreadRights, Workflow, Workflows,
 };
 pub use unsaved::{
     DraftDoubt, FoundText, KnownDraft, KnownText, Notice, StoryAnswer, StoryInput, StoryPage,

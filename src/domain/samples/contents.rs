@@ -299,7 +299,10 @@ fn failure() -> Failure {
     let job = |from, log| FailedJob {
         id: 9,
         name: "build".into(),
-        step: Some("Run tests".into()),
+        step: Some(FailedStep {
+            number: 4,
+            name: "Run tests".into(),
+        }),
         finding: Some(Finding {
             text: vec!["test failed".into()],
             place: Some(place()),
@@ -326,6 +329,7 @@ fn failure() -> Failure {
     Failure {
         jobs: jobs.into_iter().chain(without_log).collect(),
         is_workflow_broken: true,
+        is_running: true,
     }
 }
 

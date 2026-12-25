@@ -66,6 +66,7 @@ fn without_log(missing: NoLog) -> Failure {
     Failure {
         jobs: vec![job],
         is_workflow_broken: false,
+        is_running: false,
     }
 }
 
@@ -134,6 +135,7 @@ fn a_broken_workflow_file_is_named_as_the_reason() {
     let broken = Failure {
         jobs: Vec::new(),
         is_workflow_broken: true,
+        is_running: false,
     };
 
     let text = "The workflow file is broken, so no job could start.";

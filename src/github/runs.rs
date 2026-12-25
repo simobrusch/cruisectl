@@ -1,7 +1,7 @@
 //! The pipeline runs of a repo, and the jobs of those that matter now.
 
 mod memory;
-mod raw;
+pub(super) mod raw;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
