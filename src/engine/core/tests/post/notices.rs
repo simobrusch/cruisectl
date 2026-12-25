@@ -187,13 +187,8 @@ async fn a_draft_says_who_sees_its_older_words() {
 
     let open = w.open(window.page.id).await;
 
-    let notes = open.page.form.notes.join("\n");
-    for part in [
-        "PAY-139 has your comment",
-        "Now: everybody who sees the story.",
-    ] {
-        assert!(notes.contains(part), "{part} in {notes}");
-    }
+    let note = "PAY-139 has your earlier words, but check who sees them. See :unsent.";
+    assert_eq!(open.page.form.notes, [note]);
     assert_eq!(open.input.text, "Thanks a lot!");
 }
 
@@ -219,4 +214,23 @@ async fn readers_that_were_read_again_count_for_an_answer() {
 
     let readers = "Who sees it: only the role “Developers”.";
     assert!(question.contains(readers), "{question}");
+}
+
+/// The file has the words of the older try, so a look is about that one.
+#[tokio::test(start_paused = true)]
+async fn a_kept_warning_whose_comment_is_gone_is_no_longer_looked_for() {
+    let w = writer().await;
+    w.t.fake.find_as(UNKNOWN);
+    let mut window = lost_answer(&w).await;
+    window.input.text = "Thanks a lot!".into();
+    w.keep(&mut window).await;
+    blocked(&w, w.on_disk()[0].tries[0].mark);
+    wait_ms(3_000).await;
+    w.ask(window.drop_it()).await;
+    w.t.fake.hide_new(true);
+
+    let w = w.restarted().await;
+    wait_ms(200_000).await;
+
+    assert_eq!(w.stages(), [PostStage::Missing]);
 }

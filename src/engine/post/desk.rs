@@ -177,6 +177,8 @@ impl Posts {
         let notice = self.open.iter().find(is_kept_here)?;
         Some(PostDraft {
             id,
+            // A look settles the try with this mark, which is the ID of its notice.
+            mark: notice.draft.id,
             state: PostState::Sent,
             tries: self.kept_for_notices(id).cloned().collect(),
             ..notice.draft.clone()

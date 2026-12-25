@@ -43,9 +43,13 @@ impl Found {
         }
     }
 
-    /// For the page of what is left.
+    /// For the page of what is left. A small window has room for few notes, and
+    /// `:unsent` has all of the notice.
     pub fn into_note(self) -> String {
-        self.notice.map_or(self.text, |notice| notice.text)
+        self.notice.map_or(self.text, |notice| {
+            let key = notice.key;
+            format!("{key} has your earlier words, but check who sees them. See :unsent.")
+        })
     }
 }
 
