@@ -277,7 +277,7 @@ async fn a_question_about_the_whole_home_is_refused() {
 }
 
 #[tokio::test]
-async fn an_address_with_a_password_is_not_passed_on() {
+async fn no_proxy_of_the_user_is_passed_on() {
     if !has_sandbox() {
         return;
     }
@@ -286,19 +286,19 @@ async fn an_address_with_a_password_is_not_passed_on() {
     for (name, value) in [
         ("HTTPS_PROXY", "http://sam:made-up@proxy.example.com:8080"),
         ("all_proxy", "made-up@proxy.example.com"),
-        ("HTTP_PROXY", "http://proxy.example.com:8080"),
+        ("http_proxy", "http://proxy.example.com:8080"),
+        ("no_proxy", "example.com"),
     ] {
         launch.env.push((name.into(), value.into()));
     }
     let running = start(launch).expect("should start");
     // Whoever starts it can say why it may not reach its service.
-    assert_eq!(running.left_out(), ["HTTPS_PROXY", "all_proxy"]);
-    let (text, _) = finish(&running).await;
-    assert!(!text.contains("made-up"), "{text}");
-    assert!(
-        text.contains("HTTP_PROXY=http://proxy.example.com:8080"),
-        "{text}"
+    assert_eq!(
+        running.left_out(),
+        ["HTTPS_PROXY", "all_proxy", "http_proxy"]
     );
+    let (text, _) = finish(&running).await;
+    assert!(!text.contains("proxy.example.com"), "{text}");
 }
 
 /// Somebody may go into a folder that the agent made, and look around there.

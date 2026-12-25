@@ -1,7 +1,7 @@
 //! Looks whether something holds the login of the agents. Each of them can read
 //! it, so one that was tricked could put it into a result.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fmt;
 use std::io::{self, ErrorKind, Read};
@@ -13,6 +13,7 @@ use serde_json::Value;
 use super::home::{Folders, LOGIN};
 use super::plain;
 use crate::ai::Program;
+use crate::domain::work::WorkId;
 
 /// The parts of the names under which a login keeps what is confidential.
 const NAMES: [&str; 3] = ["token", "key", "secret"];
@@ -95,10 +96,49 @@ impl Values {
     }
 }
 
-/// Those of the login in use. It is an error if there are none.
+/// What no result may hold.
+#[derive(Default)]
+pub(super) struct Seen {
+    all: Values,
+    /// Nobody has confirmed these. They can be harmless words that an agent planted,
+    /// so they only count for the work in which they turned up.
+    of_works: HashMap<WorkId, Values>,
+}
+
+impl Seen {
+    pub fn add(&mut self, values: Values) {
+        add(&mut self.all, values);
+    }
+
+    pub fn add_for(&mut self, work: WorkId, values: Values) {
+        add(self.of_works.entry(work).or_default(), values);
+    }
+
+    /// Those that count for the results of this work.
+    pub fn of(&self, work: &WorkId) -> Values {
+        let own = self.of_works.get(work).cloned().unwrap_or_default();
+        self.all.clone().and(own)
+    }
+}
+
+fn add(all: &mut Values, more: Values) {
+    *all = std::mem::take(all).and(more);
+}
+
+/// This token alone. `None` if it doesn't look like a real one.
+pub(super) fn one(token: &str) -> Option<Values> {
+    is_real(token).then(|| Values(HashSet::from([token.as_bytes().to_vec()])))
+}
+
+/// Those of the login that counts. It is an error if there are none.
 pub(super) fn in_use(data_dir: &Path, program: Program) -> io::Result<Values> {
-    let folders = Folders::new(data_dir, program);
-    let values = read(&folders.login)?;
+    let login = Folders::new(data_dir, program).login.join(LOGIN);
+    in_use_of(&plain::read(&login)?)
+}
+
+/// Those of the login in this file. It is an error if there are none.
+pub(super) fn in_use_of(login: &[u8]) -> io::Result<Values> {
+    let values = values(login)?;
     if values.0.is_empty() {
         return Err(ErrorKind::InvalidData.into());
     }
@@ -119,10 +159,14 @@ pub(super) fn is_too_large(folders: &Folders) -> bool {
 }
 
 fn read(folder: &Path) -> io::Result<Values> {
-    let login = plain::read(&folder.join(LOGIN))?;
+    values(&plain::read(&folder.join(LOGIN))?)
+}
+
+/// Those of the login in this file.
+fn values(login: &[u8]) -> io::Result<Values> {
     let mut all = HashSet::new();
     if login.len() <= MOST_TEXT {
-        collect(&serde_json::from_slice(&login)?, "", &mut all);
+        collect(&serde_json::from_slice(login)?, "", &mut all);
         if all.len() <= MOST_VALUES {
             return Ok(Values(all));
         }
@@ -147,9 +191,12 @@ fn collect(value: &Value, name: &str, all: &mut HashSet<Vec<u8>>) {
 fn is_confidential(name: &str, text: &str) -> bool {
     let name = name.to_ascii_lowercase();
     let is_named = NAMES.iter().any(|part| name.contains(part));
+    is_named && is_real(text)
+}
+
+fn is_real(text: &str) -> bool {
     let kinds: HashSet<_> = text.chars().collect();
-    let is_real = text.len() >= SHORTEST && kinds.len() >= FEWEST_KINDS;
-    is_named && is_real && !text.contains(char::is_whitespace)
+    text.len() >= SHORTEST && kinds.len() >= FEWEST_KINDS && !text.contains(char::is_whitespace)
 }
 
 #[cfg(test)]

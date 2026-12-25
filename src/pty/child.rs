@@ -14,6 +14,7 @@ use tokio::sync::{Mutex, mpsc, watch};
 use tokio::task::AbortHandle;
 use tokio::time::{Instant, timeout_at};
 
+use super::network::Refusals;
 use super::output::Output;
 use super::stop::{Session, State, Wish};
 use super::{Ended, Size, Stopped};
@@ -45,6 +46,7 @@ pub struct Running {
     wish: watch::Sender<Wish>,
     is_shell: bool,
     left_out: Vec<String>,
+    refusals: Refusals,
 }
 
 impl Running {
@@ -54,6 +56,7 @@ impl Running {
         session: Session,
         is_shell: bool,
         left_out: Vec<String>,
+        refusals: Refusals,
     ) -> io::Result<Self> {
         let terminal = pty.as_fd().try_clone_to_owned()?;
         let (read, write) = pty.into_split();
@@ -74,13 +77,20 @@ impl Running {
             wish,
             is_shell,
             left_out,
+            refusals,
         })
     }
 
-    /// The variables that an agent didn't get, because they hold a login. Without
-    /// the address of its proxy, it may not reach its service. So show this.
+    /// The names of the user's own proxies, which an agent doesn't use. It may not
+    /// reach its service without them. So show this.
     pub fn left_out(&self) -> &[String] {
         &self.left_out
+    }
+
+    /// What it wanted to reach and wasn't allowed to, or couldn't. See
+    /// [`Piped::blocked`](super::Piped::blocked).
+    pub fn blocked(&self) -> Vec<String> {
+        self.refusals.all()
     }
 
     /// The next piece of what the program writes, and `None` at the end. It may

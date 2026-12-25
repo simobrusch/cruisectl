@@ -18,6 +18,8 @@ mod settings;
 mod terminals;
 #[path = "binary/ui.rs"]
 mod ui;
+#[path = "binary/way_out.rs"]
+mod way_out;
 
 use std::io::Write;
 use std::path::Path;

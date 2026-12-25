@@ -137,12 +137,15 @@ pub(super) fn keep_path_out_of(written: &[&Path], variables: &mut Variables) {
     }
 }
 
-/// The names of those whose address holds a login. An agent may not have it.
-pub(super) fn with_login(all: &[(String, String)]) -> Vec<String> {
-    let is_address = |name: &str| name.to_ascii_lowercase().ends_with("_proxy");
-    // Without a login, no address of a proxy has this sign.
+/// The names of the user's proxies. A sandbox can't reach them, and their address
+/// can hold a login.
+pub(super) fn proxies(all: &[(String, String)]) -> Vec<String> {
+    let is_proxy = |name: &str| {
+        let name = name.to_ascii_lowercase();
+        ["http_proxy", "https_proxy", "all_proxy"].contains(&name.as_str())
+    };
     let found = all.iter();
-    let found = found.filter(|(name, value)| is_address(name) && value.contains('@'));
+    let found = found.filter(|(name, value)| is_proxy(name) && !value.is_empty());
     found.map(|(name, _)| name.clone()).collect()
 }
 

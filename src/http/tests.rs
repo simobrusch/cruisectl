@@ -250,7 +250,13 @@ async fn an_address_from_outside_does_not_lead_into_the_own_network() {
 #[test]
 fn only_addresses_of_the_internet_are_public() {
     let is = |text: &str| is_public(text.parse().expect("an address"));
-    for public in ["140.82.121.6", "2606:50c0:8000::153", "64:ff9b::8c52:7906"] {
+    for public in [
+        "140.82.121.6",
+        "2606:50c0:8000::153",
+        "64:ff9b::8c52:7906",
+        "2001:200::1",
+        "3fff:1000::1",
+    ] {
         assert!(is(public), "{public}");
     }
     for local in [
@@ -274,6 +280,15 @@ fn only_addresses_of_the_internet_are_public() {
         "64:ff9b::a00:1",
         "2002:a00:1::1",
         "2001:db8::1",
+        // Teredo, which has an older address inside, and others with a use of their own.
+        "2001:0:a00:1::1",
+        "2001:2::1",
+        "2001:10::1",
+        "3fff::1",
+        "3fff:fff::1",
+        "192.88.99.1",
+        // A service inside of each machine of Azure.
+        "168.63.129.16",
         "fc00::1",
         "fd12:3456::1",
         "fe80::1",
