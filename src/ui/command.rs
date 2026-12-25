@@ -123,8 +123,7 @@ pub enum Cmd {
 }
 
 impl Cmd {
-    /// Whether its key does nothing yet on any screen. `Rerun` is one of these,
-    /// but it already restarts a stopped engine.
+    /// Whether its key does nothing yet on any screen.
     pub fn is_later(self) -> bool {
         matches!(
             self,
@@ -132,7 +131,6 @@ impl Cmd {
                 | Cmd::Approve
                 | Cmd::Comment
                 | Cmd::Status
-                | Cmd::Rerun
                 | Cmd::TakeOver
                 | Cmd::SendToTeam
         )
@@ -197,7 +195,6 @@ impl Cmd {
             Cmd::Link => Some(not_yet("link")),
             Cmd::Merge => Some(not_yet("merge")),
             Cmd::OpenPr => Some(not_yet("pr")),
-            Cmd::StartRun => Some(not_yet("run")),
             _ => None,
         }
     }
@@ -377,7 +374,6 @@ mod tests {
             ("link", Cmd::Link),
             ("merge", Cmd::Merge),
             ("pr", Cmd::OpenPr),
-            ("run", Cmd::StartRun),
         ] {
             assert_eq!(parse(&format!(":{name}")), Ok(cmd));
             let notice = format!("\":{name}\" isn't available yet.");

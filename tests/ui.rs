@@ -53,6 +53,7 @@ mod ui {
     mod reading;
     mod reading_looks;
     mod refreshing;
+    mod runs;
     mod services;
     mod shell;
     mod size;

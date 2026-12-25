@@ -38,7 +38,7 @@ pub fn ports(now: Timestamp) -> Ports {
         now,
         sprints: Mutex::new(Sprints::new(now, &jira)),
         jira: Mutex::new(jira),
-        github: github::github(now),
+        github: Mutex::new(github::github(now)),
         sessions: data::sessions(now),
         made: Mutex::default(),
         fresh: Mutex::default(),
@@ -57,7 +57,7 @@ struct Demo {
     jira: Mutex<JiraData>,
     /// Locked only after `jira`.
     sprints: Mutex<Sprints>,
-    github: GitHubData,
+    github: Mutex<GitHubData>,
     sessions: Vec<Session>,
     /// New stories by their marks.
     made: Mutex<Vec<(Uuid, Created)>>,
@@ -81,9 +81,13 @@ impl Demo {
         self.sprints.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn github(&self) -> MutexGuard<'_, GitHubData> {
+        self.github.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn check_login(&self, me: &str) -> Result<(), PortError> {
-        let now = self.github.me.as_ref();
-        if now.is_some_and(|now| now.id == me) {
+        let github = self.github();
+        if github.me.as_ref().is_some_and(|now| now.id == me) {
             return Ok(());
         }
         let text = "Nothing was sent. The demo is logged in to GitHub as somebody else.";
@@ -227,7 +231,7 @@ impl Jira for Demo {
 impl GitHub for Demo {
     async fn fetch(&self, _: &GitHubAsk) -> Result<GitHubFetched, PortError> {
         Ok(GitHubFetched {
-            data: Some(self.github.clone()),
+            data: Some(self.github().clone()),
             missing: Vec::new(),
             cut: Vec::new(),
             gone: Vec::new(),
@@ -236,16 +240,15 @@ impl GitHub for Demo {
     }
 
     async fn look(&self, at: &Subject) -> Result<Content, PortError> {
-        github::look(at, &self.github, self.now)
+        github::look(at, &self.github(), self.now)
     }
 }
 
 #[async_trait]
 impl GitHubHands for Demo {
-    async fn make(&self, me: &str, _: &Deed) -> Result<Made, PortError> {
+    async fn make(&self, me: &str, deed: &Deed) -> Result<Made, PortError> {
         self.check_login(me)?;
-        let text = "Nothing was changed. The demo can't do this yet.";
-        Err(PortError::Refused(text.into()))
+        github::deeds::make(deed, &mut self.github(), self.now)
     }
 
     async fn find_out(&self, me: &str, _: &Deed, _: &Sent) -> Result<Found, PortError> {

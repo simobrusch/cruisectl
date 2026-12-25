@@ -2,10 +2,13 @@ use jiff::{SignedDuration, Timestamp, civil::date};
 
 use super::ports;
 use crate::domain::samples::deeds;
-use crate::domain::{ItemRef, SessionState, Snapshot, StoryKey, WorkItem, WorkList, work_list};
+use crate::domain::{
+    Deed, ItemRef, SessionState, Snapshot, StoryKey, WorkItem, WorkList, work_list,
+};
 use crate::ports::{Ask, Found, GitHubAsk, GitHubData, JiraData, PortError, Ports, Sent};
 
 mod changes;
+mod deeds;
 mod details;
 mod github;
 mod sprints;
@@ -249,15 +252,21 @@ async fn no_agent_pushes() {
     }
 }
 
-/// Nobody may believe that something went to GitHub.
+/// Nobody may believe that something went to GitHub. The runs are in the demo.
 #[tokio::test]
-async fn the_demo_does_nothing_on_github() {
+async fn the_demo_does_nothing_else_on_github() {
     let ports = ports(now());
     let hands = ports.hands;
     let data = ports.github.fetch(&GitHubAsk::default()).await;
     let me = data.expect("GitHub").data.and_then(|data| data.me);
     let me = me.expect("a login").id;
-    for deed in deeds() {
+    let is_there = |deed: &Deed| {
+        matches!(
+            deed,
+            Deed::Rerun { .. } | Deed::Cancel { .. } | Deed::Start { .. }
+        )
+    };
+    for deed in deeds().into_iter().filter(|deed| !is_there(deed)) {
         let answer = hands.make(&me, &deed).await;
         assert!(matches!(answer, Err(PortError::Refused(_))), "{deed:?}");
         let found = hands.find_out(&me, &deed, &Sent::default()).await;
