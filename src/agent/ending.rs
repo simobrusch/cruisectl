@@ -36,9 +36,8 @@ pub struct AgentEnd {
     /// Of this step alone. When a conversation goes on, not each program tells the
     /// price of this part. `spent_since` finds it out.
     pub spent: Spent,
-    /// Whether the price in `spent` is that of this step alone, also when a
-    /// conversation goes on.
-    pub has_own_price: bool,
+    /// What the price in `spent` is for when a conversation goes on.
+    pub price_of: PriceOf,
     /// What the whole conversation has cost so far, as the program says it. It
     /// already has what earlier steps in it cost, so it may not be added up.
     /// `None` if it isn't sure that it has them.
@@ -93,6 +92,15 @@ pub(super) fn micro_dollars(dollars: f64) -> Option<u64> {
     format!("{:.0}", dollars * 1e6).parse().ok()
 }
 
+/// What a program tells the price of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PriceOf {
+    /// This step alone, also when a conversation goes on.
+    Step,
+    /// The whole conversation, so it is that of the step only in a new one.
+    Conversation,
+}
+
 /// What is known about the price of a conversation before a run, in millionths
 /// of a dollar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,7 +123,7 @@ impl AgentEnd {
             words: String::new(),
             refused: Vec::new(),
             spent: Spent::default(),
-            has_own_price: false,
+            price_of: PriceOf::Conversation,
             conversation_micro_dollars: None,
             is_total_saved: false,
             is_conversation_lost: false,
@@ -130,7 +138,7 @@ impl AgentEnd {
     /// surely from that of the conversation.
     #[must_use]
     pub fn spent_since(&self, before: PriceBefore) -> Spent {
-        if self.has_own_price {
+        if self.price_of == PriceOf::Step {
             return self.spent;
         }
         let own = self.spent.micro_dollars;
@@ -210,7 +218,7 @@ mod tests {
         };
         let end = AgentEnd {
             spent,
-            has_own_price: true,
+            price_of: PriceOf::Step,
             ..with_total(None)
         };
         for before in [
@@ -291,7 +299,7 @@ mod tests {
                 words: foreign(),
                 refused: vec![foreign()],
                 spent: Spent::default(),
-                has_own_price: false,
+                price_of: PriceOf::Conversation,
                 conversation_micro_dollars: None,
                 is_total_saved: false,
                 is_conversation_lost: false,

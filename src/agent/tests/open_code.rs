@@ -437,6 +437,21 @@ async fn homes_that_nobody_ended_are_deleted() {
 }
 
 #[tokio::test]
+async fn a_home_that_can_not_be_looked_at_holds_nobody_up() {
+    if !has_sandbox() {
+        return;
+    }
+    let stage = Open::playing("true");
+    // Nobody can lock a folder like a file.
+    fs::create_dir_all(stage.folder().join("steps/left/lock")).expect("create");
+
+    let end = stage.run(open_job()).await;
+
+    assert!(is_done(&end), "{:?}: {}", end.end, end.words);
+    assert_eq!(stage.steps(), 1);
+}
+
+#[tokio::test]
 async fn a_stop_before_the_start_ends_everything() {
     if !has_sandbox() {
         return;

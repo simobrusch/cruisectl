@@ -18,7 +18,7 @@ use jiff::Timestamp;
 
 use super::program::{Call, Program};
 use super::words::Words;
-use super::{AgentEnd, Rights, Sign, StepJob};
+use super::{AgentEnd, PriceOf, Rights, Sign, StepJob};
 use crate::domain::work::{Conversation, Spent, StepEnd};
 use fault::{Fault, Limit};
 use refused::Refused;
@@ -180,7 +180,7 @@ impl Program for Claude {
                 .map_or_else(|| words.unwrap_or(&self.words).text(), events::advice),
             refused: self.refused.list(),
             spent: self.spent(took),
-            has_own_price: false,
+            price_of: PriceOf::Conversation,
             is_conversation_lost: false,
             left_out: Vec::new(),
             blocked: Vec::new(),

@@ -20,7 +20,7 @@ fn it_tells_what_the_agent_does() {
         tool("shell"),
         words("The total now has the discount."),
     ];
-    assert!(shown(signs(BUILD)) == expected);
+    assert_eq!(shown(signs(BUILD)), expected);
 }
 
 #[test]
@@ -30,7 +30,7 @@ fn unknown_events_are_skipped() {
 
     let (some, end) = read(&writer(), output.as_bytes(), Some(0));
 
-    assert!(shown(some) == shown(signs(BUILD)));
+    assert_eq!(shown(some), shown(signs(BUILD)));
     assert!(matches!(end.end, StepEnd::Done(_)), "{end:?}");
 }
 

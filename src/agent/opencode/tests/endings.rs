@@ -17,7 +17,7 @@ fn a_clean_result_is_done() {
         is_price_complete: true,
     };
     assert_eq!(end.spent, spent);
-    assert!(end.has_own_price);
+    assert_eq!(end.price_of, PriceOf::Step);
 }
 
 #[test]
@@ -69,7 +69,7 @@ fn a_missing_result_is_a_failure() {
 fn the_last_result_counts() {
     let finished = |reason: Value| {
         let output = with(BUILD, "step_finish", |event| {
-            event["part"]["reason"] = reason.clone()
+            event["part"]["reason"] = reason.clone();
         });
         end(&output, 0)
     };
@@ -184,7 +184,7 @@ fn too_many_turns_are_a_limit() {
 
     let (signs, end) = read(&job, lines.join("\n").as_bytes(), None);
 
-    assert!(signs.last() == Some(&Sign::Over));
+    assert_eq!(signs.last(), Some(&Sign::Over));
     assert_eq!(end.end, StepEnd::Limit(LimitKind::Turns));
     assert_eq!(end.spent.turns, Some(2));
 
@@ -219,7 +219,7 @@ fn a_price_that_is_too_high_is_a_limit() {
 fn an_unknown_price_is_never_guessed() {
     let costs = |cost: Value| {
         let last = with(BUILD, "step_finish", |event| {
-            event["part"]["cost"] = cost.clone()
+            event["part"]["cost"] = cost.clone();
         });
         let end = end(&last, 0);
         (end.spent.micro_dollars, end.spent.is_price_complete)

@@ -47,9 +47,9 @@ pub(super) fn read(program: &mut OpenCode, line: &[u8]) -> Vec<Sign> {
         }
         "error" => {
             let fault = Fault::read(&event["error"], (program.now)());
-            let limit = fault.limit();
+            let sign = fault.sign();
             program.fault = Some(fault);
-            limit.map_or(Sign::Alive, |until| Sign::Limit { until })
+            sign
         }
         _ => Sign::Alive,
     };

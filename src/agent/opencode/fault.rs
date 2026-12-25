@@ -4,6 +4,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
 
 use super::{NAME, failed};
+use crate::agent::Sign;
 use crate::agent::words::Words;
 use crate::ai;
 use crate::domain::work::StepEnd;
@@ -44,9 +45,11 @@ impl Fault {
         }
     }
 
-    /// The end of the limit, if it is one.
-    pub fn limit(&self) -> Option<Option<Timestamp>> {
-        (self.kind == Kind::Limit).then_some(self.until)
+    pub fn sign(&self) -> Sign {
+        match self.kind {
+            Kind::Limit => Sign::Limit { until: self.until },
+            Kind::Login | Kind::Other { .. } => Sign::Alive,
+        }
     }
 
     pub fn end(&self) -> StepEnd {

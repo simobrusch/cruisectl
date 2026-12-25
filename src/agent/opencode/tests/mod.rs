@@ -13,7 +13,7 @@ use super::OpenCode;
 use crate::agent::lines::Lines;
 use crate::agent::program::Program as _;
 use crate::agent::samples::{CONVERSATION, job};
-use crate::agent::{AgentEnd, Rights, Sign, StepJob};
+use crate::agent::{AgentEnd, PriceOf, Rights, Sign, StepJob};
 use crate::ai::Program;
 use crate::domain::work::{Conversation, Need, Step, StepEnd};
 

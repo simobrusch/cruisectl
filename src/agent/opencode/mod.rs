@@ -23,7 +23,7 @@ use super::ending::micro_dollars;
 use super::live::open_code::PROVIDERS;
 use super::program::{Call, Program};
 use super::words::{Words, identifier};
-use super::{AgentEnd, Rights, Sign, StepJob};
+use super::{AgentEnd, PriceOf, Rights, Sign, StepJob};
 use crate::domain::work::{LimitKind, Spent, StepEnd, Yield};
 use fault::Fault;
 pub(super) use home::{StepHome, login_command, tidy_up};
@@ -168,7 +168,7 @@ impl OpenCode {
         let is_complete = !self.is_price_open && self.ended_turns == self.turns;
         Spent {
             seconds: took.as_secs(),
-            turns: Some(self.turns).filter(|_| self.has_answered),
+            turns: self.has_answered.then_some(self.turns),
             tokens: self.tokens,
             micro_dollars: self.micro_dollars,
             is_price_complete: is_complete && self.micro_dollars.is_some(),
@@ -204,7 +204,7 @@ impl Program for OpenCode {
             words,
             refused: self.refused.clone(),
             spent: self.spent(took),
-            has_own_price: true,
+            price_of: PriceOf::Step,
             ..AgentEnd::only(end)
         }
     }

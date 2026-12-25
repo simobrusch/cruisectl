@@ -180,21 +180,28 @@ pub(in crate::agent) fn tidy_up(folders: &Folders) -> io::Result<()> {
     tidy(folders)
 }
 
-/// The lock has to be held.
+/// The lock has to be held. What can't be deleted holds nobody up, and is tried again.
 fn tidy(folders: &Folders) -> io::Result<()> {
     for entry in folders.steps.read_dir()? {
         let folder = entry?.path();
-        if !folder.symlink_metadata()?.is_dir() {
-            delete(&folder);
-            continue;
-        }
-        let lock = lock_file(&folder)?;
-        match lock.try_lock() {
-            Ok(()) => delete(&folder),
-            // It still runs.
-            Err(TryLockError::WouldBlock) => {}
-            Err(TryLockError::Error(error)) => return Err(error),
+        match is_running(&folder) {
+            Ok(true) => {}
+            Ok(false) => delete(&folder),
+            Err(error) => {
+                tracing::warn!("could not look at the home of a step: {}", error.kind());
+            }
         }
     }
     Ok(())
+}
+
+fn is_running(folder: &Path) -> io::Result<bool> {
+    if !folder.symlink_metadata()?.is_dir() {
+        return Ok(false);
+    }
+    match lock_file(folder)?.try_lock() {
+        Ok(()) => Ok(false),
+        Err(TryLockError::WouldBlock) => Ok(true),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
 }

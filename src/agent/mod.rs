@@ -38,7 +38,7 @@ mod verdict;
 mod watch;
 mod words;
 
-pub use ending::{AgentEnd, PriceBefore};
+pub use ending::{AgentEnd, PriceBefore, PriceOf};
 pub use fake::{Act, FakeRunner};
 pub use home::login_command;
 pub use job::{Rights, StepJob, StepLimits};
