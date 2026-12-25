@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -54,6 +55,8 @@ struct People {
     known: Mutex<Vec<(String, &'static str)>>,
     asked: Mutex<Vec<String>>,
     is_silent: AtomicBool,
+    is_slow: AtomicBool,
+    answer: Notify,
 }
 
 impl People {
@@ -74,6 +77,15 @@ impl People {
         self.is_silent.store(is_silent, Ordering::Relaxed);
     }
 
+    /// From now on an answer waits for [`Self::answers`].
+    fn is_slow(&self) {
+        self.is_slow.store(true, Ordering::Relaxed);
+    }
+
+    fn answers(&self) {
+        self.answer.notify_one();
+    }
+
     /// The tokens that it was asked about.
     fn asked(&self) -> Vec<String> {
         self.asked.lock().expect("no panic").clone()
@@ -86,6 +98,9 @@ impl Registry for People {
         self.asked.lock().expect("no panic").push(token.into());
         if self.is_silent.load(Ordering::Relaxed) {
             return Owner::NoAnswer;
+        }
+        if self.is_slow.load(Ordering::Relaxed) {
+            self.answer.notified().await;
         }
         let known = self.known.lock().expect("no panic");
         let account = known.iter().find(|(known, _)| known == token);

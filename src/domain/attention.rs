@@ -78,10 +78,13 @@ fn needs_you(s: &Index) -> Vec<WorkItem> {
     let comments = prs.clone().flat_map(|pr| open_comments(s, pr));
     let reviews = prs.filter_map(|pr| my_open_review(s, pr));
     let changes = my_turn_prs(s).flat_map(|(item, pr)| requested_changes(s, &item, pr));
+    let conflicts = my_turn_prs(s).filter(|(_, pr)| pr.has_conflict());
+    let conflicts = conflicts.map(|(item, pr)| work_item(item, "conflicts", pr.updated));
     let mut reasons: Vec<WorkItem> = stopped
         .chain(comments)
         .chain(reviews)
         .chain(changes)
+        .chain(conflicts)
         .chain(run_reasons(s))
         .chain(check_reasons(s))
         .collect();

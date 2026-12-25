@@ -4,7 +4,7 @@
 use tokio::time::timeout;
 
 use super::unchanged;
-use crate::domain::{Deed, PrId, ReviewDraft};
+use crate::domain::{Answered, Deed, PrId, ReviewDraft};
 use crate::engine::Engine;
 use crate::engine::action_log::NOTE_LIMIT;
 use crate::engine::disk::Disk;
@@ -15,7 +15,8 @@ use crate::engine::trouble::Source;
 use crate::protocol::{ActionOutcome, DraftRequest};
 use crate::store::Store;
 
-const OF_PERSON: &str = "Nothing was changed. A person wrote this, so answer it on GitHub.";
+const OF_PERSON: &str = "Nothing was changed. A person wrote this. Answer it on GitHub, or \
+    mark it as seen.";
 const NOT_SAVED: &str = "Your answer counts for now, but it isn't saved yet. If the engine stops \
     before that, it is lost.";
 const LINK_NOT_SAVED: &str = "This counts for now, but it isn't saved yet. If the engine stops \
@@ -66,7 +67,9 @@ impl Engine {
         })?;
         let disk = match deed {
             Deed::Answer { pr, remark, answer } => {
-                if state.github.is_of_person(&pr, &remark) {
+                // It stays a matter between people. The user can only take it off
+                // their own list.
+                if answer != Answered::Seen && state.github.is_of_person(&pr, &remark) {
                     return Err(OF_PERSON.into());
                 }
                 state.keep_answer(pr, remark, answer);

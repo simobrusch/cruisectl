@@ -752,6 +752,21 @@ async fn a_single_question_that_is_refused_counts_too() {
     assert_eq!(world.logins(), 2);
 }
 
+/// The one who sent the deed is logged out, and the one of now is no worse for it.
+#[tokio::test]
+async fn a_look_for_the_deed_of_somebody_else_costs_no_login() {
+    let world = World::new();
+    let account = world.account();
+    repos(&account).await.expect("data");
+
+    let found = account.find_out("102", &deeds()[0], &Sent::default()).await;
+    assert!(matches!(found, Err(PortError::Login { .. })), "{found:?}");
+    account.try_login_again();
+    repos(&account).await.expect("data");
+
+    assert_eq!(world.logins(), 1);
+}
+
 #[tokio::test]
 async fn the_ai_reviewers_of_the_settings_count_from_the_start() {
     let world = World::new();

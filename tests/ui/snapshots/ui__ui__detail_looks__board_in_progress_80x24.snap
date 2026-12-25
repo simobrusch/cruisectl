@@ -1,0 +1,18 @@
+---
+source: tests/ui/detail_looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                 synced 20s ago
+ L Card right   / Filter   Enter Open   …   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────
+ To Do 3    In Progress 3    In Review 3    Done 1
+ ───────────━━━━━━━━━━━━━──────────────────────────────────────────────────────
+ ┃ PAY-142  Retry failed webhooks                                    #88  5 pts
+ ┃ Alex · your check · clean
+
+ │ PAY-151  Add rate limit                                                3 pts
+ │ Alex · claude works
+
+ │ PAY-148  Fix date parsing                                         #90  2 pts
+ │ Alex · not clean: checks failed · copilot works

@@ -58,7 +58,7 @@ pub use mentions::{Mention, Place, mentions};
 pub use patch::{BadPatch, patch};
 pub use reader::{Hands, Reader};
 pub use repos::Watched;
-pub use runs::{ReadRuns, RunRound, Runs, RunsDue};
+pub use runs::{JobsDue, ReadRuns, RunRound, Runs, RunsDue};
 pub use workflow_file::{BadWorkflow, inputs};
 #[cfg(test)]
 pub(crate) use {gh::Gh, login::connect_as};

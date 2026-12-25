@@ -1,34 +1,32 @@
-//! The open pull requests of a repo, in one question.
+//! The open pull requests of a repo, in one question, and what becomes of them
+//! together with what was read about one of them in full.
+
+pub(super) mod checks;
 
 use jiff::Timestamp;
 use serde::Deserialize;
 
 use super::found::{Denied, Missing};
 use super::mentions::mentions;
+use super::one::Full;
+use super::rules::Rules;
 use crate::clean::clean;
 use crate::domain::{
-    AiReview, Check, CheckState, Evidence, Gap, Link, MergeFacts, MergeQueue, MergeStatus, Need,
-    Person, Pr, PrId, PrState, RepoRight, Review, ReviewDecision, Sha, Verdict, cleanliness,
-    merge_state,
+    AiReview, Check, Cleanliness, Evidence, Gap, Link, MergeBlock, MergeFacts, MergeQueue,
+    MergeState, MergeStatus, Need, Person, Pr, PrId, PrState, RepoRight, Review, ReviewDecision,
+    Sha, StoryKey, Verdict, cleanliness, merge_state,
 };
+use checks::{Checks, Commits};
 
 /// No text names more stories than this, unless it is made to be a burden.
 const MOST_KEYS: usize = 100;
 
-/// The fields of a pull request. Comments aren't among them: they would make the
-/// question cost eleven times as much.
-macro_rules! with_fields {
-    ($question:literal, $team:literal) => {
+/// Who was asked for a review. Only a login that may read teams may ask for their
+/// names.
+macro_rules! reviewer {
+    ($team:literal) => {
         concat!(
-            $question,
-            "fragment Shown on PullRequest {
-  number url title body isDraft state updatedAt mergedAt closedAt
-  headRefName headRefOid baseRefName isCrossRepository headRepositoryOwner { login }
-  author { __typename login ...on User { databaseId } ...on Bot { databaseId } }
-  mergeable mergeStateStatus reviewDecision isInMergeQueue isMergeQueueEnabled
-  reviewRequests(first: 10) {
-    totalCount
-    nodes { requestedReviewer {
+            "requestedReviewer {
       __typename
       ...on User { databaseId login }
       ...on Bot { databaseId login }
@@ -36,7 +34,43 @@ macro_rules! with_fields {
 ",
             $team,
             "
-    } }
+    }"
+        )
+    };
+}
+pub(super) use reviewer;
+
+/// The fields of a check of either kind.
+macro_rules! context {
+    () => {
+        "__typename
+      ...on CheckRun {
+        databaseId name status conclusion startedAt completedAt detailsUrl
+        checkSuite {
+          app { databaseId }
+          workflowRun { databaseId runAttempt event workflow { databaseId name } }
+        }
+      }
+      ...on StatusContext { context state targetUrl createdAt }"
+    };
+}
+pub(super) use context;
+
+/// The fields of a pull request without its checks. Comments aren't among them: they
+/// would make the question about a list cost eleven times as much.
+macro_rules! shown {
+    ($team:literal) => {
+        concat!(
+            "fragment Shown on PullRequest {
+  number url title body isDraft state updatedAt mergedAt closedAt
+  headRefName headRefOid baseRefName isCrossRepository headRepositoryOwner { login }
+  author { __typename login ...on User { databaseId } ...on Bot { databaseId } }
+  mergeable mergeStateStatus reviewDecision isInMergeQueue isMergeQueueEnabled
+  reviewRequests(first: 10) {
+    totalCount
+    nodes { asCodeOwner ",
+            super::prs::reviewer!($team),
+            " }
   }
   latestOpinionatedReviews(first: 10) {
     totalCount
@@ -46,32 +80,38 @@ macro_rules! with_fields {
     }
   }
   reviewThreads(first: 100) { totalCount nodes { isResolved } }
-  commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) {
-    totalCount
-    nodes {
-      __typename
-      ...on CheckRun {
-        databaseId name status conclusion startedAt detailsUrl
-        checkSuite {
-          app { databaseId }
-          workflowRun { databaseId event workflow { databaseId name } }
-        }
-      }
-      ...on StatusContext { context state targetUrl createdAt }
-    }
-  } } } } }
-}"
+}
+"
         )
     };
 }
+pub(super) use shown;
 
-/// The question without the names of teams, and the one with them.
-macro_rules! question {
-    ($question:literal) => {
+/// A question without the names of teams, and the same with them.
+macro_rules! without_and_with_teams {
+    ($question:ident) => {
         [
-            with_fields!($question, ""),
-            with_fields!($question, "      ...on Team { databaseId slug }"),
+            $question!(""),
+            $question!("      ...on Team { databaseId slug }"),
         ]
+    };
+}
+pub(super) use without_and_with_teams;
+
+macro_rules! with_checks {
+    ($question:literal, $team:literal) => {
+        concat!(
+            $question,
+            shown!($team),
+            "fragment Checked on PullRequest {
+  commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) {
+    totalCount
+    nodes { ",
+            context!(),
+            " }
+  } } } } }
+}"
+        )
     };
 }
 
@@ -84,8 +124,10 @@ pub(super) fn one_pr(may_read_teams: bool) -> &'static str {
 }
 
 /// Those that changed last come first, so that a cut list has the busy ones.
-const OPEN_PRS: [&str; 2] = question!(
-    "query OpenPrs($owner: String!, $name: String!, $first: Int!, $after: String) {
+macro_rules! open_prs {
+    ($team:literal) => {
+        with_checks!(
+            "query OpenPrs($owner: String!, $name: String!, $first: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     viewerPermission
     defaultBranchRef { name }
@@ -94,23 +136,34 @@ const OPEN_PRS: [&str; 2] = question!(
       orderBy: {field: UPDATED_AT, direction: DESC}
     ) {
       pageInfo { hasNextPage endCursor }
-      nodes { ...Shown }
+      nodes { ...Shown ...Checked }
     }
   }
 }
-"
-);
+",
+            $team
+        )
+    };
+}
 
-const ONE_PR: [&str; 2] = question!(
-    "query OnePr($owner: String!, $name: String!, $number: Int!) {
+macro_rules! one_pr {
+    ($team:literal) => {
+        with_checks!(
+            "query OnePr($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     viewerPermission
     defaultBranchRef { name }
-    pullRequest(number: $number) { ...Shown }
+    pullRequest(number: $number) { ...Shown ...Checked }
   }
 }
-"
-);
+",
+            $team
+        )
+    };
+}
+
+const OPEN_PRS: [&str; 2] = without_and_with_teams!(open_prs);
+const ONE_PR: [&str; 2] = without_and_with_teams!(one_pr);
 
 /// The answer to either question. A repo that is missing makes no sense for
 /// neither of them, and then GitHub's reason counts.
@@ -183,13 +236,13 @@ pub(super) struct PageInfo {
 /// A part of a longer list. What GitHub doesn't give is `null`.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Part<T> {
-    total_count: usize,
-    nodes: Vec<Option<T>>,
+pub(super) struct Part<T> {
+    pub total_count: usize,
+    pub nodes: Vec<Option<T>>,
 }
 
 impl<T> Part<T> {
-    fn is_whole(&self) -> bool {
+    pub fn is_whole(&self) -> bool {
         self.nodes.iter().flatten().count() == self.total_count
     }
 }
@@ -231,7 +284,7 @@ struct Owner {
 /// A person, a bot or a team.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Account {
+pub(super) struct Account {
     #[serde(rename = "__typename")]
     kind: String,
     database_id: Option<u64>,
@@ -250,6 +303,8 @@ impl Account {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Request {
+    #[serde(default)]
+    as_code_owner: bool,
     requested_reviewer: Option<Account>,
 }
 
@@ -263,9 +318,16 @@ struct Given {
     author: Option<Account>,
 }
 
+impl Given {
+    fn approves(&self, head: &Sha) -> bool {
+        let is_of_head = self.commit.as_ref().is_some_and(|x| x.oid == head.0);
+        self.state == "APPROVED" && is_of_head
+    }
+}
+
 #[derive(Debug, Deserialize)]
-struct Oid {
-    oid: String,
+pub(super) struct Oid {
+    pub oid: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -274,88 +336,126 @@ struct Thread {
     is_resolved: bool,
 }
 
-#[derive(Debug, Deserialize)]
-struct Commits {
-    nodes: Vec<Option<OfPr>>,
-}
-
-#[derive(Debug, Deserialize)]
-struct OfPr {
-    commit: Commit,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Commit {
-    oid: String,
-    status_check_rollup: Option<Rollup>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Rollup {
-    contexts: Part<Context>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(tag = "__typename")]
-enum Context {
-    #[serde(rename_all = "camelCase")]
-    CheckRun {
-        database_id: Option<u64>,
-        name: String,
-        status: String,
-        conclusion: Option<String>,
-        started_at: Option<Timestamp>,
-        details_url: Option<String>,
-        check_suite: Option<Suite>,
-    },
-    #[serde(rename_all = "camelCase")]
-    StatusContext {
-        context: String,
-        state: String,
-        target_url: Option<String>,
-        created_at: Option<Timestamp>,
-    },
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Suite {
-    app: Option<Id>,
-    workflow_run: Option<WorkflowRun>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Id {
-    database_id: Option<u64>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct WorkflowRun {
-    database_id: Option<u64>,
-    event: Option<String>,
-    workflow: Option<Workflow>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Workflow {
-    database_id: Option<u64>,
-    name: Option<String>,
-}
-
-/// What the answer says about one pull request beside its fields.
-pub(super) struct Around<'a> {
-    pub repo: &'a str,
+/// A pull request as it was read, before anything is made of it.
+#[derive(Debug)]
+pub(super) struct Listed {
+    pub id: PrId,
+    /// What the user may do in its repo.
     pub right: RepoRight,
+    node: Node,
+    /// What the list says about its checks. `None` if it was read in full.
+    pub checks: Option<Checks>,
+    /// Whether GitHub refused to give something of it, beside its checks.
+    lacks_more: bool,
+}
+
+/// What it looked like. Whatever was read in full about it only fits as long as this
+/// stays the same. Its checks are not in here: they change more often, and GitHub
+/// doesn't call that an update.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Mark {
+    pub head: Sha,
+    pub base: String,
+    pub is_draft: bool,
+    pub updated: Timestamp,
+    /// All threads, and those that nobody has resolved.
+    threads: (usize, usize),
+}
+
+impl Listed {
+    /// From a list. `path` is where it was in the answer, which lacked `missing`.
+    pub fn new(
+        repo: &str,
+        right: RepoRight,
+        mut node: Node,
+        missing: Option<&Missing>,
+        path: &str,
+    ) -> Self {
+        let (lacks_checks, lacks_more) = lacks(missing, path);
+        let checks = checks::of_list(node.commits.take(), &node.head_ref_oid, lacks_checks);
+        Self {
+            checks: Some(checks),
+            lacks_more,
+            ..Self::in_full(repo, right, node)
+        }
+    }
+
+    /// From an answer that says more about its checks than a list, and that keeps by
+    /// itself what it lacks.
+    pub fn in_full(repo: &str, right: RepoRight, node: Node) -> Self {
+        let id = PrId {
+            repo: repo.into(),
+            number: node.number,
+        };
+        Self {
+            id,
+            right,
+            node,
+            checks: None,
+            lacks_more: false,
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.node.state == "OPEN"
+    }
+
+    pub fn mark(&self) -> Mark {
+        let threads = self.node.review_threads.as_ref();
+        let count = |threads: &Part<Thread>| {
+            let open = threads.nodes.iter().flatten();
+            let open = open.filter(|thread| !thread.is_resolved);
+            (threads.total_count, open.count())
+        };
+        Mark {
+            head: Sha(self.node.head_ref_oid.clone()),
+            base: self.node.base_ref_name.clone(),
+            is_draft: self.node.is_draft,
+            updated: self.node.updated_at,
+            threads: threads.map(count).unwrap_or_default(),
+        }
+    }
+
+    /// Whether it is by this person or waits for their review.
+    pub fn concerns(&self, me: &Person) -> bool {
+        let requests = self.node.review_requests.iter();
+        let asked = requests.flat_map(|part| part.nodes.iter().flatten());
+        let asked = asked.filter_map(|request| request.requested_reviewer.as_ref());
+        let mut all = asked.chain(self.node.author.as_ref());
+        all.any(|account| person(Some(account)).id == me.id)
+    }
+
+    /// Whether GitHub still works out if it can be merged. It only begins once
+    /// somebody asks.
+    pub fn is_unsettled(&self) -> bool {
+        self.node.mergeable == "UNKNOWN" || self.node.merge_state_status == "UNKNOWN"
+    }
+
+    pub fn author(&self) -> Person {
+        person(self.node.author.as_ref())
+    }
+
+    /// Those who were asked and haven't answered yet.
+    pub fn asked(&self) -> Vec<Person> {
+        let requests = self.node.review_requests.iter();
+        let requests = requests.flat_map(|part| part.nodes.iter().flatten());
+        let accounts = requests.filter_map(|request| request.requested_reviewer.as_ref());
+        accounts.map(|account| person(Some(account))).collect()
+    }
+}
+
+/// What is known about a pull request beside the list.
+pub(super) struct Around<'a> {
     /// Names from the settings that count as an AI.
     pub ai_reviewers: &'a [String],
-    /// Whether GitHub refused to give its checks.
-    pub lacks_checks: bool,
-    /// Whether GitHub refused to give something else of it.
-    pub lacks_more: bool,
+    /// What was read in full, if it still fits.
+    pub full: Option<&'a Full>,
+    /// Whether that was tried and failed.
+    pub has_failed: bool,
+    /// Whether checks may still appear that nobody has seen, as after a push.
+    pub is_early: bool,
+    /// What its base asks for. `None` if that is unknown.
+    pub rules: Option<&'a Rules>,
 }
 
 /// What GitHub didn't give at this path of an answer or below it.
@@ -371,107 +471,225 @@ pub(super) fn denied<'a>(missing: Option<&'a Missing>, path: &str) -> Vec<&'a De
 }
 
 /// Whether GitHub didn't give the checks, and whether it didn't give anything else,
-/// below this path of an answer.
-pub(super) fn lacks(missing: Option<&Missing>, path: &str) -> (bool, bool) {
+/// at this path of an answer. An error without a place, or with one above this, can
+/// be about all that is in there.
+fn lacks(missing: Option<&Missing>, path: &str) -> (bool, bool) {
     let below = denied(missing, path);
     let is_check = |denied: &&&Denied| denied.path.contains(".statusCheckRollup");
     let checks = below.iter().filter(is_check).count();
-    (checks > 0, checks < below.len())
+    let is_above = |denied: &Denied| {
+        let rest = path.strip_prefix(&denied.path);
+        rest.is_some_and(|rest| denied.path.is_empty() || rest.starts_with('.'))
+    };
+    let above = match missing {
+        Some(Missing::Denied(all)) => all.iter().any(is_above),
+        _ => false,
+    };
+    (checks > 0, above || checks < below.len())
 }
 
-pub(super) fn pr(node: Node, around: &Around) -> Pr {
-    let head = Sha(node.head_ref_oid);
+pub(super) fn pr(listed: Listed, around: &Around) -> Pr {
+    let Listed {
+        id,
+        right,
+        mut node,
+        checks: own,
+        lacks_more,
+    } = listed;
+    let head = Sha(node.head_ref_oid.clone());
+    let full = around.full;
     let mut gaps = Vec::new();
-    let checks = checks(node.commits, &head, around, &mut gaps);
-    let requests = part(node.review_requests, "all reviewers", &mut gaps);
-    let given = part(node.latest_opinionated_reviews, "all reviews", &mut gaps);
+    // What the list says about the checks is newer, but it can be cut.
+    let agrees = |own: &Checks| full.is_some_and(|full| own.agree_with(&full.checks));
+    let is_proven = full.is_some() && own.as_ref().is_none_or(agrees);
+    let own = own.unwrap_or_default();
+    let known = full.filter(|_| is_proven).map(|full| &full.checks);
+    let known = known.unwrap_or(&own);
+    gaps.extend(known.gaps.iter().cloned());
+    let checks = checks_with_needs(known, node.number, around);
+    let requests = part(node.review_requests.take(), "all reviewers", &mut gaps);
+    let given = part(
+        node.latest_opinionated_reviews.take(),
+        "all reviews",
+        &mut gaps,
+    );
+    let is_owner_missing = requests.iter().any(|request| request.as_code_owner);
+    let is_push_approved = given.iter().any(|given| given.approves(&head));
     let reviewers = reviewers(requests, given, around, &mut gaps);
-    if around.lacks_more {
+    if lacks_more || around.has_failed {
         gaps.push(Gap::SourceFailed("all of the pull request".into()));
     }
-    let conflict = match node.mergeable.as_str() {
-        "MERGEABLE" => Some(false),
-        "CONFLICTING" => Some(true),
-        _ => None,
-    };
-    let threads = node.review_threads.filter(Part::is_whole);
-    let open_threads = threads.map(|threads| {
-        let open = threads.nodes.iter().flatten();
-        let open = open.filter(|thread| !thread.is_resolved).count();
-        u32::try_from(open).unwrap_or(u32::MAX)
-    });
-    let merge = merge_state(&MergeFacts {
-        status: status(&node.merge_state_status),
-        may_merge: around.right.may_write(),
-        draft: node.is_draft,
-        conflict,
-        review: decision(node.review_decision.as_deref()),
-        // They are read once somebody wants to merge. Until then, GitHub's own
-        // summary says whether they stop it, but not why.
-        rules: Vec::new(),
-        code_owner_missing: false,
-        last_push_unapproved: false,
-        unsigned_commits: false,
-        open_threads: open_threads.unwrap_or_default(),
-        checks: checks.clone(),
-        required: Vec::new(),
-        queue: queue(node.is_in_merge_queue, node.is_merge_queue_enabled),
+    let facts = MergeFacts {
+        code_owner_missing: is_owner_missing,
+        last_push_unapproved: !is_push_approved,
         gaps: gaps_of_merge(&gaps),
-    });
-    // What proves that it is clean takes more than this question.
-    gaps.push(Gap::NotReadYet);
-    let proof = cleanliness(&Evidence {
-        head: head.clone(),
-        checks: checks.clone(),
-        runs: None,
-        required: Vec::new(),
-        ai_remarks: Vec::new(),
-        conflict,
-        changed_checks: Vec::new(),
-        gaps,
-    });
-    let mut also = Vec::new();
-    for mention in mentions(&node.head_ref_name, &node.title, &node.body) {
-        if also.len() < MOST_KEYS && !also.contains(&mention.key) {
-            also.push(mention.key);
-        }
-    }
-    let branch = if node.is_cross_repository {
-        let owner = node.head_repository_owner.map(|owner| owner.login);
-        let owner = owner.unwrap_or_else(|| "unknown".into());
-        format!("{owner}:{}", node.head_ref_name)
-    } else {
-        node.head_ref_name
+        ..merge_facts(&node, right, &checks, around)
     };
-    let state = match node.state.as_str() {
-        "OPEN" => PrState::Open,
-        "MERGED" => PrState::Merged(node.merged_at.unwrap_or(node.updated_at)),
-        _ => PrState::Closed(node.closed_at.unwrap_or(node.updated_at)),
-    };
+    let merge = merge_state(&facts);
     Pr {
-        id: PrId {
-            repo: around.repo.into(),
-            number: node.number,
-        },
-        url: node.url,
+        id,
         story: None,
         link: Link::None,
-        also,
+        also: keys(&node),
         title: clean(&node.title),
-        branch,
-        head,
-        base: node.base_ref_name,
+        branch: branch(&node),
         author: person(node.author.as_ref()),
         draft: node.is_draft,
-        state,
+        state: match node.state.as_str() {
+            "OPEN" => PrState::Open,
+            "MERGED" => PrState::Merged(node.merged_at.unwrap_or(node.updated_at)),
+            _ => PrState::Closed(node.closed_at.unwrap_or(node.updated_at)),
+        },
         reviewers,
-        checks,
-        clean: proof,
+        clean: proof(&head, &facts, &merge, gaps, is_proven, around),
         merge,
-        remarks: None,
-        open_threads,
+        checks,
+        remarks: full.map(|full| full.heads.clone()),
+        open_threads: open_threads(&node),
+        head,
+        url: node.url,
+        base: node.base_ref_name,
         updated: node.updated_at,
     }
+}
+
+/// Without what the reviews and the gaps say.
+fn merge_facts(node: &Node, right: RepoRight, checks: &[Check], around: &Around) -> MergeFacts {
+    let rules = around.rules.cloned().unwrap_or_default();
+    MergeFacts {
+        status: status(&node.merge_state_status),
+        may_merge: right.may_write(),
+        draft: node.is_draft,
+        conflict: match node.mergeable.as_str() {
+            "MERGEABLE" => Some(false),
+            "CONFLICTING" => Some(true),
+            _ => None,
+        },
+        review: decision(node.review_decision.as_deref()),
+        rules: rules.demands,
+        code_owner_missing: false,
+        last_push_unapproved: false,
+        unsigned_commits: around.full.is_some_and(|full| full.is_unsigned),
+        open_threads: open_threads(node).unwrap_or_default(),
+        checks: checks.to_vec(),
+        required: rules.required,
+        queue: queue(node.is_in_merge_queue, node.is_merge_queue_enabled),
+        gaps: Vec::new(),
+    }
+}
+
+/// `is_proven` says whether somebody has looked at these very checks in full.
+fn proof(
+    head: &Sha,
+    facts: &MergeFacts,
+    merge: &MergeState,
+    mut gaps: Vec<Gap>,
+    is_proven: bool,
+    around: &Around,
+) -> Cleanliness {
+    // GitHub weighs all that a branch asks for, but doesn't say what is missing.
+    let is_fine = matches!(
+        facts.status,
+        MergeStatus::Clean | MergeStatus::HasHooks | MergeStatus::Unstable
+    );
+    if !is_fine && around.rules.is_some_and(|rules| rules.has_others) {
+        gaps.push(Gap::RequiredUnknown);
+    }
+    // What nobody can explain may as well be about a check.
+    let (blocks, doubts) = match merge {
+        MergeState::Ready => (&[][..], &[][..]),
+        MergeState::Blocked { by, gaps } => (&by[..], &gaps[..]),
+        MergeState::Unknown(gaps) => (&[][..], &gaps[..]),
+    };
+    if blocks.contains(&MergeBlock::UnknownReason) {
+        gaps.push(Gap::RequiredUnknown);
+    }
+    if doubts.contains(&Gap::MergeStateUnclear) {
+        gaps.push(Gap::MergeStateUnclear);
+    }
+    let (mut ai_remarks, mut changed_checks) = Default::default();
+    // That they are unknown is said already, or below.
+    let mut runs = Some(Vec::new());
+    if let Some(full) = around.full {
+        gaps.extend(full.gaps.iter().cloned());
+        (ai_remarks, changed_checks) = (full.ai_remarks.clone(), full.changed_checks.clone());
+        if is_proven {
+            runs.clone_from(&full.runs);
+        }
+    } else {
+        gaps.push(Gap::NotReadYet);
+    }
+    let proof = cleanliness(&Evidence {
+        head: head.clone(),
+        checks: facts.checks.clone(),
+        runs,
+        required: facts.required.clone(),
+        ai_remarks,
+        conflict: facts.conflict,
+        changed_checks,
+        gaps,
+    });
+    match proof {
+        // Every reason against it can be told at once. That there is none takes a
+        // look at everything.
+        Cleanliness::Clean(_) if !is_proven || around.is_early => proof.with_gap(Gap::NotReadYet),
+        proof => proof,
+    }
+}
+
+/// `None` if GitHub didn't give all of them.
+fn open_threads(node: &Node) -> Option<u32> {
+    let threads = node
+        .review_threads
+        .as_ref()
+        .filter(|part| part.is_whole())?;
+    let open = threads.nodes.iter().flatten();
+    let open = open.filter(|thread| !thread.is_resolved).count();
+    Some(u32::try_from(open).unwrap_or(u32::MAX))
+}
+
+fn branch(node: &Node) -> String {
+    let name = &node.head_ref_name;
+    if !node.is_cross_repository {
+        return name.clone();
+    }
+    let owner = node.head_repository_owner.as_ref();
+    let owner = owner.map_or("unknown", |owner| &owner.login);
+    format!("{owner}:{name}")
+}
+
+/// The stories that it names.
+fn keys(node: &Node) -> Vec<StoryKey> {
+    let mut keys = Vec::new();
+    for mention in mentions(&node.head_ref_name, &node.title, &node.body) {
+        if keys.len() < MOST_KEYS && !keys.contains(&mention.key) {
+            keys.push(mention.key);
+        }
+    }
+    keys
+}
+
+/// Whether a merge needs each of them, and for which pull request it ran.
+fn checks_with_needs(checks: &Checks, number: u32, around: &Around) -> Vec<Check> {
+    let is_alone = around.full.is_some_and(|full| full.is_alone);
+    let with_need = |check: &Check| {
+        let need = |rules: &Rules| {
+            let mut required = rules.required.iter();
+            if required.any(|required| required.is_met_by(check) == Some(true)) {
+                Need::Required
+            } else {
+                Need::Optional
+            }
+        };
+        let event = check.event.as_deref();
+        let is_for_pr = event.is_some_and(|event| event.starts_with("pull_request"));
+        Check {
+            need: around.rules.map_or(Need::Unknown, need),
+            pr: (is_alone && is_for_pr).then_some(number),
+            ..check.clone()
+        }
+    };
+    checks.all.iter().map(with_need).collect()
 }
 
 /// What is there, with a gap if that isn't all.
@@ -488,128 +706,6 @@ fn gaps_of_merge(gaps: &[Gap]) -> Vec<Gap> {
     let is_about_checks =
         |gap: &&Gap| matches!(gap, Gap::ChecksNotReadable | Gap::MoreThanWeRead(_));
     gaps.iter().filter(is_about_checks).cloned().collect()
-}
-
-fn checks(
-    commits: Option<Commits>,
-    head: &Sha,
-    around: &Around,
-    gaps: &mut Vec<Gap>,
-) -> Vec<Check> {
-    if around.lacks_checks {
-        gaps.push(Gap::ChecksNotReadable);
-        return Vec::new();
-    }
-    let commits = commits.into_iter().flat_map(|commits| commits.nodes);
-    let newest = commits.flatten().next().map(|of_pr| of_pr.commit);
-    let Some(newest) = newest.filter(|commit| commit.oid == head.0) else {
-        gaps.push(Gap::SourceFailed("the checks".into()));
-        return Vec::new();
-    };
-    // Without a check, there is no summary of them either.
-    let Some(rollup) = newest.status_check_rollup else {
-        gaps.push(Gap::NoCheckRan);
-        return Vec::new();
-    };
-    let is_whole = rollup.contexts.is_whole();
-    if !is_whole {
-        gaps.push(Gap::MoreThanWeRead("checks".into()));
-    }
-    let contexts = rollup.contexts.nodes.into_iter().flatten();
-    let checks: Vec<Check> = contexts.map(check).collect();
-    if is_whole && checks.is_empty() {
-        gaps.push(Gap::NoCheckRan);
-    }
-    checks
-}
-
-fn check(context: Context) -> Check {
-    let none = Check {
-        name: String::new(),
-        workflow: None,
-        workflow_id: None,
-        event: None,
-        pr: None,
-        app: None,
-        run: None,
-        attempt: None,
-        state: CheckState::Other,
-        need: Need::Unknown,
-        job: None,
-        url: None,
-        at: None,
-    };
-    match context {
-        Context::CheckRun {
-            database_id,
-            name,
-            status,
-            conclusion,
-            started_at,
-            details_url,
-            check_suite,
-        } => {
-            let (app, run) = check_suite.map_or((None, None), |x| (x.app, x.workflow_run));
-            let (run, event, workflow) = run.map_or((None, None, None), |run| {
-                (run.database_id, run.event, run.workflow)
-            });
-            let (workflow_id, workflow) =
-                workflow.map_or((None, None), |file| (file.database_id, file.name));
-            Check {
-                name,
-                workflow,
-                workflow_id,
-                event,
-                app: app.and_then(|app| app.database_id),
-                run,
-                state: state_of_run(&status, conclusion.as_deref()),
-                // Only a check of a workflow is one of its jobs.
-                job: database_id.filter(|_| run.is_some()),
-                url: details_url,
-                at: started_at,
-                ..none
-            }
-        }
-        Context::StatusContext {
-            context,
-            state,
-            target_url,
-            created_at,
-        } => Check {
-            name: context,
-            state: match state.as_str() {
-                "EXPECTED" => CheckState::Waiting,
-                "PENDING" => CheckState::Running,
-                "SUCCESS" => CheckState::Passed,
-                "FAILURE" | "ERROR" => CheckState::Failed,
-                _ => CheckState::Other,
-            },
-            url: target_url,
-            at: created_at,
-            ..none
-        },
-    }
-}
-
-fn state_of_run(status: &str, conclusion: Option<&str>) -> CheckState {
-    match (status, conclusion) {
-        ("QUEUED" | "PENDING" | "REQUESTED", _) => CheckState::Waiting,
-        ("WAITING", _) => CheckState::AwaitingApproval,
-        ("IN_PROGRESS", _) => CheckState::Running,
-        ("COMPLETED", Some(conclusion)) => match conclusion {
-            "SUCCESS" => CheckState::Passed,
-            "FAILURE" => CheckState::Failed,
-            "NEUTRAL" => CheckState::Neutral,
-            "SKIPPED" => CheckState::Skipped,
-            "CANCELLED" => CheckState::Cancelled,
-            "TIMED_OUT" => CheckState::TimedOut,
-            "ACTION_REQUIRED" => CheckState::ActionRequired,
-            "STARTUP_FAILURE" => CheckState::StartupFailure,
-            "STALE" => CheckState::Stale,
-            _ => CheckState::Other,
-        },
-        _ => CheckState::Other,
-    }
 }
 
 /// Who was asked and hasn't answered yet, and then who gave a review. Somebody who
@@ -638,27 +734,24 @@ fn reviewers(
         if is_ai(&account, around.ai_reviewers) {
             gaps.push(Gap::AiReviewPending(person.name.clone()));
         }
+        let when = around.full.and_then(|full| full.asked_at(&person));
         reviewers.push(Review {
             person,
             is_team: account.is_team(),
             verdict: Verdict::Waiting,
-            asked: None,
+            asked: when,
             commit: None,
             ai: None,
         });
     }
     for given in given {
         let author = person(given.author.as_ref());
-        let is_asked = |known: &Review| !known.is_team && known.person.id == author.id;
+        let is_asked = |known: &Review| !known.is_team && is_same(&known.person, &author);
         if reviewers.iter().any(is_asked) {
             continue;
         }
         let is_ai = given.author.is_some_and(|x| is_ai(&x, around.ai_reviewers));
-        let mut lines = given
-            .body
-            .lines()
-            .map(|line| clean(line).trim().to_string());
-        let first_line = lines.find(|line| !line.is_empty()).unwrap_or_default();
+        let first_line = first_line(&given.body);
         let effort = None;
         reviewers.push(Review {
             person: author,
@@ -674,19 +767,54 @@ fn reviewers(
             ai: is_ai.then_some(AiReview { effort, first_line }),
         });
     }
+    let others = around.full.into_iter().flat_map(|full| &full.reviews);
+    for other in others {
+        let is_known = |known: &Review| !known.is_team && is_same(&known.person, &other.person);
+        if !reviewers.iter().any(is_known) {
+            reviewers.push(other.clone());
+        }
+    }
     reviewers
 }
 
+/// The first line that a person would see, as GitHub hides comments in HTML.
+pub(super) fn first_line(text: &str) -> String {
+    let shown = without_comments(text);
+    let mut lines = shown.lines().map(|line| clean(line).trim().to_string());
+    lines.find(|line| !line.is_empty()).unwrap_or_default()
+}
+
+/// The text without comments in HTML.
+fn without_comments(text: &str) -> String {
+    let mut shown = String::new();
+    let mut rest = text;
+    while let Some((before, comment)) = rest.split_once("<!--") {
+        shown.push_str(before);
+        rest = comment.split_once("-->").map_or("", |(_, after)| after);
+    }
+    shown + rest
+}
+
 /// GitHub ends the names of bots with `[bot]` in some answers and not in others.
-fn is_ai(account: &Account, named: &[String]) -> bool {
-    let plain = |name: &str| name.trim_end_matches("[bot]").to_lowercase();
+fn plain(name: &str) -> String {
+    name.trim_end_matches("[bot]").to_lowercase()
+}
+
+/// Whether both are one account. Without an ID, only the name can tell.
+pub(super) fn is_same(one: &Person, other: &Person) -> bool {
+    let lacks_id = |person: &Person| person.id == person.name;
+    let is_named_alike = || plain(&one.name) == plain(&other.name);
+    one.id == other.id || (lacks_id(one) || lacks_id(other)) && is_named_alike()
+}
+
+pub(super) fn is_ai(account: &Account, named: &[String]) -> bool {
     let login = account.login.as_deref().map(plain);
     let is_named = |login: String| named.iter().any(|name| plain(name) == login);
     account.kind == "Bot" || (!account.is_team() && login.is_some_and(is_named))
 }
 
 /// GitHub shows a deleted account as "ghost".
-fn person(account: Option<&Account>) -> Person {
+pub(super) fn person(account: Option<&Account>) -> Person {
     let name = account.and_then(|account| account.login.as_deref());
     let is_team = account.is_some_and(Account::is_team);
     let name = clean(name.unwrap_or(if is_team { "unnamed" } else { "ghost" }));
@@ -730,4 +858,4 @@ fn queue(is_in: Option<bool>, is_enabled: Option<bool>) -> Option<MergeQueue> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

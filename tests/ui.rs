@@ -24,6 +24,7 @@ mod ui {
     mod counts;
     mod deploying;
     mod detail;
+    mod detail_answers;
     mod detail_checks;
     mod detail_long;
     mod detail_looks;

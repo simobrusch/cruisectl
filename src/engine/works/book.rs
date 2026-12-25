@@ -1,0 +1,68 @@
+//! Saves works in the database, away from the thread of the engine.
+
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use tokio::task::spawn_blocking;
+use tokio::time::{Instant, sleep};
+
+use super::outside::{Book, Page};
+use crate::domain::work::WorkId;
+use crate::store::{Loaded, SavedWork, Store, StoreError};
+
+/// How long to try while another program has locked the database.
+const LOCKED_LIMIT: Duration = Duration::from_secs(5);
+const PAUSE: Duration = Duration::from_millis(100);
+
+/// The store of a profile, which others may use as well.
+#[derive(Clone)]
+pub struct StoreBook(Arc<Mutex<Store>>);
+
+impl StoreBook {
+    pub fn new(store: Arc<Mutex<Store>>) -> Self {
+        Self(store)
+    }
+
+    async fn call<T: Send + 'static>(
+        &self,
+        call: impl Fn(&mut Store) -> Result<T, StoreError> + Send + Sync + 'static,
+    ) -> Result<T, StoreError> {
+        let began = Instant::now();
+        let call = Arc::new(call);
+        loop {
+            let (store, once) = (self.0.clone(), call.clone());
+            let result = spawn_blocking(move || {
+                // A panic leaves the database as it was before or after a write.
+                once(&mut store.lock().unwrap_or_else(PoisonError::into_inner))
+            });
+            match result.await.unwrap_or(Err(StoreError::Interrupted)) {
+                Err(error) if error.is_locked() && began.elapsed() < LOCKED_LIMIT => {
+                    sleep(PAUSE).await;
+                }
+                result => return result,
+            }
+        }
+    }
+}
+
+#[async_trait]
+impl Book for StoreBook {
+    async fn works(&self) -> Result<Loaded<SavedWork>, StoreError> {
+        self.call(|store| store.works()).await
+    }
+
+    async fn queue(&self) -> Result<Loaded<WorkId>, StoreError> {
+        self.call(|store| store.queue()).await
+    }
+
+    async fn save(&self, page: Page) -> Result<(), StoreError> {
+        let save =
+            move |store: &mut Store| store.save_work_with(&page.saved, &page.lines, &page.notes);
+        self.call(save).await
+    }
+
+    async fn save_queue(&self, queue: Vec<WorkId>) -> Result<(), StoreError> {
+        self.call(move |store| store.save_queue(&queue)).await
+    }
+}

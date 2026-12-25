@@ -33,6 +33,7 @@ impl Detail {
         let context = Context {
             width: usize::from(area.width),
             now: view.now,
+            too_long_ago: view.too_long_ago(),
             theme: view.theme,
         };
         self.drawn.set(context);

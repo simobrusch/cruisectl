@@ -86,6 +86,20 @@ fn later_gaps_with_texts() -> Vec<(Gap, NextStep, &'static str)> {
             "It's unknown whether the branch has the fix for a comment of an AI. Look at the fix.",
         ),
         (
+            AiReviewUnclear {
+                who: x(),
+                says: "I couldn't\nreview this.".into(),
+            },
+            AskPerson,
+            "Nothing proves that \"x\" has really reviewed this. \
+             It says: \"I couldn't review this.\". Ask for a new review.",
+        ),
+        (
+            AiReviewOutdated(x()),
+            AskPerson,
+            "The review by \"x\" is about an older commit. Ask for a new one.",
+        ),
+        (
             RightUnknown,
             AskPerson,
             "It's unknown whether you may merge here. Look at the pull request on GitHub.",
@@ -171,4 +185,62 @@ fn a_flaw_says_what_to_fix() {
     for (flaw, text) in cases {
         assert_eq!(flaw.to_string(), text);
     }
+}
+
+/// An AI can say nothing at all, and that is no name.
+#[test]
+fn a_review_without_words_is_not_quoted() {
+    for says in ["", " \u{200b}\n"] {
+        let gap = Gap::AiReviewUnclear {
+            who: "x".into(),
+            says: says.into(),
+        };
+        assert_eq!(
+            gap.to_string(),
+            "Nothing proves that \"x\" has really reviewed this. Ask for a new review."
+        );
+    }
+}
+
+#[test]
+fn a_card_has_the_answer_with_its_first_reason() {
+    let failed = || Flaw::CheckFailed("lint".into());
+    let not_clean = |flaws: &[Flaw]| Cleanliness::NotClean {
+        flaws: flaws.to_vec(),
+        gaps: vec![Gap::NotReadYet],
+    };
+    let clean = Cleanliness::Clean(Sha("c01".into()));
+    for (answer, text) in [
+        (clean, "clean"),
+        (not_clean(&[failed()]), "not clean: checks failed"),
+        (
+            not_clean(&[Flaw::Conflict, failed()]),
+            "not clean: conflicts",
+        ),
+        (
+            Cleanliness::Unknown(vec![Gap::RequiredUnknown, Gap::MergeStatePending]),
+            "not proven: required checks unknown",
+        ),
+        // Neither of them should happen, and then nothing is claimed.
+        (not_clean(&[]), "not clean"),
+        (Cleanliness::Unknown(Vec::new()), "not proven"),
+    ] {
+        assert_eq!(answer.short(), text);
+    }
+}
+
+/// So that it is clear what happened, also on a narrow card.
+#[test]
+fn every_reason_has_a_short_text_of_its_own() {
+    let mut texts: Vec<_> = gaps_with_texts()
+        .iter()
+        .map(|(gap, _, _)| gap.short())
+        .collect();
+    for text in &texts {
+        assert!((5..=26).contains(&text.len()), "{text}");
+    }
+    let all = texts.len();
+    texts.sort_unstable();
+    texts.dedup();
+    assert_eq!(texts.len(), all);
 }

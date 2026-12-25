@@ -328,6 +328,16 @@ fn a_list_that_is_cut_says_so() {
     assert!(review.shows("There are more comments"), "{}", review.text());
 }
 
+/// An AI can want changes without a word about them.
+#[test]
+fn a_comment_without_words_says_so() {
+    for text in ["", "\u{200b}\n"] {
+        let silent = threads(|threads| threads[0].remarks[0].text = text.into());
+        let ui = tab_with(snapshot(), story(139), "5", silent);
+        assert!(ui.shows("Without a text."), "{}", ui.text());
+    }
+}
+
 #[test]
 fn the_review_groups_comments() {
     let resolved = threads(|threads| threads[1].is_resolved = true);

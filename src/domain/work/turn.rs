@@ -123,6 +123,7 @@ impl Turn<'_> {
             is_stopped: false,
             is_counted: false,
             is_gone: false,
+            why: None,
         };
         let files = if step.changes_files() {
             work.files.clone().begun(&record)

@@ -67,3 +67,50 @@ fn a_block_says_what_to_do() {
         assert_eq!(block.to_string(), text);
     }
 }
+
+#[test]
+fn one_line_has_every_block() {
+    let blocked = |by: &[MergeBlock], gaps: &[Gap]| MergeState::Blocked {
+        by: by.to_vec(),
+        gaps: gaps.to_vec(),
+    };
+    let build = || String::from("bu\u{202e}ild");
+    for (state, text) in [
+        (MergeState::Ready, "GitHub would merge this"),
+        (
+            blocked(&[MergeBlock::Draft, MergeBlock::Conflict], &[]),
+            "Blocked: still a draft, conflicts",
+        ),
+        (
+            blocked(
+                &[
+                    MergeBlock::CheckFailed(build()),
+                    MergeBlock::OpenThreads(1),
+                    MergeBlock::ReviewMissing,
+                ],
+                &[],
+            ),
+            "Blocked: \"build\" failed, 1 open thread, an approval is missing",
+        ),
+        // What nobody knows may stop it too.
+        (
+            blocked(&[MergeBlock::OpenThreads(2)], &[Gap::RequiredUnknown]),
+            "Blocked: 2 open threads, maybe more",
+        ),
+        (
+            MergeState::Unknown(vec![Gap::QueueUnknown, Gap::MergeStatePending]),
+            "Unknown: merge queue unknown, conflicts not known yet",
+        ),
+    ] {
+        assert_eq!(state.short(), text);
+    }
+}
+
+#[test]
+fn every_block_has_a_short_text_of_its_own() {
+    let blocks = blocks_with_texts();
+    let mut texts: Vec<_> = blocks.iter().map(|(block, _)| block.short()).collect();
+    texts.sort_unstable();
+    texts.dedup();
+    assert_eq!(texts.len(), blocks.len());
+}
