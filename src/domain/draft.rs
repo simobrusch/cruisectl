@@ -2,6 +2,8 @@
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
 
 use super::{ChangeBody, Changes, FileChange, Hunk, PrId, Row, RowKind, Sha};
 
@@ -36,6 +38,10 @@ pub enum ReviewKind {
 /// A remark about lines of the change.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LineRemark {
+    /// The engine gives each note its own, which stays when the text or the place
+    /// changes. All zeros until then.
+    #[serde(default)]
+    pub id: Uuid,
     pub path: String,
     pub side: Side,
     /// The last line that it is about.
@@ -45,7 +51,60 @@ pub struct LineRemark {
     /// These lines as the user saw them, to find them again after new commits.
     #[serde(default)]
     pub code: String,
+    /// What tells these lines from others that read the same. `None` if nothing does.
+    #[serde(default)]
+    pub near: Option<Near>,
+    /// The last line where the user wrote it, if new commits have moved it since.
+    #[serde(default)]
+    pub written_at: Option<u32>,
     pub body: String,
+}
+
+/// The lines around some code, as the user saw them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Near {
+    /// `None` where the shown part of the file begins or ends.
+    pub before: Option<String>,
+    pub after: Option<String>,
+    /// Whether the code was only there in the whole change of the file.
+    pub is_alone: bool,
+}
+
+/// A note that went out with a review, without its text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SentNote {
+    id: Uuid,
+    /// The hash of the text, because the user can have changed that since.
+    text: String,
+}
+
+/// A place in a file that has the code of a note.
+struct Spot {
+    from: u32,
+    line: u32,
+    before: Option<String>,
+    after: Option<String>,
+}
+
+impl Near {
+    fn is_beside(&self, spot: &Spot) -> bool {
+        (&self.before, &self.after) == (&spot.before, &spot.after)
+    }
+
+    /// Whether at least one line beside it says that this is the same place. A bracket
+    /// says nothing.
+    fn is_known_at(&self, spot: &Spot) -> bool {
+        let pairs = [(&self.before, &spot.before), (&self.after, &spot.after)];
+        let says = |line: &str| line.chars().any(char::is_alphanumeric);
+        let is_telling = |(was, _): &(&Option<String>, &Option<String>)| {
+            was.as_ref().is_some_and(|was| says(was))
+        };
+        let mut telling = pairs.into_iter().filter(is_telling).peekable();
+        if telling.peek().is_none() {
+            return self.before.is_none() && self.after.is_none();
+        }
+        telling.any(|(was, now)| was == now)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,8 +125,9 @@ impl Side {
 }
 
 impl ReviewDraft {
-    /// The same review for the commit of `changes`. A note goes along if its lines are in
-    /// there exactly once. Otherwise nobody knows where it belongs, and it is lost.
+    /// The same review for the commit of `changes`. A note goes along if exactly one place
+    /// there is surely the one that it was about. Otherwise it is lost: at a wrong line, it
+    /// would say something wrong.
     #[must_use]
     pub fn moved_to(self, changes: &Changes) -> Self {
         if self.head == changes.head {
@@ -116,8 +176,42 @@ impl LineRemark {
             line,
             from: (from != line).then_some(from),
             code: code(rows.iter().copied(), side),
+            id: Uuid::nil(),
+            near: None,
+            written_at: None,
             body: body.into(),
         })
+    }
+
+    /// The same with what tells its lines from others in the change of its file. Without
+    /// this, it is lost with the next commit.
+    #[must_use]
+    pub fn within(self, file: &FileChange) -> Self {
+        let spots = self.spots_in(file);
+        let mine = (self.from.unwrap_or(self.line), self.line);
+        let own = spots.iter().find(|spot| (spot.from, spot.line) == mine);
+        let near = own.map(|own| Near {
+            before: own.before.clone(),
+            after: own.after.clone(),
+            is_alone: spots.len() == 1,
+        });
+        let near =
+            near.filter(|near| spots.iter().filter(|spot| near.is_beside(spot)).count() == 1);
+        Self { near, ..self }
+    }
+
+    /// Whether both are the same note with the same text, wherever it stands by now.
+    pub fn is_same(&self, other: &Self) -> bool {
+        let is_known = !self.id.is_nil() || self.is_at(other);
+        self.id == other.id && self.body == other.body && is_known
+    }
+
+    pub fn as_sent(&self) -> SentNote {
+        let hash = Sha256::digest(&self.body);
+        SentNote {
+            id: self.id,
+            text: hash.iter().map(|byte| format!("{byte:02x}")).collect(),
+        }
     }
 
     /// Whether both are about the same lines.
@@ -137,21 +231,39 @@ impl LineRemark {
         let mut files = changes.files.iter();
         let renamed = || files.find(|file| file.old_path.as_ref() == Some(&self.path));
         let file = same.or_else(renamed)?;
-        let mut places = self.places_in(file);
-        let (from, line) = places.next()?;
-        if places.next().is_some() {
-            return None;
-        }
-        Some(Self {
+        let spot = self.spot_in(file)?;
+        let written_at = self.written_at.unwrap_or(self.line);
+        let moved = Self {
             path: file.path.clone(),
-            line,
-            from: (from != line).then_some(from),
+            line: spot.line,
+            from: (spot.from != spot.line).then_some(spot.from),
+            written_at: (written_at != spot.line).then_some(written_at),
             ..self.clone()
-        })
+        };
+        Some(moved.within(file))
     }
 
-    /// The first and the last line of each place with the same code.
-    fn places_in<'a>(&'a self, file: &'a FileChange) -> impl Iterator<Item = (u32, u32)> + 'a {
+    /// The place that is surely the one from before. Other lines can read the same, also
+    /// if those of the note are gone.
+    fn spot_in(&self, file: &FileChange) -> Option<Spot> {
+        let near = self.near.as_ref()?;
+        let mut spots = self.spots_in(file);
+        let mut beside = spots
+            .iter()
+            .enumerate()
+            .filter(|(_, spot)| near.is_beside(spot));
+        match (beside.next(), beside.next()) {
+            (Some((at, _)), None) => Some(spots.swap_remove(at)),
+            (Some(_), Some(_)) => None,
+            (None, _) if near.is_alone && spots.len() == 1 => {
+                spots.pop().filter(|spot| near.is_known_at(spot))
+            }
+            (None, _) => None,
+        }
+    }
+
+    /// All places with the same code.
+    fn spots_in(&self, file: &FileChange) -> Vec<Spot> {
         let hunks = match &file.body {
             ChangeBody::Rows(hunks) => &hunks[..],
             _ => &[],
@@ -160,19 +272,25 @@ impl LineRemark {
         // An empty line is in every file, and an old draft doesn't know its code.
         let is_known = !self.code.trim().is_empty();
         let hunks = hunks.iter().filter(move |_| is_known);
-        hunks.flat_map(move |hunk| {
-            let rows = self.rows_of(hunk);
-            let places = rows.windows(length).filter(|rows| {
+        let spots = hunks.flat_map(move |hunk| {
+            let all = self.rows_of(hunk);
+            let text = |at: Option<usize>| Some(all.get(at?)?.code().0.to_string());
+            let places = all.windows(length).enumerate().filter(|(_, rows)| {
                 let has_change =
                     self.side == Side::New || rows.iter().any(|row| row.kind == RowKind::Removed);
                 has_change && code(rows.iter().copied(), self.side) == self.code
             });
-            let places = places.filter_map(|rows| {
-                let first = self.side.number(rows.first()?)?;
-                Some((first, self.side.number(rows.last()?)?))
+            let spots = places.filter_map(|(at, rows)| {
+                Some(Spot {
+                    from: self.side.number(rows.first()?)?,
+                    line: self.side.number(rows.last()?)?,
+                    before: text(at.checked_sub(1)),
+                    after: text(Some(at + length)),
+                })
             });
-            places.collect::<Vec<_>>()
-        })
+            spots.collect::<Vec<_>>()
+        });
+        spots.collect()
     }
 
     fn rows_of<'a>(&self, hunk: &'a Hunk) -> Vec<&'a Row> {

@@ -106,6 +106,10 @@ pub enum Deed {
     Merge {
         pr: PrId,
         head: Sha,
+        /// The branch that it goes into, as the user saw it. Others can change that, and
+        /// GitHub does it itself when the branch is gone.
+        #[serde(default)]
+        base: String,
         /// `None` if the merge queue decides, which also makes the texts itself.
         method: Option<MergeMethod>,
         title: String,
@@ -239,6 +243,12 @@ impl Deed {
 /// The hash of our part of a description, or `None` if there is none yet.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartHash(pub Option<String>);
+
+/// Whether this is the login of Copilot, whose reviews can cost money.
+pub fn is_copilot(login: &str) -> bool {
+    let login = login.trim().trim_start_matches('@').to_lowercase();
+    login == "copilot" || login.starts_with("copilot-pull-request-reviewer")
+}
 
 /// How thoroughly Copilot reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -9,7 +9,7 @@ use super::start::page::{Page, draw_long_trouble, hint};
 use super::{After, Form, FormStep, Opened};
 use crate::domain::{
     Cleanliness, Content, Deed, MergeMethod, MergePlan, MergeState, MergeWay, Pr, PrId, Sha,
-    Snapshot, StoryKey, Subject, in_quotes, is_done,
+    Snapshot, StoryKey, Subject, in_quotes,
 };
 use crate::ui::app::hints::Hint;
 use crate::ui::hits::Target;
@@ -24,6 +24,7 @@ const MOST_REASONS: usize = 3;
 /// If it can't be merged, there is nothing else to show.
 const MORE_REASONS: usize = 8;
 const NEW_COMMITS: &str = "New commits came since you looked. Close this and look at them first.";
+const OTHER_BASE: &str = "It goes into another branch now. Close this and look at it again.";
 const STACK: &str = "This is part of a stack. Merge it in the browser.";
 const NO_WAY: &str = "The rules of this repo allow no way of merging. Ask an administrator.";
 const BLOCKED: &str = "GitHub doesn't let this be merged yet. The reasons are above.";
@@ -51,15 +52,8 @@ fn after(pr: &Pr, s: &Snapshot) -> (Option<String>, Option<StoryKey>) {
     let is_ours = !pr.branch.contains(':');
     let default = repo.and_then(|repo| repo.default_branch.as_ref());
     let may_go = is_ours && default.is_some_and(|default| *default != pr.branch);
-    let story = pr.story.as_ref();
-    let story = story.and_then(|key| s.stories.iter().find(|story| story.key == *key));
-    // Its work goes on as long as another one is open.
-    let is_other = |other: &Pr| other.id != pr.id && other.is_open() && other.story == pr.story;
-    let story = story.filter(|story| !is_done(s, story) && !s.prs.iter().any(is_other));
-    (
-        may_go.then(|| pr.branch.clone()),
-        story.map(|story| story.key.clone()),
-    )
+    // What speaks against it can change until it is offered.
+    (may_go.then(|| pr.branch.clone()), pr.story.clone())
 }
 
 #[derive(Debug)]
@@ -70,6 +64,8 @@ struct MergeForm {
     head: Sha,
     branch: Option<String>,
     story: Option<StoryKey>,
+    /// The branch that the user saw first. Somebody can change it while they write.
+    base: Option<String>,
     /// `None` until GitHub has answered.
     plan: Option<MergePlan>,
     /// The ways with the texts as the user left them.
@@ -90,6 +86,7 @@ impl MergeForm {
             head: head.clone(),
             branch,
             story,
+            base: None,
             plan: None,
             ways: Vec::new(),
             shown: 0,
@@ -108,6 +105,8 @@ impl MergeForm {
         let plan = self.plan.as_ref()?;
         if plan.head != self.head {
             Some(NEW_COMMITS)
+        } else if self.base.as_ref() != Some(&plan.base) {
+            Some(OTHER_BASE)
         } else if plan.is_stacked {
             Some(STACK)
         } else if matches!(plan.merge, MergeState::Blocked { .. }) {
@@ -149,6 +148,7 @@ impl MergeForm {
         Some(Deed::Merge {
             pr: self.pr.clone(),
             head: self.head.clone(),
+            base: plan.base.clone(),
             method: way.map(|way| way.method),
             title,
             body,
@@ -211,7 +211,7 @@ impl MergeForm {
         let mut about = vec![format!(
             "Commit {} into {}.",
             short(&self.head),
-            clean(&plan.base)
+            in_quotes(&plan.base)
         )];
         if plan.head != self.head {
             return about;
@@ -369,6 +369,7 @@ impl Form for MergeForm {
             known.has_queue != plan.has_queue || same(&known.ways) != same(&plan.ways)
         });
         let chosen = self.way().or(self.kept.take());
+        self.base.get_or_insert_with(|| plan.base.clone());
         self.plan = Some(plan.clone());
         if !is_new {
             return;

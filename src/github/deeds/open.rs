@@ -5,7 +5,7 @@ use reqwest::Method;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::now::{Answer, unclear, whole};
+use super::now::{Answer, latest, unclear, whole};
 use crate::clean::clean_draft;
 use crate::domain::{Deed, Made, NewPr, PrId, Sha};
 use crate::github::cloud::not_yet;
@@ -153,11 +153,12 @@ pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed>
         let why = format!("The branch has a pull request already: {id}.");
         return Err(Failed::NotSent(why));
     }
+    let latest = latest();
     let new = json!({
         "title": title, "body": body, "head": branch, "base": base, "draft": draft,
     });
     let answer = hands
-        .send(Method::POST, &["repos", owner, name, "pulls"], &new)
+        .send_until(latest, Method::POST, &["repos", owner, name, "pulls"], &new)
         .await?;
     let opened = answer.body.map(serde_json::from_value::<Opened>);
     match opened {

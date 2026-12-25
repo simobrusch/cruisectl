@@ -5,7 +5,9 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 
-use crate::domain::{Cleanliness, Deed, Effort, Errand, Pr, PrId, Sha, Snapshot, in_quotes};
+use crate::domain::{
+    Cleanliness, Deed, Effort, Errand, Pr, PrId, Sha, Snapshot, in_quotes, is_copilot,
+};
 use crate::ui::app::hints::Hint;
 use crate::ui::forms::fields::{Fields, SEND, short};
 use crate::ui::forms::merge::doubts;
@@ -27,6 +29,7 @@ const EFFORTS: [(Option<Effort>, &str); 4] = [
 const MOST_NAMES: usize = 8;
 const HOW: &str = "Names of people or teams, such as lena or shop/payments, with commas between \
     them. A review by Copilot can cost money, so it has a question of its own.";
+const NOT_HERE: &str = "Choose Copilot below, it can cost money.";
 const NOBODY: &str = "Name a reviewer first.";
 
 pub fn open(pr: &Pr, head: &Sha, s: &Snapshot) -> Opened {
@@ -105,6 +108,10 @@ impl TeamForm {
     }
 
     fn send(&mut self) -> FormStep {
+        if self.people().iter().any(|name| is_copilot(name)) {
+            self.problem = Some(NOT_HERE.into());
+            return FormStep::Stay;
+        }
         match self.errand() {
             Some(errand) => FormStep::Send(Box::new(errand)),
             None => {
@@ -148,12 +155,13 @@ impl TeamForm {
 }
 
 /// The logins of those who wrote or reviewed something in the repo. An AI among the
-/// reviewers can't be told from a person here, and GitHub refuses what it can't ask.
+/// authors can't be told from a person here, and GitHub refuses what it can't ask.
 fn known(pr: &Pr, s: &Snapshot) -> Vec<String> {
     let me = s.github_me.as_ref();
     let mut known: Vec<String> = Vec::new();
     for other in s.prs.iter().filter(|other| other.id.repo == pr.id.repo) {
-        let reviewers = other.reviewers.iter().map(|review| &review.person);
+        let people = other.reviewers.iter().filter(|review| review.ai.is_none());
+        let reviewers = people.map(|review| &review.person);
         for person in [&other.author].into_iter().chain(reviewers) {
             let is_out = person.id == pr.author.id || me.is_some_and(|me| me.id == person.id);
             let is_asked = pr
@@ -161,7 +169,7 @@ fn known(pr: &Pr, s: &Snapshot) -> Vec<String> {
                 .iter()
                 .any(|review| review.person.id == person.id);
             let name = clean(&person.name);
-            if !is_out && !is_asked && !known.contains(&name) {
+            if !is_out && !is_asked && !is_copilot(&name) && !known.contains(&name) {
                 known.push(name);
             }
         }

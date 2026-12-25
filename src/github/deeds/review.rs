@@ -4,9 +4,12 @@ use jiff::Timestamp;
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::time::Instant;
 
-use super::now::{self, Answer, Count, WithPr, gone, read_before, unclear, whole};
-use crate::domain::{Deed, Effort, Hunk, LineRemark, Made, PrId, ReviewKind, Sha, Side};
+use super::now::{self, Answer, Count, WithPr, gone, latest, read_before, unclear, whole};
+use crate::domain::{
+    Deed, Effort, Hunk, LineRemark, Made, PrId, ReviewKind, Sha, Side, in_quotes, is_copilot,
+};
 use crate::github::error::Failed;
 use crate::github::found::Found as Read;
 use crate::github::log_text::tidy;
@@ -14,8 +17,11 @@ use crate::github::patch::patch;
 use crate::github::prs::Part;
 use crate::github::reader::{Hands, Reader};
 use crate::github::workflows::owner_and_name;
+use crate::github::writing::WHOLE;
 use crate::ports::{Found, Sent};
 
+/// It has a question of its own, which says so.
+const COPILOT: &str = "Choose Copilot in its own field, because it can cost money.";
 /// GitHub lists no more.
 const MOST_FILES: usize = 3000;
 
@@ -142,13 +148,14 @@ pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed>
         Deed::AskReviewers { pr, head, people } => ask(hands, pr, head, people).await,
         Deed::AskCopilot { pr, head, effort } => {
             read_before(hands, pr, head).await?;
+            let latest = latest();
             let effort = match effort {
                 Effort::Lite => "lite",
                 Effort::Balanced => "balanced",
                 Effort::Max => "max",
             };
             let body = json!({"review_effort": effort});
-            post(hands, pr, "copilot-code-review", &body).await?;
+            post(hands, pr, "copilot-code-review", &body, latest).await?;
             Ok(Made::Done)
         }
         _ => Err(not_ours()),
@@ -225,7 +232,9 @@ async fn review(
         if !lines.is_empty() {
             body["comments"] = notes(&hands.reader(), pr, lines).await?.into();
         }
-        let answer = post(hands, pr, "reviews", &body).await?;
+        // It names its commit, so it can't get old while it waits.
+        let latest = Instant::now() + WHOLE;
+        let answer = post(hands, pr, "reviews", &body, latest).await?;
         let is_there = answer.is_some_and(|answer| answer["id"].is_u64());
         return is_there.then_some(Made::Done).ok_or_else(unclear);
     };
@@ -275,15 +284,15 @@ fn file_of<'a>(note: &LineRemark, files: &'a [File]) -> Result<&'a File, Failed>
         (None, _) => Err(outside(note)),
         _ => Err(Failed::NotSent(format!(
             "Several files look like {}, so nobody knows which one the note is about.",
-            note.path
+            in_quotes(&note.path)
         ))),
     }
 }
 
 fn outside(note: &LineRemark) -> Failed {
-    let (path, line) = (&note.path, note.line);
+    let (path, line) = (in_quotes(&note.path), note.line);
     Failed::NotSent(format!(
-        "The note on {path}:{line} isn't about a changed part any more."
+        "The note on {path}, line {line}, isn't about a changed part any more."
     ))
 }
 
@@ -301,6 +310,7 @@ fn has(hunk: &Hunk, note: &LineRemark) -> bool {
 
 async fn set_draft(hands: &Hands<'_>, pr: &PrId, head: &Sha, draft: bool) -> Result<Made, Failed> {
     let now = read_before(hands, pr, head).await?;
+    let latest = latest();
     if now.is_draft == draft {
         let why = if draft {
             format!("{pr} is a draft already.")
@@ -314,7 +324,8 @@ async fn set_draft(hands: &Hands<'_>, pr: &PrId, head: &Sha, draft: bool) -> Res
     } else {
         (MARK_READY, "markPullRequestReadyForReview")
     };
-    let changed = hands.change(mutation, json!({"pr": now.id})).await?;
+    let changed = hands.change_until(latest, mutation, json!({"pr": now.id}));
+    let changed = changed.await?;
     let (data, _) = changed.split();
     let is_done = data[field]["pullRequest"]["isDraft"] == draft;
     is_done.then_some(Made::Done).ok_or_else(unclear)
@@ -324,6 +335,9 @@ async fn ask(hands: &Hands<'_>, pr: &PrId, head: &Sha, people: &[String]) -> Res
     let (owner, _) = owner_and_name(&pr.repo)?;
     let (mut logins, mut teams) = (Vec::new(), Vec::new());
     for who in people {
+        if is_copilot(who) {
+            return Err(Failed::NotSent(COPILOT.into()));
+        }
         match who.split_once('/') {
             None => logins.push(who.as_str()),
             Some((org, team)) if org.eq_ignore_ascii_case(owner) => teams.push(team),
@@ -334,8 +348,9 @@ async fn ask(hands: &Hands<'_>, pr: &PrId, head: &Sha, people: &[String]) -> Res
         }
     }
     read_before(hands, pr, head).await?;
+    let latest = latest();
     let body = json!({"reviewers": logins, "team_reviewers": teams});
-    let answer = post(hands, pr, "requested_reviewers", &body).await?;
+    let answer = post(hands, pr, "requested_reviewers", &body, latest).await?;
     let asked = answer.and_then(|answer| serde_json::from_value::<Asked>(answer).ok());
     let is_done = asked.is_some_and(|asked| people.iter().all(|who| asked.has(who)));
     is_done.then_some(Made::Done).ok_or_else(unclear)
@@ -356,11 +371,15 @@ async fn post(
     pr: &PrId,
     what: &str,
     body: &Value,
+    latest: Instant,
 ) -> Result<Option<Value>, Failed> {
     let (owner, name) = owner_and_name(&pr.repo)?;
     let number = pr.number.to_string();
     let at = ["repos", owner, name, "pulls", &number, what];
-    Ok(hands.send(Method::POST, &at, body).await?.body)
+    Ok(hands
+        .send_until(latest, Method::POST, &at, body)
+        .await?
+        .body)
 }
 
 /// Only a single review of the user since then that says all the same is surely the

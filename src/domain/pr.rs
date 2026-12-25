@@ -72,6 +72,11 @@ impl Pr {
         matches!(self.state, PrState::Merged(_))
     }
 
+    /// Whether all was read that says whether it is clean.
+    pub fn is_read_whole(&self) -> bool {
+        self.remarks.is_some() && self.clean.is_read_whole()
+    }
+
     /// Whether it can't go into its target as it is. The checks and GitHub's word on
     /// merging can be read at different times, and one of them is enough.
     pub fn has_conflict(&self) -> bool {

@@ -7,7 +7,9 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::Order;
 use super::words::{End, label, result};
-use crate::domain::{Cancelled, Deed, DeedId, Doubt, Ended, Made};
+use crate::domain::{
+    Cancelled, Deed, DeedId, Doubt, Ended, Errand, LineRemark, Made, PrId, SentNote,
+};
 use crate::engine::state::State;
 use crate::engine::text::{Label, one_line};
 use crate::engine::trouble::Source;
@@ -139,6 +141,13 @@ impl Known {
         Some(name.unwrap_or_else(|| "somebody else".into()))
     }
 
+    /// Whether nobody knows what became of another review of this pull request.
+    pub fn has_doubtful_review(&self, id: &DeedId, pr: &PrId) -> bool {
+        let is_of_it = |deed: &Deed| matches!(deed, Deed::Review { pr: its, .. } if its == pr);
+        let mut deeds = self.deeds.values();
+        deeds.any(|saved| !saved.state.is_settled() && saved.id != *id && is_of_it(&saved.deed))
+    }
+
     pub fn cancelled(&self) -> Vec<Cancelled> {
         let made = self.deeds.values();
         let made = made.filter(|deed| deed.state == DeedState::Made);
@@ -256,6 +265,7 @@ impl State {
             me: order.me.clone(),
             name: self.name_of(order),
             deed: order.errand.deed.without_text(),
+            notes: notes_of(&order.errand),
             what: label.what.clone(),
             target: label.target.clone().unwrap_or_default(),
             sent_at: at,
@@ -381,7 +391,7 @@ impl State {
             let label = label(deed);
             self.log_action(&label, &result(end, &label));
             if end.made().is_some() {
-                self.turn_was_made(&saved.id);
+                self.was_made(&saved.id);
             }
         }
         is_settled
@@ -406,14 +416,33 @@ impl State {
         self.change_deed(id, state);
         self.log_action(&label, saw);
         if is_there {
-            self.turn_was_made(id);
+            self.was_made(id);
         }
+    }
+
+    /// What follows here from a deed that GitHub surely made.
+    pub fn was_made(&mut self, id: &DeedId) {
+        self.turn_was_made(id);
+        self.notes_were_sent(id);
     }
 
     pub fn is_made(&self, id: &DeedId) -> bool {
         let deed = self.known.get(id);
         deed.is_some_and(|deed| deed.state == DeedState::Made)
     }
+}
+
+/// Also those whose words are in the text.
+fn notes_of(errand: &Errand) -> Vec<SentNote> {
+    let Deed::Review { lines, .. } = &errand.deed else {
+        return Vec::new();
+    };
+    let in_text = errand.text.iter().flat_map(|text| &text.notes);
+    lines
+        .iter()
+        .chain(in_text)
+        .map(LineRemark::as_sent)
+        .collect()
 }
 
 fn at_state(deed: SavedDeed, state: DeedState, now: Timestamp) -> SavedDeed {

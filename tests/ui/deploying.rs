@@ -508,6 +508,7 @@ fn a_refusal_leaves_the_form_as_it_was() {
 fn kept(deed: Deed) -> Snapshot {
     with(|s| {
         s.texts.push(KeptText {
+            notes: Vec::new(),
             id: uuid::Uuid::nil(),
             me: s.github_me.as_ref().map(|me| me.id.clone()),
             deed,

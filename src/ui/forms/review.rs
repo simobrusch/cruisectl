@@ -38,6 +38,7 @@ const NOT_READ: &str = "Wait until your notes are here.";
 const NOT_PLACED: &str = "Wait until the changes are here, to see where your notes belong.";
 const NO_WORDS: &str = "GitHub wants a text for this. Write one first.";
 const LOST: &str = "Some notes have no line any more. Put them into the text first.";
+const CHANGED: &str = "Your notes have changed meanwhile. Look at them again.";
 const YOUR_OWN: &str = "This is yours, so GitHub lets you only comment on it.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,8 +85,8 @@ enum Notes {
     Asked,
     /// They are about an older commit, so the changes have to tell where they belong now.
     Older(Box<ReviewDraft>),
-    /// Whether the engine has to hear that they moved.
-    Here(Option<Box<ReviewDraft>>, bool),
+    /// If they moved, also as the engine still has them.
+    Here(Option<Box<ReviewDraft>>, Option<Box<ReviewDraft>>),
 }
 
 impl Notes {
@@ -97,7 +98,7 @@ impl Notes {
                 let look = FormStep::Look(Subject::Changes(draft.pr.clone()));
                 (Self::Older(draft), look)
             }
-            draft => (Self::Here(draft, false), FormStep::Stay),
+            draft => (Self::Here(draft, None), FormStep::Stay),
         }
     }
 
@@ -111,9 +112,18 @@ impl Notes {
         }
         if let Self::Older(draft) = self {
             let moved = draft.clone().moved_to(changes);
-            *self = Self::Here(Some(Box::new(moved)), true);
+            *self = Self::Here(Some(Box::new(moved)), Some(draft.clone()));
         }
         true
+    }
+
+    /// What the engine has to hear before anything else if they moved.
+    fn to_move(&self) -> Option<FormStep> {
+        let Self::Here(Some(now), Some(was)) = self else {
+            return None;
+        };
+        let (was, now) = (was.clone(), now.clone());
+        Some(FormStep::Draft(DraftRequest::Move { was, now }))
     }
 
     fn draft(&self) -> Option<&ReviewDraft> {
@@ -134,6 +144,9 @@ struct ReviewForm {
     kinds: Vec<ReviewKind>,
     fields: Fields,
     notes: Notes,
+    /// Those without a line whose words are in the text now. The engine still has them,
+    /// until the text is kept.
+    in_text: Vec<LineRemark>,
     /// There are newer commits than those that the user has seen.
     is_old: bool,
     /// Whether the review goes out once the engine has the moved notes.
@@ -158,6 +171,7 @@ impl ReviewForm {
             kinds: kinds.into_iter().map(|(kind, _)| kind).collect(),
             fields: fields.long(TEXT, "").at(TEXT),
             notes: Notes::Asked,
+            in_text: Vec::new(),
             is_old: false,
             is_sending: false,
             problem: None,
@@ -172,8 +186,11 @@ impl ReviewForm {
             .unwrap_or(ReviewKind::Comment)
     }
 
-    fn lost(&self) -> &[LineRemark] {
-        self.notes.draft().map_or(&[], |draft| &draft.lost)
+    fn lost(&self) -> Vec<&LineRemark> {
+        let all = self.notes.draft().into_iter();
+        let all = all.flat_map(|draft| &draft.lost);
+        let is_new = |note: &&LineRemark| !self.in_text.iter().any(|its| its.is_same(note));
+        all.filter(is_new).collect()
     }
 
     fn lines(&self) -> &[LineRemark] {
@@ -204,9 +221,9 @@ impl ReviewForm {
             LOST
         } else if !has_text && self.verdict() != ReviewKind::Approve {
             NO_WORDS
-        } else if let Notes::Here(Some(draft), true) = &self.notes {
+        } else if let Some(step) = self.notes.to_move() {
             self.is_sending = true;
-            return FormStep::Draft(DraftRequest::Keep(draft.clone()));
+            return step;
         } else {
             return FormStep::Send(Box::new(self.deed().into()));
         };
@@ -216,24 +233,19 @@ impl ReviewForm {
 
     /// Notes that GitHub can't show at a line still say something.
     fn take_lost(&mut self) {
-        let Notes::Here(Some(draft), has_moved) = &mut self.notes else {
-            return;
-        };
-        let lost = std::mem::take(&mut draft.lost);
+        let lost: Vec<LineRemark> = self.lost().into_iter().cloned().collect();
         if lost.is_empty() {
             return;
         }
-        *has_moved = true;
         let old = self.fields.text(TEXT).trim_end().to_string();
-        let said = lost
-            .iter()
-            .map(|note| format!("{}: {}", place(note), note.body.trim()));
+        let said = lost.iter().map(in_words);
         let parts = Some(old)
             .filter(|old| !old.is_empty())
             .into_iter()
             .chain(said);
         let text = parts.collect::<Vec<_>>().join("\n\n");
         self.fields.set(TEXT, &text);
+        self.in_text.extend(lost);
     }
 
     fn about(&self) -> Vec<String> {
@@ -260,11 +272,14 @@ impl ReviewForm {
     /// answer.
     fn rows(&self, columns: usize, view: &View) -> Vec<Line<'static>> {
         let (lost, lines) = (self.lost(), self.lines());
+        let lines: Vec<&LineRemark> = lines.iter().collect();
         let row = |note: &LineRemark| {
-            let text = format!("{}  {}", place(note), note.body);
+            let was = note.written_at.map(|line| format!(" (was {line})"));
+            let was = was.unwrap_or_default();
+            let text = format!("{}{was}  {}", place(note), note.body);
             format!("  {}", one_row(&text, columns.saturating_sub(2)))
         };
-        let part = |title: String, notes: &[LineRemark], style| {
+        let part = |title: String, notes: &[&LineRemark], style| {
             if notes.is_empty() {
                 return Vec::new();
             }
@@ -286,14 +301,32 @@ impl ReviewForm {
             count => format!("{count} notes {what}"),
         };
         let gone = title(lost.len(), "without a line in these changes:");
-        let here = title(lines.len(), "on lines:");
-        let mut rows = part(gone, lost, view.theme.warning());
-        rows.extend(part(here, lines, view.theme.dim()));
+        let here = match lines
+            .iter()
+            .filter(|note| note.written_at.is_some())
+            .count()
+        {
+            0 => title(lines.len(), "on lines:"),
+            moved => title(lines.len(), &format!("on lines, {moved} moved since:")),
+        };
+        let mut rows = part(gone, &lost, view.theme.warning());
+        rows.extend(part(here, &lines, view.theme.dim()));
         if !rows.is_empty() {
             rows.push(Line::default());
         }
         rows
     }
+}
+
+/// The notes of this commit, and those without a line.
+type Parts<'a> = (&'a Sha, &'a [LineRemark], &'a [LineRemark]);
+
+fn parts_of(draft: Option<&ReviewDraft>) -> Option<Parts<'_>> {
+    draft.map(|draft| (&draft.head, &draft.lines[..], &draft.lost[..]))
+}
+
+fn in_words(note: &LineRemark) -> String {
+    format!("{}: {}", place(note), note.body.trim())
 }
 
 /// Such as `src/pay.rs:3-5`.
@@ -366,10 +399,15 @@ impl Form for ReviewForm {
         match answer {
             Ok(draft) => {
                 let (notes, next) = Notes::take(draft, &self.head);
-                self.notes = notes;
-                if is_sending && matches!(next, FormStep::Stay) {
+                let old = std::mem::replace(&mut self.notes, notes);
+                if !is_sending {
+                    return next;
+                }
+                // Only what the user has seen goes out.
+                if parts_of(old.draft()) == parts_of(draft) {
                     return self.send();
                 }
+                self.problem = Some(CHANGED);
                 next
             }
             // The app says why. Notes that are only kept in memory still count.
@@ -387,13 +425,30 @@ impl Form for ReviewForm {
         has_text.then(|| self.deed())
     }
 
+    fn notes_in_text(&self) -> &[LineRemark] {
+        &self.in_text
+    }
+
     fn on_kept(&mut self, deed: &Deed) -> bool {
         let Deed::Review {
-            pr, verdict, body, ..
+            pr,
+            head,
+            verdict,
+            body,
+            lines,
         } = deed
         else {
             return false;
         };
+        // Its line may not be there any more, so nothing else would show it again.
+        if let [note] = &lines[..]
+            && *verdict == ReviewKind::Comment
+            && body.is_empty()
+            && (pr, true) == (&self.pr, *head != self.head)
+        {
+            self.fields.set(TEXT, &in_words(note));
+            return true;
+        }
         // One without a text and a verdict is a single note, which has its own form.
         let is_whole = *verdict == ReviewKind::Approve || !body.is_empty();
         let is_ours = *pr == self.pr && *verdict == self.verdict() && is_whole;

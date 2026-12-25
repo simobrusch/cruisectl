@@ -3,9 +3,12 @@
 
 use jiff::Timestamp;
 use tokio::time::timeout;
+use uuid::Uuid;
 
 use super::unchanged;
-use crate::domain::{Answered, Deed, OwnAnswer, PrId, ReviewDraft};
+use crate::domain::{
+    Answered, Deed, DeedId, Errand, LineRemark, OwnAnswer, PrId, ReviewDraft, Sha,
+};
 use crate::engine::Engine;
 use crate::engine::action_log::NOTE_LIMIT;
 use crate::engine::disk::Disk;
@@ -14,7 +17,7 @@ use crate::engine::state::State;
 use crate::engine::text::STOPPING;
 use crate::engine::trouble::Source;
 use crate::protocol::{ActionOutcome, DraftRequest};
-use crate::store::Store;
+use crate::store::{DeedState, Store};
 
 const OF_PERSON: &str = "Nothing was changed. A person wrote this. Answer it, or \
     mark it as seen.";
@@ -23,6 +26,10 @@ const NOT_SAVED: &str = "Your answer counts for now, but it isn't saved yet. If 
     before that, it is lost.";
 const LINK_NOT_SAVED: &str = "This counts for now, but it isn't saved yet. If the engine stops \
     before that, it is lost.";
+const OTHER_COMMIT: &str = "Your other notes are about another commit by now. Close this and open \
+    it again.";
+const OTHER_TEXT: &str = "Another window has changed this note. Close this and open it again.";
+const OTHER_NOTES: &str = "Your notes have changed since. Close this and open it again.";
 const NOTES_NOT_SAVED: &str = "Your notes are kept for now, but they aren't saved yet. If the \
     engine stops before that, they are lost.";
 
@@ -124,14 +131,14 @@ impl Engine {
             }
             let pr = match request {
                 DraftRequest::Read(pr) => return Ok(state.reviews.of(&pr).cloned().map(Box::new)),
-                DraftRequest::Keep(draft) => {
-                    let pr = draft.pr.clone();
-                    state.change_review(&pr, Some(*draft));
+                DraftRequest::Note { pr, head, was, now } => {
+                    let now = now.map(|now| *now);
+                    state.change_note(&pr, &head, was.as_deref(), now)?;
                     pr
                 }
-                DraftRequest::Drop(pr) => {
-                    state.change_review(&pr, None);
-                    pr
+                DraftRequest::Move { was, now } => {
+                    state.move_notes(&was, *now);
+                    was.pr
                 }
                 DraftRequest::KeepText { .. } | DraftRequest::DropText(_) => return Ok(None),
             };
@@ -146,8 +153,24 @@ impl Engine {
 }
 
 impl State {
+    /// Also takes out what GitHub has, because the engine can have ended before that.
     pub fn load_reviews(&mut self) {
         self.reviews.drafts = self.loaded(Source::SavedReviews, self.store.drafts());
+        let is_unnamed = |note: &LineRemark| note.id.is_nil();
+        let old = self.reviews.drafts.iter();
+        let old = old.filter(|draft| draft.lines.iter().chain(&draft.lost).any(is_unnamed));
+        for mut draft in old.cloned().collect::<Vec<_>>() {
+            let notes = draft.lines.iter_mut().chain(&mut draft.lost);
+            for note in notes.filter(|note| note.id.is_nil()) {
+                note.id = Uuid::new_v4();
+            }
+            self.change_review(&draft.pr.clone(), Some(draft));
+        }
+        let made = self.known.all().filter(|saved| !saved.notes.is_empty());
+        let made = made.filter(|saved| saved.state == DeedState::Made);
+        for id in made.map(|saved| saved.id.clone()).collect::<Vec<_>>() {
+            self.notes_were_sent(&id);
+        }
     }
 
     fn change_review(&mut self, pr: &PrId, draft: Option<ReviewDraft>) {
@@ -171,24 +194,129 @@ impl State {
         self.reviews.unsaved.clear();
     }
 
-    /// Its notes are on GitHub now. Those of another review stay: the user may have
-    /// approved from elsewhere, or have written more since.
-    pub fn review_was_sent(&mut self, deed: &Deed) {
-        let Deed::Review {
-            pr, body, lines, ..
-        } = deed
-        else {
+    fn change_note(
+        &mut self,
+        pr: &PrId,
+        head: &Sha,
+        was: Option<&LineRemark>,
+        now: Option<LineRemark>,
+    ) -> Result<(), &'static str> {
+        let known = self.reviews.of(pr).cloned();
+        let mut draft = known.unwrap_or_else(|| ReviewDraft {
+            pr: pr.clone(),
+            head: head.clone(),
+            verdict: None,
+            body: String::new(),
+            lines: Vec::new(),
+            lost: Vec::new(),
+            at: Timestamp::now(),
+        });
+        if draft.head != *head {
+            return Err(OTHER_COMMIT);
+        }
+        let place = was.and_then(|was| draft.lines.iter().position(|note| note.is_same(was)));
+        match (place, now) {
+            (Some(at), Some(now)) => {
+                let id = draft.lines[at].id;
+                draft.lines[at] = LineRemark { id, ..now };
+            }
+            (Some(at), None) => {
+                draft.lines.remove(at);
+            }
+            // The old text was sent, or another window has changed it. The new one must not
+            // get lost with it.
+            (None, Some(now)) => {
+                let is_it = |note: &LineRemark| note.is_at(&now) && note.body == now.body;
+                if !draft.lines.iter().any(is_it) {
+                    let id = Uuid::new_v4();
+                    draft.lines.push(LineRemark { id, ..now });
+                }
+            }
+            (None, None) => {
+                let is_it = |note: &LineRemark| was.is_some_and(|was| was.id == note.id);
+                if draft.lines.iter().any(is_it) {
+                    return Err(OTHER_TEXT);
+                }
+            }
+        }
+        self.keep_review(draft);
+        Ok(())
+    }
+
+    fn move_notes(&mut self, was: &ReviewDraft, now: ReviewDraft) {
+        let is_same = |known: &ReviewDraft| {
+            known.head == was.head && known.lines == was.lines && known.lost == was.lost
+        };
+        if self.reviews.of(&was.pr).is_some_and(is_same) {
+            self.keep_review(now);
+        }
+    }
+
+    /// Without anything in it, it goes.
+    fn keep_review(&mut self, draft: ReviewDraft) {
+        let is_empty = draft.lines.is_empty() && draft.lost.is_empty() && draft.body.is_empty();
+        let pr = draft.pr.clone();
+        let at = Timestamp::now();
+        let draft = (!is_empty).then_some(ReviewDraft { at, ..draft });
+        self.change_review(&pr, draft);
+    }
+
+    /// The words of these are in a text now that is on disk.
+    pub fn drop_lost_notes(&mut self, pr: &PrId, notes: &[LineRemark]) {
+        let Some(mut draft) = self.reviews.of(pr).cloned() else {
             return;
         };
-        let draft = self.reviews.of(pr);
-        // The text of the review is only in the draft if a window has kept it there.
-        let is_sent = |draft: &ReviewDraft| {
-            let has_text = draft.body.is_empty() || draft.body == *body;
-            has_text && draft.lost.is_empty() && draft.lines == *lines
-        };
-        if draft.is_some_and(is_sent) {
-            self.change_review(pr, None);
+        let before = draft.lost.len();
+        let is_in_text = |note: &LineRemark| notes.iter().any(|its| its.is_same(note));
+        draft.lost.retain(|note| !is_in_text(note));
+        if draft.lost.len() < before {
+            self.keep_review(draft);
         }
+    }
+
+    /// The notes that this review had are on GitHub now, wherever new commits have moved
+    /// them here. What the user has written or changed since stays.
+    pub fn notes_were_sent(&mut self, id: &DeedId) {
+        let Some(saved) = self.known.get(id) else {
+            return;
+        };
+        let (Deed::Review { pr, .. }, notes) = (&saved.deed, saved.notes.clone()) else {
+            return;
+        };
+        let Some(mut draft) = self.reviews.of(pr).cloned() else {
+            return;
+        };
+        let was_sent = |note: &LineRemark| !note.id.is_nil() && notes.contains(&note.as_sent());
+        let count = |draft: &ReviewDraft| draft.lines.len() + draft.lost.len();
+        let before = count(&draft);
+        draft.lines.retain(|note| !was_sent(note));
+        draft.lost.retain(|note| !was_sent(note));
+        if count(&draft) < before {
+            self.keep_review(draft);
+        }
+    }
+
+    /// A review has the notes that the user saw in its window. They can be on GitHub by
+    /// now, or changed.
+    pub fn objection_to_notes(&self, errand: &Errand) -> Option<String> {
+        let Deed::Review { pr, lines, .. } = &errand.deed else {
+            return None;
+        };
+        let draft = self.reviews.of(pr);
+        let has = |note: &LineRemark| draft.is_some_and(|draft| draft.lines.contains(note));
+        // Those in a text that is kept have left the draft with that.
+        let text = errand.text.as_ref();
+        let mut lost = text.into_iter().flat_map(|text| &text.notes);
+        let kept = self.texts.0.iter();
+        let kept = kept.filter(|kept| text.is_some_and(|text| text.names(kept.id)));
+        let of_text: Vec<_> = kept.flat_map(|kept| &kept.notes).collect();
+        let is_lost = |note: &LineRemark| {
+            let of_draft = draft.into_iter().flat_map(|draft| &draft.lost);
+            let mut all = of_draft.chain(of_text.iter().copied());
+            all.any(|its| its.is_same(note))
+        };
+        let is_as_seen = lines.iter().all(has) && lost.all(is_lost);
+        (!is_as_seen).then(|| OTHER_NOTES.into())
     }
 }
 

@@ -314,7 +314,8 @@ impl Detail {
             return Err(TOO_FAR);
         }
         let file = changes.files.get(first.0).ok_or(NO_CODE)?;
-        LineRemark::about(&file.path, &rows, "").ok_or(NO_CODE)
+        let note = LineRemark::about(&file.path, &rows, "").ok_or(NO_CODE)?;
+        Ok(note.within(file))
     }
 
     /// What this key does to the code in front of the user, for a hint.

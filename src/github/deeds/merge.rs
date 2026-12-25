@@ -3,11 +3,12 @@
 //! GitHub takes on a merge and does it later, so its first answer is only an ID to ask
 //! for the result with.
 
+use jiff::{SignedDuration, Timestamp};
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::now::{Answer, Count, WithPr, check, gone, moved, unclear, whole};
+use super::now::{Answer, Count, WithPr, check, gone, latest, moved, unclear, whole};
 use crate::domain::{Deed, Made, MergeMethod, PrId, Sha};
 use crate::github::error::Failed;
 use crate::github::log_text::tidy;
@@ -20,13 +21,15 @@ const MERGE_NOW: &str = "query MergeNow($owner: String!, $name: String!, $number
   repository(owner: $owner, name: $name) {
     mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed
     pullRequest(number: $number) {
-      state isDraft headRefOid isInMergeQueue isMergeQueueEnabled stack { number }
+      state isDraft headRefOid baseRefName isInMergeQueue isMergeQueueEnabled stack { number }
     }
   }
 }";
 const MERGE_LATER: &str = "query MergeLater($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
-    pullRequest(number: $number) { state headRefOid isInMergeQueue mergeCommit { oid } }
+    pullRequest(number: $number) {
+      state headRefOid baseRefName isInMergeQueue mergeCommit { oid }
+    }
   }
 }";
 /// The other pull requests that go into the branch or come from it would be closed.
@@ -50,6 +53,9 @@ const DELETE_BRANCH: &str = "mutation DeleteBranch(
     repositoryId: $repo, refUpdates: [{name: $branch, beforeOid: $head, afterOid: $none}]
   }) { clientMutationId }
 }";
+const OTHER_BASE: &str = "It goes into another branch now. Look at it again.";
+/// For so long, GitHub tells what became of a merge that it took on.
+const KEPT: SignedDuration = SignedDuration::from_hours(24);
 /// Git's way to say that there is no commit.
 const NO_COMMIT: &str = "0000000000000000000000000000000000000000";
 
@@ -67,6 +73,7 @@ struct ToMerge {
     state: String,
     is_draft: bool,
     head_ref_oid: String,
+    base_ref_name: String,
     is_in_merge_queue: bool,
     is_merge_queue_enabled: bool,
     stack: Option<Value>,
@@ -77,6 +84,7 @@ struct ToMerge {
 struct Later {
     state: String,
     head_ref_oid: String,
+    base_ref_name: String,
     is_in_merge_queue: bool,
     merge_commit: Option<Oid>,
 }
@@ -147,10 +155,11 @@ pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed>
         Deed::Merge {
             pr,
             head,
+            base,
             method,
             title,
             body,
-        } => merge(hands, pr, head, *method, (title, body)).await,
+        } => merge(hands, pr, (head, base), *method, (title, body)).await,
         Deed::DeleteBranch { pr, branch, head } => delete(hands, pr, branch, head).await,
         _ => Err(not_ours()),
     }
@@ -159,7 +168,7 @@ pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed>
 /// Looks for the deed, and never sends anything.
 pub(super) async fn find(on: &Reader, deed: &Deed, sent: &Sent) -> Result<Found, Failed> {
     match deed {
-        Deed::Merge { pr, head, .. } => find_merge(on, pr, head, sent.id.as_deref()).await,
+        Deed::Merge { pr, head, base, .. } => find_merge(on, pr, (head, base), sent).await,
         Deed::DeleteBranch { pr, branch, head } => {
             let now = branch_now(on, pr, branch).await?;
             Ok(match now.at() {
@@ -172,10 +181,14 @@ pub(super) async fn find(on: &Reader, deed: &Deed, sent: &Sent) -> Result<Found,
     }
 }
 
+/// GitHub itself compares only the commit, so all else is read right before. A gap
+/// remains: if somebody gives the pull request another target within
+/// [`FRESH`](super::now::FRESH) and the way to GitHub, it goes into that one.
+/// [`find_merge`] notices it if it has to look for the merge.
 async fn merge(
     hands: &Hands<'_>,
     id: &PrId,
-    head: &Sha,
+    (head, base): (&Sha, &str),
     method: Option<MergeMethod>,
     (title, text): (&str, &str),
 ) -> Result<Made, Failed> {
@@ -183,12 +196,15 @@ async fn merge(
     let variables = json!({"owner": owner, "name": name, "number": id.number});
     let reader = hands.reader();
     let read = reader.ask::<Answer<Before>>(MERGE_NOW, variables).await;
+    let latest = latest();
     let now = read.and_then(|now| whole(now, |now| now.repository.pull_request.is_none()));
     let now = now.map_err(Failed::before_change)?;
     let pr = now.repository.pull_request.as_ref();
     let pr = pr.ok_or_else(|| gone(id))?;
     check(id, &pr.state, &pr.head_ref_oid, head)?;
-    let why = if pr.is_draft {
+    let why = if pr.base_ref_name != base {
+        OTHER_BASE.into()
+    } else if pr.is_draft {
         format!("{id} is a draft. Send it to the team first.")
     } else if pr.is_in_merge_queue {
         format!("{id} is in the merge queue already.")
@@ -219,7 +235,7 @@ async fn merge(
         let number = id.number.to_string();
         let at = ["repos", owner, name, "pulls", &number, "merge-async"];
         let is_pending = |body: &Value| body["status"] == "pending";
-        let sent = hands.send_or(Method::PUT, &at, &body, (409, is_pending));
+        let sent = hands.send_or(Method::PUT, &at, &body, (409, is_pending), latest);
         let answer = sent.await?;
         let outcome = answer.body.map(serde_json::from_value::<Outcome>);
         let Some(Ok(outcome)) = outcome else {
@@ -274,7 +290,13 @@ fn found(outcome: Outcome, id: Option<&str>) -> Found {
     }
 }
 
-async fn find_merge(on: &Reader, pr: &PrId, head: &Sha, id: Option<&str>) -> Result<Found, Failed> {
+async fn find_merge(
+    on: &Reader,
+    pr: &PrId,
+    (head, base): (&Sha, &str),
+    sent: &Sent,
+) -> Result<Found, Failed> {
+    let id = sent.id.as_deref();
     let (owner, name) = owner_and_name(&pr.repo)?;
     let number = pr.number.to_string();
     if let Some(id) = id {
@@ -285,7 +307,6 @@ async fn find_merge(on: &Reader, pr: &PrId, head: &Sha, id: Option<&str>) -> Res
                 let outcome = serde_json::from_value(read);
                 return Ok(outcome.map_or(Found::Unclear, |outcome| found(outcome, Some(id))));
             }
-            // It keeps them for a day.
             Err(Failed::NotFound) => {}
             Err(why) => return Err(why),
         }
@@ -297,10 +318,15 @@ async fn find_merge(on: &Reader, pr: &PrId, head: &Sha, id: Option<&str>) -> Res
         return Ok(Found::Unclear);
     };
     let is_same = pr.head_ref_oid == head.0;
+    // Older ones don't say into which branch it should go.
+    let is_same_base = base.is_empty() || pr.base_ref_name == base;
     let not_made = |why: &str| Found::NotMade(Some(why.into()));
     Ok(match (pr.state.as_str(), pr.merge_commit) {
         ("MERGED", _) if !is_same => {
             not_made("It was merged with other commits than those you saw.")
+        }
+        ("MERGED", _) if !is_same_base => {
+            not_made("It was merged into another branch than the one you saw.")
         }
         ("MERGED", Some(commit)) => Found::Made(Made::Merged(Sha(commit.oid))),
         ("CLOSED", _) => not_made("It was closed without a merge."),
@@ -308,10 +334,18 @@ async fn find_merge(on: &Reader, pr: &PrId, head: &Sha, id: Option<&str>) -> Res
             not_made("It has other commits now than those you saw, and wasn't merged.")
         }
         ("OPEN", _) if pr.is_in_merge_queue => Found::Made(Made::Queued),
-        ("OPEN", _) if id.is_some() => Found::NotMade(None),
-        // GitHub can still have it before it, and gave no ID to ask for it.
+        ("OPEN", _) if id.is_some() && is_forgotten(sent) => Found::NotMade(None),
+        // GitHub can still have it before it, and tells nothing about its ID.
         _ => Found::Unclear,
     })
+}
+
+/// Whether GitHub doesn't know the ID just because of the time.
+fn is_forgotten(sent: &Sent) -> bool {
+    let age = sent
+        .since
+        .map(|since| Timestamp::now().duration_since(since));
+    age.is_some_and(|age| age >= KEPT)
 }
 
 async fn branch_now(on: &Reader, pr: &PrId, branch: &str) -> Result<WithBranch, Failed> {
@@ -330,6 +364,7 @@ async fn branch_now(on: &Reader, pr: &PrId, branch: &str) -> Result<WithBranch, 
 
 async fn delete(hands: &Hands<'_>, id: &PrId, branch: &str, head: &Sha) -> Result<Made, Failed> {
     let read = branch_now(&hands.reader(), id, branch).await;
+    let latest = latest();
     let now = read.map_err(Failed::before_change)?;
     let pr = now.pull_request.as_ref().ok_or_else(|| gone(id))?;
     let default = now.default_branch_ref.as_ref();
@@ -356,7 +391,7 @@ async fn delete(hands: &Hands<'_>, id: &PrId, branch: &str, head: &Sha) -> Resul
             "head": head.0,
             "none": NO_COMMIT,
         });
-        let _ = hands.change(DELETE_BRANCH, variables).await?;
+        let _ = hands.change_until(latest, DELETE_BRANCH, variables).await?;
         return Ok(Made::Done);
     };
     Err(Failed::NotSent(why))

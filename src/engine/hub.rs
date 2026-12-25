@@ -3,6 +3,7 @@
 
 mod ages;
 mod names;
+mod plans;
 mod runs;
 
 use std::collections::{HashMap, HashSet};
@@ -13,6 +14,7 @@ use uuid::Uuid;
 
 use self::ages::Ages;
 use self::names::{Names, name};
+use self::plans::Plans;
 use super::parts::once;
 use crate::domain::{
     Content, ItemRef, MergePlan, OwnAnswer, Pr, PrId, RemarkId, Repo, RepoRight, Run, Subject,
@@ -42,6 +44,8 @@ pub struct Hub {
     clients: Vec<(Uuid, Option<ItemRef>)>,
     /// What the user said to remarks, which GitHub doesn't know.
     answers: HashMap<(PrId, RemarkId), OwnAnswer>,
+    /// What was read for merges.
+    plans: Plans,
 }
 
 impl Hub {
@@ -65,6 +69,7 @@ impl Hub {
     /// Nobody knows any more who is logged in, so the next fetch asks for all.
     pub fn login_changed(&mut self) {
         self.me_now = None;
+        self.plans = Plans::default();
         self.has_answer = false;
     }
 
@@ -84,6 +89,7 @@ impl Hub {
     /// What the next fetch has to ask for. Until its answer is taken, it counts
     /// as lost.
     pub fn next_ask(&mut self, now: Timestamp) -> GitHubAsk {
+        self.plans.fetch_begins();
         let (changed, mut runs) = self.names.next(now);
         let mut items = self.clients.iter().rev().map(|(_, item)| item);
         let on_screen = items.find_map(Option::clone);
@@ -108,6 +114,7 @@ impl Hub {
         fetched: GitHubFetched,
         now: Timestamp,
     ) -> Result<Vec<String>, PortError> {
+        let before = self.plans.before(&self.data.prs);
         match &fetched.data {
             Some(data) => {
                 let me = data.me.as_ref().map(|me| me.id.clone());
@@ -127,8 +134,44 @@ impl Hub {
             None if ask.whole => return Err(PortError::Other(NO_DATA.into())),
             None => self.unchanged(ask, &fetched.gone, now),
         }
+        self.plans.fetched(&before, &self.data.prs);
         self.has_answer = true;
         Ok(fetched.problems)
+    }
+
+    /// Somebody begins to read a plan for a merge. [`Hub::keep_plan`] wants the number.
+    pub fn begins_look(&mut self) -> u64 {
+        self.plans.begins()
+    }
+
+    pub fn keep_plan(&mut self, id: &PrId, plan: &MergePlan, since: u64) {
+        self.plans.keep(id, plan, since);
+    }
+
+    /// The pull request, as it is shown, with what was read for its merge. If nobody knows
+    /// which of them is newer, it has what speaks against it in either.
+    #[must_use]
+    pub fn with_plan(&self, pr: Pr) -> Pr {
+        let Some((plan, is_alone)) = self.plans.of(&pr.id) else {
+            return pr;
+        };
+        let at = Subject::MergePlan(pr.id.clone());
+        let Content::MergePlan(plan) = self.with_answers(&at, Content::MergePlan(plan.clone()))
+        else {
+            return pr;
+        };
+        if plan.head != pr.head {
+            return pr;
+        }
+        let (clean, merge) = if is_alone {
+            (plan.clean, plan.merge)
+        } else {
+            (
+                plan.clean.and(&pr.clean, &pr.head),
+                plan.merge.and(&pr.merge),
+            )
+        };
+        Pr { clean, merge, ..pr }
     }
 
     /// Nothing is new but that these are gone.

@@ -67,17 +67,12 @@ impl Engine {
         self.drop_sent(|_| true).await;
     }
 
-    /// The notes of a review go with its text, or the user would send them twice.
     async fn drop_sent(&self, is_one: impl Fn(&KeptText) -> bool) {
         let ids: Vec<Uuid> = {
-            let mut state = self.lock();
+            let state = self.lock();
             let texts = state.texts.0.iter();
             let sent = texts.filter(|text| is_one(text) && state.was_sent(text));
-            let sent: Vec<KeptText> = sent.cloned().collect();
-            for text in &sent {
-                state.review_was_sent(&text.deed);
-            }
-            sent.iter().map(|text| text.id).collect()
+            sent.map(|text| text.id).collect()
         };
         for id in ids {
             self.drop_text(Some(id)).await;
@@ -106,6 +101,10 @@ impl Engine {
 
     /// Another text never loses its place to this one, whatever the window calls it.
     async fn remember(&self, name: &TextRef, me: Option<String>, deed: Deed) -> Uuid {
+        let pr = match &deed {
+            Deed::Review { pr, .. } => Some(pr.clone()),
+            _ => None,
+        };
         let (text, old) = {
             let mut state = self.lock();
             let mut texts = state.texts.0.iter();
@@ -114,7 +113,14 @@ impl Engine {
             // It would seem to be sent already if it was older than that.
             let its = DeedId::of(me.as_deref(), &deed);
             let at = state.known.time_after(&its, Timestamp::now());
-            let text = KeptText { id, me, deed, at };
+            let notes = name.notes.clone();
+            let text = KeptText {
+                id,
+                me,
+                deed,
+                notes,
+                at,
+            };
             let mut old = state.idle_texts(&name.instead);
             old.retain(|old| *old != id);
             let texts = &mut state.texts.0;
@@ -123,11 +129,16 @@ impl Engine {
             (text, old)
         };
         let id = text.id;
-        self.write_text(move |store| {
+        let writing = self.write_text(move |store| {
             store.keep_text(&text)?;
             old.into_iter().try_for_each(|old| store.drop_text(old))
-        })
-        .await;
+        });
+        // Until then, only the draft of the review has these words for sure.
+        if writing.await
+            && let Some(pr) = pr
+        {
+            self.lock().drop_lost_notes(&pr, &name.notes);
+        }
         id
     }
 
@@ -160,12 +171,13 @@ impl Engine {
         self.drop_sent(|text| id_of(text) == *deed).await;
     }
 
+    /// Whether the disk has taken it.
     async fn write_text(
         &self,
         write: impl FnOnce(&DraftStore) -> Result<(), DraftError> + Send + 'static,
-    ) {
+    ) -> bool {
         let Some(desk) = self.desk() else {
-            return;
+            return false;
         };
         let store = desk.store.clone();
         let written = on_disk(move || write(&store).map_err(|error| error.to_string())).await;
@@ -176,6 +188,8 @@ impl Engine {
             if !state.stop.is_on {
                 self.publish_news(&mut state);
             }
+            return false;
         }
+        true
     }
 }

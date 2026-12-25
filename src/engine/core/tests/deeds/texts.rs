@@ -138,6 +138,7 @@ async fn a_text_that_is_there_already_is_not_offered_again() {
     let w = world().await;
     let store = drafts(&w.t.dir);
     let text = KeptText {
+        notes: Vec::new(),
         id: Uuid::from_u128(7),
         me: Some(w.login()),
         deed: comment(&w.pr().id),
@@ -263,6 +264,7 @@ async fn a_text_that_is_newer_than_the_result_stays() {
     w.agree(1, &comment(&w.pr().id)).await;
     w.t.engine.saved().await;
     let text = KeptText {
+        notes: Vec::new(),
         id: Uuid::from_u128(7),
         me: Some(w.login()),
         deed: comment(&w.pr().id),

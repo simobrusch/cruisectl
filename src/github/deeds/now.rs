@@ -1,13 +1,19 @@
 //! A pull request right before it is changed.
 
+use std::time::Duration;
+
 use serde::Deserialize;
 use serde_json::json;
+use tokio::time::Instant;
 
 use crate::domain::{PrId, Sha};
 use crate::github::error::{Failed, unreadable};
 use crate::github::found::{Found as Read, Missing};
 use crate::github::reader::{Hands, Reader};
 use crate::github::workflows::owner_and_name;
+
+/// For so long, what was read right before a change counts as true.
+pub(super) const FRESH: Duration = Duration::from_secs(3);
 
 /// Without the reviews of others: GitHub shows an unsent one only to its author.
 const PR_NOW: &str = "query PrNow($owner: String!, $name: String!, $number: Int!) {
@@ -87,6 +93,12 @@ pub(super) fn check(pr: &PrId, state: &str, now: &str, head: &Sha) -> Result<(),
         _ => format!("{pr} is already closed."),
     };
     Err(Failed::NotSent(why))
+}
+
+/// Until when a change may go out that relies on something read just now. It can have to
+/// wait for others before it.
+pub(super) fn latest() -> Instant {
+    Instant::now() + FRESH
 }
 
 pub(super) fn moved(pr: &PrId) -> Failed {

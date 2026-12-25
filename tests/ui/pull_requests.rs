@@ -188,6 +188,7 @@ fn nothing_goes_out_without_a_title_or_into_itself() {
 fn texts_that_were_kept_come_back() {
     let deed = open("Mine", "And this.", false);
     let kept = KeptText {
+        notes: Vec::new(),
         id: uuid::Uuid::from_u128(1),
         me: snapshot().github_me.map(|me| me.id),
         deed: deed.clone(),

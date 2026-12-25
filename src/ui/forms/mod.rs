@@ -22,8 +22,8 @@ use super::Cmd;
 use super::screens::detail::Tab;
 use super::screens::{View, failure};
 use crate::domain::{
-    Check, CheckState, Content, Deed, Errand, ItemRef, PrId, ReviewDraft, Run, RunIndex, RunState,
-    Sha, Snapshot, StoryKey, Subject, newest,
+    Check, CheckState, Content, Deed, Errand, ItemRef, LineRemark, PrId, ReviewDraft, Run,
+    RunIndex, RunState, Sha, Snapshot, StoryKey, Subject, newest,
 };
 use crate::protocol::DraftRequest;
 
@@ -125,6 +125,11 @@ pub trait Form: Debug {
     /// filled in for them. If they leave the form, the app asks whether to keep it.
     fn holds(&self) -> Option<Deed> {
         None
+    }
+
+    /// The notes of a review whose words are in that text now.
+    fn notes_in_text(&self) -> &[LineRemark] {
+        &[]
     }
 
     /// A deed that was not sent, or nobody knows. If it was written in a form like

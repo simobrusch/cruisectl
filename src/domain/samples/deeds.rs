@@ -98,6 +98,7 @@ pub fn doubt() -> Doubt {
 
 pub fn kept_text() -> KeptText {
     KeptText {
+        notes: Vec::new(),
         id: Uuid::nil(),
         me: Some(alex().id),
         deed: Deed::Comment {

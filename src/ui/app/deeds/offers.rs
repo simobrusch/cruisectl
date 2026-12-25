@@ -2,7 +2,7 @@
 //! is a question of its own, and none is asked before it makes sense.
 
 use super::{Asked, OpenForm};
-use crate::domain::{Action, Deed, PrId, Sha, Snapshot, StoryKey, in_quotes, is_done};
+use crate::domain::{Action, Deed, Link, Pr, PrId, Sha, Snapshot, StoryKey, in_quotes, is_done};
 use crate::ui::app::questions::{Answer, Question};
 use crate::ui::app::{App, Effect, Engine};
 use crate::ui::forms::{After, FormStep};
@@ -103,13 +103,14 @@ impl App {
         let Some(place) = self.offers.iter().position(is_due) else {
             return Vec::new();
         };
-        let Offer { what, me, .. } = self.offers.remove(place);
+        let Offer { what, me, merged } = self.offers.remove(place);
         self.last_click = None;
         match what {
             // The engine has its own question about it.
             After::Deed(deed) => self.send_new(me, deed.into()),
             After::Finish(key) => {
-                if let Some(question) = finish(&key, snapshot) {
+                let question = merged.and_then(|(pr, _)| finish(&key, &pr, snapshot));
+                if let Some(question) = question {
                     self.dialogs.push_back(question.into());
                 }
                 Vec::new()
@@ -124,10 +125,24 @@ impl App {
     }
 }
 
-/// `None` if the story is done by now, or if nobody knows where it would go.
-fn finish(key: &StoryKey, s: &Snapshot) -> Option<Question> {
+/// Whether the work on the story surely ends with this merge.
+fn ends_with(key: &StoryKey, merged: &PrId, s: &Snapshot) -> bool {
+    let Some(pr) = s.prs.iter().find(|pr| pr.id == *merged) else {
+        return false;
+    };
+    let is_its = |pr: &Pr| pr.story.as_ref() == Some(key);
+    let is_sure = is_its(pr) && !matches!(pr.link, Link::Guess | Link::None);
+    let repo = s.repos.iter().find(|repo| repo.id == merged.repo);
+    let default = repo.and_then(|repo| repo.default_branch.as_ref());
+    let has_other = s.prs.iter().any(|pr| pr.is_open() && is_its(pr));
+    is_sure && default == Some(&pr.base) && !has_other
+}
+
+/// `None` if the story is done by now or its work goes on, or if nobody knows where it
+/// would go.
+fn finish(key: &StoryKey, merged: &PrId, s: &Snapshot) -> Option<Question> {
     let story = s.stories.iter().find(|story| story.key == *key)?;
-    if is_done(s, story) {
+    if is_done(s, story) || !ends_with(key, merged, s) {
         return None;
     }
     let column = s.columns.get(s.done_column()?)?;

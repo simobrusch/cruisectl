@@ -290,6 +290,7 @@ fn a_commit_needs_a_title() {
 fn texts_that_were_kept_come_back() {
     let deed = merge(Some(MergeMethod::Merge), "Mine", "And this.");
     let kept = KeptText {
+        notes: Vec::new(),
         id: uuid::Uuid::from_u128(1),
         me: snapshot().github_me.map(|me| me.id),
         deed: deed.clone(),

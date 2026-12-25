@@ -13,7 +13,7 @@ use crate::ui::screens::prompt::input::Input;
 use crate::ui::text::{clean, fit, pad, width};
 
 /// Before the number of a row of a long text, in what a click names. No line of text can
-/// look like that.
+/// look like that. The name of a short text stands between two of them.
 const ROW: char = '\n';
 const GAP: &str = " > ";
 /// Stands in an empty text.
@@ -180,8 +180,9 @@ impl Fields {
         for (place, field) in self.all.iter_mut().enumerate() {
             match (&mut field.value, row) {
                 (Value::Text(area), Some(row)) => area.point(row, column),
-                (Value::Line(input), None) if input.text() == text => {
-                    input.point(text, limit, column);
+                (Value::Line(input), None) if line_id(field.name, input.text()) == text => {
+                    let text = input.text().to_string();
+                    input.point(&text, limit, column);
                 }
                 _ => continue,
             }
@@ -238,7 +239,7 @@ impl Fields {
             match &field.value {
                 Value::Line(input) => {
                     let Some(row) = rows.next() else { return };
-                    draw_line(frame, row, name, input, has_focus, view);
+                    draw_line(frame, row, (field.name, name), input, has_focus, view);
                 }
                 Value::Choice(options, at) => {
                     let Some(row) = rows.next() else { return };
@@ -265,10 +266,15 @@ fn option_id(name: &str, option: &str) -> String {
     format!("{name}: {option}")
 }
 
+/// Two short texts can be the same.
+fn line_id(name: &str, text: &str) -> String {
+    format!("{ROW}{name}{ROW}{text}")
+}
+
 fn draw_line(
     frame: &mut Frame,
     row: Rect,
-    name: Span<'static>,
+    (of, name): (&str, Span<'static>),
     input: &Input,
     has_focus: bool,
     view: &View,
@@ -284,7 +290,7 @@ fn draw_line(
         frame.set_cursor_position(Position::new(row.x + column, row.y));
     }
     let text = Target::Input {
-        text: input.text().into(),
+        text: line_id(of, input.text()),
         limit,
     };
     view.hits

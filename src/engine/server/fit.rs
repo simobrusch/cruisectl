@@ -184,6 +184,7 @@ mod tests {
     #[tokio::test]
     async fn many_long_texts_do_not_keep_the_rest_away() {
         let long = KeptText {
+            notes: Vec::new(),
             me: Some("a".repeat(6 << 20)),
             ..kept_text()
         };

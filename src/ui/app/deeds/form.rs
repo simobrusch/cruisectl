@@ -75,6 +75,7 @@ impl OpenForm {
             }
             self.named = Some(deed.clone());
         }
+        self.text.notes = self.form.notes_in_text().to_vec();
         self.text.clone()
     }
 

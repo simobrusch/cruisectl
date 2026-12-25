@@ -1,12 +1,11 @@
 //! A note on lines of the change. It stays on this computer until the review goes out.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use jiff::Timestamp;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
-use super::{NEW_COMMITS, NOT_READ, Notes, place};
-use crate::domain::{Content, Deed, LineRemark, Pr, PrId, ReviewDraft, ReviewKind, Sha};
+use super::{CHANGED, NEW_COMMITS, NOT_READ, Notes};
+use crate::domain::{Content, Deed, LineRemark, Pr, PrId, ReviewDraft, ReviewKind, Sha, in_quotes};
 use crate::protocol::DraftRequest;
 use crate::ui::app::hints::Hint;
 use crate::ui::forms::fields::{EDIT, Fields, SEND, one_row};
@@ -19,6 +18,7 @@ pub const NO_CODE: &str = "Go to a line of code in Changes first.";
 const TEXT: &str = "Text";
 const EMPTY: &str = "Write something first.";
 const STAYS_HERE: &str = "It stays on this computer until you send your review.";
+const OLDER: &str = "You wrote this about an older commit. Check that it still fits.";
 const DELETE: KeyEvent = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
 
 /// `lines` has no text yet.
@@ -32,6 +32,8 @@ pub fn open(pr: &Pr, head: &Sha, lines: LineRemark) -> Opened {
         notes: Notes::Asked,
         is_old: false,
         is_saving: false,
+        waiting: None,
+        is_of_older: false,
         problem: None,
     }))
 }
@@ -42,12 +44,25 @@ struct NoteForm {
     head: Sha,
     lines: LineRemark,
     fields: Fields,
-    /// The text that these lines have already.
-    was: Option<String>,
+    /// What these lines have already.
+    was: Option<LineRemark>,
     notes: Notes,
     is_old: bool,
     is_saving: bool,
+    /// What to save once the engine has heard that the other notes moved.
+    waiting: Option<Option<LineRemark>>,
+    /// Whether the text was written about an older commit.
+    is_of_older: bool,
     problem: Option<&'static str>,
+}
+
+/// The path is not ours, so it can't pass for a part of the title.
+fn title(note: &LineRemark) -> String {
+    let path = in_quotes(&note.path);
+    match note.from {
+        Some(from) => format!("{path}, lines {from}-{}", note.line),
+        None => format!("{path}, line {}", note.line),
+    }
 }
 
 impl NoteForm {
@@ -70,13 +85,13 @@ impl NoteForm {
             .into_iter()
             .flat_map(|draft| &draft.lines);
         let old = lines.find(|note| note.is_at(&self.lines));
-        self.was = old.map(|note| note.body.clone());
+        self.was = old.cloned();
         if let Some(was) = self.was.as_ref().filter(|_| self.text().is_empty()) {
-            self.fields.set(TEXT, was);
+            self.fields.set(TEXT, &was.body);
         }
     }
 
-    /// Lets the engine keep all notes, with this one instead of an older one there.
+    /// Lets the engine keep this one instead of the older one there, or take that out.
     fn keep(&mut self, note: Option<LineRemark>) -> FormStep {
         self.problem = if self.is_old {
             Some(NEW_COMMITS)
@@ -88,31 +103,16 @@ impl NoteForm {
         if self.problem.is_some() {
             return FormStep::Stay;
         }
-        let known = self.notes.draft().cloned();
-        let mut draft = known.unwrap_or_else(|| ReviewDraft {
-            pr: self.pr.clone(),
-            head: self.head.clone(),
-            verdict: None,
-            body: String::new(),
-            lines: Vec::new(),
-            lost: Vec::new(),
-            at: Timestamp::now(),
-        });
-        draft.at = Timestamp::now();
-        let old = draft.lines.iter().position(|its| its.is_at(&self.lines));
-        match (old, note) {
-            (Some(at), Some(note)) => draft.lines[at] = note,
-            (Some(at), None) => {
-                draft.lines.remove(at);
-            }
-            (None, note) => draft.lines.extend(note),
+        if let Some(step) = self.notes.to_move() {
+            self.waiting = Some(note);
+            return step;
         }
         self.is_saving = true;
-        let is_empty = draft.lines.is_empty() && draft.lost.is_empty() && draft.body.is_empty();
-        FormStep::Draft(if is_empty {
-            DraftRequest::Drop(self.pr.clone())
-        } else {
-            DraftRequest::Keep(Box::new(draft))
+        FormStep::Draft(DraftRequest::Note {
+            pr: self.pr.clone(),
+            head: self.head.clone(),
+            was: self.was.clone().map(Box::new),
+            now: note.map(Box::new),
         })
     }
 
@@ -149,10 +149,11 @@ impl Form for NoteForm {
             1 => Some("And 1 more line.".to_string()),
             count => Some(format!("And {count} more lines.")),
         };
-        let about = [Some(code), more, Some(STAYS_HERE.into())];
+        let older = self.is_of_older.then(|| OLDER.into());
+        let about = [Some(code), more, older, Some(STAYS_HERE.into())];
         let about: Vec<_> = about.into_iter().flatten().collect();
         let page = Page {
-            title: &format!("Note on {}", place(&self.lines)),
+            title: &format!("Note on {}", title(&self.lines)),
             about: &about,
             problem: self.problem.or(self.is_old.then_some(NEW_COMMITS)),
             hints: &self.hints(),
@@ -196,6 +197,7 @@ impl Form for NoteForm {
         let is_saving = std::mem::take(&mut self.is_saving);
         let Ok(draft) = answer else {
             // The app says why, and the text is still here.
+            self.waiting = None;
             return FormStep::Stay;
         };
         if is_saving {
@@ -203,8 +205,18 @@ impl Form for NoteForm {
         }
         let (notes, next) = Notes::take(draft, &self.head);
         self.notes = notes;
-        self.show_old();
-        next
+        match (self.waiting.take(), &next) {
+            (Some(note), FormStep::Stay) => self.keep(note),
+            // Another window was faster, so the notes have to find their places again.
+            (Some(_), _) => {
+                self.problem = Some(CHANGED);
+                next
+            }
+            (None, _) => {
+                self.show_old();
+                next
+            }
+        }
     }
 
     fn on_look(&mut self, content: &Content) {
@@ -216,7 +228,7 @@ impl Form for NoteForm {
     }
 
     fn holds(&self) -> Option<Deed> {
-        let is_new = self.was.as_deref().map(str::trim) != Some(self.text());
+        let is_new = self.was.as_ref().map(|was| was.body.trim()) != Some(self.text());
         let deed = Deed::Review {
             pr: self.pr.clone(),
             head: self.head.clone(),
@@ -241,10 +253,14 @@ impl Form for NoteForm {
         let [note] = &lines[..] else {
             return false;
         };
-        let is_ours =
-            (pr, head) == (&self.pr, &self.head) && body.is_empty() && note.is_at(&self.lines);
+        let is_new = *head == self.head && note.is_at(&self.lines);
+        // New commits can have moved the lines, so the same code has to do.
+        let of = |note: &LineRemark| (note.path.clone(), note.side, note.code.clone());
+        let is_older = *head != self.head && of(note) == of(&self.lines);
+        let is_ours = *pr == self.pr && body.is_empty() && (is_new || is_older);
         if is_ours {
             self.fields.set(TEXT, &note.body);
+            self.is_of_older = is_older;
         }
         is_ours
     }

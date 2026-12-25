@@ -21,6 +21,7 @@ fn store(home: &TempDir, profile: &str) -> DraftStore {
 
 fn text(id: u128, second: i64) -> KeptText {
     KeptText {
+        notes: Vec::new(),
         id: Uuid::from_u128(id),
         at: Timestamp::from_second(second).expect("a time"),
         ..kept_text()

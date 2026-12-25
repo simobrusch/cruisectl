@@ -79,6 +79,10 @@ fn with_doubts(ask: Ask, deed: &Deed, s: &Snapshot) -> Ask {
             head,
             draft: false,
         } => (pr, head, false),
+        // Whoever is asked should not find what the user could have known.
+        Deed::AskReviewers { pr, head, .. } | Deed::AskCopilot { pr, head, .. } => {
+            (pr, head, false)
+        }
         _ => return ask,
     };
     let doubts = doubts(id, head, is_merge, s);
@@ -196,8 +200,12 @@ fn ask_about(deed: &Deed, start_names: Option<&StartNames>, s: &Snapshot) -> Opt
             format!("Delete the branch {branch} of {} at {at}?", pr_name(pr, s))
         }
         Deed::Merge {
-            pr, head, method, ..
-        } => merge(pr, head, *method, s),
+            pr,
+            head,
+            base,
+            method,
+            ..
+        } => merge(pr, head, base, *method, s),
         Deed::Rerun {
             repo,
             run,
@@ -286,25 +294,19 @@ fn review(pr: &PrId, head: &Sha, verdict: ReviewKind, notes: usize, s: &Snapshot
     }
 }
 
-fn merge(id: &PrId, head: &Sha, method: Option<MergeMethod>, s: &Snapshot) -> String {
-    let (name, at) = (pr_name(id, s), short(head));
-    let base = find(id, s).map(|pr| in_quotes(&pr.base));
-    let to = |word| {
-        base.as_ref()
-            .map_or(String::new(), |base| format!(" {word} {base}"))
-    };
+fn merge(id: &PrId, head: &Sha, base: &str, method: Option<MergeMethod>, s: &Snapshot) -> String {
+    let (name, at, base) = (pr_name(id, s), short(head), in_quotes(base));
     let how = match method {
         Some(MergeMethod::Merge) => "with a merge commit",
         Some(MergeMethod::Squash) => "as one commit",
         Some(MergeMethod::Rebase) => "commit by commit",
         None => {
-            let of = to("of");
             return format!(
-                "Put {name} at {at} into the merge queue{of}? GitHub merges it when its turn comes."
+                "Put {name} at {at} into the merge queue of {base}? GitHub merges it when its turn comes."
             );
         }
     };
-    format!("Merge {name} at {at}{} {how}?", to("into"))
+    format!("Merge {name} at {at} into {base} {how}?")
 }
 
 fn find<'a>(id: &PrId, s: &'a Snapshot) -> Option<&'a Pr> {
