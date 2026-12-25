@@ -89,10 +89,19 @@ impl Truth {
 #[async_trait]
 impl Script for World {
     fn program(&self, _: &Work, _: Step) -> String {
+        assert!(!self.truth().plan.has_no_program, "a mistake");
         "claude".into()
     }
 
     async fn job(&self, _: &SavedWork, record: &StepRecord) -> Result<StepJob, Failure> {
+        let left = self.truth().plan.failed_jobs;
+        if record.step == Step::Build && left > 0 {
+            self.truth().plan.failed_jobs = left - 1;
+            return Err(Failure {
+                why: "the story could not be read".into(),
+                again: true,
+            });
+        }
         Ok(StepJob {
             choice: ai::Choice {
                 program: ai::Program::Claude,
@@ -118,7 +127,9 @@ impl Script for World {
         })
     }
 
-    async fn read(&self, _: &SavedWork, record: &StepRecord, _: &AgentEnd) -> Reading {
+    async fn read(&self, saved: &SavedWork, record: &StepRecord, _: &AgentEnd) -> Reading {
+        let misreads = self.truth().plan.misreads;
+        assert_ne!(misreads, Some(saved.work.id), "a mistake");
         match record.step {
             Step::Plan => Reading::Plan("First the form".into()),
             Step::Review => Reading::Reviewed(vec![Note {
@@ -170,7 +181,8 @@ impl Script for World {
 
     async fn facts(&self, _: &dyn GitHub, saved: &SavedWork) -> Facts {
         self.point().await;
-        sleep(SHORT).await;
+        let time = self.truth().plan.facts_take.unwrap_or(SHORT);
+        sleep(time).await;
         self.truth().facts(&saved.work)
     }
 }

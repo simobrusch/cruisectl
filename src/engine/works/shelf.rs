@@ -1,5 +1,6 @@
 //! All works as they are saved, for those who look at them.
 
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::{Mutex as TurnMutex, OwnedMutexGuard, Semaphore, mpsc::UnboundedSender, watch};
@@ -7,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::drive::Mail;
 use super::outside::{Outside, Settings};
-use crate::domain::work::{LoopRules, Work, WorkId, WorkPlace};
+use crate::domain::work::{LoopRules, Phase, Work, WorkId, WorkPlace};
 use crate::store::SavedWork;
 
 /// So many works may look up at once what became of their steps after a start.
@@ -45,8 +46,10 @@ pub(super) struct Hub {
     pub changed: watch::Sender<u64>,
     settings: Mutex<Settings>,
     shelf: Mutex<Shelf>,
-    /// Whoever adds a work or changes the queue has to be alone.
+    /// Whoever loads or adds works or changes the queue has to be alone.
     pub entrance: TurnMutex<()>,
+    /// Before that, nobody knows which works there are.
+    pub is_loaded: AtomicBool,
     folders: Mutex<Vec<(Branch, Arc<TurnMutex<()>>)>>,
 }
 
@@ -82,6 +85,7 @@ impl Hub {
             settings: Mutex::new(settings),
             shelf: Mutex::default(),
             entrance: TurnMutex::default(),
+            is_loaded: AtomicBool::new(false),
             folders: Mutex::default(),
         }
     }
@@ -106,9 +110,10 @@ impl Hub {
 
     pub fn put(&self, saved: SavedWork, mail: UnboundedSender<Mail>) {
         let state = WorkState {
+            // Its driver looks first what became of it.
+            is_busy: saved.work.step.is_some(),
             saved,
             trouble: None,
-            is_busy: false,
         };
         lock(&self.shelf).entries.push(Entry { state, mail });
         self.has_changed();
@@ -123,8 +128,30 @@ impl Hub {
             .collect()
     }
 
+    /// The works that wait to begin, in the order in which they will. Those without
+    /// a place come last.
     pub fn queue(&self) -> Vec<WorkId> {
-        lock(&self.shelf).queue.clone()
+        let shelf = lock(&self.shelf);
+        let works = shelf.entries.iter().map(|entry| &entry.state.saved.work);
+        let waiting = works.filter(|work| work.phase == Phase::Queued);
+        let mut waiting: Vec<WorkId> = waiting.map(|work| work.id).collect();
+        let place = |id: &WorkId| shelf.queue.iter().position(|other| other == id);
+        waiting.sort_by_key(|id| place(id).unwrap_or(usize::MAX));
+        waiting
+    }
+
+    /// The works that count for the number of agents and pull requests.
+    pub fn works_in_use(&self) -> Vec<Work> {
+        let shelf = lock(&self.shelf);
+        // After a mistake of ours nobody drives a work any more, and its agent has
+        // ended. But colleagues still see its pull request.
+        let is_in_use = |entry: &&Entry| {
+            !entry.mail.is_closed() || entry.state.saved.work.phase == Phase::WithTeam
+        };
+        let entries = shelf.entries.iter().filter(is_in_use);
+        entries
+            .map(|entry| entry.state.saved.work.clone())
+            .collect()
     }
 
     pub fn set_queue(&self, queue: Vec<WorkId>) {

@@ -167,20 +167,35 @@ async fn let_agent(task: &Task) -> Outcome {
     let step = task.record.id;
     let place = task.place();
     let Some(conversation) = task.record.before.conversation else {
-        return unspent(step, failed(unknown("conversation")));
+        let end = failed(unknown("conversation"));
+        let spent = Spent::default();
+        return Event::Ended { step, end, spent }.into();
+    };
+    // The agent didn't run, so its price is known as before.
+    let unspent = |end| Outcome {
+        price: Some((conversation.id, task.price)),
+        ..Event::Ended {
+            step,
+            end,
+            spent: Spent {
+                micro_dollars: Some(0),
+                ..Spent::default()
+            },
+        }
+        .into()
     };
     let _folder = tokio::select! {
         biased;
-        () = task.stop.cancelled() => return unspent(step, StepEnd::Stopped),
+        () = task.stop.cancelled() => return unspent(StepEnd::Stopped),
         folder = task.hub.folder(&place) => folder,
     };
     let (end, spent) = match task.run_agent(&place, conversation).await {
         Ok(run) => run,
         Err(failure) if task.stop.is_cancelled() => {
             drop(failure);
-            return unspent(step, StepEnd::Stopped);
+            return unspent(StepEnd::Stopped);
         }
-        Err(failure) => return unspent(step, failed(failure)),
+        Err(failure) => return unspent(failed(failure)),
     };
     let (told, notes) = task.result(&place, &end).await;
     let event = Event::Ended {
@@ -196,13 +211,9 @@ async fn let_agent(task: &Task) -> Outcome {
     }
 }
 
-/// The agent didn't run.
-fn unspent(step: Uuid, end: StepEnd) -> Outcome {
-    let spent = Spent::default();
-    Event::Ended { step, end, spent }.into()
-}
-
 impl Task {
+    /// An error means that no agent did anything. One without its conversation has
+    /// cost nothing.
     async fn run_agent(
         &self,
         place: &WorkPlace,

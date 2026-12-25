@@ -63,3 +63,23 @@ async fn the_step_after_the_last_one_waits_for_the_next_start() {
     stage.restart().await;
     stage.until_phase(ids[0], Phase::Clean).await;
 }
+
+/// Many steps fail just because they are stopped.
+#[tokio::test(start_paused = true)]
+async fn what_fails_while_it_is_stopped_has_not_failed() {
+    let plan = Plan {
+        refused_pushes: 1,
+        ..Plan::default()
+    };
+    let (stage, ids) = Stage::with(plan, settings(), 1).await;
+    let is_pushing = |state: &WorkState| {
+        let open = state.saved.work.step.as_ref();
+        open.is_some_and(|open| open.step == Step::Push && open.attempt == 1) && state.is_busy
+    };
+    stage.until(ids[0], "pushing", is_pushing).await;
+
+    stage.works.close().await;
+
+    let push = stage.saved(ids[0]).work.step.expect("it is open");
+    assert_eq!((push.step, push.is_stopped), (Step::Push, true));
+}

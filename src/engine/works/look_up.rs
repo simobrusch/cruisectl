@@ -1,9 +1,10 @@
 //! Finds out what a step did whose end nobody has heard of. It changes nothing,
 //! and whatever it can't tell is unclear.
 
-use super::deeds::{ask, result_of};
+use super::deeds::{ask, no_look, result_of};
 use super::outside::Failure;
 use super::shelf::Hub;
+use crate::clean::clean;
 use crate::domain::work::{Found, Merged, Step, StepRecord, WorkPlace, Yield};
 use crate::domain::{Person, Pr, PrId, PrState, Sha, Verdict};
 use crate::ports::{self, GitHubAsk, Sent};
@@ -31,7 +32,8 @@ impl Look<'_> {
         let _folder = self.hub.folder(&place).await;
         match self.hub.outside.folders.is_quiet(&place).await {
             Ok(true) => {}
-            _ => return Found::Unclear,
+            Ok(false) => return Found::Unclear,
+            Err(failure) => return later(&failure),
         }
         let found = match self.record.step {
             Step::Folder => self.for_the_folder(&place).await,
@@ -42,7 +44,7 @@ impl Look<'_> {
             // again. What an agent has changed is still there.
             _ => Ok(Found::NotDone),
         };
-        found.unwrap_or(Found::Unclear)
+        found.unwrap_or_else(|failure| later(&failure))
     }
 
     async fn for_the_folder(&self, place: &WorkPlace) -> Result<Found, Failure> {
@@ -84,8 +86,22 @@ impl Look<'_> {
             (Some(remote), _) if Some(&remote) != self.saved.work.pushed.as_ref() => {
                 Found::ForeignCommit
             }
+            // GitHub deletes the branch of a merged pull request.
+            (None, _) if self.saved.work.pushed.is_some() => self.without_branch().await,
             _ => Found::NotDone,
         })
+    }
+
+    /// We have pushed the branch, and somebody has deleted it.
+    async fn without_branch(&self) -> Found {
+        let Some(id) = &self.saved.work.pr else {
+            return Found::Unclear;
+        };
+        match self.pr(id).await {
+            Ok(pr) if pr.state != PrState::Open => Found::ClosedPr(id.clone()),
+            Ok(_) => Found::Unclear,
+            Err(found) => found,
+        }
     }
 
     /// A merge that is only half done counts as not done.
@@ -108,8 +124,9 @@ impl Look<'_> {
     /// Lets GitHub look for the deed of this step. With `since`, it was sent at
     /// that time.
     async fn at_the_deed(&self, since: Option<jiff::Timestamp>) -> Found {
-        let Ok(asked) = ask(self.hub, self.saved, self.record).await else {
-            return Found::Unclear;
+        let asked = match ask(self.hub, self.saved, self.record).await {
+            Ok(asked) => asked,
+            Err(failure) => return failed(&failure),
         };
         let sent = Sent { since, id: None };
         let hands = &self.hub.outside.hands;
@@ -119,7 +136,8 @@ impl Look<'_> {
                 result_of(self.record.step, repo, made).map_or(Found::Unclear, Found::Done)
             }
             Ok(ports::Found::NotMade(_)) => Found::NotDone,
-            Ok(ports::Found::Unclear) | Err(_) => Found::Unclear,
+            Ok(ports::Found::Unclear) => Found::Unclear,
+            Err(error) => no_look(&error),
         }
     }
 
@@ -128,23 +146,26 @@ impl Look<'_> {
         let Found::Done(Yield::Opened(id)) = &found else {
             return found;
         };
-        match self.pr(id).await.map(|pr| pr.state) {
-            Some(PrState::Open) => found,
-            Some(PrState::Closed(_) | PrState::Merged(_)) => Found::ClosedPr(id.clone()),
-            None => Found::Unclear,
+        match self.pr(id).await {
+            Ok(pr) if pr.state == PrState::Open => found,
+            Ok(_) => Found::ClosedPr(id.clone()),
+            Err(found) => found,
         }
     }
 
-    /// Reads this pull request by itself, whatever state it is in.
-    async fn pr(&self, id: &PrId) -> Option<Pr> {
+    /// Reads this pull request by itself, whatever state it is in. Without it, the
+    /// error says what that means for the step.
+    async fn pr(&self, id: &PrId) -> Result<Pr, Found> {
         let ask = GitHubAsk {
             changed: vec![id.clone()],
             whole: true,
             ..GitHubAsk::default()
         };
-        let fetched = self.hub.outside.github.fetch(&ask).await.ok()?;
-        let prs = fetched.data?.prs;
-        prs.into_iter().find(|pr| pr.id == *id)
+        let fetched = self.hub.outside.github.fetch(&ask).await;
+        let fetched = fetched.map_err(|error| no_look(&error))?;
+        let prs = fetched.data.map(|data| data.prs).unwrap_or_default();
+        let pr = prs.into_iter().find(|pr| pr.id == *id);
+        pr.ok_or(Found::Unclear)
     }
 
     /// Copilot can also have been asked by somebody else or by a rule of the
@@ -154,8 +175,9 @@ impl Look<'_> {
         let (Some(id), Some(head)) = (&work.pr, &self.record.before.head) else {
             return Found::Unclear;
         };
-        let Some(pr) = self.pr(id).await else {
-            return Found::Unclear;
+        let pr = match self.pr(id).await {
+            Ok(pr) => pr,
+            Err(found) => return found,
         };
         let is_for_head = |commit: &Option<Sha>| commit.as_ref() == Some(head);
         let mut theirs = pr
@@ -171,6 +193,23 @@ impl Look<'_> {
             Some(sent) => self.at_the_deed(sent.since).await,
             None => Found::NotDone,
         }
+    }
+}
+
+/// The reason can have words of Git or a repo in it, and the user sees it.
+fn failed(failure: &Failure) -> Found {
+    Found::Failed {
+        why: clean(&failure.why),
+        again: failure.again,
+    }
+}
+
+/// Whatever is wrong with the folder, it can be over in a while, such as a disk
+/// that isn't there.
+fn later(failure: &Failure) -> Found {
+    Found::Failed {
+        why: clean(&failure.why),
+        again: true,
     }
 }
 

@@ -71,6 +71,22 @@ pub struct Plan {
     pub hides_reviewers: bool,
     /// Our own code panics before a commit of this work.
     pub mistake: Option<WorkId>,
+    /// Our own code panics when it reads what an agent of this work said.
+    pub misreads: Option<WorkId>,
+    /// Our own code panics when it is asked for the program of an agent.
+    pub has_no_program: bool,
+    /// Somebody else is logged in to GitHub now.
+    pub has_other_login: bool,
+    /// GitHub names a pull request, but doesn't show it.
+    pub hides_prs: bool,
+    /// So many pushes are refused by a hook of the repo.
+    pub refused_pushes: usize,
+    /// So many builds fail before their agent runs.
+    pub failed_jobs: usize,
+    /// Git can't read the commits.
+    pub has_no_commits: bool,
+    /// How long it takes to read the facts, if not a moment.
+    pub facts_take: Option<Duration>,
 }
 
 #[derive(Default)]

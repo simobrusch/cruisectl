@@ -32,6 +32,9 @@ impl Fused {
 #[async_trait]
 impl Book for Fused {
     async fn works(&self) -> Result<Loaded<SavedWork>, StoreError> {
+        if self.is_slow.load(Ordering::Relaxed) {
+            sleep(SHORT).await;
+        }
         self.book.works().await
     }
 
@@ -143,8 +146,20 @@ impl Stage {
 
     /// Kills the engine and starts the next one.
     pub async fn restart(&mut self) {
-        self.works = works(&self.world, &self.book, &self.settings);
+        self.kill();
         self.start().await;
+    }
+
+    /// Kills the engine. The next one is there, but it hasn't loaded anything.
+    pub fn kill(&mut self) {
+        self.works = works(&self.world, &self.book, &self.settings);
+    }
+
+    /// Changes the database behind the back of the engine.
+    pub fn damage(&self, sql: &str) {
+        let path = self.store.lock().expect("the store").path().to_path_buf();
+        let other = rusqlite::Connection::open(path).expect("open");
+        other.execute_batch(sql).expect("damage");
     }
 
     pub fn state(&self, id: WorkId) -> WorkState {

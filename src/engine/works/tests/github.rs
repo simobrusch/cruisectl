@@ -10,6 +10,9 @@ impl GitHub for World {
         let truth = self.truth();
         let prs = truth.prs.iter().filter(|pr| ask.changed.contains(&pr.id));
         let mut prs: Vec<Pr> = prs.map(as_pr).collect();
+        if truth.plan.hides_prs {
+            prs.clear();
+        }
         if truth.plan.hides_reviewers {
             for pr in &mut prs {
                 pr.reviewers.clear();
@@ -63,6 +66,16 @@ impl World {
         Ok(())
     }
 
+    /// Every deed is for one person.
+    fn allows(&self, me: &str) -> Result<(), PortError> {
+        assert_eq!(me, ME);
+        if self.truth().plan.has_other_login {
+            let why = "You are logged in to GitHub as somebody else now.";
+            return Err(PortError::NotSent(why.into()));
+        }
+        Ok(())
+    }
+
     /// Whether the answer to a deed that was just made gets lost.
     fn loses_answer(&self) -> bool {
         std::mem::take(&mut self.truth().plan.loses_answer)
@@ -72,8 +85,8 @@ impl World {
 #[async_trait]
 impl LoopHands for World {
     async fn make(&self, me: &str, deed: &LoopDeed) -> Result<Made, PortError> {
-        assert_eq!(me, ME);
         self.connected().await?;
+        self.allows(me)?;
         let made = self.truth().make(deed);
         self.point().await;
         if self.loses_answer() {
@@ -83,8 +96,8 @@ impl LoopHands for World {
     }
 
     async fn find_out(&self, me: &str, deed: &LoopDeed, sent: &Sent) -> Result<Sought, PortError> {
-        assert_eq!(me, ME);
         self.connected().await?;
+        self.allows(me)?;
         Ok(self.truth().find(deed, sent))
     }
 

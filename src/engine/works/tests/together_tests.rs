@@ -52,6 +52,28 @@ async fn the_queue_is_the_same_after_a_restart() {
     assert_eq!(stage.works.queue(), [ids[0], ids[2], ids[1]]);
 }
 
+/// The user counts only the works that they see waiting.
+#[tokio::test(start_paused = true)]
+async fn only_works_that_wait_have_a_place_in_the_queue() {
+    let mut settings = settings();
+    settings.limits.agents = 0;
+    let (stage, ids) = Stage::with(Plan::default(), settings.clone(), 4).await;
+    settings.limits.agents = 1;
+    stage.works.set_settings(settings);
+    stage.until_step(ids[0], Step::Plan).await;
+    assert_eq!(stage.works.queue(), ids[1..]);
+
+    stage.works.move_to(ids[3], 1).await.expect("move");
+
+    assert_eq!(stage.works.queue(), [ids[1], ids[3], ids[2]]);
+    let begun = stage.works.move_to(ids[0], 0).await;
+    let expected = "This work doesn't wait to begin any more, so it has no place in the queue.";
+    assert_eq!(begun, Err(expected.into()));
+    let gone = stage.works.move_to(WorkId(Uuid::nil()), 0).await;
+    assert_eq!(gone, Err("This work isn't there any more.".into()));
+    assert_eq!(stage.works.queue(), [ids[1], ids[3], ids[2]]);
+}
+
 /// The made-up world panics if two are in one folder.
 #[tokio::test(start_paused = true)]
 async fn two_works_never_share_a_folder() {
@@ -147,4 +169,33 @@ async fn of_two_at_the_same_moment_only_one_gets_the_folder() {
 
     assert_ne!(first.is_ok(), second.is_ok());
     assert_eq!(stage.works.states().len(), 1);
+}
+
+/// Its agent ended with it.
+#[tokio::test(start_paused = true)]
+async fn a_mistake_during_an_agent_frees_its_place() {
+    let mut settings = settings();
+    settings.limits.agents = 1;
+    let (stage, ids) = Stage::with(Plan::default(), settings, 2).await;
+    stage.world.truth().plan.misreads = Some(ids[0]);
+
+    stage.until_phase(ids[1], Phase::Clean).await;
+
+    assert!(stage.state(ids[0]).trouble.is_some());
+}
+
+/// Whoever gives out the agents does it for all works.
+#[tokio::test(start_paused = true)]
+async fn a_mistake_while_agents_are_given_out_stops_no_work() {
+    let mut settings = settings();
+    settings.limits.agents = 1;
+    let (stage, ids) = Stage::with(Plan::default(), settings, 2).await;
+    stage.until_step(ids[0], Step::Plan).await;
+    stage.world.truth().plan.has_no_program = true;
+    sleep(Duration::from_secs(10 * 60)).await;
+    stage.world.truth().plan.has_no_program = false;
+
+    for id in &ids {
+        stage.until_phase(*id, Phase::Clean).await;
+    }
 }

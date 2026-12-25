@@ -30,7 +30,13 @@ use crate::store::{Beside, Note, NoteKind, RunNotes, SavedWork, SentDeed, StoreE
 /// gets lost can be harder to find.
 const TIME_LIMIT: Duration = Duration::from_secs(10);
 
-/// Something for a work. The sender hears whether it was saved.
+const NOTHING_CHANGED: &str = "That isn't possible at this point, so nothing was changed. \
+     Look at the work again.";
+/// After a mistake of ours.
+pub(super) const MISTAKE: &str = "Something went wrong with this work. Restart cruisectl to go on.";
+
+/// Something for a work. The sender hears whether it was saved, and gets an error
+/// too if it changed nothing.
 pub(super) struct Mail {
     pub event: Event,
     pub done: Option<oneshot::Sender<Result<(), String>>>,
@@ -174,17 +180,20 @@ impl Driver {
     /// since they may only be true after it.
     async fn work_off(&mut self) {
         while let Some(news) = self.news.pop_front() {
-            let taken = self.take(&news).await;
-            if let Err(error) = taken {
-                tracing::warn!("a work could not be saved, so it waits");
-                let trouble = trouble(&error);
-                self.news.push_front(news);
-                self.give_up(&trouble);
-                self.hub.set_trouble(self.id(), Some(trouble));
-                return;
-            }
+            let is_new = match self.take(&news).await {
+                Ok(is_new) => is_new,
+                Err(error) => {
+                    tracing::warn!("a work could not be saved, so it waits");
+                    let trouble = trouble(&error);
+                    self.news.push_front(news);
+                    self.give_up(&trouble);
+                    self.hub.set_trouble(self.id(), Some(trouble));
+                    return;
+                }
+            };
             if let News::Mail(mail) = news {
-                answer(mail, Ok(()));
+                let nothing = || Err(NOTHING_CHANGED.into());
+                answer(mail, if is_new { Ok(()) } else { nothing() });
             }
         }
         self.hub.set_trouble(self.id(), None);
@@ -204,7 +213,8 @@ impl Driver {
     }
 
     /// Finds out what follows from the news, and saves it. Only then it counts.
-    async fn take(&mut self, news: &News) -> Result<(), StoreError> {
+    /// Returns whether anything follows.
+    async fn take(&mut self, news: &News) -> Result<bool, StoreError> {
         let now = self.hub.outside.clock.now();
         let before = &self.saved;
         let rules = self.hub.rules_of(&before.work.repo);
@@ -236,7 +246,9 @@ impl Driver {
         let saved = SavedWork { work, beside };
         let lines = lines(&before.work, event, &saved.work, now);
         let notes = outcome.map_or_else(Vec::new, |outcome| outcome.notes.clone());
-        if saved != *before || !lines.is_empty() || !notes.is_empty() {
+        let has_changed = saved != *before || !lines.is_empty() || !notes.is_empty();
+        let is_new = has_changed || order.is_some();
+        if has_changed {
             let page = Page {
                 saved: saved.clone(),
                 lines,
@@ -251,7 +263,7 @@ impl Driver {
         }
         self.accept(order);
         self.hub.publish(&self.saved, self.is_busy());
-        Ok(())
+        Ok(is_new)
     }
 
     /// Works that wait for people have to hear from GitHub too, and only a look
@@ -289,7 +301,9 @@ impl Driver {
     fn accept(&mut self, order: Option<Order>) {
         let doing = self.running.as_ref().map(|running| running.what);
         match (order, doing) {
-            (None, _) => {}
+            // Facts that are read anew every minute would never come if GitHub is
+            // slow.
+            (None, _) | (Some(Order::ReadFacts), Some(Doing::Facts)) => {}
             // Its end answers.
             (Some(Order::Stop), Some(Doing::Step(_) | Doing::Look(_))) => self.order = None,
             // Nothing runs that could be stopped, but it has to be known what the
@@ -378,9 +392,8 @@ struct Watch(Arc<Hub>, WorkId);
 impl Drop for Watch {
     fn drop(&mut self) {
         if std::thread::panicking() {
-            let trouble = "Something went wrong with this work. Restart cruisectl to go on.";
             self.0.set_busy(self.1, false);
-            self.0.set_trouble(self.1, Some(trouble.into()));
+            self.0.set_trouble(self.1, Some(MISTAKE.into()));
         }
     }
 }

@@ -119,18 +119,40 @@ async fn a_folder_is_not_free_before_the_last_step_is_clear() {
     stage.until(ids[0], "quiet", |state| !state.is_busy).await;
 }
 
-/// The work acts in the name of the user, so it has to be known who that is.
+/// The words of the user would be gone without anybody saying so.
 #[tokio::test(start_paused = true)]
-async fn without_a_login_nothing_is_sent_to_github() {
-    let stage = Stage::new(Plan::default(), settings());
-    stage.start().await;
-    let new = NewWork {
-        beside: Beside::default(),
-        ..new_work(1)
-    };
-    let id = stage.works.add(new).await.expect("add");
+async fn a_wish_that_changes_nothing_is_an_error() {
+    let (stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
+    stage.until_step(ids[0], Step::Build).await;
+    let before = stage.saved(ids[0]);
 
-    stage.until_held(id).await;
+    let wish = Wish::SendBack("Also for Visa".into());
+    let error = stage.works.wish(ids[0], wish).await;
 
-    assert_eq!(stage.world.truth().prs, []);
+    let expected = "That isn't possible at this point, so nothing was changed. \
+        Look at the work again.";
+    assert_eq!(error, Err(expected.into()));
+    assert_eq!(stage.saved(ids[0]), before);
+}
+
+/// The work itself is still there.
+#[tokio::test(start_paused = true)]
+async fn a_wish_that_nobody_hears_says_why() {
+    let (stage, ids) = Stage::with(Plan::default(), settings(), 2).await;
+    stage.world.truth().plan.mistake = Some(ids[0]);
+    let has_trouble = |state: &WorkState| state.trouble.is_some();
+    stage.until(ids[0], "in trouble", has_trouble).await;
+
+    let error = stage.works.wish(ids[0], Wish::Pause).await;
+    let expected = "Something went wrong with this work. Restart cruisectl to go on.";
+    assert_eq!(error, Err(expected.into()));
+
+    stage.works.close().await;
+    let error = stage.works.wish(ids[1], Wish::Pause).await;
+    let expected = "cruisectl is ending, so nothing was changed. Try again after the next start.";
+    assert_eq!(error, Err(expected.into()));
+
+    let nobody = WorkId(Uuid::nil());
+    let error = stage.works.wish(nobody, Wish::Pause).await;
+    assert_eq!(error, Err("This work isn't there any more.".into()));
 }

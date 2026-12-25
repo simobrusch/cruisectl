@@ -1,5 +1,6 @@
 //! Lets time pass for the works, and gives agents to those that wait for one.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -36,11 +37,12 @@ pub(super) async fn wake(hub: Arc<Hub>) {
 /// Starts all that may start now. One that couldn't be saved gets another try
 /// when anything is new.
 async fn give_agents(hub: &Hub) {
-    let states = hub.states().into_iter();
-    let works: Vec<Work> = states.map(|state| state.saved.work).collect();
+    let works = hub.works_in_use();
     let script = &hub.outside.script;
     let limits = hub.settings().limits;
-    let program = |work: &Work, step| script.program(work, step);
+    // A mistake in there would stop this for all works, and nobody would notice.
+    let program =
+        |work: &Work, step| catch_unwind(AssertUnwindSafe(|| script.program(work, step))).ok();
     for id in may_start(&works, &hub.queue(), &limits, program) {
         // The next look counts only the agents that are saved, so each has to be
         // there before it.

@@ -4078,6 +4078,7 @@
           "id": "00000000-0000-0000-0000-000000000015",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "Fix"
@@ -6735,6 +6736,7 @@
           "id": "00000000-0000-0000-0000-000000000001",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "Folder"
@@ -6812,6 +6814,7 @@
           "id": "00000000-0000-0000-0000-000000000002",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "Plan"
@@ -6892,6 +6895,7 @@
           "id": "00000000-0000-0000-0000-000000000003",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "Build"
@@ -6990,6 +6994,7 @@
           "id": "00000000-0000-0000-0000-000000000004",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "Test"
@@ -7073,6 +7078,7 @@
           "id": "00000000-0000-0000-0000-000000000005",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "Commit"
@@ -7147,6 +7153,7 @@
           "id": "00000000-0000-0000-0000-000000000006",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "Inspect"
@@ -7229,6 +7236,7 @@
           "id": "00000000-0000-0000-0000-000000000007",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "Push"
@@ -7303,6 +7311,7 @@
           "id": "00000000-0000-0000-0000-000000000008",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "Open"
@@ -7386,6 +7395,7 @@
           "id": "00000000-0000-0000-0000-000000000009",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "AskCopilot"
@@ -7458,6 +7468,7 @@
           "id": "00000000-0000-0000-0000-00000000000a",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "Review"
@@ -7536,6 +7547,7 @@
           "id": "00000000-0000-0000-0000-00000000000b",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "Describe"
@@ -7608,6 +7620,7 @@
           "id": "00000000-0000-0000-0000-00000000000c",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": {
@@ -7691,6 +7704,7 @@
           "id": "00000000-0000-0000-0000-00000000000d",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "MergeMain"
@@ -7765,6 +7779,7 @@
           "id": "00000000-0000-0000-0000-00000000000e",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "MergeMain"
@@ -7850,6 +7865,7 @@
           "id": "00000000-0000-0000-0000-00000000000f",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "MergeMain"
@@ -7931,6 +7947,7 @@
           "id": "00000000-0000-0000-0000-000000000010",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "ReadFolder"
@@ -8011,6 +8028,7 @@
           "id": "00000000-0000-0000-0000-000000000011",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "Build"
@@ -8086,6 +8104,7 @@
           "id": "00000000-0000-0000-0000-000000000012",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "Build"
@@ -8164,6 +8183,7 @@
           "id": "00000000-0000-0000-0000-000000000013",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "Build"
@@ -8238,6 +8258,7 @@
           "id": "00000000-0000-0000-0000-000000000014",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "Build"
@@ -8316,6 +8337,7 @@
           "id": "00000000-0000-0000-0000-000000000015",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "Build"
@@ -8388,6 +8410,7 @@
           "id": "00000000-0000-0000-0000-000000000016",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "Build"
@@ -8464,6 +8487,7 @@
           "id": "00000000-0000-0000-0000-000000000017",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "Build"
@@ -8534,6 +8558,7 @@
           "id": "00000000-0000-0000-0000-000000000018",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "Open"
@@ -8615,6 +8640,7 @@
           "id": "00000000-0000-0000-0000-000000000019",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "Push"
@@ -8683,6 +8709,7 @@
           "id": "00000000-0000-0000-0000-00000000001a",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "Push"
@@ -8757,6 +8784,7 @@
           "id": "00000000-0000-0000-0000-00000000001b",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "Open"
@@ -8830,6 +8858,7 @@
           "id": "00000000-0000-0000-0000-00000000001c",
           "is_counted": true,
           "is_gone": true,
+          "why": "no",
           "is_left": true,
           "is_stopped": true,
           "step": "Test"

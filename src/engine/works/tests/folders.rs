@@ -95,6 +95,9 @@ impl Folders for World {
     }
 
     async fn newest(&self, work: &WorkPlace) -> Result<Newest, Failure> {
+        if self.truth().plan.has_no_commits {
+            return Err(missing());
+        }
         let look = |truth: &mut Truth| {
             let Commit {
                 sha,
@@ -137,6 +140,15 @@ impl Folders for World {
     }
 
     async fn push(&self, work: &WorkPlace, commit: &Sha) -> Result<(), Failure> {
+        let left = self.truth().plan.refused_pushes;
+        if left > 0 {
+            self.in_folder(work, |truth| truth.plan.refused_pushes = left - 1)
+                .await;
+            return Err(Failure {
+                why: "a hook of the repo said no".into(),
+                again: true,
+            });
+        }
         let push = |truth: &mut Truth| {
             let commits = truth.folder(work).commits.clone();
             let is_known = |remote: &Commit| commits.contains(remote);

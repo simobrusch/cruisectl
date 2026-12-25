@@ -236,6 +236,9 @@ pub struct StepRecord {
     /// agent keeps its slot.
     #[serde(default)]
     pub is_gone: bool,
+    /// What was said when it failed, until a look shows whether it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 fn first() -> u8 {

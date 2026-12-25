@@ -56,7 +56,7 @@ fn result_of(id: Uuid, event: Option<&Event>) -> (StepResult, Option<Spent>) {
                 Found::NotDone => StepResult::NotDone,
                 Found::ForeignCommit => StepResult::ForeignCommit,
                 Found::ClosedPr(pr) => StepResult::ClosedPr(pr.clone()),
-                Found::Unclear => StepResult::Unknown,
+                Found::Unclear | Found::Failed { .. } => StepResult::Unknown,
             };
             (result, *spent)
         }

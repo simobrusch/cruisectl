@@ -16,10 +16,12 @@ use crate::domain::work::{
 };
 use crate::domain::{JiraAccount, PrId, ReadyRecord, Sha, StoryKey};
 
+mod beside;
 mod notes;
 #[cfg(test)]
 pub(crate) mod tests;
 
+use beside::Lost;
 pub use notes::{Note, NoteKind};
 
 const STEPS: [&str; 2] = ["entry about a step", "entries about steps"];
@@ -27,7 +29,6 @@ const READY: [&str; 2] = [
     "answer whether a story is ready",
     "answers whether stories are ready",
 ];
-const QUEUE: [&str; 2] = ["place in the queue", "places in the queue"];
 
 /// A work with what the engine has to know besides.
 #[derive(Clone, PartialEq, Eq)]
@@ -219,32 +220,22 @@ impl Store {
         let sql = "SELECT id, story, repo, branch, work, beside FROM works ORDER BY rowid";
         let mut query = self.conn.prepare(sql)?;
         let mut rows = query.query([])?;
-        let (mut items, mut skipped, mut without_beside) = (Vec::new(), 0, 0);
+        let (mut items, mut skipped) = (Vec::new(), 0);
+        let mut lost = Lost::default();
         while let Some(row) = rows.next()? {
             let Some(place) = place(row)? else {
                 skipped += 1;
                 continue;
             };
             let work = Work::read(&place, &text(row, 4)?);
-            let beside = serde_json::from_str(&text(row, 5)?);
-            without_beside += usize::from(beside.is_err());
-            let beside = beside.unwrap_or_default();
+            let beside = Beside::read(&text(row, 5)?, &mut lost);
             items.push(SavedWork { work, beside });
         }
-        let problems = [
-            (skipped > 0).then(|| {
-                let was = if skipped == 1 { "it was" } else { "they were" };
-                format!("Could not read {}, so {was} skipped.", works(skipped))
-            }),
-            (without_beside > 0).then(|| {
-                format!(
-                    "Could not read whose story it is and what its agent cost for {}. \
-                     Its price is unknown from now on.",
-                    works(without_beside)
-                )
-            }),
-        ];
-        let problems = problems.into_iter().flatten().collect();
+        let skipped = (skipped > 0).then(|| {
+            let was = if skipped == 1 { "it was" } else { "they were" };
+            format!("Could not read {}, so {was} skipped.", works(skipped))
+        });
+        let problems = skipped.into_iter().chain(lost.problems()).collect();
         Ok(Loaded { items, problems })
     }
 
@@ -283,9 +274,25 @@ impl Store {
     }
 
     pub fn queue(&self) -> Result<Loaded<WorkId>, StoreError> {
-        let sql = "SELECT json_quote(work) FROM queue ORDER BY place";
+        let sql = "SELECT work FROM queue ORDER BY place";
         let mut query = self.conn.prepare(sql)?;
-        Loaded::from_rows(query.query([])?, QUEUE)
+        let mut rows = query.query([])?;
+        let (mut items, mut skipped) = (Vec::new(), 0);
+        while let Some(row) = rows.next()? {
+            match Uuid::parse_str(&text(row, 0)?) {
+                Ok(id) => items.push(WorkId(id)),
+                Err(_) => skipped += 1,
+            }
+        }
+        let problem = match skipped {
+            0 => None,
+            1 => Some("Could not read 1 place in the queue, so it was skipped.".into()),
+            _ => Some(format!(
+                "Could not read {skipped} places in the queue, so they were skipped."
+            )),
+        };
+        let problems = problem.into_iter().collect();
+        Ok(Loaded { items, problems })
     }
 }
 

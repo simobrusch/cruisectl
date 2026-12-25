@@ -75,6 +75,7 @@ fn record(number: u128, step: Step) -> StepRecord {
         is_stopped: true,
         is_counted: true,
         is_gone: true,
+        why: Some("no".into()),
     }
 }
 
@@ -449,9 +450,87 @@ fn damage_beside_a_work_is_told_and_the_work_stays() {
 
     assert_eq!(loaded.items[0].work, saved.work);
     assert_eq!(loaded.items[0].beside, Beside::default());
-    let expected = "Could not read whose story it is and what its agent cost for 1 work. \
-        Its price is unknown from now on.";
-    assert_eq!(loaded.problems, [expected]);
+    assert_eq!(loaded.problems, [NO_LOGIN, NO_NOTES]);
+}
+
+const NO_LOGIN: &str = "Could not read for which GitHub login 1 work may act. Nothing \
+    is sent to GitHub there any more, so finish by hand, or drop and start again.";
+const NO_NOTES: &str = "Could not read some notes about 1 work, such as what its agent has \
+    cost. What is lost counts as unknown from now on.";
+
+/// Without its login, for example, a work can't end at all.
+#[test]
+fn a_damaged_part_beside_a_work_takes_no_other_with_it() {
+    let saved = saved_works().remove(0);
+    let default = Beside::default();
+    let cases: [(&str, &str, Beside); 6] = [
+        (
+            "me",
+            NO_LOGIN,
+            Beside {
+                me: default.me,
+                ..saved.beside.clone()
+            },
+        ),
+        (
+            "account",
+            NO_NOTES,
+            Beside {
+                account: default.account,
+                ..saved.beside.clone()
+            },
+        ),
+        (
+            "agent",
+            NO_NOTES,
+            Beside {
+                agent: default.agent,
+                ..saved.beside.clone()
+            },
+        ),
+        (
+            "prices",
+            NO_NOTES,
+            Beside {
+                prices: default.prices,
+                ..saved.beside.clone()
+            },
+        ),
+        (
+            "sent",
+            NO_NOTES,
+            Beside {
+                sent: default.sent,
+                ..saved.beside.clone()
+            },
+        ),
+        (
+            "last_run",
+            NO_NOTES,
+            Beside {
+                last_run: default.last_run,
+                ..saved.beside.clone()
+            },
+        ),
+    ];
+    for (part, problem, expected) in cases {
+        let (_dir, mut store) = temp_store();
+        store.save_work(&saved, &[]).expect("save");
+        let sql = "UPDATE works SET beside = json_set(beside, '$.' || ?1, 7)";
+        store.conn.execute(sql, [part]).expect("damage");
+
+        let loaded = store.works().expect("load");
+
+        assert_ne!(expected, saved.beside, "{part} has something in it");
+        assert_eq!(loaded.items[0].beside, expected, "{part}");
+        assert_eq!(loaded.problems, [problem], "{part}");
+
+        let sql = "UPDATE works SET beside = json_remove(beside, '$.' || ?1)";
+        store.conn.execute(sql, [part]).expect("remove");
+        let loaded = store.works().expect("load");
+        assert_eq!(loaded.items[0].beside, expected, "{part} is only missing");
+        assert_eq!(loaded.problems, Vec::<String>::new(), "{part}");
+    }
 }
 
 #[test]
@@ -670,6 +749,25 @@ fn the_queue_keeps_the_order_of_the_user() {
     store.save_queue(&ids[1..]).expect("save again");
 
     assert_eq!(store.queue().expect("load").items, ids[1..]);
+}
+
+#[test]
+fn damaged_places_in_the_queue_are_counted() {
+    let (_dir, mut store) = temp_store();
+    store.save_queue(&[work_id(1)]).expect("save");
+    let blob = "INSERT INTO queue (work) VALUES (x'ff')";
+    store.conn.execute(blob, []).expect("damage");
+    let loaded = store.queue().expect("load");
+    assert_eq!(loaded.items, [work_id(1)]);
+    let one = "Could not read 1 place in the queue, so it was skipped.";
+    assert_eq!(loaded.problems, [one]);
+
+    let text = "INSERT INTO queue (work) VALUES ('no id')";
+    store.conn.execute(text, []).expect("damage");
+    let loaded = store.queue().expect("load");
+    assert_eq!(loaded.items, [work_id(1)]);
+    let two = "Could not read 2 places in the queue, so they were skipped.";
+    assert_eq!(loaded.problems, [two]);
 }
 
 /// They have branches and pull requests, which stay after a logout too.

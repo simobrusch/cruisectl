@@ -73,6 +73,22 @@ async fn the_price_of_a_conversation_is_unknown_while_it_runs() {
     assert!(saved.work.spent.is_price_complete);
 }
 
+/// The limit in dollars would see too little otherwise.
+#[tokio::test(start_paused = true)]
+async fn a_step_whose_agent_never_ran_leaves_the_price_as_it_is() {
+    let plan = Plan {
+        failed_jobs: 1,
+        ..Plan::default()
+    };
+    let (stage, ids) = Stage::with(plan, settings(), 1).await;
+    stage.until_phase(ids[0], Phase::Clean).await;
+
+    let paid: u64 = stage.world.truth().prices.values().sum();
+    let spent = stage.work(ids[0]).spent;
+    assert_eq!(spent.micro_dollars, Some(paid));
+    assert!(spent.is_price_complete);
+}
+
 #[tokio::test(start_paused = true)]
 async fn what_an_agent_said_and_found_is_kept() {
     let (stage, ids) = Stage::with(Plan::default(), settings(), 1).await;

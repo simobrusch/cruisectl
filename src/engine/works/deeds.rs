@@ -3,8 +3,9 @@
 
 use super::outside::Failure;
 use super::shelf::Hub;
+use crate::clean::clean;
 use crate::domain::Made;
-use crate::domain::work::{Step, StepRecord, Work, Yield};
+use crate::domain::work::{Found, Step, StepRecord, Work, Yield};
 use crate::ports::{LoopDeed, PortError};
 use crate::store::SavedWork;
 
@@ -68,8 +69,7 @@ fn belongs_to(deed: &LoopDeed, work: &Work, record: &StepRecord) -> bool {
 /// What the answer to the deed means for the step.
 pub(super) fn made(record: &StepRecord, repo: &str, answer: Result<Made, PortError>) -> Answered {
     let failed = |error: PortError, again| {
-        let why = error.to_string();
-        let why = why.trim_end_matches('.').into();
+        let why = reason(&error);
         Answered::Failed(Failure { why, again })
     };
     match answer {
@@ -81,6 +81,8 @@ pub(super) fn made(record: &StepRecord, repo: &str, answer: Result<Made, PortErr
             | PortError::NoAnswer(_)
             | PortError::Other(_),
         ) => Answered::Unclear,
+        // Another login is one of many reasons not to send it. The next look finds
+        // that out, and asks.
         Err(error @ (PortError::Changed { .. } | PortError::NotSent(_))) => failed(error, true),
         Err(
             error @ (PortError::NotConnected { .. }
@@ -90,6 +92,32 @@ pub(super) fn made(record: &StepRecord, repo: &str, answer: Result<Made, PortErr
             | PortError::NeedsFields(_)),
         ) => failed(error, false),
     }
+}
+
+/// What a look means that GitHub didn't let us make. The same error is no reason
+/// to look again and again, unless it can be over by itself.
+pub(super) fn no_look(error: &PortError) -> Found {
+    let why = match error {
+        PortError::Offline
+        | PortError::Busy { .. }
+        | PortError::NotYet(_)
+        | PortError::NoAnswer(_)
+        | PortError::Changed { .. }
+        | PortError::Other(_) => return Found::Unclear,
+        PortError::NotConnected { .. }
+        | PortError::NotSent(_)
+        | PortError::Refused(_)
+        | PortError::Login { .. }
+        | PortError::Choose(_)
+        | PortError::NeedsFields(_) => reason(error),
+    };
+    let again = false;
+    Found::Failed { why, again }
+}
+
+/// As a part of a longer text, and safe to show.
+fn reason(error: &PortError) -> String {
+    clean(error.to_string().trim_end_matches('.'))
 }
 
 /// `None` if the answer doesn't show that the step is done.
@@ -131,6 +159,7 @@ mod tests {
             is_stopped: false,
             is_counted: false,
             is_gone: false,
+            why: None,
         }
     }
 
@@ -168,6 +197,32 @@ mod tests {
         };
         for error in [login, PortError::Refused(text())] {
             assert_eq!(fails(error.clone()), Some(false), "{error:?}");
+        }
+    }
+
+    #[test]
+    fn a_look_asks_at_once_if_only_the_user_can_help() {
+        let text = || "It says no.".to_string();
+        let login = PortError::Login {
+            problem: LoginProblem::Rejected,
+            text: text(),
+        };
+        for error in [
+            login,
+            PortError::Refused(text()),
+            PortError::NotSent(text()),
+        ] {
+            let why = "It says no".into();
+            let again = false;
+            let expected = Found::Failed { why, again };
+            assert_eq!(no_look(&error), expected, "{error:?}");
+        }
+        for error in [
+            PortError::Offline,
+            PortError::Busy { until: at(9) },
+            PortError::NoAnswer(text()),
+        ] {
+            assert_eq!(no_look(&error), Found::Unclear, "{error:?}");
         }
     }
 
