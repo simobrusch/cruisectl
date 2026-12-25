@@ -85,6 +85,7 @@ mod tests {
     use jiff::Timestamp;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::buffer::Cell;
     use uuid::Uuid;
 
     use super::*;
@@ -172,8 +173,8 @@ mod tests {
         let frame = terminal
             .draw(|frame| app.draw(frame, Timestamp::UNIX_EPOCH))
             .expect("draw");
-        let cells: Vec<&str> = frame.buffer.content.iter().map(|x| x.symbol()).collect();
-        cells.chunks(80).map(|row| row.concat()).collect()
+        let cells: Vec<&str> = frame.buffer.content.iter().map(Cell::symbol).collect();
+        cells.chunks(80).map(<[_]>::concat).collect()
     }
 
     fn mouse(kind: MouseEventKind, row: u16) -> Event {
