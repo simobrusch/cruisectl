@@ -229,6 +229,11 @@ fn without_an_engine_it_does_not_ask_first() {
     assert_eq!(ui.keys("M"), []);
     assert_shows(&ui, &["The engine isn't running."]);
     assert!(!ui.shows("Move PAY-155 to"), "{}", ui.text());
+
+    // An engine would not help here.
+    ui.command(":board");
+    assert_eq!(ui.keys("M"), []);
+    assert_shows(&ui, &["Use this in :backlog."]);
 }
 
 /// Whoever chooses from an old list may mean something else.
