@@ -6,13 +6,13 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use tokio::sync::Mutex;
-use tokio::task::{JoinHandle, spawn_blocking};
+use tokio::task::spawn_blocking;
 use tokio::time::{Instant, timeout};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::ai::{AiDesk, Look};
-use super::keep::Written;
+use super::keep::Late;
 use crate::ai::Programs;
 use crate::config::Config;
 use crate::domain::{JiraAccount, KnownText, StoryInput, StoryKey, Unsaved, UnsavedStage, in_line};
@@ -142,8 +142,8 @@ pub struct Entry {
     /// it any more.
     pub ai: Option<AiRun>,
     pub search: Search,
-    /// A save that nobody waits for any more, but that may still work.
-    pub late: Option<JoinHandle<Written>>,
+    /// The next step has to wait for this one.
+    pub late: Option<Late>,
     /// Held by whoever saves or sends it.
     pub turn: Arc<Mutex<()>>,
 }
@@ -161,6 +161,11 @@ impl Entry {
             late: None,
             turn: Arc::default(),
         }
+    }
+
+    /// Whether the disk has these words, and nothing takes them away.
+    pub fn is_on_disk(&self) -> bool {
+        self.draft.is_unchanged() && !matches!(self.late, Some(Late::Removal(_)))
     }
 
     fn stage(&self) -> UnsavedStage {
@@ -266,6 +271,7 @@ impl Entries {
                 Search::Until(end) => Some(end),
                 Search::Off | Search::Once => None,
             },
+            is_on_disk: entry.is_on_disk(),
             ..shown(&entry.draft, entry.stage())
         });
         let arriving = self.arriving.iter().filter(|(owner, story, since)| {

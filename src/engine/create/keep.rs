@@ -8,10 +8,10 @@ use uuid::Uuid;
 
 use super::claim::{Claimed, STALE, Typed};
 use super::desk::{DISK_LIMIT, Entry, at_stage, remarks};
-use super::{Account, Engine, GONE, IS_SENT, State};
+use super::{Account, Engine, GONE, IS_SENT, NO_DRAFTS, State};
 use crate::domain::StoryAnswer;
 use crate::engine::text::{REPORT, SLOW_DISK};
-use crate::story_draft::{Draft, DraftError, DraftStage, DraftStore, Saved};
+use crate::story_draft::{Draft, DraftError, DraftStage, DraftStore, Removal, Saved};
 
 /// What a save did: the new state of the draft, or why it wasn't saved and the
 /// draft that has the text now.
@@ -21,9 +21,18 @@ pub(super) type Kept = Result<(Draft, Saved), (Uuid, String)>;
 /// another one.
 pub(super) type Written = (Result<Saved, DraftError>, Vec<Draft>);
 
+/// What the disk says about a removal.
+type Removed = Result<Removal, DraftError>;
+
+/// A step that nobody waits for any more, but that may still work.
+pub enum Late {
+    Save(JoinHandle<Written>),
+    Removal(JoinHandle<Removed>),
+}
+
 /// Why there is no word from the disk yet.
 pub(super) enum Unwritten {
-    Late(JoinHandle<Written>),
+    Late(Late),
     Broken,
 }
 
@@ -81,7 +90,7 @@ impl Engine {
     ) -> Kept {
         let gone = || (id, GONE.to_string());
         let desk = self.desk().ok_or_else(gone)?;
-        let is_settled = self.settle_late_save(account, id).await;
+        let is_settled = self.settle_late(account, id).await;
         let (before, draft) = {
             let mut state = self.lock();
             let entry = state
@@ -125,22 +134,49 @@ impl Engine {
         result
     }
 
-    /// Waits for a save that took too long, and takes what it did. Without this,
-    /// the draft on disk would look like that of another window.
-    pub(super) async fn settle_late_save(
-        &self,
-        account: &Account,
-        id: Uuid,
-    ) -> Result<(), Unwritten> {
+    /// Removes what the disk has of this draft. The caller has its turn.
+    pub(super) async fn remove_from_disk(&self, draft: &Draft) -> Result<Removed, String> {
+        let desk = self.desk().ok_or(NO_DRAFTS)?;
+        let (store, gone) = (desk.store.clone(), draft.clone());
+        let removal = spawn_blocking(move || store.remove(&gone));
+        let removed = follow(removal, Late::Removal).await;
+        removed.map_err(|unwritten| {
+            let mut why = REPORT;
+            self.change(|state| {
+                if matches!(unwritten, Unwritten::Broken) {
+                    state.forget_save(draft.id, &draft.account);
+                }
+                why = state.note_unwritten(draft.id, &draft.account, unwritten);
+            });
+            why.into()
+        })
+    }
+
+    /// Waits for a save or a removal that took too long, and takes what it did.
+    /// Without this, the draft on disk would look like that of another window, or a
+    /// removal would take what was saved since.
+    pub(super) async fn settle_late(&self, account: &Account, id: Uuid) -> Result<(), Unwritten> {
         let late = {
             let mut state = self.lock();
             let entry = state.new_stories.find(id, account.as_ref());
             entry.and_then(|entry| mem::take(&mut entry.late))
         };
-        let Some(late) = late else {
-            return Ok(());
+        let save = match late {
+            None => return Ok(()),
+            Some(Late::Save(save)) => save,
+            Some(Late::Removal(removal)) => {
+                match follow(removal, Late::Removal).await {
+                    Err(late @ Unwritten::Late(_)) => return Err(late),
+                    Ok(Ok(Removal::Gone)) | Err(Unwritten::Broken) => {
+                        self.lock().forget_save(id, account);
+                    }
+                    // What was saved last is still there, or somebody else changed it.
+                    Ok(Ok(Removal::Kept { .. }) | Err(_)) => {}
+                }
+                return Ok(());
+            }
         };
-        let saved = match follow(late).await {
+        let saved = match follow(save, Late::Save).await {
             Ok((Ok(saved), _)) => saved,
             Err(late @ Unwritten::Late(_)) => return Err(late),
             // Nothing was written.
@@ -170,27 +206,38 @@ impl Engine {
 
 /// Saves a draft. A disk that hangs must not hold up the story for good.
 async fn write(store: DraftStore, draft: Draft) -> Result<Written, Unwritten> {
-    follow(spawn_blocking(move || {
+    let save = spawn_blocking(move || {
         let saved = store.save(&draft);
         let is_copy = matches!(&saved, Ok(saved) if saved.copied.is_some());
         // The other one, which someone else wrote.
         let others = is_copy.then(|| store.all().ok()).flatten();
         (saved, others.map(|found| found.drafts).unwrap_or_default())
-    }))
-    .await
+    });
+    follow(save, Late::Save).await
 }
 
-async fn follow(mut save: JoinHandle<Written>) -> Result<Written, Unwritten> {
-    match timeout(DISK_LIMIT, &mut save).await {
-        Ok(Ok(written)) => Ok(written),
+async fn follow<T>(
+    mut step: JoinHandle<T>,
+    late: impl FnOnce(JoinHandle<T>) -> Late,
+) -> Result<T, Unwritten> {
+    match timeout(DISK_LIMIT, &mut step).await {
+        Ok(Ok(done)) => Ok(done),
         Ok(Err(_)) => Err(Unwritten::Broken),
-        Err(_) => Err(Unwritten::Late(save)),
+        Err(_) => Err(Unwritten::Late(late(step))),
     }
 }
 
 impl State {
-    /// Returns what to tell the user.
-    fn note_unwritten(
+    /// The disk doesn't have this draft any more.
+    fn forget_save(&mut self, id: Uuid, account: &Account) {
+        if let Some(entry) = self.new_stories.find(id, account.as_ref()) {
+            entry.draft = entry.draft.removed();
+        }
+    }
+
+    /// Keeps a late step for the next one, which has to wait for it. Returns what to
+    /// tell the user.
+    pub(super) fn note_unwritten(
         &mut self,
         id: Uuid,
         account: &Account,
@@ -198,9 +245,9 @@ impl State {
     ) -> &'static str {
         match unwritten {
             Unwritten::Broken => REPORT,
-            Unwritten::Late(save) => {
+            Unwritten::Late(late) => {
                 if let Some(entry) = self.new_stories.find(id, account.as_ref()) {
-                    entry.late = Some(save);
+                    entry.late = Some(late);
                 }
                 SLOW_DISK
             }

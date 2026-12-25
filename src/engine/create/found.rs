@@ -369,7 +369,7 @@ impl State {
             let is_there = has_text(&entry.draft, left) || entry.made_from == Some(known(left));
             let id = entry.draft.id;
             return match entry.turn.clone().try_lock_owned() {
-                Ok(turn) if !entry.draft.is_unchanged() => Next::Save(id, turn),
+                Ok(turn) if !entry.is_on_disk() => Next::Save(id, turn),
                 Ok(_) if is_there => Next::Remove,
                 Ok(_) | Err(_) => Next::Wait,
             };
@@ -393,9 +393,10 @@ impl State {
             |entry: &Entry| entry.is_kept || entry.is_sending || entry.turn.try_lock().is_err();
         if let Some(entry) = entry {
             let (draft, stays) = (&entry.draft, stays(entry));
+            let is_on_disk = entry.is_on_disk();
             let is_there = has_text(draft, left);
             match stays {
-                true if is_there && draft.is_unchanged() => return Next::Remove,
+                true if is_there && is_on_disk => return Next::Remove,
                 true => return Next::Wait,
                 // The user wrote nothing.
                 false if about.is_same_as(&left.text, &input(draft)) => return Next::Remove,
