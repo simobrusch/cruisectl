@@ -15,6 +15,9 @@ const OWN_PLACES: usize = 5;
 /// What was read so shortly ago is new enough. It only holds for lists that are
 /// cut: something that left a whole one has changed.
 const FRESH: SignedDuration = SignedDuration::from_mins(1);
+/// The same for runs that have failed. There can be a hundred of them, and only
+/// somebody who starts one again on GitHub changes it.
+const FRESH_FAILURE: SignedDuration = SignedDuration::from_mins(10);
 
 /// After so many answers without a word about it, GitHub won't tell.
 const MOST_MISSES: u32 = 5;
@@ -103,7 +106,11 @@ impl Names {
     }
 
     fn is_due(&self, lacking: &Lacking, now: Timestamp) -> bool {
-        let is_fresh = |at: &Timestamp| now.duration_since(*at).abs() < FRESH;
+        let fresh = match lacking.rank {
+            Rank::OpenRun | Rank::Pr => FRESH,
+            Rank::EndedRun => FRESH_FAILURE,
+        };
+        let is_fresh = |at: &Timestamp| now.duration_since(*at).abs() < fresh;
         !(lacking.is_cut && self.read.get(&lacking.item).is_some_and(is_fresh))
     }
 

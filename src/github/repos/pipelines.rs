@@ -145,10 +145,12 @@ impl Round<'_> {
 
         // The pull requests may have used up their time already, so this has its own.
         let begun = Instant::now();
-        let on = self.on.until(started + LAST);
+        let last = started + LAST;
+        let on = self.on.until(last);
         for (repo, named) in due {
             let at = Instant::now();
-            if begun.elapsed() >= ROUND {
+            // What nobody asked for isn't unreadable, so it stays due.
+            if begun.elapsed() >= ROUND || at >= last {
                 break;
             }
             let turn = turns.get(repo).cloned().unwrap_or_default();

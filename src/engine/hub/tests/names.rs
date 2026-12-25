@@ -69,6 +69,9 @@ fn state_of(hub: &Hub, id: u64) -> Option<RunState> {
     runs.find(|run| run.id == id).map(|run| run.state)
 }
 
+/// When even a run that has failed is asked for again.
+const LATER: i64 = 11 * MINUTE;
+
 /// The run drops out of the list in this state, and GitHub has it in the other one
 /// when it is asked for it.
 fn below_the_cut(old: RunState, new: &Run) -> Hub {
@@ -78,9 +81,9 @@ fn below_the_cut(old: RunState, new: &Run) -> Hub {
     sync(&mut hub, cut_runs(vec![newer()]), 6);
     assert_eq!(state_of(&hub, new.id), Some(old), "nobody knows better");
 
-    let ask = sync(&mut hub, cut_runs(vec![newer(), new.clone()]), 70);
+    let ask = sync(&mut hub, cut_runs(vec![newer(), new.clone()]), LATER);
     assert_eq!(ask.runs, [run_id(new.id)]);
-    sync(&mut hub, cut_runs(vec![newer()]), 71);
+    sync(&mut hub, cut_runs(vec![newer()]), LATER + 1);
     assert_eq!(state_of(&hub, new.id), Some(new.state), "it stays known");
     hub
 }
@@ -89,7 +92,7 @@ fn below_the_cut(old: RunState, new: &Run) -> Hub {
 fn an_approval_below_the_cut_is_seen() {
     let running = run(7, RunState::Running);
     let mut hub = below_the_cut(RunState::WaitingForApproval, &running);
-    let ask = sync(&mut hub, cut_runs(Vec::new()), 70 + MINUTE);
+    let ask = sync(&mut hub, cut_runs(Vec::new()), LATER + MINUTE);
     assert_eq!(ask.runs, [run_id(7)], "until it has ended");
 }
 
@@ -109,7 +112,7 @@ fn a_rerun_below_the_cut_is_seen() {
 #[test]
 fn an_end_below_the_cut_is_seen() {
     let mut hub = below_the_cut(RunState::Running, &run(7, RunState::Passed));
-    let ask = hub.next_ask(at(70 + 10 * MINUTE));
+    let ask = hub.next_ask(at(2 * LATER));
     assert_eq!(ask.runs, [], "nothing can happen to it any more");
 }
 
@@ -221,6 +224,25 @@ fn below_a_cut_list_nothing_is_asked_for_twice_in_a_minute() {
     sync(&mut hub, unchanged(), 101);
     assert!(!is_asked(&mut hub, 100 + MINUTE));
     assert!(is_asked(&mut hub, 101 + MINUTE));
+}
+
+/// Only somebody who starts them again can change them, and there can be many.
+#[test]
+fn runs_that_have_failed_are_seldom_asked_for() {
+    let mut hub = Hub::default();
+    let runs = vec![run(7, RunState::Failed), run(8, RunState::Running)];
+    sync(&mut hub, cut_runs(runs), 0);
+    sync(&mut hub, cut_runs(Vec::new()), 1);
+
+    let mut asked = |second| hub.next_ask(at(second)).runs;
+    assert_eq!(asked(MINUTE), [run_id(8)]);
+    assert_eq!(asked(9 * MINUTE), [run_id(8)]);
+    assert_eq!(asked(10 * MINUTE), [run_id(7), run_id(8)]);
+
+    hub.show(Uuid::from_u128(1), Some(ItemRef::Run(7)));
+    sync(&mut hub, cut_runs(vec![run(7, RunState::Failed)]), 700);
+    let ask = sync(&mut hub, cut_runs(Vec::new()), 701);
+    assert!(ask.runs.contains(&run_id(7)), "the user looks at it");
 }
 
 #[test]
