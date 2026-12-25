@@ -24,6 +24,7 @@ mod messages;
 mod mouse;
 mod names;
 mod new_story;
+mod on_screen;
 mod pane_frame;
 mod pane_input;
 mod pane_news;
@@ -217,6 +218,8 @@ pub struct App {
     undo: Option<UndoOffer>,
     /// The number of the last question about a story or something on GitHub.
     last_ask: u64,
+    /// What this engine knows to be in front of the user.
+    on_screen: Option<ItemRef>,
     /// How many drafts of other accounts the user has heard of.
     elsewhere: usize,
     /// What the engine hasn't answered about new stories.
@@ -294,6 +297,7 @@ impl App {
             last_id: 0,
             undo: None,
             last_ask: 0,
+            on_screen: None,
             elsewhere: 0,
             asked: Vec::new(),
             sprints_asked: Vec::new(),
@@ -406,6 +410,7 @@ impl App {
                 if let Some(snapshot) = &mut self.snapshot {
                     snapshot.take_ages(&ages);
                 }
+                self.follow_stories();
             }
             ToUi::Outcome { id, outcome } => {
                 let before = self.dialogs.len();

@@ -22,6 +22,7 @@ mod ui {
     mod clicks_timing;
     mod counts;
     mod detail;
+    mod detail_checks;
     mod detail_long;
     mod detail_looks;
     mod detail_overview;
@@ -49,6 +50,7 @@ mod ui {
     mod new_story;
     mod new_story_care;
     mod new_story_support;
+    mod on_screen;
     mod opening;
     mod other_keys;
     mod pauses;

@@ -59,7 +59,7 @@ impl App {
         self.dialogs.push_front(Dialog::Form(Box::new(form)));
     }
 
-    fn form_place(&self) -> Place {
+    pub(super) fn form_place(&self) -> Place {
         let Some(snapshot) = &self.snapshot else {
             return Place::default();
         };

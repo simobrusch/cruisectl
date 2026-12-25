@@ -4,9 +4,19 @@ use std::cmp::Reverse;
 
 use super::tab::Tab;
 use crate::domain::{
-    ItemRef, Person, Pr, PrId, Run, RunIndex, Session, Snapshot, Story, StoryKey, is_done,
+    Gap, ItemRef, Person, Pr, PrId, Run, RunIndex, Session, Snapshot, Story, StoryKey, is_done,
     is_unstarted, newest_sessions,
 };
+
+/// Why no check of a pull request is known.
+pub enum NoChecks {
+    /// Nobody has read the runs of its repo.
+    Unread,
+    /// GitHub says so.
+    NoneRan,
+    /// There may be some, but they are not among the newest runs of its repo.
+    NoneFound,
+}
 
 pub struct Subject<'a> {
     pub snapshot: &'a Snapshot,
@@ -111,16 +121,30 @@ impl<'a> Subject<'a> {
     /// The runs of a pull request: those that count, and those that newer ones
     /// have replaced. The newest come first.
     pub fn runs_of(&self, pr: &Pr) -> (Vec<&'a Run>, Vec<&'a Run>) {
-        let mut runs: Vec<&Run> = self.run_index.runs_of(pr).collect();
-        runs.sort_by_key(|run| Reverse((run.at, run.id)));
-        let is_replaced = |run: &&Run| self.run_index.is_superseded(run);
-        let (replaced, current) = runs.into_iter().partition(is_replaced);
+        let (mut current, mut replaced) = self.run_index.sorted_runs_of(pr);
+        for runs in [&mut current, &mut replaced] {
+            runs.sort_by_key(|run| Reverse((run.at, run.id)));
+        }
         (current, replaced)
     }
 
-    pub fn has_failed_run(&self, pr: &Pr) -> bool {
-        let (current, _) = self.runs_of(pr);
-        current.iter().any(|run| run.state.has_failed())
+    /// Whether GitHub has told what runs there are for a pull request. Otherwise it
+    /// may have some although we know none.
+    pub fn knows_runs_of(&self, pr: &Pr) -> bool {
+        let mut repos = self.snapshot.repos.iter();
+        let repo = repos.find(|repo| repo.id == pr.id.repo);
+        repo.is_some_and(|repo| repo.synced_at.is_some())
+    }
+
+    /// What to say if there is neither a run nor another check.
+    pub fn no_checks(&self, pr: &Pr) -> NoChecks {
+        if !self.knows_runs_of(pr) {
+            NoChecks::Unread
+        } else if pr.clean.gaps().contains(&Gap::NoCheckRan) {
+            NoChecks::NoneRan
+        } else {
+            NoChecks::NoneFound
+        }
     }
 }
 

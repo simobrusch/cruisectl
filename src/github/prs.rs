@@ -508,13 +508,19 @@ fn checks(
     };
     // Without a check, there is no summary of them either.
     let Some(rollup) = newest.status_check_rollup else {
+        gaps.push(Gap::NoCheckRan);
         return Vec::new();
     };
-    if !rollup.contexts.is_whole() {
+    let is_whole = rollup.contexts.is_whole();
+    if !is_whole {
         gaps.push(Gap::MoreThanWeRead("checks".into()));
     }
     let contexts = rollup.contexts.nodes.into_iter().flatten();
-    contexts.map(check).collect()
+    let checks: Vec<Check> = contexts.map(check).collect();
+    if is_whole && checks.is_empty() {
+        gaps.push(Gap::NoCheckRan);
+    }
+    checks
 }
 
 fn check(context: Context) -> Check {

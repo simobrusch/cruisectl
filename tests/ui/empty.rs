@@ -71,10 +71,17 @@ fn unread_runs_are_not_called_none() {
     repo.synced_at = None;
     data.repos = vec![repo];
 
-    let ui = open(":pipelines", data);
-
-    assert_shows(&ui, &["The pipeline runs of GitHub aren't read yet."]);
+    let unread = "The pipeline runs were not read yet.";
+    let ui = open(":pipelines", data.clone());
+    assert_shows(&ui, &[unread]);
     assert!(!ui.shows("No pipeline runs"), "{}", ui.text());
+
+    // The pull requests can be there without the runs.
+    data.problems = vec!["GitHub: shop/pay: The pipeline runs couldn't be read.".into()];
+    let ui = open(":pipelines", data);
+    assert_shows(&ui, &[unread]);
+    assert!(!ui.shows("No pipeline runs"), "{}", ui.text());
+    assert!(!ui.shows("No data from GitHub"), "{}", ui.text());
 }
 
 #[test]
