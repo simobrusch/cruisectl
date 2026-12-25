@@ -14,8 +14,8 @@ expression: ui.text()
    PAY-151  Add rate limit         Alex   In Progress  3 pts
    PAY-148  Fix date parsing       Alex   In Progress  2 pts
    PAY-139┌ Move PAY-155 to ─────────────────────────────────────────┐
-   PAY-133│  1  Sprint 43                                            │
-   PAY-129│  2  Backlog                                              │
+   PAY-133│  1  Sprint 43  2 stories, 5 points                       │
+   PAY-129│  2  Backlog  2 stories, 11 points                        │
    PAY-130│                                                          │
           │ 1-2 Choose   j Down   k Up   Esc Close                   │
  Sprint 43└──────────────────────────────────────────────────────────┘

@@ -4,14 +4,14 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
-use super::rows::{List, groups, list_of, lists, section_of, shares_list};
+use super::rows::{List, groups, label, list_of, lists, section_of, shares_list};
 use super::{Backlog, HAS_NO_BACKLOG, HAS_NO_COLUMN, IS_FINISHED, IS_UNCLEAR, denied_plan};
 use crate::domain::{Action, BoardKind, ItemRef, ON_BOARD, Right, Snapshot, StoryKey, is_done};
 use crate::ui::hits::{Hits, Spot, Target};
-use crate::ui::screens::View;
 use crate::ui::screens::dragging::{Drags, Held, Landing, mark_end};
 use crate::ui::screens::table;
 use crate::ui::screens::words::denied;
+use crate::ui::screens::{View, Way};
 use crate::ui::text::clean;
 
 const NOWHERE: &str = "Drop it on another story or on the name of a list. Esc cancels.";
@@ -148,20 +148,21 @@ impl Backlog {
     }
 
     /// The same changes for the keyboard: where the chosen stories can go.
-    pub(super) fn ways_out(&self, s: &Snapshot) -> Vec<(String, Action)> {
+    pub(super) fn ways_out(&self, s: &Snapshot) -> Vec<Way> {
         let keys = self.targets();
         let Some(first) = keys.first().filter(|_| s.board.has_sprints()) else {
             return Vec::new();
         };
-        let way = |list| {
-            let action = change_of_list(first, keys.clone(), list, s).ok()?;
-            let name = match list {
-                List::Backlog => "Backlog".into(),
-                list => name_of(list, s),
-            };
-            Some((name, action))
+        let way = |(list, group)| {
+            Some(Way {
+                label: label(group),
+                name: name_of(list, s),
+                action: change_of_list(first, keys.clone(), list, s).ok()?,
+            })
         };
-        lists(s).into_iter().filter_map(way).collect()
+        let groups = groups(s);
+        let lists = lists(s).into_iter().zip(&groups);
+        lists.filter_map(way).collect()
     }
 
     /// From above it goes behind the other story, and from below before it, so

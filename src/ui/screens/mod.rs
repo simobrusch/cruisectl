@@ -59,6 +59,14 @@ pub struct View<'a> {
     pub hits: &'a Hits,
 }
 
+/// A sprint or the backlog, where the chosen stories can go.
+pub struct Way {
+    /// What a list to choose from says about it.
+    pub label: String,
+    pub name: String,
+    pub action: Action,
+}
+
 /// The part between the header and the message line.
 ///
 /// Screens hold only their own state, such as the cursor. They get the newest
@@ -133,9 +141,8 @@ pub trait Screen {
         None
     }
 
-    /// The names of the sprints and of the backlog that the chosen stories can go
-    /// to, with the action for each.
-    fn ways(&self, _snapshot: &Snapshot) -> Vec<(String, Action)> {
+    /// The sprints and the backlog, as far as the chosen stories can go there.
+    fn ways(&self, _snapshot: &Snapshot) -> Vec<Way> {
         Vec::new()
     }
 

@@ -109,6 +109,128 @@ fn esc_moves_nothing() {
     assert!(!ui.shows("Move PAY-155 to"), "{}", ui.text());
 }
 
+/// The text of an entry, without its number.
+fn entry(ui: &Ui, number: usize) -> String {
+    let number = format!("│  {number}  ");
+    let lines = ui.lines();
+    let line = lines.iter().find_map(|line| line.split_once(&number));
+    let (_, text) = line.unwrap_or_else(|| panic!("no {number} in\n{}", ui.text()));
+    text.trim_end_matches('│').trim().to_string()
+}
+
+/// The backlog with these sprints behind the active one, from ID 43 on.
+fn with_sprints(names: &[&str]) -> Snapshot {
+    let mut data = snapshot();
+    data.sprints.truncate(1);
+    data.sprints
+        .extend((43..).zip(names).map(|(id, name)| Sprint {
+            name: (*name).into(),
+            ..sprint(id)
+        }));
+    data
+}
+
+#[test]
+fn each_entry_says_what_the_backlog_says_about_the_list() {
+    let mut ui = backlog();
+    choosing(&mut ui, "PAY-160");
+    assert_eq!(entry(&ui, 1), "Sprint 42  active, 10 stories, 31 points");
+    assert_eq!(entry(&ui, 2), "Sprint 43  2 stories, 5 points");
+}
+
+/// From the backlog into one of them no question follows.
+#[test]
+fn sprints_with_the_same_name_can_be_told_apart() {
+    let long = "The sprint with a name that is far too long for the list";
+    let ends = [format!("{long}, part 1"), format!("{long}, part 2")];
+    for names in [
+        ["Same", "Same"],
+        // These only look the same.
+        ["Same", " Same\u{200b} "],
+        [&ends[0], &ends[1]],
+    ] {
+        // Nothing is in them, so they agree in everything else too.
+        let mut data = with_sprints(&names);
+        data.stories.retain(|story| story.sprint != Some(43));
+        let mut ui = open(":backlog", data);
+        ui.size = (120, 40);
+        for id in ["  ID 43, 0 stories", "  ID 44, 0 stories"] {
+            assert_shows(&ui, &[id]);
+        }
+        choosing(&mut ui, "PAY-160");
+        for (number, id) in [(2, "  ID 43, "), (3, "  ID 44, ")] {
+            let text = entry(&ui, number);
+            assert!(text.contains(id), "{text}");
+        }
+        assert_eq!(ui.keys("3"), [set_sprint(1, &["PAY-160"], Some(44))]);
+    }
+}
+
+#[test]
+fn a_sprint_can_be_called_like_the_backlog() {
+    let mut ui = open(":backlog", with_sprints(&["Backlog"]));
+    choosing(&mut ui, "PAY-155");
+    assert!(
+        entry(&ui, 1).starts_with("Backlog  ID 43, "),
+        "{}",
+        ui.text()
+    );
+    assert!(!entry(&ui, 2).contains("ID"), "{}", ui.text());
+}
+
+#[test]
+fn a_name_that_only_one_sprint_has_needs_no_id() {
+    let mut ui = open(":backlog", with_sprints(&["Same", "same but longer"]));
+    choosing(&mut ui, "PAY-160");
+    assert!(!ui.shows("ID 4"), "{}", ui.text());
+}
+
+/// The chosen name can stand for another sprint by then.
+#[test]
+fn a_sprint_that_was_renamed_is_not_the_chosen_one() {
+    for names in [["Two", "One"], ["Two", "Three"]] {
+        let mut ui = open(":backlog", with_sprints(&["One", "Two"]));
+        choosing(&mut ui, "PAY-160");
+        receive(&mut ui, with_sprints(&names));
+        assert_eq!(ui.keys("2"), [], "{names:?}");
+        assert_shows(&ui, &[GONE]);
+    }
+}
+
+/// The numbers beside a name change all the time and mean no other sprint.
+#[test]
+fn a_new_story_in_the_sprint_does_not_matter() {
+    let mut ui = backlog();
+    choosing(&mut ui, "PAY-160");
+    let mut data = snapshot();
+    data.stories.retain(|story| story.key.0 != "PAY-164");
+    receive(&mut ui, data);
+    assert_eq!(ui.keys("2"), [set_sprint(1, &["PAY-160"], Some(43))]);
+}
+
+#[test]
+fn the_details_of_a_story_do_not_move_the_selected_ones() {
+    let mut ui = backlog();
+    go_to(&mut ui, "PAY-160");
+    ui.keys("v");
+    go_to(&mut ui, "PAY-155");
+    ui.key(ENTER);
+    assert_shows(&ui, &["Acceptance criteria"]);
+    assert_eq!(ui.keys("M"), []);
+    assert_shows(&ui, &["Use this in :backlog."]);
+    assert!(!ui.shows("Move "), "{}", ui.text());
+}
+
+#[test]
+fn without_an_engine_it_does_not_ask_first() {
+    let mut ui = backlog();
+    go_to(&mut ui, "PAY-155");
+    ui.app.on_disconnect();
+    assert_eq!(ui.keys("M"), []);
+    assert_shows(&ui, &["The engine isn't running."]);
+    assert!(!ui.shows("Move PAY-155 to"), "{}", ui.text());
+}
+
 /// Whoever chooses from an old list may mean something else.
 #[test]
 fn a_choice_from_before_a_change_does_nothing() {
@@ -153,14 +275,13 @@ fn it_says_why_there_is_nothing_to_choose() {
     let mut empty = snapshot();
     empty.stories.clear();
     let no_sprint = "There is no other sprint. Create one with :sprint create.";
+    let use_b = "This board has no sprints. Use b for its backlog.";
     for (data, why) in [
         (denied, "Your Jira account may not plan stories of PAY."),
         (alone, no_sprint),
         (empty, "There is no story here."),
-        (
-            kanban(BoardKind::ColumnsAndBacklog),
-            "This board has no sprints.",
-        ),
+        (kanban(BoardKind::ColumnsAndBacklog), use_b),
+        (kanban(BoardKind::BacklogColumn), use_b),
         (kanban(BoardKind::Columns), "This board has no sprints."),
     ] {
         let mut ui = open(":backlog", data);

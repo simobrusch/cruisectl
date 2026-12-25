@@ -13,7 +13,7 @@ use super::dragging::{Drags, Held};
 use super::list::ListState;
 use super::table::{Column, Table};
 use super::words::{NO_SPRINTS, before_jira, denied, not_connected, notice};
-use super::{Screen, View};
+use super::{Screen, View, Way};
 use crate::domain::{
     Action, BoardKind, ItemRef, ON_BOARD, Right, Snapshot, Sprint, StoryKey, is_done,
 };
@@ -38,6 +38,7 @@ const HAS_NO_COLUMN: &str = "This board has no column for that. Look at its sett
 const IS_FINISHED: &str = "Finished stories stay on the board.";
 const ONE_BY_ONE: &str = "On this board, stories go one at a time.";
 const NO_SPRINT: &str = "No active sprint. Start one with :sprint start.";
+const USE_TOGGLE: &str = "This board has no sprints. Use {toggle_sprint} for its backlog.";
 const NO_OTHER: &str = "There is no other sprint. Create one with :sprint create.";
 
 pub(super) fn screen() -> Box<dyn Screen> {
@@ -181,7 +182,7 @@ impl Screen for Backlog {
         self.list.current().map(ItemRef::Story)
     }
 
-    fn ways(&self, snapshot: &Snapshot) -> Vec<(String, Action)> {
+    fn ways(&self, snapshot: &Snapshot) -> Vec<Way> {
         self.update(snapshot);
         self.ways_out(snapshot)
     }
@@ -336,6 +337,7 @@ impl Backlog {
                 BoardKind::Columns => HAS_NO_BACKLOG,
             },
             Cmd::ToSprint if s.board.has_sprints() => NO_OTHER,
+            Cmd::ToSprint if s.board.has_backlog() => USE_TOGGLE,
             Cmd::ToSprint => return Some(NO_SPRINTS.into()),
             _ => return notice(cmd, self.list.is_filtered()),
         };

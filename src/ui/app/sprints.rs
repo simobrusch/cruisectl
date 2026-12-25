@@ -17,7 +17,7 @@ use crate::domain::{Right, Sprint, SprintAnswer, SprintReport, SprintRequest};
 use crate::protocol::ToEngine;
 use crate::ui::SprintCmd;
 use crate::ui::hits::{Plan, SprintStep, Target};
-use crate::ui::screens::{NO_SPRINTS, may_not};
+use crate::ui::screens::{NO_SPRINTS, Way, may_not};
 
 const NONE_ACTIVE: &str = "No sprint is active, so there is none to complete.";
 const NONE_TO_START: &str = "There is no sprint to start. Create one with :sprint create.";
@@ -79,11 +79,16 @@ impl App {
         Vec::new()
     }
 
-    /// Lists where the stories can go, with the names that a drop knows as well.
-    /// `false` if they can go nowhere, which the screen explains.
+    /// Lists where the stories can go. `false` if they can go nowhere, which the
+    /// screen explains.
     pub(super) fn choose_sprint(&mut self) -> bool {
-        let entry = |(name, plan)| (name, Target::ToSprint(Box::new(plan)));
-        let entries = self.ways().into_iter().map(entry).collect();
+        let ways = self.ways();
+        if !ways.is_empty() && self.engine != Engine::Connected {
+            self.note = Some(Note::NoEngine);
+            return true;
+        }
+        let entry = |(way, plan): (Way, _)| (way.label, Target::ToSprint(way.name, Box::new(plan)));
+        let entries = ways.into_iter().map(entry).collect();
         let subject = self.subject();
         let name = subject.name().unwrap_or_else(|| "it".into());
         let menu = Menu::new(format!("Move {name} to"), entries, subject);
@@ -92,19 +97,23 @@ impl App {
         has_ways
     }
 
-    fn ways(&self) -> Vec<(String, Plan)> {
+    fn ways(&self) -> Vec<(Way, Plan)> {
         let page = self.pages.get(self.open).filter(|_| self.detail.is_none());
         let Some((page, s)) = page.zip(self.snapshot.as_ref()) else {
             return Vec::new();
         };
-        let ways = page.screen.ways(s).into_iter();
-        ways.map(|(name, action)| (name, Plan::new(action, s)))
-            .collect()
+        let with_plan = |way: Way| {
+            let plan = Plan::new(way.action.clone(), s);
+            (way, plan)
+        };
+        page.screen.ways(s).into_iter().map(with_plan).collect()
     }
 
-    /// The same as a drop on the name of the sprint.
-    pub(super) fn move_to_sprint(&mut self, plan: &Plan) -> Vec<Effect> {
-        if !self.ways().iter().any(|(_, way)| way == plan) {
+    /// The same as a drop on the name of the sprint. The name counts too, because
+    /// it is what the user chose.
+    pub(super) fn move_to_sprint(&mut self, name: &str, plan: &Plan) -> Vec<Effect> {
+        let is_same = |(way, now): &(Way, Plan)| way.name == name && now == plan;
+        if !self.ways().iter().any(is_same) {
             self.say_changed();
             return Vec::new();
         }
