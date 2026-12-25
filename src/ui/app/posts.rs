@@ -20,6 +20,7 @@ use uuid::Uuid;
 use self::saving::Saves;
 use super::dialogs::Dialog;
 use super::hints::{Hint, place};
+use super::kept::{GONE, Rest};
 use super::questions::{Answer, Question};
 use super::shown::Shown;
 use super::{App, Effect, Engine, Note};
@@ -40,6 +41,10 @@ const LOADING: &str = "Asking Jira...";
 const KEPT: &str = "Kept as a draft. It's in the story, and in :unsent.";
 const NOT_KEPT: &str = "The engine isn't running, so the last words aren't saved. Restart it \
                         with Ctrl+r, or throw the text away with Ctrl+x.";
+const ON_ITS_WAY: &str = "This is still on its way to Jira. See :unsent.";
+/// What to do about a text that only the engine's memory has.
+const TRY_AGAIN: &str = "Not saved. Open it in :unsent to try again";
+const STAYS: &str = "Nothing was thrown away.";
 const NO_STORY: &str = "Only stories can be commented so far. Open one, or go to one in a list.";
 const NO_COMMENT: &str = "Go to a comment in the text of the story first.";
 const NOT_YOURS: &str = "You can only edit your own comments.";
@@ -70,6 +75,8 @@ pub(super) struct Posts {
     asked: Vec<Asked>,
     /// Those that the user has heard of, and whether each was one to check.
     told: HashSet<(Uuid, bool)>,
+    /// Those that were in a snapshot already.
+    seen: HashSet<Uuid>,
 }
 
 /// A question that the engine hasn't answered.
@@ -79,6 +86,10 @@ struct Asked {
     /// By now, the user can see another one.
     account: Option<JiraAccount>,
     what: What,
+    /// The draft that it saves or sends.
+    draft: Option<Uuid>,
+    /// What to say once the text is saved, if its form has closed meanwhile.
+    kept: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,6 +153,13 @@ impl Posting {
             input: sheet.input(),
             typing: self.saves.typing(),
         })
+    }
+}
+
+impl Posts {
+    /// Whether the engine still saves the text of a closed form.
+    pub fn is_saving(&self) -> bool {
+        self.asked.iter().any(|asked| asked.kept.is_some())
     }
 }
 
@@ -239,10 +257,16 @@ impl App {
         what: What,
     ) -> Effect {
         self.last_ask += 1;
+        let draft = match &request {
+            PostRequest::Keep(post) | PostRequest::Send { post, .. } => Some(post.id),
+            _ => None,
+        };
         self.posts.asked.push(Asked {
+            draft,
             ask: self.last_ask,
             account: account.clone(),
             what,
+            kept: None,
         });
         Effect::Send(ToEngine::Post {
             ask: self.last_ask,
@@ -280,9 +304,13 @@ impl App {
     fn stop_waiting_for_post(&mut self) -> Vec<Effect> {
         let saved = self.keep_post_now();
         let is_typed = self.posting().is_some_and(|posting| posting.is_typed);
-        self.close_posting();
-        if is_typed {
-            self.messages.inform(KEPT);
+        if saved.is_some() {
+            self.close_kept_post(Rest::OnDisk);
+        } else {
+            self.close_posting();
+            if is_typed {
+                self.messages.inform(ON_ITS_WAY);
+            }
         }
         saved.into_iter().collect()
     }
@@ -353,9 +381,14 @@ impl App {
     /// Closes the form. What was typed stays as a draft.
     fn leave_post(&mut self) -> Vec<Effect> {
         let is_connected = self.engine == Engine::Connected;
+        let rest = self.rest_of_open_post();
         let Some(posting) = self.posting() else {
             return Vec::new();
         };
+        let is_known = posting.is_dirty || posting.saves.last().is_some();
+        if posting.is_typed && !is_known {
+            posting.is_dirty = rest.needs_save();
+        }
         if posting.is_dirty && !is_connected {
             self.say_post_alone();
             return Vec::new();
@@ -364,9 +397,40 @@ impl App {
             return self.throw_post_away();
         }
         let saved = self.keep_post_now();
-        self.close_posting();
-        self.messages.inform(KEPT);
+        self.close_kept_post(rest);
         saved.into_iter().collect()
+    }
+
+    fn rest_of_open_post(&mut self) -> Rest {
+        let posting = self.posting();
+        let open = posting.and_then(|posting| {
+            let sheet = posting.sheet.as_ref()?;
+            Some((posting.account.clone(), sheet.id))
+        });
+        open.map_or(Rest::Unknown, |(account, id)| {
+            self.rest_of_post(account.as_ref(), id)
+        })
+    }
+
+    /// Closes the form. If the engine still saves the text, its answer counts, and
+    /// else `rest` does.
+    fn close_kept_post(&mut self, rest: Rest) {
+        let last = self.posting().and_then(|posting| posting.saves.last());
+        self.close_posting();
+        let mut asked = self.posts.asked.iter_mut();
+        let asked = asked.find(|asked| Some(asked.ask) == last);
+        let text = match asked {
+            Some(asked) => Self::wait_for_save(KEPT.into(), &mut asked.kept),
+            None => where_it_is(rest),
+        };
+        self.messages.inform(&text);
+    }
+
+    /// After a no to throwing a comment away. Its form is closed already.
+    pub(super) fn say_where_post_is(&mut self, id: Uuid) {
+        let account = self.account();
+        let rest = self.rest_of_post(account.as_ref(), id);
+        self.messages.inform(&where_it_is(rest));
     }
 
     pub(super) fn on_post_yes(&mut self, yes: PostYes) -> Vec<Effect> {
@@ -386,6 +450,17 @@ impl App {
                 })
             }
         }
+    }
+}
+
+/// What to say about a text whose form is closed.
+fn where_it_is(rest: Rest) -> String {
+    match rest {
+        Rest::OnDisk => KEPT.into(),
+        Rest::InMemory => format!("{TRY_AGAIN}."),
+        Rest::OnItsWay => ON_ITS_WAY.into(),
+        Rest::InJira | Rest::Gone => GONE.into(),
+        Rest::Unknown => STAYS.into(),
     }
 }
 

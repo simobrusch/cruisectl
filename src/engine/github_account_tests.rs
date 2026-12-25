@@ -15,15 +15,15 @@ use crate::secrets::SecretStore;
 use crate::secrets::github::entry;
 use crate::secrets::tests::MemoryStore;
 
-const TOKEN: &str = "ghp_made-up-by-alex";
+pub(in crate::engine) const TOKEN: &str = "ghp_made-up-by-alex";
 const ALEX: &str = "101";
 
 /// From where a login should come, and as whom.
 type Asked = (TokenFrom, Option<String>);
 
-struct World {
+pub(in crate::engine) struct World {
     folder: TempDir,
-    fake: Arc<Fake>,
+    pub(in crate::engine) fake: Arc<Fake>,
     store: Arc<MemoryStore>,
     hidden: Hidden,
     logins: Arc<StdMutex<Vec<Asked>>>,
@@ -32,7 +32,7 @@ struct World {
 
 impl World {
     /// A profile with one repo, and with a token that works.
-    fn new() -> Self {
+    pub(in crate::engine) fn new() -> Self {
         let fake = Fake::start();
         let empty = json!({"repository": {
             "viewerPermission": "WRITE",
@@ -115,7 +115,7 @@ impl World {
         saved.expect("should save");
     }
 
-    fn account(&self) -> GitHubAccount {
+    pub(in crate::engine) fn account(&self) -> GitHubAccount {
         self.account_with(self.store.clone())
     }
 
@@ -654,6 +654,21 @@ async fn a_single_question_that_is_refused_counts_too() {
     repos(&account).await.expect("data");
 
     assert_eq!(world.logins(), 2);
+}
+
+/// The one who sent the deed is logged out, and the one of now is no worse for it.
+#[tokio::test]
+async fn a_look_for_the_deed_of_somebody_else_costs_no_login() {
+    let world = World::new();
+    let account = world.account();
+    repos(&account).await.expect("data");
+
+    let found = account.find_out("102", &deeds()[0], &Sent::default()).await;
+    assert!(matches!(found, Err(PortError::Login { .. })), "{found:?}");
+    account.try_login_again();
+    repos(&account).await.expect("data");
+
+    assert_eq!(world.logins(), 1);
 }
 
 #[tokio::test]

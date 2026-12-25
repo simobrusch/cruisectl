@@ -30,6 +30,7 @@ The most important keys. Press `?` in cruisectl for all of them.
 | `T` | Log time |
 | `B` | Start or end a sprint |
 | `S` | Open a shell |
+| `a` | Approve or accept |
 | `x` | Stop or reject |
 | `r` | Run again |
 | `u` | Undo |
@@ -43,6 +44,8 @@ On the board, `/@lena` shows the cards of one person and `/@me` your own. More w
 In `:pipelines`, the same shows the runs of their pull requests. Words can name the repo, the workflow and the branch, such as `/api deploy main`.
 
 On a run, `r` runs the failed jobs, all of them or a single one again, on the same commit as before, and `x` cancels it. `:run` starts a workflow and asks for what it needs.
+
+On a run that waits for an approval, `a` approves and `x` rejects it. You see the commit, who started the run and who may approve, and to approve you type the name of the environment.
 
 In a story, `Enter` also opens the link in the selected row, and `Esc` then goes back to the story before.
 

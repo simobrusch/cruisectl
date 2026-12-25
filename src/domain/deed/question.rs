@@ -80,7 +80,7 @@ fn ask_about(deed: &Deed, start_names: Option<&StartNames>, s: &Snapshot) -> Opt
             approve,
             ..
         } => {
-            let run = format!("{} at {}", run_name(repo, *run, s), short(head));
+            let run = format!("{} at {}", run_in(repo, *run, s), short(head));
             if *approve {
                 let is_quick = is_quick(repo, environments, s);
                 return Some(deployment(&run, environments, is_quick));
@@ -257,11 +257,6 @@ fn pr_name(id: &PrId, s: &Snapshot) -> String {
         Some(pr) => format!("{id} {}", quoted(&pr.title)),
         None => id.to_string(),
     }
-}
-
-fn run_name(repo: &str, id: u64, s: &Snapshot) -> String {
-    let named = |run: &Run| format!("{} on {}", quoted(&run.workflow), quoted(&run.branch));
-    known_run(repo, id, s).map_or_else(|| format!("run {id} of {repo}"), named)
 }
 
 /// With its repo, since the workflows of many repos have the same names.

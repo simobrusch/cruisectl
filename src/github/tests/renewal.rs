@@ -3,7 +3,7 @@
 use std::fs;
 use std::time::Duration;
 
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 use super::gh::Script;
 use super::login::{NEW, OLD, by_gh, connect, expired};
@@ -196,6 +196,30 @@ async fn another_try_ends_the_pause_after_a_problem_of_gh() {
     client.try_login_again();
 
     assert!(read(&client).await.is_ok());
+}
+
+/// Between two changes is a second, so the first moment is over by then.
+#[tokio::test]
+async fn a_change_that_is_right_only_for_a_moment_goes_out_again_only_within_it() {
+    for (moment, times) in [
+        (Duration::from_millis(800), 1),
+        (Duration::from_secs(60), 2),
+    ] {
+        let script = Script::with_lines(&[OLD, NEW]);
+        let (fake, client) = alex_at(&script).await;
+        fake.on("POST", API, PAY, wrong());
+        fake.on("POST", API, PAY, Reply::json(200, &json!({})));
+        let latest = Instant::now() + moment;
+
+        let method = reqwest::Method::POST;
+        let body = json!({});
+        let sent = client.send_until(Some(latest), ALEX, method, &REPO, &body);
+        let sent = sent.await;
+
+        assert_eq!(asked(&fake).len(), times, "{sent:?}");
+        assert_eq!(sent.is_ok(), times == 2, "{sent:?}");
+        assert!(matches!(sent, Ok(_) | Err(Failed::NotSent(_))), "{sent:?}");
+    }
 }
 
 /// Whoever sees the same answer with another login gets it again in full.

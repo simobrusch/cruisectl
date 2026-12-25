@@ -105,7 +105,7 @@ fn questions_about_the_pr() -> Vec<(Need, &'static str)> {
         ),
         (
             Need::PrClosed(pr_id(1)),
-            "Somebody closed \"shop/pay#1\". Open it again and go on, or drop the work.",
+            "\"shop/pay#1\" is closed or merged. Open it again and go on, or drop the work.",
         ),
         (
             Need::ConflictUnclear,

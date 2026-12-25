@@ -58,6 +58,9 @@ impl App {
         // The first snapshot tells about all.
         let is_first = self.snapshots == 1;
         let is_open = |post: &&UnsentPost| {
+            // The window before this one may have closed while the disk still wrote.
+            let is_from_before = self.started.is_some_and(|started| post.since < started);
+            let is_late = is_from_before && !self.posts.seen.contains(&post.id);
             // The user has just written the others.
             let is_left = matches!(
                 post.stage,
@@ -66,7 +69,7 @@ impl App {
                     | PostStage::Unknown(_)
                     | PostStage::Arrived
             );
-            is_first || is_left
+            is_first || is_late || is_left
         };
         let posts = self.snapshot.iter().flat_map(|s| &s.posts);
         let open: HashSet<_> = posts
@@ -80,6 +83,8 @@ impl App {
             self.messages.inform_with(&text, offer);
         }
         self.posts.told = open;
+        let posts = self.snapshot.iter().flat_map(|s| &s.posts);
+        self.posts.seen.extend(posts.map(|post| post.id));
     }
 }
 

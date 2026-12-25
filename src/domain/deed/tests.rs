@@ -96,7 +96,8 @@ fn a_deployment_needs_the_typed_name() {
     let s = known(|pr| pr);
 
     let ask = question(&deed(true), &s).expect("a question");
-    let question_text = "Let \"deploy\" on \"main\" at a1b2c3d go to \"production\"? \
+    let question_text = "Let \"deploy\" in shop/pay on \"main\" at a1b2c3d go to \
+        \"production\"? \
         Type production to go on.";
     let expected = Ask::Word {
         question: question_text.into(),
@@ -109,6 +110,9 @@ fn a_deployment_needs_the_typed_name() {
     assert!(ask.is_met_by(&Consent::Typed(" production ".into())));
 
     let ask = question(&deed(false), &s).expect("a question");
+    let expected = "Reject \"production\" for \"deploy\" in shop/pay on \"main\" at a1b2c3d? \
+        That ends the run.";
+    assert_eq!(ask, Ask::Yes(expected.into()));
     assert!(ask.is_met_by(&Consent::Yes));
     assert!(!ask.is_met_by(&Consent::Typed("production".into())));
 }

@@ -5,13 +5,17 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Text};
 
+use crate::domain::Subject;
 use crate::ui::app::hints::{Hint, place};
 use crate::ui::hits::{Pane, Target};
 use crate::ui::screens::View;
-use crate::ui::text::{fit, wrap};
+use crate::ui::text::{fit, width, wrap};
 
 /// So many rows a text of others can take. What the user fills in needs the room.
 const MOST_ROWS: usize = 4;
+
+/// So much of the last row the app needs for its key.
+const FOR_KEY: usize = 20;
 
 pub struct Page<'a> {
     pub title: &'a str,
@@ -64,6 +68,23 @@ impl Page<'_> {
         frame.render_widget(line, keys);
         place(view.hits, keys, self.hints);
         inside
+    }
+}
+
+/// Why GitHub's answer isn't here, if that is too long for the last row, where the
+/// app says it.
+pub fn draw_long_trouble(frame: &mut Frame, inside: Rect, at: &Subject, view: &View) {
+    let state = view.looks.state(at, view.now, view.theme);
+    let columns = usize::from(inside.width);
+    let too_long = |(text, _): &(String, _)| width(text) + FOR_KEY > columns;
+    let Some((text, style)) = state.filter(too_long) else {
+        return;
+    };
+    let rows = wrap(&text, columns).into_iter();
+    let rows = rows.map(|row| Line::styled(row, style));
+    // Below what the user fills in.
+    for (line, row) in rows.zip(inside.rows().skip(2)) {
+        frame.render_widget(line, row);
     }
 }
 

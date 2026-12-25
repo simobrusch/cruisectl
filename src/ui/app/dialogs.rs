@@ -355,12 +355,16 @@ impl App {
         };
         let keeps_text = matches!(question.yes, Answer::DropText);
         let kept = question.kept_story();
+        let kept_post = question.kept_post();
         if let Some(text) = question.after_no {
             self.messages.inform(text);
         }
         self.dialogs.pop_front();
         if let Some(id) = kept {
             self.settle_made(id);
+        }
+        if let Some(id) = kept_post {
+            self.say_where_post_is(id);
         }
         if let Some(id) = refused {
             self.reopen_form(id);

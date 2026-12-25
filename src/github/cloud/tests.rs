@@ -70,6 +70,7 @@ async fn what_is_not_built_yet_says_so_and_asks_nothing() {
                 | Subject::Log { .. }
                 | Subject::Workflows { .. }
                 | Subject::Inputs { .. }
+                | Subject::Deployments { .. }
         )
     };
     for at in subjects().into_iter().filter(|at| !is_built(at)) {
@@ -78,7 +79,7 @@ async fn what_is_not_built_yet_says_so_and_asks_nothing() {
     let is_built = |deed: &Deed| {
         matches!(
             deed,
-            Deed::Rerun { .. } | Deed::Cancel { .. } | Deed::Start { .. }
+            Deed::Rerun { .. } | Deed::Cancel { .. } | Deed::Start { .. } | Deed::Deploy { .. }
         )
     };
     for deed in deeds().into_iter().filter(|deed| !is_built(deed)) {
@@ -108,7 +109,11 @@ async fn nobody_looks_for_the_deed_of_somebody_else() {
 
     let found = cloud.find_out("102", &deeds()[3], &Sent::default()).await;
 
-    assert!(matches!(found, Err(PortError::NotSent(text)) if text.contains("somebody else")));
+    let Err(PortError::Login { problem, text }) = found else {
+        panic!("another answer: {found:?}");
+    };
+    assert!(text.contains("somebody else"), "{text}");
+    assert!(!problem.is_refused(), "the login of now is a good one");
 }
 
 #[test]

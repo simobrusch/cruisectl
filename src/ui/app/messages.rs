@@ -113,6 +113,18 @@ impl Messages {
         }
     }
 
+    /// Takes the place of this news, but not of any other.
+    pub fn go_on(&mut self, from: &str, text: &str) {
+        if self.news.as_ref().is_none_or(|news| news.text == from) {
+            self.inform(text);
+        }
+    }
+
+    /// Drops this news, if it's still there.
+    pub fn take_back(&mut self, text: &str) {
+        self.news.take_if(|news| news.text == text);
+    }
+
     /// Drops what turned out to be wrong. Failures stay.
     pub fn forget_news(&mut self) {
         self.news = None;

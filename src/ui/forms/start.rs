@@ -6,9 +6,9 @@ use super::Opened;
 use crate::domain::{Deed, PrId, Run, Snapshot};
 
 mod again;
-mod list;
+pub(super) mod list;
 mod new;
-mod page;
+pub(super) mod page;
 mod values;
 
 /// GitHub starts no older run again.
