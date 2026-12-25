@@ -441,6 +441,10 @@ async fn slow_pull_requests_leave_time_for_the_runs() {
     let fetched = world.fetch(&whole()).await;
 
     assert_eq!(fetched.missing, [prs_of("shop/api")]);
+    let repos = fetched.data.expect("data").repos;
+    let unknown = repos.iter().filter(|repo| !repo.knows_prs);
+    let unknown: Vec<_> = unknown.map(|repo| &repo.id).collect();
+    assert_eq!(unknown, ["shop/api"], "it never said which there are");
 }
 
 /// The limits of the two ways to ask are separate, so one says nothing about the
