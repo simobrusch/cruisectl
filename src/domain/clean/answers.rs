@@ -93,7 +93,8 @@ fn valid(answer: &Answered, head: &Sha) -> Option<Answered> {
 }
 
 impl Pr {
-    /// See [`Cleanliness::with_answers`].
+    /// See [`Cleanliness::with_answers`]. A remark of a colleague waits no more once
+    /// the user has marked it as seen, which says nothing about "clean".
     #[must_use]
     pub fn with_answers<'a>(self, answer_to: impl Fn(&RemarkId) -> Option<&'a Answered>) -> Self {
         let Some(remarks) = &self.remarks else {
@@ -101,7 +102,10 @@ impl Pr {
         };
         let clean = self.clean.with_answers(&self.head, remarks, &answer_to);
         let is_settled = |remark: &RemarkHead| {
-            let answer = answer_to(&remark.id).filter(|_| remark.from_ai);
+            let answer = answer_to(&remark.id);
+            if !remark.from_ai {
+                return answer == Some(&Answered::Seen);
+            }
             let answer = answer.and_then(|answer| valid(answer, &self.head));
             answer.is_some_and(|answer| settles(remark.kind, &answer))
         };
@@ -118,7 +122,7 @@ impl Pr {
 }
 
 impl Talk {
-    /// The same with what the user said here about the remarks of an AI.
+    /// The same with what the user said here about the remarks.
     #[must_use]
     pub fn with_answers<'a>(
         self,
@@ -126,8 +130,8 @@ impl Talk {
         answer_to: impl Fn(&RemarkId) -> Option<&'a Answered>,
     ) -> Self {
         let answered = |remark: Remark| {
-            let is_open = remark.from_ai && !remark.is_settled();
-            let own = answer_to(&remark.id).filter(|_| is_open);
+            let own = answer_to(&remark.id).filter(|_| !remark.is_settled());
+            let own = own.filter(|own| remark.from_ai || **own == Answered::Seen);
             let own = own.and_then(|answer| valid(answer, head));
             Remark {
                 answer: own.or(remark.answer),

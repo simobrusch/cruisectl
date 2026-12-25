@@ -122,7 +122,9 @@ pub struct Remark {
 impl Remark {
     /// Whether nothing is left to do about it. An answer alone may not be enough.
     pub fn is_settled(&self) -> bool {
-        let answer = self.answer.as_ref();
-        answer.is_some_and(|answer| settles(self.kind, answer))
+        self.answer.as_ref().is_some_and(|answer| {
+            let is_seen = !self.from_ai && *answer == Answered::Seen;
+            is_seen || settles(self.kind, answer)
+        })
     }
 }

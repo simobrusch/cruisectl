@@ -167,7 +167,7 @@ impl Hub {
         move |remark| self.answers.get(&(pr.clone(), remark.clone()))
     }
 
-    /// The pull requests with what the user said to the remarks of an AI.
+    /// The pull requests with what the user said to the remarks.
     pub fn shown_prs(&self) -> Vec<Pr> {
         let shown = |pr: &Pr| pr.clone().with_answers(self.answer_to(&pr.id));
         self.data.prs.iter().map(shown).collect()
