@@ -59,7 +59,7 @@ pub struct Names {
     asked: HashMap<GitHubItem, u64>,
     /// When GitHub last told about it.
     read: HashMap<GitHubItem, Timestamp>,
-    /// When the first fetch after our own change went out.
+    /// When a fetch last asked for it because of our own change.
     changed: HashMap<GitHubItem, Timestamp>,
     /// The number of the last fetch.
     number: u64,
@@ -82,11 +82,10 @@ impl Names {
             wanted.is_asked = true;
         }
         self.changed.retain(|_, at| is_within(*at, now, UNSETTLED));
-        let new = self.wanted.iter().filter(|wanted| wanted.misses == 0);
-        let new = new.map(|wanted| (wanted.item.clone(), now));
-        self.changed.extend(new);
         let wanted = self.wanted.iter().map(|wanted| wanted.item.clone());
         let mut turn: Vec<_> = wanted.collect();
+        let changed = turn.iter().map(|item| (item.clone(), now));
+        self.changed.extend(changed);
         let mut others = self.turn(now);
         others.retain(|item| !turn.contains(item));
         turn.extend(others);
