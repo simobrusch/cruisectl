@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::raw::{RawRun, RawWorkflow};
-use super::{MOST_READ, RunRound, RunsDue};
+use super::{JobsDue, MOST_READ, RunRound};
 use crate::domain::{Run, RunState};
 
 /// A run that no answer had for so many rounds is forgotten.
@@ -107,7 +107,7 @@ impl Memory {
             seen.round = self.round;
             seen.went_on |= run.state.may_go_on();
             let is_on_screen = round.on_screen == Some(run.id);
-            if is_on_screen || seen.is_due(run, self.round, round.due) {
+            if is_on_screen || seen.is_due(run, self.round, round.due.jobs) {
                 due.push((!is_on_screen, seen.asked, key));
             }
         }
@@ -129,16 +129,16 @@ impl Memory {
 }
 
 impl Seen {
-    fn is_due(&self, run: &Run, round: u64, due: RunsDue) -> bool {
+    fn is_due(&self, run: &Run, round: u64, due: JobsDue) -> bool {
         // Those of its jobs that weren't started again keep their old start, so their
         // checks look like those of the attempt before until the jobs are read.
-        let is_rerun = due.reruns && run.attempt > 1;
+        let is_rerun = due != JobsDue::Ends && run.attempt > 1;
         let is_new = self.asked_in != Some(run.state);
         let is_long_ago = self.asked.is_some_and(|asked| round - asked >= REFUSED);
         match run.state {
             // One that waits can go on, and then wait for something else.
             RunState::Queued | RunState::Running | RunState::WaitingForApproval => {
-                due.jobs || is_rerun && is_new
+                due == JobsDue::All || is_rerun && is_new
             }
             // Its workflow has not begun, or nobody knows what this is.
             RunState::ActionRequired | RunState::Other => false,

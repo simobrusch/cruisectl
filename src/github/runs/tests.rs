@@ -151,8 +151,7 @@ impl Repo {
 
 fn due() -> RunRound<'static> {
     let due = RunsDue {
-        jobs: true,
-        reruns: true,
+        jobs: JobsDue::All,
         waiting: true,
         workflows: false,
     };
@@ -655,7 +654,7 @@ async fn whoever_has_no_answer_gets_the_jobs_of_an_ended_run_again() {
 /// A round in which it's time for nothing else.
 fn only_reruns() -> RunRound<'static> {
     let due = RunsDue {
-        reruns: true,
+        jobs: JobsDue::Reruns,
         ..RunsDue::default()
     };
     RunRound {
