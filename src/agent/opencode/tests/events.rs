@@ -122,3 +122,22 @@ fn it_says_when_it_tries_again() {
     let (_, end) = read(&writer(), cut.as_bytes(), None);
     assert_eq!(end.end, StepEnd::UsageLimit { until: None });
 }
+
+/// Models often know the tool by this name. `OpenCode` then runs its own shell and tells
+/// the name that the model used.
+#[test]
+fn a_command_under_another_name_is_one_of_the_shell() {
+    for tool in ["bash", "Bash"] {
+        let output = with(BUILD, "tool_use", |event| {
+            event["part"]["tool"] = json!(tool);
+            event["part"]["state"]["status"] = json!("completed");
+        });
+        assert!(matches!(end(&output, 0).end, StepEnd::Done(_)), "{tool}");
+
+        // Who may only read has no shell, whatever it is called.
+        let (signs, _) = read(&reader(), output.as_bytes(), Some(0));
+        let is_strange = |sign: &Sign| *sign == Sign::Tool(tool.into());
+        let at = signs.iter().position(is_strange).expect("the tool");
+        assert!(matches!(signs[at + 1], Sign::Strange(_)), "{tool}");
+    }
+}

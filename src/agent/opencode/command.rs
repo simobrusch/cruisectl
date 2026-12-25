@@ -18,6 +18,8 @@ use crate::ai;
 const AGENT: &str = "cruisectl";
 const SYSTEM: &str = "You are a coding agent that works on its own, in a sandbox. Do what the \
     instructions say, with the tools that you have, and then say in a few words what you did.";
+/// It waits for all that still runs before it ends, and has no setting against that.
+const LEAVE_NOTHING: &str = " Before you finish, end every program that you have left running.";
 
 /// The tools that exist in a step, by the names that it gives them.
 pub(super) fn tools(rights: Rights) -> &'static [&'static str] {
@@ -40,7 +42,7 @@ pub(super) fn command(program: &OpenCode, job: &StepJob, home: &Path) -> Call {
         // In one argument, so that no name can become an option.
         format!("--model={}", program.model),
         // Goes on with it, or begins it under this ID.
-        format!("--session=ses_{}", job.conversation.id.simple()),
+        format!("--session={}", session_of(job)),
     ];
     Call {
         program: ai::Program::OpenCode.command(),
@@ -49,6 +51,11 @@ pub(super) fn command(program: &OpenCode, job: &StepJob, home: &Path) -> Call {
         input: task(job, form(job).as_deref()),
         hosts: program.service.hosts,
     }
+}
+
+/// The conversation, by the name that it has there.
+pub(super) fn session_of(job: &StepJob) -> String {
+    format!("ses_{}", job.conversation.id.simple())
 }
 
 /// It has no option for the form of an answer.
@@ -87,6 +94,10 @@ pub(super) fn environment(program: &OpenCode, home: &Path) -> Vec<(&'static str,
 fn settings(program: &OpenCode, home: &Path) -> Value {
     let Service { name: provider, .. } = program.service;
     let rule = |action, resource: &str, effect| json!({ "action": action, "resource": resource, "effect": effect });
+    let leave_nothing = match program.rights {
+        Rights::Read => "",
+        Rights::Write => LEAVE_NOTHING,
+    };
     json!({
         "share": "disabled",
         "default_agent": AGENT,
@@ -95,6 +106,10 @@ fn settings(program: &OpenCode, home: &Path) -> Value {
         "automations": false,
         "formatter": false,
         "lsp": false,
+        // A summary that is written ahead costs money also if nobody needs it. The first
+        // one is for newer versions, the other for 2.2.6.
+        "compaction": { "background": false },
+        "experimental": { "background_compaction": false },
         "model": program.model,
         "policies": [
             rule("provider.use", "*", "deny"),
@@ -109,7 +124,7 @@ fn settings(program: &OpenCode, home: &Path) -> Value {
         }}},
         "agents": { AGENT: {
             "mode": "primary",
-            "system": SYSTEM,
+            "system": format!("{SYSTEM}{leave_nothing}"),
             // On the last one it would only sum up, as if it was done. We count ourselves
             // and end it there.
             "steps": program.most_turns.saturating_add(1),

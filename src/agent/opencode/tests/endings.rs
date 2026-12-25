@@ -1,5 +1,5 @@
 use super::*;
-use crate::domain::work::{LimitKind, Spent, Yield};
+use crate::domain::work::{LimitKind, Yield};
 
 #[test]
 fn a_clean_result_is_done() {
@@ -238,4 +238,112 @@ fn an_unknown_price_is_never_guessed() {
     let (_, cut) = read(&writer(), lines.join("\n").as_bytes(), None);
     let price = (cut.spent.micro_dollars, cut.spent.is_price_complete);
     assert_eq!(price, (Some(22_500), false));
+}
+
+#[test]
+fn a_summary_counts_although_no_line_tells_it() {
+    let spent = with_count(BUILD, Count::All(total(0.1, 9000)));
+    assert_eq!(
+        (spent.micro_dollars, spent.tokens),
+        (Some(100_000), Some(9000))
+    );
+    assert!(spent.is_price_complete);
+}
+
+/// Each case could hide what a summary has cost.
+#[test]
+fn a_price_that_can_lack_a_summary_is_not_complete() {
+    for count in [
+        Count::Unknown,
+        // Less than what the turns alone have cost.
+        Count::All(total(0.02, 2000)),
+        Count::AtLeast(total(0.025, 2000)),
+    ] {
+        let spent = with_count(BUILD, count);
+        assert_eq!(
+            (spent.micro_dollars, spent.tokens),
+            (Some(25_000), Some(2000))
+        );
+        assert!(!spent.is_price_complete);
+    }
+    assert!(with_count(BUILD, Count::All(total(0.025, 2000))).is_price_complete);
+    for code in [None, Some(137)] {
+        let (_, end) = read(&writer(), BUILD.as_bytes(), code);
+        assert!(!end.spent.is_price_complete, "{code:?}");
+    }
+}
+
+#[test]
+fn a_conversation_without_a_price_says_nothing_about_it() {
+    let free = with(BUILD, "step_finish", |event| {
+        event["part"]["cost"] = json!(0);
+    });
+    let first: String = free
+        .lines()
+        .take(4)
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let free = first.replace("\"cost\":0.01", "\"cost\":0");
+    let spent = with_count(&free, Count::All(total(0.0, 100)));
+    assert_eq!(spent.micro_dollars, None);
+    assert!(!spent.is_price_complete);
+}
+
+const DRAFT: &str = "{\"steps\": [\"draft\"], \"cannot\": null}";
+const FINAL: &str = "{\"steps\": [], \"cannot\": \"The story contradicts itself\"}";
+
+/// What the agent said last may be what got lost.
+#[test]
+fn a_draft_is_no_answer_if_something_after_it_got_lost() {
+    for size in [300 * 1024, 1100 * 1024] {
+        let long = format!("{}\n{FINAL}", "x".repeat(size));
+        for texts in [[DRAFT, &long], [&long, DRAFT]] {
+            let output = saying(PLAN, &texts);
+            let (_, end) = read(&reader(), output.as_bytes(), Some(0));
+            let why = "A part of the agent's answer could not be read";
+            assert_eq!(failure(&end), (true, why));
+            assert_eq!(end.answer, None);
+        }
+        // Without a form, the work is in the files.
+        let (_, end) = read(&writer(), saying(BUILD, &[&long]).as_bytes(), Some(0));
+        assert!(matches!(end.end, StepEnd::Done(_)), "{end:?}");
+    }
+}
+
+#[test]
+fn what_got_lost_in_an_earlier_turn_does_not_matter() {
+    let long = "x".repeat(300 * 1024);
+    let output = PLAN.replacen("{\\\"steps\\\": [\\\"Too early\\\"]", &long, 1);
+    assert_ne!(output, PLAN);
+    let (_, end) = read(&reader(), output.as_bytes(), Some(0));
+    assert!(matches!(end.end, StepEnd::Done(_)), "{end:?}");
+}
+
+#[test]
+fn a_quote_after_the_answer_is_not_the_answer() {
+    let text = format!("{FINAL}\nThe file plan.json still says {DRAFT}, which is old.");
+    let (_, end) = read(&reader(), saying(PLAN, &[&text]).as_bytes(), Some(0));
+    assert!(failure(&end).0);
+    assert_eq!(end.answer, None);
+}
+
+#[test]
+fn a_step_that_hangs_on_something_left_running_says_so() {
+    let wait = json!({"type": "background_wait", "jobs": [
+        {"id": "1", "kind": "shell", "title": "npm run dev\u{1b}[2J\nnow"},
+    ]});
+    let output = format!("{BUILD}{wait}\n");
+
+    let (_, end) = read(&writer(), output.as_bytes(), None);
+    let words = &end.words;
+    assert!(words.contains("went on waiting for something that the agent had left running: npm"));
+    assert!(words.contains("The total now has the discount.") && !words.contains('\u{1b}'));
+
+    // It ended by itself, or the agent went on.
+    let (_, end) = read(&writer(), output.as_bytes(), Some(0));
+    assert_eq!(end.words, "The total now has the discount.");
+    let start = json!({"type": "step_start", "part": {"messageID": "msg_9"}});
+    let output = format!("{output}{start}\n");
+    let (_, end) = read(&writer(), output.as_bytes(), None);
+    assert!(!end.words.contains("waiting"), "{}", end.words);
 }

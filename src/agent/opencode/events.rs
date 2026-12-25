@@ -30,6 +30,7 @@ pub(super) fn read(program: &mut OpenCode, line: &[u8]) -> Vec<Sign> {
     let event = (line.len() <= MOST_LINE).then(|| serde_json::from_slice(line).ok());
     let Some(event @ Value::Object(_)) = event.flatten() else {
         program.is_unreadable = true;
+        program.last_text = None;
         program.reason = None;
         return vec![Sign::Alive];
     };
@@ -39,6 +40,11 @@ pub(super) fn read(program: &mut OpenCode, line: &[u8]) -> Vec<Sign> {
         "step_finish" => end_turn(program, part),
         "text" => say(program, part),
         "tool_use" => return use_tool(program, part),
+        "background_wait" => {
+            let title = event["jobs"][0]["title"].as_str().unwrap_or_default();
+            program.waits_for = Some(name(title));
+            Sign::Alive
+        }
         "retry" => {
             program.fault = Some(Fault::read(&event["error"], (program.now)()));
             let at = event["nextRetryAt"].as_i64();
@@ -65,8 +71,9 @@ fn begin_turn(program: &mut OpenCode, part: &Value) -> Sign {
     program.turn = Some(message.into());
     program.reason = None;
     program.is_unreadable = false;
+    program.waits_for = None;
     program.last_words = Words::default();
-    program.last_text.clear();
+    program.last_text = Some(String::new());
     if program.turns >= program.most_turns {
         program.over.get_or_insert(LimitKind::Turns);
         return Sign::Over;
@@ -102,8 +109,8 @@ fn add(sum: Option<u64>, more: Option<u64>) -> Option<u64> {
     sum.into_iter().chain(more).reduce(u64::saturating_add)
 }
 
-/// All that went through the model in this turn.
-fn tokens(tokens: &Value) -> Option<u64> {
+/// All that went through the model.
+pub(super) fn tokens(tokens: &Value) -> Option<u64> {
     let cache = &tokens["cache"];
     let counts = [
         &tokens["input"],
@@ -121,10 +128,11 @@ fn say(program: &mut OpenCode, part: &Value) -> Sign {
     program.fault = None;
     program.last_words.add(text);
     // An answer that is longer than this is none that anybody asked for.
-    if program.last_text.len() + text.len() <= 4 * MOST_WORDS {
-        program.last_text.push_str(text);
-        program.last_text.push('\n');
-    }
+    program.last_text = program.last_text.take().and_then(|mut all| {
+        all.push_str(text);
+        all.push('\n');
+        (all.len() <= 4 * MOST_WORDS).then_some(all)
+    });
     let shown = program.words.add(text);
     if shown.is_empty() {
         return Sign::Alive;
@@ -139,7 +147,12 @@ fn use_tool(program: &mut OpenCode, part: &Value) -> Vec<Sign> {
     let tool = part["tool"].as_str().unwrap_or_default();
     let state = &part["state"];
     let mut signs = vec![Sign::Tool(name(tool))];
-    if state["status"] != "error" && !tools(program.rights).contains(&tool) {
+    // It runs its own shell also under these names, and tells the one that the model used.
+    let own = match tool {
+        "bash" | "Bash" => "shell",
+        _ => tool,
+    };
+    if state["status"] != "error" && !tools(program.rights).contains(&own) {
         let why = format!("{NAME} used the tool \"{}\"", shown(tool));
         signs.push(Sign::Strange(advice(&why)));
         program.strange.get_or_insert(why);

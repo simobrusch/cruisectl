@@ -14,6 +14,8 @@ pub(super) enum Refusal {
     Version(AiError),
     /// The program didn't answer a question about itself.
     Silent,
+    /// The disk is nearly full.
+    NoRoom,
     /// It was stopped before the agent began.
     Stopped,
     Start(StartError),
@@ -36,8 +38,13 @@ impl fmt::Display for Refusal {
             Self::Home(HomeError::Unusable(why)) => f.write_str(why),
             Self::Version(error) => error.fmt(f),
             Self::Silent => f.write_str(
-                "The program of the agent didn't say which logins it has, so it got nothing.",
+                "The program of the agent didn't answer a question about itself, so the agent \
+                 didn't start. If that happens again, start the program yourself and see what it \
+                 says.",
             ),
+            Self::NoRoom => {
+                f.write_str("The disk of this computer is nearly full. Make room, then go on.")
+            }
             Self::Stopped => f.write_str("It was stopped."),
             Self::TooLarge => f.write_str("The agent can't be told more than 10 MB."),
             Self::Start(error) => error.fmt(f),
@@ -55,6 +62,10 @@ impl Refusal {
                 false,
             ),
             Self::Silent => ("The program of the agent doesn't answer", true),
+            Self::NoRoom => (
+                "The disk of this computer is nearly full, so the agent was not started",
+                false,
+            ),
             Self::Stopped => ("It was stopped", true),
             Self::Home(_) => ("The home of the agents can't be used", false),
             Self::TooLarge => (

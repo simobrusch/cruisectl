@@ -241,13 +241,16 @@ impl StepRunner for Runner {
             stop_all.cancel();
         };
         let ((followed, took), ()) = tokio::join!(following, watching);
-        let login = care.finish().await;
         if let Some(line) = lines.last() {
             let signs = program.read(&line);
             is_over |= signs
                 .iter()
                 .any(|sign| matches!(sign, Sign::Strange(_) | Sign::Over));
         }
+        self.count(&mut agent, &care, place, &followed, is_over, &stop)
+            .await;
+        let login = care.finish().await;
+        let program = agent.program();
         let end = program.end(followed.code, took);
         let how = self.how(end.end, &followed, is_over, &job);
         let how = match (how, login.verdict.failure()) {

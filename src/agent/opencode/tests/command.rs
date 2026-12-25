@@ -191,6 +191,24 @@ fn a_conversation_keeps_its_name() {
     assert!(has(&call(&going_on()), &session));
 }
 
+/// `OpenCode` waits for a program that an agent left running, and nothing would happen
+/// until our limit.
+#[test]
+fn who_can_start_programs_is_told_to_end_them() {
+    let system = |job| settings(&job)["agents"]["cruisectl"]["system"].to_string();
+    assert!(system(writer()).contains("end every program that you have left running"));
+    assert!(!system(reader()).contains("left running"));
+}
+
+/// They cost money, also if nobody needs them.
+#[test]
+fn no_summary_is_written_ahead() {
+    let settings = settings(&writer());
+    assert_eq!(settings["compaction"], json!({"background": false}));
+    let older = json!({"background_compaction": false});
+    assert_eq!(settings["experimental"], older);
+}
+
 /// On its last step, `OpenCode` lets the agent only sum up, and then says that all is done.
 #[test]
 fn it_has_one_turn_more_than_allowed() {

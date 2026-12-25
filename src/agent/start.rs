@@ -10,10 +10,11 @@ use tokio_util::sync::CancellationToken;
 use super::about;
 use super::claude::Claude;
 use super::copy::StepCopy;
+use super::follow::{Cut, Followed};
 use super::home::{self, Folders, HomeError};
 use super::keeper::{Finished, Keeper, Settled, settle};
 use super::leak;
-use super::opencode::{self, OpenCode, StepHome};
+use super::opencode::{self, Count, OpenCode, OpenStep};
 use super::program::{Call, Program};
 use super::refusal::Refusal;
 use super::verdict::Verdict;
@@ -57,7 +58,7 @@ pub(super) enum Care {
     /// The program can renew it.
     Login(Keeper),
     /// It stays as it is.
-    Key(StepHome),
+    Key(OpenStep),
 }
 
 impl Care {
@@ -87,6 +88,34 @@ impl Care {
 }
 
 impl Runner {
+    /// Finds out what the program doesn't tell about the price by itself. Nothing of the
+    /// step may run any more, but its home is still needed.
+    pub(super) async fn count(
+        &self,
+        agent: &mut Agent,
+        care: &Care,
+        place: &AgentPlace,
+        followed: &Followed,
+        is_over: bool,
+        stop: &CancellationToken,
+    ) {
+        if let (Agent::OpenCode(program), Care::Key(step)) = (agent, care) {
+            // Whoever stops a step doesn't want to wait for this.
+            let is_wanted = followed.cut != Some(Cut::Stopped) && !followed.is_left;
+            let total = if is_wanted {
+                self.total_of(step, place, stop).await
+            } else {
+                None
+            };
+            let was_ended = followed.cut.is_some() || is_over;
+            program.count(match total {
+                Some(total) if was_ended => Count::AtLeast(total),
+                Some(total) => Count::All(total),
+                None => Count::Unknown,
+            });
+        }
+    }
+
     pub(super) async fn start_agent(
         &self,
         work: &WorkId,

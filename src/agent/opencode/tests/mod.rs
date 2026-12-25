@@ -9,13 +9,13 @@ use std::time::Duration;
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
-use super::OpenCode;
+use super::{Count, OpenCode, Total};
 use crate::agent::lines::Lines;
 use crate::agent::program::Program as _;
 use crate::agent::samples::{CONVERSATION, job};
 use crate::agent::{AgentEnd, PriceOf, Rights, Sign, StepJob};
 use crate::ai::Program;
-use crate::domain::work::{Conversation, Need, Step, StepEnd};
+use crate::domain::work::{Conversation, Need, Spent, Step, StepEnd};
 
 const NOW: Timestamp = Timestamp::constant(1_798_030_000, 0);
 /// What we measured, which isn't what the lines say.
@@ -71,7 +71,44 @@ fn read(job: &StepJob, output: &[u8], code: Option<i32>) -> (Vec<Sign>, AgentEnd
         signs.extend(found.iter().flat_map(|line| program.read(line)));
     }
     signs.extend(lines.last().iter().flat_map(|line| program.read(line)));
+    // The conversation has cost what the turns did.
+    let total = Total {
+        dollars: Duration::from_micros(program.micro_dollars.unwrap_or(0)).as_secs_f64(),
+        tokens: program.tokens.unwrap_or(0),
+    };
+    program.count(Count::All(total));
     (signs, program.end(code, TOOK))
+}
+
+/// What the step has used up if the conversation says this about it.
+fn with_count(output: &str, count: Count) -> Spent {
+    let mut program = program(&writer());
+    for line in output.lines() {
+        program.read(line.as_bytes());
+    }
+    program.count(count);
+    program.end(Some(0), TOOK).spent
+}
+
+fn total(dollars: f64, tokens: u64) -> Total {
+    Total { dollars, tokens }
+}
+
+/// The lines, in which the last turn says these texts, one event each.
+fn saying(output: &str, texts: &[&str]) -> String {
+    let mut lines: Vec<String> = output.lines().map(Into::into).collect();
+    let last = lines.iter().rposition(|line| line.contains("\"text\""));
+    let last = last.expect("a text");
+    let mut event: Value = serde_json::from_str(&lines[last]).expect("JSON");
+    let said: Vec<_> = texts
+        .iter()
+        .map(|text| {
+            event["part"]["text"] = json!(text);
+            event.to_string()
+        })
+        .collect();
+    lines.splice(last..=last, said);
+    lines.join("\n") + "\n"
 }
 
 fn signs(output: &str) -> Vec<Sign> {

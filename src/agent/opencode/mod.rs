@@ -3,7 +3,9 @@
 //! It never says with which tools and servers it runs, so that can't be checked at the
 //! start: a tool that we didn't allow is only noticed once it was used. It also has no
 //! limit for the price, and at its limit for the turns it ends as if all was done. So
-//! we count both.
+//! we count both. When a conversation gets too long, it lets the model sum it up and says
+//! nothing about the price of that. So we ask for the price of the whole conversation
+//! before and after a step.
 
 mod answer;
 mod command;
@@ -11,6 +13,7 @@ mod events;
 mod fault;
 mod home;
 mod key;
+mod session;
 mod start;
 
 use std::path::Path;
@@ -26,7 +29,9 @@ use super::words::{Words, identifier};
 use super::{AgentEnd, PriceOf, Rights, Sign, StepJob};
 use crate::domain::work::{LimitKind, Spent, StepEnd, Yield};
 use fault::Fault;
-pub(super) use home::{StepHome, login_command, tidy_up};
+pub(super) use home::{login_command, tidy_up};
+use session::Total;
+pub(super) use start::OpenStep;
 
 const NAME: &str = "OpenCode";
 /// Has no key, and nobody knows what else its login may do.
@@ -39,6 +44,15 @@ const MOST_NAME: usize = 24;
 struct Service {
     name: &'static str,
     hosts: &'static [&'static str],
+}
+
+/// What a step has used up as its conversation says it, with the summaries.
+#[derive(Clone, Copy)]
+pub(super) enum Count {
+    Unknown,
+    /// It may have paid for something that it could not save any more.
+    AtLeast(Total),
+    All(Total),
 }
 
 /// Reads what one run of `OpenCode` writes, and remembers what its end needs.
@@ -61,6 +75,8 @@ pub(crate) struct OpenCode {
     reason: Option<String>,
     /// A line that nobody can read came after the last turn.
     is_unreadable: bool,
+    /// The agent is done, but this still runs.
+    waits_for: Option<String>,
     /// How it runs in another way than we asked for.
     strange: Option<String>,
     /// The limit that we hold ourselves.
@@ -72,12 +88,13 @@ pub(crate) struct OpenCode {
     words: Words,
     /// Only in the last turn.
     last_words: Words,
-    /// The same as it came, to find the answer in it.
-    last_text: String,
+    /// The same as it came, to find the answer in it. `None` if a part of it got lost.
+    last_text: Option<String>,
     tokens: Option<u64>,
     micro_dollars: Option<u64>,
     /// Some turn has no known price.
     is_price_open: bool,
+    count: Count,
 }
 
 impl OpenCode {
@@ -110,17 +127,24 @@ impl OpenCode {
             has_answered: false,
             reason: None,
             is_unreadable: false,
+            waits_for: None,
             strange: None,
             over: None,
             fault: None,
             refused: Vec::new(),
             words: Words::default(),
             last_words: Words::default(),
-            last_text: String::new(),
+            last_text: Some(String::new()),
             tokens: None,
             micro_dollars: None,
             is_price_open: false,
+            count: Count::Unknown,
         })
+    }
+
+    /// What the whole step has used up, once nothing of it runs any more.
+    pub fn count(&mut self, count: Count) {
+        self.count = count;
     }
 
     fn step_end(&self, code: Option<i32>, answer: Option<&Value>) -> StepEnd {
@@ -157,6 +181,9 @@ impl OpenCode {
             let why = format!("{NAME} gave a result, but then failed{with_code}");
             return failed(why, true);
         }
+        if self.shape.is_some() && self.last_text.is_none() {
+            return failed("A part of the agent's answer could not be read", true);
+        }
         if self.shape.is_some() && answer.is_none() {
             let why = "The agent gave no answer in the form that it was asked for";
             return failed(why, true);
@@ -164,14 +191,30 @@ impl OpenCode {
         StepEnd::Done(Yield::Nothing)
     }
 
-    fn spent(&self, took: Duration) -> Spent {
-        let is_complete = !self.is_price_open && self.ended_turns == self.turns;
+    fn spent(&self, code: Option<i32>, took: Duration) -> Spent {
+        let (total, is_all) = match self.count {
+            Count::Unknown => (None, false),
+            Count::AtLeast(total) => (Some(total), false),
+            Count::All(total) => (Some(total), true),
+        };
+        let all = total.and_then(|total| micro_dollars(total.dollars));
+        // It says zero if it doesn't know the price of the model.
+        let all = all.filter(|all| *all > 0 || self.micro_dollars.is_some());
+        // Each turn was rounded.
+        let has_all = |all: u64| all.saturating_add(self.turns) >= self.micro_dollars.unwrap_or(0);
+        let is_complete = !self.is_price_open
+            && is_all
+            // The same if a signal ended it, which a shell tells by such a code.
+            && code.is_some_and(|code| code < 128)
+            && self.ended_turns == self.turns
+            && all.is_some_and(has_all);
+        let tokens = total.map(|total| total.tokens);
         Spent {
             seconds: took.as_secs(),
             turns: self.has_answered.then_some(self.turns),
-            tokens: self.tokens,
-            micro_dollars: self.micro_dollars,
-            is_price_complete: is_complete && self.micro_dollars.is_some(),
+            tokens: self.tokens.max(tokens.filter(|tokens| *tokens > 0)),
+            micro_dollars: self.micro_dollars.max(all),
+            is_price_complete: is_complete,
         }
     }
 }
@@ -187,7 +230,8 @@ impl Program for OpenCode {
 
     fn end(&self, code: Option<i32>, took: Duration) -> AgentEnd {
         let shape = self.shape.as_ref();
-        let answer = shape.and_then(|shape| answer::find(&self.last_text, shape));
+        let answer = shape.zip(self.last_text.as_ref());
+        let answer = answer.and_then(|(shape, text)| answer::find(text, shape));
         let end = self.step_end(code, answer.as_ref());
         let said = if self.last_words.is_empty() {
             &self.words
@@ -199,11 +243,18 @@ impl Program for OpenCode {
             (None, Some(fault)) if self.over.is_none() => fault.words.clone(),
             _ => said.text(),
         };
+        let words = match &self.waits_for {
+            Some(title) if code != Some(0) => format!(
+                "The agent was done, but {NAME} went on waiting for something that the agent had \
+                 left running: {title}\n\n{words}"
+            ),
+            _ => words,
+        };
         AgentEnd {
             answer: answer.filter(|_| matches!(end, StepEnd::Done(_))),
             words,
             refused: self.refused.clone(),
-            spent: self.spent(took),
+            spent: self.spent(code, took),
             price_of: PriceOf::Step,
             ..AgentEnd::only(end)
         }

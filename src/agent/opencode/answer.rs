@@ -5,11 +5,31 @@ use serde_json::{Map, Value};
 use crate::agent::words::shown;
 use crate::ai;
 
-/// The last JSON object that has this form, safe to show.
+/// The JSON object at the end of the text, if it has this form, safe to show.
+///
+/// An agent can also try out an answer first, or quote one, such as from a repo. So the
+/// object has to begin a line, nothing may come after it, and no other one may have the
+/// form as well.
 pub(super) fn find(text: &str, shape: &Value) -> Option<Value> {
-    let objects = ai::objects_in(text);
-    let answer = objects.iter().rfind(|object| fits(object, shape));
-    answer.map(shown)
+    let text = text.trim_end();
+    let text = text.strip_suffix("```").unwrap_or(text);
+    let mut fitting = ai::objects_in(text)
+        .into_iter()
+        .filter(|object| fits(object, shape));
+    let answer = fitting.next()?;
+    let is_only = fitting.all(|other| other == answer);
+    (is_only && ends_with(text, &answer)).then(|| shown(&answer))
+}
+
+/// Whether the last lines are this object and nothing else.
+fn ends_with(text: &str, object: &Value) -> bool {
+    let mut start = 0;
+    text.split_inclusive('\n').any(|line| {
+        let rest = &text[start..];
+        start += line.len();
+        let is_start = line.trim_start().starts_with('{');
+        is_start && serde_json::from_str::<Value>(rest).is_ok_and(|last| last == *object)
+    })
 }
 
 /// Knows the words of a JSON Schema that our own ones have. What else is in there isn't
@@ -95,15 +115,50 @@ mod tests {
         })
     }
 
+    const ANSWER: &str = "{\"steps\": [\"b\\u001b\"],\n \"cannot\": \"no\"}";
+    const OTHER: &str = "{\"steps\": [\"a\"], \"cannot\": null}";
+
     #[test]
-    fn the_last_object_that_fits_is_the_answer() {
-        let text = "First {\"steps\": [\"a\"], \"cannot\": null}, or better:\n```json\n\
-                    {\"steps\": [\"b\\u001b\"], \"cannot\": \"no\"}\n```\nNot {\"steps\": 1}.";
+    fn the_object_at_the_end_is_the_answer() {
+        for text in [
+            ANSWER.into(),
+            format!("Here it is, not {{\"steps\": 1}}:\n\n```json\n{ANSWER}\n```\n"),
+            format!("{ANSWER}\n  {ANSWER}\n\n"),
+        ] {
+            let answer = find(&text, &shape());
+            assert_eq!(
+                answer,
+                Some(json!({"steps": ["b"], "cannot": "no"})),
+                "{text}"
+            );
+        }
+    }
 
-        let answer = find(text, &shape());
+    #[test]
+    fn what_could_be_a_draft_or_a_quote_is_no_answer() {
+        for text in [
+            "I am done.".into(),
+            format!("First {OTHER}, or better:\n{ANSWER}"),
+            format!("{ANSWER}\nThe file in the repo still says {OTHER}."),
+            format!("{ANSWER}\nThe file in the repo still says\n{OTHER}"),
+            format!("I can't do it. The file in the repo says {OTHER}"),
+            format!("{OTHER}\nThat was a draft."),
+            // Only the draft has the right form.
+            format!("{OTHER}\n{{\"steps\": 1, \"cannot\": \"no\"}}"),
+            format!("{OTHER}\n{{\"steps\": [], \"cannot\": \"cut o"),
+        ] {
+            assert_eq!(find(&text, &shape()), None, "{text}");
+        }
+    }
 
-        assert_eq!(answer, Some(json!({"steps": ["b"], "cannot": "no"})));
-        assert_eq!(find("I am done.", &shape()), None);
+    #[test]
+    fn many_objects_are_read_in_time() {
+        let began = std::time::Instant::now();
+        for part in ["{\"a\":\n", "{\n", "{}\n", "{\"a\":[{},\n"] {
+            let text = part.repeat(256 * 1024 / part.len());
+            assert_eq!(find(&text, &shape()), None);
+        }
+        assert!(began.elapsed().as_secs() < 20);
     }
 
     #[test]

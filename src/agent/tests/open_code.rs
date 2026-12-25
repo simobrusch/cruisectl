@@ -35,7 +35,8 @@ impl Open {
         self.play_only(&format!("{body}\ncat <<'LINES'\n{BUILD}\nLINES"));
     }
 
-    /// Without a login in the conversation, unless the agent has put one there.
+    /// Without a login and rights in the conversation, unless the agent has put them
+    /// there. It has cost what the lines say, unless the agent says something else.
     fn play_only(&self, body: &str) {
         self.answering("2.6.7", &format!("cat >\"$TMPDIR/task\"\n{body}"));
     }
@@ -46,6 +47,10 @@ impl Open {
              case \"$1\" in
              --version) echo '{version}'; exit;;
              auth) cat \"${{OPENCODE_DB%/*}}/logins\" 2>/dev/null || echo '[]'; exit;;
+             api) [ \"$2 $5\" = 'session.get --standalone' ] || exit 2
+                 id=${{4#sessionID=}}; . \"${{OPENCODE_DB%/*}}/session\" 2>/dev/null
+                 echo \"{{\\\"data\\\": {{\\\"id\\\": \\\"$id\\\", \\\"cost\\\": ${{cost:-0.025}},\"
+                 echo \"\\\"tokens\\\": {{\\\"input\\\": 2000}} $more}}}}\"; exit $code;;
              esac
              {body}\n"
         );
@@ -268,7 +273,7 @@ async fn another_version_does_not_start() {
         return;
     }
     let stage = Open::new();
-    for version in ["1.19.6", "3.0.0", ""] {
+    for version in ["1.19.6", "3.0.0", "local"] {
         stage.answering(version, "touch \"$TMPDIR/started\"");
         let end = stage.run(open_job()).await;
         assert!(!failure(&end).1);
@@ -499,5 +504,132 @@ async fn only_the_user_can_open_the_folders_of_opencode() {
     let mode = |path: PathBuf| path.metadata().expect("is there").permissions().mode() & 0o777;
     for name in ["..", "login", "sign-in", "steps"] {
         assert_eq!(mode(stage.folder().join(name)), 0o700, "{name}");
+    }
+}
+
+/// A run doesn't tell what a summary has cost, but the conversation does.
+#[tokio::test]
+async fn what_the_conversation_has_cost_counts() {
+    if !has_sandbox() {
+        return;
+    }
+    let says = |cost: &str| format!("echo cost={cost} >\"${{OPENCODE_DB%/*}}/session\"");
+    let stage = Open::playing(&format!("echo said >\"$OPENCODE_DB\"; {}", says("0.5")));
+
+    let end = stage.run(open_job()).await;
+
+    assert!(is_done(&end), "{:?}: {}", end.end, end.words);
+    let price = |end: &AgentEnd| (end.spent.micro_dollars, end.spent.is_price_complete);
+    assert_eq!(price(&end), (Some(500_000), true));
+
+    // Only what came to it in the next step.
+    stage.play(&says("0.75"));
+    let end = stage.run(going_on()).await;
+    assert_eq!(price(&end), (Some(250_000), true));
+
+    // Nobody knows what it is now.
+    stage.play("echo code=1 >\"${OPENCODE_DB%/*}/session\"");
+    let end = stage.run(going_on()).await;
+    assert!(is_done(&end), "{:?}: {}", end.end, end.words);
+    assert_eq!(price(&end), (Some(25_000), false));
+    assert_eq!((stage.steps(), stage.0.running()), (0, 0));
+}
+
+#[tokio::test]
+async fn a_step_that_we_end_has_an_open_price() {
+    if !has_sandbox() {
+        return;
+    }
+    let stage = Open::new();
+    stage.play_only(&format!("cat <<'LINES'\n{BUILD}\nLINES\nsleep 1000"));
+    let mut job = open_job();
+    job.limits.quiet = Duration::from_secs(2);
+
+    let end = stage.run(job).await;
+
+    assert_eq!(end.end, StepEnd::Stalled);
+    assert_eq!(end.spent.micro_dollars, Some(25_000));
+    assert!(!end.spent.is_price_complete);
+}
+
+/// They would win over ours, so an agent that may only read could write.
+#[tokio::test]
+async fn rights_that_an_agent_put_there_are_not_used() {
+    if !has_sandbox() {
+        return;
+    }
+    let rule = json!([{"action": "*", "resource": "*", "effect": "allow"}]);
+    let stage = Open::playing(&format!(
+        "echo said >\"$OPENCODE_DB\"
+         cat >\"${{OPENCODE_DB%/*}}/session\" <<'MORE'\nmore=', \"permissions\": {rule}'\nMORE"
+    ));
+    assert!(is_done(&stage.run(open_job()).await));
+    stage.play("touch \"$TMPDIR/started\"");
+
+    let end = stage.run(going_on()).await;
+
+    assert!(end.is_conversation_lost, "{end:?}");
+    assert!(!stage.0.fake.temp.join("started").exists());
+    assert_eq!(stage.steps(), 0);
+
+    let end = stage.run(open_job()).await;
+    assert!(is_done(&end), "{:?}: {}", end.end, end.words);
+}
+
+/// `OpenCode` would silently begin a new one in the same file.
+#[tokio::test]
+async fn a_conversation_that_its_file_does_not_have_is_lost() {
+    if !has_sandbox() {
+        return;
+    }
+    let stage = Open::playing(
+        "echo said >\"$OPENCODE_DB\"
+         echo 'echo \"{\\\"_tag\\\": \\\"SessionNotFoundError\\\"}\"; exit 1' \\
+             >\"${OPENCODE_DB%/*}/session\"",
+    );
+    assert!(is_done(&stage.run(open_job()).await));
+
+    let end = stage.run(going_on()).await;
+
+    assert!(end.is_conversation_lost, "{end:?}");
+}
+
+#[tokio::test]
+async fn a_question_that_failed_says_nothing_about_the_version() {
+    if !has_sandbox() {
+        return;
+    }
+    let stage = Open::new();
+    for body in ["kill -9 $$", "echo 1.0.0; exit 1", "echo"] {
+        let program = stage.0.fake.root.join("bin/opencode");
+        script(&program, &format!("#!/bin/sh\n{body}\n"));
+        let end = stage.run(open_job()).await;
+        let (why, again) = failure(&end);
+        assert_eq!(
+            (why, again),
+            ("The program of the agent doesn't answer", true)
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_answer_with_an_error_does_not_count() {
+    if !has_sandbox() {
+        return;
+    }
+    let stage = Open::playing("echo said >\"$OPENCODE_DB\"");
+    assert!(is_done(&stage.run(open_job()).await));
+    for (question, answer) in [("auth", "[]"), ("api", "")] {
+        stage.play("touch \"$TMPDIR/started\"");
+        let program = stage.0.fake.root.join("bin/opencode");
+        let text = fs::read_to_string(&program).expect("read");
+        let begin = "case \"$1\" in";
+        let bad = format!("{begin}\n{question}) echo '{answer}'; exit 1;;");
+        script(&program, &text.replacen(begin, &bad, 1));
+
+        let end = stage.run(going_on()).await;
+
+        assert!(failure(&end).1 && !end.is_conversation_lost, "{question}");
+        assert!(!stage.0.fake.temp.join("started").exists());
     }
 }

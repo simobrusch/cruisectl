@@ -1,4 +1,4 @@
-//! Starts `OpenCode` for a step, after two questions to it.
+//! Starts `OpenCode` for a step, after some questions to it.
 
 use std::ffi::OsString;
 use std::sync::PoisonError;
@@ -9,13 +9,15 @@ use tokio::task::spawn_blocking;
 use tokio_util::sync::CancellationToken;
 
 use super::OpenCode;
-use super::command::environment;
+use super::command::{environment, session_of};
 use super::home::{self, StepHome};
+use super::session::{self, Session, Total};
 use crate::agent::follow::{Cut, follow};
 use crate::agent::home::HomeError;
 use crate::agent::live::open_code::FIRST_OF_2;
 use crate::agent::refusal::Refusal;
 use crate::agent::start::crashed;
+use crate::agent::watch::Limit;
 use crate::agent::{AgentPlace, Runner, StepJob};
 use crate::ai::{self, AiError, Version};
 use crate::domain::work::WorkId;
@@ -28,6 +30,36 @@ const AFTER_2: Version = Version(3, 0, 0);
 /// How much of an answer is kept, in bytes.
 const MOST_ANSWER: usize = 64 * 1024;
 
+/// What a step needs until its end.
+pub(in crate::agent) struct OpenStep {
+    step: StepHome,
+    /// To ask about the conversation once more.
+    asked: AgentHome,
+    session: String,
+    before: Total,
+}
+
+impl OpenStep {
+    /// See [`StepHome::close`].
+    pub fn close(self) -> bool {
+        self.step.close()
+    }
+}
+
+/// What the program said to a question.
+struct Answer {
+    text: String,
+    is_good: bool,
+}
+
+impl Answer {
+    /// One that it gave before it failed could be half of it.
+    fn whole(self) -> Result<String, Refusal> {
+        let is_there = self.is_good && !self.text.trim().is_empty();
+        is_there.then_some(self.text).ok_or(Refusal::Silent)
+    }
+}
+
 impl Runner {
     pub(in crate::agent) async fn start_open_code(
         &self,
@@ -36,11 +68,20 @@ impl Runner {
         job: &StepJob,
         program: &OpenCode,
         stop: &CancellationToken,
-    ) -> Result<(Piped, StepHome), Refusal> {
+    ) -> Result<(Piped, OpenStep), Refusal> {
         let version = self.ask(&["--version"], place, None, stop).await?;
-        check_version(&version).map_err(Refusal::Version)?;
+        check_version(&version.whole()?).map_err(Refusal::Version)?;
         let (home, step) = self.open_code_home(work, job, program).await?;
-        match self.start_with(home, place, job, program, stop).await {
+        let mut step = OpenStep {
+            asked: for_questions(&home, program),
+            step,
+            session: session_of(job),
+            before: Total::default(),
+        };
+        match self
+            .start_with(home, &mut step, place, job, program, stop)
+            .await
+        {
             Ok(piped) => Ok((piped, step)),
             Err(refusal) => {
                 // Whether there is another key by now doesn't matter here.
@@ -66,32 +107,68 @@ impl Runner {
         Ok((home, step))
     }
 
-    /// A login in the conversation would win over our key. Only an agent can have put it
-    /// there, and then somebody else would get all that this step sends.
+    /// A login or rights in the conversation would win over ours. Only an agent can have
+    /// put them there. Then somebody else would get all that this step sends, or an agent
+    /// that may only read could write.
     async fn start_with(
         &self,
         home: AgentHome,
+        step: &mut OpenStep,
         place: &AgentPlace,
         job: &StepJob,
         program: &OpenCode,
         stop: &CancellationToken,
     ) -> Result<Piped, Refusal> {
         if job.conversation.is_started {
-            let mut asked = home.clone();
-            for (name, value) in environment(program, &home.folder) {
-                let value = value.to_string_lossy().into_owned();
-                asked.variables.push((name.into(), value));
-            }
             let question = ["auth", "list", "--standalone", "--format=json"];
-            let logins = self.ask(&question, place, Some(asked), stop).await?;
+            let asked = Some(step.asked.clone());
+            let logins = self.ask(&question, place, asked, stop).await?.whole()?;
             let logins = serde_json::from_str::<Vec<Value>>(logins.trim());
-            match logins {
-                Ok(logins) if logins.is_empty() => {}
-                Ok(_) => return Err(Refusal::Home(HomeError::Lost)),
-                Err(_) => return Err(Refusal::Silent),
+            if !logins.map_err(|_| Refusal::Silent)?.is_empty() {
+                return Err(Refusal::Home(HomeError::Lost));
+            }
+            match self.look_at(step, place, stop).await? {
+                Session::Known {
+                    total,
+                    has_rights: false,
+                } => step.before = total,
+                Session::Known { .. } | Session::Missing => {
+                    return Err(Refusal::Home(HomeError::Lost));
+                }
             }
         }
         self.start_in(home, place, job, program).await
+    }
+
+    /// What the step has used up, also for summaries. `None` if that isn't sure.
+    pub(in crate::agent) async fn total_of(
+        &self,
+        step: &OpenStep,
+        place: &AgentPlace,
+        stop: &CancellationToken,
+    ) -> Option<Total> {
+        match self.look_at(step, place, stop).await {
+            Ok(Session::Known { total, .. }) => total.since(step.before),
+            Ok(Session::Missing) | Err(_) => None,
+        }
+    }
+
+    async fn look_at(
+        &self,
+        step: &OpenStep,
+        place: &AgentPlace,
+        stop: &CancellationToken,
+    ) -> Result<Session, Refusal> {
+        let id = format!("sessionID={}", step.session);
+        let question = ["api", "session.get", "--param", &id, "--standalone"];
+        let asked = Some(step.asked.clone());
+        let answer = self.ask(&question, place, asked, stop).await?;
+        match session::read(&answer.text, &step.session) {
+            // It says that with an error.
+            Some(Session::Missing) => Ok(Session::Missing),
+            Some(known) if answer.is_good => Ok(known),
+            _ => Err(Refusal::Silent),
+        }
     }
 
     /// Asks the program about itself, in the sandbox and without a network.
@@ -101,23 +178,38 @@ impl Runner {
         place: &AgentPlace,
         home: Option<AgentHome>,
         stop: &CancellationToken,
-    ) -> Result<String, Refusal> {
+    ) -> Result<Answer, Refusal> {
         let limits = place.limits(home, false, Network::default());
         let arguments = question.iter().map(OsString::from).collect();
         let launch = self.launch(PROGRAM.command(), arguments, place, limits);
         let piped = self.start(move || Ok((launch, Vec::new()))).await?;
         let mut watch = self.watch(place, PATIENCE, None);
-        let mut answer = Tail::new(MOST_ANSWER);
+        let mut text = Tail::new(MOST_ANSWER);
         let followed = follow(&piped, &mut watch, stop, |piece, _| {
-            answer.add(piece);
+            text.add(piece);
             true
         });
         let followed = followed.await;
-        if followed.cut == Some(Cut::Stopped) {
-            return Err(Refusal::Stopped);
+        match followed.cut {
+            Some(Cut::Stopped) => Err(Refusal::Stopped),
+            Some(Cut::Limit(Limit::Room)) => Err(Refusal::NoRoom),
+            Some(Cut::Limit(Limit::Time | Limit::Quiet)) => Err(Refusal::Silent),
+            None => Ok(Answer {
+                text: text.text(),
+                is_good: followed.code == Some(0),
+            }),
         }
-        Ok(answer.text())
     }
+}
+
+/// The same home as for the step, with all that `OpenCode` has to know about it.
+fn for_questions(home: &AgentHome, program: &OpenCode) -> AgentHome {
+    let mut asked = home.clone();
+    for (name, value) in environment(program, &home.folder) {
+        let value = value.to_string_lossy().into_owned();
+        asked.variables.push((name.into(), value));
+    }
+    asked
 }
 
 /// Refuses versions that nobody has looked at, since they may not keep to our settings.
