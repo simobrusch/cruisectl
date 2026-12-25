@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::sync::Mutex as StdMutex;
 
 use serde_json::json;
@@ -78,8 +79,17 @@ impl World {
     fn with_gh(&mut self, token: &str) -> PathBuf {
         let script = self.folder.path().join("gh");
         fs::write(&script, format!("echo {token}")).expect("write");
-        self.gh = Gh::of(vec!["/bin/sh".into(), script.clone().into()]);
+        let program = self.program();
+        if !program.exists() {
+            symlink("/bin/sh", &program).expect("link");
+        }
+        self.gh = Gh::of(vec![program.into(), script.clone().into()]);
         script
+    }
+
+    /// Without it, `gh` isn't installed any more.
+    fn program(&self) -> PathBuf {
+        self.folder.path().join("sh")
     }
 
     /// What was sent to these paths.
@@ -543,12 +553,16 @@ async fn a_login_that_was_changed_or_removed_does_not_stay() {
     let oops = || Reply::says(500, "Oops");
     for what in [
         "gh logged out",
+        "gh logged out, locked keyring",
+        "gh not installed",
         "gh is somebody else",
+        "gh, refused, then no answer",
         "own, deleted",
         "own, deleted, gh fails",
         "own, replaced",
         "refused",
         "logged out",
+        "logged out during a sync",
         "other settings",
     ] {
         let mut world = World::new();
@@ -562,6 +576,21 @@ async fn a_login_that_was_changed_or_removed_does_not_stay() {
         world.fake.edit(|data| data.let_in(lena, 102, "lena"));
         match what {
             "gh logged out" => fs::write(script, NOBODY).expect("write"),
+            "gh logged out, locked keyring" => {
+                fs::write(script, NOBODY).expect("write");
+                world.store.break_down();
+            }
+            "gh not installed" => fs::remove_file(world.program()).expect("remove"),
+            "gh, refused, then no answer" => {
+                let asked = world.folder.path().join("asked");
+                let asked = asked.display();
+                let text = format!(
+                    "if [ -e '{asked}' ]; then echo {lena}; else touch '{asked}'; echo {TOKEN}; fi"
+                );
+                fs::write(script, text).expect("write");
+                world.fake.edit(|data| data.expire(TOKEN));
+                world.fake.on("GET", API, "/user", oops());
+            }
             "gh is somebody else" => {
                 fs::write(script, format!("echo {lena}")).expect("write");
                 world.fake.on("GET", API, "/user", oops());
@@ -578,7 +607,9 @@ async fn a_login_that_was_changed_or_removed_does_not_stay() {
                 world.fake.on("GET", API, "/user", oops());
             }
             "refused" => world.fake.edit(|data| data.expire(TOKEN)),
-            "logged out" => fs::write(script, "exit 1").expect("write"),
+            "logged out" | "logged out during a sync" => {
+                fs::write(script, "exit 1").expect("write");
+            }
             _ => {
                 world.write("user = \"lena\"", &["shop/pay"]);
                 fs::write(script, "exit 1").expect("write");
@@ -586,12 +617,14 @@ async fn a_login_that_was_changed_or_removed_does_not_stay() {
         }
         let before = world.asked("/graphql");
 
-        account.try_login_again();
-        if what == "logged out" {
+        if what != "logged out" {
+            account.try_login_again();
+        }
+        if what.starts_with("logged out") {
             account.login_changed();
         }
 
-        let why = problem(&account).await;
+        let why = repos(&account).await.expect_err(what).to_string();
         let made = account.make(ALEX, &deeds()[0]).await;
         assert_eq!(made, Err(PortError::NotSent(why)), "{what}");
         assert_eq!(world.asked("/graphql"), before, "{what}");
