@@ -339,6 +339,11 @@ fn a_step_that_hangs_on_something_left_running_says_so() {
     assert!(words.contains("went on waiting for something that the agent had left running: npm"));
     assert!(words.contains("The total now has the discount.") && !words.contains('\u{1b}'));
 
+    let nameless = json!({"type": "background_wait", "jobs": [{"id": "1"}]});
+    let nameless = format!("{BUILD}{nameless}\n");
+    let (_, end) = read(&writer(), nameless.as_bytes(), None);
+    assert!(end.words.contains("left running: ?\n"), "{}", end.words);
+
     // It ended by itself, or the agent went on.
     let (_, end) = read(&writer(), output.as_bytes(), Some(0));
     assert_eq!(end.words, "The total now has the discount.");

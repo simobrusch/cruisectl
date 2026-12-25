@@ -130,6 +130,7 @@ Claude Code and OpenCode can work by themselves. For OpenCode:
 - Name a model with its service, such as `agents = ["opencode: anthropic/claude-sonnet-5"]`. The service can be `anthropic`, `openai`, `opencode` or `openrouter`.
 - Agents have a login of their own, and it has to be an API key. An account, such as the one of ChatGPT, doesn't work. If the key is missing, cruisectl shows the command to add it.
 - OpenCode rarely says when a limit of the service ends. cruisectl then asks you how to go on.
+- OpenCode sums up a long conversation by itself. What that costs is only known once the step has ended, so a step can cost more than `dollars` by that much.
 - If OpenCode doesn't know the price of a model, `dollars` can't limit it. `minutes`, `turns` and `hours` still do.
 
 Changes count within a minute. If the settings have a mistake or the file is gone, the last good ones stay, and after a start no work goes on before you have fixed it.

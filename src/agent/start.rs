@@ -96,11 +96,10 @@ impl Runner {
         care: &Care,
         place: &AgentPlace,
         followed: &Followed,
-        is_over: bool,
         stop: &CancellationToken,
     ) {
         if let (Agent::OpenCode(program), Care::Key(step)) = (agent, care) {
-            let is_open = followed.cut.is_some() || followed.is_left || is_over;
+            let is_open = followed.cut.is_some() || followed.is_left;
             program.count(match self.total_of(step, place, stop).await {
                 Some(total) if is_open => Count::AtLeast(total),
                 Some(total) => Count::All(total),

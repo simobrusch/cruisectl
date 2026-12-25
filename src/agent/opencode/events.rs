@@ -42,7 +42,8 @@ pub(super) fn read(program: &mut OpenCode, line: &[u8]) -> Vec<Sign> {
         "tool_use" => return use_tool(program, part),
         "background_wait" => {
             let title = event["jobs"][0]["title"].as_str().unwrap_or_default();
-            program.waits_for = Some(name(title));
+            let title = name(title);
+            program.waits_for = Some(if title.is_empty() { "?".into() } else { title });
             Sign::Alive
         }
         "retry" => {

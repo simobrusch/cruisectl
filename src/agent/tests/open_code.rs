@@ -545,7 +545,10 @@ async fn a_step_that_we_end_has_an_open_price() {
         return;
     }
     let stage = Open::new();
-    stage.play_only(&format!("cat <<'LINES'\n{BUILD}\nLINES\nsleep 1000"));
+    // The real one ends in good order too.
+    stage.play_only(&format!(
+        "cat <<'LINES'\n{BUILD}\nLINES\ntrap 'exit 0' INT TERM; while :; do sleep 0.05; done"
+    ));
     let mut job = open_job();
     job.limits.quiet = Duration::from_secs(2);
 
@@ -623,7 +626,9 @@ async fn an_answer_with_an_error_does_not_count() {
     }
     let stage = Open::playing("echo said >\"$OPENCODE_DB\"");
     assert!(is_done(&stage.run(open_job()).await));
-    for (question, answer) in [("auth", "[]"), ("api", "")] {
+    let id = format!("ses_{}", CONVERSATION.simple());
+    let good = json!({"data": {"id": id, "cost": 0.1, "tokens": {"input": 1}}});
+    for (question, answer) in [("auth", json!([])), ("api", good)] {
         stage.play("touch \"$TMPDIR/started\"");
         let program = stage.0.fake.root.join("bin/opencode");
         let text = fs::read_to_string(&program).expect("read");

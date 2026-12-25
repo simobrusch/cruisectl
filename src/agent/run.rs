@@ -247,8 +247,7 @@ impl StepRunner for Runner {
                 .iter()
                 .any(|sign| matches!(sign, Sign::Strange(_) | Sign::Over));
         }
-        self.count(&mut agent, &care, place, &followed, is_over, &stop)
-            .await;
+        self.count(&mut agent, &care, place, &followed, &stop).await;
         let login = care.finish().await;
         let program = agent.program();
         let end = program.end(followed.code, took);

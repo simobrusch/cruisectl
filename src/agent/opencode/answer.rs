@@ -8,17 +8,15 @@ use crate::ai;
 /// The JSON object at the end of the text, if it has this form, safe to show.
 ///
 /// An agent can also try out an answer first, or quote one, such as from a repo. So the
-/// object has to begin a line, nothing may come after it, and no other one may have the
-/// form as well.
+/// object has to begin a line, nothing may come after it, and none before it may have the
+/// form.
 pub(super) fn find(text: &str, shape: &Value) -> Option<Value> {
     let text = text.trim_end();
     let text = text.strip_suffix("```").unwrap_or(text);
-    let mut fitting = ai::objects_in(text)
-        .into_iter()
-        .filter(|object| fits(object, shape));
-    let answer = fitting.next()?;
-    let is_only = fitting.all(|other| other == answer);
-    (is_only && ends_with(text, &answer)).then(|| shown(&answer))
+    let objects = ai::objects_in(text);
+    // If there is a draft before it, that one isn't at the end.
+    let answer = objects.iter().find(|object| fits(object, shape))?;
+    ends_with(text, answer).then(|| shown(answer))
 }
 
 /// Whether the last lines are this object and nothing else.
@@ -27,8 +25,7 @@ fn ends_with(text: &str, object: &Value) -> bool {
     text.split_inclusive('\n').any(|line| {
         let rest = &text[start..];
         start += line.len();
-        let is_start = line.trim_start().starts_with('{');
-        is_start && serde_json::from_str::<Value>(rest).is_ok_and(|last| last == *object)
+        serde_json::from_str::<Value>(rest).is_ok_and(|last| last == *object)
     })
 }
 
