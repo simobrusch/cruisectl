@@ -11,7 +11,9 @@ impl GitHub for World {
         let prs = truth.prs.iter().filter(|pr| ask.changed.contains(&pr.id));
         let mut prs: Vec<Pr> = prs.map(as_pr).collect();
         if truth.plan.hides_reviewers {
-            prs.iter_mut().for_each(|pr| pr.reviewers.clear());
+            for pr in &mut prs {
+                pr.reviewers.clear();
+            }
         }
         let data = GitHubData {
             prs,
