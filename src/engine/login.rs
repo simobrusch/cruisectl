@@ -65,6 +65,7 @@ impl State {
         self.orders = Orders::default();
         self.recent = Recent::default();
         self.undo.clear();
+        self.edits.undo.clear();
         let is_another = self.whose.account.is_some() && now.is_some();
         self.whose.left_for_good |= for_good || (is_another && self.whose.account != now);
         self.whose.account = now;

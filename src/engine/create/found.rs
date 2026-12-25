@@ -8,8 +8,54 @@ use uuid::Uuid;
 use super::claim::already;
 use super::desk::{Entry, input, on_disk, with_input};
 use super::{Account, Engine, Source, State};
-use crate::domain::FoundText;
-use crate::story_draft::{Draft, DraftStage, LeftText, LeftTexts, Template};
+use crate::domain::{DraftDoubt, FoundText, KnownDraft, KnownText, StoryInput, named, start_of};
+use crate::engine::text::one_line;
+use crate::story_draft::{Aside, Draft, DraftStage, LeftText, LeftTexts, Template};
+
+/// What closed windows left for one draft or edit.
+pub(in crate::engine) struct Left {
+    /// The draft doesn't have these. The oldest one first.
+    waiting: Vec<LeftText>,
+    /// Those that it has.
+    taken: Vec<KnownText>,
+}
+
+impl Left {
+    pub fn is_nothing(&self) -> bool {
+        self.waiting.is_empty()
+    }
+
+    /// Whether the user knows all that would be lost.
+    pub fn is_known(&self, named: &[KnownText]) -> bool {
+        self.lost().iter().all(|text| named.contains(text))
+    }
+
+    /// Those that would be lost.
+    pub fn lost(&self) -> Vec<KnownText> {
+        self.waiting.iter().map(known).collect()
+    }
+
+    pub fn all(&self) -> Vec<KnownText> {
+        let waiting = self.waiting.iter().map(known);
+        waiting.chain(self.taken.iter().copied()).collect()
+    }
+
+    /// Names each text that would be lost. `name` is for the ID of a field, which
+    /// is `None` for the description.
+    pub fn told(&self, name: impl Fn(Option<&str>) -> String) -> Option<String> {
+        let start = match self.waiting.len() {
+            0 => return None,
+            1 => "This text was still in your editor and goes with it:",
+            _ => "These texts were still in your editor and go with it:",
+        };
+        let texts = self.waiting.iter().map(|text| {
+            let name = name(text.about.field.as_deref());
+            format!("{name}:\n{}", start_of(&text.text))
+        });
+        let lines: Vec<String> = [start.into()].into_iter().chain(texts).collect();
+        Some(lines.join("\n"))
+    }
+}
 
 /// What to do with such a text.
 enum Next {
@@ -37,9 +83,11 @@ impl Engine {
             )
         });
         let mut problems: Vec<String> = unreadable.collect();
+        let mut waits = false;
         for text in left.texts {
             let account = &text.about.account;
             let next = self.lock().next_for(&text);
+            waits |= matches!(next, Next::Wait);
             let is_safe = match next {
                 Next::Remove => true,
                 Next::Wait => false,
@@ -53,10 +101,14 @@ impl Engine {
                 },
             };
             if is_safe {
-                self.remove_texts(&[text.file]).await;
+                self.remove_texts(&[known(&text)]).await;
             }
         }
         self.name_problems(problems);
+        if waits {
+            // The story of an edit says it.
+            self.change(|_| {});
+        }
     }
 
     fn name_problems(&self, problems: Vec<String>) {
@@ -71,10 +123,18 @@ impl Engine {
 
     /// The first one for this draft.
     pub(super) async fn found_text(&self, draft: &Draft) -> Option<FoundText> {
-        let typed = input(draft);
-        let left = self.left_texts().await;
-        let mut mine = left.texts.into_iter().filter(|x| x.about.draft == draft.id);
-        let found = mine.find(|x| x.about.text_in(&typed).trim() != x.text.trim())?;
+        let is_it = |id| id == draft.id;
+        self.found_in(is_it, &input(draft)).await
+    }
+
+    /// The same for the drafts or edits with these IDs and what was typed there.
+    pub(in crate::engine) async fn found_in(
+        &self,
+        is_it: impl Fn(Uuid) -> bool,
+        typed: &StoryInput,
+    ) -> Option<FoundText> {
+        let left = self.left_for(is_it, typed).await;
+        let found = left.waiting.into_iter().next()?;
         Some(FoundText {
             file: found.file,
             field: found.about.field,
@@ -82,34 +142,69 @@ impl Engine {
         })
     }
 
-    /// What to ask before this draft goes, if the user can't know what is lost.
-    pub(super) async fn loss(&self, draft: &Draft) -> Option<String> {
-        let stage = match draft.stage {
-            DraftStage::Sent => Some("Jira may have this story already."),
-            DraftStage::Missing => Some("Jira doesn't show this story."),
-            DraftStage::Writing | DraftStage::Refused(_) => None,
+    /// All that was left for the drafts or edits with these IDs.
+    pub(in crate::engine) async fn left_for(
+        &self,
+        is_it: impl Fn(Uuid) -> bool,
+        typed: &StoryInput,
+    ) -> Left {
+        let mut left = Left {
+            waiting: Vec::new(),
+            taken: Vec::new(),
         };
-        let waiting = self.found_text(draft).await.map(|found| {
-            let start = found.start();
-            format!("This text was still in your editor and goes with it:\n{start}")
-        });
-        let lines: Vec<String> = stage.map(String::from).into_iter().chain(waiting).collect();
-        (!lines.is_empty()).then(|| format!("{}\nThrow it away?", lines.join("\n")))
+        for text in self.left_texts().await.texts {
+            // Such a draft was made from the text, and has its ID.
+            let is_source = is_it(text.file);
+            if !is_source && !is_it(text.about.draft) {
+                continue;
+            }
+            if is_source || text.about.text_in(typed).trim() == text.text.trim() {
+                left.taken.push(known(&text));
+            } else {
+                left.waiting.push(text);
+            }
+        }
+        left
     }
 
-    /// The user doesn't want this draft any more.
-    pub(super) async fn drop_texts(&self, draft: Uuid) {
-        let left = self.left_texts().await;
-        let mine = left
-            .texts
-            .iter()
-            .filter(|x| [x.about.draft, x.file].contains(&draft));
-        let files: Vec<Uuid> = mine.map(|x| x.file).collect();
-        self.remove_texts(&files).await;
+    pub(super) async fn left_for_draft(&self, draft: &Draft) -> Left {
+        self.left_for(|id| id == draft.id, &input(draft)).await
+    }
+
+    /// Takes these away until [`Self::end_aside`], as long as they are still as they
+    /// were read. `None` if one isn't: then nothing may be thrown away.
+    pub(in crate::engine) async fn set_aside(
+        &self,
+        texts: Vec<KnownText>,
+    ) -> Result<Option<Vec<Aside>>, String> {
+        let Some(desk) = self.desk().filter(|_| !texts.is_empty()) else {
+            return Ok(Some(Vec::new()));
+        };
+        let store = desk.store.clone();
+        let aside = on_disk(move || store.editing().set_aside(&texts)).await?;
+        aside.map_err(|error| format!("The files of your editor can't be moved: {}.", error.kind()))
+    }
+
+    /// `is_over` if nobody needs them any more. Else they are where they were.
+    pub(in crate::engine) async fn end_aside(&self, aside: Vec<Aside>, is_over: bool) {
+        let Some(desk) = self.desk().filter(|_| !aside.is_empty()) else {
+            return;
+        };
+        let store = desk.store.clone();
+        let ended = on_disk(move || {
+            if is_over {
+                store.editing().discard(aside);
+            } else {
+                store.editing().put_back(aside);
+            }
+        });
+        if let Err(why) = ended.await {
+            tracing::warn!("could not end with the files of an editor: {why}");
+        }
     }
 
     /// These are part of a draft on disk now.
-    pub(super) async fn remove_texts(&self, files: &[Uuid]) {
+    pub(in crate::engine) async fn remove_texts(&self, files: &[KnownText]) {
         let Some(desk) = self.desk().filter(|_| !files.is_empty()) else {
             return;
         };
@@ -137,6 +232,77 @@ impl Engine {
     }
 }
 
+fn known(text: &LeftText) -> KnownText {
+    KnownText::of(text.file, &text.text)
+}
+
+/// How this draft is now, for a question about it.
+pub(super) fn known_draft(draft: &Draft) -> KnownDraft {
+    KnownDraft {
+        version: draft.version,
+        doubt: match draft.stage {
+            DraftStage::Sent => Some(DraftDoubt::Sent),
+            DraftStage::Missing => Some(DraftDoubt::Missing),
+            DraftStage::Writing | DraftStage::Refused(_) => None,
+        },
+    }
+}
+
+/// What goes if a draft is thrown away.
+pub(super) struct Lost<'a> {
+    pub draft: &'a Draft,
+    pub left: &'a Left,
+    /// Whether the window shows the draft itself, at the version of now.
+    pub has_form: bool,
+}
+
+impl Lost<'_> {
+    /// What to ask first. `None` if the user has read all of it: `known` and `texts`
+    /// are from the question before.
+    pub fn question(&self, known: Option<KnownDraft>, texts: &[KnownText]) -> Option<String> {
+        let now = known_draft(self.draft);
+        let is_known = match known {
+            Some(known) => known == now,
+            None => self.has_form && now.doubt.is_none(),
+        };
+        if is_known && self.left.is_known(texts) {
+            return None;
+        }
+        let news = known.filter(|known| *known != now);
+        let news = news.map(|_| "This story has changed since the question.".to_string());
+        let doubt = unclear(self.draft).map(String::from);
+        let start = (!self.has_form).then(|| {
+            let Draft { title, text, .. } = self.draft;
+            start_of(&format!("{title}\n{text}"))
+        });
+        let parts = news.into_iter().chain(doubt).chain(start);
+        let parts: Vec<String> = parts.chain(self.texts()).collect();
+        Some(format!("{}\nThrow it away?", parts.join("\n")))
+    }
+
+    fn texts(&self) -> Option<String> {
+        let draft = self.draft;
+        self.left.told(|field| {
+            let field = field.map_or("Description", |id| {
+                draft.names.get(id).map_or(id, String::as_str)
+            });
+            let field = named(&one_line(field));
+            match one_line(draft.title.trim()).as_str() {
+                "" => format!("The new story, {field}"),
+                title => format!("{}, {field}", named(title)),
+            }
+        })
+    }
+}
+
+/// What the user has to know about an earlier try.
+pub(super) fn unclear(draft: &Draft) -> Option<&'static str> {
+    known_draft(draft).doubt.map(|doubt| match doubt {
+        DraftDoubt::Sent => "Jira may have this story already.",
+        DraftDoubt::Missing => "Jira doesn't show this story.",
+    })
+}
+
 impl State {
     fn next_for(&mut self, left: &LeftText) -> Next {
         let about = &left.about;
@@ -155,6 +321,15 @@ impl State {
                 Next::Save(left.file)
             };
         }
+        if let Some(entry) = self.edits.going_on(about.draft, account) {
+            let is_there = about.text_in(&entry.edit.input).trim() == left.text.trim();
+            entry.has_left_text |= !is_there;
+            return if is_there { Next::Remove } else { Next::Wait };
+        }
+        let gone = self.edits.find_gone(about.draft, account);
+        if gone.is_some_and(|edit| about.text_in(&edit.input).trim() == left.text.trim()) {
+            return Next::Remove;
+        }
         let entry = self.new_stories.find(about.draft, account.as_ref());
         if let Some(entry) = entry.filter(|entry| entry.is_kept || entry.is_sending) {
             let is_there = about.text_in(&input(&entry.draft)).trim() == left.text.trim();
@@ -169,7 +344,13 @@ impl State {
         if finished.is_some_and(|one| one.has_text_of(&draft)) {
             return Next::Remove;
         }
-        draft.doubt = finished.map(|one| already(&one.key));
+        let edited = about.edits.as_ref().map(|key| {
+            format!(
+                "This text was for {key}, but that change isn't here any more. Copy what you \
+                 need, then throw this away."
+            )
+        });
+        draft.doubt = finished.map(|one| already(&one.key)).or(edited);
         self.new_stories.open.push(Entry {
             is_kept: true,
             ..Entry::new(draft, None)

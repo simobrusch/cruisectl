@@ -219,10 +219,10 @@ impl Engine {
         if !confirmed {
             let public = self.lock().public_question(&draft);
             let made = self.same_note(&draft);
-            let made = made.map(|made| format!("{made} Create this one too?"));
+            let made = made.map(|made| format!("{made}\nCreate this one too?"));
             let questions: Vec<String> = made.into_iter().chain(public).collect();
             if !questions.is_empty() {
-                return StoryAnswer::NeedsConfirmation(questions.join(" "));
+                return StoryAnswer::NeedsConfirmation(questions.join("\n"));
             }
         }
         // The user agreed to the text when it was sent first.

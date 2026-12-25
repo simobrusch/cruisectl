@@ -12,7 +12,7 @@ type Pair = (usize, usize);
 /// For each new item, the old one that it is. The common start and end come
 /// first, then the longest common part of what is between them. In a very long
 /// text, items that exist only once divide it into shorter parts.
-pub(super) fn align<K: Copy + Eq + Hash>(old: &[K], new: &[K]) -> Vec<Option<usize>> {
+pub(in crate::jira) fn align<K: Copy + Eq + Hash>(old: &[K], new: &[K]) -> Vec<Option<usize>> {
     let mut found = vec![None; new.len()];
     let mut waiting = vec![(0..old.len(), 0..new.len())];
     while let Some((o, n)) = waiting.pop() {

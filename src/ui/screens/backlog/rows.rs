@@ -6,7 +6,7 @@ use crate::domain::{BoardKind, ItemRef, Readiness, Snapshot, Story, StoryKey, is
 use crate::ui::hits::Spot;
 use crate::ui::screens::list::Entry;
 use crate::ui::screens::table::Group;
-use crate::ui::screens::words::{count, story_key, story_title};
+use crate::ui::screens::words::{count, marked_title, story_key};
 use crate::ui::text::clean;
 use crate::ui::theme::Theme;
 use crate::ui::unsaved::is_unsaved;
@@ -15,6 +15,7 @@ pub(super) struct Row<'a> {
     pub story: &'a Story,
     /// The key with a mark while a change is on its way.
     key: String,
+    title: String,
     /// The readiness of an unstarted story, otherwise its column.
     state: String,
 }
@@ -32,7 +33,7 @@ impl Entry for Row<'_> {
 
     fn texts(&self) -> Vec<&str> {
         let person = self.story.assignee.as_ref().map(|p| p.name.as_str());
-        let texts = [&self.key, &self.story.title, &self.state];
+        let texts = [&self.key, &self.title, &self.state];
         texts
             .map(String::as_str)
             .into_iter()
@@ -99,6 +100,7 @@ fn rows(s: &Snapshot, belongs: impl Fn(&Story) -> bool) -> Vec<Row<'_>> {
     let row = |story| Row {
         story,
         key: story_key(&story.key, s),
+        title: marked_title(story, s),
         state: state(s, story),
     };
     stories.into_iter().map(row).collect()
@@ -158,7 +160,7 @@ pub(super) fn cells(row: &Row, theme: Theme) -> Vec<Span<'static>> {
     };
     vec![
         Span::raw(row.key.clone()),
-        Span::raw(story_title(story)),
+        Span::raw(row.title.clone()),
         Span::raw(person.unwrap_or_default()),
         Span::styled(row.state.clone(), state),
         Span::raw(points(story)),

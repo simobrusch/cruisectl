@@ -20,8 +20,8 @@ use super::writer::Writer;
 use super::{create, details};
 use crate::clock::{Clock, Moment, since_start};
 use crate::domain::{
-    Created, Denied, IssueId, NewStory, Person, Sprint, SprintContents, SprintFacts, Status,
-    StoryDetails, StoryForm, StoryKey,
+    Changed, Created, Denied, HistoryMark, IssueId, Landed, NewStory, OpenStory, Person, Sprint,
+    SprintContents, SprintFacts, Status, StoryChange, StoryDetails, StoryForm, StoryKey,
 };
 use crate::ports::{
     Ask, Fetched, Jira, JiraData, NewSprint, Part, PortError, RankMove, Refusal, SprintMove,
@@ -164,6 +164,23 @@ impl Jira for JiraCloud {
         since: Timestamp,
     ) -> Result<Option<(Uuid, Created)>, PortError> {
         create::find(&self.client, project, marks, since).await
+    }
+
+    async fn open_story(&self, key: &StoryKey) -> Result<OpenStory, PortError> {
+        let limit = Limit::start();
+        self.writer(limit).open_story(key, &self.site).await
+    }
+
+    async fn edit_story(&self, change: &StoryChange) -> Result<Changed, PortError> {
+        self.writer(Limit::start()).edit_story(change).await
+    }
+
+    async fn history_mark(&self, key: &StoryKey) -> Result<Option<HistoryMark>, PortError> {
+        self.writer(Limit::start()).history_mark(key).await
+    }
+
+    async fn find_change(&self, change: &StoryChange) -> Result<Landed, PortError> {
+        self.writer(Limit::start()).find_change(change).await
     }
 
     async fn take_back(&self, key: &StoryKey, mark: Uuid, is_sure: bool) -> Result<(), PortError> {

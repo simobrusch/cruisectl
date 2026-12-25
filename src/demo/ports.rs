@@ -8,11 +8,13 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::agents::agents;
+use super::edit::Issues;
 use super::sprints::Sprints;
 use super::{create, data, github};
 use crate::domain::{
-    Choice, Content, Created, Deed, FieldAsk, IssueId, Made, NewStory, Session, Spot,
-    SprintContents, SprintFacts, Status, Story, StoryDetails, StoryForm, StoryKey, Subject, ranked,
+    Changed, Choice, Content, Created, Deed, FieldAsk, IssueId, Landed, Made, NewStory, OpenStory,
+    Session, Spot, SprintContents, SprintFacts, Status, Story, StoryChange, StoryDetails,
+    StoryForm, StoryKey, Subject, ranked,
 };
 use crate::ports::{
     Agents, Ask, DemoAgent, Fetched, Found, GitHub, GitHubAsk, GitHubData, GitHubFetched,
@@ -40,6 +42,7 @@ pub fn ports(now: Timestamp) -> Ports {
         sessions: data::sessions(now),
         made: Mutex::default(),
         fresh: Mutex::default(),
+        issues: Mutex::default(),
     });
     Ports {
         jira: demo.clone(),
@@ -60,12 +63,18 @@ struct Demo {
     made: Mutex<Vec<(Uuid, Created)>>,
     /// The same as they were at first.
     fresh: Mutex<Vec<Story>>,
+    /// The stories that somebody edits. Locked after `jira`.
+    issues: Mutex<Issues>,
 }
 
 impl Demo {
     fn lock(&self) -> MutexGuard<'_, JiraData> {
         // Every change is checked before it is written, so the data stays whole.
         self.jira.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn issues(&self) -> MutexGuard<'_, Issues> {
+        self.issues.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn sprints(&self) -> MutexGuard<'_, Sprints> {
@@ -95,7 +104,12 @@ impl Jira for Demo {
 
     async fn details(&self, key: &StoryKey, _: Option<u64>) -> Result<StoryDetails, PortError> {
         let stories = &self.lock().stories;
-        data::details(key, stories, self.now).ok_or_else(|| missing(key))
+        let details = data::details(key, stories, self.now).ok_or_else(|| missing(key))?;
+        let edited = self.issues().text(key);
+        Ok(StoryDetails {
+            description: edited.unwrap_or(details.description),
+            ..details
+        })
     }
 
     async fn move_story(&self, change: &StatusMove) -> Result<Status, PortError> {
@@ -152,6 +166,21 @@ impl Jira for Demo {
             data.stories.retain(|story| story.key != *key);
         }
         Ok(())
+    }
+
+    async fn open_story(&self, key: &StoryKey) -> Result<OpenStory, PortError> {
+        let data = self.lock();
+        self.issues().open(&data, key)
+    }
+
+    async fn edit_story(&self, change: &StoryChange) -> Result<Changed, PortError> {
+        let mut data = self.lock();
+        self.issues().edit(&mut data, change)
+    }
+
+    async fn find_change(&self, change: &StoryChange) -> Result<Landed, PortError> {
+        let data = self.lock();
+        self.issues().find(&data, change)
     }
 
     async fn sprints(&self) -> Result<Vec<SprintFacts>, PortError> {
@@ -240,7 +269,7 @@ impl Agents for Demo {
     }
 }
 
-fn find<'a>(data: &'a JiraData, key: &StoryKey) -> Result<&'a Story, PortError> {
+pub(super) fn find<'a>(data: &'a JiraData, key: &StoryKey) -> Result<&'a Story, PortError> {
     data.stories
         .iter()
         .find(|story| story.key == *key)
