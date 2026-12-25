@@ -26,6 +26,8 @@ use crate::secrets::Secret;
 
 const JSON: HeaderValue = HeaderValue::from_static("application/vnd.github+json");
 const VERSION: HeaderValue = HeaderValue::from_static("2026-03-10");
+/// Why GitHub refuses a review by Copilot if there were too many.
+pub(super) const COPILOT_LIMIT: &str = "RATE_LIMITED";
 /// How long a request may wait for its turn. A long question takes 10 seconds.
 const PATIENCE: Duration = Duration::from_secs(30);
 const PATIENCE_OF_USER: Duration = Duration::from_secs(15);
@@ -281,10 +283,11 @@ impl Line {
     }
 
     /// Whether GitHub wants fewer requests. A 403 can also mean that the
-    /// organization wants another login, or that a right is missing.
+    /// organization wants another login, or that a right is missing. Copilot has a limit
+    /// of its own for reviews, and nothing else has to wait for that.
     fn is_limit(&self, reply: &Reply) -> bool {
         match reply.status {
-            429 => true,
+            429 => reason_of_copilot(&reply.body).as_deref() != Some(COPILOT_LIMIT),
             403 if sso(&reply.headers, &self.host, &[]).is_some() => false,
             403 => {
                 let words = words_of_github(&reply.body, &[]).unwrap_or_default();
@@ -300,6 +303,12 @@ impl Line {
     pub fn went_well(&self, api: Api) {
         self.refusals[api as usize].store(0, Ordering::Relaxed);
     }
+}
+
+/// Why Copilot wasn't asked for a review, in a word that GitHub keeps stable.
+fn reason_of_copilot(body: &[u8]) -> Option<String> {
+    let body: Value = serde_json::from_slice(body).ok()?;
+    body["failure_reason"].as_str().map(Into::into)
 }
 
 /// Whether these words of GitHub are about too many requests.
