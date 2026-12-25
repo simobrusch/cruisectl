@@ -16,23 +16,21 @@ pub(super) fn question(why: impl Into<String>) -> Failure {
 }
 
 pub(super) fn failed(error: GitError) -> Failure {
-    let why = match &error {
+    let again = may_pass(&error);
+    let why = match error {
         GitError::Refused(Refused::NotTested) => NOT_TESTED.into(),
         // Nobody can say yes to it here, but a commit that is there already is fine.
-        GitError::Deleted(_) => {
-            let why = error.to_string();
+        deleted @ GitError::Deleted(_) => {
+            let why = deleted.to_string();
             let why = why.strip_suffix("Push again if you want it.");
             format!(
                 "{}Push it yourself if you want that, then go on",
                 why.unwrap_or_default()
             )
         }
-        _ => without_stop(&error.to_string()),
+        other => without_stop(&other.to_string()),
     };
-    Failure {
-        why,
-        again: may_pass(&error),
-    }
+    Failure { why, again }
 }
 
 /// Whether it can be over in a while, or the next look says better what it is.

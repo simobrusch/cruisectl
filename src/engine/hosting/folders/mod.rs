@@ -90,7 +90,7 @@ impl Folders for GitFolders {
         match folders.create(&work.branch, &main).await {
             Ok(created) => {
                 let newest = folders.newest(&created.folder).await.map_err(failed)?;
-                Ok(start(newest))
+                Ok(start(&newest))
             }
             Err(GitError::Taken(Taken::WorkFolder(folder))) => {
                 // Commits of an agent that nobody has taken over yet are changes too.
@@ -293,10 +293,10 @@ async fn untouched(folders: &WorkFolders, folder: &WorkFolder) -> Result<Option<
         return Ok(None);
     }
     let newest = folders.newest(folder).await.map_err(failed)?;
-    Ok(Some(start(newest)))
+    Ok(Some(start(&newest)))
 }
 
-fn start(newest: crate::git::Newest) -> Start {
+fn start(newest: &crate::git::Newest) -> Start {
     Start {
         base: sha(&newest.commit),
         tree: tree_of(&newest.tree),
