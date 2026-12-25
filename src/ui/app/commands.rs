@@ -3,7 +3,7 @@
 use super::panes::LIST;
 use super::questions::Question;
 use super::{App, Effect, Engine};
-use crate::domain::{Doubt, ItemRef, Snapshot, Unsaved};
+use crate::domain::{BoardKind, Doubt, ItemRef, Snapshot, Unsaved};
 use crate::ui::command::{self, Cmd, ScreenId};
 use crate::ui::hits::Target;
 use crate::ui::key::display;
@@ -72,11 +72,10 @@ impl App {
                     .inform(&cmd.notice().unwrap_or(NOT_HERE.into()));
             }
             Cmd::Help => {
-                let snapshot = self.snapshot.as_ref();
-                let has_sprints = snapshot.is_none_or(|s| s.board.has_sprints());
+                let board = self.board();
                 self.help = match self.help {
                     Some(_) => None,
-                    None => Some(Help::new(&self.keymap, has_sprints)),
+                    None => Some(Help::new(&self.keymap, board)),
                 }
             }
             Cmd::Back if self.help.is_some() => self.help = None,
@@ -92,6 +91,12 @@ impl App {
             },
         }
         Vec::new()
+    }
+
+    /// What the board has. Until it is there, sprints are likely.
+    pub(super) fn board(&self) -> BoardKind {
+        let snapshot = self.snapshot.as_ref();
+        snapshot.map(|s| s.board).unwrap_or_default()
     }
 
     /// What the cursor is on, if the user can say that it's settled.

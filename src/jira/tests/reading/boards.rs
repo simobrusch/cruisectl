@@ -45,17 +45,12 @@ async fn a_scrum_board_is_read() {
 
 #[tokio::test(start_paused = true)]
 async fn a_kanban_board_has_no_sprints() {
-    for features in [vec![], vec!["BACKLOG"]] {
-        let has_backlog = !features.is_empty();
-        let data = Data {
-            features,
-            ..Data::kanban()
-        };
-
+    let all = ["PAY-1", "PAY-2", "PAY-3", "PAY-4"];
+    for (data, has_backlog) in [(Data::kanban(), false), (Data::kanban_with_backlog(), true)] {
         let (reader, read) = Reader::with(data).await;
 
         assert!(read.sprints.is_empty());
-        assert_eq!(order(&read, None), ["PAY-1", "PAY-2", "PAY-3", "PAY-4"]);
+        assert_eq!(order(&read, None), all);
         let seen = reader.fake.seen();
         let asked = |part: &str| seen.iter().any(|x| x.url.path().ends_with(part));
         assert!(!asked("/sprint"));
@@ -66,25 +61,21 @@ async fn a_kanban_board_has_no_sprints() {
 
 #[tokio::test(start_paused = true)]
 async fn it_says_where_the_stories_are() {
-    use BoardKind::{Columns, ColumnsAndBacklog, Sprints};
-    let kanban = |features: &[&'static str]| Data {
-        features: features.to_vec(),
-        ..Data::kanban()
-    };
+    use BoardKind::{BacklogColumn, Columns, ColumnsAndBacklog, Sprints, Unclear};
     let between_sprints = Data {
         sprints: Vec::new(),
         ..Data::scrum()
     };
     let team = |features: &[&'static str]| Data {
-        kind: "simple",
-        ..kanban(features)
+        features: features.to_vec(),
+        ..Data::team_kanban()
     };
     for (data, expected) in [
         (Data::scrum(), Sprints),
         (between_sprints, Sprints),
         (simple(&["SPRINTS", "BACKLOG"]), Sprints),
-        (kanban(&[]), Columns),
-        (kanban(&["BACKLOG"]), ColumnsAndBacklog),
+        (Data::kanban(), Columns),
+        (Data::kanban_with_backlog(), BacklogColumn),
         (team(&[]), Columns),
         (team(&["BACKLOG"]), ColumnsAndBacklog),
     ] {
@@ -93,11 +84,11 @@ async fn it_says_where_the_stories_are() {
         assert_eq!(read.board, expected, "{name}");
     }
     // As long as Jira does not tell, there may be a backlog.
-    let mut data = kanban(&[]);
-    let path = "/rest/agile/1.0/board/7/features";
-    data.broken.insert(path.into(), trouble());
+    let mut data = Data::kanban_with_backlog();
+    let path = format!("{LISTS}/backlog");
+    data.once(&path, trouble());
     let (_reader, read) = Reader::with(data).await;
-    assert_eq!(read.board, ColumnsAndBacklog);
+    assert_eq!(read.board, Unclear);
 }
 
 /// Jira's documentation has other names than its answers.
@@ -122,7 +113,7 @@ async fn features_have_two_kinds_of_names() {
         (json!([on("feature", "jsw.new.sprints")]), Sprints),
         (json!([]), Sprints),
     ] {
-        let mut data = simple(&["SPRINTS"]);
+        let mut data = simple(&["SPRINTS", "BACKLOG"]);
         let path = "/rest/agile/1.0/board/7/features";
         let reply = Reply::json(200, &json!({ "features": features }));
         data.broken.insert(path.into(), reply);

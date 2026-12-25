@@ -1,6 +1,6 @@
 //! Backlog: ranking stories and planning the sprint.
 
-use cruisectl::domain::{Action, Column, Snapshot};
+use cruisectl::domain::{Action, Column, Limits, Snapshot};
 use cruisectl::ui::app::Effect;
 
 use super::lists::*;
@@ -334,6 +334,7 @@ fn the_state_follows_the_first_and_the_last_column() {
             .map(|name| Column {
                 name: (*name).into(),
                 statuses: vec![status(name).id],
+                limits: Limits::default(),
             })
             .collect();
         let mut ui = open(":backlog", data);

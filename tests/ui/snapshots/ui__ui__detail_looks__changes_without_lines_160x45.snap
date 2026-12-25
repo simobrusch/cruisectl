@@ -1,0 +1,35 @@
+---
+source: tests/ui/detail_looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left                                                                                            6 need you   2 working   1 waiting
+ My work  Board                                                                                                                                  synced 20s ago
+ Esc Back   e Edit   o Browser   ]c Next change   / Search   Tab Next tab   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ PAY-133  Audit log endpoint                                                                                                                          In Review
+ 1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks
+
+ #83 Add audit log endpoint   open
+
+▌3 files   +2622 -12
+   src/audit.rs    +5 -0
+   docs/audit.md   +0 -0
+   Cargo.lock      +2617 -12
+
+ ▾ src/audit.rs
+ @@ -12,3 +12,8 @@ pub fn routes() -> Router {
+   12   12       Router::new()
+   13   13           .route("/invoices", get(list_invoices))
+        14 +         .route("/invoices/{id}/audit", get(audit_log))
+   14   15   }
+        16 +
+        17 + async fn audit_log(Path(id): Path<InvoiceId>, admin: Admin) -> Result<Json<Vec<Entry>>> {
+        18 +     Ok(Json(admin.store.audit_entries(id).await?))
+        19 + }
+
+ ▾ docs/audit.md   renamed
+ Before: docs/logging.md
+ The name changed, but no line of text.
+
+ ▾ Cargo.lock
+ No preview. The change is too large. Open the pull request in the browser to see it.

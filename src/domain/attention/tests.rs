@@ -292,3 +292,53 @@ fn a_colleagues_story_is_not_listed() {
 
     assert_eq!(list, WorkList::default());
 }
+
+/// On a board without sprints, what stands on the board is up next.
+#[test]
+fn stories_of_the_backlog_are_not_up_next() {
+    use BoardKind::{BacklogColumn, Columns, ColumnsAndBacklog};
+    let of = |name: &str, status: &str, sprint| Story {
+        status: samples::status(status),
+        sprint,
+        readiness: Readiness::Ready,
+        ..story(name)
+    };
+    for (board, expected) in [
+        (ColumnsAndBacklog, &["PAY-2"][..]),
+        (BacklogColumn, &["PAY-2"]),
+        (Columns, &["PAY-1", "PAY-2"]),
+    ] {
+        let first = if board == ColumnsAndBacklog {
+            "To Do"
+        } else {
+            "Backlog"
+        };
+        let columns = match board {
+            BacklogColumn => vec!["Backlog", "To Do", "Done"],
+            Columns => vec!["Backlog", "Done"],
+            _ => vec!["To Do", "Done"],
+        };
+        let second = if board == Columns { "Backlog" } else { "To Do" };
+        let s = Snapshot {
+            board,
+            columns: samples::columns(&columns),
+            stories: vec![
+                of("PAY-1", first, None),
+                of("PAY-2", second, Some(ON_BOARD)),
+            ],
+            ..snapshot()
+        };
+
+        let todo = work_list(&s).todo;
+
+        let names: Vec<String> = todo
+            .iter()
+            .map(|work| match &work.item {
+                ItemRef::Story(key) => key.0.clone(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(names, expected, "{board:?}");
+        assert!(todo.iter().all(|work| work.reason == "ready"), "{board:?}");
+    }
+}

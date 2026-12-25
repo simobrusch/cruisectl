@@ -6,7 +6,7 @@ expression: ui.text()
  My work  Board  Backlog  Pipelines  Agents  Log                 synced 20s ago
  L Card right   / Filter   Enter Open   …   : Type a command   ? All keys
 ────────────────────────────────────────────────────────────────────────────────
- The stories of the backlog are in these columns too.
+ Stories of a backlog may be in these columns too.
  To Do 7    In Progress 3    In Review 3    Done 1
  ━━━━━━━───────────────────────────────────────────────────────────────────────
  ┃ PAY-155  Cache customer lookup                                         3 pts

@@ -1,4 +1,4 @@
-//! Opens pages of Jira in the browser of the user.
+//! Opens pages of Jira and GitHub in the browser of the user.
 
 use std::ffi::OsString;
 use std::io;
@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use reqwest::Url;
 
-use crate::domain::StoryKey;
+use crate::domain::{Pr, StoryKey};
 
 #[cfg(target_os = "macos")]
 const OPENER: &str = "open";
@@ -40,6 +40,19 @@ pub fn page_of(key: &StoryKey, site: &str) -> Option<String> {
     let is_plain = |c: char| c.is_ascii_alphanumeric() || "-_".contains(c);
     let page = format!("https://{site}/browse/{key}");
     address(&page, site).filter(|_| key.0.chars().all(is_plain))
+}
+
+/// Where GitHub shows the pull request or its changes, if the address in it is
+/// that page on `github.com` or on a company's own part of `ghe.com`.
+pub fn page_of_pr(pr: &Pr, has_changes: bool) -> Option<String> {
+    let site = Url::parse(&pr.url).ok()?.domain()?.to_string();
+    let is_github = site == "github.com" || site.ends_with(".ghe.com");
+    let expected = format!("https://{site}/{}/pull/{}", pr.id.repo, pr.id.number);
+    let page = address(&pr.url, &site).filter(|page| {
+        // GitHub takes both, and the settings can have either.
+        is_github && page.eq_ignore_ascii_case(&expected)
+    })?;
+    Some(page + if has_changes { "/files" } else { "" })
 }
 
 /// The program that opens addresses.

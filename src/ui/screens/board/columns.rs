@@ -1,8 +1,9 @@
 //! Which card is in which column.
 
 use super::filter::Filter;
-use crate::domain::{Snapshot, StatusId, Story, StoryKey};
+use crate::domain::{Limits, Snapshot, StatusId, Story, StoryKey};
 use crate::ui::hits::ColumnId;
+use crate::ui::unsaved::is_unsaved;
 
 /// For stories with a status that no column has.
 const OTHER: &str = "Other";
@@ -15,6 +16,29 @@ pub(super) struct Column<'a> {
     pub cards: Vec<&'a Story>,
     /// The number of cards without the filter.
     pub total: usize,
+    pub limits: Limits,
+    /// The number that the limits are for: without the filter, and only what
+    /// Jira counts too.
+    pub counted: usize,
+    /// How many of those match the filter.
+    pub found: usize,
+}
+
+impl Column<'_> {
+    pub fn is_over(&self) -> bool {
+        let most = self.limits.most;
+        most.is_some_and(|most| self.counted > to_size(most))
+    }
+
+    /// The least number of cards, if there are fewer.
+    pub fn missed(&self) -> Option<u32> {
+        let least = self.limits.least;
+        least.filter(|least| self.counted < to_size(*least))
+    }
+}
+
+fn to_size(limit: u32) -> usize {
+    usize::try_from(limit).unwrap_or(usize::MAX)
 }
 
 pub(super) struct Board<'a> {
@@ -24,29 +48,51 @@ pub(super) struct Board<'a> {
 impl<'a> Board<'a> {
     pub fn new(s: &'a Snapshot, filter: &str) -> Self {
         let is_active = |id| s.sprints.iter().any(|x| x.active && Some(x.id) == id);
-        let is_here = |story: &&Story| !s.board.has_sprints() || is_active(story.sprint);
+        let is_here = |story: &&Story| {
+            if s.board.has_sprints() {
+                is_active(story.sprint)
+            } else {
+                !s.is_in_backlog(story)
+            }
+        };
         let mut stories: Vec<&Story> = s.stories.iter().filter(is_here).collect();
         stories.sort_by_key(|story| (story.rank, &story.key));
 
         let filter = Filter::new(filter, &s.me);
-        let column = |name, target, stories: Vec<&'a Story>| Column {
-            name,
-            target,
-            total: stories.len(),
-            cards: stories
-                .into_iter()
-                .filter(|story| filter.matches(story))
-                .collect(),
+        let column = |name, target, limits: Limits, stories: Vec<&'a Story>| {
+            let count = |stories: &[&Story]| {
+                let stories = stories.iter().filter(|story| !is_unsaved(&story.key));
+                let is_counted = |x: &&&Story| !limits.skips_sub_tasks || x.sub_task_of.is_none();
+                stories.filter(is_counted).count()
+            };
+            let (total, counted) = (stories.len(), count(&stories));
+            let cards = stories.into_iter();
+            let cards: Vec<&Story> = cards.filter(|story| filter.matches(story)).collect();
+            Column {
+                name,
+                target,
+                total,
+                limits,
+                counted,
+                found: count(&cards),
+                cards,
+            }
         };
         let mut columns: Vec<Column> = Vec::new();
-        for (index, known) in s.columns.iter().enumerate() {
+        let shown = s.columns.iter().enumerate();
+        for (index, known) in shown.filter(|(index, _)| Some(*index) != s.backlog_column()) {
             let is_inside = |story: &&Story| s.column_of(story) == Some(index);
             let (inside, rest) = stories.into_iter().partition(is_inside);
-            columns.push(column(&known.name, known.statuses.first(), inside));
+            columns.push(column(
+                &known.name,
+                known.statuses.first(),
+                known.limits,
+                inside,
+            ));
             stories = rest;
         }
         if !stories.is_empty() {
-            columns.push(column(OTHER, None, stories));
+            columns.push(column(OTHER, None, Limits::default(), stories));
         }
         Self { columns }
     }

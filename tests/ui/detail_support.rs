@@ -267,8 +267,8 @@ pub fn log_of(lines: Vec<String>) -> impl Fn(&mut Content) {
 pub fn rows(rows: &[(RowKind, Option<u32>, &str)]) -> ChangeBody {
     let row = |(kind, line, text): &(RowKind, Option<u32>, &str)| Row {
         kind: *kind,
-        old: *line,
-        new: *line,
+        old: line.filter(|_| *kind != RowKind::Added),
+        new: line.filter(|_| *kind != RowKind::Removed),
         text: (*text).into(),
     };
     ChangeBody::Rows(vec![Hunk {

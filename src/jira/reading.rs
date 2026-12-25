@@ -35,7 +35,7 @@ pub(super) fn path(board: u64, source: Source) -> String {
     match source {
         Source::Sprint(id) => format!("{base}/sprint/{id}/issue"),
         Source::Backlog => format!("{base}/backlog"),
-        Source::Board => format!("{base}/issue"),
+        Source::Board | Source::BesideBacklog => format!("{base}/issue"),
     }
 }
 
@@ -85,6 +85,25 @@ pub(super) async fn read_until(
     }
     query.extend(named.iter().map(|id| ("reconcileIssues", id.0.as_str())));
     issues(client, &job.path, &query, is_enough).await
+}
+
+/// Reads which of these stories are in a list, at most [`MOST_NAMED`]. Jira
+/// refuses that if one of them is gone.
+pub(super) async fn read_only(
+    client: &Client,
+    path: &str,
+    ids: &[IssueId],
+    is_enough: impl FnMut(&[Value]) -> bool,
+) -> Result<Listed, PortError> {
+    let ids: Vec<&str> = ids.iter().map(|id| id.0.as_str()).collect();
+    let jql = format!("id in ({})", ids.join(", "));
+    let mut query = vec![
+        ("fields", "id"),
+        ("maxResults", STORIES_PER_PAGE),
+        ("jql", &jql),
+    ];
+    query.extend(ids.iter().map(|id| ("reconcileIssues", *id)));
+    issues(client, path, &query, is_enough).await
 }
 
 /// The list with the named stories as `newer` has them, each behind the same

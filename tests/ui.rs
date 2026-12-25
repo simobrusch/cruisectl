@@ -9,6 +9,7 @@ mod ui {
     mod backlog;
     mod browser;
     mod busy;
+    mod changes;
     mod choosing;
     mod choosing_looks;
     mod clicks;

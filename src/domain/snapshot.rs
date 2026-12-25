@@ -20,6 +20,11 @@ pub struct Sprint {
     pub active: bool,
 }
 
+/// Names the board itself where otherwise a sprint is named. A Kanban board can
+/// have a backlog that is a list of its own, and then its stories go onto the
+/// board and off it like into a sprint. Jira counts its sprints from 1.
+pub const ON_BOARD: u64 = 0;
+
 /// Where a board has its stories.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BoardKind {
@@ -28,27 +33,38 @@ pub enum BoardKind {
     Sprints,
     /// All of them are in the columns, as on a Kanban board.
     Columns,
-    /// In the columns, and some of them only in a backlog. Which ones is not
-    /// known.
+    /// On the board, which is the list [`ON_BOARD`], or in a backlog. The status
+    /// says nothing about that.
     ColumnsAndBacklog,
+    /// The first column is the backlog, so a story gets there by its status.
+    BacklogColumn,
+    /// In the columns, and perhaps some of them only in a backlog. Jira did not
+    /// tell yet.
+    Unclear,
 }
 
 impl BoardKind {
     pub fn has_sprints(self) -> bool {
         self == Self::Sprints
     }
+
+    /// Whether there surely is a backlog beside the board.
+    pub fn has_backlog(self) -> bool {
+        matches!(
+            self,
+            Self::Sprints | Self::ColumnsAndBacklog | Self::BacklogColumn
+        )
+    }
 }
 
 /// How to call a sprint, or for `None` where the stories without one are: a
 /// board without any sprints has only one list.
 pub fn list_name(sprint: Option<u64>, sprints: &[Sprint], board: BoardKind) -> String {
-    let Some(id) = sprint else {
-        let name = if board.has_sprints() {
-            "backlog"
-        } else {
-            "board"
-        };
-        return format!("the {name}");
+    let is_apart = board == BoardKind::ColumnsAndBacklog;
+    let id = match sprint {
+        None if board.has_sprints() || is_apart => return "the backlog".into(),
+        None | Some(ON_BOARD) => return "the board".into(),
+        Some(id) => id,
     };
     let sprint = sprints.iter().find(|sprint| sprint.id == id);
     sprint.map_or_else(|| format!("sprint {id}"), |sprint| sprint.name.clone())
@@ -60,6 +76,16 @@ pub fn list_name(sprint: Option<u64>, sprints: &[Sprint], board: BoardKind) -> S
 pub struct Column {
     pub name: String,
     pub statuses: Vec<StatusId>,
+    pub limits: Limits,
+}
+
+/// How many stories a column should have. Jira never enforces this, it only
+/// makes the column stand out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Limits {
+    pub least: Option<u32>,
+    pub most: Option<u32>,
+    pub skips_sub_tasks: bool,
 }
 
 /// Something that Jira lets only some people do in a project.
@@ -238,9 +264,29 @@ impl Snapshot {
         self.columns.iter().position(has_it)
     }
 
-    /// The first column that has a status.
+    /// The first column of the board that has a status.
     pub fn first_column(&self) -> Option<usize> {
-        self.columns.iter().position(has_status)
+        let mut columns = self.columns.iter().enumerate();
+        let first = columns.find(|(at, x)| Some(*at) != self.backlog_column() && has_status(x));
+        first.map(|(at, _)| at)
+    }
+
+    /// The column that is the backlog and not a part of the board.
+    pub fn backlog_column(&self) -> Option<usize> {
+        let has_one = self.board == BoardKind::BacklogColumn && !self.columns.is_empty();
+        has_one.then_some(0)
+    }
+
+    /// Whether the story is surely in the backlog.
+    pub fn is_in_backlog(&self, story: &Story) -> bool {
+        match self.board {
+            BoardKind::Sprints | BoardKind::ColumnsAndBacklog => story.sprint.is_none(),
+            BoardKind::BacklogColumn => {
+                let backlog = self.backlog_column();
+                backlog.is_some() && self.column_of(story) == backlog
+            }
+            BoardKind::Columns | BoardKind::Unclear => false,
+        }
     }
 
     /// The project of the story, if the user surely lacks this right there.
@@ -265,7 +311,8 @@ impl Snapshot {
 
     /// The last column that has a status.
     pub fn done_column(&self) -> Option<usize> {
-        self.columns.iter().rposition(has_status)
+        let last = self.columns.iter().rposition(has_status);
+        last.filter(|at| Some(*at) != self.backlog_column())
     }
 }
 

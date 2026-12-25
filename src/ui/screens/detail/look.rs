@@ -42,10 +42,30 @@ impl Detail {
 
     /// Takes what the engine read, and says whether the page reads differently.
     pub fn take_look(&mut self, ask: u64, answer: Result<Box<Content>, String>) -> bool {
+        let pr = match self.looks.awaited() {
+            Some(domain::Subject::Changes(pr)) => Some(pr.clone()),
+            _ => None,
+        };
+        let head = |looks: &Looks| {
+            let changes = looks.changes(pr.as_ref()?)?;
+            Some(changes.head.clone())
+        };
+        let before = head(&self.looks);
         let is_new = self.looks.answer(ask, answer);
+        let has_moved = before.is_some() && before != head(&self.looks);
         if is_new {
             self.prepared = Prepared::default();
+            self.picked.end_selection();
         }
+        self.moved.extend(pr.filter(|_| has_moved));
         is_new
+    }
+
+    /// What to tell the user about the changes in front, once: they may have been
+    /// elsewhere when new commits came.
+    pub fn news(&mut self) -> Option<String> {
+        let pr = self.pr.as_ref().filter(|_| self.tab == Tab::Changes)?;
+        let is_new = self.moved.remove(pr);
+        is_new.then(|| format!("#{} has new commits. These are its changes now.", pr.number))
     }
 }

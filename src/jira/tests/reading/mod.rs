@@ -3,6 +3,7 @@
 mod boards;
 mod changes;
 mod gaps;
+mod kanban;
 mod large;
 mod missing;
 mod moves;
