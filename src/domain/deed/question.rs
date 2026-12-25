@@ -1,5 +1,7 @@
 //! What needs a yes, or a typed word, before it happens on GitHub.
 
+use std::borrow::Cow;
+
 use super::{Consent, Deed, Errand, RerunWhat, StartNames};
 use crate::clean::{clean, show_hidden};
 use crate::domain::{BAR, Cleanliness, MergeMethod, Pr, PrId, ReviewKind, Run, Sha, Snapshot};
@@ -314,7 +316,7 @@ fn start(
 ) -> String {
     let what = names.map_or_else(
         || format!("the workflow {workflow}"),
-        |names| format!("{} ({})", quoted(&names.workflow), quoted(&names.file)),
+        |names| format!("{} ({})", quoted(&names.workflow), exact(&names.file)),
     );
     let mut lines = vec![format!("Start {what} in {repo} on {}?", exact(branch))];
     let value =
@@ -338,24 +340,23 @@ fn exact(text: &str) -> String {
     let marked = text.replace('\\', r"\\").replace('"', "\\\"");
     let marked = marked.replace("<U+", r"\<U+").replace(SPACE, r"\<space>");
     let marked = show_hidden(&marked);
-    let mut out = String::from("\"");
     let mut letters = marked.chars().peekable();
     let mut before = None;
+    let mut shown = String::new();
     while let Some(c) = letters.next() {
-        let is_alone = !matches!(before, None | Some(' ')) && letters.peek().is_some();
-        match c {
-            ' ' if is_alone => out.push(' '),
-            ' ' => out.push_str(SPACE),
-            '\n' => out.push_str(r"\n"),
-            '\r' => out.push_str(r"\r"),
-            '\t' => out.push_str(r"\t"),
-            c if c.is_whitespace() => out.push_str(&format!("<U+{:04X}>", u32::from(c))),
-            c => out.push(c),
-        }
+        let is_between = !matches!(before, None | Some(' ')) && letters.peek().is_some();
+        let part: Cow<str> = match c {
+            ' ' if !is_between => SPACE.into(),
+            '\n' => r"\n".into(),
+            '\r' => r"\r".into(),
+            '\t' => r"\t".into(),
+            c if c.is_whitespace() && c != ' ' => format!("<U+{:04X}>", u32::from(c)).into(),
+            c => c.to_string().into(),
+        };
+        shown.push_str(&part);
         before = Some(c);
     }
-    out.push('"');
-    out
+    format!("\"{shown}\"")
 }
 
 fn short(sha: &Sha) -> String {
