@@ -183,6 +183,8 @@ impl Script for World {
         self.point().await;
         let time = self.truth().plan.facts_take.unwrap_or(SHORT);
         sleep(time).await;
+        let mistake = self.truth().plan.mistake;
+        assert_ne!(mistake, Some(saved.work.id), "a mistake");
         self.truth().facts(&saved.work)
     }
 }

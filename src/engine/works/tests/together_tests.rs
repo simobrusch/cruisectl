@@ -184,6 +184,24 @@ async fn a_mistake_during_an_agent_frees_its_place() {
     assert!(stage.state(ids[0]).trouble.is_some());
 }
 
+/// Our mistake doesn't give them more time.
+#[tokio::test(start_paused = true)]
+async fn colleagues_still_have_the_pr_of_a_work_with_a_mistake() {
+    let mut settings = settings();
+    settings.limits.waiting_prs = 1;
+    let (stage, ids) = Stage::with(Plan::default(), settings, 1).await;
+    stage.until_phase(ids[0], Phase::Clean).await;
+    stage.wish(ids[0], Wish::Sent).await;
+    let second = stage.works.add(new_work(2)).await.expect("add");
+
+    stage.world.truth().plan.mistake = Some(ids[0]);
+    let has_trouble = |state: &WorkState| state.trouble.is_some();
+    stage.until(ids[0], "in trouble", has_trouble).await;
+    sleep(Duration::from_secs(60 * 60)).await;
+
+    assert_eq!(stage.work(second).phase, Phase::Queued);
+}
+
 /// Whoever gives out the agents does it for all works.
 #[tokio::test(start_paused = true)]
 async fn a_mistake_while_agents_are_given_out_stops_no_work() {

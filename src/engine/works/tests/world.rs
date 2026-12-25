@@ -69,7 +69,7 @@ pub struct Plan {
     pub has_review_rule: bool,
     /// GitHub doesn't show yet who was asked for a review.
     pub hides_reviewers: bool,
-    /// Our own code panics before a commit of this work.
+    /// Our own code panics before a commit of this work, and when it reads its facts.
     pub mistake: Option<WorkId>,
     /// Our own code panics when it reads what an agent of this work said.
     pub misreads: Option<WorkId>,
