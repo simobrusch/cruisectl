@@ -151,7 +151,8 @@ fn fits(text: &str) -> Fits {
 fn fits_color(text: &str, name: &str) -> Fits {
     let start = format!("{name};rgb");
     if start.starts_with(text) {
-        let is_sure = text.contains(';');
+        // A digit so soon after `Alt+]` isn't typed, and in a list it would choose.
+        let is_sure = !text.is_empty();
         return if is_sure {
             Fits::Start
         } else {
@@ -271,7 +272,8 @@ mod tests {
         }
     }
 
-    /// Only what can't be told from keys of the user counts, never the `r`.
+    /// Only what can't be told from keys of the user counts: `Esc` or `Alt+]`,
+    /// never a digit, which would choose in a list, or the `r`.
     #[test]
     fn after_a_pause_the_rest_of_an_answer_still_presses_no_keys() {
         for cut in 1..COLOR.len() {
@@ -280,11 +282,7 @@ mod tests {
             let mut counting = pass(&mut late, first.clone());
             counting.extend(after(&mut late, 100));
             counting.extend(pass(&mut late, second));
-            let expected = if cut < "\x1b]11;".len() {
-                first
-            } else {
-                vec![]
-            };
+            let expected = if cut < "\x1b]1".len() { first } else { vec![] };
             assert_eq!(counting, expected, "after {cut}");
         }
     }
@@ -355,10 +353,28 @@ mod tests {
         }
     }
 
+    /// The digit alone waits for the rest of an answer, but isn't lost.
+    #[test]
+    fn a_digit_that_is_typed_after_alt_and_a_bracket_counts() {
+        let (bracket, digit) = (events("\x1b]"), events("1"));
+        let mut late = late();
+        assert_eq!(pass(&mut late, bracket.clone()), []);
+        assert_eq!(after(&mut late, 10), bracket);
+        assert_eq!(pass(&mut late, digit.clone()), []);
+        assert_eq!(after(&mut late, 2_000), digit);
+
+        // The next key ends the wait, also if all of them come at once.
+        let mut late = Late::new(b"", NOW);
+        assert_eq!(pass(&mut late, bracket), []);
+        assert_eq!(after(&mut late, 10).len(), 1);
+        assert_eq!(pass(&mut late, events("1j")), events("1j"));
+        assert_eq!(pass(&mut late, events("\x1b]1j")), events("\x1b]1j"));
+    }
+
     /// Nobody types that much of an answer at once.
     #[test]
     fn an_answer_that_stalls_presses_no_keys() {
-        for cut in "\x1b]11;".len()..COLOR.len() {
+        for cut in "\x1b]1".len()..COLOR.len() {
             let mut late = late();
             let mut counting = pass(&mut late, events(&COLOR[..cut]));
             counting.extend(after(&mut late, 60_000));

@@ -102,3 +102,34 @@ fn without_answers_an_escape_still_counts_at_once() {
     });
     ui.quit();
 }
+
+/// A digit chooses in a list at once, and this list changes a story.
+#[test]
+fn a_late_answer_chooses_nothing_in_a_list() {
+    let home = Home::new();
+    let mut ui = unanswered(&home);
+    ui.command(":board");
+    ui.wait_for(&["To Do", "In Progress"]);
+    ui.press("/PAY-148\r");
+    ui.press("L");
+    ui.wait_for(&["Moved PAY-148 to In Review."]);
+    ui.press("L");
+    ui.wait_for(&["Resolution", "Fixed"]);
+    // Only now does a key count here.
+    sleep(Duration::from_millis(600));
+
+    let answers = answers();
+    let (start, rest) = answers.split_at("\x1b]1".len());
+    ui.press(start);
+    sleep(Duration::from_millis(200));
+    ui.press(rest);
+    sleep(Duration::from_millis(200));
+
+    ui.wait_for(&["Resolution", "Fixed"]);
+    ui.press("\x1b");
+    ui.wait_until("page without the list", |screen| {
+        !screen.contains("Resolution")
+    });
+    assert!(!ui.shows("to Done"), "{}", ui.text());
+    ui.quit();
+}
