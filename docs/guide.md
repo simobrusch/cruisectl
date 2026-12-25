@@ -70,17 +70,20 @@ If you leave the form, it asks whether to keep your text. If GitHub's answer get
 
 `:pr` opens a pull request for a branch that is on GitHub. In a story, it finds the branch by its key if a workflow has run there. The text comes from the template of the repo, and the pull request is a draft unless you choose otherwise.
 
-To review one, open its Changes tab. `c` writes a note on the line under the cursor, or on the lines you selected with `V`. Your notes stay on this computer until `a` or `x` sends them all in one review: `a` approves, `x` asks for changes, and you can also choose only to comment. If new commits came in between, each note moves along with its lines. One whose lines are gone or stand there twice is listed, and `Ctrl+t` puts it into the text. On your own pull request, GitHub only lets you comment.
+To review one, open its Changes tab. `c` writes a note on the line under the cursor, or on the lines you selected with `V`. Your notes stay on this computer until `a` or `x` sends them all in one review: `a` approves, `x` asks for changes, and you can also choose only to comment. On your own pull request, GitHub only lets you comment.
 
-`p` sends a pull request to the team: it is no draft any more, and the people and teams you name are asked for a review. You can ask Copilot too. That can cost money, so cruisectl asks about it separately.
+If new commits came in between, your notes move along with their lines, and the form says how many have moved and which line each was on before. A note only moves if the lines around it show that it is the same place. If those have changed too, or other code reads the same, the note is listed without a line, and `Ctrl+t` puts it into the text. Check the lines before you send: cruisectl compares only the code, not what it means.
 
-`:merge` shows the commit, whether GitHub would merge it, and the ways the repo allows. You can change the title and the text that GitHub proposes. A merge queue decides about these itself. After the merge, cruisectl offers to delete the branch and to move the story to the last column. It does neither by itself, and it forgets the offer if you close it before.
+`p` sends a pull request to the team: it is no draft any more, and the people and teams you name are asked for a review. You can ask Copilot too. That can cost money, so it has a field and a question of its own.
+
+`:merge` shows the commit, the branch it goes into, whether GitHub would merge it, and the ways the repo allows. You can change the title and the text that GitHub proposes. A merge queue decides about these itself. After the merge, cruisectl offers to delete the branch. It also offers to move the story to the last column, if this was the last open pull request of the story, the link between them isn't a guess and it went into the default branch. It does neither by itself, and it forgets the offer if you close it before.
 
 Some things to know:
 
 - Before anything goes out, a question names the pull request and the commit, and what isn't clean or not known about it. A yes means that you want it anyway.
-- A review, a merge and `p` are for the commit you saw. If there is a newer one, nothing is sent.
+- A review, a merge and `p` are for the commit you saw. If there is a newer one, nothing is sent. The same goes for a merge if the pull request goes into another branch by then. GitHub can't check that branch itself, so a change in the last seconds before a merge can go unnoticed.
 - cruisectl never merges past the rules of a repo, and not a pull request that is part of a stack. Do that in the browser.
+- One review of a pull request goes out at a time. If GitHub's answer to one got lost, the question before the next one says so first. Its notes stay until you or cruisectl have found out what became of it.
 - "In the queue" isn't merged. The log says what became of it.
 - Where a deployment waits, `a` and `x` are about the deployment. The code is approved in the Changes tab.
 
