@@ -1,6 +1,6 @@
 //! Where stories are right now, for changes that depend on it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -9,9 +9,9 @@ use super::cursor::End;
 use super::lists::{Mode, Source};
 use super::outline::Outline;
 use super::own::Own;
-use super::reading::{Job, MOST_NAMED, path, read_until};
+use super::reading::{Job, MOST_NAMED, path, read_only, read_until};
 use super::stories::{is_epic, key, story};
-use super::wire::{number, text};
+use super::wire::{issue_id, number, text};
 use super::writer::Writer;
 use crate::clock::Moment;
 use crate::domain::{IssueId, Story, StoryKey};
@@ -19,17 +19,71 @@ use crate::ports::PortError;
 
 /// Enough to tell stories from sub-tasks and epics.
 const FIELDS: &str = "issuetype,parent";
+/// The status tells which stories have to stay on a board beside its backlog.
+const FIELDS_ON_BOARD: &str = "issuetype,parent,status";
 
-/// A sprint, or the backlog for `None`, just as Jira sent it.
+/// A sprint, or the backlog for `None`, just as Jira sent it. A board without
+/// sprints can be like a sprint, and then it has all stories but those of its
+/// backlog.
 pub(super) struct Members {
     sprint: Option<u64>,
     parts: Vec<Part>,
+    /// The backlog, if its stories don't count.
+    without: Option<Without>,
+}
+
+/// The backlog, as far as it tells what is not on the board.
+struct Without {
+    /// Its stories, and when Jira told that. `None` if that doesn't count any
+    /// more.
+    has: HashMap<IssueId, Option<Moment>>,
+    /// Stories that it lacks, if Jira was asked about them alone.
+    lacks: HashMap<IssueId, Moment>,
+    /// The same for all others.
+    began: Option<Moment>,
+}
+
+impl Without {
+    fn of(part: Part) -> Self {
+        let mut has = HashMap::new();
+        for row in part.rows {
+            has.entry(row.story.id).or_insert(row.seen);
+        }
+        Self {
+            has,
+            lacks: HashMap::new(),
+            began: part.began,
+        }
+    }
+
+    /// When Jira told whether the story is in the backlog.
+    fn seen(&self, id: &IssueId) -> Option<Moment> {
+        if let Some(seen) = self.has.get(id) {
+            return *seen;
+        }
+        self.lacks.get(id).copied().or(self.began)
+    }
+
+    /// Takes in what Jira told about these stories alone.
+    fn learn(&mut self, asked: &[IssueId], found: &HashSet<IssueId>, seen: Moment) {
+        for id in asked {
+            self.has.remove(id);
+            self.lacks.remove(id);
+            if found.contains(id) {
+                self.has.insert(id.clone(), Some(seen));
+            } else {
+                self.lacks.insert(id.clone(), seen);
+            }
+        }
+    }
 }
 
 /// One of the lists that make it up.
 struct Part {
     source: Source,
     rows: Vec<Row>,
+    /// When its first page arrived. `None` if that doesn't count any more.
+    began: Option<Moment>,
 }
 
 struct Row {
@@ -38,10 +92,27 @@ struct Row {
     seen: Option<Moment>,
 }
 
+impl Part {
+    fn has(&self, id: &IssueId) -> bool {
+        self.rows.iter().any(|row| row.story.id == *id)
+    }
+
+    /// When the page with this story arrived. If two pages have it, it moved
+    /// while they were read, so neither counts.
+    fn seen(&self, id: &IssueId) -> Option<Moment> {
+        let mut rows = self.rows.iter().filter(|row| row.story.id == *id);
+        let seen = rows.next()?.seen;
+        seen.filter(|_| rows.next().is_none())
+    }
+}
+
 impl Members {
     pub fn empty(sprint: Option<u64>) -> Self {
-        let parts = Vec::new();
-        Self { sprint, parts }
+        Self {
+            sprint,
+            parts: Vec::new(),
+            without: None,
+        }
     }
 
     pub fn sprint(&self) -> Option<u64> {
@@ -49,12 +120,22 @@ impl Members {
     }
 
     fn rows(&self) -> impl Iterator<Item = &Row> {
-        self.parts.iter().flat_map(|part| &part.rows)
+        let rows = self.parts.iter().flat_map(|part| &part.rows);
+        rows.filter(|row| !self.is_left_out(&row.story.id))
+    }
+
+    fn is_left_out(&self, id: &IssueId) -> bool {
+        let mut without = self.without.iter();
+        without.any(|backlog| backlog.has.contains_key(id))
     }
 
     pub fn find(&self, id: &IssueId) -> Option<&Story> {
-        let mut stories = self.rows().map(|row| &row.story);
-        stories.find(|story| story.id == *id)
+        if self.is_left_out(id) {
+            return None;
+        }
+        let mut rows = self.parts.iter().flat_map(|part| &part.rows);
+        let row = rows.find(|row| row.story.id == *id)?;
+        Some(&row.story)
     }
 
     pub fn has(&self, id: &IssueId) -> bool {
@@ -74,21 +155,32 @@ impl Members {
         ranked.collect()
     }
 
-    /// When the page with this story arrived. If two pages of a list have it, it
-    /// moved while they were read, so neither counts.
+    /// When Jira told that the story is here. That the backlog lacks it can be
+    /// older than the page with the story.
     pub fn seen(&self, id: &IssueId) -> Option<Moment> {
-        let is_it = |row: &&Row| row.story.id == *id;
-        let mut parts = self.parts.iter();
-        let part = parts.find(|part| part.rows.iter().any(|row| is_it(&row)))?;
-        let mut rows = part.rows.iter().filter(is_it);
-        let seen = rows.next()?.seen;
-        seen.filter(|_| rows.next().is_none())
+        let seen = self.parts.iter().find(|part| part.has(id))?.seen(id)?;
+        match &self.without {
+            Some(without) => without.seen(id).map(|lacking| lacking.min(seen)),
+            None => Some(seen),
+        }
+    }
+
+    /// When Jira told that the story is in the backlog instead.
+    pub fn seen_in_backlog(&self, id: &IssueId) -> Option<Moment> {
+        *self.without.as_ref()?.has.get(id)?
     }
 
     /// From now on, someone else may have moved them.
     pub fn is_outdated(&mut self) {
-        let rows = self.parts.iter_mut().flat_map(|part| &mut part.rows);
-        rows.for_each(|row| row.seen = None);
+        for part in &mut self.parts {
+            part.began = None;
+            part.rows.iter_mut().for_each(|row| row.seen = None);
+        }
+        if let Some(without) = &mut self.without {
+            without.began = None;
+            without.has.values_mut().for_each(|seen| *seen = None);
+            without.lacks.clear();
+        }
     }
 }
 
@@ -106,34 +198,102 @@ impl Writer<'_> {
         let part = |source: Option<Source>| {
             Box::pin(async move {
                 match source {
-                    Some(source) => self.part(source, named, None).await.map(Some),
+                    Some(source) => match self.part(source, named, None).await {
+                        Err(failure)
+                            if source == Source::Backlog
+                                && failure.status == Some(400)
+                                && outline.may_lack_backlog() =>
+                        {
+                            Ok(None)
+                        }
+                        read => read.map(Some),
+                    },
                     None => Ok(None),
                 }
             })
         };
         let (first, second) = tokio::try_join!(part(sources.next()), part(sources.next()))?;
-        let parts = first.into_iter().chain(second).collect();
-        Ok(Members { sprint, parts })
+        let is_beside = |part: &Part| part.source == Source::BesideBacklog;
+        let (without, second) = if first.as_ref().is_some_and(is_beside) {
+            (second, None)
+        } else {
+            (None, second)
+        };
+        Ok(Members {
+            sprint,
+            parts: first.into_iter().chain(second).collect(),
+            without: without.map(Without::of),
+        })
     }
 
     /// Reads those parts again that have these stories, but only until it has
-    /// found them. The rest stays as it was.
+    /// found them. The rest stays as it was. If the backlog tells what isn't
+    /// here, only what is old is read: when one of the two is slow, they would
+    /// never be fresh together.
     pub(super) async fn read_again(
         &self,
         members: Members,
         ids: &[IssueId],
     ) -> Result<Members, NotRead> {
-        let mut parts = Vec::new();
-        for part in members.parts {
-            let here = part.rows.iter().map(|row| &row.story.id);
-            let here: Vec<IssueId> = here.filter(|id| ids.contains(id)).cloned().collect();
-            parts.push(if here.is_empty() {
-                part
-            } else {
-                self.part(part.source, ids, Some((here, part))).await?
-            });
+        let has_backlog = members.without.is_some();
+        let without = Box::pin(async {
+            match members.without {
+                Some(without) => self.ask_backlog(without, ids).await.map(Some),
+                None => Ok(None),
+            }
+        });
+        let parts = Box::pin(async {
+            let mut parts = Vec::new();
+            for part in members.parts {
+                let here = part.rows.iter().map(|row| &row.story.id);
+                let here: Vec<IssueId> = here.filter(|id| ids.contains(id)).cloned().collect();
+                let is_fresh = here.iter().all(|id| self.is_fresh(part.seen(id)));
+                parts.push(if here.is_empty() || (has_backlog && is_fresh) {
+                    part
+                } else {
+                    self.part(part.source, ids, Some((here, part))).await?
+                });
+            }
+            Ok(parts)
+        });
+        let (without, parts) = tokio::try_join!(without, parts)?;
+        Ok(Members {
+            sprint: members.sprint,
+            parts,
+            without,
+        })
+    }
+
+    /// Asks the backlog about those of the stories that it told too long ago. To
+    /// read all of it can take longer than an answer counts.
+    async fn ask_backlog(&self, mut without: Without, ids: &[IssueId]) -> Result<Without, NotRead> {
+        let old = ids.iter().filter(|id| !self.is_fresh(without.seen(id)));
+        let old: Vec<IssueId> = old.cloned().collect();
+        for asked in old.chunks(MOST_NAMED) {
+            let path = path(self.board, Source::Backlog);
+            let mut seen = None;
+            let is_enough = |_: &[Value]| {
+                seen = seen.or(Some(self.now()));
+                false
+            };
+            let listed = read_only(self.client, &path, asked, is_enough).await?;
+            match (listed.end, seen) {
+                (End::Complete, Some(seen)) => {
+                    let found = listed.items.iter().filter_map(issue_id).collect();
+                    without.learn(asked, &found, seen);
+                }
+                // One of them is gone, and then Jira refuses the question. The
+                // whole list has no such problem.
+                (End::Failed(failure), _) if failure.status == Some(400) => {
+                    let all = self.part(Source::Backlog, ids, None).await?;
+                    return Ok(Without::of(all));
+                }
+                (End::Failed(failure), _) => return Err(failure),
+                // What isn't sure stays as old as it was.
+                (End::Complete | End::Cut, _) => {}
+            }
         }
-        Ok(Members { parts, ..members })
+        Ok(without)
     }
 
     /// Reads one list, or only its pages up to some stories that it had before.
@@ -148,12 +308,17 @@ impl Writer<'_> {
             at: 0,
             mode: Mode::Full,
             path: path(self.board, source),
-            fields: FIELDS.into(),
+            fields: match source {
+                Source::BesideBacklog => FIELDS_ON_BOARD.into(),
+                _ => FIELDS.into(),
+            },
             named: Vec::new(),
         };
         let mut rows: Vec<Row> = Vec::new();
+        let mut began = None;
         let is_enough = |page: &[Value]| {
             let seen = Some(self.now());
+            began = began.or(seen);
             // Just as on the board, or a story would have other neighbors here.
             let is_listed = |item: &&Value| source.has_epics() || !is_epic(item);
             let stories = page.iter().filter(is_listed);
@@ -177,7 +342,11 @@ impl Writer<'_> {
             }
             _ => {}
         }
-        Ok(Part { source, rows })
+        Ok(Part {
+            source,
+            rows,
+            began,
+        })
     }
 
     /// Adds the stories that we changed lately, as many as fit into a request.

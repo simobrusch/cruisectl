@@ -10,7 +10,7 @@ use ratatui::widgets::{Clear, Paragraph, Wrap};
 use super::dialogs::Dialog;
 use super::pane_frame::HELD;
 use super::{App, Engine, Note, header};
-use crate::domain::{ItemRef, work_list};
+use crate::domain::{BoardKind, ItemRef, work_list};
 use crate::ui::hits::Target;
 use crate::ui::key::display;
 use crate::ui::pane::Pane;
@@ -175,7 +175,12 @@ impl App {
             } else {
                 Style::new()
             };
-            Span::styled(format!(" {} ", page.name), style)
+            let name = match page.id {
+                // Then it lists all stories in order.
+                ScreenId::Backlog if self.board() == BoardKind::Columns => "Stories",
+                _ => page.name,
+            };
+            Span::styled(format!(" {name} "), style)
         };
         let names: Line = self.pages.iter().enumerate().map(tab).collect();
         let shows = self.pages.iter().map(|page| Cmd::Show(page.id));

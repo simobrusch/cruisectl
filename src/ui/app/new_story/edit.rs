@@ -1,6 +1,6 @@
 //! Editing a story that Jira has, in the same form as a new one.
 
-use super::{App, Effect, Form, KEPT, LOADING, Writing, Yes};
+use super::{App, Effect, Form, LOADING, Writing, Yes};
 use crate::domain::{EditStage, ItemRef, Notice, StoryKey, StoryRequest};
 use crate::ui::app::questions::{Question, ToShow};
 use crate::ui::text::clean;
@@ -75,7 +75,7 @@ impl App {
                 format!("Kept. An older change of {key} can still arrive, or has by now.")
             }
             Some(key) => format!("Kept, but {key} isn't changed in Jira yet. Edit it to go on."),
-            None => KEPT.into(),
+            None => self.kept_draft().into(),
         }
     }
 

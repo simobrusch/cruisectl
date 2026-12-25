@@ -106,7 +106,7 @@ In a story, `Enter` also opens the link in the selected row, and `Esc` then goes
 | Command | What it does |
 |---|---|
 | `:work` | What needs you, and what is next |
-| `:board` | The board of the sprint |
+| `:board` | The board of the sprint, or the whole board if it has no sprints |
 | `:backlog` | The sprints and the backlog in order |
 | `:pipelines` | Runs of GitHub Actions |
 | `:agents` | Coding agents and shells |
@@ -120,6 +120,12 @@ In a story, `Enter` also opens the link in the selected row, and `Esc` then goes
 | `:sync` | Get new data now |
 | `:q` | Close cruisectl; the engine keeps running |
 | `:shutdown` | Stop the engine |
+
+### Kanban boards
+
+A board without sprints shows all of its stories in their columns. If it has a backlog, `:backlog` lists the board and the backlog, and `b` takes a story from one to the other. In a company-managed project the backlog is a column of the board, so there the story gets another status. In a team-managed project, finished stories stay on the board.
+
+A column with a limit shows `3/4`. With `! 5/4` it has too many stories, and with `! 1 (min 2)` too few. That is only a warning, and you can still move every story.
 
 ### New stories
 

@@ -33,10 +33,16 @@ pub(crate) type Fake = crate::http::fake::Fake<Data>;
 
 /// A client of a Jira with this data, whose clock is that of the data.
 pub(crate) fn cloud(data: Data) -> (Fake, JiraCloud) {
-    let time = data.clock.clone();
     let fake = Fake::start();
     fake.hold(data);
-    let web = Web::to_fake(&fake);
+    let jira = cloud_on(&fake);
+    (fake, jira)
+}
+
+/// Another client of the same Jira, such as after a start of the engine.
+pub(crate) fn cloud_on(fake: &Fake) -> JiraCloud {
+    let time = fake.edit(|data| data.clock.clone());
+    let web = Web::to_fake(fake);
     let base = web::site(&web, SITE).expect("a site");
     let client = Client::new(web, base, "alex@example.com", &Secret::new("made-up-token"));
     let me = Person {
@@ -44,8 +50,7 @@ pub(crate) fn cloud(data: Data) -> (Fake, JiraCloud) {
         name: "Alex".into(),
     };
     let jira = JiraCloud::new(client, SITE, me, 7, Arc::default());
-    let jira = jira.with_clock(Box::new(move || time.running()));
-    (fake, jira)
+    jira.with_clock(Box::new(move || time.running()))
 }
 
 impl Service for Data {

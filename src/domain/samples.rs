@@ -74,6 +74,7 @@ pub fn column(name: &str, statuses: &[&str]) -> Column {
     Column {
         name: name.into(),
         statuses: statuses.iter().map(|name| status(name).id).collect(),
+        limits: Limits::default(),
     }
 }
 

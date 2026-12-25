@@ -10,8 +10,9 @@ use tokio::time::Instant;
 
 use super::create::Forms;
 use super::posts::Posts;
-use super::writes::{RANK_FIELD, Writes};
+use super::writes::{RANK_FIELD, Writes, way};
 use super::{Reply, Seen};
+use crate::domain::ON_BOARD;
 
 /// The time in this Jira and on the computer of the user.
 #[derive(Clone)]
@@ -65,11 +66,13 @@ pub(crate) struct Data {
     pub(crate) board: u64,
     /// `scrum`, `kanban` or `simple`.
     pub(crate) kind: &'static str,
-    /// What is turned on. A scrum board doesn't tell.
+    /// What is turned on. Only a `simple` board, of a team-managed project, tells.
     pub(crate) features: Vec<&'static str>,
     /// The projects that the filter of the board lets through.
     pub(crate) projects: Vec<&'static str>,
     pub(crate) columns: Value,
+    /// How Jira counts for the limits of the columns.
+    pub(crate) constraint: &'static str,
     pub(crate) estimation: Value,
     pub(crate) sprints: Vec<Value>,
     /// In rank order.
@@ -87,6 +90,8 @@ pub(crate) struct Data {
     pub(crate) page: usize,
     /// Answers for paths that don't work.
     pub(crate) broken: HashMap<String, Reply>,
+    /// How long the usual answers for these paths take.
+    pub(crate) slow: HashMap<String, Duration>,
     /// Answers that are given once each, before all others.
     pub(crate) once: HashMap<String, VecDeque<Reply>>,
     /// Whether the lists of IDs come with keys.
@@ -112,6 +117,7 @@ impl Data {
                 {"name": "In Progress", "statuses": [{"id": "2"}, {"id": "3"}]},
                 {"name": "Done", "statuses": [{"id": "4"}]},
             ]),
+            constraint: "none",
             estimation: json!({"type": "field", "field": {"fieldId": "customfield_10016"}}),
             sprints: vec![
                 json!({"id": 1, "name": "Sprint 1", "state": "active", "goal": "Cards",
@@ -126,6 +132,7 @@ impl Data {
             denied_in: Vec::new(),
             page: 100,
             broken: HashMap::new(),
+            slow: HashMap::new(),
             once: HashMap::new(),
             ids_have_keys: false,
             clock: TestClock::new(),
@@ -141,7 +148,8 @@ impl Data {
         data
     }
 
-    /// The same stories on a board without sprints.
+    /// The same stories on a board without sprints, of a company-managed project.
+    /// Its backlog is off, but its column is always named, without a status.
     pub(crate) fn kanban() -> Self {
         let mut data = Self {
             kind: "kanban",
@@ -149,10 +157,58 @@ impl Data {
             sprints: Vec::new(),
             ..Self::scrum()
         };
+        let columns = data.columns.as_array_mut().expect("columns");
+        columns.insert(0, json!({"name": "Backlog", "statuses": []}));
         for issue in &mut data.issues {
             issue.sprint = None;
         }
         data
+    }
+
+    /// The same with a backlog, which has PAY-3 and PAY-4. A status leads there.
+    pub(crate) fn kanban_with_backlog() -> Self {
+        let mut data = Self::kanban();
+        data.columns[0]["statuses"] = json!([{"id": "9"}]);
+        for number in [3, 4] {
+            data.issue(number).fields["status"] = json!({"id": "9", "name": "Backlog"});
+        }
+        data.writes.ways.extend([
+            way("51", "Select", Some("9"), ("1", "To Do")),
+            way("61", "Put back", None, ("9", "Backlog")),
+        ]);
+        data
+    }
+
+    /// The board of a team-managed project without sprints. Its backlog, which
+    /// has PAY-3 and PAY-4, is a list of its own.
+    pub(crate) fn team_kanban() -> Self {
+        let mut data = Self {
+            kind: "simple",
+            features: vec!["BACKLOG"],
+            ..Self::kanban()
+        };
+        data.columns.as_array_mut().expect("columns").remove(0);
+        for number in [1, 2] {
+            data.issue(number).sprint = Some(ON_BOARD);
+        }
+        data
+    }
+
+    fn has_sprints(&self) -> bool {
+        self.kind == "scrum" || self.features.contains(&"SPRINTS")
+    }
+
+    /// Whether the backlog is a list, and not a column.
+    pub(super) fn has_backlog_list(&self) -> bool {
+        self.kind == "scrum" || self.features.contains(&"BACKLOG")
+    }
+
+    /// The statuses of the column that is the backlog.
+    fn backlog_statuses(&self) -> Vec<Value> {
+        let first = &self.columns[0]["statuses"];
+        let statuses = first.as_array().into_iter().flatten();
+        let statuses = statuses.filter(|_| self.kind == "kanban");
+        statuses.map(|x| x["id"].clone()).collect()
     }
 
     /// Adds PAY-`number` at the end.
@@ -208,6 +264,16 @@ impl Data {
         if let Some(reply) = self.broken.get(path) {
             return Some(reply.clone());
         }
+        let slow = self.slow.get(path).copied();
+        let reply = self.usual_answer(seen)?;
+        Some(match slow {
+            Some(delay) => reply.after(delay),
+            None => reply,
+        })
+    }
+
+    fn usual_answer(&mut self, seen: &Seen) -> Option<Reply> {
+        let path = seen.url.path();
         if (&*seen.method, path) == ("POST", "/rest/api/3/issue/bulkfetch") {
             return Some(self.bulk(seen));
         }
@@ -261,8 +327,16 @@ impl Data {
         let sprint = sprint.and_then(|part| part.strip_suffix("/issue")?.parse().ok());
         let status = |x: &Issue| x.fields["status"]["id"].clone();
         let (all, done) = (self.statuses(|_| true), self.done());
+        let column = self.backlog_statuses();
         match (part, sprint) {
             ("issue", _) => Some(self.stories(seen, |x| all.contains(&status(x)))),
+            ("backlog", _) if !column.is_empty() => {
+                Some(self.stories(seen, |x| column.contains(&status(x))))
+            }
+            ("backlog", _) if !self.has_backlog_list() => {
+                let text = "Backlogs are not supported on this board";
+                Some(Reply::error(400, text))
+            }
             ("backlog", _) => Some(self.stories(seen, |x| {
                 !self.is_open(x.sprint) && !done.contains(&status(x))
             })),
@@ -273,8 +347,11 @@ impl Data {
         }
     }
 
-    /// Whether this is an active or a future sprint.
+    /// Whether this is an active or a future sprint, or the board itself.
     fn is_open(&self, sprint: Option<u64>) -> bool {
+        if sprint == Some(ON_BOARD) {
+            return true;
+        }
         let mut sprints = self.sprints.iter();
         sprint.is_some_and(|id| sprints.any(|x| x["id"] == id && x["state"] != "closed"))
     }
@@ -316,7 +393,6 @@ impl Data {
     }
 
     fn about_the_board(&self, part: &str, seen: &Seen) -> Option<Reply> {
-        let has_sprints = self.kind == "scrum" || self.features.contains(&"SPRINTS");
         match part {
             "configuration" => Some(Reply::json(
                 200,
@@ -324,11 +400,16 @@ impl Data {
                     "id": self.board,
                     "type": self.kind,
                     "location": {"type": "project", "key": "PAY"},
-                    "columnConfig": {"columns": self.columns},
+                    "columnConfig": {
+                        "columns": self.columns, "constraintType": self.constraint,
+                    },
                     "estimation": self.estimation,
                     "ranking": {"rankCustomFieldId": RANK_FIELD},
                 }),
             )),
+            "features" if self.kind != "simple" => {
+                Some(Reply::error(400, "This board has no features."))
+            }
             "features" => {
                 let all = ["SPRINTS", "BACKLOG", "ESTIMATION"];
                 let features = all.map(|name| {
@@ -339,7 +420,7 @@ impl Data {
                 });
                 Some(Reply::json(200, &json!({ "features": features })))
             }
-            "sprint" if has_sprints => {
+            "sprint" if self.has_sprints() => {
                 let states = param(seen, "state").unwrap_or_default();
                 let is_asked = |x: &&Value| states.split(',').any(|state| x["state"] == state);
                 let sprints: Vec<Value> = self.sprints.iter().filter(is_asked).cloned().collect();
@@ -360,13 +441,22 @@ impl Data {
 
     /// A page of stories. The token is the position of the next one.
     fn stories(&self, seen: &Seen, is_in: impl Fn(&Issue) -> bool) -> Reply {
-        let oldest = match param(seen, "jql") {
+        let jql = param(seen, "jql");
+        let only = jql.as_deref().and_then(only);
+        let oldest = match jql.as_deref() {
             None => Timestamp::MIN,
-            Some(jql) => match minutes(&jql) {
+            Some(_) if only.is_some() => Timestamp::MIN,
+            Some(jql) => match minutes(jql) {
                 Some(minutes) => self.clock.now() - Duration::from_secs(60 * minutes),
                 None => return Reply::error(400, "The fake doesn't know this JQL."),
             },
         };
+        let exists = |id: &u64| self.issues.iter().any(|x| x.id == *id);
+        if let Some(gone) = only.iter().flatten().find(|id| !exists(id)) {
+            let text = format!("An issue with key '{gone}' does not exist for field 'id'.");
+            return Reply::error(400, &text);
+        }
+        let is_asked = |x: &Issue| only.as_ref().is_none_or(|only| only.contains(&x.id));
         let named = seen
             .url
             .query_pairs()
@@ -377,7 +467,7 @@ impl Data {
         let all = self.visible(seen);
         let all: Vec<&Issue> = all
             .iter()
-            .filter(|x| self.shows(x) && is_in(x) && x.updated >= oldest)
+            .filter(|x| self.shows(x) && is_in(x) && is_asked(x) && x.updated >= oldest)
             .collect();
         let start = param(seen, "nextPageToken").map_or(0, |x| x.parse().expect("a token"));
         let asked: usize = param(seen, "maxResults").map_or(50, |x| x.parse().expect("a number"));
@@ -444,6 +534,12 @@ pub(super) fn shown(issue: &Issue, asked: &str) -> Value {
 fn minutes(jql: &str) -> Option<u64> {
     let minutes = jql.strip_prefix("updated >= \"-")?;
     minutes.strip_suffix("m\"")?.parse().ok()
+}
+
+/// The IDs of `id in (10001, 10002)`.
+fn only(jql: &str) -> Option<Vec<u64>> {
+    let ids = jql.strip_prefix("id in (")?.strip_suffix(')')?;
+    ids.split(',').map(|id| id.trim().parse().ok()).collect()
 }
 
 pub(super) fn param(seen: &Seen, name: &str) -> Option<String> {

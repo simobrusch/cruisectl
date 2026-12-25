@@ -115,6 +115,8 @@ const MIGRATIONS: &[&str] = &[
         json TEXT NOT NULL
     );
 ",
+    // Columns got limits, and a board without sprints says where its backlog is.
+    "DELETE FROM cache WHERE kind <> 'account'",
 ];
 
 #[derive(Debug, Error)]

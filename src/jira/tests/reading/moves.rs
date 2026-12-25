@@ -29,11 +29,7 @@ async fn a_story_in_two_readable_lists_is_asked_for_again() {
 /// Both lists of such a board have the same stories, which is no reason to ask.
 #[tokio::test(start_paused = true)]
 async fn a_backlog_beside_the_whole_board_is_no_doubt() {
-    let data = Data {
-        features: vec!["BACKLOG"],
-        ..Data::kanban()
-    };
-    let (reader, _) = Reader::with(data).await;
+    let (reader, _) = Reader::with(Data::kanban_with_backlog()).await;
 
     let requests = reader.requests_of_next().await;
 

@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::data::{Data, Issue, param, shown};
 use super::{Reply, Seen};
+use crate::domain::ON_BOARD;
 
 /// A way of the workflow, from one status or from all.
 #[derive(Clone)]
@@ -113,6 +114,9 @@ impl Data {
             ["sprint", id, "issue"] if post => {
                 let id = id.parse().ok()?;
                 Some(self.make(|data| data.move_to_sprint(id, seen)))
+            }
+            ["board", board, "issue"] if post && *board == self.board.to_string() => {
+                Some(self.make(|data| data.move_to_board(seen)))
             }
             ["backlog", board, "issue"] if post && *board == self.board.to_string() => {
                 Some(self.make(|data| data.move_to_backlog(seen)))
@@ -270,9 +274,24 @@ impl Data {
     }
 
     fn move_to_backlog(&mut self, seen: &Seen) -> Reply {
+        self.move_beside_backlog(None, seen)
+    }
+
+    /// Only from the backlog of a board without sprints.
+    fn move_to_board(&mut self, seen: &Seen) -> Reply {
+        if !self.sprints.is_empty() {
+            return Reply::error(400, "Use a sprint of this board.");
+        }
+        self.move_beside_backlog(Some(ON_BOARD), seen)
+    }
+
+    fn move_beside_backlog(&mut self, list: Option<u64>, seen: &Seen) -> Reply {
+        if !self.has_backlog_list() {
+            return Reply::error(400, "Backlogs are not supported on this board");
+        }
         match self.asked_place(seen) {
             Ok((ids, place)) => {
-                self.leave(&ids, None);
+                self.leave(&ids, list);
                 self.placed(&ids, place)
             }
             Err(reply) => reply,

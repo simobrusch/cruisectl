@@ -96,8 +96,8 @@ pub use run::{Job, Run, RunState, StepState};
 pub use run_index::RunIndex;
 pub use session::{How, Session, SessionState, Shell, Wants, Why};
 pub use snapshot::{
-    Actor, Ages, BoardKind, Column, Denied, LogEntry, Pause, Right, Snapshot, Sprint, Stage,
-    list_name,
+    Actor, Ages, BoardKind, Column, Denied, Limits, LogEntry, ON_BOARD, Pause, Right, Snapshot,
+    Sprint, Stage, list_name,
 };
 pub use spot::{Spot, ranked};
 pub use sprints::{
