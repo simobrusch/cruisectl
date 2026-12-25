@@ -287,7 +287,7 @@ fn a_click_that_fills_in_shutdown_makes_it_ask() {
 #[test]
 fn undo_in_the_help_says_what_to_do() {
     let mut ui = Ui::demo();
-    ui.size = (160, 45);
+    ui.size = (160, 60);
     ui.keys("?");
     assert_eq!(ui.click("Undo"), []);
     assert_eq!(ui.bottom(), " Press u to undo the latest change.");

@@ -7,7 +7,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use find::{FoundRepo, find_repos};
+pub use find::{FoundRepo, find_repos, github_remote};
 pub use talk::Talk;
 
 use super::{JiraConfig, cloud_site, expand_home, is_email};

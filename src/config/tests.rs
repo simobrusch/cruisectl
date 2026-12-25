@@ -319,7 +319,6 @@ fn tokens_are_refused_and_never_echoed() {
             "[[repos]]\npath = \"~/work/web\"\napi_token = \"s3cret\"\n",
             3,
         ),
-        ("[github]\nToken = \"s3cret\"\n", 2),
     ];
 
     for (text, line) in cases {

@@ -10,6 +10,7 @@ use super::client::Client;
 use super::error::Failed;
 use super::line::WHOLE_READ_OF_USER;
 use super::reader::{Hands, Reader};
+use super::repos::{Lists, Watched};
 use super::writing::WHOLE;
 use super::{changes, deeds, deployments, failure, repos, rules, talk, workflows};
 use crate::domain::{Content, Deed, Made, Subject};
@@ -26,11 +27,23 @@ const _: () = assert!(WHOLE_READ_OF_USER.as_secs() < LOOK_LIMIT.as_secs());
 #[derive(Debug)]
 pub struct GitHubCloud {
     client: Client,
+    lists: Lists,
 }
 
 impl GitHubCloud {
-    pub fn new(client: Client) -> Self {
-        Self { client }
+    pub fn new(client: Client, watched: Watched) -> Self {
+        let lists = Lists::new(watched);
+        Self { client, lists }
+    }
+
+    /// The settings changed, and the login is still the same.
+    pub fn watch(&self, repos: Vec<String>, ai_reviewers: Vec<String>) {
+        self.lists.watch(repos, ai_reviewers);
+    }
+
+    /// See [`Lists::could_gain`].
+    pub fn could_gain(&self) -> bool {
+        self.lists.could_gain()
     }
 
     fn reader(&self) -> Reader {
@@ -41,7 +54,7 @@ impl GitHubCloud {
 #[async_trait]
 impl GitHub for GitHubCloud {
     async fn fetch(&self, ask: &GitHubAsk) -> Result<GitHubFetched, PortError> {
-        Ok(repos::fetch(&self.reader(), ask).await?)
+        Ok(repos::fetch(&self.reader(), &self.lists, ask).await?)
     }
 
     async fn look(&self, at: &Subject) -> Result<Content, PortError> {
@@ -50,6 +63,7 @@ impl GitHub for GitHubCloud {
 
     fn try_login_again(&self) {
         self.client.try_login_again();
+        self.lists.read_all_soon();
     }
 }
 

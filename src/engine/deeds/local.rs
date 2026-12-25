@@ -8,7 +8,7 @@ use crate::domain::{Deed, PrId, ReviewDraft};
 use crate::engine::Engine;
 use crate::engine::action_log::NOTE_LIMIT;
 use crate::engine::disk::Disk;
-use crate::engine::linking::link;
+use crate::engine::linking::keep_link;
 use crate::engine::state::State;
 use crate::engine::text::STOPPING;
 use crate::engine::trouble::Source;
@@ -17,6 +17,8 @@ use crate::store::Store;
 
 const OF_PERSON: &str = "Nothing was changed. A person wrote this, so answer it on GitHub.";
 const NOT_SAVED: &str = "Your answer counts for now, but it isn't saved yet. If the engine stops \
+    before that, it is lost.";
+const LINK_NOT_SAVED: &str = "This counts for now, but it isn't saved yet. If the engine stops \
     before that, it is lost.";
 const NOTES_NOT_SAVED: &str = "Your notes are kept for now, but they aren't saved yet. If the \
     engine stops before that, they are lost.";
@@ -40,14 +42,18 @@ impl Reviews {
 
 impl Engine {
     pub(super) async fn do_here(&self, me: Option<&str>, deed: Deed) -> ActionOutcome {
+        let (source, not_saved) = match deed {
+            Deed::Answer { .. } => (Source::SavedAnswers, NOT_SAVED),
+            _ => (Source::SavedLinks, LINK_NOT_SAVED),
+        };
         let disk = match self.keep_here(me, deed) {
             Ok(disk) => disk,
             Err(why) => return ActionOutcome::Failed(why),
         };
-        if is_saved(&disk, Source::SavedAnswers).await {
+        if is_saved(&disk, source).await {
             ActionOutcome::Done(String::new())
         } else {
-            ActionOutcome::Failed(NOT_SAVED.into())
+            ActionOutcome::Failed(not_saved.into())
         }
     }
 
@@ -66,7 +72,7 @@ impl Engine {
                 state.keep_answer(pr, remark, answer);
                 state.store.clone()
             }
-            deed => link(&mut state, &deed)?,
+            deed => keep_link(&mut state, &deed)?,
         };
         self.publish(&mut state);
         Ok(disk)

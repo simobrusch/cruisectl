@@ -1,5 +1,7 @@
 //! Finds out whose login it is and what it can do, and renews it.
 
+use std::pin::Pin;
+
 use reqwest::Url;
 use serde::Deserialize;
 use tokio::time::Instant;
@@ -12,17 +14,26 @@ use super::keys::{ByGh, Keys};
 use super::line::{Line, Pass, Webs, Whose, get};
 use crate::clean::clean;
 use crate::clock::since_start;
-use crate::domain::Person;
+use crate::config::TokenFrom;
+use crate::domain::{Person, github_host};
+use crate::engine::log::Hidden;
 use crate::http::login::Login;
 use crate::http::web::{Reply, Web};
 use crate::ports::PortError;
 use crate::secrets::{Secret, encoded_forms};
 
-const GITHUB: &str = "github.com";
-/// Companies can have a name below this one.
-const OF_COMPANIES: &str = ".ghe.com";
 /// What GitHub says with a 403 after too many wrong logins.
 const TOO_MANY: &str = "login attempts";
+
+/// Each of them lets a login read teams. GitHub names a scope only if no larger one
+/// has it already.
+const FOR_TEAMS: [&str; 5] = [
+    "read:org",
+    "write:org",
+    "admin:org",
+    "read:discussion",
+    "write:discussion",
+];
 
 /// Where the login comes from.
 #[derive(Clone, Debug)]
@@ -64,6 +75,9 @@ impl TokenKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Abilities {
     pub checks: bool,
+    /// Whether it may ask for the names of teams. GitHub refuses a whole question
+    /// with a field that the login has no scope for.
+    pub teams: bool,
     pub notifications: bool,
     pub kind: TokenKind,
 }
@@ -72,22 +86,33 @@ impl Abilities {
     fn of(token: &Secret, reply: &Reply) -> Self {
         let kind = TokenKind::of(token);
         let scopes = reply.headers.get(SCOPES).and_then(|x| x.to_str().ok());
-        let mut scopes = scopes.unwrap_or_default().split(',').map(str::trim);
-        let may_notify = scopes.any(|scope| matches!(scope, "repo" | "notifications"));
-        let is_whole = !matches!(kind, TokenKind::FineGrained | TokenKind::App);
+        let scopes = scopes.unwrap_or_default().split(',').map(str::trim);
+        let scopes: Vec<_> = scopes.collect();
+        let has = |any: &[&str]| scopes.iter().any(|scope| any.contains(scope));
+        // The others have rights instead of scopes. GitHub then only leaves out what
+        // they may not see.
+        let has_scopes = !matches!(kind, TokenKind::FineGrained | TokenKind::App);
         Self {
             checks: kind != TokenKind::FineGrained,
-            notifications: is_whole && may_notify,
+            teams: !has_scopes || has(&FOR_TEAMS),
+            notifications: has_scopes && has(&["repo", "notifications"]),
             kind,
         }
     }
 
     /// What the user should know before relying on this login.
     pub fn warning(self) -> Option<&'static str> {
-        (!self.checks).then_some(
-            "GitHub doesn't let a fine-grained token read checks, so cruisectl can't tell \
-             whether a pull request is clean. Log in with gh, or use a classic token with \
-             the scope repo.",
+        if !self.checks {
+            return Some(
+                "GitHub doesn't let a fine-grained token read checks, so cruisectl can't tell \
+                 whether a pull request is clean. Log in with gh, or use a classic token with \
+                 the scopes repo and read:org.",
+            );
+        }
+        (!self.teams).then_some(
+            "This login may not read teams, so cruisectl can't name a team that has to \
+             review. Log in with gh, or add the scope read:org to your token. \
+             If cruisectl is running, sync once with :sync after that.",
         )
     }
 }
@@ -112,7 +137,7 @@ struct User {
 }
 
 /// A client that is logged in.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Connected {
     pub client: Client,
     /// The ID is GitHub's number, since a name can change its owner.
@@ -130,19 +155,81 @@ pub enum Source {
     Own,
 }
 
-/// Logs in on this host, which is `github.com` or one like `example.ghe.com`.
-pub async fn connect(host: &str, token: Token) -> Result<Connected, Failed> {
-    connect_over(webs()?, Gh::of_system(), host, token).await
+/// The login that somebody wants.
+#[derive(Clone, Debug)]
+pub struct Wanted {
+    /// `github.com`, or one like `example.ghe.com`.
+    pub host: String,
+    /// Whoever it has to belong to. Any other login is refused.
+    pub user: Option<String>,
+    pub from: TokenFrom,
+    /// The token that the user made for cruisectl.
+    pub own: Option<Secret>,
+    /// What the log blacks out. Every token gets in there before it is sent, also
+    /// one that `gh` renews later.
+    pub hidden: Hidden,
+    /// The login so far. It goes on if nobody can say whether it is another one now.
+    pub old: Option<Connected>,
 }
 
-/// Logs in with `gh`, or with our own token if `gh` has no login. If GitHub
-/// refuses the login of `gh`, that is an error, and the other one isn't tried.
-pub async fn connect_first(
-    host: &str,
-    user: Option<&str>,
-    own: Option<Secret>,
-) -> Result<Connected, Failed> {
-    first_that_works(webs()?, Gh::of_system(), host, user, own).await
+/// What is the same for both ways to log in.
+#[derive(Clone, Copy)]
+struct Terms<'a> {
+    user: Option<&'a str>,
+    old: Option<&'a Connected>,
+    ends: Instant,
+}
+
+impl<'a> Terms<'a> {
+    fn new(user: Option<&'a str>, old: Option<&'a Connected>) -> Self {
+        let ends = Whose::Nobody.end();
+        Self { user, old, ends }
+    }
+
+    /// For a token that nobody can ask GitHub about just now. Only the one that we
+    /// have already is surely the same person's.
+    fn unless_same(&self, token: &Secret, error: Failed) -> Result<Connected, Failed> {
+        let old = self.old.filter(|old| old.client.has_token(token));
+        old.cloned().ok_or(error)
+    }
+}
+
+/// A login on its way.
+pub type Connecting = Pin<Box<dyn Future<Output = Result<Connected, Failed>> + Send>>;
+
+/// Logs in. If both ways are fine, `gh` comes first and the own token counts only
+/// if `gh` has no login: one that GitHub refuses is an error.
+pub async fn connect(wanted: Wanted) -> Result<Connected, Failed> {
+    connect_as(webs()?, Gh::of_system(), wanted).await
+}
+
+pub(crate) async fn connect_as(webs: Webs, gh: &Gh, wanted: Wanted) -> Result<Connected, Failed> {
+    let Wanted {
+        host,
+        user,
+        from,
+        own,
+        hidden,
+        old,
+    } = wanted;
+    let line = line(Webs { hidden, ..webs }, &host)?;
+    // The user has deleted or replaced any other token.
+    let is_still_there = |old: &&Connected| {
+        let is_own = |own| old.client.has_token(own);
+        old.source == Source::Gh || own.as_ref().is_some_and(is_own)
+    };
+    let old = old.as_ref().filter(is_still_there);
+    match (from, own) {
+        (TokenFrom::Any, own) => first_of(line, gh, own, Terms::new(user.as_deref(), old)).await,
+        (TokenFrom::Gh, _) => with_token(line, gh, Token::Gh { host, user }, old).await,
+        (TokenFrom::Own, Some(token)) => {
+            with_own(line, token, Terms::new(user.as_deref(), old)).await
+        }
+        (TokenFrom::Own, None) => {
+            let text = "There is no token for GitHub yet. Run: cruisectl login github";
+            Err(Failed::Login(text.into()))
+        }
+    }
 }
 
 fn webs() -> Result<Webs, Failed> {
@@ -151,55 +238,68 @@ fn webs() -> Result<Webs, Failed> {
         api: Web::unpacking().map_err(refused)?,
         outside: Web::to_strangers().map_err(refused)?,
         clock: since_start,
+        hidden: Hidden::default(),
     })
 }
 
-pub(crate) async fn first_that_works(
+#[cfg(test)]
+pub(super) async fn first_that_works(
     webs: Webs,
     gh: &Gh,
     host: &str,
     user: Option<&str>,
     own: Option<Secret>,
 ) -> Result<Connected, Failed> {
-    let line = line(webs, host)?;
-    let ends = Whose::Nobody.end();
-    match (gh.login(&line.host, user, ends).await, own) {
+    first_of(line(webs, host)?, gh, own, Terms::new(user, None)).await
+}
+
+async fn first_of(
+    line: Line,
+    gh: &Gh,
+    own: Option<Secret>,
+    terms: Terms<'_>,
+) -> Result<Connected, Failed> {
+    match (gh.login(&line.host, terms.user, terms.ends).await, own) {
         (Err(NoLogin::NotInstalled | NoLogin::Nobody), Some(own)) => {
-            with_own(line, own, user, ends).await
+            with_own(line, own, terms).await
         }
-        (first, _) => with_gh(line, gh, first, user, ends).await,
+        (first, _) => with_gh(line, gh, first, terms).await,
     }
 }
 
-pub(crate) async fn connect_over(
+#[cfg(test)]
+pub(super) async fn connect_over(
     webs: Webs,
     gh: &Gh,
     host: &str,
     token: Token,
 ) -> Result<Connected, Failed> {
-    let line = line(webs, host)?;
-    let ends = Whose::Nobody.end();
+    with_token(line(webs, host)?, gh, token, None).await
+}
+
+async fn with_token(
+    line: Line,
+    gh: &Gh,
+    token: Token,
+    old: Option<&Connected>,
+) -> Result<Connected, Failed> {
     match token {
-        Token::Own(token) => with_own(line, token, None, ends).await,
+        Token::Own(token) => with_own(line, token, Terms::new(None, old)).await,
         Token::Gh { host, user } if host.eq_ignore_ascii_case(&line.host) => {
-            let first = gh.login(&line.host, user.as_deref(), ends).await;
-            with_gh(line, gh, first, user.as_deref(), ends).await
+            let terms = Terms::new(user.as_deref(), old);
+            let first = gh.login(&line.host, terms.user, terms.ends).await;
+            with_gh(line, gh, first, terms).await
         }
         // The token of one host must not go to another one.
         Token::Gh { .. } => Err(wrong_host()),
     }
 }
 
-async fn with_own(
-    line: Line,
-    token: Secret,
-    user: Option<&str>,
-    ends: Instant,
-) -> Result<Connected, Failed> {
-    match whose(&line, token, Whose::Nobody, ends).await {
-        Ok(found) => ready(line, None, user, found),
+async fn with_own(line: Line, token: Secret, terms: Terms<'_>) -> Result<Connected, Failed> {
+    match whose(&line, token.clone(), Whose::Nobody, terms.ends).await {
+        Ok(found) => ready(line, None, terms.user, found),
         Err(Unknown::Rejected) => Err(Failed::Login(own_is_refused(&line.host))),
-        Err(Unknown::Other(error)) => Err(error),
+        Err(Unknown::Other(error)) => terms.unless_same(&token, error),
     }
 }
 
@@ -209,16 +309,25 @@ async fn with_gh(
     line: Line,
     gh: &Gh,
     first: Result<Secret, NoLogin>,
-    user: Option<&str>,
-    ends: Instant,
+    terms: Terms<'_>,
 ) -> Result<Connected, Failed> {
-    let first = first.map_err(|why| no_login(why, &line.host))?;
-    let mut found = whose(&line, first.clone(), Whose::Nobody, ends).await;
+    let Terms { user, old, ends } = terms;
+    let mut token = match (first, old) {
+        (Ok(token), _) => token,
+        // Nobody is logged in there any more, or the keyring is locked: gh says the same.
+        (Err(why @ (NoLogin::NotInstalled | NoLogin::Nobody)), _) | (Err(why), None) => {
+            return Err(no_login(why, &line.host));
+        }
+        // It only couldn't say.
+        (Err(_), Some(old)) => return Ok(old.clone()),
+    };
+    let mut found = whose(&line, token.clone(), Whose::Nobody, ends).await;
     if matches!(found, Err(Unknown::Rejected)) {
         let second = gh.login(&line.host, user, ends).await;
         let second = second.map_err(|why| no_login(why, &line.host))?;
-        if second.expose() != first.expose() {
-            found = whose(&line, second, Whose::Nobody, ends).await;
+        if second.expose() != token.expose() {
+            found = whose(&line, second.clone(), Whose::Nobody, ends).await;
+            token = second;
         }
     }
     match found {
@@ -230,7 +339,7 @@ async fn with_gh(
             ready(line, Some(by_gh), user, found)
         }
         Err(Unknown::Rejected) => Err(Failed::Login(gh_is_refused(&line.host))),
-        Err(Unknown::Other(error)) => Err(error),
+        Err(Unknown::Other(error)) => terms.unless_same(&token, error),
     }
 }
 
@@ -273,6 +382,7 @@ pub(super) async fn whose(
     let header = zeroize::Zeroizing::new(format!("Bearer {}", token.expose()));
     let login = Login::new(&line.base, &header).ok_or(Unknown::Rejected)?;
     let secrets = encoded_forms(&token);
+    line.hidden.add(secrets.clone());
     let pass = Pass { login, secrets };
     let url = line.address(&["user"], &[]).map_err(Unknown::Other)?;
     let reply = line.patiently(Api::Rest, ends, || async {
@@ -311,15 +421,9 @@ pub(super) fn blocked(reply: &Reply) -> Option<Failed> {
 }
 
 fn line(webs: Webs, host: &str) -> Result<Line, Failed> {
-    let host = host.to_lowercase();
-    let is_name = |name: &str| {
-        let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
-        !name.is_empty() && name.chars().all(is_plain)
-    };
-    let is_ours = host == GITHUB || host.strip_suffix(OF_COMPANIES).is_some_and(is_name);
-    let base = format!("{}://api.{host}", webs.api.scheme());
-    let base = Url::parse(&base).ok().filter(|_| is_ours);
-    let base = base.ok_or_else(wrong_host)?;
+    let host = github_host(host).ok_or_else(wrong_host)?;
+    let base = Url::parse(&format!("{}://api.{host}", webs.api.scheme()));
+    let base = base.map_err(|_| wrong_host())?;
     Ok(Line::new(webs, base, host))
 }
 

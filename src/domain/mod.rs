@@ -49,7 +49,7 @@ pub(crate) mod fixtures;
 pub(crate) mod samples;
 
 pub use account::JiraAccount;
-pub(crate) use account::cloud_site;
+pub(crate) use account::{cloud_site, github_host, is_github_repo};
 pub use action::{Action, Choice, FieldAnswer, FieldAsk, confirmation, sprint_question};
 pub use ai_story::{
     AiIdea, AiIdeas, AiNote, AiRequest, AiResult, AiStory, AiTarget, LONGEST_NOTE, MOST_AI_STORIES,

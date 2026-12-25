@@ -17,8 +17,8 @@ use super::list::{Entry, ListState};
 use super::looks::failure_of;
 use super::table::{Column, Group, Table, draw_footer};
 use super::words::{
-    TO_THE_LEFT, TO_THE_RIGHT, age, count, not_connected, notice, repo_name, run_mark, run_word,
-    story_key,
+    TO_THE_LEFT, TO_THE_RIGHT, age, count, link_mark, not_connected, notice, repo_name, run_mark,
+    run_word, story_key,
 };
 use super::{Screen, View};
 use crate::domain::{Action, ItemRef, Pr, Run, RunIndex, RunState, Snapshot, Subject};
@@ -297,8 +297,8 @@ fn groups(s: &Snapshot, midnight: Timestamp) -> Vec<Group<Row<'_>>> {
 fn row<'a>(s: &'a Snapshot, run: &'a Run, repos: &BTreeSet<&str>) -> Row<'a> {
     let pr = run.pr.as_ref();
     let known = s.prs.iter().find(|known| Some(&known.id) == pr);
-    let story = known.and_then(|pr| pr.story.as_ref());
-    let story = story.map(|key| format!(" {}", story_key(key, s)));
+    let story = known.and_then(|pr| Some((pr, pr.story.as_ref()?)));
+    let story = story.map(|(pr, key)| format!(" {}{}", story_key(key, s), link_mark(pr)));
     let place = match pr {
         Some(id) => format!("#{}{}", id.number, story.unwrap_or_default()),
         None => clean(&run.branch),

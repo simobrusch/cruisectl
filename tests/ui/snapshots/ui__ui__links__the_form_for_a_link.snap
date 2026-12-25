@@ -1,0 +1,93 @@
+---
+source: tests/ui/links.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board                                                  synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────
+ Which story does shop/billing-api#88 belong to?
+ Retry failed webhooks
+ Now: PAY-142 ?   only its text names it
+▌
+ Search >
+
+ ▌ PAY-142  Retry failed webhooks
+   PAY-133  Audit log endpoint
+   No story
+   PAY-155  Cache customer lookup
+   PAY-157  Improve errors
+   PAY-158  Update API docs
+   PAY-151  Add rate limit
+   PAY-148  Fix date parsing
+   PAY-139  Rename export columns
+   PAY-129  Token refresh
+   PAY-130  Clean up old jobs
+   PAY-160  Refund webhook event
+   PAY-161  Invoice PDF is slow
+   PAY-163  Export to CSV
+   PAY-164  Remove old login page
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ Enter Link   ↓ Down   ↑ Up   Esc Cancel

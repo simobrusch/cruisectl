@@ -15,6 +15,7 @@ mod kanban;
 mod kept;
 mod last;
 mod last_save;
+mod links;
 mod log;
 mod login;
 mod long_log;

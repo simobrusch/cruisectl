@@ -82,6 +82,12 @@ impl App {
         }
     }
 
+    /// Whether there is a pull request whose story can be another one.
+    pub(super) fn can_link(&self) -> bool {
+        let snapshot = self.snapshot.as_ref();
+        snapshot.is_some_and(|s| forms::wanted(Cmd::Link, &self.form_place(), s).is_some())
+    }
+
     /// Whether the command does something with the workflow run or the pull request
     /// that is open or under the cursor.
     pub(super) fn works_on_runs(&self, cmd: Cmd) -> bool {
