@@ -138,6 +138,12 @@ impl Editor {
         edits
     }
 
+    pub fn titles_on_disk(&self) -> Vec<String> {
+        let mut titles: Vec<_> = self.on_disk().into_iter().map(|x| x.input.title).collect();
+        titles.sort();
+        titles
+    }
+
     pub fn count(&self, what: &str) -> usize {
         let calls = self.t.fake.calls();
         calls.iter().filter(|call| call.starts_with(what)).count()

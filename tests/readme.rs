@@ -125,6 +125,7 @@ fn the_example_for_github_works() {
     assert_eq!(config.github.token, TokenFrom::Own);
     assert_eq!(config.github.ai_reviewers, ["review-helper"]);
     assert_eq!(config.repos[0].github.as_deref(), Some("shop/pay"));
+    assert_eq!(config.repos[0].quick_environments, ["staging"]);
 }
 
 #[test]

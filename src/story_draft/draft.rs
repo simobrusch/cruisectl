@@ -307,6 +307,18 @@ impl Draft {
         self.last.is_some()
     }
 
+    /// This draft, now that the disk doesn't have it any more: the next save writes it
+    /// anew. One that was sent stays as it is, or it would look as if it were on its
+    /// way for the first time.
+    #[must_use]
+    pub fn removed(&self) -> Self {
+        let is_sent = self.stage == DraftStage::Sent;
+        Self {
+            last: self.last.clone().filter(|_| is_sent),
+            ..self.clone()
+        }
+    }
+
     pub(super) fn last_stage(&self) -> Option<&DraftStage> {
         self.last.as_ref().map(|last| &last.stage)
     }

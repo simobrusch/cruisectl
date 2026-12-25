@@ -136,11 +136,19 @@ async fn after_a_start_only_two_look_at_once() {
     stage.world.truth().most_looks = 0;
 
     stage.restart().await;
+    // They look once more before each push, and as many at once as get there.
+    let begins_again = |state: &WorkState| {
+        let open = state.saved.work.step.as_ref();
+        open.is_some_and(|record| record.step == Step::Plan && record.attempt == 2)
+    };
     for id in &ids {
-        stage.until_phase(*id, Phase::Clean).await;
+        stage.until(*id, "begun again", begins_again).await;
     }
 
     assert_eq!(stage.world.truth().most_looks, 2);
+    for id in &ids {
+        stage.until_phase(*id, Phase::Clean).await;
+    }
 }
 
 /// Or it would look as if it still worked.

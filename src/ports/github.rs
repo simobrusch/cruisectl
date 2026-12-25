@@ -116,6 +116,13 @@ pub trait GitHub: Send + Sync {
 
     /// The user asked for a sync, so a login that failed deserves another try.
     fn try_login_again(&self) {}
+
+    /// The environments of this repo for which a yes is enough, as the settings say
+    /// at this moment. None if they can't be read. This can block for as long as the
+    /// disk does.
+    fn quick_environments(&self, _repo: &str) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// Acts in the user's name. Never give this to code that runs for an agent.

@@ -100,6 +100,34 @@ fn a_repo_may_name_itself_on_github() {
 }
 
 #[test]
+fn a_repo_may_name_its_quick_environments() {
+    let quick = |line: &str| {
+        let config = parse(&repo(line)).expect("should load");
+        config.repos[0].quick_environments.clone()
+    };
+
+    assert_eq!(quick(""), [""; 0]);
+    assert_eq!(quick("quick_environments = []"), [""; 0]);
+    let named = quick("quick_environments = [\"staging\", \"Test 2\"]");
+    assert_eq!(named, ["staging", "Test 2"]);
+}
+
+/// What isn't clear must not make an approval easier.
+#[test]
+fn a_quick_environment_is_a_name() {
+    let message = "\"quick_environments\" must be a list of texts, like [\"a\", \"b\"].";
+    for value in ["true", "\"staging\"", "[1]"] {
+        let found = problems(&repo(&format!("quick_environments = {value}")));
+        assert_eq!(found, one(3, message), "{value}");
+    }
+    let message = "Write the name of an environment, like staging.";
+    for name in ["", "  "] {
+        let found = problems(&repo(&format!("quick_environments = [\"{name}\"]")));
+        assert_eq!(found, one(3, message), "{name:?}");
+    }
+}
+
+#[test]
 fn github_must_be_a_table() {
     let message = "\"github\" must be a table, like [github].";
     assert_eq!(problems("github = \"alex\""), one(1, message));
