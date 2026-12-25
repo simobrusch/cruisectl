@@ -377,17 +377,32 @@ async fn an_environment_with_almost_the_name_of_a_quick_one_needs_its_name() {
     }
 }
 
-/// The question is still open while the user takes it out of the settings.
+/// The question is still open meanwhile, and GitHub has told nothing since.
 #[tokio::test]
-async fn a_yes_is_not_enough_once_the_settings_say_so() {
+async fn a_yes_is_not_enough_once_the_environment_is_out_of_the_settings() {
     let mut alex = at_the_run_with(QUICK, "a").await;
     alex.press(KeyCode::Enter).await;
     alex.sees_only_a_yes().await;
 
-    alex.world
-        .add("quick_environments = [] # and twice isn't valid");
-    alex.setup.server.engine.sync().await;
+    alex.world.write("", &["shop/pay"]);
     alex.press(KeyCode::Char('y')).await;
     alex.sees(QUESTION).await;
+    assert_eq!(alex.sent().len(), 0);
+}
+
+/// Without settings there is no connection, so no answer of GitHub tells the engine.
+#[tokio::test]
+async fn a_yes_is_not_enough_with_settings_that_nobody_can_read() {
+    let mut alex = at_the_run_with(QUICK, "a").await;
+    alex.world
+        .add("quick_environments = [] # twice isn't valid");
+    alex.setup.server.engine.try_login_again();
+    alex.setup.server.engine.sync().await;
+
+    alex.press(KeyCode::Enter).await;
+    alex.sees(QUESTION).await;
+    alex.press(KeyCode::Char('y')).await;
+    alex.press(KeyCode::Enter).await;
+    alex.sees(NO_WORD).await;
     assert_eq!(alex.sent().len(), 0);
 }

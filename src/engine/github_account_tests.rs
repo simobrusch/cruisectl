@@ -60,7 +60,7 @@ impl World {
     }
 
     /// Settings with these repos, whose folders have no remote.
-    fn write(&self, github: &str, repos: &[&str]) {
+    pub(in crate::engine) fn write(&self, github: &str, repos: &[&str]) {
         let mut text = format!("[github]\n{github}\n");
         for repo in repos {
             let folder = self.folder.path().join(repo.replace('/', "-"));
@@ -161,15 +161,6 @@ async fn repos(account: &GitHubAccount) -> Result<Vec<String>, PortError> {
     Ok(repos.map(|repo| repo.id).collect())
 }
 
-/// The environments of each repo for which a yes is enough.
-async fn quick(account: &GitHubAccount) -> Vec<(String, Vec<String>)> {
-    let fetched = account.fetch(&whole()).await.expect("an answer");
-    let repos = fetched.data.expect("data").repos.into_iter();
-    repos
-        .map(|repo| (repo.id, repo.quick_environments))
-        .collect()
-}
-
 async fn problems(account: &GitHubAccount, ask: &GitHubAsk) -> Vec<String> {
     account.fetch(ask).await.expect("an answer").problems
 }
@@ -219,14 +210,11 @@ async fn a_quick_environment_belongs_to_the_repo_that_names_it() {
     let world = World::new();
     world.write("", &["shop/web", "shop/pay"]);
     world.add("quick_environments = [\"staging\"]");
+    let account = world.account();
 
-    let found = quick(&world.account()).await;
-
-    let expected = [
-        ("shop/web".to_string(), Vec::new()),
-        ("shop/pay".to_string(), vec!["staging".to_string()]),
-    ];
-    assert_eq!(found, expected);
+    assert_eq!(account.quick_environments("shop/web"), [""; 0]);
+    assert_eq!(account.quick_environments("shop/pay"), ["staging"]);
+    assert_eq!(account.quick_environments("shop/other"), [""; 0]);
 }
 
 /// Nobody has to say that the settings are other ones now.
@@ -234,34 +222,33 @@ async fn a_quick_environment_belongs_to_the_repo_that_names_it() {
 async fn an_environment_is_quick_only_as_long_as_the_settings_say_so() {
     let world = World::new();
     let account = world.account();
-    let is_quick = async || quick(&account).await[0].1 == ["staging"];
+    repos(&account).await.expect("a connection");
+    let is_quick = || account.quick_environments("shop/pay") == ["staging"];
     let set = |github: &str| {
         world.write(github, &["shop/pay"]);
         world.add("quick_environments = [\"staging\"]");
     };
-    assert!(!is_quick().await);
+    assert!(!is_quick());
 
     set("");
-    assert!(is_quick().await);
+    assert!(is_quick());
     world.write("", &["shop/pay"]);
-    assert!(!is_quick().await, "removed");
+    assert!(!is_quick(), "removed");
 
     set("");
-    assert!(is_quick().await);
+    assert!(is_quick());
     world.add("quick_environments = [\"staging\"]");
-    assert!(!is_quick().await, "settings that can't be read");
+    assert!(!is_quick(), "settings that can't be read");
 
     set("");
-    assert!(is_quick().await);
+    assert!(is_quick());
     set("host = \"example.ghe.com\"");
-    assert!(!is_quick().await, "a repo with the same name elsewhere");
+    assert!(!is_quick(), "a repo with the same name elsewhere");
 
     set("");
-    assert!(is_quick().await);
-    world.write("", &["shop/web"]);
-    world.add("quick_environments = [\"staging\"]");
-    assert!(!is_quick().await, "another repo");
-    assert_eq!(world.logins(), 1, "it's the same connection all the time");
+    assert!(is_quick());
+    fs::remove_file(world.settings()).expect("remove");
+    assert!(!is_quick(), "no settings");
 }
 
 #[test]
@@ -284,6 +271,28 @@ fn two_folders_of_a_repo_have_to_agree_on_quick_environments() {
     assert_eq!(quick([both, "quick_environments = [\"test\"]"]), ["test"]);
     assert_eq!(quick([both, ""]), [""; 0]);
     assert_eq!(quick(["", both]), [""; 0]);
+}
+
+/// It can be on a disk that isn't plugged in. That must not make anything easier.
+#[test]
+fn a_missing_folder_still_has_a_say_on_quick_environments() {
+    let folders = TempDir::new().expect("temp dir");
+    let quick = |missing: &str| {
+        let folder = folders.path().display();
+        let text = format!(
+            "[[repos]]\npath = \"{folder}\"\ngithub = \"shop/pay\"\n\
+             quick_environments = [\"staging\", \"test\"]\n\
+             [[repos]]\npath = \"{folder}/missing\"\n{missing}\n"
+        );
+        let config = Config::parse(&text, None).expect("fine");
+        assert_eq!(repos_on_github(&config), ["shop/pay"]);
+        quick_environments(&config, "shop/pay")
+    };
+
+    assert_eq!(quick("github = \"Shop/Pay\""), [""; 0]);
+    let less = "github = \"shop/pay\"\nquick_environments = [\"test\"]";
+    assert_eq!(quick(less), ["test"]);
+    assert_eq!(quick("github = \"shop/web\""), ["staging", "test"]);
 }
 
 #[tokio::test]

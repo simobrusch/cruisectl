@@ -13,7 +13,7 @@ use super::log::Hidden;
 use crate::cli::Service;
 use crate::config::setup::github_remote;
 use crate::config::{Config, GitHubConfig, RepoConfig, TokenFrom, explain};
-use crate::domain::{Content, Deed, Made, Repo, Subject};
+use crate::domain::{Content, Deed, Made, Subject};
 use crate::github::{Connected, Connecting, Failed, GitHubCloud, Source, Wanted, Watched};
 use crate::ports::{Found, GitHub, GitHubAsk, GitHubFetched, GitHubHands, PortError, Sent};
 use crate::secrets::github::{GitHubToken, entry, token_for};
@@ -70,10 +70,15 @@ fn folders_on_github(config: &Config) -> impl Iterator<Item = (String, &RepoConf
 }
 
 /// The environments of this repo for which a yes is enough. If two folders have the
-/// same repo, that's only what both of them say.
+/// same repo, that's only what both of them say. One that is missing counts too, as
+/// far as the settings name its repo.
 fn quick_environments(config: &Config, repo: &str) -> Vec<String> {
-    let folders = folders_on_github(config).filter(|(name, _)| name.eq_ignore_ascii_case(repo));
-    let lists = folders.map(|(_, folder)| folder.quick_environments.clone());
+    let folders = folders_on_github(config).map(|(name, of)| (name, &of.quick_environments));
+    let missing = config.missing_repos.iter();
+    let missing = missing.map(|of| (of.github.clone(), &of.quick_environments));
+    let lists = folders.chain(missing);
+    let lists = lists.filter(|(name, _)| name.eq_ignore_ascii_case(repo));
+    let lists = lists.map(|(_, quick)| quick.clone());
     let both = |mut all: Vec<String>, more: Vec<String>| {
         all.retain(|name| more.contains(name));
         all
@@ -299,20 +304,6 @@ impl Login {
         true
     }
 
-    /// Notes for which environments a yes is enough. The settings are read again each
-    /// time, unlike the rest of them: whoever takes an environment out has to count on
-    /// it. If they can't be read or mean another login, there are none.
-    fn set_quick_environments(&self, repos: &mut [Repo]) {
-        let config = self.access.config().ok().filter(|new| {
-            let old = self.settings();
-            old.is_ok_and(|old| is_same_login(&new.github, &old.github))
-        });
-        for repo in repos {
-            let quick = config.as_ref().map(|new| quick_environments(new, &repo.id));
-            repo.quick_environments = quick.unwrap_or_default();
-        }
-    }
-
     async fn read<T>(
         &self,
         read: impl AsyncFnOnce(&GitHubCloud) -> Result<T, PortError>,
@@ -408,13 +399,7 @@ impl Login {
 impl GitHub for GitHubAccount {
     async fn fetch(&self, ask: &GitHubAsk) -> Result<GitHubFetched, PortError> {
         let login = self.login_now();
-        let fetched = login.read(async |cloud| cloud.fetch(ask).await).await;
-        fetched.map(|mut fetched| {
-            if let Some(data) = &mut fetched.data {
-                login.set_quick_environments(&mut data.repos);
-            }
-            fetched
-        })
+        login.read(async |cloud| cloud.fetch(ask).await).await
     }
 
     async fn look(&self, at: &Subject) -> Result<Content, PortError> {
@@ -441,6 +426,20 @@ impl GitHub for GitHubAccount {
                 link.cloud.try_login_again();
             }
         }
+    }
+
+    /// The settings are read again each time, unlike the rest of them: whoever takes an
+    /// environment out has to count on it. With another login, the same name can be
+    /// another repo.
+    fn quick_environments(&self, repo: &str) -> Vec<String> {
+        let login = self.login().clone();
+        let (Ok(new), Ok(old)) = (self.access.config(), login.settings()) else {
+            return Vec::new();
+        };
+        if !is_same_login(&new.github, &old.github) {
+            return Vec::new();
+        }
+        quick_environments(&new, repo)
     }
 }
 
