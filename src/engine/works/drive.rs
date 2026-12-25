@@ -15,11 +15,12 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::carry_out::{Task, carry_out};
-use super::entries::{accepted, learned, lines};
+use super::entries::{accepted, agreed, learned, lines};
 use super::look_up::look_up;
 use super::outside::Page;
 use super::shelf::Hub;
 use crate::agent::PriceBefore;
+use crate::domain::weakened::SeenChange;
 use crate::domain::work::{
     Event, FACTS_EVERY, Hold, Next, Order, Phase, RunNotes, Step, StepRecord, Work, WorkId,
     after_restart, next,
@@ -50,6 +51,8 @@ pub(super) struct Outcome {
     /// What the conversation has cost by now.
     pub price: Option<(Uuid, PriceBefore)>,
     pub run: Option<RunNotes>,
+    /// What an inspection has found.
+    pub weakened: Option<Vec<SeenChange>>,
     pub notes: Vec<(NoteKind, Note)>,
 }
 
@@ -59,6 +62,7 @@ impl From<Event> for Outcome {
             event,
             price: None,
             run: None,
+            weakened: None,
             notes: Vec::new(),
         }
     }
@@ -245,13 +249,17 @@ impl Driver {
             }
             price = prepare(&self.hub, &mut beside, record).await;
         }
-        let saved = SavedWork { work, beside };
-        let lines = lines(&before.work, event, &saved.work, now);
         let notes = match news {
             News::Outcome(outcome) => outcome.notes.clone(),
-            News::Mail(mail) => accepted(&before.work, mail, now),
+            News::Mail(mail) => agreed(&before.work, mail, now).map_or_else(Vec::new, |yes| {
+                let (checks, agreed) = yes;
+                beside.agree(&checks, &agreed);
+                accepted(&checks, &agreed)
+            }),
             News::Restart => Vec::new(),
         };
+        let saved = SavedWork { work, beside };
+        let lines = lines(&before.work, event, &saved.work, now);
         let has_changed = saved != *before || !lines.is_empty() || !notes.is_empty();
         let is_new = has_changed || order.is_some();
         if has_changed {

@@ -6,8 +6,7 @@
 use tokio::task::spawn_blocking;
 
 use super::failure::failed;
-use crate::domain::weakened::{self, NotRead, Text, WantedTexts, weakened_from};
-use crate::domain::work::WeakId;
+use crate::domain::weakened::{self, NotRead, Text, WantedTexts, WeakChange, weakened_from};
 use crate::engine::works::Failure;
 use crate::git::{self, Commit, FilePair, FileSide, GitError, Store, WorkFolder, WorkFolders};
 
@@ -18,7 +17,7 @@ pub(super) async fn weakened(
     folder: &WorkFolder,
     main: &Commit,
     command: &str,
-) -> Result<Vec<WeakId>, Failure> {
+) -> Result<Vec<WeakChange>, Failure> {
     let head = folders.newest(folder).await.map_err(failed)?.commit;
     let changes = folders.changes(folder, main, &head).await;
     let changes: Vec<_> = changes
@@ -51,8 +50,7 @@ pub(super) async fn weakened(
         why: error.to_string(),
         again: true,
     })?;
-    let ids = judged.weakened.into_iter().map(|weak| weak.id);
-    Ok(ids.chain(judged.controls.map(|all| all.id)).collect())
+    Ok(judged.changes())
 }
 
 /// In a large repo, it can take seconds.

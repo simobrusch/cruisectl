@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use super::{Loaded, Store, StoreError};
 use crate::agent::PriceBefore;
+use crate::domain::weakened::{Agreed, SeenChange, WeakId};
 use crate::domain::work::{
     Conversation, RunNotes, Spent, Step, StepEnd, StepRecord, Work, WorkId, WorkPlace, Yield,
 };
@@ -64,6 +65,10 @@ pub struct Beside {
     /// The deed that was sent last, or is about to be.
     pub sent: Option<SentDeed>,
     pub last_run: Option<RunNotes>,
+    /// The weakened checks as the newest inspection has found them. The work itself
+    /// only knows their IDs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub weakened: Vec<SeenChange>,
 }
 
 impl Beside {
@@ -75,6 +80,15 @@ impl Beside {
         let mut known = self.prices.iter();
         let known = known.find(|(id, _)| *id == conversation.id);
         known.map_or(PriceBefore::Unknown, |(_, price)| *price)
+    }
+
+    /// Notes the yes of the user to these weakened checks.
+    pub fn agree(&mut self, checks: &[WeakId], agreed: &Agreed) {
+        for seen in &mut self.weakened {
+            if checks.contains(seen.change.id()) {
+                seen.agreed = Some(agreed.clone());
+            }
+        }
     }
 
     pub fn set_price(&mut self, conversation: Uuid, price: PriceBefore) {

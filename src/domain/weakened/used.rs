@@ -14,8 +14,8 @@ const MAX_FILES: usize = 5000;
 /// not by their parts.
 const MAX_TEXT: usize = 1 << 20;
 const MAX_ALL_BYTES: usize = 1 << 24;
-const TOO_LARGE: &str = "A file with commands of the checks is too large to read, so every \
-    changed file counts.";
+const NOT_READABLE: &str = "A file with commands of the checks is no text or too large to read, \
+    so every changed file counts.";
 
 /// Parts of `package.json` that name the program itself, and not what checks it.
 const OF_PACKAGE: &str = "bin browser exports files imports main module name types typings \
@@ -93,10 +93,10 @@ impl WantedTexts {
         let has_commands = has_commands(path);
         let text = match text {
             Text::Whole(text) if text.len() <= MAX_TEXT => text,
-            Text::NotText(_) => return,
-            Text::Whole(_) | Text::TooLarge(_) => {
+            // A shell runs a script in any character set, and it could name any file.
+            Text::Whole(_) | Text::TooLarge(_) | Text::NotText(_) => {
                 if has_commands {
-                    named.give_up(TOO_LARGE);
+                    named.give_up(NOT_READABLE);
                 }
                 return;
             }

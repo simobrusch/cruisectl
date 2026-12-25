@@ -136,6 +136,7 @@ mod rust_attribute;
 mod rust_item;
 mod scan;
 mod script;
+mod seen;
 mod sides;
 mod snapshots;
 mod statements;
@@ -157,6 +158,7 @@ pub use change::{
     ChangedLine, ControlFile, Controls, FilePair, Judged, LinePart, Note, NoteKind, Text, WeakId,
     WeakKind, Weakened,
 };
+pub use seen::{Agreed, SeenChange, WeakChange};
 pub use used::{NotRead, UsedByChecks, WantedTexts};
 
 use code::Code;
@@ -166,6 +168,8 @@ use snapshots::Snapshots;
 
 /// How many findings of one file are named one by one.
 const MAX_FINDINGS: usize = 100;
+/// The same for all files together.
+const MAX_ALL_FINDINGS: usize = 500;
 /// The same for notes.
 const MAX_NOTES: usize = 20;
 
@@ -183,9 +187,11 @@ pub(crate) trait Rules {
 ///
 /// Many megabytes take many seconds, so call it where nothing else waits.
 pub fn weakened_from(files: &[FilePair], used: &UsedByChecks) -> Judged {
+    let judged = weakened(files);
     Judged {
         controls: question::ask(files, used),
-        ..weakened(files)
+        weakened: few(judged.weakened, MAX_ALL_FINDINGS, words::too_many_files),
+        ..judged
     }
 }
 
@@ -207,7 +213,7 @@ fn judge(rules: &[&dyn Rules], file: &FilePair, all: &[FilePair]) -> Judged {
         .fold(Judged::default(), Judged::and);
     let mut weakened = judged.weakened;
     weakened.sort_by_key(|weak| weak.line);
-    let weakened = few(with_own_ids(weakened));
+    let weakened = few(with_own_ids(weakened), MAX_FINDINGS, words::too_many);
     let mut notes = judged.notes;
     if is_generated(file) {
         notes.extend(weakened.into_iter().map(words::in_generated));
@@ -254,20 +260,24 @@ fn with_own_ids(weakened: Vec<Weakened>) -> Vec<Weakened> {
 
 /// Nobody reads hundreds of findings, so the last one stands for the rest. The
 /// tests come first then, so that nothing can hide them.
-fn few(mut weakened: Vec<Weakened>) -> Vec<Weakened> {
-    if weakened.len() <= MAX_FINDINGS {
+fn few(
+    mut weakened: Vec<Weakened>,
+    max: usize,
+    say: fn(usize, &[WeakKind]) -> String,
+) -> Vec<Weakened> {
+    if weakened.len() <= max {
         return weakened;
     }
     // The kinds are declared in the order of their weight.
     weakened.sort_by_key(|weak| weak.kind);
-    let rest = weakened.split_off(MAX_FINDINGS);
+    let rest = weakened.split_off(max);
     let ids: Vec<_> = rest.iter().map(|weak| weak.id.0.as_str()).collect();
     let mut kinds: Vec<_> = rest.iter().map(|weak| weak.kind).collect();
     kinds.dedup();
     let more = rest.first().map(|first| {
         Weakened::new(first.kind, &first.path, ["", ""], &ids.join("\n"))
             .at(first.line)
-            .saying(words::too_many(rest.len(), &kinds))
+            .saying(say(rest.len(), &kinds))
     });
     weakened.extend(more);
     weakened

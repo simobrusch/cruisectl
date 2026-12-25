@@ -24,6 +24,7 @@ mod new_story;
 mod plain;
 mod post;
 mod pr;
+pub mod pr_text;
 pub mod proof;
 mod quote;
 mod ready;

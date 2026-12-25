@@ -31,6 +31,7 @@ use super::*;
 use crate::agent::{Act, AgentEnd, AgentPlace, Rights, StepJob, StepLimits, StepRunner};
 use crate::ai;
 use crate::domain::fixtures;
+use crate::domain::weakened::{Agreed, SeenChange, WeakChange, WeakKind, Weakened};
 use crate::domain::work::*;
 use crate::domain::{
     Check, CheckState, Content, Deed, Effort, Evidence, Made, Need as CheckNeed, PartHash, Person,

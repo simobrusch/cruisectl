@@ -63,6 +63,25 @@ fn a_base_text_that_git_found_too_large_asks() {
     assert!(controls.is_some());
 }
 
+/// Such as a script with an old character set. Nobody can tell which files it names.
+#[test]
+fn a_file_of_the_checks_that_is_no_text_makes_every_change_ask() {
+    let reason = |path: &str, command: &str| {
+        let mut wanted = WantedTexts::new(vec![path.into()], command);
+        assert_eq!(wanted.wanted(), [path]);
+        wanted.read(path, &Text::NotText("a1".into()));
+        let used = wanted.done().expect("all texts");
+        let controls = weakened_from(&[other()], &used).controls?;
+        controls.files[0].words.first().cloned()
+    };
+    for (path, command) in [(CI, ""), ("ci/check.sh", ""), ("bin/check", "bin/check")] {
+        let words = reason(path, command).unwrap_or_else(|| panic!("{path} is silent"));
+        assert!(words.contains("is no text"), "{path}: {words}");
+    }
+    // It holds no commands.
+    assert_eq!(reason(".github/logo.png", ""), None);
+}
+
 /// Files times patterns would take minutes.
 #[test]
 fn too_many_changed_files_ask() {
@@ -122,4 +141,39 @@ fn both_sides_are_shown_if_there_is_too_much() {
         let hidden = (file.hidden_old, file.hidden_new);
         assert_eq!(hidden, (old - shown.0, new - shown.1), "{old}, {new}");
     }
+}
+
+/// Nobody can judge thousands, and each one is saved with its text.
+#[test]
+fn findings_in_too_many_files_are_one_at_the_end() {
+    let file = |number| deleted(&format!("tests/t{number}.rs"), PAYS);
+    let files: Vec<_> = (0..700).map(file).collect();
+    let judged = |files: &[FilePair]| weakened_from(files, &used(&[], &[], "")).weakened;
+    let found = judged(&files);
+    assert_eq!(found.len(), 501);
+    let last = &found[500];
+    let words =
+        "There are 200 more findings, about tests that are gone. Look at all changed files.";
+    assert_eq!(last.words, words);
+    // Another change among them is another question.
+    let mut others = files.clone();
+    others[699] = file(700);
+    assert_ne!(judged(&others)[500].id, last.id);
+    assert_eq!(judged(&files[..500]).len(), 500);
+}
+
+#[test]
+fn all_that_asks_is_in_the_changes() {
+    let files = [
+        deleted("tests/a.rs", PAYS),
+        pair("justfile", "a:\n b\n", "a:\n c\n"),
+    ];
+    let judged = weakened_from(&files, &used(&files, &[], ""));
+    let ids = [
+        judged.weakened[0].id.clone(),
+        judged.controls.clone().expect("a question").id,
+    ];
+    let changes = judged.changes();
+    let found: Vec<_> = changes.iter().map(|change| change.id().clone()).collect();
+    assert_eq!(found, ids);
 }

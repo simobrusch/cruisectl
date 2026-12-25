@@ -7649,6 +7649,127 @@
         "wait": null,
         "waited": []
       }
+    },
+    {
+      "beside": {
+        "account": null,
+        "agent": null,
+        "last_run": null,
+        "me": null,
+        "prices": [],
+        "sent": null,
+        "weakened": [
+          {
+            "agreed": {
+              "at": "1970-01-01T00:00:05Z",
+              "reason": "It was a bad test."
+            },
+            "change": {
+              "Check": {
+                "id": "w1",
+                "kind": "TestGone",
+                "line": 3,
+                "now": "",
+                "path": "tests/pay.rs",
+                "was": "fn it_pays()",
+                "words": "The test it_pays is gone."
+              }
+            }
+          },
+          {
+            "agreed": null,
+            "change": {
+              "Controls": {
+                "files": [
+                  {
+                    "hidden_new": 2,
+                    "hidden_old": 1,
+                    "lines": [
+                      {
+                        "below": [
+                          {
+                            "skipped": 0,
+                            "text": "on:"
+                          }
+                        ],
+                        "is_new": true,
+                        "number": 4,
+                        "parts": [
+                          {
+                            "skipped": 0,
+                            "text": "push:"
+                          }
+                        ]
+                      }
+                    ],
+                    "old_path": ".github/workflows/old.yml",
+                    "path": ".github/workflows/ci.yml",
+                    "words": [
+                      "This file is in another place, or has another name."
+                    ]
+                  }
+                ],
+                "id": "w2"
+              }
+            }
+          }
+        ]
+      },
+      "work": {
+        "base": null,
+        "begun": [],
+        "branch": "feat/pay-100",
+        "carried_out": [],
+        "conversation": null,
+        "counts": {
+          "failed": 0,
+          "is_merged": false,
+          "merges": 0,
+          "more": 0,
+          "red": 0,
+          "reviews": 0,
+          "steps": 0
+        },
+        "described": null,
+        "files": {
+          "committed": null,
+          "folder": {
+            "Unread": {
+              "told": []
+            }
+          },
+          "has_gap": false,
+          "trees": []
+        },
+        "head": null,
+        "hold": null,
+        "id": "00000000-0000-0000-0000-000000000064",
+        "is_finishing": false,
+        "is_ready": false,
+        "next_order": 1,
+        "open": [],
+        "past": [],
+        "phase": "Queued",
+        "pr": null,
+        "pushed": null,
+        "rejected": [],
+        "repo": "shop/pay",
+        "reruns": [],
+        "reviewed": null,
+        "round": 0,
+        "since": "1970-01-01T00:00:01Z",
+        "spent": {
+          "is_price_complete": true,
+          "micro_dollars": null,
+          "seconds": 0,
+          "tokens": null,
+          "turns": null
+        },
+        "step": null,
+        "story": "PAY-1",
+        "wait": null,
+        "waited": []
+      }
     }
   ],
   "work_note": [

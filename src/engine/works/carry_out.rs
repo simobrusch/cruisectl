@@ -13,9 +13,10 @@ use super::shelf::Hub;
 use crate::agent::{AgentEnd, PriceBefore, Rights};
 use crate::clean::clean;
 use crate::domain::Sha;
+use crate::domain::weakened::SeenChange;
 use crate::domain::work::RunNotes;
 use crate::domain::work::{
-    Conversation, Event, Found, Spent, Step, StepEnd, StepRecord, WeakId, WorkPlace, Yield,
+    Conversation, Event, Found, Spent, Step, StepEnd, StepRecord, WorkPlace, Yield,
 };
 use crate::store::{Note, NoteKind, SavedWork};
 
@@ -31,6 +32,8 @@ pub(super) struct Task {
 /// How a step ended, or that nobody can tell.
 enum Ending {
     Is(StepEnd),
+    /// All weakened checks, also those that the user has accepted.
+    Inspected(Vec<SeenChange>),
     Unclear,
 }
 
@@ -61,6 +64,7 @@ pub(super) async fn carry_out(task: Task) -> Outcome {
         ..Spent::default()
     };
     let step = task.record.id;
+    let mut weakened = None;
     let event = match ending {
         // What was stopped has not failed.
         Ending::Is(StepEnd::Failed { .. }) if task.stop.is_cancelled() => Event::Ended {
@@ -69,13 +73,23 @@ pub(super) async fn carry_out(task: Task) -> Outcome {
             spent,
         },
         Ending::Is(end) => Event::Ended { step, end, spent },
+        Ending::Inspected(seen) => {
+            let open = seen.iter().filter(|seen| seen.agreed.is_none());
+            let open = open.map(|seen| seen.change.id().clone()).collect();
+            weakened = Some(seen);
+            let end = StepEnd::Done(Yield::Inspected(open));
+            Event::Ended { step, end, spent }
+        }
         Ending::Unclear => Event::Found {
             step,
             found: Found::Unclear,
             spent: Some(spent),
         },
     };
-    event.into()
+    Outcome {
+        weakened,
+        ..event.into()
+    }
 }
 
 impl Task {
@@ -97,6 +111,12 @@ impl Task {
             () = self.stop.cancelled() => return Ending::Is(StepEnd::Stopped),
             folder = self.hub.folder(&place) => folder,
         };
+        if self.record.step == Step::Inspect {
+            return match self.inspect(&place).await {
+                Ok(seen) => Ending::Inspected(seen),
+                Err(failure) => Ending::Is(failed(failure)),
+            };
+        }
         match self.in_folder(&place).await {
             Ok(Cut::Done(result)) => Ending::Is(StepEnd::Done(result)),
             Ok(Cut::Stopped) => Ending::Is(StepEnd::Stopped),
@@ -136,7 +156,6 @@ impl Task {
                 let since = self.since()?;
                 Yield::Commit(folders.commit(place, since, files, &message).await?)
             }
-            Step::Inspect => Yield::Inspected(self.not_accepted().await?),
             Step::Push => {
                 let commit = before.head.clone().ok_or_else(|| unknown("commit"))?;
                 folders.push(place, &commit).await?;
@@ -153,17 +172,22 @@ impl Task {
         Ok(Cut::Done(result))
     }
 
-    /// The weakened checks that the user hasn't accepted.
-    async fn not_accepted(&self) -> Result<Vec<WeakId>, Failure> {
+    /// The weakened checks, each with the yes of the user if it has one.
+    async fn inspect(&self, place: &WorkPlace) -> Result<Vec<SeenChange>, Failure> {
         let outside = &self.hub.outside;
-        let mut weak = outside.folders.inspect(&self.place()).await?;
+        let weak = outside.folders.inspect(place).await?;
         let accepted = outside.book.accepted(self.saved.work.id).await;
         let accepted = accepted.map_err(|error| Failure {
             why: error.to_string().trim_end_matches('.').into(),
             again: true,
         })?;
-        weak.retain(|id| !accepted.contains(id));
-        Ok(weak)
+        let seen = weak.into_iter().map(|change| {
+            let mut accepted = accepted.iter();
+            let agreed = accepted.find(|(id, _)| id == change.id());
+            let agreed = agreed.map(|(_, agreed)| agreed.clone());
+            SeenChange { change, agreed }
+        });
+        Ok(seen.collect())
     }
 
     async fn on_github(&self) -> Ending {
@@ -231,6 +255,7 @@ async fn let_agent(task: &Task) -> Outcome {
         event,
         price: Some((conversation.id, end.price_before_next())),
         run: Some(run_notes(step, &end)),
+        weakened: None,
         notes,
     }
 }

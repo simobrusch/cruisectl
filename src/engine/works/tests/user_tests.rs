@@ -183,3 +183,89 @@ async fn an_accepted_check_is_not_asked_about_again() {
         "start+form+fix"
     );
 }
+
+fn weak(id: &str, reason: Option<(&str, Timestamp)>) -> SeenChange {
+    SeenChange {
+        change: weak_change(id),
+        agreed: reason.map(|(reason, at)| Agreed {
+            reason: reason.into(),
+            at,
+        }),
+    }
+}
+
+/// So that they can judge it, and that others can read later why it is fine.
+#[tokio::test(start_paused = true)]
+async fn a_weakened_check_is_saved_with_its_text_and_the_reason() {
+    let plan = Plan {
+        weakened: Some("w1".into()),
+        needs_fix: true,
+        ..Plan::default()
+    };
+    let (mut stage, ids) = Stage::with(plan, settings(), 1).await;
+    let id = ids[0];
+    stage.until_held(id).await;
+    assert_eq!(stage.saved(id).beside.weakened, [weak("w1", None)]);
+    assert!(stage.world.truth().remote.is_empty(), "it is pushed unseen");
+
+    let checks = vec![WeakId("w1".into())];
+    let at = stage.world.time();
+    let accepted = stage.works.accept(id, checks, "It was a bad test.").await;
+    assert_eq!(accepted, Ok(()));
+
+    let agreed = [weak("w1", Some(("It was a bad test.", at)))];
+    assert_eq!(stage.saved(id).beside.weakened, agreed);
+    // The fix after it is inspected anew.
+    stage.restart().await;
+    stage.until_phase(id, Phase::Clean).await;
+    assert_eq!(stage.saved(id).beside.weakened, agreed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_change_needs_another_reason() {
+    let plan = Plan {
+        weakened: Some("w1".into()),
+        needs_fix: true,
+        ..Plan::default()
+    };
+    let (stage, ids) = Stage::with(plan, settings(), 1).await;
+    let id = ids[0];
+    stage.until_held(id).await;
+    let checks = vec![WeakId("w1".into())];
+    let accepted = stage.works.accept(id, checks, "It was a bad test.").await;
+    assert_eq!(accepted, Ok(()));
+    stage.world.truth().plan.weakened = Some("w2".into());
+
+    let hold = stage.until_held(id).await;
+
+    assert_eq!(hold, Hold::Weakened(vec![WeakId("w2".into())]));
+    // The first one isn't in the files any more.
+    assert_eq!(stage.saved(id).beside.weakened, [weak("w2", None)]);
+}
+
+/// The agent gets to know what to undo, and afterwards nothing is left of it.
+#[tokio::test(start_paused = true)]
+async fn a_change_that_is_undone_is_gone_after_the_next_look() {
+    let plan = Plan {
+        weakened: Some("w1".into()),
+        ..Plan::default()
+    };
+    let (stage, ids) = Stage::with(plan, settings(), 1).await;
+    let id = ids[0];
+    stage.until_held(id).await;
+
+    stage.wish(id, Wish::Undo).await;
+    stage.until_step(id, Step::Build).await;
+    assert_eq!(stage.saved(id).beside.weakened, [weak("w1", None)]);
+    assert_eq!(stage.work(id).round, 0);
+    {
+        let mut truth = stage.world.truth();
+        truth.plan.weakened = None;
+        // The agent has to change something.
+        let folder = truth.folders.get_mut("feat/pay-1").expect("a folder");
+        folder.files.push_str("+undone");
+    }
+
+    stage.until_phase(id, Phase::Clean).await;
+    assert_eq!(stage.saved(id).beside.weakened, []);
+}
