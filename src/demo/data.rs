@@ -9,7 +9,7 @@ use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date, tz::TimeZone};
 pub(super) use details::details;
 pub(super) use sessions::sessions;
 
-use crate::domain::{BoardKind, Column, Person, Sprint, Status, StatusId, StoryKey};
+use crate::domain::{BoardKind, Column, Limits, Person, Sprint, Status, StatusId, StoryKey};
 use crate::ports::JiraData;
 
 const REPO: &str = "billing-api";
@@ -73,6 +73,7 @@ fn column((name, statuses): (&str, &[&str])) -> Column {
     Column {
         name: name.into(),
         statuses: statuses.iter().map(|name| status(name).id).collect(),
+        limits: Limits::default(),
     }
 }
 
@@ -92,6 +93,11 @@ pub(super) fn status_of(id: &StatusId) -> Option<Status> {
 
 pub(super) fn key(number: u32) -> StoryKey {
     StoryKey(format!("PAY-{number}"))
+}
+
+/// Everybody who works on the stories.
+pub(super) fn people() -> [Person; 4] {
+    [alex(), lena(), jonas(), priya()]
 }
 
 fn alex() -> Person {

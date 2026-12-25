@@ -13,8 +13,9 @@ use uuid::Uuid;
 use crate::demo;
 use crate::domain::samples::status;
 use crate::domain::{
-    Content, Created, Denied, FormField, FormKind, IssueId, NewStory, Session, SprintContents,
-    SprintFacts, SprintItem, Status, StatusId, Story, StoryDetails, StoryForm, StoryKey, Subject,
+    Changed, Content, Created, Denied, FormField, FormKind, HistoryMark, IssueId, Landed, NewStory,
+    OpenStory, SavedChange, Session, SprintContents, SprintFacts, SprintItem, Status, StatusId,
+    Story, StoryChange, StoryDetails, StoryForm, StoryKey, Subject,
 };
 use crate::engine::call::Call;
 use crate::ports::{
@@ -145,6 +146,10 @@ pub struct Fake {
     searches: Mutex<Reply>,
     estimates: Mutex<Reply>,
     deletions: Mutex<Reply>,
+    edits: Mutex<Reply>,
+    /// What else Jira tells of a saved change.
+    news: Mutex<Option<fn(&mut SavedChange)>>,
+    opened: Mutex<Option<fn(&mut OpenStory)>>,
     /// For sprints that are created, started and closed.
     sprint_changes: Mutex<Reply>,
     /// For stories of other boards that leave a sprint.
@@ -205,6 +210,9 @@ impl Fake {
             searches: Mutex::default(),
             estimates: Mutex::default(),
             deletions: Mutex::default(),
+            edits: Mutex::default(),
+            news: Mutex::default(),
+            opened: Mutex::default(),
             sprint_changes: Mutex::default(),
             drops: Mutex::default(),
             looks: Mutex::default(),
@@ -262,6 +270,20 @@ impl Fake {
     /// For stories that go again.
     pub fn on_take_back(&self, reply: Reply) {
         *self.deletions.lock().expect("lock") = reply;
+    }
+
+    /// For changes of the fields of a story.
+    pub fn on_edit(&self, reply: Reply) {
+        *self.edits.lock().expect("lock") = reply;
+    }
+
+    pub fn on_saved(&self, news: fn(&mut SavedChange)) {
+        *self.news.lock().expect("lock") = Some(news);
+    }
+
+    /// How a story looks from now on when it is opened.
+    pub fn on_opened(&self, news: fn(&mut OpenStory)) {
+        *self.opened.lock().expect("lock") = Some(news);
     }
 
     pub fn on_sprint(&self, reply: Reply) {
@@ -724,6 +746,41 @@ impl Jira for Fake {
         let is_taken = is_sure && reply.takes_all();
         self.world.jira.take_back(key, mark, is_taken).await?;
         if is_sure { reply.end(()).await } else { Ok(()) }
+    }
+
+    async fn open_story(&self, key: &StoryKey) -> Result<OpenStory, PortError> {
+        self.note(format!("read {key}"));
+        let mut story = self.world.jira.open_story(key).await?;
+        if let Some(news) = *self.opened.lock().expect("lock") {
+            news(&mut story);
+        }
+        answer(&self.stories, story).await
+    }
+
+    async fn edit_story(&self, change: &StoryChange) -> Result<Changed, PortError> {
+        let fields: Vec<&str> = change.after.keys().map(String::as_str).collect();
+        self.note(format!("edit {}: {}", change.key, fields.join(" ")));
+        let reply = self.edits.lock().expect("lock").clone();
+        sleep(reply.wait).await;
+        let mut changed = if reply.takes_all() {
+            self.world.jira.edit_story(change).await?
+        } else {
+            Changed::Conflict(Vec::new())
+        };
+        let news = self.news.lock().expect("lock").take();
+        if let (Changed::Saved(saved), Some(news)) = (&mut changed, news) {
+            news(saved);
+        }
+        reply.end(changed).await
+    }
+
+    async fn history_mark(&self, key: &StoryKey) -> Result<Option<HistoryMark>, PortError> {
+        self.world.jira.history_mark(key).await
+    }
+
+    async fn find_change(&self, change: &StoryChange) -> Result<Landed, PortError> {
+        self.note(format!("look {}", change.key));
+        answer(&self.searches, self.world.jira.find_change(change).await?).await
     }
 
     async fn sprints(&self) -> Result<Vec<SprintFacts>, PortError> {

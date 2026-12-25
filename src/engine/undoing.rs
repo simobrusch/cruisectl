@@ -91,6 +91,9 @@ impl Engine {
 
 impl State {
     fn undo_offer(&self, client: Uuid) -> Option<UndoOffer> {
+        if let Some((number, edit)) = self.latest_edit(client) {
+            return edit.offer(number);
+        }
         match self.latest_of(client)? {
             Latest::Finished(undo) => Some(UndoOffer {
                 change: undo.id,
@@ -107,7 +110,12 @@ impl State {
         }
     }
 
-    /// What this client did last. What moves nothing does not count.
+    /// The number of what this client moved last.
+    pub(super) fn latest_move(&self, client: Uuid) -> Option<u64> {
+        self.latest_of(client).map(|latest| latest.id())
+    }
+
+    /// What this client moved last. What moves nothing does not count.
     fn latest_of(&self, client: Uuid) -> Option<Latest<'_>> {
         let waiting = self.wishes.iter().map(|wish| &wish.change);
         let ours = self.changes.iter().chain(waiting).filter(|change| {

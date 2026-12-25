@@ -74,7 +74,7 @@ async fn the_same_note_makes_one_story_whatever_the_ai_calls_it() {
         keys(&ended(first.await.expect("no panic")).made),
         ["PAY-201"]
     );
-    let why = "PAY-201 “Pay by invoice” was made from the same note.";
+    let why = "PAY-201 was made from the same note: “Pay by invoice”.";
     let text = format!("Not created. {why} It's a draft in :backlog.");
     assert_eq!(ended(second).text, text);
     assert_eq!(a.w.count("create"), 1);
@@ -82,6 +82,7 @@ async fn the_same_note_makes_one_story_whatever_the_ai_calls_it() {
     let page = a.page(a.ids()[0]).await;
     let mut window = Window::of(&page);
     let answer = a.w.ask(window.send(false, true)).await;
+    let why = "PAY-201 was made from the same note.\n│ Pay by invoice";
     assert_eq!(answer, StoryAnswer::NeedsAgreement(vec![why.into()]));
     let answer = a.w.ask(window.send(true, true)).await;
     assert_eq!(answer, done("Created PAY-202."));
@@ -105,7 +106,7 @@ async fn a_note_counts_for_a_day_also_after_a_restart() {
     let text = std::fs::read_to_string(file.next().expect("the file")).expect("readable");
     assert!(!text.contains("invoice"), "it has the note");
 
-    a.w.ask(drop_it(a.ids()[0])).await;
+    a.w.throw_away(a.ids()[0]).await;
     a.w.ahead.store(25 * 60 * 60, Ordering::Relaxed);
     a.ai.say(Ok(story("Something quite different", AI_TEXT)));
     let result = ended(a.ask(write(NOTE)).await);
@@ -135,7 +136,7 @@ async fn a_draft_from_the_same_note_counts_too() {
     ended(a.ask(write(NOTE)).await);
     let result = ended(a.ask(write(NOTE)).await);
 
-    let why = "The draft “Pay by invoice” was made from the same note.";
+    let why = "Another draft was made from the same note: “Pay by invoice”.";
     assert!(result.text.contains(why), "{}", result.text);
 }
 

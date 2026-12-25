@@ -2,10 +2,12 @@
 //! things.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use reqwest::Method;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use tokio::time::Instant;
 
 use super::budget::{Api, Pace};
 use super::client::{Answer, Client, Fresh};
@@ -28,6 +30,12 @@ impl Reader {
     #[must_use]
     pub fn for_user(&self) -> Self {
         Self(self.0.for_user())
+    }
+
+    /// See [`Client::until`].
+    #[must_use]
+    pub fn until(&self, end: Instant) -> Self {
+        Self(self.0.until(end))
     }
 
     /// See [`Client::me`].
@@ -62,6 +70,22 @@ impl Reader {
         most: usize,
     ) -> Result<Found<Vec<T>>, Failed> {
         self.0.pages(parts, query, most).await
+    }
+
+    /// See [`Client::kept`].
+    pub fn kept<T: Send + Sync + 'static>(&self, parts: &[&str], mark: &str) -> Option<Arc<T>> {
+        self.0.kept(parts, mark)
+    }
+
+    /// See [`Client::keep`].
+    pub fn keep<T: Send + Sync + 'static>(
+        &self,
+        parts: &[&str],
+        mark: &str,
+        made: Arc<T>,
+        size: usize,
+    ) {
+        self.0.keep(parts, mark, made, size);
     }
 
     /// See [`Client::ask`].

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Snapshot, StatusId, StoryKey};
+use super::{ON_BOARD, Snapshot, StatusId, Story, StoryKey};
 
 /// A question names no more stories than these and counts the rest.
 const MOST_NAMES: usize = 3;
@@ -103,13 +103,31 @@ pub fn confirmation(action: &Action, s: &Snapshot) -> Option<String> {
 
 fn move_question(key: &StoryKey, s: &Snapshot) -> Option<String> {
     let story = s.stories.iter().find(|story| story.key == *key)?;
-    let owner = story.assignee.as_ref().filter(|a| a.id != s.me.id)?;
-    Some(format!("{key} is {}'s story. Move it anyway?", owner.name))
+    others_question(&[story], s)
 }
 
-/// The question before one change of sprints, if the team sees it. Each step has
-/// its stories and their new sprint; an undo can have one for every old place.
-/// It names the stories, because a filter may hide them.
+/// The question before stories of other people move.
+fn others_question(moving: &[&Story], s: &Snapshot) -> Option<String> {
+    let owned = moving.iter().filter_map(|story| {
+        let owner = story.assignee.as_ref().filter(|a| a.id != s.me.id)?;
+        Some((story.key.0.as_str(), owner.name.as_str()))
+    });
+    let owned: Vec<_> = owned.collect();
+    match owned[..] {
+        [] => None,
+        [(key, owner)] => Some(format!("{key} is {owner}'s story. Move it anyway?")),
+        _ => {
+            let keys: Vec<&str> = owned.iter().map(|(key, _)| *key).collect();
+            let names = listed_or_counted(&keys);
+            Some(format!("{names} are stories of others. Move them anyway?"))
+        }
+    }
+}
+
+/// The question before one change of sprints, if the team sees it. Without
+/// sprints, stories go onto the board and off it, which is like any other move.
+/// Each step has its stories and their new sprint; an undo can have one for every
+/// old place. It names the stories, because a filter may hide them.
 pub fn sprint_question(
     steps: &[(&[StoryKey], Option<u64>)],
     is_undo: bool,
@@ -117,6 +135,7 @@ pub fn sprint_question(
 ) -> Option<String> {
     let is_active = |id: Option<u64>| s.sprints.iter().any(|x| x.active && Some(x.id) == id);
     let mut is_public = false;
+    let mut all_moving: Vec<&Story> = Vec::new();
     // The stories that really move, and where they go.
     let mut moves: Vec<(Vec<&str>, String)> = Vec::new();
     for (keys, target) in steps {
@@ -128,10 +147,14 @@ pub fn sprint_question(
         is_public |= moving
             .iter()
             .any(|story| is_active(story.sprint) || is_active(*target));
+        all_moving.extend(&moving);
         if !moving.is_empty() {
             let names = moving.iter().map(|story| story.key.0.as_str());
             moves.push((names.collect(), sprint_name(*target, s)));
         }
+    }
+    if !s.board.has_sprints() {
+        return others_question(&all_moving, s);
     }
     let (start, to) = if is_undo {
         ("Undo: move", "back to")
@@ -146,10 +169,8 @@ pub fn sprint_question(
 fn what_goes_where(moves: &[(Vec<&str>, String)], to: &str) -> String {
     let names: Vec<&str> = moves.iter().flat_map(|(names, _)| names).copied().collect();
     if names.len() > MOST_NAMES {
-        let more = format!("{} more", names.len() - MOST_NAMES);
-        let named = [&names[..MOST_NAMES], &[more.as_str()]].concat();
         let places: Vec<&str> = moves.iter().map(|(_, place)| place.as_str()).collect();
-        return format!("{} {to} {}", listed(&named), listed(&places));
+        return format!("{} {to} {}", listed_or_counted(&names), listed(&places));
     }
     let parts = moves.iter();
     let parts = parts.map(|(names, place)| format!("{} {to} {place}", listed(names)));
@@ -158,11 +179,22 @@ fn what_goes_where(moves: &[(Vec<&str>, String)], to: &str) -> String {
 }
 
 fn sprint_name(id: Option<u64>, s: &Snapshot) -> String {
-    let Some(id) = id else {
-        return "the backlog".into();
+    let id = match id {
+        None => return "the backlog".into(),
+        Some(ON_BOARD) => return "the board".into(),
+        Some(id) => id,
     };
     let sprint = s.sprints.iter().find(|sprint| sprint.id == id);
     sprint.map_or("another sprint".into(), |sprint| sprint.name.clone())
+}
+
+/// Such as `a, b, c and 2 more`.
+fn listed_or_counted(names: &[&str]) -> String {
+    if names.len() <= MOST_NAMES {
+        return listed(names);
+    }
+    let more = format!("{} more", names.len() - MOST_NAMES);
+    listed(&[&names[..MOST_NAMES], &[more.as_str()]].concat())
 }
 
 /// Such as `a, b and c`.
@@ -357,6 +389,48 @@ mod tests {
             )
         );
         assert_eq!(sprint_question(&steps[..1], true, &board()), None);
+    }
+
+    /// Such a board has no sprint that the team has agreed on.
+    #[test]
+    fn a_kanban_board_only_asks_about_the_stories_of_others() {
+        let s = Snapshot {
+            board: BoardKind::ColumnsAndBacklog,
+            sprints: Vec::new(),
+            stories: vec![
+                story("PAY-1"),
+                Story {
+                    assignee: None,
+                    ..story("PAY-2")
+                },
+                Story {
+                    assignee: Some(lena()),
+                    ..story("PAY-3")
+                },
+                Story {
+                    assignee: Some(jonas()),
+                    ..story("PAY-4")
+                },
+                Story {
+                    assignee: Some(jonas()),
+                    sprint: Some(ON_BOARD),
+                    ..story("PAY-5")
+                },
+            ],
+            ..snapshot()
+        };
+        let all = ["PAY-1", "PAY-2", "PAY-3", "PAY-4", "PAY-5"];
+        let one = "PAY-3 is Lena's story. Move it anyway?";
+        let several = "PAY-3 and PAY-4 are stories of others. Move them anyway?";
+        for (names, question) in [
+            (&all[..2], None),
+            (&all[..3], Some(one)),
+            // PAY-5 is on the board already.
+            (&all, Some(several)),
+        ] {
+            let action = set_sprints(names, Some(ON_BOARD));
+            assert_eq!(confirmation(&action, &s).as_deref(), question, "{names:?}");
+        }
     }
 
     #[test]

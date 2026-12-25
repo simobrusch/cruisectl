@@ -234,6 +234,37 @@ fn a_failed_run_on_main_needs_you() {
 }
 
 #[test]
+fn the_default_branch_need_not_be_main() {
+    let reasons = |default_branch: Option<&str>, branch: &str| {
+        let list = work_list(&Snapshot {
+            repos: vec![Repo {
+                id: "shop/pay".into(),
+                default_branch: default_branch.map(String::from),
+                right: RepoRight::Read,
+                synced_at: None,
+                quick_environments: Vec::new(),
+            }],
+            runs: vec![Run {
+                branch: branch.into(),
+                ..run(4, RunState::Failed)
+            }],
+            ..snapshot()
+        });
+        let reasons = list.needs_you.into_iter().map(|item| item.reason);
+        reasons.collect::<Vec<_>>()
+    };
+
+    assert_eq!(reasons(Some("trunk"), "trunk"), ["deploy failed on trunk"]);
+    assert!(reasons(Some("trunk"), "main").is_empty());
+    // As long as nobody knows it, the usual names count.
+    assert_eq!(reasons(None, "master"), ["deploy failed on master"]);
+    assert_eq!(reasons(None, "main"), ["deploy failed on main"]);
+    assert!(reasons(None, "trunk").is_empty());
+    // The one of a fork is another branch.
+    assert!(reasons(Some("main"), "octocat:main").is_empty());
+}
+
+#[test]
 fn a_failed_run_on_another_branch_does_not_need_you() {
     let list = with_run(Run {
         branch: "feat/card".into(),
@@ -291,4 +322,54 @@ fn a_colleagues_story_is_not_listed() {
     });
 
     assert_eq!(list, WorkList::default());
+}
+
+/// On a board without sprints, what stands on the board is up next.
+#[test]
+fn stories_of_the_backlog_are_not_up_next() {
+    use BoardKind::{BacklogColumn, Columns, ColumnsAndBacklog};
+    let of = |name: &str, status: &str, sprint| Story {
+        status: samples::status(status),
+        sprint,
+        readiness: Readiness::Ready,
+        ..story(name)
+    };
+    for (board, expected) in [
+        (ColumnsAndBacklog, &["PAY-2"][..]),
+        (BacklogColumn, &["PAY-2"]),
+        (Columns, &["PAY-1", "PAY-2"]),
+    ] {
+        let first = if board == ColumnsAndBacklog {
+            "To Do"
+        } else {
+            "Backlog"
+        };
+        let columns = match board {
+            BacklogColumn => vec!["Backlog", "To Do", "Done"],
+            Columns => vec!["Backlog", "Done"],
+            _ => vec!["To Do", "Done"],
+        };
+        let second = if board == Columns { "Backlog" } else { "To Do" };
+        let s = Snapshot {
+            board,
+            columns: samples::columns(&columns),
+            stories: vec![
+                of("PAY-1", first, None),
+                of("PAY-2", second, Some(ON_BOARD)),
+            ],
+            ..snapshot()
+        };
+
+        let todo = work_list(&s).todo;
+
+        let names: Vec<String> = todo
+            .iter()
+            .map(|work| match &work.item {
+                ItemRef::Story(key) => key.0.clone(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(names, expected, "{board:?}");
+        assert!(todo.iter().all(|work| work.reason == "ready"), "{board:?}");
+    }
 }

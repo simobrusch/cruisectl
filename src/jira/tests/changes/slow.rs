@@ -104,11 +104,7 @@ async fn many_look_ups_are_noticed() {
 
 /// This board shows a list of two parts.
 async fn with_two_parts() -> Reader {
-    let mut data = Data {
-        kind: "simple",
-        features: vec!["BACKLOG"],
-        ..Data::kanban()
-    };
+    let mut data = Data::kanban_with_backlog();
     for number in 5..=7 {
         data.add(number, None);
     }

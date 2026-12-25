@@ -7,12 +7,15 @@ use ratatui::text::{Line, Span};
 use super::{App, Engine};
 use crate::ui::hits::{Hits, Target};
 use crate::ui::key::display;
+use crate::ui::screens::help::BOARD_OR_BACKLOG;
 use crate::ui::screens::prompt::Kind;
 use crate::ui::text::width;
 use crate::ui::theme::Theme;
 use crate::ui::{Cmd, ScreenId};
 
 const GAP: &str = "   ";
+/// Screens whose filter takes a person.
+const KNOWS_PEOPLE: [ScreenId; 2] = [ScreenId::Board, ScreenId::Pipelines];
 /// Stands for hints without room.
 const MORE: &str = "…";
 
@@ -135,7 +138,7 @@ impl App {
         };
         let mut hints = vec![key("Enter", keep, Enter), key("Esc", "Clear it", Esc)];
         let page = self.pages.get(self.open).filter(|_| self.detail.is_none());
-        if page.is_some_and(|page| page.id == ScreenId::Board) {
+        if page.is_some_and(|page| KNOWS_PEOPLE.contains(&page.id)) {
             hints.extend([
                 Hint::new("@name", "One person", Target::Text("@")),
                 Hint::new("@me", "Mine", Target::Text("@me")),
@@ -183,6 +186,10 @@ impl App {
         (optional, self.key_hints(&[Cmd::CommandPrompt, Cmd::Help]))
     }
 
+    fn name_of_open(&self) -> Option<&'static str> {
+        self.detail.as_ref()?.name_of_open(self.snapshot.as_ref()?)
+    }
+
     /// Commands without a key are left out.
     fn key_hints(&self, cmds: &[Cmd]) -> Vec<Hint> {
         let hint = |cmd: &Cmd| {
@@ -198,6 +205,8 @@ impl App {
                 Cmd::Stop => "Stop",
                 Cmd::Approve if self.doubt().is_some() => "Settled",
                 Cmd::Story => "Story",
+                Cmd::ToggleSprint if !self.board().has_sprints() => BOARD_OR_BACKLOG,
+                Cmd::Open => self.name_of_open().unwrap_or(binding.action.description),
                 _ => binding.action.description,
             };
             let keys = display(binding.keys.first()?);

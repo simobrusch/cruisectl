@@ -37,12 +37,7 @@ async fn each_part_that_fails_is_missing() {
 /// The engine knows only sprints and the backlog.
 #[tokio::test(start_paused = true)]
 async fn the_list_of_a_board_without_sprints_counts_as_the_backlog() {
-    let data = Data {
-        kind: "simple",
-        features: vec!["BACKLOG"],
-        ..Data::kanban()
-    };
-    let (reader, _) = Reader::with(data).await;
+    let (reader, _) = Reader::with(Data::kanban_with_backlog()).await;
     for list in ["issue", "backlog"] {
         reader.fake.edit(|data| data.broken.clear());
         reader.next().await;

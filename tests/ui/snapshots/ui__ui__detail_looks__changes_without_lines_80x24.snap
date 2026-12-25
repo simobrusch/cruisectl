@@ -1,0 +1,27 @@
+---
+source: tests/ui/detail_looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board                                                  synced 20s ago
+ Esc Back   e Edit   o Browser   …   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────
+ PAY-133  Audit log endpoint                                          In Review
+ 1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks
+
+ #83 Add audit log endpoint   open
+
+▌3 files   +2622 -12
+   src/audit.rs    +5 -0
+   docs/audit.md   +0 -0
+   Cargo.lock      +2617 -12
+
+ ▾ src/audit.rs
+ @@ -12,3 +12,8 @@ pub fn routes() -> Router {
+   12   12       Router::new()
+   13   13           .route("/invoices", get(list_invoices))
+        14 +         .route("/invoices/{id}/audit", get(audit_log))
+   14   15   }
+        16 +
+        17 + async fn audit_log(Path(id): Path<InvoiceId>, admin: Admin) -> Re…
+                                                                     1-13 of 23

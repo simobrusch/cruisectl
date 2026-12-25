@@ -7,20 +7,20 @@ expression: ui.text()
  / Filter   Enter Open   : Type a command   ? All keys
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  Failed  2                                                         │  CI
-   ✗  CI                 #90 PAY-148   4m                          │  shop/billing-api   PAY-148-fix-date-parsing   4m ago
-   ✗  Nightly e2e        main          6h                          │  #90 PAY-148   Fix date parsing
+   ✗  CI                 billing-api  #90 PAY-148   4m             │  shop/billing-api   PAY-148-fix-date-parsing   4m ago
+   ✗  Nightly e2e        billing-api  main          6h             │  #90 PAY-148   Fix date parsing
                                                                    │
  Waiting for approval  1                                           │  Jobs  2 of 4 passed
-   !  Deploy production  v2.14.0      25m                          │    ✓  build        2m 10s
+   !  Deploy production  billing-api  v2.14.0      25m             │    ✓  build        2m 10s
                                                                    │    ✓  lint         31s
- Running  1                                                        │    ✗  unit tests   3m 2s
-   ●  CI                 #85 PAY-139   3m                          │    –  integration  cancelled
-                                                                   │
- Passed today  2                                                   │  Log
-   ✓  CI                 #88 PAY-142  34m                          │    parse_date_utc FAILED
-   ✓  Deploy staging     main          2h                          │      expected 2026-03-29T01:00
-                                                                   │      got      2026-03-29T02:00
-                                                                   │
+ Running  2                                                        │    ✗  unit tests   3m 2s
+   ●  Deploy preview     web-shop     trunk         2m             │    –  integration  cancelled
+   ●  CI                 billing-api  #85 PAY-139   3m             │
+                                                                   │  Log
+ Passed today  3                                                   │    parse_date_utc FAILED
+   ✓  CI                 billing-api  #88 PAY-142  34m             │      expected 2026-03-29T01:00
+   ✓  CI                 web-shop     trunk        50m             │      got      2026-03-29T02:00
+   ✓  Deploy staging     billing-api  main          2h             │
                                                                    │
                                                                    │
                                                                    │

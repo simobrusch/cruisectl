@@ -31,9 +31,6 @@ fn suggested() -> Ui {
 }
 
 fn suggested_with(creates: bool, remark: Option<&str>) -> Ui {
-    let mut ui = Ui::demo();
-    ui.command(":backlog");
-    let (ask, _) = asked(&ui.command(":ai"));
     let ideas = vec![
         idea("Pay by invoice", None, &["Which customers?", "How long?"]),
         idea("Refund in parts", Some("PAY-133 Refund a part"), &[]),
@@ -45,6 +42,13 @@ fn suggested_with(creates: bool, remark: Option<&str>) -> Ui {
         creates,
         remark: remark.map(String::from),
     };
+    showing(ideas)
+}
+
+fn showing(ideas: AiIdeas) -> Ui {
+    let mut ui = Ui::demo();
+    ui.command(":backlog");
+    let (ask, _) = asked(&ui.command(":ai"));
     answer(&mut ui, ask, StoryAnswer::Ideas(ideas));
     ui
 }
@@ -349,6 +353,21 @@ fn a_key_in_the_first_moment_creates_nothing() {
     let mut ui = suggested();
     assert_eq!(ui.key_after(50, ENTER), []);
     assert!(ui.shows("The AI suggests"));
+}
+
+#[test]
+fn each_row_of_a_similar_story_has_a_bar() {
+    let similar = format!("PAY-1 {}Nothing is similar.", "word ".repeat(20));
+    let ui = showing(AiIdeas {
+        epic: None,
+        ideas: vec![idea("Pay by invoice", Some(&similar), &[])],
+        creates: true,
+        remark: None,
+    });
+    let shown = ui.text();
+    let rows: Vec<&str> = shown.lines().filter(|x| x.contains("word")).collect();
+    assert!(rows.len() > 1, "{shown}");
+    assert!(rows.iter().all(|row| row.contains("│ │ ")), "{shown}");
 }
 
 #[test]

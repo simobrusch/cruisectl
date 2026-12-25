@@ -6,6 +6,7 @@ use crate::domain::{
 use crate::ports::GitHubItem;
 
 mod names;
+mod runs;
 
 const DAY: i64 = 24 * 60 * 60;
 /// The repo of the fixtures.

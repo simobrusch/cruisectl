@@ -20,7 +20,7 @@ use crate::ui::screens::View;
 use crate::ui::text::{clean, fit, width};
 use crate::ui::unsaved::{is_saving, key_text};
 
-const WITH_BACKLOG: &str = "The stories of the backlog are in these columns too.";
+const WITH_BACKLOG: &str = "Stories of a backlog may be in these columns too.";
 
 /// The room in a window of 100 columns. With less there is one column.
 const SIDE_BY_SIDE: u16 = 98;
@@ -99,7 +99,7 @@ impl Painter<'_> {
             let line = styled(text, self.view.theme.warning());
             frame.render_widget(line, take_top(&mut area));
         }
-        if self.view.snapshot.board == BoardKind::ColumnsAndBacklog {
+        if self.view.snapshot.board == BoardKind::Unclear {
             let line = styled(WITH_BACKLOG, self.view.theme.dim());
             frame.render_widget(line, take_top(&mut area));
         }
@@ -173,7 +173,7 @@ impl Painter<'_> {
                 (theme.dim(), "─", theme.dim())
             };
             names.push(Span::styled(name, name_style));
-            names.push(Span::styled(count, theme.dim()));
+            names.push(Span::styled(count, self.count_style(index)));
             names.push(Span::raw(" ".repeat(NAME_GAP)));
             rule.push(Span::styled(symbol.repeat(sizes[index]), line_style));
             rule.push(Span::styled("─".repeat(NAME_GAP), theme.dim()));
@@ -192,7 +192,8 @@ impl Painter<'_> {
         let room = usize::from(name.width).saturating_sub(width(&count) + 1);
         let text = fit(&clean(column.name), room);
         frame.render_widget(styled(text, theme.title()), name);
-        frame.render_widget(styled(count, theme.dim()).right_aligned(), name);
+        let style = self.count_style(index);
+        frame.render_widget(styled(count, style).right_aligned(), name);
         let (symbol, style) = if index == self.cursor.column {
             ("━", theme.key())
         } else {
@@ -202,11 +203,30 @@ impl Painter<'_> {
         frame.render_widget(styled(line, style), rule);
     }
 
+    /// Such as `3`, `3/4` with a limit, or `! 5/4` beyond it.
     fn count(&self, column: &Column) -> String {
-        if self.filter.is_empty() {
-            column.total.to_string()
+        let of = |found: usize| match self.filter {
+            "" => String::new(),
+            _ => format!("{found} of "),
+        };
+        let shown = of(column.found);
+        let counted = column.counted;
+        match (column.missed(), column.limits.most) {
+            (Some(least), _) => format!("! {shown}{counted} (min {least})"),
+            (None, Some(most)) => {
+                let mark = if column.is_over() { "! " } else { "" };
+                format!("{mark}{shown}{counted}/{most}")
+            }
+            (None, None) => format!("{}{}", of(column.cards.len()), column.total),
+        }
+    }
+
+    fn count_style(&self, index: usize) -> Style {
+        let column = &self.board.columns[index];
+        if column.is_over() || column.missed().is_some() {
+            self.view.theme.warning()
         } else {
-            format!("{} of {}", column.cards.len(), column.total)
+            self.view.theme.dim()
         }
     }
 

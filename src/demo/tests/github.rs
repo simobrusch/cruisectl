@@ -34,8 +34,11 @@ async fn demo_diffs_add_up() {
         };
         assert_eq!(changes.head, pr.head);
         for file in changes.files {
-            let ChangeBody::Rows(hunks) = file.body else {
-                panic!("{} can't be read", file.path);
+            let hunks = match file.body {
+                ChangeBody::Rows(hunks) => hunks,
+                ChangeBody::OnlyRenamed if (file.added, file.removed) == (0, 0) => continue,
+                ChangeBody::TooLarge if file.added > 0 => continue,
+                other => panic!("{}: {other:?}", file.path),
             };
             let rows = || hunks.iter().flat_map(|hunk| &hunk.lines);
             let count = |kind| rows().filter(|row| row.kind == kind).count();
@@ -47,6 +50,22 @@ async fn demo_diffs_add_up() {
             assert_eq!(file.removed as usize, removed, "{}", file.path);
         }
     }
+}
+
+#[tokio::test]
+async fn some_files_come_without_lines() {
+    let ports = ports(now());
+    let at = Subject::Changes(PrId {
+        repo: REPO.into(),
+        number: 83,
+    });
+    let Content::Changes(changes) = look(&ports, &at).await else {
+        panic!("other content");
+    };
+
+    let has = |body: &ChangeBody| changes.files.iter().any(|file| file.body == *body);
+    assert!(has(&ChangeBody::OnlyRenamed));
+    assert!(has(&ChangeBody::TooLarge));
 }
 
 #[tokio::test]
@@ -87,13 +106,13 @@ async fn the_demo_answers_every_question() {
         ]
     };
     let of_runs = data.runs.iter().map(|run| Subject::Failure {
-        repo: repo(),
+        repo: run.repo.clone(),
         run: run.id,
         attempt: run.attempt,
     });
     let logs = data.runs.iter().flat_map(|run| {
         let log = |job: &crate::domain::Job| Subject::Log {
-            repo: repo(),
+            repo: run.repo.clone(),
             run: run.id,
             job: job.id,
             step: None,
@@ -134,7 +153,7 @@ async fn failed_runs_have_a_log_and_the_waiting_one_a_deployment() {
     let ports = ports(now());
     for run in github(&ports).await.runs {
         let at = Subject::Failure {
-            repo: REPO.into(),
+            repo: run.repo.clone(),
             run: run.id,
             attempt: run.attempt,
         };
@@ -145,7 +164,7 @@ async fn failed_runs_have_a_log_and_the_waiting_one_a_deployment() {
         assert_eq!(has_log, run.state.has_failed(), "{}", run.id);
 
         let at = Subject::Deployments {
-            repo: REPO.into(),
+            repo: run.repo.clone(),
             run: run.id,
         };
         let Content::Deployments(deployments) = look(&ports, &at).await else {

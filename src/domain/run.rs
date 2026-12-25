@@ -15,7 +15,11 @@ pub struct Run {
     pub attempt: u32,
     /// With its owner, such as `shop/pay`.
     pub repo: String,
+    /// The name to show. It can change, and several workflows can share one.
     pub workflow: String,
+    /// Only a run of the same repo with the same series can replace this one. Unlike
+    /// the name of the workflow, it never changes.
+    pub series: String,
     pub branch: String,
     /// The commit that it is about.
     pub head: Sha,

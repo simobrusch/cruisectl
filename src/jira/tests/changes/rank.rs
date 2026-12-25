@@ -185,26 +185,23 @@ async fn beside_a_sub_task_means_beside_a_story() {
 
 #[tokio::test(start_paused = true)]
 async fn a_board_without_sprints_can_be_ranked() {
-    for features in [vec![], vec!["BACKLOG"]] {
-        for kind in ["kanban", "simple"] {
-            let data = Data {
-                kind,
-                features: features.clone(),
-                ..Data::kanban()
-            };
-            let (reader, _) = Reader::once(data).await;
-            let start = reader.fake.seen().len();
-            let change = to_place(4, Place::Before(key(1)), None, (Some(3), None));
+    let simple = Data {
+        kind: "simple",
+        ..Data::kanban()
+    };
+    for data in [Data::kanban(), Data::kanban_with_backlog(), simple] {
+        let (reader, _) = Reader::once(data).await;
+        let start = reader.fake.seen().len();
+        let change = to_place(4, Place::Before(key(1)), None, (Some(3), None));
 
-            reader.jira.rank(&change).await.expect("should rank");
+        reader.jira.rank(&change).await.expect("should rank");
 
-            assert_eq!(reader.really(None), ["PAY-4", "PAY-1", "PAY-2", "PAY-3"]);
-            let requests = reader.requests_since(start);
-            assert!(
-                !requests.iter().any(|x| x.contains("sprint")),
-                "{requests:?}"
-            );
-        }
+        assert_eq!(reader.really(None), ["PAY-4", "PAY-1", "PAY-2", "PAY-3"]);
+        let requests = reader.requests_since(start);
+        assert!(
+            !requests.iter().any(|x| x.contains("sprint")),
+            "{requests:?}"
+        );
     }
 }
 
