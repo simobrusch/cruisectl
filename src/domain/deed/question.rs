@@ -78,12 +78,14 @@ fn ask_about(deed: &Deed, start_names: Option<&StartNames>, s: &Snapshot) -> Opt
         Deed::Deploy {
             repo,
             run,
+            attempt,
             head,
             environments,
             approve,
             ..
         } => {
-            let run = format!("{} at {}", run_in(repo, *run, s), short(head));
+            let run = attempt_in(repo, (*run, *attempt), s);
+            let run = format!("{run} at {}", short(head));
             if *approve {
                 let is_quick = is_quick(repo, environments, s);
                 return Some(deployment(&run, environments, is_quick));

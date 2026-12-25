@@ -117,7 +117,8 @@ fn the_form_says_what_would_go_out() {
     let mut ui = opened("a");
     ui.read();
     for text in [
-        "Commit 2a95cf7, \"Release 2.14.0\". Started by lena.",
+        "This is run 3, attempt 1. Commit 2a95cf7, \"Release 2.14.0\".",
+        "Started by lena.",
         "One of its reviewers is enough: alex, jonas.",
     ] {
         assert!(ui.shows(text), "{text}\n{}", ui.text());
@@ -139,7 +140,10 @@ fn the_form_says_what_would_go_out() {
     }
 
     let mut ui = opened("a");
-    gives(&mut ui, |found| found.started_by = None);
+    gives(&mut ui, |found| {
+        found.title = String::new();
+        found.started_by = None;
+    });
     let text = "GitHub doesn't say who started it.";
     assert!(ui.shows(text), "{}", ui.text());
 }
@@ -297,6 +301,22 @@ fn a_list_that_changes_never_moves_the_choice() {
     assert_eq!(*asks_engine(&ui.key(ENTER)), expected);
 }
 
+/// The demo has only first attempts.
+#[test]
+fn the_form_names_the_run_and_its_attempt() {
+    let mut data = snapshot();
+    for run in &mut data.runs {
+        run.attempt = 2;
+    }
+    let mut ui = on_waiting(data);
+    for key in ["a", "x"] {
+        ui.keys(key);
+        gives(&mut ui, |found| found.attempt = 2);
+        assert!(ui.shows("This is run 3, attempt 2."), "{}", ui.text());
+        ui.key(ESC);
+    }
+}
+
 #[test]
 fn a_new_attempt_is_not_approved_by_an_old_question() {
     let changes: [fn(&mut Deployments); 2] = [
@@ -346,8 +366,8 @@ fn the_name_must_be_typed() {
     ui.read();
     ui.keys("Ship it");
     ui.key(ENTER);
-    let question = "Let \"Deploy production\" in shop/billing-api on \"v2.14.0\" at 2a95cf7 go \
-                    to \"production\"? Type production to go on.";
+    let question = "Let \"Deploy production\" in shop/billing-api on \"v2.14.0\" (run 3, attempt \
+                    1) at 2a95cf7 go to \"production\"? Type production to go on.";
     let outcome = ActionOutcome::NeedsTyped {
         question: question.into(),
         word: "production".into(),

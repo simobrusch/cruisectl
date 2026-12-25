@@ -8,20 +8,20 @@ expression: ui.text()
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  Failed  2                                                         │  CI
    ✗  CI                 billing-api  #90 PAY-148   4m             │  shop/billing-api   PAY-148-fix-date-parsing   4m ago
-   ✗  Nightly e2e        billing-api  main          6h             │  #90 PAY-148   Fix date parsing
+   ✗  Nightly e2e        billing-api  main          6h             │  Run 1, attempt 1
+                                                                   │  #90 PAY-148   Fix date parsing
+ Waiting for approval  1                                           │
+   !  Deploy production  billing-api  v2.14.0      25m             │  Jobs  2 of 4 passed
+                                                                   │    ✓  build        2m 10s
+ Running  2                                                        │    ✓  lint         31s
+   ●  Deploy preview     web-shop     trunk         2m             │    ✗  unit tests   3m 2s
+   ●  CI                 billing-api  #85 PAY-139   3m             │    –  integration  cancelled
                                                                    │
- Waiting for approval  1                                           │  Jobs  2 of 4 passed
-   !  Deploy production  billing-api  v2.14.0      25m             │    ✓  build        2m 10s
-                                                                   │    ✓  lint         31s
- Running  2                                                        │    ✗  unit tests   3m 2s
-   ●  Deploy preview     web-shop     trunk         2m             │    –  integration  cancelled
-   ●  CI                 billing-api  #85 PAY-139   3m             │
-                                                                   │  Why unit tests failed
- Passed today  3                                                   │    src/date.rs:41
-   ✓  CI                 billing-api  #88 PAY-142  34m             │    parse_date_utc FAILED
-   ✓  CI                 web-shop     trunk        50m             │      expected 2026-03-29T01:00
-   ✓  Deploy staging     billing-api  main          2h             │      got      2026-03-29T02:00
-                                                                   │
+ Passed today  3                                                   │  Why unit tests failed
+   ✓  CI                 billing-api  #88 PAY-142  34m             │    src/date.rs:41
+   ✓  CI                 web-shop     trunk        50m             │    parse_date_utc FAILED
+   ✓  Deploy staging     billing-api  main          2h             │      expected 2026-03-29T01:00
+                                                                   │      got      2026-03-29T02:00
                                                                    │
                                                                    │
                                                                    │
