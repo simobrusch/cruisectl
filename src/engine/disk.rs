@@ -16,7 +16,7 @@ use super::save_queue::{Job, Part, SaveQueue};
 use super::trouble::Source;
 use crate::domain::{JiraAccount, LogEntry, ReviewDraft};
 use crate::store::{
-    self, Cached, Loaded, Meta, RemarkAnswer, SavedDeed, SavedSession, Store, StoreError,
+    self, Cached, Loaded, Meta, PrLink, RemarkAnswer, SavedDeed, SavedSession, Store, StoreError,
 };
 
 /// How long to try while another program has locked the database.
@@ -69,6 +69,10 @@ impl Disk {
 
     pub fn answers(&self) -> Result<Loaded<RemarkAnswer>, StoreError> {
         lock(&self.0.store).answers()
+    }
+
+    pub fn links(&self) -> Result<Loaded<PrLink>, StoreError> {
+        lock(&self.0.store).links()
     }
 
     pub fn deeds(&self) -> Result<Loaded<SavedDeed>, StoreError> {

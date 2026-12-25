@@ -19,7 +19,7 @@ fn without_a_token_the_screens_say_what_to_do() {
         ui.wait_for(&[NO_JIRA]);
     }
     ui.command(":pipelines");
-    ui.wait_for(&["No connection to GitHub yet. Try: cruisectl --demo"]);
+    ui.wait_for(&["No connection to GitHub yet. Add a repo that is on GitHub to your settings."]);
     assert!(!ui.shows("DEMO"));
     ui.quit();
 }

@@ -1,10 +1,10 @@
 //! Which runs belong to a pull request, and which of them still count.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
 
-use super::{Pr, PrId, Run, RunState, Snapshot};
+use super::{Check, CheckState, Gap, Pr, PrId, Run, RunState, Snapshot, newest};
 
 /// Repo, series and branch.
 type Series<'a> = (&'a str, &'a str, &'a str);
@@ -34,20 +34,24 @@ impl<'a> RunIndex<'a> {
                     branches.entry(&run.branch).or_default().push(run);
                 }
             }
-            let is_finished = run.state == RunState::Passed || run.state.has_failed();
             let siblings = index.siblings.entry(series(run)).or_default();
-            siblings.push((run.at, run.id, is_finished));
+            siblings.push(sibling(run));
         }
         index
     }
 
     /// The runs of a pull request, replaced ones included. A run belongs to the
-    /// pull request that it names, or else to the one with its branch.
+    /// pull request that it names, or else to the one with its branch. The branch
+    /// can go on after a pull request has ended, which is not about it any more.
     pub fn runs_of(&self, pr: &Pr) -> impl Iterator<Item = &'a Run> {
         let named = self.by_pr.get(&pr.id);
         let branches = self.by_branch.get(pr.id.repo.as_str());
         let others = branches.and_then(|branches| branches.get(pr.branch.as_str()));
-        named.into_iter().chain(others).flatten().copied()
+        let end = pr.state.ended();
+        let is_later = move |run: &Run| end.is_some_and(|end| run.at > end) && run.head != pr.head;
+        let others = others.into_iter().flatten().copied();
+        let others = others.filter(move |run| !is_later(run));
+        named.into_iter().flatten().copied().chain(others)
     }
 
     /// Whether a newer run of the same workflow on the same branch replaces this
@@ -57,11 +61,136 @@ impl<'a> RunIndex<'a> {
     /// older commit.
     pub fn is_superseded(&self, run: &Run) -> bool {
         let siblings = self.siblings.get(&series(run));
-        siblings.into_iter().flatten().any(|(at, id, is_finished)| {
-            let is_newer = *at >= run.at && *id > run.id;
-            is_newer && (*is_finished || !run.state.has_failed())
-        })
+        siblings.into_iter().flatten().any(|new| replaces(new, run))
     }
+
+    /// The runs of a pull request: those that count, and those that were replaced.
+    /// Only its own can replace each other, since another one can have the same
+    /// branch, and the branch can go on after the end.
+    pub fn sorted_runs_of(&self, pr: &Pr) -> (Vec<&'a Run>, Vec<&'a Run>) {
+        let runs: Vec<&Run> = self.runs_of(pr).collect();
+        let is_replaced = |run: &&Run| {
+            let mut own = runs.iter().filter(|new| series(new) == series(run));
+            own.any(|new| replaces(&sibling(new), run)) || is_replaced_by_check(pr, run, &runs)
+        };
+        let (replaced, current) = runs.iter().partition(|run| is_replaced(run));
+        (current, replaced)
+    }
+
+    /// The checks of a pull request that belong to none of its known runs. Only the
+    /// newest runs of a repo are read, and other services have none.
+    pub fn other_checks(&self, pr: &Pr) -> Vec<Check> {
+        self.others_of(pr, newest(pr.checks.clone()))
+    }
+
+    fn others_of(&self, pr: &Pr, mut checks: Vec<Check>) -> Vec<Check> {
+        let known: HashSet<u64> = self.runs_of(pr).map(|run| run.id).collect();
+        checks.retain(|check| !check.run.is_some_and(|run| known.contains(&run)));
+        checks
+    }
+
+    /// The state of each job of a pull request that counts, and of its other checks,
+    /// with the time of its run. Whoever says how the checks stand asks here, so that
+    /// no two places disagree.
+    pub fn check_states(&self, pr: &Pr) -> Vec<(RunState, Option<Timestamp>)> {
+        let checks = newest(pr.checks.clone());
+        let (runs, _) = self.sorted_runs_of(pr);
+        let of_runs = runs.into_iter().flat_map(|run| {
+            let jobs = run.known_jobs().iter().map(|job| job.state);
+            let mut states: Vec<_> = jobs.collect();
+            // Many jobs are only read once somebody looks at their run. What counts
+            // must not depend on that, and the pull request names them too.
+            if states.is_empty() {
+                let own = checks.iter().filter(|check| is_job_of(check, run));
+                states = own.map(|check| check.state.into()).collect();
+            }
+            // The run counts as a job itself if none of them says how it stands. Jobs
+            // are only listed once they exist.
+            if !states.iter().any(|job| is_told_by(run.state, *job)) {
+                states.push(run.state);
+            }
+            states.into_iter().map(|state| (state, Some(run.at)))
+        });
+        let mut states: Vec<_> = of_runs.collect();
+        let others = self.others_of(pr, checks).into_iter();
+        states.extend(others.map(|check| (check.state.into(), check.at)));
+        states
+    }
+
+    pub fn has_failed_checks(&self, pr: &Pr) -> bool {
+        let states = self.check_states(pr);
+        states.iter().any(|(state, _)| state.has_failed())
+    }
+}
+
+/// Whether the check is a job of the run, at the attempt that is known. Where GitHub
+/// doesn't name the attempt, an earlier one is known by its start.
+fn is_job_of(check: &Check, run: &Run) -> bool {
+    check.run == Some(run.id)
+        && match check.attempt {
+            Some(attempt) => attempt == run.attempt,
+            None => check.at.is_none_or(|at| at >= run.at),
+        }
+}
+
+/// Whether a job in the state `job` shows that its run is in the state `run`.
+fn is_told_by(run: RunState, job: RunState) -> bool {
+    match run {
+        RunState::Passed | RunState::Neutral | RunState::Skipped => true,
+        run if run.has_failed() => job.has_failed(),
+        run if run.may_go_on() => job.may_go_on(),
+        run => job == run,
+    }
+}
+
+fn sibling(run: &Run) -> Sibling {
+    let is_finished = run.state == RunState::Passed || run.state.has_failed();
+    (run.at, run.id, is_finished)
+}
+
+fn replaces((at, id, is_finished): &Sibling, run: &Run) -> bool {
+    let is_newer = *at >= run.at && *id > run.id;
+    is_newer && (*is_finished || !run.state.has_failed())
+}
+
+/// The same by a run that isn't `known`, as only the newest ones are read. The checks
+/// of the newest commit still tell how it went.
+fn is_replaced_by_check(pr: &Pr, run: &Run, known: &[&Run]) -> bool {
+    if run.head == pr.head {
+        return false;
+    }
+    let mut later: HashMap<u64, Vec<&Check>> = HashMap::new();
+    for check in &pr.checks {
+        let is_same_workflow = check
+            .workflow_id
+            .is_some_and(|x| x.to_string() == run.series);
+        let id = check.run.filter(|id| known.iter().all(|run| run.id != *id));
+        if let Some(id) = id.filter(|_| is_same_workflow) {
+            later.entry(id).or_default().push(check);
+        }
+    }
+    // A job that nobody has seen may still go on.
+    let is_cut = |gap: &Gap| matches!(gap, Gap::MoreThanWeRead(_));
+    let is_cut = pr.clean.gaps().iter().any(is_cut);
+    later.into_iter().any(|(id, checks)| {
+        let at = checks.iter().filter_map(|check| check.at).max();
+        let is_finished = !is_cut && has_result(&checks);
+        at.is_some_and(|at| replaces(&(at, id, is_finished), run))
+    })
+}
+
+/// Whether the run of these checks has passed or failed. One that was cancelled or
+/// skipped tells nothing.
+fn has_result(checks: &[&Check]) -> bool {
+    use CheckState::{Cancelled, Failed, Neutral, Passed, Skipped, StartupFailure, TimedOut};
+    let has = |state| checks.iter().any(|check| check.state == state);
+    let is_over = |check: &&Check| {
+        let skipped = [Cancelled, Neutral, Skipped];
+        let ended = [Failed, Passed, StartupFailure, TimedOut];
+        skipped.contains(&check.state) || ended.contains(&check.state)
+    };
+    let has_failed = has(Failed) || has(TimedOut) || has(StartupFailure);
+    checks.iter().all(is_over) && (has_failed || has(Passed) && !has(Cancelled))
 }
 
 fn series(run: &Run) -> Series<'_> {
@@ -71,7 +200,9 @@ fn series(run: &Run) -> Series<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::checks::tests::check;
     use crate::domain::fixtures::*;
+    use crate::domain::{Cleanliness, PrState, Sha};
 
     fn runs_of(pr: &Pr, runs: Vec<Run>) -> Vec<u64> {
         let s = Snapshot { runs, ..snapshot() };
@@ -103,6 +234,158 @@ mod tests {
 
         assert_eq!(runs_of(&pr(1), runs.clone()), [4, 1]);
         assert_eq!(runs_of(&pr(2), runs), [2]);
+    }
+
+    /// Such as `develop`, which goes into `main` again and again.
+    #[test]
+    fn later_runs_of_its_branch_are_not_of_a_pr_that_has_ended() {
+        let of = |id, second, head: &str| Run {
+            at: at(second),
+            head: Sha(head.into()),
+            branch: "feat/card-1".into(),
+            ..run(id, RunState::Failed)
+        };
+        let named = Run {
+            pr: Some(pr_id(1)),
+            ..of(4, 9, "bbb")
+        };
+        // The third is its own, started once more.
+        let runs = vec![of(1, 4, "aaa"), of(2, 6, "bbb"), of(3, 7, "aaa"), named];
+        let with = |state| Pr {
+            head: Sha("aaa".into()),
+            state,
+            ..pr(1)
+        };
+
+        for state in [PrState::Merged(at(5)), PrState::Closed(at(5))] {
+            assert_eq!(runs_of(&with(state), runs.clone()), [4, 1, 3], "{state:?}");
+        }
+        assert_eq!(runs_of(&with(PrState::Open), runs), [4, 1, 2, 3]);
+    }
+
+    /// The runs of `pr`: those that count, and those that were replaced.
+    fn sorted(pr: &Pr, runs: &[Run]) -> (Vec<u64>, Vec<u64>) {
+        let runs = runs.to_vec();
+        let s = Snapshot { runs, ..snapshot() };
+        let (current, replaced) = RunIndex::new(&s).sorted_runs_of(pr);
+        let ids = |runs: Vec<&Run>| runs.iter().map(|run| run.id).collect();
+        (ids(current), ids(replaced))
+    }
+
+    #[test]
+    fn only_the_runs_of_a_pr_replace_each_other() {
+        let of = |id, second, pr| Run {
+            at: at(second),
+            branch: "feat/card-1".into(),
+            head: Sha(format!("c{id}")),
+            pr,
+            ..run(id, RunState::Passed)
+        };
+        let own = || Some(pr_id(1));
+        let runs = [of(1, 1, own()), of(2, 2, own()), of(3, 3, Some(pr_id(2)))];
+        assert_eq!(sorted(&pr(1), &runs), (vec![2], vec![1]));
+
+        let merged = Pr {
+            state: PrState::Merged(at(5)),
+            ..pr(1)
+        };
+        let runs = [of(1, 1, own()), of(4, 9, None)];
+        assert_eq!(sorted(&merged, &runs), (vec![1], vec![]));
+    }
+
+    #[test]
+    fn a_check_of_an_unknown_run_replaces_a_run_of_an_older_commit() {
+        use CheckState::*;
+        let old = |state| Run {
+            at: at(5),
+            head: Sha("aaa".into()),
+            series: "7".into(),
+            pr: Some(pr_id(1)),
+            ..run(10, state)
+        };
+        let new = |state| Check {
+            workflow_id: Some(7),
+            run: Some(11),
+            at: Some(at(6)),
+            ..check("test", state)
+        };
+        let with = |checks: &[Check]| Pr {
+            head: Sha("bbb".into()),
+            checks: checks.to_vec(),
+            ..pr(1)
+        };
+        let is_replaced = |pr: &Pr, run: Run| sorted(pr, &[run]).1 == [10];
+
+        for (states, replaces_failure) in [
+            (&[Passed][..], true),
+            (&[Failed], true),
+            (&[TimedOut, Cancelled], true),
+            (&[StartupFailure], true),
+            (&[Passed, Skipped, Neutral], true),
+            (&[Passed, Running], false),
+            (&[Failed, Waiting], false),
+            (&[Passed, Cancelled], false),
+            (&[Skipped], false),
+        ] {
+            let checks: Vec<_> = states.iter().map(|state| new(*state)).collect();
+            let pr = with(&checks);
+            let of_failure = is_replaced(&pr, old(RunState::Failed));
+            assert_eq!(of_failure, replaces_failure, "{states:?}");
+            assert!(is_replaced(&pr, old(RunState::Passed)), "{states:?}");
+        }
+
+        let passed = || new(Passed);
+        let failure = || old(RunState::Failed);
+        let others = [
+            Check {
+                workflow_id: Some(8),
+                ..passed()
+            },
+            Check {
+                workflow_id: None,
+                ..passed()
+            },
+            Check {
+                run: Some(9),
+                ..passed()
+            },
+            Check {
+                run: None,
+                ..passed()
+            },
+            Check {
+                at: Some(at(4)),
+                ..passed()
+            },
+            Check {
+                at: None,
+                ..passed()
+            },
+        ];
+        for other in others {
+            assert!(
+                !is_replaced(&with(std::slice::from_ref(&other)), failure()),
+                "{other:?}"
+            );
+        }
+        let of_head = Pr {
+            head: Sha("aaa".into()),
+            ..with(&[passed()])
+        };
+        assert!(!is_replaced(&of_head, failure()));
+        let cut = Pr {
+            clean: Cleanliness::Unknown(vec![Gap::MoreThanWeRead("checks".into())]),
+            ..with(&[passed()])
+        };
+        assert!(!is_replaced(&cut, failure()), "a job may still run");
+        // What is known about a run says more than its checks.
+        let running = Run {
+            at: at(6),
+            id: 11,
+            ..old(RunState::Running)
+        };
+        let sorted = sorted(&with(&[passed()]), &[failure(), running]);
+        assert_eq!(sorted, (vec![10, 11], vec![]));
     }
 
     /// It can get another name, and that of another one.

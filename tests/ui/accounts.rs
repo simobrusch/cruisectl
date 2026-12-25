@@ -72,7 +72,7 @@ fn an_open_story_closes_with_its_account() {
 
         assert_eq!(ui.bottom().trim(), CLOSED);
         assert!(!ui.shows("The whole text."), "{}", ui.text());
-        assert_eq!(ui.app.on_tick(at(40)), []);
+        assert_eq!(tick(&mut ui, at(40)), []);
     }
 }
 

@@ -75,6 +75,7 @@ async fn the_kind_of_a_token_says_what_it_can_do() {
         assert_eq!(source, Source::Own);
         let expected = Abilities {
             checks,
+            teams: true,
             notifications,
             kind,
         };
@@ -375,4 +376,43 @@ async fn a_gh_that_waits_for_the_keyring_ends_no_login() {
         .filter(|x| x.bearer() == Some(OLD))
         .count();
     assert_eq!(old, 1, "a refused token isn't tried again");
+}
+
+/// GitHub names only the largest scopes that a token has.
+#[tokio::test(start_paused = true)]
+async fn a_login_that_may_not_read_teams_is_named() {
+    for (scopes, may) in [
+        ("repo", false),
+        ("admin:org_hook, repo, user", false),
+        ("gist, read:org, repo", true),
+        ("repo, write:org", true),
+        ("admin:org, repo", true),
+        ("read:discussion, repo", true),
+        ("repo, write:discussion", true),
+    ] {
+        let fake = Fake::start();
+        fake.hold(alex().scopes(scopes));
+
+        let own = Token::Own(Secret::new(MINE));
+        let connected = connect(&fake, &no_gh(), own).await.expect("a client");
+
+        let warning = connected.abilities.warning();
+        assert_eq!(warning.is_none(), may, "{scopes}: {warning:?}");
+        // An engine that runs learns of it only then.
+        let next = "add the scope read:org to your token. \
+                    If cruisectl is running, sync once with :sync after that.";
+        assert!(warning.is_none_or(|text| text.ends_with(next)));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_advice_names_every_scope_that_is_needed() {
+    let fake = Fake::start();
+    fake.hold(Data::default().person("github_pat_made-up", 101, "alex"));
+
+    let own = Token::Own(Secret::new("github_pat_made-up"));
+    let connected = connect(&fake, &no_gh(), own).await.expect("a client");
+
+    let warning = connected.abilities.warning().expect("a warning");
+    assert!(warning.contains("scopes repo and read:org"), "{warning}");
 }

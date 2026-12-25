@@ -93,6 +93,7 @@ pub(super) const ACTIONS: &[Action] = &[
     action(Cmd::Help, "help", "All keys", "General", &["?"]),
     action(Cmd::Redraw, "redraw", "Draw the screen anew", "General", &["ctrl+l"]),
     action(Cmd::ToggleSprint, "toggle_sprint", "Toggle sprint", "Cards", &["b"]),
+    action(Cmd::ToSprint, "move_to_sprint", "Move to a sprint", "Cards", &["M"]),
     action(Cmd::Sprints, "sprints", "Start or end a sprint", "Actions", &["B"]),
     action(Cmd::StartAgent, "start_agent", "Start an agent", "Actions", &["s"]),
     action(Cmd::Approve, "approve", "Approve or accept", "Actions", &["a"]),

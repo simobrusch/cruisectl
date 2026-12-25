@@ -78,6 +78,8 @@ pub enum Cmd {
     PreviousChange,
     Help,
     ToggleSprint,
+    /// Lists the sprints and the backlog to move the story to one of them.
+    ToSprint,
     StartAgent,
     Approve,
     Stop,
@@ -196,7 +198,6 @@ impl Cmd {
     pub fn notice(self) -> Option<String> {
         match self {
             Cmd::NotReady(name) => Some(not_yet(name)),
-            Cmd::Link => Some(not_yet("link")),
             Cmd::Merge => Some(not_yet("merge")),
             Cmd::OpenPr => Some(not_yet("pr")),
             _ => None,
@@ -314,6 +315,7 @@ mod tests {
             (":pipelines", Cmd::Show(ScreenId::Pipelines)),
             (":agents", Cmd::Show(ScreenId::Agents)),
             (":log", Cmd::Show(ScreenId::Log)),
+            (":link", Cmd::Link),
             (":run", Cmd::StartRun),
             (":help", Cmd::Help),
             (":sync", Cmd::Sync),
@@ -379,7 +381,6 @@ mod tests {
         }
         for (name, cmd) in [
             ("demo", Cmd::NotReady("demo")),
-            ("link", Cmd::Link),
             ("merge", Cmd::Merge),
             ("pr", Cmd::OpenPr),
         ] {
@@ -414,6 +415,7 @@ mod tests {
                 "backlog",
                 "board",
                 "help",
+                "link",
                 "log",
                 "log-time",
                 "new",

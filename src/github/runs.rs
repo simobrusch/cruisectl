@@ -363,4 +363,4 @@ fn newest_copies<'a>(runs: impl Iterator<Item = &'a RawRun>) -> Vec<&'a RawRun> 
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

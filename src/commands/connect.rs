@@ -1,7 +1,8 @@
-//! Connects the Jira account of the user. A token is tested before anything is
+//! Connects the accounts of the user. A token is tested before anything is
 //! saved.
 
 mod board;
+mod github;
 mod token;
 
 use std::io;
@@ -13,8 +14,9 @@ use super::{Context, is_missing, say};
 use crate::cli::Service;
 use crate::config::edit::complete;
 use crate::config::setup::{self, SetupError, Target, ask_account};
-use crate::config::{Config, JiraConfig, explain};
+use crate::config::{Config, JiraConfig, TokenFrom, explain};
 use crate::domain::Person;
+use crate::engine::github_account::repos_on_github;
 use crate::files;
 use crate::jira::{Client, connect_over};
 use crate::paths::{Paths, create_private_dir};
@@ -40,10 +42,30 @@ struct Accepted {
 }
 
 pub(super) fn set_up(context: &mut Context) -> Result<(), String> {
+    if has_board(context)? {
+        let flags = &context.flags;
+        let jira = "Your settings have a Jira board already. For a new token, run:";
+        say(context, &format!("{jira} cruisectl login jira{flags}"))?;
+        return github::set_up(context);
+    }
     add_missing(context)?;
+    github::set_up(context)?;
     let flags = &context.flags;
     let next = format!("Jira is connected. To see your board, run: cruisectl{flags}");
     say(context, &next)
+}
+
+/// Whether Jira is there already, and something is left to do for GitHub.
+fn has_board(context: &Context) -> Result<bool, String> {
+    if is_missing(&context.paths.config_file) {
+        return Ok(false);
+    }
+    let config = load(context)?;
+    let has_board = config
+        .jira
+        .as_ref()
+        .is_some_and(|jira| jira.board.is_some());
+    Ok(has_board && !repos_on_github(&config).is_empty())
 }
 
 /// Asks for all that is missing in the settings, and tests it.
@@ -80,7 +102,7 @@ fn add_missing(context: &mut Context) -> Result<(), String> {
     if source == Source::Typed {
         token::save(context, Service::Jira, &entry(&jira, &secret))?;
     }
-    let told = tell_of_login(context)?;
+    let told = tell_of_login(context, Service::Jira)?;
     if source == Source::Variable && matches!(told, Told::Engine(_)) {
         // It has the environment of its own start.
         let (variable, flags) = (variable(Service::Jira), &context.flags);
@@ -200,12 +222,14 @@ pub(super) fn login(
 ) -> Result<(), String> {
     match service {
         Service::Jira => login_to_jira(context, from_pipe),
-        // Nothing uses it yet, so it can't be tested.
-        Service::Github => {
-            let token = token::new(context, service, from_pipe)?;
-            token::save(context, service, &token)
-        }
+        Service::Github => github::login(context, from_pipe),
     }
+}
+
+/// Whether the settings let cruisectl use the login of gh. Unreadable ones don't
+/// say that they don't.
+pub(super) fn uses_gh(context: &Context) -> bool {
+    load(context).map_or(true, |config| config.github.token != TokenFrom::Own)
 }
 
 fn login_to_jira(context: &mut Context, from_pipe: bool) -> Result<(), String> {
@@ -216,7 +240,7 @@ fn login_to_jira(context: &mut Context, from_pipe: bool) -> Result<(), String> {
     let (_, me) = accepted.map_err(|error| nothing_saved(error, &context.flags))?;
     say(context, &format!("Logged in as {}.", me.name))?;
     token::save(context, Service::Jira, &entry(&jira, &token))?;
-    tell_of_login(context)?;
+    tell_of_login(context, Service::Jira)?;
     if jira.board.is_none() {
         let flags = &context.flags;
         let next = format!("To choose your board, run: cruisectl setup{flags}");

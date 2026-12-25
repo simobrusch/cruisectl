@@ -14,6 +14,8 @@ pub struct Facts {
     run: Option<Run>,
     /// Of each pull request: those that count, and those that were replaced.
     runs: Vec<(Vec<Run>, Vec<Run>)>,
+    /// Of each pull request: whether its runs were read.
+    known_runs: Vec<bool>,
     me: Person,
     github_me: Option<Person>,
     board: BoardKind,
@@ -28,6 +30,7 @@ impl Facts {
             let (current, replaced) = subject.runs_of(pr);
             (copies(&current), copies(&replaced))
         });
+        let known_runs = subject.prs.iter().map(|pr| subject.knows_runs_of(pr));
         let snapshot = subject.snapshot;
         Self {
             story: subject.story.cloned(),
@@ -35,6 +38,7 @@ impl Facts {
             sessions: copies(&subject.sessions),
             run: subject.run.cloned(),
             runs: runs.collect(),
+            known_runs: known_runs.collect(),
             me: snapshot.me.clone(),
             github_me: snapshot.github_me.clone(),
             board: snapshot.board,
@@ -54,8 +58,8 @@ mod tests {
     use std::rc::Rc;
 
     use crate::domain::fixtures::*;
-    use crate::domain::samples::sprint;
-    use crate::domain::{ItemRef, RunState, SessionState, Snapshot, Story};
+    use crate::domain::samples::{repo, sprint};
+    use crate::domain::{ItemRef, Repo, Run, RunState, SessionState, Snapshot, Story};
     use crate::ui::screens::detail::{Detail, Subject, Tab};
 
     fn data() -> Snapshot {
@@ -63,9 +67,12 @@ mod tests {
         pr.story = Some(key("PAY-1"));
         let mut mine = run(1, RunState::Failed);
         mine.pr = Some(pr.id.clone());
+        mine.branch = pr.branch.clone();
+        let id = pr.id.repo.clone();
         Snapshot {
             stories: vec![story("PAY-1"), story("PAY-2")],
             prs: vec![pr],
+            repos: vec![Repo { id, ..repo() }],
             sprints: vec![sprint()],
             runs: vec![mine],
             sessions: vec![session("PAY-1", SessionState::Working, 1)],
@@ -98,8 +105,14 @@ mod tests {
         assert!(!is_made_anew(|_| {}));
         assert!(!is_made_anew(|s| s.stories[1].title = "Other".into()));
         assert!(!is_made_anew(|s| s.synced_at = Some(at(99))));
+        assert!(!is_made_anew(|s| s.repos[0].synced_at = Some(at(99))));
         assert!(!is_made_anew(|s| s.problems.push("Offline.".into())));
         assert!(!is_made_anew(|s| s.prs.push(pr(2))));
+        assert!(!is_made_anew(|s| {
+            let mut of_other = newer_run(s);
+            of_other.pr = Some(pr_id(2));
+            s.runs.push(of_other);
+        }));
         assert!(!is_made_anew(|s| {
             s.sessions.push(session("PAY-2", SessionState::Working, 5));
         }));
@@ -107,7 +120,7 @@ mod tests {
 
     #[test]
     fn news_about_the_item_change_the_rows() {
-        let changes: [fn(&mut Snapshot); 9] = [
+        let changes: [fn(&mut Snapshot); 11] = [
             |s| {
                 s.stories[0] = Story {
                     title: "New".into(),
@@ -122,22 +135,26 @@ mod tests {
             |s| s.github_me = Some(lena()),
             |s| s.columns.clear(),
             |s| s.sprints.clear(),
+            |s| s.repos[0].synced_at = None,
+            |s| s.repos.clear(),
         ];
         for (index, change) in changes.into_iter().enumerate() {
             assert!(is_made_anew(change), "{index}");
         }
     }
 
-    /// A run without a pull request can replace one that has none either.
+    /// It belongs to the pull request by its branch.
     #[test]
     fn a_newer_run_of_the_same_workflow_changes_the_rows() {
-        assert!(is_made_anew(|s| {
-            let mut newer = s.runs[0].clone();
-            newer.id = 2;
-            newer.at = at(500);
-            newer.pr = None;
-            newer.state = RunState::Passed;
-            s.runs.push(newer);
-        }));
+        assert!(is_made_anew(|s| s.runs.push(newer_run(s))));
+    }
+
+    fn newer_run(s: &Snapshot) -> Run {
+        let mut newer = s.runs[0].clone();
+        newer.id = 2;
+        newer.at = at(500);
+        newer.pr = None;
+        newer.state = RunState::Passed;
+        newer
     }
 }

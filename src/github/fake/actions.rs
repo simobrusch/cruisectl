@@ -21,6 +21,12 @@ pub(crate) struct Actions {
 pub(super) type Page = (Value, Option<String>);
 
 impl Actions {
+    /// The repo is there, and has nothing yet.
+    pub(crate) fn open(&mut self, repo: &str) {
+        self.runs.entry(repo.into()).or_default();
+        self.workflows.entry(repo.into()).or_default();
+    }
+
     /// Adds the run, or changes it if there is one with its ID. A workflow that the
     /// repo doesn't have yet gets the name of the run.
     pub(crate) fn put(&mut self, repo: &str, run: Value) {

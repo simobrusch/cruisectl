@@ -1,5 +1,6 @@
 //! What the state is, and what is next.
 
+use jiff::Timestamp;
 use ratatui::style::Style;
 use ratatui::text::Span;
 
@@ -7,10 +8,10 @@ use super::Context;
 use super::agent;
 use super::doc::{Doc, GAP, LABEL};
 use super::shorten::{Long, name};
-use super::subject::Subject;
+use super::subject::{NoChecks, Subject};
 use super::waiting::waits;
-use super::words::{age, open_threads, pr_state, run_mark, verdict_mark};
-use crate::domain::{Pr, Readiness, Run, RunState, Story};
+use super::words::{age, link_text, open_threads, pr_state, run_mark, verdict_mark};
+use crate::domain::{Link, Pr, Readiness, RunState, Story};
 use crate::ui::text::{clean, pad, width};
 use crate::ui::theme::Theme;
 
@@ -129,29 +130,34 @@ fn draw_pr(doc: &mut Doc, subject: &Subject, pr: &Pr) {
     let title = format!("#{} {}", pr.id.number, clean(&pr.title));
     let state = doc.dim(format!("{GAP}{}", pr_state(pr)));
     doc.field_with("Pull request", Long::text(Span::raw(title)), vec![state]);
+    // What the branch or the title says needs no word.
+    if !matches!(pr.link, Link::Branch | Link::Title) {
+        doc.field("Story", vec![Span::raw(link_text(pr))]);
+    }
+    if !pr.also.is_empty() {
+        let also: Vec<String> = pr.also.iter().map(|key| clean(&key.0)).collect();
+        doc.long_field("Also names", &also.join(", "), Style::new());
+    }
     if !subject.is_me(&pr.author) {
         doc.field("Author", vec![Span::raw(clean(&pr.author.name))]);
     }
-    let (current, _) = subject.runs_of(pr);
-    doc.field("Checks", checks(&current, doc.theme));
+    let states = subject.run_index.check_states(pr);
+    let nothing = match subject.no_checks(pr) {
+        NoChecks::Unread => "Not read yet",
+        NoChecks::NoneRan => "None ran yet",
+        NoChecks::NoneFound => "None among the newest runs",
+    };
+    doc.field("Checks", checks(&states, nothing, doc.theme));
     doc.field_list("Reviews", reviews(pr, doc.theme));
     doc.field("Comments", vec![Span::raw(comments(pr))]);
 }
 
-/// How many jobs are in which state, the most urgent first.
-fn checks(runs: &[&Run], theme: Theme) -> Vec<Span<'static>> {
-    // A run that has not started its jobs counts as one.
-    let states: Vec<RunState> = runs
-        .iter()
-        .flat_map(|run| {
-            let jobs: Vec<_> = run.known_jobs().iter().map(|job| job.state).collect();
-            if jobs.is_empty() {
-                vec![run.state]
-            } else {
-                jobs
-            }
-        })
-        .collect();
+/// How many jobs are in which state, the most urgent first, or `nothing` without any.
+fn checks(
+    states: &[(RunState, Option<Timestamp>)],
+    nothing: &'static str,
+    theme: Theme,
+) -> Vec<Span<'static>> {
     let mut counts = Vec::new();
     let mut worst = None;
     for state in [
@@ -169,7 +175,7 @@ fn checks(runs: &[&Run], theme: Theme) -> Vec<Span<'static>> {
         RunState::Neutral,
         RunState::Skipped,
     ] {
-        let number = states.iter().filter(|other| **other == state).count();
+        let number = states.iter().filter(|(other, _)| *other == state).count();
         if number > 0 {
             let mark = run_mark(state, theme);
             counts.push(format!("{number} {}", mark.word));
@@ -181,7 +187,7 @@ fn checks(runs: &[&Run], theme: Theme) -> Vec<Span<'static>> {
             let text = format!("{} {}", mark.symbol, counts.join(", "));
             vec![Span::styled(text, mark.style)]
         }
-        None => vec![Span::raw("None ran yet")],
+        None => vec![Span::raw(nothing)],
     }
 }
 

@@ -5,7 +5,7 @@ use ratatui::style::Style;
 use ratatui::text::Span;
 
 use crate::domain::{
-    Pr, PrState, Right, RunState, SessionState, Snapshot, Story, StoryKey, Verdict, Wants,
+    Link, Pr, PrState, Right, RunState, SessionState, Snapshot, Story, StoryKey, Verdict, Wants,
 };
 use crate::ports::no_connection;
 use crate::ui::Cmd;
@@ -52,6 +52,32 @@ pub fn story_key(key: &StoryKey, s: &Snapshot) -> String {
         ""
     };
     clean(key_text(key, s)) + mark
+}
+
+/// For what may be wrong.
+const UNSURE: &str = " ?";
+
+/// Which story a pull request belongs to, and how sure that is.
+pub fn link_text(pr: &Pr) -> String {
+    let story = pr.story.as_ref().map(|key| clean(&key.0));
+    match (pr.link, story) {
+        (Link::Manual, None) => "None, as you said".into(),
+        (_, None) => "None that it names".into(),
+        (Link::Manual, Some(key)) => format!("{key}, linked by you"),
+        (Link::Branch, Some(key)) => format!("{key}, named in the branch"),
+        (Link::Title, Some(key)) => format!("{key}, named in the title"),
+        (Link::Guess | Link::None, Some(key)) => {
+            format!("{key}{UNSURE}   only its text names it")
+        }
+    }
+}
+
+/// Behind the story of a pull request, if nothing but its text names it.
+pub fn link_mark(pr: &Pr) -> &'static str {
+    match pr.link {
+        Link::Guess => UNSURE,
+        _ => "",
+    }
 }
 
 /// The title, with a mark if it is only a part of another story.
@@ -200,6 +226,8 @@ pub fn before_jira(s: &Snapshot) -> Option<&'static str> {
     })
 }
 
+pub const NO_SPRINTS: &str = "This board has no sprints.";
+
 /// Where `h` and `l` do nothing, but another key goes to the side. The app puts
 /// in the key.
 pub const TO_THE_LEFT: &str = "Use {pane_left} for the pane to the left.";
@@ -212,7 +240,9 @@ pub const TO_THE_NEXT_TAB: &str = "Use {next_tab} for the next tab.";
 pub fn notice(cmd: Cmd, is_filtered: bool) -> Option<String> {
     let text = match cmd {
         Cmd::MoveLeft | Cmd::MoveRight | Cmd::CardLeft | Cmd::CardRight => "Use this in :board.",
-        Cmd::RankDown | Cmd::RankUp | Cmd::ToggleSprint | Cmd::Select => "Use this in :backlog.",
+        Cmd::RankDown | Cmd::RankUp | Cmd::ToggleSprint | Cmd::ToSprint | Cmd::Select => {
+            "Use this in :backlog."
+        }
         Cmd::Tab(_) | Cmd::NextTab | Cmd::PreviousTab | Cmd::NextChange | Cmd::PreviousChange => {
             "Use this in the details of an item."
         }

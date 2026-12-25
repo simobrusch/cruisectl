@@ -52,7 +52,7 @@ fn is_same_besides_jira(new: &Config, old: &Config) -> bool {
     let others = |config: &Config| {
         let leave = config.leave_terminal.clone();
         let (repos, keys) = (config.repos.clone(), config.keys.clone());
-        (repos, config.mouse, leave, keys)
+        (repos, config.github.clone(), config.mouse, leave, keys)
     };
     others(new) == others(old)
 }

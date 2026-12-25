@@ -177,6 +177,9 @@ impl App {
         if let Some(effects) = self.run_on_github(cmd) {
             return effects;
         }
+        if cmd == Cmd::ToSprint && self.choose_sprint() {
+            return Vec::new();
+        }
         let (Some(snapshot), Some(page)) = (&self.snapshot, self.pages.get_mut(self.open)) else {
             return Vec::new();
         };

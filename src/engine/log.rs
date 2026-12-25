@@ -20,7 +20,7 @@ const TAIL_LINES: usize = 10;
 
 /// What the log blacks out. Clones share the same list, so that a token which
 /// turns up later can be added before anyone uses it.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Hidden(Arc<Mutex<Vec<Secret>>>);
 
 impl Hidden {

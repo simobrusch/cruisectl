@@ -225,7 +225,11 @@ fn refuse_shared(folder: &Path) {
 }
 
 /// Commands in messages that depend on the profile.
-const COMMANDS: [&str; 2] = ["cruisectl setup", "cruisectl login jira"];
+const COMMANDS: [&str; 3] = [
+    "cruisectl setup",
+    "cruisectl login jira",
+    "cruisectl login github",
+];
 
 /// Adds the option of the profile to the commands at the ends of lines. `flags`
 /// is empty for the default profile.

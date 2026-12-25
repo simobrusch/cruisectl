@@ -65,6 +65,26 @@ fn without_a_connection_the_screens_point_to_the_demo() {
 }
 
 #[test]
+fn unread_runs_are_not_called_none() {
+    let mut data = without_data(snapshot());
+    let mut repo = snapshot().repos.first().expect("a repo").clone();
+    repo.synced_at = None;
+    data.repos = vec![repo];
+
+    let unread = "The pipeline runs were not read yet.";
+    let ui = open(":pipelines", data.clone());
+    assert_shows(&ui, &[unread]);
+    assert!(!ui.shows("No pipeline runs"), "{}", ui.text());
+
+    // The pull requests can be there without the runs.
+    data.problems = vec!["GitHub: shop/pay: The pipeline runs couldn't be read.".into()];
+    let ui = open(":pipelines", data);
+    assert_shows(&ui, &[unread]);
+    assert!(!ui.shows("No pipeline runs"), "{}", ui.text());
+    assert!(!ui.shows("No data from GitHub"), "{}", ui.text());
+}
+
+#[test]
 fn data_from_before_stays_visible_without_a_connection() {
     let data = Snapshot {
         problems: unconnected().problems,

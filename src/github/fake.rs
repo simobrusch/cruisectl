@@ -24,15 +24,38 @@ pub(crate) type Fake = crate::http::fake::Fake<Data>;
 
 /// A small GitHub. It knows people by their tokens, answers reads with an `ETag`,
 /// and tells questions in GraphQL apart by their names.
-#[derive(Default)]
 pub(crate) struct Data {
+    /// What a login may do. GitHub says so with each answer.
+    scopes: &'static str,
     people: HashMap<String, Value>,
     pages: HashMap<String, Value>,
     queries: HashMap<String, VecDeque<Reply>>,
+    answers: HashMap<String, Answer>,
     pub(crate) actions: Actions,
 }
 
+/// Makes the answer to a question from its variables.
+type Answer = Box<dyn FnMut(&Value) -> Reply + Send>;
+
+impl Default for Data {
+    fn default() -> Self {
+        Self {
+            scopes: "gist, read:org, repo",
+            people: HashMap::default(),
+            pages: HashMap::default(),
+            queries: HashMap::default(),
+            answers: HashMap::default(),
+            actions: Actions::default(),
+        }
+    }
+}
+
 impl Data {
+    /// What every login with scopes may do.
+    pub(crate) fn scopes(self, scopes: &'static str) -> Self {
+        Self { scopes, ..self }
+    }
+
     /// From now on, this token belongs to the person with this ID and login.
     pub(crate) fn person(mut self, token: &str, id: u64, login: &str) -> Self {
         self.let_in(token, id, login);
@@ -69,8 +92,49 @@ impl Data {
         self
     }
 
+    /// The same if the answer depends on what is asked for.
+    pub(crate) fn answers(
+        mut self,
+        name: &str,
+        answer: impl FnMut(&Value) -> Reply + Send + 'static,
+    ) -> Self {
+        self.answers.insert(name.into(), Box::new(answer));
+        self
+    }
+
+    /// GitHub looks for fields in the text of a question, whether the answer would
+    /// have one of them or not.
+    fn lacks_scope(&self, token: &str, question: &str) -> Option<Reply> {
+        let may_see_teams = |scope: &str| {
+            let (_, of) = scope.split_once(':').unwrap_or_default();
+            matches!(of, "org" | "discussion")
+        };
+        let is_fine = !question.contains("on Team {")
+            || !has_scopes(token)
+            || self.scopes.split(", ").any(may_see_teams);
+        (!is_fine).then(|| {
+            let message = format!(
+                "Your token has not been granted the required scopes to execute this query. \
+                 The 'slug' field requires one of the following scopes: \
+                 ['read:org', 'read:discussion'], but your token has only been granted \
+                 the: ['{}'] scopes.",
+                self.scopes
+            );
+            let error = json!({"type": "INSUFFICIENT_SCOPES", "message": message});
+            Reply::json(200, &json!({"errors": [error]}))
+        })
+    }
+
     fn asked(&mut self, seen: &Seen) -> Option<Reply> {
-        let replies = self.queries.get_mut(&seen.operation()?)?;
+        let refused = self.lacks_scope(seen.bearer()?, seen.json()["query"].as_str()?);
+        if refused.is_some() {
+            return refused;
+        }
+        let name = seen.operation()?;
+        if let Some(answer) = self.answers.get_mut(&name) {
+            return Some(answer(&seen.json()["variables"]));
+        }
+        let replies = self.queries.get_mut(&name)?;
         if replies.len() > 1 {
             replies.pop_front()
         } else {
@@ -100,6 +164,14 @@ impl Data {
     }
 }
 
+/// Fine-grained tokens and those of apps have rights instead, and GitHub names no
+/// scopes for them.
+fn has_scopes(token: &str) -> bool {
+    !["github_pat_", "ghu_"]
+        .iter()
+        .any(|start| token.starts_with(start))
+}
+
 impl Service for Data {
     fn refuses(&mut self, seen: &Seen) -> Option<Reply> {
         let is_known = seen.bearer().is_some_and(|x| self.people.contains_key(x));
@@ -111,10 +183,16 @@ impl Service for Data {
         if seen.url.host_str() != Some(API) {
             return None;
         }
-        let person = self.people.get(seen.bearer()?)?;
+        let token = seen.bearer()?;
+        let person = self.people.get(token)?;
         match (seen.method.as_str(), seen.url.path()) {
             ("GET", "/user") => {
-                Some(Reply::json(200, person).header("X-OAuth-Scopes", "gist, read:org, repo"))
+                let reply = Reply::json(200, person);
+                Some(if has_scopes(token) {
+                    reply.header("X-OAuth-Scopes", self.scopes)
+                } else {
+                    reply
+                })
             }
             ("POST", "/graphql") => self.asked(seen),
             ("GET", _) => self.read(seen),
@@ -164,7 +242,7 @@ impl Seen {
     }
 
     /// The name of the question or change in GraphQL.
-    fn operation(&self) -> Option<String> {
+    pub(crate) fn operation(&self) -> Option<String> {
         let body = self.json();
         let name = body["query"].as_str()?.split_whitespace().nth(1)?;
         Some(name.split(['(', '{']).next()?.to_string())
