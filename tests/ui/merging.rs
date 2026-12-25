@@ -56,6 +56,7 @@ fn merge(method: Option<MergeMethod>, title: &str, body: &str) -> Deed {
     Deed::Merge {
         pr: pr_id(83),
         head: head(),
+        base: "main".into(),
         method,
         title: title.into(),
         body: body.into(),

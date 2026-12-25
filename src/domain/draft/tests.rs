@@ -56,6 +56,21 @@ fn note(rows: &[Row]) -> LineRemark {
     LineRemark::about(PATH, &rows, "Why?").expect("lines")
 }
 
+/// The same about the first rows with this code, as the user saw them in the file.
+fn note_in(hunks: &[Vec<Row>], code: &str) -> LineRemark {
+    let mut all = hunks.iter().flatten();
+    let row = all.find(|row| row.text == code).expect("the code");
+    note(std::slice::from_ref(row)).within(&file(PATH, hunks))
+}
+
+/// Where the note is after these new commits.
+fn after(note: LineRemark, hunks: &[Vec<Row>]) -> Option<LineRemark> {
+    let later = changes("b2", vec![file(PATH, hunks)]);
+    let mut draft = draft(note).moved_to(&later);
+    assert_eq!(draft.lines.len() + draft.lost.len(), 1);
+    draft.lines.pop()
+}
+
 fn draft(note: LineRemark) -> ReviewDraft {
     ReviewDraft {
         pr: pr_id(),
@@ -95,8 +110,9 @@ fn a_note_is_about_one_side_of_the_change() {
 
 #[test]
 fn a_note_goes_along_with_its_lines() {
-    let new = note(&rows(10, &["+let a = 1;", "+let b = 2;"]));
-    let old = note(&rows(10, &["-let a = 1;"]));
+    let new = rows(10, &["+let a = 1;", "+let b = 2;"]);
+    let new = note(&new).within(&file(PATH, &[new]));
+    let old = note_in(&[rows(10, &["-let a = 1;"])], "let a = 1;");
     let later = rows(
         20,
         &[" fn pay() {", "-let a = 1;", "+let a = 1;", "+let b = 2;"],
@@ -121,7 +137,8 @@ fn a_note_follows_its_file_to_another_name() {
         ..file("src/cash.rs", std::slice::from_ref(&line))
     };
 
-    let moved = draft(note(&line)).moved_to(&changes("b2", vec![renamed]));
+    let note = note_in(std::slice::from_ref(&line), "let a = 1;");
+    let moved = draft(note).moved_to(&changes("b2", vec![renamed]));
 
     assert_eq!(moved.lines[0].path, "src/cash.rs");
 }
@@ -130,7 +147,7 @@ fn a_note_follows_its_file_to_another_name() {
 #[test]
 fn a_note_without_a_certain_place_is_lost_but_kept() {
     let line = rows(10, &["+return None;"]);
-    let note = note(&line);
+    let note = note_in(std::slice::from_ref(&line), "return None;");
     let too_large = FileChange {
         body: ChangeBody::TooLarge,
         ..file(PATH, &[])
@@ -167,9 +184,81 @@ fn a_note_without_a_certain_place_is_lost_but_kept() {
 
 #[test]
 fn nothing_moves_at_the_same_commit() {
-    let before = draft(note(&rows(10, &["+let a = 1;"])));
+    let line = rows(10, &["+let a = 1;"]);
+    let before = draft(note_in(&[line], "let a = 1;"));
 
     let after = before.clone().moved_to(&changes("a1", Vec::new()));
 
     assert_eq!(after, before);
+}
+
+const OK: &str = "    return Ok(());";
+
+/// The line of the note is gone, and another one reads the same.
+#[test]
+fn a_note_never_goes_to_other_code_that_reads_the_same() {
+    let first = rows(10, &["+if is_admin(user) {", "+    return Ok(());", "+}"]);
+    let second = rows(50, &["+if is_owner(user) {", "+    return Ok(());", "+}"]);
+    let note = note_in(&[first.clone(), second.clone()], OK);
+    assert_eq!(note.line, 11);
+    assert_eq!(after(note, std::slice::from_ref(&second)), None);
+
+    // It was there only once, and then others wrote the same elsewhere.
+    let note = note_in(std::slice::from_ref(&first), OK);
+    assert_eq!(after(note.clone(), std::slice::from_ref(&second)), None);
+
+    // Nobody knows about a note of an older version whether it was there only once.
+    let old = LineRemark { near: None, ..note };
+    assert_eq!(after(old, &[first]), None);
+}
+
+#[test]
+fn a_note_goes_along_if_its_line_only_moved() {
+    let first = |from| rows(from, &["+if is_admin(user) {", "+    return Ok(());", "+}"]);
+    let second = |from| rows(from, &["+if is_owner(user) {", "+    return Ok(());", "+}"]);
+    let note = note_in(&[first(10), second(50)], OK);
+
+    let moved = after(note, &[first(20), second(60)]).expect("a place");
+
+    assert_eq!((moved.line, moved.written_at), (21, Some(11)));
+    // Once more, and back.
+    let again = after(moved, &[first(30), second(70)]).expect("a place");
+    assert_eq!((again.line, again.written_at), (31, Some(11)));
+    let back = after(again, &[first(10), second(50)]).expect("a place");
+    assert_eq!((back.line, back.written_at), (11, None));
+}
+
+/// One line beside it changed, but the other one still tells where it is.
+#[test]
+fn a_note_goes_along_if_one_line_beside_it_is_the_same() {
+    let before = rows(10, &["+fn pay() {", "+    charge();", "+    log();"]);
+    let note = note_in(&[before], "    charge();");
+    for (new, line) in [
+        (
+            &["+fn pay() {", "+    charge();", "+    audit();"][..],
+            Some(11),
+        ),
+        (
+            &["+fn refund() {", "+    charge();", "+    log();"],
+            Some(11),
+        ),
+        (&["+fn refund() {", "+    charge();", "+    audit();"], None),
+    ] {
+        let moved = after(note.clone(), &[rows(10, new)]);
+        assert_eq!(moved.map(|note| note.line), line, "{new:?}");
+    }
+    // A bracket is beside a lot of lines.
+    let before = rows(10, &["+fn pay() {", "+    charge();", "+}"]);
+    let note = note_in(&[before], "    charge();");
+    let new = rows(10, &["+fn refund() {", "+    charge();", "+}"]);
+    assert_eq!(after(note, &[new]), None);
+}
+
+/// Two of them can't be told apart, whatever stands beside them.
+#[test]
+fn a_note_at_one_of_two_same_places_is_lost() {
+    let same = |from| rows(from, &["+if ok {", "+    return Ok(());", "+}"]);
+    let note = note_in(&[same(10), same(50)], OK);
+    assert_eq!(note.near, None);
+    assert_eq!(after(note, &[same(10)]), None);
 }

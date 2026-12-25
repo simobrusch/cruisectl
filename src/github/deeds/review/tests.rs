@@ -1,5 +1,7 @@
 use serde_json::{Value, json};
 
+use uuid::Uuid;
+
 use crate::domain::{Deed, Effort, LineRemark, Made, ReviewKind, Side};
 use crate::github::deeds::fixture::{
     about, changes, found, github, head, now, objection, paths, pr, send, with,
@@ -26,11 +28,14 @@ fn before(pr: &Value) -> Data {
 
 fn note(side: Side, line: u32, from: Option<u32>) -> LineRemark {
     LineRemark {
+        id: Uuid::nil(),
         path: "src/pay.rs".into(),
         side,
         line,
         from,
         code: String::new(),
+        near: None,
+        written_at: None,
         body: format!("About line {line}."),
     }
 }

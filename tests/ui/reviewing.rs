@@ -26,31 +26,42 @@ fn changes(s: Snapshot) -> Ui {
     ui
 }
 
-fn lines() -> Vec<Row> {
+fn file() -> FileChange {
     let content = wait(
         cruisectl::demo::ports(now())
             .github
             .look(&Subject::Changes(pr_id(HERS))),
     );
-    let Ok(Content::Changes(changes)) = content else {
+    let Ok(Content::Changes(mut changes)) = content else {
         panic!("no changes");
     };
-    let ChangeBody::Rows(hunks) = &changes.files[0].body else {
-        panic!("no lines");
-    };
-    hunks[0].lines.clone()
+    changes.files.remove(0)
 }
 
 /// The rows of the first change.
 fn first_change() -> Vec<Row> {
     let is_changed = |row: &Row| matches!(row.kind, RowKind::Added | RowKind::Removed);
-    let rows = lines().into_iter().skip_while(|row| !is_changed(row));
+    let ChangeBody::Rows(hunks) = file().body else {
+        panic!("no lines");
+    };
+    let rows = hunks[0].lines.iter().cloned();
+    let rows = rows.skip_while(|row| !is_changed(row));
     rows.take_while(is_changed).collect()
 }
 
+/// As the form makes it.
 fn note(body: &str) -> LineRemark {
     let rows = first_change();
-    LineRemark::about(PATH, &[&rows[0]], body).expect("a line")
+    let note = LineRemark::about(PATH, &[&rows[0]], body).expect("a line");
+    note.within(&file())
+}
+
+/// As the engine keeps it.
+fn known(id: u128, body: &str) -> LineRemark {
+    LineRemark {
+        id: uuid::Uuid::from_u128(id),
+        ..note(body)
+    }
 }
 
 fn draft(lines: Vec<LineRemark>) -> ReviewDraft {
@@ -91,9 +102,29 @@ fn form(ui: &mut Ui, key: &str, notes: Option<ReviewDraft>) -> Vec<Effect> {
     answers(ui, ask, notes)
 }
 
-fn kept(effects: &[Effect]) -> (u64, ReviewDraft) {
+/// The note that is changed, and what stands there instead.
+fn saved(effects: &[Effect]) -> (u64, Option<LineRemark>, Option<LineRemark>) {
     match asks(effects) {
-        (ask, DraftRequest::Keep(draft)) => (ask, *draft),
+        (
+            ask,
+            DraftRequest::Note {
+                pr,
+                head: at,
+                was,
+                now,
+            },
+        ) => {
+            assert_eq!((pr, at), (pr_id(HERS), head()));
+            (ask, was.map(|note| *note), now.map(|note| *note))
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The notes as the engine has them, and where they are now.
+fn moved(effects: &[Effect]) -> (u64, ReviewDraft, ReviewDraft) {
+    match asks(effects) {
+        (ask, DraftRequest::Move { was, now }) => (ask, *was, *now),
         other => panic!("{other:?}"),
     }
 }
@@ -157,16 +188,10 @@ fn a_note_on_a_line_stays_on_this_computer() {
     form(&mut ui, "c", None);
     insta::assert_snapshot!(ui.text());
     ui.keys("Why?");
-    let (ask, saved) = kept(&ui.ctrl('s'));
-    assert_eq!(
-        saved,
-        ReviewDraft {
-            at: saved.at,
-            ..draft(vec![note("Why?")])
-        }
-    );
+    let (ask, was, now) = saved(&ui.ctrl('s'));
+    assert_eq!((was, now), (None, Some(note("Why?"))));
 
-    let next = answers(&mut ui, ask, Some(saved));
+    let next = answers(&mut ui, ask, Some(draft(vec![known(1, "Why?")])));
     let is_deed = |effect: &Effect| matches!(effect, Effect::Send(ToEngine::Do { .. }));
     assert!(!next.iter().any(is_deed), "{next:?}");
     assert!(!ui.shows("Note on"), "{}", ui.text());
@@ -183,12 +208,13 @@ fn a_note_can_be_about_several_lines() {
     }
     form(&mut ui, "c", None);
     ui.keys("All of it");
-    let (ask, saved) = kept(&ui.ctrl('s'));
+    let (ask, _, now) = saved(&ui.ctrl('s'));
     let rows: Vec<&Row> = rows.iter().collect();
     let expected = LineRemark::about(PATH, &rows, "All of it").expect("lines");
-    assert_eq!(saved.lines, [expected]);
+    let expected = expected.within(&file());
+    assert_eq!(now.as_ref(), Some(&expected));
     // The selection has done its work.
-    answers(&mut ui, ask, Some(saved));
+    answers(&mut ui, ask, Some(draft(vec![expected])));
     ui.key(ESC);
     assert!(
         !ui.shows("Token refresh") || !ui.shows(PATH),
@@ -204,25 +230,25 @@ fn a_second_note_goes_beside_the_first() {
         ..note("Other")
     };
     let mut ui = changes(snapshot());
-    form(&mut ui, "c", Some(draft(vec![other.clone()])));
+    form(&mut ui, "c", Some(draft(vec![other])));
     ui.keys("New");
-    let (_, saved) = kept(&ui.ctrl('s'));
-    assert_eq!(saved.lines, [other, note("New")]);
+    let (_, was, now) = saved(&ui.ctrl('s'));
+    assert_eq!((was, now), (None, Some(note("New"))));
 }
 
 #[test]
 fn a_note_can_be_changed_and_deleted() {
     let mut ui = changes(snapshot());
-    form(&mut ui, "c", Some(draft(vec![note("Old")])));
+    form(&mut ui, "c", Some(draft(vec![known(1, "Old")])));
     shows(&ui, &["Old", "Ctrl+x Delete"]);
     ui.keys("er");
-    let (_, saved) = kept(&ui.ctrl('s'));
-    assert_eq!(saved.lines, [note("Older")]);
+    let (_, was, now) = saved(&ui.ctrl('s'));
+    assert_eq!((was, now), (Some(known(1, "Old")), Some(note("Older"))));
 
     let mut ui = changes(snapshot());
-    form(&mut ui, "c", Some(draft(vec![note("Old")])));
-    let (_, request) = asks(&ui.ctrl('x'));
-    assert_eq!(request, DraftRequest::Drop(pr_id(HERS)));
+    form(&mut ui, "c", Some(draft(vec![known(1, "Old")])));
+    let (_, was, now) = saved(&ui.ctrl('x'));
+    assert_eq!((was, now), (Some(known(1, "Old")), None));
 }
 
 #[test]
@@ -230,7 +256,7 @@ fn a_note_that_is_not_saved_stays_open() {
     let mut ui = changes(snapshot());
     form(&mut ui, "c", None);
     ui.keys("Why?");
-    let (ask, _) = kept(&ui.ctrl('s'));
+    let (ask, ..) = saved(&ui.ctrl('s'));
     let answer = Err("The disk is full.".into());
     ui.app.on_message(ToUi::Draft { ask, answer });
     ui.buffer();
@@ -325,55 +351,188 @@ fn nothing_is_sent_before_the_notes_are_here() {
 }
 
 /// They were written about an older commit, and the code is still there, further down.
-#[test]
-fn notes_move_with_their_lines_before_they_go_out() {
-    let old = ReviewDraft {
+fn old_notes() -> ReviewDraft {
+    ReviewDraft {
         head: Sha("0ld".into()),
         lines: vec![LineRemark {
             line: 900,
-            ..note("Why?")
+            ..known(1, "Why?")
         }],
         ..draft(Vec::new())
-    };
-    let mut ui = changes(snapshot());
-    form_with_old(&mut ui, "a", old, |_| {});
-    shows(&ui, &["1 note on lines:"]);
-    // The engine has to know first what goes out.
-    let (ask, moved) = kept(&ui.ctrl('s'));
-    assert_eq!(
-        (moved.head.clone(), &moved.lines[..]),
-        (head(), &[note("Why?")][..])
-    );
-    let effects = answers(&mut ui, ask, Some(moved));
-    let expected = review(ReviewKind::Approve, "", vec![note("Why?")]);
-    assert_eq!(sent(&effects), expected);
+    }
+}
+
+/// Where the first of them is now.
+fn new_place() -> LineRemark {
+    LineRemark {
+        written_at: Some(900),
+        ..known(1, "Why?")
+    }
 }
 
 #[test]
+fn notes_move_with_their_lines_before_they_go_out() {
+    let mut ui = changes(snapshot());
+    form_with_old(&mut ui, "a", old_notes(), |_| {});
+    let line = note("").line;
+    shows(
+        &ui,
+        &[
+            "1 note on lines, 1 moved since:",
+            &format!("{PATH}:{line} (was 900)  Why?"),
+        ],
+    );
+    // The engine has to know first what goes out.
+    let (ask, was, now) = moved(&ui.ctrl('s'));
+    assert_eq!(was, old_notes());
+    assert_eq!((&now.head, &now.lines[..]), (&head(), &[new_place()][..]));
+    let effects = answers(&mut ui, ask, Some(now));
+    let expected = review(ReviewKind::Approve, "", vec![new_place()]);
+    assert_eq!(sent(&effects), expected);
+}
+
+/// Another window was faster.
+#[test]
+fn notes_that_nobody_has_seen_here_never_go_out() {
+    let mut ui = changes(snapshot());
+    form_with_old(&mut ui, "a", old_notes(), |_| {});
+    let (ask, ..) = moved(&ui.ctrl('s'));
+
+    let theirs = draft(vec![new_place(), known(2, "Another")]);
+    let effects = answers(&mut ui, ask, Some(theirs));
+
+    let is_deed = |effect: &Effect| matches!(effect, Effect::Send(ToEngine::Do { .. }));
+    assert!(!effects.iter().any(is_deed), "{effects:?}");
+    shows(&ui, &["Your notes have changed meanwhile.", "Another"]);
+    let expected = vec![new_place(), known(2, "Another")];
+    let expected = review(ReviewKind::Approve, "", expected);
+    assert_eq!(sent(&ui.ctrl('s')), expected);
+}
+
+#[test]
+fn the_other_notes_move_before_a_new_one_is_saved() {
+    let mut ui = changes(snapshot());
+    form_with_old(&mut ui, "c", old_notes(), |_| {});
+    shows(&ui, &["Why?"]);
+    ui.keys("!");
+    let (ask, was, now) = moved(&ui.ctrl('s'));
+    assert_eq!((was, &now.lines[..]), (old_notes(), &[new_place()][..]));
+
+    let effects = answers(&mut ui, ask, Some(now));
+
+    let (_, was, now) = saved(&effects);
+    assert_eq!((was, now), (Some(new_place()), Some(note("Why?!"))));
+}
+
+fn without_a_line() -> ReviewDraft {
+    ReviewDraft {
+        lost: vec![known(1, "Why?")],
+        ..draft(Vec::new())
+    }
+}
+
+/// The words of a note in a text.
+fn in_words(body: &str) -> String {
+    format!("{PATH}:{}: {body}", note("").line)
+}
+
+/// The engine takes it out of the notes once the text is on disk, and not before.
+#[test]
 fn a_note_without_a_line_goes_into_the_text() {
     let old = ReviewDraft {
-        head: Sha("0ld".into()),
         lines: vec![LineRemark {
             code: "gone();".into(),
-            ..note("Why?")
+            ..known(1, "Why?")
         }],
-        ..draft(Vec::new())
+        ..old_notes()
     };
     let mut ui = changes(snapshot());
     form_with_old(&mut ui, "x", old, |_| {});
     shows(&ui, &["1 note without a line in these changes:"]);
     assert_eq!(ui.ctrl('s'), []);
     shows(&ui, &["Some notes have no line any more."]);
-
     ui.ctrl('t');
-    let (ask, moved) = kept(&ui.ctrl('s'));
-    assert_eq!((moved.lines.len(), moved.lost.len()), (0, 0));
-    let effects = answers(&mut ui, ask, Some(moved));
-    let text = format!("{PATH}:{}: Why?", note("").line);
-    assert_eq!(
-        sent(&effects),
-        review(ReviewKind::RequestChanges, &text, Vec::new())
-    );
+    let (ask, _, now) = moved(&ui.ctrl('s'));
+    assert_eq!(now.lost.len(), 1);
+    let effects = answers(&mut ui, ask, Some(now));
+    let expected = review(ReviewKind::RequestChanges, &in_words("Why?"), Vec::new());
+    assert_eq!(sent(&effects), expected);
+
+    let mut ui = changes(snapshot());
+    form(&mut ui, "x", Some(without_a_line()));
+    ui.ctrl('t');
+    assert!(!ui.shows("without a line"), "{}", ui.text());
+    let effects = ui.ctrl('s');
+    let Some(Effect::Send(ToEngine::Do { errand, .. })) = effects.first() else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(errand.deed, expected);
+    let text = errand.text.as_ref().expect("a text");
+    assert_eq!(text.notes, without_a_line().lost);
+}
+
+#[test]
+fn a_note_in_a_text_for_later_is_kept_with_that() {
+    let mut ui = changes(snapshot());
+    form(&mut ui, "x", Some(without_a_line()));
+    ui.ctrl('t');
+    ui.key(ESC);
+    let (_, request) = asks(&ui.keys("n"));
+    let DraftRequest::KeepText { text, deed, .. } = request else {
+        panic!("{request:?}");
+    };
+    assert_eq!(text.notes, without_a_line().lost);
+    let expected = review(ReviewKind::RequestChanges, &in_words("Why?"), Vec::new());
+    assert_eq!(*deed, expected);
+}
+
+/// A note that the user kept for later, about this commit.
+fn kept_note(about: Sha, note: LineRemark) -> Snapshot {
+    with(|s| {
+        s.texts.push(KeptText {
+            id: uuid::Uuid::from_u128(1),
+            me: s.github_me.as_ref().map(|me| me.id.clone()),
+            deed: Deed::Review {
+                pr: pr_id(HERS),
+                head: about.clone(),
+                verdict: ReviewKind::Comment,
+                body: String::new(),
+                lines: vec![note.clone()],
+            },
+            notes: Vec::new(),
+            at: now(),
+        });
+    })
+}
+
+#[test]
+fn a_kept_note_can_still_be_reached_after_new_commits() {
+    const HINT: &str = "You wrote this about an older commit.";
+    let mut ui = changes(kept_note(head(), note("A long note")));
+    form(&mut ui, "c", None);
+    shows(&ui, &["A long note"]);
+    assert!(!ui.shows(HINT), "{}", ui.text());
+
+    // The code is further down by now.
+    let older = LineRemark {
+        line: 900,
+        ..note("A long note")
+    };
+    let mut ui = changes(kept_note(Sha("0ld".into()), older));
+    form(&mut ui, "c", None);
+    shows(&ui, &["A long note", HINT]);
+
+    // It isn't there any more, so only the review can still have it.
+    let gone = LineRemark {
+        code: "gone();".into(),
+        ..note("A long note")
+    };
+    let mut ui = changes(kept_note(Sha("0ld".into()), gone));
+    form(&mut ui, "c", None);
+    assert!(!ui.shows("A long note"), "{}", ui.text());
+    ui.key(ESC);
+    form(&mut ui, "x", None);
+    shows(&ui, &[&in_words("A long note")]);
 }
 
 #[test]

@@ -322,6 +322,7 @@ mod pulls {
         let merge = |head: &Sha| Deed::Merge {
             pr: id(91),
             head: head.clone(),
+            base: "main".into(),
             method: Some(MergeMethod::Squash),
             title: "Token refresh (#91)".into(),
             body: String::new(),

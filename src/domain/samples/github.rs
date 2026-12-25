@@ -1,5 +1,7 @@
 //! What GitHub has, with every variant.
 
+use uuid::Uuid;
+
 use super::{alex, at, key, pr_id};
 use crate::domain::*;
 
@@ -309,6 +311,13 @@ pub fn review_draft() -> ReviewDraft {
         side,
         line: 3,
         from,
+        id: Uuid::from_u128(u128::from(from.unwrap_or(0)) + 1),
+        near: from.map(|_| Near {
+            before: Some("if open {".into()),
+            after: None,
+            is_alone: true,
+        }),
+        written_at: from.map(|_| 2),
         code: "pay();".into(),
         body: "Why twice?".into(),
     };

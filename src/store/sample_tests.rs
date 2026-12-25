@@ -124,6 +124,15 @@ pub(super) fn saved_deeds() -> Vec<SavedDeed> {
         id: DeedId(format!("{number:02}")),
         me: Some(alex().id),
         name: Some(alex().name),
+        notes: if number == 1 {
+            review_draft()
+                .lines
+                .iter()
+                .map(LineRemark::as_sent)
+                .collect()
+        } else {
+            Vec::new()
+        },
         deed: deed.without_text(),
         what: "GitHub: comment".into(),
         target: "shop/pay#12".into(),

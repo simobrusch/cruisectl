@@ -20,6 +20,7 @@ fn merge(method: impl Into<Option<MergeMethod>>) -> Deed {
     Deed::Merge {
         pr: pr(),
         head: head(),
+        base: "main".into(),
         method: method.into(),
         title: "Retry failed webhooks (#7)".into(),
         body: "They got lost.\n\nNow they don't.".into(),
@@ -32,6 +33,7 @@ fn now() -> Value {
         "state": "OPEN",
         "isDraft": false,
         "headRefOid": "a1",
+        "baseRefName": "main",
         "isInMergeQueue": false,
         "isMergeQueueEnabled": false,
         "stack": null,

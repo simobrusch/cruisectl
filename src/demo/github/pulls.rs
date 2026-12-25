@@ -68,8 +68,13 @@ pub(super) fn make(deed: &Deed, site: &mut Site, now: Timestamp) -> Result<Made,
             }
         }),
         Deed::AskCopilot { .. } => Err(refused("The demo can't ask Copilot.")),
-        Deed::Merge { pr, head, .. } => {
+        Deed::Merge { pr, head, base, .. } => {
             let known = known(data, pr, head)?;
+            if known.base != *base {
+                return Err(refused(
+                    "It goes into another branch now. Look at it again.",
+                ));
+            }
             if known.merge != MergeState::Ready {
                 return Err(refused("This can't be merged yet."));
             }

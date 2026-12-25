@@ -121,8 +121,8 @@ fn check_that_the_sample_has_all_variants() {
 fn check_that_the_sample_has_all_drafts() {
     let _ = |draft: DraftRequest| match draft {
         DraftRequest::Read(_)
-        | DraftRequest::Keep(_)
-        | DraftRequest::Drop(_)
+        | DraftRequest::Note { .. }
+        | DraftRequest::Move { .. }
         | DraftRequest::KeepText { .. }
         | DraftRequest::DropText(_) => {}
     };
@@ -567,15 +567,30 @@ fn deeds_to_do() -> Vec<ToEngine> {
     does.chain(whole).collect()
 }
 
-fn drafts() -> ([ToEngine; 5], [ToUi; 3]) {
+fn drafts() -> ([ToEngine; 6], [ToUi; 3]) {
     let drafts = [
         DraftRequest::Read(pr_id()),
-        DraftRequest::Keep(Box::new(review_draft())),
-        DraftRequest::Drop(pr_id()),
+        DraftRequest::Note {
+            pr: pr_id(),
+            head: sha(),
+            was: None,
+            now: Some(Box::new(review_draft().lines[0].clone())),
+        },
+        DraftRequest::Note {
+            pr: pr_id(),
+            head: sha(),
+            was: Some(Box::new(review_draft().lines[1].clone())),
+            now: None,
+        },
+        DraftRequest::Move {
+            was: Box::new(review_draft()),
+            now: Box::new(review_draft()),
+        },
         DraftRequest::KeepText {
             text: TextRef {
                 id: Uuid::nil(),
                 instead: vec![Uuid::nil()],
+                notes: review_draft().lost,
             },
             me: Some("101".into()),
             deed: Box::new(kept_text().deed),

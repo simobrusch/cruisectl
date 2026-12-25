@@ -5,7 +5,9 @@ mod ends;
 mod follow;
 mod guards;
 mod known;
+mod notes;
 mod orders;
+mod plans;
 mod settled;
 mod stops;
 mod talk;
@@ -162,6 +164,7 @@ fn merge(pr: &Pr) -> Deed {
     Deed::Merge {
         pr: pr.id.clone(),
         head: pr.head.clone(),
+        base: pr.base.clone(),
         method: Some(MergeMethod::Squash),
         title: "Add card form".into(),
         body: String::new(),
@@ -432,6 +435,7 @@ async fn what_is_merged_meanwhile_is_not_merged_again() {
     let other = Deed::Merge {
         pr: id,
         head,
+        base: pr.base.clone(),
         method: Some(MergeMethod::Rebase),
         title: String::new(),
         body: String::new(),

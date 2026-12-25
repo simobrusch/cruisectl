@@ -30,6 +30,7 @@ fn merge_at(head: &str) -> Deed {
     Deed::Merge {
         pr: crate::domain::samples::pr_id(),
         head: Sha(head.into()),
+        base: "main".into(),
         method: Some(MergeMethod::Squash),
         title: String::new(),
         body: String::new(),
@@ -243,6 +244,7 @@ fn a_question_about_a_queue_promises_no_merge() {
     let queued = Deed::Merge {
         pr,
         head,
+        base: "main".into(),
         method: None,
         title: String::new(),
         body: String::new(),

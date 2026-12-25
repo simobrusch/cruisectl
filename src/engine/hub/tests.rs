@@ -7,6 +7,7 @@ use crate::domain::{
 use crate::ports::GitHubItem;
 
 mod names;
+mod plans;
 mod runs;
 
 const DAY: i64 = 24 * 60 * 60;
