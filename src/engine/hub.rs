@@ -1,6 +1,7 @@
 //! What GitHub has, as far as anybody knows: the last answer, and older data for
 //! what it lacks.
 
+mod ages;
 mod names;
 mod runs;
 
@@ -10,6 +11,7 @@ use std::mem;
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
+use self::ages::Ages;
 use self::names::{Names, name};
 use super::parts::once;
 use crate::domain::{
@@ -33,6 +35,8 @@ pub struct Hub {
     has_answer: bool,
     /// What to ask for by name.
     names: Names,
+    /// How old each part of the data is.
+    ages: Ages,
     /// What each client has in front of it, the newest last.
     clients: Vec<(Uuid, Option<ItemRef>)>,
     /// What the user said to remarks, which GitHub doesn't know.
@@ -68,6 +72,7 @@ impl Hub {
         self.login_changed();
         self.data = GitHubData::default();
         self.names = Names::default();
+        self.ages = Ages::default();
     }
 
     /// We changed this, so the next fetch asks for it by name.
@@ -107,11 +112,14 @@ impl Hub {
                 let me = data.me.as_ref().map(|me| me.id.clone());
                 let old = mem::take(&mut self.data);
                 let old = if is_of_other_person(&old, data) {
+                    self.ages = Ages::default();
                     GitHubData::default()
                 } else {
                     old
                 };
+                self.ages.take(&fetched, data, &old.repos);
                 self.data = whole(&fetched, data, old, now);
+                self.ages.show(&mut self.data.repos);
                 self.names.take(&fetched, data, &self.data, now);
                 self.me_now = me.or(self.me_now.take());
             }
@@ -239,8 +247,7 @@ fn whole(fetched: &GitHubFetched, new: &GitHubData, old: GitHubData, now: Timest
     }
 }
 
-/// A repo of which a part is missing, with what was known about it. Its age is
-/// that of the oldest part.
+/// A repo of which a part is missing, with what was known about it.
 fn with_old(new: Repo, old: &Repo) -> Repo {
     Repo {
         default_branch: new.default_branch.or_else(|| old.default_branch.clone()),
@@ -248,7 +255,6 @@ fn with_old(new: Repo, old: &Repo) -> Repo {
             RepoRight::Unknown => old.right,
             known => known,
         },
-        synced_at: old.synced_at,
         ..new
     }
 }

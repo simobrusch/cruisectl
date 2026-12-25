@@ -1,7 +1,7 @@
 use super::*;
 use crate::domain::fixtures::{alex, at, lena, pr, pr_id, remark, run};
 use crate::domain::{
-    Cleanliness, Flaw, MergePlan, MergeState, PrState, RemarkHead, RepoRight, RunState,
+    Cleanliness, Flaw, MergePlan, MergeState, Person, PrState, RemarkHead, RepoRight, RunState,
 };
 use crate::ports::GitHubItem;
 
@@ -220,6 +220,53 @@ fn a_pull_request_that_cannot_be_found_goes() {
     assert_eq!(ask.changed, [pr_id(1)], "asked again");
     assert_eq!(numbers(&hub), []);
     assert_eq!(hub.next_ask(at(0)).changed, []);
+}
+
+/// The lists take turns, so one answer seldom has both.
+#[test]
+fn a_repo_is_as_old_as_its_oldest_part() {
+    let id = "shop/pay";
+    let mut hub = Hub::default();
+    let mut take = |second, missing: &[fn(String) -> GitHubPart]| {
+        let read = Repo {
+            synced_at: Some(at(second)),
+            ..repo(id)
+        };
+        let data = GitHubData {
+            repos: vec![read],
+            ..data(&[id], 1)
+        };
+        let missing = missing.iter().map(|part| part(id.into())).collect();
+        sync(&mut hub, fetched(data, missing), second);
+        hub.data.repos[0].synced_at
+    };
+
+    assert_eq!(take(1, &[GitHubPart::Runs]), None, "nobody read its runs");
+    assert_eq!(take(2, &[GitHubPart::Prs]), Some(at(1)));
+    assert_eq!(take(3, &[GitHubPart::Prs]), Some(at(1)));
+    assert_eq!(take(4, &[GitHubPart::Runs]), Some(at(3)));
+    assert_eq!(take(5, &[GitHubPart::Runs, GitHubPart::Prs]), Some(at(3)));
+    assert_eq!(take(6, &[]), Some(at(6)));
+}
+
+#[test]
+fn another_login_does_not_make_the_old_data_new() {
+    let id = "shop/pay";
+    let mut hub = Hub::default();
+    let of = |me: Person, second| GitHubData {
+        me: Some(me),
+        repos: vec![Repo {
+            synced_at: Some(at(second)),
+            ..repo(id)
+        }],
+        ..data(&[id], 1)
+    };
+    sync(&mut hub, fetched(of(alex(), 1), Vec::new()), 1);
+
+    let missing = vec![GitHubPart::Runs(id.into())];
+    sync(&mut hub, fetched(of(lena(), 2), missing), 2);
+
+    assert_eq!(hub.data.repos[0].synced_at, None);
 }
 
 fn without_prs(repo: &str) -> GitHubData {
