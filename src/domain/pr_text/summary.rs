@@ -48,9 +48,7 @@ pub fn summary(facts: &SummaryFacts<'_>) -> String {
     let commit: String = facts.commit.0.chars().take(SHORT).collect();
     let tests = match facts.tests {
         TestsRun::Passed => "The tests passed on the computer of the person who started the agent.",
-        TestsRun::NoCommand => {
-            "Nobody ran the tests before the push, because cruisectl knows no command for them."
-        }
+        TestsRun::NoCommand => "cruisectl ran no tests, because it knows no command for them.",
         TestsRun::Unknown => "cruisectl doesn't know whether the tests passed.",
     };
     let mut points = vec![tests.into(), reviewed(facts.review)];
@@ -61,7 +59,7 @@ pub fn summary(facts: &SummaryFacts<'_>) -> String {
     let text = format!("### Checked at commit {}\n\n{points}", span(&commit));
     match facts.said.and_then(|words| said(words, MOST_SAID)) {
         Some(words) => format!(
-            "{text}\n### What the agent says\n\nNobody has checked these words.\n\n{words}\n"
+            "{text}\n### What the agent says\n\nThese are its own words, which cruisectl can't check.\n\n{words}\n"
         ),
         None => text,
     }
@@ -145,14 +143,14 @@ mod tests {
         let expected = "\
 ### Checked at commit `0123456`
 
-* Nobody ran the tests before the push, because cruisectl knows no command for them.
+* cruisectl ran no tests, because it knows no command for them.
 * Another agent has reviewed it and found 4 points: 2 were fixed, 1 was rejected by the \
 agent that wrote the change, and 1 is open.
 * cruisectl found nothing that is left to do.
 
 ### What the agent says
 
-Nobody has checked these words.
+These are its own words, which cruisectl can't check.
 
 Cards are checked by `@anna`.
 ";

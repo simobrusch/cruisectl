@@ -42,6 +42,8 @@ fn an_open_template_hides_nothing() {
         "~~~",
         "<details>\n\nopen",
         "<DETAILS open><summary>a</summary>",
+        "<details>\n<!-- </details> -->",
+        "</details><details>",
         "<pre>\nopen",
         "<script>",
         "<![CDATA[",
@@ -56,6 +58,8 @@ fn an_open_template_hides_nothing() {
     for above in [
         "<details>a</details>",
         "`<details>`",
+        "<!-- <details> -->",
+        "<details>\n\n</details>",
         "```\n<details>\n```",
         "<!-- a -->",
         "- a\n\n  ```\n  b",

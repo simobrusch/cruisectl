@@ -76,7 +76,7 @@ pub fn title(story: TitleStory<'_>, pattern: Option<&str>, habit: &[String]) -> 
         key: &key,
         title: subject.into(),
     };
-    let first = parts.written();
+    let first = parts.together();
     let is_conventional =
         Conventional::read(&first).is_some_and(|title| title.subject.starts_with(subject));
     if is_conventional {
@@ -161,8 +161,13 @@ struct Parts<'a> {
 }
 
 impl Parts<'_> {
-    /// All at once, since a title can have the name of a part in it.
     fn written(&self) -> String {
+        // The setting can put a closing word before a number of the story.
+        quiet(&calls_nobody(&self.together(), |_| true))
+    }
+
+    /// All at once, since a title can have the name of a part in it.
+    fn together(&self) -> String {
         let parts = [
             ("{type}", self.kind),
             ("{key}", self.key),
@@ -178,9 +183,7 @@ impl Parts<'_> {
             text += written;
             rest = &rest[size..];
         }
-        let text = one_line(&(text + rest));
-        // The setting can put a closing word before a number of the story.
-        quiet(&calls_nobody(&text, |_| true))
+        one_line(&(text + rest))
     }
 
     /// Takes words off the title of the story until all of it fits.

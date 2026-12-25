@@ -4,9 +4,10 @@
 //! all else stays as the repository has it. So nothing of the template can get lost, and no
 //! agent can tick a box: that is for a person to do.
 
+use std::fmt;
+
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
-use super::confidential::without_tokens;
 use super::part::without_marks;
 use super::quiet::{calls_nobody, quiet};
 use super::said::said;
@@ -90,10 +91,18 @@ pub struct Section {
 }
 
 /// The text above our own part.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Filled {
     pub text: String,
     pub state: Filling,
+}
+
+/// Without the text, which has words of an agent.
+impl fmt::Debug for Filled {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut parts = f.debug_struct("Filled");
+        parts.field("state", &self.state).finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -161,6 +170,8 @@ pub fn fill(template: Template<'_>, sections: &[Section]) -> Filled {
             empty.push(name);
             continue;
         };
+        // The heading can be a closing word, such as "Fixes".
+        let words = quiet(&format!("{name}\n{words}"))[name.len() + 1..].to_string();
         left = left.saturating_sub(words.chars().count());
         filled += &text[done..end];
         filled += &below(&words, &filled, &text[end..]);
@@ -172,9 +183,10 @@ pub fn fill(template: Template<'_>, sections: &[Section]) -> Filled {
     } else {
         Filling::Filled { empty, has_boxes }
     };
-    // A word of the template can close an issue whose number comes from the agent.
-    let text = quiet(&without_tokens(&filled));
-    Filled { text, state }
+    Filled {
+        text: filled,
+        state,
+    }
 }
 
 /// The words with an empty line on both sides.
@@ -185,7 +197,14 @@ fn below(words: &str, before: &str, after: &str) -> String {
     } else {
         "\n"
     };
-    format!("{start}\n{words}\n{end}")
+    // Otherwise it would go on with the last list of the agent.
+    let next = after.trim_start_matches('\n');
+    let stop = if next.starts_with([' ', '*']) {
+        "\n<!-- -->\n"
+    } else {
+        ""
+    };
+    format!("{start}\n{words}\n{stop}{end}")
 }
 
 /// The template, but it notifies nobody, closes nothing, and hides no signs and none of our
@@ -196,7 +215,9 @@ fn harmless(template: &str) -> String {
     let text = quiet(&without_marks(&text));
     let mut shown = Vec::new();
     let mut is_code = false;
-    for (event, range) in Parser::new(&text).into_offset_iter() {
+    // Without them, the text of a footnote would count as an address that nobody sees.
+    let parser = Parser::new_ext(&text, Options::ENABLE_FOOTNOTES);
+    for (event, range) in parser.into_offset_iter() {
         match event {
             Event::Start(Tag::CodeBlock(_)) => is_code = true,
             Event::End(TagEnd::CodeBlock) => is_code = false,

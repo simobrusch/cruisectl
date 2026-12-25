@@ -162,6 +162,8 @@ fn a_template_notifies_nobody_and_closes_nothing() {
         ("cc @shop/pay", "cc @ shop/pay"),
         ("<sub>@anna</sub>", "<sub>@ anna</sub>"),
         ("&#64;anna", "&#64; anna"),
+        ("[^1]\n\n[^1]: @anna", "[^1]\n\n[^1]: @ anna"),
+        ("| @anna |\n|---|", "| @ anna |\n|---|"),
         (
             "`@anna` [x](https://a.example/@b)",
             "`@anna` [x](https://a.example/@b)",
@@ -184,6 +186,22 @@ fn a_template_notifies_nobody_and_closes_nothing() {
 fn a_heading_with_a_name_still_gets_its_words() {
     let filled = filled("## For @anna\nx", &[section("For @anna", "yes")]);
     assert_eq!(filled.text, "## For @ anna\n\nyes\n\nx");
+}
+
+/// Otherwise the box would be one of the list that the agent wrote, and the code none.
+#[test]
+fn a_list_of_the_agent_ends_before_the_template_goes_on() {
+    for next in ["* [ ] Bug fix", "    code"] {
+        let filled = filled(&format!("# A\n\n{next}"), &[section("A", "- one")]);
+        let expected = format!("# A\n\n* one\n\n<!-- -->\n\n{next}");
+        assert_eq!(filled.text, expected);
+    }
+}
+
+#[test]
+fn a_heading_closes_no_issue_of_the_agent() {
+    let filled = filled("## Fixes\n", &[section("Fixes", "#12")]);
+    assert_eq!(filled.text, "## Fixes\n\n`# 12`\n");
 }
 
 #[test]
@@ -287,4 +305,91 @@ fn the_template_is_found_where_github_looks() {
         ".github/pull_request_template.md",
     ];
     assert_eq!(find_template(&same, None), Path(same[1]));
+}
+
+#[test]
+fn debug_shows_no_words_of_an_agent() {
+    let filled = filled("# A", &[section("A", "confidential")]);
+    let shown = format!("{filled:?}");
+    assert!(shown.starts_with("Filled { state: Filled {"), "{shown}");
+    assert!(!shown.contains("confidential"), "{shown}");
+}
+
+/// Whatever the two are, the words of the agent neither add nor take away a heading or a
+/// box, and our part can be seen below them.
+#[test]
+fn no_words_change_the_template() {
+    const PIECES: [&str; 40] = [
+        "\n",
+        "\n",
+        "\n\n",
+        "\n\n",
+        "# A\n",
+        "## B\n",
+        "# A\n\n",
+        "C\n---\n",
+        "- [ ] ",
+        "- [x] ",
+        "- ",
+        "1. ",
+        "> ",
+        "    ",
+        "`",
+        "```\n",
+        "~~~\n",
+        "<!--",
+        "-->",
+        "<details>",
+        "</details>",
+        "<pre>",
+        "</pre>",
+        "<b>",
+        "a",
+        "b ",
+        "@anna",
+        "Fixes ",
+        "#12",
+        "[A]",
+        "[A]: b",
+        "|",
+        "|---|\n",
+        "&#64;",
+        "\\",
+        "*",
+        "_",
+        "\t",
+        "\r\n",
+        "[^1]: ",
+    ];
+    let mut random = fastrand::Rng::with_seed(12);
+    let mut text = |most: usize| -> String {
+        let count = random.usize(1..most);
+        (0..count)
+            .map(|_| PIECES[random.usize(..PIECES.len())])
+            .collect()
+    };
+    let boxes = |text: &str| -> Vec<bool> {
+        let events = Parser::new_ext(text, Options::ENABLE_TASKLISTS);
+        let boxes = events.filter_map(|event| match event {
+            Event::TaskListMarker(is_ticked) => Some(is_ticked),
+            _ => None,
+        });
+        boxes.collect()
+    };
+    let names = |text: &str| -> Vec<String> {
+        let headings = Read::new(text).headings.into_iter();
+        headings.map(|(name, _)| name).collect()
+    };
+    for _ in 0..10_000 {
+        let template = text(16);
+        let sections = [
+            section("A", &text(8)),
+            section("B", &text(8)),
+            section("C", &text(8)),
+        ];
+        let without = filled(&template, &[]).text;
+        let with = filled(&template, &sections).text;
+        assert_eq!(names(&with), names(&without), "{template:?} gave {with:?}");
+        assert_eq!(boxes(&with), boxes(&without), "{template:?} gave {with:?}");
+    }
 }

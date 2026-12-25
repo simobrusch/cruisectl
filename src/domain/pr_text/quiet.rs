@@ -23,7 +23,8 @@ pub(super) fn quiet(text: &str) -> String {
         let skip = SKIPS.iter().find(|skip| small[at..].starts_with(**skip));
         if let Some(skip) = skip {
             let end = at + skip.len();
-            safe += &format!("{}({})", &text[done..at], &text[at + 1..end - 1]);
+            let words = &text[at + 1..end - 1];
+            safe.extend([&text[done..at], "(", words, ")"]);
             done = end;
         }
     }

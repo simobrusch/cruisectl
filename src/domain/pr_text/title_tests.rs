@@ -181,6 +181,8 @@ fn a_title_is_one_line_and_does_nothing_on_github() {
     // The type becomes the closing word.
     let fix = of("Bug", "#12 crashes", Some("{type}: {title}"), NONE);
     assert_eq!(fix, "fix: # 12 crashes");
+    let calls = with("{type}: {title}", "Ask @anna.");
+    assert_eq!(calls, "feat: ask @ anna");
     let token = format!("ghp_{}", "a1B2".repeat(9));
     assert_eq!(plain(&format!("Use {token}")), "PAY-12 Use (hidden)");
     assert_eq!(
@@ -195,4 +197,67 @@ fn a_story_without_a_title_has_its_key() {
     assert_eq!(of("Story", " ", None, &habit), "feat: PAY-12");
     assert_eq!(with("{title}", ""), "PAY-12");
     assert_eq!(with("{type}: {title}", "."), "feat: .");
+}
+
+#[test]
+fn every_title_can_be_sent() {
+    const PIECES: [&str; 24] = [
+        " ",
+        " ",
+        "\n",
+        "a",
+        "Pay",
+        "É",
+        "@",
+        "anna",
+        "#",
+        "12",
+        "fix",
+        "fix: ",
+        "Closes ",
+        "[",
+        "skip ci",
+        "]",
+        "{key}",
+        "{title}",
+        "{",
+        ".",
+        "\u{202e}",
+        "&#64;",
+        "/",
+        "word word word word word word word word ",
+    ];
+    let patterns = [
+        None,
+        Some("{type}: {title}"),
+        Some("{title} #{key}"),
+        Some("fixes {title} ({key})"),
+    ];
+    let habits = [habit(10, "add"), habit(0, "")];
+    let mut random = fastrand::Rng::with_seed(13);
+    for _ in 0..5_000 {
+        let count = random.usize(..20);
+        let story: String = (0..count)
+            .map(|_| PIECES[random.usize(..PIECES.len())])
+            .collect();
+        let pattern = patterns[random.usize(..patterns.len())];
+        let habit = &habits[random.usize(..2)];
+        let title = of("Bug", &story, pattern, habit);
+        let has_type = pattern.map_or(habit == &habits[0], |pattern| pattern.contains("{type}"));
+        let size = title.chars().count();
+        assert!((1..=256).contains(&size), "{story:?} gave {title:?}");
+        assert_eq!(title, one_line(&title), "{story:?}");
+        let calls = title.match_indices('@').any(|(at, _)| {
+            title[at + 1..].starts_with(char::is_alphanumeric)
+                && !title[..at].ends_with(char::is_alphanumeric)
+        });
+        assert!(!calls, "{story:?} gave {title:?}");
+        assert_eq!(title, quiet(&title), "{story:?}");
+        if has_type && title != "fix: PAY-12" {
+            assert!(
+                size <= 100 && title.starts_with("fix: ") && !title.starts_with("fix: P"),
+                "{story:?} gave {title:?}"
+            );
+        }
+    }
 }
