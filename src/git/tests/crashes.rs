@@ -36,12 +36,14 @@ async fn stops<T>(story: &mut Story, after: usize, work: impl AsyncFnOnce(&Story
     done.is_none()
 }
 
-/// A commit of the agent that nobody has taken over yet.
-async fn agent_works(story: &Story, text: &str) {
+/// A commit of the agent that nobody has taken over yet. Its file is new each time,
+/// because a merge asks about a file that it changes besides the conflicts.
+async fn agent_works(story: &Story, after: usize, text: &str) {
     if has_sandbox(&story.world.git) {
         let agent = story.world.prepare(&story.folder).await;
-        story.write("agent.rs", text);
-        story.world.agent_git(&agent, &["add", "agent.rs"]);
+        let path = format!("agent{after}.rs");
+        story.write(&path, text);
+        story.world.agent_git(&agent, &["add", &path]);
         let commit = ["commit", "--quiet", "-m", "by the agent"];
         story.world.agent_git(&agent, &commit);
     }
@@ -52,7 +54,7 @@ async fn commit_with_stops(each: usize) {
     let mut since = story.head();
     for after in (0..MOST).step_by(each) {
         let text = format!("work {after}\n");
-        agent_works(&story, &text).await;
+        agent_works(&story, after, &text).await;
         story.write("a.rs", &text);
         story.write(format!("new/{after}"), &text);
 
@@ -234,8 +236,8 @@ async fn finish_with_stops(each: usize) {
     let mut ours = story.head();
     for after in (0..MOST).step_by(each) {
         let (since, main) = in_conflict(&story, &ours, after).await;
-        let text = format!("both {after}\n");
-        agent_works(&story, &text).await;
+        let text = format!("ours {after}\nmain {after}\n");
+        agent_works(&story, after, &text).await;
         story.write("a.rs", &text);
 
         let work = async |story: &Story| story.finish(&since, &main).await;
@@ -318,7 +320,7 @@ async fn undo_with_stops(each: usize) {
         story.write("a.rs", "solved\n");
         story.git(&["commit", "--quiet", "--all", "-m", "solved"]);
         let tip = story.head();
-        agent_works(&story, &text).await;
+        agent_works(&story, after, &text).await;
         story.write("a.rs", &text);
         story.write("new.rs", &text);
 

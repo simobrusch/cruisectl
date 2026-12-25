@@ -147,7 +147,7 @@ async fn an_agent_can_not_rename_a_way_to_submodules() {
     let Ok(Imported::Commits { to, .. }) = imported else {
         panic!("{imported:?}");
     };
-    let pushed = world.folders.push(&folder, &to, &[]).await;
+    let pushed = world.folders.push(&folder, &to, &[], &[]).await;
     pushed.expect("push");
     assert_eq!(use_plain_git(&trapped, &folder), None);
     assert_eq!(trapped.marks(), None);

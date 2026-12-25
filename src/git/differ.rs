@@ -45,9 +45,14 @@ impl Change {
     }
 
     fn line(&self, kind: &str, id: &str) -> Vec<u8> {
-        let facts = format!("{kind} {id}\t").into_bytes();
-        [&facts, self.path.as_os_str().as_bytes(), b"\0"].concat()
+        line_for_index(kind, id, &self.path)
     }
+}
+
+/// For `git update-index -z --index-info`.
+pub(super) fn line_for_index(kind: &str, id: &str, path: &Path) -> Vec<u8> {
+    let facts = format!("{kind} {id}\t").into_bytes();
+    [&facts, path.as_os_str().as_bytes(), b"\0"].concat()
 }
 
 /// `more` can have options, such as one to find renames.
@@ -97,14 +102,6 @@ fn parse(text: &[u8]) -> Option<Vec<Change>> {
     Some(changes)
 }
 
-/// The version of this file in the second one of the two that were compared.
-pub(super) fn find<'a>(changes: &'a [Change], path: &Path) -> Option<&'a Change> {
-    // Git sorts them by their bytes.
-    let name = |path: &Path| path.as_os_str().as_bytes().to_vec();
-    let at = changes.binary_search_by_key(&name(path), |change| name(&change.path));
-    at.ok().map(|at| &changes[at])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,7 +123,6 @@ mod tests {
             format!("100644 {old}\tb c\0").as_bytes()
         );
         assert!(second.was_there() && !second.is_there());
-        assert_eq!(find(&changes, Path::new("d\n")), Some(second));
         assert!(read(b":100644 100644 1").is_err());
     }
 }
