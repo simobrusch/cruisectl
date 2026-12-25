@@ -693,6 +693,13 @@ async fn the_jobs_of_a_rerun_are_read_as_soon_as_it_is_seen() {
         let count = repo.asked().len();
         repo.read(only_reruns()).await;
         assert_eq!(repo.asked()[count..], ["runs"]);
+
+        // Whoever has lost an answer needs them again.
+        let whole = RunRound {
+            whole: true,
+            ..only_reruns()
+        };
+        assert!(find(&repo.read(whole).await, 1).jobs.is_some());
     }
 }
 
@@ -709,13 +716,6 @@ async fn the_jobs_of_a_rerun_are_read_again_when_its_state_changes() {
             assert_eq!(run.jobs.is_some(), is_new, "{:?}", run.state);
         }
     }
-
-    // Whoever has lost an answer needs them too.
-    let whole = RunRound {
-        whole: true,
-        ..only_reruns()
-    };
-    assert!(find(&repo.read(whole).await, 1).jobs.is_some());
 }
 
 /// Each of them would cost a request in every round, for as long as it is in the list.
