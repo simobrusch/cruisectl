@@ -87,6 +87,8 @@ pub struct Plan {
     pub has_no_commits: bool,
     /// How long it takes to read the facts, if not a moment.
     pub facts_take: Option<Duration>,
+    /// The next look for a deed gets this answer.
+    pub bad_look: Option<PortError>,
 }
 
 #[derive(Default)]

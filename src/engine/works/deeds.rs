@@ -94,24 +94,24 @@ pub(super) fn made(record: &StepRecord, repo: &str, answer: Result<Made, PortErr
     }
 }
 
-/// What a look means that GitHub didn't let us make. The same error is no reason
-/// to look again and again, unless it can be over by itself.
+/// What a look means that couldn't be made. Only what surely stays until the user
+/// does something is asked at once.
 pub(super) fn no_look(error: &PortError) -> Found {
-    let why = match error {
+    let again = match error {
         PortError::Offline
         | PortError::Busy { .. }
         | PortError::NotYet(_)
         | PortError::NoAnswer(_)
         | PortError::Changed { .. }
         | PortError::Other(_) => return Found::Unclear,
+        // Also a full line of requests, or no way to GitHub for a moment.
+        PortError::NotSent(_) | PortError::Refused(_) => true,
         PortError::NotConnected { .. }
-        | PortError::NotSent(_)
-        | PortError::Refused(_)
         | PortError::Login { .. }
         | PortError::Choose(_)
-        | PortError::NeedsFields(_) => reason(error),
+        | PortError::NeedsFields(_) => false,
     };
-    let again = false;
+    let why = reason(error);
     Found::Failed { why, again }
 }
 
@@ -207,13 +207,27 @@ mod tests {
             problem: LoginProblem::Rejected,
             text: text(),
         };
+        let not_connected = PortError::NotConnected {
+            service: "GitHub",
+            next: String::new(),
+        };
+        let asks = |error: &PortError| match no_look(error) {
+            Found::Failed { again, .. } => Some(!again),
+            _ => None,
+        };
         for error in [
             login,
-            PortError::Refused(text()),
-            PortError::NotSent(text()),
+            not_connected,
+            PortError::Choose(Vec::new()),
+            PortError::NeedsFields(Vec::new()),
         ] {
+            assert_eq!(asks(&error), Some(true), "{error:?}");
+        }
+        // GitHub can also be out of reach for a moment, so the reason is kept for
+        // later.
+        for error in [PortError::Refused(text()), PortError::NotSent(text())] {
             let why = "It says no".into();
-            let again = false;
+            let again = true;
             let expected = Found::Failed { why, again };
             assert_eq!(no_look(&error), expected, "{error:?}");
         }

@@ -3,6 +3,8 @@
 use super::world::*;
 use super::*;
 
+const OTHER_LOGIN: &str = "You are logged in to GitHub as somebody else now.";
+
 #[async_trait]
 impl GitHub for World {
     async fn fetch(&self, ask: &GitHubAsk) -> Result<GitHubFetched, PortError> {
@@ -67,13 +69,9 @@ impl World {
     }
 
     /// Every deed is for one person.
-    fn allows(&self, me: &str) -> Result<(), PortError> {
+    fn is_logged_in(&self, me: &str) -> bool {
         assert_eq!(me, ME);
-        if self.truth().plan.has_other_login {
-            let why = "You are logged in to GitHub as somebody else now.";
-            return Err(PortError::NotSent(why.into()));
-        }
-        Ok(())
+        !self.truth().plan.has_other_login
     }
 
     /// Whether the answer to a deed that was just made gets lost.
@@ -86,7 +84,9 @@ impl World {
 impl LoopHands for World {
     async fn make(&self, me: &str, deed: &LoopDeed) -> Result<Made, PortError> {
         self.connected().await?;
-        self.allows(me)?;
+        if !self.is_logged_in(me) {
+            return Err(PortError::NotSent(OTHER_LOGIN.into()));
+        }
         let made = self.truth().make(deed);
         self.point().await;
         if self.loses_answer() {
@@ -97,7 +97,15 @@ impl LoopHands for World {
 
     async fn find_out(&self, me: &str, deed: &LoopDeed, sent: &Sent) -> Result<Sought, PortError> {
         self.connected().await?;
-        self.allows(me)?;
+        if !self.is_logged_in(me) {
+            return Err(PortError::Login {
+                problem: LoginProblem::MissingScope,
+                text: OTHER_LOGIN.into(),
+            });
+        }
+        if let Some(error) = self.truth().plan.bad_look.take() {
+            return Err(error);
+        }
         Ok(self.truth().find(deed, sent))
     }
 

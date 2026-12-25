@@ -140,7 +140,9 @@ pub trait GitHubHands: Send + Sync {
     async fn make(&self, me: &str, deed: &Deed) -> Result<Made, PortError>;
 
     /// Looks for a deed that was sent and got no answer. An error only means that
-    /// nobody could look, and says nothing about the deed.
+    /// nobody could look, and says nothing about the deed. If somebody else is
+    /// logged in than `me`, it is [`PortError::Login`], since only the user can
+    /// change that.
     ///
     /// If only the time tells the deed from others, see [`Deed::is_sought_by_time`],
     /// and `since` is missing, neither one that is found nor a missing one proves

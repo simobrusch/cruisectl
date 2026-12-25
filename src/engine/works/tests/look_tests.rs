@@ -79,6 +79,23 @@ async fn without_a_connection_a_work_waits_and_goes_on_by_itself() {
     stage.until_phase(ids[0], Phase::Clean).await;
 }
 
+/// Too many requests at once, or no way to GitHub for a moment.
+#[tokio::test(start_paused = true)]
+async fn one_look_that_fails_needs_nobody() {
+    let text = || "Try again later.".to_string();
+    for error in [PortError::NotSent(text()), PortError::Refused(text())] {
+        let (stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
+        stage.until_phase(ids[0], Phase::Doing(Step::Open)).await;
+        stage.world.truth().plan.bad_look = Some(error.clone());
+
+        sleep(Duration::from_secs(8 * 60 * 60)).await;
+
+        assert_eq!(stage.world.truth().plan.bad_look, None, "nobody looked");
+        let work = stage.work(ids[0]);
+        assert_eq!((work.phase, work.hold), (Phase::Clean, None), "{error:?}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_long_time_without_a_connection_is_a_question() {
     let (stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
