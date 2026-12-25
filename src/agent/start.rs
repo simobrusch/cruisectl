@@ -1,18 +1,19 @@
 //! Starts the program of an agent for a step, with a home and a copy of the login.
 
 use std::ffi::OsString;
+use std::io;
 use std::sync::{Arc, PoisonError};
 
 use tokio::task::{JoinError, spawn_blocking};
 
+use super::about;
 use super::claude::Claude;
 use super::copy::StepCopy;
 use super::home::{self, Folders, HomeError};
-use super::keeper::{Keeper, settle};
+use super::keeper::{Keeper, Settled, settle};
 use super::leak;
 use super::program::{Call, Program};
 use super::refusal::Refusal;
-use super::verdict::more_urgent;
 use super::{AgentPlace, Rights, Runner, StepJob};
 use crate::ai;
 use crate::domain::work::WorkId;
@@ -20,6 +21,18 @@ use crate::pty::{AgentHome, Network, Piped};
 
 /// What Claude Code takes on its standard input, in bytes.
 const MOST_INPUT: usize = 10_000_000;
+
+const UNCHECKED: &str = "An agent was cut off earlier, and its login could not be checked. \
+     cruisectl tries it again.";
+
+/// What is known about the logins of agents while none of them runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Logins {
+    /// What the user should know. It stays until they log in for agents again.
+    pub about: Option<String>,
+    /// Whether it helps to call [`Runner::settle_logins`] again later.
+    pub is_open: bool,
+}
 
 impl Runner {
     pub(super) async fn start_agent(
@@ -46,18 +59,45 @@ impl Runner {
     }
 
     /// Takes over or deletes the logins of steps that nobody ended, such as after a
-    /// crash. Each step does that first, but the next one may never come. The next
-    /// step tells what became of them.
-    pub async fn settle_logins(&self, program: ai::Program) {
-        if !Folders::new(&self.data_dir, program).steps.is_dir() {
-            return;
+    /// crash. Each step does that first, but the next one may never come. Says what the
+    /// user should know about the login that counts, also from earlier. It can wait for
+    /// the service.
+    pub async fn settle_logins(&self, program: ai::Program) -> Logins {
+        let steps = Folders::new(&self.data_dir, program).steps;
+        // Without an answer, the next look says what is wrong.
+        if let Ok(false) = spawn_blocking(move || steps.is_dir()).await {
+            return Logins::default();
         }
-        if let Err(refusal) = self.settle_left(program).await {
-            tracing::warn!("the logins of earlier steps could not be settled: {refusal}");
-        }
+        let (folders, settled) = match self.settle_left(program).await {
+            Ok(settled) => settled,
+            Err(refusal) => {
+                tracing::warn!("the logins of earlier steps could not be settled: {refusal}");
+                return Logins {
+                    about: Some(refusal.to_string()),
+                    is_open: true,
+                };
+            }
+        };
+        let reading = spawn_blocking(move || {
+            let _all = folders.lock()?;
+            about::read(&folders)
+        });
+        let about = match reading.await.map_err(io::Error::other).flatten() {
+            Ok(None) if settled.is_open => Some(UNCHECKED.into()),
+            Ok(about) => about.map(|about| about.text().into()),
+            Err(error) => {
+                let kind = error.kind();
+                Some(format!(
+                    "What is known about the login of the agents can't be read: {kind}. If \
+                     agents can't log in any more, log in for them again."
+                ))
+            }
+        };
+        let is_open = settled.is_open;
+        Logins { about, is_open }
     }
 
-    async fn settle_left(&self, program: ai::Program) -> Result<Folders, Refusal> {
+    async fn settle_left(&self, program: ai::Program) -> Result<(Folders, Settled), Refusal> {
         let data_dir = self.data_dir.clone();
         let looking = spawn_blocking(move || {
             let folders = home::prepare(&data_dir, program)?;
@@ -65,12 +105,13 @@ impl Runner {
             Ok((folders, left))
         });
         let (folders, left) = looking.await.map_err(crashed)?.map_err(Refusal::Home)?;
-        if let Some(told) = settle(left, &self.registry, &self.seen).await {
-            let about = &self.about_left;
-            let mut about = about.lock().unwrap_or_else(PoisonError::into_inner);
-            *about = Some(more_urgent(*about, told));
+        let settled = settle(left, &self.registry, &self.seen).await;
+        if let Some(about) = settled.about {
+            let left = &self.about_left;
+            let mut left = left.lock().unwrap_or_else(PoisonError::into_inner);
+            *left = Some(about.or_more_urgent(*left));
         }
-        Ok(folders)
+        Ok((folders, settled))
     }
 
     async fn open_home(
@@ -78,7 +119,7 @@ impl Runner {
         work: &WorkId,
         job: &StepJob,
     ) -> Result<(AgentHome, StepCopy), Refusal> {
-        let folders = self.settle_left(job.choice.program).await?;
+        let (folders, _) = self.settle_left(job.choice.program).await?;
         let (work, conversation) = (*work, job.conversation.id);
         let seen = self.seen.clone();
         let opening = spawn_blocking(move || {
@@ -144,5 +185,5 @@ impl Runner {
 }
 
 fn crashed(error: JoinError) -> Refusal {
-    Refusal::Start(std::io::Error::other(error).into())
+    Refusal::Start(io::Error::other(error).into())
 }

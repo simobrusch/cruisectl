@@ -5,6 +5,7 @@ mod github;
 mod network;
 mod repo;
 mod templates;
+mod work_loop;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -143,6 +144,7 @@ impl Checker<'_> {
                 "github",
                 "repos",
                 "ai",
+                "loop",
                 "mouse",
                 "leave_terminal",
                 "keys",
@@ -159,6 +161,7 @@ impl Checker<'_> {
             missing_repos: std::mem::take(&mut self.missing_repos),
             // After the repos, which add to it.
             ai: self.ai(document),
+            of_loop: self.of_loop(document),
             mouse: self.flag(document, "mouse", true),
             leave_terminal: self.as_written(document, "leave_terminal"),
             keys: keys.map_or_else(BTreeMap::new, |value| self.keys(value)),

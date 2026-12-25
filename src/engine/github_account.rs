@@ -1,7 +1,6 @@
 //! The GitHub login of the user. It's connected when it's first needed, and again
 //! after a new login or other settings.
 
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError};
 
@@ -9,10 +8,12 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 use tokio::sync::Mutex;
 
+use super::blocking::NoAnswer;
 use super::log::Hidden;
+use super::settings_file::{Look, SettingsFile, too_slow};
 use crate::cli::Service;
 use crate::config::setup::github_remote;
-use crate::config::{Config, GitHubConfig, RepoConfig, TokenFrom, explain};
+use crate::config::{Config, GitHubConfig, RepoConfig, TokenFrom};
 use crate::domain::{Content, Deed, Made, Subject};
 use crate::github::{Connected, Connecting, Failed, GitHubCloud, Source, Wanted, Watched};
 use crate::ports::{Found, GitHub, GitHubAsk, GitHubFetched, GitHubHands, PortError, Sent};
@@ -27,7 +28,7 @@ type Settings = Result<Settled, PortError>;
 
 /// What an account needs from outside.
 pub struct GitHubAccess {
-    pub settings: PathBuf,
+    pub settings: SettingsFile,
     /// The profile as an option for the commands in messages, or empty.
     pub flags: String,
     pub store: Arc<dyn SecretStore>,
@@ -52,28 +53,39 @@ fn is_same_login(one: &GitHubConfig, other: &GitHubConfig) -> bool {
 /// The repos on this GitHub: what the settings say, or else the remote of the
 /// folder. Two folders can have the same one.
 pub fn repos_on_github(config: &Config) -> Vec<String> {
+    names(&with_names(config.clone()))
+}
+
+/// The same settings, but each repo has its name on GitHub if it has one. This goes to the
+/// folders.
+pub fn with_names(config: Config) -> Config {
+    let named = |repo: RepoConfig| RepoConfig {
+        github: (repo.github).or_else(|| github_remote(&repo.path, &config.github.host)),
+        ..repo
+    };
+    Config {
+        repos: config.repos.into_iter().map(named).collect(),
+        ..config
+    }
+}
+
+/// The repos that have a name, each one once.
+fn names(config: &Config) -> Vec<String> {
     let mut repos: Vec<String> = Vec::new();
-    for (name, _) in folders_on_github(config) {
-        if !repos.iter().any(|known| known.eq_ignore_ascii_case(&name)) {
-            repos.push(name);
+    for name in config.repos.iter().filter_map(|repo| repo.github.as_ref()) {
+        if !repos.iter().any(|known| known.eq_ignore_ascii_case(name)) {
+            repos.push(name.clone());
         }
     }
     repos
-}
-
-fn folders_on_github(config: &Config) -> impl Iterator<Item = (String, &RepoConfig)> {
-    config.repos.iter().filter_map(|repo| {
-        let named = repo.github.clone();
-        let named = named.or_else(|| github_remote(&repo.path, &config.github.host));
-        Some((named?, repo))
-    })
 }
 
 /// The environments of this repo for which a yes is enough. If two folders have the
 /// same repo, that's only what both of them say. One that is missing counts too, as
 /// far as the settings name its repo.
 fn quick_environments(config: &Config, repo: &str) -> Vec<String> {
-    let folders = folders_on_github(config).map(|(name, of)| (name, &of.quick_environments));
+    let folders = config.repos.iter();
+    let folders = folders.filter_map(|of| Some((of.github.clone()?, &of.quick_environments)));
     let missing = config.missing_repos.iter();
     let missing = missing.map(|of| (of.github.clone(), &of.quick_environments));
     let lists = folders.chain(missing);
@@ -87,24 +99,27 @@ fn quick_environments(config: &Config, repo: &str) -> Vec<String> {
 }
 
 impl GitHubAccess {
-    fn config(&self) -> Result<Config, PortError> {
-        let file = &self.settings;
-        if !file.exists() {
-            return Ok(Config::default());
-        }
-        let config = Config::load(file);
-        config.map_err(|problems| PortError::Refused(explain(file, &problems, &self.flags)))
+    /// Each repo has its name on GitHub if it has one. Fails if the disk is too slow.
+    fn config(&self, look: Look) -> Result<Result<Config, PortError>, NoAnswer> {
+        self.settings.read(look, with_names)
     }
 
-    fn settings(&self) -> Settings {
-        let config = self.config()?;
-        let repos = repos_on_github(&config);
-        if repos.is_empty() {
-            let next = "Add a repo that is on GitHub to your settings.";
-            return Err(not_connected(next.into()));
-        }
-        let github = config.github;
-        Ok(Settled { github, repos })
+    /// Fails if the disk is too slow.
+    fn settings_in_time(&self, look: Look) -> Result<Settings, NoAnswer> {
+        Ok(self.config(look)?.and_then(|config| {
+            let repos = names(&config);
+            if repos.is_empty() {
+                let next = "Add a repo that is on GitHub to your settings.";
+                return Err(not_connected(next.into()));
+            }
+            let github = config.github;
+            Ok(Settled { github, repos })
+        }))
+    }
+
+    fn settings(&self, look: Look) -> Settings {
+        let settings = self.settings_in_time(look);
+        settings.unwrap_or_else(|error| Err(too_slow(error)))
     }
 }
 
@@ -179,7 +194,7 @@ pub struct GitHubAccount {
 impl GitHubAccount {
     pub fn new(access: GitHubAccess) -> Self {
         let access = Arc::new(access);
-        let login = StdMutex::new(Login::new(&access, access.settings()));
+        let login = StdMutex::new(Login::new(&access, access.settings(Look::First)));
         Self { access, login }
     }
 
@@ -188,14 +203,14 @@ impl GitHubAccount {
     }
 
     /// Whoever edits the settings by hand doesn't have to start anything again,
-    /// as long as nobody is connected yet.
+    /// as long as nobody is connected yet. If the disk is slow, what was read last stays.
     fn login_now(&self) -> Arc<Login> {
         let mut login = self.login();
-        if !login.is_in_use() {
-            let settings = self.access.settings();
-            if settings != login.settings() {
-                *login = Login::new(&self.access, settings);
-            }
+        if !login.is_in_use()
+            && let Ok(settings) = self.access.settings_in_time(Look::Again)
+            && settings != login.settings()
+        {
+            *login = Login::new(&self.access, settings);
         }
         login.clone()
     }
@@ -408,15 +423,16 @@ impl GitHub for GitHubAccount {
     }
 
     fn login_changed(&self) {
-        let settings = self.access.settings();
+        let settings = self.access.settings(Look::Changed);
         *self.login() = Login::new(&self.access, settings);
     }
 
     /// A login that works stays, and a keyring that hasn't answered yet isn't asked
     /// a second time. The user may also have edited the settings.
     fn try_login_again(&self) {
-        let settings = self.access.settings();
+        let settings = self.access.settings_in_time(Look::Again);
         let mut login = self.login();
+        let settings = settings.unwrap_or_else(|_| login.settings());
         if login.has_failed() || !login.goes_on_with(&settings) {
             *login = Login::new(&self.access, settings);
         } else if let Some(link) = login.link() {
@@ -433,7 +449,7 @@ impl GitHub for GitHubAccount {
     /// another repo.
     fn quick_environments(&self, repo: &str) -> Vec<String> {
         let login = self.login().clone();
-        let (Ok(new), Ok(old)) = (self.access.config(), login.settings()) else {
+        let (Ok(Ok(new)), Ok(old)) = (self.access.config(Look::Strict), login.settings()) else {
             return Vec::new();
         };
         if !is_same_login(&new.github, &old.github) {

@@ -8,15 +8,18 @@ use jiff::Timestamp;
 use tokio::runtime::{Builder, Runtime};
 use tokio::time::{sleep, timeout};
 
-use super::{Context, is_missing, say};
+use super::{Context, say};
 use crate::clean::clean;
 use crate::cli::Service;
 use crate::demo;
+use crate::domain::Snapshot;
 use crate::engine::account::{Access, Account};
 use crate::engine::github_account::{GitHubAccess, GitHubAccount};
 use crate::engine::lifecycle::{EngineError, run_engine};
 use crate::engine::lock::Lock;
 use crate::engine::log::Hidden;
+use crate::engine::settings_file::SettingsFile;
+use crate::files::is_missing;
 use crate::github::connect;
 use crate::jira::Web;
 use crate::paths::Paths;
@@ -42,12 +45,13 @@ pub(super) fn engine(context: &mut Context, demo: bool) -> Result<(), String> {
     // Leaves the terminal, so that closing it does not reach the engine. This
     // fails if a shell started it as a job of its own, and is not needed then.
     let _ = rustix::process::setsid();
+    let settings = || SettingsFile::new(context.paths.config_file.clone(), &context.flags);
     let ports = |hidden: &Hidden| {
         if demo {
             demo::ports(Timestamp::now())
         } else {
             let github = GitHubAccess {
-                settings: context.paths.config_file.clone(),
+                settings: settings(),
                 flags: context.flags.clone(),
                 store: context.store.clone(),
                 env: Box::new(|name| std::env::var(name).ok()),
@@ -57,7 +61,7 @@ pub(super) fn engine(context: &mut Context, demo: bool) -> Result<(), String> {
             // Whoever acts there has to be the one who reads.
             let github = Arc::new(GitHubAccount::new(github));
             let access = Access {
-                settings: context.paths.config_file.clone(),
+                settings: settings(),
                 flags: context.flags.clone(),
                 store: context.store.clone(),
                 env: Box::new(|name| std::env::var(name).ok()),
@@ -217,15 +221,19 @@ pub(super) fn stop(context: &mut Context, force: bool, demo: bool) -> Result<(),
     let Some(ToUi::Welcome { busy, protocol, .. }) = runtime.block_on(client.next()) else {
         return Err(ClientError::NoAnswer.to_string());
     };
-    if busy > 0 && !force {
+    if !force {
         // An engine of another version doesn't say more than how many.
-        let names = if protocol == PROTOCOL {
-            runtime.block_on(running(&mut client, context.tell_limit))
+        let shown = if protocol == PROTOCOL {
+            runtime.block_on(shown(&mut client, context.tell_limit))
         } else {
-            Vec::new()
+            None
         };
-        if !may_interrupt(context, (busy, demo), &names)? {
+        let names = shown.as_deref().map(Snapshot::sessions_to_lose);
+        if busy > 0 && !may_interrupt(context, (busy, demo), &names.unwrap_or_default())? {
             return say(context, "Nothing was stopped.");
+        }
+        if let Some(works) = shown.as_deref().and_then(Snapshot::works_at_stop) {
+            say(context, &clean(&works))?;
         }
     }
     let stopping = client.shut_down(context.paths);
@@ -248,11 +256,11 @@ async fn with_notice<T>(
     Ok(work.await)
 }
 
-/// The names of the running sessions, or none if the engine doesn't tell them.
-async fn running(client: &mut Client, limit: Duration) -> Vec<String> {
+/// What the engine shows, if it tells it.
+async fn shown(client: &mut Client, limit: Duration) -> Option<Box<Snapshot>> {
     match timeout(limit, client.next()).await {
-        Ok(Some(ToUi::Snapshot(snapshot))) => snapshot.sessions_to_lose(),
-        _ => Vec::new(),
+        Ok(Some(ToUi::Snapshot(snapshot))) => Some(snapshot),
+        _ => None,
     }
 }
 

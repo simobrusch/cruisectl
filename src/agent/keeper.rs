@@ -10,11 +10,12 @@ use tokio::task::spawn_blocking;
 use tokio::time::{Instant, sleep};
 use tokio_util::sync::CancellationToken;
 
+use super::about::About;
 use super::copy::{StepCopy, Taken};
 use super::leak::{self, Seen};
 use super::login::Tokens;
 use super::owner::{Owner, Registry};
-use super::verdict::{Verdict, more_urgent};
+use super::verdict::Verdict;
 
 /// How long to wait before the service is asked about the same login again.
 const NEXT_TRY: Duration = Duration::from_secs(30);
@@ -43,6 +44,10 @@ pub(super) struct Finished {
     pub was_renewed: bool,
     /// Whether another one counts by now. So one that didn't work was only an old one.
     pub is_outdated: bool,
+    /// What the user should know about the login that counts now.
+    pub about: Option<About>,
+    /// Whether the copy is still there, so that a later look can do more.
+    pub is_left: bool,
 }
 
 impl Keeper {
@@ -78,25 +83,40 @@ impl Keeper {
     }
 
     /// Looks a last time. Nothing of the step may run any more.
-    pub async fn finish(mut self) -> Finished {
+    pub async fn finish(self) -> Finished {
+        self.finish_with(Verdict::about).await
+    }
+
+    async fn finish_with(mut self, about: fn(Verdict, bool) -> Option<About>) -> Finished {
         let verdict = match self.look(true).await {
             // The agent can have put the old one back.
             Verdict::Ours if self.is_renewed => Verdict::Renewed,
             verdict => verdict,
         };
         let copy = self.copy;
-        let is_outdated = spawn_blocking(move || {
+        let about = about(verdict, self.is_renewed);
+        let finishing = spawn_blocking(move || {
             let is_outdated = copy.is_outdated();
-            // Otherwise the next start asks again.
-            if verdict != Verdict::NoAnswer {
+            // Without the copy nobody would find out any more what is to be told.
+            let noted = about.map_or(Ok(()), |about| copy.note(about));
+            if let Err(error) = &noted {
+                tracing::warn!("could not note what became of a login: {}", error.kind());
+            }
+            // The next look can ask again.
+            let is_left = verdict == Verdict::NoAnswer || noted.is_err();
+            if !is_left {
                 copy.delete();
             }
-            is_outdated
+            (is_outdated, is_left)
         });
+        let (is_outdated, is_left) = finishing.await.unwrap_or((false, true));
         Finished {
             verdict,
             was_renewed: self.is_renewed,
-            is_outdated: is_outdated.await.unwrap_or(false),
+            is_outdated,
+            // There is nothing to do about a login that doesn't count.
+            about: about.filter(|_| !is_outdated),
+            is_left,
         }
     }
 
@@ -182,6 +202,15 @@ impl Keeper {
     }
 }
 
+/// What came of the logins of steps that nobody ended.
+#[derive(Debug, Default)]
+pub(super) struct Settled {
+    /// What the user should know.
+    pub about: Option<About>,
+    /// Whether some still wait for the next time.
+    pub is_open: bool,
+}
+
 /// Takes back what steps have renewed that nobody ended, such as after a crash, and
 /// says what the user should know about it. If the service can't be asked, they wait
 /// for the next time.
@@ -189,23 +218,19 @@ pub(super) async fn settle(
     left: Vec<StepCopy>,
     registry: &Arc<dyn Registry>,
     seen: &Arc<Mutex<Seen>>,
-) -> Option<&'static str> {
-    let mut told = None;
+) -> Settled {
+    let mut settled = Settled::default();
     for copy in left {
         let (registry, seen) = (Arc::clone(registry), Arc::clone(seen));
         let keeper = Keeper::new(copy, registry, seen, Duration::ZERO);
-        let Finished {
-            verdict,
-            was_renewed,
-            is_outdated,
-        } = keeper.finish().await;
-        // If another login counts by now, there is nothing to do about this one.
-        if let Some(text) = verdict.text_of_left(was_renewed).filter(|_| !is_outdated) {
-            told = Some(more_urgent(told, text));
+        let finished = keeper.finish_with(Verdict::about_left).await;
+        settled.is_open |= finished.is_left;
+        if let Some(about) = finished.about {
+            settled.about = Some(about.or_more_urgent(settled.about));
         }
-        if verdict == Verdict::NoAnswer {
+        if finished.verdict == Verdict::NoAnswer {
             break;
         }
     }
-    told
+    settled
 }

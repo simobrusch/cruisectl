@@ -54,6 +54,18 @@ impl Profile {
     pub fn name(&self) -> &str {
         &self.0
     }
+
+    /// What a command needs to be about this profile, with a space in front.
+    pub fn flags(&self) -> String {
+        if *self == Self::default() {
+            return String::new();
+        }
+        // Its name is reserved, so no command takes it.
+        if *self == Self::demo() {
+            return " --demo".into();
+        }
+        format!(" --profile {}", self.0)
+    }
 }
 
 impl Default for Profile {

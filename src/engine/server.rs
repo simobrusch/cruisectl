@@ -87,9 +87,14 @@ impl Server {
         self.connections.close();
         let actions = timeout(CALL_LIMIT, self.actions.wait());
         let sessions = self.engine.end_sessions(SESSIONS_LIMIT);
-        let (actions, ()) = tokio::join!(actions, sessions);
+        let works = timeout(CALL_LIMIT, self.engine.close_works());
+        let (actions, (), works) = tokio::join!(actions, sessions, works);
         if actions.is_err() {
             tracing::warn!("{} changes did not finish in time", self.actions.len());
+        }
+        if works.is_err() {
+            // The next start finds out how far they came.
+            tracing::warn!("some steps of agents did not end in time");
         }
         // Also ends what runs without a caller, such as questions to Jira.
         self.engine.give_up_running();

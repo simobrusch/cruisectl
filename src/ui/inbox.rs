@@ -54,7 +54,10 @@ impl Sender {
         }
         match input {
             Input::Message(message) => add(&mut waiting.engine, message),
-            Input::Disconnected | Input::NewEngine | Input::NotRestarted(_) => {
+            Input::Disconnected
+            | Input::NewEngine
+            | Input::StartedEngine
+            | Input::NotRestarted(_) => {
                 waiting.engine.push_back(input);
             }
             input => waiting.first.push_back(input),

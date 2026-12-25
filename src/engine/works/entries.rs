@@ -1,11 +1,12 @@
 //! What to write down about a work after something has happened.
 
 use jiff::Timestamp;
+use serde_json::json;
 use uuid::Uuid;
 
-use super::drive::Outcome;
-use crate::domain::work::{Event, Found, Spent, Work};
-use crate::store::{Beside, StepLine, StepPart, StepResult};
+use super::drive::{Mail, Outcome};
+use crate::domain::work::{Event, Found, Hold, Spent, WeakId, Wish, Work};
+use crate::store::{Beside, Note, NoteKind, StepLine, StepPart, StepResult};
 
 /// With what the step has told besides its end.
 pub(super) fn learned(beside: &Beside, outcome: Option<&Outcome>) -> Beside {
@@ -43,6 +44,23 @@ pub(super) fn lines(
         part: StepPart::Began(Box::new(record)),
     });
     ended.into_iter().chain(began).collect()
+}
+
+/// The checks that the user accepts with this, each with the reason. Those that the
+/// work didn't ask about aren't accepted.
+pub(super) fn accepted(before: &Work, mail: &Mail, at: Timestamp) -> Vec<(NoteKind, Note)> {
+    let (Some(Hold::Weakened(weak)), Event::User(Wish::Accept(ids)), Some(reason)) =
+        (&before.hold, &mail.event, &mail.reason)
+    else {
+        return Vec::new();
+    };
+    let ids = weak.iter().filter(|id| ids.contains(id));
+    let notes = ids.map(|WeakId(id)| Note {
+        id: id.clone(),
+        version: 1,
+        json: json!({ "reason": reason, "at": at }),
+    });
+    notes.map(|note| (NoteKind::Accepted, note)).collect()
 }
 
 fn result_of(id: Uuid, event: Option<&Event>) -> (StepResult, Option<Spent>) {

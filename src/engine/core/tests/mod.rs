@@ -46,6 +46,7 @@ mod trouble;
 mod undo;
 mod undo_offer;
 mod waiting;
+mod works;
 
 use std::path::PathBuf;
 use std::sync::Arc;

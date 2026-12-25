@@ -10,6 +10,8 @@ pub mod edit;
 mod github;
 #[cfg(test)]
 mod github_tests;
+#[cfg(test)]
+mod loop_tests;
 pub mod setup;
 #[cfg(test)]
 mod tests;
@@ -24,7 +26,9 @@ use icu_normalizer::ComposingNormalizerBorrowed;
 pub use ai::{AiConfig, AiProject, AiStories};
 pub use github::{GitHubConfig, TokenFrom};
 
+use crate::domain::Effort;
 pub(crate) use crate::domain::{cloud_site, github_host};
+use crate::files;
 use crate::paths::with_profile;
 use crate::pty::Network;
 
@@ -38,6 +42,7 @@ pub struct Config {
     /// Those that are left out of `repos` because their folder is missing.
     pub missing_repos: Vec<MissingRepo>,
     pub ai: AiConfig,
+    pub of_loop: LoopConfig,
     /// Whether cruisectl reacts to clicks.
     pub mouse: bool,
     /// The key that leads out of a terminal, as the user wrote it.
@@ -75,6 +80,15 @@ pub struct RepoConfig {
     pub branch: String,
     pub test: Option<String>,
     pub ask_before_push: bool,
+    /// How thoroughly Copilot reviews what agents built by themselves, if it does.
+    /// Each review costs money.
+    pub copilot_review: Option<Effort>,
+    /// The pattern for the titles of their pull requests. Without it, the usual one
+    /// of the repo counts.
+    pub pr_title: Option<String>,
+    /// The column of the stories that wait for the team. Without it, one is found by
+    /// its name.
+    pub review_column: Option<String>,
     /// The files with the text that new stories start with, by work type in
     /// lowercase. A relative path belongs to this repo.
     pub templates: BTreeMap<String, PathBuf>,
@@ -83,10 +97,41 @@ pub struct RepoConfig {
     pub network: Network,
 }
 
-/// What a repo without its folder still says about GitHub.
+/// The limits for agents that work by themselves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoopConfig {
+    /// How many run at once in this profile. Another one has an engine of its own.
+    pub agents: u32,
+    /// No new story begins while so many pull requests of agents wait for the team.
+    pub waiting_prs: u32,
+    /// For one step of an agent.
+    pub minutes: u32,
+    pub turns: u32,
+    /// For all steps of a story together.
+    pub hours: u32,
+    pub dollars: u32,
+}
+
+impl Default for LoopConfig {
+    fn default() -> Self {
+        Self {
+            agents: 2,
+            waiting_prs: 2,
+            minutes: 60,
+            turns: 200,
+            hours: 4,
+            dollars: 20,
+        }
+    }
+}
+
+/// What a repo without its folder still says, since another folder can have the same one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MissingRepo {
+    /// The folder, as the user wrote it.
+    pub folder: String,
     pub github: String,
+    pub agents: Vec<AgentEntry>,
     pub quick_environments: Vec<String>,
 }
 
@@ -118,6 +163,7 @@ impl Default for Config {
             repos: Vec::new(),
             missing_repos: Vec::new(),
             ai: AiConfig::default(),
+            of_loop: LoopConfig::default(),
             mouse: true,
             leave_terminal: None,
             keys: BTreeMap::new(),
@@ -138,6 +184,15 @@ impl Config {
             }]
         })?;
         Self::parse(&text, std::env::home_dir().as_deref())
+    }
+
+    /// The same, or `None` if there is no such file. Whatever else is in the way, such as a
+    /// link that leads nowhere, is a mistake: the user has settings then.
+    pub fn load_if_there(file: &Path) -> Result<Option<Config>, Vec<ConfigProblem>> {
+        if files::is_missing(file) {
+            return Ok(None);
+        }
+        Self::load(file).map(Some)
     }
 
     /// Like [`Config::load`], with the folder that `~` stands for.
