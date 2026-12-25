@@ -1,7 +1,7 @@
 use super::*;
 use crate::domain::fixtures::{alex, at, lena, pr, pr_id, remark, run};
 use crate::domain::{
-    Cleanliness, Flaw, MergePlan, MergeState, PrState, RemarkHead, RepoRight, RunState,
+    Cleanliness, Flaw, MergePlan, MergeState, Person, PrState, RemarkHead, RepoRight, RunState,
 };
 use crate::ports::GitHubItem;
 
@@ -20,6 +20,7 @@ fn repo(id: &str) -> Repo {
         default_branch: Some("main".into()),
         right: RepoRight::Write,
         synced_at: None,
+        knows_prs: false,
         quick_environments: Vec::new(),
     }
 }
@@ -222,6 +223,61 @@ fn a_pull_request_that_cannot_be_found_goes() {
     assert_eq!(hub.next_ask(at(0)).changed, []);
 }
 
+/// The lists take turns, so one answer seldom has both.
+#[test]
+fn a_repo_is_as_old_as_its_oldest_part() {
+    let id = "shop/pay";
+    let mut hub = Hub::default();
+    let mut take = |second, missing: &[fn(String) -> GitHubPart]| {
+        let read = Repo {
+            synced_at: Some(at(second)),
+            ..repo(id)
+        };
+        let data = GitHubData {
+            repos: vec![read],
+            ..data(&[id], 1)
+        };
+        let missing = missing.iter().map(|part| part(id.into())).collect();
+        sync(&mut hub, fetched(data, missing), second);
+        hub.data.repos[0].synced_at
+    };
+
+    assert_eq!(take(1, &[GitHubPart::Runs]), None, "nobody read its runs");
+    assert_eq!(take(2, &[GitHubPart::Prs]), Some(at(1)));
+    assert_eq!(take(3, &[GitHubPart::Prs]), Some(at(1)));
+    assert_eq!(take(4, &[GitHubPart::Runs]), Some(at(3)));
+    assert_eq!(take(5, &[GitHubPart::Runs, GitHubPart::Prs]), Some(at(3)));
+    assert_eq!(take(6, &[]), Some(at(6)));
+}
+
+#[test]
+fn another_login_does_not_make_the_old_data_new() {
+    let id = "shop/pay";
+    let mut hub = Hub::default();
+    let of = |me: Person, second| GitHubData {
+        me: Some(me),
+        repos: vec![Repo {
+            synced_at: Some(at(second)),
+            ..repo(id)
+        }],
+        ..data(&[id], 1)
+    };
+    sync(&mut hub, fetched(of(alex(), 1), Vec::new()), 1);
+
+    let missing = vec![GitHubPart::Runs(id.into())];
+    sync(&mut hub, fetched(of(lena(), 2), missing), 2);
+
+    assert_eq!(hub.data.repos[0].synced_at, None);
+
+    // The same after a logout, although the same person comes back.
+    sync(&mut hub, fetched(of(lena(), 3), Vec::new()), 3);
+    hub.empty();
+    let missing = vec![GitHubPart::Runs(id.into())];
+    sync(&mut hub, fetched(of(lena(), 4), missing), 4);
+
+    assert_eq!(hub.data.repos[0].synced_at, None);
+}
+
 fn without_prs(repo: &str) -> GitHubData {
     GitHubData {
         prs: Vec::new(),
@@ -307,6 +363,29 @@ fn a_repo_that_could_not_be_read_keeps_what_was_known() {
     };
     sync(&mut hub, fetched(with(read.clone()), Vec::new()), 9);
     assert_eq!(hub.data.repos, [read]);
+}
+
+/// Such as with a login that may not read the runs.
+#[test]
+fn whoever_never_reads_the_runs_still_knows_the_pull_requests() {
+    let id = "shop/pay";
+    let of = |knows_prs| GitHubData {
+        repos: vec![Repo {
+            knows_prs,
+            ..repo(id)
+        }],
+        ..data(&[id], 1)
+    };
+    let mut hub = Hub::default();
+    let runs = || GitHubPart::Runs(id.into());
+    sync(&mut hub, fetched(of(true), vec![runs()]), 1);
+    assert!(hub.data.repos[0].knows_prs);
+
+    let missing = vec![GitHubPart::Prs(id.into()), runs()];
+    sync(&mut hub, fetched(of(false), missing), 2);
+
+    assert!(hub.data.repos[0].knows_prs, "it still does");
+    assert_eq!(hub.data.repos[0].synced_at, None);
 }
 
 #[test]

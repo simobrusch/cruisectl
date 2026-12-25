@@ -278,3 +278,50 @@ pub fn rows(rows: &[(RowKind, Option<u32>, &str)]) -> ChangeBody {
         lines: rows.iter().map(row).collect(),
     }])
 }
+
+/// The value next to a label.
+pub fn value(ui: &Ui, label: &str) -> String {
+    let lines = body(ui);
+    let mut texts = lines.iter().map(|line| line.trim_matches(['▌', ' ']));
+    let found = texts.find_map(|line| line.strip_prefix(label));
+    let found = found.unwrap_or_else(|| panic!("no {label} in\n{}", ui.text()));
+    found.trim().to_string()
+}
+
+/// A check of #83 that ended like this in a run of GitHub Actions, or elsewhere.
+pub fn check(name: &str, state: CheckState, run: Option<u64>) -> Check {
+    Check {
+        name: name.into(),
+        workflow: None,
+        workflow_id: None,
+        event: None,
+        pr: None,
+        app: None,
+        run,
+        attempt: None,
+        state,
+        need: Need::Optional,
+        job: None,
+        url: None,
+        at: Some(ago(60)),
+    }
+}
+
+/// A run of the only workflow of #83, without its jobs.
+pub fn run_of(id: u64, state: RunState, head: &str, minutes: i64) -> Run {
+    let mut data = snapshot();
+    let pr = pr_in(&mut data, 83).clone();
+    Run {
+        id,
+        repo: pr.id.repo,
+        workflow: "CI".into(),
+        series: "7".into(),
+        branch: pr.branch,
+        head: Sha(head.into()),
+        pr: None,
+        state,
+        jobs: None,
+        at: ago(minutes),
+        ..data.runs[0].clone()
+    }
+}

@@ -4,14 +4,14 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
-use super::rows::{List, groups, list_of, lists, section_of, shares_list};
+use super::rows::{List, groups, label, list_of, lists, section_of, shares_list};
 use super::{Backlog, HAS_NO_BACKLOG, HAS_NO_COLUMN, IS_FINISHED, IS_UNCLEAR, denied_plan};
 use crate::domain::{Action, BoardKind, ItemRef, ON_BOARD, Right, Snapshot, StoryKey, is_done};
 use crate::ui::hits::{Hits, Spot, Target};
-use crate::ui::screens::View;
 use crate::ui::screens::dragging::{Drags, Held, Landing, mark_end};
 use crate::ui::screens::table;
 use crate::ui::screens::words::denied;
+use crate::ui::screens::{View, Way};
 use crate::ui::text::clean;
 
 const NOWHERE: &str = "Drop it on another story or on the name of a list. Esc cancels.";
@@ -138,7 +138,7 @@ impl Backlog {
 
     fn to_list(&self, held: &StoryKey, list: List, s: &Snapshot) -> Landing {
         let who = Who::of(&self.taken_along(held));
-        match self.change_of_list(held, list, s) {
+        match change_of_list(held, self.taken_along(held), list, s) {
             Ok(action) => {
                 let (goes, name) = (who.verb("goes", "go"), name_of(list, s));
                 Landing::Sends(action, format!("{} {goes} to {name}.", who.name))
@@ -147,44 +147,22 @@ impl Backlog {
         }
     }
 
-    /// The change, or why there is none.
-    fn change_of_list(&self, held: &StoryKey, list: List, s: &Snapshot) -> Result<Action, Landing> {
-        let refused = |why: &str| Err(Landing::Refused(why.into()));
-        let keys = self.taken_along(held);
-        if let Some(why) = denied_plan(s, &keys) {
-            return refused(&why);
-        }
-        let sprint = match list {
-            List::Unknown => return refused(HAS_NO_NAME),
-            List::All if s.board == BoardKind::Unclear => return refused(IS_UNCLEAR),
-            List::All => return refused(HAS_NO_BACKLOG),
-            List::Sprint(id) => Some(id),
-            List::Board => Some(ON_BOARD),
-            List::Backlog => None,
+    /// The same changes for the keyboard: where the chosen stories can go.
+    pub(super) fn ways_out(&self, s: &Snapshot) -> Vec<Way> {
+        let keys = self.targets();
+        let Some(first) = keys.first().filter(|_| s.board.has_sprints()) else {
+            return Vec::new();
         };
-        let moving = || s.stories.iter().filter(|story| keys.contains(&story.key));
-        if moving().all(|story| list_of(s, story) == list) {
-            let who = Who::of(&keys);
-            let (is, name) = (who.verb("is", "are"), name_of(list, s));
-            let text = format!("{} {is} in {name} already.", who.name);
-            return Err(Landing::Nothing(text));
-        }
-        if s.board == BoardKind::BacklogColumn {
-            let column = match list {
-                List::Backlog => s.backlog_column(),
-                _ => s.first_column(),
-            };
-            let status = column.and_then(|at| s.columns.get(at)?.statuses.first());
-            return match status {
-                Some(status) => Ok(Action::move_story(held.clone(), status.clone())),
-                None => refused(HAS_NO_COLUMN),
-            };
-        }
-        let is_finished = || moving().all(|story| is_done(s, story));
-        if s.board == BoardKind::ColumnsAndBacklog && list == List::Backlog && is_finished() {
-            return refused(IS_FINISHED);
-        }
-        Ok(Action::SetSprint { keys, sprint })
+        let way = |(list, group)| {
+            Some(Way {
+                label: label(group),
+                name: name_of(list, s),
+                action: change_of_list(first, keys.clone(), list, s).ok()?,
+            })
+        };
+        let groups = groups(s);
+        let lists = lists(s).into_iter().zip(&groups);
+        lists.filter_map(way).collect()
     }
 
     /// From above it goes behind the other story, and from below before it, so
@@ -201,7 +179,7 @@ impl Backlog {
         if !shares_list(s, story, other) {
             // This would be two changes: another list and a place in it.
             let list = list_of(s, other);
-            let change = self.change_of_list(held, list, s);
+            let change = change_of_list(held, self.taken_along(held), list, s);
             let who = Who::of(&self.taken_along(held)).name;
             let name = name_of(list, s);
             let text = format!("Drop it on the list's name to move {who} to {name}.");
@@ -234,6 +212,50 @@ impl Backlog {
         let key = held.clone();
         Landing::Sends(Action::Rank { key, before }, text)
     }
+}
+
+/// The change, or why there is none.
+fn change_of_list(
+    held: &StoryKey,
+    keys: Vec<StoryKey>,
+    list: List,
+    s: &Snapshot,
+) -> Result<Action, Landing> {
+    let refused = |why: &str| Err(Landing::Refused(why.into()));
+    if let Some(why) = denied_plan(s, &keys) {
+        return refused(&why);
+    }
+    let sprint = match list {
+        List::Unknown => return refused(HAS_NO_NAME),
+        List::All if s.board == BoardKind::Unclear => return refused(IS_UNCLEAR),
+        List::All => return refused(HAS_NO_BACKLOG),
+        List::Sprint(id) => Some(id),
+        List::Board => Some(ON_BOARD),
+        List::Backlog => None,
+    };
+    let moving = || s.stories.iter().filter(|story| keys.contains(&story.key));
+    if moving().all(|story| list_of(s, story) == list) {
+        let who = Who::of(&keys);
+        let (is, name) = (who.verb("is", "are"), name_of(list, s));
+        let text = format!("{} {is} in {name} already.", who.name);
+        return Err(Landing::Nothing(text));
+    }
+    if s.board == BoardKind::BacklogColumn {
+        let column = match list {
+            List::Backlog => s.backlog_column(),
+            _ => s.first_column(),
+        };
+        let status = column.and_then(|at| s.columns.get(at)?.statuses.first());
+        return match status {
+            Some(status) => Ok(Action::move_story(held.clone(), status.clone())),
+            None => refused(HAS_NO_COLUMN),
+        };
+    }
+    let is_finished = || moving().all(|story| is_done(s, story));
+    if s.board == BoardKind::ColumnsAndBacklog && list == List::Backlog && is_finished() {
+        return refused(IS_FINISHED);
+    }
+    Ok(Action::SetSprint { keys, sprint })
 }
 
 /// The stories that a drop moves, for a sentence.

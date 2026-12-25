@@ -43,7 +43,7 @@ pub(crate) mod fake;
 #[cfg(test)]
 mod random_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use budget::{Api, Pace};
 pub use client::{Answer, Client, Fresh};
@@ -52,10 +52,13 @@ pub use error::Failed;
 pub use first_error::{Annotation, Level, first_error};
 pub use found::{Denied, Found, Missing};
 pub use log_text::log_lines;
-pub use login::{Abilities, Connected, Source, Token, TokenKind, connect, connect_first};
+pub use login::{Abilities, Connected, Connecting, Source, Token, TokenKind, Wanted, connect};
 pub use logs::LogPart;
 pub use mentions::{Mention, Place, mentions};
 pub use patch::{BadPatch, patch};
 pub use reader::{Hands, Reader};
+pub use repos::Watched;
 pub use runs::{ReadRuns, RunRound, Runs, RunsDue};
 pub use workflow_file::{BadWorkflow, inputs};
+#[cfg(test)]
+pub(crate) use {gh::Gh, login::connect_as};

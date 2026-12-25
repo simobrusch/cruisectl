@@ -13,6 +13,10 @@ pub struct Repo {
     /// When GitHub last answered about all of it. A repo that can't be read keeps
     /// its old data, and this says how old they are.
     pub synced_at: Option<Timestamp>,
+    /// Whether its pull requests were ever read, so that one we don't know is gone.
+    /// The login may have no right to the rest.
+    #[serde(default)]
+    pub knows_prs: bool,
     /// Environments that need only a yes instead of their typed name, as the user
     /// has set it.
     #[serde(default)]

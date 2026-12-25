@@ -17,7 +17,7 @@ const RUNS: &str = "/repos/shop/pay/actions/runs";
 const WORKFLOWS: &str = "/repos/shop/pay/actions/workflows";
 
 /// A run of the repo itself on `main`, as GitHub describes it.
-fn run(id: u64, status: &str, conclusion: Option<&str>) -> Value {
+pub(in crate::github) fn run(id: u64, status: &str, conclusion: Option<&str>) -> Value {
     json!({
         "id": id,
         "name": "CI",
@@ -38,24 +38,24 @@ fn run(id: u64, status: &str, conclusion: Option<&str>) -> Value {
     })
 }
 
-fn passed(id: u64) -> Value {
+pub(in crate::github) fn passed(id: u64) -> Value {
     run(id, "completed", Some("success"))
 }
 
-fn failed(id: u64) -> Value {
+pub(in crate::github) fn failed(id: u64) -> Value {
     run(id, "completed", Some("failure"))
 }
 
-fn running(id: u64) -> Value {
+pub(in crate::github) fn running(id: u64) -> Value {
     run(id, "in_progress", None)
 }
 
-fn waiting(id: u64) -> Value {
+pub(in crate::github) fn waiting(id: u64) -> Value {
     run(id, "waiting", None)
 }
 
 /// The run with these fields instead of its own.
-fn with(mut run: Value, fields: Value) -> Value {
+pub(in crate::github) fn with(mut run: Value, fields: Value) -> Value {
     let Value::Object(fields) = fields else {
         panic!("no fields")
     };
@@ -65,7 +65,7 @@ fn with(mut run: Value, fields: Value) -> Value {
     run
 }
 
-fn job(id: u64, name: &str, status: &str, conclusion: Option<&str>) -> Value {
+pub(in crate::github) fn job(id: u64, name: &str, status: &str, conclusion: Option<&str>) -> Value {
     json!({
         "id": id,
         "name": name,

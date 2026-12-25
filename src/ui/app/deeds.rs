@@ -59,7 +59,7 @@ impl App {
         self.dialogs.push_front(Dialog::Form(Box::new(form)));
     }
 
-    fn form_place(&self) -> Place {
+    pub(super) fn form_place(&self) -> Place {
         let Some(snapshot) = &self.snapshot else {
             return Place::default();
         };
@@ -80,6 +80,12 @@ impl App {
             tab: None,
             item,
         }
+    }
+
+    /// Whether there is a pull request whose story can be another one.
+    pub(super) fn can_link(&self) -> bool {
+        let snapshot = self.snapshot.as_ref();
+        snapshot.is_some_and(|s| forms::wanted(Cmd::Link, &self.form_place(), s).is_some())
     }
 
     /// Whether the command does something with the workflow run or the pull request

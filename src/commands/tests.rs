@@ -10,6 +10,8 @@ use tokio::sync::oneshot;
 use super::*;
 use crate::cli::Cli;
 use crate::config::JiraConfig;
+use crate::github::tests::{no_gh, web as web_to};
+use crate::github::{Gh, connect_as, fake as github};
 use crate::jira::fake::data::Data;
 use crate::jira::fake::{Fake, Reply, SITE, Seen};
 use crate::paths::{Folders, Profile};
@@ -32,34 +34,44 @@ pub(super) struct World {
     /// typed again and again.
     pub typed: Vec<&'static str>,
     pub env: Option<(&'static str, &'static str)>,
-    pub jira: Server,
+    pub jira: Server<Fake>,
+    pub github: Server<github::Fake>,
+    /// The token that `gh` has. Without one, it isn't installed.
+    pub gh: Option<&'static str>,
 }
 
-/// A Jira that runs beside the commands, which bring their own runtime.
-pub(super) struct Server {
-    pub fake: Arc<Fake>,
+/// A service that runs beside the commands, which bring their own runtime.
+pub(super) struct Server<F> {
+    pub fake: Arc<F>,
     stop: Option<oneshot::Sender<()>>,
     thread: Option<JoinHandle<()>>,
 }
 
-impl Server {
-    fn start() -> Self {
+impl<F: Send + Sync + 'static> Server<F> {
+    fn start(start: fn() -> F) -> Self {
         let (started, fake) = std::sync::mpsc::channel();
         let (stop, stopped) = oneshot::channel::<()>();
         let thread = thread::spawn(move || {
             let runtime = background::runtime().expect("runtime");
             runtime.block_on(async {
-                started.send(Arc::new(Fake::start())).expect("send");
+                started.send(Arc::new(start())).expect("send");
                 let _ = stopped.await;
             });
         });
         let fake = fake.recv().expect("a server");
-        fake.hold(Data::scrum());
         Self {
             fake,
             stop: Some(stop),
             thread: Some(thread),
         }
+    }
+}
+
+impl Server<Fake> {
+    fn of_jira() -> Self {
+        let server = Self::start(Fake::start);
+        server.fake.hold(Data::scrum());
+        server
     }
 
     /// The next login gets this answer.
@@ -85,7 +97,19 @@ impl Server {
     }
 }
 
-impl Drop for Server {
+impl Server<github::Fake> {
+    /// Alex has the token that is typed, and may see one repo.
+    fn of_github() -> Self {
+        let server = Self::start(github::Fake::start);
+        let data = github::Data::default().person("typed-token", 101, "alex");
+        server
+            .fake
+            .hold(data.page("/repos/shop/pay", json!({"name": "pay"})));
+        server
+    }
+}
+
+impl<F> Drop for Server<F> {
     fn drop(&mut self) {
         drop(self.stop.take());
         if let Some(thread) = self.thread.take() {
@@ -112,7 +136,9 @@ impl World {
             interactive: true,
             typed: vec!["typed-token"],
             env: None,
-            jira: Server::start(),
+            jira: Server::of_jira(),
+            github: Server::of_github(),
+            gh: None,
         }
     }
 
@@ -153,6 +179,19 @@ impl World {
             (key == name).then(|| value.to_string())
         };
         let web = || Ok(Web::to_fake(&self.jira.fake));
+        let github = |wanted| -> Connecting {
+            let (fake, gh) = (self.github.fake.clone(), self.gh);
+            Box::pin(async move {
+                let gh = gh.map_or_else(no_gh, |token| {
+                    Gh::of(
+                        ["/bin/sh", "-c", &format!("echo {token}")]
+                            .map(Into::into)
+                            .into(),
+                    )
+                });
+                connect_as(web_to(&fake), &gh, wanted).await
+            })
+        };
         let result = work(&mut Context {
             paths: &self.paths(),
             flags,
@@ -169,6 +208,7 @@ impl World {
             leave_limit: self.leave_limit,
             env: &env,
             web: &web,
+            github: &github,
         });
         Outcome {
             result,

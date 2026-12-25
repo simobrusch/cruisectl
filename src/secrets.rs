@@ -1,5 +1,6 @@
 //! Tokens: kept in the keyring or the environment, and never shown.
 
+pub mod github;
 pub mod jira;
 
 use std::collections::HashSet;
@@ -10,6 +11,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::prelude::{BASE64_STANDARD_NO_PAD, BASE64_URL_SAFE_NO_PAD};
+use serde::Serialize;
 use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
 use zeroize::Zeroizing;
@@ -114,6 +116,20 @@ impl SecretStore for Keyring {
             Err(_) => Err(SecretError::Unreachable),
         }
     }
+}
+
+/// Enough for an entry of the keyring with texts of so many bytes in all, however
+/// they have to be written.
+fn room(texts: usize) -> usize {
+    // The longest form of a character is `\u0001`, for one byte.
+    texts * 6 + 64
+}
+
+/// The buffer never grows, which would leave pieces of the token behind.
+fn written(entry: &impl Serialize, room: usize) -> Zeroizing<Vec<u8>> {
+    let mut text = Zeroizing::new(Vec::with_capacity(room));
+    serde_json::to_writer(&mut *text, entry).expect("texts are valid JSON");
+    text
 }
 
 /// One question to the keyring. It is asked only once, however many wait for the

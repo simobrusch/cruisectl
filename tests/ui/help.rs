@@ -67,8 +67,8 @@ fn the_position_in_the_help_covers_no_text() {
     let row = |ui: &Ui| ui.lines().swap_remove(22).trim().to_string();
     assert!(row(&ui).starts_with("1-18 of "), "{}", row(&ui));
 
-    ui.size = (120, 56);
-    let last = ui.lines().swap_remove(54);
+    ui.size = (120, 57);
+    let last = ui.lines().swap_remove(55);
     assert_eq!(last, "", "everything is in view");
 }
 

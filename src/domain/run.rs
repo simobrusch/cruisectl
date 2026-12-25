@@ -3,7 +3,7 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::{PrId, Sha};
+use super::{CheckState, PrId, Sha};
 
 /// A run at its newest attempt. Its logs are a [`Subject`](super::Subject) of
 /// their own.
@@ -83,6 +83,27 @@ impl RunState {
     /// and neither does a state that says nothing about the outcome.
     pub fn has_failed(self) -> bool {
         matches!(self, Self::Failed | Self::TimedOut | Self::StartupFailure)
+    }
+}
+
+/// A check and a job in the same state look alike.
+impl From<CheckState> for RunState {
+    fn from(check: CheckState) -> Self {
+        match check {
+            CheckState::Waiting => Self::Queued,
+            CheckState::Running => Self::Running,
+            CheckState::Passed => Self::Passed,
+            CheckState::Skipped => Self::Skipped,
+            CheckState::Neutral => Self::Neutral,
+            CheckState::Failed => Self::Failed,
+            CheckState::TimedOut => Self::TimedOut,
+            CheckState::Cancelled => Self::Cancelled,
+            CheckState::ActionRequired => Self::ActionRequired,
+            CheckState::StartupFailure => Self::StartupFailure,
+            CheckState::AwaitingApproval => Self::WaitingForApproval,
+            CheckState::Stale => Self::Stale,
+            CheckState::Other => Self::Other,
+        }
     }
 }
 

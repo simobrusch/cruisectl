@@ -9,8 +9,9 @@ const AGENTS: [&str; 4] = ["claude", "copilot", "gemini", "opencode"];
 /// This reviewer can also run on GitHub, so it does not need to see the code here.
 const GITHUB_REVIEWER: &str = "copilot";
 const LIST_MESSAGE: &str = "\"repos\" must be a list of tables, like [[repos]].";
-const FIELDS: [&str; 12] = [
+const FIELDS: [&str; 13] = [
     "path",
+    "github",
     "jira_projects",
     "agents",
     "agent",
@@ -57,6 +58,7 @@ impl Checker<'_> {
         });
         let branch = self.text(table, "branch").map(|(branch, _)| branch);
         Some(RepoConfig {
+            github: self.github_repo(table),
             jira_projects: projects,
             agent,
             reviewer,

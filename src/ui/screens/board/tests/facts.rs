@@ -97,17 +97,25 @@ fn a_colleagues_card_names_the_reviewers() {
     );
 }
 
-/// The demo with other runs of PR #90, all of the workflow CI.
+/// The demo with other runs of PR #90, all of the workflow CI. Its checks would tell
+/// about the run that it had.
 fn with_runs(states: &[RunState]) -> Snapshot {
     let snapshot = demo_sprint();
     let failed = snapshot.runs[0].clone();
     let runs = (1..).zip(states).map(|(age, state)| Run {
         id: age,
         state: *state,
+        // Those of the copied run have failed.
+        jobs: None,
         at: now() + SignedDuration::from_mins(i64::try_from(age).expect("a small number")),
         ..failed.clone()
     });
+    let prs = snapshot.prs.iter().cloned().map(|pr| Pr {
+        checks: Vec::new(),
+        ..pr
+    });
     Snapshot {
+        prs: prs.collect(),
         runs: runs.collect(),
         ..snapshot
     }

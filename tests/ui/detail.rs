@@ -190,6 +190,7 @@ fn the_view_opens_on_the_pull_request_that_matters() {
         let failed = pr_in(s, 90).clone();
         s.prs.push(Pr {
             id: pr_id(95),
+            checks: Vec::new(),
             updated: now(),
             ..failed
         });

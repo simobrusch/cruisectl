@@ -22,6 +22,7 @@ const COMMANDS: &[(&str, &str)] = &[
     (":pipelines", "Open the pipelines"),
     (":agents", "Open the agents and shells"),
     (":shell", "Open a shell"),
+    (":link", "Link a PR to a story"),
     (":run", "Start a workflow"),
     (":log", "Open the log"),
     (":new", "Write a new story"),
@@ -185,7 +186,7 @@ fn groups(keymap: &KeyMap, board: BoardKind) -> Vec<Group> {
     let bindings = keymap.bindings().iter();
     let is_known = |cmd| match cmd {
         Cmd::ToggleSprint => board.has_backlog(),
-        Cmd::Sprints => has_sprints,
+        Cmd::Sprints | Cmd::ToSprint => has_sprints,
         _ => true,
     };
     for binding in bindings.filter(|x| is_known(x.action.cmd)) {

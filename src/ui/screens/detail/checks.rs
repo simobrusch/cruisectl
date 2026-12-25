@@ -6,8 +6,9 @@ use ratatui::text::Span;
 use super::Context;
 use super::doc::{Doc, GAP};
 use super::shorten::Long;
+use super::subject::{NoChecks, Subject};
 use super::words::{age, count, duration, run_mark};
-use crate::domain::{Job, Run, RunState};
+use crate::domain::{Check, Job, Pr, Run, RunState};
 use crate::ui::screens::looks::{Looks, Reason, failure_of, missing_jobs, reasons};
 use crate::ui::text::{clean, pad, width};
 
@@ -19,23 +20,44 @@ pub fn part(id: u64) -> String {
     format!("run {id}")
 }
 
-pub fn draw(
-    doc: &mut Doc,
-    (current, earlier): (Vec<&Run>, Vec<&Run>),
-    looks: &Looks,
-    context: &Context,
-) {
-    if current.is_empty() {
-        doc.note("No checks ran yet.");
+pub fn draw(doc: &mut Doc, subject: &Subject, pr: &Pr, looks: &Looks, context: &Context) {
+    let (current, earlier) = subject.runs_of(pr);
+    let others = subject.run_index.other_checks(pr);
+    if current.is_empty() && others.is_empty() {
+        doc.note(match subject.no_checks(pr) {
+            NoChecks::Unread => "Not read yet.",
+            NoChecks::NoneRan => "No checks ran yet.",
+            NoChecks::NoneFound => "None among the newest runs. Look on GitHub.",
+        });
         return;
     }
     draw_runs(doc, current, Some(looks), context);
+    if !others.is_empty() {
+        doc.gap();
+        doc.part("others");
+        doc.heading("Other checks", "Look at them on GitHub");
+        draw_others(doc, others, context);
+    }
     if !earlier.is_empty() {
         doc.gap();
         doc.part("earlier");
         doc.heading("Earlier runs", "");
         // Nobody needs their logs any more, so nobody reads them.
         draw_runs(doc, earlier, None, context);
+    }
+}
+
+/// Those without a known run, so there is no more to tell about them.
+fn draw_others(doc: &mut Doc, mut checks: Vec<Check>, context: &Context) {
+    checks.sort_by_key(|check| urgency(check.state.into()));
+    for check in checks {
+        let mark = run_mark(check.state.into(), context.theme);
+        let symbol = Span::styled(format!("{} ", mark.symbol), mark.style);
+        let word = Span::styled(format!("{GAP}{}", mark.word), mark.style);
+        let at = check.at.map(|at| format!("{GAP}{}", age(context.now, at)));
+        let after = [word].into_iter().chain(at.map(|at| doc.dim(at))).collect();
+        let name = Span::raw(clean(&check.name));
+        doc.line_with(vec![symbol], Long::text(name), after);
     }
 }
 

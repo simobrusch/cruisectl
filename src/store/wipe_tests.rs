@@ -158,3 +158,18 @@ fn every_later_migration_keeps_the_account() {
         assert!(!empties || keeps.iter().any(|x| sql.contains(x)), "{sql}");
     }
 }
+
+#[test]
+fn nothing_that_github_told_stays_in_the_files() {
+    let (dir, mut store) = temp_store();
+    let pr = crate::domain::Pr {
+        title: TITLE.into(),
+        ..crate::domain::samples::pr()
+    };
+    store.replace(&[pr]).expect("save");
+    assert!(files_hold(dir.path(), TITLE));
+
+    store.forget_github().expect("forget");
+
+    assert!(!files_hold(dir.path(), TITLE), "while the store is open");
+}

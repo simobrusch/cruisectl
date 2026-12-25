@@ -42,18 +42,12 @@ pub(crate) fn entry(jira: &JiraConfig, token: &Secret) -> Secret {
     Secret::new(str::from_utf8(&text).expect("JSON is UTF-8"))
 }
 
-/// Enough for the entry, however it has to be written.
 fn room(entry: &Entry) -> usize {
-    // The longest form of a character is `\u0001`, for one byte.
-    let texts = entry.site.len() + entry.email.len() + entry.token.len();
-    texts * 6 + 64
+    super::room(entry.site.len() + entry.email.len() + entry.token.len())
 }
 
-/// The buffer never grows, which would leave pieces of the token behind.
 fn written(entry: &Entry) -> Zeroizing<Vec<u8>> {
-    let mut text = Zeroizing::new(Vec::with_capacity(room(entry)));
-    serde_json::to_writer(&mut *text, entry).expect("texts are valid JSON");
-    text
+    super::written(entry, room(entry))
 }
 
 /// `None` if it is for another account, or in the form of an old version, of

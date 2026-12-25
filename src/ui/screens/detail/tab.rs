@@ -73,7 +73,7 @@ fn tab_of_prs<'a>(subject: &Subject<'a>) -> Option<(Tab, &'a Pr)> {
         reviewers.any(|review| s.waits_for_my_review(review))
     };
     let rules: [(Tab, Rule); 3] = [
-        (Tab::Checks, &|pr| subject.has_failed_run(pr)),
+        (Tab::Checks, &|pr| subject.run_index.has_failed_checks(pr)),
         (Tab::Changes, &waits_for_me),
         (Tab::Review, &|pr| is_discussed(pr, s)),
     ];

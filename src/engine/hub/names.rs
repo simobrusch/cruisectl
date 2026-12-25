@@ -15,6 +15,11 @@ const OWN_PLACES: usize = 5;
 /// What was read so shortly ago is new enough. It only holds for lists that are
 /// cut: something that left a whole one has changed.
 const FRESH: SignedDuration = SignedDuration::from_mins(1);
+/// The same for runs that have failed. There can be a hundred of them, and only
+/// somebody who starts one again on GitHub changes it.
+const FRESH_FAILURE: SignedDuration = SignedDuration::from_mins(10);
+/// So long after our own change, GitHub may still tell how something was before it.
+const UNSETTLED: SignedDuration = SignedDuration::from_mins(10);
 
 /// After so many answers without a word about it, GitHub won't tell.
 const MOST_MISSES: u32 = 5;
@@ -54,6 +59,8 @@ pub struct Names {
     asked: HashMap<GitHubItem, u64>,
     /// When GitHub last told about it.
     read: HashMap<GitHubItem, Timestamp>,
+    /// When a fetch last asked for it because of our own change.
+    changed: HashMap<GitHubItem, Timestamp>,
     /// The number of the last fetch.
     number: u64,
 }
@@ -74,8 +81,11 @@ impl Names {
         for wanted in &mut self.wanted {
             wanted.is_asked = true;
         }
+        self.changed.retain(|_, at| is_within(*at, now, UNSETTLED));
         let wanted = self.wanted.iter().map(|wanted| wanted.item.clone());
         let mut turn: Vec<_> = wanted.collect();
+        let changed = turn.iter().map(|item| (item.clone(), now));
+        self.changed.extend(changed);
         let mut others = self.turn(now);
         others.retain(|item| !turn.contains(item));
         turn.extend(others);
@@ -103,7 +113,12 @@ impl Names {
     }
 
     fn is_due(&self, lacking: &Lacking, now: Timestamp) -> bool {
-        let is_fresh = |at: &Timestamp| now.duration_since(*at).abs() < FRESH;
+        let is_settled = !self.changed.contains_key(&lacking.item);
+        let fresh = match lacking.rank {
+            Rank::EndedRun if is_settled => FRESH_FAILURE,
+            _ => FRESH,
+        };
+        let is_fresh = |at: &Timestamp| is_within(*at, now, fresh);
         !(lacking.is_cut && self.read.get(&lacking.item).is_some_and(is_fresh))
     }
 
@@ -143,6 +158,10 @@ impl Names {
         self.read.retain(|item, _| !gone.contains(item));
         self.asked.retain(|item, _| !gone.contains(item));
     }
+}
+
+fn is_within(at: Timestamp, now: Timestamp, time: SignedDuration) -> bool {
+    now.duration_since(at).abs() < time
 }
 
 fn split(items: Vec<GitHubItem>) -> (Vec<PrId>, Vec<RunId>) {
