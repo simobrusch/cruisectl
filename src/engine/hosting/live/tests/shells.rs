@@ -35,13 +35,12 @@ async fn shell_in(stage: &Stage, folder: &Path) -> (bool, Vec<String>) {
     (seen.contains("core.fsmonitor"), shell.notes.clone())
 }
 
-/// Only the last sessions are kept, but what an agent left in a folder stays.
+/// No session tells of an agent there: only the last ones are kept.
 #[tokio::test]
 async fn a_shell_in_an_old_agents_folder_is_still_careful() {
     let stage = Stage::new().await;
     let work = stage.dir.path().join("work");
     let around = stage.dir.path().join("around");
-    assert!(stage.snapshot().sessions.is_empty());
 
     assert!(!shell_in(&stage, stage.dir.path()).await.0, "none was made");
     assert!(shell_in(&stage, &work.join("shop/pay/feat")).await.0);

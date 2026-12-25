@@ -19,6 +19,7 @@ async fn told(client: &mut DuplexStream) -> (u64, AgentAnswer) {
 async fn a_client_gets_an_answer_to_each_question_about_an_agent() {
     let setup = Setup::synced().await;
     let (mut client, _served) = setup.connect(1 << 20).await;
+    setup.jira.stories.add_permits(1);
     let look = |ask, story| ToEngine::Agent {
         ask,
         account: None,
@@ -30,8 +31,9 @@ async fn a_client_gets_an_answer_to_each_question_about_an_agent() {
     };
 
     send(&mut client, look(1, "PAY-155")).await;
-    let (1, AgentAnswer::Offer(offer)) = told(&mut client).await else {
-        panic!("an offer")
+    let offer = match told(&mut client).await {
+        (1, AgentAnswer::Offer(offer)) => offer,
+        other => panic!("{other:?}"),
     };
     assert_eq!(offer.story, key("PAY-155"));
     assert!(!offer.repos.is_empty() && !offer.task.is_empty());

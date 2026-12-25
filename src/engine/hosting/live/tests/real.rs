@@ -28,7 +28,7 @@ async fn an_agent_works_with_the_user_and_its_commits_get_onto_the_branch() {
     if !has_sandbox(&site.world.git) {
         return;
     }
-    std::fs::create_dir(site.world.path("bin")).expect("folder");
+    std::fs::create_dir_all(site.world.path("bin")).expect("folder");
     site.world.script("bin/claude", AGENT);
     let mut stage = Stage::without_agents().await;
     let text = site.settings.lock().expect("no panic").clone();

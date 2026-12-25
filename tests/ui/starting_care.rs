@@ -14,9 +14,8 @@ const OWN: &str = "Read only the tests.";
 fn sent() -> (Ui, u64) {
     let mut ui = form();
     ui.click("Work on the story.");
-    ui.ctrl('u');
     ui.key(KeyCode::End);
-    ui.keys(OWN);
+    ui.keys(&format!(" {OWN}"));
     let (ask, start) = starts(&ui.ctrl('s'));
     assert!(start.instructions.contains(OWN));
     (ui, ask)
@@ -54,14 +53,14 @@ fn the_user_hears_what_changed() {
     for (now, what) in [
         (other_branch, "because the branch changed"),
         (other_model, "because the agent in your settings changed"),
-        (
-            gone,
-            "because the branch and the agent in your settings changed",
-        ),
+        (gone, "because the repos in your settings changed"),
     ] {
         let (mut ui, ask) = sent();
         answer(&mut ui, ask, AgentAnswer::Changed(Box::new(now)));
-        assert!(ui.shows(what), "{what}\n{}", ui.text());
+        // It can go on in the next row.
+        let text = ui.text().replace(['│', '\n'], " ");
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(text.contains(what), "{what}\n{}", ui.text());
     }
 }
 
@@ -125,7 +124,6 @@ fn a_form_that_was_closed_too_early_says_how_the_start_ended() {
         ui.key(ESC);
         assert!(ui.shows("The agent still starts."), "{}", ui.text());
         answer(&mut ui, ask, told);
-        ui.key(KeyCode::Down);
         assert!(ui.shows(text), "{text}\n{}", ui.text());
     }
 }
@@ -146,8 +144,6 @@ fn an_answer_for_a_form_that_is_gone_opens_nothing() {
 fn without_an_answer_of_the_engine_nobody_says_that_nothing_started() {
     let (mut ui, _) = sent();
     ui.app.on_message(ToUi::Bye);
-    ui.key(ESC);
-    ui.key(KeyCode::Down);
     assert!(
         ui.shows("It's unclear whether an agent has started"),
         "{}",

@@ -117,13 +117,15 @@ impl AgentSheet {
     fn changes(&self, now: &AgentOffer) -> String {
         let repo = self.repo().map(|repo| &repo.name);
         let other = repo.and_then(|name| now.repo(name));
+        let has_repo = other.is_some();
         let is_same_branch = other.map(|repo| &repo.branch) == self.repo().map(|repo| &repo.branch);
         let agent = self.agent();
         let is_same_agent = other.zip(agent).and_then(|(repo, x)| repo.agent(&x.id)) == agent;
         let what = [
             (now.task != self.offer.task, "the story"),
-            (!is_same_branch, "the branch"),
-            (!is_same_agent, "the agent in your settings"),
+            (!has_repo, "the repos in your settings"),
+            (has_repo && !is_same_branch, "the branch"),
+            (has_repo && !is_same_agent, "the agent in your settings"),
         ];
         let what: Vec<_> = what.iter().filter(|(is_new, _)| *is_new).collect();
         match &what[..] {

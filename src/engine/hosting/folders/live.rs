@@ -104,7 +104,11 @@ impl LiveFolders for GitFolders {
         let guarded = folders.guard(&folder).await.map_err(failed)?;
         let commit = folders.checked_out(&folder).await.map_err(failed)?;
         let mut remarks = Vec::new();
-        let repos: Vec<PathBuf> = guarded.repos.into_iter().map(|repo| repo.path).collect();
+        let repos: Vec<PathBuf> = guarded
+            .repos
+            .iter()
+            .map(|repo| repo_at(&repo.path))
+            .collect();
         if !repos.is_empty() {
             remarks.push(format!(
                 "There are other Git repos in its folder: {}. Don't use Git inside of them: it \
@@ -246,6 +250,12 @@ async fn left_behind(folders: &WorkFolders, folder: &WorkFolder, git: &AgentGit)
     Some(format!(
         "The agent before has left commits or staged files that are not on the branch.{place}"
     ))
+}
+
+/// The folder with the files of a repo, which has its data in `.git`.
+fn repo_at(data: &Path) -> PathBuf {
+    let of_files = data.parent().filter(|_| data.ends_with(".git"));
+    of_files.unwrap_or(data).into()
 }
 
 /// An agent chooses these names. Those in the folder are short.

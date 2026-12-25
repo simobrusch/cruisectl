@@ -114,6 +114,7 @@ fn the_user_sees_all_that_the_agent_is_told_before_it_starts() {
 #[test]
 fn an_agent_can_also_start_from_the_open_story() {
     let mut ui = on_story();
+    ui.size = (160, 45);
     ui.key(ENTER);
     assert!(ui.shows("Every invoice line"), "{}", ui.text());
     let (_, request) = asked(&ui.click("Start an agent"));
