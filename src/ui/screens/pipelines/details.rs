@@ -6,7 +6,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use super::super::View;
-use super::super::looks::{failure_of, reasons};
+use super::super::looks::{failure_of, missing_jobs, reasons};
 use super::super::words::{age, duration, run_mark, run_word};
 use super::Row;
 use crate::domain::{Job, Run, RunState};
@@ -217,24 +217,27 @@ fn why(run: &Run, view: &View) -> Why {
     }
     let state = view.looks.state(&failure_of(run), view.now, view.theme);
     let state = state.map(|(text, _)| text).into_iter();
-    let reason = view.looks.failure(run).map(reasons);
+    let failure = view.looks.failure(run);
+    let about_jobs = failure.and_then(missing_jobs).map(String::from);
+    let reason = failure.map(reasons);
     let Some(reason) = reason.and_then(|reasons| reasons.into_iter().next()) else {
         return Why {
             title: "Log".into(),
-            lines: state.collect(),
+            lines: state.chain(about_jobs).collect(),
             is_log: true,
         };
     };
     let is_log = reason.before.is_some();
     let place = reason.place.into_iter();
-    let (note, lines) = (reason.note.into_iter(), reason.lines.into_iter());
+    let notes = reason.notes.into_iter().chain(about_jobs);
+    let lines = reason.lines.into_iter();
     Why {
         title: reason.title,
         // What is cut is on the other side.
         lines: if is_log {
-            state.chain(lines).chain(note).collect()
+            state.chain(lines).chain(notes).collect()
         } else {
-            state.chain(place).chain(note).chain(lines).collect()
+            state.chain(place).chain(notes).chain(lines).collect()
         },
         is_log,
     }

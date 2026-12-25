@@ -16,6 +16,7 @@ pub(crate) const CANCELLED: Outcome = ("completed", Some("cancelled"));
 pub(crate) const SKIPPED: Outcome = ("completed", Some("skipped"));
 pub(crate) const RUNNING: Outcome = ("in_progress", None);
 pub(crate) const QUEUED: Outcome = ("queued", None);
+pub(crate) const WAITING: Outcome = ("waiting", None);
 
 /// A job that ended at this minute, if it's over. Its steps count from 1.
 pub(crate) fn job(id: u64, name: &str, outcome: Outcome, minute: u32, steps: &[Outcome]) -> Value {

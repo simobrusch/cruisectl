@@ -2,7 +2,6 @@
 
 use std::fmt::Write;
 
-use jiff::Timestamp;
 use serde_json::Value;
 
 use super::*;
@@ -12,10 +11,10 @@ use crate::github::fake::STORAGE;
 use crate::github::fake::failures::*;
 use crate::github::reader::Reader;
 
-const TIME: &str = "2026-12-24T10:01:00.0000000Z";
+pub(super) const TIME: &str = "2026-12-24T10:01:00.0000000Z";
 
 /// The log of a step whose 30th line of output says why it failed.
-fn log_of_tests() -> String {
+pub(super) fn log_of_tests() -> String {
     let mut log = format!("{TIME} ##[group]Run cargo test\n{TIME} ##[endgroup]\n");
     for number in 1..=60 {
         let text = match number {
@@ -27,11 +26,11 @@ fn log_of_tests() -> String {
     log + TIME + " ##[error]Process completed with exit code 1.\n"
 }
 
-fn ok(text: impl Into<Vec<u8>>) -> Vec<Reply> {
+pub(super) fn ok(text: impl Into<Vec<u8>>) -> Vec<Reply> {
     vec![Reply::text(200, text)]
 }
 
-fn gone(status: u16) -> Vec<Reply> {
+pub(super) fn gone(status: u16) -> Vec<Reply> {
     vec![Reply::text(status, "<Error/>")]
 }
 
@@ -39,26 +38,33 @@ fn reader(client: &Client) -> Reader {
     Reader::new(client.clone()).for_user()
 }
 
-async fn failure(client: &Client) -> Result<Failure, Failed> {
+pub(super) async fn failure(client: &Client) -> Result<Failure, Failed> {
     read_failure(&reader(client), "shop/pay", RUN, 2).await
 }
 
-async fn log_of(client: &Client, job: u64, step: Option<u32>) -> Result<Log, Failed> {
+pub(super) async fn log_of(client: &Client, job: u64, step: Option<u32>) -> Result<Log, Failed> {
     read_log(&reader(client), "shop/pay", RUN, job, step).await
 }
 
 /// One failed job with this log of its failed step.
-async fn with_log(data: Data, storage: Vec<Reply>) -> (Fake, Client) {
+pub(super) async fn with_log(data: Data, storage: Vec<Reply>) -> (Fake, Client) {
     let (fake, client) = start(data).await;
     put_log(&fake, 51, Some(3), storage);
     (fake, client)
 }
 
-fn one_failed() -> Data {
+pub(super) fn one_failed() -> Data {
     alex().attempt(FAILED, &[failed_job(51, "unit tests", 3)])
 }
 
-fn texts(log: &Log) -> Vec<&str> {
+/// What GitHub answers tells this time of the day on which the job ended.
+pub(super) fn tells_time(fake: &Fake, time: &str) {
+    let date = format!("Thu, 24 Dec 2026 {time}:00 GMT");
+    let limits = Reply::json(200, &json!({})).header("Date", &date);
+    fake.on("GET", API, "/rate_limit", limits);
+}
+
+pub(super) fn texts(log: &Log) -> Vec<&str> {
     log.lines.iter().map(|line| line.text.as_str()).collect()
 }
 
@@ -67,12 +73,12 @@ fn names(failure: &Failure) -> Vec<&str> {
 }
 
 /// How often this path was asked for.
-fn count(fake: &Fake, path: &str) -> usize {
+pub(super) fn count(fake: &Fake, path: &str) -> usize {
     let seen = asked(fake);
     seen.iter().filter(|seen| seen.url.path() == path).count()
 }
 
-fn paths_with(fake: &Fake, part: &str) -> usize {
+pub(super) fn paths_with(fake: &Fake, part: &str) -> usize {
     let seen = asked(fake);
     seen.iter().filter(|x| x.url.path().contains(part)).count()
 }
@@ -136,7 +142,7 @@ async fn twenty_lines_stand_around_the_message() {
         (21, "line 20", "line 40")
     );
     // Two lines of the group and 19 others.
-    assert_eq!((job.log.before, job.log.missing), (Some(21), None));
+    assert_eq!((job.log.before, job.log.missing.clone()), (Some(21), None));
 }
 
 #[tokio::test(start_paused = true)]
@@ -232,11 +238,12 @@ async fn an_expired_log_says_so() {
         let notes = json!([note("failure", "src/pay.rs", 12, "expected 5, got 4")]);
         let (fake, client) = with_log(one_failed().notes(51, notes), gone(status)).await;
         put_log(&fake, 51, None, gone(status));
+        tells_time(&fake, "10:13");
 
         let failure = failure(&client).await.expect("a failure");
         let job = &failure.jobs[0];
         assert_eq!(
-            (job.log.missing, job.log.lines.len()),
+            (job.log.missing.clone(), job.log.lines.len()),
             (Some(NoLog::Gone), 0)
         );
         assert!(job.finding.is_some(), "the annotation stays");
@@ -252,16 +259,21 @@ async fn an_expired_log_says_so() {
 /// GitHub needs a moment to put it there.
 #[tokio::test(start_paused = true)]
 async fn a_log_of_a_job_that_just_ended_is_not_called_expired() {
-    let mut job = failed_job(51, "unit tests", 3);
-    job["completed_at"] = Timestamp::now().to_string().into();
-    let (fake, client) = with_log(alex().attempt(FAILED, &[job]), gone(404)).await;
-    put_log(&fake, 51, None, gone(404));
+    // It ended at 10:03. The clock of this computer says something else, and without an
+    // answer that tells the time, nobody knows it.
+    for time in [Some("10:12"), None] {
+        let (fake, client) = with_log(one_failed(), gone(404)).await;
+        put_log(&fake, 51, None, gone(404));
+        if let Some(time) = time {
+            tells_time(&fake, time);
+        }
 
-    let failure = failure(&client).await.expect("a failure");
-    assert_eq!(failure.jobs[0].log.missing, Some(NoLog::Failed));
-    assert!(!failure.is_final());
-    let log = log_of(&client, 51, Some(3)).await.expect("an answer");
-    assert_eq!(log.missing, Some(NoLog::Failed));
+        let failure = failure(&client).await.expect("a failure");
+        assert_eq!(failure.jobs[0].log.missing, Some(NoLog::Failed));
+        assert!(!failure.is_final());
+        let log = log_of(&client, 51, Some(3)).await.expect("an answer");
+        assert_eq!(log.missing, Some(NoLog::Failed));
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -295,7 +307,7 @@ async fn a_running_job_shows_finished_steps() {
     assert_eq!(texts(&log), ["Set up job", "hello", "Check out", "world"]);
     assert_eq!(log.lines[0].kind, LineKind::Group);
     assert_eq!(
-        (log.before, log.missing),
+        (log.before, log.missing.clone()),
         (Some(0), Some(NoLog::StillRunning))
     );
     assert_eq!(paths_with(&fake, "/steps/3/"), 0);
@@ -329,14 +341,14 @@ async fn a_step_that_failed_counts_before_its_job_is_over() {
 }
 
 /// A part of this many bytes, all in lines of ten.
-fn part(range: std::ops::Range<usize>, size: usize) -> Reply {
+pub(super) fn part(range: std::ops::Range<usize>, size: usize) -> Reply {
     let line = b"123456789\n";
     let bytes: Vec<u8> = range.clone().map(|at| line[at % 10]).collect();
     let range = format!("bytes {}-{}/{size}", range.start, range.end - 1);
     Reply::text(206, bytes).header("Content-Range", &range)
 }
 
-const MB: usize = 1024 * 1024;
+pub(super) const MB: usize = 1024 * 1024;
 
 #[tokio::test(start_paused = true)]
 async fn a_huge_log_stays_small_in_memory() {
@@ -392,7 +404,7 @@ async fn a_finding_at_the_end_of_a_huge_log_is_a_guess() {
     let finding = job.finding.as_ref().expect("a finding");
     assert!(!finding.is_sure && finding.text.contains(&"expected 5, got 4".to_string()));
     assert_eq!(
-        (job.log.before, job.log.missing),
+        (job.log.before, job.log.missing.clone()),
         (None, Some(NoLog::TooLarge))
     );
     // Half a line at the start says nothing.
@@ -428,9 +440,15 @@ async fn what_could_not_be_read_is_not_called_expired() {
     // Only the annotations, one of which may say why.
     let (fake, client) = with_log(one_failed(), gone(404)).await;
     put_log(&fake, 51, None, gone(404));
+    tells_time(&fake, "10:13");
     fake.on("GET", API, &notes_at(51), Reply::text(502, ""));
     let read = failure(&client).await.expect("a failure");
-    assert_eq!(read.jobs[0].log.missing, Some(NoLog::Failed));
+    let job = &read.jobs[0];
+    assert_eq!(
+        (job.log.missing.clone(), job.lacks_notes),
+        (Some(NoLog::Gone), true)
+    );
+    assert!(!read.is_final());
 }
 
 /// Whoever looks has to log in again, and not wait for a log.

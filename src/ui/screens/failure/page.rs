@@ -61,6 +61,11 @@ impl<K: PartialEq> Page<K> {
         !self.search.is_empty()
     }
 
+    /// Whether there is something to search.
+    pub fn has_rows(&self) -> bool {
+        self.text().is_some_and(|text| !text.doc.rows.is_empty())
+    }
+
     /// What was drawn last, and the row with the cursor.
     pub fn at_cursor(&self) -> Option<(Rc<Text>, usize)> {
         let text = self.text()?;
@@ -187,6 +192,9 @@ impl<K: PartialEq> Page<K> {
         if self.is_typing() {
             self.on_typed(key, &text.doc);
             return true;
+        }
+        if text.doc.rows.is_empty() {
+            return false;
         }
         let is_ctrl = key.modifiers == KeyModifiers::CONTROL;
         let cmd = match key.code {

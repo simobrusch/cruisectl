@@ -6,7 +6,7 @@ use ratatui::style::Style;
 
 use super::words::{LOADING, age};
 use crate::domain::{
-    Changes, Content, FailedJob, Failure, FilePlace, Log, NoLog, PrId, Run, Subject, Talk,
+    Changes, Content, FailedJob, Failure, FilePlace, Log, NoJobs, NoLog, PrId, Run, Subject, Talk,
 };
 use crate::ui::text::clean;
 use crate::ui::theme::Theme;
@@ -19,6 +19,8 @@ const KEPT: usize = 20;
 const KEPT_LOGS: usize = 3;
 
 pub const BROKEN: &str = "The workflow file is broken, so no job could start.";
+pub const NO_NOTES: &str = "What GitHub noted about this job could not be read, and may name another \
+                            reason. cruisectl tries it again.";
 pub const NO_FAILED_JOB: &str = "GitHub names no job that failed.";
 
 /// The last question about a subject, and what came of it.
@@ -233,8 +235,8 @@ pub struct Reason {
     /// How many lines come before these, if they are only the last ones of a log
     /// because nobody found a message in it.
     pub before: Option<u64>,
-    /// Why lines are missing.
-    pub note: Option<String>,
+    /// Why something is missing.
+    pub notes: Vec<String>,
 }
 
 /// Why each job failed, as far as anyone looked. The first one is mostly the
@@ -245,7 +247,7 @@ pub fn reasons(failure: &Failure) -> Vec<Reason> {
         place: None,
         lines: vec![text.into()],
         before: None,
-        note: None,
+        notes: Vec::new(),
     };
     if failure.is_workflow_broken {
         return vec![alone(BROKEN)];
@@ -256,11 +258,25 @@ pub fn reasons(failure: &Failure) -> Vec<Reason> {
     failure.jobs.iter().filter_map(reason).collect()
 }
 
+/// What to know about jobs that nobody read.
+pub fn missing_jobs(failure: &Failure) -> Option<&'static str> {
+    Some(match failure.missing? {
+        NoJobs::Failed => {
+            "GitHub didn't send all jobs, so another one may have failed first. \
+             cruisectl tries it again."
+        }
+        NoJobs::TooMany => {
+            "This run has too many jobs to read all of them, so another one may have \
+             failed first. Open it on GitHub."
+        }
+    })
+}
+
 /// `None` if nobody looked for one.
 fn reason(job: &FailedJob) -> Option<Reason> {
     let name = clean(&job.name);
     let log = &job.log;
-    let note = log.missing.map(|missing| match missing {
+    let of_log = log.missing.as_ref().map(|missing| match missing {
         NoLog::Gone => format!("The log of {name} is no longer available."),
         NoLog::StillRunning => format!("{name} still runs, so its log is not complete yet."),
         NoLog::TooLarge => {
@@ -269,7 +285,15 @@ fn reason(job: &FailedJob) -> Option<Reason> {
         NoLog::Failed => {
             format!("The log of {name} could not be read. cruisectl tries it again.")
         }
+        NoLog::Refused(why) => format!("The log of {name} can't be read. {}", clean(why)),
     });
+    let is_empty = job.finding.is_none() && log.is_empty();
+    let is_empty = is_empty.then(|| format!("The log of {name} is empty."));
+    let lacks_notes = job.lacks_notes.then(|| NO_NOTES.into());
+    let notes: Vec<String> = [of_log, is_empty, lacks_notes]
+        .into_iter()
+        .flatten()
+        .collect();
     let (title, place, lines) = match &job.finding {
         Some(finding) => {
             let why = if finding.is_sure {
@@ -282,16 +306,22 @@ fn reason(job: &FailedJob) -> Option<Reason> {
             (title, place, finding.text.clone())
         }
         None => {
-            let lines = log.lines.iter().map(|line| line.text.clone());
-            (format!("End of the log of {name}"), None, lines.collect())
+            let lines = log.lines.iter().filter(|_| !log.is_blank());
+            let lines: Vec<String> = lines.map(|line| line.text.clone()).collect();
+            let end = if lines.is_empty() {
+                "Log"
+            } else {
+                "End of the log"
+            };
+            (format!("{end} of {name}"), None, lines)
         }
     };
-    (!lines.is_empty() || note.is_some()).then(|| Reason {
+    (!lines.is_empty() || !notes.is_empty()).then(|| Reason {
         title,
         place,
         lines,
         before: job.finding.is_none().then(|| log.before.unwrap_or(0)),
-        note,
+        notes,
     })
 }
 

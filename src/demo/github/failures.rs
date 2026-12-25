@@ -71,6 +71,7 @@ pub(super) fn of(run: &Run) -> Failure {
         jobs: failed.map(failed_job).collect(),
         is_workflow_broken: false,
         is_running: run.state == RunState::Running,
+        missing: None,
     }
 }
 
@@ -88,6 +89,7 @@ fn failed_job(job: &Job) -> FailedJob {
             name: step.name.clone(),
         }),
         finding,
+        lacks_notes: false,
         log,
     }
 }

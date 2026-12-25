@@ -1,13 +1,14 @@
 //! Why a run failed, and the logs of its jobs.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use tokio::time::Instant;
 
 use super::error::{Failed, read_failed};
-use super::first_error::{Annotation, Level, first_error};
+use super::first_error::{Annotation, Level, first_error, guess_from_end};
 use super::found::Found;
 use super::line::WHOLE_READ_OF_USER;
 use super::log_text::{log_lines, tidy};
@@ -15,7 +16,7 @@ use super::pages::Page;
 use super::reader::Reader;
 use super::runs::raw::{RawJob, state};
 use crate::domain::{
-    FailedJob, FailedStep, Failure, Finding, Job, LineKind, Log, LogLine, NoLog, RunState, Source,
+    FailedJob, FailedStep, Failure, Finding, Job, LineKind, Log, LogLine, NoJobs, NoLog, RunState,
 };
 use crate::http::aside::aside;
 use crate::http::web;
@@ -34,6 +35,9 @@ const MOST_TEXT: usize = 4 * 1024 * 1024;
 /// GitHub takes a while to put a log where it can be read. Only after that, a
 /// missing one is gone.
 const UNTIL_READY: SignedDuration = SignedDuration::from_mins(10);
+/// A refusal stays until somebody changes something on GitHub, so it isn't asked
+/// for with every look. Whoever did that waits no longer than this.
+const UNTIL_ALLOWED: Duration = Duration::from_mins(2);
 
 /// An attempt to run a workflow, which can end without a single job.
 #[derive(Deserialize)]
@@ -64,13 +68,13 @@ pub(super) async fn read(
     let at = ["actions", "runs", &run, "attempts", &attempt];
     let state = asking.state(&at).await?;
     let (jobs, is_whole) = asking.jobs(&[&at[..], &["jobs"]].concat()).await?;
-    let has_jobs = !jobs.is_empty();
+    let count = jobs.len();
     let is_running = matches!(
         state,
         RunState::Queued | RunState::Running | RunState::WaitingForApproval
     );
     let mut failed: Vec<JobAt> = jobs.into_iter().filter(JobAt::has_failed).collect();
-    if failed.is_empty() && has_jobs && !is_whole {
+    if failed.is_empty() && !is_whole {
         let text = "GitHub didn't send all jobs of this run. Try again, or open it on GitHub.";
         return Err(Failed::NoAnswer(text.into()));
     }
@@ -86,8 +90,13 @@ pub(super) async fn read(
     }
     Ok(Failure {
         jobs: read,
-        is_workflow_broken: !has_jobs && state.has_failed(),
+        is_workflow_broken: count == 0 && state.has_failed(),
         is_running,
+        missing: (!is_whole).then_some(if count < MOST_JOBS {
+            NoJobs::Failed
+        } else {
+            NoJobs::TooMany
+        }),
     })
 }
 
@@ -107,7 +116,7 @@ pub(super) async fn log(
     let id = job.to_string();
     let job = asking.get::<RawJob>(&["actions", "jobs", &id]).await?;
     let job = JobAt::of(value(&job));
-    let why = job.why_no_log();
+    let why = asking.why_no_log(&job).await;
     if step.is_none() && why == NoLog::StillRunning {
         return asking.finished_steps(&job.job).await;
     }
@@ -153,23 +162,13 @@ impl JobAt {
         })
     }
 
-    fn why_no_log(&self) -> NoLog {
-        let age = self.ended.map(|end| Timestamp::now().duration_since(end));
-        if !self.is_over() {
-            NoLog::StillRunning
-        } else if age.is_some_and(|age| age < UNTIL_READY) {
-            NoLog::Failed
-        } else {
-            NoLog::Gone
-        }
-    }
-
     fn unread(&self) -> FailedJob {
         FailedJob {
             id: self.job.id,
             name: tidy(&self.job.name),
             step: self.failed_step(),
             finding: None,
+            lacks_notes: false,
             log: Log::default(),
         }
     }
@@ -180,6 +179,12 @@ impl JobAt {
 struct RawLog {
     bytes: Vec<u8>,
     is_cut: bool,
+}
+
+/// Why GitHub doesn't give a log, and when it said so.
+struct Refusal {
+    why: Failed,
+    at: Instant,
 }
 
 struct Asking<'a> {
@@ -241,23 +246,27 @@ impl<'a> Asking<'a> {
         let notes = or_end(self.notes(&id).await)?;
         let step = unread.step.as_ref().map(|step| step.number);
         let raw = or_end(self.log(job.job.id, step).await)?;
-        let has_all_notes = notes.is_ok();
+        let lacks_notes = notes.is_err();
         let notes = notes.unwrap_or_default();
-        let (finding, mut log) = match raw {
+        let (mut finding, log) = match raw {
             Ok(Some(raw)) => judged(notes, raw).await?,
-            Ok(None) => (first_error(&notes, None), missing(job.why_no_log())),
-            Err(_) => (first_error(&notes, None), missing(NoLog::Failed)),
+            Ok(None) => (
+                first_error(&notes, None),
+                missing(self.why_no_log(job).await),
+            ),
+            Err(failed) => (first_error(&notes, None), missing(unread_log(&failed))),
         };
-        // One of the notes may have said why.
-        if !has_all_notes && finding.is_none() {
-            log.missing = Some(NoLog::Failed);
+        // One of the notes may say something else.
+        if let Some(finding) = &mut finding {
+            finding.is_sure &= !lacks_notes;
         }
         let read = FailedJob {
             finding,
+            lacks_notes,
             log,
             ..unread
         };
-        if job.is_over() && has_all_notes && read.log.is_final() {
+        if job.is_over() && !lacks_notes && read.log.is_final() {
             let texts = read.log.lines.iter().map(|line| line.text.len());
             let size = texts.sum::<usize>() + read.log.lines.len() * size_of::<LogLine>();
             self.on.keep(&kept_at, "", Arc::new(read.clone()), size);
@@ -276,18 +285,50 @@ impl<'a> Asking<'a> {
         }
     }
 
+    /// Why GitHub doesn't have the log of this job. The clock of this computer may be
+    /// wrong, so GitHub's counts.
+    async fn why_no_log(&self, job: &JobAt) -> NoLog {
+        if !job.is_over() {
+            return NoLog::StillRunning;
+        }
+        let Some(ended) = job.ended else {
+            return NoLog::Gone;
+        };
+        let now = self.on.now().await;
+        let is_old = now.is_some_and(|now| now.duration_since(ended) >= UNTIL_READY);
+        if is_old { NoLog::Gone } else { NoLog::Failed }
+    }
+
+    /// The log, as [`Self::log_of`] has it. A refusal counts for all logs of the job.
+    async fn log(&self, job: u64, step: Option<u32>) -> Result<Option<RawLog>, Failed> {
+        let id = job.to_string();
+        let kept_at = self.parts(&["actions", "jobs", &id, "logs"]);
+        let known = self.on.kept::<Refusal>(&kept_at, "");
+        if let Some(known) = known.filter(|known| known.at.elapsed() < UNTIL_ALLOWED) {
+            return Err(known.why.clone());
+        }
+        let log = self.log_of(&id, step).await;
+        if let Err(why) = &log
+            && stays(why)
+        {
+            let (why, at) = (why.clone(), Instant::now());
+            let refusal = Arc::new(Refusal { why, at });
+            self.on.keep(&kept_at, "", refusal, size_of::<Refusal>());
+        }
+        log
+    }
+
     /// `None` if GitHub doesn't have it. It has the log of a step also while the job
     /// still runs. If that one is missing, the job's holds the same lines.
-    async fn log(&self, job: u64, step: Option<u32>) -> Result<Option<RawLog>, Failed> {
-        let job = job.to_string();
+    async fn log_of(&self, job: &str, step: Option<u32>) -> Result<Option<RawLog>, Failed> {
         if let Some(step) = step {
             let step = step.to_string();
-            let at = ["actions", "jobs", &job, "steps", &step, "logs"];
+            let at = ["actions", "jobs", job, "steps", &step, "logs"];
             if let Some(raw) = self.raw_log(&at).await? {
                 return Ok(Some(raw));
             }
         }
-        self.raw_log(&["actions", "jobs", &job, "logs"]).await
+        self.raw_log(&["actions", "jobs", job, "logs"]).await
     }
 
     /// The first part also tells how large the log is. Most are smaller than that.
@@ -306,17 +347,18 @@ impl<'a> Asking<'a> {
             Err(failed) => return Err(failed),
         };
         let size = first.size;
-        if size <= MOST_OF_LOG {
-            let bytes = first.bytes;
-            let is_cut = false;
-            return Ok(Some(RawLog { bytes, is_cut }));
+        let is_cut = size > MOST_OF_LOG;
+        let mut bytes = first.bytes;
+        if is_cut {
+            if !first.is_whole {
+                bytes = part(size - MOST_OF_LOG..size).await?.bytes;
+            }
+            let most = usize::try_from(MOST_OF_LOG).unwrap_or(usize::MAX);
+            let end = bytes.split_off(bytes.len().saturating_sub(most));
+            // It begins in the middle of a line.
+            let line = end.iter().position(|byte| *byte == b'\n');
+            bytes = end[line.map_or(0, |line| line + 1)..].to_vec();
         }
-        drop(first);
-        let mut bytes = part(size - MOST_OF_LOG..size).await?.bytes;
-        // It begins in the middle of a line.
-        let end = bytes.iter().position(|byte| *byte == b'\n');
-        bytes.drain(..end.map_or(0, |end| end + 1));
-        let is_cut = true;
         Ok(Some(RawLog { bytes, is_cut }))
     }
 
@@ -394,14 +436,12 @@ impl<'a> Asking<'a> {
 /// is none.
 async fn judged(notes: Vec<Annotation>, raw: RawLog) -> Result<(Option<Finding>, Log), Failed> {
     parsed(raw, move |log| {
-        let is_cut = log.missing.is_some();
-        // Without lines, the notes stand alone.
-        let lines = Some(&log.lines[..]).filter(|lines| !lines.is_empty());
-        let mut finding = first_error(&notes, lines);
-        // The first message may stand in the lines that are missing.
-        if let Some(finding) = finding.as_mut().filter(|_| is_cut) {
-            finding.is_sure &= finding.from == Source::Annotation;
-        }
+        let finding = match (&log.lines[..], &log.missing) {
+            // Without lines, the notes stand alone.
+            ([], _) => first_error(&notes, None),
+            (lines, None) => first_error(&notes, Some(lines)),
+            (lines, Some(_)) => guess_from_end(&notes, lines),
+        };
         log.around(finding)
     })
     .await
@@ -433,6 +473,27 @@ fn fitting(mut lines: Vec<LogLine>, mut is_cut: bool) -> Log {
         before: (!is_cut).then_some(0),
         missing: is_cut.then_some(NoLog::TooLarge),
     }
+}
+
+/// Why a log could not be read. GitHub itself says so if it has none.
+fn unread_log(why: &Failed) -> NoLog {
+    if stays(why) {
+        NoLog::Refused(why.to_string())
+    } else {
+        NoLog::Failed
+    }
+}
+
+/// Whether another try would bring the same.
+fn stays(why: &Failed) -> bool {
+    matches!(
+        why,
+        Failed::Sso { .. }
+            | Failed::MissingRight { .. }
+            | Failed::Conflict(_)
+            | Failed::Refused(_)
+            | Failed::Unreadable(_)
+    )
 }
 
 fn missing(why: NoLog) -> Log {

@@ -4,6 +4,7 @@
 mod changes;
 mod ends;
 mod failure;
+mod failure_trouble;
 mod gh;
 mod graphql;
 mod lacks;

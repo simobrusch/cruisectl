@@ -10,13 +10,14 @@ use crate::domain::{
     Source,
 };
 use crate::ui::screens::detail::doc::{Doc, GAP, Join, code, pieces};
-use crate::ui::screens::looks::{BROKEN, NO_FAILED_JOB, place};
+use crate::ui::screens::looks::{BROKEN, NO_FAILED_JOB, NO_NOTES, missing_jobs, place};
 use crate::ui::screens::words::{count, run_mark};
 use crate::ui::text::clean;
 use crate::ui::theme::Theme;
 
 /// The part of a log with the message.
 pub const MESSAGE: &str = "message";
+const EMPTY: &str = "The log is empty.";
 const INDENT: &str = "    ";
 /// Before the line with the message.
 const POINTER: &str = "  > ";
@@ -36,8 +37,17 @@ pub struct LogOf {
     /// Without one, it is the log of the whole job.
     pub step: Option<FailedStep>,
     pub state: RunState,
-    /// The line with the message: where it should be, and what it says.
-    pub message: Option<(Option<u64>, String)>,
+    pub message: Option<Message>,
+}
+
+/// Where the message of a job stands in its log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Message {
+    /// The number of its line, if the whole log was counted.
+    line: Option<u64>,
+    /// What stands around it, and which of these lines it is.
+    lines: Vec<String>,
+    at: usize,
 }
 
 impl LogOf {
@@ -156,6 +166,10 @@ pub fn why(failure: Option<&Failure>, run: &Run, width: usize, theme: Theme) -> 
         text.warning(NO_FAILED_JOB);
         text.page_of(run);
     }
+    if let Some(note) = missing_jobs(failure) {
+        text.doc.gap();
+        text.warning(note);
+    }
     if jobs.len() > 0 {
         text.doc.gap();
         text.doc.part("others");
@@ -169,10 +183,14 @@ pub fn why(failure: Option<&Failure>, run: &Run, width: usize, theme: Theme) -> 
     let running = run.known_jobs().iter();
     let running = running.filter(|job| job.state == RunState::Running && !has_failed(job));
     let running: Vec<&Job> = running.filter(|_| failure.is_running).collect();
-    if !running.is_empty() {
+    let is_unknown = failure.is_running && run.jobs.is_none();
+    if !running.is_empty() || is_unknown {
         text.doc.gap();
         text.doc.part("running");
         text.doc.heading("Still running", "");
+        if is_unknown {
+            text.doc.note("  Jobs not read yet.");
+        }
         for job in running {
             text.job(LogOf {
                 job: job.id,
@@ -193,10 +211,10 @@ fn log_of(job: &FailedJob) -> LogOf {
         name: job.name.clone(),
         step: job.step.clone(),
         state: RunState::Failed,
-        message: message(job).map(|at| {
-            let before = job.log.before;
-            let line = before.map(|before| before + at as u64);
-            (line, job.log.lines[at].text.clone())
+        message: message(job).map(|at| Message {
+            line: job.log.before.map(|before| before + at as u64),
+            lines: job.log.lines.iter().map(|line| line.text.clone()).collect(),
+            at,
         }),
     }
 }
@@ -207,7 +225,8 @@ fn message(job: &FailedJob) -> Option<usize> {
 }
 
 fn reason(text: &mut Text, job: &FailedJob) {
-    let lines = &job.log.lines;
+    let lines = &job.log.lines[..];
+    let lines = if job.log.is_blank() { &[] } else { lines };
     let theme = text.doc.theme;
     if let Some(finding) = &job.finding {
         let title = Span::styled(format!("  {}", why_word(finding)), theme.title());
@@ -242,8 +261,18 @@ fn reason(text: &mut Text, job: &FailedJob) {
         }
         text.lines(lines, message(job));
     }
+    notes(text, job);
+}
+
+/// Why something about a job is missing.
+fn notes(text: &mut Text, job: &FailedJob) {
     if let Some(note) = note(&job.log) {
-        text.warning(note);
+        text.warning(&note);
+    } else if job.finding.is_none() && job.log.is_empty() {
+        text.doc.note(&format!("  {EMPTY}"));
+    }
+    if job.lacks_notes {
+        text.warning(NO_NOTES);
     }
 }
 
@@ -251,11 +280,13 @@ fn reason(text: &mut Text, job: &FailedJob) {
 fn in_short(text: &mut Text, job: &FailedJob) {
     let line = message(job).map(|at| job.log.lines[at].text.as_str());
     let first = || job.finding.as_ref()?.text.first().map(String::as_str);
-    if let Some(line) = line.or_else(first) {
+    if let (Some(line), Some(finding)) = (line.or_else(first), &job.finding) {
+        let guess = if finding.is_sure { "" } else { "Probably: " };
+        let line = clean(line.trim());
         text.doc
-            .line(vec![Span::raw(format!("{INDENT}{}", clean(line.trim())))]);
-    } else if let Some(note) = note(&job.log) {
-        text.warning(note);
+            .line(vec![Span::raw(format!("{INDENT}{guess}{line}"))]);
+    } else {
+        notes(text, job);
     }
 }
 
@@ -268,15 +299,17 @@ fn why_word(finding: &Finding) -> &'static str {
 }
 
 /// What to know about a log that isn't complete.
-fn note(log: &Log) -> Option<&'static str> {
+fn note(log: &Log) -> Option<Cow<'static, str>> {
     let is_empty = log.lines.is_empty();
-    Some(match log.missing? {
+    let note = match log.missing.as_ref()? {
+        NoLog::Refused(why) => return Some(format!("The log can't be read. {why}").into()),
         NoLog::Gone => "The log is no longer available.",
         NoLog::StillRunning => "The job still runs. The log of a step comes when it ends.",
         NoLog::TooLarge if is_empty => "The log is too large. Look at it on GitHub.",
         NoLog::TooLarge => "The log is too large, so only its end was read.",
         NoLog::Failed => "The log could not be read. cruisectl tries it again.",
-    })
+    };
+    Some(note.into())
 }
 
 /// A log as far as GitHub has it. Without a known message, its end is in front.
@@ -286,20 +319,21 @@ pub fn whole(log: Option<&Log>, of: &LogOf, run: &Run, width: usize, theme: Them
         return text;
     };
     let message = of.message.as_ref();
-    let message = message.and_then(|(at, line)| place_of(&log.lines, *at, line));
+    let message = message.and_then(|message| place_of(&log.lines, message));
     text.doc.follows = of.message.is_none();
     // The end is the next best place.
     let end = || log.lines.len().checked_sub(1);
     let front = message.or_else(end).filter(|_| of.message.is_some());
     text.doc.part("before");
-    match log.missing {
-        Some(NoLog::TooLarge) if !log.lines.is_empty() => {
-            text.warning("Only the end of the log is here, because it is too large.");
-            text.page_of(run);
-            text.doc.gap();
-        }
-        None if log.lines.is_empty() => text.doc.note("The log is empty."),
-        _ => {}
+    // Nobody counts what comes before the end of a large log, also while it grows.
+    let is_large = log.missing == Some(NoLog::TooLarge) || log.before.is_none();
+    let is_told = is_large && !log.lines.is_empty();
+    if is_told {
+        text.warning("Only the end of the log is here, because it is too large.");
+        text.page_of(run);
+        text.doc.gap();
+    } else if log.missing.is_none() && log.is_blank() {
+        text.doc.note(EMPTY);
     }
     for (index, line) in log.lines.iter().enumerate() {
         let is_message = message == Some(index);
@@ -311,18 +345,33 @@ pub fn whole(log: Option<&Log>, of: &LogOf, run: &Run, width: usize, theme: Them
             text.doc.part("after");
         }
     }
-    let is_told = log.missing == Some(NoLog::TooLarge) && !log.lines.is_empty();
+    let is_told = is_told && log.missing == Some(NoLog::TooLarge);
     if let Some(note) = note(log).filter(|_| !is_told) {
         text.doc.gap();
-        text.warning(note);
+        text.warning(&note);
     }
     text
 }
 
-/// The line that says this, if possible the one with this number.
-fn place_of(lines: &[LogLine], number: Option<u64>, text: &str) -> Option<usize> {
-    let is_it = |index: &usize| lines.get(*index).is_some_and(|line| line.text == text);
-    let number = number.and_then(|number| usize::try_from(number).ok());
-    let last = || lines.iter().rposition(|line| line.text == text);
-    number.filter(is_it).or_else(last)
+/// The line of the message, by its number, or else the one with the most of the same
+/// lines around it: many tools repeat what failed at the end.
+fn place_of(lines: &[LogLine], message: &Message) -> Option<usize> {
+    let Message {
+        line,
+        lines: around,
+        at,
+    } = message;
+    let text = around.get(*at)?;
+    let is_it = |index: &usize| lines.get(*index).is_some_and(|line| line.text == *text);
+    let number = line.and_then(|line| usize::try_from(line).ok());
+    let same_around = |index: &usize| {
+        let there = around.iter().enumerate().filter(|(other, text)| {
+            let line = (index + other).checked_sub(*at);
+            line.and_then(|line| lines.get(line))
+                .is_some_and(|line| line.text == **text)
+        });
+        there.count()
+    };
+    let best = || (0..lines.len()).filter(is_it).max_by_key(same_around);
+    number.filter(is_it).or_else(best)
 }

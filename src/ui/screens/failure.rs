@@ -123,12 +123,11 @@ impl Why {
                 key("N", "Previous", KeyCode::Char('N')),
             ]
         });
-        let always = [
-            key("/", "Search", KeyCode::Char('/')),
-            key("Esc", back, KeyCode::Esc),
-        ];
-        let next = next.into_iter().flatten();
-        open.into_iter().chain(next).chain(always).collect()
+        let search = page.has_rows();
+        let search = search.then(|| key("/", "Search", KeyCode::Char('/')));
+        let next = next.into_iter().flatten().chain(search);
+        let back = key("Esc", back, KeyCode::Esc);
+        open.into_iter().chain(next).chain([back]).collect()
     }
 
     /// The run, or the job whose log is in front.

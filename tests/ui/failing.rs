@@ -7,12 +7,12 @@ use super::detail_support::*;
 use super::lists::{assert_order, assert_shows};
 use super::support::*;
 
-const FAILED: ItemRef = ItemRef::Run(1);
+pub const FAILED: ItemRef = ItemRef::Run(1);
 const NIGHTLY: ItemRef = ItemRef::Run(2);
-const RUNNING: ItemRef = ItemRef::Run(4);
+pub const RUNNING: ItemRef = ItemRef::Run(4);
 
 /// The screen for this run, if GitHub says this about it.
-fn why_with(item: ItemRef, change: impl Fn(&mut Failure)) -> Ui {
+pub fn why_with(item: ItemRef, change: impl Fn(&mut Failure)) -> Ui {
     let mut ui = detail(snapshot(), item);
     ui.size = (80, 40);
     ui.key(ENTER);
@@ -24,12 +24,12 @@ fn why_with(item: ItemRef, change: impl Fn(&mut Failure)) -> Ui {
     ui
 }
 
-fn why(item: ItemRef) -> Ui {
+pub fn why(item: ItemRef) -> Ui {
     why_with(item, |_| {})
 }
 
 /// The log of the first job after this change.
-fn log_with(item: ItemRef, change: impl Fn(&mut Log)) -> Ui {
+pub fn log_with(item: ItemRef, change: impl Fn(&mut Log)) -> Ui {
     let mut ui = why(item);
     ui.key(ENTER);
     ui.read_changed(|content| {
@@ -44,7 +44,7 @@ fn log(item: ItemRef) -> Ui {
     log_with(item, |_| {})
 }
 
-fn line(text: &str) -> LogLine {
+pub fn line(text: &str) -> LogLine {
     LogLine {
         at: None,
         kind: LineKind::Plain,
@@ -52,13 +52,13 @@ fn line(text: &str) -> LogLine {
     }
 }
 
-fn numbered(count: usize) -> Vec<LogLine> {
+pub fn numbered(count: usize) -> Vec<LogLine> {
     (1..=count)
         .map(|n| line(&format!("log line {n}")))
         .collect()
 }
 
-fn other_job(id: u64, name: &str) -> FailedJob {
+pub fn other_job(id: u64, name: &str) -> FailedJob {
     FailedJob {
         id,
         name: name.into(),
@@ -67,12 +67,13 @@ fn other_job(id: u64, name: &str) -> FailedJob {
             name: "Compare pages".into(),
         }),
         finding: None,
+        lacks_notes: false,
         log: Log::default(),
     }
 }
 
 /// Clicks on a row twice and answers what the screen asks then.
-fn open_row(ui: &mut Ui, text: &str) {
+pub fn open_row(ui: &mut Ui, text: &str) {
     ui.double_click(text);
     ui.read();
 }
@@ -358,10 +359,11 @@ fn what_is_missing_is_named() {
         ),
         (NoLog::StillRunning, "still runs", "still runs"),
         (NoLog::TooLarge, "too large", "too large"),
+        (NoLog::Refused("No right.".into()), "No right.", "No right."),
     ] {
         let mut ui = why_with(FAILED, |failure| {
             failure.jobs[0].log = Log {
-                missing: Some(missing),
+                missing: Some(missing.clone()),
                 ..Log::default()
             };
             failure.jobs[0].finding = None;
@@ -377,7 +379,7 @@ fn what_is_missing_is_named() {
         ui.read_changed(|content| {
             if let Content::Log(log) = content {
                 *log = Log {
-                    missing: Some(missing),
+                    missing: Some(missing.clone()),
                     ..Log::default()
                 };
             }

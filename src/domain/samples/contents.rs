@@ -62,7 +62,8 @@ const _: fn(RowKind, LineKind, NoLog, Source) = |row, line, no_log, source| {
         | LineKind::Cut => {}
     }
     match no_log {
-        NoLog::Gone | NoLog::StillRunning | NoLog::TooLarge | NoLog::Failed => {}
+        NoLog::Gone | NoLog::StillRunning | NoLog::TooLarge | NoLog::Failed | NoLog::Refused(_) => {
+        }
     }
     match source {
         Source::Annotation | Source::Log(_) => {}
@@ -309,6 +310,7 @@ fn failure() -> Failure {
             from,
             is_sure: true,
         }),
+        lacks_notes: true,
         log,
     };
     let reasons = [
@@ -316,6 +318,7 @@ fn failure() -> Failure {
         NoLog::StillRunning,
         NoLog::TooLarge,
         NoLog::Failed,
+        NoLog::Refused("No.".into()),
     ];
     let without_log = reasons.map(|reason| {
         let missing = Some(reason);
@@ -330,6 +333,7 @@ fn failure() -> Failure {
         jobs: jobs.into_iter().chain(without_log).collect(),
         is_workflow_broken: true,
         is_running: true,
+        missing: Some(NoJobs::Failed),
     }
 }
 

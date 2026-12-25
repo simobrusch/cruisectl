@@ -5941,6 +5941,7 @@
                       ]
                     },
                     "id": 9,
+                    "lacks_notes": true,
                     "log": {
                       "before": 120,
                       "lines": [
@@ -6016,6 +6017,7 @@
                       ]
                     },
                     "id": 9,
+                    "lacks_notes": true,
                     "log": {
                       "before": null,
                       "lines": [],
@@ -6040,6 +6042,7 @@
                       ]
                     },
                     "id": 9,
+                    "lacks_notes": true,
                     "log": {
                       "before": null,
                       "lines": [],
@@ -6064,6 +6067,7 @@
                       ]
                     },
                     "id": 9,
+                    "lacks_notes": true,
                     "log": {
                       "before": null,
                       "lines": [],
@@ -6088,6 +6092,7 @@
                       ]
                     },
                     "id": 9,
+                    "lacks_notes": true,
                     "log": {
                       "before": null,
                       "lines": [],
@@ -6098,8 +6103,36 @@
                       "name": "Run tests",
                       "number": 4
                     }
+                  },
+                  {
+                    "finding": {
+                      "from": "Annotation",
+                      "is_sure": true,
+                      "place": {
+                        "line": 3,
+                        "path": "src/card.rs"
+                      },
+                      "text": [
+                        "test failed"
+                      ]
+                    },
+                    "id": 9,
+                    "lacks_notes": true,
+                    "log": {
+                      "before": null,
+                      "lines": [],
+                      "missing": {
+                        "Refused": "No."
+                      }
+                    },
+                    "name": "build",
+                    "step": {
+                      "name": "Run tests",
+                      "number": 4
+                    }
                   }
-                ]
+                ],
+                "missing": "Failed"
               }
             }
           },

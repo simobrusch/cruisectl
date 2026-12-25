@@ -61,12 +61,14 @@ fn without_log(missing: NoLog) -> Failure {
         name: "unit tests".into(),
         step: None,
         finding: None,
+        lacks_notes: false,
         log,
     };
     Failure {
         jobs: vec![job],
         is_workflow_broken: false,
         is_running: false,
+        missing: None,
     }
 }
 
@@ -77,6 +79,8 @@ fn a_log_that_may_still_come_is_read_again() {
         (NoLog::StillRunning, true),
         (NoLog::Gone, false),
         (NoLog::TooLarge, false),
+        // Somebody can give the right to it.
+        (NoLog::Refused("No right.".into()), true),
     ] {
         let at_run = Subject::Failure {
             repo: "shop/pay".into(),
@@ -85,7 +89,10 @@ fn a_log_that_may_still_come_is_read_again() {
         };
         let mut looks = Looks::default();
         looks.ask(1, at_run.clone(), at(100));
-        looks.answer(1, Ok(Box::new(Content::Failure(without_log(missing)))));
+        looks.answer(
+            1,
+            Ok(Box::new(Content::Failure(without_log(missing.clone())))),
+        );
 
         let due = looks.due(vec![at_run], at(120));
 
@@ -109,10 +116,14 @@ fn every_missing_log_is_told() {
             NoLog::Failed,
             "The log of unit tests could not be read. cruisectl tries it again.",
         ),
+        (
+            NoLog::Refused("GitHub doesn't let your login do this: x".into()),
+            "The log of unit tests can't be read. GitHub doesn't let your login do this: x",
+        ),
     ] {
         let reasons = reasons(&without_log(missing));
         assert_eq!(reasons.len(), 1);
-        assert_eq!(reasons[0].note.as_deref(), Some(text));
+        assert_eq!(reasons[0].notes, [text]);
     }
 }
 
@@ -139,7 +150,7 @@ fn a_guess_says_that_it_is_one() {
             place: Some("src/pay.rs:7".into()),
             lines: vec!["expected 3".into()],
             before: None,
-            note: None,
+            notes: Vec::new(),
         };
         assert_eq!(reasons(&failure), [expected]);
     }
@@ -160,6 +171,7 @@ fn a_broken_workflow_file_is_named_as_the_reason() {
         jobs: Vec::new(),
         is_workflow_broken,
         is_running: false,
+        missing: None,
     };
 
     for (is_broken, text) in [
@@ -182,7 +194,7 @@ fn a_log_is_read_again_only_if_it_grows() {
         let mut looks = Looks::default();
         looks.ask(1, log(9), at(100));
         let content = Log {
-            missing,
+            missing: missing.clone(),
             ..Log::default()
         };
         looks.answer(1, Ok(Box::new(Content::Log(content))));

@@ -8,7 +8,7 @@ use super::doc::{Doc, GAP};
 use super::shorten::Long;
 use super::words::{age, count, duration, run_mark};
 use crate::domain::{Job, Run, RunState};
-use crate::ui::screens::looks::{Looks, Reason, failure_of, reasons};
+use crate::ui::screens::looks::{Looks, Reason, failure_of, missing_jobs, reasons};
 use crate::ui::text::{clean, pad, width};
 
 /// How much of a log is shown.
@@ -115,9 +115,15 @@ fn draw_failure(doc: &mut Doc, run: &Run, looks: &Looks, context: &Context) {
         doc.wrapped(Span::raw("    "), &state, style);
         doc.gap();
     }
-    let reasons = looks.failure(run).map(reasons);
-    for reason in reasons.into_iter().flatten() {
+    let Some(failure) = looks.failure(run) else {
+        return;
+    };
+    for reason in reasons(failure) {
         draw_reason(doc, &reason);
+    }
+    if let Some(note) = missing_jobs(failure) {
+        doc.wrapped(Span::raw("    "), note, doc.theme.warning());
+        doc.gap();
     }
 }
 
@@ -140,7 +146,7 @@ fn draw_reason(doc: &mut Doc, reason: &Reason) {
         doc.line([title].into_iter().chain(place).chain(before).collect());
         doc.recorded(4, &reason.lines[hidden..].join("\n"), Style::new());
     }
-    if let Some(note) = &reason.note {
+    for note in &reason.notes {
         doc.wrapped(Span::raw("    "), note, doc.theme.warning());
     }
     doc.gap();

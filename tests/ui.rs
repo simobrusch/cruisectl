@@ -32,6 +32,7 @@ mod ui {
     mod edit_texts;
     mod empty;
     mod failing;
+    mod failing_care;
     mod first_tab;
     mod frame;
     mod held_keys;
