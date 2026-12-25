@@ -17,7 +17,7 @@ use crate::domain::{Right, Sprint, SprintAnswer, SprintReport, SprintRequest};
 use crate::protocol::ToEngine;
 use crate::ui::SprintCmd;
 use crate::ui::hits::{Plan, SprintStep, Target};
-use crate::ui::screens::{NO_SPRINTS, Way, id_if_needed, may_not};
+use crate::ui::screens::{NO_SPRINTS, Way, may_not};
 
 const NONE_ACTIVE: &str = "No sprint is active, so there is none to complete.";
 const NONE_TO_START: &str = "There is no sprint to start. Create one with :sprint create.";
@@ -381,8 +381,7 @@ fn steps(sprints: &[Sprint], is_active: bool) -> impl Iterator<Item = (String, T
         } else {
             (words::start(&sprint.name), SprintStep::Start(sprint.id))
         };
-        let id = id_if_needed(sprints, sprint);
-        let id = id.map_or_else(String::new, |id| format!("  {id}"));
-        (format!("{label}{id}"), Target::Sprint(step))
+        let label = words::entry(label, sprint, sprints);
+        (label, Target::Sprint(step))
     })
 }

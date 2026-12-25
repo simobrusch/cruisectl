@@ -1,6 +1,7 @@
 //! What the boxes about sprints say.
 
 use crate::domain::{Sprint, SprintItem, SprintReport};
+use crate::ui::screens::id_if_needed;
 use crate::ui::text::{clean, fit};
 
 pub(super) const NEW_NAME: &str = "What is the new sprint called?";
@@ -11,6 +12,14 @@ const NAME: usize = 30;
 
 pub(super) fn named(name: &str) -> String {
     fit(&clean(name), NAME)
+}
+
+/// An entry for a sprint in a list to choose from. `sprints` are all of the board.
+pub(super) fn entry(text: String, sprint: &Sprint, sprints: &[Sprint]) -> String {
+    match id_if_needed(sprints, sprint) {
+        Some(id) => format!("{text}  {id}"),
+        None => text,
+    }
 }
 
 pub(super) fn start(name: &str) -> String {

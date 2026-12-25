@@ -371,6 +371,32 @@ fn a_future_sprint_is_offered_before_an_active_one() {
     assert!(at("2  Sprint 41") < at("3  The backlog"), "{text}");
 }
 
+/// Once the sprint has ended, nobody can take back where they went.
+#[test]
+fn open_stories_go_to_the_chosen_one_of_two_sprints_with_the_same_name() {
+    for (key, id) in [("1", 43), ("2", 44)] {
+        let mut ui = Ui::showing(with_sprints(1, &["Sprint 42", "Same", "Same", "Other"]));
+        let (ask, _) = asked(&ui.command(":sprint close"));
+        let end = SprintAnswer::End {
+            report: report(),
+            note: None,
+        };
+        answer(&mut ui, ask, end);
+        ui.keys("y");
+        let entries = ["1  Same  ID 43", "2  Same  ID 44", "3  Other  "];
+        for entry in entries {
+            assert!(ui.shows(entry), "{entry}\n{}", ui.text());
+        }
+        assert!(!ui.shows("Other  ID"), "{}", ui.text());
+
+        ui.keys(key);
+        ui.keys("Sprint 42");
+        let (_, request) = asked(&ui.key(ENTER));
+        let to_chosen = matches!(request, SprintRequest::Complete { to: Some(to), .. } if to == id);
+        assert!(to_chosen, "{request:?}");
+    }
+}
+
 #[test]
 fn a_day_that_no_clock_reaches_keeps_the_box() {
     let mut ui = starting();

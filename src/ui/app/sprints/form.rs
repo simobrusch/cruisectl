@@ -337,7 +337,7 @@ fn places(sprints: &[Sprint], ends: u64) -> Vec<Choice> {
     let (active, future): (Vec<&Sprint>, Vec<_>) = others.partition(|sprint| sprint.active);
     let choice = |sprint: &Sprint| Choice {
         via: sprint.id.to_string(),
-        label: words::named(&sprint.name),
+        label: words::entry(words::named(&sprint.name), sprint, sprints),
     };
     let backlog = Choice {
         via: BACKLOG.into(),
