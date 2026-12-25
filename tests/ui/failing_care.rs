@@ -279,12 +279,12 @@ fn a_search_can_be_pasted() {
 #[test]
 fn a_click_in_a_search_puts_the_cursor_there() {
     let mut ui = searching();
-    ui.keys("nedle");
+    ui.keys("dle");
 
-    let (x, y) = ui.place_of("/nedle");
-    // Right before the d.
-    ui.mouse(LEFT, (x + 3, y));
-    ui.keys("e");
+    let (x, y) = ui.place_of("/dle");
+    // Right before the first letter.
+    ui.mouse(LEFT, (x + 1, y));
+    ui.keys("nee");
 
     assert_shows(&ui, &["/needle"]);
 }
