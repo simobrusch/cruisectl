@@ -7,7 +7,7 @@ expression: ui.text()
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  Answer Jonas in src/export.rs:52
- Jonas: Finance imports the old name. Can we keep both until March? ```suggestion "customer", "customer_ref", ```
+ Jonas: Finance imports the old name. Can we keep both until March?
 
  Until March, then the old name goes.
 
