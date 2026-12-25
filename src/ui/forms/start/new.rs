@@ -4,25 +4,22 @@
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::text::Line;
 
 use super::list::{Entry, List, draw_input};
-use super::page::{Page, hint};
+use super::page::{Page, draw_long_trouble, hint};
 use super::values::Values;
 use crate::domain::{Content, Deed, Errand, PrId, Repo, Snapshot, StartNames, Subject, Workflows};
 use crate::ui::app::hints::Hint;
 use crate::ui::forms::{Form, FormStep, Opened};
 use crate::ui::screens::View;
 use crate::ui::screens::prompt::input::Input;
-use crate::ui::text::{clean, width, wrap};
+use crate::ui::text::clean;
 
 const NO_REPO: &str = "No repo of GitHub is known yet. Connect GitHub first, or wait a moment.";
 const NO_WORKFLOW: &str =
     "No workflow here can be started by hand. Its file needs \"workflow_dispatch\" for that.";
 const MORE_WORKFLOWS: &str =
     "GitHub has more workflows than these. Start the others on its website.";
-/// So much of the last row the app needs for its key.
-const FOR_KEY: usize = 20;
 
 pub fn open(pr: Option<&PrId>, s: &Snapshot) -> Result<Opened, String> {
     // Where nobody knows the right, GitHub decides.
@@ -278,8 +275,7 @@ impl NewForm {
         self.problem = None;
     }
 
-    /// Why GitHub's answer isn't here, if that is too long for the last row, where
-    /// the app says it.
+    /// Why GitHub's answer isn't here.
     fn draw_trouble(&self, frame: &mut Frame, inside: Rect, view: &View) {
         let at = match (self.step, &self.asked, &self.repo) {
             (Step::Workflow, ..) if self.workflows.is_none() => self.look_for_workflows(),
@@ -292,17 +288,8 @@ impl NewForm {
             }
             _ => None,
         };
-        let state = at.and_then(|at| view.looks.state(&at, view.now, view.theme));
-        let columns = usize::from(inside.width);
-        let too_long = |(text, _): &(String, _)| width(text) + FOR_KEY > columns;
-        let Some((text, style)) = state.filter(too_long) else {
-            return;
-        };
-        let rows = wrap(&text, columns).into_iter();
-        let rows = rows.map(|row| Line::styled(row, style));
-        // Below the branch.
-        for (line, row) in rows.zip(inside.rows().skip(2)) {
-            frame.render_widget(line, row);
+        if let Some(at) = at {
+            draw_long_trouble(frame, inside, &at, view);
         }
     }
 

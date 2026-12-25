@@ -46,7 +46,7 @@ A column with a limit shows `3/4`. With `! 5/4` it has too many stories, and wit
 
 ## Pull requests and their stories
 
-cruisectl can't show comments on pull requests yet. It can't open, review or merge them either. On GitHub, it can only start, rerun and cancel workflows so far.
+cruisectl can't show comments on pull requests yet. It can't open, review or merge them either. On GitHub, it can only start, rerun and cancel workflows, and approve or reject deployments so far.
 
 The board shows the open pull requests of a story, and `:work` those that wait for you. For each repo, cruisectl reads at most 100.
 

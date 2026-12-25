@@ -97,7 +97,10 @@ impl App {
         let place = self.form_place();
         let is_there = place.run.is_some() || place.pr.is_some();
         let wanted = forms::wanted(cmd, &place, snapshot).filter(|_| is_there);
-        let wanted = wanted.filter(|wanted| matches!(wanted, forms::Wanted::Start(_)));
+        let is_for_run = |wanted: &forms::Wanted| {
+            matches!(wanted, forms::Wanted::Start(_) | forms::Wanted::Deploy(..))
+        };
+        let wanted = wanted.filter(is_for_run);
         wanted.is_some_and(|wanted| forms::open(&wanted, snapshot).is_ok())
     }
 

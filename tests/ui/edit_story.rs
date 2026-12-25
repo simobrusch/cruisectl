@@ -41,14 +41,19 @@ pub fn edit_page(locked: &[&str], is_changed: bool) -> StoryPage {
     }
 }
 
-/// The details of the story with its form over them.
-pub fn form_of(page: StoryPage) -> Ui {
-    let mut data = snapshot();
-    data.account = Some(JiraAccount {
+/// The account of these forms.
+pub fn account() -> JiraAccount {
+    JiraAccount {
         site: "example.atlassian.net".into(),
         email: "alex@example.com".into(),
         board: 1,
-    });
+    }
+}
+
+/// The details of the story with its form over them.
+pub fn form_of(page: StoryPage) -> Ui {
+    let mut data = snapshot();
+    data.account = Some(account());
     let mut ui = Ui::showing(data);
     ui.command(":backlog");
     ui.keys(&format!("/{KEY}"));
@@ -72,8 +77,16 @@ pub fn with_edit(stage: EditStage) -> cruisectl::domain::Snapshot {
         key: key(),
         title: "Retry".into(),
         stage,
+        is_on_disk: true,
     }];
     data
+}
+
+/// The engine shows a change before it says that it is saved.
+pub fn change_shown(ui: &mut Ui, stage: EditStage) {
+    let mut data = with_edit(stage);
+    data.account = Some(account());
+    ui.app.on_message(ToUi::Snapshot(Box::new(data)));
 }
 
 #[test]
@@ -224,8 +237,10 @@ fn closing_keeps_a_change_but_drops_a_story_that_was_only_looked_at() {
 
     let mut ui = edited_form();
     ui.keys("!");
-    let (_, request) = asked(&ui.key(ESC));
+    let (ask, request) = asked(&ui.key(ESC));
     assert!(matches!(request, StoryRequest::Keep { .. }), "{request:?}");
+    change_shown(&mut ui, EditStage::Writing);
+    kept(&mut ui, ask);
     assert!(
         ui.shows("Kept, but PAY-142 isn't changed in Jira yet"),
         "{}",
@@ -234,7 +249,9 @@ fn closing_keeps_a_change_but_drops_a_story_that_was_only_looked_at() {
 
     // Nothing was typed in this window, but there is something from before.
     let mut ui = form_of(edit_page(&[], true));
+    change_shown(&mut ui, EditStage::Writing);
     assert_eq!(ui.key(ESC), []);
+    assert!(ui.shows("Kept, but PAY-142"), "{}", ui.text());
 }
 
 #[test]
@@ -310,8 +327,10 @@ fn a_text_from_the_editor_stays_after_a_no() {
     let mut ui = form_of(page);
     assert!(ui.shows("From the editor"), "{}", ui.text());
     ui.keys("n");
-    // A drop would delete it.
+    // The engine shows it as a change. A drop would delete it.
+    change_shown(&mut ui, EditStage::Writing);
     assert_eq!(ui.key(ESC), []);
+    assert!(ui.shows("Kept, but PAY-142"), "{}", ui.text());
 }
 
 #[test]

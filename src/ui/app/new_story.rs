@@ -19,6 +19,7 @@ pub(super) use self::edit::NOT_HERE;
 use self::saving::{Carried, Keeping, Offer};
 use super::dialogs::Dialog;
 use super::hints::{Hint, place};
+use super::kept::{GONE, Rest};
 use super::questions::Question;
 use super::shown::Shown;
 use super::{App, Effect, Engine, Note};
@@ -35,6 +36,7 @@ const KEPT: &str = "Kept as a draft. It's in :backlog, or on the board in its sp
 const KEPT_IN_LIST: &str = "Kept as a draft. It's in :backlog.";
 const NOT_KEPT: &str = "The engine isn't running, so the last words aren't saved. Restart it \
                         with Ctrl+r, or throw the story away with Ctrl+x.";
+const ON_ITS_WAY: &str = "This story is on its way to Jira.";
 /// Short enough for a small window.
 const UNKNOWN: &str = "It's unclear whether the story was created. Look at the board first.";
 
@@ -73,8 +75,12 @@ pub(super) struct Asked {
     what: What,
     /// How the user knows the story.
     name: String,
-    /// Whether it is about a change of a story that Jira has.
-    is_edit: bool,
+    /// The new story that it saves or sends, or the change.
+    draft: Option<Uuid>,
+    /// The story of Jira that it is about, `None` for a new one.
+    edits: Option<StoryKey>,
+    /// What to say once the text is saved, if its form has closed meanwhile.
+    kept: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +121,13 @@ pub(super) enum Yes {
     LetAi(u64),
     /// Delete the story that was made from this draft.
     TakeBack(Uuid),
+}
+
+impl Asked {
+    /// Whether the engine still saves the text of a closed form.
+    pub fn is_saving(&self) -> bool {
+        self.kept.is_some()
+    }
 }
 
 impl Yes {
@@ -243,19 +256,21 @@ impl App {
         name: &str,
     ) -> Effect {
         self.last_ask += 1;
-        let is_edit = match &request {
-            StoryRequest::Edit { .. } => true,
-            StoryRequest::Keep { typing, .. } | StoryRequest::Send { typing, .. } => {
-                typing.edits.is_some()
+        let (draft, edits) = match &request {
+            StoryRequest::Edit { key } => (None, Some(key.clone())),
+            StoryRequest::Keep { id, typing, .. } | StoryRequest::Send { id, typing, .. } => {
+                (Some(*id), typing.edits.clone())
             }
-            _ => false,
+            _ => (None, None),
         };
         self.asked.push(Asked {
-            is_edit,
+            draft,
+            edits,
             ask: self.last_ask,
             account: account.clone(),
             what,
             name: clean(name),
+            kept: None,
         });
         Effect::Send(ToEngine::NewStory {
             ask: self.last_ask,
@@ -295,12 +310,52 @@ impl App {
     fn stop_waiting(&mut self) -> Vec<Effect> {
         // The words before another work type may not be on disk yet.
         let saved = self.keep_now();
-        let kept = self.kept_text();
-        self.close_writing();
         if saved.is_some() {
-            self.messages.inform(&kept);
+            self.close_kept(Rest::OnDisk);
+        } else {
+            self.close_writing();
         }
         saved.into_iter().collect()
+    }
+
+    /// Where the text of the form is, as far as the window knows.
+    fn rest_of_open_story(&mut self) -> Rest {
+        let open = self.writing().and_then(|writing| {
+            let form = writing.form.as_ref()?;
+            Some((writing.account.clone(), writing.edits.clone(), form.id))
+        });
+        open.map_or(Rest::Unknown, |(account, edits, id)| {
+            self.rest_of_draft(account.as_ref(), edits.as_ref(), id)
+        })
+    }
+
+    /// Where the text of a new story is, or that of a change of the story `edits`.
+    fn rest_of_draft(
+        &self,
+        account: Option<&JiraAccount>,
+        edits: Option<&StoryKey>,
+        id: Uuid,
+    ) -> Rest {
+        match edits {
+            Some(key) => self.rest_of_edit(account, key),
+            None => self.rest_of_story(account, id),
+        }
+    }
+
+    /// Closes the form. If the engine still saves the text, its answer counts, and
+    /// else `rest` does.
+    fn close_kept(&mut self, rest: Rest) {
+        let kept = self.kept_text();
+        let key = self.edited_key();
+        let last = self.writing().and_then(|writing| writing.keeping);
+        self.close_writing();
+        let mut asked = self.asked.iter_mut();
+        let asked = asked.find(|asked| last.is_some_and(|last| last.ask == asked.ask));
+        let text = match (asked, rest) {
+            (Some(asked), _) => Self::wait_for_save(kept, &mut asked.kept),
+            (None, _) => where_it_is(rest, key.as_deref(), &kept),
+        };
+        self.messages.inform(&text);
     }
 
     /// What to say when a new story stays as a draft.
@@ -397,9 +452,14 @@ impl App {
     /// Closes the form. What was typed stays as a draft.
     fn leave_story(&mut self) -> Vec<Effect> {
         let is_connected = self.engine == Engine::Connected;
+        let rest = self.rest_of_open_story();
         let Some(writing) = self.writing() else {
             return Vec::new();
         };
+        let is_known = writing.is_dirty || writing.keeping.is_some();
+        if writing.is_typed && !is_known {
+            writing.is_dirty = rest.needs_save();
+        }
         if writing.is_dirty && !is_connected {
             self.say_alone();
             return Vec::new();
@@ -409,9 +469,7 @@ impl App {
         }
         let mistake = writing.form.as_ref().and_then(Form::mistake);
         let saved = self.keep_now();
-        let kept = self.kept_text();
-        self.close_writing();
-        self.messages.inform(&kept);
+        self.close_kept(rest);
         if let Some(mistake) = mistake {
             self.messages
                 .fail(&format!("One thing wasn't kept: {mistake}"));
@@ -463,5 +521,17 @@ impl App {
                 Vec::new()
             }
         }
+    }
+}
+
+/// What to say about a text whose form is closed: a new story, or a change of the
+/// story with this key. `kept` is for one that waits.
+fn where_it_is(rest: Rest, key: Option<&str>, kept: &str) -> String {
+    match (rest, key) {
+        (Rest::OnItsWay, Some(key)) => edit::on_its_way(key),
+        (Rest::OnItsWay, None) => ON_ITS_WAY.into(),
+        (Rest::InJira | Rest::Gone, Some(key)) => edit::no_change(key),
+        (Rest::InJira | Rest::Gone, None) => GONE.into(),
+        (Rest::OnDisk | Rest::InMemory | Rest::Unknown, _) => kept.into(),
     }
 }
