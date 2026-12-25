@@ -6,6 +6,7 @@ mod create;
 mod crossing;
 mod deeds;
 mod dropped;
+mod edit;
 mod fake;
 mod fake_hands;
 mod github;

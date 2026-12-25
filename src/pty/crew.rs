@@ -5,6 +5,7 @@
 //! stays, and that is a session of its own (`setsid`, a server of tmux) or a
 //! program that ignores the closed terminal and doesn't use it (`nohup`).
 
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -183,7 +184,16 @@ impl Crew {
     }
 
     pub fn kill(&self) {
-        for one in &self.left() {
+        let left = self.left();
+        // Whoever waits for another one would go on as soon as that one has ended,
+        // so first all of them stand still. Not for a shell: only a sandbox ends with
+        // us, so if we were killed in between, nobody would wake the rest.
+        if self.is_sandbox() {
+            for one in parents_first(&left) {
+                self.send(one, Signal::STOP);
+            }
+        }
+        for one in &left {
             self.send(one, Signal::KILL);
         }
         // Nobody can be found there.
@@ -201,9 +211,47 @@ impl Crew {
     }
 }
 
+/// A parent can see that its child stands still, and go on. Numbers don't tell who
+/// is older, since they start again at some point.
+fn parents_first(all: &[Process]) -> Vec<&Process> {
+    let ids: HashSet<i32> = all.iter().map(|one| one.id).collect();
+    let mut children: HashMap<i32, Vec<&Process>> = HashMap::new();
+    for one in all {
+        children.entry(one.parent).or_default().push(one);
+    }
+    let has_no_parent = |one: &&Process| !ids.contains(&one.parent);
+    let mut sorted: Vec<_> = all.iter().filter(has_no_parent).collect();
+    let mut next = 0;
+    while let Some(parent) = sorted.get(next) {
+        sorted.extend(children.remove(&parent.id).unwrap_or_default());
+        next += 1;
+    }
+    sorted
+}
+
 /// All in the session of a shell but what the user detached.
 fn attached(leader: Pid, terminal: &Path) -> Vec<Process> {
     let mut all = members(leader);
     all.retain(|one| !one.is_detached(terminal));
     all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parents_come_before_their_children() {
+        let one = |(id, parent)| Process {
+            id,
+            parent,
+            session: 1,
+            start: 1,
+        };
+        let all = [(4, 9), (3, 4), (9, 30), (5, 9), (30, 1), (7, 2)].map(one);
+
+        let sorted: Vec<_> = parents_first(&all).iter().map(|one| one.id).collect();
+
+        assert_eq!(sorted, [30, 7, 9, 4, 5, 3]);
+    }
 }

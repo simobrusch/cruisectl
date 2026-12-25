@@ -1,9 +1,10 @@
 //! Reads what a program writes, and doesn't wait longer for it than it should.
 
 use std::future::Future;
+use std::os::fd::AsFd;
 use std::time::Duration;
 
-use rustix::io::Errno;
+use rustix::io::{Errno, ioctl_fionread};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
@@ -15,8 +16,8 @@ use super::stop::State;
 const LAST_READ: Duration = Duration::from_millis(200);
 /// In bytes.
 const PIECE: usize = 16 * 1024;
-/// Read even after that time, in bytes. It is more than a terminal or a pipe
-/// usually holds, so whoever is slow to read still gets everything.
+/// Read even after that time, in bytes. It is more than a terminal holds, so
+/// whoever is slow to read still gets everything.
 const LAST_BYTES: usize = 256 * 1024;
 
 pub(super) struct Output<R> {
@@ -27,6 +28,23 @@ pub(super) struct Output<R> {
     last: Option<Instant>,
     /// What may still be read after that.
     left: usize,
+    /// How much waits to be read, in bytes.
+    waiting: fn(&R) -> usize,
+}
+
+/// Programs can make a pipe much larger than it usually is.
+fn in_pipe(pipe: &impl AsFd) -> usize {
+    let waiting = ioctl_fionread(pipe).unwrap_or_default();
+    usize::try_from(waiting).unwrap_or(usize::MAX)
+}
+
+impl<R: AsyncRead + AsFd + Unpin> Output<R> {
+    pub fn of_pipe(source: Option<R>, state: watch::Receiver<State>) -> Self {
+        Self {
+            waiting: in_pipe,
+            ..Self::new(source, state)
+        }
+    }
 }
 
 impl<R: AsyncRead + Unpin> Output<R> {
@@ -36,6 +54,7 @@ impl<R: AsyncRead + Unpin> Output<R> {
             state,
             last: None,
             left: LAST_BYTES,
+            waiting: |_| 0,
         }
     }
 
@@ -53,15 +72,18 @@ impl<R: AsyncRead + Unpin> Output<R> {
             state,
             last,
             left,
+            waiting,
         } = self;
         let mut piece = vec![0; PIECE];
         let reader = source.as_mut()?;
         // Something that writes without end would otherwise keep us from noticing.
-        if last.is_none() && state.borrow().is_over() {
-            *last = Some(Instant::now() + LAST_READ);
-        }
+        let mut is_over = state.borrow().is_over();
         tokio::pin!(closed);
         let result = loop {
+            if is_over && last.is_none() {
+                *last = Some(Instant::now() + LAST_READ);
+                *left = waiting(reader).max(LAST_BYTES);
+            }
             let is_late = last.is_some_and(|last| last <= Instant::now());
             tokio::select! {
                 biased;
@@ -73,7 +95,7 @@ impl<R: AsyncRead + Unpin> Output<R> {
                 }
                 // An error means that nobody watches the program any more.
                 _ = state.wait_for(State::is_over), if last.is_none() => {
-                    *last = Some(Instant::now() + LAST_READ);
+                    is_over = true;
                 }
                 () = sleep_until(last.unwrap_or_else(Instant::now)), if last.is_some() => {
                     break Ok(0);

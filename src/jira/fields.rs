@@ -214,7 +214,7 @@ impl Field {
 }
 
 /// How to fill in a field. `None` if there is no way here.
-fn kind(id: &str, field: &Value) -> Option<FormKind> {
+pub(super) fn kind(id: &str, field: &Value) -> Option<FormKind> {
     let schema = &field["schema"];
     let custom = schema["custom"].as_str().unwrap_or_default();
     let name = |text: &str| custom.rsplit(':').next() == Some(text);

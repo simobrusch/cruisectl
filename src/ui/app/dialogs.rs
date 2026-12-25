@@ -12,7 +12,7 @@ use super::deeds::OpenForm;
 use super::ideas::Ideas;
 use super::keys::is_plain;
 use super::menu::{Menu, Picked};
-use super::new_story::Writing;
+use super::new_story::{NOT_HERE, Writing};
 use super::pasted::Texts;
 use super::questions::{Answer, Question};
 use super::sprints::SprintBox;
@@ -155,6 +155,11 @@ impl Dialog {
         matches!(self, Self::Question(question) if is_it(&question.yes))
     }
 
+    pub fn is_about_form(&self) -> bool {
+        let is_it = |yes: &Answer| matches!(yes, Answer::Story(yes) if yes.is_about_form());
+        matches!(self, Self::Question(question) if is_it(&question.yes))
+    }
+
     pub fn is_about_story(&self) -> bool {
         match self {
             Self::Question(question) => {
@@ -201,6 +206,8 @@ impl App {
                 let offer = self.offer_after(id);
                 self.messages.inform_with(&text, offer);
             }
+            ActionOutcome::Replaced { .. } if is_foreign => self.messages.fail(NOT_HERE),
+            ActionOutcome::Replaced { key, notice } => self.tell_replaced(&notice, &key),
             // Some of the stories may have moved.
             ActionOutcome::Failed(text) => {
                 let offer = self.offer_after(id);
@@ -293,7 +300,8 @@ impl App {
 
     /// Every key except the answers and those for scrolling is ignored. Nothing
     /// counts before the question was drawn. A yes or a skip has to wait for a
-    /// moment, and a yes also for the end of the text. A no changes nothing.
+    /// moment, and a yes also for the end of the text. A no counts at once, unless
+    /// it closes a text of somebody else that is shown only here.
     fn on_answer(&mut self, event: KeyEvent, now: Timestamp) -> Vec<Effect> {
         let Some(Dialog::Question(question)) = self.dialogs.front_mut() else {
             return Vec::new();
@@ -310,9 +318,10 @@ impl App {
         if let Some(doubt) = question.is_not_there(event, now) {
             return self.settle_doubt(doubt, false);
         }
-        let yes = is_plain(event, 'y') && question.was_read() && question.takes_answers(now);
+        let yes = is_plain(event, 'y') && question.takes_yes(now);
         let can_say_no = !matches!(question.yes, Answer::Seen(_));
-        let no = can_say_no && is_plain(event, 'n') || event.code == KeyCode::Esc;
+        let is_no = can_say_no && is_plain(event, 'n') || event.code == KeyCode::Esc;
+        let no = is_no && question.takes_no(now);
         if !(yes || no) {
             match event.code {
                 KeyCode::Down => question.scroll_down(),
@@ -323,9 +332,13 @@ impl App {
             }
             return Vec::new();
         }
+        let shown = question.notice;
         if yes {
             let answer = question.yes.clone();
-            return self.settle(answer);
+            // First, or the story would come with the same text again.
+            let shown = shown.map(|notice| self.say_shown(notice));
+            let settled = self.settle(answer);
+            return shown.into_iter().chain(settled).collect();
         }
         if let Answer::Copy(session, _) = question.yes {
             self.panes.may_copy.insert(session, false);
@@ -349,7 +362,8 @@ impl App {
         if keeps_text {
             return self.keep_text();
         }
-        Vec::new()
+        let shown = shown.map(|notice| self.say_shown(notice));
+        shown.into_iter().collect()
     }
 
     fn settle(&mut self, answer: Answer) -> Vec<Effect> {

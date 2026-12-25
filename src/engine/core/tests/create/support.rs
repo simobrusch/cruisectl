@@ -62,6 +62,7 @@ impl Window {
             seen,
             now,
             edited: Vec::new(),
+            edits: None,
         }
     }
 
@@ -103,6 +104,12 @@ impl Writer {
         let answer = self.t.engine.new_story(None, request).await;
         self.t.engine.saved().await;
         answer
+    }
+
+    /// From the card, with a yes to the question.
+    pub async fn throw_away(&self, id: Uuid) -> StoryAnswer {
+        let (_, yes) = would_lose(self.ask(drop_it(id)).await);
+        self.ask(yes).await
     }
 
     pub async fn page(&self, sprint: Option<u64>) -> StoryPage {
@@ -190,6 +197,7 @@ pub fn typing(page: &StoryPage) -> Typing {
         seen: vec![page.version],
         now: page.version,
         edited: Vec::new(),
+        edits: None,
     }
 }
 
@@ -201,12 +209,21 @@ pub fn keep(page: &StoryPage) -> StoryRequest {
     }
 }
 
-/// As from the card, after the question.
+/// The question before something is thrown away, and what a yes sends.
+pub fn would_lose(answer: StoryAnswer) -> (String, StoryRequest) {
+    match answer {
+        StoryAnswer::WouldLose { question, yes } => (question, *yes),
+        other => panic!("a question, not {other:?}"),
+    }
+}
+
+/// As from the card, which shows only the title. So the engine asks.
 pub fn drop_it(id: Uuid) -> StoryRequest {
     StoryRequest::Drop {
         id,
         seen: None,
-        confirmed: true,
+        known: None,
+        texts: Vec::new(),
     }
 }
 

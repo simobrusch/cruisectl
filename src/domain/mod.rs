@@ -16,6 +16,7 @@ mod criteria;
 mod deed;
 mod details;
 mod draft;
+mod edit;
 mod entries;
 mod likeness;
 mod merging;
@@ -23,6 +24,7 @@ mod new_story;
 mod plain;
 mod pr;
 pub mod proof;
+mod quote;
 mod ready;
 mod repo;
 mod rich;
@@ -61,10 +63,14 @@ pub use clean::{
 pub use criteria::{CriteriaReading, criteria, has_definition_of_done, pieces, read_criteria};
 pub use deed::{
     Ask, Cancelled, Consent, Deed, DeedId, Doubt, Effort, Ended, Errand, KeptText, Made, MadeItem,
-    PartHash, RerunWhat, TextRef, question, question_about, quoted,
+    PartHash, RerunWhat, TextRef, question, question_about,
 };
 pub use details::{Attachment, Linked, RichComment, StoryDetails, Unread};
 pub use draft::{LineRemark, ReviewDraft, ReviewKind, Side};
+pub use edit::{
+    Base, Changed, Conflict, ESTIMATE, EditPart, EditStage, HistoryMark, Landed, OpenStory,
+    Replaced, SavedChange, StoryChange, StoryValues, TEXT, TITLE, UnsavedEdit, estimate_value,
+};
 pub use entries::{Entries, valid_line, valid_row};
 pub use likeness::Likeness;
 pub use merging::{
@@ -73,6 +79,7 @@ pub use merging::{
 pub use new_story::{Created, FormField, FormKind, NewStory, StoryForm, cannot_fill_in, is_empty};
 pub use plain::{line as plain_line, plain, row as plain_row};
 pub use pr::{AiReview, Link, Pr, PrId, PrState, RemarkHead, Review, Verdict};
+pub use quote::{BAR, in_line, named, quoted};
 pub use ready::{Fingerprint, LeftOut, ReadyAnswer, ReadyBy, ReadyRecord};
 pub use repo::{Repo, RepoRight};
 pub use rich::{
@@ -98,8 +105,8 @@ pub use subject::{
     Thread, ThreadId, ThreadKind, ThreadRights, Workflow, Workflows,
 };
 pub use unsaved::{
-    FoundText, StoryAnswer, StoryInput, StoryPage, StoryRequest, Typing, Unsaved, UnsavedStage,
-    start_of,
+    DraftDoubt, FoundText, KnownDraft, KnownText, Notice, StoryAnswer, StoryInput, StoryPage,
+    StoryRequest, Typing, Unsaved, UnsavedStage, start_of,
 };
 
 // What the readers of GitHub's texts give.

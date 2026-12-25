@@ -7,6 +7,7 @@ mod cloud;
 mod create;
 mod cursor;
 mod details;
+mod edit;
 mod error;
 mod fields;
 mod limit;
@@ -38,6 +39,7 @@ pub(crate) mod fake;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use self::edit::local;
 pub(crate) use crate::http::web::Web;
 pub use board::{BoardChoice, boards};
 pub use client::{Answer, Client};

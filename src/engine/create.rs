@@ -19,28 +19,32 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
-use self::claim::{Claimed, Typed};
+use self::claim::Claimed;
+pub(super) use self::claim::Typed;
 pub(super) use self::desk::on_disk;
 pub use self::desk::{Desk, Entries};
 use self::desk::{Entry, input};
+pub(super) use self::found::Left;
 use super::Engine;
 use super::core::CALL_LIMIT;
 use super::state::State;
 use super::sync::{Feed, fetch};
 use super::text::{ACCOUNT_CHANGED, SLOW_DISK, STOPPING};
 use super::trouble::Source;
-use crate::domain::{FoundText, JiraAccount, StoryAnswer, StoryForm, StoryPage, StoryRequest};
+use crate::domain::{
+    FoundText, JiraAccount, KnownDraft, KnownText, StoryAnswer, StoryForm, StoryPage, StoryRequest,
+};
 use crate::ports::{Jira, PortError};
 use crate::story_draft::{Draft, DraftStage, Removal};
 
-const NO_DRAFTS: &str = "Stories can't be written here.";
+pub(super) const NO_DRAFTS: &str = "Stories can't be written here.";
 const GONE: &str = "This story isn't here any more. It was thrown away, or Jira has it.";
 const IS_SENT: &str = "This story is on its way to Jira, so it can't be changed now.";
 const CHANGED_ELSEWHERE: &str =
     "This story was changed in another window meanwhile, so it was not thrown away.";
 const LOGIN_CHANGED: &str = "The login changed meanwhile.";
 
-type Account = Option<JiraAccount>;
+pub(super) type Account = Option<JiraAccount>;
 
 impl Engine {
     /// Drafts are kept there from now on. Reads those from before.
@@ -85,6 +89,8 @@ impl Engine {
             sent.map(|draft| (draft.id, draft.account.clone()))
                 .collect()
         };
+        // First, since a text of an editor can belong to an edit.
+        self.load_edits().await;
         self.gather_texts().await;
         self.drop_sent_texts().await;
         for (id, account) in sent {
@@ -140,8 +146,13 @@ impl Engine {
             StoryRequest::Drop {
                 id,
                 seen,
-                confirmed,
-            } => self.drop_story(&account, id, seen, confirmed).await,
+                known,
+                texts,
+            } => {
+                let known = (known, &*texts);
+                self.drop_story(&account, id, seen, known).await
+            }
+            StoryRequest::Edit { .. } | StoryRequest::Shown { .. } => Err(NO_DRAFTS.into()),
             StoryRequest::Ai(request) => self.ask_ai(&account, request).await,
         };
         result.unwrap_or_else(StoryAnswer::Failed)
@@ -278,13 +289,14 @@ impl Engine {
         Ok((entry.draft.clone(), notes))
     }
 
-    /// `seen` are the versions that a window with the form knows.
+    /// `seen` are the versions that a window with the form knows, and `known` is what
+    /// the user has read about it and about texts of their editor.
     async fn drop_story(
         &self,
         account: &Account,
         id: Uuid,
         seen: Option<Vec<Uuid>>,
-        confirmed: bool,
+        known: (Option<KnownDraft>, &[KnownText]),
     ) -> Result<StoryAnswer, String> {
         let turn = {
             let mut state = self.lock();
@@ -301,6 +313,22 @@ impl Engine {
         if self.settle_late_save(account, id).await.is_err() {
             return Err(SLOW_DISK.into());
         }
+        loop {
+            let dropped = self.try_drop(account, id, seen.as_deref(), known).await;
+            if let Some(answer) = dropped? {
+                return Ok(answer);
+            }
+        }
+    }
+
+    /// `None` if an editor has saved a text at this moment. The caller has the turn.
+    async fn try_drop(
+        &self,
+        account: &Account,
+        id: Uuid,
+        seen: Option<&[Uuid]>,
+        (known, texts): (Option<KnownDraft>, &[KnownText]),
+    ) -> Result<Option<StoryAnswer>, String> {
         let draft = {
             let mut state = self.lock();
             let entry = state.new_stories.find(id, account.as_ref()).ok_or(GONE)?;
@@ -315,18 +343,43 @@ impl Engine {
             (entry.draft.clone(), entry.is_kept)
         };
         let (draft, is_kept) = draft;
-        if !confirmed && let Some(question) = self.loss(&draft).await {
-            return Ok(StoryAnswer::NeedsConfirmation(question));
+        let left = self.left_for_draft(&draft).await;
+        let lost = found::Lost {
+            draft: &draft,
+            left: &left,
+            has_form: seen.is_some(),
+        };
+        if let Some(question) = lost.question(known, texts) {
+            let yes = StoryRequest::Drop {
+                id,
+                seen: seen.map(<[Uuid]>::to_vec),
+                known: Some(found::known_draft(&draft)),
+                texts: left.lost(),
+            };
+            let yes = Box::new(yes);
+            return Ok(Some(StoryAnswer::WouldLose { question, yes }));
         }
-        if self.remove_draft(id, is_kept.then_some(draft)).await? {
-            return Ok(StoryAnswer::Done(String::new()));
+        let draft = is_kept.then_some(draft);
+        let Some(aside) = self.set_aside(left.all()).await? else {
+            return Ok(None);
+        };
+        let removed = self.remove_draft(id, draft, &[]).await;
+        self.end_aside(aside, removed == Ok(true)).await;
+        if removed? {
+            return Ok(Some(StoryAnswer::Done(String::new())));
         }
         Err(CHANGED_ELSEWHERE.into())
     }
 
     /// Returns whether it is gone. If somebody else changed it, that one stays.
-    /// `draft` is what the disk has. The caller has its turn.
-    async fn remove_draft(&self, id: Uuid, draft: Option<Draft>) -> Result<bool, String> {
+    /// `draft` is what the disk has, and `texts` are files of the editor that nobody
+    /// needs without it. The caller has its turn.
+    async fn remove_draft(
+        &self,
+        id: Uuid,
+        draft: Option<Draft>,
+        texts: &[KnownText],
+    ) -> Result<bool, String> {
         let mut kept = None;
         if let Some((draft, desk)) = draft.zip(self.desk()) {
             let store = desk.store.clone();
@@ -343,7 +396,7 @@ impl Engine {
             state.take_draft(kept.map(|draft| *draft));
         });
         if is_gone {
-            self.drop_texts(id).await;
+            self.remove_texts(texts).await;
         }
         Ok(is_gone)
     }
@@ -437,6 +490,7 @@ fn page_with(
         input: input(draft),
         notes,
         found,
+        edit: None,
     }))
 }
 
