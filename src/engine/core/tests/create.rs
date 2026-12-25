@@ -23,6 +23,7 @@ use crate::paths::{Folders, Paths, Profile};
 use crate::story_draft::DraftStore;
 
 use self::support::done;
+pub(super) use self::support::drafts;
 use self::support::*;
 
 #[tokio::test(start_paused = true)]

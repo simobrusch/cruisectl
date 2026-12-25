@@ -7,6 +7,7 @@ mod data;
 mod edit;
 mod github;
 mod ports;
+mod posts;
 mod sprints;
 
 pub use ai::programs;

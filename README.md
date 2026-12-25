@@ -86,6 +86,10 @@ The most important ones. Press `?` in cruisectl for all of them.
 | `R` | Read the story again |
 | `w` | New story |
 | `e` | Edit |
+| `c` | Comment |
+| `C` | Answer a comment |
+| `E` | Edit your comment |
+| `T` | Log time |
 | `B` | Start or end a sprint |
 | `S` | Open a shell |
 | `x` | Stop or reject |
@@ -112,6 +116,8 @@ On a failed run in the Checks tab, `Enter` shows why it failed, with the lines o
 | `:agents` | Coding agents and shells |
 | `:shell` | Open a shell |
 | `:new` | Write a new story |
+| `:log-time` | Log time on the story |
+| `:unsent` | Comments and time that Jira doesn't have yet, and comments to check |
 | `:ai` | Let an AI write a story from the words behind it, or suggest the next ones |
 | `:sprint` | Create, start or complete a sprint |
 | `:log` | Everything you and your agents did |
@@ -138,6 +144,16 @@ What you type is kept as a draft on your computer until Jira has the story. Draf
 Before it saves, cruisectl looks at what Jira has now. If somebody else changed another field or another paragraph, both changes stay. If it's the same one, you see both versions and decide. A description that can't come back from your editor as it was is locked; `Enter` on it opens your browser. If your text no longer has a picture or a file, cruisectl asks before it saves.
 
 A change that isn't in Jira yet is kept on your computer. The story says "change not saved", and `e` goes on with it. `u` takes a saved change back, unless somebody changed the same field since.
+
+### Comments and time
+
+`c` writes a comment on the story that is open or selected, and `T` logs time on it. In the text of a story, `C` answers the comment under the cursor and `E` edits it if it's yours. Comments are written in Markdown, in the form or with `Ctrl+e` in your editor. `@` offers the people whom you can mention. `Ctrl+s` sends.
+
+The form says who will see the comment. An answer to a comment that only some people can see stays among them.
+
+What you type is kept as a draft until Jira has it, and `:unsent` lists what is left. If Jira's answer gets lost, cruisectl looks for the comment and never sends it a second time unless you say so. If your comment was changed in Jira while you were editing it, cruisectl shows both texts and asks.
+
+If other people can see your comment than the form said, or cruisectl can't find out who can, it warns you. The warning stays in `:unsent` until you have read it.
 
 ### Sprints
 

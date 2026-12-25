@@ -24,6 +24,8 @@ const COMMANDS: &[(&str, &str)] = &[
     (":shell", "Open a shell"),
     (":log", "Open the log"),
     (":new", "Write a new story"),
+    (":log-time", "Log time on the story"),
+    (":unsent", "Not in Jira yet, or to check"),
     (":ai", "Let an AI write or suggest"),
     (":sprint", "Start or end a sprint"),
     (":sync", "Get the newest data now"),
@@ -315,7 +317,7 @@ mod tests {
             .map(|entry| entry.keys.as_str())
             .collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["a", "c", "m", "p", "s", "t"]);
+        assert_eq!(keys, ["a", "m", "p", "s", "t"]);
         // This is all that `r` does so far.
         let mut entries = groups.iter().flat_map(|group| &group.entries);
         let is_restart = |entry: &Entry| entry.what == "Restart stopped engine";

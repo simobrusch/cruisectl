@@ -50,6 +50,10 @@ impl App {
             }
             Cmd::Redraw => self.redraws += 1,
             Cmd::NewStory if self.help.is_none() => return self.write_story(),
+            Cmd::Unsent => {
+                self.help = None;
+                self.show_unsent();
+            }
             Cmd::Sprints if self.help.is_none() => return self.open_sprints(),
             Cmd::Sprint(cmd) => {
                 self.help = None;
@@ -149,6 +153,16 @@ impl App {
         }
         if let Some(effects) = self.run_on_session(cmd) {
             return effects;
+        }
+        if matches!(
+            cmd,
+            Cmd::Comment | Cmd::Answer | Cmd::EditComment | Cmd::LogTime
+        ) {
+            return self.write_post(cmd);
+        }
+        let unsent = self.unsent_at_cursor().filter(|_| cmd == Cmd::Open);
+        if let Some(id) = unsent {
+            return self.open_unsent(id);
         }
         if cmd == Cmd::Open && self.has_link_at_cursor() {
             return self.open_links();

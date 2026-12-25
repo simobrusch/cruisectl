@@ -105,6 +105,7 @@ impl Link {
             // These are for the terminal and the keeper.
             Effect::Quit
             | Effect::Edit(_)
+            | Effect::EditPost(_)
             | Effect::EditText(_)
             | Effect::Copy(_)
             | Effect::KeepPanes(_) => return,

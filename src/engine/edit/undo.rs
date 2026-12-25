@@ -150,10 +150,11 @@ impl State {
             self.forget_edit(client, undo.id);
             let running = Undoing {
                 number: self.next_id(),
+                change: undo.id,
                 account: undo.account.clone(),
                 key: undo.key.clone(),
             };
-            self.edits.undoing.insert(client, running);
+            self.edits.undoing.entry(client).or_default().push(running);
         }
         Some(latest)
     }
@@ -163,7 +164,7 @@ impl State {
     /// and the other account can have another story with the same key.
     pub(in crate::engine) fn latest_edit(&self, client: Uuid) -> Option<(u64, Latest)> {
         let account = &self.whose.account;
-        let undoing = self.edits.undoing.get(&client);
+        let undoing = self.edits.undoing.get(&client).into_iter().flatten();
         let undoing = undoing.filter(|undoing| undoing.account == *account);
         let undoing = undoing.map(|undoing| (undoing.number, Latest::Undoing(undoing.key.clone())));
         let open = self.edits.open.iter();
@@ -208,13 +209,10 @@ impl Engine {
             Latest::Edit(undo) => undo,
         };
         let outcome = self.take_back_edit(client, &undo).await;
-        let undoing = &mut self.lock().edits.undoing;
-        // By now it can be the one of another account.
-        if undoing
-            .get(&client)
-            .is_some_and(|now| now.account == undo.account)
-        {
-            undoing.remove(&client);
+        let mut state = self.lock();
+        if let Some(undoing) = state.edits.undoing.get_mut(&client) {
+            // Others can be on their way too.
+            undoing.retain(|one| one.change != undo.id);
         }
         outcome
     }

@@ -181,6 +181,9 @@ impl App {
     /// What became of the text in the user's editor.
     pub fn on_edited(&mut self, edited: Edited) {
         self.redraws += 1;
+        let Some(edited) = self.on_edited_post(edited) else {
+            return;
+        };
         let Some(writing) = self.writing() else {
             return;
         };

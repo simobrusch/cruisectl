@@ -24,7 +24,7 @@ pub(super) use self::claim::Typed;
 pub(super) use self::desk::on_disk;
 pub use self::desk::{Desk, Entries};
 use self::desk::{Entry, input};
-pub(super) use self::found::Left;
+pub(super) use self::found::{Left, end_aside, known, remove_texts, set_aside};
 use super::Engine;
 use super::core::CALL_LIMIT;
 use super::state::State;
@@ -91,6 +91,7 @@ impl Engine {
         };
         // First, since a text of an editor can belong to an edit.
         self.load_edits().await;
+        self.load_posts().await;
         self.gather_texts().await;
         self.drop_sent_texts().await;
         for (id, account) in sent {

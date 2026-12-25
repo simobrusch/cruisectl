@@ -12,6 +12,7 @@ mod kanban;
 mod limits;
 mod moves;
 mod pairs;
+mod posts;
 mod rank;
 mod slow;
 mod sprint_ends;

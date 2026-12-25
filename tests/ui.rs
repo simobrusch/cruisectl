@@ -49,6 +49,11 @@ mod ui {
     mod pauses;
     mod pipelines;
     mod planning;
+    mod posts;
+    mod posts_care;
+    mod posts_guards;
+    mod posts_mouse;
+    mod posts_support;
     mod prompt;
     mod questions;
     mod reading;

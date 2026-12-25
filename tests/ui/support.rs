@@ -54,6 +54,7 @@ pub fn snapshot() -> Snapshot {
         stories: jira.stories,
         unsaved: Vec::new(),
         edits: Vec::new(),
+        posts: Vec::new(),
         elsewhere: 0,
         denied: jira.denied,
         github_me: github.me,
