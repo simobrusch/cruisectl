@@ -56,6 +56,7 @@ mod changes;
 mod commit;
 mod compare;
 mod converted;
+mod copy;
 mod create;
 mod create_commit;
 mod deadline;
