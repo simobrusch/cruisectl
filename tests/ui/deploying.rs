@@ -411,6 +411,39 @@ fn the_mouse_does_the_same() {
 }
 
 #[test]
+fn a_right_click_leads_there_too() {
+    for (entry, title) in [("Approve (a)", "Approve \""), ("Reject (x)", "Reject \"")] {
+        let mut ui = on_waiting(snapshot());
+        ui.right_click("Deploy production");
+        assert!(!ui.shows("Cancel this run"), "{}", ui.text());
+        ui.click(entry);
+        assert!(
+            ui.shows(&format!("{title}Deploy production\"")),
+            "{}",
+            ui.text()
+        );
+    }
+    // Nothing else can be approved.
+    let mut ui = open(":pipelines", snapshot());
+    go_to(&mut ui, "PAY-139");
+    ui.right_click("PAY-139");
+    assert!(!ui.shows("Approve (a)"), "{}", ui.text());
+    assert!(!ui.shows("Reject (x)"), "{}", ui.text());
+    assert!(ui.shows("Cancel this run (x)"), "{}", ui.text());
+}
+
+#[test]
+fn a_key_without_a_use_says_where_it_has_one() {
+    let mut ui = open(":pipelines", snapshot());
+    go_to(&mut ui, "Nightly");
+    ui.keys("a");
+    assert_eq!(
+        ui.bottom().trim(),
+        "Use this on a run that waits for an approval."
+    );
+}
+
+#[test]
 fn many_environments_can_be_scrolled() {
     let many: Vec<Deployment> = (0..40)
         .map(|id| environment(id, &format!("env-{id}")))

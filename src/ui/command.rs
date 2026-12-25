@@ -135,7 +135,7 @@ impl Cmd {
     pub fn is_later(self) -> bool {
         matches!(
             self,
-            Cmd::StartAgent | Cmd::Approve | Cmd::Status | Cmd::TakeOver | Cmd::SendToTeam
+            Cmd::StartAgent | Cmd::Status | Cmd::TakeOver | Cmd::SendToTeam
         )
     }
 

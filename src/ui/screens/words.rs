@@ -220,6 +220,7 @@ pub fn notice(cmd: Cmd, is_filtered: bool) -> Option<String> {
         Cmd::Stop => "Use this on an agent or a run.",
         Cmd::Story => "Use this in :agents.",
         Cmd::Rerun => "Use this on a run.",
+        Cmd::Approve => "Use this on a run that waits for an approval.",
         Cmd::Browser | Cmd::Reload => "Use this in the details of a story.",
         // With a filter, they have no use only if there is no match.
         Cmd::NextMatch | Cmd::PreviousMatch if is_filtered => NOTHING_MATCHES,
