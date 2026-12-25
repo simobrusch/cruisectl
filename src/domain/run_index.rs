@@ -42,12 +42,17 @@ impl<'a> RunIndex<'a> {
     }
 
     /// The runs of a pull request, replaced ones included. A run belongs to the
-    /// pull request that it names, or else to the one with its branch.
+    /// pull request that it names, or else to the one with its branch. The branch
+    /// can go on after a pull request has ended, which is not about it any more.
     pub fn runs_of(&self, pr: &Pr) -> impl Iterator<Item = &'a Run> {
         let named = self.by_pr.get(&pr.id);
         let branches = self.by_branch.get(pr.id.repo.as_str());
         let others = branches.and_then(|branches| branches.get(pr.branch.as_str()));
-        named.into_iter().chain(others).flatten().copied()
+        let end = pr.state.ended();
+        let is_later = move |run: &Run| end.is_some_and(|end| run.at > end) && run.head != pr.head;
+        let others = others.into_iter().flatten().copied();
+        let others = others.filter(move |run| !is_later(run));
+        named.into_iter().flatten().copied().chain(others)
     }
 
     /// Whether a newer run of the same workflow on the same branch replaces this
@@ -72,6 +77,7 @@ fn series(run: &Run) -> Series<'_> {
 mod tests {
     use super::*;
     use crate::domain::fixtures::*;
+    use crate::domain::{PrState, Sha};
 
     fn runs_of(pr: &Pr, runs: Vec<Run>) -> Vec<u64> {
         let s = Snapshot { runs, ..snapshot() };
@@ -103,6 +109,33 @@ mod tests {
 
         assert_eq!(runs_of(&pr(1), runs.clone()), [4, 1]);
         assert_eq!(runs_of(&pr(2), runs), [2]);
+    }
+
+    /// Such as `develop`, which goes into `main` again and again.
+    #[test]
+    fn later_runs_of_its_branch_are_not_of_a_pr_that_has_ended() {
+        let of = |id, second, head: &str| Run {
+            at: at(second),
+            head: Sha(head.into()),
+            branch: "feat/card-1".into(),
+            ..run(id, RunState::Failed)
+        };
+        let named = Run {
+            pr: Some(pr_id(1)),
+            ..of(4, 9, "bbb")
+        };
+        // The third is its own, started once more.
+        let runs = vec![of(1, 4, "aaa"), of(2, 6, "bbb"), of(3, 7, "aaa"), named];
+        let with = |state| Pr {
+            head: Sha("aaa".into()),
+            state,
+            ..pr(1)
+        };
+
+        for state in [PrState::Merged(at(5)), PrState::Closed(at(5))] {
+            assert_eq!(runs_of(&with(state), runs.clone()), [4, 1, 3], "{state:?}");
+        }
+        assert_eq!(runs_of(&with(PrState::Open), runs), [4, 1, 2, 3]);
     }
 
     /// It can get another name, and that of another one.
