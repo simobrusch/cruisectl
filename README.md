@@ -20,7 +20,7 @@ Use cruisectl to:
 
 The picture shows the demo, which has made-up data and agents.
 
-cruisectl is in early development. It works with Jira, and in part with GitHub. Some features have only been tested against mock servers. The [roadmap](#roadmap) shows what is planned.
+cruisectl is in early development. It works with Jira, and in part with GitHub. Some features have only been tested against mock servers. The focus is on functionality for now, and the look comes later. The [roadmap](#roadmap) shows what is planned.
 
 ## Agent harness
 
