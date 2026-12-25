@@ -17,7 +17,7 @@ use tokio::time::timeout;
 
 use super::app::Effect;
 use super::browser::Browser;
-use super::client::{Client, ClientError, connect_or_start};
+use super::client::{Client, ClientError, STILL_STARTING, connect_or_start};
 use super::inbox::Sender;
 use super::terminal::Input;
 use crate::paths::Paths;
@@ -213,10 +213,7 @@ impl Worker {
                 Some(client)
             }
             Err(error) => {
-                self.tell(Input::NotRestarted(match error {
-                    LinkError::Client(ClientError::DidNotStart(_)) => SEE_WHY.into(),
-                    other => other.to_string(),
-                }));
+                self.tell(Input::NotRestarted(in_a_line(&error)));
                 None
             }
         }
@@ -229,6 +226,14 @@ impl Worker {
             old.shut_down(&self.paths).await?;
         }
         self.connect().await
+    }
+}
+
+fn in_a_line(error: &LinkError) -> String {
+    match error {
+        LinkError::Client(ClientError::DidNotStart(_)) => SEE_WHY.into(),
+        LinkError::Client(ClientError::StillStarting(_)) => STILL_STARTING.into(),
+        other => other.to_string(),
     }
 }
 

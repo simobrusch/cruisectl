@@ -166,3 +166,14 @@ fn an_engine_that_was_started_here_is_reported_as_started() {
         engine.join().expect("engine");
     }
 }
+
+#[test]
+fn why_a_restart_failed_fits_into_a_line() {
+    let log = || "The end of its log in /logs:\nmany\nlines".to_string();
+    let line = |error| in_a_line(&LinkError::Client(error));
+
+    assert_eq!(line(ClientError::DidNotStart(log())), SEE_WHY);
+    assert_eq!(line(ClientError::StillStarting(log())), STILL_STARTING);
+    let other = "The engine does not answer. Try again in a moment.";
+    assert_eq!(line(ClientError::NoAnswer), other);
+}

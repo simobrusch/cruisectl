@@ -41,6 +41,7 @@ async fn failure(program: &str, paths: &Paths, limit: Duration) -> String {
     let limits = Limits {
         stop: limit,
         start: limit,
+        idle: limit,
     };
     let result = start_within(Path::new(program), paths, false, limits).await;
     result.expect_err("fails").to_string()
@@ -120,6 +121,141 @@ async fn an_engine_that_never_listens_is_given_up() {
     let error = failure("/bin/true", &paths(&temp), Duration::from_millis(100)).await;
 
     assert!(error.starts_with("The engine did not start."), "{error}");
+}
+
+/// Each run adds a line to `starts`. Then the script goes on, as long as its
+/// folder is there.
+fn program(temp: &TempDir, then: &str) -> PathBuf {
+    let program = temp.path().join("program");
+    let script = format!(
+        "#!/bin/sh\nhome=$(dirname \"$0\")\necho >> \"$home/starts\"\n\
+         while [ -e \"$home/starts\" ]; do\n{then}\nsleep 0.02\ndone\n"
+    );
+    std::fs::write(&program, script).expect("write");
+    let may_run = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(&program, may_run).expect("should run");
+    program
+}
+
+/// A moment passes until the shell has begun.
+fn starts(temp: &TempDir) -> usize {
+    let file = temp.path().join("starts");
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while !file.exists() && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::fs::read_to_string(file).unwrap_or_default().len()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_engine_is_waited_for_as_long_as_it_runs() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let program = program(&temp, "");
+    let bytes = framed(&welcome()).await;
+    let engine = async {
+        sleep(PATIENCE * 3).await;
+        let lock = Lock::take(&paths.lock).expect("lock").expect("free");
+        sleep(PATIENCE * 3).await;
+        let listener = UnixListener::bind(&paths.socket).expect("bind");
+        lock.announce(&paths.socket).expect("should write");
+        // Even now, its disk can hold it up.
+        let (mut stream, _) = listener.accept().await.expect("accept");
+        sleep(PATIENCE * 3).await;
+        stream.write_all(&bytes).await.expect("write");
+        (stream, listener, lock)
+    };
+
+    let both = async { tokio::join!(connect_or_start(&program, &paths, false), engine) };
+    let both = timeout(START_PATIENCE * 2, both).await;
+
+    let (client, _engine) = both.expect("should connect to the slow engine");
+    let client = client.expect("should connect");
+    assert!(client.is_new());
+    assert_eq!(starts(&temp), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_engine_that_runs_but_is_never_ready_is_still_starting() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let program = program(&temp, "");
+    std::fs::write(paths.log_dir.join("engine-2026-12-01.log"), "old\n").expect("write");
+    let start = Instant::now();
+    let logs = async {
+        sleep(PATIENCE).await;
+        let log = paths.log_dir.join("engine-2026-12-02.log");
+        std::fs::write(log, "engine started\n").expect("write");
+    };
+
+    let (result, ()) = tokio::join!(connect_or_start(&program, &paths, false), logs);
+
+    let error = result.expect_err("fails");
+    let expected = format!(
+        "The engine is still starting. The disk may be slow. Try again in a moment.\n\
+         The end of its log in {}:\nengine started",
+        paths.log_dir.display()
+    );
+    assert!(matches!(error, ClientError::StillStarting(_)), "{error}");
+    assert_eq!(error.to_string(), expected);
+    assert!(start.elapsed() >= START_PATIENCE);
+    assert_eq!(starts(&temp), 1, "no second engine");
+}
+
+#[tokio::test]
+async fn an_engine_that_fails_after_a_slow_start_is_reported_at_once() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let program = program(&temp, "[ -e \"$home/fails\" ] && exit 3");
+    let limits = Limits {
+        stop: Duration::from_secs(60),
+        start: Duration::from_secs(60),
+        idle: Duration::from_millis(20),
+    };
+    let fail = async {
+        // Much longer than anything may be idle.
+        sleep(Duration::from_millis(300)).await;
+        std::fs::write(temp.path().join("fails"), "").expect("write");
+    };
+    let start = Instant::now();
+
+    let (result, ()) = tokio::join!(start_within(&program, &paths, false, limits), fail);
+
+    let error = result.expect_err("fails").to_string();
+    assert_eq!(
+        error,
+        "The engine did not start. It ended with exit status: 3 and logged nothing. Try again."
+    );
+    assert!(start.elapsed() < limits.start / 2);
+}
+
+/// As for a second window, or one that is opened after the first has given up.
+#[tokio::test(start_paused = true)]
+async fn an_engine_that_someone_else_starts_gets_the_same_time() {
+    assert!(START_PATIENCE > STOP_PATIENCE);
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let _lock = Lock::take(&paths.lock).expect("lock").expect("free");
+    let start = Instant::now();
+
+    let program = program(&temp, "");
+    let error = connect_or_start(&program, &paths, false).await;
+
+    let error = error.expect_err("fails").to_string();
+    assert_eq!(error, STILL_STARTING);
+    assert!(start.elapsed() >= START_PATIENCE);
+    assert!(!temp.path().join("starts").exists(), "no second engine");
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_only_asks_for_an_engine_hears_that_it_is_still_starting() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let _lock = Lock::take(&paths.lock).expect("lock").expect("free");
+
+    let error = connect(&paths).await.expect_err("fails").to_string();
+
+    assert_eq!(error, STILL_STARTING);
 }
 
 #[tokio::test]
