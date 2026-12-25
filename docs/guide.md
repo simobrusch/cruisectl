@@ -59,10 +59,12 @@ The Review tab shows all comments of a pull request by conversation: first those
 `Enter` folds a conversation or shows all of it. For the comment under the cursor:
 
 - `c` writes an answer. A general comment has no conversation on GitHub, so the answer goes below the pull request. While you have a review on GitHub that you began and didn't send, GitHub takes no answers in conversations.
-- `a` resolves the conversation, or opens it again. If GitHub doesn't let you, or there is nothing to resolve, it marks the comment as seen, so that it no longer counts under "Needs you". Press `a` again to take that back.
+- `a` resolves the conversation, or opens it again. It only resolves what you could read: if somebody has written there since, it changes nothing and shows you the new comment. Opening a conversation again also takes back what you said here about its comments. If GitHub doesn't let you resolve it, or there is nothing to resolve, `a` marks a comment of a person or an overview by Copilot as seen, so that it no longer counts under "Needs you". Press `a` again to take that back.
 - `x` rejects a comment of an AI. You have to say why.
 
-That you have seen or rejected a comment stays on your computer, and on GitHub nothing changes. A comment of an AI that asks for a change has to be resolved or rejected before the pull request is `clean`; to have seen it isn't enough. If the AI writes something new in a conversation that you rejected, that waits for you again.
+That you have seen or rejected a comment stays on your computer, and on GitHub nothing changes. Every comment of an AI but such an overview has to be resolved or rejected before the pull request is `clean`; to have seen it isn't enough. If the AI changes the text of a comment later, what you said about the old text no longer counts.
+
+If the AI writes something new in a conversation that you rejected, or that is resolved on GitHub, that waits for you again. Reject it, or press `a` twice to open the conversation and resolve it once more. GitHub doesn't say when a conversation was resolved, so cruisectl compares it with what it read before. It can't notice a comment that was already there when it first read the conversation as resolved. What a person writes in a resolved conversation doesn't open it again.
 
 If you leave the form, it asks whether to keep your text. If GitHub's answer gets lost, cruisectl looks for your comment and doesn't send it a second time by itself.
 

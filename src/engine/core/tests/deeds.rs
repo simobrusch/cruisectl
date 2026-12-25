@@ -7,6 +7,7 @@ mod guards;
 mod known;
 mod settled;
 mod stops;
+mod talk;
 mod texts;
 
 use super::fake_hands::Hands;

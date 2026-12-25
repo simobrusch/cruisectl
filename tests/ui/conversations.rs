@@ -293,6 +293,7 @@ fn a_conversation_is_resolved_and_opened_again() {
         pr: pr_id(85),
         thread: ThreadId("PRRT_8530".into()),
         resolved,
+        seen: vec![RemarkId("PRRC_8530".into())],
     };
     let mut ui = people();
     go_to(&mut ui, "Finance imports the old name");
@@ -339,6 +340,7 @@ fn what_a_colleague_said_is_marked_as_seen_and_back() {
         pr: pr_id(85),
         remark: RemarkId("PRRC_8510".into()),
         answer,
+        edited: None,
     };
     let waits = |all: &mut Vec<Thread>| said_in(all, "Does the API").remarks[0].open = true;
     let mut ui = people_with(waits);
@@ -381,7 +383,7 @@ fn only_the_overview_of_an_ai_is_done_once_it_is_seen() {
     go_to(&mut ui, "This reads dates in the time zone");
     assert!(!hints(&ui).contains("a Seen"), "{}", ui.text());
     assert_eq!(ui.keys("a"), []);
-    assert!(ui.bottom().contains("reject it with x"), "{}", ui.text());
+    assert!(ui.bottom().contains("Reject it with x"), "{}", ui.text());
 
     let mut ui = ai_with(|all| said_in(all, "to_zoned").can.resolve = false);
     go_to(&mut ui, "`to_zoned` fails");
@@ -404,6 +406,7 @@ fn a_rejected_remark_needs_a_reason() {
         pr: pr_id(90),
         remark: RemarkId("PRRC_9020".into()),
         answer: Answered::Rejected("Such a time never comes".into()),
+        edited: None,
     };
     assert_eq!(*sent(&ui.ctrl('s')), expected);
 }
@@ -634,4 +637,207 @@ fn missing_lines_are_not_taken_for_none() {
     let ui = people_with(|all| jonas(all).lines.clear());
     let text = "GitHub didn't send the lines that this is about.";
     assert!(ui.shows(text), "{}", ui.text());
+}
+
+/// GitHub still calls it resolved, and only the later remark waits.
+#[test]
+fn what_an_ai_writes_in_a_resolved_conversation_waits() {
+    let again = |all: &mut Vec<Thread>, answer: Option<Answered>| {
+        let thread = said_in(all, "to_zoned");
+        let mut again = thread.remarks[0].clone();
+        again.id = RemarkId("PRRC_again".into());
+        again.text = "They do matter.".into();
+        (again.open, again.answer) = (answer.is_none(), answer);
+        thread.remarks[0].answer = Some(Answered::Resolved);
+        thread.remarks[0].open = false;
+        thread.remarks.push(again);
+        thread.is_resolved = true;
+        thread.can.reopen = true;
+    };
+    let mut ui = ai_with(|all| again(all, None));
+    assert!(ui.shows("resolved before"), "{}", ui.text());
+    assert!(!ui.shows("Resolved  1"), "{}", ui.text());
+    // Opening it again and resolving it once more is the other way out.
+    go_to(&mut ui, "src/date.rs:22");
+    assert!(hints(&ui).contains("a Reopen"), "{}", ui.text());
+    ui.keys("xNo");
+    let effects = ui.ctrl('s');
+    let Deed::Answer { remark, .. } = sent(&effects) else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(*remark, RemarkId("PRRC_again".into()));
+
+    // The reason can still be changed, but nothing about what GitHub has settled.
+    let mut ui = ai_with(|all| again(all, Some(Answered::Rejected("No".into()))));
+    assert!(ui.shows("Resolved  1"), "{}", ui.text());
+    go_to(&mut ui, "src/date.rs:22");
+    ui.key(ENTER);
+    go_to(&mut ui, "They do matter.");
+    assert!(hints(&ui).contains("x Reject"), "{}", ui.text());
+    go_to(&mut ui, "`to_zoned` fails");
+    assert_eq!(ui.keys("x"), []);
+    assert_eq!(ui.bottom().trim(), "This is resolved already.");
+}
+
+/// So that nobody settles a text that they haven't read.
+#[test]
+fn an_answer_names_the_text_that_the_user_saw() {
+    let edited = |all: &mut Vec<Thread>| {
+        for thread in all {
+            thread.remarks[0].edited = Some(now());
+        }
+    };
+    for (text, keys) in [("`to_zoned` fails", "xNo"), ("This reads dates", "a")] {
+        let mut ui = ai_with(edited);
+        go_to(&mut ui, text);
+        let mut effects = ui.keys(keys);
+        if keys != "a" {
+            effects = ui.ctrl('s');
+        }
+        let Deed::Answer { edited, .. } = sent(&effects) else {
+            panic!("{effects:?}");
+        };
+        assert_eq!(*edited, Some(now()), "{text}");
+    }
+}
+
+#[test]
+fn comments_that_github_refuses_are_not_taken_for_none() {
+    let lacking = |is_refused, change: fn(&mut Vec<Thread>)| {
+        tab_with(snapshot(), pr(85), REVIEW, move |content| {
+            if let Content::Talk(talk) = content {
+                (talk.is_cut, talk.is_refused) = (true, is_refused);
+                change(&mut talk.threads);
+            }
+        })
+    };
+    let refused = "GitHub didn't give all comments. Look at them in the browser.";
+    let cut = "There are more comments than cruisectl reads.";
+    let none_open = |threads: &mut Vec<Thread>| {
+        for remark in threads.iter_mut().flat_map(|thread| &mut thread.remarks) {
+            remark.open = false;
+        }
+    };
+    for (is_refused, text, other) in [(true, refused, cut), (false, cut, refused)] {
+        for change in [Vec::clear as fn(&mut Vec<Thread>), none_open] {
+            let ui = lacking(is_refused, change);
+            assert!(ui.shows(text) && !ui.shows(other), "{}", ui.text());
+            assert!(!ui.shows("No comments."), "{}", ui.text());
+            assert!(!ui.shows("No open comments."), "{}", ui.text());
+        }
+    }
+}
+
+/// The last ones of these lines, as the reader of GitHub keeps them.
+fn about_lines(all: &mut [Thread], count: u32, text: &str) {
+    let row = |line: u32| Row {
+        kind: RowKind::Added,
+        old: None,
+        new: Some(line),
+        text: format!("line {line}"),
+    };
+    let thread = jonas(all);
+    thread.about = Some((1, count));
+    let first = count.saturating_sub(29).max(1);
+    thread.lines = (first..=count).map(row).collect();
+    thread.remarks[0].text = text.into();
+}
+
+#[test]
+fn a_comment_about_many_lines_says_which_are_left_out() {
+    let mut ui = people_with(|all| about_lines(all, 25, "```suggestion\nshort\n```"));
+    ui.size = (80, 80);
+    assert!(ui.shows("+ line 1"), "{}", ui.text());
+    assert!(!ui.shows("shown"), "{}", ui.text());
+    assert!(ui.shows("- line 25"), "the suggestion: {}", ui.text());
+
+    for (count, left_out) in [
+        (31, "The first line isn't shown."),
+        (35, "The first 5 lines aren't shown."),
+    ] {
+        let mut ui = people_with(|all| about_lines(all, count, "```suggestion\nshort\n```"));
+        ui.size = (80, 80);
+        assert!(ui.shows(left_out), "{}", ui.text());
+        let shown = format!("line {}", count - 29);
+        assert!(ui.shows(&shown), "{}", ui.text());
+        let replaces = format!("Suggested change. Replaces lines 1 to {count}.");
+        assert!(ui.shows(&replaces), "{}", ui.text());
+        assert!(ui.shows("+ short"), "{}", ui.text());
+    }
+
+    let mut ui = people_with(|all| about_lines(all, 35, "```suggestion\n```"));
+    ui.size = (80, 80);
+    let removes = "Suggested change. Removes lines 1 to 35.";
+    assert!(ui.shows(removes), "{}", ui.text());
+}
+
+#[test]
+fn a_text_that_goes_on_never_looks_like_code() {
+    let goes_on = "This goes on. Read the rest in the browser.";
+    let ui = people_with(|all| {
+        let remark = &mut jonas(all).remarks[0];
+        remark.text = "Fix:\n```suggestion\nlet a = 1;\nlet b = 2;".into();
+        remark.is_cut = true;
+    });
+    assert!(ui.shows(goes_on), "{}", ui.text());
+    assert!(
+        position(&ui, "+ let b = 2;") < position(&ui, goes_on),
+        "{}",
+        ui.text()
+    );
+
+    // The reader of GitHub marks a long line.
+    let mut ui = people_with(|all| {
+        let line = "x".repeat(Row::MOST) + " [cut]";
+        jonas(all).remarks[0].text = format!("```suggestion\n{line}\n```");
+    });
+    ui.size = (80, 80);
+    ui.keys("G");
+    let text = ui.text();
+    assert!(!text.contains("[cut]"), "{text}");
+    assert!(ui.shows(goes_on) || text.contains("xxx"), "{text}");
+
+    let ui = people();
+    assert!(!ui.shows(goes_on), "{}", ui.text());
+}
+
+/// Nobody knows whether it wants anything.
+#[test]
+fn a_comment_of_an_ai_is_not_said_to_ask_for_a_change() {
+    let mut ui = ai_with(|all| {
+        let thread = said_in(all, "to_zoned");
+        thread.kind = ThreadKind::Conversation;
+        (thread.place, thread.can.resolve) = (None, false);
+        thread.lines.clear();
+        thread.remarks[0].text = "Coverage is 85%.".into();
+    });
+    go_to(&mut ui, "Coverage is 85%.");
+    assert_eq!(ui.keys("a"), []);
+    let text = "An AI wrote this. Reject it with x and say why, or it stays open.";
+    assert_eq!(ui.bottom().trim(), text);
+}
+
+/// It never goes there.
+#[test]
+fn a_reason_that_was_kept_is_not_said_to_be_missing_on_github() {
+    let deed = Deed::Answer {
+        pr: pr_id(90),
+        remark: RemarkId("PRRC_9020".into()),
+        answer: Answered::Rejected("Half a rea".into()),
+        edited: None,
+    };
+    let data = with(|s| {
+        s.texts.push(KeptText {
+            id: uuid::Uuid::nil(),
+            me: s.github_me.as_ref().map(|me| me.id.clone()),
+            deed: deed.clone(),
+            at: now(),
+        });
+    });
+    let mut ui = tab_with(data, pr(90), REVIEW, |_| {});
+    go_to(&mut ui, "`to_zoned` fails");
+    ui.keys("x");
+    assert!(ui.shows("Half a rea"), "{}", ui.text());
+    assert!(ui.shows("Your last text is back."), "{}", ui.text());
+    assert!(!ui.shows("may not be on GitHub"), "{}", ui.text());
 }

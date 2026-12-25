@@ -343,6 +343,7 @@ impl Engine {
         }
         if end.made().is_some_and(is_sure) {
             state.review_was_sent(deed);
+            state.thread_was_turned(deed);
         }
     }
 

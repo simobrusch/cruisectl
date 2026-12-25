@@ -28,6 +28,9 @@ const NOT_SENT: &str = "You began a review on GitHub and didn't send it. Until y
     it there, you can't answer in a conversation.";
 const LACKS_LINES: &str = "GitHub didn't send the lines that this is about.";
 const NO_TEXT: &str = "Without a text.";
+const TOO_MANY: &str = "There are more comments than cruisectl reads.";
+const REFUSED: &str = "GitHub didn't give all comments. Look at them in the browser.";
+const GOES_ON: &str = "This goes on. Read the rest in the browser.";
 const ONLY_HERE: &str = "Only this computer knows.";
 
 /// Which conversations the user folded or unfolded.
@@ -135,11 +138,14 @@ fn draw_talk(doc: &mut Doc, talk: &Talk, reader: &Reader, context: &Context) {
         doc.gap();
     }
     if talk.is_cut {
-        doc.note("There are more comments than cruisectl reads.");
+        let why = if talk.is_refused { REFUSED } else { TOO_MANY };
+        doc.wrapped(Span::raw(""), why, context.theme.warning());
         doc.gap();
     }
     if talk.threads.is_empty() {
-        doc.note("No comments.");
+        if !talk.is_cut {
+            doc.note("No comments.");
+        }
         return;
     }
     for standing in Standing::ALL {
@@ -148,7 +154,7 @@ fn draw_talk(doc: &mut Doc, talk: &Talk, reader: &Reader, context: &Context) {
         threads.sort_by_key(|thread| thread.remarks.first().map(|remark| remark.at));
         doc.part(standing.name());
         if threads.is_empty() {
-            if standing == Standing::Open {
+            if standing == Standing::Open && !talk.is_cut {
                 doc.note("No open comments.");
                 doc.gap();
             }
@@ -209,6 +215,9 @@ fn draw_thread(doc: &mut Doc, thread: &Thread, reader: &Reader, context: &Contex
         let outdated = format!("{GAP}outdated");
         after.push(Span::styled(outdated, context.theme.warning()));
     }
+    if thread.is_resolved && Standing::of(thread) == Standing::Open {
+        after.push(doc.dim(format!("{GAP}resolved before")));
+    }
     doc.line_with(vec![Span::raw(OPEN)], place, after);
     if has_lines {
         draw_code(doc, thread);
@@ -263,10 +272,23 @@ fn draw_code(doc: &mut Doc, thread: &Thread) {
     let start = lines
         .iter()
         .position(|row| first.is_some() && row.new == first);
+    // If the first one isn't there, all are about lines after it.
+    let start = start.or(first.map(|_| 0));
     let wanted = start.map_or(0, |start| lines.len() - start);
     let shown = wanted.clamp(FEW_LINES, MOST_LINES).min(lines.len());
+    let shown = &lines[lines.len() - shown..];
+    let left_out = first
+        .zip(shown.iter().find_map(|row| row.new))
+        .map_or(0, |(first, shown)| shown.saturating_sub(first));
+    if left_out > 0 {
+        let what = match left_out {
+            1 => "The first line isn't shown.".into(),
+            count => format!("The first {count} lines aren't shown."),
+        };
+        doc.note(&format!("{}{what}", " ".repeat(INDENT)));
+    }
     let columns = number_columns(lines);
-    for row in &lines[lines.len() - shown..] {
+    for row in shown {
         draw_row(doc, row, columns);
     }
 }
@@ -276,15 +298,19 @@ fn draw_text(doc: &mut Doc, thread: &Thread, remark: &Remark) {
         doc.note(&format!("{}{NO_TEXT}", " ".repeat(INDENT)));
         return;
     }
-    if thread.kind != ThreadKind::Lines {
-        doc.prose(INDENT, &remark.text);
-        return;
-    }
-    for piece in pieces(&remark.text) {
+    let pieces = match thread.kind {
+        ThreadKind::Lines => pieces(&remark.text),
+        _ => vec![Piece::Prose(remark.text.clone())],
+    };
+    let mut goes_on = remark.is_cut;
+    for piece in pieces {
         match piece {
             Piece::Prose(text) => doc.prose(INDENT, &text),
-            Piece::Suggestion(lines) => draw_suggestion(doc, thread, &lines),
+            Piece::Suggestion(lines) => goes_on |= draw_suggestion(doc, thread, &lines),
         }
+    }
+    if goes_on {
+        doc.note(&format!("{}{GOES_ON}", " ".repeat(INDENT)));
     }
 }
 
@@ -327,31 +353,54 @@ fn pieces(text: &str) -> Vec<Piece<'_>> {
 }
 
 /// As a change of the lines that the thread is about, if all of them are known.
-fn draw_suggestion(doc: &mut Doc, thread: &Thread, lines: &[&str]) {
-    let old = suggested_against(thread).unwrap_or_default();
-    let title = if lines.is_empty() {
-        "Suggested change: remove these lines"
-    } else {
-        "Suggested change"
+/// Returns whether a line is too long to show.
+fn draw_suggestion(doc: &mut Doc, thread: &Thread, lines: &[&str]) -> bool {
+    let old = suggested_against(thread);
+    let title = match (&old, lines.is_empty()) {
+        (Some(_), true) => "Suggested change: remove these lines".into(),
+        (Some(_), false) => "Suggested change".into(),
+        (None, is_removed) => {
+            let what = if is_removed { "Removes" } else { "Replaces" };
+            format!("Suggested change. {what} {}.", numbers(thread.about))
+        }
     };
-    doc.note(&format!("{}{title}", " ".repeat(INDENT)));
+    doc.wrapped(Span::raw(" ".repeat(INDENT)), &title, doc.theme.dim());
+    let old = old.unwrap_or_default();
     let removed = old.iter().map(|row| Row {
         kind: RowKind::Removed,
         old: row.new,
         new: None,
         text: row.text.clone(),
     });
-    let first = old.first().and_then(|row| row.new);
+    let first = thread.about.map(|(first, _)| first);
     let added = (0..).zip(lines).map(|(at, line): (u32, _)| Row {
         kind: RowKind::Added,
         old: None,
         new: first.map(|first| first.saturating_add(at)),
         text: (*line).into(),
     });
-    let rows: Vec<Row> = removed.chain(added).collect();
+    let is_cut = |row: &Row| row.code().1;
+    // The mark of a line that was cut would look like code.
+    let whole = |row: Row| Row {
+        text: row.code().0.into(),
+        ..row
+    };
+    let added: Vec<Row> = added.collect();
+    let has_cut = added.iter().any(is_cut);
+    let rows: Vec<Row> = removed.chain(added.into_iter().map(whole)).collect();
     let columns = number_columns(&thread.lines).max(number_columns(&rows));
     for row in &rows {
         draw_row(doc, row, columns);
+    }
+    has_cut
+}
+
+/// The lines that a thread is about, in words.
+fn numbers(about: Option<(u32, u32)>) -> String {
+    match about {
+        Some((first, last)) if first == last => format!("line {first}"),
+        Some((first, last)) => format!("lines {first} to {last}"),
+        None => "lines that GitHub didn't name".into(),
     }
 }
 

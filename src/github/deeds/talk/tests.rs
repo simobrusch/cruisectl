@@ -37,6 +37,7 @@ fn resolve(resolved: bool) -> Deed {
         pr: pr(),
         thread: ThreadId("PRRT_1".into()),
         resolved,
+        seen: vec![RemarkId("PRRC_1".into()), RemarkId("PRRC_2".into())],
     }
 }
 
@@ -49,7 +50,15 @@ fn thread() -> Value {
         "viewerCanUnresolve": false,
         "pullRequest": {"id": "PR_7"},
         "comments": {"nodes": [{"fullDatabaseId": "4000000001"}]},
+        "newest": newest(&[("PRRC_1", false), ("PRRC_2", false)]),
     })
+}
+
+/// The last comments, and whether Alex wrote them.
+fn newest(comments: &[(&str, bool)]) -> Value {
+    let node = |(id, is_own): &(&str, bool)| json!({"id": id, "viewerDidAuthor": is_own});
+    let nodes: Vec<_> = comments.iter().map(node).collect();
+    json!({"totalCount": nodes.len(), "nodes": nodes})
 }
 
 fn with(mut thread: Value, name: &str, value: impl Into<Value>) -> Value {
@@ -220,6 +229,41 @@ async fn a_conversation_is_resolved_and_opened_again() {
     }
 }
 
+/// They would be settled although nobody has read them.
+#[tokio::test(start_paused = true)]
+async fn a_comment_that_came_since_is_not_resolved_along() {
+    let since = "Somebody has written here since. Look at it again.";
+    let (one, two) = (("PRRC_1", false), ("PRRC_2", false));
+    let mut unknown = newest(&[one, two]);
+    unknown["nodes"][1] = Value::Null;
+    let mut long = newest(&[("PRRC_60", false)]);
+    long["totalCount"] = json!(60);
+    let longer = "This conversation is longer than cruisectl reads. Resolve it in the browser.";
+    for (newest, why) in [
+        (newest(&[one, two, ("PRRC_3", false)]), since),
+        // The own answer doesn't hide it.
+        (newest(&[two, ("PRRC_3", false), ("PRRC_4", true)]), since),
+        (newest(&[]), since),
+        (unknown, since),
+        (long, longer),
+    ] {
+        let thread = with(thread(), "newest", newest);
+        assert_eq!(objection(&thread, 0, &resolve(true)).await, why);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_own_answer_does_not_keep_anybody_from_resolving() {
+    let newest = newest(&[("PRRC_1", false), ("PRRC_2", false), ("PRRC_3", true)]);
+    let data = json!({"resolveReviewThread": {"thread": {"isResolved": true}}});
+    let data = alex()
+        .query("ThreadNow", now(&with(thread(), "newest", newest), 0))
+        .query("ResolveThread", Reply::graph(&data, &[]));
+    let (_fake, client) = start(data).await;
+
+    assert_eq!(send(&client, &resolve(true)).await, Ok(Made::Done));
+}
+
 /// Only GitHub knows whether that worked.
 #[tokio::test(start_paused = true)]
 async fn an_answer_with_another_state_proves_nothing() {
@@ -304,6 +348,17 @@ async fn what_nobody_can_tell_stays_unclear() {
     let without_text = reply("");
     assert_eq!(became(&many[..1], 1, &without_text).await, Found::Unclear);
     assert_eq!(became(&[], 0, &without_text).await, Found::NotMade(None));
+    let of_others = |id: usize| with(of_now(id), "viewerDidAuthor", false);
+    let others: Vec<_> = (0..100).map(of_others).collect();
+    assert_eq!(
+        became(&others, 100, &without_text).await,
+        Found::NotMade(None)
+    );
+    assert_eq!(
+        became(&others, 150, &without_text).await,
+        Found::Unclear,
+        "it may be among the ones before"
+    );
 }
 
 #[tokio::test(start_paused = true)]

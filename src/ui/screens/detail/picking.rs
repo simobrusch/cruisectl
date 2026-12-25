@@ -203,6 +203,7 @@ impl Detail {
             place: thread.place.clone(),
             is_resolved: thread.is_resolved,
             can: thread.can,
+            seen: thread.remarks.iter().map(|x| x.id.clone()).collect(),
             remark: remark.clone(),
             is_mine: me.is_some_and(|me| me.id == remark.author.id),
             has_pending_review: self.talk()?.has_pending_review,

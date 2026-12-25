@@ -49,6 +49,7 @@ fn pr(number: u32, story: u32, title: &str, branch: &str, updated: Timestamp) ->
         merge: MergeState::Unknown(vec![Gap::NotReadYet]),
         remarks: None,
         open_threads: None,
+        resolved: Vec::new(),
         updated,
     }
 }

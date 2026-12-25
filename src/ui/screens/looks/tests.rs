@@ -11,6 +11,7 @@ fn content(is_cut: bool) -> Box<Content> {
         threads: Vec::new(),
         has_pending_review: false,
         is_cut,
+        is_refused: false,
     }))
 }
 

@@ -202,6 +202,9 @@ impl Engine {
             if is_settled {
                 let label = label(deed);
                 state.log_action(&label, &result(&end, &label));
+                if end.made().is_some() {
+                    state.thread_was_turned(deed);
+                }
                 self.read_soon(&mut state, deed, None, Some(&end));
             }
             self.publish_news(&mut state);

@@ -1,6 +1,7 @@
 //! Answers to what others wrote about a pull request.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use jiff::Timestamp;
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 use ratatui::text::Line;
@@ -29,7 +30,7 @@ const NO_COMMENT: &str = "Go to a comment first.";
 const NO_REPLY: &str = "GitHub doesn't let you answer here.";
 const NO_REOPEN: &str = "GitHub doesn't let you open this again.";
 const NO_RESOLVE: &str = "GitHub doesn't let you resolve this. Reject it with {stop} and say why.";
-const NOT_SEEN: &str = "This asks for a change. If it's wrong, reject it with {stop}.";
+const NOT_SEEN: &str = "An AI wrote this. Reject it with {stop} and say why, or it stays open.";
 const REJECTED: &str = "You rejected this. Change that with {stop}.";
 const NOBODY_WAITS: &str = "Nobody waits for an answer here.";
 const OF_PERSON: &str = "A person wrote this. Answer it with {comment}.";
@@ -60,6 +61,8 @@ pub struct Said {
     pub place: Option<FilePlace>,
     pub is_resolved: bool,
     pub can: ThreadRights,
+    /// All that the user could read in the thread.
+    pub seen: Vec<RemarkId>,
     pub remark: Remark,
     pub is_mine: bool,
     pub has_pending_review: bool,
@@ -147,7 +150,7 @@ fn agree(said: &Said) -> Result<Step, &'static str> {
 fn reject(said: &Said) -> Result<Step, &'static str> {
     if !said.remark.from_ai {
         Err(OF_PERSON)
-    } else if said.is_resolved {
+    } else if said.remark.answer == Some(Answered::Resolved) {
         Err(RESOLVED)
     } else {
         Ok(Step::Reject)
@@ -166,6 +169,7 @@ pub fn open(pr: &PrId, wish: Wish, said: Option<&Said>) -> Result<Opened, String
         pr: pr.clone(),
         thread: said.thread.clone(),
         resolved,
+        seen: said.seen.clone(),
     };
     let remark = || said.remark.id.clone();
     match step {
@@ -179,6 +183,7 @@ pub fn open(pr: &PrId, wish: Wish, said: Option<&Said>) -> Result<Opened, String
             pr: pr.clone(),
             remark: remark(),
             answer: Answered::Seen,
+            edited: said.remark.edited,
         }),
         Step::Forget => deed(Deed::ForgetAnswer {
             pr: pr.clone(),
@@ -193,7 +198,11 @@ enum To {
     PullRequest,
     Thread(ThreadId),
     /// Nowhere. It is the reason against this one.
-    Remark(RemarkId),
+    Remark {
+        id: RemarkId,
+        /// When the text was changed that the reason is about.
+        edited: Option<Timestamp>,
+    },
 }
 
 #[derive(Debug)]
@@ -246,7 +255,10 @@ impl TextForm {
 
     fn reject(pr: &PrId, said: &Said) -> Self {
         let title = format!("Reject what {} said{}", author(said), where_it_is(said));
-        let to = To::Remark(said.remark.id.clone());
+        let to = To::Remark {
+            id: said.remark.id.clone(),
+            edited: said.remark.edited,
+        };
         let was = match &said.remark.answer {
             Some(Answered::Rejected(why)) => Some(why.clone()),
             _ => None,
@@ -267,16 +279,17 @@ impl TextForm {
                 thread: thread.clone(),
                 body,
             },
-            To::Remark(remark) => Deed::Answer {
+            To::Remark { id, edited } => Deed::Answer {
                 pr,
-                remark: remark.clone(),
+                remark: id.clone(),
                 answer: Answered::Rejected(body.trim().into()),
+                edited: *edited,
             },
         }
     }
 
     fn send(&mut self) -> FormStep {
-        let is_reason = matches!(self.to, To::Remark(_));
+        let is_reason = matches!(self.to, To::Remark { .. });
         let text = self.text.text();
         self.problem = match text.trim().is_empty() {
             true if is_reason => Some(NO_REASON),
@@ -289,10 +302,10 @@ impl TextForm {
 
     fn take_back(&self) -> FormStep {
         match &self.to {
-            To::Remark(remark) if self.was.is_some() => {
+            To::Remark { id, .. } if self.was.is_some() => {
                 let deed = Deed::ForgetAnswer {
                     pr: self.pr.clone(),
-                    remark: remark.clone(),
+                    remark: id.clone(),
                 };
                 FormStep::Send(Box::new(deed.into()))
             }
@@ -306,7 +319,7 @@ impl TextForm {
             Hint::new(keys, what, Target::Key(event))
         };
         let send = match self.to {
-            To::Remark(_) => "Reject",
+            To::Remark { .. } => "Reject",
             To::PullRequest | To::Thread(_) => "Send",
         };
         let back = self.was.is_some();
@@ -352,7 +365,7 @@ impl Form for TextForm {
         view.hits.add(area, row_at(rows.len() - 1));
         if self.text.text().is_empty() {
             let what = match self.to {
-                To::Remark(_) => "Say why it is wrong.",
+                To::Remark { .. } => "Say why it is wrong.",
                 To::PullRequest | To::Thread(_) => "Markdown.",
             };
             let line = Line::styled(fit(what, columns), view.theme.dim());
@@ -424,9 +437,10 @@ impl Form for TextForm {
                     pr,
                     remark,
                     answer: Answered::Rejected(why),
+                    ..
                 },
-                To::Remark(its),
-            ) if (pr, remark) == (&self.pr, its) => why,
+                To::Remark { id, .. },
+            ) if (pr, remark) == (&self.pr, id) => why,
             _ => return false,
         };
         self.text = Area::new(text.clone());

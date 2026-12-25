@@ -9,15 +9,21 @@ use crate::domain::{
     AiRemark, AiReview, Answered, FilePlace, Gap, Person, Remark, RemarkHead, RemarkId, RemarkKind,
     Review, Row, RowKind, Sha, Talk, ThreadId, ThreadKind, ThreadRights, Verdict,
 };
-use crate::github::log_text::tidy_lines;
+use crate::github::log_text::first_lines;
 use crate::github::patch::patch;
 use crate::github::prs::{Account, Oid, Part, first_line, is_ai, is_same, person};
 
 /// Copilot begins the text of a real review like this. One that it couldn't do has
 /// no mark, and only the words tell.
 const COPILOT_MARK: &str = "<!-- ccr-overview-v2 -->";
-/// So many lines before a remark are enough to see what it is about.
-const MOST_LINES: usize = 20;
+/// So many lines before a remark are enough to see what it is about, if it is about
+/// fewer.
+const FEW_LINES: usize = 20;
+/// More of them would only hide what was said.
+const MOST_LINES: usize = 30;
+
+/// Of a thread. [`lists_of_said`] asks for so many.
+pub(in crate::github) const MOST_COMMENTS: usize = 50;
 
 /// All that was said, a page of each list. It needs the fragment `Who`.
 macro_rules! lists_of_said {
@@ -31,20 +37,24 @@ macro_rules! lists_of_said {
           viewerCanReply viewerCanResolve viewerCanUnresolve
           comments(first: 50) {
             totalCount
-            nodes { id body createdAt state isCopilotCodeReview diffHunk author { ...Who } }
+            nodes {
+              id body createdAt lastEditedAt state isCopilotCodeReview diffHunk
+              author { ...Who }
+            }
           }
         }
       }
       comments(first: $first, after: $comments) @include(if: $with_comments) {
         totalCount
         pageInfo { hasNextPage endCursor }
-        nodes { id body createdAt author { ...Who } }
+        nodes { id body createdAt lastEditedAt author { ...Who } }
       }
       reviews(first: $first, after: $reviews) @include(if: $with_reviews) {
         totalCount
         pageInfo { hasNextPage endCursor }
         nodes {
-          id body state createdAt submittedAt isCopilotCodeReview copilotCodeReviewEffort
+          id body state createdAt submittedAt lastEditedAt
+          isCopilotCodeReview copilotCodeReviewEffort
           commit { oid }
           author { ...Who }
         }
@@ -115,6 +125,7 @@ pub(in crate::github) struct Comment {
     id: String,
     body: String,
     created_at: Timestamp,
+    last_edited_at: Option<Timestamp>,
     author: Option<Account>,
     /// Only about lines, as is all that follows.
     state: Option<String>,
@@ -132,6 +143,7 @@ pub(in crate::github) struct Written {
     state: String,
     created_at: Timestamp,
     submitted_at: Option<Timestamp>,
+    last_edited_at: Option<Timestamp>,
     is_copilot_code_review: bool,
     copilot_code_review_effort: Option<String>,
     commit: Option<Oid>,
@@ -222,6 +234,7 @@ impl Said {
             threads,
             has_pending_review,
             is_cut: is_cut || has_long_thread,
+            is_refused: false,
         };
         let talk = talk.with_open(&around.author, &approvals);
         Self {
@@ -318,6 +331,7 @@ fn texts_of(
         };
         let is_overtaken = is_replaced && kind != RemarkKind::Thread;
         let is_settled = review.state == "DISMISSED" || is_overtaken || is_void;
+        let (text, is_cut) = first_lines(&review.body);
         alone(
             Remark {
                 id: RemarkId(review.id.clone()),
@@ -325,7 +339,9 @@ fn texts_of(
                 from_ai,
                 kind,
                 at: review.at(),
-                text: tidy_lines(&review.body),
+                edited: review.last_edited_at,
+                text,
+                is_cut,
                 answer: is_settled.then_some(Answered::Resolved),
                 open: true,
             },
@@ -344,13 +360,16 @@ fn below(comment: Comment, around: &Around) -> crate::domain::Thread {
 
 fn remark(comment: Comment, is_resolved: bool, around: &Around) -> Remark {
     let author = comment.author.as_ref();
+    let (text, is_cut) = first_lines(&comment.body);
     Remark {
         id: RemarkId(comment.id),
         author: person(author),
         from_ai: around.is_ai(author, comment.is_copilot_code_review),
         kind: RemarkKind::Thread,
         at: comment.created_at,
-        text: tidy_lines(&comment.body),
+        edited: comment.last_edited_at,
+        text,
+        is_cut,
         answer: is_resolved.then_some(Answered::Resolved),
         open: true,
     }
@@ -392,7 +411,7 @@ fn of_lines(thread: Thread, around: &Around) -> Option<crate::domain::Thread> {
             path: clean(&thread.path),
             line: thread.line.or(thread.original_line),
         }),
-        lines: last_lines(&hunk),
+        lines: last_lines(&hunk, about),
         about,
         is_resolved: thread.is_resolved,
         is_outdated: thread.is_outdated,
@@ -406,10 +425,14 @@ fn of_lines(thread: Thread, around: &Around) -> Option<crate::domain::Thread> {
 }
 
 /// GitHub cuts the changes after the line that a remark is about, so they never have
-/// all the lines that they promise.
-fn last_lines(hunk: &str) -> Vec<Row> {
+/// all the lines that they promise. `about` has the first and the last line that the
+/// remark is about.
+fn last_lines(hunk: &str, about: Option<(u32, u32)>) -> Vec<Row> {
     let hunks = patch(hunk).unwrap_or_default().into_iter();
     let is_code = |row: &Row| !matches!(row.kind, RowKind::Cut | RowKind::NoNewline);
     let mut rows: Vec<_> = hunks.flat_map(|hunk| hunk.lines).filter(is_code).collect();
-    rows.split_off(rows.len().saturating_sub(MOST_LINES))
+    let is_first = |row: &Row| about.is_some_and(|(first, _)| row.new == Some(first));
+    let wanted = rows.iter().position(is_first).map(|at| rows.len() - at);
+    let kept = wanted.unwrap_or(0).clamp(FEW_LINES, MOST_LINES);
+    rows.split_off(rows.len().saturating_sub(kept))
 }

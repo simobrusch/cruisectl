@@ -37,6 +37,7 @@ pub(super) fn none() -> Talk {
         threads: Vec::new(),
         has_pending_review: false,
         is_cut: false,
+        is_refused: false,
     }
 }
 
@@ -73,7 +74,9 @@ pub(super) fn remark(author: Person, at: Timestamp, text: &str) -> Remark {
         from_ai: false,
         kind: RemarkKind::Thread,
         at,
+        edited: None,
         text: text.into(),
+        is_cut: false,
         answer: None,
         open: true,
     }

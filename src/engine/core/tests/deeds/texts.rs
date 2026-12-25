@@ -81,6 +81,7 @@ async fn a_reason_is_kept_until_it_counts() {
         pr: w.pr().id,
         remark: RemarkId("IC_1".into()),
         answer: Answered::Rejected("It is on purpose.".into()),
+        edited: None,
     };
     keep(&w, id, &reject).await;
     assert_eq!(kept(&w), [(id, reject.clone())]);

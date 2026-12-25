@@ -1,5 +1,7 @@
 //! What the user's own answers change about "clean", and what they never do.
 
+use jiff::Timestamp;
+
 use super::*;
 use crate::domain::fixtures::{alex, at, lena, pr};
 use crate::domain::{Pr, Remark, RemarkHead, Talk, Thread, ThreadId, ThreadKind, ThreadRights};
@@ -19,6 +21,8 @@ fn head_of(name: &str, from_ai: bool, kind: RemarkKind) -> RemarkHead {
         at: at(1),
         place: None,
         open: true,
+        edited: None,
+        thread: None,
     }
 }
 
@@ -44,6 +48,14 @@ fn fixed(commit: &str, in_branch: Option<bool>) -> Answered {
     }
 }
 
+/// About a text that nobody has changed.
+fn to_the_first(answer: &Answered) -> OwnAnswer {
+    OwnAnswer {
+        answer: answer.clone(),
+        edited: None,
+    }
+}
+
 /// A pull request with one open remark, after this answer to it.
 fn answered(remark: RemarkHead, clean: Cleanliness, answer: &Answered) -> Pr {
     let known = remark.id.clone();
@@ -52,7 +64,8 @@ fn answered(remark: RemarkHead, clean: Cleanliness, answer: &Answered) -> Pr {
         clean,
         ..pr(1)
     };
-    pr.with_answers(|asked| (*asked == known).then_some(answer))
+    let own = to_the_first(answer);
+    pr.with_answers(|asked| (*asked == known).then_some(&own))
 }
 
 #[test]
@@ -107,7 +120,7 @@ fn a_remark_of_a_colleague_that_was_seen_waits_no_more() {
 #[test]
 fn an_answer_changes_nothing_else() {
     let remarks = [head_of("A", true, RemarkKind::Thread)];
-    let answer = Answered::Rejected("We need it.".into());
+    let answer = to_the_first(&Answered::Rejected("We need it.".into()));
     let after = |clean: Cleanliness| {
         clean.with_answers(&Sha(HEAD.into()), &remarks, |asked| {
             (*asked == id("A")).then_some(&answer)
@@ -145,7 +158,8 @@ fn a_later_answer_can_open_it_again() {
         clean: open("A"),
         ..pr(1)
     };
-    let (rejected, fix) = (Answered::Rejected("No.".into()), fixed("0ld", Some(false)));
+    let rejected = to_the_first(&Answered::Rejected("No.".into()));
+    let fix = to_the_first(&fixed("0ld", Some(false)));
 
     assert_eq!(
         github_says.clone().with_answers(|_| Some(&rejected)).clean,
@@ -165,6 +179,8 @@ fn a_talk_shows_the_answers_to_an_ai() {
         text: "Why?".into(),
         open: !matches!(answer, Some(Answered::Resolved)),
         answer,
+        edited: None,
+        is_cut: false,
     };
     let thread = Thread {
         id: ThreadId("T".into()),
@@ -189,22 +205,97 @@ fn a_talk_shows_the_answers_to_an_ai() {
         threads: vec![thread],
         has_pending_review: false,
         is_cut: false,
+        is_refused: false,
     };
     let answer = Answered::Rejected("We need it.".into());
     let open = |talk: &Talk| -> Vec<_> { talk.threads[0].remarks.iter().map(|x| x.open).collect() };
 
-    let answered = talk
-        .clone()
-        .with_answers(&Sha(HEAD.into()), |_| Some(&answer));
+    let own = to_the_first(&answer);
+    let answered = talk.clone().with_answers(&Sha(HEAD.into()), |_| Some(&own));
 
     let answers = answered.threads[0].remarks.iter().map(|x| x.answer.clone());
     let answers: Vec<_> = answers.collect();
     assert_eq!(answers, [Some(answer), None, Some(Answered::Resolved)]);
     assert_eq!(open(&answered), [false, true, false]);
-    let seen = talk.with_answers(&Sha(HEAD.into()), |_| Some(&Answered::Seen));
+    let own = to_the_first(&Answered::Seen);
+    let seen = talk.with_answers(&Sha(HEAD.into()), |_| Some(&own));
     assert_eq!(
         open(&seen),
         [true, false, false],
         "seen is enough only for what a colleague said"
     );
+}
+
+/// Some bots write each of their reviews over the one before.
+#[test]
+fn an_answer_is_about_one_text_only() {
+    let rejected = Answered::Rejected("Style only.".into());
+    for (from_ai, answer) in [(true, rejected), (false, Answered::Seen)] {
+        let is_open = |was: Option<Timestamp>, now: Option<Timestamp>| {
+            let own = OwnAnswer {
+                edited: was,
+                ..to_the_first(&answer)
+            };
+            let remark = RemarkHead {
+                edited: now,
+                ..head_of("A", from_ai, RemarkKind::Thread)
+            };
+            let pr = Pr {
+                clean: if from_ai { open("A") } else { clean() },
+                remarks: Some(vec![remark]),
+                ..pr(1)
+            };
+            let pr = pr.with_answers(|_| Some(&own));
+            let is_open = pr.remarks.expect("remarks")[0].open;
+            assert_eq!(pr.clean == clean(), !from_ai || !is_open);
+
+            let mut talk = talk_with(from_ai);
+            talk.threads[0].remarks[0].edited = now;
+            let talk = talk.with_answers(&Sha(HEAD.into()), |_| Some(&own));
+            let remark = &talk.threads[0].remarks[0];
+            assert_eq!((remark.open, remark.answer.is_none()), (is_open, is_open));
+            is_open
+        };
+        assert!(!is_open(None, None), "an old answer has no time");
+        assert!(!is_open(Some(at(5)), Some(at(5))));
+        assert!(is_open(None, Some(at(5))));
+        assert!(is_open(Some(at(5)), Some(at(6))));
+    }
+}
+
+/// One thread with one open remark.
+fn talk_with(from_ai: bool) -> Talk {
+    let remark = Remark {
+        id: id("A"),
+        author: lena(),
+        from_ai,
+        kind: RemarkKind::Thread,
+        at: at(1),
+        edited: None,
+        text: "Why?".into(),
+        is_cut: false,
+        answer: None,
+        open: true,
+    };
+    let thread = Thread {
+        id: ThreadId("T".into()),
+        kind: ThreadKind::Conversation,
+        place: None,
+        lines: Vec::new(),
+        about: None,
+        is_resolved: false,
+        is_outdated: false,
+        can: ThreadRights {
+            reply: false,
+            resolve: false,
+            reopen: false,
+        },
+        remarks: vec![remark],
+    };
+    Talk {
+        threads: vec![thread],
+        has_pending_review: false,
+        is_cut: false,
+        is_refused: false,
+    }
 }

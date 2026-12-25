@@ -111,13 +111,15 @@ pub(super) async fn read(on: &Reader, id: &PrId, ai_reviewers: &[String]) -> Res
         ai_reviewers,
     };
     let is_whole = threads.is_whole() && comments.is_whole() && reviews.is_whole();
-    let is_cut = lacks_more || !is_whole;
     let said = Said::of(
         threads.items,
         comments.items,
         reviews.items,
         &around,
-        is_cut,
+        !is_whole,
     );
-    Ok(said.talk)
+    Ok(Talk {
+        is_refused: lacks_more && said.talk.is_cut,
+        ..said.talk
+    })
 }

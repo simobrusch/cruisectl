@@ -1,7 +1,8 @@
 //! Texts that aren't on GitHub yet are offered where they were written.
 
 use super::*;
-use crate::domain::{Deed, KeptText};
+use crate::domain::fixtures::pr_id;
+use crate::domain::{Answered, Deed, KeptText, RemarkId};
 use crate::protocol::DraftRequest;
 
 pub(super) fn kept(id: u128, text: &str) -> KeptText {
@@ -64,6 +65,22 @@ fn a_kept_text_is_offered_where_it_was_written() {
     // It stays the same text, so that no second one is kept.
     let sent = ui.press_with_text(KeyCode::Enter.into());
     assert_eq!(text_of(&sent), Some(Uuid::from_u128(7).into()));
+}
+
+/// A reason stays here, so it isn't missing there.
+#[test]
+fn a_kept_reason_has_nothing_to_do_with_github() {
+    let reason = KeptText {
+        deed: Deed::Answer {
+            pr: pr_id(1),
+            remark: RemarkId("IC_1".into()),
+            answer: Answered::Rejected("Half a rea".into()),
+            edited: None,
+        },
+        ..kept(7, "")
+    };
+    with(vec![reason.clone()]).shows("One of your texts is kept.");
+    with(vec![reason, kept(8, "Hello")]).shows("2 of your texts are kept.");
 }
 
 /// Another window can have the old one.

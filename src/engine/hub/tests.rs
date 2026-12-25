@@ -1,7 +1,8 @@
 use super::*;
 use crate::domain::fixtures::{alex, at, lena, pr, pr_id, remark, run};
 use crate::domain::{
-    Cleanliness, Flaw, MergePlan, MergeState, Person, PrState, RemarkHead, RepoRight, RunState,
+    Answered, Cleanliness, Flaw, MergePlan, MergeState, Person, PrState, RemarkHead, RepoRight,
+    RunState,
 };
 use crate::ports::GitHubItem;
 
@@ -81,7 +82,10 @@ fn the_plan_for_a_merge_knows_the_own_answers() {
         prs: vec![of_pr.clone()],
         ..GitHubData::default()
     });
-    let answer = Answered::Rejected("We need it.".into());
+    let answer = OwnAnswer {
+        answer: Answered::Rejected("We need it.".into()),
+        edited: None,
+    };
     hub.load_answers([(pr_id(1), remark.id, answer)]);
 
     let at = Subject::MergePlan(pr_id(1));

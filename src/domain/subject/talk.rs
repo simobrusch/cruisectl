@@ -4,7 +4,8 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::{
-    AiRemark, Answered, FilePlace, Person, RemarkHead, RemarkId, RemarkKind, Row, settles,
+    AiRemark, Answered, FilePlace, Person, RemarkHead, RemarkId, RemarkKind, Row, ThreadHead,
+    settles,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,6 +17,8 @@ pub struct Talk {
     pub has_pending_review: bool,
     /// Whether there is more than we read.
     pub is_cut: bool,
+    /// Whether that is because GitHub refused it, not because it is too much.
+    pub is_refused: bool,
 }
 
 impl Talk {
@@ -68,6 +71,11 @@ impl Talk {
                 at: remark.at,
                 place: thread.place.clone(),
                 open: remark.open,
+                edited: remark.edited,
+                thread: (thread.kind == ThreadKind::Lines).then(|| ThreadHead {
+                    id: thread.id.clone(),
+                    is_resolved: thread.is_resolved,
+                }),
             };
             thread.remarks.iter().map(head).collect()
         };
@@ -137,8 +145,12 @@ pub struct Remark {
     pub from_ai: bool,
     pub kind: RemarkKind,
     pub at: Timestamp,
+    /// When its text was changed the last time, `None` if it never was.
+    pub edited: Option<Timestamp>,
     /// As it was written, in Markdown.
     pub text: String,
+    /// Whether the text goes on.
+    pub is_cut: bool,
     /// What the user said about it here, or that the thread is resolved.
     pub answer: Option<Answered>,
     /// Whether it still waits for somebody to do or say something.

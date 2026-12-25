@@ -112,6 +112,8 @@ fn with_open_remarks(data: GitHubData) -> GitHubData {
             at: pr.updated,
             place: None,
             open: true,
+            edited: None,
+            thread: None,
         };
         Pr {
             remarks: Some(vec![remark]),
@@ -139,7 +141,16 @@ fn answering(
     (pr, remark): (PrId, RemarkId),
 ) -> impl Future<Output = ActionOutcome> + use<> {
     let answer = Answered::Rejected("We need it.".into());
-    saying(t, me, Deed::Answer { pr, remark, answer })
+    saying(
+        t,
+        me,
+        Deed::Answer {
+            pr,
+            remark,
+            answer,
+            edited: None,
+        },
+    )
 }
 
 fn saying(t: &Setup, me: &str, deed: Deed) -> impl Future<Output = ActionOutcome> + use<> {
@@ -251,7 +262,17 @@ async fn a_rejected_remark_needs_a_reason() {
     let (pr, remark) = open[0].clone();
     let answer = Answered::Rejected(" \n".into());
 
-    let outcome = saying(&t, &me, Deed::Answer { pr, remark, answer }).await;
+    let outcome = saying(
+        &t,
+        &me,
+        Deed::Answer {
+            pr,
+            remark,
+            answer,
+            edited: None,
+        },
+    )
+    .await;
 
     let why = "Nothing was changed. Say why you reject this, or nobody can tell later.";
     assert_eq!(outcome, failed(why));

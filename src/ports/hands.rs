@@ -63,6 +63,8 @@ pub enum LoopDeed {
         pr: PrId,
         remark: RemarkId,
         answer: Answered,
+        /// See [`Deed::Answer`].
+        edited: Option<Timestamp>,
     },
 }
 
@@ -115,7 +117,17 @@ impl From<LoopDeed> for Deed {
                 attempt,
                 what,
             },
-            LoopDeed::Answer { pr, remark, answer } => Self::Answer { pr, remark, answer },
+            LoopDeed::Answer {
+                pr,
+                remark,
+                answer,
+                edited,
+            } => Self::Answer {
+                pr,
+                remark,
+                answer,
+                edited,
+            },
         }
     }
 }

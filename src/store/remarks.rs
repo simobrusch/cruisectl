@@ -12,6 +12,9 @@ pub struct RemarkAnswer {
     pub remark: RemarkId,
     pub answer: Answered,
     pub at: Timestamp,
+    /// When the text that they saw was changed the last time, `None` if it never was.
+    #[serde(default)]
+    pub edited: Option<Timestamp>,
 }
 
 impl Store {
@@ -54,6 +57,7 @@ mod tests {
             remark: RemarkId(remark.into()),
             answer,
             at: at(5),
+            edited: None,
         };
         let rejected = answer("IC_1", Answered::Rejected("We need it.".into()));
         for answer in [

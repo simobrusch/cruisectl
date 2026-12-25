@@ -135,8 +135,15 @@ fn answer(deed: &Deed, site: &mut Site, now: Timestamp) -> Result<Made, PortErro
             pr,
             thread,
             resolved,
+            seen,
         } => change(site, pr, |talk| {
             let thread = known_thread(talk, thread)?;
+            let last = thread.remarks.last();
+            if *resolved && last.is_some_and(|last| !seen.contains(&last.id)) {
+                return Err(refused(
+                    "Somebody has written here since. Look at it again.",
+                ));
+            }
             if thread.is_resolved == *resolved {
                 return Err(refused("This conversation is like that already."));
             }

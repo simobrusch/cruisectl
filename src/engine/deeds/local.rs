@@ -4,7 +4,7 @@
 use tokio::time::timeout;
 
 use super::unchanged;
-use crate::domain::{Answered, Deed, PrId, ReviewDraft};
+use crate::domain::{Answered, Deed, OwnAnswer, PrId, ReviewDraft};
 use crate::engine::Engine;
 use crate::engine::action_log::NOTE_LIMIT;
 use crate::engine::disk::Disk;
@@ -67,7 +67,12 @@ impl Engine {
             why => unchanged(why),
         })?;
         let disk = match deed {
-            Deed::Answer { pr, remark, answer } => {
+            Deed::Answer {
+                pr,
+                remark,
+                answer,
+                edited,
+            } => {
                 // It stays a matter between people. The user can only take it off
                 // their own list.
                 if answer != Answered::Seen && state.github.is_of_person(&pr, &remark) {
@@ -76,7 +81,7 @@ impl Engine {
                 if matches!(&answer, Answered::Rejected(why) if why.trim().is_empty()) {
                     return Err(NO_REASON.into());
                 }
-                state.keep_answer(pr, remark, Some(answer));
+                state.keep_answer(pr, remark, Some(OwnAnswer { answer, edited }));
                 state.store.clone()
             }
             Deed::ForgetAnswer { pr, remark } => {

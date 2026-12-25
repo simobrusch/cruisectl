@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::domain::{
-    Content, Deed, Made, PrId, RerunWhat, Run, RunState, Sha, Subject, Talk, ThreadId, ThreadKind,
+    Content, Deed, Made, PrId, RemarkId, RerunWhat, Run, RunState, Sha, Subject, Talk, ThreadId,
+    ThreadKind,
 };
 use crate::ports::PortError;
 
@@ -259,7 +260,16 @@ async fn a_conversation_of_the_demo_closes_and_opens() {
         pr: pr(85),
         thread: ThreadId("PRRT_8530".into()),
         resolved,
+        seen: vec![RemarkId("PRRC_8530".into())],
     };
+    let unread = Deed::Resolve {
+        pr: pr(85),
+        thread: ThreadId("PRRT_8530".into()),
+        resolved: true,
+        seen: Vec::new(),
+    };
+
+    demo.refuses(&unread).await;
 
     assert_eq!(demo.make(&resolve(true)).await, Ok(Made::Done));
     assert_eq!(demo.open(85).await, 1);

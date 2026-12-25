@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use crate::domain::{Deed, Made, PrId, RemarkId, ThreadId};
 use crate::github::error::{Failed, unreadable};
+use crate::github::one::said::MOST_COMMENTS;
 use crate::github::prs::Part;
 use crate::github::reader::{Hands, Reader};
 use crate::github::workflows::owner_and_name;
@@ -27,6 +28,7 @@ const THREAD_NOW: &str = "query ThreadNow(
       isResolved viewerCanReply viewerCanResolve viewerCanUnresolve
       pullRequest { id }
       comments(first: 1) { nodes { fullDatabaseId } }
+      newest: comments(last: 20) { totalCount nodes { id viewerDidAuthor } }
     }
   }
 }";
@@ -95,6 +97,7 @@ struct Thread {
     viewer_can_unresolve: bool,
     pull_request: Named,
     comments: Comments,
+    newest: Newest,
 }
 
 #[derive(Deserialize)]
@@ -112,6 +115,37 @@ struct Comments {
 struct Comment {
     /// GitHub gives large numbers as texts.
     full_database_id: Option<String>,
+}
+
+/// The last comments, the newest one at the end.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Newest {
+    total_count: usize,
+    nodes: Vec<Option<Written>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Written {
+    id: String,
+    viewer_did_author: bool,
+}
+
+impl Newest {
+    /// Whether the user has read all of it, if they have seen these. What they have
+    /// written since they know anyway. What GitHub doesn't show counts as unread.
+    fn was_read(&self, seen: &[RemarkId]) -> bool {
+        let is_seen = |x: &Written| seen.iter().any(|seen| seen.0 == x.id);
+        for written in self.nodes.iter().rev() {
+            match written {
+                Some(written) if is_seen(written) => return true,
+                Some(written) if written.viewer_did_author => {}
+                _ => return false,
+            }
+        }
+        false
+    }
 }
 
 #[derive(Deserialize)]
@@ -160,7 +194,8 @@ pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed>
             pr,
             thread,
             resolved,
-        } => resolve(hands, pr, thread, *resolved).await,
+            seen,
+        } => resolve(hands, pr, thread, *resolved, seen).await,
         _ => Err(not_ours()),
     }
 }
@@ -240,6 +275,7 @@ async fn resolve(
     pr: &PrId,
     thread: &ThreadId,
     resolved: bool,
+    seen: &[RemarkId],
 ) -> Result<Made, Failed> {
     let (now, _) = read_before(hands, pr, thread).await?;
     let why = match (resolved, now.is_resolved) {
@@ -250,6 +286,13 @@ async fn resolve(
         }
         (false, true) if !now.viewer_can_unresolve => {
             "GitHub doesn't let you reopen this conversation."
+        }
+        (true, false) if !now.newest.was_read(seen) => {
+            if now.newest.total_count > MOST_COMMENTS {
+                "This conversation is longer than cruisectl reads. Resolve it in the browser."
+            } else {
+                "Somebody has written here since. Look at it again."
+            }
         }
         _ => {
             let (mutation, field) = if resolved {
@@ -313,9 +356,11 @@ fn among(comments: &Part<Said>, body: &str, since: Option<Timestamp>) -> Found {
     let own = || comments.nodes.iter().flatten().filter(is_own);
     if text(body).is_empty() {
         // The log forgets what was written.
-        return match own().next() {
-            Some(_) => Found::Unclear,
-            None => Found::NotMade(None),
+        let is_unclear = own().next().is_some() || may_hide(comments, since);
+        return if is_unclear {
+            Found::Unclear
+        } else {
+            Found::NotMade(None)
         };
     }
     let mut same = own().filter(|said| text(&said.body) == text(body));

@@ -130,16 +130,32 @@ fn on_this_computer() -> Vec<Deed> {
             pr: pr_id(),
             remark: RemarkId("IC_1".into()),
             answer: Answered::Seen,
+            edited: None,
         },
     ]
 }
 
 /// At the end, because saved rows are numbered by their place here.
 fn added_later() -> Vec<Deed> {
-    vec![Deed::ForgetAnswer {
-        pr: pr_id(),
-        remark: RemarkId("IC_1".into()),
-    }]
+    let remark = || RemarkId("IC_1".into());
+    vec![
+        Deed::ForgetAnswer {
+            pr: pr_id(),
+            remark: remark(),
+        },
+        Deed::Answer {
+            pr: pr_id(),
+            remark: remark(),
+            answer: Answered::Seen,
+            edited: Some(at(2)),
+        },
+        Deed::Resolve {
+            pr: pr_id(),
+            thread: ThreadId("PRRT_1".into()),
+            resolved: true,
+            seen: vec![remark()],
+        },
+    ]
 }
 
 fn talk() -> Vec<Deed> {
@@ -170,6 +186,7 @@ fn talk() -> Vec<Deed> {
             pr: pr_id(),
             thread: thread(),
             resolved: true,
+            seen: Vec::new(),
         },
     ];
     others.into_iter().chain(reviews).collect()

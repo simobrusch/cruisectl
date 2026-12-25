@@ -2,6 +2,7 @@
 //!
 //! A deed is no [`Action`](super::Action): it moves no card and can't be undone.
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -35,6 +36,10 @@ pub enum Deed {
         pr: PrId,
         remark: RemarkId,
         answer: Answered,
+        /// When the text that the user saw was changed the last time. The answer is
+        /// about no other one.
+        #[serde(default)]
+        edited: Option<Timestamp>,
     },
     /// Stays on this computer. The remark is as open as GitHub says.
     ForgetAnswer {
@@ -54,6 +59,10 @@ pub enum Deed {
         pr: PrId,
         thread: ThreadId,
         resolved: bool,
+        /// The remarks that the user saw there. Nobody may resolve what they haven't
+        /// read.
+        #[serde(default)]
+        seen: Vec<RemarkId>,
     },
     Review {
         pr: PrId,

@@ -117,6 +117,7 @@ async fn whoever_reads_the_talk_sees_the_own_answer() {
         pr,
         remark: RemarkId("AI_1".into()),
         answer: answer.clone(),
+        edited: None,
     };
 
     let outcome = answer_to(&mut client, Some(me(&setup)), deed).await;
@@ -139,6 +140,7 @@ async fn a_remark_of_a_person_is_not_settled_here() {
         pr,
         remark: remark.clone(),
         answer: Answered::Rejected("We need it.".into()),
+        edited: None,
     };
 
     let text = text(answer_to(&mut client, Some(me(&setup)), deed).await);
@@ -164,6 +166,7 @@ async fn a_remark_of_a_person_can_be_marked_as_seen() {
         pr: pr.clone(),
         remark: remark.clone(),
         answer: Answered::Seen,
+        edited: None,
     };
 
     let outcome = answer_to(&mut client, Some(me(&setup)), deed).await;

@@ -233,6 +233,8 @@ fn talk() -> Talk {
         text: "Why twice?".into(),
         answer,
         open: true,
+        edited: Some(at(2)),
+        is_cut: true,
     });
     let kinds = [
         ThreadKind::Lines,
@@ -258,6 +260,7 @@ fn talk() -> Talk {
         threads: kinds.map(thread).into(),
         has_pending_review: true,
         is_cut: true,
+        is_refused: true,
     }
 }
 

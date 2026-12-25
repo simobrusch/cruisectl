@@ -3,7 +3,7 @@
 use jiff::Timestamp;
 
 use super::State;
-use crate::domain::{Answered, Pr, PrId, RemarkId, Repo, Story};
+use crate::domain::{Deed, OwnAnswer, Pr, PrId, RemarkId, Repo, Story};
 use crate::engine::hub::Hub;
 use crate::engine::trouble::Source;
 use crate::ports::{GitHubAsk, GitHubData, GitHubFetched, PortError};
@@ -21,9 +21,11 @@ impl State {
             runs: self.loaded(Source::SavedPrs, self.store.load()),
         });
         let answers = self.loaded(Source::SavedAnswers, self.store.answers());
-        let answers = answers.into_iter();
-        self.github
-            .load_answers(answers.map(|saved| (saved.pr, saved.remark, saved.answer)));
+        let own = |saved: RemarkAnswer| {
+            let (answer, edited) = (saved.answer, saved.edited);
+            (saved.pr, saved.remark, OwnAnswer { answer, edited })
+        };
+        self.github.load_answers(answers.into_iter().map(own));
         let links = self.loaded(Source::SavedLinks, self.store.links());
         self.links.load(links);
     }
@@ -79,8 +81,32 @@ impl State {
         self.save_github();
     }
 
+    /// GitHub has done what the user wanted. What they resolved, they had read until
+    /// then. What they opened again is open, whatever they said here before.
+    pub fn thread_was_turned(&mut self, deed: &Deed) {
+        let Deed::Resolve {
+            pr,
+            thread,
+            resolved,
+            seen,
+        } = deed
+        else {
+            return;
+        };
+        self.github.turn_thread(pr, thread, *resolved, seen);
+        self.save_github();
+        if *resolved {
+            return;
+        }
+        for remark in seen {
+            if self.github.has_answer_to(pr, remark) {
+                self.keep_answer(pr.clone(), remark.clone(), None);
+            }
+        }
+    }
+
     /// Keeps what the user said to this remark. With `None`, they take it back.
-    pub fn keep_answer(&mut self, pr: PrId, remark: RemarkId, answer: Option<Answered>) {
+    pub fn keep_answer(&mut self, pr: PrId, remark: RemarkId, answer: Option<OwnAnswer>) {
         match &answer {
             Some(answer) => {
                 let said = (pr.clone(), remark.clone(), answer.clone());
@@ -89,11 +115,12 @@ impl State {
             None => self.github.forget_answer(&pr, &remark),
         }
         let at = Timestamp::now();
-        let saved = answer.map(|answer| RemarkAnswer {
+        let saved = answer.map(|OwnAnswer { answer, edited }| RemarkAnswer {
             pr: pr.clone(),
             remark: remark.clone(),
             answer,
             at,
+            edited,
         });
         self.unsaved_answers.push(((pr, remark), saved));
         // A new save replaces one that still waits, so it needs all of them.
