@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use tokio::time::{Instant, sleep_until, timeout};
 
 use super::queue::run_item;
-use super::words::{End, label, result};
+use super::words::End;
 use super::{Order, is_over};
 use crate::domain::{Deed, Made};
 use crate::engine::Engine;
@@ -188,9 +188,7 @@ impl Engine {
         let me = saved.me.as_deref();
         let end = self.look_once(me, deed, &Trail::of(saved), is_shown).await;
         let end = match end {
-            End::Made(made) if is_over(&made) && saved.is_one_of_many(Timestamp::now()) => {
-                End::OneOf(made)
-            }
+            End::Made(made) if is_over(&made) => End::found(saved, made),
             end => end,
         };
         let is_settled = {
@@ -198,13 +196,8 @@ impl Engine {
             if state.stop.is_on {
                 return None;
             }
-            let is_settled = state.found(saved, &end);
+            let is_settled = state.note_found(saved, deed, &end);
             if is_settled {
-                let label = label(deed);
-                state.log_action(&label, &result(&end, &label));
-                if end.made().is_some() {
-                    state.thread_was_turned(deed);
-                }
                 self.read_soon(&mut state, deed, None, Some(&end));
             }
             self.publish_news(&mut state);

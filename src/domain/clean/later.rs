@@ -61,8 +61,15 @@ impl Pr {
         self.resolved.push(ResolvedThread {
             id: thread.clone(),
             remarks: seen.to_vec(),
-            is_shown: false,
+            is_shown: self.is_resolved(thread) == Some(true),
         });
+    }
+
+    /// Whether GitHub showed this thread as resolved, `None` if it wasn't read.
+    pub fn is_resolved(&self, thread: &ThreadId) -> Option<bool> {
+        let mut threads = in_threads(self.remarks.as_deref()?).map(|(_, thread)| thread);
+        let known = threads.find(|known| known.id == *thread)?;
+        Some(known.is_resolved)
     }
 
     pub fn reopen(&mut self, thread: &ThreadId) {

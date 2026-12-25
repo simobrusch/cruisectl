@@ -4,7 +4,7 @@ use crossterm::event::KeyCode;
 use cruisectl::domain::*;
 use cruisectl::protocol::{ActionOutcome, DraftRequest, ToEngine, ToUi};
 use cruisectl::ui::app::Effect;
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 
 use super::detail_support::*;
 use super::support::*;
@@ -289,25 +289,31 @@ fn a_begun_review_is_named_before_anybody_types() {
 
 #[test]
 fn a_conversation_is_resolved_and_opened_again() {
-    let resolve = |resolved| Deed::Resolve {
+    let mut seen = vec![SeenRemark {
+        id: RemarkId("PRRC_8530".into()),
+        edited: None,
+    }];
+    let resolve = |resolved, seen| Deed::Resolve {
         pr: pr_id(85),
         thread: ThreadId("PRRT_8530".into()),
         resolved,
-        seen: vec![RemarkId("PRRC_8530".into())],
+        seen,
     };
     let mut ui = people();
     go_to(&mut ui, "Finance imports the old name");
     assert!(hints(&ui).contains("a Resolve"), "{}", ui.text());
-    assert_eq!(*sent(&ui.keys("a")), resolve(true));
+    assert_eq!(*sent(&ui.keys("a")), resolve(true, seen.clone()));
 
     let mut ui = people_with(|all| {
         let thread = jonas(all);
         thread.is_resolved = true;
         thread.can.reopen = true;
+        thread.remarks[0].edited = Some(Timestamp::UNIX_EPOCH);
     });
+    seen[0].edited = Some(Timestamp::UNIX_EPOCH);
     go_to(&mut ui, "src/export.rs:52");
     assert!(hints(&ui).contains("a Reopen"), "{}", ui.text());
-    assert_eq!(*sent(&ui.keys("a")), resolve(false));
+    assert_eq!(*sent(&ui.keys("a")), resolve(false, seen));
 }
 
 #[test]
@@ -791,11 +797,12 @@ fn a_text_that_goes_on_never_looks_like_code() {
         let line = "x".repeat(Row::MOST) + " [cut]";
         jonas(all).remarks[0].text = format!("```suggestion\n{line}\n```");
     });
-    ui.size = (80, 80);
+    // The whole line has to fit, or the edge of the window cuts it anyway.
+    ui.size = (200, 80);
     ui.keys("G");
     let text = ui.text();
     assert!(!text.contains("[cut]"), "{text}");
-    assert!(ui.shows(goes_on) || text.contains("xxx"), "{text}");
+    assert!(ui.shows(goes_on), "{text}");
 
     let ui = people();
     assert!(!ui.shows(goes_on), "{}", ui.text());

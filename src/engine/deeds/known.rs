@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use jiff::{SignedDuration, Timestamp};
 
 use super::Order;
-use super::words::{End, label};
+use super::words::{End, label, result};
 use crate::domain::{Cancelled, Deed, DeedId, Doubt, Ended, Made};
 use crate::engine::state::State;
 use crate::engine::text::{Label, one_line};
@@ -133,6 +133,17 @@ impl Known {
         });
         let name = others.next()?.name.clone();
         Some(name.unwrap_or_else(|| "somebody else".into()))
+    }
+
+    /// What the user resolved or opened again without hearing whether GitHub did it,
+    /// oldest first.
+    pub fn doubtful_turns(&self) -> Vec<SavedDeed> {
+        let is_doubtful = |saved: &&SavedDeed| {
+            saved.state == DeedState::Unclear && matches!(saved.deed, Deed::Resolve { .. })
+        };
+        let mut turns: Vec<_> = self.deeds.values().filter(is_doubtful).cloned().collect();
+        turns.sort_by_key(|saved| saved.sent_at);
+        turns
     }
 
     pub fn cancelled(&self) -> Vec<Cancelled> {
@@ -337,7 +348,7 @@ impl State {
 
     /// What a later look has found. Returns whether that settles the deed, or its
     /// state changed since the look began.
-    pub fn found(&mut self, saved: &SavedDeed, end: &End) -> bool {
+    fn found(&mut self, saved: &SavedDeed, end: &End) -> bool {
         if self.known.get(&saved.id) != Some(saved) {
             return false;
         }
@@ -369,12 +380,47 @@ impl State {
         true
     }
 
+    /// Notes what a later look has found. Returns whether that settles the deed, which it
+    /// can't if something has changed there since.
+    pub fn note_found(&mut self, saved: &SavedDeed, deed: &Deed, end: &End) -> bool {
+        let is_settled = self.found(saved, end);
+        if is_settled {
+            let label = label(deed);
+            self.log_action(&label, &result(end, &label));
+            if end.made().is_some() {
+                self.thread_was_turned(deed);
+            }
+        }
+        is_settled
+    }
+
+    /// GitHub was read again after these. A thread that is as the user wanted it counts
+    /// as turned by them, with what they saw. If it was somebody else, too much is open
+    /// then, and never too little.
+    pub fn settle_turns(&mut self, doubtful: &[SavedDeed]) {
+        for saved in doubtful {
+            let Deed::Resolve {
+                pr,
+                thread,
+                resolved,
+                ..
+            } = &saved.deed
+            else {
+                continue;
+            };
+            let is_mine = saved.me == self.github.me_now;
+            if is_mine && self.github.is_resolved(pr, thread) == Some(*resolved) {
+                self.note_found(saved, &saved.deed, &End::found(saved, Made::Done));
+            }
+        }
+    }
+
     /// The user has looked for the try of this time. Does nothing if that isn't the
     /// last one, or if it is just being sent again.
     pub fn settle_deed(&mut self, id: &DeedId, at: Timestamp, is_there: bool) {
         let saved = self.known.get(id);
         let saved = saved.filter(|deed| is_open(deed) && deed.sent_at == at);
-        let Some(label) = saved.map(|deed| label(&deed.deed)) else {
+        let Some(deed) = saved.map(|saved| saved.deed.clone()) else {
             return;
         };
         if self.deeds.has(id) {
@@ -386,7 +432,10 @@ impl State {
             (DeedState::NotMade, NOT_SEEN)
         };
         self.change_deed(id, state);
-        self.log_action(&label, saw);
+        self.log_action(&label(&deed), saw);
+        if is_there {
+            self.thread_was_turned(&deed);
+        }
     }
 
     pub fn is_made(&self, id: &DeedId) -> bool {

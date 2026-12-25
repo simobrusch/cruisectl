@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::domain::{PrId, RemarkId, ThreadId};
+use crate::domain::{PrId, RemarkId, SeenRemark, ThreadId};
 use crate::github::client::Client;
 use crate::github::fake::{API, Data, Fake, Reply, Seen};
 use crate::github::tests::start;
@@ -37,7 +37,14 @@ fn resolve(resolved: bool) -> Deed {
         pr: pr(),
         thread: ThreadId("PRRT_1".into()),
         resolved,
-        seen: vec![RemarkId("PRRC_1".into()), RemarkId("PRRC_2".into())],
+        seen: ["PRRC_1", "PRRC_2"].map(seen).into(),
+    }
+}
+
+fn seen(id: &str) -> SeenRemark {
+    SeenRemark {
+        id: RemarkId(id.into()),
+        edited: None,
     }
 }
 
@@ -56,7 +63,11 @@ fn thread() -> Value {
 
 /// The last comments, and whether Alex wrote them.
 fn newest(comments: &[(&str, bool)]) -> Value {
-    let node = |(id, is_own): &(&str, bool)| json!({"id": id, "viewerDidAuthor": is_own});
+    let node = |(id, is_own): &(&str, bool)| {
+        json!({
+            "id": id, "viewerDidAuthor": is_own, "lastEditedAt": null,
+        })
+    };
     let nodes: Vec<_> = comments.iter().map(node).collect();
     json!({"totalCount": nodes.len(), "nodes": nodes})
 }
@@ -250,6 +261,35 @@ async fn a_comment_that_came_since_is_not_resolved_along() {
         let thread = with(thread(), "newest", newest);
         assert_eq!(objection(&thread, 0, &resolve(true)).await, why);
     }
+}
+
+/// Nobody has read the new text, wherever it stands.
+#[tokio::test(start_paused = true)]
+async fn a_text_that_was_changed_since_is_not_resolved_along() {
+    let (early, late) = ("2026-12-23T08:00:00Z", "2026-12-23T09:00:00Z");
+    let edited = |n: usize, at: Value| {
+        let mut newest = newest(&[("PRRC_1", false), ("PRRC_2", false)]);
+        newest["nodes"][n]["lastEditedAt"] = at;
+        with(thread(), "newest", newest)
+    };
+    let since = "A comment here was changed since. Look at it again.";
+    for n in [0, 1] {
+        let thread = edited(n, json!(late));
+        assert_eq!(objection(&thread, 0, &resolve(true)).await, since);
+    }
+
+    // The same text is the one that the user saw.
+    let mut saw = resolve(true);
+    if let Deed::Resolve { seen, .. } = &mut saw {
+        seen[1].edited = Some(early.parse().expect("a time"));
+    }
+    assert_eq!(objection(&edited(1, json!(late)), 0, &saw).await, since);
+    let data = json!({"resolveReviewThread": {"thread": {"isResolved": true}}});
+    let data = alex()
+        .query("ThreadNow", now(&edited(1, json!(early)), 0))
+        .query("ResolveThread", Reply::graph(&data, &[]));
+    let (_fake, client) = start(data).await;
+    assert_eq!(send(&client, &saw).await, Ok(Made::Done));
 }
 
 #[tokio::test(start_paused = true)]

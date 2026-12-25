@@ -157,7 +157,23 @@ pub struct Remark {
     pub open: bool,
 }
 
+/// A remark with the text that the user saw. Changed since, it is one that nobody has
+/// read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeenRemark {
+    pub id: RemarkId,
+    /// See [`Remark::edited`].
+    pub edited: Option<Timestamp>,
+}
+
 impl Remark {
+    pub fn as_seen(&self) -> SeenRemark {
+        SeenRemark {
+            id: self.id.clone(),
+            edited: self.edited,
+        }
+    }
+
     /// Whether nothing is left to do about it. An answer alone may not be enough.
     pub fn is_settled(&self) -> bool {
         self.answer.as_ref().is_some_and(|answer| {

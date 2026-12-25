@@ -9,8 +9,8 @@ use ratatui::text::Line;
 use super::start::page::{Page, hint};
 use super::{Form, FormStep, Opened};
 use crate::domain::{
-    Answered, Deed, FilePlace, PrId, Remark, RemarkId, RemarkKind, ThreadId, ThreadKind,
-    ThreadRights,
+    Answered, Deed, FilePlace, PrId, Remark, RemarkId, RemarkKind, SeenRemark, ThreadId,
+    ThreadKind, ThreadRights,
 };
 use crate::ui::app::hints::Hint;
 use crate::ui::hits::Target;
@@ -62,7 +62,7 @@ pub struct Said {
     pub is_resolved: bool,
     pub can: ThreadRights,
     /// All that the user could read in the thread.
-    pub seen: Vec<RemarkId>,
+    pub seen: Vec<SeenRemark>,
     pub remark: Remark,
     pub is_mine: bool,
     pub has_pending_review: bool,

@@ -6,7 +6,8 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Answered, LineRemark, MergeMethod, PrId, RemarkId, ReviewKind, Sha, StoryKey, ThreadId,
+    Answered, LineRemark, MergeMethod, PrId, RemarkId, ReviewKind, SeenRemark, Sha, StoryKey,
+    ThreadId,
 };
 
 mod errand;
@@ -62,7 +63,7 @@ pub enum Deed {
         /// The remarks that the user saw there. Nobody may resolve what they haven't
         /// read.
         #[serde(default)]
-        seen: Vec<RemarkId>,
+        seen: Vec<SeenRemark>,
     },
     Review {
         pr: PrId,

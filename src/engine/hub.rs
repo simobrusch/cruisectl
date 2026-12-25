@@ -169,6 +169,12 @@ impl Hub {
         }
     }
 
+    /// Whether GitHub showed this thread as resolved, `None` if it wasn't read.
+    pub fn is_resolved(&self, id: &PrId, thread: &ThreadId) -> Option<bool> {
+        let mut prs = self.data.prs.iter();
+        prs.find(|pr| pr.id == *id)?.is_resolved(thread)
+    }
+
     /// Whether the user has said something here about this remark.
     pub fn has_answer_to(&self, pr: &PrId, remark: &RemarkId) -> bool {
         self.answers.contains_key(&(pr.clone(), remark.clone()))

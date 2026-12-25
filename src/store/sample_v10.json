@@ -748,7 +748,10 @@
           },
           "resolved": true,
           "seen": [
-            "IC_1"
+            {
+              "id": "IC_1",
+              "edited": "1970-01-01T00:00:02Z"
+            }
           ],
           "thread": "PRRT_1"
         }

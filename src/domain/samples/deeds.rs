@@ -153,7 +153,10 @@ fn added_later() -> Vec<Deed> {
             pr: pr_id(),
             thread: ThreadId("PRRT_1".into()),
             resolved: true,
-            seen: vec![remark()],
+            seen: vec![SeenRemark {
+                id: remark(),
+                edited: Some(at(2)),
+            }],
         },
     ]
 }

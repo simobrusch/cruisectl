@@ -5,7 +5,7 @@ use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::domain::{Deed, Made, PrId, RemarkId, ThreadId};
+use crate::domain::{Deed, Made, PrId, RemarkId, SeenRemark, ThreadId};
 use crate::github::error::{Failed, unreadable};
 use crate::github::one::said::MOST_COMMENTS;
 use crate::github::prs::Part;
@@ -28,10 +28,17 @@ const THREAD_NOW: &str = "query ThreadNow(
       isResolved viewerCanReply viewerCanResolve viewerCanUnresolve
       pullRequest { id }
       comments(first: 1) { nodes { fullDatabaseId } }
-      newest: comments(last: 20) { totalCount nodes { id viewerDidAuthor } }
+      newest: comments(last: 50) {
+        totalCount
+        nodes { id viewerDidAuthor lastEditedAt }
+      }
     }
   }
 }";
+const TOO_LONG: &str =
+    "This conversation is longer than cruisectl reads. Resolve it in the browser.";
+const WRITTEN_SINCE: &str = "Somebody has written here since. Look at it again.";
+const CHANGED_SINCE: &str = "A comment here was changed since. Look at it again.";
 const RESOLVE: &str = "mutation ResolveThread($thread: ID!) {
   resolveReviewThread(input: {threadId: $thread}) { thread { isResolved } }
 }";
@@ -130,21 +137,26 @@ struct Newest {
 struct Written {
     id: String,
     viewer_did_author: bool,
+    last_edited_at: Option<Timestamp>,
 }
 
 impl Newest {
-    /// Whether the user has read all of it, if they have seen these. What they have
+    /// Why the user can't have read all of it, if they have seen these. What they have
     /// written since they know anyway. What GitHub doesn't show counts as unread.
-    fn was_read(&self, seen: &[RemarkId]) -> bool {
-        let is_seen = |x: &Written| seen.iter().any(|seen| seen.0 == x.id);
-        for written in self.nodes.iter().rev() {
-            match written {
-                Some(written) if is_seen(written) => return true,
-                Some(written) if written.viewer_did_author => {}
-                _ => return false,
-            }
+    fn unread(&self, seen: &[SeenRemark]) -> Option<&'static str> {
+        let as_seen = |x: &Written| seen.iter().find(|seen| seen.id.0 == x.id);
+        let mut newest = self.nodes.iter().rev();
+        let last = newest.find(|x| {
+            let is_own = |x: &Written| x.viewer_did_author && as_seen(x).is_none();
+            !x.as_ref().is_some_and(is_own)
+        });
+        if last.and_then(Option::as_ref).and_then(as_seen).is_none() {
+            let is_long = self.total_count > MOST_COMMENTS;
+            return Some(if is_long { TOO_LONG } else { WRITTEN_SINCE });
         }
-        false
+        let mut shown = self.nodes.iter().flatten();
+        let is_other = |x: &Written| as_seen(x).is_some_and(|seen| seen.edited != x.last_edited_at);
+        shown.any(is_other).then_some(CHANGED_SINCE)
     }
 }
 
@@ -275,9 +287,10 @@ async fn resolve(
     pr: &PrId,
     thread: &ThreadId,
     resolved: bool,
-    seen: &[RemarkId],
+    seen: &[SeenRemark],
 ) -> Result<Made, Failed> {
     let (now, _) = read_before(hands, pr, thread).await?;
+    let unread = now.newest.unread(seen).filter(|_| resolved);
     let why = match (resolved, now.is_resolved) {
         (true, true) => "Somebody has resolved this conversation already.",
         (false, false) => "Somebody has reopened this conversation already.",
@@ -287,14 +300,10 @@ async fn resolve(
         (false, true) if !now.viewer_can_unresolve => {
             "GitHub doesn't let you reopen this conversation."
         }
-        (true, false) if !now.newest.was_read(seen) => {
-            if now.newest.total_count > MOST_COMMENTS {
-                "This conversation is longer than cruisectl reads. Resolve it in the browser."
-            } else {
-                "Somebody has written here since. Look at it again."
-            }
-        }
         _ => {
+            if let Some(why) = unread {
+                return Err(Failed::NotSent(why.into()));
+            }
             let (mutation, field) = if resolved {
                 (RESOLVE, "resolveReviewThread")
             } else {

@@ -139,7 +139,7 @@ fn answer(deed: &Deed, site: &mut Site, now: Timestamp) -> Result<Made, PortErro
         } => change(site, pr, |talk| {
             let thread = known_thread(talk, thread)?;
             let last = thread.remarks.last();
-            if *resolved && last.is_some_and(|last| !seen.contains(&last.id)) {
+            if *resolved && last.is_some_and(|last| !seen.contains(&last.as_seen())) {
                 return Err(refused(
                     "Somebody has written here since. Look at it again.",
                 ));

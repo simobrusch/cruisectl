@@ -2,10 +2,20 @@
 
 use super::*;
 use crate::domain::fixtures::lena;
-use crate::domain::{Answered, Flaw, RemarkHead, RemarkId, RemarkKind, ThreadHead, ThreadId};
+use crate::domain::{
+    Answered, Flaw, RemarkHead, RemarkId, RemarkKind, SeenRemark, ThreadHead, ThreadId,
+};
+use crate::ports::GitHubPart;
 
 fn id(name: &str) -> RemarkId {
     RemarkId(name.into())
+}
+
+fn seen_remark(name: &str) -> SeenRemark {
+    SeenRemark {
+        id: id(name),
+        edited: None,
+    }
 }
 
 fn thread() -> ThreadId {
@@ -17,7 +27,7 @@ fn turn(pr: &PrId, resolved: bool, seen: &[&str]) -> Deed {
         pr: pr.clone(),
         thread: thread(),
         resolved,
-        seen: seen.iter().map(|name| id(name)).collect(),
+        seen: seen.iter().map(|name| seen_remark(name)).collect(),
     }
 }
 
@@ -143,6 +153,126 @@ async fn a_thread_that_was_opened_before_a_crash_is_open_too() {
     w.hands.find(Ok(Found::Made(Made::Done)));
 
     w.say(1, &deed, &Consent::None).await;
+    w.tell_talk(false, &["1"]).await;
+
+    assert_eq!(w.open(), [id("1")]);
+}
+
+impl World {
+    /// GitHub does it, but can't be reached any more to say so.
+    async fn turn_in_doubt(&self, resolved: bool, seen: &[&str]) {
+        self.hands.answer(Err(lost()));
+        for _ in 0..3 {
+            self.hands.find(Ok(Found::Unclear));
+        }
+        self.agree(1, &turn(&self.pr().id, resolved, seen)).await;
+        self.t.engine.saved().await;
+        assert_eq!(self.doubts(), 1);
+    }
+
+    fn doubts(&self) -> usize {
+        self.t.now().doubts.len()
+    }
+}
+
+/// The next reading that has the thread resolved is the first one with the new remark.
+#[tokio::test(start_paused = true)]
+async fn whoever_resolves_a_thread_in_doubt_settles_only_what_they_saw() {
+    for crashes in [false, true] {
+        let w = World::new().await;
+        w.tell_talk(false, &["1"]).await;
+        w.turn_in_doubt(true, &["1"]).await;
+        let w = if crashes { w.after_a_crash().await } else { w };
+
+        w.tell_talk(true, &["1", "2"]).await;
+
+        assert_eq!(w.open(), [id("2")], "{crashes}");
+        assert_eq!(w.doubts(), 0);
+        let w = w.after_a_crash().await;
+        assert_eq!(w.open(), [id("2")], "{crashes}");
+    }
+}
+
+/// Only once, or the user could never reject it again.
+#[tokio::test(start_paused = true)]
+async fn a_thread_that_was_opened_in_doubt_is_open_once_github_shows_it() {
+    for crashes in [false, true] {
+        let w = World::new().await;
+        w.tell_talk(false, &["1"]).await;
+        w.reject("1").await;
+        w.tell_talk(true, &["1"]).await;
+        w.turn_in_doubt(false, &["1"]).await;
+        let w = if crashes { w.after_a_crash().await } else { w };
+
+        w.tell_talk(false, &["1"]).await;
+        assert_eq!(w.open(), [id("1")], "{crashes}");
+        assert_eq!(w.doubts(), 0);
+
+        w.reject("1").await;
+        w.tell_talk(false, &["1", "2"]).await;
+        assert_eq!(w.open(), [id("2")], "{crashes}");
+    }
+}
+
+/// It can still be on its way there.
+#[tokio::test(start_paused = true)]
+async fn a_thread_that_github_shows_unchanged_stays_in_doubt() {
+    let w = World::new().await;
+    w.tell_talk(false, &["1"]).await;
+    w.turn_in_doubt(true, &["1"]).await;
+
+    w.tell_talk(false, &["1", "2"]).await;
+
+    assert_eq!(w.doubts(), 1);
+    assert_eq!(w.open(), [id("1"), id("2")]);
+}
+
+/// GitHub showed it while the deed was still on its way. What is known then can be older
+/// than the deed, so only an answer about this pull request counts.
+#[tokio::test(start_paused = true)]
+async fn a_doubt_is_settled_by_an_answer_about_its_pull_request_only() {
+    let w = World::new().await;
+    w.tell_talk(false, &["1"]).await;
+    w.hands.take_seconds(10);
+    w.hands.answer(Err(lost()));
+    for _ in 0..3 {
+        w.hands.find(Ok(Found::Unclear));
+    }
+    let resolving = w.begin(1, &turn(&w.pr().id, true, &["1"])).await;
+    w.tell_talk(true, &["1", "2"]).await;
+    let lacking = GitHubFetched {
+        data: None,
+        missing: vec![GitHubPart::Prs(w.pr().id.repo)],
+        cut: Vec::new(),
+        gone: Vec::new(),
+        problems: Vec::new(),
+    };
+    w.t.fake.tell_github(lacking.clone());
+    resolving.await.expect("no panic");
+    w.t.engine.sync().await;
+    assert_eq!(w.doubts(), 1);
+
+    // Without news, all is as it was.
+    w.t.fake.tell_github(GitHubFetched {
+        missing: Vec::new(),
+        ..lacking
+    });
+    w.t.engine.sync().await;
+    assert_eq!(w.doubts(), 0);
+    assert_eq!(w.open(), [id("2")]);
+}
+
+/// They looked at GitHub themselves.
+#[tokio::test(start_paused = true)]
+async fn what_the_user_saw_on_github_counts_like_an_answer() {
+    let w = World::new().await;
+    w.tell_talk(false, &["1"]).await;
+    w.reject("1").await;
+    w.tell_talk(true, &["1"]).await;
+    w.turn_in_doubt(false, &["1"]).await;
+
+    let doubt = w.t.now().doubts[0].clone();
+    w.t.engine.settle(&doubt.id, doubt.at, true).await;
     w.tell_talk(false, &["1"]).await;
 
     assert_eq!(w.open(), [id("1")]);

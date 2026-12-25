@@ -6,8 +6,8 @@ use super::State;
 use crate::domain::{Deed, OwnAnswer, Pr, PrId, RemarkId, Repo, Story};
 use crate::engine::hub::Hub;
 use crate::engine::trouble::Source;
-use crate::ports::{GitHubAsk, GitHubData, GitHubFetched, PortError};
-use crate::store::{RemarkAnswer, Store};
+use crate::ports::{GitHubAsk, GitHubData, GitHubFetched, GitHubPart, PortError};
+use crate::store::{RemarkAnswer, SavedDeed, Store};
 
 /// What the user said to a remark, `None` if that has to go from the disk.
 pub(super) type UnsavedAnswer = ((PrId, RemarkId), Option<RemarkAnswer>);
@@ -48,8 +48,17 @@ impl State {
         asking.collect()
     }
 
-    /// Takes the answer to this question.
-    pub fn take_github(&mut self, ask: &GitHubAsk, answer: Result<GitHubFetched, PortError>) {
+    /// Takes the answer to this question. `doubtful` is what of
+    /// [`Known::doubtful_turns`](crate::engine::deeds::Known::doubtful_turns) there was
+    /// when it was asked.
+    pub fn take_github(
+        &mut self,
+        ask: &GitHubAsk,
+        answer: Result<GitHubFetched, PortError>,
+        doubtful: &[SavedDeed],
+    ) {
+        let was_read = |deed: &&SavedDeed| answer.as_ref().is_ok_and(|new| is_told(new, deed));
+        let doubtful: Vec<SavedDeed> = doubtful.iter().filter(was_read).cloned().collect();
         let old = without_ages(&self.github.data);
         let answer = answer.and_then(|new| self.github.take(ask, new, Timestamp::now()));
         let Some(problems) = self.trouble.accept(Source::GitHub, "GitHub", answer) else {
@@ -60,6 +69,7 @@ impl State {
         if is_new || self.trouble.is_in(Source::SavedPrs) {
             self.save_github();
         }
+        self.settle_turns(&doubtful);
     }
 
     fn save_github(&mut self) {
@@ -93,14 +103,15 @@ impl State {
         else {
             return;
         };
-        self.github.turn_thread(pr, thread, *resolved, seen);
+        let seen: Vec<_> = seen.iter().map(|remark| remark.id.clone()).collect();
+        self.github.turn_thread(pr, thread, *resolved, &seen);
         self.save_github();
         if *resolved {
             return;
         }
         for remark in seen {
-            if self.github.has_answer_to(pr, remark) {
-                self.keep_answer(pr.clone(), remark.clone(), None);
+            if self.github.has_answer_to(pr, &remark) {
+                self.keep_answer(pr.clone(), remark, None);
             }
         }
     }
@@ -133,6 +144,17 @@ impl State {
                 })
         };
         self.store.save(Source::SavedAnswers, "your answer", save);
+    }
+}
+
+/// Whether this answer says how the pull request of the deed stands now.
+fn is_told(fetched: &GitHubFetched, saved: &SavedDeed) -> bool {
+    let Deed::Resolve { pr: id, .. } = &saved.deed else {
+        return false;
+    };
+    match &fetched.data {
+        Some(data) => data.prs.iter().any(|pr| pr.id == *id),
+        None => !fetched.missing.contains(&GitHubPart::Prs(id.repo.clone())),
     }
 }
 
