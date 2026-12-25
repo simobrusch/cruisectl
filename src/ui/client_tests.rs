@@ -14,7 +14,7 @@ use crate::paths::{Folders, Profile};
 use crate::protocol::ActionOutcome;
 use crate::store::Store;
 
-fn paths(temp: &TempDir) -> Paths {
+pub(in crate::ui) fn paths(temp: &TempDir) -> Paths {
     let folders = Folders {
         config: temp.path().join("config"),
         data: temp.path().join("data"),
@@ -30,7 +30,7 @@ fn paths(temp: &TempDir) -> Paths {
 }
 
 /// A socket that people find, and the lock that keeps it so.
-fn listen(paths: &Paths) -> (UnixListener, Lock) {
+pub(in crate::ui) fn listen(paths: &Paths) -> (UnixListener, Lock) {
     let lock = Lock::take(&paths.lock).expect("lock").expect("free");
     let listener = UnixListener::bind(&paths.socket).expect("bind");
     lock.announce(&paths.socket).expect("should write");
@@ -47,7 +47,7 @@ async fn failure(program: &str, paths: &Paths, limit: Duration) -> String {
 }
 
 /// Answers one client with these bytes, whatever it says.
-async fn answer(listener: &UnixListener, bytes: &[u8]) -> UnixStream {
+pub(in crate::ui) async fn answer(listener: &UnixListener, bytes: &[u8]) -> UnixStream {
     let (mut stream, _) = listener.accept().await.expect("accept");
     let hello = read_frame(&mut stream).await.expect("read");
     assert_eq!(hello, Some(ToEngine::Hello { protocol: PROTOCOL }));
@@ -55,13 +55,13 @@ async fn answer(listener: &UnixListener, bytes: &[u8]) -> UnixStream {
     stream
 }
 
-async fn framed(message: &ToUi) -> Vec<u8> {
+pub(in crate::ui) async fn framed(message: &ToUi) -> Vec<u8> {
     let mut bytes = Vec::new();
     write_frame(&mut bytes, message).await.expect("write");
     bytes
 }
 
-fn welcome() -> ToUi {
+pub(in crate::ui) fn welcome() -> ToUi {
     ToUi::Welcome {
         protocol: PROTOCOL,
         version: "0.1.0".into(),

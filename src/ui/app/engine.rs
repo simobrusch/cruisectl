@@ -2,6 +2,7 @@
 
 use super::questions::{Question, Running};
 use super::{App, Effect, Note};
+use crate::domain::Snapshot;
 use crate::protocol::{PROTOCOL, ToEngine};
 use crate::ui::screens::detail::Detail;
 
@@ -21,6 +22,14 @@ pub(super) enum Engine {
     OtherVersion,
 }
 
+/// Whether the user knows with which stories agents go on after a start of the engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum WorksNews {
+    /// Another window has said so, or this one.
+    Known,
+    ToTell,
+}
+
 impl App {
     /// The engine is gone.
     /// During a restart it only means the old engine, so it is ignored then.
@@ -32,8 +41,34 @@ impl App {
 
     /// The restart led to a new engine, not back to one that was running.
     pub fn on_new_engine(&mut self) {
+        self.on_started_engine();
         if self.demo {
             self.messages.inform(AFRESH);
+        }
+    }
+
+    /// This window has started the engine.
+    pub fn on_started_engine(&mut self) {
+        self.works_news = WorksNews::ToTell;
+    }
+
+    /// Says once what agents do by themselves after a start of the engine, as soon
+    /// as it is known and nothing else is said.
+    pub(super) fn tell_works(&mut self) {
+        let snapshot = self
+            .snapshot
+            .as_ref()
+            .filter(|_| self.works_news == WorksNews::ToTell);
+        let Some(snapshot) = snapshot.filter(|snapshot| snapshot.works.is_some()) else {
+            return;
+        };
+        match snapshot.works_at_start() {
+            None => self.works_news = WorksNews::Known,
+            Some(text) if !self.messages.has_news() => {
+                self.works_news = WorksNews::Known;
+                self.messages.inform(&text);
+            }
+            Some(_) => {}
         }
     }
 
@@ -131,7 +166,7 @@ impl App {
         if !matches!(self.engine, Engine::Connected | Engine::OtherVersion) {
             return self.dispatch(shutdown);
         }
-        if asks || !self.sessions_to_lose().is_empty() {
+        if asks || !self.sessions_to_lose().is_empty() || self.works_at_stop().is_some() {
             self.ask_for_shutdown();
             return Vec::new();
         }
@@ -139,7 +174,7 @@ impl App {
     }
 
     pub(super) fn ask_for_shutdown(&mut self) {
-        let question = Question::shutdown(self.sessions_to_lose());
+        let question = Question::shutdown(self.sessions_to_lose(), self.works_at_stop());
         self.dialogs.push_back(question.into());
     }
 
@@ -151,6 +186,11 @@ impl App {
     pub(super) fn other_version(&self) -> String {
         let key = self.restart_key();
         format!("The engine is another version. Restart it with {key}, or quit with :q.")
+    }
+
+    fn works_at_stop(&self) -> Option<String> {
+        let snapshot = self.snapshot.as_ref().filter(|_| self.busy.is_none());
+        snapshot.and_then(Snapshot::works_at_stop)
     }
 
     /// What the end of the engine would end.

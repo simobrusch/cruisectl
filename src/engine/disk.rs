@@ -1,7 +1,7 @@
 //! The store and what waits to be saved there.
 //!
-//! A database can be slow or locked. So only one thread uses it, which is not
-//! the one of the engine, and the engine just adds to the queue.
+//! A database can be slow or locked. So nobody uses it on the thread of the engine, which
+//! just adds to the queue.
 
 use std::io;
 use std::path::PathBuf;
@@ -28,7 +28,7 @@ pub struct Disk(Arc<Shared>);
 
 struct Shared {
     /// Only for the start and for [`Disk::save_waiting`]: it can take long.
-    store: Mutex<Store>,
+    store: Arc<Mutex<Store>>,
     /// Where the store is, for when it is in use.
     database: PathBuf,
     /// Never locked for longer than a look.
@@ -55,12 +55,18 @@ impl Disk {
     pub fn new(store: Store) -> Self {
         Self(Arc::new(Shared {
             database: store.path().to_path_buf(),
-            store: Mutex::new(store),
+            store: Arc::new(Mutex::new(store)),
             queue: Mutex::default(),
             is_saving: watch::Sender::new(false),
             #[cfg(test)]
             lag: Mutex::default(),
         }))
+    }
+
+    /// For those who save with their own patience and wait for each save. Never lock it on
+    /// the thread of the engine.
+    pub fn shared(&self) -> Arc<Mutex<Store>> {
+        self.0.store.clone()
     }
 
     pub fn load<T: Cached>(&self) -> Result<Loaded<T>, StoreError> {

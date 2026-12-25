@@ -11,17 +11,19 @@ mod world;
 
 use std::fs::{self, File};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::Instant;
 
-use cruisectl::domain::Action;
+use cruisectl::domain::work::{HandOver, WorkRequest};
+use cruisectl::domain::{Action, Snapshot, StoryKey};
 use cruisectl::engine::lifecycle::{EngineError, run_engine};
 use cruisectl::paths::Profile;
 use cruisectl::ports::not_connected;
 use cruisectl::protocol::{ActionOutcome, PROTOCOL, ToEngine, ToUi, read_frame, write_frame};
 use cruisectl::ui::client::connect_or_start;
 use rustix::process::Signal;
+use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 use tokio::net::UnixStream;
 use world::*;
@@ -381,4 +383,73 @@ fn a_demo_never_opens_real_data() {
 
     assert!(matches!(error, EngineError::NotTheDemo), "{error}");
     assert!(!world.paths.data_dir.exists());
+}
+
+/// A made-up login of agents, and a step that an engine before has left in the middle of
+/// it. Its copy says nothing any more.
+fn leave_a_login(world: &World) -> PathBuf {
+    let homes = world.paths.data_dir.join("agent-homes/claude");
+    let step = homes.join("steps/6f1c2f0e-5c1b-4f5e-9d0a-0d8f3f1f2a11");
+    let write = |file: &Path, text: &str| {
+        fs::create_dir_all(file.parent().expect("a folder")).expect("create");
+        fs::write(file, text).expect("write");
+    };
+    let login = r#"{"claudeAiOauth":{"accessToken":"made-up-1","refreshToken":"made-up-2"}}"#;
+    write(&homes.join("login/.credentials.json"), login);
+    let account = r#"{"oauthAccount":{"accountUuid":"sam"}}"#;
+    write(&homes.join("account.json"), account);
+    write(&step.join("home/.credentials.json"), "{broken");
+    write(&step.join("work"), "6f1c2f0e-5c1b-4f5e-9d0a-0d8f3f1f2a12");
+    let digest = Sha256::digest(login);
+    let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    write(&step.join("began"), &digest);
+    homes.join("steps")
+}
+
+/// The next step comes only when the user wants one, and the copy would lie there until
+/// then.
+#[tokio::test]
+async fn a_login_that_a_step_has_left_is_settled_at_the_start() {
+    let world = World::new(&Profile::default());
+    let left = leave_a_login(&world);
+
+    for _ in ["first", "again"] {
+        let mut client = world.connect().await;
+        let is_told = |now: &Snapshot| {
+            let mut problems = now.problems.iter();
+            let is_told = problems.any(|line| line.contains("An agent was cut off earlier"));
+            is_told && now.works.is_some()
+        };
+        let now = snapshot(&mut client, is_told).await;
+        assert_eq!(now.works, Some(Vec::new()));
+        assert_eq!(fs::read_dir(&left).expect("a folder").count(), 0);
+
+        assert_stopped(&world.run(&["stop"]).await);
+        world.until_ended().await;
+    }
+    assert!(!world.log().contains("made-up"));
+}
+
+#[tokio::test]
+async fn no_story_can_be_handed_over_yet() {
+    let world = World::new(&Profile::default());
+    let mut client = world.connect().await;
+    let request = WorkRequest::Start(HandOver {
+        story: StoryKey(MINE.into()),
+        account: None,
+        me: None,
+        repo: "shop/pay".into(),
+        agent: None,
+    });
+    let request = Box::new(request);
+    client
+        .send(ToEngine::Work { id: 1, request })
+        .expect("should send");
+
+    let outcome = find(&mut client, |message| match message {
+        ToUi::Outcome { id: 1, outcome } => Some(outcome),
+        _ => None,
+    });
+    let why = "cruisectl can't hand a story to an agent yet.";
+    assert_eq!(outcome.await, ActionOutcome::Failed(why.into()));
 }

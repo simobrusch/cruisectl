@@ -3,8 +3,9 @@
 use std::path::{Path, PathBuf};
 
 use super::typing::leave_signals_to_ui;
-use super::{Context, connect, is_missing};
+use super::{Context, connect};
 use crate::config::{Config, ConfigProblem, explain};
+use crate::files::is_missing;
 use crate::ui::app::{App, Effect};
 use crate::ui::editor::Editor;
 use crate::ui::inbox::{Sender, channel};

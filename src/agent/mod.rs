@@ -4,6 +4,7 @@
 //! What an agent says can end a step, but it never proves that the work is
 //! done. Only Git, the tests and GitHub show that.
 
+mod about;
 mod account;
 mod claude;
 mod copy;
@@ -42,4 +43,5 @@ pub use job::{Rights, StepJob, StepLimits};
 pub use program::Sign;
 pub use run::Runner;
 pub use runner::{AgentPlace, StepRunner};
+pub use start::Logins;
 pub use test_run::{TestEnd, TestStop};

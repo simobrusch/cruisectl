@@ -1,11 +1,16 @@
 //! Files that only their owner can read, and that are never there in half.
 
 use std::fs::{self, File, OpenOptions, Permissions};
-use std::io::{self, Write};
+use std::io::{self, ErrorKind, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 use uuid::Uuid;
+
+/// Whether there is surely no such file.
+pub fn is_missing(file: &Path) -> bool {
+    matches!(file.symlink_metadata(), Err(error) if error.kind() == ErrorKind::NotFound)
+}
 
 /// Fails if there is one already.
 pub fn create(file: &Path, text: impl AsRef<[u8]>) -> io::Result<()> {

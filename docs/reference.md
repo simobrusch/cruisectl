@@ -94,9 +94,39 @@ cruisectl stop --demo
 
 The engine of the demo also ends on its own, 10 minutes after you close the UI, unless a shell still runs in it. The next demo then starts afresh. Without `--demo`, `cruisectl stop` stops the engine of your own data.
 
-## What agents and tests can reach
+## Agents that work by themselves
 
-cruisectl can't hand a story to an agent yet. This is how it will work, and the settings are read already.
+cruisectl can't hand a story to an agent yet. This section and the next one tell how it will work, and the settings are read already.
+
+Nothing begins by itself: an agent works on a story only after you hand it over. These are the limits, with the values that count if you set none:
+
+```toml
+[loop]
+agents = 2 # how many work at the same time, for each profile
+waiting_prs = 2 # no other story begins while so many pull requests that agents built wait for the team
+minutes = 60 # for one step of an agent
+turns = 200 # also for one step
+hours = 4 # for all steps of a story together
+dollars = 20 # for a story, as far as the agent tells its price
+```
+
+A repo can have more settings:
+
+```toml
+[[repos]]
+path = "~/work/web"
+agents = ["claude"] # who may see the code; with several folders of a repo, all have to allow it
+ask_before_push = true # look at the commits before anything is pushed
+copilot_review = "lite" # or "balanced"; each review costs money, so it is off unless you set it
+pr_title = "{type}: {title} ({key})" # without it, titles look like the ones that the repo has
+review_column = "In Review" # where stories wait for the team
+```
+
+Changes count within a minute. If the settings have a mistake or the file is gone, the last good ones stay, and after a start no work goes on before you have fixed it.
+
+When the engine stops, the steps that run are ended, and the work goes on after the next start. Stories that wait to begin still do so then. cruisectl names all of them both times.
+
+## What agents and tests can reach
 
 An agent that works by itself, and the tests that it runs, get a network of their own. Your other programs, your local network and the rest of the internet are not in it. An agent reaches only the service of its AI, and tests reach only the servers that they start themselves. If something else was needed, cruisectl names it.
 

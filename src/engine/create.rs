@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use self::claim::Claimed;
 pub(super) use self::claim::Typed;
-pub(super) use self::desk::on_disk;
+pub(super) use self::desk::{DISK_LIMIT, on_disk};
 pub use self::desk::{Desk, Entries};
 use self::desk::{Entry, input};
 pub(super) use self::found::{Left, end_aside, known, remove_texts, set_aside};

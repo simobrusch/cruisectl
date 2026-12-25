@@ -8,11 +8,11 @@ mod github;
 mod login_tests;
 mod look_tests;
 mod saving_tests;
-mod stage;
+pub(in crate::engine) mod stage;
 mod start_tests;
 mod together_tests;
 mod user_tests;
-mod world;
+pub(in crate::engine) mod world;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
