@@ -209,6 +209,56 @@ fn a_timer_is_no_approval() {
     assert_eq!(ui.key(ENTER), []);
 }
 
+/// From here, the user can't end such a run.
+#[test]
+fn a_run_that_can_not_be_rejected_names_the_way_out() {
+    const WAY_OUT: &str = "To end the run, cancel it on GitHub.";
+    let mut others = environment(5, "europe");
+    others.may_approve = Some(false);
+    let mut timer = environment(6, "test");
+    (timer.reviewers, timer.wait_minutes) = (Vec::new(), 30);
+    let none = [others, timer];
+    let ui = form("x", &none);
+    assert!(ui.shows(WAY_OUT), "{}", ui.text());
+
+    let ui = form("a", &none);
+    assert!(!ui.shows(WAY_OUT), "{}", ui.text());
+    let [other, _] = none;
+    for waiting in [vec![], vec![other, environment(7, "production")]] {
+        let ui = form("x", &waiting);
+        assert!(!ui.shows(WAY_OUT), "{}", ui.text());
+    }
+}
+
+/// The page says that the user has to approve the deployment, so the key isn't about
+/// the code there.
+#[test]
+fn a_pull_request_leads_to_its_deployment() {
+    let s = with(|s| {
+        let head = pr_in(s, 90).head.clone();
+        let run = s.runs.iter_mut().find(|run| run.id == WAITING);
+        let run = run.expect("a run");
+        (run.pr, run.head) = (Some(pr_id(90)), head);
+    });
+    for (key, title) in [("a", "Approve \""), ("x", "Reject \"")] {
+        let title = format!("{title}Deploy production\" in");
+        let mut ui = list(s.clone(), &[pr(90)]);
+        ui.keys(key);
+        assert!(ui.shows(&title), "{}", ui.text());
+        ui.key(KeyCode::Esc);
+
+        ui.key(ENTER);
+        ui.keys("6");
+        assert!(cursor(&ui).contains("CI"), "{}", ui.text());
+        ui.keys("a");
+        assert_eq!(ui.bottom().trim(), "Choose the run in Checks.");
+        ui.keys("1");
+        assert!(ui.shows("Approve Deploy production"), "{}", ui.text());
+        ui.keys(key);
+        assert!(ui.shows(&title), "{}", ui.text());
+    }
+}
+
 #[test]
 fn i_may_not_approve_my_own() {
     let mut ui = opened("a");
@@ -412,7 +462,10 @@ fn the_mouse_does_the_same() {
 
 #[test]
 fn a_right_click_leads_there_too() {
-    for (entry, title) in [("Approve (a)", "Approve \""), ("Reject (x)", "Reject \"")] {
+    for (entry, title) in [
+        ("Approve the deployment (a)", "Approve \""),
+        ("Reject the deployment (x)", "Reject \""),
+    ] {
         let mut ui = on_waiting(snapshot());
         ui.right_click("Deploy production");
         assert!(!ui.shows("Cancel this run"), "{}", ui.text());
@@ -427,8 +480,8 @@ fn a_right_click_leads_there_too() {
     let mut ui = open(":pipelines", snapshot());
     go_to(&mut ui, "PAY-139");
     ui.right_click("PAY-139");
-    assert!(!ui.shows("Approve (a)"), "{}", ui.text());
-    assert!(!ui.shows("Reject (x)"), "{}", ui.text());
+    assert!(!ui.shows("Approve the deployment"), "{}", ui.text());
+    assert!(!ui.shows("Reject the deployment"), "{}", ui.text());
     assert!(ui.shows("Cancel this run (x)"), "{}", ui.text());
 }
 

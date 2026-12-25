@@ -1,6 +1,7 @@
 use super::probe::pr;
 use super::*;
-use crate::domain::fixtures::{key, run, snapshot};
+use crate::domain::fixtures::{self, key, run, snapshot};
+use crate::domain::{Check, Need, Pr};
 
 const RUN: u64 = 7;
 
@@ -108,6 +109,94 @@ fn a_run_that_waits_is_approved_and_any_other_is_cancelled() {
         let (place, data) = on_run(tab, state);
         assert_eq!(wanted(cmd, &place, &data), expected, "{cmd:?} {state:?}");
     }
+}
+
+/// Otherwise a key for a deployment would approve the code.
+#[test]
+fn a_deployment_that_waits_is_never_taken_for_the_code() {
+    let mine = |id, state| Run {
+        pr: Some(pr()),
+        ..run(id, state)
+    };
+    let waits = |id| mine(id, RunState::WaitingForApproval);
+    let shown = fixtures::pr(pr().number);
+    let data = |runs: Vec<Run>| Snapshot {
+        prs: vec![shown.clone()],
+        runs,
+        ..snapshot()
+    };
+    let in_list = || Place {
+        tab: None,
+        ..at(Tab::Overview)
+    };
+    for (cmd, approve) in [(Cmd::Approve, true), (Cmd::Stop, false)] {
+        let is = |place: &Place, runs| wanted(cmd, place, &data(runs));
+        for place in [in_list(), at(Tab::Overview), at(Tab::Checks)] {
+            let one = vec![mine(8, RunState::Passed), waits(RUN)];
+            assert_eq!(is(&place, one), Some(Wanted::Deploy(RUN, approve)));
+            // GitHub doesn't always name the pull request, such as after a push.
+            let on_branch = Run {
+                branch: shown.branch.clone(),
+                ..run(RUN, RunState::WaitingForApproval)
+            };
+            let found = is(&place, vec![on_branch]);
+            assert_eq!(found, Some(Wanted::Deploy(RUN, approve)));
+            let two = vec![waits(RUN), waits(8)];
+            assert_eq!(is(&place, two), Some(Wanted::Nothing(CHOOSE_RUN)));
+            // The one of somebody else says nothing about this pull request.
+            let other = vec![run(RUN, RunState::WaitingForApproval)];
+            assert!(matches!(is(&place, other), Some(Wanted::Review(..))));
+        }
+        // These are about the code, whatever waits.
+        let changes = is(&at(Tab::Changes), vec![waits(RUN)]);
+        assert!(matches!(changes, Some(Wanted::Review(..))), "{changes:?}");
+        let review = is(&at(Tab::Review), vec![waits(RUN)]);
+        assert!(matches!(review, Some(Wanted::Text(..))), "{review:?}");
+    }
+    // The cursor is on another run, so nobody knows what the user means.
+    let on_other = Place {
+        run: Some(8),
+        ..at(Tab::Checks)
+    };
+    let both = data(vec![mine(8, RunState::Passed), waits(RUN)]);
+    let is = wanted(Cmd::Approve, &on_other, &both);
+    assert_eq!(is, Some(Wanted::Nothing(CHOOSE_RUN)));
+}
+
+#[test]
+fn a_deployment_without_a_known_run_leads_to_github() {
+    let mut data = snapshot();
+    data.prs = vec![Pr {
+        checks: vec![Check {
+            name: "deploy".into(),
+            workflow: None,
+            workflow_id: None,
+            event: None,
+            pr: None,
+            app: None,
+            run: Some(RUN),
+            attempt: None,
+            state: CheckState::AwaitingApproval,
+            need: Need::Optional,
+            job: None,
+            url: None,
+            at: None,
+        }],
+        ..fixtures::pr(pr().number)
+    }];
+    for cmd in [Cmd::Approve, Cmd::Stop] {
+        for tab in [None, Some(Tab::Overview), Some(Tab::Checks)] {
+            let place = Place {
+                tab,
+                ..at(Tab::Overview)
+            };
+            let is = wanted(cmd, &place, &data);
+            assert_eq!(is, Some(Wanted::Nothing(RUN_UNKNOWN)), "{cmd:?} {tab:?}");
+        }
+    }
+    let said = open(&Wanted::Nothing(RUN_UNKNOWN), &data).map(|_| ());
+    let expected = "A deployment waits, but its run isn't known here. Look at it on GitHub.";
+    assert_eq!(said, Err(expected.into()));
 }
 
 #[test]

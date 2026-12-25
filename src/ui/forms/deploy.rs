@@ -20,6 +20,8 @@ use crate::ui::text::{clean, fit, pad, width};
 
 const NOTHING_WAITS: &str = "Nothing waits for an answer any more.";
 const OTHER_RUN: &str = "The run isn't as you saw it any more. Close this and look at it again.";
+/// Without a say, nothing else here ends a run that waits.
+const WAY_OUT: &str = "To end the run, cancel it on GitHub.";
 const NOT_CHOSEN: &str = "Choose an environment first.";
 const NOT_YOURS: &str = "Nothing was sent. The reason is above.";
 const GAP: &str = "  ";
@@ -174,8 +176,13 @@ impl DeployForm {
         };
         let run = format!("Commit {commit}{title}. {by}");
         let chosen = self.chosen().map(|its| self.about_one(its));
-        let nothing = seen.waiting.is_empty().then(|| NOTHING_WAITS.into());
-        [Some(run), chosen, nothing].into_iter().flatten().collect()
+        let rest = if seen.waiting.is_empty() {
+            Some(NOTHING_WAITS.into())
+        } else {
+            let is_stuck = !self.approve && !self.has_say();
+            is_stuck.then(|| WAY_OUT.into())
+        };
+        [Some(run), chosen, rest].into_iter().flatten().collect()
     }
 
     /// Who may decide about it, or why the user can't.
