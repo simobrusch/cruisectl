@@ -11,6 +11,7 @@ mod fake;
 mod fake_hands;
 mod github;
 mod hanging_disk;
+mod kanban;
 mod kept;
 mod last;
 mod last_save;

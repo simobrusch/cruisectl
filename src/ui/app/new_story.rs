@@ -32,6 +32,7 @@ use crate::ui::theme::Theme;
 const LOADING: &str = "Asking Jira what a new story needs...";
 const WAITING: &str = "One moment...";
 const KEPT: &str = "Kept as a draft. It's in :backlog, or on the board in its sprint.";
+const KEPT_IN_LIST: &str = "Kept as a draft. It's in :backlog.";
 const NOT_KEPT: &str = "The engine isn't running, so the last words aren't saved. Restart it \
                         with Ctrl+r, or throw the story away with Ctrl+x.";
 /// Short enough for a small window.
@@ -300,6 +301,15 @@ impl App {
             self.messages.inform(&kept);
         }
         saved.into_iter().collect()
+    }
+
+    /// What to say when a new story stays as a draft.
+    fn kept_draft(&self) -> &'static str {
+        if self.board().has_sprints() {
+            KEPT
+        } else {
+            KEPT_IN_LIST
+        }
     }
 
     /// A click on a part of the form.

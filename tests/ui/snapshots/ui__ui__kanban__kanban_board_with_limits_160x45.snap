@@ -6,28 +6,19 @@ expression: ui.text()
  My work  Board  Backlog  Pipelines  Agents  Log                                                                                                 synced 20s ago
  L Card right   / Filter   Enter Open   w New story   e Edit   : Type a command   ? All keys
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- The stories of the backlog are in these columns too.
- To Do                                7  In Progress                          3  In Review                            3  Done                                 1
+ To Do                                5  In Progress                      ! 3/2  In Review                          3/3  Done                       ! 1 (min 2)
  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ──────────────────────────────────────  ──────────────────────────────────────  ──────────────────────────────────────
  ┃ PAY-155                        3 pts  │ PAY-142                   #88  5 pts  │ PAY-139                   #85  2 pts  │ PAY-130                         1 pt
  ┃ Cache customer lookup                 │ Retry failed webhooks                 │ Rename export columns                 │ Clean up old jobs
  ┃ Alex                                  │ Alex · your check                     │ Alex · Jonas commented                │ Jonas · Released
 
- │ PAY-160                        3 pts  │ PAY-151                        3 pts  │ PAY-133                   #83  5 pts
- │ Refund webhook event                  │ Add rate limit                        │ Audit log endpoint
+ │ PAY-163                        3 pts  │ PAY-151                        3 pts  │ PAY-133                   #83  5 pts
+ │ Export to CSV                         │ Add rate limit                        │ Audit log endpoint
  │ Unassigned                            │ Alex · claude works                   │ Alex · waiting for Lena
 
- │ PAY-163                        3 pts  │ PAY-148                   #90  2 pts  │ PAY-129                   #91  3 pts
- │ Export to CSV                         │ Fix date parsing                      │ Token refresh
- │ Unassigned                            │ Alex · checks failed · copilot works  │ Lena · your review
-
- │ PAY-157                        5 pts
- │ Improve errors
- │ Alex · unclear
-
- │ PAY-161                        8 pts
- │ Invoice PDF is slow
- │ Unassigned
+ │ PAY-157                        5 pts  │ PAY-148                   #90  2 pts  │ PAY-129                   #91  3 pts
+ │ Improve errors                        │ Fix date parsing                      │ Token refresh
+ │ Alex · unclear                        │ Alex · checks failed · copilot works  │ Lena · your review
 
  │ PAY-164                        2 pts
  │ Remove old login page

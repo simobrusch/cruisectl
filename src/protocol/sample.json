@@ -1,5 +1,5 @@
 {
-  "protocol": 17,
+  "protocol": 18,
   "to_engine": [
     [
       {
@@ -1660,12 +1660,22 @@
         ],
         "columns": [
           {
+            "limits": {
+              "least": null,
+              "most": null,
+              "skips_sub_tasks": false
+            },
             "name": "To Do",
             "statuses": [
               "to-do"
             ]
           },
           {
+            "limits": {
+              "least": null,
+              "most": null,
+              "skips_sub_tasks": false
+            },
             "name": "Closed",
             "statuses": [
               "done",
