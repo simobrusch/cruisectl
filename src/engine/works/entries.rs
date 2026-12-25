@@ -8,6 +8,9 @@ use super::drive::{Mail, Outcome};
 use crate::domain::work::{Event, Found, Hold, Spent, WeakId, Wish, Work};
 use crate::store::{Beside, Note, NoteKind, StepLine, StepPart, StepResult};
 
+/// The version of the notes about accepted checks.
+pub(super) const ACCEPTED: u32 = 1;
+
 /// With what the step has told besides its end.
 pub(super) fn learned(beside: &Beside, outcome: Option<&Outcome>) -> Beside {
     let mut beside = beside.clone();
@@ -57,7 +60,7 @@ pub(super) fn accepted(before: &Work, mail: &Mail, at: Timestamp) -> Vec<(NoteKi
     let ids = weak.iter().filter(|id| ids.contains(id));
     let notes = ids.map(|WeakId(id)| Note {
         id: id.clone(),
-        version: 1,
+        version: ACCEPTED,
         json: json!({ "reason": reason, "at": at }),
     });
     notes.map(|note| (NoteKind::Accepted, note)).collect()

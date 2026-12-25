@@ -1,0 +1,114 @@
+//! What the user hears, and whether a step is tried again by itself.
+
+use super::*;
+use crate::git::{Commit, DroppedBranch, GitError, LostCommit, Refused};
+
+fn commit() -> Commit {
+    Commit::parse(&"a".repeat(40)).expect("a commit")
+}
+
+#[tokio::test]
+async fn a_repo_on_a_disk_that_is_away_is_tried_again() {
+    let site = Site::new().await;
+    site.make().await;
+    fs::rename(site.world.path("repo"), site.world.path("away")).expect("rename");
+    let failure = site.folders.tree(&place()).await.expect_err("no");
+    let folder = site.world.path("repo").display().to_string();
+    let text = format!(
+        "The folder {folder} of shop/pay is missing. Connect its disk, or correct the path in \
+         your settings"
+    );
+    assert_eq!((failure.why, failure.again), (text, true));
+}
+
+/// Such an entry doesn't say which repo it is.
+#[tokio::test]
+async fn a_repo_without_a_name_can_be_away_too() {
+    let site = Site::new().await;
+    site.make().await;
+    site.write_settings("[[repos]]\npath = \"/away/pay\"\n".into());
+    let failure = site.folders.tree(&place()).await.expect_err("no");
+    let text = "Your settings have no repo shop/pay any more, or its folder is missing. Bring it \
+         back, or drop this work";
+    assert_eq!((&*failure.why, failure.again), (text, false));
+}
+
+/// Nobody can start anew in the middle of a work.
+#[tokio::test]
+async fn a_commit_that_was_amended_is_a_question_with_a_way_out() {
+    let site = Site::new().await;
+    let base = site.make().await;
+    site.write("new.rs", "new\n").await;
+    let head = site.commit(&base).await;
+    let folder = site.folder().await;
+    let words = ["commit", "--quiet", "--amend", "-m", "better words"];
+    site.world.git_in(&folder, &words);
+    let tree = site.folders.tree(&place()).await.expect("tree");
+    let committed = site.folders.commit(&place(), &head, &tree, "Round").await;
+    let failure = committed.expect_err("a question");
+    let text = format!(
+        "The branch was rewritten: the commit {} is no longer part of it. Put it back, or drop \
+         this work",
+        head.0
+    );
+    assert_eq!((failure.why, failure.again), (text, false));
+}
+
+/// The next try undoes the merge by itself, which the user can't do here.
+#[test]
+fn a_merge_that_was_cut_short_is_judged_by_what_went_wrong() {
+    let unfinished = |inner| failed(Refused::Unfinished(Box::new(inner)).into());
+    let full = GitError::File {
+        path: "total.rs".into(),
+        why: "no storage space".into(),
+    };
+    let failure = unfinished(full);
+    let text = "Only a part of the files could be written. Could not use total.rs: no storage \
+         space";
+    assert_eq!((&*failure.why, failure.again), (text, true));
+
+    let failure = unfinished(GitError::OtherHead);
+    assert!(!failure.again, "{failure:?}");
+    assert!(!failure.why.contains("undo"), "{failure:?}");
+
+    let failure = failed(Refused::MergeCutOff.into());
+    let text = "The merge of the main branch was cut off";
+    assert_eq!((&*failure.why, failure.again), (text, true));
+}
+
+#[test]
+fn what_says_try_again_is_tried_again() {
+    let failure = failed(GitError::TookTooLong(BRANCH.into()));
+    assert!(failure.again, "{failure:?}");
+}
+
+/// Nobody can say yes to it here.
+#[test]
+fn a_push_that_brings_commits_back_says_how_to_do_it() {
+    let lost = LostCommit {
+        id: commit(),
+        title: "Round".into(),
+        date: None,
+        is_amended: false,
+    };
+    let branch = DroppedBranch {
+        name: "other".into(),
+        commits: vec![lost],
+    };
+    let failure = failed(GitError::Deleted(vec![branch]));
+    let text = "1 commit comes from other, which the remote may have deleted or set back. A push \
+         would bring that back. Push it yourself if you want that, then go on";
+    assert_eq!((&*failure.why, failure.again), (text, false));
+}
+
+/// An agent can repair a loop without an end, but not a full disk.
+#[test]
+fn only_a_full_disk_is_no_failure_of_the_tests() {
+    assert_eq!(result_of(TestStop::Ended, Some(0)), Ok(Cut::Done(true)));
+    assert_eq!(result_of(TestStop::Ended, Some(1)), Ok(Cut::Done(false)));
+    assert_eq!(result_of(TestStop::Ended, None), Ok(Cut::Done(false)));
+    assert_eq!(result_of(TestStop::TimeUp, None), Ok(Cut::Done(false)));
+    assert_eq!(result_of(TestStop::Stopped, None), Ok(Cut::Stopped));
+    let failure = result_of(TestStop::DiskFull, None).expect_err("no result");
+    assert!(failure.again, "{failure:?}");
+}

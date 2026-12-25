@@ -47,6 +47,27 @@ async fn a_lost_request_is_also_found_by_its_time() {
     assert_eq!(asked, 1, "{deeds:?}");
 }
 
+/// Else they would only get more, and each can have gigabytes.
+#[tokio::test(start_paused = true)]
+async fn an_agent_gives_its_place_back_however_it_ends() {
+    let plan = Plan {
+        loses_conversation: true,
+        needs_fix: true,
+        ..Plan::default()
+    };
+    let (stage, ids) = Stage::with(plan, settings(), 1).await;
+    stage.until_step(ids[0], Step::Build).await;
+    sleep(SHORT * 5).await;
+    assert_eq!(stage.world.truth().places, 1);
+    stage.wish(ids[0], Wish::Pause).await;
+    sleep(LONG).await;
+    assert_eq!(stage.world.truth().places, 0, "after a stop");
+
+    stage.wish(ids[0], Wish::Go).await;
+    stage.until_phase(ids[0], Phase::Clean).await;
+    assert_eq!(stage.world.truth().places, 0);
+}
+
 /// A second request would only cost more.
 #[tokio::test(start_paused = true)]
 async fn copilot_is_not_asked_if_it_reviews_by_itself() {
@@ -334,6 +355,40 @@ async fn a_commit_with_one_parent_is_no_merge() {
         files: folder.files.clone(),
     });
     assert_unclear(&work.await);
+}
+
+/// The engine has died while it wrote a conflict, and the user has solved it by hand.
+#[tokio::test(start_paused = true)]
+async fn a_merge_that_the_user_has_made_is_not_undone() {
+    let plan = Plan {
+        has_moved_main: true,
+        ..Plan::default()
+    };
+    let (mut stage, ids) = Stage::with(plan, settings(), 1).await;
+    stage.until_step(ids[0], Step::MergeMain).await;
+    stage.kill();
+    let theirs = {
+        let mut truth = stage.world.truth();
+        let folder = truth.folders.get_mut("feat/pay-1").expect("a folder");
+        folder.half_merge = Some(folder.files.clone());
+        folder.files = "solved by the user".into();
+        let commit = Commit {
+            sha: Sha("theirs".into()),
+            parents: vec![newest(folder), Sha("main".into())],
+            files: folder.files.clone(),
+        };
+        folder.commits.push(commit.clone());
+        commit
+    };
+
+    stage.start().await;
+    stage.until_held(ids[0]).await;
+
+    assert_unclear(&stage.work(ids[0]));
+    let truth = stage.world.truth();
+    let folder = &truth.folders["feat/pay-1"];
+    assert_eq!(folder.files, "solved by the user");
+    assert_eq!(folder.commits.last(), Some(&theirs));
 }
 
 /// It may be a disk that is gone for a while, so there is time first.

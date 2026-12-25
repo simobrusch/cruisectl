@@ -12,9 +12,10 @@ use super::outside::{Cut, Failure, Reading};
 use super::shelf::Hub;
 use crate::agent::{AgentEnd, PriceBefore, Rights};
 use crate::clean::clean;
+use crate::domain::Sha;
 use crate::domain::work::RunNotes;
 use crate::domain::work::{
-    Conversation, Event, Found, Spent, Step, StepEnd, StepRecord, WorkPlace, Yield,
+    Conversation, Event, Found, Spent, Step, StepEnd, StepRecord, WeakId, WorkPlace, Yield,
 };
 use crate::store::{Note, NoteKind, SavedWork};
 
@@ -103,6 +104,14 @@ impl Task {
         }
     }
 
+    /// The newest commit that the work knows. Before the first one, that is the start
+    /// of the branch.
+    fn since(&self) -> Result<&Sha, Failure> {
+        let head = self.record.before.head.as_ref();
+        let head = head.or(self.saved.work.base.as_ref());
+        head.ok_or_else(|| unknown("commit"))
+    }
+
     async fn in_folder(&self, place: &WorkPlace) -> Result<Cut<Yield>, Failure> {
         let folders = &self.hub.outside.folders;
         let before = &self.record.before;
@@ -124,9 +133,10 @@ impl Task {
             Step::Commit => {
                 let files = before.tree.as_ref().ok_or_else(|| unknown("files"))?;
                 let message = self.hub.outside.script.message(&self.saved).await?;
-                Yield::Commit(folders.commit(place, files, &message).await?)
+                let since = self.since()?;
+                Yield::Commit(folders.commit(place, since, files, &message).await?)
             }
-            Step::Inspect => Yield::Inspected(folders.inspect(place).await?),
+            Step::Inspect => Yield::Inspected(self.not_accepted().await?),
             Step::Push => {
                 let commit = before.head.clone().ok_or_else(|| unknown("commit"))?;
                 folders.push(place, &commit).await?;
@@ -135,12 +145,25 @@ impl Task {
             Step::MergeMain => {
                 // A merge that was cut short is of an older main branch.
                 folders.leave_merge(place, before.head.as_ref()).await?;
-                Yield::MergedMain(folders.merge_main(place).await?)
+                Yield::MergedMain(folders.merge_main(place, self.since()?).await?)
             }
             Step::ReadFolder => Yield::Read(folders.tree(place).await?),
             _ => return Err(unknown("step")),
         };
         Ok(Cut::Done(result))
+    }
+
+    /// The weakened checks that the user hasn't accepted.
+    async fn not_accepted(&self) -> Result<Vec<WeakId>, Failure> {
+        let outside = &self.hub.outside;
+        let mut weak = outside.folders.inspect(&self.place()).await?;
+        let accepted = outside.book.accepted(self.saved.work.id).await;
+        let accepted = accepted.map_err(|error| Failure {
+            why: error.to_string().trim_end_matches('.').into(),
+            again: true,
+        })?;
+        weak.retain(|id| !accepted.contains(id));
+        Ok(weak)
     }
 
     async fn on_github(&self) -> Ending {
@@ -255,7 +278,9 @@ impl Task {
         let run = outside
             .runner
             .run(&id, &agent_place, job, self.stop.clone());
-        Ok(run.await)
+        let end = run.await;
+        outside.folders.leave_place(&agent_place).await;
+        Ok(end)
     }
 
     /// What the step has given, as Git and the answer show it. That the program

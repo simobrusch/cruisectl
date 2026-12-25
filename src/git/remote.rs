@@ -61,7 +61,7 @@ impl Store {
 
     pub(super) async fn user_settings(&self) -> Result<UserSettings, GitError> {
         // The user may have deleted it since.
-        let user = shared_folder(&self.repo.path);
+        let user = shared_folder(&self.repo.path).await;
         let user = user.unwrap_or_else(|_| self.path().to_path_buf());
         UserSettings::read(&self.git, &user, self.path()).await
     }

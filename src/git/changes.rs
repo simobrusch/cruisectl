@@ -68,7 +68,7 @@ pub(super) type Known = HashMap<(Id, Vec<Id>), Option<Changes>>;
 /// How a commit with these files is different from all of `bases`. `None` if
 /// that is over a limit, which has to be the same for all in `known`.
 pub(super) async fn changes(
-    source: &mut impl Folders,
+    source: &mut (impl Folders + Send),
     known: &mut Known,
     root: Id,
     bases: &[Id],
@@ -84,7 +84,7 @@ pub(super) async fn changes(
 }
 
 async fn compare_all(
-    source: &mut impl Folders,
+    source: &mut (impl Folders + Send),
     root: Id,
     bases: &[Id],
     limits: Limits,
@@ -104,8 +104,9 @@ async fn compare_all(
         let mut places = level.iter();
         let mut contents = Vec::new();
         let ids = level.iter().flat_map(|x| once(&x.folder).chain(&x.bases));
+        let ids: Vec<Id> = ids.copied().collect();
         let length = source.length();
-        let read = source.read(ids, |content| {
+        let read = source.read(&ids, |content| {
             contents.push(content);
             let Some(place) = places.as_slice().first() else {
                 return Ok(());
@@ -243,10 +244,10 @@ mod tests {
             4
         }
 
-        async fn read<'a>(
+        async fn read(
             &mut self,
-            ids: impl Iterator<Item = &'a Id> + Clone,
-            mut each: impl FnMut(Vec<u8>) -> Result<(), GitError>,
+            ids: &[Id],
+            mut each: impl FnMut(Vec<u8>) -> Result<(), GitError> + Send,
         ) -> Result<(), GitError> {
             tokio::task::yield_now().await;
             for id in ids {

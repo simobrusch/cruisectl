@@ -111,7 +111,7 @@ async fn bases(
 /// First only what is new since its parents, since most commits are small. Only
 /// if that is too much together with those, all is counted.
 async fn count(
-    source: &mut impl Folders,
+    source: &mut (impl Folders + Send),
     known: &mut Known,
     root: Id,
     parents: &[&Counted],

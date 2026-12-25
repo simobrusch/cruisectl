@@ -96,7 +96,7 @@ const FILES: [&str; 3] = [
 ];
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Times {
+pub(crate) struct Times {
     pub quick: Duration,
     /// For a checkout, for loading a whole repo, and to wait for others who do.
     pub long: Duration,
@@ -162,8 +162,13 @@ impl Git {
         };
         git.check_version().await?;
         git.ignored = git.find_ignored().await?;
-        git.inside = git.find_sandbox().await?;
-        Ok(git)
+        git.look_for_sandbox().await
+    }
+
+    /// The same Git with a sandbox, if there is one that works now.
+    pub async fn look_for_sandbox(mut self) -> Result<Self, GitError> {
+        self.inside = self.find_sandbox().await?;
+        Ok(self)
     }
 
     /// Whether agents can get a Git folder of their own. If not, one that runs
@@ -173,7 +178,7 @@ impl Git {
     }
 
     #[cfg(test)]
-    pub(super) fn without_sandbox(mut self) -> Self {
+    pub(crate) fn without_sandbox(mut self) -> Self {
         self.inside = None;
         self
     }

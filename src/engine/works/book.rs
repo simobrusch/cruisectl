@@ -7,9 +7,10 @@ use async_trait::async_trait;
 use tokio::task::spawn_blocking;
 use tokio::time::{Instant, sleep};
 
+use super::entries::ACCEPTED;
 use super::outside::{Book, Page};
-use crate::domain::work::WorkId;
-use crate::store::{Loaded, SavedWork, Store, StoreError};
+use crate::domain::work::{WeakId, WorkId};
+use crate::store::{Loaded, NoteKind, SavedWork, Store, StoreError};
 
 /// How long to try while another program has locked the database.
 const LOCKED_LIMIT: Duration = Duration::from_secs(5);
@@ -54,6 +55,14 @@ impl Book for StoreBook {
 
     async fn queue(&self) -> Result<Loaded<WorkId>, StoreError> {
         self.call(|store| store.queue()).await
+    }
+
+    async fn accepted(&self, work: WorkId) -> Result<Vec<WeakId>, StoreError> {
+        let notes = self.call(move |store| store.notes(NoteKind::Accepted, work));
+        // What can't be read is asked about once more.
+        let notes = notes.await?.items.into_iter();
+        let notes = notes.filter(|note| note.version == ACCEPTED);
+        Ok(notes.map(|note| WeakId(note.id)).collect())
     }
 
     async fn save(&self, page: Page) -> Result<(), StoreError> {
