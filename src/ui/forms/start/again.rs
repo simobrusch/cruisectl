@@ -40,8 +40,9 @@ impl AgainForm {
         let entries = failed.into_iter().chain([Entry::new(ALL, "All jobs", "")]);
         let commit: String = clean(&run.head.0).chars().take(SHORT).collect();
         let commit = format!(
-            "It uses the same commit as before, {commit}, even if there are newer ones. Jobs \
-             that need a chosen one run again too."
+            "This is run {}, attempt {}. It uses the same commit as before, {commit}, even if \
+             there are newer ones. Jobs that need a chosen one run again too.",
+            run.id, run.attempt
         );
         let no_jobs = run.jobs.is_none().then(|| NO_JOBS.to_string());
         Self {

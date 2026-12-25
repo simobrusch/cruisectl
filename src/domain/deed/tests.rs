@@ -176,10 +176,10 @@ fn a_question_never_names_the_run_of_another_repo() {
 
     assert_eq!(
         text(&deed(&ours), &s),
-        "Cancel \"deploy\" in shop/pay on \"main\" at c0?"
+        "Cancel \"deploy\" in shop/pay on \"main\" (run 7, attempt 1) at c0?"
     );
     let other = text(&deed("shop/other"), &s);
-    assert_eq!(other, "Cancel run 7 of shop/other?");
+    assert_eq!(other, "Cancel run 7 of shop/other, attempt 1?");
 }
 
 /// Whoever writes a title could otherwise change what the question says.
@@ -310,12 +310,49 @@ fn the_question_about_a_run_names_its_repo_and_commit() {
         attempt: 1,
         force,
     };
-    let run = "\"deploy\" in shop/pay on \"main\" at a1b2c3d";
+    let run = "\"deploy\" in shop/pay on \"main\" (run 7, attempt 1) at a1b2c3d";
     assert_eq!(text(&cancel(false), &s), format!("Cancel {run}?"));
     assert_eq!(
         text(&cancel(true), &s),
         format!("Force {run} to end? Its jobs can't clean up then.")
     );
+}
+
+/// They can have the same workflow, branch and commit.
+#[test]
+fn two_runs_are_never_asked_about_with_the_same_words() {
+    let mut s = known(|pr| pr);
+    let mut other = s.runs[0].clone();
+    other.id = 8;
+    s.runs.push(other);
+    let repo = &s.runs[0].repo;
+    let (cancel, rerun) = (
+        |run, attempt, force| Deed::Cancel {
+            repo: repo.clone(),
+            run,
+            attempt,
+            force,
+        },
+        |run, attempt| Deed::Rerun {
+            repo: repo.clone(),
+            run,
+            attempt,
+            what: RerunWhat::All,
+        },
+    );
+
+    // The attempt is the one that is sent, also if a newer one is known by now.
+    for (run, attempt) in [(7, 1), (8, 1), (8, 2), (9, 2)] {
+        for deed in [
+            cancel(run, attempt, false),
+            cancel(run, attempt, true),
+            rerun(run, attempt),
+        ] {
+            let text = text(&deed, &s);
+            assert!(text.contains(&format!("run {run}")), "{text}");
+            assert!(text.contains(&format!("attempt {attempt}")), "{text}");
+        }
+    }
 }
 
 fn start(branch: &str, inputs: &[(&str, &str)]) -> Deed {
@@ -426,8 +463,8 @@ fn the_question_before_a_rerun_names_its_old_commit() {
         seconds: None,
         steps: Vec::new(),
     }]);
-    let after =
-        "of \"deploy\" in shop/pay on \"main\" again? It uses the same commit as before, a1b2c3d.";
+    let after = "of \"deploy\" in shop/pay on \"main\" (run 7, attempt 1) again? It uses the same \
+                 commit as before, a1b2c3d.";
     for (what, named) in [
         (RerunWhat::All, "all jobs"),
         (RerunWhat::Failed, "the failed jobs"),
