@@ -23,7 +23,7 @@ fn the_overview_shows_the_state() {
         ("Pull request", "#88 Retry failed webhooks   draft"),
         ("Checks", "✓ 14 passed"),
         ("Reviews", "Nobody was asked yet"),
-        ("Comments", "6 resolved"),
+        ("Comments", "6 done"),
     ] {
         assert_eq!(value(&ui, label), text, "{}", ui.text());
     }
@@ -34,7 +34,7 @@ fn the_overview_counts_what_is_open() {
     let ui = overview(139);
     assert_eq!(value(&ui, "Checks"), "● 1 running, 2 queued, 1 passed");
     assert_eq!(value(&ui, "Reviews"), "● Jonas waiting");
-    assert_eq!(value(&ui, "Comments"), "2 open");
+    assert_eq!(value(&ui, "Comments"), "2 open, 2 done");
     assert_eq!(value(&ui, "Agent"), "None");
 
     let ui = overview(133);

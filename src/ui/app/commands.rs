@@ -154,10 +154,13 @@ impl App {
         if let Some(effects) = self.run_on_session(cmd) {
             return effects;
         }
-        if matches!(
+        // Below what was said about a pull request, a comment is for that one.
+        let is_in_talk = cmd == Cmd::Comment && self.is_in_talk();
+        let is_post = matches!(
             cmd,
             Cmd::Comment | Cmd::Answer | Cmd::EditComment | Cmd::LogTime
-        ) {
+        );
+        if is_post && !is_in_talk {
             return self.write_post(cmd);
         }
         let unsent = self.unsent_at_cursor().filter(|_| cmd == Cmd::Open);
@@ -251,7 +254,7 @@ impl App {
 
     /// Fills in the key of an action that a notice names as `{action}`, because
     /// screens do not know the keys of the user.
-    fn with_keys(&self, notice: String) -> String {
+    pub(super) fn with_keys(&self, notice: String) -> String {
         let mut bindings = self.keymap.bindings().iter();
         let name = |action: &str| format!("{{{action}}}");
         let Some(binding) = bindings.find(|b| notice.contains(&name(b.action.name))) else {
@@ -265,7 +268,7 @@ impl App {
 
     /// What a notice tells the user to use: the action that it names as
     /// `{action}`, or a command that opens a screen.
-    fn offer_in(&self, notice: &str) -> Option<Target> {
+    pub(super) fn offer_in(&self, notice: &str) -> Option<Target> {
         let mut bindings = self.keymap.bindings().iter();
         let action = bindings.find(|b| notice.contains(&format!("{{{}}}", b.action.name)));
         let mut words = notice.split_whitespace();

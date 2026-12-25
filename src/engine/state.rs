@@ -34,7 +34,7 @@ use super::wish::Wish;
 use crate::domain::work::WorkView;
 use crate::domain::{BoardKind, Person, Session, Snapshot, Story, StoryKey};
 use crate::ports::{AccountNow, Ask, Fetched, JiraData, Part, PortError};
-use crate::store::{Loaded, RemarkAnswer, Store, StoreError};
+use crate::store::{Loaded, Store, StoreError};
 
 /// Without news, only the age of the data changes. If the last one gets lost, the
 /// next start shows an older one, and syncs at once.
@@ -92,7 +92,7 @@ pub struct State {
     pub texts: Texts,
     pub reviews: Reviews,
     /// Answers to remarks since the start, until they are surely on the disk.
-    unsaved_answers: Vec<RemarkAnswer>,
+    unsaved_answers: Vec<github::UnsavedAnswer>,
     /// As the agents tell them.
     sessions: Vec<Session>,
     /// Those that the engine started itself.

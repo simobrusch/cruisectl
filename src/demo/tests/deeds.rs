@@ -1,7 +1,10 @@
 //! What the user does with the runs of the demo changes them there.
 
 use super::*;
-use crate::domain::{Content, Deed, Made, RerunWhat, Run, RunState, Sha, Subject};
+use crate::domain::{
+    Content, Deed, Made, PrId, RemarkId, RerunWhat, Run, RunState, SeenRemark, Sha, Subject, Talk,
+    ThreadId, ThreadKind,
+};
 use crate::ports::PortError;
 
 const REPO: &str = "shop/billing-api";
@@ -198,4 +201,101 @@ async fn a_deployment_of_the_demo_is_answered_once() {
             "{look:?}"
         );
     }
+}
+
+fn pr(number: u32) -> PrId {
+    PrId {
+        repo: REPO.into(),
+        number,
+    }
+}
+
+impl Demo {
+    async fn talk(&self, number: u32) -> Talk {
+        match self.0.github.look(&Subject::Talk(pr(number))).await {
+            Ok(Content::Talk(talk)) => talk,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// How many remarks of it still wait.
+    async fn open(&self, number: u32) -> usize {
+        let prs = github(&self.0).await.prs;
+        let known = prs.iter().find(|known| known.id == pr(number));
+        let remarks = known.and_then(|pr| pr.remarks.as_ref());
+        let remarks = remarks.expect("they are known").iter();
+        remarks.filter(|remark| remark.open).count()
+    }
+}
+
+#[tokio::test]
+async fn a_reply_settles_what_a_colleague_said() {
+    let demo = Demo::new();
+    let before = demo.talk(85).await;
+    let mut threads = before.threads.iter();
+    let asks = threads.find(|thread| thread.kind == ThreadKind::Lines);
+    let asks = asks.expect("a thread about lines").clone();
+    assert_eq!(demo.open(85).await, 2);
+
+    let reply = Deed::Reply {
+        pr: pr(85),
+        thread: asks.id.clone(),
+        body: "Yes, both stay.".into(),
+    };
+    let made = demo.make(&reply).await.expect("the demo takes it");
+
+    let talk = demo.talk(85).await;
+    let thread = talk.threads.iter().find(|thread| thread.id == asks.id);
+    let thread = thread.expect("it is still there");
+    let last = thread.remarks.last().expect("a remark");
+    assert_eq!(last.text, "Yes, both stay.");
+    assert_eq!(made, Made::Commented(last.id.clone()));
+    assert_eq!(demo.open(85).await, 1);
+}
+
+#[tokio::test]
+async fn a_conversation_of_the_demo_closes_and_opens() {
+    let demo = Demo::new();
+    let resolve = |resolved| Deed::Resolve {
+        pr: pr(85),
+        thread: ThreadId("PRRT_8530".into()),
+        resolved,
+        seen: vec![SeenRemark {
+            id: RemarkId("PRRC_8530".into()),
+            edited: None,
+        }],
+    };
+    let unread = Deed::Resolve {
+        pr: pr(85),
+        thread: ThreadId("PRRT_8530".into()),
+        resolved: true,
+        seen: Vec::new(),
+    };
+
+    demo.refuses(&unread).await;
+
+    assert_eq!(demo.make(&resolve(true)).await, Ok(Made::Done));
+    assert_eq!(demo.open(85).await, 1);
+    demo.refuses(&resolve(true)).await;
+    assert_eq!(demo.make(&resolve(false)).await, Ok(Made::Done));
+    assert_eq!(demo.open(85).await, 2);
+}
+
+#[tokio::test]
+async fn a_comment_of_the_demo_stands_below_the_pull_request() {
+    let demo = Demo::new();
+    let count = demo.talk(91).await.threads.len();
+    let comment = |number| Deed::Comment {
+        pr: pr(number),
+        body: "Nice.".into(),
+    };
+
+    let made = demo.make(&comment(91)).await;
+
+    assert!(matches!(made, Ok(Made::Commented(_))), "{made:?}");
+    let talk = demo.talk(91).await;
+    assert_eq!(talk.threads.len(), count + 1);
+    let last = talk.threads.last().expect("a comment");
+    assert_eq!(last.kind, ThreadKind::Conversation);
+    demo.refuses(&comment(7)).await;
 }

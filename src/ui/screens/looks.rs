@@ -146,6 +146,17 @@ impl Looks {
         failed.for_each(|look| look.asked = Timestamp::UNIX_EPOCH);
     }
 
+    /// Something was done about it, so what is here is old, and so is an answer that is on
+    /// its way.
+    pub fn read_again(&mut self, at: &Subject) {
+        if self.awaited() == Some(at) {
+            self.forget_question();
+        }
+        if let Some(look) = self.known.iter_mut().find(|look| look.at == *at) {
+            look.asked = Timestamp::UNIX_EPOCH;
+        }
+    }
+
     /// Nobody will answer any more, so the next question is due at once.
     pub fn forget_question(&mut self) {
         if let Some((_, at)) = self.open.take() {

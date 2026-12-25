@@ -15,7 +15,7 @@ use self::ages::Ages;
 use self::names::{Names, name};
 use super::parts::once;
 use crate::domain::{
-    Answered, Content, ItemRef, Pr, PrId, RemarkId, Repo, RepoRight, Run, Subject,
+    Content, ItemRef, OwnAnswer, Pr, PrId, RemarkId, Repo, RepoRight, Run, Subject, ThreadId,
 };
 use crate::ports::{GitHubAsk, GitHubData, GitHubFetched, GitHubItem, GitHubPart, PortError};
 
@@ -40,7 +40,7 @@ pub struct Hub {
     /// What each client has in front of it, the newest last.
     clients: Vec<(Uuid, Option<ItemRef>)>,
     /// What the user said to remarks, which GitHub doesn't know.
-    answers: HashMap<(PrId, RemarkId), Answered>,
+    answers: HashMap<(PrId, RemarkId), OwnAnswer>,
 }
 
 impl Hub {
@@ -145,10 +145,40 @@ impl Hub {
             .retain(|run| !is_gone(GitHubItem::Run(name(run))));
     }
 
-    pub fn load_answers(&mut self, answers: impl IntoIterator<Item = (PrId, RemarkId, Answered)>) {
+    pub fn load_answers(&mut self, answers: impl IntoIterator<Item = (PrId, RemarkId, OwnAnswer)>) {
         let answers = answers.into_iter();
         self.answers
             .extend(answers.map(|(pr, remark, answer)| ((pr, remark), answer)));
+    }
+
+    pub fn forget_answer(&mut self, pr: &PrId, remark: &RemarkId) {
+        self.answers.remove(&(pr.clone(), remark.clone()));
+    }
+
+    /// The user has resolved this thread after they saw these remarks, or has opened
+    /// it again.
+    pub fn turn_thread(&mut self, id: &PrId, thread: &ThreadId, resolved: bool, seen: &[RemarkId]) {
+        let mut prs = self.data.prs.iter_mut();
+        let Some(pr) = prs.find(|pr| pr.id == *id) else {
+            return;
+        };
+        if resolved {
+            pr.resolve(thread, seen);
+        } else {
+            pr.reopen(thread);
+        }
+    }
+
+    /// Whether GitHub showed this thread as resolved, `None` if it wasn't read.
+    pub fn is_resolved(&self, id: &PrId, thread: &ThreadId) -> Option<bool> {
+        let mut prs = self.data.prs.iter();
+        prs.find(|pr| pr.id == *id)?.is_resolved(thread)
+    }
+
+    /// When the user said something here about this remark.
+    pub fn answered_at(&self, pr: &PrId, remark: &RemarkId) -> Option<Timestamp> {
+        let answer = self.answers.get(&(pr.clone(), remark.clone()))?;
+        Some(answer.at)
     }
 
     /// Whether a person wrote this remark, as far as anybody knows.
@@ -162,14 +192,18 @@ impl Hub {
         remarks.any(|known| known.id == *remark && !known.from_ai)
     }
 
-    fn answer_to<'a>(&'a self, pr: &PrId) -> impl Fn(&RemarkId) -> Option<&'a Answered> {
+    fn answer_to<'a>(&'a self, pr: &PrId) -> impl Fn(&RemarkId) -> Option<&'a OwnAnswer> + use<'a> {
         let pr = pr.clone();
         move |remark| self.answers.get(&(pr.clone(), remark.clone()))
     }
 
     /// The pull requests with what the user said to the remarks.
     pub fn shown_prs(&self) -> Vec<Pr> {
-        let shown = |pr: &Pr| pr.clone().with_answers(self.answer_to(&pr.id));
+        let shown = |pr: &Pr| {
+            let pr = pr.clone().with_later_remarks();
+            let answer_to = self.answer_to(&pr.id);
+            pr.with_answers(answer_to)
+        };
         self.data.prs.iter().map(shown).collect()
     }
 
@@ -182,11 +216,15 @@ impl Hub {
             return content;
         };
         match content {
-            Content::Talk(talk) => Content::Talk(talk.with_answers(&pr.head, self.answer_to(id))),
+            Content::Talk(talk) => {
+                let talk = talk.with_later_remarks(&pr.resolved);
+                Content::Talk(talk.with_answers(&pr.head, self.answer_to(id)))
+            }
             Content::MergePlan(mut plan) => {
                 let remarks = pr.remarks.as_deref().unwrap_or_default();
                 plan.clean = plan
                     .clean
+                    .with_open(&plan.head, &pr.later_remarks())
                     .with_answers(&plan.head, remarks, self.answer_to(id));
                 Content::MergePlan(plan)
             }
@@ -231,12 +269,17 @@ fn whole(fetched: &GitHubFetched, new: &GitHubData, old: GitHubData, now: Timest
     let is_kept = |pr: &Pr| {
         !read.contains(&pr.id) && is_watched(&pr.id.repo) && !is_gone(GitHubItem::Pr(pr.id.clone()))
     };
+    let with_memory = |pr: Pr| {
+        let known = old.prs.iter().find(|known| known.id == pr.id);
+        pr.remembering(known)
+    };
+    let new_prs: Vec<Pr> = once(new.prs.clone()).into_iter().map(with_memory).collect();
     let kept = old.prs.into_iter().filter(is_kept);
     let is_recent = |pr: &Pr| {
         let ended = pr.state.ended();
         ended.is_none_or(|at| now.duration_since(at) < KEPT)
     };
-    let prs = once(new.prs.clone()).into_iter().chain(kept);
+    let prs = new_prs.into_iter().chain(kept);
     let prs: Vec<Pr> = prs.filter(is_recent).collect();
     runs::link(&mut runs, &prs);
     GitHubData {

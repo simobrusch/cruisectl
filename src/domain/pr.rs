@@ -6,8 +6,8 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Check, Cleanliness, FilePlace, Flaw, MergeBlock, MergeState, Person, RemarkId, RemarkKind, Sha,
-    StoryKey,
+    Check, Cleanliness, FilePlace, Flaw, MergeBlock, MergeState, Person, RemarkId, RemarkKind,
+    ResolvedThread, Sha, StoryKey, ThreadId,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -57,6 +57,9 @@ pub struct Pr {
     /// How many threads nobody has resolved. This is known before `remarks`, and
     /// `None` if not even that was read.
     pub open_threads: Option<u32>,
+    /// The threads that are resolved on GitHub, as far as they were read.
+    #[serde(default)]
+    pub resolved: Vec<ResolvedThread>,
     pub updated: Timestamp,
 }
 
@@ -126,6 +129,18 @@ pub struct RemarkHead {
     pub place: Option<FilePlace>,
     /// Whether it still waits for an answer.
     pub open: bool,
+    /// When its text was changed the last time, `None` if it never was.
+    #[serde(default)]
+    pub edited: Option<Timestamp>,
+    /// Only of a remark about lines.
+    #[serde(default)]
+    pub thread: Option<ThreadHead>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadHead {
+    pub id: ThreadId,
+    pub is_resolved: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

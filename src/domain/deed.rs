@@ -2,10 +2,12 @@
 //!
 //! A deed is no [`Action`](super::Action): it moves no card and can't be undone.
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Answered, LineRemark, MergeMethod, PrId, RemarkId, ReviewKind, Sha, StoryKey, ThreadId,
+    Answered, LineRemark, MergeMethod, PrId, RemarkId, ReviewKind, SeenRemark, Sha, StoryKey,
+    ThreadId,
 };
 
 mod errand;
@@ -35,6 +37,15 @@ pub enum Deed {
         pr: PrId,
         remark: RemarkId,
         answer: Answered,
+        /// When the text that the user saw was changed the last time. The answer is
+        /// about no other one.
+        #[serde(default)]
+        edited: Option<Timestamp>,
+    },
+    /// Stays on this computer. The remark is as open as GitHub says.
+    ForgetAnswer {
+        pr: PrId,
+        remark: RemarkId,
     },
     Comment {
         pr: PrId,
@@ -49,6 +60,10 @@ pub enum Deed {
         pr: PrId,
         thread: ThreadId,
         resolved: bool,
+        /// The remarks that the user saw there. Nobody may resolve what they haven't
+        /// read.
+        #[serde(default)]
+        seen: Vec<SeenRemark>,
     },
     Review {
         pr: PrId,
@@ -161,6 +176,10 @@ impl Deed {
             }
             Self::Describe { part, .. } => is_there(part),
             Self::Deploy { comment, .. } => is_there(comment),
+            Self::Answer {
+                answer: Answered::Rejected(why),
+                ..
+            } => is_there(why),
             _ => false,
         }
     }
@@ -183,9 +202,14 @@ impl Deed {
             Self::Describe { part, .. } => part.clear(),
             Self::Deploy { comment, .. } => comment.clear(),
             Self::Start { inputs, .. } => inputs.clear(),
+            Self::Answer {
+                answer: Answered::Rejected(why),
+                ..
+            } => why.clear(),
             Self::Link { .. }
             | Self::ForgetLink { .. }
             | Self::Answer { .. }
+            | Self::ForgetAnswer { .. }
             | Self::Resolve { .. }
             | Self::SetDraft { .. }
             | Self::AskReviewers { .. }

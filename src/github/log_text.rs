@@ -121,10 +121,15 @@ pub(super) fn tidy_code(line: &str) -> String {
 
 /// The same as [`tidy`] for a text of several lines, which stay separate.
 pub(super) fn tidy_lines(text: &str) -> String {
+    let (text, is_cut) = first_lines(text);
+    text + if is_cut { CUT_MARK } else { "" }
+}
+
+/// The same without a mark, but it says whether the text goes on.
+pub(super) fn first_lines(text: &str) -> (String, bool) {
     let mut lines = text.split('\n');
     let shown: Vec<String> = lines.by_ref().take(MAX_TEXT_LINES).map(tidy).collect();
-    let mark = lines.next().map_or("", |_| CUT_MARK);
-    shown.join("\n") + mark
+    (shown.join("\n"), lines.next().is_some())
 }
 
 /// At most `bytes` of the text, without splitting a character.

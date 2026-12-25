@@ -11,6 +11,7 @@ fn at(tab: Tab) -> Place {
         tab: Some(tab),
         pr: Some(pr()),
         run: None,
+        said: None,
     }
 }
 
@@ -29,7 +30,7 @@ fn on_run(tab: Option<Tab>, state: RunState) -> (Place, Snapshot) {
 
 #[test]
 fn a_key_belongs_to_the_tab_where_it_is_pressed() {
-    let text = |wish| Some(Wanted::Text(pr(), wish));
+    let text = |wish| Some(Wanted::Text(pr(), wish, None));
     let review = |wish| Some(Wanted::Review(pr(), wish));
     for (cmd, tab, expected) in [
         (Cmd::Comment, Tab::Review, text(text::Wish::Reply)),
@@ -293,7 +294,6 @@ fn some_commands_need_no_pull_request() {
 fn what_is_not_built_yet_says_so() {
     for wanted in [
         Wanted::Open(None),
-        Wanted::Text(pr(), text::Wish::Reply),
         Wanted::Review(pr(), review::Wish::Approve),
         Wanted::Merge(pr()),
     ] {

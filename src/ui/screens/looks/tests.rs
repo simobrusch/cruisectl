@@ -11,6 +11,7 @@ fn content(is_cut: bool) -> Box<Content> {
         threads: Vec::new(),
         has_pending_review: false,
         is_cut,
+        is_refused: false,
     }))
 }
 
@@ -28,6 +29,24 @@ fn an_open_view_asks_again_after_a_while_and_only_once() {
     assert_eq!(looks.due(vec![talk(1)], at(119)), None);
     assert_eq!(looks.due(vec![talk(1)], at(120)), Some(talk(1)));
     assert_eq!(looks.due(vec![talk(1)], at(99)), Some(talk(1)));
+}
+
+#[test]
+fn what_was_changed_is_read_again_at_once() {
+    let mut looks = Looks::default();
+    looks.ask(1, talk(1), at(100));
+    looks.answer(1, Ok(content(false)));
+    looks.read_again(&talk(1));
+    assert_eq!(looks.due(vec![talk(1)], at(101)), Some(talk(1)));
+
+    // An answer that was on its way before the change is too old.
+    looks.ask(2, talk(1), at(101));
+    looks.read_again(&talk(2));
+    assert_eq!(looks.due(vec![talk(1)], at(102)), None);
+    looks.read_again(&talk(1));
+    assert!(!looks.answer(2, Ok(content(true))));
+    assert_eq!(looks.due(vec![talk(1)], at(102)), Some(talk(1)));
+    assert!(looks.talk(&pr_id(1)).is_some_and(|talk| !talk.is_cut));
 }
 
 #[test]

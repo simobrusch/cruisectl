@@ -1,8 +1,6 @@
 //! A pull request read by itself, with all that a list lacks.
 
-mod said;
-
-use std::sync::Arc;
+pub(super) mod said;
 
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -16,21 +14,19 @@ use super::prs::{
     reviewer, shown, without_and_with_teams,
 };
 use super::reader::Reader;
-use crate::domain::{AiRemark, Check, Gap, Person, PrId, RemarkHead, Review, Talk};
-use said::{Comment, Said, Thread, Written};
+use crate::domain::{AiRemark, Check, Gap, Person, PrId, RemarkHead, Review};
+use said::{Around, Comment, Said, Thread, Written, lists_of_said, who};
 
 /// GitHub gives no more at once.
-const PER_PAGE: usize = 100;
+pub(super) const PER_PAGE: usize = 100;
 /// Of each list. Whoever has more has to look at them on GitHub.
-const MOST_PAGES: usize = 10;
+pub(super) const MOST_PAGES: usize = 10;
 /// What GitHub lists of the changed files over REST.
 const MOST_FILES: usize = 3000;
 /// The lists of the question, which each have a cursor and a flag.
 const LISTS: [&str; 6] = [
     "threads", "comments", "reviews", "files", "checks", "suites",
 ];
-/// Where the talk about a pull request is kept, after its own path.
-pub(super) const TALK: &str = "talk";
 
 macro_rules! whole_pr {
     ($team:literal) => {
@@ -63,31 +59,9 @@ macro_rules! whole_pr {
         totalCount
         nodes { commit { signature { isValid } } }
       }
-      threads: reviewThreads(first: $first, after: $threads) @include(if: $with_threads) {
-        totalCount
-        pageInfo { hasNextPage endCursor }
-        nodes {
-          id isResolved isOutdated path line originalLine viewerCanReply viewerCanResolve
-          comments(first: 50) {
-            totalCount
-            nodes { id body createdAt state isCopilotCodeReview diffHunk author { ...Who } }
-          }
-        }
-      }
-      comments(first: $first, after: $comments) @include(if: $with_comments) {
-        totalCount
-        pageInfo { hasNextPage endCursor }
-        nodes { id body createdAt author { ...Who } }
-      }
-      reviews(first: $first, after: $reviews) @include(if: $with_reviews) {
-        totalCount
-        pageInfo { hasNextPage endCursor }
-        nodes {
-          id body state createdAt submittedAt isCopilotCodeReview copilotCodeReviewEffort
-          commit { oid }
-          author { ...Who }
-        }
-      }
+      ",
+            lists_of_said!(),
+            "
       files(first: $first, after: $files) @include(if: $with_files) {
         totalCount
         pageInfo { hasNextPage endCursor }
@@ -122,10 +96,8 @@ macro_rules! whole_pr {
     }
   }
 }
-fragment Who on Actor {
-  __typename login ...on User { databaseId } ...on Bot { databaseId }
-}
 ",
+            who!(),
             shown!($team)
         )
     };
@@ -167,7 +139,7 @@ struct Nodes<T> {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Listing<T> {
+pub(super) struct Listing<T> {
     total_count: usize,
     page_info: Option<PageInfo>,
     nodes: Vec<Option<T>>,
@@ -344,13 +316,13 @@ pub(super) async fn read(on: &Reader, id: &PrId, wish: &Wish<'_>) -> Result<Read
     };
     let pr = Listed::in_full(&id.repo, about.right(), node);
     let moved = files_that_moved(on, id, &all).await?;
-    let full = all.finish(on, &pr, moved, wish);
+    let full = all.finish(&pr, moved, wish);
     Ok(Read::Done(Box::new((about, pr, full))))
 }
 
 /// How a list goes on.
 #[derive(Debug, PartialEq, Eq)]
-enum Next {
+pub(super) enum Next {
     /// The page after this cursor. The first one has none.
     Page(Option<String>),
     End,
@@ -358,8 +330,8 @@ enum Next {
 
 /// The items of a list from all of its pages.
 #[derive(Debug)]
-struct Gather<T> {
-    items: Vec<T>,
+pub(super) struct Gather<T> {
+    pub items: Vec<T>,
     total: usize,
     after: Option<String>,
     has_more: bool,
@@ -380,7 +352,7 @@ impl<T> Default for Gather<T> {
 }
 
 impl<T> Gather<T> {
-    fn next(&self) -> Next {
+    pub fn next(&self) -> Next {
         if self.has_more {
             Next::Page(self.after.clone())
         } else {
@@ -388,7 +360,7 @@ impl<T> Gather<T> {
         }
     }
 
-    fn add(&mut self, page: Option<Listing<T>>) {
+    pub fn add(&mut self, page: Option<Listing<T>>) {
         if !self.has_more {
             return;
         }
@@ -406,7 +378,7 @@ impl<T> Gather<T> {
         self.after = next;
     }
 
-    fn is_whole(&self) -> bool {
+    pub fn is_whole(&self) -> bool {
         !self.is_missing && self.items.len() == self.total
     }
 
@@ -508,7 +480,7 @@ impl Gathered {
         self.suites.add(suites);
     }
 
-    fn finish(self, on: &Reader, pr: &Listed, moved: Moved, wish: &Wish) -> Full {
+    fn finish(self, pr: &Listed, moved: Moved, wish: &Wish) -> Full {
         let named = [
             self.threads.gap("comments"),
             self.comments.gap("comments"),
@@ -536,21 +508,26 @@ impl Gathered {
         };
         let runs = self.suites.items.into_iter().filter_map(of_suite);
         let runs = (!self.lacks_suites && !self.suites.is_missing).then(|| runs.collect());
+        let mark = pr.mark();
+        let around = Around {
+            author: pr.author(),
+            asked: pr.asked(),
+            head: &mark.head.0,
+            ai_reviewers: wish.ai_reviewers,
+        };
         let said = Said::of(
             self.threads.items,
             self.comments.items,
             self.reviews.items,
-            pr,
-            wish.ai_reviewers,
+            &around,
             is_cut,
         );
         gaps.extend(said.gaps);
-        keep(on, &pr.id, said.talk);
         let is_of_checks = |path: &String| path.starts_with(".github/");
         let files = self.files.items.into_iter().map(|file| file.path);
         let files = files.chain(moved.from).filter(is_of_checks);
         Full {
-            mark: pr.mark(),
+            mark,
             checks,
             runs,
             is_alone: self.others_on_branch == Some(1),
@@ -563,18 +540,6 @@ impl Gathered {
             gaps,
         }
     }
-}
-
-/// Whoever opens the comments needs their texts, and the lists only the rest.
-fn keep(on: &Reader, id: &PrId, talk: Talk) {
-    let Some((owner, name)) = id.repo.split_once('/') else {
-        return;
-    };
-    let remarks = talk.threads.iter().flat_map(|thread| &thread.remarks);
-    let size = remarks.map(|remark| remark.text.len() + PER_PAGE).sum();
-    let number = id.number.to_string();
-    let at = ["repos", owner, name, "pulls", &number, TALK];
-    on.keep(&at, TALK, Arc::new(talk), size);
 }
 
 /// Where files were before they were moved.
