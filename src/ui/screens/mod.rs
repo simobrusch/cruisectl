@@ -7,6 +7,7 @@ mod agents;
 mod backlog;
 mod board;
 pub mod detail;
+pub mod dragging;
 pub mod failure;
 pub(super) mod help;
 mod list;
@@ -128,6 +129,11 @@ pub trait Screen {
     /// What the cursor is on if nobody knows whether it was made, which
     /// [`Cmd::Approve`] settles for the user.
     fn doubt(&self, _snapshot: &Snapshot) -> Option<Doubt> {
+        None
+    }
+
+    /// For stories that the mouse can drag here.
+    fn drags(&self) -> Option<&dyn dragging::Drags> {
         None
     }
 

@@ -11,6 +11,7 @@ mod commands;
 mod count;
 mod deeds;
 mod dialogs;
+mod dragging;
 mod engine;
 mod frame;
 mod header;
@@ -243,6 +244,7 @@ pub struct App {
     snapshots: u64,
     /// The last click, for a second one.
     last_click: Option<Click>,
+    carry: Option<dragging::Carry>,
     /// The last command that a click ran and that should not run twice.
     last_run: Option<(Cmd, Timestamp)>,
 }
@@ -307,6 +309,7 @@ impl App {
             seen: RefCell::new(None),
             snapshots: 0,
             last_click: None,
+            carry: None,
             last_run: None,
         }
     }
@@ -378,6 +381,7 @@ impl App {
                 snapshot.problems.extend(self.warnings.iter().cloned());
                 let before = self.snapshot.as_ref();
                 if before.is_some_and(|before| snapshot.has_other_owner(before)) {
+                    self.put_story_back();
                     self.forget_account();
                     self.elsewhere = 0;
                 }
@@ -393,6 +397,8 @@ impl App {
                 self.follow_stories();
                 self.tell_unsent();
                 self.leave_missing_panes();
+                self.follow_story_held();
+                self.follow_session_held();
                 self.follow_names();
                 self.follow_deeds();
             }
