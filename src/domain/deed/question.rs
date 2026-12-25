@@ -141,18 +141,23 @@ fn ask_about(deed: &Deed, start_names: Option<&StartNames>, s: &Snapshot) -> Opt
             pr, head, method, ..
         } => merge(pr, head, *method, s),
         Deed::Rerun {
-            repo, run, what, ..
-        } => rerun(repo, *run, *what, s),
+            repo,
+            run,
+            attempt,
+            what,
+        } => rerun(repo, (*run, *attempt), *what, s),
         Deed::Cancel {
             repo,
             run,
+            attempt,
             force: true,
-            ..
         } => format!(
             "Force {} to end? Its jobs can't clean up then.",
-            run_at(repo, *run, s)
+            run_at(repo, (*run, *attempt), s)
         ),
-        Deed::Cancel { repo, run, .. } => format!("Cancel {}?", run_at(repo, *run, s)),
+        Deed::Cancel {
+            repo, run, attempt, ..
+        } => format!("Cancel {}?", run_at(repo, (*run, *attempt), s)),
         Deed::Start {
             repo,
             workflow,
@@ -268,9 +273,20 @@ fn run_in(repo: &str, id: u64, s: &Snapshot) -> String {
     known_run(repo, id, s).map_or_else(|| format!("run {id} of {repo}"), named)
 }
 
-fn run_at(repo: &str, id: u64, s: &Snapshot) -> String {
-    let at = known_run(repo, id, s).map(|run| format!(" at {}", short(&run.head)));
-    run_in(repo, id, s) + &at.unwrap_or_default()
+/// With its number too, since two runs of a workflow can be about the same commit. The
+/// attempt is the one that the user decided about. GitHub never gets it, so we compare
+/// it right before sending, and send nothing if there is a newer one by then.
+fn attempt_in(repo: &str, (id, attempt): (u64, u32), s: &Snapshot) -> String {
+    let run = run_in(repo, id, s);
+    match known_run(repo, id, s) {
+        Some(_) => format!("{run} (run {id}, attempt {attempt})"),
+        None => format!("{run}, attempt {attempt}"),
+    }
+}
+
+fn run_at(repo: &str, run: (u64, u32), s: &Snapshot) -> String {
+    let at = known_run(repo, run.0, s).map(|run| format!(" at {}", short(&run.head)));
+    attempt_in(repo, run, s) + &at.unwrap_or_default()
 }
 
 fn known_run<'a>(repo: &str, id: u64, s: &'a Snapshot) -> Option<&'a Run> {
@@ -279,8 +295,8 @@ fn known_run<'a>(repo: &str, id: u64, s: &'a Snapshot) -> Option<&'a Run> {
 }
 
 /// A newer commit isn't part of it, whatever the user expects.
-fn rerun(repo: &str, id: u64, what: RerunWhat, s: &Snapshot) -> String {
-    let known = known_run(repo, id, s);
+fn rerun(repo: &str, run: (u64, u32), what: RerunWhat, s: &Snapshot) -> String {
+    let known = known_run(repo, run.0, s);
     let what = match what {
         RerunWhat::All => "all jobs".into(),
         RerunWhat::Failed => "the failed jobs".into(),
@@ -295,7 +311,7 @@ fn rerun(repo: &str, id: u64, what: RerunWhat, s: &Snapshot) -> String {
     let at = known.map(|run| format!(", {}", short(&run.head)));
     format!(
         "Run {what} of {} again? It uses the same commit as before{}.",
-        run_in(repo, id, s),
+        attempt_in(repo, run, s),
         at.unwrap_or_default()
     )
 }

@@ -7,8 +7,8 @@ expression: ui.text()
 
 ────────────────────────────────────────────────────────────────────────────────
  Run "CI" in shop/billing-api on "PAY-148-fix-date-parsing" again?
- It uses the same commit as before, 71e6b2c, even if there are newer ones. Jobs
- that need a chosen one run again too.
+ This is run 1, attempt 1. It uses the same commit as before, 71e6b2c, even if
+ there are newer ones. Jobs that need a chosen one run again too.
 
  Search >
 
