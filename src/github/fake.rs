@@ -1,6 +1,7 @@
 //! A GitHub server for tests.
 
 mod actions;
+pub(crate) mod deployments;
 pub(crate) mod failures;
 pub(crate) mod workflows;
 

@@ -1,7 +1,7 @@
 //! What the user does with the runs of the demo changes them there.
 
 use super::*;
-use crate::domain::{Deed, Made, RerunWhat, Run, RunState, Sha};
+use crate::domain::{Content, Deed, Made, RerunWhat, Run, RunState, Sha, Subject};
 use crate::ports::PortError;
 
 const REPO: &str = "shop/billing-api";
@@ -145,4 +145,52 @@ async fn a_workflow_of_the_demo_starts() {
     assert_eq!(run.event, "workflow_dispatch");
     assert_eq!(run.state, RunState::Queued);
     assert!(run.url.ends_with(&format!("/{id}")));
+}
+
+const WAITING: u64 = 3;
+
+fn deploy(attempt: u32, environment: (u64, &str), approve: bool) -> Deed {
+    Deed::Deploy {
+        repo: REPO.into(),
+        run: WAITING,
+        attempt,
+        head: Sha("2a95cf7e108b4d36f1e7a05c9d82b64e730fc1a9".into()),
+        environments: vec![(environment.0, environment.1.into())],
+        approve,
+        comment: String::new(),
+    }
+}
+
+#[tokio::test]
+async fn a_deployment_of_the_demo_is_answered_once() {
+    use RunState::{Failed, Passed, Running};
+    const PRODUCTION: (u64, &str) = (7, "production");
+    for (approve, state) in [(true, Running), (false, Failed)] {
+        let demo = Demo::new();
+        demo.refuses(&deploy(2, PRODUCTION, approve)).await;
+        demo.refuses(&deploy(1, (8, "production"), approve)).await;
+        demo.refuses(&deploy(1, (7, "staging"), approve)).await;
+        let mut other = deploy(1, PRODUCTION, approve);
+        if let Deed::Deploy { head, .. } = &mut other {
+            *head = Sha("ffff".into());
+        }
+        demo.refuses(&other).await;
+
+        let deed = deploy(1, PRODUCTION, approve);
+        assert_eq!(demo.make(&deed).await, Ok(Made::Done));
+
+        let run = demo.run(WAITING).await;
+        assert_eq!(run.state, state);
+        assert_eq!(states(&run), [Passed, Passed, Passed, state]);
+        demo.refuses(&deed).await;
+        let at = Subject::Deployments {
+            repo: REPO.into(),
+            run: WAITING,
+        };
+        let look = demo.0.github.look(&at).await;
+        assert!(
+            matches!(&look, Ok(Content::Deployments(found)) if found.waiting.is_empty()),
+            "{look:?}"
+        );
+    }
 }
