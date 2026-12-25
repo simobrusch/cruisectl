@@ -1,0 +1,96 @@
+//! The saved form, which newer versions have to read.
+
+use super::*;
+
+/// If this fails, reviews that are saved already can't be read any more. Then
+/// read the old form too instead of changing the text here.
+#[test]
+fn saved_reviews_stay_readable() {
+    let saved = include_str!("saved_review.json");
+
+    let review: ReviewAnswer = serde_json::from_str(saved).expect("readable");
+
+    assert_eq!(review, sample());
+    let text = serde_json::to_string_pretty(&review).expect("JSON");
+    assert_eq!(text, saved.trim_end());
+}
+
+/// Has every variant.
+fn sample() -> ReviewAnswer {
+    let commit = Sha("a1b2c3".into());
+    let criterion = CriterionId("visa".into());
+    let words = |text: &str| Said::of(text).expect("words");
+    let place = |line, found| {
+        Some(Place {
+            path: PAY.into(),
+            line,
+            found,
+        })
+    };
+    let reason = || "The log is only for tests.".to_owned();
+    let (user, writer) = (By::User, By::Writer);
+    let rejected = |by| FindingState::Rejected {
+        reason: reason(),
+        by,
+    };
+    let findings = [
+        (About::Code, place(Some(2), Found::Yes), FindingState::Open),
+        (
+            About::Criterion(criterion.clone()),
+            place(None, Found::NoFile),
+            FindingState::Fixed(commit.clone()),
+        ),
+        (
+            About::NotDone,
+            place(Some(9), Found::NoLine),
+            rejected(user),
+        ),
+        (
+            About::NotDescribed,
+            place(Some(9), Found::Unread),
+            rejected(writer),
+        ),
+        (
+            About::Code,
+            None,
+            FindingState::Disputed { reason: reason() },
+        ),
+        (About::Code, None, FindingState::Wanted),
+        (About::Code, None, FindingState::Gone),
+    ];
+    let findings = findings.into_iter().zip(1..);
+    let findings = findings.map(|((about, place, state), number)| AiFinding {
+        id: FindingId(format!("f{number}")),
+        about,
+        place,
+        words: words(LEAK),
+        weight: if number == 1 {
+            Weight::High
+        } else {
+            Weight::Low
+        },
+        state,
+        seen: commit.clone(),
+        more: (number == 1).then(|| words("Still there.")),
+    });
+    ReviewAnswer {
+        criteria: vec![CriterionAnswer {
+            proposal: Proposal {
+                criterion,
+                commit: commit.clone(),
+                answer: Answer::Met,
+                target: None,
+                dispute: None,
+            },
+            words: Some(words("It takes the card.")),
+        }],
+        description: Some(Described::Differs),
+        findings: findings.collect(),
+        checked: vec![words("Every path that takes a card")],
+        left_out: LeftOut {
+            findings: 1,
+            checked: 2,
+        },
+        commit,
+    }
+}
