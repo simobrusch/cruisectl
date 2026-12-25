@@ -4,6 +4,7 @@
 mod card;
 mod columns;
 mod cursor;
+mod dragging;
 mod draw;
 mod facts;
 mod filter;
@@ -15,9 +16,10 @@ use std::cell::RefCell;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
+use super::dragging::{Drags, Held};
 use super::words::{before_jira, denied, not_connected, notice};
 use super::{Screen, View};
-use crate::domain::{Action, ItemRef, Right, Snapshot};
+use crate::domain::{Action, ItemRef, Right, Snapshot, StoryKey};
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
 use crate::ui::hits::{Pane, Spot};
@@ -39,6 +41,8 @@ struct BoardScreen {
     /// The cursor from before the filter, until it or a card is moved.
     unfiltered: Option<Cursor>,
     scroll: Scroll,
+    /// The card that the mouse holds.
+    held: RefCell<Option<Held>>,
     notice: Option<String>,
 }
 
@@ -57,8 +61,10 @@ impl Screen for BoardScreen {
             filter: &self.filter,
             scroll: &self.scroll,
             facts: Facts::new(view),
+            rules: RefCell::default(),
         };
         painter.draw(frame, area);
+        self.mark_target(frame, view, &board, painter.rules);
         let cursor = match self.scroll.take_dragged() {
             Some(row) => cursor.in_row(&board, row),
             None => cursor,
@@ -110,7 +116,7 @@ impl Screen for BoardScreen {
             Cmd::CardRight => board.after(cursor.column),
             _ => None,
         };
-        move_card(&board, &cursor, to)
+        move_card(&board, cursor.story.as_ref(), to)
     }
 
     fn available(&self, snapshot: &Snapshot) -> Vec<Cmd> {
@@ -173,6 +179,10 @@ impl Screen for BoardScreen {
         cursor.story.map(ItemRef::Story)
     }
 
+    fn drags(&self) -> Option<&dyn Drags> {
+        Some(self)
+    }
+
     fn says_not_connected(&self, s: &Snapshot) -> bool {
         has_nothing(s) && not_connected(s, "Jira").is_some()
     }
@@ -222,9 +232,9 @@ fn stuck(cmd: Cmd, cursor: &Cursor) -> &'static str {
     }
 }
 
-fn move_card(board: &Board, cursor: &Cursor, to: Option<usize>) -> Option<Action> {
+fn move_card(board: &Board, story: Option<&StoryKey>, to: Option<usize>) -> Option<Action> {
     let to = board.columns.get(to?)?.target?;
-    Some(Action::move_story(cursor.story.clone()?, to.clone()))
+    Some(Action::move_story(story?.clone(), to.clone()))
 }
 
 #[cfg(test)]

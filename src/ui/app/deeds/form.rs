@@ -47,9 +47,9 @@ pub struct OpenForm {
 impl OpenForm {
     pub fn new(form: Box<dyn Form>, me: Option<String>) -> Self {
         Self {
+            wanted: form.first_look(),
             form,
             me,
-            wanted: None,
             looks: Looks::default(),
             waits_for: None,
             text: Uuid::new_v4().into(),

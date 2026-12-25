@@ -56,6 +56,9 @@ impl App {
             self.forget_way_out();
             self.made = None;
         }
+        if let Some(effects) = self.on_story_mouse(event, now) {
+            return effects;
+        }
         if let Some(effects) = self.on_split_mouse(event, now) {
             return effects;
         }
@@ -78,7 +81,11 @@ impl App {
             self.last_click = None;
         }
         match event.kind {
-            MouseEventKind::Down(MouseButton::Left) => self.on_click(place, now),
+            MouseEventKind::Down(MouseButton::Left) => {
+                let effects = self.on_click(place, now);
+                self.take_story(place);
+                effects
+            }
             MouseEventKind::Down(MouseButton::Right) => self.on_right_click(place),
             MouseEventKind::ScrollDown => self.on_wheel(place, KeyCode::Down, now),
             MouseEventKind::ScrollUp => self.on_wheel(place, KeyCode::Up, now),
@@ -330,6 +337,7 @@ impl App {
             Target::Unsaved(id, step) => self.on_step(id, step),
             Target::Post(id) => self.open_unsent(id),
             Target::Sprint(step) => self.on_sprint_step(step),
+            Target::ToSprint(name, plan) => self.move_to_sprint(&name, &plan),
             Target::Item(item) => {
                 self.open_made(&item);
                 Vec::new()
@@ -401,7 +409,12 @@ impl App {
         }
     }
 
-    fn on_wheel(&mut self, place: Position, key: KeyCode, now: Timestamp) -> Vec<Effect> {
+    pub(super) fn on_wheel(
+        &mut self,
+        place: Position,
+        key: KeyCode,
+        now: Timestamp,
+    ) -> Vec<Effect> {
         let Some(pane) = self.hits.pane_at(place) else {
             return Vec::new();
         };

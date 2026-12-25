@@ -2,16 +2,22 @@
 
 use ratatui::text::Span;
 
-use crate::domain::{BoardKind, ItemRef, Readiness, Snapshot, Story, StoryKey, is_unstarted};
+use crate::domain::{
+    BoardKind, ItemRef, Readiness, Snapshot, Sprint, Story, StoryKey, is_unstarted,
+};
 use crate::ui::hits::Spot;
 use crate::ui::screens::list::Entry;
 use crate::ui::screens::table::Group;
 use crate::ui::screens::words::{count, marked_title, story_key};
-use crate::ui::text::clean;
+use crate::ui::text::{clean, fit};
 use crate::ui::theme::Theme;
 use crate::ui::unsaved::is_unsaved;
 
 const NO_BACKLOG: &str = "No stories in the backlog.";
+const BACKLOG: &str = "Backlog";
+/// Columns for a name in a list to choose from, so that what tells it apart from
+/// another one still fits behind it.
+const NAME: usize = 30;
 
 pub(super) struct Row<'a> {
     pub story: &'a Story,
@@ -44,14 +50,59 @@ impl Entry for Row<'_> {
     }
 }
 
+/// What the name of a group stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum List {
+    Sprint(u64),
+    Backlog,
+    Board,
+    /// The board has only one list.
+    All,
+    /// Sprints that Jira did not name.
+    Unknown,
+}
+
+pub(super) fn list_of(s: &Snapshot, story: &Story) -> List {
+    if !s.board.has_backlog() {
+        return List::All;
+    }
+    match story.sprint {
+        _ if s.is_in_backlog(story) => List::Backlog,
+        Some(id) if s.sprints.iter().any(|sprint| sprint.id == id) => List::Sprint(id),
+        _ if s.board.has_sprints() => List::Unknown,
+        _ => List::Board,
+    }
+}
+
+/// The lists in the order of [`groups`].
+pub(super) fn lists(s: &Snapshot) -> Vec<List> {
+    if s.board.has_sprints() {
+        let sprints = in_order(s).map(|sprint| List::Sprint(sprint.id));
+        return sprints.chain([List::Backlog, List::Unknown]).collect();
+    }
+    if s.board.has_backlog() {
+        return vec![List::Board, List::Backlog];
+    }
+    vec![List::All]
+}
+
+/// The active sprints come first.
+fn in_order(s: &Snapshot) -> impl Iterator<Item = &Sprint> {
+    let of = |active| s.sprints.iter().filter(move |x| x.active == active);
+    of(true).chain(of(false))
+}
+
+/// Whether one of the stories can be ranked before the other.
+pub(super) fn shares_list(s: &Snapshot, one: &Story, other: &Story) -> bool {
+    one.sprint == other.sprint && s.is_in_backlog(one) == s.is_in_backlog(other)
+}
+
 /// The rows of the sprint, board or backlog that the story is in, as far as Jira has
 /// them.
 pub(super) fn section_of<'a>(s: &'a Snapshot, key: &StoryKey) -> Option<Vec<Row<'a>>> {
     let story = s.stories.iter().find(|story| story.key == *key)?;
     Some(rows(s, |other| {
-        let is_beside =
-            other.sprint == story.sprint && s.is_in_backlog(other) == s.is_in_backlog(story);
-        is_beside && !is_unsaved(&other.key)
+        shares_list(s, story, other) && !is_unsaved(&other.key)
     }))
 }
 
@@ -62,24 +113,44 @@ pub(super) fn groups(s: &Snapshot) -> Vec<Group<Row<'_>>> {
     if !s.board.has_sprints() {
         return groups_without_sprints(s);
     }
-    let (active, future): (Vec<_>, Vec<_>) = s.sprints.iter().partition(|sprint| sprint.active);
-    let sprints = active.into_iter().chain(future);
-    let sprints = sprints.map(|sprint| {
+    let sprints = in_order(s).map(|sprint| {
         let rows = rows(s, |story| story.sprint == Some(sprint.id));
         let active = if sprint.active { "active, " } else { "" };
+        let id = id_if_needed(s, sprint);
         Group {
             name: clean(&sprint.name),
-            note: active.to_string() + &total(&rows),
+            note: format!("{id}{active}{}", total(&rows)),
             entries: rows,
             empty: "No stories in this sprint.",
         }
     });
     let rest = rows(s, |story| story.sprint.is_none());
-    let backlog = group("Backlog", rest, NO_BACKLOG);
+    let backlog = group(BACKLOG, rest, NO_BACKLOG);
     let is_known = |id| s.sprints.iter().any(|sprint| sprint.id == id);
     let others = rows(s, |story| story.sprint.is_some_and(|id| !is_known(id)));
     let others = (!others.is_empty()).then(|| group("Other sprints", others, ""));
     sprints.chain([backlog]).chain(others).collect()
+}
+
+/// The heading of a list for a line of a menu.
+pub(super) fn label(group: &Group<Row>) -> String {
+    format!("{}  {}", short(&group.name), group.note)
+}
+
+fn short(name: &str) -> String {
+    fit(clean(name).trim(), NAME)
+}
+
+/// The ID in Jira, if another list looks the same by its name. Sprints of two
+/// teams on one board often do, and they can agree in all numbers as well.
+fn id_if_needed(s: &Snapshot, sprint: &Sprint) -> String {
+    let name = short(&sprint.name);
+    let others = s.sprints.iter().filter(|other| other.id != sprint.id);
+    let mut names = others.map(|other| short(&other.name));
+    if name == BACKLOG || names.any(|other| other == name) {
+        return format!("ID {}, ", sprint.id);
+    }
+    String::new()
 }
 
 fn groups_without_sprints(s: &Snapshot) -> Vec<Group<Row<'_>>> {
@@ -88,7 +159,7 @@ fn groups_without_sprints(s: &Snapshot) -> Vec<Group<Row<'_>>> {
         let backlog = rows(s, |story| s.is_in_backlog(story));
         return vec![
             group("Board", on_board, "No stories on the board."),
-            group("Backlog", backlog, NO_BACKLOG),
+            group(BACKLOG, backlog, NO_BACKLOG),
         ];
     }
     let name = if s.board == BoardKind::Unclear {

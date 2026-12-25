@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use super::merge::conflict;
-use super::story::{Story, key_file};
+use super::story::{Story, agreed_to, has_marks, is_dropped, key_file};
 use super::world::has_sandbox;
 use crate::git::{AgentGit, Commit, Doubt, Doubtful, GitError, Refused};
 
@@ -50,7 +50,7 @@ async fn an_agent_can_solve_a_conflict() {
         return;
     }
     let agent = story.world.prepare(&story.folder).await;
-    story.write("total.rs", "both\n");
+    story.write("total.rs", "ours\ntheirs\n");
     story.world.agent_git(&agent, &["add", "--all"]);
     let commit = ["commit", "--quiet", "-m", "solved"];
     story.world.agent_git(&agent, &commit);
@@ -70,15 +70,14 @@ async fn markers_that_are_left_stop_the_merge() {
     let (story, ours, main) = in_conflict().await;
     for text in [
         story.read("total.rs").expect("text"),
-        format!("both\n>>>>>>> {main}\n"),
-        "both\n=======\n".to_string(),
+        format!("ours\ntheirs\n>>>>>>> {main}\n"),
+        "ours\ntheirs\n=======\n".to_string(),
     ] {
         story.write("total.rs", &text);
 
         let finished = story.finish(&ours, &main).await;
 
-        let files = vec!["total.rs".into()];
-        assert_eq!(finished, refused(Refused::Markers(files)), "{text}");
+        has_marks(finished, &["total.rs"]);
         assert_eq!(story.head(), ours);
         assert_eq!(story.read("total.rs"), Some(text));
     }
@@ -96,14 +95,9 @@ async fn what_main_changed_is_not_dropped_in_silence() {
 
     let finished = story.finish(&ours, &main).await;
 
-    let files = ALL_OF_MAIN.map(PathBuf::from).to_vec();
-    assert_eq!(finished, refused(Refused::Dropped(files.clone())));
+    is_dropped(finished, &ALL_OF_MAIN);
     assert_eq!(story.head(), ours);
-    let folders = &story.world.folders;
-    let agreed = folders
-        .finish_merge(&story.folder, &ours, &main, &files)
-        .await;
-    assert!(agreed.is_ok(), "{agreed:?}");
+    story.finish_anyway(&ours, &main).await;
 }
 
 /// There are no marks in such files, so nobody can see that nothing was decided.
@@ -118,11 +112,11 @@ async fn a_conflict_without_marks_has_to_be_decided() {
     assert_eq!(conflict(story.merge(&ours, &main).await), files);
 
     let undecided = story.finish(&ours, &main).await;
-    assert_eq!(undecided, refused(Refused::Dropped(files)));
+    is_dropped(undecided, &["gone.rs", "pic"]);
 
     fs::remove_file(story.path("gone.rs")).expect("delete");
     let one = story.finish(&ours, &main).await;
-    assert_eq!(one, refused(Refused::Dropped(vec!["pic".into()])));
+    is_dropped(one, &["pic"]);
     story.write("pic", "\0\u{3}");
     story.finish(&ours, &main).await.expect("finish");
 }
@@ -145,13 +139,10 @@ async fn a_merge_by_the_user_is_taken_as_it_is() {
     story.git(&["stash", "drop", "--quiet"]);
     let theirs = story.head();
 
-    let asks = story.finish(&ours, &main).await;
-    let files = vec!["total.rs".into()];
-    assert_eq!(asks, refused(Refused::Dropped(files.clone())));
-    let folders = &story.world.folders;
-    let committed = folders.finish_merge(&story.folder, &ours, &main, &files);
+    is_dropped(story.finish(&ours, &main).await, &["total.rs"]);
+    let committed = story.finish_anyway(&ours, &main).await;
 
-    assert_eq!(committed.await.expect("finish").commit, Some(theirs));
+    assert_eq!(committed.commit, Some(theirs));
     assert_eq!(
         story.world.folders.half_merge(&story.folder).await,
         Ok(None)
@@ -203,14 +194,13 @@ async fn marks_in_a_merge_by_the_agent_are_found() {
     assert_eq!(story.merge(&ours, &main).await, Err(busy));
     for _ in 0..2 {
         let finished = story.finish(&ours, &main).await;
-        let marks = Refused::Markers(vec!["total.rs".into()]);
-        assert_eq!(finished, refused(marks));
+        has_marks(finished, &["total.rs"]);
     }
 
-    story.write("total.rs", "both\n");
+    story.write("total.rs", "ours\ntheirs\n");
     let commit = story.finish(&ours, &main).await.expect("finish").commit;
     assert_eq!(story.parents(&commit.expect("a commit")), [theirs]);
-    assert_eq!(story.git(&["show", "HEAD:total.rs"]), "both");
+    assert_eq!(story.git(&["show", "HEAD:total.rs"]), "ours\ntheirs");
     assert_eq!(folders.half_merge(&story.folder).await, Ok(None));
 }
 
@@ -231,11 +221,9 @@ async fn a_merge_by_the_agent_does_not_drop_what_main_changed() {
 
     let finished = story.finish(&ours, &main).await;
 
-    let files = ALL_OF_MAIN.map(PathBuf::from).to_vec();
-    assert_eq!(finished, refused(Refused::Dropped(files.clone())));
-    let folders = &story.world.folders;
-    let agreed = folders.finish_merge(&story.folder, &ours, &main, &files);
-    assert_eq!(agreed.await.expect("finish").commit, Some(theirs));
+    is_dropped(finished, &ALL_OF_MAIN);
+    let agreed = story.finish_anyway(&ours, &main).await;
+    assert_eq!(agreed.commit, Some(theirs));
 }
 
 /// If nobody can agree to it, there has to be a way back.
@@ -276,13 +264,13 @@ async fn one_mark_in_a_renamed_file_is_found() {
         format!("<<<<<<< {ours}:s.rs"),
     ] {
         assert!(story.read("s.rs").expect("text").contains(&mark), "{mark}");
-        let text = lines("both") + &mark + "\n";
+        let text = lines("ours\nmain") + &mark + "\n";
         let whole = story.read("s.rs").expect("text");
         story.write("s.rs", text);
 
         let finished = story.finish(&ours, &main).await;
 
-        assert_eq!(finished, refused(Refused::Markers(vec!["s.rs".into()])));
+        has_marks(finished, &["s.rs"]);
         story.write("s.rs", whole);
     }
 }
@@ -290,7 +278,7 @@ async fn one_mark_in_a_renamed_file_is_found() {
 #[tokio::test]
 async fn doubtful_files_ask_before_a_merge_ends() {
     let (story, ours, main) = in_conflict().await;
-    story.write("total.rs", "both\n");
+    story.write("total.rs", "ours\ntheirs\n");
     let size = 5 * 1024 * 1024 + 1;
     story.write("film.bin", vec![1; size]);
     // Main has changed this one too, but not to a key.
@@ -308,16 +296,19 @@ async fn doubtful_files_ask_before_a_merge_ends() {
     ];
     assert_eq!(asks, refused(Refused::Doubts(doubts)));
     assert_eq!(story.head(), ours);
-    let files = ["film.bin", "src/tax.rs"].map(PathBuf::from);
-    let folders = &story.world.folders;
-    let agreed = folders.finish_merge(&story.folder, &ours, &main, &files);
-    agreed.await.expect("finish");
+    let mut agreed = agreed_to(&["film.bin", "src/tax.rs"]);
+    // The key was put in the place of what main has changed, which is told only
+    // after the user has seen the key.
+    let finished = story.finish_with(&ours, &main, &agreed).await;
+    agreed.missing = is_dropped(finished, &["src/tax.rs"]);
+    let finished = story.finish_with(&ours, &main, &agreed).await;
+    finished.expect("finish");
 }
 
 #[tokio::test]
 async fn a_file_of_a_filter_stops_the_end_of_a_merge() {
     let (story, ours, main) = in_conflict().await;
-    story.write("total.rs", "both\n");
+    story.write("total.rs", "ours\ntheirs\n");
     story.write(".gitattributes", "*.psd filter=lfs\n");
     story.write("a.psd", "a whole picture\n");
 
@@ -349,7 +340,7 @@ async fn a_merge_that_waited_for_long_can_still_be_ended() {
     assert_eq!(story.git(&["for-each-ref", "refs/agent/merge"]), "");
     conflict(story.merge(&ours, &main).await);
     tidy();
-    story.write("total.rs", "both\n");
+    story.write("total.rs", "ours\ntheirs\n");
     story.finish(&ours, &main).await.expect("finish");
     assert_eq!(story.git(&["for-each-ref", "refs/agent"]), "");
 }
@@ -358,14 +349,16 @@ async fn a_merge_that_waited_for_long_can_still_be_ended() {
 #[tokio::test]
 async fn a_rescued_file_asks_before_a_merge_ends() {
     let (story, ours, main) = in_conflict().await;
-    story.write("total.rs", "both\n");
+    story.write("total.rs", "ours\ntheirs\n");
     story.write("total.rs.cruisectl-1", "late\n");
 
     let asks = story.finish(&ours, &main).await;
 
     let doubt = Doubt {
         path: "total.rs.cruisectl-1".into(),
-        why: Doubtful::Rescued,
+        why: Doubtful::Rescued {
+            loses_filter: false,
+        },
     };
     assert_eq!(asks, refused(Refused::Doubts(vec![doubt])));
 }

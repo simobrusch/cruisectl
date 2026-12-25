@@ -1,19 +1,12 @@
 //! No commit with marks of a conflict is pushed, whatever else is known.
 
-use std::path::PathBuf;
-
 use super::finish::in_conflict;
 use super::merge::conflict;
-use super::story::Story;
+use super::story::{Story, has_marks};
 use super::unchecked::throw_away;
 use crate::git::{Commit, GitError, Refused};
 
 const HALF: &str = "a\n<<<<<<< one\nb\n=======\nc\n>>>>>>> two\n";
-
-fn marks<T>(files: &[&str]) -> Result<T, GitError> {
-    let files = files.iter().map(PathBuf::from).collect();
-    Err(GitError::Refused(Refused::Markers(files)))
-}
 
 fn commit(story: &Story, message: &str) {
     story.git(&["add", "--all"]);
@@ -70,7 +63,7 @@ async fn marks_that_were_committed_while_a_merge_waits_are_not_pushed() {
 #[tokio::test]
 async fn a_solution_without_an_ignored_file_of_main_can_be_finished() {
     let (story, ours, main) = with_an_ignored_file().await;
-    story.write("total.rs", "both\n");
+    story.write("total.rs", "ours\ntheirs\n");
     story.git(&["commit", "--quiet", "--all", "-m", "solved"]);
 
     let finished = story.finish(&ours, &main).await.expect("finish");
@@ -93,7 +86,7 @@ async fn marks_in_a_commit_are_not_pushed() {
 
     let pushed = story.world.push(&story.folder).await;
 
-    assert_eq!(pushed, marks(&["other.rs", "rest.rs", "total.rs"]));
+    has_marks(pushed, &["other.rs", "rest.rs", "total.rs"]);
     for file in ["total.rs", "other.rs", "rest.rs"] {
         story.write(file, "solved\n");
     }
@@ -123,7 +116,7 @@ async fn more_marks_than_main_has_are_not_pushed() {
     story.write("docs.md", format!("{HALF}{HALF}"));
     commit(&story, "more");
 
-    assert_eq!(story.world.push(&story.folder).await, marks(&["docs.md"]));
+    has_marks(story.world.push(&story.folder).await, &["docs.md"]);
 }
 
 /// Nobody can compare with it then, so every mark counts.
@@ -135,5 +128,5 @@ async fn marks_are_found_without_the_main_branch_that_we_know() {
     let rename = ["branch", "--move", "main", "trunk"];
     story.world.git_in("remote", &rename);
 
-    assert_eq!(story.world.push(&story.folder).await, marks(&["total.rs"]));
+    has_marks(story.world.push(&story.folder).await, &["total.rs"]);
 }

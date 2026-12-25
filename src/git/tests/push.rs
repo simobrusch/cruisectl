@@ -128,7 +128,7 @@ async fn only_the_commit_that_was_shown_is_pushed() {
     let git = |words: &[&str]| world.git_in(folder.path(), words);
 
     world.work(&folder, "secret.rs");
-    let pushed = world.folders.push(&folder, &shown, &[]).await;
+    let pushed = world.folders.push(&folder, &shown, &[], &[]).await;
     assert_eq!(pushed, Err(GitError::BranchMoved));
 
     // What is checked out is not the branch of the story.
@@ -147,7 +147,7 @@ async fn only_the_commit_that_was_shown_is_pushed() {
     assert!(!world.has_branch("remote", BRANCH));
     let path = folder.path().to_path_buf();
     fs::remove_dir_all(&path).expect("delete");
-    let gone = world.folders.push(&folder, &shown, &[]).await;
+    let gone = world.folders.push(&folder, &shown, &[], &[]).await;
     assert_eq!(gone, Err(GitError::Missing(path)));
 }
 

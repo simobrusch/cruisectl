@@ -270,7 +270,7 @@ fn of_run(deed: &Deed) -> (String, String, String) {
         } => (
             if *force { "force to cancel" } else { "cancel" }.into(),
             run_at(repo, *run, *attempt),
-            "Cancelled".into(),
+            "Asked GitHub to end".into(),
         ),
         Deed::Start {
             repo,
@@ -345,6 +345,24 @@ mod tests {
         let result = result(&End::Not(why), &label(&deeds()[3]));
 
         assert_eq!(result, format!("Nothing was changed. {SSO}"));
+    }
+
+    /// Its jobs can go on for minutes, and some never listen.
+    #[test]
+    fn a_cancel_never_reads_as_if_the_run_was_over() {
+        for force in [false, true] {
+            let cancel = Deed::Cancel {
+                repo: "shop/pay".into(),
+                run: 7,
+                attempt: 1,
+                force,
+            };
+            let label = label(&cancel);
+            assert_eq!(
+                message(&Made::Done, &label),
+                "Asked GitHub to end run 7 of shop/pay, attempt 1."
+            );
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use super::*;
 use crate::domain::fixtures::{at, pr_id};
-use crate::domain::{Finding, Log, Source};
+use crate::domain::{Finding, Source};
 
 fn talk(number: u32) -> Subject {
     Subject::Talk(pr_id(number))
@@ -61,11 +61,14 @@ fn without_log(missing: NoLog) -> Failure {
         name: "unit tests".into(),
         step: None,
         finding: None,
+        lacks_notes: false,
         log,
     };
     Failure {
         jobs: vec![job],
         is_workflow_broken: false,
+        is_running: false,
+        missing: None,
     }
 }
 
@@ -76,6 +79,8 @@ fn a_log_that_may_still_come_is_read_again() {
         (NoLog::StillRunning, true),
         (NoLog::Gone, false),
         (NoLog::TooLarge, false),
+        // Somebody can give the right to it.
+        (NoLog::Refused("No right.".into()), true),
     ] {
         let at_run = Subject::Failure {
             repo: "shop/pay".into(),
@@ -84,7 +89,10 @@ fn a_log_that_may_still_come_is_read_again() {
         };
         let mut looks = Looks::default();
         looks.ask(1, at_run.clone(), at(100));
-        looks.answer(1, Ok(Box::new(Content::Failure(without_log(missing)))));
+        looks.answer(
+            1,
+            Ok(Box::new(Content::Failure(without_log(missing.clone())))),
+        );
 
         let due = looks.due(vec![at_run], at(120));
 
@@ -93,9 +101,9 @@ fn a_log_that_may_still_come_is_read_again() {
 }
 
 #[test]
-fn every_missing_log_and_every_guess_is_told() {
+fn every_missing_log_is_told() {
     for (missing, text) in [
-        (NoLog::Gone, "GitHub has deleted the log of unit tests."),
+        (NoLog::Gone, "The log of unit tests is no longer available."),
         (
             NoLog::StillRunning,
             "unit tests still runs, so its log is not complete yet.",
@@ -108,37 +116,119 @@ fn every_missing_log_and_every_guess_is_told() {
             NoLog::Failed,
             "The log of unit tests could not be read. cruisectl tries it again.",
         ),
+        (
+            NoLog::Refused("GitHub doesn't let your login do this: x".into()),
+            "The log of unit tests can't be read. GitHub doesn't let your login do this: x",
+        ),
     ] {
-        assert_eq!(notes_of(&without_log(missing)), [text]);
+        let reasons = reasons(&without_log(missing));
+        assert_eq!(reasons.len(), 1);
+        assert_eq!(reasons[0].notes, [text]);
     }
+}
 
-    let guess = |is_sure| {
+#[test]
+fn a_guess_says_that_it_is_one() {
+    for (is_sure, title) in [
+        (true, "Why unit tests failed"),
+        (false, "Probably why unit tests failed"),
+    ] {
         let mut failure = without_log(NoLog::Gone);
         failure.jobs[0].log.missing = None;
         failure.jobs[0].finding = Some(Finding {
             text: vec!["expected 3".into()],
-            place: None,
+            place: Some(FilePlace {
+                path: "src/pay.rs".into(),
+                line: Some(7),
+            }),
             from: Source::Annotation,
             is_sure,
         });
-        failure
-    };
-    let text = "This may not be why unit tests failed.";
-    assert_eq!(notes_of(&guess(false)), [text]);
-    assert_eq!(notes_of(&guess(true)), [""; 0]);
-    assert_eq!(lines_of(&guess(false)), ["expected 3"]);
+
+        let expected = Reason {
+            title: title.into(),
+            place: Some("src/pay.rs:7".into()),
+            lines: vec!["expected 3".into()],
+            before: None,
+            notes: Vec::new(),
+        };
+        assert_eq!(reasons(&failure), [expected]);
+    }
+}
+
+/// Nobody read more than the first few.
+#[test]
+fn a_job_that_nobody_looked_at_has_no_reason() {
+    let mut failure = without_log(NoLog::Gone);
+    failure.jobs[0].log.missing = None;
+
+    assert_eq!(reasons(&failure), []);
 }
 
 #[test]
 fn a_broken_workflow_file_is_named_as_the_reason() {
-    let broken = Failure {
+    let without_jobs = |is_workflow_broken| Failure {
         jobs: Vec::new(),
-        is_workflow_broken: true,
+        is_workflow_broken,
+        is_running: false,
+        missing: None,
     };
 
-    let text = "The workflow file is broken, so no job could start.";
-    assert_eq!(lines_of(&broken), [text]);
-    assert_eq!(notes_of(&broken), [""; 0]);
+    for (is_broken, text) in [
+        (true, "The workflow file is broken, so no job could start."),
+        (false, "GitHub names no job that failed."),
+    ] {
+        assert_eq!(reasons(&without_jobs(is_broken))[0].lines, [text]);
+    }
+}
+
+#[test]
+fn a_log_is_read_again_only_if_it_grows() {
+    for (missing, is_due) in [
+        (None, false),
+        (Some(NoLog::Gone), false),
+        (Some(NoLog::TooLarge), false),
+        (Some(NoLog::StillRunning), true),
+        (Some(NoLog::Failed), true),
+    ] {
+        let mut looks = Looks::default();
+        looks.ask(1, log(9), at(100));
+        let content = Log {
+            missing: missing.clone(),
+            ..Log::default()
+        };
+        looks.answer(1, Ok(Box::new(Content::Log(content))));
+
+        let due = looks.due(vec![log(9)], at(120));
+
+        assert_eq!(due.is_some(), is_due, "{missing:?}");
+    }
+}
+
+/// Each of them can take megabytes.
+#[test]
+fn only_the_newest_logs_are_kept() {
+    let mut looks = Looks::default();
+    looks.ask(1, talk(1), at(100));
+    looks.answer(1, Ok(content(false)));
+    for job in 1..=4 {
+        looks.ask(1 + job, log(job), at(100));
+        looks.answer(1 + job, Ok(Box::new(Content::Log(Log::default()))));
+    }
+
+    let kept: Vec<_> = (1..=4).map(|job| looks.log(&log(job)).is_some()).collect();
+
+    assert_eq!(kept, [false, true, true, true]);
+    assert!(looks.read_at(&talk(1)).is_some());
+}
+
+fn log(job: u64) -> Subject {
+    Subject::Log {
+        repo: "shop/pay".into(),
+        run: 1,
+        job,
+        step: None,
+    }
 }
 
 #[test]

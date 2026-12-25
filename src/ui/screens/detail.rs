@@ -20,7 +20,7 @@ mod prepared;
 mod reading;
 mod review;
 mod rich;
-mod search;
+pub(super) mod search;
 pub(super) mod shorten;
 mod story;
 mod subject;
@@ -372,6 +372,7 @@ impl Detail {
         [
             (Cmd::Back, true),
             (Cmd::Open, self.has_link(&subject)),
+            (Cmd::Open, self.name_of_logs(s).is_some()),
             (Cmd::Reload, self.reading().is_some_and(Reading::lacks_text)),
             (Cmd::Edit, subject.story.is_some()),
             (Cmd::Comment, may(|closed| &closed.comments)),

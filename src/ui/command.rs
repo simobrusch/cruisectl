@@ -78,6 +78,8 @@ pub enum Cmd {
     PreviousChange,
     Help,
     ToggleSprint,
+    /// Lists the sprints and the backlog to move the story to one of them.
+    ToSprint,
     StartAgent,
     Approve,
     Stop,
@@ -131,17 +133,11 @@ pub enum Cmd {
 }
 
 impl Cmd {
-    /// Whether its key does nothing yet on any screen. `Rerun` is one of these,
-    /// but it already restarts a stopped engine.
+    /// Whether its key does nothing yet on any screen.
     pub fn is_later(self) -> bool {
         matches!(
             self,
-            Cmd::StartAgent
-                | Cmd::Approve
-                | Cmd::Status
-                | Cmd::Rerun
-                | Cmd::TakeOver
-                | Cmd::SendToTeam
+            Cmd::StartAgent | Cmd::Approve | Cmd::Status | Cmd::TakeOver | Cmd::SendToTeam
         )
     }
 
@@ -204,7 +200,6 @@ impl Cmd {
             Cmd::NotReady(name) => Some(not_yet(name)),
             Cmd::Merge => Some(not_yet("merge")),
             Cmd::OpenPr => Some(not_yet("pr")),
-            Cmd::StartRun => Some(not_yet("run")),
             _ => None,
         }
     }
@@ -321,6 +316,7 @@ mod tests {
             (":agents", Cmd::Show(ScreenId::Agents)),
             (":log", Cmd::Show(ScreenId::Log)),
             (":link", Cmd::Link),
+            (":run", Cmd::StartRun),
             (":help", Cmd::Help),
             (":sync", Cmd::Sync),
             (":new", Cmd::NewStory),
@@ -387,7 +383,6 @@ mod tests {
             ("demo", Cmd::NotReady("demo")),
             ("merge", Cmd::Merge),
             ("pr", Cmd::OpenPr),
-            ("run", Cmd::StartRun),
         ] {
             assert_eq!(parse(&format!(":{name}")), Ok(cmd));
             let notice = format!("\":{name}\" isn't available yet.");
@@ -427,6 +422,7 @@ mod tests {
                 "pipelines",
                 "q",
                 "quit",
+                "run",
                 "shell",
                 "shutdown",
                 "sprint",

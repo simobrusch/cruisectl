@@ -135,16 +135,25 @@ async fn the_demo_answers_every_question() {
         look(&ports, &at).await;
     }
 
-    let Content::Workflows(known) = look(&ports, &Subject::Workflows { repo: repo() }).await else {
-        panic!("other content");
-    };
-    for workflow in known.workflows {
-        let at = Subject::Inputs {
-            repo: repo(),
-            workflow: workflow.id,
-            branch: "main".into(),
+    for repo in data.repos {
+        let at = Subject::Workflows {
+            repo: repo.id.clone(),
         };
-        look(&ports, &at).await;
+        let Content::Workflows(known) = look(&ports, &at).await else {
+            panic!("other content");
+        };
+        assert!(!known.workflows.is_empty(), "{}", repo.id);
+        for workflow in known.workflows {
+            let at = Subject::Inputs {
+                repo: repo.id.clone(),
+                workflow: workflow.id,
+                branch: "main".into(),
+            };
+            let Content::Inputs(inputs) = look(&ports, &at).await else {
+                panic!("other content");
+            };
+            assert!(inputs.inputs.is_some(), "{}", workflow.name);
+        }
     }
 }
 

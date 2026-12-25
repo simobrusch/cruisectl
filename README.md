@@ -7,7 +7,7 @@
 
 A terminal UI for Jira stories, GitHub pull requests, pipelines and coding agents in one place. You set the direction, the agents do the work.
 
-> **Early development.** The demo works, with a made-up sprint. With your own Jira you can look at your board and backlog, move, rank and plan stories, and start and complete sprints. You can also open shells that keep running in the background. From GitHub, you see the open pull requests of your repos and what they change, and their pipeline runs, but no comments yet, and cruisectl can't change anything there yet. Coding agents cannot be started yet either. Linux only.
+> **Early development.** The demo works, with a made-up sprint. With your own Jira you can look at your board and backlog, move, rank and plan stories, and start and complete sprints. You can also open shells that keep running in the background. From GitHub, you see the open pull requests of your repos and what they change, and their pipeline runs, but no comments yet. There, cruisectl can so far only start, rerun and cancel workflows. Coding agents cannot be started yet either. Linux only.
 
 ## Try it
 
@@ -88,7 +88,7 @@ github = "shop/pay" # if the remote of the folder is another repo
 
 Without `login`, the login of gh comes first, and your token counts only if gh isn't installed or nobody is logged in there. For GitHub Enterprise Cloud with an address of its own, add `host = "example.ghe.com"`. A saved token belongs to the host it was saved for, and cruisectl sends it only to the API of that host.
 
-Without `read:org`, cruisectl can't name a team that has to review. If you add a scope to a token later, type `:sync` once. A fine-grained token works too, but GitHub doesn't let it read checks, so cruisectl can't tell whether a pull request is clean. For the pipeline runs it needs the permission to read Actions.
+Without `read:org`, cruisectl can't name a team that has to review. If you add a scope to a token later, type `:sync` once. A fine-grained token works too, but GitHub doesn't let it read checks, so cruisectl can't tell whether a pull request is clean. For the pipeline runs it needs the permission "Actions: read", and to start, rerun or cancel them "Actions: write".
 
 `cruisectl logout github` removes the token, and the saved pull requests with it. A login of gh ends only with `gh auth logout`.
 
@@ -117,6 +117,7 @@ The most important ones. Press `?` in cruisectl for all of them.
 | `L` | Card right |
 | `J` | Rank down |
 | `K` | Rank up |
+| `M` | Move to a sprint |
 | `o` | Open in the browser |
 | `R` | Read the story again |
 | `w` | New story |
@@ -128,6 +129,7 @@ The most important ones. Press `?` in cruisectl for all of them.
 | `B` | Start or end a sprint |
 | `S` | Open a shell |
 | `x` | Stop or reject |
+| `r` | Run again |
 | `u` | Undo |
 | `:` | Type a command |
 | `?` | All keys |
@@ -138,7 +140,11 @@ On the board, `/@lena` shows the cards of one person and `/@me` your own. More w
 
 In `:pipelines`, the same shows the runs of their pull requests. Words can name the repo, the workflow and the branch, such as `/api deploy main`.
 
+On a run, `r` runs the failed jobs, all of them or a single one again, on the same commit as before, and `x` cancels it. `:run` starts a workflow and asks for what it needs.
+
 In a story, `Enter` also opens the link in the selected row, and `Esc` then goes back to the story before.
+
+On a failed run in the Checks tab, `Enter` shows why it failed, with the lines of the log around the message. `Enter` again shows the whole log of the step, where `/` searches. Of a run that isn't over yet, you see the steps that are done.
 
 | Command | What it does |
 |---|---|
@@ -148,6 +154,7 @@ In a story, `Enter` also opens the link in the selected row, and `Esc` then goes
 | `:pipelines` | Runs of GitHub Actions |
 | `:agents` | Coding agents and shells |
 | `:shell` | Open a shell |
+| `:run` | Start a workflow of GitHub Actions |
 | `:new` | Write a new story |
 | `:log-time` | Log time on the story |
 | `:unsent` | Comments and time that Jira doesn't have yet, and comments to check |
@@ -192,6 +199,8 @@ If other people can see your comment than the form said, or cruisectl can't find
 ### Sprints
 
 `B` or `:sprint` lists what you can do with the sprints of your board. `:sprint create`, `:sprint start` and `:sprint close` go there directly. Before a sprint ends, cruisectl shows what is still open in it, also stories that your board hides, and asks where those of your board go. Stories of other boards go to their own backlogs. It ends the sprint only after everything open has left it, and only after you typed its name, because Jira can't take that back. If anything goes wrong on the way, the sprint stays open, and cruisectl names the stories that have already left it.
+
+In the backlog, `M` lists the sprints and the backlog, to move the story or all selected ones there. If two sprints have the same name, their IDs in Jira stand beside them.
 
 ### Terminals
 
@@ -295,7 +304,7 @@ If a repo names `agents`, no other program gets its stories. Without `agents`, o
 
 ### The mouse
 
-Everything on the screen can be clicked, and nothing needs a mouse. A click selects and a double click opens. A right click lists what you can do with a story, or with all selected ones, and the wheel scrolls what is under the pointer. To select text, hold `Shift`; in some terminals it is another key. To turn the mouse off, put this at the top of your settings file:
+Everything on the screen can be clicked, and nothing needs a mouse. A click selects and a double click opens. A right click lists what you can do with a story, or with all selected ones, and the wheel scrolls what is under the pointer. Drag a card to another column, or a story of the backlog to another place or onto the name of a sprint; `Esc` cancels. To select text, hold `Shift`; in some terminals it is another key. To turn the mouse off, put this at the top of your settings file:
 
 ```
 mouse = false

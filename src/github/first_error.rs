@@ -72,6 +72,19 @@ pub fn first_error(notes: &[Annotation], log: Option<&[LogLine]>) -> Option<Find
     from_step.or_else(|| Some(notes::outside(&notes, log)?.finding(false)))
 }
 
+/// The same for the end of a log. The rest may say something else, so this is always
+/// a guess. An annotation whose line isn't there is the best one if it is older than
+/// the others.
+pub fn guess_from_end(notes: &[Annotation], log: &[LogLine]) -> Option<Finding> {
+    let useful = notes::useful(notes);
+    let earlier = notes::before(&useful, log).map(|note| note.finding(false));
+    let guess = |finding| Finding {
+        is_sure: false,
+        ..finding
+    };
+    earlier.or_else(|| first_error(notes, Some(log)).map(guess))
+}
+
 fn from_step(notes: &[Note], log: &[LogLine], failed: &Failed) -> Option<Finding> {
     let step = &failed.step;
     let standing = notes::standing(notes, log, step);
