@@ -117,6 +117,11 @@ fn gaps() -> Vec<Gap> {
         Gap::CheckUnclear(build()),
         Gap::ApprovalPending(build()),
         Gap::FixUnconfirmed(RemarkId("IC_1".into())),
+        Gap::AiReviewUnclear {
+            who: "copilot".into(),
+            says: "I was unable to review this pull request.".into(),
+        },
+        Gap::AiReviewOutdated("copilot".into()),
         Gap::RightUnknown,
         Gap::QueueUnknown,
         Gap::MergeStateUnclear,

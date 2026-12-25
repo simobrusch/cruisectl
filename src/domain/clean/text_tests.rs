@@ -86,6 +86,20 @@ fn later_gaps_with_texts() -> Vec<(Gap, NextStep, &'static str)> {
             "It's unknown whether the branch has the fix for a comment of an AI. Look at the fix.",
         ),
         (
+            AiReviewUnclear {
+                who: x(),
+                says: "I couldn't\nreview this.".into(),
+            },
+            AskPerson,
+            "Nothing proves that \"x\" has really reviewed this. \
+             It says: \"I couldn't review this.\". Ask for a new review.",
+        ),
+        (
+            AiReviewOutdated(x()),
+            AskPerson,
+            "The review by \"x\" is about an older commit. Ask for a new one.",
+        ),
+        (
             RightUnknown,
             AskPerson,
             "It's unknown whether you may merge here. Look at the pull request on GitHub.",

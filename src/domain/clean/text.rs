@@ -100,6 +100,16 @@ impl fmt::Display for Gap {
                  Look at the fix."
                     .into()
             }
+            Self::AiReviewUnclear { who, says } => format!(
+                "Nothing proves that {} has really reviewed this. It says: {}. \
+                 Ask for a new review.",
+                quoted(who),
+                quoted(says)
+            ),
+            Self::AiReviewOutdated(who) => format!(
+                "The review by {} is about an older commit. Ask for a new one.",
+                quoted(who)
+            ),
             Self::RightUnknown => {
                 "It's unknown whether you may merge here. Look at the pull request on GitHub."
                     .into()

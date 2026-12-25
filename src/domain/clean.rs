@@ -142,6 +142,13 @@ pub enum Gap {
     ApprovalPending(String),
     /// An AI remark with a fix that may not be in the branch.
     FixUnconfirmed(RemarkId),
+    /// A review of an AI that nothing proves to be a real one, and its first line.
+    AiReviewUnclear {
+        who: String,
+        says: String,
+    },
+    /// Whose newest review is about an older commit.
+    AiReviewOutdated(String),
     /// Whether the user may merge.
     RightUnknown,
     /// Whether there is a merge queue, and whether this is in it.
@@ -329,6 +336,8 @@ impl Gap {
             | Self::CheckUnclear(_)
             | Self::ApprovalPending(_)
             | Self::FixUnconfirmed(_)
+            | Self::AiReviewUnclear { .. }
+            | Self::AiReviewOutdated(_)
             | Self::RightUnknown
             | Self::MaybeReplaced(_)
             | Self::RequiredAppUnknown(_)

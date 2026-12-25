@@ -1,5 +1,5 @@
 {
-  "protocol": 21,
+  "protocol": 22,
   "to_engine": [
     [
       {
@@ -2363,6 +2363,15 @@
                   {
                     "FixUnconfirmed": "IC_1"
                   },
+                  {
+                    "AiReviewUnclear": {
+                      "says": "I was unable to review this pull request.",
+                      "who": "copilot"
+                    }
+                  },
+                  {
+                    "AiReviewOutdated": "copilot"
+                  },
                   "RightUnknown",
                   "QueueUnknown",
                   "MergeStateUnclear",
@@ -2456,6 +2465,15 @@
                   },
                   {
                     "FixUnconfirmed": "IC_1"
+                  },
+                  {
+                    "AiReviewUnclear": {
+                      "says": "I was unable to review this pull request.",
+                      "who": "copilot"
+                    }
+                  },
+                  {
+                    "AiReviewOutdated": "copilot"
                   },
                   "RightUnknown",
                   "QueueUnknown",
@@ -3473,6 +3491,15 @@
                   {
                     "FixUnconfirmed": "IC_1"
                   },
+                  {
+                    "AiReviewUnclear": {
+                      "says": "I was unable to review this pull request.",
+                      "who": "copilot"
+                    }
+                  },
+                  {
+                    "AiReviewOutdated": "copilot"
+                  },
                   "RightUnknown",
                   "QueueUnknown",
                   "MergeStateUnclear",
@@ -3566,6 +3593,15 @@
                   },
                   {
                     "FixUnconfirmed": "IC_1"
+                  },
+                  {
+                    "AiReviewUnclear": {
+                      "says": "I was unable to review this pull request.",
+                      "who": "copilot"
+                    }
+                  },
+                  {
+                    "AiReviewOutdated": "copilot"
                   },
                   "RightUnknown",
                   "QueueUnknown",
@@ -3870,6 +3906,15 @@
                   {
                     "FixUnconfirmed": "IC_1"
                   },
+                  {
+                    "AiReviewUnclear": {
+                      "says": "I was unable to review this pull request.",
+                      "who": "copilot"
+                    }
+                  },
+                  {
+                    "AiReviewOutdated": "copilot"
+                  },
                   "RightUnknown",
                   "QueueUnknown",
                   "MergeStateUnclear",
@@ -3963,6 +4008,15 @@
                   },
                   {
                     "FixUnconfirmed": "IC_1"
+                  },
+                  {
+                    "AiReviewUnclear": {
+                      "says": "I was unable to review this pull request.",
+                      "who": "copilot"
+                    }
+                  },
+                  {
+                    "AiReviewOutdated": "copilot"
                   },
                   "RightUnknown",
                   "QueueUnknown",
