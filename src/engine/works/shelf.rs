@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::drive::Mail;
 use super::outside::{Outside, Settings};
-use crate::domain::work::{LoopRules, WorkId, WorkPlace};
+use crate::domain::work::{LoopRules, Work, WorkId, WorkPlace};
 use crate::store::SavedWork;
 
 /// So many works may look up at once what became of their steps after a start.
@@ -175,9 +175,7 @@ impl Hub {
     pub fn owner(&self, place: &WorkPlace) -> Option<WorkPlace> {
         let shelf = lock(&self.shelf);
         let works = shelf.entries.iter().map(|entry| &entry.state.saved.work);
-        let places = works
-            .filter(|work| !work.phase.is_over())
-            .map(|work| work.place());
+        let places = works.filter(|work| !work.phase.is_over()).map(Work::place);
         let mut others = places.filter(|other| other.id != place.id);
         others.find(|other| Branch::of(other) == Branch::of(place))
     }

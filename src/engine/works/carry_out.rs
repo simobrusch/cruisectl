@@ -43,7 +43,7 @@ impl From<Result<Yield, Failure>> for Ending {
 
 /// The reason can have words of Git, GitHub or a repo in it, and the user sees it.
 fn failed(Failure { why, again }: Failure) -> StepEnd {
-    let why = clean(&why).into();
+    let why = clean(&why);
     StepEnd::Failed { why, again }
 }
 

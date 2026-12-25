@@ -601,8 +601,9 @@ fn a_full_disk_saves_neither_the_work_nor_its_step() {
             if error.sqlite_error_code() == Some(ErrorCode::DiskFull)),
         "{error}"
     );
-    assert_eq!(store.works().expect("load").items, [saved.clone()]);
-    assert_eq!(store.work_steps(saved.work.id).expect("load").items, []);
+    let id = saved.work.id;
+    assert_eq!(store.works().expect("load").items, [saved]);
+    assert_eq!(store.work_steps(id).expect("load").items, []);
 }
 
 #[test]

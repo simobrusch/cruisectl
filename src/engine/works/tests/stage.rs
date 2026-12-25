@@ -19,9 +19,10 @@ impl Fused {
     fn has_space(&self) -> Result<(), StoreError> {
         let full = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL);
         let full = rusqlite::Error::SqliteFailure(full, None);
-        match self.is_full.load(Ordering::Relaxed) {
-            true => Err(full.into()),
-            false => Ok(()),
+        if self.is_full.load(Ordering::Relaxed) {
+            Err(full.into())
+        } else {
+            Ok(())
         }
     }
 }

@@ -394,9 +394,10 @@ async fn end_of(running: &mut Option<Running>) -> Outcome {
 
 async fn look(hub: Arc<Hub>, saved: SavedWork, record: StepRecord, is_restart: bool) -> Outcome {
     // After a start, not all of them at once.
-    let _turn = match is_restart {
-        true => hub.looks.acquire().await.ok(),
-        false => None,
+    let _turn = if is_restart {
+        hub.looks.acquire().await.ok()
+    } else {
+        None
     };
     let found = look_up(&hub, &saved, &record).await;
     let step = record.id;

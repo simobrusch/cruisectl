@@ -39,6 +39,10 @@ pub struct FakePr {
 }
 
 /// What goes wrong, or is there from the beginning.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each one is a fact of its own"
+)]
 #[derive(Clone, Debug, Default)]
 pub struct Plan {
     /// The first files that are pushed have a failed check.
@@ -59,6 +63,10 @@ pub struct Plan {
     pub is_loud: bool,
     /// The agent changes nothing and is stopped by the limit of its provider.
     pub has_usage_limit: bool,
+    /// GitHub doesn't answer, and surely gets nothing.
+    pub is_offline: bool,
+    /// Copilot reviews by itself what is opened.
+    pub has_review_rule: bool,
     /// Our own code panics before a commit.
     pub has_mistake: bool,
 }

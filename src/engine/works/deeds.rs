@@ -104,3 +104,143 @@ pub(super) fn result_of(step: Step, repo: &str, made: Made) -> Option<Yield> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::domain::fixtures::{at, key, pr_id};
+    use crate::domain::work::{Before, WorkId};
+    use crate::domain::{Effort, PartHash, PrId, RerunWhat, Sha};
+    use crate::ports::LoginProblem;
+
+    const REPO: &str = "shop/pay";
+
+    fn record(step: Step) -> StepRecord {
+        StepRecord {
+            id: Uuid::nil(),
+            step,
+            attempt: 1,
+            before: Before {
+                head: Some(Sha("c1".into())),
+                ..Before::default()
+            },
+            began: at(1),
+            is_left: false,
+            is_stopped: false,
+            is_counted: false,
+            is_gone: false,
+        }
+    }
+
+    /// Whether another try may help, or `None` if only a look can tell.
+    fn fails(error: PortError) -> Option<bool> {
+        match made(&record(Step::Describe), REPO, Err(error)) {
+            Answered::Failed(failure) => Some(failure.again),
+            Answered::Unclear => None,
+            Answered::Done(_) => panic!("an error is no success"),
+        }
+    }
+
+    #[test]
+    fn only_a_clear_no_is_a_failure() {
+        let text = || "It says no.".to_string();
+        let unclear = [
+            PortError::Offline,
+            PortError::Busy { until: at(9) },
+            PortError::NotYet(text()),
+            PortError::NoAnswer(text()),
+            PortError::Other(text()),
+        ];
+        for error in unclear {
+            assert_eq!(fails(error.clone()), None, "{error:?}");
+        }
+        for error in [
+            PortError::Changed { now: text() },
+            PortError::NotSent(text()),
+        ] {
+            assert_eq!(fails(error.clone()), Some(true), "{error:?}");
+        }
+        let login = PortError::Login {
+            problem: LoginProblem::Rejected,
+            text: text(),
+        };
+        for error in [login, PortError::Refused(text())] {
+            assert_eq!(fails(error.clone()), Some(false), "{error:?}");
+        }
+    }
+
+    /// Or the work would go on with something that it never got.
+    #[test]
+    fn an_answer_to_something_else_proves_nothing() {
+        let elsewhere = PrId {
+            repo: "shop/web".into(),
+            number: 1,
+        };
+        let result = |step, made| result_of(step, REPO, made);
+        assert_eq!(result(Step::Open, Made::Opened(elsewhere)), None);
+        assert_eq!(result(Step::Open, Made::Done), None);
+        assert_eq!(result(Step::Describe, Made::Queued), None);
+        assert_eq!(result(Step::Push, Made::Done), None);
+        let opened = result(Step::Open, Made::Opened(pr_id(1)));
+        assert_eq!(opened, Some(Yield::Opened(pr_id(1))));
+    }
+
+    fn work() -> Work {
+        let id = WorkId(Uuid::nil());
+        let branch = "feat/pay-1".into();
+        Work {
+            pr: Some(pr_id(1)),
+            ..Work::new(id, key("PAY-1"), REPO.into(), branch, at(1))
+        }
+    }
+
+    #[test]
+    fn a_deed_for_something_else_does_not_belong_to_the_step() {
+        let open = |repo: &str, branch: &str| LoopDeed::Open {
+            repo: repo.into(),
+            branch: branch.into(),
+            base: "main".into(),
+            title: String::new(),
+            body: String::new(),
+        };
+        let copilot = |number, head: &str| LoopDeed::AskCopilot {
+            pr: pr_id(number),
+            head: Sha(head.into()),
+            effort: Effort::Lite,
+        };
+        let describe = |number| LoopDeed::Describe {
+            pr: pr_id(number),
+            part: String::new(),
+            was: PartHash(None),
+        };
+        let rerun = |repo: &str, run, attempt| LoopDeed::Rerun {
+            repo: repo.into(),
+            run,
+            attempt,
+            what: RerunWhat::All,
+        };
+        let again = Step::Rerun { run: 5, attempt: 1 };
+        let cases = [
+            (Step::Open, open(REPO, "feat/pay-1"), true),
+            (Step::Open, open("shop/web", "feat/pay-1"), false),
+            (Step::Open, open(REPO, "main"), false),
+            (Step::Open, describe(1), false),
+            (Step::AskCopilot, copilot(1, "c1"), true),
+            (Step::AskCopilot, copilot(2, "c1"), false),
+            (Step::AskCopilot, copilot(1, "c2"), false),
+            (Step::Describe, describe(1), true),
+            (Step::Describe, describe(2), false),
+            (again, rerun(REPO, 5, 1), true),
+            (again, rerun("shop/web", 5, 1), false),
+            (again, rerun(REPO, 6, 1), false),
+            (again, rerun(REPO, 5, 2), false),
+            (Step::Push, describe(1), false),
+        ];
+        for (nth, (step, deed, belongs)) in cases.into_iter().enumerate() {
+            let does = belongs_to(&deed, &work(), &record(step));
+            assert_eq!(does, belongs, "case {nth}: {deed:?} for {step:?}");
+        }
+    }
+}

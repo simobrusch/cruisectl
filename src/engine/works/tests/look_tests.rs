@@ -29,6 +29,50 @@ async fn a_lost_request_for_a_review_is_not_sent_twice() {
     assert_eq!(asked, 1, "{deeds:?}");
 }
 
+/// A second request would only cost more.
+#[tokio::test(start_paused = true)]
+async fn copilot_is_not_asked_if_it_reviews_by_itself() {
+    let plan = Plan {
+        has_review_rule: true,
+        ..Plan::default()
+    };
+    let (stage, ids) = Stage::with(plan, settings(), 1).await;
+
+    stage.until_phase(ids[0], Phase::Clean).await;
+
+    let deeds = stage.world.truth().deeds.clone();
+    assert!(!deeds.contains(&"AskCopilot".into()), "{deeds:?}");
+}
+
+/// The answers fail quickly then, but that says nothing about the work.
+#[tokio::test(start_paused = true)]
+async fn without_a_connection_a_work_waits_and_goes_on_by_itself() {
+    let (stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
+    stage.until_step(ids[0], Step::Push).await;
+    stage.world.truth().plan.is_offline = true;
+    sleep(Duration::from_secs(40 * 60)).await;
+
+    let work = stage.work(ids[0]);
+    assert_eq!((work.hold, work.counts.failed), (None, 0));
+    assert_eq!(work.phase, Phase::Doing(Step::Open));
+    assert_eq!(stage.world.truth().prs, []);
+
+    stage.world.truth().plan.is_offline = false;
+    stage.until_phase(ids[0], Phase::Clean).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_time_without_a_connection_is_a_question() {
+    let (stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
+    stage.until_step(ids[0], Step::Push).await;
+    stage.world.truth().plan.is_offline = true;
+
+    let hold = stage.until_held(ids[0]).await;
+
+    let expected = Need::WaitedTooLong(Why::StepUnclear);
+    assert_eq!(hold, Hold::Needs(expected));
+}
+
 /// Whether somebody closed it before we could see it.
 #[tokio::test(start_paused = true)]
 async fn a_closed_pr_of_the_branch_is_a_question() {

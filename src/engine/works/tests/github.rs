@@ -6,8 +6,7 @@ use super::*;
 #[async_trait]
 impl GitHub for World {
     async fn fetch(&self, ask: &GitHubAsk) -> Result<GitHubFetched, PortError> {
-        self.point().await;
-        sleep(SHORT).await;
+        self.connected().await?;
         let truth = self.truth();
         let prs = truth.prs.iter().filter(|pr| ask.changed.contains(&pr.id));
         let data = GitHubData {
@@ -48,6 +47,16 @@ fn as_pr(pr: &FakePr) -> Pr {
 }
 
 impl World {
+    /// Takes a moment to get through to GitHub.
+    async fn connected(&self) -> Result<(), PortError> {
+        self.point().await;
+        sleep(SHORT).await;
+        if self.truth().plan.is_offline {
+            return Err(PortError::Offline);
+        }
+        Ok(())
+    }
+
     /// Whether the answer to a deed that was just made gets lost.
     fn loses_answer(&self) -> bool {
         std::mem::take(&mut self.truth().plan.loses_answer)
@@ -58,8 +67,7 @@ impl World {
 impl LoopHands for World {
     async fn make(&self, me: &str, deed: &LoopDeed) -> Result<Made, PortError> {
         assert_eq!(me, ME);
-        self.point().await;
-        sleep(SHORT).await;
+        self.connected().await?;
         let made = self.truth().make(deed);
         self.point().await;
         if self.loses_answer() {
@@ -70,8 +78,7 @@ impl LoopHands for World {
 
     async fn find_out(&self, me: &str, deed: &LoopDeed, sent: &Sent) -> Result<Sought, PortError> {
         assert_eq!(me, ME);
-        self.point().await;
-        sleep(SHORT).await;
+        self.connected().await?;
         Ok(self.truth().find(deed, sent))
     }
 
@@ -107,13 +114,15 @@ impl Truth {
                     repo: repo.clone(),
                     number: u32::try_from(self.prs.len() + 1).expect("few"),
                 };
+                let head = self.remote[branch].sha.clone();
+                let is_asked = self.plan.has_review_rule;
                 self.prs.push(FakePr {
                     id: id.clone(),
                     branch: branch.clone(),
                     title: title.clone(),
                     state: State::Open,
                     part: None,
-                    asked: Vec::new(),
+                    asked: is_asked.then_some(head).into_iter().collect(),
                 });
                 return Made::Opened(id);
             }

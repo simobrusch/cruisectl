@@ -118,6 +118,6 @@ async fn of_two_at_the_same_moment_only_one_gets_the_folder() {
     let add = || stage.works.add(new_work(1));
     let (first, second) = tokio::join!(add(), add());
 
-    assert!(first.is_ok() != second.is_ok());
+    assert_ne!(first.is_ok(), second.is_ok());
     assert_eq!(stage.works.states().len(), 1);
 }
