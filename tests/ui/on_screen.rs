@@ -9,48 +9,46 @@ use super::detail_support::*;
 use super::lists::open;
 use super::support::*;
 
-/// What the UI tells after everything until now. The outer `None` if nothing is new.
-fn told(ui: &mut Ui) -> Option<Option<ItemRef>> {
+/// What the UI tells after everything until now, which is nothing if it isn't new.
+fn told(ui: &mut Ui) -> Vec<Option<ItemRef>> {
     let told = ui.app.on_tick(now()).into_iter();
-    let mut told = told.filter_map(|effect| match effect {
+    let told = told.filter_map(|effect| match effect {
         Effect::Send(ToEngine::OnScreen(item)) => Some(item),
         _ => None,
     });
-    let first = told.next();
-    assert_eq!(told.next(), None, "once is enough");
-    first
+    told.collect()
 }
 
 #[test]
 fn the_engine_hears_which_run_the_cursor_is_on() {
     let mut ui = open(":pipelines", snapshot());
 
-    assert_eq!(told(&mut ui), Some(Some(ItemRef::Run(1))));
-    assert_eq!(told(&mut ui), None, "it knows that");
+    assert_eq!(told(&mut ui), [Some(ItemRef::Run(1))]);
+    assert_eq!(told(&mut ui), [], "it knows that");
     ui.keys("j");
-    assert_eq!(told(&mut ui), Some(Some(ItemRef::Run(2))));
+    assert_eq!(told(&mut ui), [Some(ItemRef::Run(2))]);
     ui.command(":log");
-    assert_eq!(told(&mut ui), Some(None));
+    assert_eq!(told(&mut ui), [None]);
 }
 
 #[test]
 fn the_engine_hears_which_pull_request_is_open() {
     let mut ui = detail(snapshot(), story(142));
     ui.keys("5");
-    assert_eq!(told(&mut ui), Some(Some(pr(88))));
+    assert_eq!(told(&mut ui), [Some(pr(88))]);
 
     let mut ui = detail(snapshot(), story(148));
     ui.keys("6");
-    let is_run = |item| matches!(item, Some(Some(ItemRef::Run(_))));
-    assert!(is_run(told(&mut ui)), "one of its checks");
+    let told = told(&mut ui);
+    assert!(matches!(told[..], [Some(ItemRef::Run(_))]), "{told:?}");
 }
 
 #[test]
 fn a_story_alone_needs_nothing_from_github() {
     let mut ui = open(":board", snapshot());
-    assert_eq!(told(&mut ui), None);
+    assert_eq!(told(&mut ui), []);
     let mut ui = detail(snapshot(), story(155));
-    assert_eq!(told(&mut ui), None);
+    assert_eq!(told(&mut ui), []);
 }
 
 /// A new engine knows nothing of what the old one heard.
@@ -61,10 +59,10 @@ fn a_new_engine_hears_it_again() {
 
     ui.app.on_disconnect();
     ui.keys("j");
-    assert_eq!(told(&mut ui), None, "nobody is there");
+    assert_eq!(told(&mut ui), [], "nobody is there");
     ui.keys("k");
     ui.app.on_message(same_version());
     ui.app.on_message(ToUi::Snapshot(Box::new(snapshot())));
 
-    assert_eq!(told(&mut ui), Some(Some(ItemRef::Run(1))));
+    assert_eq!(told(&mut ui), [Some(ItemRef::Run(1))]);
 }
