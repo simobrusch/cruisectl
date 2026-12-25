@@ -373,11 +373,11 @@ impl Writer<'_> {
             (Value::Null, _) if outline.has_sprints() => Some(None),
             (_, id) => id.map(Some),
         };
-        let named = |list| (list, outline.list_name(list));
-        let list = list.map(named).map(|(list, name)| {
-            let name = text(&sprint["name"]).unwrap_or(name);
-            (list, name)
-        });
+        let named = |list: Option<u64>| match (list, text(&sprint["name"])) {
+            (Some(id), Some(name)) => (list, outline.sprint_name(id, &name)),
+            _ => (list, outline.list_name(list)),
+        };
+        let list = list.map(named);
         Ok(Whereabouts {
             list,
             sub_task_of: story(&found, None).and_then(|story| story.sub_task_of),

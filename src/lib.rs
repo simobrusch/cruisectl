@@ -3,6 +3,7 @@ pub mod ai;
 pub mod clean;
 pub mod cli;
 mod clock;
+mod columns;
 pub mod commands;
 pub mod config;
 pub mod demo;

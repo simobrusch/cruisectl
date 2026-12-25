@@ -288,3 +288,34 @@ async fn a_board_whose_features_are_unknown_can_be_without_sprints() {
     assert_eq!(result, Err(PortError::Refused(text.into()).into()));
     assert_eq!(reader.changes(), Vec::<Value>::new());
 }
+
+/// Sprint 3 is new since the board was read, and only Jira's answer has its name.
+#[tokio::test(start_paused = true)]
+async fn a_story_that_moved_names_the_right_one_of_the_sprints_with_one_name() {
+    let mut data = Data::scrum();
+    for number in 5..=6 {
+        data.add(number, None);
+    }
+    for sprint in &mut data.sprints {
+        sprint["name"] = json!("Same");
+    }
+    let (reader, _) = Reader::once(data).await;
+    reader.fake.edit(|data| {
+        let new = json!({"id": 3, "name": "Same", "state": "future"});
+        data.sprints.push(new);
+        data.issue(5).sprint = Some(2);
+        data.issue(6).sprint = Some(3);
+    });
+
+    let change = to_sprint(5..=6, None, Some(1));
+    let refused = reader.jira.set_sprint(&change).await;
+
+    let from = "Someone else moved it from the backlog to";
+    assert_eq!(
+        refused,
+        Ok(vec![
+            refusal(5, &format!("{from} Same (ID 2).")),
+            refusal(6, &format!("{from} Same (ID 3).")),
+        ])
+    );
+}

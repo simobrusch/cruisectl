@@ -5,6 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+use super::sprint_name::called;
 use super::work::WorkView;
 use super::{
     Cancelled, Doubt, Ended, ItemRef, JiraAccount, KeptText, Person, Pr, Repo, Review, ReviewDraft,
@@ -59,7 +60,8 @@ impl BoardKind {
 }
 
 /// How to call a sprint, or for `None` where the stories without one are: a
-/// board without any sprints has only one list.
+/// board without any sprints has only one list. Two sprints with one name have their
+/// IDs behind it.
 pub fn list_name(sprint: Option<u64>, sprints: &[Sprint], board: BoardKind) -> String {
     let is_apart = board == BoardKind::ColumnsAndBacklog;
     let id = match sprint {
@@ -68,7 +70,10 @@ pub fn list_name(sprint: Option<u64>, sprints: &[Sprint], board: BoardKind) -> S
         Some(id) => id,
     };
     let sprint = sprints.iter().find(|sprint| sprint.id == id);
-    sprint.map_or_else(|| format!("sprint {id}"), |sprint| sprint.name.clone())
+    sprint.map_or_else(
+        || format!("sprint {id}"),
+        |sprint| called(sprints, id, &sprint.name),
+    )
 }
 
 /// A column of the board. It shows the stories of all its statuses, and can

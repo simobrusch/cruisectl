@@ -1,7 +1,7 @@
 //! What the boxes about sprints say.
 
+use crate::domain::sprint_name::{id_if_needed, in_text, short, with_id};
 use crate::domain::{Sprint, SprintItem, SprintReport};
-use crate::ui::screens::sprint_name::{id_if_needed, short, with_id};
 use crate::ui::text::clean;
 
 pub(super) const NEW_NAME: &str = "What is the new sprint called?";
@@ -46,18 +46,11 @@ impl Named {
 
     /// Within a sentence.
     pub fn in_text(&self) -> String {
-        self.with_id_in_text(&short(&self.name))
+        in_text(&short(&self.name), self.id.as_deref())
     }
 
     fn in_full(&self) -> String {
-        self.with_id_in_text(&self.name)
-    }
-
-    fn with_id_in_text(&self, name: &str) -> String {
-        match &self.id {
-            Some(id) => format!("{name} ({id})"),
-            None => name.into(),
-        }
+        in_text(&self.name, self.id.as_deref())
     }
 
     /// What the user types to complete it. The name alone would fit another sprint
@@ -83,20 +76,16 @@ pub(super) fn named(name: &str) -> String {
     short(name)
 }
 
-pub(super) fn first_day(name: &str, active: &[String]) -> String {
-    let name = named(name);
-    let active: Vec<String> = active.iter().map(|name| named(name)).collect();
+/// `active` are names from the engine, which have their IDs already.
+pub(super) fn first_day(sprint: &Named, active: &[String]) -> String {
+    let name = sprint.in_text();
+    let active: Vec<String> = active.iter().map(|name| clean(name)).collect();
     let note = match &active[..] {
         [] => String::new(),
         [one] => format!("{one} is still active. "),
         more => format!("{} sprints are still active. ", more.len()),
     };
     format!("{note}What is the first day of {name}?")
-}
-
-/// Before a question that has only names.
-pub(super) fn about(sprint: &Named) -> String {
-    format!("This is about {}.", sprint.in_text())
 }
 
 pub(super) fn where_to(open: usize) -> String {

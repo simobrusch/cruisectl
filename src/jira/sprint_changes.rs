@@ -73,9 +73,12 @@ impl Writer<'_> {
             let now = self.limit.prepare(self.sprint(sprint.id)).await?;
             let seen = Some(self.now());
             if !is_same(&now) {
+                // Without the other sprints, the name alone has to do.
+                let outline = self.outline().await.ok();
+                let name = outline.map(|x| x.sprint_name(sprint.id, &sprint.name));
+                let name = name.unwrap_or_else(|| sprint.name.clone());
                 return Err(PortError::Refused(format!(
-                    "Somebody changed {} in the meantime. Look at it again.",
-                    sprint.name
+                    "Somebody changed {name} in the meantime. Look at it again."
                 )));
             }
             let sent = self.send(&[], seen, (Method::POST, &path), body).await;
