@@ -47,6 +47,9 @@ pub struct TestEnd {
     pub passed: Vec<String>,
     /// Nothing limited the memory, because systemd can't do it here.
     pub is_memory_open: bool,
+    /// What it wanted to reach and wasn't allowed to, or couldn't, as short sentences
+    /// without a full stop. Show them, since a test or an install can fail for that.
+    pub blocked: Vec<String>,
 }
 
 impl TestEnd {
@@ -58,6 +61,7 @@ impl TestEnd {
             output: String::new(),
             passed: Vec::new(),
             is_memory_open: false,
+            blocked: Vec::new(),
         }
     }
 }
@@ -74,8 +78,10 @@ impl Runner {
     /// failure of `lint` ends nothing, and the next line decides. So each command
     /// belongs on a line of its own.
     ///
-    /// The command can reach the network, but no local sockets. So a database
-    /// for tests has to listen on a TCP port.
+    /// The command has a network of its own. It reaches the servers that it starts
+    /// itself on a TCP port, the package servers of the place, and its one port of
+    /// this computer. So a database for tests has to listen on that port, or be started
+    /// by the command.
     pub async fn run_test(
         &self,
         place: &AgentPlace,
@@ -89,7 +95,13 @@ impl Runner {
         // On a line of its own, so that the command can have a comment.
         let script = format!("exec 2>&1\n{command}\n");
         let args = ["-e", "-o", "pipefail", "-c", &script].map(Into::into);
-        let launch = self.launch("/bin/bash", args.into(), place, place.limits(None, true));
+        let network = place.network.clone();
+        let launch = self.launch(
+            "/bin/bash",
+            args.into(),
+            place,
+            place.limits(None, true, network),
+        );
         let started = self.start(move || Ok((launch, Vec::new()))).await;
         let piped = started.map_err(|refusal| refusal.to_string())?;
         let mut watch = self.watch(place, limit, None);
@@ -119,6 +131,7 @@ impl Runner {
             output: shown(&output),
             passed: names.passed(),
             is_memory_open: !piped.has_memory_limit(),
+            blocked: piped.blocked(),
         })
     }
 }

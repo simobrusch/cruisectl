@@ -9,7 +9,7 @@ use super::plain::{move_submodules, trapped_repo, use_plain_git, with_submodule,
 use super::traps::Trapped;
 use super::world::{World, environment, has_sandbox};
 use crate::git::{AgentGit, Imported, WorkFolder};
-use crate::pty::{Ended, Launch, Size, start};
+use crate::pty::{Ended, Launch, Network, Size, start};
 
 /// Runs a script as the agent, and returns what it wrote.
 async fn run(world: &World, agent: &AgentGit, script: &str) -> (String, Ended) {
@@ -28,7 +28,7 @@ async fn run(world: &World, agent: &AgentGit, script: &str) -> (String, Ended) {
             rows: 24,
             columns: 80,
         },
-        limits: agent.limits(None, temp),
+        limits: agent.limits(None, temp, Network::default()),
     });
     let running = running.expect("should start");
     let reading = async {

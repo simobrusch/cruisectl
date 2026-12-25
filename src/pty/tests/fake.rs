@@ -277,7 +277,18 @@ impl Fake {
             reads: vec![self.objects()],
             home: Some(Box::new(AgentHome::new(self.login.clone()))),
             temp: self.temp.clone(),
+            network: Network::default(),
         }
+    }
+
+    /// The same with a way to these hosts and this port.
+    pub fn agent_with(&self, hosts: &[&str], port: Option<u16>) -> Limits {
+        let mut limits = self.agent();
+        if let Limits::Agent { network, .. } = &mut limits {
+            network.hosts = hosts.iter().map(|host| (*host).into()).collect();
+            network.local_port = port;
+        }
+        limits
     }
 
     /// A script in the work folder.

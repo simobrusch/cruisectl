@@ -75,7 +75,7 @@ async fn it_gets_no_rights_and_no_way_to_new_ones() {
 
 /// Shared memory, the name of the computer, and groups of processes, for example.
 #[tokio::test]
-async fn it_shares_only_the_network() {
+async fn it_shares_nothing_with_other_programs() {
     if !has_sandbox() {
         return;
     }
@@ -88,12 +88,8 @@ async fn it_shares_only_the_network() {
     let of_us = |name| fs::read_link(format!("/proc/self/ns/{name}")).expect("Linux");
     let ours = names.map(|name| of_us(name).display().to_string());
     assert_eq!(inside.lines().count(), names.len(), "{inside}");
-    let shared: Vec<_> = inside
-        .lines()
-        .filter(|one| ours.contains(&(*one).into()))
-        .collect();
-    assert_eq!(shared.len(), 1, "{inside}");
-    assert!(shared[0].starts_with("net:"), "{shared:?}");
+    let shared = inside.lines().find(|one| ours.contains(&(*one).into()));
+    assert_eq!(shared, None, "{inside}");
 }
 
 #[tokio::test]

@@ -74,7 +74,8 @@ async fn the_user_hears_which_login_an_agent_did_not_get() {
     let news = World::new().terminals.start(start).await.expect("starts");
 
     let notes = news.borrow().notes.clone();
-    let expected = "The agent didn't get the variable HTTPS_PROXY, because it holds a login.";
+    let expected =
+        "The agent doesn't use your proxy in HTTPS_PROXY, so it may not reach its service.";
     assert_eq!(notes, [expected]);
 }
 

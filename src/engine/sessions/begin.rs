@@ -80,10 +80,9 @@ pub async fn begin(place: Place, start: Start) -> Result<watch::Receiver<Told>, 
     let started = tokio::task::spawn_blocking(move || pty::start(launch)).await;
     let running = started.map_err(|_| CRASHED.to_string())?;
     let running = Arc::new(running.map_err(|error| error.to_string())?);
-    let notes = running
-        .left_out()
-        .iter()
-        .map(|name| format!("The agent didn't get the variable {name}, because it holds a login."));
+    let notes = running.left_out().iter().map(|name| {
+        format!("The agent doesn't use your proxy in {name}, so it may not reach its service.")
+    });
     let told = Told {
         state: SessionState::Running { quiet_since: None },
         since: Timestamp::now(),
