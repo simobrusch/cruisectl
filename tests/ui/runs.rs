@@ -231,6 +231,14 @@ fn the_form_to_run_something_again() {
     insta::assert_snapshot!(ui.text());
 }
 
+/// Both are 1 in the demo.
+#[test]
+fn the_form_to_run_something_again_names_the_run_and_its_attempt() {
+    let mut ui = on(FAILED, in_run(|run| run.attempt = 2, FAILED));
+    ui.keys("r");
+    assert!(ui.shows("This is run 1, attempt 2."), "{}", ui.text());
+}
+
 #[test]
 fn a_right_click_leads_to_all_of_it() {
     let mut ui = on(FAILED, snapshot());

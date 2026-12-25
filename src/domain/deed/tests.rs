@@ -341,7 +341,7 @@ fn two_runs_are_never_asked_about_with_the_same_words() {
         },
     );
 
-    // The attempt is the one that is sent, also if a newer one is known by now.
+    // The attempt is the one that the user decided about, whichever is known by now.
     for (run, attempt) in [(7, 1), (8, 1), (8, 2), (9, 2)] {
         for deed in [
             cancel(run, attempt, false),

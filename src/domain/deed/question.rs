@@ -274,7 +274,8 @@ fn run_in(repo: &str, id: u64, s: &Snapshot) -> String {
 }
 
 /// With its number too, since two runs of a workflow can be about the same commit. The
-/// attempt is the one that GitHub gets, whatever is known by now.
+/// attempt is the one that the user decided about. GitHub never gets it, so we compare
+/// it right before sending, and send nothing if there is a newer one by then.
 fn attempt_in(repo: &str, (id, attempt): (u64, u32), s: &Snapshot) -> String {
     let run = run_in(repo, id, s);
     match known_run(repo, id, s) {
