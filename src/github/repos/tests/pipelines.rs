@@ -122,6 +122,11 @@ async fn a_run_on_the_screen_is_read_every_time() {
     assert_eq!(world.asked_actions("shop/pay", "runs"), 3);
     assert_eq!(world.asked_actions("shop/web", "runs"), 3, "the list too");
     assert_eq!(world.asked_actions("shop/pay", "runs/2/jobs"), 1);
+
+    // These rounds don't put off the minute after which all jobs are read.
+    after(20).await;
+    world.fetch(&on_screen("shop/pay", 1)).await;
+    assert_eq!(world.asked_actions("shop/pay", "runs/2/jobs"), 2);
 }
 
 #[tokio::test(start_paused = true)]
