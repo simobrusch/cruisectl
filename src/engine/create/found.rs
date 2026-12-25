@@ -360,7 +360,11 @@ impl State {
             return Next::Remove;
         }
         let entry = self.new_stories.find(about.draft, account.as_ref());
-        if let Some(entry) = entry.filter(|entry| entry.is_kept || entry.is_sending) {
+        // Whoever has its turn can be about to save it for the first time.
+        let stays = |entry: &&mut Entry| {
+            entry.is_kept || entry.is_sending || entry.turn.try_lock().is_err()
+        };
+        if let Some(entry) = entry.filter(stays) {
             let is_there = about.text_in(&input(&entry.draft)).trim() == left.text.trim();
             return if is_there { Next::Remove } else { Next::Wait };
         }

@@ -1,7 +1,9 @@
 //! The edits of the user in memory.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 use super::undo::EditUndo;
@@ -94,6 +96,10 @@ impl EditEntry {
         matches!(self.edit.state, EditState::Sent(_))
     }
 
+    pub fn is_only_in_memory(&self) -> bool {
+        self.words == Words::InMemory
+    }
+
     /// Whether the user would miss it.
     fn counts(&self) -> bool {
         self.is_sending || self.has_left_text || self.edit.is_changed()
@@ -153,6 +159,10 @@ pub struct Edits {
     /// The undos that are on their way for a window. There can be several: one of
     /// another account, or one of a later edit.
     pub undoing: HashMap<Uuid, Vec<Undoing>>,
+    /// Whether someone saves those again that the disk didn't take.
+    pub is_saving_again: bool,
+    /// Tells them that the disk took something.
+    pub disk_works: Arc<Notify>,
 }
 
 impl Edits {
@@ -220,6 +230,13 @@ impl Edits {
             .find(|entry| entry.edit.story.id == *story)
     }
 
+    /// Those of all accounts that the disk doesn't have.
+    pub fn in_memory(&self) -> Vec<(Uuid, Account)> {
+        let left = self.open.iter().filter(|entry| entry.is_only_in_memory());
+        left.map(|entry| (entry.edit.id, entry.edit.account.clone()))
+            .collect()
+    }
+
     /// The edits to look for, because Jira's answer got lost.
     pub fn unclear(&self, account: &Account) -> Vec<Uuid> {
         let is_open = |entry: &&EditEntry| {
@@ -235,7 +252,7 @@ impl Edits {
         let mut seen = BTreeSet::new();
         let only_in_memory: BTreeSet<_> = self
             .missed(account)
-            .filter(|entry| entry.words == Words::InMemory)
+            .filter(|entry| entry.is_only_in_memory())
             .map(|entry| &entry.edit.story.id.0)
             .collect();
         self.missed(account)

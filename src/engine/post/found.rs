@@ -11,7 +11,7 @@ use crate::story_draft::{EditedPost, EditorFiles, LeftText, LeftTexts, PostDraft
 
 impl Engine {
     /// Finds a place for each text that a closed window left. If its comment is
-    /// still here, the user is asked when they open that.
+    /// still among the unsent ones, the user is asked when they open that.
     pub(in crate::engine) async fn gather_posts(&self) {
         if self.desk().is_none() {
             return;
@@ -26,7 +26,13 @@ impl Engine {
         }
         for text in left.texts {
             let account = text.about.account.clone();
-            let draft = self.lock().posts.draft(text.about.draft, &account);
+            let draft = {
+                let state = self.lock();
+                let entry = state.posts.find(text.about.draft, &account);
+                // One that was only opened is on no list, so nobody would find the text.
+                let entry = entry.filter(|entry| entry.is_kept || entry.is_sending);
+                entry.map(|entry| entry.draft.clone())
+            };
             let is_safe = match draft {
                 Some(draft) => draft.input.text.trim() == text.text.trim(),
                 None => self.adopt(&account, &text).await,

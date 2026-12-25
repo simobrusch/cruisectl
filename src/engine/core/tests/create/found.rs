@@ -90,6 +90,29 @@ async fn a_text_without_a_draft_becomes_one() {
     assert_eq!((left(&w), w.texts()), (0, vec!["From the editor".into()]));
 }
 
+/// Its window closed, and what was typed there is still on its way to the disk.
+#[tokio::test(start_paused = true)]
+async fn a_text_whose_draft_is_being_saved_makes_no_second_one() {
+    let w = writer().await;
+    let page = w.written(None).await;
+    drop(edit(&w, &page, "From the editor"));
+    let turn = {
+        let mut state = w.t.engine.lock();
+        let entry = state.new_stories.find(page.id, None);
+        entry.expect("a draft").turn.clone()
+    };
+    let saving = turn.lock_owned().await;
+    connect(&w).await;
+    assert_eq!((left(&w), w.texts()), (1, vec![]));
+    drop(saving);
+
+    w.ask(keep(&page)).await;
+    connect(&w).await;
+
+    assert_eq!(w.texts(), ["Customers ask for it."]);
+    assert_eq!(found(&w, &page).await.as_deref(), Some("From the editor"));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_text_outlives_the_end_of_its_story_but_not_the_users_no() {
     let w = writer().await;

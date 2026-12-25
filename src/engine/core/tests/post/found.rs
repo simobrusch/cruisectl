@@ -67,6 +67,24 @@ async fn a_text_whose_comment_is_gone_becomes_one() {
     assert_eq!(again.input.text, "Only in the editor");
 }
 
+/// The engine still has the comment that was only opened, but no window shows it.
+#[tokio::test(start_paused = true)]
+async fn a_text_that_was_only_in_the_editor_is_offered_again() {
+    let w = writer().await;
+    let window = w.start(STORY, PostKind::Comment).await;
+    let file = edit(&w, &window, "Only in the editor");
+    gather(&w).await;
+    assert_eq!(w.texts(), Vec::<String>::new(), "it is open");
+    drop(file);
+
+    let again = w.start(STORY, PostKind::Comment).await;
+
+    assert_eq!(again.input.text, "Only in the editor");
+    assert_eq!((w.texts().len(), left(&w)), (1, 0));
+    gather(&w).await;
+    assert_eq!(w.texts(), ["Only in the editor"]);
+}
+
 #[tokio::test(start_paused = true)]
 async fn what_was_thrown_away_or_sent_does_not_come_back() {
     let w = writer().await;

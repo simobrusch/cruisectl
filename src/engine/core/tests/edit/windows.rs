@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::domain::StoryPage;
+use crate::engine::core::tests::create::support::drafts;
 use crate::story_draft::EditedText;
 
 /// The same form after more was typed in this window.
@@ -97,7 +98,48 @@ async fn two_changes_of_a_story_are_on_disk_only_if_both_are() {
     let one = e.open().await;
     assert_eq!(one.input.title, "One");
     e.ask(keep(&one)).await;
-    assert_eq!(e.are_on_disk(), [false], "the other one isn't saved");
+    // The next save that works brings the other one along.
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(e.are_on_disk(), [true]);
+    assert_eq!(e.titles_on_disk(), ["One", "Two"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_change_that_the_disk_did_not_take_is_saved_by_itself() {
+    let e = editor().await;
+    let page = e.titled("Mine").await;
+    let folder = e.break_disk();
+    e.ask(keep(&page)).await;
+    sleep(Duration::from_secs(10 * 60)).await;
+    assert_eq!(e.are_on_disk(), [false]);
+
+    std::fs::remove_file(&folder).expect("removed");
+    sleep(Duration::from_secs(2 * 60)).await;
+
+    assert_eq!(e.are_on_disk(), [true]);
+    assert_eq!(e.titles_on_disk(), ["Mine"]);
+}
+
+/// The file of the edit that it goes on with is still there.
+#[tokio::test(start_paused = true)]
+async fn a_change_that_is_saved_later_leaves_no_older_one() {
+    let e = editor().await;
+    let page = e.titled("Mine").await;
+    e.ask(keep(&page)).await;
+    e.elsewhere(|input| input.estimate = Some(8.0)).await;
+    let folder = drafts(&e.t.dir).edits().folder().to_path_buf();
+    let away = folder.with_extension("away");
+    std::fs::rename(&folder, &away).expect("moved");
+    std::fs::write(&folder, "no folder").expect("written");
+    e.open().await;
+    assert_eq!(e.are_on_disk(), [false]);
+
+    std::fs::remove_file(&folder).expect("removed");
+    std::fs::rename(&away, &folder).expect("moved back");
+    sleep(Duration::from_secs(2 * 60)).await;
+
+    assert_eq!(e.are_on_disk(), [true]);
+    assert_eq!(e.titles_on_disk(), ["Mine"]);
 }
 
 /// What Jira has changed meanwhile makes a new edit of it.
