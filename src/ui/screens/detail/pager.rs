@@ -45,6 +45,12 @@ impl Pager {
         }
     }
 
+    /// The same with so many rows above it.
+    pub fn below(self, rows: usize) -> Self {
+        self.row.set(rows);
+        self
+    }
+
     /// The row with the cursor.
     pub fn index(&self, doc: &Doc) -> usize {
         let last = doc.rows.len().saturating_sub(1);

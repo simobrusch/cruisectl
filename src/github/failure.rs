@@ -31,8 +31,6 @@ const MOST_OF_LOG: u64 = 2 * 1024 * 1024;
 const MOST_ROWS: usize = 50_000;
 /// In bytes.
 const MOST_TEXT: usize = 4 * 1024 * 1024;
-/// So many lines are shown before the message, and as many after it.
-const AROUND: usize = 10;
 /// GitHub takes a while to put a log where it can be read. Only after that, a
 /// missing one is gone.
 const UNTIL_READY: SignedDuration = SignedDuration::from_mins(10);
@@ -259,8 +257,7 @@ impl<'a> Asking<'a> {
             log,
             ..unread
         };
-        let is_final = !matches!(read.log.missing, Some(NoLog::Failed | NoLog::StillRunning));
-        if job.is_over() && has_all_notes && is_final {
+        if job.is_over() && has_all_notes && read.log.is_final() {
             let texts = read.log.lines.iter().map(|line| line.text.len());
             let size = texts.sum::<usize>() + read.log.lines.len() * size_of::<LogLine>();
             self.on.keep(&kept_at, "", Arc::new(read.clone()), size);
@@ -401,25 +398,11 @@ async fn judged(notes: Vec<Annotation>, raw: RawLog) -> Result<(Option<Finding>,
         // Without lines, the notes stand alone.
         let lines = Some(&log.lines[..]).filter(|lines| !lines.is_empty());
         let mut finding = first_error(&notes, lines);
-        let at = finding.as_ref();
-        let at = at.and_then(|finding| finding.index_in(&log.lines));
-        let end = at.map_or(log.lines.len(), |at| log.lines.len().min(at + AROUND + 1));
-        let start = at.map_or(end.saturating_sub(2 * AROUND), |at| {
-            at.saturating_sub(AROUND)
-        });
-        if let Some(finding) = &mut finding
-            && let Source::Log(at) = &mut finding.from
-        {
-            *at -= start;
-            // The first message may stand in the lines that are missing.
-            finding.is_sure &= !is_cut;
+        // The first message may stand in the lines that are missing.
+        if let Some(finding) = finding.as_mut().filter(|_| is_cut) {
+            finding.is_sure &= finding.from == Source::Annotation;
         }
-        let shown = Log {
-            lines: log.lines[start..end].to_vec(),
-            before: log.before.map(|before| before + start as u64),
-            missing: log.missing,
-        };
-        (finding, shown)
+        log.around(finding)
     })
     .await
 }

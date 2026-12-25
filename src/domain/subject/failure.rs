@@ -2,7 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::domain::{Finding, LogLine};
+use crate::domain::{Finding, LogLine, Source};
+
+/// So many lines are shown before the message, and as many after it.
+const AROUND: usize = 10;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Failure {
@@ -19,11 +22,7 @@ impl Failure {
     /// Whether another question would bring nothing new: an attempt that is over
     /// never fails in another way.
     pub fn is_final(&self) -> bool {
-        let is_open = |job: &FailedJob| {
-            let missing = job.log.missing;
-            matches!(missing, Some(NoLog::Failed | NoLog::StillRunning))
-        };
-        !self.is_running && !self.jobs.iter().any(is_open)
+        !self.is_running && self.jobs.iter().all(|job| job.log.is_final())
     }
 }
 
@@ -53,6 +52,34 @@ pub struct Log {
     pub before: Option<u64>,
     /// Why lines are missing.
     pub missing: Option<NoLog>,
+}
+
+impl Log {
+    /// Whether another question would bring nothing new.
+    pub fn is_final(&self) -> bool {
+        !matches!(self.missing, Some(NoLog::Failed | NoLog::StillRunning))
+    }
+
+    /// The lines around the message, or the last ones if there is none, and the
+    /// finding with its place in them.
+    pub fn around(&self, mut finding: Option<Finding>) -> (Option<Finding>, Self) {
+        let count = self.lines.len();
+        let at = finding.as_ref();
+        let at = at.and_then(|finding| finding.index_in(&self.lines));
+        let start = at.map_or(count.saturating_sub(2 * AROUND), |at| {
+            at.saturating_sub(AROUND)
+        });
+        let end = at.map_or(count, |at| count.min(at + AROUND + 1));
+        if let Some(Source::Log(at)) = finding.as_mut().map(|finding| &mut finding.from) {
+            *at = at.saturating_sub(start);
+        }
+        let shown = Self {
+            lines: self.lines[start..end].to_vec(),
+            before: self.before.map(|before| before + start as u64),
+            missing: self.missing,
+        };
+        (finding, shown)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -31,6 +31,7 @@ mod ui {
     mod edit_story;
     mod edit_texts;
     mod empty;
+    mod failing;
     mod first_tab;
     mod frame;
     mod held_keys;
