@@ -23,7 +23,8 @@ mod work;
 
 pub(super) use agents::story_of_session;
 pub(super) use words::{
-    AGENTS, GITHUB, is_about_connection, may_not, misses, needs_user, notice, session_mark,
+    AGENTS, GITHUB, NO_SPRINTS, is_about_connection, may_not, misses, needs_user, notice,
+    session_mark,
 };
 
 use std::collections::BTreeMap;
@@ -130,6 +131,12 @@ pub trait Screen {
     /// [`Cmd::Approve`] settles for the user.
     fn doubt(&self, _snapshot: &Snapshot) -> Option<Doubt> {
         None
+    }
+
+    /// The names of the sprints and of the backlog that the chosen stories can go
+    /// to, with the action for each.
+    fn ways(&self, _snapshot: &Snapshot) -> Vec<(String, Action)> {
+        Vec::new()
     }
 
     /// For stories that the mouse can drag here.

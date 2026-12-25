@@ -185,7 +185,7 @@ fn groups(keymap: &KeyMap, board: BoardKind) -> Vec<Group> {
     let bindings = keymap.bindings().iter();
     let is_known = |cmd| match cmd {
         Cmd::ToggleSprint => board.has_backlog(),
-        Cmd::Sprints => has_sprints,
+        Cmd::Sprints | Cmd::ToSprint => has_sprints,
         _ => true,
     };
     for binding in bindings.filter(|x| is_known(x.action.cmd)) {

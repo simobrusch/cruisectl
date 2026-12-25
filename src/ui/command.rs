@@ -78,6 +78,8 @@ pub enum Cmd {
     PreviousChange,
     Help,
     ToggleSprint,
+    /// Lists the sprints and the backlog to move the story to one of them.
+    ToSprint,
     StartAgent,
     Approve,
     Stop,
