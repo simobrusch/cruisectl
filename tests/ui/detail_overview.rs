@@ -399,6 +399,79 @@ fn a_check_counts_once_beside_the_known_runs() {
     assert!(!checks.shows("Other checks"), "{}", checks.text());
 }
 
+/// A run of the only workflow of #83, without its jobs.
+fn run_of(id: u64, state: RunState, head: &str, minutes: i64) -> Run {
+    let mut data = snapshot();
+    let pr = pr_in(&mut data, 83).clone();
+    Run {
+        id,
+        repo: pr.id.repo,
+        workflow: "CI".into(),
+        series: "7".into(),
+        branch: pr.branch,
+        head: Sha(head.into()),
+        pr: None,
+        state,
+        jobs: None,
+        at: ago(minutes),
+        ..data.runs[0].clone()
+    }
+}
+
+/// Its branch goes on, as `develop` does after each release.
+#[test]
+fn a_merged_pull_request_keeps_its_own_checks() {
+    let data = with(|s| {
+        let pr = pr_in(s, 83);
+        pr.head = Sha("aaa".into());
+        pr.state = PrState::Merged(ago(50));
+        pr.clean = Cleanliness::Unknown(vec![Gap::NotReadYet]);
+        pr.checks = vec![check("test", CheckState::Passed, Some(501))];
+        s.runs.extend([
+            run_of(501, RunState::Passed, "aaa", 100),
+            run_of(502, RunState::Failed, "bbb", 10),
+        ]);
+    });
+
+    let overview = tab(data.clone(), story(133), "1");
+    assert_eq!(value(&overview, "Checks"), "✓ 1 passed");
+    let checks = tab(data, story(133), "6");
+    assert!(!checks.shows("Earlier runs"), "{}", checks.text());
+}
+
+/// The run that fixed it is behind the newest ones, so only its check is known.
+#[test]
+fn a_failure_of_an_older_commit_gives_way_to_a_newer_check() {
+    let data = with(|s| {
+        let pr = pr_in(s, 83);
+        pr.head = Sha("bbb".into());
+        pr.checks = vec![Check {
+            workflow_id: Some(7),
+            ..check("test", CheckState::Passed, Some(502))
+        }];
+        s.runs.push(run_of(501, RunState::Failed, "aaa", 100));
+    });
+
+    let overview = tab(data.clone(), story(133), "1");
+    assert_eq!(value(&overview, "Checks"), "✓ 1 passed");
+    assert!(!overview.shows("Fix the checks"), "{}", overview.text());
+    let checks = tab(data.clone(), story(133), "6");
+    let place = |text: &str| {
+        checks
+            .text()
+            .find(text)
+            .unwrap_or_else(|| panic!("no {text}"))
+    };
+    assert!(place("✓ test") < place("Earlier runs"), "{}", checks.text());
+    assert!(place("Earlier runs") < place("✗ CI"), "{}", checks.text());
+
+    let mut board = Ui::showing(data);
+    board.size = (160, 45);
+    board.command(":board");
+    board.keys("/pay-133");
+    assert!(!board.shows("checks failed"), "{}", board.text());
+}
+
 /// Such as with a token that may not read checks.
 #[test]
 fn no_check_is_only_claimed_if_github_says_so() {

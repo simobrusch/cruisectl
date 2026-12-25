@@ -122,10 +122,10 @@ impl<'a> Subject<'a> {
     /// The runs of a pull request: those that count, and those that newer ones
     /// have replaced. The newest come first.
     pub fn runs_of(&self, pr: &Pr) -> (Vec<&'a Run>, Vec<&'a Run>) {
-        let mut runs: Vec<&Run> = self.run_index.runs_of(pr).collect();
-        runs.sort_by_key(|run| Reverse((run.at, run.id)));
-        let is_replaced = |run: &&Run| self.run_index.is_superseded(run);
-        let (replaced, current) = runs.into_iter().partition(is_replaced);
+        let (mut current, mut replaced) = self.run_index.sorted_runs_of(pr);
+        for runs in [&mut current, &mut replaced] {
+            runs.sort_by_key(|run| Reverse((run.at, run.id)));
+        }
         (current, replaced)
     }
 
