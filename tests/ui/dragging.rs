@@ -376,7 +376,7 @@ fn a_sprint_that_jira_did_not_name_takes_nothing() {
 
 #[test]
 fn escape_sends_nothing() {
-    for (mut ui, story, to) in [
+    for (mut ui, story, to) in vec![
         (board(), "PAY-155", "Done  "),
         (tall(), "PAY-155", "PAY-142"),
         (tall(), "PAY-155", "Sprint 43  2"),
@@ -552,7 +552,7 @@ fn only_stories_of_the_board_and_the_backlog_can_be_dragged() {
 /// `u` takes back the change that the engine made of the drop.
 #[test]
 fn each_drop_can_be_undone() {
-    for (mut ui, story, to) in [
+    for (mut ui, story, to) in vec![
         (board(), "PAY-155", "Done  "),
         (tall(), "PAY-155", "PAY-142"),
         (tall(), "PAY-155", "Sprint 43  2"),
@@ -675,6 +675,27 @@ fn a_story_goes_to_a_place_that_was_out_of_view() {
     let sent = ui.mouse(UP, to);
     assert_eq!(sent, [set_sprint(1, &["PAY-155"], Some(43))]);
     assert!(cursor_row(&ui).contains("PAY-155"), "{}", ui.text());
+}
+
+/// The number of selected stories takes a row, also from a list that just fits.
+#[test]
+fn a_list_scrolls_to_its_end_below_selected_stories() {
+    let mut ui = backlog();
+    ui.click("PAY-158");
+    ui.keys("v");
+    // Every height around the one that just fits.
+    for height in 24..=27 {
+        ui.size = (80, height);
+        ui.buffer();
+        carry_to(&mut ui, "PAY-155", (10, height - 2));
+        for tenth in 0..30 {
+            tick(&mut ui, tenth * 100);
+        }
+        assert_shows(&ui, &["PAY-161", "1 selected"]);
+        assert!(!ui.app.is_scrolling(), "{height}: {}", ui.text());
+        ui.key(ESC);
+        ui.keys("g");
+    }
 }
 
 #[test]

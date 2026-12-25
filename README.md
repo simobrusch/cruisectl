@@ -259,7 +259,7 @@ If a repo names `agents`, no other program gets its stories. Without `agents`, o
 
 ### The mouse
 
-Everything on the screen can be clicked, and nothing needs a mouse. A click selects and a double click opens. A right click lists what you can do with a story, or with all selected ones, and the wheel scrolls what is under the pointer. To select text, hold `Shift`; in some terminals it is another key. To turn the mouse off, put this at the top of your settings file:
+Everything on the screen can be clicked, and nothing needs a mouse. A click selects and a double click opens. A right click lists what you can do with a story, or with all selected ones, and the wheel scrolls what is under the pointer. Drag a card to another column, or a story of the backlog to another place or onto the name of a sprint; `Esc` cancels. To select text, hold `Shift`; in some terminals it is another key. To turn the mouse off, put this at the top of your settings file:
 
 ```
 mouse = false

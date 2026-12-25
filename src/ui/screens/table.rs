@@ -204,8 +204,10 @@ impl<E: Entry> Table<'_, E> {
     fn follow_wheel(&self, rows: &[Row<E>], current: &Current, height: usize) -> bool {
         let (cursor, extra) = (current.row, current.extra());
         let total = rows.len() + extra;
-        // A list that is cut has a footer.
-        let height = height.saturating_sub(usize::from(total > height));
+        // As `draw_footer` does it.
+        let has_footer =
+            total > height || !self.list.selected().is_empty() || !self.list.filter().is_empty();
+        let height = height.saturating_sub(usize::from(has_footer));
         let Some(view) = self.list.take_wheel(total, height) else {
             return false;
         };
