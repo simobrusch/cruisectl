@@ -92,6 +92,8 @@ mod ui {
     mod split_tabs;
     mod split_together;
     mod sprints;
+    mod starting;
+    mod starting_care;
     mod sub_tasks;
     mod support;
     mod terminal_keys;

@@ -28,7 +28,6 @@ const STARTING: &str = "Starting. A new work folder can take some minutes.";
 const NOTHING_STARTED: &str = "No agent has started.";
 const KEPT: &str = "No agent has started. What you wrote is here again the next time.";
 const STILL_STARTS: &str = "The agent still starts. You'll see here how that ends.";
-const UNREADABLE: &str = "Your editor left no text, so nothing was changed.";
 
 /// The form for one story.
 #[derive(Debug)]
@@ -255,9 +254,8 @@ impl App {
         let Some(sheet) = self.agent_sheet() else {
             return false;
         };
-        match text {
-            Some(text) => sheet.edited(text.into()),
-            None => sheet.say_problem(UNREADABLE),
+        if let Some(text) = text {
+            sheet.edited(text.into());
         }
         true
     }

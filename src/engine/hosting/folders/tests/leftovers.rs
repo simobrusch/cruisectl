@@ -23,7 +23,7 @@ impl Site {
     }
 
     /// The engine after this one.
-    fn next(&self) -> GitFolders {
+    pub fn next(&self) -> GitFolders {
         folders(&self.world, &self.settings)
     }
 }

@@ -58,7 +58,7 @@ agents = [\"claude\"]
     assert_eq!(agents, ["Claude Code", "GitHub Copilot CLI", "OpenCode"]);
     assert_eq!(api.agents[0].model.as_deref(), Some("opus"));
     let why_not = |at: usize| api.agents[at].why_not.as_deref().expect("a reason");
-    assert!(why_not(1).contains("rights"), "{}", why_not(1));
+    assert!(why_not(1).contains("known for what"), "{}", why_not(1));
     assert!(why_not(2).starts_with("OpenCode can't work in a terminal"));
 
     assert_eq!(offer.story, key(STORY));
@@ -113,6 +113,18 @@ async fn the_next_agent_goes_on_with_the_branch_of_the_last_one() {
         why.ends_with("can't be looked at: The disk is away."),
         "{why}"
     );
+}
+
+#[tokio::test]
+async fn words_that_no_agent_can_get_make_no_folder() {
+    let stage = Stage::new().await;
+    let start = AgentStart {
+        instructions: "x".repeat(300 * 1024),
+        ..stage.seen().await
+    };
+    let why = failed(stage.begin_with(start).await);
+    assert!(why.contains("too long for an agent"), "{why}");
+    assert_eq!(stage.fake.did(), [""; 0]);
 }
 
 #[tokio::test]

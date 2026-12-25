@@ -76,6 +76,10 @@ impl Engine {
             conversation,
             brief: Some(Brief::new(start.instructions, &offer.story)),
         };
+        // Before anything is made for it.
+        if let Some(brief) = &job.brief {
+            brief.text().map_err(|why| why.to_string())?;
+        }
         let opening = live.folders.open(&work).await;
         let opening = opening.map_err(|failure| format!("{}.", failure.why))?;
         let opened = match live.agents.open(&opening.place, job).await {

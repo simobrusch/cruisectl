@@ -383,4 +383,4 @@ fn without_stop(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::engine::hosting) mod tests;

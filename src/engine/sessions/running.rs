@@ -170,7 +170,7 @@ impl Engine {
     }
 
     /// With these variables of the user.
-    pub(super) async fn start_shell_with(
+    pub(in crate::engine) async fn start_shell_with(
         &self,
         env: Vec<(String, String)>,
         folder: PathBuf,

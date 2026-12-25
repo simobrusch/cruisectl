@@ -110,6 +110,22 @@ impl Registry for People {
     }
 }
 
+/// For tests of others: agents with a made-up login. No service is asked whose it is.
+pub(crate) fn with_login(data: &Path, env: Vec<(String, String)>) -> Runner {
+    let mut runner = Runner::new(data, env);
+    let people = People::default();
+    people.is_silent(true);
+    runner.registry = Arc::new(people);
+    let homes = data.join("agent-homes/claude");
+    fs::create_dir_all(homes.join("login")).expect("create");
+    write(
+        &homes.join("login/.credentials.json"),
+        &a_login("the first login"),
+    );
+    write(&homes.join("account.json"), ACCOUNT);
+    runner
+}
+
 impl Stage {
     fn new() -> Self {
         let fake = Fake::new();

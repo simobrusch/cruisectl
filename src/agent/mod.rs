@@ -31,7 +31,7 @@ pub(crate) mod samples;
 mod start;
 mod test_run;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod verdict;
 mod watch;
 mod words;

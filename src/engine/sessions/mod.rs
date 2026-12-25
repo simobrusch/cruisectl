@@ -21,7 +21,7 @@ mod watch;
 mod worker;
 
 #[cfg(test)]
-mod tests;
+pub(in crate::engine) mod tests;
 
 use jiff::Timestamp;
 

@@ -256,13 +256,13 @@ pub struct Stage {
     pub settings: Arc<Mutex<String>>,
     works: Option<JoinHandle<()>>,
     world: Arc<World>,
-    dir: TempDir,
+    pub dir: TempDir,
 }
 
 impl Stage {
     pub async fn new() -> Self {
         let mut stage = Self::without_agents().await;
-        stage.begin().await;
+        stage.begin();
         stage
     }
 
@@ -290,7 +290,14 @@ impl Stage {
         stage
     }
 
-    async fn begin(&mut self) {
+    fn begin(&mut self) {
+        let agents = Arc::new(self.fake.clone());
+        let mut live = Live::new(self.fake.clone(), agents, self.dir.path());
+        live.pause = Duration::from_millis(10);
+        self.begin_with_live(live);
+    }
+
+    pub fn begin_with_live(&mut self, live: Live) {
         let (settings, home) = (self.settings.clone(), self.dir.path().to_path_buf());
         let read = move |_| {
             let text = settings.lock().expect("no panic").clone();
@@ -299,9 +306,6 @@ impl Stage {
         };
         let outside = outside(&self.world, Arc::new(self.engine.book()));
         let host = Host::new(outside, Arc::new(NoLogins), Arc::new(read));
-        let agents = Arc::new(self.fake.clone());
-        let mut live = Live::new(self.fake.clone(), agents, self.dir.path());
-        live.pause = Duration::from_millis(10);
         self.engine.set_host(host.with_live(live));
     }
 
@@ -327,7 +331,7 @@ impl Stage {
         }
         self.engine = engine(&self.dir);
         self.engine.sync().await;
-        self.begin().await;
+        self.begin();
     }
 
     /// As the last engine left them, which is closed.
