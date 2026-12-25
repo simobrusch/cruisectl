@@ -9,17 +9,19 @@ use uuid::Uuid;
 
 use super::agents::agents;
 use super::edit::Issues;
+use super::posts::Posts;
 use super::sprints::Sprints;
 use super::{create, data, github};
 use crate::domain::{
     Changed, Choice, Content, Created, Deed, FieldAsk, IssueId, Landed, Made, NewStory, OpenStory,
-    Session, Spot, SprintContents, SprintFacts, Status, Story, StoryChange, StoryDetails,
+    PostKind, Session, Spot, SprintContents, SprintFacts, Status, Story, StoryChange, StoryDetails,
     StoryForm, StoryKey, Subject, ranked,
 };
 use crate::ports::{
     Agents, Ask, DemoAgent, Fetched, Found, GitHub, GitHubAsk, GitHubData, GitHubFetched,
-    GitHubHands, Jira, JiraData, Moving, NewSprint, Place, PortError, Ports, RankMove, Refusal,
-    Sent, SprintMove, SprintStart, StatusMove, Unplanned,
+    GitHubHands, Jira, JiraData, LostPost, Moving, NewPost, NewSprint, NotPosted, OpenPost, Place,
+    PortError, Ports, Posted, RankMove, Refusal, Sent, SprintMove, SprintStart, StatusMove,
+    Unplanned,
 };
 
 /// The story that the demo never lets into the last column, to show a refusal.
@@ -38,11 +40,12 @@ pub fn ports(now: Timestamp) -> Ports {
         now,
         sprints: Mutex::new(Sprints::new(now, &jira)),
         jira: Mutex::new(jira),
-        github: github::github(now),
+        github: Mutex::new(github::github(now)),
         sessions: data::sessions(now),
         made: Mutex::default(),
         fresh: Mutex::default(),
         issues: Mutex::default(),
+        posts: Mutex::default(),
     });
     Ports {
         jira: demo.clone(),
@@ -57,7 +60,7 @@ struct Demo {
     jira: Mutex<JiraData>,
     /// Locked only after `jira`.
     sprints: Mutex<Sprints>,
-    github: GitHubData,
+    github: Mutex<GitHubData>,
     sessions: Vec<Session>,
     /// New stories by their marks.
     made: Mutex<Vec<(Uuid, Created)>>,
@@ -65,6 +68,8 @@ struct Demo {
     fresh: Mutex<Vec<Story>>,
     /// The stories that somebody edits. Locked after `jira`.
     issues: Mutex<Issues>,
+    /// Comments and logged time since the start.
+    posts: Mutex<Posts>,
 }
 
 impl Demo {
@@ -77,13 +82,32 @@ impl Demo {
         self.issues.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn posts(&self) -> MutexGuard<'_, Posts> {
+        self.posts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// With all that somebody has changed since the start.
+    fn story(&self, key: &StoryKey, posts: &Posts) -> Result<StoryDetails, PortError> {
+        let stories = &self.lock().stories;
+        let details = data::details(key, stories, self.now).ok_or_else(|| missing(key))?;
+        let edited = self.issues().text(key);
+        Ok(posts.over(StoryDetails {
+            description: edited.unwrap_or(details.description),
+            ..details
+        }))
+    }
+
     fn sprints(&self) -> MutexGuard<'_, Sprints> {
         self.sprints.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn github(&self) -> MutexGuard<'_, GitHubData> {
+        self.github.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn check_login(&self, me: &str) -> Result<(), PortError> {
-        let now = self.github.me.as_ref();
-        if now.is_some_and(|now| now.id == me) {
+        let github = self.github();
+        if github.me.as_ref().is_some_and(|now| now.id == me) {
             return Ok(());
         }
         let text = "Nothing was sent. The demo is logged in to GitHub as somebody else.";
@@ -103,13 +127,22 @@ impl Jira for Demo {
     }
 
     async fn details(&self, key: &StoryKey, _: Option<u64>) -> Result<StoryDetails, PortError> {
-        let stories = &self.lock().stories;
-        let details = data::details(key, stories, self.now).ok_or_else(|| missing(key))?;
-        let edited = self.issues().text(key);
-        Ok(StoryDetails {
-            description: edited.unwrap_or(details.description),
-            ..details
-        })
+        self.story(key, &self.posts())
+    }
+
+    async fn open_post(&self, key: &StoryKey, kind: &PostKind) -> Result<OpenPost, PortError> {
+        let posts = self.posts();
+        posts.open(&self.story(key, &posts)?, kind)
+    }
+
+    async fn post(&self, post: &NewPost) -> Result<Posted, NotPosted> {
+        let mut posts = self.posts();
+        let story = self.story(post.key(), &posts)?;
+        posts.post(&story, post)
+    }
+
+    async fn find_post(&self, lost: &LostPost) -> Result<Option<Posted>, PortError> {
+        Ok(self.posts().has(lost).then_some(Posted::AsSaid))
     }
 
     async fn move_story(&self, change: &StatusMove) -> Result<Status, PortError> {
@@ -227,7 +260,7 @@ impl Jira for Demo {
 impl GitHub for Demo {
     async fn fetch(&self, _: &GitHubAsk) -> Result<GitHubFetched, PortError> {
         Ok(GitHubFetched {
-            data: Some(self.github.clone()),
+            data: Some(self.github().clone()),
             missing: Vec::new(),
             cut: Vec::new(),
             gone: Vec::new(),
@@ -236,16 +269,15 @@ impl GitHub for Demo {
     }
 
     async fn look(&self, at: &Subject) -> Result<Content, PortError> {
-        github::look(at, &self.github, self.now)
+        github::look(at, &self.github(), self.now)
     }
 }
 
 #[async_trait]
 impl GitHubHands for Demo {
-    async fn make(&self, me: &str, _: &Deed) -> Result<Made, PortError> {
+    async fn make(&self, me: &str, deed: &Deed) -> Result<Made, PortError> {
         self.check_login(me)?;
-        let text = "Nothing was changed. The demo can't do this yet.";
-        Err(PortError::Refused(text.into()))
+        github::deeds::make(deed, &mut self.github(), self.now)
     }
 
     async fn find_out(&self, me: &str, _: &Deed, _: &Sent) -> Result<Found, PortError> {

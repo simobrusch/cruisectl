@@ -2,7 +2,9 @@
 
 use ratatui::text::Span;
 
-use crate::domain::{BoardKind, ItemRef, Readiness, Snapshot, Story, StoryKey, is_unstarted};
+use crate::domain::{
+    BoardKind, ItemRef, Readiness, Snapshot, Sprint, Story, StoryKey, is_unstarted,
+};
 use crate::ui::hits::Spot;
 use crate::ui::screens::list::Entry;
 use crate::ui::screens::table::Group;
@@ -44,14 +46,59 @@ impl Entry for Row<'_> {
     }
 }
 
+/// What the name of a group stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum List {
+    Sprint(u64),
+    Backlog,
+    Board,
+    /// The board has only one list.
+    All,
+    /// Sprints that Jira did not name.
+    Unknown,
+}
+
+pub(super) fn list_of(s: &Snapshot, story: &Story) -> List {
+    if !s.board.has_backlog() {
+        return List::All;
+    }
+    match story.sprint {
+        _ if s.is_in_backlog(story) => List::Backlog,
+        Some(id) if s.sprints.iter().any(|sprint| sprint.id == id) => List::Sprint(id),
+        _ if s.board.has_sprints() => List::Unknown,
+        _ => List::Board,
+    }
+}
+
+/// The lists in the order of [`groups`].
+pub(super) fn lists(s: &Snapshot) -> Vec<List> {
+    if s.board.has_sprints() {
+        let sprints = in_order(s).map(|sprint| List::Sprint(sprint.id));
+        return sprints.chain([List::Backlog, List::Unknown]).collect();
+    }
+    if s.board.has_backlog() {
+        return vec![List::Board, List::Backlog];
+    }
+    vec![List::All]
+}
+
+/// The active sprints come first.
+fn in_order(s: &Snapshot) -> impl Iterator<Item = &Sprint> {
+    let of = |active| s.sprints.iter().filter(move |x| x.active == active);
+    of(true).chain(of(false))
+}
+
+/// Whether one of the stories can be ranked before the other.
+pub(super) fn shares_list(s: &Snapshot, one: &Story, other: &Story) -> bool {
+    one.sprint == other.sprint && s.is_in_backlog(one) == s.is_in_backlog(other)
+}
+
 /// The rows of the sprint, board or backlog that the story is in, as far as Jira has
 /// them.
 pub(super) fn section_of<'a>(s: &'a Snapshot, key: &StoryKey) -> Option<Vec<Row<'a>>> {
     let story = s.stories.iter().find(|story| story.key == *key)?;
     Some(rows(s, |other| {
-        let is_beside =
-            other.sprint == story.sprint && s.is_in_backlog(other) == s.is_in_backlog(story);
-        is_beside && !is_unsaved(&other.key)
+        shares_list(s, story, other) && !is_unsaved(&other.key)
     }))
 }
 
@@ -62,9 +109,7 @@ pub(super) fn groups(s: &Snapshot) -> Vec<Group<Row<'_>>> {
     if !s.board.has_sprints() {
         return groups_without_sprints(s);
     }
-    let (active, future): (Vec<_>, Vec<_>) = s.sprints.iter().partition(|sprint| sprint.active);
-    let sprints = active.into_iter().chain(future);
-    let sprints = sprints.map(|sprint| {
+    let sprints = in_order(s).map(|sprint| {
         let rows = rows(s, |story| story.sprint == Some(sprint.id));
         let active = if sprint.active { "active, " } else { "" };
         Group {

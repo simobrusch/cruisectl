@@ -6,7 +6,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use super::super::View;
-use super::super::looks::{failure_of, lines_of, notes_of};
+use super::super::looks::{failure_of, missing_jobs, reasons};
 use super::super::words::{age, duration, run_mark, run_word};
 use super::Row;
 use crate::domain::{Job, Run, RunState};
@@ -15,9 +15,10 @@ use crate::ui::theme::Theme;
 
 const INDENT: &str = "  ";
 const GAP: &str = "   ";
+const CUT: &str = "  …";
 /// The indent, the symbol and the space after it.
 const SYMBOL_WIDTH: usize = 5;
-/// The log keeps this many lines, however many jobs there are.
+/// The message or the log keeps this many lines, however many jobs there are.
 const LEAST_LOG: usize = 5;
 /// States that one line sums up if the jobs do not all fit.
 const DULL: [RunState; 4] = [
@@ -28,13 +29,14 @@ const DULL: [RunState; 4] = [
 ];
 
 /// What fits into the area. If there is more, the jobs that passed, were
-/// cancelled or skipped become one line each, and the log shows its end.
+/// cancelled or skipped become one line each, and the message is cut at its end. A
+/// log without one shows its end.
 pub fn lines(row: &Row, view: &View, area: Rect) -> Vec<Line<'static>> {
     let theme = view.theme;
     let [columns, height] = [area.width, area.height].map(usize::from);
     let mut lines = head(row, view, columns);
-    let log = log(row.run, view);
-    let log = end_of_log(&log, columns, height);
+    let why = why(row.run, view);
+    let log = why.rows(columns, height);
     // A blank line and the heading come before the log.
     let extra = if log.is_empty() { 0 } else { 2 };
     let room = height.saturating_sub(lines.len() + extra);
@@ -42,15 +44,18 @@ pub fn lines(row: &Row, view: &View, area: Rect) -> Vec<Line<'static>> {
     lines.extend(if row.run.jobs.is_none() {
         vec![Line::styled("  Jobs not read yet.", theme.dim())]
     } else if jobs.is_empty() || jobs.len() + log.len() <= room {
-        all_jobs(jobs, columns, theme)
+        all_jobs(row.run, columns, theme)
     } else {
         let room = room.saturating_sub(log.len().min(LEAST_LOG));
         some_jobs(jobs, columns, room, theme)
     });
     if !log.is_empty() {
         let room = height.saturating_sub(lines.len() + extra);
-        lines.extend([Line::default(), Line::styled("Log", theme.title())]);
-        lines.extend(end_of(log, room).into_iter().map(Line::raw));
+        lines.extend([
+            Line::default(),
+            Line::styled(fit(&why.title, columns), theme.title()),
+        ]);
+        lines.extend(why.fitting(log, room).into_iter().map(Line::raw));
     }
     lines
 }
@@ -60,7 +65,7 @@ fn head(row: &Row, view: &View, columns: usize) -> Vec<Line<'static>> {
     let workflow = fit(&clean(&run.workflow), columns);
     let mut lines = vec![
         Line::styled(workflow, theme.title()),
-        Line::styled(origin(run, view, columns), theme.dim()),
+        Line::styled(origin(row, view, columns), theme.dim()),
     ];
     if let Some(pr) = row.pr {
         let text = format!("{}{GAP}{}", row.place, clean(&pr.title));
@@ -82,22 +87,35 @@ fn head(row: &Row, view: &View, columns: usize) -> Vec<Line<'static>> {
 }
 
 /// The repo, the branch and the age. The age is never cut, and the repo only if
-/// it takes more than half of the line.
-fn origin(run: &Run, view: &View, columns: usize) -> String {
-    let [repo, branch] = [&run.repo, &run.branch].map(|text| clean(text));
+/// it takes more than half of the line. If the list names it, that is enough.
+fn origin(row: &Row, view: &View, columns: usize) -> String {
+    let run = row.run;
+    let [mut repo, branch] = [&run.repo, &run.branch].map(|text| clean(text));
     let started = match age(view.now, run.at).as_str() {
         "now" => "now".to_string(),
         age => format!("{age} ago"),
     };
     let room = columns.saturating_sub(width(&started) + 2 * GAP.len());
+    if !row.repo.is_empty() && width(&repo) + width(&branch) > room {
+        repo.clone_from(&row.repo);
+    }
     let repo = fit(&repo, (room / 2).max(room.saturating_sub(width(&branch))));
     let branch = fit(&branch, room.saturating_sub(width(&repo)));
     [repo, branch, started].join(GAP)
 }
 
-fn all_jobs(jobs: &[Job], columns: usize, theme: Theme) -> Vec<Line<'static>> {
+fn all_jobs(run: &Run, columns: usize, theme: Theme) -> Vec<Line<'static>> {
+    let jobs = run.known_jobs();
     if jobs.is_empty() {
-        return vec![Line::styled("  No jobs yet.", theme.dim())];
+        let text = match run.state {
+            RunState::Queued
+            | RunState::Running
+            | RunState::WaitingForApproval
+            | RunState::ActionRequired
+            | RunState::Other => "No jobs yet.",
+            _ => "No job ran.",
+        };
+        return vec![Line::styled(format!("{INDENT}{text}"), theme.dim())];
     }
     job_lines(&jobs.iter().collect::<Vec<_>>(), columns, theme)
 }
@@ -161,16 +179,65 @@ fn symbol(state: RunState, theme: Theme) -> Span<'static> {
 }
 
 /// Why the run failed, or what is in the way of knowing it.
-fn log(run: &Run, view: &View) -> Vec<String> {
+#[derive(Default)]
+struct Why {
+    title: String,
+    lines: Vec<String>,
+    /// Whether the last lines matter most.
+    is_log: bool,
+}
+
+impl Why {
+    /// Not much more than `height` rows, without a cut mark.
+    fn rows(&self, columns: usize, height: usize) -> Vec<String> {
+        if self.is_log {
+            return end_of_log(&self.lines, columns, height);
+        }
+        let rows = self.lines.iter();
+        let rows = rows.flat_map(|line| log_line(&clean(line), columns));
+        rows.take(height + 1).collect()
+    }
+
+    fn fitting(&self, mut rows: Vec<String>, room: usize) -> Vec<String> {
+        if self.is_log {
+            return end_of(rows, room);
+        }
+        if rows.len() > room {
+            rows.truncate(room.saturating_sub(1));
+            rows.push(CUT.into());
+        }
+        rows
+    }
+}
+
+/// Only the first failed job, because the list names the others.
+fn why(run: &Run, view: &View) -> Why {
     if !run.state.has_failed() {
-        return Vec::new();
+        return Why::default();
     }
     let state = view.looks.state(&failure_of(run), view.now, view.theme);
-    let failure = view.looks.failure(run);
-    // The end is what fits, so what to know about the log comes after it.
-    let lines = failure.map(|failure| [lines_of(failure), notes_of(failure)].concat());
     let state = state.map(|(text, _)| text).into_iter();
-    state.chain(lines.into_iter().flatten()).collect()
+    let failure = view.looks.failure(run);
+    let about_jobs = failure.and_then(missing_jobs).map(String::from);
+    let reason = failure.map(reasons);
+    let Some(reason) = reason.and_then(|reasons| reasons.into_iter().next()) else {
+        return Why {
+            title: "Log".into(),
+            lines: state.chain(about_jobs).collect(),
+            is_log: true,
+        };
+    };
+    let is_log = reason.before.is_some();
+    let place = reason.place.into_iter();
+    let notes = reason.notes.into_iter().chain(about_jobs);
+    let lines = reason.lines.into_iter();
+    Why {
+        title: reason.title,
+        // A log is cut at its start and a message at its end. The notes may go missing
+        // before the message does, as they are on the screen of the run too.
+        lines: state.chain(place).chain(lines).chain(notes).collect(),
+        is_log,
+    }
 }
 
 /// The last rows of the log, more than `height` only if there is more to it.
@@ -209,7 +276,7 @@ fn end_of(lines: Vec<String>, room: usize) -> Vec<String> {
     }
     let skipped = lines.len() - room.saturating_sub(1);
     let end = lines.into_iter().skip(skipped);
-    ["  …".to_string()].into_iter().chain(end).collect()
+    [CUT.to_string()].into_iter().chain(end).collect()
 }
 
 #[cfg(test)]

@@ -170,7 +170,10 @@ fn a_question_never_names_the_run_of_another_repo() {
     let s = known(|pr| pr);
     let ours = crate::domain::samples::run().repo;
 
-    assert_eq!(text(&deed(&ours), &s), "Cancel \"deploy\" on \"main\"?");
+    assert_eq!(
+        text(&deed(&ours), &s),
+        "Cancel \"deploy\" in shop/pay on \"main\" at c0?"
+    );
     let other = text(&deed("shop/other"), &s);
     assert_eq!(other, "Cancel run 7 of shop/other?");
 }
@@ -290,4 +293,148 @@ fn a_deed_without_its_texts_has_none_left() {
         assert!(!bare.has_text(), "{bare:?}");
         assert_eq!(bare.head(), deed.head());
     }
+}
+
+/// Every repo has a `CI` on `main`, and nobody sees the form any more.
+#[test]
+fn the_question_about_a_run_names_its_repo_and_commit() {
+    let mut s = known(|pr| pr);
+    s.runs[0].head = Sha("a1b2c3d4e5".into());
+    let cancel = |force| Deed::Cancel {
+        repo: s.runs[0].repo.clone(),
+        run: s.runs[0].id,
+        attempt: 1,
+        force,
+    };
+    let run = "\"deploy\" in shop/pay on \"main\" at a1b2c3d";
+    assert_eq!(text(&cancel(false), &s), format!("Cancel {run}?"));
+    assert_eq!(
+        text(&cancel(true), &s),
+        format!("Force {run} to end? Its jobs can't clean up then.")
+    );
+}
+
+fn start(branch: &str, inputs: &[(&str, &str)]) -> Deed {
+    let inputs = inputs.iter();
+    let inputs = inputs.map(|(name, value)| ((*name).into(), (*value).into()));
+    Deed::Start {
+        repo: "shop/pay".into(),
+        workflow: 3,
+        branch: branch.into(),
+        inputs: inputs.collect(),
+    }
+}
+
+/// What the user is asked before a start, with these names of the workflow.
+fn asked(deed: Deed, workflow: &str, unset: &[&str]) -> String {
+    let errand = Errand {
+        start: Some(StartNames {
+            workflow: workflow.into(),
+            file: "deploy.yml".into(),
+            unset: unset.iter().map(|name| (*name).into()).collect(),
+        }),
+        ..deed.into()
+    };
+    match question_about(&errand, &snapshot()) {
+        Some(Ask::Yes(text)) => text,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Nobody sees the form any more when they say yes.
+#[test]
+fn the_question_before_a_start_names_all_that_is_sent() {
+    let deed = start("feat/card", &[("environment", "staging"), ("why", "")]);
+
+    assert_eq!(
+        asked(deed.clone(), "Deploy", &["size", "notes"]),
+        "Start \"Deploy\" (\"deploy.yml\") in shop/pay on \"feat/card\"?\n\
+         \u{2502} \"environment\": \"staging\"\n\
+         \u{2502} \"why\": \"\"\n\
+         These have no value and aren't sent: \"size\", \"notes\"."
+    );
+    // Without a name, its number at least can be looked up.
+    let unknown = text(&deed, &snapshot());
+    let first = "Start the workflow 3 in shop/pay on \"feat/card\"?\n";
+    assert!(unknown.starts_with(first), "{unknown}");
+}
+
+/// The end of a branch can be the only part that differs.
+#[test]
+fn the_question_before_a_start_shows_its_branch_and_values_whole() {
+    let long = "word ".repeat(100);
+    let long = long.trim();
+    let branch = format!("dependabot/{}", "deep/".repeat(30));
+
+    let text = asked(start(&branch, &[("notes", long)]), "Deploy", &[]);
+
+    assert!(text.contains(&format!("on \"{branch}\"?")), "{text}");
+    assert!(text.contains(&format!("\"{long}\"")), "{text}");
+}
+
+/// Otherwise the user would agree to something else than what is sent.
+#[test]
+fn two_different_values_never_read_the_same() {
+    let mut read: Vec<String> = Vec::new();
+    for (value, shown) in [
+        ("{\"env\": \"prod\"}", r#"{\"env\": \"prod\"}"#),
+        ("{'env': 'prod'}", "{'env': 'prod'}"),
+        (r#"{\"env\": \"prod\"}"#, r#"{\\\"env\\\": \\\"prod\\\"}"#),
+        ("a b", "a b"),
+        (" a  b ", "<space>a <space>b<space>"),
+        ("<space>a", r"\<space>a"),
+        ("a\nb", r"a\nb"),
+        (r"a\nb", r"a\\nb"),
+        ("a\r\nb\tc", r"a\r\nb\tc"),
+        ("main\u{202e}x", "main<U+202E>x"),
+        ("main<U+202E>x", r"main\<U+202E>x"),
+        ("mainx", "mainx"),
+        ("a\u{a0}b", "a<U+00A0>b"),
+        ("a\u{2028}b", "a<U+2028>b"),
+        ("\u{1b}[2J", "<U+001B>[2J"),
+        ("a < b", "a < b"),
+    ] {
+        let text = asked(start("main", &[("value", value)]), "Deploy", &[]);
+        let (_, line) = text.split_once('\n').expect("a line for the value");
+        assert_eq!(line, format!("\u{2502} \"value\": \"{shown}\""));
+        // The window makes it safe once more, which must not change it.
+        assert_eq!(crate::clean::clean(line), line);
+        assert!(!read.contains(&text), "{text}");
+        read.push(text);
+    }
+}
+
+/// Whoever expects their latest commit to run would wait for nothing.
+#[test]
+fn the_question_before_a_rerun_names_its_old_commit() {
+    let rerun = |what, run| Deed::Rerun {
+        repo: crate::domain::samples::run().repo,
+        run,
+        attempt: 1,
+        what,
+    };
+    let mut s = known(|pr| pr);
+    s.runs[0].head = Sha("a1b2c3d4e5".into());
+    s.runs[0].jobs = Some(vec![crate::domain::Job {
+        id: 31,
+        name: "lint".into(),
+        state: RunState::Failed,
+        seconds: None,
+        steps: Vec::new(),
+    }]);
+    let after =
+        "of \"deploy\" in shop/pay on \"main\" again? It uses the same commit as before, a1b2c3d.";
+    for (what, named) in [
+        (RerunWhat::All, "all jobs"),
+        (RerunWhat::Failed, "the failed jobs"),
+        (
+            RerunWhat::Job(31),
+            "the job \"lint\" and those that need it",
+        ),
+        (RerunWhat::Job(32), "this job and those that need it"),
+    ] {
+        assert_eq!(text(&rerun(what, 7), &s), format!("Run {named} {after}"));
+    }
+    let unknown = text(&rerun(RerunWhat::All, 8), &s);
+    assert!(unknown.ends_with("again? It uses the same commit as before."));
 }

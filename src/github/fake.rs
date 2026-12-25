@@ -1,11 +1,16 @@
 //! A GitHub server for tests.
 
+mod actions;
+pub(crate) mod failures;
+pub(crate) mod workflows;
+
 use std::collections::{HashMap, VecDeque};
 
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use self::actions::Actions;
 use crate::http::fake::Service;
 
 pub(crate) use crate::http::fake::{Reply, Seen};
@@ -23,6 +28,7 @@ pub(crate) struct Data {
     people: HashMap<String, Value>,
     pages: HashMap<String, Value>,
     queries: HashMap<String, VecDeque<Reply>>,
+    pub(crate) actions: Actions,
 }
 
 impl Data {
@@ -72,7 +78,9 @@ impl Data {
     }
 
     fn read(&self, seen: &Seen) -> Option<Reply> {
-        let body = self.pages.get(seen.url.path())?;
+        let page = self.pages.get(seen.url.path()).cloned();
+        let page = page.map(|body| (body, None));
+        let (body, next) = page.or_else(|| self.actions.read(&seen.url))?;
         // GitHub's own depend on the login as well.
         let sum = Sha256::digest(format!("{:?}{body}", seen.bearer()));
         let etag: String = sum.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -81,7 +89,11 @@ impl Data {
         let reply = if is_known {
             Reply::text(304, "")
         } else {
-            Reply::json(200, body)
+            Reply::json(200, &body)
+        };
+        let reply = match next {
+            Some(next) => reply.header("Link", &format!("<{next}>; rel=\"next\"")),
+            None => reply,
         };
         Some(reply.header("ETag", &etag))
     }

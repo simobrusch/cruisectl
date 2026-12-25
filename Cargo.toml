@@ -47,7 +47,7 @@ reqwest = { version = "0.13", default-features = false, features = ["gzip", "rus
 rpassword = "7"
 rusqlite = { version = "0.43", features = ["backup", "bundled"] }
 rusqlite_migration = "2.9"
-rustix = { version = "1", features = ["event", "fs", "process", "pty", "stdio", "termios", "time"] }
+rustix = { version = "1", features = ["event", "fs", "net", "process", "pty", "stdio", "termios", "time"] }
 saphyr-parser = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }

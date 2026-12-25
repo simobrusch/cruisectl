@@ -39,7 +39,7 @@ fn open_any(screen: &str, data: Snapshot) -> Ui {
 #[test]
 fn letters_that_come_later_say_so() {
     for screen in everywhere() {
-        for letter in "sacmrtp".chars() {
+        for letter in "samtp".chars() {
             let mut ui = open_any(screen, snapshot());
             assert_eq!(ui.keys(&letter.to_string()), []);
             assert_eq!(ui.bottom(), " Not available yet.", "{screen} {letter}");
@@ -111,19 +111,28 @@ fn keys_for_terminals_say_where() {
     }
 }
 
-/// It stops an agent, and later also something on GitHub.
+/// It stops an agent or cancels a run, and later also rejects something.
 #[test]
-fn stopping_something_on_github_comes_later() {
+fn stopping_needs_something_that_goes_on() {
     for screen in everywhere().filter(|screen| *screen != ":agents") {
-        let is_on_github = [":work", ":pipelines", DETAILS].contains(&screen);
-        let text = if is_on_github {
-            " Not available yet."
-        } else {
-            " Use this in :agents."
+        let text = match screen {
+            // The cursor is on a run that failed.
+            ":work" | ":pipelines" => " This run is over already.",
+            DETAILS => " Not available yet.",
+            _ => " Use this on an agent or a run.",
         };
         let mut ui = open_any(screen, snapshot());
         assert_eq!(press(&mut ui, "x"), 0);
         assert_eq!(ui.bottom(), text, "{screen}");
+    }
+}
+
+#[test]
+fn only_a_run_can_run_again() {
+    for screen in everywhere().filter(|screen| ![":work", ":pipelines"].contains(screen)) {
+        let mut ui = open_any(screen, snapshot());
+        assert_eq!(press(&mut ui, "r"), 0);
+        assert_eq!(ui.bottom(), " Use this on a run.", "{screen}");
     }
 }
 

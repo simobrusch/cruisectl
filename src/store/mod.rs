@@ -117,6 +117,8 @@ const MIGRATIONS: &[&str] = &[
 ",
     // Columns got limits, and a board without sprints says where its backlog is.
     "DELETE FROM cache WHERE kind <> 'account'",
+    // Runs got what tells which of them can replace each other.
+    "DELETE FROM cache WHERE kind = 'run'",
 ];
 
 #[derive(Debug, Error)]

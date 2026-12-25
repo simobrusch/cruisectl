@@ -21,14 +21,21 @@ fn part(status: u16, bytes: &str, range: &str) -> Reply {
     Reply::text(status, bytes).header("Content-Range", range)
 }
 
+fn log_part(bytes: &str, size: u64, is_whole: bool) -> LogPart {
+    LogPart {
+        bytes: bytes.into(),
+        size,
+        is_whole,
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_login_never_reaches_the_log_host() {
     let (fake, client) = job(Reply::text(200, "Hello")).await;
 
     let log = client.log(&LOG, None).await.expect("a log");
 
-    let bytes = b"Hello".to_vec();
-    assert_eq!(log, LogPart { bytes, size: 5 });
+    assert_eq!(log, log_part("Hello", 5, true));
     let seen = asked(&fake);
     assert_eq!(seen.len(), 2);
     assert!(seen[0].bearer().is_some());
@@ -89,24 +96,21 @@ async fn an_unsafe_address_is_not_asked() {
 async fn a_part_of_a_log_knows_the_whole_size() {
     let (fake, client) = job(part(206, "cde", "bytes 2-4/900")).await;
     let log = client.log(&LOG, Some(2..5)).await.expect("a part");
-    let bytes = b"cde".to_vec();
-    assert_eq!(log, LogPart { bytes, size: 900 });
+    assert_eq!(log, log_part("cde", 900, false));
     let headers = &asked(&fake)[1].headers;
     assert_eq!(headers["range"], "bytes=2-4");
     // Packed bytes would be counted in another way.
     assert_eq!(headers["accept-encoding"], "identity");
 
-    // Some hosts send everything.
+    // Some hosts send everything, which shouldn't be asked for once more.
     let (_fake, client) = job(Reply::text(200, "abcdefgh")).await;
     let log = client.log(&LOG, Some(2..5)).await.expect("a part");
-    let bytes = b"cde".to_vec();
-    assert_eq!(log, LogPart { bytes, size: 8 });
+    assert_eq!(log, log_part("abcdefgh", 8, true));
 
     // There is nothing after the end.
     let (_fake, client) = job(part(416, "", "bytes */900")).await;
     let log = client.log(&LOG, Some(900..950)).await.expect("a part");
-    let bytes = Vec::new();
-    assert_eq!(log, LogPart { bytes, size: 900 });
+    assert_eq!(log, log_part("", 900, false));
 }
 
 #[tokio::test(start_paused = true)]

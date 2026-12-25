@@ -1,8 +1,11 @@
 //! GitHub Actions runs, with the jobs and log lines of the one under the cursor.
 
 mod details;
+mod filter;
+mod freshness;
 
 use std::cell::Cell;
+use std::collections::BTreeSet;
 
 use jiff::Timestamp;
 use ratatui::Frame;
@@ -14,7 +17,7 @@ use super::list::{Entry, ListState};
 use super::looks::failure_of;
 use super::table::{Column, Group, Table, draw_footer};
 use super::words::{
-    LOADING, TO_THE_LEFT, TO_THE_RIGHT, age, count, not_connected, notice, run_mark, run_word,
+    TO_THE_LEFT, TO_THE_RIGHT, age, count, not_connected, notice, repo_name, run_mark, run_word,
     story_key,
 };
 use super::{Screen, View};
@@ -22,19 +25,19 @@ use crate::domain::{Action, ItemRef, Pr, Run, RunIndex, RunState, Snapshot, Subj
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
 use crate::ui::hits::{Pane, Spot, Target};
-use crate::ui::text::clean;
+use crate::ui::text::{clean, fit};
 
 /// From this window width on, the details are beside the list.
 const WIDE: u16 = 100;
 const LIST_AT_MOST: u16 = 64;
-const COLUMNS: [Column; 5] = [
+const COLUMNS: [Column; 6] = [
     Column::Left,
     Column::Title,
     Column::Left,
     Column::Left,
+    Column::Left,
     Column::Right,
 ];
-const NO_RUNS: &str = "No pipeline runs yet. Runs of GitHub Actions show up here.";
 
 pub(super) fn screen() -> Box<dyn Screen> {
     Box::new(Pipelines {
@@ -61,6 +64,10 @@ struct Row<'a> {
     pr: Option<&'a Pr>,
     /// The pull request with its story, or the branch.
     place: String,
+    /// Empty if all runs are of the same repo.
+    repo: String,
+    /// The user's ID on GitHub.
+    me: Option<&'a String>,
 }
 
 impl Entry for Row<'_> {
@@ -81,6 +88,10 @@ impl Entry for Row<'_> {
         let all = texts.into_iter().chain(pr.into_iter().flatten());
         all.map(String::as_str).collect()
     }
+
+    fn matches(&self, wanted: &str) -> bool {
+        filter::matches(self, &self.texts(), wanted)
+    }
 }
 
 impl Screen for Pipelines {
@@ -99,7 +110,10 @@ impl Screen for Pipelines {
         let current = rows.find(|row| Some(row.run.id) == current);
         match current {
             Some(row) if self.is_wide.get() => {
-                let list = Constraint::Length(LIST_AT_MOST.min(area.width * 9 / 20));
+                // The names of the repos need some room too.
+                let percent = if row.repo.is_empty() { 45 } else { 52 };
+                let share = area.width.saturating_mul(percent) / 100;
+                let list = Constraint::Length(LIST_AT_MOST.min(share));
                 let [left, right] = Layout::horizontal([list, Constraint::Fill(1)])
                     .spacing(2)
                     .areas(area);
@@ -207,12 +221,20 @@ impl Pipelines {
     }
 
     fn draw_list(&self, frame: &mut Frame, area: Rect, view: &View, groups: &[Group<Row>]) {
-        let empty = empty_text(view.snapshot);
+        let s = view.snapshot;
+        let empty = freshness::empty_text(s);
+        let note = freshness::note(s, view.now).map(|note| fit(&note, area.width.into()));
+        let height = u16::from(note.is_some());
+        let [top, area] =
+            Layout::vertical([Constraint::Length(height), Constraint::Fill(1)]).areas(area);
+        if let Some(note) = note {
+            frame.render_widget(Span::styled(note, view.theme.warning()), top);
+        }
         let table = Table {
             list: &self.list,
             groups,
             columns: &COLUMNS,
-            empty: Some(&empty),
+            empty: s.runs.is_empty().then_some(&*empty),
             wraps: false,
         };
         let is_wide = self.is_wide.get();
@@ -224,6 +246,7 @@ impl Pipelines {
             vec![
                 Span::styled(mark.symbol, mark.style),
                 Span::raw(clean(&run.workflow)),
+                Span::raw(row.repo.clone()),
                 Span::raw(row.place.clone()),
                 Span::styled(jobs, view.theme.dim()),
                 Span::styled(age(view.now, run.at), view.theme.dim()),
@@ -238,29 +261,24 @@ fn draw_details(frame: &mut Frame, area: Rect, view: &View, row: &Row) {
     frame.render_widget(Paragraph::new(lines), area);
 }
 
-/// The snapshot does not say whether GitHub has answered, only whether Jira
-/// has. So this is certain only at the start, and the other text says "yet".
-fn empty_text(s: &Snapshot) -> String {
-    let is_starting = s.synced_at.is_none() && !s.has_trouble() && s.prs.is_empty();
-    let otherwise = if is_starting { LOADING } else { NO_RUNS };
-    not_connected(s, "GitHub").unwrap_or_else(|| otherwise.into())
-}
-
 /// Cancelled runs are not worth a look, nor are older passes and failures that
 /// a newer run has replaced.
 fn groups(s: &Snapshot, midnight: Timestamp) -> Vec<Group<Row<'_>>> {
+    let repos: BTreeSet<&str> = s.runs.iter().map(|run| run.repo.as_str()).collect();
     let group = |name: &str, empty, belongs: &dyn Fn(&Run) -> bool| {
         let mut runs: Vec<&Run> = s.runs.iter().filter(|run| belongs(run)).collect();
         runs.sort_by_key(|run| std::cmp::Reverse((run.at, run.id)));
         Group {
             name: name.into(),
             note: runs.len().to_string(),
-            entries: runs.into_iter().map(|run| row(s, run)).collect(),
-            empty,
+            entries: runs.into_iter().map(|run| row(s, run, &repos)).collect(),
+            empty: freshness::or_unread(s, empty),
         }
     };
     let index = RunIndex::new(s);
-    let is_running = |run: &Run| matches!(run.state, RunState::Running | RunState::Queued);
+    // Nobody knows whether a run in a new state of GitHub is over.
+    let goes_on = [RunState::Running, RunState::Queued, RunState::Other];
+    let is_running = |run: &Run| goes_on.contains(&run.state);
     vec![
         group("Failed", "Nothing failed.", &|run| {
             run.state.has_failed() && !index.is_superseded(run)
@@ -276,7 +294,7 @@ fn groups(s: &Snapshot, midnight: Timestamp) -> Vec<Group<Row<'_>>> {
     ]
 }
 
-fn row<'a>(s: &'a Snapshot, run: &'a Run) -> Row<'a> {
+fn row<'a>(s: &'a Snapshot, run: &'a Run, repos: &BTreeSet<&str>) -> Row<'a> {
     let pr = run.pr.as_ref();
     let known = s.prs.iter().find(|known| Some(&known.id) == pr);
     let story = known.and_then(|pr| pr.story.as_ref());
@@ -289,6 +307,19 @@ fn row<'a>(s: &'a Snapshot, run: &'a Run) -> Row<'a> {
         run,
         pr: known,
         place,
+        repo: short_repo(&run.repo, repos),
+        me: s.github_me.as_ref().map(|me| &me.id),
+    }
+}
+
+/// As short as it can be without being taken for another one.
+fn short_repo(repo: &str, all: &BTreeSet<&str>) -> String {
+    let name = repo_name(repo);
+    let same_name = all.iter().filter(|other| repo_name(other) == name);
+    match (all.len(), same_name.count()) {
+        (0 | 1, _) => String::new(),
+        (_, 1) => clean(name),
+        _ => clean(repo),
     }
 }
 

@@ -7,6 +7,7 @@ mod agents;
 mod backlog;
 mod board;
 pub mod detail;
+pub mod dragging;
 pub mod failure;
 pub(super) mod help;
 mod list;
@@ -14,9 +15,10 @@ mod log;
 pub mod looks;
 pub(super) mod new_story;
 mod pipelines;
+pub(super) mod post;
 pub(super) mod prompt;
 mod table;
-mod words;
+pub(in crate::ui) mod words;
 mod work;
 
 pub(super) use agents::story_of_session;
@@ -127,6 +129,11 @@ pub trait Screen {
     /// What the cursor is on if nobody knows whether it was made, which
     /// [`Cmd::Approve`] settles for the user.
     fn doubt(&self, _snapshot: &Snapshot) -> Option<Doubt> {
+        None
+    }
+
+    /// For stories that the mouse can drag here.
+    fn drags(&self) -> Option<&dyn dragging::Drags> {
         None
     }
 

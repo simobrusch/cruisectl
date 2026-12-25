@@ -1,6 +1,7 @@
 //! Sprints and backlog in rank order, or the board and its backlog if it has no
 //! sprints.
 
+mod dragging;
 mod rows;
 
 use std::cell::RefCell;
@@ -8,6 +9,7 @@ use std::cell::RefCell;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
+use super::dragging::{Drags, Held};
 use super::list::ListState;
 use super::table::{Column, Table};
 use super::words::{before_jira, denied, not_connected, notice};
@@ -18,6 +20,7 @@ use crate::domain::{
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
 use crate::ui::hits::{Pane, Spot};
+use dragging::Shown;
 use rows::{cells, groups, section_of};
 
 const COLUMNS: [Column; 5] = [
@@ -40,6 +43,8 @@ pub(super) fn screen() -> Box<dyn Screen> {
     Box::new(Backlog {
         list: ListState::new(),
         sent: RefCell::new(None),
+        held: RefCell::new(None),
+        shown: RefCell::default(),
         notice: None,
     })
 }
@@ -49,6 +54,9 @@ struct Backlog {
     /// The selected stories that were sent to a sprint or to the board, until
     /// they get there.
     sent: RefCell<Option<Sent>>,
+    /// The story that the mouse holds.
+    held: RefCell<Option<Held>>,
+    shown: RefCell<Shown>,
     notice: Option<String>,
 }
 
@@ -84,7 +92,9 @@ impl Screen for Backlog {
             empty: Some(&empty),
             wraps: false,
         };
-        table.draw(frame, area, view, |row| cells(row, view.theme));
+        let shown = table.draw(frame, area, view, |row| cells(row, view.theme));
+        self.shown.replace(Shown::new(shown, s));
+        self.mark_target(frame, view);
     }
 
     fn forget_items(&mut self) {
@@ -166,6 +176,10 @@ impl Screen for Backlog {
         self.list.current().map(ItemRef::Story)
     }
 
+    fn drags(&self) -> Option<&dyn Drags> {
+        Some(self)
+    }
+
     fn says_not_connected(&self, snapshot: &Snapshot) -> bool {
         self.update(snapshot);
         let is_empty = !self.list.is_filtered() && self.list.current().is_none();
@@ -210,10 +224,7 @@ impl Backlog {
     /// Why Jira would not let the user do this.
     fn refused(&self, cmd: Cmd, s: &Snapshot) -> Option<String> {
         match cmd {
-            Cmd::ToggleSprint if s.board == BoardKind::BacklogColumn => {
-                denied(s, Right::Move, &self.targets())
-            }
-            Cmd::ToggleSprint => denied(s, Right::Plan, &self.targets()),
+            Cmd::ToggleSprint => denied_plan(s, &self.targets()),
             Cmd::RankDown | Cmd::RankUp => denied(s, Right::Rank, self.list.current().as_slice()),
             _ => None,
         }
@@ -318,6 +329,13 @@ impl Backlog {
         };
         self.refused(cmd, s).or_else(|| Some(text.into()))
     }
+}
+
+/// Why Jira would not let these go to another sprint, or onto the board and off it.
+fn denied_plan(s: &Snapshot, stories: &[StoryKey]) -> Option<String> {
+    let is_move = s.board == BoardKind::BacklogColumn;
+    let right = if is_move { Right::Move } else { Right::Plan };
+    denied(s, right, stories)
 }
 
 /// Whether several stories can go to a sprint or to the board together. A new

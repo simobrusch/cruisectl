@@ -13,46 +13,51 @@ use tokio_util::sync::CancellationToken;
 use super::claude::Claude;
 use super::disks::{Room, room};
 use super::follow::{Cut, Followed, follow};
-use super::home::{self, HomeError, is_conversation_gone, login_command};
-use super::leak::{self, Values};
+use super::home::{HomeError, is_conversation_gone, login_command};
+use super::leak::{self, Seen};
 use super::lines::Lines;
+use super::owner::{self, Registry};
 use super::passed::without_codes;
-use super::program::{Call, Program};
+use super::program::Program;
 use super::refusal::Refusal;
 use super::watch::{Limit, Watch};
 use super::words::Words;
-use super::{AgentEnd, AgentPlace, Rights, Sign, StepJob, StepRunner};
+use super::{AgentEnd, AgentPlace, Sign, StepJob, StepRunner};
 use crate::ai;
 use crate::domain::work::{LimitKind, StepEnd, WorkId};
 use crate::pty::{Launch, Limits, Piped, Size, StartError, start_piped};
 
-/// What Claude Code takes on its standard input, in bytes.
-const MOST_INPUT: usize = 10_000_000;
-
 /// Starts a program, or says why not.
-type Start = fn(Launch, Vec<u8>) -> Result<Piped, StartError>;
+type Start = Arc<dyn Fn(Launch, Vec<u8>) -> Result<Piped, StartError> + Send + Sync>;
 
 /// Runs agents, and the tests of a repo. There is no way to do it without the
 /// sandbox. At most one step of a conversation may run at a time.
 ///
-/// **Don't use it for the user yet.** What it runs can reach every port of this
-/// computer and of the local network, and many services there trust whoever can
-/// connect: a browser with remote control, Docker, a database. That has to be
-/// closed first.
+/// What it runs reaches only its service and what the settings of the user name for
+/// this repo. Each step has a copy of the login. If the program renews it, only the
+/// part comes back of which the service says that it belongs to the same account, so
+/// the user has to log in again some hours later.
 ///
-/// All agents share one login, too, which has to end first as well. Each can
-/// change it for all others: one that replaces only the login, and not the name of
-/// the account beside it, isn't noticed at all, and one that changes both is only
-/// noticed at the next start, not by those that run already.
+/// **Call [`Runner::settle_logins`] when the engine starts.** If an engine ends while a
+/// step runs, the copy of its login stays until then.
+///
+/// **Don't use it for the user yet.** Nobody has tried with the real program whether
+/// it renews its login as we expect, and what it writes beside it.
 ///
 /// One command of an agent can fill the disk within a moment, before anybody
 /// looks. It is ended then, but what it wrote stays.
 pub struct Runner {
-    data_dir: PathBuf,
-    /// The values of the logins with which steps have begun. Only in memory.
-    seen: Arc<Mutex<Values>>,
+    pub(super) data_dir: PathBuf,
+    /// The values of the logins that steps had. Only in memory.
+    pub(super) seen: Arc<Mutex<Seen>>,
+    /// What the next step has to tell about the logins of steps that nobody ended.
+    pub(super) about_left: Arc<Mutex<Option<&'static str>>>,
     pub(super) env: Vec<(String, String)>,
     pub(super) start: Start,
+    /// Knows whose login it is.
+    pub(super) registry: Arc<dyn Registry>,
+    /// How often to look whether a login was renewed.
+    pub(super) pause: Duration,
     /// Tells how much is free on a disk.
     pub(super) room: Room,
 }
@@ -65,36 +70,41 @@ impl Runner {
             data_dir: data_dir.into(),
             seen: Arc::default(),
             env,
-            start: start_piped,
+            start: Arc::new(start_piped),
+            registry: Arc::new(owner::Claude),
+            pause: Duration::from_secs(2),
+            about_left: Arc::default(),
             room,
         }
     }
 
-    /// Whether one of these texts or files holds a value of a login of the agents.
-    /// Folders are searched with all that is in them, also the names. Ask before
+    /// Whether one of these texts or files of a work holds a value of a login of the
+    /// agents. Folders are searched with all that is in them, also the names. Ask before
     /// anything that an agent made is shown, committed or sent.
     ///
     /// It is an error if something can't be read, also the login itself. Then
     /// nobody knows, so treat it like a yes. The answer says nothing else on
     /// purpose: don't tell where it was found together with the text there.
     ///
-    /// It knows the login of now and those with which steps of this runner began, so
-    /// it helps an agent nothing to replace it. Keep one runner for all steps: a new
-    /// one knows only the login of now.
+    /// It knows the login of now, those with which steps of this runner began, and
+    /// those that they renewed, so it helps an agent nothing to replace it. What an
+    /// agent put there and nobody confirmed counts only for its own work. Keep one
+    /// runner for all steps: a new one knows only the login of now.
     ///
     /// This is a net and no wall. It doesn't find a value that was split or encoded,
-    /// nor one that came and went during a step. It reads files, so it may not be
+    /// nor one that came and went within moments. It reads files, so it may not be
     /// called where others wait.
     pub fn holds_login(
         &self,
         program: ai::Program,
+        work: &WorkId,
         texts: &[&str],
         files: &[PathBuf],
     ) -> io::Result<bool> {
         let now = leak::in_use(&self.data_dir, program)?;
         let now = now.and(leak::waiting(&self.data_dir, program)?);
         let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
-        let values = seen.clone().and(now);
+        let values = seen.of(work).and(now);
         drop(seen);
         leak::holds(&values, texts, files)
     }
@@ -125,7 +135,7 @@ impl Runner {
         &self,
         prepare: impl FnOnce() -> Result<(Launch, Vec<u8>), Refusal> + Send + 'static,
     ) -> Result<Piped, Refusal> {
-        let start = self.start;
+        let start = Arc::clone(&self.start);
         let starting = spawn_blocking(move || {
             let (launch, input) = prepare()?;
             start(launch, input).map_err(Refusal::Start)
@@ -149,49 +159,6 @@ impl Runner {
         watch
     }
 
-    async fn start_agent(
-        &self,
-        work: &WorkId,
-        place: &AgentPlace,
-        job: &StepJob,
-        program: &Claude,
-    ) -> Result<Piped, Refusal> {
-        let (data_dir, work) = (self.data_dir.clone(), *work);
-        let (chosen, conversation) = (job.choice.program, job.conversation.id);
-        let seen = self.seen.clone();
-        let opening = spawn_blocking(move || {
-            let home = home::open(&data_dir, chosen, &work, conversation)?;
-            // One that can't be read could not be found in a result later, and the
-            // program can't use it either.
-            let values = leak::in_use(&data_dir, chosen).map_err(|_| HomeError::NoLogin)?;
-            let mut seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
-            *seen = std::mem::take(&mut *seen).and(values);
-            Ok(home)
-        });
-        let crashed = |error| Refusal::Start(std::io::Error::other(error).into());
-        let mut home = opening.await.map_err(crashed)?.map_err(Refusal::Home)?;
-        let Call {
-            program,
-            arguments,
-            environment,
-            input,
-        } = program.command(job, &home.folder);
-        if input.len() > MOST_INPUT {
-            return Err(Refusal::TooLarge);
-        }
-        for (name, value) in environment {
-            let value = value.into_string().map_err(|_| {
-                let why = "The folder for the data of cruisectl has a name that isn't text.";
-                Refusal::Home(HomeError::Unusable(why.into()))
-            })?;
-            home.variables.push((name.into(), value));
-        }
-        let args = arguments.into_iter().map(OsString::from).collect();
-        let limits = place.limits(Some(home), job.rights == Rights::Write);
-        let launch = self.launch(program, args, place, limits);
-        self.start(move || Ok((launch, input.into_bytes()))).await
-    }
-
     fn refused(&self, refusal: &Refusal, job: &StepJob) -> AgentEnd {
         let end = match refusal {
             Refusal::Home(HomeError::NoLogin | HomeError::OtherAccount) => {
@@ -205,6 +172,7 @@ impl Runner {
         };
         AgentEnd {
             words: Words::of(&refusal.to_string()).text(),
+            about_login: self.about_login(None),
             ..AgentEnd::only(end)
         }
     }
@@ -231,14 +199,15 @@ impl StepRunner for Runner {
         }
         let mut program = Claude::new(&job);
         let begun = Instant::now();
-        let piped = match self.start_agent(work, place, &job, &program).await {
-            Ok(piped) => piped,
+        let (piped, mut keeper) = match self.start_agent(work, place, &job, &program).await {
+            Ok(started) => started,
             Err(refusal) => return self.refused(&refusal, &job),
         };
         let mut watch = self.watch(place, job.limits.time, Some(job.limits.quiet));
         let mut lines = Lines::default();
         let mut is_strange = false;
-        let followed = follow(&piped, &mut watch, &stop, |piece, watch| {
+        let stop_all = stop.child_token();
+        let following = follow(&piped, &mut watch, &stop_all, |piece, watch| {
             for line in lines.take(piece) {
                 watch.heard();
                 for sign in program.read(&line) {
@@ -251,15 +220,41 @@ impl StepRunner for Runner {
             }
             !is_strange
         });
+        let followed = async {
+            tokio::pin!(following);
+            tokio::select! {
+                followed = &mut following => followed,
+                () = keeper.watch() => {
+                    stop_all.cancel();
+                    following.await
+                }
+            }
+        };
         let followed = followed.await;
+        let login = keeper.finish().await;
         if let Some(line) = lines.last() {
             let signs = program.read(&line);
             is_strange |= signs.iter().any(|sign| matches!(sign, Sign::Strange(_)));
         }
         let end = program.end(followed.code, begun.elapsed());
+        let how = self.how(end.end, &followed, is_strange, &job);
+        let how = match (how, login.verdict.failure()) {
+            (how, _) if followed.is_left || stop.is_cancelled() => how,
+            (_, Some(why)) => {
+                let why = why.into();
+                StepEnd::Failed { why, again: false }
+            }
+            (StepEnd::Login(_), None) if login.is_outdated => {
+                let why = "The login was renewed elsewhere while the agent worked".into();
+                StepEnd::Failed { why, again: true }
+            }
+            (how, None) => how,
+        };
         let end = AgentEnd {
-            end: self.how(end.end, &followed, is_strange, &job),
+            end: how,
+            about_login: self.about_login(login.verdict.text(login.was_renewed)),
             left_out: piped.left_out().to_vec(),
+            blocked: piped.blocked(),
             is_memory_open: !piped.has_memory_limit(),
             ..end
         };
@@ -281,6 +276,17 @@ impl Runner {
         let (program, conversation) = (job.choice.program, job.conversation.id);
         let look = move || is_conversation_gone(&data_dir, program, &work, conversation);
         spawn_blocking(look).await.unwrap_or(false)
+    }
+
+    /// What the user should know, also about logins that were left before.
+    fn about_login(&self, login: Option<String>) -> Option<String> {
+        let mut left = self
+            .about_left
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let left = left.take();
+        let all: Vec<_> = left.map(Into::into).into_iter().chain(login).collect();
+        (!all.is_empty()).then(|| all.join(" "))
     }
 
     /// What we did to the program counts more than what it says itself.

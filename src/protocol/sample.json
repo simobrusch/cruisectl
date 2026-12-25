@@ -1,5 +1,5 @@
 {
-  "protocol": 18,
+  "protocol": 23,
   "to_engine": [
     [
       {
@@ -746,6 +746,7 @@
                 "story": "PAY-1"
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -765,6 +766,7 @@
                 }
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -788,6 +790,7 @@
                 "remark": "IC_1"
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -808,6 +811,7 @@
                 }
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -829,6 +833,7 @@
                 "thread": "PRRT_1"
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -852,6 +857,7 @@
                 "thread": "PRRT_1"
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -890,6 +896,7 @@
                 "verdict": "Approve"
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -928,6 +935,7 @@
                 "verdict": "RequestChanges"
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -968,6 +976,7 @@
                 "verdict": "Comment"
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -989,6 +998,7 @@
                 "title": "Add card form"
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -1012,6 +1022,7 @@
                 }
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -1035,6 +1046,7 @@
                 "was": "9f8e"
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -1058,6 +1070,7 @@
                 "title": "Add card form (#12)"
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -1079,6 +1092,7 @@
                 }
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -1102,6 +1116,7 @@
                 }
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -1123,6 +1138,7 @@
                 }
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -1144,6 +1160,7 @@
                 }
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -1167,6 +1184,7 @@
                 }
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -1188,6 +1206,7 @@
                 }
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -1207,6 +1226,7 @@
                 "run": 7
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -1233,6 +1253,7 @@
                 "workflow": 3
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -1252,6 +1273,7 @@
                 "what": "All"
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -1271,6 +1293,7 @@
                 "what": "Failed"
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -1294,6 +1317,7 @@
                 }
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -1321,6 +1345,7 @@
                 "run": 7
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -1348,6 +1373,7 @@
                 "run": 7
               }
             },
+            "start": null,
             "text": null,
             "then": null
           },
@@ -1371,6 +1397,7 @@
                 "title": "Add card form"
               }
             },
+            "start": null,
             "text": {
               "id": "00000000-0000-0000-0000-000000000000",
               "instead": []
@@ -1385,6 +1412,37 @@
                 }
               }
             }
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": "Yes",
+          "errand": {
+            "deed": {
+              "Start": {
+                "branch": "main",
+                "inputs": [
+                  [
+                    "target",
+                    "staging"
+                  ]
+                ],
+                "repo": "shop/pay",
+                "workflow": 3
+              }
+            },
+            "start": {
+              "file": "deploy.yml",
+              "unset": [
+                "note"
+              ],
+              "workflow": "Deploy"
+            },
+            "text": null,
+            "then": null
           },
           "id": 1,
           "me": "a1"
@@ -1639,6 +1697,216 @@
           "session": "00000000-0000-0000-0000-000000000002"
         }
       }
+    ],
+    [
+      {
+        "Post": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Start": {
+              "key": "PAY-1",
+              "kind": "Comment"
+            }
+          }
+        }
+      },
+      {
+        "Post": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Start": {
+              "key": "PAY-1",
+              "kind": {
+                "Reply": "7"
+              }
+            }
+          }
+        }
+      },
+      {
+        "Post": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Start": {
+              "key": "PAY-1",
+              "kind": {
+                "Edit": "8"
+              }
+            }
+          }
+        }
+      },
+      {
+        "Post": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Start": {
+              "key": "PAY-1",
+              "kind": "Time"
+            }
+          }
+        }
+      },
+      {
+        "Post": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Open": {
+              "id": "00000000-0000-0000-0000-000000000001"
+            }
+          }
+        }
+      },
+      {
+        "Post": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Keep": {
+              "id": "00000000-0000-0000-0000-000000000001",
+              "input": {
+                "people": [
+                  {
+                    "id": "a1",
+                    "name": "Alex"
+                  }
+                ],
+                "spent": "1h 30m",
+                "started": "2026-12-24 09:30",
+                "text": "@Alex Example, done."
+              },
+              "key": "PAY-1",
+              "kind": "Comment",
+              "typing": {
+                "edited": [
+                  {
+                    "file": "00000000-0000-0000-0000-000000000004",
+                    "version": 9
+                  }
+                ],
+                "edits": null,
+                "now": "00000000-0000-0000-0000-000000000003",
+                "seen": [
+                  "00000000-0000-0000-0000-000000000002"
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "Post": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Send": {
+              "agreed": "00000000-0000-0000-0000-000000000005",
+              "post": {
+                "id": "00000000-0000-0000-0000-000000000001",
+                "input": {
+                  "people": [
+                    {
+                      "id": "a1",
+                      "name": "Alex"
+                    }
+                  ],
+                  "spent": "1h 30m",
+                  "started": "2026-12-24 09:30",
+                  "text": "@Alex Example, done."
+                },
+                "key": "PAY-1",
+                "kind": "Comment",
+                "typing": {
+                  "edited": [
+                    {
+                      "file": "00000000-0000-0000-0000-000000000004",
+                      "version": 9
+                    }
+                  ],
+                  "edits": null,
+                  "now": "00000000-0000-0000-0000-000000000003",
+                  "seen": [
+                    "00000000-0000-0000-0000-000000000002"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "Post": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Drop": {
+              "confirmed": true,
+              "id": "00000000-0000-0000-0000-000000000001",
+              "seen": [
+                "00000000-0000-0000-0000-000000000002"
+              ],
+              "texts": [
+                {
+                  "file": "00000000-0000-0000-0000-000000000004",
+                  "version": 7
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "Post": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Shown": {
+              "id": "00000000-0000-0000-0000-000000000001"
+            }
+          }
+        }
+      }
     ]
   ],
   "to_ui": [
@@ -1819,6 +2087,75 @@
         ],
         "pending": [
           "PAY-1"
+        ],
+        "posts": [
+          {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "is_on_disk": true,
+            "key": "PAY-1",
+            "kind": "Comment",
+            "since": "1970-01-01T00:00:07Z",
+            "stage": "Writing",
+            "start": "Done."
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "is_on_disk": true,
+            "key": "PAY-1",
+            "kind": "Comment",
+            "since": "1970-01-01T00:00:07Z",
+            "stage": "Sending",
+            "start": "Done."
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "is_on_disk": true,
+            "key": "PAY-1",
+            "kind": "Comment",
+            "since": "1970-01-01T00:00:07Z",
+            "stage": "Unclear",
+            "start": "Done."
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "is_on_disk": true,
+            "key": "PAY-1",
+            "kind": "Comment",
+            "since": "1970-01-01T00:00:07Z",
+            "stage": {
+              "Unknown": "Busy."
+            },
+            "start": "Done."
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "is_on_disk": true,
+            "key": "PAY-1",
+            "kind": "Comment",
+            "since": "1970-01-01T00:00:07Z",
+            "stage": "Missing",
+            "start": "Done."
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "is_on_disk": true,
+            "key": "PAY-1",
+            "kind": "Comment",
+            "since": "1970-01-01T00:00:07Z",
+            "stage": {
+              "Refused": "No."
+            },
+            "start": "Done."
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "is_on_disk": true,
+            "key": "PAY-1",
+            "kind": "Comment",
+            "since": "1970-01-01T00:00:07Z",
+            "stage": "Arrived",
+            "start": "Done."
+          }
         ],
         "problems": [
           "You're offline."
@@ -4057,6 +4394,7 @@
               "repo": "shop/pay"
             },
             "repo": "shop/pay",
+            "series": "1",
             "state": "Failed",
             "url": "https://github.com/shop/pay/actions/runs/7",
             "workflow": "deploy"
@@ -4074,6 +4412,7 @@
               "repo": "shop/pay"
             },
             "repo": "shop/pay",
+            "series": "1",
             "state": "Failed",
             "url": "https://github.com/shop/pay/actions/runs/7",
             "workflow": "deploy"
@@ -4904,10 +5243,19 @@
                   "size": 2048
                 }
               ],
+              "closed": {
+                "comments": "Customers would see it.",
+                "time": "Off."
+              },
               "comment_total": 4,
               "comments": [
                 {
                   "at": "1970-01-01T00:00:08Z",
+                  "audience": {
+                    "id": "7f1a",
+                    "kind": "Group",
+                    "name": "staff"
+                  },
                   "author": {
                     "id": "a1",
                     "name": "Alex"
@@ -5633,6 +5981,7 @@
           "answer": {
             "Ok": {
               "Failure": {
+                "is_running": true,
                 "is_workflow_broken": true,
                 "jobs": [
                   {
@@ -5650,6 +5999,7 @@
                       ]
                     },
                     "id": 9,
+                    "lacks_notes": true,
                     "log": {
                       "before": 120,
                       "lines": [
@@ -5707,7 +6057,10 @@
                       "missing": null
                     },
                     "name": "build",
-                    "step": "Run tests"
+                    "step": {
+                      "name": "Run tests",
+                      "number": 4
+                    }
                   },
                   {
                     "finding": {
@@ -5722,13 +6075,17 @@
                       ]
                     },
                     "id": 9,
+                    "lacks_notes": true,
                     "log": {
                       "before": null,
                       "lines": [],
                       "missing": "Gone"
                     },
                     "name": "build",
-                    "step": "Run tests"
+                    "step": {
+                      "name": "Run tests",
+                      "number": 4
+                    }
                   },
                   {
                     "finding": {
@@ -5743,13 +6100,17 @@
                       ]
                     },
                     "id": 9,
+                    "lacks_notes": true,
                     "log": {
                       "before": null,
                       "lines": [],
                       "missing": "StillRunning"
                     },
                     "name": "build",
-                    "step": "Run tests"
+                    "step": {
+                      "name": "Run tests",
+                      "number": 4
+                    }
                   },
                   {
                     "finding": {
@@ -5764,13 +6125,17 @@
                       ]
                     },
                     "id": 9,
+                    "lacks_notes": true,
                     "log": {
                       "before": null,
                       "lines": [],
                       "missing": "TooLarge"
                     },
                     "name": "build",
-                    "step": "Run tests"
+                    "step": {
+                      "name": "Run tests",
+                      "number": 4
+                    }
                   },
                   {
                     "finding": {
@@ -5785,15 +6150,47 @@
                       ]
                     },
                     "id": 9,
+                    "lacks_notes": true,
                     "log": {
                       "before": null,
                       "lines": [],
                       "missing": "Failed"
                     },
                     "name": "build",
-                    "step": "Run tests"
+                    "step": {
+                      "name": "Run tests",
+                      "number": 4
+                    }
+                  },
+                  {
+                    "finding": {
+                      "from": "Annotation",
+                      "is_sure": true,
+                      "place": {
+                        "line": 3,
+                        "path": "src/card.rs"
+                      },
+                      "text": [
+                        "test failed"
+                      ]
+                    },
+                    "id": 9,
+                    "lacks_notes": true,
+                    "log": {
+                      "before": null,
+                      "lines": [],
+                      "missing": {
+                        "Refused": "No."
+                      }
+                    },
+                    "name": "build",
+                    "step": {
+                      "name": "Run tests",
+                      "number": 4
+                    }
                   }
-                ]
+                ],
+                "missing": "Failed"
               }
             }
           },
@@ -6656,6 +7053,144 @@
               ],
               "remark": "The backlog couldn't be read."
             }
+          },
+          "ask": 1
+        }
+      }
+    ],
+    [
+      {
+        "Post": {
+          "answer": {
+            "Page": {
+              "form": {
+                "answered": null,
+                "audience": {
+                  "id": "7f1a",
+                  "kind": "Group",
+                  "name": "staff"
+                },
+                "day": {
+                  "day": 480,
+                  "week": 2400
+                },
+                "knows_readers": true,
+                "notes": [
+                  "Jira didn't say who is there."
+                ],
+                "people": [
+                  {
+                    "id": "a1",
+                    "name": "Alex"
+                  }
+                ]
+              },
+              "found": {
+                "field": null,
+                "file": "00000000-0000-0000-0000-000000000004",
+                "text": "Done."
+              },
+              "id": "00000000-0000-0000-0000-000000000001",
+              "input": {
+                "people": [
+                  {
+                    "id": "a1",
+                    "name": "Alex"
+                  }
+                ],
+                "spent": "1h 30m",
+                "started": "2026-12-24 09:30",
+                "text": "@Alex Example, done."
+              },
+              "is_kept": true,
+              "key": "PAY-1",
+              "kind": "Time",
+              "may_be_there": true,
+              "version": "00000000-0000-0000-0000-000000000002"
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Post": {
+          "answer": {
+            "Kept": {
+              "id": "00000000-0000-0000-0000-000000000001",
+              "moved": "Moved."
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Post": {
+          "answer": {
+            "Ask": {
+              "agree": "00000000-0000-0000-0000-000000000005",
+              "audience": {
+                "id": "7f1a",
+                "kind": "Group",
+                "name": "staff"
+              },
+              "id": "00000000-0000-0000-0000-000000000001",
+              "question": "Send it?"
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Post": {
+          "answer": {
+            "NotSent": {
+              "id": "00000000-0000-0000-0000-000000000001",
+              "why": "No."
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Post": {
+          "answer": {
+            "WouldLose": {
+              "question": "Throw it away?",
+              "yes": {
+                "Open": {
+                  "id": "00000000-0000-0000-0000-000000000001"
+                }
+              }
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Post": {
+          "answer": {
+            "Done": "Sent."
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Post": {
+          "answer": {
+            "Careful": {
+              "comment": "10001",
+              "id": "00000000-0000-0000-0000-000000000001",
+              "key": "PAY-1",
+              "text": "Look at it."
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Post": {
+          "answer": {
+            "Failed": "No."
           },
           "ask": 1
         }

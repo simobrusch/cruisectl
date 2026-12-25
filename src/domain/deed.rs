@@ -11,7 +11,9 @@ use super::{
 mod errand;
 mod question;
 
-pub use errand::{Cancelled, DeedId, Doubt, Ended, Errand, KeptText, MadeItem, TextRef};
+pub use errand::{
+    Cancelled, DeedId, Doubt, Ended, Errand, KeptText, MadeItem, StartNames, TextRef,
+};
 pub use question::{Ask, question, question_about};
 
 /// One that is about a certain commit names it. If there is a newer one, GitHub

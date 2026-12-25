@@ -1,6 +1,6 @@
 //! Pipelines: what failed, waits, runs and passed today.
 
-use cruisectl::domain::{Content, Job, Run, RunState};
+use cruisectl::domain::{Content, Job, Repo, Run, RunState, Snapshot};
 use jiff::tz::{Offset, TimeZone};
 use ratatui::style::Color;
 
@@ -35,10 +35,12 @@ fn it_shows_the_runs_by_what_became_of_them() {
             "✗  Nightly e2e",
             "Waiting for approval  1",
             "Deploy production",
-            "Running  1",
+            "Running  2",
+            "Deploy preview",
             "#85 PAY-139",
-            "Passed today  2",
+            "Passed today  3",
             "#88 PAY-142",
+            "50m",
             "Deploy staging",
         ],
     );
@@ -62,7 +64,7 @@ fn a_row_names_the_job_that_matters_and_the_age() {
 
 #[test]
 fn queued_runs_count_as_running_and_cancelled_ones_are_left_out() {
-    let mut data = snapshot();
+    let mut data = one_repo();
     data.runs[3].state = RunState::Queued;
     data.runs[3].jobs = Some(Vec::new());
     data.runs[0].state = RunState::Cancelled;
@@ -75,7 +77,7 @@ fn queued_runs_count_as_running_and_cancelled_ones_are_left_out() {
 
 #[test]
 fn today_begins_at_midnight_where_you_are() {
-    let mut data = snapshot();
+    let mut data = one_repo();
     // It is 12:00 in UTC. These passed at 23:30 and 00:30 UTC.
     data.runs[4].at = ago(12 * 60 + 30);
     data.runs[5].at = ago(11 * 60 + 30);
@@ -94,7 +96,7 @@ fn today_begins_at_midnight_where_you_are() {
 
 #[test]
 fn the_cursor_skips_runs_from_before_today() {
-    let mut data = snapshot();
+    let mut data = one_repo();
     data.runs[4].at = ago(3 * 24 * 60);
     let mut ui = open(":pipelines", data);
     ui.buffer();
@@ -108,7 +110,7 @@ fn the_cursor_skips_runs_from_before_today() {
 
 #[test]
 fn jobs_and_log_lines_are_beside_the_list_from_100_columns() {
-    let mut ui = pipelines();
+    let mut ui = open(":pipelines", one_repo());
     ui.size = (99, 24);
     assert!(!ui.shows("parse_date_utc FAILED"), "{}", ui.text());
 
@@ -131,7 +133,7 @@ fn jobs_and_log_lines_are_beside_the_list_from_100_columns() {
 
 #[test]
 fn the_details_follow_the_cursor() {
-    let mut ui = wide(pipelines());
+    let mut ui = wide(open(":pipelines", one_repo()));
 
     ui.keys("j");
     ui.read();
@@ -193,10 +195,14 @@ fn a_run_without_jobs_says_so() {
     let mut data = snapshot();
     data.runs[0].jobs = Some(Vec::new());
 
-    assert_shows(&wide(open(":pipelines", data.clone())), &["No jobs yet."]);
+    assert_shows(&wide(open(":pipelines", data.clone())), &["No job ran."]);
     let long = log_of(vec!["line".into(); 99]);
-    let ui = wide_with(open(":pipelines", data), long);
-    assert_shows(&ui, &["No jobs yet.", "Log"]);
+    let ui = wide_with(open(":pipelines", data.clone()), long);
+    assert_shows(&ui, &["No job ran.", "Log"]);
+
+    data.runs[0].state = RunState::Queued;
+    data.runs.truncate(1);
+    assert_shows(&wide(open(":pipelines", data)), &["No jobs yet."]);
 }
 
 #[test]
@@ -245,7 +251,7 @@ fn the_first_wide_frame_offers_no_other_pane() {
 
 /// The failed run with a long branch, a long log and a job with a long name.
 fn long_run() -> Ui {
-    let mut data = snapshot();
+    let mut data = one_repo();
     let run = &mut data.runs[0];
     run.branch = "PAY-148-fix-date-parsing-around-the-change-to-summer-time-in-spring".into();
     run.jobs.as_mut().expect("jobs")[2].name =
@@ -325,7 +331,7 @@ fn many_cancelled_jobs_leave_room_for_the_log() {
 
 #[test]
 fn the_kept_filter_shows_in_the_narrow_details_too() {
-    let mut ui = pipelines();
+    let mut ui = open(":pipelines", one_repo());
     ui.keys("/ci");
     ui.key(ENTER);
     ui.ctrl('w');
@@ -337,7 +343,7 @@ fn the_kept_filter_shows_in_the_narrow_details_too() {
 
 #[test]
 fn a_failure_that_a_newer_run_replaced_is_left_out() {
-    let mut data = snapshot();
+    let mut data = one_repo();
     let newer = Run {
         id: 70,
         state: RunState::Passed,
@@ -362,4 +368,226 @@ fn jobs_that_nobody_has_read_are_not_shown_as_none() {
 
     assert!(ui.shows("Jobs not read yet."), "{}", ui.text());
     assert!(!ui.shows("No jobs yet."), "{}", ui.text());
+}
+
+/// Another repo than that of the demo, with a run that passed.
+fn with_repo(mut data: Snapshot, id: &str) -> Snapshot {
+    data.repos.push(Repo {
+        id: id.into(),
+        ..data.repos[0].clone()
+    });
+    data.runs.push(Run {
+        id: 700,
+        repo: id.into(),
+        workflow: "Publish".into(),
+        branch: "trunk".into(),
+        ..data.runs[5].clone()
+    });
+    data
+}
+
+/// Only the runs of its first repo.
+fn one_repo() -> Snapshot {
+    let mut data = snapshot();
+    data.repos.truncate(1);
+    let only = data.repos[0].id.clone();
+    data.runs.retain(|run| run.repo == only);
+    data
+}
+
+fn row_of(ui: &Ui, text: &str) -> String {
+    ui.lines().swap_remove(line_of(ui, text))
+}
+
+#[test]
+fn a_row_names_its_repo_if_there_are_several() {
+    let ui = open(":pipelines", one_repo());
+    assert!(!ui.shows("billing-api"), "{}", ui.text());
+
+    let ui = open(":pipelines", with_repo(one_repo(), "shop/docs"));
+    assert!(row_of(&ui, "Publish").contains("docs"), "{}", ui.text());
+    assert!(row_of(&ui, "Nightly e2e").contains("billing-api"));
+    assert!(!ui.shows("shop/"), "{}", ui.text());
+
+    // The details have less room for the full name then.
+    let ui = wide(ui);
+    assert_shows(&ui, &["│  billing-api   PAY-148-fix-date"]);
+
+    let ui = open(":pipelines", with_repo(one_repo(), "lena/billing-api"));
+    assert!(row_of(&ui, "Publish").contains("lena/billing-api"));
+    assert!(row_of(&ui, "Nightly e2e").contains("shop/billing-api"));
+}
+
+#[test]
+fn hidden_characters_in_the_names_of_github_never_reach_the_terminal() {
+    let mut data = with_repo(one_repo(), "shop/do\u{202e}cs");
+    let run = data.runs.last_mut().expect("the run of the other repo");
+    run.workflow = "Pub\u{202e}lish".into();
+    run.branch = "tr\u{202e}unk".into();
+    data.repos[1].synced_at = None;
+    let ui = open(":pipelines", data);
+
+    let row = row_of(&ui, "Publish");
+    assert!(row.contains("docs") && row.contains("trunk"), "{row}");
+    assert_shows(&ui, &["! shop/docs was not read yet."]);
+    assert!(!ui.text().contains('\u{202e}'), "{}", ui.text());
+}
+
+#[test]
+fn the_filter_takes_repo_workflow_and_branch_together() {
+    let data = with_repo(one_repo(), "shop/docs");
+    for (filter, shown) in [
+        ("docs", "Publish"),
+        ("shop/docs trunk", "Publish"),
+        ("trunk publish", "Publish"),
+        ("billing nightly", "Nightly e2e"),
+        ("DEPLOY v2", "Deploy production"),
+    ] {
+        let mut ui = open(":pipelines", data.clone());
+        ui.keys(&format!("/{filter}"));
+        assert_shows(&ui, &[shown]);
+        assert_shows(&ui, &["1 of 1"]);
+    }
+    let mut ui = open(":pipelines", data);
+    ui.keys("/docs nightly");
+    assert_shows(&ui, &["Nothing matches \"docs nightly\"."]);
+}
+
+#[test]
+fn the_filter_finds_the_runs_of_a_person() {
+    let mut data = one_repo();
+    let lena = data.prs.iter().find(|pr| pr.author.name == "Lena");
+    let lena = lena.expect("a pull request of Lena").id.clone();
+    data.runs[3].pr = Some(lena);
+    for (filter, count, hidden) in [
+        ("@me", "1 of 2", "Nightly e2e"),
+        ("@alex", "1 of 2", "Nightly e2e"),
+        ("@lena", "1 of 1", "PAY-148"),
+        ("@me 88", "1 of 1", "PAY-148"),
+        ("@me @lena", "1 of 3", "Nightly e2e"),
+        // The name is not typed yet.
+        ("@", "1 of 6", "Nothing matches"),
+    ] {
+        let mut ui = open(":pipelines", data.clone());
+        ui.keys(&format!("/{filter}"));
+        assert_shows(&ui, &[count]);
+        assert!(!ui.shows(hidden), "{filter}\n{}", ui.text());
+    }
+}
+
+#[test]
+fn the_prompt_names_the_people() {
+    let mut ui = pipelines();
+    ui.keys("/");
+
+    assert_shows(&ui, &["@name One person   @me Mine"]);
+}
+
+#[test]
+fn a_run_in_an_unknown_state_is_not_hidden() {
+    let mut data = one_repo();
+    data.runs[1].state = RunState::Other;
+    data.runs[1].jobs = None;
+
+    let ui = open(":pipelines", data);
+
+    assert_shows(&ui, &["Failed  1", "Running  2"]);
+    let row = row_of(&ui, "Nightly e2e");
+    assert!(row.contains('?') && row.contains("unknown"), "{row}");
+}
+
+#[test]
+fn a_repo_that_was_never_read_is_named() {
+    let mut data = with_repo(one_repo(), "shop/docs");
+    data.runs
+        .retain(|run| run.repo == "shop/billing-api" && run.state != RunState::Failed);
+    data.repos[1].synced_at = None;
+
+    let ui = open(":pipelines", data.clone());
+    assert_shows(&ui, &["! shop/docs was not read yet.", "Failed  0"]);
+    assert!(!ui.shows("Nothing failed."), "{}", ui.text());
+    assert_shows(&ui, &["Not all repos were read."]);
+
+    data.repos[1].synced_at = data.repos[0].synced_at;
+    let ui = open(":pipelines", data);
+    assert_shows(&ui, &["Nothing failed."]);
+    assert!(!ui.shows("not read"), "{}", ui.text());
+}
+
+#[test]
+fn runs_from_before_are_not_shown_as_all_there_are() {
+    let mut data = one_repo();
+    data.repos[0].synced_at = None;
+
+    let ui = open(":pipelines", data);
+
+    assert_shows(
+        &ui,
+        &["! shop/billing-api was not read yet.", "Nightly e2e"],
+    );
+}
+
+#[test]
+fn old_data_of_a_repo_says_so() {
+    let mut data = with_repo(one_repo(), "shop/docs");
+    data.repos[1].synced_at = Some(ago(9));
+    let ui = open(":pipelines", data.clone());
+    assert!(!ui.shows("! shop/"), "{}", ui.text());
+
+    data.repos[1].synced_at = Some(ago(130));
+    let ui = open(":pipelines", data.clone());
+    assert_shows(&ui, &["! shop/docs was last read 2h ago."]);
+
+    let mut both = data.clone();
+    both.repos[0].synced_at = Some(ago(30));
+    assert_shows(
+        &open(":pipelines", both),
+        &["! shop/docs was last read 2h ago. 1 more repo is old."],
+    );
+
+    data.repos[0].synced_at = None;
+    let ui = open(":pipelines", data);
+    insta::assert_snapshot!("pipelines_with_old_repos_80x24", ui.text());
+    assert_shows(
+        &ui,
+        &["! shop/billing-api was not read yet. 1 more repo is old."],
+    );
+}
+
+#[test]
+fn runs_that_are_not_worth_a_row_are_not_denied() {
+    let mut data = one_repo();
+    data.runs.truncate(1);
+    data.runs[0].state = RunState::Cancelled;
+
+    let ui = open(":pipelines", data);
+
+    assert_shows(&ui, &["Failed  0", "Nothing failed."]);
+    assert!(!ui.shows("No pipeline runs yet."), "{}", ui.text());
+}
+
+#[test]
+fn no_runs_are_only_claimed_after_an_answer() {
+    let mut data = one_repo();
+    data.runs.clear();
+    assert_shows(
+        &open(":pipelines", data.clone()),
+        &["No pipeline runs yet."],
+    );
+
+    let without_repos = Snapshot {
+        repos: Vec::new(),
+        ..data.clone()
+    };
+    let ui = open(":pipelines", without_repos);
+    assert_shows(&ui, &["No pipeline runs yet."]);
+
+    data.repos[0].synced_at = None;
+    let ui = open(":pipelines", data.clone());
+    assert_shows(&ui, &["Loading..."]);
+    assert!(!ui.shows("not read yet"), "{}", ui.text());
+
+    data.problems = vec!["GitHub: You're offline.".into()];
+    let ui = open(":pipelines", data);
+    assert_shows(&ui, &["No data from GitHub yet."]);
 }

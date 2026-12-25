@@ -1,6 +1,7 @@
 //! What GitHub has in the demo. All times count back from `now`.
 
 mod changes;
+pub(super) mod deeds;
 mod deployments;
 mod diffs;
 mod failures;
@@ -18,6 +19,9 @@ use crate::ports::{GitHubData, PortError};
 
 const REPO: &str = "shop/billing-api";
 const MAIN: &str = "main";
+/// Another repo of the team, with another default branch.
+const SHOP: &str = "shop/web-shop";
+const TRUNK: &str = "trunk";
 const PAGE: &str = "https://github.com/shop/billing-api";
 /// GitHub's own app, which reports the jobs of GitHub Actions as checks.
 const ACTIONS: u64 = 15368;
@@ -26,15 +30,19 @@ pub(super) fn github(now: Timestamp) -> GitHubData {
     let runs = runs::runs(now);
     GitHubData {
         me: Some(alex()),
-        repos: vec![Repo {
-            id: REPO.into(),
-            default_branch: Some(MAIN.into()),
-            right: RepoRight::Write,
-            synced_at: Some(now),
-            quick_environments: Vec::new(),
-        }],
+        repos: vec![repo(REPO, MAIN, now), repo(SHOP, TRUNK, now)],
         prs: prs::prs(now, &runs),
         runs,
+    }
+}
+
+fn repo(id: &str, default_branch: &str, now: Timestamp) -> Repo {
+    Repo {
+        id: id.into(),
+        default_branch: Some(default_branch.into()),
+        right: RepoRight::Write,
+        synced_at: Some(now),
+        quick_environments: Vec::new(),
     }
 }
 
@@ -68,10 +76,9 @@ pub(super) fn look(at: &Subject, data: &GitHubData, now: Timestamp) -> Result<Co
             let job = job.filter(has_step);
             job.map(|job| Content::Log(failures::log(job)))
         }
-        Subject::Workflows { repo } => is_ours(repo).then(|| Content::Workflows(workflows::all())),
+        Subject::Workflows { repo } => workflows::all(repo).map(Content::Workflows),
         Subject::Inputs { repo, workflow, .. } => {
-            let inputs = workflows::inputs(*workflow).filter(|_| is_ours(repo));
-            inputs.map(Content::Inputs)
+            workflows::inputs(repo, *workflow).map(Content::Inputs)
         }
         Subject::Deployments { repo, run } => {
             let run = find_run(data, repo, *run);

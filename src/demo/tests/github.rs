@@ -106,13 +106,13 @@ async fn the_demo_answers_every_question() {
         ]
     };
     let of_runs = data.runs.iter().map(|run| Subject::Failure {
-        repo: repo(),
+        repo: run.repo.clone(),
         run: run.id,
         attempt: run.attempt,
     });
     let logs = data.runs.iter().flat_map(|run| {
         let log = |job: &crate::domain::Job| Subject::Log {
-            repo: repo(),
+            repo: run.repo.clone(),
             run: run.id,
             job: job.id,
             step: None,
@@ -135,16 +135,25 @@ async fn the_demo_answers_every_question() {
         look(&ports, &at).await;
     }
 
-    let Content::Workflows(known) = look(&ports, &Subject::Workflows { repo: repo() }).await else {
-        panic!("other content");
-    };
-    for workflow in known.workflows {
-        let at = Subject::Inputs {
-            repo: repo(),
-            workflow: workflow.id,
-            branch: "main".into(),
+    for repo in data.repos {
+        let at = Subject::Workflows {
+            repo: repo.id.clone(),
         };
-        look(&ports, &at).await;
+        let Content::Workflows(known) = look(&ports, &at).await else {
+            panic!("other content");
+        };
+        assert!(!known.workflows.is_empty(), "{}", repo.id);
+        for workflow in known.workflows {
+            let at = Subject::Inputs {
+                repo: repo.id.clone(),
+                workflow: workflow.id,
+                branch: "main".into(),
+            };
+            let Content::Inputs(inputs) = look(&ports, &at).await else {
+                panic!("other content");
+            };
+            assert!(inputs.inputs.is_some(), "{}", workflow.name);
+        }
     }
 }
 
@@ -153,7 +162,7 @@ async fn failed_runs_have_a_log_and_the_waiting_one_a_deployment() {
     let ports = ports(now());
     for run in github(&ports).await.runs {
         let at = Subject::Failure {
-            repo: REPO.into(),
+            repo: run.repo.clone(),
             run: run.id,
             attempt: run.attempt,
         };
@@ -164,7 +173,7 @@ async fn failed_runs_have_a_log_and_the_waiting_one_a_deployment() {
         assert_eq!(has_log, run.state.has_failed(), "{}", run.id);
 
         let at = Subject::Deployments {
-            repo: REPO.into(),
+            repo: run.repo.clone(),
             run: run.id,
         };
         let Content::Deployments(deployments) = look(&ports, &at).await else {

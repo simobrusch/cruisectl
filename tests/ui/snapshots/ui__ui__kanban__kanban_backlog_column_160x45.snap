@@ -4,7 +4,7 @@ expression: ui.text()
 ---
   DEMO                                                                                                                       6 need you   2 working   1 waiting
  My work  Board  Backlog  Pipelines  Agents  Log                                                                                                 synced 20s ago
- b Board or backlog   J Rank down   / Filter   Enter Open   w New story   e Edit   : Type a command   ? All keys
+ b Board or backlog   J Rank down   / Filter   Enter Open   w New story   e Edit   c Comment   T Log time   : Type a command   ? All keys
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  Board  12 stories, 36 points
    PAY-155    Cache customer lookup    Alex     ready          3 pts

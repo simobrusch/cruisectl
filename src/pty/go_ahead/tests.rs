@@ -1,8 +1,10 @@
 use std::fs::File;
 use std::process::{Child, Command};
+use std::sync::Arc;
 use std::sync::mpsc::channel;
 
 use super::super::helper::id_of;
+use super::super::network::{Internet, Network};
 use super::*;
 
 const SHORT: Duration = Duration::from_millis(300);
@@ -19,7 +21,7 @@ impl Waiting {
     fn start(give: impl FnOnce(GoAhead, Pid) + Send + 'static) -> Self {
         let started = on_lasting_thread(|| {
             let child = Command::new("sleep").arg("1000").spawn().expect("sleep");
-            let go_ahead = GoAhead::new().expect("pipes");
+            let go_ahead = GoAhead::new(None).expect("pipes");
             let [go, ready] = go_ahead.paths();
             let go = File::open(go).expect("should open");
             let ready = File::options().write(true).open(ready);
@@ -154,6 +156,30 @@ fn a_program_that_is_never_ready_is_ended() {
     }
     // Too late.
     waiting.ready.write_all(b"\n").expect_err("nobody listens");
+}
+
+/// The sandbox says that it is ready, but its sockets never came.
+#[tokio::test]
+async fn a_program_without_its_way_out_is_ended() {
+    let mut waiting = Waiting::start(|mut go_ahead, id| {
+        let network = Network {
+            hosts: vec!["api.example.com".into()],
+            local_port: None,
+        };
+        let way = WayOut::new(network, Arc::new(Internet), true).expect("sockets");
+        let (way, open) = way.expect("something may be reached");
+        // The way is open as long as this is there.
+        std::mem::forget(open);
+        go_ahead.way_out = Some(way);
+        go_ahead.give(id).expect("a thread");
+    });
+    waiting.is_ready();
+    assert_eq!(waiting.answer(LONG).as_deref(), Some(&b""[..]));
+    let begun = Instant::now();
+    while waiting.child.try_wait().expect("should look").is_none() {
+        assert!(begun.elapsed() < LONG, "it goes on");
+        thread::yield_now();
+    }
 }
 
 #[test]

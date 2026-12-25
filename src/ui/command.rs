@@ -81,7 +81,15 @@ pub enum Cmd {
     StartAgent,
     Approve,
     Stop,
+    /// Write a comment on a story.
     Comment,
+    /// Answer the comment under the cursor.
+    Answer,
+    /// Edit the user's own comment under the cursor.
+    EditComment,
+    LogTime,
+    /// The comments and the time that Jira doesn't have yet.
+    Unsent,
     Edit,
     Status,
     Rerun,
@@ -123,18 +131,11 @@ pub enum Cmd {
 }
 
 impl Cmd {
-    /// Whether its key does nothing yet on any screen. `Rerun` is one of these,
-    /// but it already restarts a stopped engine.
+    /// Whether its key does nothing yet on any screen.
     pub fn is_later(self) -> bool {
         matches!(
             self,
-            Cmd::StartAgent
-                | Cmd::Approve
-                | Cmd::Comment
-                | Cmd::Status
-                | Cmd::Rerun
-                | Cmd::TakeOver
-                | Cmd::SendToTeam
+            Cmd::StartAgent | Cmd::Approve | Cmd::Status | Cmd::TakeOver | Cmd::SendToTeam
         )
     }
 
@@ -181,6 +182,7 @@ impl Cmd {
                 | Cmd::Browser
                 | Cmd::NewStory
                 | Cmd::Edit
+                | Cmd::Unsent
                 | Cmd::Redraw
                 | Cmd::Show(_)
                 | Cmd::Sprints
@@ -197,7 +199,6 @@ impl Cmd {
             Cmd::Link => Some(not_yet("link")),
             Cmd::Merge => Some(not_yet("merge")),
             Cmd::OpenPr => Some(not_yet("pr")),
-            Cmd::StartRun => Some(not_yet("run")),
             _ => None,
         }
     }
@@ -217,7 +218,7 @@ const COMMANDS: &[(&str, Cmd)] = &[
     ("help", Cmd::Help),
     ("link", Cmd::Link),
     ("log", Cmd::Show(ScreenId::Log)),
-    ("log-time", Cmd::NotReady("log-time")),
+    ("log-time", Cmd::LogTime),
     ("merge", Cmd::Merge),
     ("new", Cmd::NewStory),
     ("pipelines", Cmd::Show(ScreenId::Pipelines)),
@@ -233,6 +234,7 @@ const COMMANDS: &[(&str, Cmd)] = &[
     ("sprint create", Cmd::Sprint(SprintCmd::Create)),
     ("sprint start", Cmd::Sprint(SprintCmd::Start)),
     ("sync", Cmd::Sync),
+    ("unsent", Cmd::Unsent),
     ("work", Cmd::Show(ScreenId::Work)),
 ];
 
@@ -312,9 +314,12 @@ mod tests {
             (":pipelines", Cmd::Show(ScreenId::Pipelines)),
             (":agents", Cmd::Show(ScreenId::Agents)),
             (":log", Cmd::Show(ScreenId::Log)),
+            (":run", Cmd::StartRun),
             (":help", Cmd::Help),
             (":sync", Cmd::Sync),
             (":new", Cmd::NewStory),
+            (":log-time", Cmd::LogTime),
+            (":unsent", Cmd::Unsent),
             (":sprint", Cmd::Sprints),
             (":sprint create", Cmd::Sprint(SprintCmd::Create)),
             (":sprint start", Cmd::Sprint(SprintCmd::Start)),
@@ -368,7 +373,7 @@ mod tests {
 
     #[test]
     fn later_commands_say_they_are_not_available() {
-        for name in ["report", "demo", "log-time"] {
+        for name in ["report", "demo"] {
             let cmd = parse(&format!(":{name}"));
             assert_eq!(cmd, Ok(Cmd::NotReady(name)));
         }
@@ -377,7 +382,6 @@ mod tests {
             ("link", Cmd::Link),
             ("merge", Cmd::Merge),
             ("pr", Cmd::OpenPr),
-            ("run", Cmd::StartRun),
         ] {
             assert_eq!(parse(&format!(":{name}")), Ok(cmd));
             let notice = format!("\":{name}\" isn't available yet.");
@@ -411,14 +415,17 @@ mod tests {
                 "board",
                 "help",
                 "log",
+                "log-time",
                 "new",
                 "pipelines",
                 "q",
                 "quit",
+                "run",
                 "shell",
                 "shutdown",
                 "sprint",
                 "sync",
+                "unsent",
                 "work"
             ]
         );

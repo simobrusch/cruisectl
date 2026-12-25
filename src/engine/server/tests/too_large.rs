@@ -179,6 +179,7 @@ async fn stories_that_never_fit_do_not_lock_the_client_out() {
     assert!(snapshot.stories.is_empty() && snapshot.repos.is_empty());
     assert!(snapshot.prs.is_empty() && snapshot.runs.is_empty());
     assert_eq!(snapshot.problems, ["There is too much data to show."]);
+    assert!(snapshot.is_cut, "its empty lists say nothing");
 }
 
 #[tokio::test(start_paused = true)]

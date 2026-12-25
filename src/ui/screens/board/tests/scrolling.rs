@@ -74,6 +74,7 @@ fn a_card_that_is_too_tall_leaves_room_for_the_count() {
     let runs = (1..=20).map(|id| Run {
         id,
         workflow: format!("Workflow {id}"),
+        series: format!("workflow {id}"),
         branch: "main".into(),
         state: RunState::Failed,
         ..failed.clone()

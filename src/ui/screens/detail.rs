@@ -20,12 +20,13 @@ mod prepared;
 mod reading;
 mod review;
 mod rich;
-mod search;
+pub(super) mod search;
 pub(super) mod shorten;
 mod story;
 mod subject;
 mod tab;
 mod table;
+mod talk;
 mod waiting;
 mod whole;
 
@@ -37,7 +38,7 @@ use jiff::Timestamp;
 
 use super::looks::Looks;
 use super::{View, words};
-use crate::domain::{self, ItemRef, Pr, PrId, Snapshot, StoryDetails, StoryKey, Unread};
+use crate::domain::{self, Closed, ItemRef, Pr, PrId, Snapshot, StoryDetails, StoryKey, Unread};
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
 use crate::ui::text::clean;
@@ -358,16 +359,24 @@ impl Detail {
         let Some(subject) = Subject::find(&self.item, s) else {
             return vec![Cmd::Back];
         };
+        let closed = self.details().map(|details| &details.closed);
+        let may = |why: fn(&Closed) -> &Option<String>| {
+            subject.story.is_some() && closed.is_none_or(|closed| why(closed).is_none())
+        };
+        let comment = self.comment(s);
+        let is_mine = comment.is_some_and(|comment| comment.author.id == s.me.id);
         let has_changes = || self.doc(&subject).rows.iter().any(|row| row.starts_change);
         [
             (Cmd::Back, true),
             (Cmd::Open, self.has_link(&subject)),
+            (Cmd::Open, self.name_of_logs(s).is_some()),
+            (Cmd::Reload, self.reading().is_some_and(Reading::lacks_text)),
             (Cmd::Edit, subject.story.is_some()),
+            (Cmd::Comment, may(|closed| &closed.comments)),
             (
                 Cmd::Browser,
                 subject.story.is_some() || self.shown_page(&subject).is_some(),
             ),
-            (Cmd::Reload, self.reading().is_some_and(Reading::lacks_text)),
             (Cmd::NextMatch, !self.search.is_empty()),
             (Cmd::NextChange, self.tab == Tab::Changes && has_changes()),
             (Cmd::Open, self.picks(Cmd::Open, &subject)),
@@ -375,6 +384,12 @@ impl Detail {
             (Cmd::SelectLines, self.picks(Cmd::SelectLines, &subject)),
             (Cmd::Copy, self.picks(Cmd::Copy, &subject)),
             (Cmd::NextTab, subject.tabs().len() > 1),
+            (
+                Cmd::Answer,
+                may(|closed| &closed.comments) && comment.is_some(),
+            ),
+            (Cmd::EditComment, may(|closed| &closed.comments) && is_mine),
+            (Cmd::LogTime, may(|closed| &closed.time)),
         ]
         .into_iter()
         .filter_map(|(cmd, works)| works.then_some(cmd))
@@ -462,6 +477,7 @@ impl Detail {
                         Some(details) => whole::draw(&mut doc, story, details, context),
                         None => story::draw(&mut doc, story, context),
                     }
+                    talk::draw(&mut doc, subject);
                 }
             }
             (Tab::Agent, _) => agent::draw(&mut doc, &subject.sessions, context),

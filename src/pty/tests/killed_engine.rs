@@ -57,7 +57,12 @@ fn a_played_engine_starts_something() {
     let runtime = Builder::new_current_thread().enable_all().build();
     runtime.expect("a runtime").block_on(async {
         let fake = Fake::new();
-        let mut launch = fake.launch(SLEEP, fake.agent());
+        let hosts: &[&str] = if part == "network" {
+            &["api.example.com"]
+        } else {
+            &[]
+        };
+        let mut launch = fake.launch(SLEEP, fake.agent_with(hosts, None));
         launch.env.push(("LC_NAME".into(), mark.clone()));
         if part == "terminal" {
             let running = start(launch).expect("should start");
@@ -224,6 +229,12 @@ fn an_agent_with_pipes_never_outlives_a_killed_engine() {
     is_never_left("pipes", &MOMENTS);
 }
 
+/// The way out is opened in between, which takes longer.
+#[test]
+fn an_agent_with_a_way_out_never_outlives_a_killed_engine() {
+    is_never_left("network", &LATER_MOMENTS);
+}
+
 #[test]
 fn an_agent_in_a_group_never_outlives_a_killed_engine() {
     is_never_left("group", &LATER_MOMENTS);
@@ -262,6 +273,11 @@ fn an_agent_with_pipes_never_starts_without_its_starter() {
 }
 
 #[test]
+fn an_agent_with_a_way_out_never_starts_without_its_starter() {
+    needs_its_starter("network");
+}
+
+#[test]
 fn an_agent_in_a_terminal_never_starts_without_its_starter() {
     needs_its_starter("terminal");
 }
@@ -291,7 +307,7 @@ fn last_steps(
     let (go, gives) = pipe().expect("a pipe");
     let (ready, says) = pipe().expect("a pipe");
     let mut bash = Command::new("/bin/bash");
-    bash.args(["-c", &script, "bash", "echo", "it runs"]);
+    bash.args(["-c", &script, "bash", "0", "echo", "it runs"]);
     bash.stdin(go).stdout(says).stderr(Stdio::piped());
     let begun = Instant::now();
     let child = bash.spawn().expect("should run");

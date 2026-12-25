@@ -2,8 +2,8 @@
 
 use jiff::Timestamp;
 
-use super::{ACTIONS, MAIN, PAGE, REPO, ago, pr_id};
-use crate::domain::{Check, CheckState, Job, Need, Run, RunState, Sha, StepState};
+use super::{ACTIONS, MAIN, PAGE, REPO, SHOP, TRUNK, ago, pr_id};
+use crate::domain::{Check, CheckState, Job, Need, Run, RunState, Sha, StepState, Workflow};
 
 /// The checks that the rules of the repo name.
 const REQUIRED: [&str; 2] = ["build", "unit tests"];
@@ -32,6 +32,7 @@ const HEADS: [(&str, &str); 6] = [
     ("v2.14.0", "2a95cf7e108b4d36f1e7a05c9d82b64e730fc1a9"),
 ];
 const MAIN_HEAD: &str = "4f06d3ab97e15c28b0d6f4e8a1c7359280be6d4f";
+const SHOP_HEAD: &str = "b61f0e8d27c4953aa8e1d70f62b9c5340de7a81c";
 /// So that a job of one run never has the ID of another one's.
 const JOBS_OF_A_RUN: u64 = 100;
 
@@ -102,6 +103,8 @@ pub(super) fn runs(now: Timestamp) -> Vec<Run> {
         running_ci(now),
         passed_ci(now),
         staging(now),
+        preview(now),
+        shop_ci(now),
     ]
 }
 
@@ -116,6 +119,7 @@ fn run(id: u64, workflow: &str, state: RunState, at: Timestamp, jobs: Vec<Job>) 
         attempt: 1,
         repo: REPO.into(),
         workflow: workflow.into(),
+        series: super::workflows::id(workflow).to_string(),
         branch: MAIN.into(),
         head: head(MAIN),
         event: "push".into(),
@@ -124,6 +128,41 @@ fn run(id: u64, workflow: &str, state: RunState, at: Timestamp, jobs: Vec<Job>) 
         state,
         jobs: Some((1..).zip(jobs).map(numbered).collect()),
         at,
+    }
+}
+
+/// A run on the main branch of the other repo.
+fn shop_run(id: u64, workflow: &str, state: RunState, at: Timestamp, jobs: Vec<Job>) -> Run {
+    Run {
+        repo: SHOP.into(),
+        branch: TRUNK.into(),
+        head: Sha(SHOP_HEAD.into()),
+        url: format!("https://github.com/{SHOP}/actions/runs/{id}"),
+        ..run(id, workflow, state, at, jobs)
+    }
+}
+
+/// One that the user has started by hand.
+pub(super) fn started(id: u64, repo: &str, workflow: &Workflow, branch: &str) -> Run {
+    let head = if repo == SHOP {
+        Sha(SHOP_HEAD.into())
+    } else {
+        head(branch)
+    };
+    Run {
+        repo: repo.into(),
+        series: workflow.id.to_string(),
+        branch: branch.into(),
+        head,
+        event: "workflow_dispatch".into(),
+        url: format!("https://github.com/{repo}/actions/runs/{id}"),
+        ..run(
+            id,
+            &workflow.name,
+            RunState::Queued,
+            Timestamp::now(),
+            Vec::new(),
+        )
     }
 }
 
@@ -248,4 +287,22 @@ fn staging(now: Timestamp) -> Run {
         ago(now, 2 * 60),
         jobs,
     )
+}
+
+fn preview(now: Timestamp) -> Run {
+    let jobs = vec![
+        passed("build pages", 74),
+        job("upload preview", RunState::Running, None),
+    ];
+    let state = RunState::Running;
+    shop_run(7, "Deploy preview", state, ago(now, 2), jobs)
+}
+
+fn shop_ci(now: Timestamp) -> Run {
+    let jobs = vec![
+        passed("build", 96),
+        passed("unit tests", 141),
+        passed("lint", 22),
+    ];
+    shop_run(8, "CI", RunState::Passed, ago(now, 50), jobs)
 }

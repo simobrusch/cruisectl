@@ -5,7 +5,8 @@ use jiff::Timestamp;
 
 use super::{ago, alex, jonas, lena, person, priya};
 use crate::domain::{
-    Attachment, Block, Linked, Person, RichComment, Span, Story, StoryDetails, StoryKey,
+    Attachment, Audience, AudienceKind, Block, Closed, Linked, Person, RichComment, Span, Story,
+    StoryDetails, StoryKey,
 };
 
 /// The story with every kind of text.
@@ -26,6 +27,7 @@ pub(in crate::demo) fn details(
         author: comment.author.clone(),
         at: comment.at,
         text: vec![paragraph(&comment.text)],
+        audience: None,
     });
     let plain = StoryDetails {
         key: key.clone(),
@@ -40,6 +42,7 @@ pub(in crate::demo) fn details(
         links: Vec::new(),
         attachments: Vec::new(),
         url: String::new(),
+        closed: Closed::default(),
     };
     let details = match key.0.as_str() {
         COLORFUL => webhooks(plain, stories),
@@ -141,6 +144,10 @@ fn columns(plain: StoryDetails, stories: &[Story], now: Timestamp) -> StoryDetai
         ago(now, 90),
         "The preview of the export is ready.",
     );
+    let talk = talk.map(|comment| RichComment {
+        audience: (comment.id == LIMITED.to_string()).then(developers),
+        ..comment
+    });
     StoryDetails {
         comments: talk.chain([robot]).collect(),
         links: link("relates to", "PAY-163", stories).into_iter().collect(),
@@ -176,12 +183,24 @@ const TALK: [&str; 24] = [
     "The last row is fine.",
 ];
 
+/// Which of them only the developers see.
+const LIMITED: usize = 23;
+
+fn developers() -> Audience {
+    Audience {
+        kind: AudienceKind::Role,
+        id: Some("10001".into()),
+        name: "Developers".into(),
+    }
+}
+
 fn said(number: usize, author: Person, at: Timestamp, text: &str) -> RichComment {
     RichComment {
         id: number.to_string(),
         author,
         at,
         text: vec![paragraph(text)],
+        audience: None,
     }
 }
 

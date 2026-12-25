@@ -1,5 +1,7 @@
 //! Guards the format of the messages between different versions.
 
+#[path = "post_sample_tests.rs"]
+mod post;
 #[path = "sprint_sample_tests.rs"]
 mod sprint;
 #[path = "terminal_sample_tests.rs"]
@@ -141,6 +143,7 @@ fn snapshot() -> Snapshot {
         stories: stories(),
         unsaved: unsaved(),
         edits: edits(),
+        posts: post::unsent(),
         elsewhere: 1,
         denied: [Right::Move, Right::Rank, Right::Plan, Right::Sprints]
             .map(|right| Denied {
@@ -552,13 +555,13 @@ fn deeds_to_do() -> Vec<ToEngine> {
         errand: Box::new(deed.into()),
         consent,
     });
-    let whole = ToEngine::Do {
+    let whole = [errand(), start_errand()].map(|errand| ToEngine::Do {
         id: 1,
         me: Some(alex().id),
-        errand: Box::new(errand()),
+        errand: Box::new(errand),
         consent: Consent::Yes,
-    };
-    does.chain([whole]).collect()
+    });
+    does.chain(whole).collect()
 }
 
 fn drafts() -> ([ToEngine; 5], [ToUi; 3]) {
@@ -645,6 +648,7 @@ fn a_changed_format_needs_a_new_protocol_number() {
             json!([Service::Jira, Service::Github].map(ToEngine::LoginChanged)),
             json!([Service::Jira, Service::Github].map(ToEngine::LoggedOut)),
             json!(terminal::to_engine()),
+            json!(post::to_engine()),
         ],
         "to_ui": [
             json!(ToUi::Snapshot(Box::new(snapshot()))),
@@ -656,6 +660,7 @@ fn a_changed_format_needs_a_new_protocol_number() {
             json!(drafted),
             json!(terminal::to_ui()),
             json!(story_answers().map(|answer| ToUi::NewStory { ask: 1, answer })),
+            json!(post::to_ui()),
             json!(sprint::to_ui()),
         ],
     });

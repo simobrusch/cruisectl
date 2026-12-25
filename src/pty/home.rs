@@ -1,9 +1,9 @@
 //! The folder in which the program of an agent keeps its login.
 //!
-//! All agents of a program share one login, and a program renews it by putting
-//! a new file in the place of the old one. A single file in a sandbox can't be
-//! replaced like that, so the whole folder is there, and the agent can change
-//! it. What must not go from one agent to the next lies on top of it.
+//! A program renews its login by putting a new file in the place of the old one. A
+//! single file in a sandbox can't be replaced like that, so the whole folder is
+//! there, and the agent can change it. What it may not change, or what has to stay
+//! for its next step, lies on top of it.
 
 use std::fs::File;
 use std::path::{Component, Path, PathBuf};

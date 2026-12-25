@@ -1,5 +1,7 @@
 //! Runs the real program: its commands, and its UI in a pseudo-terminal.
 
+#[path = "binary/comments.rs"]
+mod comments;
 #[path = "binary/crash.rs"]
 mod crash;
 #[path = "binary/demo.rs"]
@@ -18,6 +20,8 @@ mod settings;
 mod terminals;
 #[path = "binary/ui.rs"]
 mod ui;
+#[path = "binary/way_out.rs"]
+mod way_out;
 
 use std::io::Write;
 use std::path::Path;

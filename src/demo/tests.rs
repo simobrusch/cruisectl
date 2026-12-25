@@ -2,12 +2,16 @@ use jiff::{SignedDuration, Timestamp, civil::date};
 
 use super::ports;
 use crate::domain::samples::deeds;
-use crate::domain::{ItemRef, SessionState, Snapshot, StoryKey, WorkItem, WorkList, work_list};
+use crate::domain::{
+    Deed, ItemRef, SessionState, Snapshot, StoryKey, WorkItem, WorkList, work_list,
+};
 use crate::ports::{Ask, Found, GitHubAsk, GitHubData, JiraData, PortError, Ports, Sent};
 
 mod changes;
+mod deeds;
 mod details;
 mod github;
+mod posts;
 mod sprints;
 
 fn now() -> Timestamp {
@@ -45,6 +49,7 @@ async fn snapshot(ports: &Ports) -> Snapshot {
         columns: jira.columns,
         unsaved: Vec::new(),
         edits: Vec::new(),
+        posts: Vec::new(),
         elsewhere: 0,
         denied: Vec::new(),
         stories: jira.stories,
@@ -193,7 +198,7 @@ async fn demo_has_the_whole_cast() {
     numbers.sort_unstable();
     assert_eq!(numbers, [83, 85, 88, 90, 91]);
     assert!(s.prs.iter().all(|pr| pr.id.repo == "shop/billing-api"));
-    assert_eq!(s.runs.len(), 6);
+    assert_eq!(s.runs.len(), 8);
     assert!(s.runs.iter().all(|run| !run.known_jobs().is_empty()));
     let sessions: Vec<_> = s
         .sessions
@@ -249,15 +254,21 @@ async fn no_agent_pushes() {
     }
 }
 
-/// Nobody may believe that something went to GitHub.
+/// Nobody may believe that something went to GitHub. The runs are in the demo.
 #[tokio::test]
-async fn the_demo_does_nothing_on_github() {
+async fn the_demo_does_nothing_else_on_github() {
     let ports = ports(now());
     let hands = ports.hands;
     let data = ports.github.fetch(&GitHubAsk::default()).await;
     let me = data.expect("GitHub").data.and_then(|data| data.me);
     let me = me.expect("a login").id;
-    for deed in deeds() {
+    let is_there = |deed: &Deed| {
+        matches!(
+            deed,
+            Deed::Rerun { .. } | Deed::Cancel { .. } | Deed::Start { .. }
+        )
+    };
+    for deed in deeds().into_iter().filter(|deed| !is_there(deed)) {
         let answer = hands.make(&me, &deed).await;
         assert!(matches!(answer, Err(PortError::Refused(_))), "{deed:?}");
         let found = hands.find_out(&me, &deed, &Sent::default()).await;
