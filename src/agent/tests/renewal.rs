@@ -66,6 +66,32 @@ async fn an_early_renewal_counts_while_the_step_still_runs() {
     assert_eq!(stage.people.asked(), [a_token("renewed")]);
 }
 
+/// It may be the only answer: the next question could get none, and then the user
+/// would hear that the old login was kept.
+#[tokio::test]
+async fn an_answer_still_counts_if_the_step_ends_before_it() {
+    if !has_sandbox() {
+        return;
+    }
+    let wait = "until [ -e \"$TMPDIR/end\" ]; do sleep 0.02; done";
+    let stage = Stage::playing(&format!("{}\n{wait}", renew(&a_login("renewed"))));
+    stage.people.belongs("renewed", "sam");
+    stage.people.is_slow();
+    let look = async {
+        wait_until(|| !stage.people.asked().is_empty()).await;
+        stage.people.is_silent(true);
+        write(&stage.fake.temp.join("end"), "");
+        wait_until(|| stage.running() == 0).await;
+        stage.people.answers();
+    };
+    let (end, ()) = tokio::join!(stage.run(job()), look);
+    assert!(is_done(&end));
+    assert!(stage.has_taken("renewed"));
+    let said = said(&end).expect("something to say");
+    assert!(said.contains("log in for agents again"), "{said}");
+    assert_eq!(stage.people.asked(), [a_token("renewed")]);
+}
+
 #[tokio::test]
 async fn a_swapped_token_ends_the_step_and_changes_nothing() {
     if !has_sandbox() {
