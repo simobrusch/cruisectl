@@ -12,6 +12,8 @@ pub struct Fused {
     book: StoreBook,
     world: Arc<World>,
     pub is_full: AtomicBool,
+    /// Saving a work takes a moment.
+    pub is_slow: AtomicBool,
 }
 
 impl Fused {
@@ -39,6 +41,9 @@ impl Book for Fused {
 
     async fn save(&self, page: Page) -> Result<(), StoreError> {
         self.world.point().await;
+        if self.is_slow.load(Ordering::Relaxed) {
+            sleep(SHORT).await;
+        }
         self.has_space()?;
         self.book.save(page).await?;
         self.world.point().await;
@@ -108,6 +113,7 @@ impl Stage {
             book: StoreBook::new(store.clone()),
             world: world.clone(),
             is_full: AtomicBool::new(false),
+            is_slow: AtomicBool::new(false),
         });
         Self {
             works: works(&world, &book, &settings),

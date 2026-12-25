@@ -67,8 +67,10 @@ pub struct Plan {
     pub is_offline: bool,
     /// Copilot reviews by itself what is opened.
     pub has_review_rule: bool,
-    /// Our own code panics before a commit.
-    pub has_mistake: bool,
+    /// GitHub doesn't show yet who was asked for a review.
+    pub hides_reviewers: bool,
+    /// Our own code panics before a commit of this work.
+    pub mistake: Option<WorkId>,
 }
 
 #[derive(Default)]

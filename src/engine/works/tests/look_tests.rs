@@ -29,6 +29,24 @@ async fn a_lost_request_for_a_review_is_not_sent_twice() {
     assert_eq!(asked, 1, "{deeds:?}");
 }
 
+/// GitHub takes a moment to show a request, but it knows when it came.
+#[tokio::test(start_paused = true)]
+async fn a_lost_request_is_also_found_by_its_time() {
+    let plan = Plan {
+        hides_reviewers: true,
+        ..Plan::default()
+    };
+    let (stage, ids) = Stage::with(plan, settings(), 1).await;
+    stage.until_step(ids[0], Step::AskCopilot).await;
+    stage.world.truth().plan.loses_answer = true;
+
+    stage.until_phase(ids[0], Phase::Clean).await;
+
+    let deeds = stage.world.truth().deeds.clone();
+    let asked = deeds.iter().filter(|deed| *deed == "AskCopilot").count();
+    assert_eq!(asked, 1, "{deeds:?}");
+}
+
 /// A second request would only cost more.
 #[tokio::test(start_paused = true)]
 async fn copilot_is_not_asked_if_it_reviews_by_itself() {

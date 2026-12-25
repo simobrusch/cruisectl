@@ -9,8 +9,12 @@ impl GitHub for World {
         self.connected().await?;
         let truth = self.truth();
         let prs = truth.prs.iter().filter(|pr| ask.changed.contains(&pr.id));
+        let mut prs: Vec<Pr> = prs.map(as_pr).collect();
+        if truth.plan.hides_reviewers {
+            prs.iter_mut().for_each(|pr| pr.reviewers.clear());
+        }
         let data = GitHubData {
-            prs: prs.map(as_pr).collect(),
+            prs,
             ..GitHubData::default()
         };
         Ok(GitHubFetched {

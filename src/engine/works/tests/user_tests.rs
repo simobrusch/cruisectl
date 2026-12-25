@@ -58,6 +58,20 @@ async fn the_folder_is_only_free_for_the_user_when_nothing_runs() {
     assert_eq!(stage.world.truth().agents, 0);
 }
 
+/// Time passes for it meanwhile, which starts and ends nothing.
+#[tokio::test(start_paused = true)]
+async fn a_long_step_stays_busy_until_its_end() {
+    let (stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
+    stage.until_step(ids[0], Step::Plan).await;
+
+    sleep(LONG.mul_f32(0.9)).await;
+
+    let state = stage.state(ids[0]);
+    assert!(state.is_busy);
+    assert_eq!(state.saved.work.phase, Phase::Doing(Step::Plan));
+    assert_eq!(stage.world.truth().agents, 1);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_dropped_work_ends_its_step_and_begins_nothing() {
     let (stage, ids) = Stage::with(Plan::default(), settings(), 1).await;

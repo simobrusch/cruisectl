@@ -30,7 +30,11 @@ impl StepRunner for World {
         let is_endless = self.truth().plan.is_endless;
         tokio::select! {
             () = sleep(LONG), if !is_endless => {}
-            () = stop.cancelled() => return Act::ending(StepEnd::Stopped).end,
+            () = stop.cancelled() => {
+                // It takes a moment to end.
+                sleep(SHORT).await;
+                return Act::ending(StepEnd::Stopped).end;
+            }
         }
         if self.takes(|plan| &mut plan.has_usage_limit) {
             let until = Some(self.time() + SignedDuration::from_mins(30));
@@ -127,8 +131,9 @@ impl Script for World {
     }
 
     /// A mistake of ours could be in any of these.
-    async fn message(&self, _: &SavedWork) -> Result<String, Failure> {
-        assert!(!self.truth().plan.has_mistake, "a mistake");
+    async fn message(&self, saved: &SavedWork) -> Result<String, Failure> {
+        let mistake = self.truth().plan.mistake;
+        assert_ne!(mistake, Some(saved.work.id), "a mistake");
         Ok("Pay by card".into())
     }
 

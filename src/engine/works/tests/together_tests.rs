@@ -71,6 +71,34 @@ async fn two_works_never_share_a_folder() {
     stage.wish(ids[0], Wish::Drop).await;
     let second = stage.works.add(same).await.expect("it is free");
     stage.until_step(second, Step::Folder).await;
+    {
+        // As if the old folder had been removed.
+        let mut truth = stage.world.truth();
+        let folder = truth.folders.get_mut("feat/pay-1");
+        folder.expect("the old folder").commits.clear();
+    }
+    stage.until_step(second, Step::Plan).await;
+}
+
+/// Or both could get the last free agent.
+#[tokio::test(start_paused = true)]
+async fn a_change_of_the_queue_while_a_work_starts_lets_no_other_in() {
+    let mut settings = settings();
+    settings.limits.agents = 0;
+    let (stage, ids) = Stage::with(Plan::default(), settings.clone(), 2).await;
+    stage.book.is_slow.store(true, Ordering::Relaxed);
+    settings.limits.agents = 1;
+    stage.works.set_settings(settings);
+    sleep(SHORT / 2).await;
+
+    stage.works.move_to(ids[1], 0).await.expect("move");
+
+    stage.until_step(ids[0], Step::Plan).await;
+    assert_eq!(stage.work(ids[1]).phase, Phase::Queued);
+    for id in &ids {
+        stage.until_phase(*id, Phase::Clean).await;
+    }
+    assert_eq!(stage.world.truth().most_agents, 1);
 }
 
 /// All works look at once otherwise, which a slow computer notices.
@@ -98,10 +126,9 @@ async fn after_a_start_only_two_look_at_once() {
 async fn a_mistake_of_ours_is_told_and_the_others_go_on() {
     let (stage, ids) = Stage::with(Plan::default(), settings(), 2).await;
     stage.until_step(ids[0], Step::Test).await;
-    stage.world.truth().plan.has_mistake = true;
+    stage.world.truth().plan.mistake = Some(ids[0]);
     let has_trouble = |state: &WorkState| state.trouble.is_some();
     stage.until(ids[0], "in trouble", has_trouble).await;
-    stage.world.truth().plan.has_mistake = false;
 
     let state = stage.state(ids[0]);
     let expected = "Something went wrong with this work. Restart cruisectl to go on.";
