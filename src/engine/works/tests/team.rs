@@ -152,6 +152,7 @@ impl StepRunner for Crew {
         let folder = truth.folders.get_mut(branch).expect("a folder");
         folder.files.push_str(turn.adds);
         let spent = Spent {
+            seconds: LONG.as_secs(),
             turns: Some(3),
             micro_dollars: turn.micro_dollars,
             ..Spent::default()

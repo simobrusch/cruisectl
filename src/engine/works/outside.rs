@@ -156,7 +156,8 @@ pub trait Folders: Send + Sync {
     async fn clean_up(&self);
 
     /// Runs our tests on a copy of the files that a commit would have, so that nothing
-    /// else can make them pass. They change nothing in the folder.
+    /// else can make them pass. They change nothing in the folder, and what they do with
+    /// Git ends with the copy.
     async fn test(&self, work: &WorkPlace, stop: CancellationToken)
     -> Result<Cut<Tested>, Failure>;
 
@@ -231,6 +232,10 @@ pub trait Script: Send + Sync {
 
     /// What the agent has said after it came to its end.
     async fn read(&self, saved: &SavedWork, record: &StepRecord, end: &AgentEnd) -> Reading;
+
+    /// What to remember if the story has changed since an agent has read it last. Nobody
+    /// is held up by a service that doesn't answer.
+    async fn look_again(&self, saved: &SavedWork) -> Option<ToldStory>;
 
     async fn message(&self, saved: &SavedWork) -> Result<String, Failure>;
 

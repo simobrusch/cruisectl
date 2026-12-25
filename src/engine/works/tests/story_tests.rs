@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::ai::Program;
+use crate::domain::samples;
 
 /// The message of a commit for the story of the tests.
 fn plan() -> Plan {
@@ -282,6 +283,51 @@ async fn an_agent_gets_only_the_money_that_is_left() {
     assert_eq!(dollars, [Some(20.0), Some(7.5)]);
 }
 
+#[tokio::test(start_paused = true)]
+async fn an_agent_gets_only_the_time_that_is_left() {
+    let (stage, id) = office(plan(), [Turn::plans(), Turn::builds("+form")]).await;
+    change_rules(&stage, |rules| rules.seconds = LONG.as_secs() + 50);
+    until_pushed(&stage, id).await;
+
+    let limits: Vec<_> = jobs(&stage).into_iter().map(|job| job.limits).collect();
+    let left = Duration::from_secs(50);
+    // Making the folder has taken a moment too.
+    assert!(limits[0].time > LONG && limits[0].time <= LONG + left);
+    assert!(!limits[1].time.is_zero() && limits[1].time <= left);
+    assert_eq!(limits[1].quiet, limits[1].time);
+}
+
+/// A zero could mean that there is no limit.
+#[tokio::test(start_paused = true)]
+async fn without_time_or_money_no_agent_begins() {
+    for (what, change) in [
+        ("time", (|rules| rules.seconds = 10) as fn(&mut LoopRules)),
+        ("money", |rules| rules.micro_dollars = 1_000_000),
+    ] {
+        let costs = Turn {
+            micro_dollars: Some(1_000_000),
+            ..Turn::plans()
+        };
+        let (stage, id) = office(plan(), [costs]).await;
+        stage.until_step(id, Step::Plan).await;
+        sleep(Duration::from_secs(5)).await;
+        // The engine still has the old settings for a while.
+        change_rules(&stage, change);
+
+        let hold = stage.until_held(id).await;
+
+        let why = format!("The settings leave no {what} for this work. Allow it more there");
+        let step = Step::Build;
+        assert_eq!(hold, Hold::Needs(Need::StepFailed { step, why }));
+        assert_eq!(jobs(&stage).len(), 1);
+    }
+}
+
+fn change_rules(stage: &Stage, change: impl FnOnce(&mut LoopRules)) {
+    let mut means = team(stage).means.lock().expect("means");
+    change(&mut means.as_mut().expect("means").rules);
+}
+
 /// Anybody can write into a story, and GitHub would start no checks then.
 #[tokio::test(start_paused = true)]
 async fn a_title_can_not_keep_the_checks_from_running() {
@@ -295,6 +341,19 @@ async fn a_title_can_not_keep_the_checks_from_running() {
     stage
         .until(id, "pushed", |state| state.saved.work.pushed.is_some())
         .await;
+}
+
+/// Neither can it close an issue once the commit is on the main branch.
+#[tokio::test(start_paused = true)]
+async fn a_title_can_not_close_an_issue() {
+    let plan = Plan {
+        message: Some("PAY-1 Pay by card, fixes shop/pay# 12".into()),
+        ..plan()
+    };
+    let (stage, id) = office(plan, [Turn::plans(), Turn::builds("+form")]).await;
+    team(&stage).change_story(|story| story.title = "Pay by card, fixes shop/pay#12".into());
+
+    until_pushed(&stage, id).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -358,6 +417,122 @@ async fn a_story_changed_meanwhile_is_told() {
     assert_eq!(*criteria, json!(["Visa works", "Amex works"]));
     // For the user.
     assert!(stage.saved(id).beside.told.expect("told").changed.is_some());
+}
+
+/// Whether one job after the other has these words.
+fn told(stage: &Stage, words: &str) -> Vec<bool> {
+    let jobs = jobs(stage).into_iter();
+    jobs.map(|job| job.instructions.contains(words)).collect()
+}
+
+async fn until_pushed(stage: &Stage, id: WorkId) {
+    stage
+        .until(id, "pushed", |state| state.saved.work.pushed.is_some())
+        .await;
+}
+
+/// Changes the story after the agent of this step has read it.
+async fn change_during(stage: &Stage, id: WorkId, step: Step) {
+    stage.until_step(id, step).await;
+    sleep(Duration::from_secs(5)).await;
+    team(stage).change_story(|story| story.criteria = vec!["Amex works".into()]);
+}
+
+/// It would lead the agent away from the story again and again.
+#[tokio::test(start_paused = true)]
+async fn an_old_plan_is_called_old_in_each_step() {
+    let plan = Plan {
+        tests_want: Some("+repair".into()),
+        ..plan()
+    };
+    let turns = [
+        Turn::plans(),
+        Turn::builds("+form"),
+        Turn::builds("+repair"),
+    ];
+    let (stage, id) = office(plan, turns).await;
+
+    change_during(&stage, id, Step::Plan).await;
+    until_pushed(&stage, id).await;
+
+    let is_old = "`plan`: the plan for the story as it was before its last change";
+    assert_eq!(told(&stage, is_old), [false, true, true]);
+    assert_eq!(told(&stage, "has changed since"), [false, true, false]);
+}
+
+/// All others may have ended before the agent read a word.
+#[tokio::test(start_paused = true)]
+async fn a_change_is_told_until_an_agent_has_answered() {
+    let limit = StepEnd::UsageLimit {
+        until: Some(fixtures::at(1_000_500)),
+    };
+    for end in [limit, StepEnd::Stopped] {
+        let turns = [Turn::plans(), Turn::ends(end), Turn::builds("+form")];
+        let (stage, id) = office(plan(), turns).await;
+
+        change_during(&stage, id, Step::Plan).await;
+        until_pushed(&stage, id).await;
+
+        assert_eq!(told(&stage, "has changed since"), [false, true, true]);
+    }
+}
+
+/// Only the reviewer would notice it otherwise, and it waits for no answer from Jira.
+#[tokio::test(start_paused = true)]
+async fn a_change_during_the_last_build_is_noticed_before_the_push() {
+    for is_silent in [false, true] {
+        let (stage, id) = office(plan(), [Turn::plans(), Turn::builds("+form")]).await;
+
+        change_during(&stage, id, Step::Build).await;
+        team(&stage).is_silent.store(is_silent, Ordering::Relaxed);
+        let start = Instant::now();
+        until_pushed(&stage, id).await;
+
+        assert!(start.elapsed() < Duration::from_secs(5 * 60));
+        let told = stage.saved(id).beside.told.expect("told");
+        assert_eq!(told.changed.is_some(), !is_silent);
+        // The agent has read only the old one, and the next one has to hear of it.
+        let old = crate::domain::Fingerprint::of_details(&samples::details());
+        assert!(told.print.has_same_text(&old));
+    }
+}
+
+/// What a build has left when it was cut off is still there.
+#[tokio::test(start_paused = true)]
+async fn after_an_earlier_build_the_agent_looks_at_the_folder_first() {
+    let turns = [Turn::plans(), Turn::builds("+half"), Turn::builds("+form")];
+    let (mut stage, id) = office(plan(), turns).await;
+    stage.until_step(id, Step::Build).await;
+    sleep(Duration::from_secs(5)).await;
+
+    stage.restart().await;
+    until_pushed(&stage, id).await;
+
+    let look = "can already have files from an earlier try";
+    assert_eq!(told(&stage, look), [false, false, true]);
+}
+
+/// Such a repair costs a build each time, and can do harm.
+#[tokio::test(start_paused = true)]
+async fn an_agent_repairs_no_tests_that_can_not_run() {
+    let plan = Plan {
+        tests_want: Some("+repair".into()),
+        ..plan()
+    };
+    let asks = "The tests need example.com. Allow it in the settings.";
+    let turns = [
+        Turn::plans(),
+        Turn::builds("+form"),
+        Turn::answers(json!({ "cannot": asks })),
+    ];
+    let (stage, id) = office(plan, turns).await;
+
+    assert_eq!(stage.until_held(id).await, gave_up(asks));
+
+    let job = &jobs(&stage)[2];
+    for words in ["`blocked`", "change nothing for it", "`cannot`"] {
+        assert!(job.instructions.contains(words), "{}", job.instructions);
+    }
 }
 
 /// An agent that never read the story can't have missed a change.

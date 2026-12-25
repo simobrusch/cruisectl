@@ -1,9 +1,12 @@
 //! The step in which an agent changes the files.
 
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use super::outside::Reading;
 use super::words::{CANNOT, cannot, no_answer};
+use crate::domain::work::Step;
+use crate::store::{StepLine, StepPart};
 
 const TASK: &str = "Build the whole story in this folder now, with tests for it. Rules:\n\
     - Never change, skip or delete a test to make it pass. Change one that is there only if the \
@@ -19,6 +22,16 @@ const TASK: &str = "Build the whole story in this folder now, with tests for it.
 const UNDO: &str = "The user wants weakened checks to be undone. Compare all tests, checks and \
     their settings with the commit `base`. Put every check back that is missing or weaker now, \
     and repair the code where it fails then.";
+
+/// Whether an agent has begun to change files before this step.
+pub(super) fn has_begun(steps: &[StepLine], now: Uuid) -> bool {
+    steps.iter().any(|line| match &line.part {
+        StepPart::Began(record) => {
+            record.id != now && matches!(record.step, Step::Build | Step::Fix)
+        }
+        StepPart::Ended { .. } => false,
+    })
+}
 
 pub(super) fn task(has_undo: bool) -> String {
     let undo = if has_undo {

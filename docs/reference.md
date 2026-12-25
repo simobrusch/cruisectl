@@ -125,9 +125,13 @@ pr_title = "{type}: {title} ({key})" # without it, titles look like the ones tha
 review_column = "In Review" # where stories wait for the team
 ```
 
-An agent first reads the code and writes a plan, then it builds the story. If it can't go on without you, it asks. It gets the story, the files `CLAUDE.md` and `AGENTS.md` from the main branch of the repo and what you have written to it. It gets no comments and no attachments. Before each of these steps, cruisectl reads the story again and looks whether your settings still allow the agent.
+An agent first reads the code and writes a plan, then it builds the story. If it can't go on without you, it asks. It gets the story, the files `CLAUDE.md` and `AGENTS.md` from the main branch of the repo and what you have written to it. It gets no comments and no attachments. Before each of these steps, cruisectl reads the story again and looks whether your settings still allow the agent. If the story has changed, the agent hears that, and also that its plan is older. An agent gets no more time and money than what is left for the story.
 
-After that, cruisectl runs your `test` command in a copy of the files. The copy has only what a commit would have, so files that Git ignores aren't there, such as installed packages or the output of a build. Let the command install what it needs, and allow the servers for that as the next section says. Submodules are empty. If the tests fail, the agent gets their output and tries to repair the code. After the third time in a row, cruisectl asks you. Nothing is committed before the tests pass. Without a `test` command, nobody tests the files, and the story goes on without it.
+After that, cruisectl runs your `test` command in a copy of the files. The copy has only what a commit would have, so files that Git ignores aren't there, such as installed packages or the output of a build. Let the command install what it needs, and allow the servers for that as the next section says. Submodules are empty. The copy has a Git folder of its own, in which all files are staged. What tests commit there is never pushed.
+
+Tests don't see your home folder. A program that is installed there, such as `cargo` from rustup or `node` from nvm, can't run, and there is no setting for that yet. One for the whole system can.
+
+If the tests fail, the agent gets their output and tries to repair the code. If the reason isn't in the code, such as a program that is missing or a server that isn't allowed, the agent is told to change nothing and to say what is missing, and cruisectl asks you. It also asks after the third failed run in a row. Nothing is committed before the tests pass, and then with a message of cruisectl. If the agent commits by itself, only its files count, not its commits. Without a `test` command, nobody tests the files, and the story goes on without it.
 
 Only Claude Code can work by itself so far. If you name a model, as in `"claude: opus"`, all folders of the repo have to allow the same one.
 

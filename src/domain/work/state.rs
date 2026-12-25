@@ -237,9 +237,17 @@ impl Work {
 
     /// What all steps together may still cost.
     pub fn micro_dollars_left(&self, rules: &LoopRules) -> u64 {
+        self.left(rules.micro_dollars, self.spent.micro_dollars.unwrap_or(0))
+    }
+
+    /// How long all steps together may still take.
+    pub fn seconds_left(&self, rules: &LoopRules) -> u64 {
+        self.left(rules.seconds, self.spent.seconds)
+    }
+
+    fn left(&self, limit: u64, used: u64) -> u64 {
         let times = u64::from(self.counts.more).saturating_add(1);
-        let limit = rules.micro_dollars.saturating_mul(times);
-        limit.saturating_sub(self.spent.micro_dollars.unwrap_or(0))
+        limit.saturating_mul(times).saturating_sub(used)
     }
 
     /// An ID that this work has never had. The time keeps it apart even if the

@@ -29,8 +29,14 @@ pub(super) struct Task {
     pub stop: CancellationToken,
 }
 
-/// What a step gives besides its end. It is saved together with it.
 type Notes = Vec<(NoteKind, Note)>;
+
+/// What a step without an agent gives besides its end. It is saved together with it.
+#[derive(Default)]
+struct Extra {
+    notes: Notes,
+    story: Option<ToldStory>,
+}
 
 /// How a step ended, or that nobody can tell.
 enum Ending {
@@ -59,8 +65,8 @@ pub(super) async fn carry_out(task: Task) -> Outcome {
     if task.record.step.needs_agent() {
         return let_agent(&task).await;
     }
-    let mut notes = Notes::new();
-    let ending = task.on_this_computer_or_github(&mut notes).await;
+    let mut extra = Extra::default();
+    let ending = task.on_this_computer_or_github(&mut extra).await;
     let spent = Spent {
         seconds: began.elapsed().as_secs(),
         ..Spent::default()
@@ -81,7 +87,8 @@ pub(super) async fn carry_out(task: Task) -> Outcome {
         },
     };
     Outcome {
-        notes,
+        notes: extra.notes,
+        story: extra.story,
         ..event.into()
     }
 }
@@ -91,7 +98,7 @@ impl Task {
         self.saved.work.place()
     }
 
-    async fn on_this_computer_or_github(&self, notes: &mut Notes) -> Ending {
+    async fn on_this_computer_or_github(&self, extra: &mut Extra) -> Ending {
         let on_github = matches!(
             self.record.step,
             Step::Open | Step::AskCopilot | Step::Describe | Step::Rerun { .. }
@@ -105,7 +112,7 @@ impl Task {
             () = self.stop.cancelled() => return Ending::Is(StepEnd::Stopped),
             folder = self.hub.folder(&place) => folder,
         };
-        match self.in_folder(&place, notes).await {
+        match self.in_folder(&place, extra).await {
             Ok(Cut::Done(result)) => Ending::Is(StepEnd::Done(result)),
             Ok(Cut::Stopped) => Ending::Is(StepEnd::Stopped),
             Err(failure) => Ending::Is(failed(failure)),
@@ -120,7 +127,7 @@ impl Task {
         head.ok_or_else(|| unknown("commit"))
     }
 
-    async fn in_folder(&self, place: &WorkPlace, notes: &mut Notes) -> Result<Cut<Yield>, Failure> {
+    async fn in_folder(&self, place: &WorkPlace, extra: &mut Extra) -> Result<Cut<Yield>, Failure> {
         let folders = &self.hub.outside.folders;
         let before = &self.record.before;
         let result = match self.record.step {
@@ -136,7 +143,9 @@ impl Task {
                     return Ok(Cut::Stopped);
                 };
                 let now = self.hub.outside.clock.now();
-                notes.push((NoteKind::Proof, test_run::note(&tested, now)));
+                extra
+                    .notes
+                    .push((NoteKind::Proof, test_run::note(&tested, now)));
                 let passed = tested.is_fine();
                 let tree = tested.tree;
                 Yield::Tested { tree, passed }
@@ -150,6 +159,11 @@ impl Task {
             Step::Inspect => Yield::Inspected(self.not_accepted().await?),
             Step::Push => {
                 let commit = before.head.clone().ok_or_else(|| unknown("commit"))?;
+                extra.story = tokio::select! {
+                    biased;
+                    () = self.stop.cancelled() => return Ok(Cut::Stopped),
+                    story = self.hub.outside.script.look_again(&self.saved) => story,
+                };
                 folders.push(place, &commit).await?;
                 Yield::Pushed(commit)
             }
@@ -241,6 +255,8 @@ async fn let_agent(task: &Task) -> Outcome {
         Err(failure) => return unspent(failed(failure)),
     };
     let (told, notes) = task.result(&place, &end).await;
+    // Any other end can have come before it read the story.
+    let has_answered = matches!(told, StepEnd::Done(_) | StepEnd::GaveUp(_));
     let event = Event::Ended {
         step,
         end: told,
@@ -250,8 +266,7 @@ async fn let_agent(task: &Task) -> Outcome {
         event,
         price: Some((conversation.id, end.price_before_next())),
         run: Some(run_notes(step, &end)),
-        // One that failed may never have read it.
-        story: story.filter(|_| !matches!(end.end, StepEnd::Failed { .. } | StepEnd::Login(_))),
+        story: story.filter(|_| has_answered),
         notes,
     }
 }

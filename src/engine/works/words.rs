@@ -7,8 +7,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Map, Value, json};
+use tokio::time::timeout;
 
 use super::outside::{Assignment, Book, Clock, Failure, Folders, Guide, Reading, Script};
 use super::{build, commit, plan, test_run};
@@ -24,6 +25,8 @@ use crate::store::{NoteKind, SavedWork, StoreError, ToldStory};
 const NOT_YET: &str = "This version of cruisectl can't do that yet";
 /// How long nothing may move before an agent counts as stalled.
 const QUIET: Duration = Duration::from_secs(10 * 60);
+/// How long a push waits for the story.
+const LOOK: Duration = Duration::from_secs(30);
 /// In bytes, of each file of the guide. An agent hardly keeps more in mind, and it can
 /// read the rest in its folder.
 const MOST_GUIDE: usize = 64 * 1024;
@@ -74,13 +77,20 @@ const HAS_TESTS: &str = "- `test_command`: the command that tests the files afte
 const NO_TESTS: &str = "- `test_command`: `null`, since the user has set no command for tests. So \
     nobody runs them after you.\n";
 const PLAN: &str = "- `plan`: the plan for the story. Follow it unless you find a mistake in it.\n";
+const OLD_PLAN: &str = "- `plan`: the plan for the story as it was before its last change. Where the \
+    two differ, do what the story says.\n";
 const ORDERS: &str = "- `orders`: what the user who gave you the story wants from you since, the \
     oldest first. Do it as far as these instructions allow it.\n";
-const FAILED_TESTS: &str = "- `failed_tests`: how the last run of the tests failed. Find the \
-    reason, and repair it in the code.\n";
+const FAILED_TESTS: &str = "- `failed_tests`: how the last run of the tests failed. `blocked` \
+    names what the sandbox kept from them, such as a server. Find the reason. If it is in the \
+    code, repair it there. If it isn't, for example since a program is missing or a server is \
+    blocked, change nothing for it, and say in `cannot` what is missing. Only the user can \
+    allow or install it.\n";
 const LEFT_OUT: &str = "- `left_out`: what is missing in `data`.\n";
 const HAS_CHANGED: &str = "The story has changed since you have read it last. Read it again, and \
-    follow what it says now, also where the plan says something else.";
+    follow what it says now.";
+const HAS_BEGUN: &str = "This folder can already have files from an earlier try to build the \
+    story, also some that are only half done. Look at them first, and go on from there.";
 
 fn not_yet<T>() -> Result<T, Failure> {
     Err(Failure {
@@ -179,23 +189,31 @@ impl Briefing {
 }
 
 impl Words {
-    /// The plan, what the user wants and how the tests failed.
+    /// The plan, what the user wants and how the tests failed. Returns whether files from an
+    /// earlier try can be there. The story has last changed at `changed`.
     async fn add_course(
         &self,
         briefing: &mut Briefing,
         saved: &SavedWork,
-        step: Step,
+        record: &StepRecord,
         wanted: Wanted,
-    ) -> Result<(), Failure> {
-        let work = &saved.work;
+        changed: Option<Timestamp>,
+    ) -> Result<bool, Failure> {
+        let (work, step) = (&saved.work, record.step);
+        let mut has_begun = false;
         if step != Step::Plan {
             let steps = self
                 .book
                 .steps(work.id)
                 .await
                 .map_err(|error| unread(&error))?;
+            has_begun = build::has_begun(&steps.items, record.id);
             match plan::newest(&steps.items) {
-                Some(plan) => briefing.explain("plan", plan.into(), PLAN),
+                Some((plan, at)) => {
+                    let is_old = changed.is_some_and(|changed| changed >= at);
+                    let words = if is_old { OLD_PLAN } else { PLAN };
+                    briefing.explain("plan", plan.into(), words);
+                }
                 None => briefing
                     .left_out
                     .push("the plan, which can't be read any more".into()),
@@ -217,7 +235,7 @@ impl Words {
             let base = work.base.as_ref().map(|base| base.0.clone());
             briefing.add("base", base.into());
         }
-        Ok(())
+        Ok(has_begun)
     }
 
     /// The story for a job, and what to remember of it.
@@ -247,18 +265,31 @@ fn unread(error: &StoreError) -> Failure {
     }
 }
 
-/// Of the work, for one step. The price is only what is left for all of them.
-fn limits_of(means: &Means, saved: &SavedWork) -> StepLimits {
-    let time = Duration::from_secs(means.rules.step_seconds);
-    let left = saved.work.micro_dollars_left(&means.rules);
+/// Of the work, for one step: never more than what is left for all of them. It is an error
+/// if that is nothing, since an agent could take a zero for no limit.
+fn limits_of(means: &Means, saved: &SavedWork) -> Result<StepLimits, Failure> {
+    let (work, rules) = (&saved.work, &means.rules);
+    let nothing = |what: &str| Failure {
+        why: format!("The settings leave no {what} for this work. Allow it more there"),
+        again: false,
+    };
+    let time = work.seconds_left(rules).min(rules.step_seconds);
+    if time == 0 {
+        return Err(nothing("time"));
+    }
+    let time = Duration::from_secs(time);
+    let left = work.micro_dollars_left(rules);
+    if left == 0 {
+        return Err(nothing("money"));
+    }
     // More than 4,000 dollars for one step are no limit any more.
     let left = f64::from(u32::try_from(left).unwrap_or(u32::MAX)) / 1e6;
-    StepLimits {
+    Ok(StepLimits {
         time,
         quiet: time.min(QUIET),
         turns: means.turns,
         dollars: Some(left),
-    }
+    })
 }
 
 #[async_trait]
@@ -284,6 +315,7 @@ impl Script for Words {
         let wanted = Wanted::of(open)?;
         // Without a yes of the settings, nothing else is even read.
         let means = self.sources.means(saved).await?;
+        let limits = limits_of(&means, saved)?;
         let guide = self.folders.guide(&saved.work.place()).await?;
         let story = self.sources.story(saved).await?;
         let (told, has_changed) = self.told(saved, &story);
@@ -298,16 +330,20 @@ impl Script for Words {
             NO_TESTS
         };
         briefing.explain("test_command", means.test.clone().into(), words);
-        self.add_course(&mut briefing, saved, step, wanted).await?;
+        let has_begun = self
+            .add_course(&mut briefing, saved, record, wanted, told.changed)
+            .await?;
         let (mut task, shape) = match step {
             Step::Plan => (plan::task(), plan::shape()),
             _ => (build::task(has_undo), build::shape()),
         };
+        if has_begun {
+            task = format!("{HAS_BEGUN}\n\n{task}");
+        }
         if has_changed {
             task = format!("{HAS_CHANGED}\n\n{task}");
         }
         let (instructions, data) = briefing.end(&task);
-        let limits = limits_of(&means, saved);
         Ok(Assignment {
             job: StepJob {
                 choice: means.choice,
@@ -338,6 +374,18 @@ impl Script for Words {
                 again: false,
             }),
         }
+    }
+
+    async fn look_again(&self, saved: &SavedWork) -> Option<ToldStory> {
+        // A push hardly waits for it. Whoever reviews the change reads the story anyway.
+        let story = timeout(LOOK, self.sources.story(saved)).await.ok()?.ok()?;
+        let (now, has_changed) = self.told(saved, &story);
+        let before = saved.beside.told.clone()?;
+        // The next agent still has to hear of it.
+        has_changed.then_some(ToldStory {
+            changed: now.changed,
+            ..before
+        })
     }
 
     async fn message(&self, saved: &SavedWork) -> Result<String, Failure> {

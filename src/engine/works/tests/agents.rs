@@ -88,6 +88,10 @@ impl Truth {
 
 #[async_trait]
 impl Script for World {
+    async fn look_again(&self, _: &SavedWork) -> Option<crate::store::ToldStory> {
+        None
+    }
+
     fn program(&self, _: &SavedWork, _: Step) -> String {
         assert!(!self.truth().plan.has_no_program, "a mistake");
         "claude".into()

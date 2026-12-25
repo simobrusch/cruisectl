@@ -1,5 +1,6 @@
 //! The step in which an agent only looks around and says what it would do.
 
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use super::outside::Reading;
@@ -65,13 +66,14 @@ fn texts(list: &Value) -> Vec<&str> {
     texts.filter(|text| !text.is_empty()).collect()
 }
 
-/// The newest plan of a work.
-pub(super) fn newest(steps: &[StepLine]) -> Option<&str> {
+/// The newest plan of a work, and when it was made.
+pub(super) fn newest(steps: &[StepLine]) -> Option<(&str, Timestamp)> {
     steps.iter().rev().find_map(|line| match &line.part {
         StepPart::Ended {
             result: StepResult::Said(StepEnd::Done(Yield::Plan(text))),
+            at,
             ..
-        } => Some(text.as_str()),
+        } => Some((text.as_str(), *at)),
         _ => None,
     })
 }

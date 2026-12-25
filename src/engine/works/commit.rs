@@ -1,6 +1,7 @@
 //! The words of a commit.
 
 use crate::clean::clean;
+use crate::domain::closes_nothing;
 use crate::store::SavedWork;
 
 /// GitHub starts no checks for a commit that has one of these in its message.
@@ -18,7 +19,7 @@ pub(super) fn message(saved: &SavedWork) -> String {
     let title = saved.beside.told.as_ref();
     let title = title.map(|told| clean(&told.title)).unwrap_or_default();
     let words: Vec<&str> = title.split_whitespace().collect();
-    let title = words.join(" ");
+    let title = closes_nothing(&words.join(" "));
     let small = title.to_ascii_lowercase();
     let title = if SKIPS.iter().any(|skip| small.contains(skip)) {
         title.replace('[', "(").replace(']', ")")
