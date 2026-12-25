@@ -266,15 +266,19 @@ impl Engine {
     /// The caller has its turn.
     async fn remove_edit(&self, edit: &StoryEdit) -> Result<(), String> {
         let desk = self.desk().ok_or(NO_DRAFTS)?;
-        let (store, id, was) = (desk.edits.clone(), edit.id, edit.was.clone());
-        on_disk(move || {
-            // Those that it goes on with are still there if it was never saved. Without
-            // it, they would come back at the next start.
-            was.into_iter().try_for_each(|old| store.remove(old))?;
-            store.remove(id)
-        })
-        .await??;
-        self.change(|state| state.edits.remove(id));
+        let (store, gone) = (desk.edits.clone(), edit.clone());
+        let removed = on_disk(move || store.remove_with_older(&gone)).await;
+        if let Err(why) = removed.and_then(|removed| removed) {
+            // A disk that hangs can still do it later.
+            self.change(|state| {
+                if let Some(entry) = state.edits.find_mut(edit.id, &edit.account) {
+                    entry.words = Words::InMemory;
+                }
+            });
+            self.save_edits_again();
+            return Err(why);
+        }
+        self.change(|state| state.edits.remove(edit.id));
         Ok(())
     }
 }

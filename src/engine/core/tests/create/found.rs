@@ -317,3 +317,74 @@ async fn what_an_editor_saves_after_its_text_became_a_story_is_offered() {
     let found = Window::open(&w, id).await.page.found.expect("a text");
     assert_eq!(found.text, "One and two");
 }
+
+/// The first text couldn't be saved as a draft, so the file is still there.
+#[tokio::test(start_paused = true)]
+async fn the_older_words_of_a_story_do_not_come_back() {
+    for is_sent in [true, false] {
+        let w = writer().await;
+        let page = w.written(None).await;
+        let file = edit(&w, &page, "One");
+        let id = file.id;
+        drop(file);
+        let folder = paths(&w.t.dir).data_dir.join("drafts");
+        std::fs::remove_dir_all(&folder).ok();
+        std::fs::write(&folder, "").expect("in the way");
+        connect(&w).await;
+        let mut window = Window::open(&w, id).await;
+        window.page.input.text = "One and two".into();
+        w.ask(window.keep()).await;
+        connect(&w).await;
+        assert_eq!(left(&w), 1, "the disk has neither");
+        std::fs::remove_file(&folder).expect("removed");
+        let answer = w.ask(window.keep()).await;
+        assert!(matches!(answer, StoryAnswer::Kept { .. }), "{answer:?}");
+
+        assert_eq!(Window::open(&w, id).await.page.found, None);
+        if is_sent {
+            let answer = w.ask(window.send(false, true)).await;
+            assert_eq!(answer, done("Created PAY-201."));
+        } else {
+            let mut answer = w.ask(drop_it(id)).await;
+            if let StoryAnswer::WouldLose { question, yes } = answer {
+                assert!(!question.contains("in your editor"), "{question}");
+                answer = w.ask(*yes).await;
+            }
+            assert_eq!(answer, done(""));
+        }
+
+        connect(&w).await;
+        assert_eq!((w.texts(), left(&w)), (vec![], 0));
+    }
+}
+
+/// The editor has a window of its own, and the story went to Jira without its last
+/// words.
+#[tokio::test(start_paused = true)]
+async fn what_an_editor_saves_after_its_text_became_a_story_outlives_that() {
+    let w = writer().await;
+    let page = w.written(None).await;
+    let file = edit(&w, &page, "One");
+    let (id, path) = (file.id, file.path().to_path_buf());
+    drop(file);
+    let folder = paths(&w.t.dir).data_dir.join("drafts");
+    std::fs::remove_dir_all(&folder).ok();
+    std::fs::write(&folder, "").expect("in the way");
+    connect(&w).await;
+    std::fs::write(&path, "One and two").expect("written");
+    std::fs::remove_file(&folder).expect("removed");
+    connect(&w).await;
+    let mut window = Window::open(&w, id).await;
+
+    let answer = w.ask(window.send(false, true)).await;
+
+    assert_eq!(answer, done("Created PAY-201."));
+    assert_eq!((left(&w), w.texts()), (0, vec!["One and two".into()]));
+    let mut window = Window::open(&w, w.unsaved()[0].id).await;
+    let text = "PAY-201 was created from this story already.";
+    assert_eq!(window.page.notes, [text]);
+    let answer = w.ask(window.send(true, true)).await;
+    assert_eq!(answer, done("Created PAY-202."));
+    connect(&w).await;
+    assert_eq!((left(&w), w.texts()), (0, vec![]));
+}

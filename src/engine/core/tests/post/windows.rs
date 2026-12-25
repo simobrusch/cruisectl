@@ -180,3 +180,26 @@ async fn answers_and_times_have_drafts_of_their_own() {
     assert_eq!(again.input.text, "Two");
     assert_eq!(w.stages().len(), 2, "nothing was typed about the time");
 }
+
+/// The disk hangs while the user throws it away. Later it does that after all.
+#[tokio::test(start_paused = true)]
+async fn a_comment_that_a_late_removal_takes_does_not_count_as_saved() {
+    let w = writer().await;
+    let mut window = w.start(STORY, PostKind::Comment).await.typed("One");
+    w.keep(&mut window).await;
+    let store = w.t.engine.desk().expect("a desk").posts.clone();
+    let hang = store.hang();
+    let too_late = store.until_too_late();
+    let answer = w.t.engine.post(None, window.drop_it());
+    let (answer, ()) = tokio::join!(answer, too_late);
+    assert_eq!(why(answer), "The disk took too long.");
+    let is_on_disk = || w.t.now().posts[0].is_on_disk;
+    w.t.engine.saved().await;
+    assert!(!is_on_disk());
+    drop(hang);
+
+    assert!(matches!(w.keep(&mut window).await, PostAnswer::Kept { .. }));
+
+    assert!(is_on_disk());
+    assert_eq!(w.texts(), ["One"]);
+}

@@ -325,3 +325,35 @@ async fn a_text_that_was_sent_as_a_comment_is_not_offered_again() {
 
     assert_eq!((w.texts(), left(&w)), (vec![], 0));
 }
+
+/// Its first text couldn't be saved as a comment, so the file is still there.
+#[tokio::test(start_paused = true)]
+async fn the_older_words_of_a_comment_do_not_come_back() {
+    for is_sent in [true, false] {
+        let w = writer().await;
+        let window = w.start(STORY, PostKind::Comment).await;
+        let file = edit(&w, &window, "One");
+        let id = file.id;
+        drop(file);
+        let draft = w.store().posts().folder().join(format!("{id}.json"));
+        std::fs::create_dir_all(&draft).expect("in the way");
+        gather(&w).await;
+        let mut open = w.open(id).await.typed("One and two");
+        w.ask(PostRequest::Keep(open.post(&[]))).await;
+        gather(&w).await;
+        assert_eq!(left(&w), 1, "the disk has neither");
+        std::fs::remove_dir(&draft).expect("removed");
+        w.keep(&mut open).await;
+
+        assert_eq!(w.open(id).await.page.found, None);
+        let answer = if is_sent {
+            w.send_it(&mut open).await
+        } else {
+            w.ask(open.drop_it()).await
+        };
+
+        assert_eq!(answer, done(if is_sent { SENT } else { "" }));
+        gather(&w).await;
+        assert_eq!((w.texts(), left(&w)), (vec![], 0));
+    }
+}

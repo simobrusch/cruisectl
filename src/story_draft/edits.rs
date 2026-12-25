@@ -13,7 +13,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::order::Order;
+use super::order::{Order, Place};
 use super::record::write_through;
 use crate::domain::{JiraAccount, Notice, OpenStory, StoryChange, StoryInput};
 use crate::paths::{Paths, create_private_dir};
@@ -114,6 +114,27 @@ impl EditStore {
         &self.folder
     }
 
+    /// The disk hangs until this is dropped.
+    #[cfg(test)]
+    pub(crate) fn hang(&self) -> std::sync::mpsc::Sender<()> {
+        self.order.hang()
+    }
+
+    /// Ends once one more than now waits for the disk, for longer than anyone waits
+    /// for it.
+    #[cfg(test)]
+    pub(crate) fn until_too_late(&self) -> impl Future<Output = ()> {
+        let order = self.order.clone();
+        // At once, not when somebody polls it: the next one can be there by then.
+        let count = order.count();
+        async move {
+            while order.count() == count {
+                tokio::task::yield_now().await;
+            }
+            tokio::time::advance(std::time::Duration::from_secs(16)).await;
+        }
+    }
+
     /// Removes everything, for the demo.
     pub fn clear(&self) -> io::Result<()> {
         match fs::remove_dir_all(&self.folder) {
@@ -157,7 +178,20 @@ impl EditStore {
     }
 
     pub fn remove(&self, id: Uuid) -> Result<(), String> {
-        self.order.next(id, || {
+        self.remove_at(self.order.place(), id)
+    }
+
+    /// Also those that it goes on with. They go first: they are still there if it was
+    /// never saved, and without it, they would come back at the next start.
+    pub fn remove_with_older(&self, edit: &StoryEdit) -> Result<(), String> {
+        let place = self.order.place();
+        let mut older = edit.was.iter();
+        older.try_for_each(|old| self.remove_at(place, *old))?;
+        self.remove_at(place, edit.id)
+    }
+
+    fn remove_at(&self, place: Place, id: Uuid) -> Result<(), String> {
+        self.order.at(place, id, || {
             remove(&self.path(id)).map_err(|error| {
                 format!("Could not remove the change from this computer: {error}.")
             })

@@ -148,3 +148,40 @@ pub fn save_next(t: &Setup, path: std::path::PathBuf, text: &str) {
     let next = &desk.store.editing().just_before;
     *next.lock().expect("lock") = Some((path, text.into()));
 }
+
+/// The disk hangs while the user throws it away. Later it does that after all.
+#[tokio::test(start_paused = true)]
+async fn a_story_that_a_late_removal_takes_does_not_count_as_saved() {
+    let w = writer().await;
+    let page = w.written(None).await;
+    w.ask(keep(&page)).await;
+    let (_, yes) = would_lose(w.ask(drop_it(page.id)).await);
+    let held = w.t.engine.desk().expect("a desk").store.held.clone();
+    held.store(1, Ordering::SeqCst);
+    let passing = async {
+        loop {
+            tokio::time::advance(Duration::from_secs(16)).await;
+        }
+    };
+    let answer = tokio::select! {
+        answer = w.t.engine.new_story(None, yes) => answer,
+        () = passing => unreachable!(),
+    };
+    held.store(0, Ordering::SeqCst);
+    assert_eq!(
+        answer,
+        StoryAnswer::Failed("The disk took too long.".into())
+    );
+    w.t.engine.saved().await;
+    assert!(!w.unsaved()[0].is_on_disk);
+    while !w.on_disk().is_empty() {
+        tokio::task::yield_now().await;
+    }
+
+    let answer = w.ask(keep(&page)).await;
+
+    let kept = matches!(&answer, StoryAnswer::Kept { id, moved: None, .. } if *id == page.id);
+    assert!(kept, "{answer:?}");
+    assert!(w.unsaved()[0].is_on_disk);
+    assert_eq!(w.on_disk().len(), 1);
+}

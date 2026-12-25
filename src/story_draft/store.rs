@@ -53,7 +53,7 @@ pub struct DraftStore {
     /// How many seconds pass whenever someone looks at the clock.
     #[cfg(test)]
     pub(crate) pace: std::sync::Arc<std::sync::atomic::AtomicI64>,
-    /// If a test sets this to 1, the next save waits until it's 0 again. With 2,
+    /// If a test sets this to 1, the next save or removal waits until it's 0 again. With 2,
     /// it is the one after that.
     #[cfg(test)]
     pub(crate) held: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -242,7 +242,7 @@ impl DraftStore {
     }
 
     #[cfg(test)]
-    fn wait_for_test(&self) {
+    pub(super) fn wait_for_test(&self) {
         use std::sync::atomic::Ordering::SeqCst;
         if self.held.load(SeqCst) > 1 {
             self.held.fetch_sub(1, SeqCst);

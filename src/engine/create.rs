@@ -383,10 +383,18 @@ impl Engine {
     ) -> Result<bool, String> {
         let mut kept = None;
         if let Some((draft, desk)) = draft.zip(self.desk()) {
-            let store = desk.store.clone();
-            let removed = on_disk(move || store.remove(&draft)).await?;
+            let (store, account) = (desk.store.clone(), draft.account.clone());
+            let removed = on_disk(move || store.remove(&draft)).await;
+            if removed.is_err() {
+                // A disk that hangs can still do it later.
+                self.change(|state| {
+                    if let Some(entry) = state.new_stories.find(id, account.as_ref()) {
+                        entry.draft = entry.draft.maybe_removed();
+                    }
+                });
+            }
             if let Removal::Kept { kept: ours, other } =
-                removed.map_err(|error| error.to_string())?
+                removed?.map_err(|error| error.to_string())?
             {
                 kept = ours.or(other);
             }

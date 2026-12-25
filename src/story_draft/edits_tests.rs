@@ -162,3 +162,46 @@ fn an_edit_that_another_one_goes_on_with_does_not_come_back() {
     assert_eq!(store.all(), (vec![new], Vec::new()));
     assert!(!store.path(old.id).exists());
 }
+
+/// The disk hung while the user threw the change away. They typed on meanwhile.
+#[test]
+fn a_late_removal_never_takes_newer_words() {
+    let home = tempfile::tempdir().expect("temp dir");
+    let store = store(home.path());
+    for round in 0..40 {
+        let older = edit("Older words");
+        let old = StoryEdit {
+            was: [older.id].into_iter().filter(|_| round % 2 == 1).collect(),
+            ..edit("Old words")
+        };
+        store.save(&old).expect("saved");
+        let hold = store.order.hold();
+        let count = store.order.count();
+        let wait_for = |more| {
+            while store.order.count() < count + more {
+                std::thread::yield_now();
+            }
+        };
+        let removal = {
+            let (store, old) = (store.clone(), old.clone());
+            std::thread::spawn(move || store.remove_with_older(&old).expect("removed"))
+        };
+        wait_for(1);
+        let new = StoryEdit {
+            input: edit("New words").input,
+            ..old
+        };
+        let save = {
+            let (store, new) = (store.clone(), new.clone());
+            std::thread::spawn(move || store.save(&new).expect("saved"))
+        };
+        wait_for(2);
+        drop(hold);
+        removal.join().expect("done");
+        save.join().expect("done");
+
+        let id = new.id;
+        assert_eq!(store.all().0, [new], "round {round}");
+        store.remove(id).expect("removed");
+    }
+}

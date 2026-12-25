@@ -41,7 +41,8 @@ impl Engine {
                 Next::Remove => true,
                 Next::Wait => false,
                 Next::Save(draft, _turn) => {
-                    self.save_found(&draft).await && has_text(&draft, &text)
+                    self.save_found(&draft).await
+                        && (has_text(&draft, &text) || self.post_began_with(&draft, &text))
                 }
             };
             if is_safe {
@@ -71,7 +72,7 @@ impl Engine {
     pub(super) async fn found_post(&self, draft: &PostDraft) -> Option<FoundText> {
         let left = self.left_posts().await;
         let mut mine = left.texts.into_iter().filter(|x| is_for(x, draft));
-        let found = mine.find(|x| !has_text(draft, x))?;
+        let found = mine.find(|x| !has_text(draft, x) && !self.post_began_with(draft, x))?;
         Some(FoundText {
             file: found.file,
             field: None,
@@ -83,8 +84,17 @@ impl Engine {
     pub(super) async fn left_for_post(&self, draft: &PostDraft) -> Left<EditedPost> {
         let left = self.left_posts().await.texts.into_iter();
         let mine = left.filter(|x| is_for(x, draft));
-        let (taken, waiting): (Vec<_>, Vec<_>) = mine.partition(|x| has_text(draft, x));
+        let (taken, waiting): (Vec<_>, Vec<_>) =
+            mine.partition(|x| has_text(draft, x) || self.post_began_with(draft, x));
         Left::new(waiting, taken.iter().map(known).collect())
+    }
+
+    /// Whether the draft was made from exactly this text. The user has changed it
+    /// since, so it is no news.
+    fn post_began_with(&self, draft: &PostDraft, left: &LeftText<EditedPost>) -> bool {
+        let state = self.lock();
+        let entry = state.posts.find(draft.id, &draft.account);
+        entry.is_some_and(|entry| entry.made_from == Some(known(left)))
     }
 
     /// The files of the editor with comments.
@@ -121,7 +131,7 @@ impl Posts {
         let account = &about.account;
         // The comment of this text has its ID, so there is never a second one.
         if let Some(entry) = self.find(left.file, account) {
-            let is_there = has_text(&entry.draft, left);
+            let is_there = has_text(&entry.draft, left) || entry.made_from == Some(known(left));
             return match entry.turn().try_lock_owned() {
                 Ok(turn) if !entry.is_on_disk => Next::Save(Box::new(entry.draft.clone()), turn),
                 Ok(_) if is_there => Next::Remove,
@@ -141,7 +151,7 @@ impl Posts {
         if is_untouched || input.is_empty() {
             return Next::Remove;
         }
-        if self.has_gone([left.file, about.draft], account, &input) {
+        if self.has_gone([left.file, about.draft], account, (&input, known(left))) {
             return Next::Remove;
         }
         let before = before.map(|entry| &entry.draft);
@@ -165,6 +175,7 @@ impl Posts {
         };
         let mut entry = PostEntry::new(draft.clone());
         entry.is_kept = true;
+        entry.made_from = Some(known(left));
         let turn = entry.turn().try_lock_owned();
         self.open.push(entry);
         match turn {

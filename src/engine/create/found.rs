@@ -63,6 +63,18 @@ impl<A> Left<A> {
     }
 }
 
+impl Left {
+    /// The one to offer.
+    fn first(self) -> Option<FoundText> {
+        let found = self.waiting.into_iter().next()?;
+        Some(FoundText {
+            file: found.file,
+            field: found.about.field,
+            text: found.text,
+        })
+    }
+}
+
 /// What to do with such a text.
 enum Next {
     /// The disk has it in the draft, Jira has it, or the user wrote nothing.
@@ -98,7 +110,9 @@ impl Engine {
                 Next::Remove => true,
                 Next::Wait => false,
                 Next::Save(id, _turn) => match self.save_draft(account, id, Draft::clone).await {
-                    Ok((draft, _)) => has_text(&draft, &text),
+                    Ok((draft, _)) => {
+                        has_text(&draft, &text) || self.began_with(&draft) == Some(known(&text))
+                    }
                     Err((_, why)) => {
                         let text = "A text from your editor isn't saved as a draft yet:";
                         problems.push(format!("{text} {why}"));
@@ -129,23 +143,23 @@ impl Engine {
 
     /// The first one for this draft.
     pub(super) async fn found_text(&self, draft: &Draft) -> Option<FoundText> {
-        let is_it = |id| id == draft.id;
-        self.found_in(is_it, &input(draft)).await
+        self.left_for_draft(draft).await.first()
     }
 
-    /// The same for the drafts or edits with these IDs and what was typed there.
+    /// The text of the editor that this draft began with, if that is known.
+    fn began_with(&self, draft: &Draft) -> Option<KnownText> {
+        let mut state = self.lock();
+        let entry = state.new_stories.find(draft.id, draft.account.as_ref())?;
+        entry.made_from
+    }
+
+    /// The same for the edits with these IDs and what was typed there.
     pub(in crate::engine) async fn found_in(
         &self,
         is_it: impl Fn(Uuid) -> bool,
         typed: &StoryInput,
     ) -> Option<FoundText> {
-        let left = self.left_for(is_it, typed).await;
-        let found = left.waiting.into_iter().next()?;
-        Some(FoundText {
-            file: found.file,
-            field: found.about.field,
-            text: found.text,
-        })
+        self.left_for(is_it, typed).await.first()
     }
 
     /// All that was left for the drafts or edits with these IDs.
@@ -174,7 +188,14 @@ impl Engine {
     }
 
     pub(super) async fn left_for_draft(&self, draft: &Draft) -> Left {
-        self.left_for(|id| id == draft.id, &input(draft)).await
+        let made_from = self.began_with(draft);
+        let is_it = |id| id == draft.id || made_from.is_some_and(|text| text.file == id);
+        let mut left = self.left_for(is_it, &input(draft)).await;
+        // The user has changed it since, so it is no news.
+        let is_old = |text: &mut LeftText<EditedText>| made_from == Some(known(text));
+        let old = left.waiting.extract_if(.., is_old);
+        left.taken.extend(old.map(|text| known(&text)));
+        left
     }
 
     /// Takes these away until [`Self::end_aside`], as long as they are still as they
@@ -342,18 +363,19 @@ impl State {
         let about = &left.about;
         let account: &Account = &about.account;
         let typed = about.with_text(&left.text);
-        // The draft of this text has its ID, so there is never a second one.
-        let mut finished = self.new_stories.finished.iter();
-        if finished.any(|one| one.id == left.file) {
-            return Next::Remove;
-        }
-        if let Some(entry) = self.new_stories.find(left.file, account.as_ref()) {
-            let is_there = has_text(&entry.draft, left);
+        // There is never a second draft of this text.
+        let made = self.new_stories.find_made_from(left.file, account.as_ref());
+        if let Some(entry) = made {
+            let is_there = has_text(&entry.draft, left) || entry.made_from == Some(known(left));
+            let id = entry.draft.id;
             return match entry.turn.clone().try_lock_owned() {
-                Ok(turn) if !entry.draft.is_unchanged() => Next::Save(left.file, turn),
+                Ok(turn) if !entry.draft.is_unchanged() => Next::Save(id, turn),
                 Ok(_) if is_there => Next::Remove,
                 Ok(_) | Err(_) => Next::Wait,
             };
+        }
+        if self.new_stories.is_used(known(left)) {
+            return Next::Remove;
         }
         if let Some(entry) = self.edits.going_on(about.draft, account) {
             let is_there = about.text_in(&entry.edit.input).trim() == left.text.trim();
@@ -382,10 +404,16 @@ impl State {
         }
         let mut draft = Draft::new(&typed.project, &typed.kind, &Template::default());
         draft.account.clone_from(account);
-        draft.id = left.file;
+        let finished = &self.new_stories.finished;
+        let is_story = |id| finished.iter().find(|one| one.id == id);
+        let before = is_story(left.file);
+        // The draft of a text has its ID, also after a crash. But the editor can save
+        // more once the first words are a story, and that has the ID then.
+        if before.is_none() {
+            draft.id = left.file;
+        }
         let mut draft = with_input(&draft, &typed);
-        let mut finished = self.new_stories.finished.iter();
-        let finished = finished.find(|one| one.id == about.draft);
+        let finished = before.or_else(|| is_story(about.draft));
         if finished.is_some_and(|one| one.has_text_of(&draft)) {
             return Next::Remove;
         }
@@ -397,11 +425,12 @@ impl State {
         });
         draft.doubt = finished.map(|one| already(&one.key)).or(edited);
         let entry = Entry {
+            made_from: Some(known(left)),
             is_kept: true,
             ..Entry::new(draft, None)
         };
-        let turn = entry.turn.clone().try_lock_owned();
+        let (id, turn) = (entry.draft.id, entry.turn.clone().try_lock_owned());
         self.new_stories.open.push(entry);
-        turn.map_or(Next::Wait, |turn| Next::Save(left.file, turn))
+        turn.map_or(Next::Wait, |turn| Next::Save(id, turn))
     }
 }

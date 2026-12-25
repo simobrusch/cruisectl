@@ -138,6 +138,27 @@ impl PostStore {
         &self.folder
     }
 
+    /// The disk hangs until this is dropped.
+    #[cfg(test)]
+    pub(crate) fn hang(&self) -> std::sync::mpsc::Sender<()> {
+        self.order.hang()
+    }
+
+    /// Ends once one more than now waits for the disk, for longer than anyone waits
+    /// for it.
+    #[cfg(test)]
+    pub(crate) fn until_too_late(&self) -> impl Future<Output = ()> {
+        let order = self.order.clone();
+        // At once, not when somebody polls it: the next one can be there by then.
+        let count = order.count();
+        async move {
+            while order.count() == count {
+                tokio::task::yield_now().await;
+            }
+            tokio::time::advance(std::time::Duration::from_secs(16)).await;
+        }
+    }
+
     /// Removes everything, for the demo.
     pub fn clear(&self) -> io::Result<()> {
         self.editing.clear()?;
