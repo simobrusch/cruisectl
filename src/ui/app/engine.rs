@@ -52,6 +52,7 @@ impl App {
         self.find_engine();
         self.find_engine_for_post();
         self.undo = None;
+        self.on_screen = None;
         self.busy = Some(busy);
         self.engine_version = version.into();
         self.note = self.note.filter(|note| *note != Note::NoEngine);

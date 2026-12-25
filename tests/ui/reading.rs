@@ -58,11 +58,18 @@ pub fn at(seconds: i64) -> Timestamp {
     now() + SignedDuration::from_secs(seconds)
 }
 
+/// What a tick does besides telling what is on the screen, which `on_screen` tests.
+pub fn tick(ui: &mut Ui, now: Timestamp) -> Vec<Effect> {
+    let mut effects = ui.app.on_tick(now);
+    effects.retain(|effect| !matches!(effect, Effect::Send(ToEngine::OnScreen(_))));
+    effects
+}
+
 /// The Story tab with a question on its way.
 pub fn loading(number: u32) -> Ui {
     let mut ui = detail(snapshot(), story(number));
     ui.keys("2");
-    assert_eq!(ui.app.on_tick(now()), asks(1, number));
+    assert_eq!(tick(&mut ui, now()), asks(1, number));
     ui
 }
 
@@ -84,31 +91,31 @@ fn saying(text: &str) -> StoryDetails {
 fn a_story_is_asked_for_when_it_opens_and_every_20_seconds() {
     let count = Some(whole(142).comment_total);
     let mut ui = list(snapshot(), &[story(142)]);
-    assert_eq!(ui.app.on_tick(at(0)), [], "nothing is open");
+    assert_eq!(tick(&mut ui, at(0)), [], "nothing is open");
 
     ui.key(ENTER);
-    assert_eq!(ui.app.on_tick(at(1)), asks(1, 142));
-    assert_eq!(ui.app.on_tick(at(2)), [], "one question at a time");
-    assert_eq!(ui.app.on_tick(at(60)), [], "it still waits");
+    assert_eq!(tick(&mut ui, at(1)), asks(1, 142));
+    assert_eq!(tick(&mut ui, at(2)), [], "one question at a time");
+    assert_eq!(tick(&mut ui, at(60)), [], "it still waits");
     answer(&mut ui, 1, 142, Ok(whole(142)));
-    assert_eq!(ui.app.on_tick(at(61)), asks_again(2, 142, count));
+    assert_eq!(tick(&mut ui, at(61)), asks_again(2, 142, count));
     answer(&mut ui, 2, 142, Err(OFFLINE));
-    assert_eq!(ui.app.on_tick(at(80)), []);
-    assert_eq!(ui.app.on_tick(at(81)), asks_again(3, 142, count));
+    assert_eq!(tick(&mut ui, at(80)), []);
+    assert_eq!(tick(&mut ui, at(81)), asks_again(3, 142, count));
     answer(&mut ui, 3, 142, Ok(whole(142)));
     // The clock of the computer was set back.
-    assert_eq!(ui.app.on_tick(at(-900)), asks(4, 142));
+    assert_eq!(tick(&mut ui, at(-900)), asks(4, 142));
 
     ui.key(ESC);
-    assert_eq!(ui.app.on_tick(at(500)), [], "nobody reads it any more");
+    assert_eq!(tick(&mut ui, at(500)), [], "nobody reads it any more");
     ui.key(ENTER);
-    assert_eq!(ui.app.on_tick(at(501)), asks(5, 142));
+    assert_eq!(tick(&mut ui, at(501)), asks(5, 142));
 }
 
 #[test]
 fn a_pull_request_shows_the_whole_story_it_belongs_to() {
     let mut ui = detail(snapshot(), pr(88));
-    assert_eq!(ui.app.on_tick(now()), asks(1, 142));
+    assert_eq!(tick(&mut ui, now()), asks(1, 142));
 
     let mut ui = detail(snapshot(), ItemRef::Run(2));
     let looks = Subject::Failure {
@@ -117,7 +124,7 @@ fn a_pull_request_shows_the_whole_story_it_belongs_to() {
         attempt: 1,
     };
     let looks = Effect::Send(ToEngine::Look { ask: 1, at: looks });
-    assert_eq!(ui.app.on_tick(now()), [looks], "a run without a story");
+    assert_eq!(tick(&mut ui, now()), [looks], "a run without a story");
 }
 
 #[test]
@@ -139,7 +146,7 @@ fn an_older_answer_that_comes_late_is_ignored() {
     ui.key(ESC);
     ui.key(ENTER);
     ui.keys("2");
-    assert_eq!(ui.app.on_tick(at(1)), asks(2, 142));
+    assert_eq!(tick(&mut ui, at(1)), asks(2, 142));
 
     answer(&mut ui, 1, 142, Ok(saying("An old text.")));
     assert!(!ui.shows("An old text."), "{}", ui.text());
@@ -188,15 +195,15 @@ fn the_old_text_stays_while_a_new_one_loads_and_after_a_failure() {
 fn a_lost_engine_ends_the_question_and_a_new_one_gets_it_again() {
     let mut ui = loading(142);
     ui.app.on_disconnect();
-    assert_eq!(ui.app.on_tick(at(1)), []);
+    assert_eq!(tick(&mut ui, at(1)), []);
     assert!(!ui.shows("Loading the whole"), "{}", ui.text());
 
     ui.app.on_message(same_version());
 
-    assert_eq!(ui.app.on_tick(at(2)), asks(2, 142));
+    assert_eq!(tick(&mut ui, at(2)), asks(2, 142));
 
     ui.app.on_message(welcome(PROTOCOL + 1, "0.0.9", 0));
-    assert_eq!(ui.app.on_tick(at(90)), [], "it does not know the question");
+    assert_eq!(tick(&mut ui, at(90)), [], "it does not know the question");
 }
 
 #[test]
