@@ -176,7 +176,7 @@ impl Engine {
         if let Some(notice) = &edit.to_show {
             return self.keep_notice(edit, notice).await;
         }
-        self.remove_edit(edit.id).await?;
+        self.remove_edit(edit).await?;
         let text = if edit.may_arrive { MAY_ARRIVE } else { "" };
         Ok(StoryAnswer::Done(text.into()))
     }
@@ -224,7 +224,7 @@ impl Engine {
             };
             return self.replace_edit(edit, &next).await;
         }
-        self.remove_edit(edit.id).await?;
+        self.remove_edit(edit).await?;
         // Without its story, the text becomes a draft.
         self.gather_texts().await;
         Ok(())
@@ -264,10 +264,16 @@ impl Engine {
     }
 
     /// The caller has its turn.
-    async fn remove_edit(&self, id: Uuid) -> Result<(), String> {
+    async fn remove_edit(&self, edit: &StoryEdit) -> Result<(), String> {
         let desk = self.desk().ok_or(NO_DRAFTS)?;
-        let store = desk.edits.clone();
-        on_disk(move || store.remove(id)).await??;
+        let (store, id, was) = (desk.edits.clone(), edit.id, edit.was.clone());
+        on_disk(move || {
+            // Those that it goes on with are still there if it was never saved. Without
+            // it, they would come back at the next start.
+            was.into_iter().try_for_each(|old| store.remove(old))?;
+            store.remove(id)
+        })
+        .await??;
         self.change(|state| state.edits.remove(id));
         Ok(())
     }

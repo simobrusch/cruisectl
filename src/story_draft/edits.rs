@@ -3,16 +3,17 @@
 //! The file also has the story as it was when the user began. Without that,
 //! nobody could tell what somebody else changed since.
 
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
 
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::order::Order;
 use super::record::write_through;
 use crate::domain::{JiraAccount, Notice, OpenStory, StoryChange, StoryInput};
 use crate::paths::{Paths, create_private_dir};
@@ -97,15 +98,14 @@ struct Version {
 #[derive(Clone, Debug)]
 pub struct EditStore {
     folder: PathBuf,
-    /// Saves must not overtake each other.
-    turn: Arc<Mutex<()>>,
+    order: Order,
 }
 
 impl EditStore {
     pub fn new(paths: &Paths) -> Self {
         Self {
             folder: paths.data_dir.join("edits"),
-            turn: Arc::default(),
+            order: Order::default(),
         }
     }
 
@@ -125,14 +125,15 @@ impl EditStore {
     /// Writes a new file and gives it the name of the old one, so a crash leaves
     /// one of the two.
     pub fn save(&self, edit: &StoryEdit) -> Result<(), String> {
-        let _turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
         let record = Record {
             version: VERSION,
             edit: edit.clone(),
         };
         let bytes = serde_json::to_vec_pretty(&record).map_err(|error| error.to_string())?;
-        self.write(edit.id, &bytes)
-            .map_err(|error| format!("Could not save the change on this computer: {error}."))
+        self.order.next(edit.id, || {
+            self.write(edit.id, &bytes)
+                .map_err(|error| format!("Could not save the change on this computer: {error}."))
+        })
     }
 
     fn write(&self, id: Uuid, bytes: &[u8]) -> io::Result<()> {
@@ -156,13 +157,16 @@ impl EditStore {
     }
 
     pub fn remove(&self, id: Uuid) -> Result<(), String> {
-        let _turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
-        let removed = remove(&self.path(id));
-        removed.map_err(|error| format!("Could not remove the change from this computer: {error}."))
+        self.order.next(id, || {
+            remove(&self.path(id)).map_err(|error| {
+                format!("Could not remove the change from this computer: {error}.")
+            })
+        })
     }
 
     /// All edits, the oldest first, and why others can't be read. Forgets stories
-    /// that were opened long ago and never changed.
+    /// that were opened long ago and never changed, and edits that another one goes
+    /// on with: a crash came before those were removed.
     pub fn all(&self) -> (Vec<StoryEdit>, Vec<String>) {
         let (mut edits, mut problems) = (Vec::new(), Vec::new());
         for entry in fs::read_dir(&self.folder).into_iter().flatten().flatten() {
@@ -178,9 +182,10 @@ impl EditStore {
                 )),
             }
         }
+        let went_on: HashSet<Uuid> = edits.iter().flat_map(|edit| edit.was.clone()).collect();
         let is_old = |edit: &StoryEdit| {
             let age = Timestamp::now().duration_since(edit.since);
-            !edit.is_changed() && age > UNTOUCHED
+            went_on.contains(&edit.id) || !edit.is_changed() && age > UNTOUCHED
         };
         let (old, mut edits): (Vec<_>, Vec<_>) = edits.into_iter().partition(is_old);
         for edit in old {

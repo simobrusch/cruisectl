@@ -3,6 +3,7 @@
 //! If the draft is still there, the user is asked when they open it. Else the
 //! text becomes a draft of its own. Its file goes only once the text is safe.
 
+use tokio::sync::OwnedMutexGuard;
 use uuid::Uuid;
 
 use super::claim::already;
@@ -64,12 +65,12 @@ impl<A> Left<A> {
 
 /// What to do with such a text.
 enum Next {
-    /// It is in the draft, or in Jira.
+    /// The disk has it in the draft, Jira has it, or the user wrote nothing.
     Remove,
-    /// The user is asked once they open the draft.
+    /// The user is asked once they open the draft, or it isn't safe yet.
     Wait,
-    /// It is in this new draft, which has to be saved.
-    Save(Uuid),
+    /// This draft was made from it and has to be saved. Nobody else has its turn.
+    Save(Uuid, OwnedMutexGuard<()>),
 }
 
 impl Engine {
@@ -96,8 +97,8 @@ impl Engine {
             let is_safe = match next {
                 Next::Remove => true,
                 Next::Wait => false,
-                Next::Save(id) => match self.save_draft(account, id, Draft::clone).await {
-                    Ok(_) => true,
+                Next::Save(id, _turn) => match self.save_draft(account, id, Draft::clone).await {
+                    Ok((draft, _)) => has_text(&draft, &text),
                     Err((_, why)) => {
                         let text = "A text from your editor isn't saved as a draft yet:";
                         problems.push(format!("{text} {why}"));
@@ -158,12 +159,12 @@ impl Engine {
             taken: Vec::new(),
         };
         for text in self.left_texts().await.texts {
-            // Such a draft was made from the text, and has its ID.
-            let is_source = is_it(text.file);
-            if !is_source && !is_it(text.about.draft) {
+            // A draft that was made from a text has the ID of its file. The editor can
+            // still have saved more since.
+            if !is_it(text.file) && !is_it(text.about.draft) {
                 continue;
             }
-            if is_source || text.about.text_in(typed).trim() == text.text.trim() {
+            if text.about.text_in(typed).trim() == text.text.trim() {
                 left.taken.push(known(&text));
             } else {
                 left.waiting.push(text);
@@ -332,6 +333,10 @@ pub(super) fn unclear(draft: &Draft) -> Option<&'static str> {
     })
 }
 
+fn has_text(draft: &Draft, left: &LeftText) -> bool {
+    left.about.text_in(&input(draft)).trim() == left.text.trim()
+}
+
 impl State {
     fn next_for(&mut self, left: &LeftText) -> Next {
         let about = &left.about;
@@ -343,17 +348,18 @@ impl State {
             return Next::Remove;
         }
         if let Some(entry) = self.new_stories.find(left.file, account.as_ref()) {
-            let is_safe = entry.draft.is_on_disk();
-            return if is_safe {
-                Next::Remove
-            } else {
-                Next::Save(left.file)
+            let is_there = has_text(&entry.draft, left);
+            return match entry.turn.clone().try_lock_owned() {
+                Ok(turn) if !entry.draft.is_unchanged() => Next::Save(left.file, turn),
+                Ok(_) if is_there => Next::Remove,
+                Ok(_) | Err(_) => Next::Wait,
             };
         }
         if let Some(entry) = self.edits.going_on(about.draft, account) {
             let is_there = about.text_in(&entry.edit.input).trim() == left.text.trim();
             entry.has_left_text |= !is_there;
-            return if is_there { Next::Remove } else { Next::Wait };
+            let is_safe = is_there && entry.is_surely_on_disk();
+            return if is_safe { Next::Remove } else { Next::Wait };
         }
         let gone = self.edits.find_gone(about.draft, account);
         if gone.is_some_and(|edit| about.text_in(&edit.input).trim() == left.text.trim()) {
@@ -361,12 +367,18 @@ impl State {
         }
         let entry = self.new_stories.find(about.draft, account.as_ref());
         // Whoever has its turn can be about to save it for the first time.
-        let stays = |entry: &&mut Entry| {
-            entry.is_kept || entry.is_sending || entry.turn.try_lock().is_err()
-        };
-        if let Some(entry) = entry.filter(stays) {
-            let is_there = about.text_in(&input(&entry.draft)).trim() == left.text.trim();
-            return if is_there { Next::Remove } else { Next::Wait };
+        let stays =
+            |entry: &Entry| entry.is_kept || entry.is_sending || entry.turn.try_lock().is_err();
+        if let Some(entry) = entry {
+            let (draft, stays) = (&entry.draft, stays(entry));
+            let is_there = has_text(draft, left);
+            match stays {
+                true if is_there && draft.is_unchanged() => return Next::Remove,
+                true => return Next::Wait,
+                // The user wrote nothing.
+                false if about.is_same_as(&left.text, &input(draft)) => return Next::Remove,
+                false => {}
+            }
         }
         let mut draft = Draft::new(&typed.project, &typed.kind, &Template::default());
         draft.account.clone_from(account);
@@ -384,10 +396,12 @@ impl State {
             )
         });
         draft.doubt = finished.map(|one| already(&one.key)).or(edited);
-        self.new_stories.open.push(Entry {
+        let entry = Entry {
             is_kept: true,
             ..Entry::new(draft, None)
-        });
-        Next::Save(left.file)
+        };
+        let turn = entry.turn.clone().try_lock_owned();
+        self.new_stories.open.push(entry);
+        turn.map_or(Next::Wait, |turn| Next::Save(left.file, turn))
     }
 }

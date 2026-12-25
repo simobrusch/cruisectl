@@ -88,6 +88,16 @@ impl PostEntry {
         self.turn.clone()
     }
 
+    /// Whether the user, or whoever saves it now, still needs it.
+    pub fn stays(&self) -> bool {
+        self.is_kept || self.is_sending || self.turn.try_lock().is_err()
+    }
+
+    /// Whether the disk has exactly these words. During a save, nobody knows.
+    pub fn is_surely_on_disk(&self) -> bool {
+        self.is_on_disk && (self.is_sending || self.turn.try_lock().is_ok())
+    }
+
     /// Whether every try has arrived by now, if it ever does. The clock of the
     /// day goes on while the computer sleeps, but somebody can turn it.
     pub fn had_time(&self) -> bool {
@@ -158,6 +168,13 @@ impl Posts {
     pub fn find_gone(&self, id: Uuid, account: &Account) -> Option<&PostDraft> {
         let mut gone = self.gone.iter();
         gone.find(|draft| draft.id == id && draft.account == *account)
+    }
+
+    /// Whether Jira has this from one of these drafts, or the user threw it away.
+    pub fn has_gone(&self, ids: [Uuid; 2], account: &Account, input: &PostInput) -> bool {
+        self.gone.iter().any(|draft| {
+            ids.contains(&draft.id) && draft.account == *account && draft.input.says_the_same(input)
+        })
     }
 
     /// The tries that the file of this draft has to keep for a notice.

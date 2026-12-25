@@ -4,13 +4,13 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::editing::EditorFiles;
+use super::order::Order;
 use super::record::write_through;
 use crate::domain::{Audience, JiraAccount, PostInput, PostKind, PostNotice, StoryKey};
 use crate::paths::{Paths, create_private_dir};
@@ -117,8 +117,7 @@ struct Version {
 pub struct PostStore {
     folder: PathBuf,
     editing: EditorFiles,
-    /// Saves must not overtake each other.
-    turn: Arc<Mutex<()>>,
+    order: Order,
 }
 
 impl PostStore {
@@ -126,7 +125,7 @@ impl PostStore {
         Self {
             folder: paths.data_dir.join("comments"),
             editing: EditorFiles::of_posts(paths),
-            turn: Arc::default(),
+            order: Order::default(),
         }
     }
 
@@ -151,17 +150,18 @@ impl PostStore {
     /// Writes a new file and gives it the name of the old one, so a crash leaves
     /// one of the two.
     pub fn save(&self, post: &PostDraft) -> Result<(), String> {
-        let _turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
         let record = Record {
             version: VERSION,
             post: post.clone(),
         };
         let bytes = serde_json::to_vec_pretty(&record).map_err(|error| error.to_string())?;
-        self.write(post.id, &bytes).map_err(|error| {
-            format!(
-                "Could not save this on this computer: {}. Check the disk space.",
-                error.kind()
-            )
+        self.order.next(post.id, || {
+            self.write(post.id, &bytes).map_err(|error| {
+                format!(
+                    "Could not save this on this computer: {}. Check the disk space.",
+                    error.kind()
+                )
+            })
         })
     }
 
@@ -183,13 +183,13 @@ impl PostStore {
     }
 
     pub fn remove(&self, id: Uuid) -> Result<(), String> {
-        let _turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
-        let removed = remove(&self.path(id));
-        removed.map_err(|error| {
-            format!(
-                "Could not remove this from this computer: {}.",
-                error.kind()
-            )
+        self.order.next(id, || {
+            remove(&self.path(id)).map_err(|error| {
+                format!(
+                    "Could not remove this from this computer: {}.",
+                    error.kind()
+                )
+            })
         })
     }
 

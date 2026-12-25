@@ -100,6 +100,11 @@ impl EditEntry {
         self.words == Words::InMemory
     }
 
+    /// Whether the disk has exactly these words. During a save, nobody knows.
+    pub fn is_surely_on_disk(&self) -> bool {
+        self.words == Words::OnDisk && (self.is_sending || self.turn.try_lock().is_ok())
+    }
+
     /// Whether the user would miss it.
     fn counts(&self) -> bool {
         self.is_sending || self.has_left_text || self.edit.is_changed()

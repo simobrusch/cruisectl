@@ -1,5 +1,7 @@
 //! Two windows, and texts that were still in the user's editor.
 
+use std::path::{Path, PathBuf};
+
 use super::*;
 use crate::domain::StoryPage;
 use crate::engine::core::tests::create::support::drafts;
@@ -124,18 +126,8 @@ async fn a_change_that_the_disk_did_not_take_is_saved_by_itself() {
 #[tokio::test(start_paused = true)]
 async fn a_change_that_is_saved_later_leaves_no_older_one() {
     let e = editor().await;
-    let page = e.titled("Mine").await;
-    e.ask(keep(&page)).await;
-    e.elsewhere(|input| input.estimate = Some(8.0)).await;
-    let folder = drafts(&e.t.dir).edits().folder().to_path_buf();
-    let away = folder.with_extension("away");
-    std::fs::rename(&folder, &away).expect("moved");
-    std::fs::write(&folder, "no folder").expect("written");
-    e.open().await;
-    assert_eq!(e.are_on_disk(), [false]);
-
-    std::fs::remove_file(&folder).expect("removed");
-    std::fs::rename(&away, &folder).expect("moved back");
+    let (_, folder, away) = only_in_memory(&e).await;
+    repair(&folder, &away);
     sleep(Duration::from_secs(2 * 60)).await;
 
     assert_eq!(e.are_on_disk(), [true]);
@@ -256,4 +248,66 @@ async fn a_text_from_a_closed_window_is_offered_for_the_same_story() {
     let found = e.open().await.found.expect("a text");
     assert_eq!(found.text, "From the editor");
     assert_eq!(e.t.now().unsaved, [], "it's no new story");
+}
+
+/// A change that goes on with one whose file is still there, and the folder of
+/// both, for when the disk works again.
+async fn only_in_memory(e: &Editor) -> (StoryPage, PathBuf, PathBuf) {
+    let page = e.titled("Mine").await;
+    e.ask(keep(&page)).await;
+    e.elsewhere(|input| input.estimate = Some(8.0)).await;
+    let folder = drafts(&e.t.dir).edits().folder().to_path_buf();
+    let away = folder.with_extension("away");
+    std::fs::rename(&folder, &away).expect("moved");
+    std::fs::write(&folder, "no folder").expect("written");
+    let page = e.open().await;
+    assert_eq!(e.are_on_disk(), [false]);
+    (page, folder, away)
+}
+
+fn repair(folder: &Path, away: &Path) {
+    std::fs::remove_file(folder).expect("removed");
+    std::fs::rename(away, folder).expect("moved back");
+}
+
+/// Before it was saved again.
+#[tokio::test(start_paused = true)]
+async fn a_change_that_is_thrown_away_leaves_no_older_one() {
+    let e = editor().await;
+    let (page, folder, away) = only_in_memory(&e).await;
+    repair(&folder, &away);
+
+    assert_eq!(e.ask(throw_away(&page)).await, done(""));
+
+    assert_eq!(e.titles_on_disk(), Vec::<String>::new());
+    let e = e.restarted().await;
+    assert_eq!(e.stages(), []);
+}
+
+/// Then the file of the editor is the only one that has the text.
+#[tokio::test(start_paused = true)]
+async fn a_text_stays_until_the_disk_has_its_change() {
+    let e = editor().await;
+    let mut page = e.titled("Mine").await;
+    e.ask(keep(&page)).await;
+    let folder = e.break_disk();
+    let path = e.left_in_editor(&page, "Long words");
+    page.input.text = "Long words".into();
+    let answer = e.ask(keep(&page)).await;
+    assert!(matches!(answer, StoryAnswer::NotSent { .. }), "{answer:?}");
+    e.t.engine.gather_texts().await;
+    assert!(path.exists());
+
+    std::fs::remove_file(&folder).expect("removed");
+    e.ask(keep(&page)).await;
+    let turn = {
+        let state = e.t.engine.lock();
+        state.edits.find(page.id, &None).expect("a change").turn()
+    };
+    let saving = turn.lock_owned().await;
+    e.t.engine.gather_texts().await;
+    assert!(path.exists(), "nobody knows what the disk gets now");
+    drop(saving);
+    e.t.engine.gather_texts().await;
+    assert!(!path.exists());
 }

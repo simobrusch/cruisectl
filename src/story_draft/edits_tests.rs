@@ -108,3 +108,57 @@ fn a_failed_save_says_so() {
     let why = store.save(&edit("New")).expect_err("no place for it");
     assert!(why.starts_with("Could not save the change"), "{why}");
 }
+
+/// The disk hung, and nobody waits for the older ones any more.
+#[test]
+fn a_late_save_never_undoes_a_newer_one() {
+    let home = tempfile::tempdir().expect("temp dir");
+    let store = store(home.path());
+    for round in 0..40 {
+        let old = edit("Old words");
+        let hold = store.order.hold();
+        let count = store.order.count();
+        let late = [(); 3].map(|()| {
+            let (store, old) = (store.clone(), old.clone());
+            std::thread::spawn(move || store.save(&old).expect("saved"))
+        });
+        while store.order.count() < count + 3 {
+            std::thread::yield_now();
+        }
+        drop(hold);
+        let new = StoryEdit {
+            input: edit("New words").input,
+            ..old.clone()
+        };
+        let is_removed = round % 2 == 1;
+        if is_removed {
+            store.remove(old.id).expect("removed");
+        } else {
+            store.save(&new).expect("saved");
+        }
+        for one in late {
+            one.join().expect("done");
+        }
+        let left = if is_removed { vec![] } else { vec![new] };
+        assert_eq!(store.all().0, left, "round {round}");
+        store.remove(old.id).expect("removed");
+    }
+}
+
+/// A crash came after the new file and before the old one was removed.
+#[test]
+fn an_edit_that_another_one_goes_on_with_does_not_come_back() {
+    let home = tempfile::tempdir().expect("temp dir");
+    let store = store(home.path());
+    let old = edit("Mine");
+    let new = StoryEdit {
+        was: vec![old.id],
+        since: old.since,
+        ..edit("Mine and newer")
+    };
+    for edit in [&old, &new] {
+        store.save(edit).expect("saved");
+    }
+    assert_eq!(store.all(), (vec![new], Vec::new()));
+    assert!(!store.path(old.id).exists());
+}
