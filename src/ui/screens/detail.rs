@@ -369,13 +369,17 @@ impl Detail {
         let comment = self.comment(s);
         let is_mine = comment.is_some_and(|comment| comment.author.id == s.me.id);
         let has_changes = || self.doc(&subject).rows.iter().any(|row| row.starts_change);
+        let in_code = |cmd| self.name_in_code(cmd, s).is_some();
         [
             (Cmd::Back, true),
             (Cmd::Open, self.has_link(&subject)),
             (Cmd::Open, self.name_of_logs(s).is_some()),
             (Cmd::Reload, self.reading().is_some_and(Reading::lacks_text)),
             (Cmd::Edit, subject.story.is_some()),
-            (Cmd::Comment, may(|closed| &closed.comments)),
+            (
+                Cmd::Comment,
+                self.tab != Tab::Changes && may(|closed| &closed.comments),
+            ),
             (
                 Cmd::Browser,
                 subject.story.is_some() || self.shown_page(&subject).is_some(),
@@ -386,6 +390,9 @@ impl Detail {
             (Cmd::Filter, true),
             (Cmd::SelectLines, self.picks(Cmd::SelectLines, &subject)),
             (Cmd::Copy, self.picks(Cmd::Copy, &subject)),
+            (Cmd::Comment, in_code(Cmd::Comment)),
+            (Cmd::Approve, in_code(Cmd::Approve)),
+            (Cmd::Stop, in_code(Cmd::Stop)),
             (Cmd::NextTab, subject.tabs().len() > 1),
             (
                 Cmd::Answer,
@@ -486,7 +493,12 @@ impl Detail {
             (Tab::Agent, _) => agent::draw(&mut doc, &subject.sessions, context),
             (Tab::Changes, Some(pr)) => {
                 let folded = self.picked.folded(&pr.id);
-                changes::draw(&mut doc, pr, &self.looks, folded, context);
+                let mut drafts = subject.snapshot.reviews.iter();
+                let reader = changes::Reader {
+                    folded,
+                    draft: drafts.find(|draft| draft.pr == pr.id),
+                };
+                changes::draw(&mut doc, pr, &self.looks, &reader, context);
             }
             (Tab::Review, Some(pr)) => review::draw(&mut doc, pr, &self.looks, context),
             (Tab::Checks, Some(pr)) => {

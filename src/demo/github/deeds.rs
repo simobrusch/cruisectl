@@ -1,9 +1,9 @@
-//! What the user does with the runs of the demo. It all happens at once, and nothing
+//! What the user does on the GitHub of the demo. It all happens at once, and nothing
 //! of it leaves this computer.
 
 use jiff::Timestamp;
 
-use super::{deployments, prs, runs, workflows};
+use super::{deployments, prs, pulls, runs, workflows};
 use crate::domain::{Deed, Input, Job, Made, RerunWhat, Run, RunState};
 use crate::ports::{GitHubData, PortError};
 
@@ -102,7 +102,7 @@ pub(in crate::demo) fn make(
             note(&run, data, now);
             Ok(Made::Done)
         }
-        _ => Err(refused("The demo can't do this yet.")),
+        deed => pulls::make(deed, data, now),
     }
 }
 
@@ -152,6 +152,6 @@ fn note(run: &Run, data: &mut GitHubData, now: Timestamp) {
     }
 }
 
-fn refused(why: &str) -> PortError {
+pub(super) fn refused(why: &str) -> PortError {
     PortError::Refused(why.into())
 }

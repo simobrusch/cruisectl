@@ -51,6 +51,7 @@ mod ui {
     mod log;
     mod looking;
     mod looks;
+    mod merging;
     mod new_story;
     mod new_story_care;
     mod new_story_support;
@@ -66,10 +67,13 @@ mod ui {
     mod posts_mouse;
     mod posts_support;
     mod prompt;
+    mod pull_requests;
     mod questions;
     mod reading;
     mod reading_looks;
     mod refreshing;
+    mod reviewing;
+    mod reviewing_team;
     mod runs;
     mod services;
     mod shell;

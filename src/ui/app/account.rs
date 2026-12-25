@@ -21,6 +21,7 @@ impl App {
             sent.forget_account();
         }
         self.dialogs.retain(|dialog| !dialog.is_about_story());
+        self.offers.retain(|offer| !offer.is_about_story());
         self.way.clear();
         let detail = self.detail.as_ref();
         if detail.is_some_and(|detail| detail.reading().is_some()) {

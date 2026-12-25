@@ -4,6 +4,7 @@
 //! them a command is for, and [`open`] is the only way to them.
 
 pub mod deploy;
+mod fields;
 pub mod link;
 pub mod merge;
 pub mod open;
@@ -22,12 +23,13 @@ use super::screens::detail::Tab;
 use super::screens::{View, failure};
 use crate::domain::{
     Check, CheckState, Content, Deed, Errand, ItemRef, PrId, ReviewDraft, Run, RunIndex, RunState,
-    Snapshot, StoryKey, Subject, newest,
+    Sha, Snapshot, StoryKey, Subject, newest,
 };
 use crate::protocol::DraftRequest;
 
 /// For what has no form yet.
 pub const NOT_YET: &str = "Not available yet.";
+const NO_DEPLOYMENT: &str = "No deployment waits here. To review the code, go to Changes.";
 const CHOOSE_RUN: &str = "Choose the run in Checks.";
 const WAITS_NO_MORE: &str =
     "This deployment doesn't seem to wait any more. Look again in a moment.";
@@ -51,6 +53,17 @@ pub enum FormStep {
     /// Read or change the notes of a review, which stay on this computer.
     /// [`Form::on_draft`] gets the answer.
     Draft(DraftRequest),
+    /// All that was written is among those notes now, so it closes without a question.
+    Done,
+}
+
+/// What the app offers once a deed was done. The user can still say no.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum After {
+    /// The engine asks before this one too.
+    Deed(Deed),
+    /// Move the story to where the board has those that are done.
+    Finish(StoryKey),
 }
 
 /// A form that takes all keys while it is open.
@@ -92,7 +105,20 @@ pub trait Form: Debug {
 
     /// The answer to [`FormStep::Draft`]: the notes as they are now, or why they
     /// aren't saved. The app says that too.
-    fn on_draft(&mut self, _answer: Result<Option<&ReviewDraft>, &str>) {}
+    fn on_draft(&mut self, _answer: Result<Option<&ReviewDraft>, &str>) -> FormStep {
+        FormStep::Stay
+    }
+
+    /// What to ask about notes as soon as it opens. See [`FormStep::Draft`].
+    fn first_draft(&self) -> Option<DraftRequest> {
+        None
+    }
+
+    /// What can follow its deed. If that was a merge, the app waits until the pull
+    /// request is merged.
+    fn after(&self) -> Vec<After> {
+        Vec::new()
+    }
 
     /// What the user has written so far, as the deed that would be sent, even if it
     /// isn't complete. `None` if there is nothing but white space, or only what was
@@ -127,6 +153,8 @@ pub struct Place {
     pub pr: Option<PrId>,
     /// The run under the cursor, by its ID.
     pub run: Option<u64>,
+    /// The commit and the lines in the changes that are in front.
+    pub seen: Option<Box<review::Seen>>,
 }
 
 /// What a command is about. Each part belongs to one file.
@@ -136,8 +164,9 @@ pub enum Wanted {
     /// A new pull request, for this story if there is one.
     Open(Option<StoryKey>),
     Text(PrId, text::Wish),
-    Review(PrId, review::Wish),
-    Merge(PrId),
+    /// Also what is on the screen, if those are its changes.
+    Review(PrId, review::Wish, Option<Box<review::Seen>>),
+    Merge(PrId, Option<Sha>),
     Start(start::Wish),
     /// The run that waits, and whether it may go on.
     Deploy(u64, bool),
@@ -162,16 +191,21 @@ pub fn wanted(cmd: Cmd, place: &Place, s: &Snapshot) -> Option<Wanted> {
     if let Some(wanted) = for_deployment(cmd, place, &pr, s) {
         return Some(wanted);
     }
-    let review = |wish| Some(Wanted::Review(pr.clone(), wish));
+    let review = |wish| Some(Wanted::Review(pr.clone(), wish, place.seen.clone()));
     let text = |wish| Some(Wanted::Text(pr.clone(), wish));
     match (cmd, place.tab) {
         (Cmd::Link, _) => Some(Wanted::Link(pr)),
-        (Cmd::Merge, _) => Some(Wanted::Merge(pr)),
+        (Cmd::Merge, _) => {
+            let seen = place.seen.as_ref().map(|seen| seen.head.clone());
+            Some(Wanted::Merge(pr, seen))
+        }
         (Cmd::SendToTeam, _) => review(review::Wish::SendToTeam),
         (Cmd::Approve, Some(Tab::Review)) => text(text::Wish::Agree),
         (Cmd::Stop, Some(Tab::Review)) => text(text::Wish::Reject),
         (Cmd::Comment, Some(Tab::Review)) => text(text::Wish::Reply),
         (Cmd::Comment, Some(Tab::Changes)) => review(review::Wish::Note),
+        // Who looks at a run doesn't mean the code.
+        (Cmd::Approve | Cmd::Stop, Some(Tab::Checks)) => Some(Wanted::Nothing(NO_DEPLOYMENT)),
         (Cmd::Approve, _) => review(review::Wish::Approve),
         (Cmd::Stop, _) => review(review::Wish::RequestChanges),
         _ => None,
@@ -249,8 +283,8 @@ pub fn open(wanted: &Wanted, s: &Snapshot) -> Result<Opened, String> {
         Wanted::Link(pr) => link::open(pr, s),
         Wanted::Open(story) => open::open(story.as_ref(), s),
         Wanted::Text(pr, wish) => text::open(pr, *wish, s),
-        Wanted::Review(pr, wish) => review::open(pr, *wish, s),
-        Wanted::Merge(pr) => merge::open(pr, s),
+        Wanted::Review(pr, wish, seen) => review::open(pr, *wish, seen.as_deref(), s),
+        Wanted::Merge(pr, seen) => merge::open(pr, seen.as_ref(), s),
         Wanted::Start(wish) => start::open(wish, s),
         Wanted::Deploy(run, approve) => deploy::open(*run, *approve, s),
         Wanted::Failure(run) => failure::open(*run, s),

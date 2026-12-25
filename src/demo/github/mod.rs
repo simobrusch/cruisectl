@@ -7,6 +7,7 @@ mod diffs;
 mod failures;
 mod plans;
 mod prs;
+mod pulls;
 mod runs;
 mod talk;
 mod workflows;

@@ -39,6 +39,8 @@ pub(in crate::ui) const AROUND: u16 = 4;
 pub(super) enum Answer {
     /// Send this action again, confirmed.
     Act(u64, Action),
+    /// Move the story after its pull request was merged. The engine may still ask.
+    Move(Box<Action>),
     /// The same for something on GitHub.
     Deed(Box<Asked>),
     /// This many working agents stop with the engine, as the question says.

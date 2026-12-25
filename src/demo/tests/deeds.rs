@@ -199,3 +199,96 @@ async fn a_deployment_of_the_demo_is_answered_once() {
         );
     }
 }
+
+mod pulls {
+    use super::*;
+    use crate::domain::{MergeMethod, MergeState, Pr, PrId, ReviewKind, Verdict};
+
+    fn id(number: u32) -> PrId {
+        PrId {
+            repo: REPO.into(),
+            number,
+        }
+    }
+
+    async fn pr(demo: &Demo, number: u32) -> Pr {
+        let mut prs = github(&demo.0).await.prs.into_iter();
+        prs.find(|pr| pr.id == id(number)).expect("a known one")
+    }
+
+    #[tokio::test]
+    async fn a_pull_request_of_the_demo_is_reviewed_merged_and_its_branch_deleted() {
+        let demo = Demo::new();
+        let head = pr(&demo, 91).await.head;
+        let merge = |head: &Sha| Deed::Merge {
+            pr: id(91),
+            head: head.clone(),
+            method: Some(MergeMethod::Squash),
+            title: "Token refresh (#91)".into(),
+            body: String::new(),
+        };
+        let delete = Deed::DeleteBranch {
+            pr: id(91),
+            branch: "PAY-129-token-refresh".into(),
+            head: head.clone(),
+        };
+        demo.refuses(&merge(&head)).await;
+        demo.refuses(&delete).await;
+
+        let review = Deed::Review {
+            pr: id(91),
+            head: head.clone(),
+            verdict: ReviewKind::Approve,
+            body: String::new(),
+            lines: Vec::new(),
+        };
+        assert_eq!(demo.make(&review).await, Ok(Made::Done));
+        let approved = pr(&demo, 91).await;
+        assert_eq!(approved.reviewers[0].verdict, Verdict::Approved);
+        assert_eq!(approved.merge, MergeState::Ready);
+
+        demo.refuses(&merge(&Sha("feed".into()))).await;
+        assert!(matches!(
+            demo.make(&merge(&head)).await,
+            Ok(Made::Merged(_))
+        ));
+        assert!(pr(&demo, 91).await.is_merged());
+        assert_eq!(demo.make(&delete).await, Ok(Made::Done));
+        demo.refuses(&merge(&head)).await;
+    }
+
+    #[tokio::test]
+    async fn a_new_pull_request_of_the_demo_goes_to_the_team() {
+        let demo = Demo::new();
+        let open = Deed::Open {
+            repo: REPO.into(),
+            branch: "PAY-151-rate-limit".into(),
+            base: "main".into(),
+            title: "Limit the rate".into(),
+            body: String::new(),
+            draft: true,
+        };
+        let Ok(Made::Opened(new)) = demo.make(&open).await else {
+            panic!("not opened");
+        };
+        demo.refuses(&open).await;
+        let opened = pr(&demo, new.number).await;
+        assert!(opened.draft && opened.is_open());
+
+        let ready = Deed::SetDraft {
+            pr: new.clone(),
+            head: opened.head.clone(),
+            draft: false,
+        };
+        let ask = Deed::AskReviewers {
+            pr: new.clone(),
+            head: opened.head,
+            people: vec!["lena".into()],
+        };
+        assert_eq!(demo.make(&ready).await, Ok(Made::Done));
+        assert_eq!(demo.make(&ask).await, Ok(Made::Done));
+        let sent = pr(&demo, new.number).await;
+        assert!(!sent.draft);
+        assert_eq!(sent.reviewers[0].person.name, "lena");
+    }
+}

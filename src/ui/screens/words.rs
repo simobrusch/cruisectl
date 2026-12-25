@@ -247,10 +247,10 @@ pub fn notice(cmd: Cmd, is_filtered: bool) -> Option<String> {
             "Use this in the details of an item."
         }
         Cmd::Type | Cmd::Copy | Cmd::SelectLines => "Use this in an open terminal.",
-        Cmd::Stop => "Use this on an agent or a run.",
+        Cmd::Stop => "Use this on an agent, a run or a pull request.",
         Cmd::Story => "Use this in :agents.",
         Cmd::Rerun => "Use this on a run.",
-        Cmd::Approve => "Use this on a run that waits for an approval.",
+        Cmd::Approve => "Use this on a pull request or a run that waits for an approval.",
         Cmd::Browser | Cmd::Reload => "Use this in the details of a story.",
         // With a filter, they have no use only if there is no match.
         Cmd::NextMatch | Cmd::PreviousMatch if is_filtered => NOTHING_MATCHES,
@@ -258,10 +258,7 @@ pub fn notice(cmd: Cmd, is_filtered: bool) -> Option<String> {
         Cmd::PaneLeft | Cmd::PaneDown | Cmd::PaneUp | Cmd::PaneRight => "There is no pane there.",
         Cmd::Open => "There is nothing to open here.",
         cmd if cmd.is_later() => NOT_YET,
-        Cmd::Link | Cmd::Merge => {
-            let otherwise = || "Use this on a pull request.".into();
-            return Some(cmd.notice().unwrap_or_else(otherwise));
-        }
+        Cmd::Link | Cmd::Merge | Cmd::SendToTeam => "Use this on a pull request.",
         _ => return None,
     };
     Some(text.into())

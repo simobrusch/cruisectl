@@ -7,12 +7,14 @@ use super::doc::{About, Doc};
 use super::pager::Pager;
 use super::subject::Subject;
 use super::{Detail, Prepared, Tab, changes, words};
-use crate::domain::{ChangeBody, Changes, FileChange, PrId, Row, Snapshot};
+use crate::domain::{ChangeBody, Changes, FileChange, LineRemark, PrId, Row, Snapshot};
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
+use crate::ui::forms::review::{Seen, Wish};
 use crate::ui::forms::{self, Wanted};
 
 const NO_CODE: &str = "Go to a line of code first.";
+const TOO_FAR: &str = "Select lines of one part of a file. A note can't be about more.";
 
 /// What the user picked in the changes.
 #[derive(Default)]
@@ -175,12 +177,69 @@ impl Detail {
     /// The selected lines, or else the one with the cursor, and whether each was
     /// cut.
     fn picked_lines(&self, subject: &Subject) -> Vec<(&str, bool)> {
+        let picked = self.picked_places(subject).into_iter();
+        let lines = picked.filter_map(|about| self.line(about));
+        lines.map(Row::code).collect()
+    }
+
+    /// What the selected rows stand for. A note below a line stands for that one too.
+    fn picked_places(&self, subject: &Subject) -> Vec<About> {
         let doc = self.doc(subject);
         let at = self.pagers[Tab::Changes.index()].index(&doc);
         let rows = self.selection(&doc).unwrap_or(at..=at);
         let rows = doc.rows.get(rows).unwrap_or_default();
-        let lines = rows.iter().filter_map(|row| self.line(row.about?));
-        lines.map(Row::code).collect()
+        let mut places: Vec<About> = rows.iter().filter_map(|row| row.about).collect();
+        places.dedup();
+        places
+    }
+
+    /// What a review or a note here is about. `None` if no changes are in front.
+    pub(super) fn seen_at_cursor(&self, s: &Snapshot) -> Option<Seen> {
+        let subject = Subject::find(&self.item, s)?;
+        let changes = self.changes().filter(|_| self.tab == Tab::Changes)?;
+        Some(Seen {
+            head: changes.head.clone(),
+            lines: self.note_at_cursor(changes, &subject),
+        })
+    }
+
+    fn note_at_cursor(
+        &self,
+        changes: &Changes,
+        subject: &Subject,
+    ) -> Result<LineRemark, &'static str> {
+        let places = self.picked_places(subject).into_iter();
+        let lines = places.filter_map(|about| match about {
+            About::Line { file, hunk, .. } => Some(((file, hunk), self.line(about)?)),
+            _ => None,
+        });
+        let (parts, rows): (Vec<_>, Vec<_>) = lines.unzip();
+        let first = parts.first().ok_or(NO_CODE)?;
+        if parts.iter().any(|part| part != first) {
+            return Err(TOO_FAR);
+        }
+        let file = changes.files.get(first.0).ok_or(NO_CODE)?;
+        LineRemark::about(&file.path, &rows, "").ok_or(NO_CODE)
+    }
+
+    /// What this key does to the code in front of the user, for a hint.
+    pub fn name_in_code(&self, cmd: Cmd, s: &Snapshot) -> Option<&'static str> {
+        let wanted = forms::wanted(cmd, &self.form_place(s), s)?;
+        let Wanted::Review(id, wish, Some(seen)) = wanted else {
+            return None;
+        };
+        let pr = s.prs.iter().find(|pr| pr.id == id && pr.is_open())?;
+        let is_mine = s.github_me.as_ref().is_some_and(|me| me.id == pr.author.id);
+        match wish {
+            Wish::Note => seen.lines.is_ok().then_some("Note"),
+            Wish::Approve => Some(if is_mine { "Review" } else { "Approve" }),
+            Wish::RequestChanges => (!is_mine).then_some("Request changes"),
+            Wish::SendToTeam => None,
+        }
+    }
+
+    pub fn end_selection(&mut self) {
+        self.picked.end_selection();
     }
 
     fn line(&self, about: About) -> Option<&Row> {

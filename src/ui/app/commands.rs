@@ -72,8 +72,7 @@ impl App {
             Cmd::NotReady(_) => self.messages.inform(&cmd.notice().unwrap_or_default()),
             // Their forms take the keys, so there has to be something to look at.
             Cmd::Link | Cmd::Merge | Cmd::OpenPr | Cmd::StartRun if self.shows_no_item() => {
-                self.messages
-                    .inform(&cmd.notice().unwrap_or(NOT_HERE.into()));
+                self.messages.inform(NOT_HERE);
             }
             Cmd::Help => {
                 let board = self.board();
@@ -154,10 +153,13 @@ impl App {
         if let Some(effects) = self.run_on_session(cmd) {
             return effects;
         }
-        if matches!(
+        let is_post = matches!(
             cmd,
             Cmd::Comment | Cmd::Answer | Cmd::EditComment | Cmd::LogTime
-        ) {
+        );
+        // On the lines of a pull request, a comment is for those.
+        let is_for_code = cmd == Cmd::Comment && self.is_in_code();
+        if is_post && !is_for_code {
             return self.write_post(cmd);
         }
         let unsent = self.unsent_at_cursor().filter(|_| cmd == Cmd::Open);

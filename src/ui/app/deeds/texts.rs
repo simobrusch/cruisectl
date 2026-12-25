@@ -152,6 +152,9 @@ impl App {
 
     pub(super) fn ask_draft_for_form(&mut self, request: DraftRequest) -> Vec<Effect> {
         let Some((ask, effect)) = self.ask_draft(request) else {
+            if let Some(form) = self.form() {
+                form.next = Some(form.form.on_draft(Err(STOPPED)));
+            }
             return Vec::new();
         };
         if let Some(form) = self.form() {
@@ -171,7 +174,7 @@ impl App {
         if let Some(form) = self.form().filter(|form| form.draft_ask == Some(ask)) {
             form.draft_ask = None;
             let answer = answer.as_ref().map(Option::as_deref);
-            form.form.on_draft(answer.map_err(String::as_str));
+            form.next = Some(form.form.on_draft(answer.map_err(String::as_str)));
         }
     }
 
@@ -225,6 +228,7 @@ impl App {
         }
         if let Some(form) = self.aside.iter_mut().find(|form| is_its(form)) {
             form.waits_for = None;
+            form.sent = Some(asked.errand.deed.clone());
             form.taken = Some(Taken {
                 id: DeedId::of(asked.me.as_deref(), &asked.errand.deed),
                 since,
@@ -255,7 +259,7 @@ impl App {
         for (form, end) in mem::take(&mut self.aside).into_iter().zip(ends) {
             match end {
                 None => self.aside.push(form),
-                Some(End::Made) => {}
+                Some(End::Made) => self.finish_aside(&form),
                 Some(End::NotMade) => {
                     self.come_back(form);
                     self.messages.fail(NOT_DONE);
@@ -318,7 +322,7 @@ impl App {
             form.waits_for = None;
             form.looks.forget_question();
             if form.draft_ask.take().is_some() {
-                form.form.on_draft(Err(STOPPED));
+                form.next = Some(form.form.on_draft(Err(STOPPED)));
             }
         }
         // The next engine still knows what GitHub has taken.

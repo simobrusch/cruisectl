@@ -78,7 +78,7 @@ use super::{Cmd, ScreenId};
 use crate::domain::{Action, ItemRef, Snapshot};
 use crate::protocol::{ToEngine, ToUi, UndoOffer};
 use crate::story_draft::{EditedPost, EditedText};
-use deeds::{Asked, OpenForm};
+use deeds::{Asked, Offer, OpenForm};
 use dialogs::{Dialog, Sent};
 use engine::Engine;
 use messages::Messages;
@@ -209,6 +209,8 @@ pub struct App {
     deeds: Vec<Asked>,
     /// Forms that the user closed while an answer was on its way.
     aside: Vec<OpenForm>,
+    /// What can follow the deeds that were done.
+    offers: Vec<Offer>,
     /// What a deed has just made. It opens once the snapshot has it, if the user
     /// does nothing else before that.
     made: Option<ItemRef>,
@@ -295,6 +297,7 @@ impl App {
             sent: Vec::new(),
             deeds: Vec::new(),
             aside: Vec::new(),
+            offers: Vec::new(),
             made: None,
             told_texts: false,
             last_id: 0,

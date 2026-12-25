@@ -4,13 +4,15 @@ use ratatui::style::Style;
 use ratatui::text::Span;
 
 use super::doc::{About, Doc, code, removed};
-use crate::domain::{ChangeBody, ChangeKind, FileChange, Hunk, Row, RowKind};
+use crate::domain::{ChangeBody, ChangeKind, FileChange, Hunk, LineRemark, Row, RowKind};
 
 /// The least columns of a line number, so that most files look alike.
 const NUMBER: usize = 4;
+const INDENT: &str = "    ";
+const YOURS: &str = "Your note: ";
 
-/// Draws the file with this place in the list.
-pub fn draw(doc: &mut Doc, index: usize, file: &FileChange) {
+/// Draws the file with this place in the list, and the user's notes below their lines.
+pub fn draw(doc: &mut Doc, index: usize, file: &FileChange, notes: &[LineRemark]) {
     let hunks = match &file.body {
         ChangeBody::Rows(hunks) if !hunks.is_empty() => hunks,
         body => return doc.prose_note(why_no_lines(file.kind, body)),
@@ -22,16 +24,33 @@ pub fn draw(doc: &mut Doc, index: usize, file: &FileChange) {
         for (line, row) in hunk.lines.iter().enumerate() {
             draw_row(doc, row, columns);
             let is_change = matches!(row.kind, RowKind::Added | RowKind::Removed);
+            let about = About::Line {
+                file: index,
+                hunk: at,
+                line,
+            };
             if let Some(drawn) = doc.rows.last_mut() {
                 drawn.starts_change = is_change && !was_change;
-                drawn.about = is_code(row).then_some(About::Line {
-                    file: index,
-                    hunk: at,
-                    line,
-                });
+                drawn.about = is_code(row).then_some(about);
+            }
+            for note in notes.iter().filter(|note| note.ends_at(&file.path, row)) {
+                let first = doc.rows.len();
+                draw_note(doc, YOURS, &note.body);
+                for drawn in &mut doc.rows[first..] {
+                    drawn.about = Some(about);
+                }
             }
             was_change = is_change;
         }
+    }
+}
+
+/// What the user wrote, with a lead before its first line.
+pub fn draw_note(doc: &mut Doc, lead: &str, text: &str) {
+    let style = doc.theme.warning();
+    for (at, line) in text.trim().lines().enumerate() {
+        let lead = if at == 0 { lead } else { "" };
+        doc.wrapped(Span::styled(format!("{INDENT}{lead}"), style), line, style);
     }
 }
 

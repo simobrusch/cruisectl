@@ -11,6 +11,7 @@ fn at(tab: Tab) -> Place {
         tab: Some(tab),
         pr: Some(pr()),
         run: None,
+        seen: None,
     }
 }
 
@@ -30,7 +31,7 @@ fn on_run(tab: Option<Tab>, state: RunState) -> (Place, Snapshot) {
 #[test]
 fn a_key_belongs_to_the_tab_where_it_is_pressed() {
     let text = |wish| Some(Wanted::Text(pr(), wish));
-    let review = |wish| Some(Wanted::Review(pr(), wish));
+    let review = |wish| Some(Wanted::Review(pr(), wish, None));
     for (cmd, tab, expected) in [
         (Cmd::Comment, Tab::Review, text(text::Wish::Reply)),
         (Cmd::Approve, Tab::Review, text(text::Wish::Agree)),
@@ -47,7 +48,7 @@ fn a_key_belongs_to_the_tab_where_it_is_pressed() {
             Tab::Overview,
             review(review::Wish::SendToTeam),
         ),
-        (Cmd::Merge, Tab::Checks, Some(Wanted::Merge(pr()))),
+        (Cmd::Merge, Tab::Checks, Some(Wanted::Merge(pr(), None))),
         (Cmd::Link, Tab::Overview, Some(Wanted::Link(pr()))),
         (Cmd::Comment, Tab::Overview, None),
         (Cmd::Open, Tab::Changes, None),
@@ -158,7 +159,12 @@ fn a_deployment_that_waits_is_never_taken_for_the_code() {
             assert_eq!(is(&place, two), Some(Wanted::Nothing(CHOOSE_RUN)));
             // The one of somebody else says nothing about this pull request.
             let other = vec![run(RUN, RunState::WaitingForApproval)];
-            assert!(matches!(is(&place, other), Some(Wanted::Review(..))));
+            let found = is(&place, other);
+            if place.tab == Some(Tab::Checks) {
+                assert_eq!(found, Some(Wanted::Nothing(NO_DEPLOYMENT)));
+            } else {
+                assert!(matches!(found, Some(Wanted::Review(..))), "{found:?}");
+            }
         }
         // These are about the code, whatever waits.
         let changes = is(&at(Tab::Changes), vec![waits(RUN)]);
@@ -174,6 +180,42 @@ fn a_deployment_that_waits_is_never_taken_for_the_code() {
     let both = data(vec![mine(8, RunState::Passed), waits(RUN)]);
     let is = wanted(Cmd::Approve, &on_other, &both);
     assert_eq!(is, Some(Wanted::Nothing(CHOOSE_RUN)));
+}
+
+/// Who has the cursor on a run or its checks doesn't mean the code, also if the run went on
+/// a moment ago.
+#[test]
+fn a_key_on_a_run_never_leads_to_the_code() {
+    let shown = fixtures::pr(pr().number);
+    for state in [
+        RunState::Queued,
+        RunState::Running,
+        RunState::Passed,
+        RunState::Failed,
+        RunState::Cancelled,
+    ] {
+        let its = Run {
+            pr: Some(pr()),
+            head: shown.head.clone(),
+            ..run(RUN, state)
+        };
+        let data = Snapshot {
+            prs: vec![shown.clone()],
+            runs: vec![its],
+            ..snapshot()
+        };
+        let on_run = Place {
+            run: Some(RUN),
+            ..at(Tab::Checks)
+        };
+        let nothing = Some(Wanted::Nothing(NO_DEPLOYMENT));
+        assert_eq!(wanted(Cmd::Approve, &on_run, &data), nothing);
+        let is = wanted(Cmd::Stop, &on_run, &data);
+        assert!(matches!(is, Some(Wanted::Start(_))), "{is:?}");
+        for cmd in [Cmd::Approve, Cmd::Stop] {
+            assert_eq!(wanted(cmd, &at(Tab::Checks), &data), nothing);
+        }
+    }
 }
 
 /// The check of a deployment, in this attempt of the run.
@@ -291,12 +333,7 @@ fn some_commands_need_no_pull_request() {
 /// Take a line out of here once its form is there.
 #[test]
 fn what_is_not_built_yet_says_so() {
-    for wanted in [
-        Wanted::Open(None),
-        Wanted::Text(pr(), text::Wish::Reply),
-        Wanted::Review(pr(), review::Wish::Approve),
-        Wanted::Merge(pr()),
-    ] {
+    for wanted in [Wanted::Text(pr(), text::Wish::Reply)] {
         let opened = open(&wanted, &snapshot()).map(|_| ());
         assert_eq!(opened, Err(NOT_YET.into()), "{wanted:?}");
     }
