@@ -367,12 +367,7 @@ async fn start_within(
                     engine = Some(start(program, paths, demo)?);
                 }
             },
-            Found::NotReady | Found::Starting if is_late => {
-                return Err(match ended {
-                    Some(status) if !status.success() => did_not_start(&log, paths, status),
-                    _ => ClientError::NoAnswer,
-                });
-            }
+            Found::NotReady | Found::Starting if is_late => return Err(ClientError::NoAnswer),
             Found::NotReady | Found::Starting => {}
         }
         sleep(RETRY_PAUSE).await;
@@ -406,9 +401,10 @@ fn start(program: &Path, paths: &Paths, demo: bool) -> Result<Child, ClientError
 }
 
 fn did_not_start(log: &Mark, paths: &Paths, ended: ExitStatus) -> ClientError {
-    let end = end_of_log(log, paths);
-    let nothing = || format!("It ended with {ended} and logged nothing. Try again.");
-    ClientError::DidNotStart(end.unwrap_or_else(nothing))
+    ClientError::DidNotStart(match end_of_log(log, paths) {
+        Some(end) => format!("It ended with {ended}. {end}"),
+        None => format!("It ended with {ended} and logged nothing. Try again."),
+    })
 }
 
 fn still_starting(log: &Mark, paths: &Paths) -> ClientError {
