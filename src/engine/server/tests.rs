@@ -1,5 +1,6 @@
 //! Talks over pipes in memory, with a clock that only moves when all wait.
 
+mod agents;
 mod deeds;
 mod details;
 mod login;
