@@ -108,7 +108,7 @@ fn the_next_window_tells_of_words_typed_just_before_the_end() {
     ui.signal(Signal::TERM);
     ui.ended();
 
-    let mut ui = home.open_sized(&["--demo"], WIDE.0, WIDE.1);
+    let ui = home.open_sized(&["--demo"], WIDE.0, WIDE.1);
     ui.wait_for(&["1 comment or log entry isn't in Jira yet"]);
     ui.quit();
 }

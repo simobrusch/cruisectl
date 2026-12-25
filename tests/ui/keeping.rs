@@ -15,7 +15,7 @@ const UNKNOWN: &str = "It's unclear whether your last words were saved.";
 
 /// Each kind of form with a text, just closed: the number of its save, and what it
 /// says at the end.
-fn closed() -> [(Ui, u64, &'static str); 3] {
+fn closed() -> Vec<(Ui, u64, &'static str)> {
     let mut post = posts::form();
     post.keys("Half a tho");
     let (post_ask, _) = posts::asked(&post.key(ESC));
@@ -28,7 +28,7 @@ fn closed() -> [(Ui, u64, &'static str); 3] {
     edit.keys("!");
     let (edit_ask, _) = stories::asked(&edit.key(ESC));
 
-    [
+    vec![
         (post, post_ask, "Kept as a draft."),
         (story, story_ask, "Kept as a draft."),
         (edit, edit_ask, "Kept, but PAY-142 isn't changed"),

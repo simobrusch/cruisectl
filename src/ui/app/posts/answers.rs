@@ -52,11 +52,11 @@ impl App {
             PostAnswer::NotSent { id, why } => self.on_unsent(&asked, id, &why, is_awaited),
             PostAnswer::Done(text) => {
                 // An older try that Jira has is what the user wanted too.
-                self.end_post(is_awaited, &what);
+                self.end_post(is_awaited, what);
                 self.messages.inform(&text);
             }
             PostAnswer::Careful(notice) => {
-                self.end_post(is_awaited, &what);
+                self.end_post(is_awaited, what);
                 self.messages.forget_news();
                 if is_foreign {
                     self.messages.fail(NOT_HERE);
