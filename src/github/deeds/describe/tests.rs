@@ -330,10 +330,7 @@ async fn a_description_that_nobody_could_read_is_left_alone() {
             is_gone,
         ),
         (about(&Value::Null), is_gone),
-        (
-            Reply::text(502, ""),
-            "GitHub has a problem (error 502).",
-        ),
+        (Reply::text(502, ""), "GitHub has a problem (error 502)."),
     ] {
         let (fake, client) = github(Data::default().query("Description", reply)).await;
 
