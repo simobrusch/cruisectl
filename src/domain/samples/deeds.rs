@@ -53,7 +53,8 @@ pub fn errand() -> Errand {
         deed: Deed::Merge {
             pr: pr_id(),
             head: sha(),
-            method: MergeMethod::Squash,
+            base: "main".into(),
+            method: Some(MergeMethod::Squash),
             title: "Add card form".into(),
             body: String::new(),
         },
@@ -98,6 +99,7 @@ pub fn doubt() -> Doubt {
 
 pub fn kept_text() -> KeptText {
     KeptText {
+        notes: Vec::new(),
         id: Uuid::nil(),
         me: Some(alex().id),
         deed: Deed::Comment {
@@ -229,7 +231,8 @@ fn changes_of_the_pr() -> Vec<Deed> {
         Deed::Merge {
             pr: pr_id(),
             head: sha(),
-            method: MergeMethod::Squash,
+            base: "main".into(),
+            method: Some(MergeMethod::Squash),
             title: "Add card form (#12)".into(),
             body: "Closes PAY-1".into(),
         },

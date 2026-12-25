@@ -75,11 +75,18 @@ fn without_outputs(snapshot: Snapshot) -> Snapshot {
 
 /// Without what the user wrote for GitHub. It stays on disk.
 fn without_texts(snapshot: Snapshot) -> Snapshot {
-    if snapshot.texts.is_empty() {
+    if snapshot.texts.is_empty() && snapshot.reviews.is_empty() {
         return snapshot;
     }
-    let texts = Vec::new();
-    with_problem(Snapshot { texts, ..snapshot }, LEFT_OUT)
+    let (texts, reviews) = (Vec::new(), Vec::new());
+    with_problem(
+        Snapshot {
+            texts,
+            reviews,
+            ..snapshot
+        },
+        LEFT_OUT,
+    )
 }
 
 /// Without the checks and jobs. Nothing may look ready because of that.
@@ -177,6 +184,7 @@ mod tests {
     #[tokio::test]
     async fn many_long_texts_do_not_keep_the_rest_away() {
         let long = KeptText {
+            notes: Vec::new(),
             me: Some("a".repeat(6 << 20)),
             ..kept_text()
         };

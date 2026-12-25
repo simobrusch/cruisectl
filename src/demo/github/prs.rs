@@ -54,6 +54,15 @@ fn pr(number: u32, story: u32, title: &str, branch: &str, updated: Timestamp) ->
     }
 }
 
+/// A new one of Alex. The engine finds the story by its branch.
+pub(super) fn opened(number: u32, title: &str, branch: &str, now: Timestamp) -> Pr {
+    Pr {
+        story: None,
+        link: Link::None,
+        ..pr(number, 0, title, branch, now)
+    }
+}
+
 /// With all that follows from its run and from what was said about it.
 pub(super) fn judged(pr: Pr, run: Option<&Run>, talks: &Talks) -> Pr {
     let checks = run.map(runs::checks).unwrap_or_default();
@@ -91,10 +100,10 @@ fn facts(pr: &Pr, checks: &[Check]) -> MergeFacts {
     let is_approved = |review: &Review| review.verdict == Verdict::Approved;
     let has_reviews = !pr.reviewers.is_empty() && pr.reviewers.iter().all(is_approved);
     MergeFacts {
-        status: if pr.draft {
-            MergeStatus::Draft
-        } else {
-            MergeStatus::Blocked
+        status: match (pr.draft, has_reviews) {
+            (true, _) => MergeStatus::Draft,
+            (false, true) => MergeStatus::Clean,
+            (false, false) => MergeStatus::Blocked,
         },
         may_merge: Some(true),
         draft: pr.draft,
@@ -116,7 +125,12 @@ fn facts(pr: &Pr, checks: &[Check]) -> MergeFacts {
     }
 }
 
-fn review(person: Person, verdict: Verdict, asked: Timestamp, commit: Option<Sha>) -> Review {
+pub(super) fn review(
+    person: Person,
+    verdict: Verdict,
+    asked: Timestamp,
+    commit: Option<Sha>,
+) -> Review {
     Review {
         person,
         is_team: false,

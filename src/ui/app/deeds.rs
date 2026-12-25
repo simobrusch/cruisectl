@@ -3,6 +3,7 @@
 //! nobody has to type a text twice.
 
 mod form;
+mod offers;
 mod questions;
 mod texts;
 
@@ -12,6 +13,7 @@ use uuid::Uuid;
 
 pub(super) use form::OpenForm;
 use form::TRY_AGAIN;
+pub(super) use offers::Offer;
 
 use super::dialogs::{Dialog, UNCHANGED};
 use super::questions::Question;
@@ -46,7 +48,7 @@ impl App {
         let wanted = forms::wanted(cmd, &self.form_place(), snapshot)?;
         let me = snapshot.github_me.as_ref().map(|me| me.id.clone());
         match forms::open(&wanted, snapshot) {
-            Ok(Opened::Form(form)) => self.show_form(form, me),
+            Ok(Opened::Form(form)) => return Some(self.show_form(form, me)),
             Ok(Opened::Deed(errand)) => return Some(self.send_new(me, *errand)),
             Err(why) => {
                 if why == text::BEGUN {
@@ -65,9 +67,16 @@ impl App {
         Some(Vec::new())
     }
 
-    pub(in crate::ui) fn show_form(&mut self, form: Box<dyn Form>, me: Option<String>) {
+    pub(in crate::ui) fn show_form(
+        &mut self,
+        form: Box<dyn Form>,
+        me: Option<String>,
+    ) -> Vec<Effect> {
         let form = self.with_kept_text(form, me);
+        let request = form.form.first_draft();
         self.dialogs.push_front(Dialog::Form(Box::new(form)));
+        let effects = request.map(|request| self.ask_draft_for_form(request));
+        effects.unwrap_or_default()
     }
 
     pub(super) fn form_place(&self) -> Place {
@@ -88,6 +97,7 @@ impl App {
                 Some(ItemRef::Run(id)) => Some(*id),
                 _ => None,
             },
+            seen: None,
             tab: None,
             said: None,
             item,
@@ -112,6 +122,20 @@ impl App {
         let is_for_run = |wanted: &Wanted| matches!(wanted, Wanted::Start(_) | Wanted::Deploy(..));
         let wanted = wanted.filter(is_for_run);
         wanted.is_some_and(|wanted| forms::open(&wanted, snapshot).is_ok())
+    }
+
+    /// Whether a comment is for the lines of a pull request here, and not for the story.
+    pub(super) fn is_in_code(&self) -> bool {
+        let snapshot = self.snapshot.as_ref();
+        let wanted = snapshot.and_then(|s| forms::wanted(Cmd::Comment, &self.form_place(), s));
+        !self.shows_no_item() && matches!(wanted, Some(forms::Wanted::Review(..)))
+    }
+
+    /// What the command opens for a pull request here, if it opens anything.
+    pub(super) fn wants_on_pr(&self, cmd: Cmd) -> Option<forms::Wanted> {
+        let snapshot = self.snapshot.as_ref().filter(|_| !self.shows_no_item())?;
+        let wanted = forms::wanted(cmd, &self.form_place(), snapshot)?;
+        forms::open(&wanted, snapshot).is_ok().then_some(wanted)
     }
 
     /// Whether the Review tab is in front, where a comment is for the pull request.
@@ -187,6 +211,12 @@ impl App {
             }
             FormStep::Edit(text) => return vec![Effect::EditText(text)],
             FormStep::Draft(request) => return self.ask_draft_for_form(request),
+            FormStep::Done => {
+                if let Some(detail) = &mut self.detail {
+                    detail.end_selection();
+                }
+                return self.drop_text();
+            }
             FormStep::Send(errand) => return self.send_from_form(*errand),
         }
         Vec::new()
@@ -292,7 +322,7 @@ impl App {
         }
         match outcome {
             ActionOutcome::Done(text) => {
-                self.drop_form(id);
+                self.finish_form(id, &asked);
                 if !text.is_empty() {
                     self.messages.inform(&text);
                 }
@@ -302,7 +332,7 @@ impl App {
                 item,
                 is_whole,
             } => {
-                self.drop_form(id);
+                self.finish_form(id, &asked);
                 self.tell_made(&text, item, is_whole);
             }
             ActionOutcome::Taken { text, since } => {
@@ -396,6 +426,7 @@ impl App {
         let form = OpenForm {
             waits_for: None,
             taken: None,
+            sent: None,
             shown: Shown::default(),
             ..form
         };

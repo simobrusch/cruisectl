@@ -39,7 +39,7 @@ fn open_any(screen: &str, data: Snapshot) -> Ui {
 #[test]
 fn letters_that_come_later_say_so() {
     for screen in everywhere() {
-        for letter in "smtp".chars() {
+        for letter in "smt".chars() {
             let mut ui = open_any(screen, snapshot());
             assert_eq!(ui.keys(&letter.to_string()), []);
             assert_eq!(ui.bottom(), " Not available yet.", "{screen} {letter}");
@@ -111,15 +111,15 @@ fn keys_for_terminals_say_where() {
     }
 }
 
-/// It stops an agent or cancels a run, and later also rejects something.
+/// It stops an agent, cancels a run or rejects something. In the details it asks for
+/// changes in the code of the story.
 #[test]
 fn stopping_needs_something_that_goes_on() {
-    for screen in everywhere().filter(|screen| *screen != ":agents") {
+    for screen in everywhere().filter(|screen| ![":agents", DETAILS].contains(screen)) {
         let text = match screen {
             // The cursor is on a run that failed.
             ":work" | ":pipelines" => " This run is over already.",
-            DETAILS => " Not available yet.",
-            _ => " Use this on an agent or a run.",
+            _ => " Use this on an agent, a run or a pull request.",
         };
         let mut ui = open_any(screen, snapshot());
         assert_eq!(press(&mut ui, "x"), 0);
