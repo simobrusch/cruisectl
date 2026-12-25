@@ -20,8 +20,8 @@ const UNCLEAR: &str = "GitHub didn't answer, so it's unclear whether this worked
 pub const UNCLEAR_AT_STOP: &str = "The engine stopped before GitHub had answered, so it's unclear \
     whether this worked. Look at it on GitHub.";
 const PENDING: &str = "GitHub took this, but it isn't done yet. Look at it again in a moment.";
-const CHANGED_TOO: &str = "Somebody else changed it around the same time, and that can be gone. \
-    \"edited\" above the text on GitHub shows every version.";
+const CHANGED_TOO: &str = "It was also changed elsewhere just then, and that can be gone. Look at \
+    \"edited\" above it on GitHub.";
 pub const ON_ITS_WAY: &str = "This is still on its way. Wait for its answer.";
 const SSO: &str = "The organization wants you to log in through it first.";
 

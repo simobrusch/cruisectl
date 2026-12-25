@@ -303,21 +303,46 @@ async fn an_answer_without_our_part_is_no_success() {
 
 #[tokio::test(start_paused = true)]
 async fn a_description_that_nobody_could_read_is_left_alone() {
-    let denied = ("FORBIDDEN", "No.");
-    let without = There::new("").with("body", Value::Null);
-    let part = Reply::graph(
-        &json!({"repository": {"pullRequest": without.lock().pr}}),
-        &[denied],
-    );
-    let gone = about(&Value::Null);
-    for reply in [part, gone, Reply::text(502, "")] {
+    let reply = |pr: Value, kind, path: &str| {
+        Reply::graph(&json!({"repository": {"pullRequest": pr}}), &[(kind, path)])
+    };
+    let of = |there: There| there.lock().pr.clone();
+    let without_text = of(There::new("").with("body", Value::Null));
+    let hidden_edit = json!({"totalCount": 2, "nodes": [null, {"editedAt": BEFORE}]});
+    let hidden_edit = of(There::new("").with("userContentEdits", hidden_edit));
+    let is_gone = "shop/pay#7 isn't on GitHub any more, or your login may not see it.";
+    let is_denied = "GitHub doesn't let your login do this: Something is FORBIDDEN";
+    for (reply, why) in [
+        (
+            reply(without_text, "FORBIDDEN", "repository.pullRequest.body"),
+            is_denied,
+        ),
+        (
+            reply(
+                hidden_edit,
+                "FORBIDDEN",
+                "repository.pullRequest.userContentEdits.nodes.0",
+            ),
+            is_denied,
+        ),
+        (
+            reply(Value::Null, "NOT_FOUND", "repository.pullRequest"),
+            is_gone,
+        ),
+        (about(&Value::Null), is_gone),
+        (
+            Reply::text(502, ""),
+            "GitHub has a problem (error 502).",
+        ),
+    ] {
         let (fake, client) = github(Data::default().query("Description", reply)).await;
 
         let made = send(&client, &describe(None)).await;
 
-        let is_sure = !matches!(made, Ok(_) | Err(Failed::NoAnswer(_)));
-        assert!(is_sure, "{made:?}");
-        assert!(changes(&fake).is_empty());
+        let refused = made.expect_err("nobody could read it");
+        assert!(!matches!(refused, Failed::NoAnswer(_)), "{refused:?}");
+        assert_eq!(refused.to_string(), why);
+        assert!(changes(&fake).is_empty(), "{:?}", changes(&fake));
     }
 }
 
@@ -351,6 +376,7 @@ async fn a_lost_change_is_found() {
         ),
         // The text isn't there any more to compare it.
         (whole(NEW), &without_text(&deed), &Found::Unclear),
+        (whole(""), &without_text(&deed), &Found::Unclear),
     ] {
         let there = There::new(&body).edited(&[SINCE, BEFORE]);
         assert_eq!(found(there.data(), deed, None).await, *expected, "{body}");

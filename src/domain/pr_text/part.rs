@@ -3,7 +3,7 @@
 //! People can write around it, move it and take it away. Only what is between the marks is
 //! ever replaced, and only if there is no doubt where that is.
 
-use pulldown_cmark::{Event, Options, Parser, Tag};
+use pulldown_cmark::{Event, Parser, Tag};
 use sha2::{Digest, Sha256};
 
 use crate::domain::PartHash;
@@ -140,22 +140,34 @@ pub(super) fn without_marks(text: &str) -> String {
 fn ends_open(text: &str) -> bool {
     let whole = format!("{}\n\n{END}", text.trim_end());
     let end = whole.len() - END.len();
-    let mut folded = 0_usize;
-    let mut depth = 0_usize;
-    for (event, range) in Parser::new_ext(&whole, Options::ENABLE_TABLES).into_offset_iter() {
+    let mut html = String::new();
+    for (event, range) in Parser::new(&whole).into_offset_iter() {
         match event {
-            Event::Start(Tag::HtmlBlock) if range.start == end => return depth > 0 || folded > 0,
-            Event::Start(_) => depth += 1,
-            Event::End(_) => depth -= 1,
-            Event::Html(html) | Event::InlineHtml(html) => {
-                let html = html.to_ascii_lowercase();
-                folded += html.matches("<details").count();
-                folded = folded.saturating_sub(html.matches("</details").count());
-            }
+            // Within something else, there is no block that begins exactly here.
+            Event::Start(Tag::HtmlBlock) if range.start == end => return is_folded(&html),
+            Event::Html(part) | Event::InlineHtml(part) => html += &part,
             _ => {}
         }
     }
     true
+}
+
+/// Whether this HTML leaves something open that people have to unfold.
+fn is_folded(html: &str) -> bool {
+    let html = html.to_ascii_lowercase();
+    let mut open = 0_usize;
+    let mut rest = html.as_str();
+    while let Some(at) = rest.find('<') {
+        rest = &rest[at..];
+        if let Some(comment) = rest.strip_prefix("<!--") {
+            rest = comment.split_once("-->").map_or("", |(_, after)| after);
+            continue;
+        }
+        open += usize::from(rest.starts_with("<details"));
+        open = open.saturating_sub(usize::from(rest.starts_with("</details")));
+        rest = &rest[1..];
+    }
+    open > 0
 }
 
 #[cfg(test)]
