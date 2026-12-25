@@ -36,7 +36,7 @@ impl AgainForm {
         let failed = some_failed.then(|| Entry::new(FAILED, "The failed jobs", ""));
         let jobs = jobs
             .iter()
-            .map(|job| Entry::new(job.id, &job.name, run_word(job.state)));
+            .map(|job| Entry::new(&job.id.to_string(), &job.name, run_word(job.state)));
         let entries = failed.into_iter().chain([Entry::new(ALL, "All jobs", "")]);
         let commit: String = clean(&run.head.0).chars().take(SHORT).collect();
         let commit = format!(

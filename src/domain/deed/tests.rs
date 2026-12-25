@@ -341,7 +341,7 @@ fn the_question_before_a_long_value_is_sent_shows_it_whole() {
 
 /// Whoever expects their latest commit to run would wait for nothing.
 #[test]
-fn the_question_before_a_rerun_says_that_it_uses_the_old_commit() {
+fn the_question_before_a_rerun_names_its_old_commit() {
     let rerun = |what, run| Deed::Rerun {
         repo: crate::domain::samples::run().repo,
         run,
@@ -357,7 +357,7 @@ fn the_question_before_a_rerun_says_that_it_uses_the_old_commit() {
         seconds: None,
         steps: Vec::new(),
     }]);
-    let after = "of \"deploy\" on \"main\" again? It uses the same old commit, a1b2c3d.";
+    let after = "of \"deploy\" on \"main\" again? It uses the same commit as before, a1b2c3d.";
     for (what, named) in [
         (RerunWhat::All, "all jobs"),
         (RerunWhat::Failed, "the failed jobs"),
@@ -370,5 +370,5 @@ fn the_question_before_a_rerun_says_that_it_uses_the_old_commit() {
         assert_eq!(text(&rerun(what, 7), &s), format!("Run {named} {after}"));
     }
     let unknown = text(&rerun(RerunWhat::All, 8), &s);
-    assert!(unknown.ends_with("again? It uses the same old commit."));
+    assert!(unknown.ends_with("again? It uses the same commit as before."));
 }

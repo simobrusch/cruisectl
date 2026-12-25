@@ -175,7 +175,7 @@ fn only_what_failed_is_offered_as_failed() {
 fn what_can_not_run_again_is_said_at_once() {
     let mut last = in_run(|run| run.attempt = 51, FAILED);
     last.revision = 2;
-    let long_ago = Timestamp::now() - SignedDuration::from_hours(31 * 24);
+    let long_ago = now() - SignedDuration::from_hours(31 * 24);
     for (run, s, text) in [
         (
             GOING,

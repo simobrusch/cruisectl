@@ -263,8 +263,8 @@ pub(super) fn check_ref(name: &str) -> Result<(), Failed> {
 /// what can't be one stands for some other commit.
 fn is_ref(name: &str) -> bool {
     let is_part = |part: &str| {
-        let has_end = part.ends_with(".lock") || part.starts_with('.');
-        !part.is_empty() && !has_end
+        let is_file = part.strip_suffix(".lock").is_some() || part.starts_with('.');
+        !part.is_empty() && !is_file
     };
     let is_odd = |c: char| c.is_control() || " ~^:?*[\\".contains(c);
     let has_odd = name.contains(is_odd) || name.contains("..") || name.contains("@{");

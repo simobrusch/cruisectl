@@ -1,0 +1,27 @@
+---
+source: tests/ui/runs.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                 synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────
+ Start "Deploy staging" in shop/billing-api on "main"
+ The tag or branch to deploy. It has to be filled in.
+
+ ▌ version  main
+   size     (nothing chosen)
+   notify   no
+
+
+
+
+
+
+
+
+
+
+
+
+ Enter Start   ↓ Down   ↑ Up   Esc Back

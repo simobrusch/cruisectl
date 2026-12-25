@@ -24,11 +24,7 @@ fn help_lists_every_key_and_command_in_groups() {
     for binding in KeyMap::default().bindings() {
         let action = binding.action;
         assert!(help.contains(action.group), "{}", action.group);
-        // So far this key only restarts a stopped engine.
-        let what = match action.name {
-            "rerun" => "Restart stopped engine",
-            _ => action.description,
-        };
+        let what = action.description;
         assert!(help.contains(what), "{what}");
         for keys in &binding.keys {
             assert!(help.contains(&display(keys)), "{}", display(keys));

@@ -13,7 +13,7 @@ use crate::ui::screens::prompt::input::Input;
 use crate::ui::text::{clean, fit, pad, width};
 use crate::ui::theme::Theme;
 
-const CURSOR: &str = "▌";
+pub const CURSOR: &str = "▌";
 const GAP: &str = "  ";
 const SEARCH: &str = "Search > ";
 const NOTHING_FOUND: &str = "Nothing matches.";
@@ -28,7 +28,7 @@ pub struct Entry {
 }
 
 impl Entry {
-    pub fn new(id: impl ToString, name: &str, note: &str) -> Self {
+    pub fn new(id: &str, name: &str, note: &str) -> Self {
         Self {
             id: id.to_string(),
             name: clean(name),

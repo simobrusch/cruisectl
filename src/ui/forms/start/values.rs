@@ -7,7 +7,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
 
-use super::list::{draw_input, row_line, scrolled};
+use super::list::{CURSOR, draw_input, row_line, scrolled};
 use crate::domain::{Input as Ask, InputKind};
 use crate::ui::hits::Target;
 use crate::ui::screens::View;
@@ -79,11 +79,10 @@ impl Field {
                 let last = options.len().checked_sub(1);
                 *at = match (*at, forward) {
                     (None, true) => last.map(|_| 0),
-                    (None, false) => last,
                     (Some(at), true) if Some(at) >= last => (!can_be_none).then_some(0),
                     (Some(at), true) => Some(at + 1),
                     (Some(0), false) if can_be_none => None,
-                    (Some(0), false) => last,
+                    (Some(0) | None, false) => last,
                     (Some(at), false) => Some(at - 1),
                 };
             }
@@ -311,7 +310,7 @@ impl Values {
             let name = pad(&fit(&clean(&field.ask.name), widest), widest);
             let has_cursor = index == self.cursor;
             if let (Value::Text(input), true) = (&field.value, has_cursor) {
-                draw_input(frame, row, &format!("> {name}{GAP}"), input, view);
+                draw_input(frame, row, &format!("{CURSOR} {name}{GAP}"), input, view);
                 continue;
             }
             let text = format!("{name}{GAP}{}", field.shown());

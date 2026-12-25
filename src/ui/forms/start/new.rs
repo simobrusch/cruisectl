@@ -132,7 +132,7 @@ impl NewForm {
     fn take_workflows(&mut self, found: &Workflows) {
         let entries = found.workflows.iter().map(|workflow| {
             let file = workflow.path.rsplit('/').next().unwrap_or_default();
-            Entry::new(workflow.id, &workflow.name, file)
+            Entry::new(&workflow.id.to_string(), &workflow.name, file)
         });
         let entries = entries.collect();
         self.are_cut = found.is_cut;

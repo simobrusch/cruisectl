@@ -1,5 +1,7 @@
 //! What needs a yes, or a typed word, before it happens on GitHub.
 
+use std::iter::once;
+
 use super::{Consent, Deed, Errand, RerunWhat};
 use crate::clean::clean;
 use crate::domain::{Cleanliness, MergeMethod, Pr, PrId, ReviewKind, Run, Sha, Snapshot};
@@ -134,26 +136,7 @@ pub fn question(deed: &Deed, s: &Snapshot) -> Option<Ask> {
         } => merge(pr, head, *method, s),
         Deed::Rerun {
             repo, run, what, ..
-        } => {
-            let known = known_run(repo, *run, s);
-            let what = match what {
-                RerunWhat::All => "all jobs".into(),
-                RerunWhat::Failed => "the failed jobs".into(),
-                RerunWhat::Job(id) => {
-                    let mut jobs = known.iter().flat_map(|run| run.known_jobs());
-                    let job = jobs.find(|job| job.id == *id);
-                    let job = job.map(|job| format!("the job {}", quoted(&job.name)));
-                    let job = job.unwrap_or_else(|| "this job".into());
-                    format!("{job} and those that need it")
-                }
-            };
-            let at = known.map(|run| format!(", {}", short(&run.head)));
-            format!(
-                "Run {what} of {} again? It uses the same old commit{}.",
-                run_name(repo, *run, s),
-                at.unwrap_or_default()
-            )
-        }
+        } => rerun(repo, *run, *what, s),
         Deed::Cancel {
             repo,
             run,
@@ -280,6 +263,28 @@ fn known_run<'a>(repo: &str, id: u64, s: &'a Snapshot) -> Option<&'a Run> {
     runs.find(|run| run.repo == repo && run.id == id)
 }
 
+/// A newer commit isn't part of it, whatever the user expects.
+fn rerun(repo: &str, id: u64, what: RerunWhat, s: &Snapshot) -> String {
+    let known = known_run(repo, id, s);
+    let what = match what {
+        RerunWhat::All => "all jobs".into(),
+        RerunWhat::Failed => "the failed jobs".into(),
+        RerunWhat::Job(id) => {
+            let mut jobs = known.iter().flat_map(|run| run.known_jobs());
+            let job = jobs.find(|job| job.id == id);
+            let job = job.map(|job| format!("the job {}", quoted(&job.name)));
+            let job = job.unwrap_or_else(|| "this job".into());
+            format!("{job} and those that need it")
+        }
+    };
+    let at = known.map(|run| format!(", {}", short(&run.head)));
+    format!(
+        "Run {what} of {} again? It uses the same commit as before{}.",
+        run_name(repo, id, s),
+        at.unwrap_or_default()
+    )
+}
+
 /// With all values, each whole and on a line of its own.
 fn start(
     repo: &str,
@@ -292,12 +297,13 @@ fn start(
     let mut runs = s.runs.iter();
     let run = runs.find(|run| run.repo == repo && run.series == series);
     let name = run.map_or_else(|| "this workflow".into(), |run| quoted(&run.workflow));
-    let mut text = format!("Start {name} in {repo} on {}?", quoted(branch));
-    for (name, value) in inputs {
+    let first = format!("Start {name} in {repo} on {}?", quoted(branch));
+    let values = inputs.iter().map(|(name, value)| {
         let value = one_line(value).replace('"', "'");
-        text.push_str(&format!("\n{}: \"{value}\"", quoted(name)));
-    }
-    text
+        format!("{}: \"{value}\"", quoted(name))
+    });
+    let lines: Vec<String> = once(first).chain(values).collect();
+    lines.join("\n")
 }
 
 fn short(sha: &Sha) -> String {

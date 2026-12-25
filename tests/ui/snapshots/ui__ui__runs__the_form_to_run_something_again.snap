@@ -1,0 +1,27 @@
+---
+source: tests/ui/runs.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                 synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────
+ Run "CI" on "PAY-148-fix-date-parsing" again?
+ It uses the same commit as before, 71e6b2c, even if there are newer ones. Jobs
+ that need a chosen one run again too.
+
+ Search >
+
+ ▌ The failed jobs
+   All jobs
+   build            passed
+   lint             passed
+   unit tests       failed
+   integration      cancelled
+
+
+
+
+
+
+ Enter Run again   ↓ Down   ↑ Up   Esc Cancel
