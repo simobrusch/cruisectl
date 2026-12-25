@@ -323,7 +323,7 @@ impl EditorFiles {
     }
 
     #[cfg(test)]
-    fn let_others_work(&self) -> io::Result<()> {
+    pub(super) fn let_others_work(&self) -> io::Result<()> {
         self.meanwhile.map_or(Ok(()), |work| work(self))
     }
 

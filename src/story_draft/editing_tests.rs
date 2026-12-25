@@ -142,7 +142,8 @@ fn a_text_that_the_disk_did_not_take_is_never_offered() {
 
     let why = lent.map(|file| file.id).map_err(|error| error.kind());
     assert_eq!(why, Err(ErrorKind::StorageFull));
-    assert_eq!((engine.left().texts, count(&window)), (vec![], 0));
+    // Counted first, because a look clears up a note without a text.
+    assert_eq!((count(&window), engine.left().texts), (0, vec![]));
 }
 
 #[test]

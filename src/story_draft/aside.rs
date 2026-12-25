@@ -148,6 +148,8 @@ impl EditorFiles {
                 // Its lock holds until the text is there too.
                 let mut note = self.create_note(new)?;
                 io::copy(&mut about, &mut note)?;
+                #[cfg(test)]
+                self.let_others_work()?;
                 fs::rename(aside, self.path(new, TEXT))
             }
         }
