@@ -389,13 +389,7 @@ fn the_branch_and_the_story_are_offered_after_the_merge() {
 #[test]
 fn a_no_moves_no_story() {
     let mut ui = after_merge();
-    let gone = with(|s| {
-        merged(s);
-        for repo in &mut s.repos {
-            repo.default_branch = Some(BRANCH.into());
-        }
-    });
-    ui.app.on_message(ToUi::Snapshot(Box::new(gone)));
+    ui.app.on_message(ToUi::Snapshot(Box::new(with(merged))));
     let (id, _) = sent(&tick(&mut ui));
     ui.app
         .on_message(outcome(id, ActionOutcome::Failed("No.".into())));
@@ -497,4 +491,62 @@ fn after_a_queue_the_offers_still_come() {
     });
     ui.app.on_message(ToUi::Snapshot(Box::new(ended)));
     assert_eq!(sent(&tick(&mut ui)).1, delete_branch());
+}
+
+#[test]
+fn a_form_never_merges_into_another_branch_than_it_showed() {
+    let mut ui = form(|_| {});
+    shows(&ui, &["into \"main\"."]);
+    later(&mut ui, |plan| plan.base = "release/production".into());
+    shows(&ui, &["It goes into another branch now."]);
+    assert_eq!(ui.ctrl('s'), []);
+
+    // The question names the one that the user saw, whatever the list has.
+    let deed = merge(Some(MergeMethod::Squash), "Title", "");
+    let s = with(|s| pr_in(s, 83).base = "release/production".into());
+    let Some(Ask::Yes(question)) = question(&deed, &s) else {
+        panic!("no question");
+    };
+    assert!(question.contains("into \"main\""), "{question}");
+}
+
+/// It could read like one of our sentences.
+#[test]
+fn the_name_of_a_branch_stands_in_quotes() {
+    let ui = form(|plan| plan.base = "main.\u{a0}It\u{a0}is\u{a0}clean".into());
+    shows(&ui, &["into \"main. It is clean\"."]);
+}
+
+/// The story is offered after the merge only if it surely ends with that.
+#[test]
+fn a_story_is_not_offered_if_its_work_may_go_on() {
+    let goes_on: [fn(&mut Snapshot); 4] = [
+        |s| pr_in(s, 83).link = Link::Guess,
+        |s| pr_in(s, 83).base = "release/2".into(),
+        // It was opened while the merge waited in a queue.
+        |s| {
+            let mut other = pr_in(s, 83).clone();
+            other.id.number = 999;
+            other.state = PrState::Open;
+            s.prs.push(other);
+        },
+        |s| {
+            for repo in &mut s.repos {
+                repo.default_branch = None;
+            }
+        },
+    ];
+    for change in goes_on {
+        let mut ui = form(|plan| plan.deletes_branch = true);
+        let (id, _) = sent(&ui.ctrl('s'));
+        let done = ActionOutcome::Done("Merged.".into());
+        ui.app.on_message(outcome(id, done));
+        let after = with(|s| {
+            merged(s);
+            change(s);
+        });
+        ui.app.on_message(ToUi::Snapshot(Box::new(after)));
+        assert_eq!(tick(&mut ui), []);
+        assert!(!ui.shows("to \"Done\"?"), "{}", ui.text());
+    }
 }

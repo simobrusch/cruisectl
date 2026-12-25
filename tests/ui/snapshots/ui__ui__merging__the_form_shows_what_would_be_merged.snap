@@ -7,7 +7,7 @@ expression: ui.text()
 
 ────────────────────────────────────────────────────────────────────────────────
  Merge shop/billing-api#83 "Add audit log endpoint"
- Commit 5d1c0a7 into main.
+ Commit 5d1c0a7 into "main".
  It is clean.
 
  How   > [One commit]    Merge commit     Rebase

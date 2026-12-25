@@ -9,6 +9,8 @@ use crate::ports::{Found, Sent};
 mod deploy;
 #[cfg(test)]
 mod fixture;
+#[cfg(test)]
+mod late;
 mod merge;
 mod now;
 pub(super) mod open;

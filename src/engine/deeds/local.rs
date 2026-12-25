@@ -299,11 +299,15 @@ impl State {
     /// A review has the notes that the user saw in its window. They can be on GitHub by
     /// now, or changed.
     pub fn objection_to_notes(&self, errand: &Errand) -> Option<String> {
-        let Deed::Review { pr, lines, .. } = &errand.deed else {
+        let Deed::Review {
+            pr, head, lines, ..
+        } = &errand.deed
+        else {
             return None;
         };
         let draft = self.reviews.of(pr);
-        let has = |note: &LineRemark| draft.is_some_and(|draft| draft.lines.contains(note));
+        let here = draft.filter(|draft| draft.head == *head);
+        let has = |note: &LineRemark| here.is_some_and(|draft| draft.lines.contains(note));
         // Those in a text that is kept have left the draft with that.
         let text = errand.text.as_ref();
         let mut lost = text.into_iter().flat_map(|text| &text.notes);

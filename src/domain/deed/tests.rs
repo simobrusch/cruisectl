@@ -228,7 +228,7 @@ fn a_merge_says_what_speaks_against_it() {
     assert!(older.ends_with("\nIt has newer commits."), "{older}");
     // Nothing is known about it.
     let unknown = text(&merge_at(head), &snapshot());
-    let start = "Merge shop/pay#12 at a1b2c3d as one commit?";
+    let start = "Merge shop/pay#12 at a1b2c3d into \"main\" as one commit?";
     assert_eq!(
         unknown,
         format!("{start}\nNobody knows whether it is clean.")

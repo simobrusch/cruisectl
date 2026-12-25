@@ -4,6 +4,7 @@
 //! wrote. Rows may be added to a sample, but never changed.
 
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use super::works::tests::{notes, saved_ready, saved_works, step_lines, work_id};
 use super::*;
@@ -90,7 +91,7 @@ fn queue() -> [WorkId; 2] {
     [2, 1].map(work_id)
 }
 
-/// The first one is as older versions saved it, without the code of its notes.
+/// The first one is as older versions saved it: its notes know only their lines.
 fn drafts() -> [ReviewDraft; 2] {
     let new = review_draft();
     let mut old = ReviewDraft {
@@ -98,7 +99,13 @@ fn drafts() -> [ReviewDraft; 2] {
         ..review_draft()
     };
     for note in &mut old.lines {
-        note.code.clear();
+        *note = LineRemark {
+            id: Uuid::nil(),
+            code: String::new(),
+            near: None,
+            written_at: None,
+            ..note.clone()
+        };
     }
     let pr = PrId {
         number: 13,
@@ -124,15 +131,7 @@ pub(super) fn saved_deeds() -> Vec<SavedDeed> {
         id: DeedId(format!("{number:02}")),
         me: Some(alex().id),
         name: Some(alex().name),
-        notes: if number == 1 {
-            review_draft()
-                .lines
-                .iter()
-                .map(LineRemark::as_sent)
-                .collect()
-        } else {
-            Vec::new()
-        },
+        notes: Vec::new(),
         deed: deed.without_text(),
         what: "GitHub: comment".into(),
         target: "shop/pay#12".into(),
@@ -144,7 +143,28 @@ pub(super) fn saved_deeds() -> Vec<SavedDeed> {
         state: states[number % states.len()],
         state_at: at(6),
     };
-    deeds().into_iter().enumerate().map(saved).collect()
+    // Older versions kept neither the target of a merge nor the notes of a review.
+    let without_base = |mut deed: Deed| {
+        if let Deed::Merge { base, .. } = &mut deed {
+            base.clear();
+        }
+        deed
+    };
+    let old = deeds().into_iter().map(without_base);
+    let is_new = |deed: &Deed| matches!(deed, Deed::Merge { .. } | Deed::Review { .. });
+    let new = deeds().into_iter().filter(is_new).map(|deed| SavedDeed {
+        notes: match &deed {
+            Deed::Review { lines, .. } => lines.iter().map(LineRemark::as_sent).collect(),
+            _ => Vec::new(),
+        },
+        ..saved((deeds().len(), deed))
+    });
+    let new = (0..).zip(new).map(|(index, deed)| SavedDeed {
+        id: DeedId(format!("new {index}")),
+        ..deed
+    });
+    let old = old.enumerate().map(saved);
+    old.chain(new).collect()
 }
 
 fn answers() -> [RemarkAnswer; 5] {

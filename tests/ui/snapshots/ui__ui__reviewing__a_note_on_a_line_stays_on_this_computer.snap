@@ -6,7 +6,7 @@ expression: ui.text()
  My work  Board                                                                      synced 20s ago
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
- Note on src/auth/token.rs:64
+ Note on "src/auth/token.rs", line 64
  self.client.renew().await
  It stays on this computer until you send your review.
 

@@ -880,17 +880,27 @@
                     "body": "Why twice?",
                     "code": "pay();",
                     "from": null,
+                    "id": "00000000-0000-0000-0000-000000000001",
                     "line": 3,
+                    "near": null,
                     "path": "src/card.rs",
-                    "side": "Old"
+                    "side": "Old",
+                    "written_at": null
                   },
                   {
                     "body": "Why twice?",
                     "code": "pay();",
                     "from": 1,
+                    "id": "00000000-0000-0000-0000-000000000002",
                     "line": 3,
+                    "near": {
+                      "after": null,
+                      "before": "if open {",
+                      "is_alone": true
+                    },
                     "path": "src/card.rs",
-                    "side": "New"
+                    "side": "New",
+                    "written_at": 2
                   }
                 ],
                 "pr": {
@@ -921,17 +931,27 @@
                     "body": "Why twice?",
                     "code": "pay();",
                     "from": null,
+                    "id": "00000000-0000-0000-0000-000000000001",
                     "line": 3,
+                    "near": null,
                     "path": "src/card.rs",
-                    "side": "Old"
+                    "side": "Old",
+                    "written_at": null
                   },
                   {
                     "body": "Why twice?",
                     "code": "pay();",
                     "from": 1,
+                    "id": "00000000-0000-0000-0000-000000000002",
                     "line": 3,
+                    "near": {
+                      "after": null,
+                      "before": "if open {",
+                      "is_alone": true
+                    },
                     "path": "src/card.rs",
-                    "side": "New"
+                    "side": "New",
+                    "written_at": 2
                   }
                 ],
                 "pr": {
@@ -964,17 +984,27 @@
                     "body": "Why twice?",
                     "code": "pay();",
                     "from": null,
+                    "id": "00000000-0000-0000-0000-000000000001",
                     "line": 3,
+                    "near": null,
                     "path": "src/card.rs",
-                    "side": "Old"
+                    "side": "Old",
+                    "written_at": null
                   },
                   {
                     "body": "Why twice?",
                     "code": "pay();",
                     "from": 1,
+                    "id": "00000000-0000-0000-0000-000000000002",
                     "line": 3,
+                    "near": {
+                      "after": null,
+                      "before": "if open {",
+                      "is_alone": true
+                    },
                     "path": "src/card.rs",
-                    "side": "New"
+                    "side": "New",
+                    "written_at": 2
                   }
                 ],
                 "pr": {
@@ -1068,6 +1098,7 @@
           "errand": {
             "deed": {
               "Merge": {
+                "base": "main",
                 "body": "Closes PAY-1",
                 "head": "a1b2c3",
                 "method": "Squash",
@@ -1469,6 +1500,7 @@
           "errand": {
             "deed": {
               "Merge": {
+                "base": "main",
                 "body": "",
                 "head": "a1b2c3",
                 "method": "Squash",
@@ -1482,7 +1514,8 @@
             "start": null,
             "text": {
               "id": "00000000-0000-0000-0000-000000000000",
-              "instead": []
+              "instead": [],
+              "notes": []
             },
             "then": {
               "DeleteBranch": {
@@ -1696,43 +1729,24 @@
         "Draft": {
           "ask": 1,
           "request": {
-            "Keep": {
-              "at": "1970-01-01T00:00:06Z",
-              "body": "Almost there.",
+            "Note": {
               "head": "a1b2c3",
-              "lines": [
-                {
-                  "body": "Why twice?",
-                  "code": "pay();",
-                  "from": null,
-                  "line": 3,
-                  "path": "src/card.rs",
-                  "side": "Old"
-                },
-                {
-                  "body": "Why twice?",
-                  "code": "pay();",
-                  "from": 1,
-                  "line": 3,
-                  "path": "src/card.rs",
-                  "side": "New"
-                }
-              ],
-              "lost": [
-                {
-                  "body": "Why twice?",
-                  "code": "pay();",
-                  "from": null,
-                  "line": 3,
-                  "path": "src/card.rs",
-                  "side": "New"
-                }
-              ],
+              "now": {
+                "body": "Why twice?",
+                "code": "pay();",
+                "from": null,
+                "id": "00000000-0000-0000-0000-000000000001",
+                "line": 3,
+                "near": null,
+                "path": "src/card.rs",
+                "side": "Old",
+                "written_at": null
+              },
               "pr": {
                 "number": 12,
                 "repo": "shop/pay"
               },
-              "verdict": "RequestChanges"
+              "was": null
             }
           }
         }
@@ -1741,9 +1755,139 @@
         "Draft": {
           "ask": 1,
           "request": {
-            "Drop": {
-              "number": 12,
-              "repo": "shop/pay"
+            "Note": {
+              "head": "a1b2c3",
+              "now": null,
+              "pr": {
+                "number": 12,
+                "repo": "shop/pay"
+              },
+              "was": {
+                "body": "Why twice?",
+                "code": "pay();",
+                "from": 1,
+                "id": "00000000-0000-0000-0000-000000000002",
+                "line": 3,
+                "near": {
+                  "after": null,
+                  "before": "if open {",
+                  "is_alone": true
+                },
+                "path": "src/card.rs",
+                "side": "New",
+                "written_at": 2
+              }
+            }
+          }
+        }
+      },
+      {
+        "Draft": {
+          "ask": 1,
+          "request": {
+            "Move": {
+              "now": {
+                "at": "1970-01-01T00:00:06Z",
+                "body": "Almost there.",
+                "head": "a1b2c3",
+                "lines": [
+                  {
+                    "body": "Why twice?",
+                    "code": "pay();",
+                    "from": null,
+                    "id": "00000000-0000-0000-0000-000000000001",
+                    "line": 3,
+                    "near": null,
+                    "path": "src/card.rs",
+                    "side": "Old",
+                    "written_at": null
+                  },
+                  {
+                    "body": "Why twice?",
+                    "code": "pay();",
+                    "from": 1,
+                    "id": "00000000-0000-0000-0000-000000000002",
+                    "line": 3,
+                    "near": {
+                      "after": null,
+                      "before": "if open {",
+                      "is_alone": true
+                    },
+                    "path": "src/card.rs",
+                    "side": "New",
+                    "written_at": 2
+                  }
+                ],
+                "lost": [
+                  {
+                    "body": "Why twice?",
+                    "code": "pay();",
+                    "from": null,
+                    "id": "00000000-0000-0000-0000-000000000001",
+                    "line": 3,
+                    "near": null,
+                    "path": "src/card.rs",
+                    "side": "New",
+                    "written_at": null
+                  }
+                ],
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                },
+                "verdict": "RequestChanges"
+              },
+              "was": {
+                "at": "1970-01-01T00:00:06Z",
+                "body": "Almost there.",
+                "head": "a1b2c3",
+                "lines": [
+                  {
+                    "body": "Why twice?",
+                    "code": "pay();",
+                    "from": null,
+                    "id": "00000000-0000-0000-0000-000000000001",
+                    "line": 3,
+                    "near": null,
+                    "path": "src/card.rs",
+                    "side": "Old",
+                    "written_at": null
+                  },
+                  {
+                    "body": "Why twice?",
+                    "code": "pay();",
+                    "from": 1,
+                    "id": "00000000-0000-0000-0000-000000000002",
+                    "line": 3,
+                    "near": {
+                      "after": null,
+                      "before": "if open {",
+                      "is_alone": true
+                    },
+                    "path": "src/card.rs",
+                    "side": "New",
+                    "written_at": 2
+                  }
+                ],
+                "lost": [
+                  {
+                    "body": "Why twice?",
+                    "code": "pay();",
+                    "from": null,
+                    "id": "00000000-0000-0000-0000-000000000001",
+                    "line": 3,
+                    "near": null,
+                    "path": "src/card.rs",
+                    "side": "New",
+                    "written_at": null
+                  }
+                ],
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                },
+                "verdict": "RequestChanges"
+              }
             }
           }
         }
@@ -1767,6 +1911,19 @@
                 "id": "00000000-0000-0000-0000-000000000000",
                 "instead": [
                   "00000000-0000-0000-0000-000000000000"
+                ],
+                "notes": [
+                  {
+                    "body": "Why twice?",
+                    "code": "pay();",
+                    "from": null,
+                    "id": "00000000-0000-0000-0000-000000000001",
+                    "line": 3,
+                    "near": null,
+                    "path": "src/card.rs",
+                    "side": "New",
+                    "written_at": null
+                  }
                 ]
               }
             }
@@ -1779,7 +1936,8 @@
           "request": {
             "DropText": {
               "id": "00000000-0000-0000-0000-000000000000",
-              "instead": []
+              "instead": [],
+              "notes": []
             }
           }
         }
@@ -5378,17 +5536,27 @@
                 "body": "Why twice?",
                 "code": "pay();",
                 "from": null,
+                "id": "00000000-0000-0000-0000-000000000001",
                 "line": 3,
+                "near": null,
                 "path": "src/card.rs",
-                "side": "Old"
+                "side": "Old",
+                "written_at": null
               },
               {
                 "body": "Why twice?",
                 "code": "pay();",
                 "from": 1,
+                "id": "00000000-0000-0000-0000-000000000002",
                 "line": 3,
+                "near": {
+                  "after": null,
+                  "before": "if open {",
+                  "is_alone": true
+                },
                 "path": "src/card.rs",
-                "side": "New"
+                "side": "New",
+                "written_at": 2
               }
             ],
             "lost": [
@@ -5396,9 +5564,12 @@
                 "body": "Why twice?",
                 "code": "pay();",
                 "from": null,
+                "id": "00000000-0000-0000-0000-000000000001",
                 "line": 3,
+                "near": null,
                 "path": "src/card.rs",
-                "side": "New"
+                "side": "New",
+                "written_at": null
               }
             ],
             "pr": {
@@ -6096,7 +6267,8 @@
               }
             },
             "id": "00000000-0000-0000-0000-000000000000",
-            "me": "a1"
+            "me": "a1",
+            "notes": []
           }
         ],
         "under_way": [
@@ -8898,17 +9070,27 @@
                   "body": "Why twice?",
                   "code": "pay();",
                   "from": null,
+                  "id": "00000000-0000-0000-0000-000000000001",
                   "line": 3,
+                  "near": null,
                   "path": "src/card.rs",
-                  "side": "Old"
+                  "side": "Old",
+                  "written_at": null
                 },
                 {
                   "body": "Why twice?",
                   "code": "pay();",
                   "from": 1,
+                  "id": "00000000-0000-0000-0000-000000000002",
                   "line": 3,
+                  "near": {
+                    "after": null,
+                    "before": "if open {",
+                    "is_alone": true
+                  },
                   "path": "src/card.rs",
-                  "side": "New"
+                  "side": "New",
+                  "written_at": 2
                 }
               ],
               "lost": [
@@ -8916,9 +9098,12 @@
                   "body": "Why twice?",
                   "code": "pay();",
                   "from": null,
+                  "id": "00000000-0000-0000-0000-000000000001",
                   "line": 3,
+                  "near": null,
                   "path": "src/card.rs",
-                  "side": "New"
+                  "side": "New",
+                  "written_at": null
                 }
               ],
               "pr": {

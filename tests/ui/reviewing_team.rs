@@ -141,3 +141,64 @@ fn copilot_has_a_question_of_its_own() {
         .collect();
     assert_eq!(sent(&next).1.deed, copilot(DRAFT, Effort::Lite));
 }
+
+/// Whoever is asked gets a message, so the question before that says what speaks against
+/// it.
+#[test]
+fn what_is_not_clean_is_named_before_others_are_asked() {
+    let data = with(|s| {
+        let names = ["one", "two", "three", "four"];
+        pr_in(s, READY).clean = Cleanliness::NotClean {
+            flaws: names.map(|name| Flaw::CheckFailed(name.into())).into(),
+            gaps: Vec::new(),
+        };
+    });
+    for deed in [ask(READY, &["mia"]), copilot(READY, Effort::Lite)] {
+        let Some(Ask::Yes(question)) = question(&deed, &data) else {
+            panic!("no question");
+        };
+        for name in ["one", "two", "three", "four"] {
+            let flaw = Flaw::CheckFailed(name.into()).to_string();
+            assert!(question.contains(&flaw), "{question}");
+        }
+    }
+}
+
+#[test]
+fn copilot_is_not_among_the_people() {
+    let review = |id: &str, name: &str, ai| Review {
+        person: Person {
+            id: id.into(),
+            name: name.into(),
+        },
+        is_team: false,
+        verdict: Verdict::Commented,
+        asked: None,
+        commit: None,
+        ai,
+    };
+    let ai = AiReview {
+        effort: None,
+        first_line: "Overview".into(),
+    };
+    let data = with(|s| {
+        let repo = pr_id(READY).repo;
+        let is_other = |pr: &&mut Pr| pr.id.repo == repo && pr.id.number != READY;
+        let other = s.prs.iter_mut().find(is_other).expect("another");
+        other.reviewers.extend([
+            review("900", "mia", None),
+            review("901", "helpful-robot", Some(ai.clone())),
+            review("902", "copilot-pull-request-reviewer", None),
+        ]);
+    });
+    let mut ui = detail(data, pr(READY));
+    ui.keys("p");
+    assert!(ui.shows("Known here: "), "{}", ui.text());
+    assert!(!ui.shows("robot"), "{}", ui.text());
+    assert!(!ui.shows("copilot-pull"), "{}", ui.text());
+
+    ui.keys("mia, Copilot");
+    assert_eq!(ui.ctrl('s'), []);
+    let why = "Choose Copilot below, it can cost money.";
+    assert!(ui.shows(why), "{}", ui.text());
+}

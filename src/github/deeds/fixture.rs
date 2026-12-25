@@ -1,5 +1,6 @@
 //! The pull request 7 of `shop/pay`, for the tests of what is done with it.
 
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use super::make;
@@ -68,8 +69,18 @@ pub(super) async fn objection(data: Data, deed: &Deed) -> String {
 
 /// What a look for the deed finds. It must never change anything.
 pub(super) async fn found(data: Data, deed: &Deed, id: Option<&str>) -> Found {
-    let (fake, client) = github(data).await;
     let since = "2026-12-24T10:00:05.7Z".parse().expect("a time");
+    found_since(data, deed, id, since).await
+}
+
+/// The same for a deed that was sent then.
+pub(super) async fn found_since(
+    data: Data,
+    deed: &Deed,
+    id: Option<&str>,
+    since: Timestamp,
+) -> Found {
+    let (fake, client) = github(data).await;
     let sent = Sent {
         since: Some(since),
         id: id.map(Into::into),

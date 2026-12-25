@@ -379,7 +379,7 @@ fn notes_move_with_their_lines_before_they_go_out() {
         &ui,
         &[
             "1 note on lines, 1 moved since:",
-            &format!("{PATH}:{line} (was 900)  Why?"),
+            &format!("{PATH}:{line} (was 900) Why?"),
         ],
     );
     // The engine has to know first what goes out.

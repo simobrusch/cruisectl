@@ -37,6 +37,11 @@ impl Plans {
         self.clock
     }
 
+    /// They were read with another login.
+    pub fn clear(&mut self) {
+        self.known.clear();
+    }
+
     pub fn begins(&mut self) -> u64 {
         self.tick()
     }

@@ -1,8 +1,9 @@
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
 use crate::domain::{Deed, Made, MergeMethod, Sha};
 use crate::github::deeds::fixture::{
-    about, changes, found, github, head, objection, paths, pr, send, with,
+    about, changes, found, found_since, github, head, objection, paths, pr, send, with,
 };
 use crate::github::error::Failed;
 use crate::github::fake::{API, Data, Fake, Reply};
@@ -279,12 +280,21 @@ async fn a_lost_merge_is_asked_for_by_its_id() {
     }
 }
 
+/// The pull request after a merge that did nothing yet.
+fn later() -> Value {
+    json!({
+        "state": "OPEN",
+        "headRefOid": "a1",
+        "baseRefName": "main",
+        "isInMergeQueue": false,
+        "mergeCommit": null,
+    })
+}
+
 /// GitHub forgets the ID after a day.
 #[tokio::test(start_paused = true)]
 async fn a_merge_without_an_id_shows_at_the_pull_request() {
-    let later = json!({
-        "state": "OPEN", "headRefOid": "a1", "isInMergeQueue": false, "mergeCommit": null,
-    });
+    let later = later();
     let merged = with(later.clone(), "state", "MERGED");
     let merged = with(merged, "mergeCommit", json!({"oid": "c3"}));
     let moved = "It has other commits now than those you saw, and wasn't merged.";
@@ -324,6 +334,37 @@ async fn a_merge_without_an_id_shows_at_the_pull_request() {
         assert_eq!(found(data(), &deed, None).await, without_id, "{pr}");
         assert_eq!(found(data(), &deed, Some(ID)).await, with_id, "{pr}");
     }
+}
+
+/// GitHub forgets the ID only after a day, so before that it says nothing.
+#[tokio::test(start_paused = true)]
+async fn a_merge_that_github_does_not_know_is_not_surely_undone() {
+    for (hours, expected) in [(1, Found::Unclear), (25, Found::NotMade(None))] {
+        let data = Data::default().query("MergeLater", about(&later()));
+        let since = Timestamp::now() - SignedDuration::from_hours(hours);
+        let deed = merge(MergeMethod::Squash);
+        let found = found_since(data, &deed, Some(ID), since).await;
+        assert_eq!(found, expected, "{hours} hours");
+    }
+}
+
+/// Somebody can choose another target after the user saw it.
+#[tokio::test(start_paused = true)]
+async fn nothing_is_merged_into_another_branch_than_the_one_in_the_question() {
+    let other = with(now(), "baseRefName", "release/production");
+    assert_eq!(
+        objection(before(&other), &merge(MergeMethod::Squash)).await,
+        "It goes into another branch now. Look at it again."
+    );
+
+    // Or in the moment after the last look. Then nobody may call it done.
+    let merged = with(later(), "state", "MERGED");
+    let merged = with(merged, "mergeCommit", json!({"oid": "c3"}));
+    let elsewhere = with(merged, "baseRefName", "release/production");
+    let data = Data::default().query("MergeLater", about(&elsewhere));
+    let found = found(data, &merge(MergeMethod::Squash), None).await;
+    let why = "It was merged into another branch than the one you saw.";
+    assert_eq!(found, Found::NotMade(Some(why.into())));
 }
 
 fn delete() -> Deed {

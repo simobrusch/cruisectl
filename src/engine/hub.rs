@@ -69,7 +69,7 @@ impl Hub {
     /// Nobody knows any more who is logged in, so the next fetch asks for all.
     pub fn login_changed(&mut self) {
         self.me_now = None;
-        self.plans = Plans::default();
+        self.plans.clear();
         self.has_answer = false;
     }
 
@@ -121,6 +121,7 @@ impl Hub {
                 let old = mem::take(&mut self.data);
                 let old = if is_of_other_person(&old, data) {
                     self.ages = Ages::default();
+                    self.plans.clear();
                     GitHubData::default()
                 } else {
                     old

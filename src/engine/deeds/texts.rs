@@ -35,14 +35,19 @@ impl State {
     }
 
     /// Those that the user can go on with: not what is on its way, or what GitHub
-    /// has.
+    /// has. No window needs to know which notes are in them.
     pub fn shown_texts(&self) -> Vec<KeptText> {
         let is_shown = |text: &&KeptText| {
             let id = id_of(text);
             let known = self.known.get(&id).map(|deed| deed.state);
             !self.deeds.has(&id) && known != Some(DeedState::Taken) && !self.was_sent(text)
         };
-        self.texts.0.iter().filter(is_shown).cloned().collect()
+        let shown = self.texts.0.iter().filter(is_shown).cloned();
+        let without_notes = |text| KeptText {
+            notes: Vec::new(),
+            ..text
+        };
+        shown.map(without_notes).collect()
     }
 
     /// Whether GitHub has it. The same text can have been written again since.

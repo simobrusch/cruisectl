@@ -119,6 +119,24 @@ fn everything_can_be_changed() {
     assert!(body.contains("New"), "{body}");
 }
 
+/// Also if it has the same text as the field above.
+#[test]
+fn a_click_goes_into_the_field_below_the_pointer() {
+    let mut ui = texts(|plan| {
+        plan.title = "main".into();
+        plan.base = "main".into();
+    });
+    let (column, row) = ui.places_of("main").pop().expect("the second field");
+    ui.mouse(LEFT, (column + 4, row));
+    ui.keys("-2");
+    shows(&ui, &["> main-2"]);
+    let effects = ui.ctrl('s');
+    let Deed::Open { title, base, .. } = sent(&effects) else {
+        panic!("{effects:?}");
+    };
+    assert_eq!((title.as_str(), base.as_str()), ("main", "main-2"));
+}
+
 #[test]
 fn without_a_commit_the_story_names_it() {
     let ui = texts(|plan| plan.title = String::new());

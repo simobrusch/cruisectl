@@ -134,18 +134,20 @@ async fn what_can_not_be_reviewed_is_said_before_anything_is_sent() {
 /// GitHub would refuse the whole review for one of them, without saying which.
 #[tokio::test(start_paused = true)]
 async fn a_note_on_a_line_that_is_not_in_the_change_is_named() {
-    let why = |at: &str| format!("The note on {at} isn't about a changed part any more.");
+    let why = |(path, line): (&str, u32)| {
+        format!("The note on \"{path}\", line {line}, isn't about a changed part any more.")
+    };
     for (note, at) in [
-        (note(Side::New, 12, None), "src/pay.rs:12"),
-        (note(Side::New, 10, Some(7)), "src/pay.rs:10"),
+        (note(Side::New, 12, None), ("src/pay.rs", 12)),
+        (note(Side::New, 10, Some(7)), ("src/pay.rs", 10)),
         // It is new, so it has no line before.
-        (note(Side::Old, 11, None), "src/pay.rs:11"),
+        (note(Side::Old, 11, None), ("src/pay.rs", 11)),
         (
             LineRemark {
                 path: "src/other.rs".into(),
                 ..note(Side::New, 9, None)
             },
-            "src/other.rs:9",
+            ("src/other.rs", 9),
         ),
     ] {
         let deed = review(ReviewKind::Comment, "", vec![note]);
@@ -170,7 +172,8 @@ async fn a_note_goes_to_the_real_path_or_nowhere() {
     assert_eq!(changes(&fake)[0].json()["comments"][0]["path"], odd);
 
     let both = before(&now()).page(FILES, json!([file(odd), file("src/pay.rs")]));
-    let why = "Several files look like src/pay.rs, so nobody knows which one the note is about.";
+    let why =
+        "Several files look like \"src/pay.rs\", so nobody knows which one the note is about.";
     assert_eq!(objection(both, &deed).await, why);
 }
 
@@ -343,6 +346,15 @@ async fn somebody_who_was_not_asked_is_never_said_to_be() {
 async fn a_team_of_somebody_else_is_not_asked() {
     let why = objection(before(&now()), &ask(&["other/backend"])).await;
     assert_eq!(why, "other/backend isn't a team of shop.");
+}
+
+/// That costs money, and the question about people doesn't say so.
+#[tokio::test(start_paused = true)]
+async fn copilot_is_never_asked_like_a_person() {
+    for name in ["Copilot", "@copilot", "copilot-pull-request-reviewer[bot]"] {
+        let why = objection(before(&now()), &ask(&["lena", name])).await;
+        assert!(why.contains("can cost money"), "{why}");
+    }
 }
 
 fn copilot(effort: Effort) -> Deed {
