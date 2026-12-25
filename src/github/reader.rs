@@ -136,6 +136,20 @@ impl<'a> Hands<'a> {
         self.client.send(self.me, method, parts, body).await
     }
 
+    /// See [`Client::send_until`].
+    pub async fn send_until(
+        &self,
+        latest: Instant,
+        method: Method,
+        parts: &[&str],
+        body: &Value,
+    ) -> Result<Answer, Failed> {
+        let sending = self
+            .client
+            .send_until(Some(latest), self.me, method, parts, body);
+        sending.await
+    }
+
     /// See [`Client::change`].
     pub async fn change(
         &self,

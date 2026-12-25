@@ -3,7 +3,7 @@
 
 use jiff::Timestamp;
 
-use super::{prs, runs, workflows};
+use super::{deployments, prs, runs, workflows};
 use crate::domain::{Deed, Input, Job, Made, RerunWhat, Run, RunState};
 use crate::ports::{GitHubData, PortError};
 
@@ -70,6 +70,38 @@ pub(in crate::demo) fn make(
             branch,
             inputs,
         } => start(data, repo, *workflow, branch, inputs),
+        Deed::Deploy {
+            repo,
+            run,
+            attempt,
+            head,
+            environments,
+            approve,
+            ..
+        } => {
+            let run = known(data, repo, *run, *attempt)?;
+            let known = deployments::of(run);
+            let waiting = known.waiting.into_iter();
+            let waiting: Vec<_> = waiting.map(|its| (its.environment, its.name)).collect();
+            let is_known = known.head == *head && !waiting.is_empty() && waiting == *environments;
+            if !is_known {
+                return Err(refused("This run doesn't wait for that."));
+            }
+            let state = if *approve {
+                RunState::Running
+            } else {
+                RunState::Failed
+            };
+            run.state = state;
+            for job in run.jobs.iter_mut().flatten() {
+                if job.state == RunState::WaitingForApproval {
+                    job.state = state;
+                }
+            }
+            let run = run.clone();
+            note(&run, data, now);
+            Ok(Made::Done)
+        }
         _ => Err(refused("The demo can't do this yet.")),
     }
 }

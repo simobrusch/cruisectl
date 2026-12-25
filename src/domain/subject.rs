@@ -8,11 +8,13 @@ use serde::{Deserialize, Serialize};
 use super::{Input, PrId};
 
 mod changes;
+mod deployments;
 mod failure;
 mod plan;
 mod talk;
 
 pub use changes::{ChangeBody, ChangeKind, Changes, FileChange};
+pub use deployments::{Deployment, Deployments};
 pub use failure::{FailedJob, FailedStep, Failure, Log, NoJobs, NoLog};
 pub use plan::{MergeMethod, MergePlan, MergeWay, NewPr};
 pub use talk::{Remark, Talk, Thread, ThreadId, ThreadKind, ThreadRights};
@@ -88,23 +90,4 @@ pub struct Workflow {
 pub struct Inputs {
     /// `None` if it can't be started by hand from this branch.
     pub inputs: Option<Vec<Input>>,
-}
-
-/// What a run waits for before it goes on.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Deployments {
-    pub waiting: Vec<Deployment>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Deployment {
-    pub environment: u64,
-    pub name: String,
-    /// `None` if it is unknown.
-    pub may_approve: Option<bool>,
-    /// The people or teams who can approve it. Without any, it waits for a timer
-    /// or for something outside GitHub.
-    pub reviewers: Vec<String>,
-    /// The minutes that the environment always waits.
-    pub wait_minutes: u32,
 }

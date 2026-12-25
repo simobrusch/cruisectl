@@ -21,12 +21,17 @@ use super::Cmd;
 use super::screens::detail::Tab;
 use super::screens::{View, failure};
 use crate::domain::{
-    Content, Deed, Errand, ItemRef, PrId, ReviewDraft, RunState, Snapshot, StoryKey, Subject,
+    Check, CheckState, Content, Deed, Errand, ItemRef, PrId, ReviewDraft, Run, RunIndex, RunState,
+    Snapshot, StoryKey, Subject, newest,
 };
 use crate::protocol::DraftRequest;
 
 /// For what has no form yet.
 pub const NOT_YET: &str = "Not available yet.";
+const CHOOSE_RUN: &str = "Choose the run in Checks.";
+const WAITS_NO_MORE: &str =
+    "This deployment doesn't seem to wait any more. Look again in a moment.";
+const RUN_UNKNOWN: &str = "A deployment waits, but its run isn't known here. Look at it on GitHub.";
 
 /// What a form wants after a key or a click.
 #[derive(Debug, Clone, PartialEq)]
@@ -138,6 +143,8 @@ pub enum Wanted {
     Deploy(u64, bool),
     /// Why this run failed, or its logs so far.
     Failure(u64),
+    /// It isn't clear what the command is for. The text says what to do.
+    Nothing(&'static str),
 }
 
 /// Which form the command opens there. `None` if it has another use, or none.
@@ -152,6 +159,9 @@ pub fn wanted(cmd: Cmd, place: &Place, s: &Snapshot) -> Option<Wanted> {
         return Some(wanted);
     }
     let pr = place.pr.clone()?;
+    if let Some(wanted) = for_deployment(cmd, place, &pr, s) {
+        return Some(wanted);
+    }
     let review = |wish| Some(Wanted::Review(pr.clone(), wish));
     let text = |wish| Some(Wanted::Text(pr.clone(), wish));
     match (cmd, place.tab) {
@@ -184,6 +194,48 @@ fn for_run(cmd: Cmd, id: u64, tab: Option<Tab>, s: &Snapshot) -> Option<Wanted> 
     }
 }
 
+/// Where a deployment of the pull request waits, the keys to approve and reject are about
+/// that. The page asks for it, and the code must not be approved by mistake.
+fn for_deployment(cmd: Cmd, place: &Place, pr: &PrId, s: &Snapshot) -> Option<Wanted> {
+    let approve = match cmd {
+        Cmd::Approve => true,
+        Cmd::Stop => false,
+        _ => return None,
+    };
+    if let Some(Tab::Changes | Tab::Review) = place.tab {
+        return None;
+    }
+    let shown = s.prs.iter().find(|its| its.id == *pr)?;
+    let runs = RunIndex::new(s);
+    // Also one of another commit, but the page may say nothing about that one.
+    let is_waiting = |run: &&Run| run.state == RunState::WaitingForApproval;
+    let mut waiting = runs.runs_of(shown).filter(is_waiting);
+    if let Some(run) = waiting.next() {
+        let is_only_one = waiting.next().is_none();
+        let is_clear = is_only_one && run.head == shown.head && place.run.is_none();
+        return Some(if is_clear {
+            Wanted::Deploy(run.id, approve)
+        } else {
+            Wanted::Nothing(CHOOSE_RUN)
+        });
+    }
+    let mut checks = newest(shown.checks.clone());
+    checks.retain(|check| check.state == CheckState::AwaitingApproval);
+    // Runs and checks aren't read at the same moment.
+    let is_known = |check: &Check| {
+        let mut runs = s.runs.iter().filter(|run| Some(run.id) == check.run);
+        runs.any(|run| check.attempt.is_none_or(|attempt| run.attempt >= attempt))
+    };
+    if checks.is_empty() {
+        return None;
+    }
+    Some(Wanted::Nothing(if checks.iter().all(is_known) {
+        WAITS_NO_MORE
+    } else {
+        RUN_UNKNOWN
+    }))
+}
+
 fn story(place: &Place) -> Option<StoryKey> {
     match &place.item {
         Some(ItemRef::Story(key)) => Some(key.clone()),
@@ -202,6 +254,7 @@ pub fn open(wanted: &Wanted, s: &Snapshot) -> Result<Opened, String> {
         Wanted::Start(wish) => start::open(wish, s),
         Wanted::Deploy(run, approve) => deploy::open(*run, *approve, s),
         Wanted::Failure(run) => failure::open(*run, s),
+        Wanted::Nothing(why) => Err((*why).into()),
     }
 }
 
