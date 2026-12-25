@@ -15,6 +15,10 @@ pub struct Writer {
 }
 
 pub fn drafts(dir: &TempDir) -> DraftStore {
+    DraftStore::new(&paths(dir))
+}
+
+pub fn paths(dir: &TempDir) -> Paths {
     let folder = |name: &str| dir.path().join(name);
     let folders = Folders {
         config: folder("config"),
@@ -22,7 +26,7 @@ pub fn drafts(dir: &TempDir) -> DraftStore {
         runtime: None,
         temp: folder("temp"),
     };
-    DraftStore::new(&Paths::in_folders(&folders, 501, &Profile::demo()))
+    Paths::in_folders(&folders, 501, &Profile::demo())
 }
 
 pub async fn writer() -> Writer {
