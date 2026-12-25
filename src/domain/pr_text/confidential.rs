@@ -150,6 +150,7 @@ mod tests {
                 "{start}"
             );
             assert_eq!(without_tokens(&format!("KEY={token}")), "KEY=(hidden)");
+            assert_eq!(without_tokens(&format!("{token}. B")), "(hidden). B");
         }
         let three = format!("{}.{}.x-_1", made_up("eyJ"), made_up(""));
         assert_eq!(

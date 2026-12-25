@@ -275,3 +275,24 @@ fn an_endless_text_ends() {
         let _ = said(&piece.repeat(400_000 / piece.len()), MANY);
     }
 }
+
+#[test]
+fn no_private_key_is_told() {
+    let dashes = "-----";
+    let start = format!("{dashes}BEGIN OPENSSH PRIVATE KEY{dashes}");
+    let end = format!("{dashes}END OPENSSH PRIVATE KEY{dashes}");
+    for (text, expected) in [
+        (
+            format!("A\n\n{start}\nabc\n{end}\n\nB"),
+            "A\n\n(hidden)\n\nB",
+        ),
+        (
+            format!("```\n{start}\nabc\n{end}\n```\n\nB"),
+            "```\n(hidden)\n```\n\nB",
+        ),
+        // Cut off in the middle.
+        (format!("A\n\n{start}\nabc\n\ndef"), "A\n\n(hidden)"),
+    ] {
+        assert_eq!(said(&text, MANY).as_deref(), Some(expected), "{text}");
+    }
+}
