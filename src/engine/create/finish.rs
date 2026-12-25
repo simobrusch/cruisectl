@@ -176,7 +176,7 @@ impl Engine {
             if state.whose.account == *account {
                 state.new_stories.arrive(draft, key.clone());
             } else {
-                state.new_stories.remove(draft.id);
+                state.new_stories.end(draft.id);
             }
             for draft in kept {
                 state.take_draft(draft.map(|draft| *draft));

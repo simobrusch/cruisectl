@@ -84,8 +84,11 @@ fn a_text_whose_window_was_closed_is_offered_again() {
     let mut ui = start(&home, script);
     ui.command(":backlog");
     ui.wait_for(&["Backlog", "pts"]);
-    ui.press("G");
-    ui.wait_for(&["Pay by card"]);
+    // The draft comes to the list only once it is saved.
+    until("the draft is the last one", || {
+        ui.press("G");
+        ui.shows("Pay by card")
+    });
     ui.press("\r");
     ui.wait_for(&["still in your editor"]);
     ui.answer("y");
@@ -98,6 +101,36 @@ fn a_text_whose_window_was_closed_is_offered_again() {
     until("the file goes", || {
         fs::read_dir(&folder).expect("the folder").next().is_none()
     });
+    ui.quit();
+}
+
+/// The form of a comment on a story of the board.
+fn comment(ui: &mut Ui) {
+    ui.press("/");
+    ui.wait_for(&["/"]);
+    ui.press("PAY-142\r");
+    ui.wait_for(&["1 of "]);
+    ui.press("c");
+    ui.wait_for(&["Comment on PAY-142", "Ctrl+e"]);
+}
+
+/// Nothing was typed in cruisectl itself, and its engine goes on.
+#[test]
+fn a_comment_that_was_only_in_the_editor_is_offered_again() {
+    let home = Home::new();
+    let script = r#"echo "Half a comment" > "$2"; echo Saved; sleep 30"#;
+    let mut ui = start(&home, script);
+    comment(&mut ui);
+    ui.press("\x05");
+    ui.wait_for(&["Saved"]);
+    drop(ui);
+
+    let mut ui = start(&home, script);
+    comment(&mut ui);
+
+    ui.wait_for(&["Half a comment"]);
+    ui.press("\x1b");
+    ui.wait_for(&["Kept as a draft"]);
     ui.quit();
 }
 
