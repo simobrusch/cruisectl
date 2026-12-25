@@ -1,0 +1,326 @@
+//! The works of the automatic loop, their steps and the order in which they
+//! start. All of it is the user's own: nobody else has it, so nothing empties
+//! these tables, not even a logout.
+
+use std::fmt;
+
+use jiff::Timestamp;
+use rusqlite::{Row, Transaction};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use super::{Loaded, Store, StoreError};
+use crate::agent::PriceBefore;
+use crate::domain::work::{
+    Conversation, Spent, Step, StepEnd, StepRecord, Work, WorkId, WorkPlace, Yield,
+};
+use crate::domain::{JiraAccount, PrId, ReadyRecord, Sha, StoryKey};
+
+mod notes;
+#[cfg(test)]
+pub(crate) mod tests;
+
+pub use notes::{Note, NoteKind};
+
+const STEPS: [&str; 2] = ["entry about a step", "entries about steps"];
+const READY: [&str; 2] = [
+    "answer whether a story is ready",
+    "answers whether stories are ready",
+];
+const QUEUE: [&str; 2] = ["place in the queue", "places in the queue"];
+
+/// A work with what the engine has to know besides.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SavedWork {
+    pub work: Work,
+    pub beside: Beside,
+}
+
+/// Its texts come from stories, agents and repos, so they must not get into a log.
+impl fmt::Debug for SavedWork {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SavedWork")
+            .field("id", &self.work.id)
+            .field("phase", &self.work.phase)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The loop decides nothing with this. If a part is missing, it is unknown.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Beside {
+    /// Whose story it is. Another site can have a story with the same key.
+    pub account: Option<JiraAccount>,
+    /// The program that the user chose, as it is called in a terminal.
+    pub agent: Option<String>,
+    /// The ID of the GitHub login that the user saw when they started it. It
+    /// acts for nobody else.
+    pub me: Option<String>,
+    /// What conversations had cost before their next run. See
+    /// [`Beside::price_before`].
+    pub prices: Vec<(Uuid, PriceBefore)>,
+    /// The deed that was sent last, or is about to be.
+    pub sent: Option<SentDeed>,
+    pub last_run: Option<RunNotes>,
+}
+
+impl Beside {
+    /// What to compare the price of the next run with.
+    pub fn price_before(&self, conversation: &Conversation) -> PriceBefore {
+        if !conversation.is_started {
+            return PriceBefore::New;
+        }
+        let mut known = self.prices.iter();
+        let known = known.find(|(id, _)| *id == conversation.id);
+        known.map_or(PriceBefore::Unknown, |(_, price)| *price)
+    }
+
+    pub fn set_price(&mut self, conversation: Uuid, price: PriceBefore) {
+        self.prices.retain(|(id, _)| *id != conversation);
+        self.prices.push((conversation, price));
+    }
+}
+
+/// How to find a deed again whose answer got lost.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SentDeed {
+    pub step: Step,
+    /// The newest commit then.
+    pub head: Option<Sha>,
+    /// By the clock of GitHub. `None` if nobody knew its time.
+    pub since: Option<Timestamp>,
+}
+
+/// What to show about the last run of an agent. All of it is safe to show.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunNotes {
+    pub step: Uuid,
+    #[serde(default)]
+    pub words: String,
+    /// What it wanted to do and wasn't allowed to.
+    #[serde(default)]
+    pub refused: Vec<String>,
+    /// What it couldn't reach.
+    #[serde(default)]
+    pub blocked: Vec<String>,
+    /// The names of the user's proxies that it didn't use.
+    #[serde(default)]
+    pub left_out: Vec<String>,
+    #[serde(default)]
+    pub about_login: Option<String>,
+    /// Nothing limited its memory.
+    #[serde(default)]
+    pub is_memory_open: bool,
+}
+
+/// Without the texts of the agent.
+impl fmt::Debug for RunNotes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RunNotes")
+            .field("step", &self.step)
+            .finish_non_exhaustive()
+    }
+}
+
+/// An entry about a step. There is one when it begins and one when it ends.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StepLine {
+    pub step: Uuid,
+    pub part: StepPart,
+}
+
+/// Without the texts of the agent.
+impl fmt::Debug for StepLine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut line = f.debug_struct("StepLine");
+        line.field("id", &self.step);
+        match &self.part {
+            StepPart::Began(record) => line.field("began", &record.step),
+            StepPart::Ended { at, .. } => line.field("ended", at),
+        };
+        line.finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StepPart {
+    Began(Box<StepRecord>),
+    Ended {
+        result: StepResult,
+        /// `None` if nobody knows.
+        #[serde(default)]
+        spent: Option<Spent>,
+        at: Timestamp,
+    },
+}
+
+impl StepPart {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Began(_) => "began",
+            Self::Ended { .. } => "ended",
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StepResult {
+    /// As it was told when the step ended.
+    Said(StepEnd),
+    /// What a later look has shown.
+    Seen(Yield),
+    NotDone,
+    ForeignCommit,
+    ClosedPr(PrId),
+    /// The work was over before anybody could tell.
+    Unknown,
+}
+
+/// Whether an agent can start on a story of this site.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedReady {
+    pub site: String,
+    pub story: StoryKey,
+    pub record: ReadyRecord,
+}
+
+impl Store {
+    /// Saves the work together with what happened to its steps, or nothing.
+    pub fn save_work(&mut self, saved: &SavedWork, lines: &[StepLine]) -> Result<(), StoreError> {
+        self.save_work_with(saved, lines, &[])
+    }
+
+    /// The same with what a step has given besides.
+    pub fn save_work_with(
+        &mut self,
+        saved: &SavedWork,
+        lines: &[StepLine],
+        notes: &[(NoteKind, Note)],
+    ) -> Result<(), StoreError> {
+        let id = saved.work.id.0.to_string();
+        let tx = self.conn.transaction()?;
+        put_work(&tx, &id, saved)?;
+        for line in lines {
+            let json = serde_json::to_string(line)?;
+            let sql = "INSERT INTO work_steps (work, step, part, json) VALUES (?1, ?2, ?3, ?4)";
+            let step = line.step.to_string();
+            tx.execute(sql, (&id, step, line.part.name(), json))?;
+        }
+        for (kind, note) in notes {
+            notes::put(&tx, *kind, &id, note)?;
+        }
+        Ok(tx.commit()?)
+    }
+
+    /// In the order in which they were saved first. A work of which a part can't
+    /// be read is a question to the user.
+    pub fn works(&self) -> Result<Loaded<SavedWork>, StoreError> {
+        let sql = "SELECT id, story, repo, branch, work, beside FROM works ORDER BY rowid";
+        let mut query = self.conn.prepare(sql)?;
+        let mut rows = query.query([])?;
+        let (mut items, mut skipped, mut without_beside) = (Vec::new(), 0, 0);
+        while let Some(row) = rows.next()? {
+            let Some(place) = place(row)? else {
+                skipped += 1;
+                continue;
+            };
+            let work = Work::read(&place, &text(row, 4)?);
+            let beside = serde_json::from_str(&text(row, 5)?);
+            without_beside += usize::from(beside.is_err());
+            let beside = beside.unwrap_or_default();
+            items.push(SavedWork { work, beside });
+        }
+        let problems = [
+            (skipped > 0).then(|| {
+                let was = if skipped == 1 { "it was" } else { "they were" };
+                format!("Could not read {}, so {was} skipped.", works(skipped))
+            }),
+            (without_beside > 0).then(|| {
+                format!(
+                    "Could not read whose story it is and what its agent cost for {}. \
+                     Its price is unknown from now on.",
+                    works(without_beside)
+                )
+            }),
+        ];
+        let problems = problems.into_iter().flatten().collect();
+        Ok(Loaded { items, problems })
+    }
+
+    /// The steps of a work, the oldest first.
+    pub fn work_steps(&self, work: WorkId) -> Result<Loaded<StepLine>, StoreError> {
+        let sql = "SELECT json FROM work_steps WHERE work = ?1 ORDER BY seq";
+        let mut query = self.conn.prepare(sql)?;
+        Loaded::from_rows(query.query([work.0.to_string()])?, STEPS)
+    }
+
+    pub fn save_ready(&mut self, ready: &SavedReady) -> Result<(), StoreError> {
+        let json = serde_json::to_string(ready)?;
+        let sql = "INSERT INTO ready (site, story, json) VALUES (?1, ?2, ?3)
+            ON CONFLICT (site, story) DO UPDATE SET json = ?3";
+        let site = ready.site.to_ascii_lowercase();
+        self.conn.execute(sql, (site, &ready.story.0, json))?;
+        Ok(())
+    }
+
+    /// Of all sites.
+    pub fn ready_records(&self) -> Result<Loaded<SavedReady>, StoreError> {
+        let sql = "SELECT json FROM ready ORDER BY rowid";
+        let mut query = self.conn.prepare(sql)?;
+        Loaded::from_rows(query.query([])?, READY)
+    }
+
+    /// Replaces the whole order in which the user wants new works to start.
+    pub fn save_queue(&mut self, queue: &[WorkId]) -> Result<(), StoreError> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM queue", [])?;
+        for work in queue {
+            let sql = "INSERT INTO queue (work) VALUES (?1)";
+            tx.execute(sql, [work.0.to_string()])?;
+        }
+        Ok(tx.commit()?)
+    }
+
+    pub fn queue(&self) -> Result<Loaded<WorkId>, StoreError> {
+        let sql = "SELECT json_quote(work) FROM queue ORDER BY place";
+        let mut query = self.conn.prepare(sql)?;
+        Loaded::from_rows(query.query([])?, QUEUE)
+    }
+}
+
+fn put_work(tx: &Transaction<'_>, id: &str, saved: &SavedWork) -> Result<(), StoreError> {
+    let sql = "INSERT INTO works (id, story, repo, branch, work, beside)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        ON CONFLICT (id) DO UPDATE
+        SET story = ?2, repo = ?3, branch = ?4, work = ?5, beside = ?6";
+    let work = &saved.work;
+    let json = serde_json::to_string(work)?;
+    let beside = serde_json::to_string(&saved.beside)?;
+    let place = (&work.story.0, &work.repo, &work.branch);
+    tx.execute(sql, (id, place.0, place.1, place.2, json, beside))?;
+    Ok(())
+}
+
+/// `None` if nobody can tell which work it is.
+fn place(row: &Row<'_>) -> Result<Option<WorkPlace>, StoreError> {
+    let id = Uuid::parse_str(&text(row, 0)?).ok();
+    let (story, repo, branch) = (text(row, 1)?, text(row, 2)?, text(row, 3)?);
+    Ok(id.map(|id| WorkPlace {
+        id: WorkId(id),
+        story: StoryKey(story),
+        repo,
+        branch,
+    }))
+}
+
+/// Anything but text is damage, and reads as nothing.
+fn text(row: &Row<'_>, column: usize) -> Result<String, StoreError> {
+    let text = row.get_ref(column)?.as_str().unwrap_or_default();
+    Ok(text.into())
+}
+
+fn works(count: usize) -> String {
+    let what = if count == 1 { "work" } else { "works" };
+    format!("{count} {what}")
+}
