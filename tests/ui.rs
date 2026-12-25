@@ -9,6 +9,7 @@ mod ui {
     mod backlog;
     mod browser;
     mod busy;
+    mod changes;
     mod choosing;
     mod choosing_looks;
     mod clicks;
@@ -26,6 +27,9 @@ mod ui {
     mod detail_search;
     mod detail_support;
     mod detail_tabs;
+    mod edit_replaced;
+    mod edit_story;
+    mod edit_texts;
     mod empty;
     mod first_tab;
     mod frame;
@@ -45,6 +49,11 @@ mod ui {
     mod pauses;
     mod pipelines;
     mod planning;
+    mod posts;
+    mod posts_care;
+    mod posts_guards;
+    mod posts_mouse;
+    mod posts_support;
     mod prompt;
     mod questions;
     mod reading;

@@ -7,12 +7,15 @@ use ratatui::text::{Line, Span};
 use super::{App, Engine};
 use crate::ui::hits::{Hits, Target};
 use crate::ui::key::display;
+use crate::ui::screens::help::BOARD_OR_BACKLOG;
 use crate::ui::screens::prompt::Kind;
 use crate::ui::text::width;
 use crate::ui::theme::Theme;
 use crate::ui::{Cmd, ScreenId};
 
 const GAP: &str = "   ";
+/// Screens whose filter takes a person.
+const KNOWS_PEOPLE: [ScreenId; 2] = [ScreenId::Board, ScreenId::Pipelines];
 /// Stands for hints without room.
 const MORE: &str = "…";
 
@@ -135,7 +138,7 @@ impl App {
         };
         let mut hints = vec![key("Enter", keep, Enter), key("Esc", "Clear it", Esc)];
         let page = self.pages.get(self.open).filter(|_| self.detail.is_none());
-        if page.is_some_and(|page| page.id == ScreenId::Board) {
+        if page.is_some_and(|page| KNOWS_PEOPLE.contains(&page.id)) {
             hints.extend([
                 Hint::new("@name", "One person", Target::Text("@")),
                 Hint::new("@me", "Mine", Target::Text("@me")),
@@ -161,17 +164,23 @@ impl App {
             }
             (Engine::Connected, ..) if self.awaits_story() => self.key_hints(&[Cmd::Back]),
             (Engine::Connected, Some(snapshot), Some(page)) => {
-                let available = match &self.detail {
+                let mut available = match &self.detail {
                     Some(detail) => detail.available(snapshot),
                     None => {
                         let can_open = page.screen.current(snapshot).is_some();
-                        in_order(page.screen.available(snapshot), can_open)
+                        let mut cmds = in_order(page.screen.available(snapshot), can_open);
+                        if self.story_to_comment().is_some() {
+                            cmds.extend([Cmd::Comment, Cmd::LogTime]);
+                        }
+                        cmds
                     }
                 };
-                let has_reload = available.contains(&Cmd::Reload);
-                let again = (!has_reload && self.has_failed_look()).then_some(Cmd::Reload);
-                let all: Vec<Cmd> = available.into_iter().chain(again).collect();
-                self.key_hints(&all)
+                if self.has_failed_look() && !available.contains(&Cmd::Reload) {
+                    // A narrow window leaves out the last ones first.
+                    let at = available.iter().position(|cmd| *cmd == Cmd::LogTime);
+                    available.insert(at.unwrap_or(available.len()), Cmd::Reload);
+                }
+                self.key_hints(&available)
             }
             _ => Vec::new(),
         };
@@ -183,6 +192,10 @@ impl App {
         (optional, self.key_hints(&[Cmd::CommandPrompt, Cmd::Help]))
     }
 
+    fn name_of_open(&self) -> Option<&'static str> {
+        self.detail.as_ref()?.name_of_open(self.snapshot.as_ref()?)
+    }
+
     /// Commands without a key are left out.
     fn key_hints(&self, cmds: &[Cmd]) -> Vec<Hint> {
         let hint = |cmd: &Cmd| {
@@ -192,12 +205,16 @@ impl App {
                 Cmd::Filter if self.detail.is_some() => "Search",
                 Cmd::Filter => "Filter",
                 Cmd::Browser => "Browser",
+                Cmd::Answer => "Answer",
+                Cmd::EditComment => "Edit comment",
                 Cmd::Reload => "Reload",
                 Cmd::Shell => "New shell",
                 Cmd::Sprints => "Sprints",
                 Cmd::Stop => "Stop",
                 Cmd::Approve if self.doubt().is_some() => "Settled",
                 Cmd::Story => "Story",
+                Cmd::ToggleSprint if !self.board().has_sprints() => BOARD_OR_BACKLOG,
+                Cmd::Open => self.name_of_open().unwrap_or(binding.action.description),
                 _ => binding.action.description,
             };
             let keys = display(binding.keys.first()?);

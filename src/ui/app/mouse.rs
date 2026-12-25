@@ -14,6 +14,7 @@ use super::{App, Effect};
 use crate::ui::Cmd;
 use crate::ui::command;
 use crate::ui::hits::{Hit, Pane, RowId, Spot, Target};
+use crate::ui::screens::post::PostWish;
 use crate::ui::screens::prompt::{Kind, Prompt, Typed};
 
 /// Two clicks within this time open what the first one selected.
@@ -258,6 +259,13 @@ impl App {
             (Target::Choice(id), Some(Dialog::Story(_))) => {
                 self.on_form(|form| form.on_choice(id, is_double))
             }
+            (Target::Field { row, limit }, Some(Dialog::Post(_))) => self.on_sheet(|sheet| {
+                sheet.on_click(*row, *limit, column(hit, place));
+                PostWish::Nothing
+            }),
+            (Target::Choice(id), Some(Dialog::Post(_))) => {
+                self.on_sheet(|sheet| sheet.on_choice(id))
+            }
             (Target::Choice(id), Some(Dialog::Choices(choices))) => {
                 if choices.select(id) && is_double {
                     return self.on_dialog_key(KeyCode::Enter.into(), now);
@@ -320,6 +328,7 @@ impl App {
                 Vec::new()
             }
             Target::Unsaved(id, step) => self.on_step(id, step),
+            Target::Post(id) => self.open_unsent(id),
             Target::Sprint(step) => self.on_sprint_step(step),
             Target::Item(item) => {
                 self.open_made(&item);
@@ -380,9 +389,14 @@ impl App {
         }
         let links = self.links_at_cursor().map(|(_, links)| links);
         let links = links.unwrap_or_default();
+        let both = self.detail.as_ref().zip(self.snapshot.as_ref());
+        let opens_file = both.is_some_and(|(detail, snapshot)| detail.opens_file(snapshot));
         match link.and_then(|number| links.get(number)) {
             Some((_, link)) => self.open_link(link),
-            None if links.is_empty() => Vec::new(),
+            None if links.is_empty() && !opens_file => {
+                let unsent = self.unsent_at_cursor();
+                unsent.map_or_else(Vec::new, |id| self.open_unsent(id))
+            }
             None => self.run(Cmd::Open),
         }
     }

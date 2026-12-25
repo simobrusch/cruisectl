@@ -14,13 +14,13 @@ use super::log::Hidden;
 use crate::cli::Service;
 use crate::config::{Config, JiraConfig, explain};
 use crate::domain::{
-    Created, IssueId, JiraAccount, NewStory, SprintContents, SprintFacts, Status, StoryDetails,
-    StoryForm, StoryKey,
+    Created, IssueId, JiraAccount, NewStory, PostKind, SprintContents, SprintFacts, Status,
+    StoryDetails, StoryForm, StoryKey,
 };
 use crate::jira::{JiraCloud, Limit, Memory, Web, Writer, connect_over, secret_forms};
 use crate::ports::{
-    AccountNow, Ask, Current, Fetched, Jira, NewSprint, PortError, RankMove, Refusal, SprintMove,
-    SprintStart, StatusMove, Unplanned,
+    AccountNow, Ask, Current, Fetched, Jira, LostPost, NewPost, NewSprint, NotPosted, OpenPost,
+    PortError, Posted, RankMove, Refusal, SprintMove, SprintStart, StatusMove, Unplanned,
 };
 use crate::secrets::jira::{JiraToken, token_for};
 use crate::secrets::{Reading, Secret, SecretStore, or_variable};
@@ -345,6 +345,23 @@ impl Jira for Login {
             .await
     }
 
+    async fn open_post(&self, key: &StoryKey, kind: &PostKind) -> Result<OpenPost, PortError> {
+        self.read(async |jira| jira.open_post(key, kind).await)
+            .await
+    }
+
+    async fn post(&self, post: &NewPost) -> Result<Posted, NotPosted> {
+        let sent = self.change(async |jira| match jira.post(post).await {
+            Err(NotPosted::Error(error)) => Err(error),
+            sent => Ok(sent),
+        });
+        sent.await?
+    }
+
+    async fn find_post(&self, lost: &LostPost) -> Result<Option<Posted>, PortError> {
+        self.read(async |jira| jira.find_post(lost).await).await
+    }
+
     async fn sprints(&self) -> Result<Vec<SprintFacts>, PortError> {
         self.read(async |jira| jira.sprints().await).await
     }
@@ -431,6 +448,18 @@ impl Jira for Account {
 
     async fn take_back(&self, key: &StoryKey, mark: Uuid, is_sure: bool) -> Result<(), PortError> {
         self.login_now().take_back(key, mark, is_sure).await
+    }
+
+    async fn open_post(&self, key: &StoryKey, kind: &PostKind) -> Result<OpenPost, PortError> {
+        self.login_now().open_post(key, kind).await
+    }
+
+    async fn post(&self, post: &NewPost) -> Result<Posted, NotPosted> {
+        self.login_now().post(post).await
+    }
+
+    async fn find_post(&self, lost: &LostPost) -> Result<Option<Posted>, PortError> {
+        self.login_now().find_post(lost).await
     }
 
     async fn sprints(&self) -> Result<Vec<SprintFacts>, PortError> {

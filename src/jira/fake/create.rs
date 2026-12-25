@@ -1,5 +1,6 @@
 //! New stories in the small Jira.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 
 use jiff::SignedDuration;
@@ -22,6 +23,12 @@ pub(crate) struct Forms {
     /// How long a board doesn't know a new story, which Jira's documentation doesn't
     /// tell.
     pub(crate) board_lag: SignedDuration,
+    /// The fields that the edit screen of a story shows.
+    pub(crate) screen: Vec<Value>,
+    /// So many answers still have the changelog without its newest entry.
+    pub(crate) old_history: Cell<usize>,
+    /// How many entries the changelogs have got.
+    pub(super) entries: u64,
 }
 
 /// A field of a form.
@@ -78,6 +85,9 @@ impl Forms {
             fields: HashMap::from([("10001", plain()), ("10004", plain())]),
             hides_new: false,
             board_lag: SignedDuration::from_secs(2),
+            screen: super::edit::screen(),
+            old_history: Cell::new(0),
+            entries: 0,
         }
     }
 }
@@ -248,7 +258,7 @@ impl Data {
         if let Some(issue) = self.issues.iter().find(is_new) {
             return unknown_to_the_board(issue);
         }
-        self.set(id - 10_000, &field, json!(value));
+        self.i_write(id - 10_000, &field, json!(value));
         Reply::json(200, &json!({"fieldId": field, "value": body["value"]}))
     }
 }

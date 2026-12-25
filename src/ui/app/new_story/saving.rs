@@ -5,7 +5,7 @@ use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 use super::{App, Effect, Engine, What, Writing, Yes};
-use crate::domain::{FoundText, StoryRequest, Typing, start_of};
+use crate::domain::{FoundText, KnownText, StoryRequest, Typing, start_of};
 use crate::story_draft::{EditedText, EditorFile};
 use crate::ui::app::questions::Question;
 use crate::ui::editor::Edited;
@@ -27,7 +27,7 @@ pub(super) struct Keeping {
 /// saved that.
 #[derive(Debug)]
 pub(super) struct Carried {
-    id: Uuid,
+    text: KnownText,
     /// Says that this window still needs it.
     _file: Option<EditorFile>,
     /// The first question that had its text.
@@ -39,7 +39,7 @@ pub(super) struct Carried {
 pub(super) struct Offer {
     field: Option<String>,
     text: String,
-    file: Option<Uuid>,
+    file: Option<KnownText>,
     guard: Option<EditorFile>,
 }
 
@@ -52,7 +52,8 @@ impl Writing {
         Typing {
             seen,
             now,
-            edited: self.carried.iter().map(|one| one.id).collect(),
+            edited: self.carried.iter().map(|one| one.text).collect(),
+            edits: self.edits.clone(),
         }
     }
 
@@ -107,7 +108,8 @@ impl App {
         let (account, id, input) = self.typed()?;
         let typing = self.writing()?.typing();
         let version = typing.now;
-        let name = input.title.trim().to_string();
+        let title = input.title.trim().to_string();
+        let name = self.edited_key().unwrap_or(title);
         let request = StoryRequest::Keep { id, typing, input };
         let effect = self.ask(account, request, What::Keep, &name);
         let ask = self.last_ask;
@@ -118,14 +120,57 @@ impl App {
         Some(effect)
     }
 
+    pub(super) fn send_story(&mut self, confirmed: bool) -> Vec<Effect> {
+        let is_connected = self.engine == Engine::Connected;
+        let Some(form) = self.writing().and_then(|writing| writing.form.as_mut()) else {
+            return Vec::new();
+        };
+        if let Some(why) = form.objection() {
+            form.problem = Some(why);
+            return Vec::new();
+        }
+        if !is_connected {
+            self.say_alone();
+            return Vec::new();
+        }
+        form.problem = None;
+        let agreed = self.writing().is_some_and(|writing| writing.is_agreed);
+        let Some((account, id, input)) = self.typed() else {
+            return Vec::new();
+        };
+        let Some(typing) = self.writing().map(Writing::typing) else {
+            return Vec::new();
+        };
+        let title = input.title.trim().to_string();
+        let name = self.edited_key().unwrap_or(title);
+        let request = StoryRequest::Send {
+            id,
+            typing,
+            input,
+            agreed,
+            confirmed,
+        };
+        let effect = self.ask(account, request, What::Send, &name);
+        let ask = self.last_ask;
+        if let Some(writing) = self.writing() {
+            writing.waits_for = Some(ask);
+            writing.note_sent(ask);
+            writing.is_dirty = false;
+            writing.is_typed = true;
+        }
+        vec![effect]
+    }
+
     /// Lends a text to the user's editor. The rest is saved before.
     pub(super) fn edit(&mut self, field: Option<String>) -> Vec<Effect> {
         let saved = self.keep_now();
         let typed = self.typed();
+        let edits = self.writing().and_then(|writing| writing.edits.clone());
         let edit = typed.map(|(account, draft, input)| {
             Effect::Edit(Box::new(EditedText {
                 draft,
                 account,
+                edits,
                 field,
                 input,
             }))
@@ -136,6 +181,9 @@ impl App {
     /// What became of the text in the user's editor.
     pub fn on_edited(&mut self, edited: Edited) {
         self.redraws += 1;
+        let Some(edited) = self.on_edited_post(edited) else {
+            return;
+        };
         let Some(writing) = self.writing() else {
             return;
         };
@@ -145,8 +193,8 @@ impl App {
         let Edited { text, file, why } = edited;
         let offer = text.map(|text| Offer {
             field: form.edited_field(),
+            file: file.as_ref().map(|file| KnownText::of(file.id, &text)),
             text,
-            file: file.as_ref().map(|file| file.id),
             guard: file,
         });
         form.problem.clone_from(&why);
@@ -168,13 +216,15 @@ impl App {
         let Some(writing) = self.writing() else {
             return;
         };
+        // Closing the form must not throw it away.
+        writing.is_typed = true;
         let form = writing.form.as_ref();
         if form.is_some_and(|form| form.has_text(found.field.as_deref())) {
             let start = found.start();
             writing.offer = Some(Offer {
                 field: found.field,
+                file: Some(KnownText::of(found.file, &found.text)),
                 text: found.text,
-                file: Some(found.file),
                 guard: None,
             });
             let text = format!("{FOUND}\n{start}\nUse it instead of the one in the draft?");
@@ -197,8 +247,8 @@ impl App {
         };
         form.problem = None;
         let wish = form.on_edited(offer.field.as_deref(), offer.text);
-        writing.carried.extend(offer.file.map(|id| Carried {
-            id,
+        writing.carried.extend(offer.file.map(|text| Carried {
+            text,
             _file: offer.guard,
             sent_in: None,
         }));

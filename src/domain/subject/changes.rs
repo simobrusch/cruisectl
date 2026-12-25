@@ -38,6 +38,7 @@ pub enum ChangeKind {
 /// The changed lines, or why there are none.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChangeBody {
+    /// None if the file is empty.
     Rows(Vec<Hunk>),
     OnlyRenamed,
     TooLarge,

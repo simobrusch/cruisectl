@@ -198,7 +198,7 @@ fn one_line(name: &str) -> String {
 
 /// A name that somebody else may have chosen. It can't look like a part of the
 /// question, whatever is in it.
-pub fn quoted(name: &str) -> String {
+fn quoted(name: &str) -> String {
     let line = one_line(name).replace('"', "'");
     match line.char_indices().nth(LONGEST) {
         Some((end, _)) => format!("\"{}\u{2026}\"", &line[..end]),

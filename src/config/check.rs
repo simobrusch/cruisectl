@@ -2,6 +2,7 @@
 
 mod ai;
 mod github;
+mod network;
 mod repo;
 mod templates;
 

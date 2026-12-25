@@ -17,11 +17,12 @@ use super::dialogs::{SKIP, STILL_FIRST};
 use super::hints::{Hint, place};
 use super::new_story::Yes;
 use super::pasted::Texts;
+use super::posts::PostYes;
 use super::shown::Shown;
 use super::sprints;
 use crate::domain::{Action, Doubt, Errand, Person};
 use crate::ui::hits::{Hits, Pane, Target};
-use crate::ui::text::{clean, wrap};
+use crate::ui::text::{clean, wrap_quoted};
 use crate::ui::theme::Theme;
 
 const NO_TEXT: &str = "This needs your OK. Go ahead?";
@@ -45,6 +46,8 @@ pub(super) enum Answer {
     Restart(Running),
     /// About the new story that is open.
     Story(Yes),
+    /// About the comment that is open.
+    Post(PostYes),
     Sprint(sprints::Yes),
     /// Give this text to the programs that the question names.
     Paste(Texts),
@@ -64,6 +67,16 @@ pub(super) enum Answer {
     Seen(Box<Doubt>),
 }
 
+/// A text that the engine keeps until the user has closed the question that shows it,
+/// by its ID.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum ToShow {
+    /// What a change of a story has replaced.
+    Replaced(Uuid),
+    /// That others may see a comment than the user was told.
+    Readers(Uuid),
+}
+
 #[derive(Debug)]
 pub(super) struct Question {
     /// Each paragraph starts on its own line.
@@ -74,6 +87,8 @@ pub(super) struct Question {
     pub yes: Answer,
     /// What to tell the user after a no.
     pub after_no: Option<&'static str>,
+    /// What only this question shows.
+    pub notice: Option<ToShow>,
     /// Whether a yes has to wait until the end of the text was on the screen.
     needs_reading: bool,
     /// The first visible row of the text.
@@ -92,6 +107,7 @@ impl Question {
             rows: OnceCell::new(),
             yes,
             after_no: None,
+            notice: None,
             needs_reading: true,
             offset: 0,
             last_offset: Cell::new(None),
@@ -148,6 +164,13 @@ impl Question {
         Self::new(paragraphs, Answer::Story(yes))
     }
 
+    pub fn with_notice(self, notice: ToShow) -> Self {
+        Self {
+            notice: Some(notice),
+            ..self
+        }
+    }
+
     /// About a sprint, with a paragraph for each text.
     pub fn sprint(text: &[String], yes: sprints::Yes) -> Self {
         let paragraphs = text.iter().map(|text| clean(text)).collect();
@@ -190,6 +213,7 @@ impl Question {
     pub fn again(self) -> Self {
         Self {
             after_no: self.after_no,
+            notice: self.notice,
             needs_reading: self.needs_reading,
             ..Self::new(self.paragraphs, self.yes)
         }
@@ -201,6 +225,16 @@ impl Question {
 
     pub fn takes_answers(&self, now: Timestamp) -> bool {
         self.shown.takes_answers(now)
+    }
+
+    pub fn takes_yes(&self, now: Timestamp) -> bool {
+        self.was_read() && self.takes_answers(now)
+    }
+
+    /// After any answer to a question with a notice, the engine forgets that text
+    /// for good. So a no has to wait there like a yes.
+    pub fn takes_no(&self, now: Timestamp) -> bool {
+        self.notice.is_none() || self.takes_yes(now)
     }
 
     /// The number of the undo that it is about.
@@ -268,7 +302,7 @@ impl Question {
     /// With the blank lines.
     fn wrapped(&self) -> Vec<String> {
         let rows = self.paragraphs.iter().flat_map(|paragraph| {
-            let rows = wrap(paragraph, INNER);
+            let rows = wrap_quoted(paragraph, INNER);
             if rows.is_empty() {
                 vec![String::new()]
             } else {
@@ -288,7 +322,7 @@ impl Question {
         };
         let hints = [
             (self.was_read(), 'y', yes),
-            (true, 'n', no),
+            (self.notice.is_none() || self.was_read(), 'n', no),
             (self.undo().is_some(), SKIP, "Skip"),
             (scrolls, 'j', "Read on"),
             (scrolls, 'k', "Back up"),

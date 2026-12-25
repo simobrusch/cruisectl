@@ -1,5 +1,6 @@
 //! What holds whatever an agent does or says.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use super::super::disks::Space;
@@ -13,7 +14,7 @@ const LONG: Duration = Duration::from_secs(3600);
 
 /// Something of it is always left, whatever we do.
 fn with_leftovers(stage: &mut Stage) {
-    stage.runner.start = |launch, input| Ok(start_piped(launch, input)?.pretend_left());
+    stage.runner.start = Arc::new(|launch, input| Ok(start_piped(launch, input)?.pretend_left()));
 }
 
 #[tokio::test]

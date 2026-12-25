@@ -26,6 +26,7 @@ pub use github::{GitHubConfig, TokenFrom};
 
 pub(crate) use crate::domain::{cloud_site, github_host};
 use crate::paths::with_profile;
+use crate::pty::Network;
 
 pub const DEFAULT_BRANCH: &str = "{type}/{key}-{title}";
 
@@ -72,6 +73,9 @@ pub struct RepoConfig {
     /// The files with the text that new stories start with, by work type in
     /// lowercase. A relative path belongs to this repo.
     pub templates: BTreeMap<String, PathBuf>,
+    /// What its tests may reach: servers with packages, and a port of this computer.
+    /// Agents that change files get the servers as well.
+    pub network: Network,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

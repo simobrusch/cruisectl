@@ -3,6 +3,7 @@
 use std::future::pending;
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 
 use tokio::io::AsyncWriteExt;
 use tokio::process::{ChildStdin, ChildStdout};
@@ -11,8 +12,9 @@ use tokio::sync::{Mutex, watch};
 use tokio::task::AbortHandle;
 
 use super::crew::Crew;
-use super::environment::with_login;
+use super::environment::proxies;
 use super::memory;
+use super::network::{Internet, Open, Outside, Refusals};
 use super::output::Output;
 use super::quiet::{self, Started};
 use super::sandbox;
@@ -36,6 +38,7 @@ pub struct Piped {
     state: watch::Receiver<State>,
     wish: watch::Sender<Wish>,
     left_out: Vec<String>,
+    refusals: Refusals,
     has_memory_limit: bool,
 }
 
@@ -43,7 +46,8 @@ pub struct Piped {
 /// Only an agent, since there is no reason to run anything else unwatched. The
 /// rest is as for [`start`](super::start).
 pub fn start_piped(launch: Launch, input: Vec<u8>) -> Result<Piped, StartError> {
-    start_piped_with(launch, input, sandbox::find().as_deref())
+    let bwrap = sandbox::find();
+    start_piped_with(launch, input, bwrap.as_deref(), Arc::new(Internet))
 }
 
 /// `bwrap` is its path, if there is one.
@@ -51,6 +55,7 @@ pub(crate) fn start_piped_with(
     launch: Launch,
     input: Vec<u8>,
     bwrap: Option<&Path>,
+    outside: Arc<dyn Outside>,
 ) -> Result<Piped, StartError> {
     let runtime = Handle::try_current().map_err(io::Error::other)?;
     let Limits::Agent { home, .. } = &launch.limits else {
@@ -58,14 +63,16 @@ pub(crate) fn start_piped_with(
         return Err(StartError::Unsafe(why.into()));
     };
     let home = home.clone();
-    let left_out = with_login(&launch.env);
+    let left_out = proxies(&launch.env);
     let bus = memory::bus(&launch.env);
-    let mut plan = plan(launch, bwrap, &left_out, false)?;
+    let mut plan = plan(launch, bwrap, &left_out, false, outside)?;
     let group = memory::group(&bus);
     let has_memory_limit = group.is_some();
     if let Some(group) = group {
         plan.enter_group(group);
     }
+    let open = plan.open.take();
+    let refusals = open.as_ref().map(Open::refusals).unwrap_or_default();
     let started = on_lasting_thread({
         let runtime = runtime.clone();
         move || {
@@ -74,10 +81,11 @@ pub(crate) fn start_piped_with(
         }
     });
     let mut started = started?.map_err(StartError::from)?;
-    started.session = started.session.keep(home);
+    started.session = started.session.keep(home, open);
     let _runtime = runtime.enter();
     let mut piped = Piped::new(started, input, left_out);
     piped.has_memory_limit = has_memory_limit;
+    piped.refusals = refusals;
     Ok(piped)
 }
 
@@ -89,7 +97,7 @@ impl Piped {
         tokio::spawn(started.session.watch(wished, says));
         let feeder = tokio::spawn(feed(started.stdin, input));
         let (tell, errors) = watch::channel(None);
-        let mut pipe = Output::new(started.stderr, state.clone());
+        let mut pipe = Output::of_pipe(started.stderr, state.clone());
         tokio::spawn(async move {
             let mut tail = Tail::new(MOST_ERRORS);
             while let Some(piece) = pipe.next(pending()).await {
@@ -98,20 +106,28 @@ impl Piped {
             tell.send_replace(Some(tail.text()));
         });
         Self {
-            output: Mutex::new(Output::new(started.stdout, state.clone())),
+            output: Mutex::new(Output::of_pipe(started.stdout, state.clone())),
             errors,
             feeder: feeder.abort_handle(),
             state,
             wish,
             left_out,
+            refusals: Refusals::default(),
             has_memory_limit: false,
         }
     }
 
-    /// The variables that the agent didn't get, because they hold a login. Without
-    /// the address of its proxy, it may not reach its service. So show this.
+    /// The names of the user's own proxies, which the agent doesn't use. It may not
+    /// reach its service without them. So show this.
     pub fn left_out(&self) -> &[String] {
         &self.left_out
+    }
+
+    /// What it wanted to reach and wasn't allowed to, or couldn't: short sentences
+    /// without a full stop, each with its host. They are safe to show, but the
+    /// program can ask for any name. Only the first ones are kept.
+    pub fn blocked(&self) -> Vec<String> {
+        self.refusals.all()
     }
 
     /// Whether something limits the memory of the agent with all its children.

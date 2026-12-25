@@ -12,7 +12,7 @@ use crate::ui::Cmd;
 use crate::ui::forms::NOT_YET;
 use crate::ui::text::clean;
 use crate::ui::theme::Theme;
-use crate::ui::unsaved::{is_saving, is_unsaved, key_text};
+use crate::ui::unsaved::{edit_mark, is_saving, is_unsaved, key_text, off_the_board};
 
 pub const LOADING: &str = "Loading...";
 pub const LOADING_STORY: &str = "Loading the whole story...";
@@ -37,6 +37,11 @@ pub fn duration(seconds: u32) -> String {
         60..3600 => format!("{}m {}s", seconds / 60, seconds % 60),
         _ => format!("{}h {}m", seconds / 3600, seconds / 60 % 60),
     }
+}
+
+/// Without the owner, who is mostly the same for all of them.
+pub fn repo_name(id: &str) -> &str {
+    id.rsplit('/').next().unwrap_or_default()
 }
 
 /// The key, with `…` while a change of the story is on its way.
@@ -83,6 +88,15 @@ pub fn story_title(story: &Story) -> String {
         ""
     };
     format!("{mark}{}", clean(&story.title))
+}
+
+/// The title of a row, after a word on a change that Jira doesn't have.
+pub fn marked_title(story: &Story, s: &Snapshot) -> String {
+    let title = story_title(story);
+    match edit_mark(story, s) {
+        Some(mark) => format!("[{mark}] {title}"),
+        None => title,
+    }
 }
 
 /// `1 story` or `3 stories`.
@@ -262,6 +276,9 @@ pub fn misses(problem: &str, service: &str) -> bool {
 
 /// Why Jira would refuse a change of these stories, if that's for sure.
 pub fn denied(s: &Snapshot, right: Right, stories: &[StoryKey]) -> Option<String> {
+    if stories.iter().any(|key| off_the_board(key).is_some()) {
+        return Some("This story isn't on the board any more. You can only edit it.".into());
+    }
     if stories.iter().any(is_unsaved) {
         return Some("This story isn't in Jira yet. Open it to go on.".into());
     }

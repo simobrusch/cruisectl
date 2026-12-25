@@ -78,6 +78,11 @@ impl Looks {
         self.open.as_ref().is_some_and(|(open, _)| *open == number)
     }
 
+    /// What the question on its way is about.
+    pub fn awaited(&self) -> Option<&Subject> {
+        self.open.as_ref().map(|(_, at)| at)
+    }
+
     /// Takes the answer to the last question and says whether something reads
     /// differently now. Any other answer is too old.
     pub fn answer(&mut self, number: u64, answer: Result<Box<Content>, String>) -> bool {

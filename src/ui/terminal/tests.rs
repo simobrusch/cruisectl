@@ -62,6 +62,7 @@ fn run_with(on_frame: impl Fn(usize, &Sender)) -> (io::Result<()>, Vec<Effect>, 
         |what| {
             let text = match what {
                 What::Story(about) => &about.input.text,
+                What::Post(about) => &about.input.text,
                 What::Text(text) => text,
             };
             Ok(Edited::failed(format!("{text} and more")))
@@ -312,7 +313,7 @@ fn an_event_keeps_the_time_when_it_was_read() {
         };
         let at = Timestamp::UNIX_EPOCH - jiff::SignedDuration::from_millis(early);
         handle(&mut app, Input::Terminal(event, at)).expect("no error");
-        assert_eq!(screen(&app).contains("Card left"), shows_help);
+        assert_eq!(screen(&app).contains("Open My work"), shows_help);
     }
 }
 
@@ -327,7 +328,7 @@ fn a_click_reaches_the_app() {
         }
         _ => type_command(inputs, ":q"),
     });
-    assert!(frames[1].contains("Card left"), "{}", frames[1]);
+    assert!(frames[1].contains("Open My work"), "{}", frames[1]);
 }
 
 #[test]

@@ -16,7 +16,7 @@ use super::details::{Asking, write_details};
 use super::fit::write_snapshot;
 use super::looking::Looking;
 use crate::cli::Service;
-use crate::domain::{Action, JiraAccount, Snapshot, SprintRequest};
+use crate::domain::{Action, JiraAccount, PostRequest, Snapshot, SprintRequest, StoryRequest};
 use crate::engine::sessions::Desk;
 use crate::engine::sync::Feed;
 use crate::protocol::{FrameError, PROTOCOL, ToEngine, ToUi, read_frame, write_frame};
@@ -88,7 +88,11 @@ impl Server {
         let presence = Presence::new(self);
         let engine = self.engine.clone();
         // The window before this one may have been closed with an open editor.
-        self.begin(async move { engine.gather_texts().await }).await;
+        self.begin(async move {
+            engine.gather_texts().await;
+            engine.gather_posts().await;
+        })
+        .await;
         let (outcomes, mut queue) = mpsc::channel(OPEN_ACTIONS);
         // A place for one answer is enough: only the last one counts.
         let (answers, mut told) = mpsc::channel(1);
@@ -153,9 +157,8 @@ impl Server {
                     action,
                     confirmed,
                 }) => {
-                    let outcome = outcomes.clone().try_reserve_owned();
-                    let outcome = outcome.map_err(|_| ConnectionError::TooSlow)?;
-                    self.act((client, id, account), action, confirmed, outcome)
+                    let place = place_in(&outcomes)?;
+                    self.act((client, id, account), action, confirmed, place)
                         .await;
                 }
                 Some(ToEngine::NewStory {
@@ -163,23 +166,24 @@ impl Server {
                     account,
                     request,
                 }) => {
-                    let place = outcomes.clone().try_reserve_owned();
-                    let place = place.map_err(|_| ConnectionError::TooSlow)?;
-                    let engine = self.engine.clone();
-                    self.begin(async move {
-                        // It has many steps, so it's large.
-                        let answer = Box::pin(engine.new_story(account, *request)).await;
-                        place.send(ToUi::NewStory { ask, answer });
-                    })
-                    .await;
+                    let place = place_in(&outcomes)?;
+                    self.write_story((client, ask, account), *request, place)
+                        .await;
+                }
+                Some(ToEngine::Post {
+                    ask,
+                    account,
+                    request,
+                }) => {
+                    let place = place_in(&outcomes)?;
+                    self.write_post(ask, account, *request, place).await;
                 }
                 Some(ToEngine::Sprint {
                     ask,
                     account,
                     request,
                 }) => {
-                    let place = outcomes.clone().try_reserve_owned();
-                    let place = place.map_err(|_| ConnectionError::TooSlow)?;
+                    let place = place_in(&outcomes)?;
                     self.change_sprint(ask, account, *request, place).await;
                 }
                 Some(ToEngine::Details {
@@ -194,8 +198,7 @@ impl Server {
                     errand,
                     consent,
                 }) => {
-                    let place = outcomes.clone().try_reserve_owned();
-                    let place = place.map_err(|_| ConnectionError::TooSlow)?;
+                    let place = place_in(&outcomes)?;
                     let engine = self.engine.clone();
                     self.begin(async move {
                         let doing = engine.do_deed(client, id, me.as_deref(), *errand, &consent);
@@ -211,8 +214,7 @@ impl Server {
                         .await;
                 }
                 Some(ToEngine::Draft { ask, request }) => {
-                    let place = outcomes.clone().try_reserve_owned();
-                    let place = place.map_err(|_| ConnectionError::TooSlow)?;
+                    let place = place_in(&outcomes)?;
                     let engine = self.engine.clone();
                     self.begin(async move {
                         let answer = engine.draft(request).await;
@@ -256,6 +258,35 @@ impl Server {
             let act = engine.act_for(account.as_ref(), client, id, action, confirmed);
             let outcome = act.await;
             place.send(ToUi::Outcome { id, outcome });
+        })
+        .await;
+    }
+
+    async fn write_story(
+        &self,
+        (client, ask, account): (Uuid, u64, Option<JiraAccount>),
+        request: StoryRequest,
+        place: mpsc::OwnedPermit<ToUi>,
+    ) {
+        let engine = self.engine.clone();
+        self.begin(async move {
+            let answer = engine.story(client, account, request).await;
+            place.send(ToUi::NewStory { ask, answer });
+        })
+        .await;
+    }
+
+    async fn write_post(
+        &self,
+        ask: u64,
+        account: Option<JiraAccount>,
+        request: PostRequest,
+        place: mpsc::OwnedPermit<ToUi>,
+    ) {
+        let engine = self.engine.clone();
+        self.begin(async move {
+            let answer = Box::pin(engine.post(account, request)).await;
+            place.send(ToUi::Post { ask, answer });
         })
         .await;
     }
@@ -360,6 +391,12 @@ impl Server {
         }
         Ok(write_frame(&mut writer, &ToUi::Bye).await?)
     }
+}
+
+/// For one answer. Without a place, the client is too slow.
+fn place_in(outcomes: &mpsc::Sender<ToUi>) -> Result<mpsc::OwnedPermit<ToUi>, ConnectionError> {
+    let place = outcomes.clone().try_reserve_owned();
+    place.map_err(|_| ConnectionError::TooSlow)
 }
 
 fn feed_of(service: Service) -> Feed {

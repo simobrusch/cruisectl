@@ -4,7 +4,7 @@ expression: ui.text()
 ---
   DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
  My work  Board                                                  synced 20s ago
- Esc Back   Tab Next tab   ]c Next change   …   : Type a command   ? All keys
+ Esc Back   e Edit   c Comment   o Browser   …   : Type a command   ? All keys
 ────────────────────────────────────────────────────────────────────────────────
  PAY-142  Retry failed webhooks                                     In Progress
  1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks
@@ -12,16 +12,16 @@ expression: ui.text()
  #88 Retry failed webhooks   draft
 
 
- src/webhook/retry.rs
+ ▾ src/webhook/retry.rs
  @@ -38,3 +38,10 @@ impl Sender {
-   38       async fn deliver(&self, hook: Hook) -> Result<()> {
-▌  39 -         self.send(&hook).await
-   39 +         for attempt in 0..self.max_retries {
-   40 +             if self.send(&hook).await.is_ok() {
-   41 +                 return Ok(());
-   42 +             }
-   43 +             sleep(self.backoff(attempt)).await;
-   44 +         }
-   45 +         self.alerts.raise(Alert::WebhookFailed(hook.id)).await;
-   46 +         Err(Error::RetriesExhausted)
+   38   38       async fn deliver(&self, hook: Hook) -> Result<()> {
+▌  39      -         self.send(&hook).await
+        39 +         for attempt in 0..self.max_retries {
+        40 +             if self.send(&hook).await.is_ok() {
+        41 +                 return Ok(());
+        42 +             }
+        43 +             sleep(self.backoff(attempt)).await;
+        44 +         }
+        45 +         self.alerts.raise(Alert::WebhookFailed(hook.id)).await;
+        46 +         Err(Error::RetriesExhausted)
                                                                      5-17 of 35

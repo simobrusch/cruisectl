@@ -20,11 +20,36 @@ pub(super) fn of(pr: &Pr) -> Option<Changes> {
         91 => &[("src/auth/token.rs", diffs::TOKEN)],
         _ => return None,
     };
+    let mut files: Vec<_> = files.iter().map(|(path, text)| file(path, text)).collect();
+    if pr.id.number == 83 {
+        files.extend(without_lines());
+    }
     Some(Changes {
         head: pr.head.clone(),
-        files: files.iter().map(|(path, text)| file(path, text)).collect(),
+        files,
         is_cut: false,
     })
+}
+
+/// What GitHub shows no lines of.
+fn without_lines() -> [FileChange; 2] {
+    let renamed = FileChange {
+        path: "docs/audit.md".into(),
+        old_path: Some("docs/logging.md".into()),
+        kind: ChangeKind::Renamed,
+        added: 0,
+        removed: 0,
+        body: ChangeBody::OnlyRenamed,
+    };
+    let large = FileChange {
+        path: "Cargo.lock".into(),
+        old_path: None,
+        kind: ChangeKind::Modified,
+        added: 2617,
+        removed: 12,
+        body: ChangeBody::TooLarge,
+    };
+    [renamed, large]
 }
 
 /// A changed file; its line counts are those of the patch.

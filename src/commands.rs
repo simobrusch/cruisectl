@@ -64,6 +64,10 @@ impl Context<'_> {
 
 /// Runs the command with the real terminal, folders and keyring.
 pub fn run(cli: &Cli) -> ExitCode {
+    // It runs in a sandbox, where none of the folders below exist.
+    if let Some(Command::OpenNetwork { ports }) = &cli.command {
+        return open_network(ports);
+    }
     let result = profile_of(cli)
         .and_then(|profile| Ok((Paths::for_profile(&profile)?, profile)))
         .map_err(|error| error.to_string())
@@ -98,6 +102,16 @@ pub fn run(cli: &Cli) -> ExitCode {
     }
 }
 
+fn open_network(ports: &[u16]) -> ExitCode {
+    match crate::pty::open_network(ports) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Only the engine can use this command: {}.", error.kind());
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn profile_of(cli: &Cli) -> Result<Profile, PathError> {
     match &cli.profile {
         Some(name) => Profile::parse(name),
@@ -108,6 +122,7 @@ fn profile_of(cli: &Cli) -> Result<Profile, PathError> {
 
 fn dispatch(cli: &Cli, context: &mut Context) -> Result<(), String> {
     match cli.command {
+        Some(Command::OpenNetwork { .. }) => Ok(()),
         Some(Command::Setup | Command::Login { .. } | Command::Logout { .. }) if cli.demo => {
             Err(DEMO_NEEDS_NOTHING.to_string())
         }

@@ -1,6 +1,7 @@
 //! Texts that were in the user's editor when the window was closed.
 
 use super::*;
+use crate::domain::KnownText;
 use crate::story_draft::{EditedText, EditorFile};
 
 /// The user saves this text in their editor.
@@ -9,6 +10,7 @@ pub fn edit(w: &Writer, page: &StoryPage, text: &str) -> EditorFile {
     let about = EditedText {
         draft: page.id,
         account: None,
+        edits: None,
         field: None,
         input: page.input.clone(),
     };
@@ -56,7 +58,7 @@ async fn a_text_from_a_closed_window_is_offered_until_it_is_in_the_draft() {
     let mut window = Window::open(&w, page.id).await;
     window.page.input.text = "From the editor".into();
     let typing = Typing {
-        edited: vec![id],
+        edited: vec![KnownText::of(id, "From the editor")],
         ..window.typing()
     };
     let request = StoryRequest::Keep {
@@ -102,7 +104,8 @@ async fn a_text_outlives_the_end_of_its_story_but_not_the_users_no() {
     let page = w.written(None).await;
     w.ask(keep(&page)).await;
     drop(edit(&w, &page, "From the editor"));
-    w.ask(drop_it(page.id)).await;
+    let (_, yes) = would_lose(w.ask(drop_it(page.id)).await);
+    w.ask(yes).await;
     connect(&w).await;
     assert_eq!((left(&w), w.on_disk()), (0, vec![]));
 }
@@ -135,7 +138,9 @@ async fn a_text_that_an_editor_saved_too_late_is_named() {
     let file = edit(&w, &page, "From the editor");
     let path = file.path().to_path_buf();
     // cruisectl was done with it.
-    drafts(&w.t.dir).editing().remove(file.id);
+    drafts(&w.t.dir)
+        .editing()
+        .remove(KnownText::of(file.id, "From the editor"));
     drop(file);
     std::fs::write(&path, "Much more").expect("saved again");
 

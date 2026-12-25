@@ -18,13 +18,13 @@ pub use terminal::{HISTORY_PAGE, Input, MAX_INPUT, Signal};
 use crate::cli::Service;
 use crate::domain::{
     Action, Ages, Choice, Consent, Content, Deed, DeedId, Errand, FieldAsk, ItemRef, JiraAccount,
-    MadeItem, PrId, ReviewDraft, Snapshot, SprintAnswer, SprintRequest, StoryAnswer, StoryDetails,
-    StoryKey, StoryRequest, Subject, TextRef, Unread,
+    MadeItem, Notice, PostAnswer, PostRequest, PrId, ReviewDraft, Snapshot, SprintAnswer,
+    SprintRequest, StoryAnswer, StoryDetails, StoryKey, StoryRequest, Subject, TextRef, Unread,
 };
 use crate::terminal::{Changes, Colors, Page, Size};
 
 /// Grows whenever another message changes shape, which a stored sample checks.
-pub const PROTOCOL: u32 = 16;
+pub const PROTOCOL: u32 = 20;
 
 /// What became of an action, in words for the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +32,11 @@ pub enum ActionOutcome {
     /// An empty text means that there is nothing to tell: a newer action took
     /// the place of this one before it was sent, or another one says it all.
     Done(String),
+    /// It is done, but it replaced this text of somebody else.
+    Replaced {
+        key: StoryKey,
+        notice: Notice,
+    },
     /// GitHub did it. The text says what, and also if something that should follow
     /// didn't work.
     Made {
@@ -85,12 +90,13 @@ pub enum DraftRequest {
     DropText(TextRef),
 }
 
-/// The latest change of a client, as long as it can be undone.
+/// The latest change of a client, as long as it can be undone. An edit is also
+/// offered if it can't be now, so that the user hears why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UndoOffer {
     /// What [`Action::Undo`] has to name.
     pub change: u64,
-    /// The number that the client gave the action behind it.
+    /// The number that the client gave the action behind it, or 0 for an edit.
     pub request: u64,
     /// For the user, such as `PAY-158 to In Progress`.
     pub what: String,
@@ -125,6 +131,14 @@ pub enum ToEngine {
         /// As in [`ToEngine::Act`].
         account: Option<JiraAccount>,
         request: Box<StoryRequest>,
+    },
+    /// Something about a comment or logged time. Every one gets an answer with the
+    /// same number.
+    Post {
+        ask: u64,
+        /// As in [`ToEngine::Act`].
+        account: Option<JiraAccount>,
+        request: Box<PostRequest>,
     },
     /// Something about a whole sprint. It is no [`Action`]: it has no undo. Every
     /// one gets an answer with the same number.
@@ -281,6 +295,10 @@ pub enum ToUi {
     NewStory {
         ask: u64,
         answer: StoryAnswer,
+    },
+    Post {
+        ask: u64,
+        answer: PostAnswer,
     },
     Sprint {
         ask: u64,

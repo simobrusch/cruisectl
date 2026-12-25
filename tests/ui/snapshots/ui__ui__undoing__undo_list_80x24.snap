@@ -8,17 +8,18 @@ expression: ui.text()
 ────────────────────────────────────────────────────────────────────────────────
  To Do 3    In Progress 3    In Review 3    Done 1
  ━━━━━━━───────────────────────────────────────────────────────────────────────
- ┃ PAY-155  Cache customer lookup                                         3 pts
- ┃ Alex
-          ┌ PAY-155 ─────────────────────────────────────────────────┐
- │ PAY-157│  1  Card right (L)                                       │    5 pts
- │ Alex · │  2  Filter (/)                                           │
-          │  3  Open (Enter)                                         │
- │ PAY-158│  4  New story (w)                                        │    2 pts
- │ Unassig│  5  Sprints (B)                                          │
-          │  6  Undo: PAY-158 to In Progress (u)                     │
-          │  7  Type a command (:)                                   │
-          │  8  All keys (?)                                         │
+ ┃ PAY-155┌ PAY-155 ─────────────────────────────────────────────────┐    3 pts
+ ┃ Alex   │  1  Card right (L)                                       │
+          │  2  Filter (/)                                           │
+ │ PAY-157│  3  Open (Enter)                                         │    5 pts
+ │ Alex · │  4  New story (w)                                        │
+          │  5  Edit (e)                                             │
+ │ PAY-158│  6  Sprints (B)                                          │    2 pts
+ │ Unassig│  7  Comment (c)                                          │
+          │  8  Log time (T)                                         │
+          │  9  Undo: PAY-158 to In Progress (u)                     │
+          │     Type a command (:)                                   │
+          │     All keys (?)                                         │
           │                                                          │
-          │ 1-8 Choose   j Down   k Up   Esc Close                   │
+          │ 1-9 Choose   j Down   k Up   Esc Close                   │
           └──────────────────────────────────────────────────────────┘

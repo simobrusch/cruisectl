@@ -31,6 +31,7 @@ mod panes;
 mod pasted;
 mod pasting;
 mod pauses;
+mod posts;
 mod questions;
 mod reading;
 mod right_click;
@@ -51,6 +52,7 @@ mod way;
 pub(super) use choices::list::List;
 pub(super) use hints::{Hint, place};
 pub use panes::Outer;
+pub(super) use posts::{unsent_heading, unsent_stage};
 pub(super) use questions::{AROUND, draw_box};
 
 use std::cell::{Cell, RefCell};
@@ -72,7 +74,7 @@ use super::unsaved::among_others;
 use super::{Cmd, ScreenId};
 use crate::domain::{Action, ItemRef, Snapshot};
 use crate::protocol::{ToEngine, ToUi, UndoOffer};
-use crate::story_draft::EditedText;
+use crate::story_draft::{EditedPost, EditedText};
 use deeds::{Asked, OpenForm};
 use dialogs::{Dialog, Sent};
 use engine::Engine;
@@ -99,6 +101,8 @@ pub enum Effect {
     /// Let the user change this text in an editor of their own, and tell
     /// [`App::on_edited`] what became of it.
     Edit(Box<EditedText>),
+    /// The same for a comment.
+    EditPost(Box<EditedPost>),
     /// The same for a text that is nowhere on disk. Tell
     /// [`App::on_edited_text`].
     EditText(String),
@@ -221,6 +225,7 @@ pub struct App {
     /// What the screens show from GitHub. The detail view has its own.
     looks: Looks,
     ai: new_story::AiStories,
+    posts: posts::Posts,
     /// The host name of Jira.
     site: Option<String>,
     /// How often the user asked to draw everything anew.
@@ -292,6 +297,7 @@ impl App {
             sprints_asked: Vec::new(),
             looks: Looks::default(),
             ai: new_story::AiStories::default(),
+            posts: posts::Posts::default(),
             site: None,
             redraws: 0,
             too_small: Cell::new(false),
@@ -385,6 +391,7 @@ impl App {
                 self.close_saved_ideas();
                 self.tell_elsewhere();
                 self.follow_stories();
+                self.tell_unsent();
                 self.leave_missing_panes();
                 self.follow_names();
                 self.follow_deeds();
@@ -405,6 +412,10 @@ impl App {
             ToUi::NewStory { ask, answer } => {
                 self.last_click = None;
                 self.on_story_answer(ask, answer);
+            }
+            ToUi::Post { ask, answer } => {
+                self.last_click = None;
+                self.on_post_answer(ask, answer);
             }
             ToUi::Sprint { ask, answer } => {
                 self.last_click = None;

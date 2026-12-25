@@ -8,6 +8,7 @@ use crate::ports::{Ask, Found, GitHubAsk, GitHubData, JiraData, PortError, Ports
 mod changes;
 mod details;
 mod github;
+mod posts;
 mod sprints;
 
 fn now() -> Timestamp {
@@ -44,6 +45,8 @@ async fn snapshot(ports: &Ports) -> Snapshot {
         sprints: jira.sprints,
         columns: jira.columns,
         unsaved: Vec::new(),
+        edits: Vec::new(),
+        posts: Vec::new(),
         elsewhere: 0,
         denied: Vec::new(),
         stories: jira.stories,
@@ -192,7 +195,7 @@ async fn demo_has_the_whole_cast() {
     numbers.sort_unstable();
     assert_eq!(numbers, [83, 85, 88, 90, 91]);
     assert!(s.prs.iter().all(|pr| pr.id.repo == "shop/billing-api"));
-    assert_eq!(s.runs.len(), 6);
+    assert_eq!(s.runs.len(), 8);
     assert!(s.runs.iter().all(|run| !run.known_jobs().is_empty()));
     let sessions: Vec<_> = s
         .sessions

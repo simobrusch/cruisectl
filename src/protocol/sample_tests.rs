@@ -1,5 +1,7 @@
 //! Guards the format of the messages between different versions.
 
+#[path = "post_sample_tests.rs"]
+mod post;
 #[path = "sprint_sample_tests.rs"]
 mod sprint;
 #[path = "terminal_sample_tests.rs"]
@@ -23,11 +25,13 @@ fn check_that_the_sample_has_all_variants() {
             StoryRequest::Start { .. }
             | StoryRequest::Kind { .. }
             | StoryRequest::Open { .. }
+            | StoryRequest::Edit { .. }
             | StoryRequest::Keep { .. }
             | StoryRequest::Send { .. }
             | StoryRequest::LookAgain { .. }
             | StoryRequest::CreateAnyway { .. }
             | StoryRequest::Drop { .. }
+            | StoryRequest::Shown { .. }
             | StoryRequest::Ai(
                 AiRequest::Write { .. }
                 | AiRequest::Suggest { .. }
@@ -38,16 +42,19 @@ fn check_that_the_sample_has_all_variants() {
             ) => {}
         }
         match answer {
-            StoryAnswer::Page(_)
+            StoryAnswer::Partly { .. }
+            | StoryAnswer::Page(_)
             | StoryAnswer::Kept { .. }
             | StoryAnswer::NeedsAgreement(_)
             | StoryAnswer::NeedsConfirmation(_)
+            | StoryAnswer::WouldLose { .. }
             | StoryAnswer::NeedsAiConsent { .. }
             | StoryAnswer::Stays(_)
             | StoryAnswer::AiEnded(_)
             | StoryAnswer::Ideas(_)
             | StoryAnswer::NotSent { .. }
             | StoryAnswer::Done(_)
+            | StoryAnswer::Replaced(_)
             | StoryAnswer::Failed(_) => {}
         }
         match stage {
@@ -98,6 +105,7 @@ fn check_that_the_sample_has_all_variants() {
         }
         match outcome {
             ActionOutcome::Done(_)
+            | ActionOutcome::Replaced { .. }
             | ActionOutcome::Failed(_)
             | ActionOutcome::NeedsConfirmation(_)
             | ActionOutcome::Made { .. }
@@ -134,6 +142,8 @@ fn snapshot() -> Snapshot {
         ],
         stories: stories(),
         unsaved: unsaved(),
+        edits: edits(),
+        posts: post::unsent(),
         elsewhere: 1,
         denied: [Right::Move, Right::Rank, Right::Plan, Right::Sprints]
             .map(|right| Denied {
@@ -169,6 +179,21 @@ fn snapshot() -> Snapshot {
         pauses: [Some(at(8)), None].map(pause).into(),
         is_cut: true,
     }
+}
+
+fn edits() -> Vec<UnsavedEdit> {
+    let edit = |number: u32, stage| UnsavedEdit {
+        story: IssueId(number.to_string()),
+        key: StoryKey(format!("PAY-{number}")),
+        title: "Pay by card".into(),
+        stage,
+    };
+    vec![
+        edit(1, EditStage::Writing),
+        edit(2, EditStage::Saving),
+        edit(3, EditStage::Unclear),
+        edit(4, EditStage::Replaced),
+    ]
 }
 
 fn unsaved() -> Vec<Unsaved> {
@@ -212,7 +237,11 @@ fn typing() -> Typing {
     Typing {
         seen: vec![Uuid::from_u128(2)],
         now: Uuid::from_u128(3),
-        edited: vec![Uuid::from_u128(4)],
+        edited: vec![KnownText {
+            file: Uuid::from_u128(4),
+            version: 1,
+        }],
+        edits: Some(key()),
     }
 }
 
@@ -267,6 +296,7 @@ fn story_requests() -> Vec<StoryRequest> {
             kind: "Bug".into(),
         },
         StoryRequest::Open { id },
+        StoryRequest::Edit { key: key() },
         StoryRequest::Keep {
             id,
             typing: typing(),
@@ -287,14 +317,45 @@ fn story_requests() -> Vec<StoryRequest> {
         StoryRequest::Drop {
             id,
             seen: Some(vec![id]),
-            confirmed: true,
+            known: Some(KnownDraft {
+                version: id,
+                doubt: Some(DraftDoubt::Missing),
+            }),
+            texts: vec![KnownText {
+                file: id,
+                version: 1,
+            }],
         },
+        StoryRequest::Shown { notice: id },
     ];
     let ai = ai_requests().map(StoryRequest::Ai);
     requests.into_iter().chain(ai).collect()
 }
 
-fn story_answers() -> [StoryAnswer; 11] {
+fn notice() -> Notice {
+    Notice {
+        id: Uuid::from_u128(1),
+        text: "Somebody saved this too.".into(),
+    }
+}
+
+fn ideas() -> AiIdeas {
+    AiIdeas {
+        epic: Some(StoryKey("PAY-9".into())),
+        creates: true,
+        remark: Some("The backlog couldn't be read.".into()),
+        ideas: vec![AiIdea {
+            title: "Pay by invoice".into(),
+            benefit: "Shops get paid.".into(),
+            gap: "There is no invoice.".into(),
+            nearest: Some(key()),
+            similar: Some("PAY-1 Pay".into()),
+            questions: vec!["Still empty: Why.".into()],
+        }],
+    }
+}
+
+fn story_answers() -> [StoryAnswer; 14] {
     let id = Uuid::from_u128(1);
     let options = || {
         vec![Choice {
@@ -339,9 +400,21 @@ fn story_answers() -> [StoryAnswer; 11] {
             field: Some("customfield_1".into()),
             text: "Found".into(),
         }),
+        edit: Some(EditPart {
+            key: key(),
+            url: "https://example.com/browse/PAY-1".into(),
+            locked: [("summary".to_string(), "No.".to_string())].into(),
+            held_back: vec!["summary".into()],
+            is_changed: true,
+            may_arrive: true,
+        }),
     };
     let texts = || vec!["Still empty: Why.".to_string()];
     [
+        StoryAnswer::Partly {
+            page: Box::new(page.clone()),
+            replaced: Some(notice()),
+        },
         StoryAnswer::Page(Box::new(page)),
         StoryAnswer::Kept {
             id,
@@ -350,12 +423,17 @@ fn story_answers() -> [StoryAnswer; 11] {
         },
         StoryAnswer::NeedsAgreement(texts()),
         StoryAnswer::NeedsConfirmation("Create it?".into()),
+        StoryAnswer::WouldLose {
+            question: "Throw it away?".into(),
+            yes: Box::new(StoryRequest::Open { id }),
+        },
         StoryAnswer::NotSent {
             id,
             why: "No.".into(),
         },
         StoryAnswer::Done("Created PAY-1.".into()),
         StoryAnswer::Failed("No.".into()),
+        StoryAnswer::Replaced(notice()),
         StoryAnswer::NeedsAiConsent {
             question: "May it?".into(),
             target: Box::new(target()),
@@ -368,19 +446,7 @@ fn story_answers() -> [StoryAnswer; 11] {
             unsaved: vec![id],
         }),
         StoryAnswer::Stays("Somebody changed it.".into()),
-        StoryAnswer::Ideas(AiIdeas {
-            epic: Some(StoryKey("PAY-9".into())),
-            creates: true,
-            remark: Some("The backlog couldn't be read.".into()),
-            ideas: vec![AiIdea {
-                title: "Pay by invoice".into(),
-                benefit: "Shops get paid.".into(),
-                gap: "There is no invoice.".into(),
-                nearest: Some(key()),
-                similar: Some("PAY-1 Pay".into()),
-                questions: texts(),
-            }],
-        }),
+        StoryAnswer::Ideas(ideas()),
     ]
 }
 
@@ -433,6 +499,10 @@ fn outcomes() -> Vec<ToUi> {
     };
     let outcomes = [
         ActionOutcome::Done("Moved.".into()),
+        ActionOutcome::Replaced {
+            key: key(),
+            notice: notice(),
+        },
         ActionOutcome::NeedsConfirmation("Move it?".into()),
         ActionOutcome::NeedsTyped {
             question: "Go to production?".into(),
@@ -578,6 +648,7 @@ fn a_changed_format_needs_a_new_protocol_number() {
             json!([Service::Jira, Service::Github].map(ToEngine::LoginChanged)),
             json!([Service::Jira, Service::Github].map(ToEngine::LoggedOut)),
             json!(terminal::to_engine()),
+            json!(post::to_engine()),
         ],
         "to_ui": [
             json!(ToUi::Snapshot(Box::new(snapshot()))),
@@ -589,6 +660,7 @@ fn a_changed_format_needs_a_new_protocol_number() {
             json!(drafted),
             json!(terminal::to_ui()),
             json!(story_answers().map(|answer| ToUi::NewStory { ask: 1, answer })),
+            json!(post::to_ui()),
             json!(sprint::to_ui()),
         ],
     });

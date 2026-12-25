@@ -39,7 +39,7 @@ fn open_any(screen: &str, data: Snapshot) -> Ui {
 #[test]
 fn letters_that_come_later_say_so() {
     for screen in everywhere() {
-        for letter in "sacemrtp".chars() {
+        for letter in "samrtp".chars() {
             let mut ui = open_any(screen, snapshot());
             assert_eq!(ui.keys(&letter.to_string()), []);
             assert_eq!(ui.bottom(), " Not available yet.", "{screen} {letter}");
@@ -98,6 +98,12 @@ fn keys_for_terminals_say_where() {
             if screen == ":agents" && key != "V" && key != "y" {
                 continue;
             }
+            let text = match key {
+                "V" | "y" if screen == DETAILS => {
+                    " Use this in the Changes tab or an open terminal."
+                }
+                _ => text,
+            };
             let mut ui = open_any(screen, snapshot());
             assert_eq!(press(&mut ui, key), 0);
             assert_eq!(ui.bottom(), text, "{screen} {key}");

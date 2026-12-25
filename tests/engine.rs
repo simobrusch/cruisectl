@@ -85,7 +85,8 @@ async fn stale_socket_is_replaced() {
 async fn state_survives_a_reconnect() {
     let world = World::demo();
     let mut client = world.connect().await;
-    act(&mut client, 1, move_story(MINE, "In Progress")).await;
+    let outcome = act(&mut client, 1, move_story(MINE, "In Progress")).await;
+    assert!(matches!(outcome, ActionOutcome::Done(_)), "{outcome:?}");
     let engine = world.running();
     drop(client);
 

@@ -15,17 +15,21 @@ impl Resolve for Names {
     fn resolve(&self, name: Name) -> Resolving {
         let lookup = self.0;
         Box::pin(async move {
-            let (answer, found) = oneshot::channel();
-            // The system can take long and can't be interrupted. The end of a
-            // runtime waits for its own blocking threads, but not for this one.
-            thread::Builder::new().spawn(move || {
-                // Nobody listens any more if the request was given up.
-                let _ = answer.send(lookup(name.as_str()));
-            })?;
-            let found = found.await??;
+            let found = look_up(lookup, name.as_str().into()).await?;
             Ok(Box::new(found.into_iter()) as Addrs)
         })
     }
+}
+
+pub(crate) async fn look_up(lookup: Lookup, name: String) -> io::Result<Vec<SocketAddr>> {
+    let (answer, found) = oneshot::channel();
+    // The system can take long and can't be interrupted. The end of a runtime waits
+    // for its own blocking threads, but not for this one.
+    thread::Builder::new().spawn(move || {
+        // Nobody listens any more if the request was given up.
+        let _ = answer.send(lookup(&name));
+    })?;
+    found.await.map_err(io::Error::other)?
 }
 
 /// What an error says if a name only leads into a network of its own.
@@ -58,7 +62,13 @@ pub(crate) fn is_public(address: IpAddr) -> bool {
 
 fn is_public_v4(address: Ipv4Addr) -> bool {
     let is_special = match address.octets() {
-        [0 | 240.., ..] | [192, 0, 0, _] | [198, 18 | 19, ..] => true,
+        // The last two once led to other networks, and are a service inside of each
+        // machine of Azure.
+        [0 | 240.., ..]
+        | [192, 0, 0, _]
+        | [198, 18 | 19, ..]
+        | [192, 88, 99, _]
+        | [168, 63, 129, 16] => true,
         // Shared by the customers of a provider.
         [100, second, ..] => second & 0xc0 == 64,
         _ => false,
@@ -82,7 +92,8 @@ fn is_public_v6(address: Ipv6Addr) -> bool {
             inside(high, low)
         }
         [0x2002, high, low, ..] => inside(high, low),
-        [0x2001, 0xdb8, ..] => false,
+        // Parts with a use of their own, also some with an older address inside.
+        [0x2001, 0..0x200 | 0xdb8, ..] | [0x3fff, 0..0x1000, ..] => false,
         // Only this part belongs to the internet.
         [first, ..] => first & 0xe000 == 0x2000,
     }

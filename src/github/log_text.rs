@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use jiff::Timestamp;
 
 use crate::clean::clean;
-use crate::domain::{LineKind, LogLine};
+use crate::domain::{LineKind, LogLine, Row};
 
 #[cfg(test)]
 mod tests;
@@ -106,7 +106,20 @@ pub(super) fn tidy(line: &str) -> String {
     }
 }
 
-/// The same for a text of several lines, which stay separate.
+/// The same for a line of code, which keeps its tabs. It is cut only after
+/// [`Row::MOST`] characters, so that the mark can be told from code.
+pub(super) fn tidy_code(line: &str) -> String {
+    let text = without_codes(line);
+    let parts: Vec<String> = text.split('\t').map(clean).collect();
+    let mut text = parts.join("\t");
+    if let Some((end, _)) = text.char_indices().nth(Row::MOST) {
+        text.truncate(end);
+        text.push_str(CUT_MARK);
+    }
+    text
+}
+
+/// The same as [`tidy`] for a text of several lines, which stay separate.
 pub(super) fn tidy_lines(text: &str) -> String {
     let mut lines = text.split('\n');
     let shown: Vec<String> = lines.by_ref().take(MAX_TEXT_LINES).map(tidy).collect();

@@ -4,7 +4,7 @@ expression: ui.text()
 ---
   DEMO    Sprint 42   4 days left                                                                                            6 need you   2 working   1 waiting
  My work  Board                                                                                                                                  synced 20s ago
- Esc Back   Tab Next tab   / Search   o Browser   : Type a command   ? All keys
+ Esc Back   e Edit   c Comment   o Browser   / Search   Tab Next tab   C Answer   T Log time   : Type a command   ? All keys
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  PAY-142  Retry failed webhooks                                                                                                                     In Progress
  1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks
@@ -40,7 +40,7 @@ expression: ui.text()
  Lena   5h
    Fixed. Can somebody look at the last row?
 
- Priya   2h
+ Priya   2h   only the role Developers
    The last row is fine.
 
  Build robot   1h

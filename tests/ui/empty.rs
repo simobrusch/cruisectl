@@ -93,6 +93,8 @@ fn data_from_before_stays_visible_without_a_connection() {
 fn never_synced() -> Snapshot {
     Snapshot {
         synced_at: None,
+        repos: Vec::new(),
+        github_me: None,
         ..without_data(snapshot())
     }
 }

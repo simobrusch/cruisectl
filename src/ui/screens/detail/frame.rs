@@ -2,9 +2,10 @@
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use super::doc::{Doc, GAP};
+use super::doc::{About, Doc, GAP};
 use super::pager::Pager;
 use super::reading::Reading;
 use super::shorten::{LEAST, Long, fit_line, fit_with};
@@ -15,6 +16,7 @@ use crate::ui::Cmd;
 use crate::ui::hits::{Hits, Pane, Target};
 use crate::ui::text::{clean, fit, width, wrap};
 use crate::ui::theme::Theme;
+use crate::ui::unsaved::edit_mark;
 
 /// Between the keys that switch the pull request, and what follows them.
 const BETWEEN_KEYS: &str = "/";
@@ -73,7 +75,8 @@ impl Detail {
     /// The text, and below it the search and the place if there is a need.
     fn draw_text(&self, frame: &mut Frame, area: Rect, doc: &Doc, hits: &Hits) {
         let is_cut = doc.rows.len() > usize::from(area.height);
-        let has_footer = is_cut || !self.search.is_empty();
+        let selection = self.selection(doc);
+        let has_footer = is_cut || !self.search.is_empty() || selection.is_some();
         let text = Rect {
             height: area.height.saturating_sub(u16::from(has_footer)),
             ..area
@@ -84,6 +87,13 @@ impl Detail {
         let (top, bottom) = pager.draw(frame, text, doc, (true, &matches));
         hits.add(text, Target::Pane(Pane::Text));
         Pager::place(hits, text, doc, (top, bottom), Target::Row);
+        let selected = |row: usize| selection.as_ref().is_some_and(|rows| rows.contains(&row));
+        for (index, row) in (top..bottom).zip(text.rows()) {
+            if selected(index) {
+                let style = Style::new().reversed();
+                frame.buffer_mut().set_style(row, style);
+            }
+        }
         let Some(footer) = area.rows().next_back().filter(|_| has_footer) else {
             return;
         };
@@ -93,9 +103,22 @@ impl Detail {
             String::new()
         };
         let room = usize::from(area.width).saturating_sub(width(&place) + 2);
-        if !self.search.is_empty() {
+        if let Some(rows) = selection {
+            let rows = doc.rows.get(rows).unwrap_or_default();
+            let lines = rows
+                .iter()
+                .filter(|row| matches!(row.about, Some(About::Line { .. })));
+            let lines = words::count(lines.count(), "line", "lines");
+            let text = format!("{lines} selected");
+            frame.render_widget(Line::styled(text, doc.theme.dim()), footer);
+        } else if !self.search.is_empty() {
             let rows = search::starts(&matches);
             let found = found(&rows, pager.index(doc));
+            let found = match self.folded_count() {
+                0 => found,
+                1 => format!("{found}, 1 file is folded"),
+                more => format!("{found}, {more} files are folded"),
+            };
             let name = clean(&self.search);
             let name = fit(&name, room.saturating_sub(width(&found) + 11));
             let text = format!("Search: {name}   {found}");
@@ -201,7 +224,10 @@ fn title(subject: &Subject, context: &Context) -> Line<'static> {
         (
             name,
             parent.unwrap_or_default() + &clean(&story.title),
-            Span::raw(clean(&story.status.name)),
+            Span::raw(match edit_mark(story, subject.snapshot) {
+                Some(mark) => format!("{mark} · {}", clean(&story.status.name)),
+                None => clean(&story.status.name),
+            }),
         )
     } else if let Some(pr) = subject.prs.first() {
         let name = format!("#{}", pr.id.number);

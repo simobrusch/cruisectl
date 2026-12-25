@@ -62,7 +62,8 @@ async fn what_is_not_built_yet_says_so_and_asks_nothing() {
     let before = fake.seen().len();
     let expected = PortError::NotSent("This is not available yet.".into());
 
-    for at in subjects() {
+    let is_built = |at: &Subject| matches!(at, Subject::Changes(_));
+    for at in subjects().into_iter().filter(|at| !is_built(at)) {
         assert_eq!(cloud.look(&at).await, Err(expected.clone()), "{at:?}");
     }
     for deed in deeds() {

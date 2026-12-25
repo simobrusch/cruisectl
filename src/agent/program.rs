@@ -19,6 +19,8 @@ pub(crate) struct Call {
     pub environment: Vec<(&'static str, OsString)>,
     /// For its standard input, which has to be closed afterwards.
     pub input: String,
+    /// The hosts of its service, which it can't work without.
+    pub hosts: &'static [&'static str],
 }
 
 /// What a line of a running program means. All text in it is safe to show.

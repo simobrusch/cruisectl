@@ -182,6 +182,8 @@ impl Program for Claude {
             spent: self.spent(took),
             is_conversation_lost: false,
             left_out: Vec::new(),
+            blocked: Vec::new(),
+            about_login: None,
             is_memory_open: false,
         }
     }

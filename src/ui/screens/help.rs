@@ -6,6 +6,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
+use crate::domain::BoardKind;
 use crate::ui::Cmd;
 use crate::ui::hits::{Hits, Pane, Target};
 use crate::ui::key::display;
@@ -24,6 +25,8 @@ const COMMANDS: &[(&str, &str)] = &[
     (":link", "Link a PR to a story"),
     (":log", "Open the log"),
     (":new", "Write a new story"),
+    (":log-time", "Log time on the story"),
+    (":unsent", "Not in Jira yet, or to check"),
     (":ai", "Let an AI write or suggest"),
     (":sprint", "Start or end a sprint"),
     (":sync", "Get the newest data now"),
@@ -31,6 +34,9 @@ const COMMANDS: &[(&str, &str)] = &[
     (":q, :quit", "Close, engine keeps running"),
     (":shutdown", "Stop the engine"),
 ];
+
+/// What the key for sprints does on a board that has only a backlog.
+pub const BOARD_OR_BACKLOG: &str = "Board or backlog";
 
 /// The heading for keys that do nothing yet.
 const LATER: &str = "Later";
@@ -65,10 +71,10 @@ pub struct Help {
 }
 
 impl Help {
-    /// Leaves out the keys for sprints if the board has none.
-    pub fn new(keymap: &KeyMap, has_sprints: bool) -> Self {
+    /// Leaves out what the board doesn't have.
+    pub fn new(keymap: &KeyMap, board: BoardKind) -> Self {
         Self {
-            groups: groups(keymap, has_sprints),
+            groups: groups(keymap, board),
             offset: 0,
             size: Cell::default(),
         }
@@ -148,8 +154,9 @@ fn draw_position(
 
 /// The heading for a key, and what the key does. Those without a use so far
 /// have a heading of their own.
-fn place(action: &Action) -> (&'static str, &'static str) {
+fn place(action: &Action, board: BoardKind) -> (&'static str, &'static str) {
     match action.cmd {
+        Cmd::ToggleSprint if !board.has_sprints() => (action.group, BOARD_OR_BACKLOG),
         Cmd::Rerun => (action.group, "Restart stopped engine"),
         cmd if cmd.is_later() => (LATER, action.description),
         _ => (action.group, action.description),
@@ -158,13 +165,17 @@ fn place(action: &Action) -> (&'static str, &'static str) {
 
 /// The commands, because `:q` is what people look for first, and then the
 /// groups in the order in which they are first used.
-fn groups(keymap: &KeyMap, has_sprints: bool) -> Vec<Group> {
+fn groups(keymap: &KeyMap, board: BoardKind) -> Vec<Group> {
+    let has_sprints = board.has_sprints();
     let is_for_sprints = |names: &str| names == ":sprint";
     let commands = COMMANDS.iter();
     let commands = commands.filter(|(names, _)| has_sprints || !is_for_sprints(names));
     let commands = commands.map(|(names, what)| Entry {
         keys: names.to_string(),
-        what: what.to_string(),
+        what: match *names {
+            ":backlog" if board == BoardKind::Columns => "Open the list of stories".into(),
+            _ => what.to_string(),
+        },
         // Several names are the same command.
         target: Target::Typed(names.split(',').next().unwrap_or(names)),
     });
@@ -173,15 +184,19 @@ fn groups(keymap: &KeyMap, has_sprints: bool) -> Vec<Group> {
         entries: commands.collect(),
     }];
     let bindings = keymap.bindings().iter();
-    let is_for_sprints = |cmd| matches!(cmd, Cmd::ToggleSprint | Cmd::Sprints);
-    for binding in bindings.filter(|x| has_sprints || !is_for_sprints(x.action.cmd)) {
+    let is_known = |cmd| match cmd {
+        Cmd::ToggleSprint => board.has_backlog(),
+        Cmd::Sprints => has_sprints,
+        _ => true,
+    };
+    for binding in bindings.filter(|x| is_known(x.action.cmd)) {
         let keys: Vec<_> = binding.keys.iter().map(|keys| display(keys)).collect();
         let keys = if keys.is_empty() {
             "no key".to_string()
         } else {
             keys.join(", ")
         };
-        let (name, what) = place(binding.action);
+        let (name, what) = place(binding.action, board);
         let entry = Entry {
             keys,
             what: what.to_string(),
@@ -293,7 +308,7 @@ mod tests {
 
     #[test]
     fn keys_without_a_use_so_far_are_under_later() {
-        let groups = groups(&KeyMap::default(), true);
+        let groups = groups(&KeyMap::default(), BoardKind::Sprints);
 
         let last = groups.last().expect("a group");
         assert_eq!(last.name, "Later");
@@ -303,7 +318,7 @@ mod tests {
             .map(|entry| entry.keys.as_str())
             .collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["a", "c", "e", "m", "p", "s", "t"]);
+        assert_eq!(keys, ["a", "m", "p", "s", "t"]);
         // This is all that `r` does so far.
         let mut entries = groups.iter().flat_map(|group| &group.entries);
         let is_restart = |entry: &Entry| entry.what == "Restart stopped engine";
@@ -312,7 +327,7 @@ mod tests {
 
     #[test]
     fn more_room_gives_more_columns() {
-        let groups = groups(&KeyMap::default(), true);
+        let groups = groups(&KeyMap::default(), BoardKind::Sprints);
 
         for (width, columns) in [(40, 1), (78, 2), (118, 3)] {
             assert_eq!(arrange(&groups, width).len(), columns, "{width}");

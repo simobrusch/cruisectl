@@ -1,0 +1,27 @@
+---
+source: tests/ui/detail_looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board                                                  synced 20s ago
+ Esc Back   e Edit   c Comment   o Browser   …   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────
+ PAY-142  Retry failed webhooks                                     In Progress
+ 1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks
+
+ #88 Retry failed webhooks   draft
+
+
+ ▾ tests/webhook_retry.rs
+ @@ -38 +38,8 @@ mod support;
+   38   38   use support::{hook, sender, FlakyServer};
+        39 +
+        40 + #[tokio::test]
+▌       41 + async fn a_failed_webhook_is_sent_again() {
+        42 +     let server = FlakyServer::failing(2);
+        43 +     sender(&server).deliver(hook()).await.expect("delivered");
+        44 +     assert_eq!(server.calls(), 3);
+        45 + }
+
+ ▾ config/shared.toml
+ 3 lines selected                                                    7-19 of 23

@@ -10,7 +10,7 @@ use crate::domain::{
 };
 use crate::ui::text::clean;
 use crate::ui::theme::Theme;
-use crate::ui::unsaved::is_unsaved;
+use crate::ui::unsaved::{edit_mark, is_unsaved};
 
 const PUTTING_BACK: &str = "being put back";
 
@@ -74,8 +74,11 @@ impl<'a> Facts<'a> {
         let reasons = reasons.map(|text| fact(text, theme.warning(), true));
         let half_undone = self.snapshot.putting_back.contains(key);
         let half_undone = half_undone.then(|| fact(PUTTING_BACK.into(), theme.active(), true));
+        let edit = edit_mark(story, self.snapshot);
+        let edit = edit.map(|text| fact(text.into(), theme.warning(), true));
         status
             .into_iter()
+            .chain(edit)
             .chain(half_undone)
             .chain(reasons)
             .chain(failed.map(|text| fact(text, theme.danger(), true)))

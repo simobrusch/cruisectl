@@ -15,10 +15,10 @@ use super::ai::{AiDesk, Look};
 use super::keep::Written;
 use crate::ai::Programs;
 use crate::config::Config;
-use crate::domain::{JiraAccount, StoryInput, StoryKey, Unsaved, UnsavedStage};
+use crate::domain::{JiraAccount, StoryInput, StoryKey, Unsaved, UnsavedStage, in_line};
 use crate::engine::text::{REPORT, SLOW_DISK};
 use crate::story_draft::{
-    Draft, DraftStage, DraftStore, Finished, Sources, Template, TemplateFile,
+    Draft, DraftStage, DraftStore, EditStore, Finished, PostStore, Sources, Template, TemplateFile,
 };
 
 /// How long the disk may take.
@@ -30,6 +30,8 @@ pub(super) const LAG: Duration = Duration::from_secs(2 * 60);
 /// Where drafts and templates are.
 pub struct Desk {
     pub(in crate::engine) store: DraftStore,
+    pub(in crate::engine) edits: EditStore,
+    pub(in crate::engine) posts: PostStore,
     /// `None` in the demo, which has nothing to do with the user's settings.
     pub(super) settings: Option<PathBuf>,
     /// `None` where no AI can write stories.
@@ -41,6 +43,8 @@ pub struct Desk {
 impl Desk {
     pub fn new(store: DraftStore, settings: Option<PathBuf>) -> Self {
         Self {
+            edits: store.edits(),
+            posts: store.posts().clone(),
             store,
             settings,
             ai: None,
@@ -97,7 +101,7 @@ impl Desk {
 
 /// Does something that blocks. A disk that hangs must not hold up the story for
 /// good.
-pub async fn on_disk<T: Send + 'static>(
+pub(in crate::engine) async fn on_disk<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, String> {
     match timeout(DISK_LIMIT, spawn_blocking(work)).await {
@@ -163,7 +167,7 @@ impl Entry {
                 UnsavedStage::AiWrites(program.unwrap_or_default())
             }
             DraftStage::Writing => match self.draft.ai_reason() {
-                Some(why) => UnsavedStage::AiStopped(why.into()),
+                Some(why) => UnsavedStage::AiStopped(in_line(why)),
                 None => UnsavedStage::Writing,
             },
             DraftStage::Sent => UnsavedStage::Unclear,

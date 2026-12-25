@@ -8,6 +8,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use super::go_ahead::{GoAhead, WITH_FILTER, WITH_LIMIT};
+use super::network::WayOut;
 use super::places::Places;
 use super::{AgentHome, filter, helper};
 
@@ -133,10 +134,8 @@ impl Sandbox {
         self.add([OsStr::new("--remount-ro"), path.as_os_str()]);
     }
 
-    /// Without the network.
     pub fn for_question(bwrap: &Path, places: &Places, access: Access) -> Self {
         let mut sandbox = Self::empty(bwrap);
-        sandbox.add(["--unshare-net"]);
         sandbox.without_terminal();
         sandbox.open(places, access);
         sandbox.go_to(&places.folder);
@@ -173,7 +172,8 @@ impl Sandbox {
         self.add([OsStr::new("--chdir"), folder.as_os_str()]);
     }
 
-    /// Only the system, without any file of the user.
+    /// Only the system, without any file of the user, and a network with nothing in
+    /// it. For the only way out of that, see [`WayOut`].
     fn empty(bwrap: &Path) -> Self {
         let mut sandbox = Self {
             bwrap: bwrap.into(),
@@ -181,7 +181,7 @@ impl Sandbox {
             shown: Vec::new(),
         };
         sandbox.add(["--unshare-user", "--unshare-pid", "--unshare-ipc"]);
-        sandbox.add(["--unshare-uts", "--unshare-cgroup-try"]);
+        sandbox.add(["--unshare-uts", "--unshare-cgroup-try", "--unshare-net"]);
         // `bwrap` only leaves rights to root, so the second is for that case.
         sandbox.add(["--disable-userns", "--cap-drop", "ALL"]);
         sandbox.add(["--die-with-parent", "--seccomp", "3"]);
@@ -280,12 +280,18 @@ impl Sandbox {
         let mut all: Vec<OsString> = ["-c", WITH_FILTER, "bash"].map(Into::into).into();
         all.push(filter.into());
         all.extend(go_ahead.paths().map(Into::into));
+        let way_out = go_ahead.way_out.as_ref();
+        let paths = way_out.map(WayOut::paths).unwrap_or_default();
+        all.extend(paths.map(Into::into));
         all.push(self.bwrap.clone().into());
         all.extend(self.arguments.iter().cloned());
         // Now that everything has its place. The devices still work.
         let last = ["--remount-ro", "/dev", "--remount-ro", "/", "--"];
         let limit = [BASH, "-c", WITH_LIMIT, "bash"];
         all.extend(last.into_iter().chain(limit).map(OsString::from));
+        let helper = way_out.map(WayOut::command).unwrap_or_default();
+        all.push(helper.len().to_string().into());
+        all.extend(helper);
         Ok((BASH.into(), all))
     }
 
@@ -294,7 +300,7 @@ impl Sandbox {
     pub fn try_out(&self, deadline: Instant) -> Result<(), String> {
         self.check_version(deadline)?;
         let failed = |error: io::Error| format!("{}.", error.kind());
-        let go_ahead = GoAhead::new().map_err(failed)?;
+        let go_ahead = GoAhead::new(None).map_err(failed)?;
         let (file, arguments) = self.command(&go_ahead)?;
         go_ahead.give_to_harmless(deadline).map_err(failed)?;
         let mut command = bare(&file);

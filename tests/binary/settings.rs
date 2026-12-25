@@ -56,7 +56,7 @@ fn a_profile_has_its_own_settings_and_engine() {
 
     ui.press("z");
 
-    ui.wait_for(&["Card left"]);
+    ui.wait_for(&["Open My work"]);
     assert!(home.engine_command().contains("--profile work"));
     ui.quit();
 }

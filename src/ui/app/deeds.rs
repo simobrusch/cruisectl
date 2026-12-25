@@ -274,7 +274,9 @@ impl App {
                 self.messages.fail(&text);
             }
             // These are for stories.
-            ActionOutcome::Choose { .. } | ActionOutcome::NeedsFields(_) => {
+            ActionOutcome::Choose { .. }
+            | ActionOutcome::NeedsFields(_)
+            | ActionOutcome::Replaced { .. } => {
                 self.reopen_form(id);
                 self.messages.fail(NO_ANSWER);
             }

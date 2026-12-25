@@ -3,18 +3,21 @@
 use serde_json::Value;
 
 use super::client::Client;
+use super::comment::closed;
+use super::memory::Memory;
 use super::stories::key;
 use super::wire::{number, text};
+use super::worklog::{TIME_IS_OFF, is_off};
 use super::{adf, thread, wire};
-use crate::domain::{Attachment, Block, Linked, StoryDetails, StoryKey};
+use crate::domain::{Attachment, Block, Closed, Linked, StoryDetails, StoryKey};
 use crate::ports::PortError;
 
-const FIELDS: &str = "summary,description,subtasks,issuelinks,attachment";
+const FIELDS: &str = "summary,description,subtasks,issuelinks,attachment,project";
 
 /// `site` is the host name for the address that people open. If the story still
 /// has `known` comments, only the newest ones are read.
 pub(super) async fn read(
-    client: &Client,
+    (client, memory): (&Client, &Memory),
     site: &str,
     asked: &StoryKey,
     known: Option<u64>,
@@ -25,8 +28,14 @@ pub(super) async fn read(
     let query = [("fields", FIELDS)];
     let story = client.read_as(&path, &query, move |issue| story_of(&issue, &story, asked));
     let story = async { story.await.map_err(PortError::from) };
-    let (story, thread) = tokio::try_join!(story, thread::read(client, &thread, known))?;
+    let time = async { Ok(is_off(client, memory).await) };
+    let thread = thread::read(client, &thread, known);
+    let (story, thread, is_off) = tokio::try_join!(story, thread, time)?;
     Ok(StoryDetails {
+        closed: Closed {
+            time: is_off.then(|| TIME_IS_OFF.into()),
+            ..story.closed
+        },
         comments: thread.comments,
         older_comments: thread.older,
         comment_total: thread.total,
@@ -56,6 +65,10 @@ fn story_of(issue: &Value, pages: &str, asked: StoryKey) -> Result<StoryDetails,
         links: each(&fields["issuelinks"], link),
         attachments: each(&fields["attachment"], |file| Some(attachment(file))),
         url: format!("{pages}{key}"),
+        closed: Closed {
+            comments: closed(&fields["project"]).map(String::from),
+            time: None,
+        },
         key,
     })
 }

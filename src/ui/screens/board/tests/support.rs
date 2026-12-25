@@ -100,6 +100,8 @@ pub fn nothing() -> Snapshot {
         columns: Vec::new(),
         stories: Vec::new(),
         unsaved: Vec::new(),
+        edits: Vec::new(),
+        posts: Vec::new(),
         elsewhere: 0,
         denied: Vec::new(),
         github_me: None,

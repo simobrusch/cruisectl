@@ -3,6 +3,7 @@
 
 use std::ffi::OsString;
 use std::io;
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -176,26 +177,34 @@ fn plan(question: Question, bwrap: Option<&Path>, deadline: Instant) -> Result<P
         variables,
         mark: None,
         go_ahead: None,
+        open: None,
     };
-    plan.enter(sandbox, deadline)?;
+    plan.enter(sandbox, None, deadline)?;
     Ok(plan)
 }
 
 /// Needs a runtime, and a thread that lives as long as the program.
-pub(super) fn open(plan: Plan, crew: fn(Pid, OsString) -> Crew) -> io::Result<Started> {
+pub(super) fn open(mut plan: Plan, crew: fn(Pid, OsString) -> Crew) -> io::Result<Started> {
     let mut command = Command::new(plan.program);
     command.args(plan.arguments).current_dir(plan.folder);
     command.env_clear().envs(plan.variables).kill_on_drop(true);
     command.stdin(Stdio::piped());
+    let way_out = plan.go_ahead.as_mut().and_then(|all| all.way_out.as_mut());
+    let mut input = None;
+    if let Some(way_out) = way_out {
+        command.stdin(way_out.socket()?);
+        input = way_out.writer().map(OwnedFd::from);
+    }
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn()?;
     let id = id_of(child.id().unwrap_or_default())?;
     if let Some(go_ahead) = plan.go_ahead {
         go_ahead.give(id)?;
     }
+    let input = input.map(|input| ChildStdin::from_std(input.into()));
     let crew = crew(id, plan.mark.unwrap_or_default());
     Ok(Started {
-        stdin: child.stdin.take(),
+        stdin: input.transpose()?.or(child.stdin.take()),
         stdout: child.stdout.take(),
         stderr: child.stderr.take(),
         session: Session::new(child, crew)?,

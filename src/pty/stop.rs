@@ -12,6 +12,7 @@ use tokio::time::{sleep, timeout};
 
 use super::crew::Crew;
 use super::helper::{id_of, watch_exit};
+use super::network::Open;
 use super::{AgentHome, Ended, Leftover, Stopped};
 
 /// How long a killed process may take to disappear.
@@ -85,6 +86,8 @@ pub(super) struct Session {
     is_done: bool,
     /// Its lock goes only when nothing can use it any more.
     home: Option<Box<AgentHome>>,
+    /// So does its way out.
+    open: Option<Open>,
 }
 
 impl Session {
@@ -101,12 +104,13 @@ impl Session {
             crew,
             is_done: false,
             home: None,
+            open: None,
         })
     }
 
-    /// Holds the lock of this home until everything has ended.
-    pub fn keep(mut self, home: Option<Box<AgentHome>>) -> Self {
-        self.home = home;
+    /// Holds the lock of this home and the way out until everything has ended.
+    pub fn keep(mut self, home: Option<Box<AgentHome>>, open: Option<Open>) -> Self {
+        (self.home, self.open) = (home, open);
         self
     }
 
@@ -121,7 +125,11 @@ impl Session {
             wished = wish.changed() => wished.is_ok(),
         };
         self.crew.look().await;
-        self.crew.ask_to_end();
+        // It would do more if it was asked. A shell still has to tell its jobs.
+        let has_no_time = !has_time || *wish.borrow() == Wish::EndNow;
+        if !(has_no_time && self.crew.is_sandbox()) {
+            self.crew.ask_to_end();
+        }
         let patience = self.crew.patience();
         if has_time {
             tokio::select! {

@@ -26,7 +26,7 @@ expression: ui.text()
    PAY-160    Refund webhook event              re│ ▌[ ] Refund in parts                                     │
    PAY-161    Invoice PDF is slow               to│  [ ] Show the fee                                        │
                                                   │                                                          │
-                                                  │ Similar: PAY-133 Refund a part                           │
+                                                  │ │ Similar: PAY-133 Refund a part                         │
                                                   │ Companies can buy without a card.                        │
                                                   │ All ways to pay are for people with a card or a wallet.  │
                                                   │                                                          │

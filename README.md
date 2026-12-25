@@ -85,6 +85,11 @@ The most important ones. Press `?` in cruisectl for all of them.
 | `o` | Open in the browser |
 | `R` | Read the story again |
 | `w` | New story |
+| `e` | Edit |
+| `c` | Comment |
+| `C` | Answer a comment |
+| `E` | Edit your comment |
+| `T` | Log time |
 | `B` | Start or end a sprint |
 | `S` | Open a shell |
 | `x` | Stop or reject |
@@ -96,17 +101,21 @@ A number before a key repeats a move: `7j` goes down 7 times, and `7G` goes to l
 
 On the board, `/@lena` shows the cards of one person and `/@me` your own. More words after the name search in these cards.
 
+In `:pipelines`, the same shows the runs of their pull requests. Words can name the repo, the workflow and the branch, such as `/api deploy main`.
+
 In a story, `Enter` also opens the link in the selected row, and `Esc` then goes back to the story before.
 
 | Command | What it does |
 |---|---|
 | `:work` | What needs you, and what is next |
-| `:board` | The board of the sprint |
+| `:board` | The board of the sprint, or the whole board if it has no sprints |
 | `:backlog` | The sprints and the backlog in order |
 | `:pipelines` | Runs of GitHub Actions |
 | `:agents` | Coding agents and shells |
 | `:shell` | Open a shell |
 | `:new` | Write a new story |
+| `:log-time` | Log time on the story |
+| `:unsent` | Comments and time that Jira doesn't have yet, and comments to check |
 | `:ai` | Let an AI write a story from the words behind it, or suggest the next ones |
 | `:sprint` | Create, start or complete a sprint |
 | `:log` | Everything you and your agents did |
@@ -114,11 +123,35 @@ In a story, `Enter` also opens the link in the selected row, and `Esc` then goes
 | `:q` | Close cruisectl; the engine keeps running |
 | `:shutdown` | Stop the engine |
 
+### Kanban boards
+
+A board without sprints shows all of its stories in their columns. If it has a backlog, `:backlog` lists the board and the backlog, and `b` takes a story from one to the other. In a company-managed project the backlog is a column of the board, so there the story gets another status. In a team-managed project, finished stories stay on the board.
+
+A column with a limit shows `3/4`. With `! 5/4` it has too many stories, and with `! 1 (min 2)` too few. That is only a warning, and you can still move every story.
+
 ### New stories
 
 `w` opens a form for a new story. The description starts with the template of its work type, and `Enter` on it opens your editor: the one in `$VISUAL` or `$EDITOR`, or else `nvim`, `vim` or `vi`. `Ctrl+s` creates the story.
 
 What you type is kept as a draft on your computer until Jira has the story. Drafts stand in the backlog, or in the sprint you chose, marked as "not saved"; `Enter` opens them again. If Jira's answer gets lost, cruisectl looks for the story and never creates it a second time unless you say so. If a terminal closes while your editor is open, the next start offers what you saved there. If you change a draft in two windows, both texts stay.
+
+### Editing a story
+
+`e` opens the same form for a story that Jira has: under the cursor on the board and in the lists, or the one that is open. `Ctrl+s` saves only what you changed. What your project's edit screen in Jira doesn't have is locked, and the form says why.
+
+Before it saves, cruisectl looks at what Jira has now. If somebody else changed another field or another paragraph, both changes stay. If it's the same one, you see both versions and decide. A description that can't come back from your editor as it was is locked; `Enter` on it opens your browser. If your text no longer has a picture or a file, cruisectl asks before it saves.
+
+A change that isn't in Jira yet is kept on your computer. The story says "change not saved", and `e` goes on with it. `u` takes a saved change back, unless somebody changed the same field since.
+
+### Comments and time
+
+`c` writes a comment on the story that is open or selected, and `T` logs time on it. In the text of a story, `C` answers the comment under the cursor and `E` edits it if it's yours. Comments are written in Markdown, in the form or with `Ctrl+e` in your editor. `@` offers the people whom you can mention. `Ctrl+s` sends.
+
+The form says who will see the comment. An answer to a comment that only some people can see stays among them.
+
+What you type is kept as a draft until Jira has it, and `:unsent` lists what is left. If Jira's answer gets lost, cruisectl looks for the comment and never sends it a second time unless you say so. If your comment was changed in Jira while you were editing it, cruisectl shows both texts and asks.
+
+If other people can see your comment than the form said, or cruisectl can't find out who can, it warns you. The warning stays in `:unsent` until you have read it.
 
 ### Sprints
 
@@ -258,6 +291,27 @@ The engine of the demo also ends on its own, 10 minutes after you close the UI, 
 ## Proxies
 
 Requests to Jira use the proxy in `HTTPS_PROXY` or `ALL_PROXY`. For a SOCKS proxy that should also look up names, write `socks5h://` instead of `socks5://`.
+
+## What agents and tests can reach
+
+cruisectl can't hand a story to an agent yet. This is how it will work, and the settings are read already.
+
+An agent that works by itself, and the tests that it runs, get a network of their own. Your other programs, your local network and the rest of the internet are not in it. An agent reaches only the service of its AI, and tests reach only the servers that they start themselves. If something else was needed, cruisectl names it.
+
+You can allow more for each repo:
+
+```toml
+[[repos]]
+path = "~/work/web"
+package_servers = ["registry.npmjs.org"] # for agents that change files, and for tests
+local_port = 5432 # a port of this computer, for tests
+```
+
+**Every service that can be reached can still receive data**, a server on this list and also the service of the AI. Whatever an agent or a test can read, such as your code, it could send there, even to the account of somebody else. So name only servers that you trust.
+
+An agent can't use the local port itself, but it writes the tests, and those can. So name no port behind which something important lies.
+
+The connections go straight to the internet and don't use your own proxy.
 
 ## Files
 

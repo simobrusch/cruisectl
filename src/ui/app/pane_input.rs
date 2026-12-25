@@ -128,6 +128,7 @@ impl App {
             | Answer::Shutdown(_)
             | Answer::Restart(_)
             | Answer::Story(_)
+            | Answer::Post(_)
             | Answer::Sprint(_)
             | Answer::Quit
             | Answer::OtherLogin(_)

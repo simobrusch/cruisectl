@@ -3,6 +3,7 @@
 use serde_json::{Value, json};
 
 use super::data::{Data, Issue, param, shown};
+use super::posts::without_mark;
 use super::{Reply, Seen};
 
 const ISSUE: &str = "/rest/api/3/issue/";
@@ -62,7 +63,9 @@ impl Data {
                 answer["properties"] = json!(issue.properties);
             }
             if param(seen, "expand").as_deref() == Some("changelog") {
-                let entries = &issue.history;
+                let late = self.forms.old_history.get();
+                self.forms.old_history.set(late.saturating_sub(1));
+                let entries = &issue.history[late.min(1).min(issue.history.len())..];
                 answer["changelog"] =
                     json!({"histories": entries, "total": entries.len() + issue.older_history});
             }
@@ -84,7 +87,10 @@ impl Data {
             return Reply::error(400, "This is no number.");
         };
         let most = most.min(self.page);
-        let comments: Vec<_> = all.iter().skip(start).take(most).collect();
+        let is_told = param(seen, "expand").as_deref() == Some("properties");
+        let is_told = is_told && !self.posts.hides_properties;
+        let comments = all.iter().skip(start).take(most);
+        let comments: Vec<_> = comments.map(|x| without_mark(x, is_told)).collect();
         let page = json!({
             "comments": comments, "startAt": start, "maxResults": most, "total": all.len(),
         });

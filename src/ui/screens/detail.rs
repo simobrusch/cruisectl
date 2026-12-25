@@ -6,6 +6,7 @@
 pub(super) mod agent;
 mod changes;
 mod checks;
+mod diff;
 pub(super) mod doc;
 mod facts;
 mod flow;
@@ -14,6 +15,7 @@ mod look;
 mod mouse;
 mod overview;
 pub(super) mod pager;
+mod picking;
 mod prepared;
 mod reading;
 mod review;
@@ -24,17 +26,19 @@ mod story;
 mod subject;
 mod tab;
 mod table;
+mod talk;
 mod waiting;
 mod whole;
 
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use jiff::Timestamp;
 
 use super::looks::Looks;
 use super::{View, words};
-use crate::domain::{self, ItemRef, Pr, PrId, Snapshot, StoryDetails, StoryKey, Unread};
+use crate::domain::{self, Closed, ItemRef, Pr, PrId, Snapshot, StoryDetails, StoryKey, Unread};
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
 use crate::ui::text::clean;
@@ -42,6 +46,7 @@ use crate::ui::theme::Theme;
 use doc::Doc;
 use facts::Facts;
 use pager::Pager;
+use picking::Picked;
 use prepared::{Basis, Prepared};
 use reading::Reading;
 use subject::{Subject, home};
@@ -76,6 +81,9 @@ pub struct Detail {
     reading: Option<Reading>,
     /// What the tabs show from GitHub.
     looks: Looks,
+    /// Pull requests with other changes than the user last saw here.
+    moved: BTreeSet<PrId>,
+    picked: Picked,
     /// The rows for the present data.
     prepared: Prepared,
     /// That data, without the whole story.
@@ -101,6 +109,8 @@ impl Detail {
             }),
             reading: None,
             looks: Looks::default(),
+            moved: BTreeSet::new(),
+            picked: Picked::default(),
             prepared: Prepared::default(),
             facts: None,
         };
@@ -137,6 +147,7 @@ impl Detail {
     /// Finds the item in new data. The error is what to say if it is gone.
     pub fn follow(&mut self, s: &Snapshot) -> Result<(), String> {
         if let Some(subject) = Subject::find(&self.item, s) {
+            let before = (self.tab, self.pr.clone());
             let facts = Some(Facts::of(&subject));
             if self.facts != facts {
                 self.facts = facts;
@@ -148,6 +159,9 @@ impl Detail {
             }
             // A newer pull request must not push away the one that is shown.
             self.pr = self.shown_pr(&subject).map(|(_, pr)| pr.id.clone());
+            if before != (self.tab, self.pr.clone()) {
+                self.picked.end_selection();
+            }
             let key = subject.story.map(|story| &story.key);
             if self.reading.as_ref().map(Reading::key) != key {
                 self.reading = key.cloned().map(Reading::of);
@@ -204,6 +218,10 @@ impl Detail {
         if self.notice.is_some() {
             return Vec::new();
         }
+        if self.picks(cmd, &subject) {
+            return self.pick(cmd, &subject);
+        }
+        let before = (self.tab, self.pr.clone());
         match cmd {
             Cmd::Tab(number) => {
                 let mut tabs = subject.tabs().into_iter();
@@ -227,7 +245,15 @@ impl Detail {
                     tabs.for_each(|tab| self.pagers[tab.index()] = Pager::default());
                 }
             }
-            _ => self.move_in_text(cmd, &subject),
+            _ => {
+                if self.tab == Tab::Changes && matches!(cmd, Cmd::NextMatch | Cmd::PreviousMatch) {
+                    self.unfold_all();
+                }
+                self.move_in_text(cmd, &subject);
+            }
+        }
+        if before != (self.tab, self.pr.clone()) {
+            self.picked.end_selection();
         }
         Vec::new()
     }
@@ -240,12 +266,16 @@ impl Detail {
                 .any(|tab| tab.index() + 1 == usize::from(number))
         };
         let has_prs = subject.prs.len() > 1;
+        if self.picks(cmd, subject) {
+            return None;
+        }
         let text = match cmd {
             Cmd::Tab(number) if has_tab(number) => return None,
             Cmd::NextTab | Cmd::PreviousTab if tabs.len() > 1 => return None,
             Cmd::Tab(_) | Cmd::NextTab | Cmd::PreviousTab => "There is no such tab here.",
             Cmd::NextChange | Cmd::PreviousChange if self.tab == Tab::Changes => return None,
             Cmd::NextChange | Cmd::PreviousChange => "Use this in the Changes tab.",
+            Cmd::SelectLines | Cmd::Copy => self.why_not_picked(),
             Cmd::NextMatch | Cmd::PreviousMatch if !self.search.is_empty() => return None,
             Cmd::NextMatch | Cmd::PreviousMatch => "No search is on.",
             Cmd::MoveLeft | Cmd::MoveRight if has_prs && self.tab.is_for_pr() => return None,
@@ -292,9 +322,13 @@ impl Detail {
         self.before_search = None;
     }
 
-    /// Ends a kept search and stays where it led to. `false` if none is on.
+    /// Ends the selection, or else a kept search, and stays where it led to.
+    /// `false` if none is on.
     pub fn end_search(&mut self) -> bool {
         self.before_search = None;
+        if self.picked.end_selection() {
+            return true;
+        }
         !std::mem::take(&mut self.search).is_empty()
     }
 
@@ -305,6 +339,9 @@ impl Detail {
         let before = self.before_search.get_or_insert(self.pagers[index].clone());
         self.pagers[index] = before.clone();
         self.search = text.into();
+        if self.tab == Tab::Changes && !text.is_empty() {
+            self.unfold_all();
+        }
         let Some(subject) = Subject::find(&self.item, s) else {
             return;
         };
@@ -322,16 +359,36 @@ impl Detail {
         let Some(subject) = Subject::find(&self.item, s) else {
             return vec![Cmd::Back];
         };
+        let closed = self.details().map(|details| &details.closed);
+        let may = |why: fn(&Closed) -> &Option<String>| {
+            subject.story.is_some() && closed.is_none_or(|closed| why(closed).is_none())
+        };
+        let comment = self.comment(s);
+        let is_mine = comment.is_some_and(|comment| comment.author.id == s.me.id);
         let has_changes = || self.doc(&subject).rows.iter().any(|row| row.starts_change);
         [
             (Cmd::Back, true),
             (Cmd::Open, self.has_link(&subject)),
             (Cmd::Reload, self.reading().is_some_and(Reading::lacks_text)),
-            (Cmd::NextTab, subject.tabs().len() > 1),
+            (Cmd::Edit, subject.story.is_some()),
+            (Cmd::Comment, may(|closed| &closed.comments)),
+            (
+                Cmd::Browser,
+                subject.story.is_some() || self.shown_page(&subject).is_some(),
+            ),
             (Cmd::NextMatch, !self.search.is_empty()),
             (Cmd::NextChange, self.tab == Tab::Changes && has_changes()),
+            (Cmd::Open, self.picks(Cmd::Open, &subject)),
             (Cmd::Filter, true),
-            (Cmd::Browser, subject.story.is_some()),
+            (Cmd::SelectLines, self.picks(Cmd::SelectLines, &subject)),
+            (Cmd::Copy, self.picks(Cmd::Copy, &subject)),
+            (Cmd::NextTab, subject.tabs().len() > 1),
+            (
+                Cmd::Answer,
+                may(|closed| &closed.comments) && comment.is_some(),
+            ),
+            (Cmd::EditComment, may(|closed| &closed.comments) && is_mine),
+            (Cmd::LogTime, may(|closed| &closed.time)),
         ]
         .into_iter()
         .filter_map(|(cmd, works)| works.then_some(cmd))
@@ -347,6 +404,19 @@ impl Detail {
         let mut prs = subject.prs.iter().copied().enumerate();
         let chosen = prs.clone().find(|(_, pr)| Some(&pr.id) == self.pr.as_ref());
         chosen.or_else(|| prs.next())
+    }
+
+    /// The pull request whose page the browser opens here. In front of the texts
+    /// of a story, that is the page of the story.
+    fn shown_page<'a>(&self, subject: &Subject<'a>) -> Option<&'a Pr> {
+        let (_, pr) = self.shown_pr(subject)?;
+        (self.tab.is_for_pr() || subject.story.is_none()).then_some(pr)
+    }
+
+    /// The same, and whether its changes are in front.
+    pub(in crate::ui) fn page<'a>(&self, s: &'a Snapshot) -> Option<(&'a Pr, bool)> {
+        let pr = self.shown_page(&Subject::find(&self.item, s)?)?;
+        Some((pr, self.tab == Tab::Changes))
     }
 
     /// The pull request to the left or right on the tabs that show just one.
@@ -406,10 +476,14 @@ impl Detail {
                         Some(details) => whole::draw(&mut doc, story, details, context),
                         None => story::draw(&mut doc, story, context),
                     }
+                    talk::draw(&mut doc, subject);
                 }
             }
             (Tab::Agent, _) => agent::draw(&mut doc, &subject.sessions, context),
-            (Tab::Changes, Some(pr)) => changes::draw(&mut doc, pr, &self.looks, context),
+            (Tab::Changes, Some(pr)) => {
+                let folded = self.picked.folded(&pr.id);
+                changes::draw(&mut doc, pr, &self.looks, folded, context);
+            }
             (Tab::Review, Some(pr)) => review::draw(&mut doc, pr, &self.looks, context),
             (Tab::Checks, Some(pr)) => {
                 checks::draw(&mut doc, subject.runs_of(pr), &self.looks, context);

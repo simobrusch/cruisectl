@@ -365,14 +365,16 @@ fn moving_scrolls_and_stops_at_both_ends() {
 #[test]
 fn the_top_lists_the_keys_that_work() {
     let mut ui = detail(two_prs(), story(142));
-    assert!(hints(&ui).contains("Tab Next tab"), "{}", hints(&ui));
+    // The tabs stand right below, so their key goes first without room.
+    assert!(!hints(&ui).contains("Next tab"), "{}", hints(&ui));
     assert!(hints(&ui).contains("Esc Back"), "{}", hints(&ui));
     assert!(!hints(&ui).contains("Next change"));
-    for description in ["Start an agent", "Approve", "Comment", "Open in the"] {
+    for description in ["Start an agent", "Approve", "Edit your", "Open in the"] {
         assert!(!hints(&ui).contains(description), "{}", hints(&ui));
     }
 
     ui.size = (160, 45);
+    assert!(hints(&ui).contains("Tab Next tab"), "{}", hints(&ui));
     ui.keys("4");
     ui.read();
     assert!(hints(&ui).contains("Next change"), "{}", hints(&ui));

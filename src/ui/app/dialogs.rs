@@ -12,13 +12,14 @@ use super::deeds::OpenForm;
 use super::ideas::Ideas;
 use super::keys::is_plain;
 use super::menu::{Menu, Picked};
-use super::new_story::Writing;
+use super::new_story::{NOT_HERE, Writing};
 use super::pasted::Texts;
-use super::questions::{Answer, Question};
+use super::posts::Posting;
+use super::questions::{Answer, Question, ToShow};
 use super::sprints::SprintBox;
 use super::typed::TypedWord;
 use super::{App, Effect};
-use crate::domain::{Action, Consent};
+use crate::domain::{Action, Consent, PostRequest, StoryRequest};
 use crate::protocol::{ActionOutcome, ToEngine};
 use crate::ui::hits::Hits;
 use crate::ui::theme::Theme;
@@ -44,6 +45,8 @@ pub(super) enum Dialog {
     Menu(Menu),
     /// A new story that is being written.
     Story(Box<Writing>),
+    /// A comment that is being written, or time.
+    Post(Box<Posting>),
     /// What an AI suggests.
     Ideas(Box<Ideas>),
     /// What a sprint needs before it is created, starts or ends.
@@ -102,6 +105,7 @@ impl Dialog {
             Self::Address(address) => address.draw(frame, body, theme, now, waiting, hits),
             Self::Menu(menu) => menu.draw(frame, body, theme, now, hits),
             Self::Story(writing) => writing.draw(frame, body, theme, now, waiting, hits),
+            Self::Post(posting) => posting.draw(frame, body, theme, now, hits),
             Self::Ideas(ideas) => ideas.draw(frame, body, theme, now, hits),
             Self::Sprint(sprint) => sprint.draw(frame, body, theme, now, hits),
             Self::Typed(typed) => typed.draw(frame, body, theme, now, hits),
@@ -118,6 +122,7 @@ impl Dialog {
             Self::Address(address) => address.takes_answers(now),
             Self::Menu(menu) => menu.takes_answers(now),
             Self::Story(writing) => writing.takes_answers(now),
+            Self::Post(posting) => posting.takes_answers(now),
             Self::Ideas(ideas) => ideas.takes_answers(now),
             Self::Sprint(sprint) => sprint.takes_answers(now),
             Self::Form(form) => form.takes_answers(now),
@@ -155,17 +160,22 @@ impl Dialog {
         matches!(self, Self::Question(question) if is_it(&question.yes))
     }
 
+    pub fn is_about_form(&self) -> bool {
+        let is_it = |yes: &Answer| matches!(yes, Answer::Story(yes) if yes.is_about_form());
+        matches!(self, Self::Question(question) if is_it(&question.yes))
+    }
+
     pub fn is_about_story(&self) -> bool {
         match self {
             Self::Question(question) => {
                 matches!(
                     question.yes,
-                    Answer::Act(..) | Answer::Story(_) | Answer::Sprint(_)
+                    Answer::Act(..) | Answer::Story(_) | Answer::Post(_) | Answer::Sprint(_)
                 )
             }
             // It knows its account, and nobody wants to lose a text. The others are
             // about GitHub.
-            Self::Story(_) | Self::Form(_) | Self::Typed(_) => false,
+            Self::Story(_) | Self::Post(_) | Self::Form(_) | Self::Typed(_) => false,
             Self::Choices(_)
             | Self::Address(_)
             | Self::Menu(_)
@@ -201,6 +211,8 @@ impl App {
                 let offer = self.offer_after(id);
                 self.messages.inform_with(&text, offer);
             }
+            ActionOutcome::Replaced { .. } if is_foreign => self.messages.fail(NOT_HERE),
+            ActionOutcome::Replaced { key, notice } => self.tell_replaced(&notice, &key),
             // Some of the stories may have moved.
             ActionOutcome::Failed(text) => {
                 let offer = self.offer_after(id);
@@ -266,6 +278,7 @@ impl App {
                 }
             },
             Some(Dialog::Story(_)) => self.on_story_key(event),
+            Some(Dialog::Post(_)) => self.on_post_key(event),
             Some(Dialog::Ideas(ideas)) => {
                 let wish = ideas.on_key(event, now);
                 self.on_ideas_wish(wish)
@@ -293,7 +306,8 @@ impl App {
 
     /// Every key except the answers and those for scrolling is ignored. Nothing
     /// counts before the question was drawn. A yes or a skip has to wait for a
-    /// moment, and a yes also for the end of the text. A no changes nothing.
+    /// moment, and a yes also for the end of the text. A no counts at once, unless
+    /// it closes a text of somebody else that is shown only here.
     fn on_answer(&mut self, event: KeyEvent, now: Timestamp) -> Vec<Effect> {
         let Some(Dialog::Question(question)) = self.dialogs.front_mut() else {
             return Vec::new();
@@ -310,9 +324,10 @@ impl App {
         if let Some(doubt) = question.is_not_there(event, now) {
             return self.settle_doubt(doubt, false);
         }
-        let yes = is_plain(event, 'y') && question.was_read() && question.takes_answers(now);
+        let yes = is_plain(event, 'y') && question.takes_yes(now);
         let can_say_no = !matches!(question.yes, Answer::Seen(_));
-        let no = can_say_no && is_plain(event, 'n') || event.code == KeyCode::Esc;
+        let is_no = can_say_no && is_plain(event, 'n') || event.code == KeyCode::Esc;
+        let no = is_no && question.takes_no(now);
         if !(yes || no) {
             match event.code {
                 KeyCode::Down => question.scroll_down(),
@@ -323,9 +338,13 @@ impl App {
             }
             return Vec::new();
         }
+        let shown = question.notice;
         if yes {
             let answer = question.yes.clone();
-            return self.settle(answer);
+            // First, or the story would come with the same text again.
+            let shown = shown.map(|notice| self.say_shown(notice));
+            let settled = self.settle(answer);
+            return shown.into_iter().chain(settled).collect();
         }
         if let Answer::Copy(session, _) = question.yes {
             self.panes.may_copy.insert(session, false);
@@ -349,7 +368,27 @@ impl App {
         if keeps_text {
             return self.keep_text();
         }
-        Vec::new()
+        let shown = shown.map(|notice| self.say_shown(notice));
+        shown.into_iter().collect()
+    }
+
+    /// The user has closed the question with this, so the engine needn't keep it any
+    /// more. Nobody waits for the answer.
+    fn say_shown(&mut self, notice: ToShow) -> Effect {
+        self.last_ask += 1;
+        let (ask, account) = (self.last_ask, self.account());
+        Effect::Send(match notice {
+            ToShow::Replaced(notice) => ToEngine::NewStory {
+                ask,
+                account,
+                request: Box::new(StoryRequest::Shown { notice }),
+            },
+            ToShow::Readers(id) => ToEngine::Post {
+                ask,
+                account,
+                request: Box::new(PostRequest::Shown { id }),
+            },
+        })
     }
 
     fn settle(&mut self, answer: Answer) -> Vec<Effect> {
@@ -387,6 +426,7 @@ impl App {
             }
             Answer::Restart(_) => self.restart_engine(),
             Answer::Story(yes) => self.on_yes(yes),
+            Answer::Post(yes) => self.on_post_yes(yes),
             Answer::Sprint(yes) => self.on_sprint_yes(yes),
             answer => {
                 self.dialogs.pop_front();
