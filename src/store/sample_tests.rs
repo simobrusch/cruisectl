@@ -27,6 +27,9 @@ const WHAT_TO_DO: &str = "Rows from an earlier version can no longer be read. \
     as described in src/store/mod.rs. The action log is never emptied, \
     so its types must always read old rows.";
 
+const LACKS_ROWS: &str = "The sample of the newest version needs every row that this \
+    version writes. Add the new ones at the end of the same kind.";
+
 const NO_SAMPLE: &str = "Each version of the database needs a sample. Save this \
     as src/store/sample_v{}.json and add it to SAMPLES:";
 
@@ -163,12 +166,19 @@ fn database(path: &Path, version: usize, sample: &Value) {
     }
 }
 
+/// The rows that this sample has. Only those of older versions may lack some.
+fn known<'a, T>(all: &'a [T], sample: &Value, kind: &str, is_newest: bool) -> &'a [T] {
+    let count = sample[kind].as_array().map_or(0, Vec::len);
+    assert!(!is_newest || count == all.len(), "{kind}: {LACKS_ROWS}");
+    &all[..count]
+}
+
 /// A migration may have emptied the cache, which is only a copy. Otherwise all rows
-/// of the sample have to be there. Older samples may have fewer.
-fn assert_reads<T: Cached + PartialEq>(store: &Store, all: &[T], sample: &Value) {
+/// of the sample have to be there.
+fn assert_reads<T: Cached + PartialEq>(store: &Store, all: &[T], sample: &Value, is_newest: bool) {
     let loaded = store.load::<T>().expect("load");
-    let count = sample[T::KIND].as_array().map_or(0, Vec::len);
-    let is_right = loaded.items.is_empty() || loaded.items == all[..count];
+    let known = known(all, sample, T::KIND, is_newest);
+    let is_right = loaded.items == known || loaded.items.is_empty() && !is_newest;
     assert!(
         loaded.problems.is_empty() && is_right,
         "{}: {WHAT_TO_DO}",
@@ -177,10 +187,9 @@ fn assert_reads<T: Cached + PartialEq>(store: &Store, all: &[T], sample: &Value)
 }
 
 /// These are never emptied, so all rows of the sample have to be there.
-fn assert_keeps<T: PartialEq>(loaded: &Result<Loaded<T>, StoreError>, all: &[T], sample: &Value) {
+fn assert_keeps<T: PartialEq>(loaded: &Result<Loaded<T>, StoreError>, known: &[T]) {
     let loaded = loaded.as_ref().expect("load");
-    let count = sample.as_array().map_or(0, Vec::len);
-    assert!(loaded.items == all[..count], "{WHAT_TO_DO}");
+    assert!(loaded.items == known, "{WHAT_TO_DO}");
 }
 
 #[test]
@@ -192,14 +201,15 @@ fn rows_of_every_version_can_be_read() {
         database(&path, index + 1, &sample);
 
         let store = Store::open(&path).expect("upgrade");
+        let is_newest = index + 1 == SAMPLES.len();
 
-        assert_reads(&store, &stories(), &sample);
-        assert_reads(&store, &repos(), &sample);
-        assert_reads(&store, &[alex()], &sample);
-        assert_reads(&store, &prs(), &sample);
-        assert_reads(&store, &runs(), &sample);
-        assert_reads(&store, &sessions(), &sample);
-        assert_reads(&store, &[sprint()], &sample);
+        assert_reads(&store, &stories(), &sample, is_newest);
+        assert_reads(&store, &repos(), &sample, is_newest);
+        assert_reads(&store, &[alex()], &sample, is_newest);
+        assert_reads(&store, &prs(), &sample, is_newest);
+        assert_reads(&store, &runs(), &sample, is_newest);
+        assert_reads(&store, &sessions(), &sample, is_newest);
+        assert_reads(&store, &[sprint()], &sample, is_newest);
         let meta = store.load_meta().expect(WHAT_TO_DO);
         assert!(meta.is_none_or(|meta| meta == board()), "{WHAT_TO_DO}");
         let own = store.load_sessions().expect("load");
@@ -215,10 +225,22 @@ fn rows_of_every_version_can_be_read() {
         let mut entries = store.recent_log(100).expect("log").items;
         entries.reverse();
         assert!(entries == log_of(index + 1), "action log: {WHAT_TO_DO}");
-        assert_keeps(&store.links(), &links(), &sample["pr_link"]);
-        assert_keeps(&store.answers(), &answers(), &sample["remark_answer"]);
-        assert_keeps(&store.deeds(), &saved_deeds(), &sample["deed"]);
-        assert_keeps(&store.drafts(), &[review_draft()], &sample["review_draft"]);
+        assert_keeps(
+            &store.links(),
+            known(&links(), &sample, "pr_link", is_newest),
+        );
+        assert_keeps(
+            &store.answers(),
+            known(&answers(), &sample, "remark_answer", is_newest),
+        );
+        assert_keeps(
+            &store.deeds(),
+            known(&saved_deeds(), &sample, "deed", is_newest),
+        );
+        assert_keeps(
+            &store.drafts(),
+            known(&[review_draft()], &sample, "review_draft", is_newest),
+        );
     }
 }
 
