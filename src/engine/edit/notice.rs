@@ -4,7 +4,7 @@
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use super::desk::EditEntry;
+use super::desk::{EditEntry, Words};
 use super::{Account, Engine};
 use crate::domain::{Notice, OpenStory, StoryAnswer};
 use crate::story_draft::{EditState, StoryEdit};
@@ -51,10 +51,12 @@ impl Engine {
             may_arrive: false,
             since: Timestamp::now(),
         };
-        if let Err(why) = self.save_edit(&edit).await {
+        let saved = self.save_edit(&edit).await;
+        if let Err(why) = &saved {
             tracing::warn!("what an undo replaced isn't on disk: {why}");
         }
-        self.change(|state| state.edits.open.push(EditEntry::new(edit)));
+        let entry = EditEntry::new(edit, Words::after(&saved));
+        self.change(|state| state.edits.open.push(entry));
     }
 
     /// A window has shown it.

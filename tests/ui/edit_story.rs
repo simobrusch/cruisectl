@@ -77,6 +77,7 @@ pub fn with_edit(stage: EditStage) -> cruisectl::domain::Snapshot {
         key: key(),
         title: "Retry".into(),
         stage,
+        is_on_disk: true,
     }];
     data
 }

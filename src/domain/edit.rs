@@ -276,6 +276,9 @@ pub struct UnsavedEdit {
     /// As the user wants it.
     pub title: String,
     pub stage: EditStage,
+    /// Whether the disk has all changes of this story, so that none of them can get
+    /// lost with the engine.
+    pub is_on_disk: bool,
 }
 
 /// How far such a change is.

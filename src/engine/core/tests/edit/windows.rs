@@ -59,6 +59,73 @@ async fn saving_the_same_text_again_disturbs_no_other_window() {
     assert_eq!(e.on_disk().len(), 1);
 }
 
+/// A window that closes an old form saves it only if the disk doesn't have it.
+#[tokio::test(start_paused = true)]
+async fn a_change_is_on_disk_only_with_its_last_words() {
+    let e = editor().await;
+    let page = e.titled("Mine").await;
+    e.ask(keep(&page)).await;
+    assert_eq!(e.are_on_disk(), [true]);
+
+    let folder = e.break_disk();
+    let (page, request) = typed(&page, "Mine and more");
+    let answer = e.ask(request).await;
+    assert!(matches!(answer, StoryAnswer::NotSent { .. }), "{answer:?}");
+    assert_eq!(e.are_on_disk(), [false]);
+
+    std::fs::remove_file(&folder).expect("removed");
+    e.ask(keep(&page)).await;
+    assert_eq!(e.are_on_disk(), [true]);
+    let e = e.restarted().await;
+    assert_eq!(e.are_on_disk(), [true]);
+}
+
+/// The snapshot has one sign for all changes of a story.
+#[tokio::test(start_paused = true)]
+async fn two_changes_of_a_story_are_on_disk_only_if_both_are() {
+    let e = editor().await;
+    let first = e.titled("Start").await;
+    e.ask(keep(&first)).await;
+    let (_, request) = typed(&first, "One");
+    e.ask(request).await;
+    let folder = e.break_disk();
+    let (_, request) = typed(&first, "Two");
+    e.ask(request).await;
+    assert_eq!(e.are_on_disk(), [false]);
+
+    std::fs::remove_file(&folder).expect("removed");
+    let one = e.open().await;
+    assert_eq!(one.input.title, "One");
+    e.ask(keep(&one)).await;
+    assert_eq!(e.are_on_disk(), [false], "the other one isn't saved");
+}
+
+/// What Jira has changed meanwhile makes a new edit of it.
+#[tokio::test(start_paused = true)]
+async fn a_change_that_is_opened_again_is_on_disk_only_if_it_was_saved() {
+    let e = editor().await;
+    let page = e.titled("Mine").await;
+    e.ask(keep(&page)).await;
+    e.elsewhere(|input| input.estimate = Some(13.0)).await;
+    e.open().await;
+    assert_eq!(e.are_on_disk(), [true]);
+    e.elsewhere(|input| input.estimate = Some(8.0)).await;
+    e.break_disk();
+    e.open().await;
+    assert_eq!(e.are_on_disk(), [false]);
+}
+
+/// The window has to know that there is something as soon as it has the form.
+#[tokio::test(start_paused = true)]
+async fn a_story_whose_only_change_is_in_an_editor_is_shown_with_its_form() {
+    let e = editor().await;
+    let page = e.open().await;
+    assert_eq!(e.stages(), []);
+    e.left_in_editor(&page, "From the editor");
+    assert!(e.open().await.found.is_some());
+    assert_eq!(e.stages(), [EditStage::Writing]);
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_old_window_never_brings_back_what_others_changed() {
     let e = editor().await;

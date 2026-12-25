@@ -216,6 +216,7 @@ fn off_the_board() -> Snapshot {
         key: StoryKey(GONE.into()),
         title: "Moved away".into(),
         stage: EditStage::Writing,
+        is_on_disk: true,
     }];
     data
 }

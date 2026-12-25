@@ -517,6 +517,7 @@ fn a_story_that_only_has_a_change_can_be_commented() {
         key: StoryKey("OPS-5".into()),
         title: "Moved away".into(),
         stage: EditStage::Writing,
+        is_on_disk: true,
     }];
     let mut ui = Ui::showing(data);
     ui.size = (160, 45);
