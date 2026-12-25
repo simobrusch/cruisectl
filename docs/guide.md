@@ -1,0 +1,161 @@
+# Guide
+
+Press `?` in cruisectl for all keys. The [reference](reference.md) lists the most important ones, and all commands.
+
+## The demo
+
+The demo needs no login and no network. Type `:board`, move a card with `L`, and take it back with `u`. To see a refused change, go to `PAY-133` in the column In Review, with `l` twice and `j` once, and move it to Done with `L`. Quit with `:q`.
+
+`:ai pay by invoice` shows how a story is written. The AI of the demo is made up.
+
+## New stories
+
+`w` opens a form for a new story. The description starts with the template of its work type, and `Enter` on it opens your editor: the one in `$VISUAL` or `$EDITOR`, or else `nvim`, `vim` or `vi`. `Ctrl+s` creates the story.
+
+What you type is kept as a draft on your computer until Jira has the story. Drafts stand in the backlog, or in the sprint you chose, marked as "not saved"; `Enter` opens them again. If Jira's answer gets lost, cruisectl looks for the story and never creates it a second time unless you say so. If a terminal closes while your editor is open, the next start offers what you saved there. If you change a draft in two windows, both texts stay.
+
+## Editing a story
+
+`e` opens the same form for a story that Jira has: under the cursor on the board and in the lists, or the one that is open. `Ctrl+s` saves only what you changed. What your project's edit screen in Jira doesn't have is locked, and the form says why.
+
+Before it saves, cruisectl looks at what Jira has now. If somebody else changed another field or another paragraph, both changes stay. If it's the same one, you see both versions and decide. A description that can't come back from your editor as it was is locked; `Enter` on it opens your browser. If your text no longer has a picture or a file, cruisectl asks before it saves.
+
+A change that isn't in Jira yet is kept on your computer. The story says "change not saved", and `e` goes on with it. `u` takes a saved change back, unless somebody changed the same field since.
+
+## Comments and time
+
+`c` writes a comment on the story that is open or selected, and `T` logs time on it. In the text of a story, `C` answers the comment under the cursor and `E` edits it if it's yours. Comments are written in Markdown, in the form or with `Ctrl+e` in your editor. `@` offers the people whom you can mention. `Ctrl+s` sends.
+
+The form says who will see the comment. An answer to a comment that only some people can see stays among them.
+
+What you type is kept as a draft until Jira has it, and `:unsent` lists what is left. If Jira's answer gets lost, cruisectl looks for the comment and never sends it a second time unless you say so. If your comment was changed in Jira while you were editing it, cruisectl shows both texts and asks.
+
+If other people can see your comment than the form said, or cruisectl can't find out who can, it warns you. The warning stays in `:unsent` until you have read it.
+
+## Sprints
+
+`B` or `:sprint` lists what you can do with the sprints of your board. `:sprint create`, `:sprint start` and `:sprint close` go there directly. Before a sprint ends, cruisectl shows what is still open in it, also stories that your board hides, and asks where those of your board go. Stories of other boards go to their own backlogs. It ends the sprint only after everything open has left it, and only after you typed its name, because Jira can't take that back. If anything goes wrong on the way, the sprint stays open, and cruisectl names the stories that have already left it.
+
+In the backlog, `M` lists the sprints and the backlog, to move the story or all selected ones there. If two sprints have the same name, their IDs in Jira stand beside them.
+
+## Kanban boards
+
+A board without sprints shows all of its stories in their columns. If it has a backlog, `:backlog` lists the board and the backlog, and `b` takes a story from one to the other. In a company-managed project the backlog is a column of the board, so there the story gets another status. In a team-managed project, finished stories stay on the board.
+
+A column with a limit shows `3/4`. With `! 5/4` it has too many stories, and with `! 1 (min 2)` too few. That is only a warning, and you can still move every story.
+
+## Pull requests and their stories
+
+cruisectl can't show comments on pull requests yet. It can't open, review or merge them either. On GitHub, it can only start, rerun and cancel workflows, and approve or reject deployments so far.
+
+The board shows the open pull requests of a story, and `:work` those that wait for you. For each repo, cruisectl reads at most 100.
+
+A pull request belongs to the story whose key is in its branch, or else in its title. A key that is only in its text is a guess, marked with `?`. If that is wrong, select the pull request in `:work` or open it, and type `:link`. It offers the stories of your board, "No story", and later also to let the branch and the title decide again. This changes nothing on GitHub.
+
+## Stories by an AI
+
+`:ai pay by invoice` writes the whole story from your note, in your template and in the language of the note, and creates it in the backlog. The writing is done by an AI program that you have installed: Claude Code, GitHub Copilot CLI or OpenCode. It gets no tools and never talks to Jira. Your note is a draft in the backlog before anything else happens. Before the first text goes to a program, cruisectl asks you, and names the address if your settings of the program have another one. If you say no, the draft stays.
+
+You can go on working meanwhile; the card says "AI is writing", and `Enter` on it lets you stop the AI at any time. Right after a story was created, `u` deletes it again if nobody has changed it. The story stays a draft and says why if:
+
+- a required field is missing, or the answer doesn't fit the template
+- a story with the same words in its title exists, you used the same note in the last 24 hours, or a draft or a story on its way came from it
+- a list of the board couldn't be read in full, so cruisectl can't know whether the story exists
+
+If another story is only close to the new one, the message names it. If you try the same note again, the new draft takes the place of the old one, unless you have changed that.
+
+To look at every story before it is created, set `ai_stories = "draft"` for a repo. `:ai!` does the other one of the two once.
+
+```toml
+[ai]
+programs = ["claude", "opencode: ollama/qwen3:8b"] # the first one is asked
+
+[[repos]]
+path = "~/work/web"
+jira_projects = ["PAY"]
+ai_stories = "draft"
+```
+
+Without a note, `:ai` looks for stories that are missing: in the epic of the story under the cursor, or in the whole backlog. It shows up to five suggestions and marks those that are like a story you have. `v` picks several, `a` answers a question of the AI, `x` never shows a suggestion again (`u` brings it back), `:ai` once more stops the search, and `Enter` writes and creates the picked ones. For this, the AI gets the titles of the stories on your board, the text of the epic and that of two stories.
+
+If a repo names `agents`, no other program gets its stories. Without `agents`, or with an empty list, every program under `[ai]` may write stories, after you agreed. It never sees your code. `programs = []` turns this off.
+
+## Terminals
+
+`:shell` opens a shell in the folder of one of your repos. It keeps running when you leave it or close cruisectl, and `:agents` lists it. `Enter` opens it again.
+
+The line above the program says where your keys go:
+
+- **TYPING**: to the program. `Ctrl+q` leads out, and so does `Ctrl+\` `Ctrl+n`. Press `Ctrl+q` twice within a second to send it. If the window is too small to show anything, `:q` closes cruisectl here as well.
+- **NAVIGATION**: to cruisectl. `i` or `Enter` types again, and `Esc` goes back to the list.
+
+| Key | In navigation |
+|---|---|
+| `i` | Type in the terminal |
+| `v` | Select several items |
+| `V` | Select lines |
+| `y` | Copy |
+| `gs` | Open its story |
+
+Moving, `/` and `n` work there as well, also in older lines. `o` opens a link after showing you where it leads, and `R` helps if a crashed program left the terminal in a mess.
+
+Drag to select, and use the wheel to see older lines. A program that wants the mouse gets it while you type. A program can use your clipboard only after you allow it.
+
+If a program needs `Ctrl+q`, choose another key at the top of your [settings file](reference.md#files): Ctrl or Alt with a key, or a function key. Keys that a pasted text contains or that programs can't do without, such as `Ctrl+j` and `Ctrl+c`, are refused. If your terminal doesn't mark what you paste, only a control character that really is in the text can end typing. `Ctrl+\` `Ctrl+n` always works.
+
+```toml
+leave_terminal = "ctrl+g"
+```
+
+## Panes and tabs
+
+`:agents` can show several sessions, shells and stories side by side, so you can follow them at once. The keys are those of Neovim and work in **NAVIGATION**; while you type, `Ctrl+w` goes to the program. Press `Ctrl+w` and look at the hints at the top: they say what can follow.
+
+| Key | What it does with panes |
+|---|---|
+| `Ctrl+w h` | Left pane |
+| `Ctrl+w j` | Pane below |
+| `Ctrl+w k` | Pane above |
+| `Ctrl+w l` | Right pane |
+| `Ctrl+w v` | Split side by side |
+| `Ctrl+w s` | Split above and below |
+| `Ctrl+w q` | Close the pane |
+| `Ctrl+w z` | Full screen and back |
+| `Ctrl+w H` | Move the pane left |
+| `Ctrl+w J` | Move the pane down |
+| `Ctrl+w K` | Move the pane up |
+| `Ctrl+w L` | Move the pane right |
+| `Ctrl+w x` | Swap with next pane |
+| `Ctrl+w >` | Wider pane |
+| `Ctrl+w <` | Narrower pane |
+| `Ctrl+w +` | Taller pane |
+| `Ctrl+w -` | Shorter pane |
+| `Ctrl+w =` | Equal panes |
+| `Ctrl+w 1` | Panes in columns |
+| `Ctrl+w 2` | Panes in rows |
+| `Ctrl+w 3` | Panes in a grid |
+| `Ctrl+w 4` | One large pane |
+| `Ctrl+w t` | New tab for panes |
+| `Ctrl+w T` | Pane to a new tab |
+| `Ctrl+w n` | Next tab of panes |
+| `Ctrl+w p` | Previous tab of panes |
+| `Ctrl+w a` | Choose this pane |
+| `Ctrl+w b` | Type in chosen panes |
+
+A new pane shows the list of sessions. `Enter` opens one there, `gs` opens its story, and `Esc` leads back to the list. Closing a pane ends nothing: the session keeps running and stays in the list. A number before a size key is the number of columns or rows.
+
+The title of a pane says what runs there and how it is. **NEEDS YOU** marks one that waits for you. In a window with fewer than 100 columns, panes that lie side by side are shown one at a time, and all of them come back when the window grows. If several panes show the same session, it gets the size of the one you used last. If two sessions have the same name, both get a number, such as **shell in api 2**, and keep it.
+
+Your panes and tabs are there again after a restart of cruisectl. Nothing is started or typed because of that.
+
+To type into several sessions at once, choose each with `Ctrl+w a` and turn it on with `Ctrl+w b`. As long as **TYPING IN 3 SESSIONS** is shown, all of them get your keys. It ends when one of them is out of view or has ended, when you go to another tab, and with cruisectl. A paste that could run something asks first and names all of them.
+
+With the mouse, a first click chooses a pane. Drag a border to resize, a title to move its pane, or a session from the list to open it where you drop it. On the edge of a pane it gets a place of its own, and in the middle it takes the place of what is there, which keeps running. `Esc` cancels.
+
+## The mouse
+
+Everything on the screen can be clicked, and nothing needs a mouse. A click selects and a double click opens. A right click lists what you can do with a story, or with all selected ones, and the wheel scrolls what is under the pointer. Drag a card to another column, or a story of the backlog to another place or onto the name of a sprint; `Esc` cancels. To select text, hold `Shift`; in some terminals it is another key. To turn the mouse off, put this at the top of your [settings file](reference.md#files):
+
+```
+mouse = false
+```

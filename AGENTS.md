@@ -47,7 +47,8 @@ One program, two processes. The engine in the background owns all state and talk
 - The engine keeps running after the UI closes. Stop it before you try a new build.
 - If a message between the UI and the engine changes, raise `PROTOCOL`.
 - Never change an existing migration, add a new one. Old entries of the action log must stay readable.
-- Keys are in `src/ui/actions.rs`, and a test compares the README with them.
+- Keys are in `src/ui/actions.rs`, and a test compares `docs/reference.md` and `docs/guide.md` with them.
+- The README stays short. Details for users go into `docs/`.
 - The ruleset on `main` knows the CI jobs by name. Don't rename them, and add a new one to the `needs` of Quality gate.
 - After changes to committing, merging or undoing in `src/git`, run `just crashes`. The usual tests only crash at some of the steps.
 - Without bubblewrap, the tests for agents are skipped, not failed. `just sandbox` tells you whether it works.
