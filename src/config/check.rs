@@ -1,6 +1,7 @@
 //! Turns the text of a settings file into [`Config`], collecting every mistake.
 
 mod ai;
+mod network;
 mod repo;
 mod templates;
 

@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use super::*;
 use crate::agent::samples::job;
+use crate::pty::Network;
 
 const WORK: WorkId = WorkId(Uuid::from_u128(1));
 
@@ -17,6 +18,7 @@ fn place(folder: &TempDir) -> AgentPlace {
         covered: Vec::new(),
         reads: Vec::new(),
         temp: folder.path().into(),
+        network: Network::default(),
     }
 }
 

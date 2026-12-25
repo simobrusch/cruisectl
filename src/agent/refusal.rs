@@ -20,7 +20,7 @@ impl fmt::Display for Refusal {
                 "The login of the agents isn't surely the one that you logged in with, so nothing \
                  uses it. Log in for the agents again.",
             ),
-            Self::Home(HomeError::Busy(why) | HomeError::Unusable(why)) => f.write_str(why),
+            Self::Home(HomeError::Unusable(why)) => f.write_str(why),
             Self::TooLarge => f.write_str("The agent can't be told more than 10 MB."),
             Self::Start(error) => error.fmt(f),
         }
@@ -31,7 +31,6 @@ impl Refusal {
     /// In a few words, and whether it helps to try again.
     pub fn why(&self) -> (&'static str, bool) {
         match self {
-            Self::Home(HomeError::Busy(_)) => ("The home of the agents can't be used now", true),
             Self::Home(_) => ("The home of the agents can't be used", false),
             Self::TooLarge => (
                 "The task is larger than the 10 MB that an agent takes",

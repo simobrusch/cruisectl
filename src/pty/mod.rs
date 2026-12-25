@@ -19,11 +19,12 @@
 //! with them that of the user: the system lists them in `/proc/self/mountinfo`.
 //! Without a working sandbox no agent starts, and there is no way around that.
 //!
-//! **An agent can use the network**, since it needs its service. So it can send
-//! away what it can read, and it reaches servers on this computer that listen on
-//! a port. It can't make Unix sockets, so it reaches none of those: no keyring,
-//! desktop, `ssh-agent` or Docker. Programs that need one of their own don't
-//! work in there.
+//! **An agent has a network of its own**, with only the hosts that its [`Network`]
+//! names. No server of this computer or of the local network is in it, except for one
+//! port if that is named. A host on the list can still receive all that the agent can
+//! read. It can't make Unix sockets either, so it reaches none of those: no
+//! keyring, desktop, `ssh-agent` or Docker. Programs that need one of their own
+//! don't work in there.
 //!
 //! **Git runs programs that its settings and hooks name**, so agent and user
 //! share none. The agent never sees the `.git` of the work folder: its own lies
@@ -47,6 +48,7 @@ mod helper;
 mod home;
 mod leftovers;
 mod memory;
+mod network;
 mod output;
 mod piped;
 mod places;
@@ -69,6 +71,9 @@ use std::path::PathBuf;
 pub use child::{Running, WriteError, stop_all};
 pub use home::{AgentHome, HomeLock};
 pub use leftovers::clear_leftovers;
+pub use network::{FIRST_LOCAL_PORT, Network, PROXY_PORT, is_host, open_network};
+#[cfg(test)]
+pub(crate) use network::{Internet, tests as network_tests};
 #[cfg(test)]
 pub(crate) use piped::start_piped_with;
 pub use piped::{Piped, start_piped};
@@ -132,6 +137,8 @@ pub enum Limits {
         home: Option<Box<AgentHome>>,
         /// An existing folder that only this agent uses.
         temp: PathBuf,
+        /// All of the network that is there for it.
+        network: Network,
     },
 }
 

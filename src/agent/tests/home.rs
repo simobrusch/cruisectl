@@ -3,9 +3,7 @@
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::process::Command;
 
-use rustix::fs::{CWD, Mode, mkfifoat};
-
-use super::super::home::open;
+use super::super::home::{open, prepare};
 use super::*;
 use crate::ai::Program;
 use crate::pty::tests::fake::SECRET;
@@ -28,10 +26,13 @@ async fn the_home_is_the_works_own() {
     let end = stage.run(job()).await;
 
     assert!(is_done(&end), "{:?}: {}", end.end, end.words);
-    assert_eq!(
-        stage.note("home").trim(),
-        stage.login_folder().to_str().expect("text")
+    let steps = stage.data.join("agent-homes/claude/steps");
+    assert!(
+        stage
+            .note("home")
+            .starts_with(steps.to_str().expect("text"))
     );
+    assert!(steps.read_dir().expect("a folder").next().is_none());
     let seen = format!("{}{{}}", a_login("the first login"));
     assert_eq!(stage.note("seen").trim(), seen);
     let users = stage.note("users");
@@ -44,7 +45,6 @@ async fn the_home_is_the_works_own() {
         "{users}"
     );
     // It is kept, but not where another agent looks.
-    assert!(!stage.login_folder().join("projects/talk").exists());
     assert_eq!(find(&stage.data, "talk").len(), 1);
 }
 
@@ -99,28 +99,6 @@ async fn another_works_conversation_is_not_visible() {
 }
 
 #[tokio::test]
-async fn a_renewed_login_arrives_outside() {
-    if !has_sandbox() {
-        return;
-    }
-    // The way in which Claude Code does it.
-    let renewed = a_login("a renewed login");
-    let stage = Stage::playing(&format!(
-        "cd \"$CLAUDE_CONFIG_DIR\"; printf '%s' '{renewed}' >.credentials.json.tmp
-         mv .credentials.json.tmp .credentials.json"
-    ));
-    assert!(is_done(&stage.run(job()).await));
-    let read = || fs::read_to_string(stage.login()).expect("a login");
-    assert_eq!(read(), renewed);
-
-    // The next one begins with it, and tidying up leaves it alone.
-    stage.play("cat \"$CLAUDE_CONFIG_DIR/.credentials.json\" >\"$TMPDIR/seen\"");
-    assert!(is_done(&stage.run(in_conversation(9)).await));
-    assert_eq!(stage.note("seen"), renewed);
-    assert_eq!(read(), renewed);
-}
-
-#[tokio::test]
 async fn settings_left_by_an_agent_do_not_load() {
     if !has_sandbox() {
         return;
@@ -153,7 +131,7 @@ async fn settings_left_by_an_agent_do_not_load() {
     assert_eq!(stage.note("settings").trim(), "{}");
 }
 
-/// While another agent runs, nobody may tidy up under its feet.
+/// Each has a login of its own, and changes nothing for the other one.
 #[tokio::test]
 async fn two_agents_can_work_at_the_same_time() {
     if !has_sandbox() {
@@ -166,7 +144,7 @@ async fn two_agents_can_work_at_the_same_time() {
     );
     let (one, two) = tokio::join!(stage.run(job()), stage.run(in_conversation(9)));
     assert!(is_done(&one) && is_done(&two), "{one:?} {two:?}");
-    assert_eq!(stage.note("count"), "2\n2\n");
+    assert_eq!(stage.note("count"), "1\n1\n");
 }
 
 #[tokio::test]
@@ -217,7 +195,7 @@ async fn the_login_command_works_and_meets_nothing_of_an_agent() {
     assert!(is_done(&stage.run(job()).await));
     assert_eq!(
         stage.note("seen"),
-        format!("{new}\n{{\"oauthAccount\":{{\"accountUuid\":\"pat\"}}}}\n")
+        format!("{new}\n{{\"oauthAccount\":{{\"accountUuid\":\"pat\"}}}}")
     );
     // There is only one copy of a login.
     assert_eq!(find(&stage.data, ".credentials.json"), [stage.login()]);
@@ -253,30 +231,11 @@ async fn a_pipe_in_the_conversation_is_refused() {
     assert!(!again && end.words.contains("pipe"), "{}", end.words);
 }
 
-/// While one agent runs, nothing is tidied up, so the login folder is refused
-/// as it is.
-#[tokio::test]
-async fn a_pipe_beside_the_login_is_refused() {
-    if !has_sandbox() {
-        return;
-    }
-    let stage = Stage::playing("");
-    let _other = open(&stage.data, Program::Claude, &WORK, CONVERSATION).expect("a home");
-    let pipe = stage.login_folder().join("pipe");
-    mkfifoat(CWD, &pipe, Mode::RUSR).expect("a pipe");
-    let end = stage.run(in_conversation(9)).await;
-    // It is gone when the other one has ended.
-    assert!(
-        failure(&end).1 && end.words.contains("pipe"),
-        "{}",
-        end.words
-    );
-}
-
 #[test]
 fn only_the_user_can_open_the_home() {
     let stage = Stage::new();
-    open(&stage.data, Program::Claude, &WORK, CONVERSATION).expect("a home");
+    let folders = prepare(&stage.data, Program::Claude).expect("folders");
+    open(&folders, &WORK, CONVERSATION).expect("a home");
     let folder = stage.data.join("agent-homes");
     let mode = folder.metadata().expect("a folder").permissions().mode();
     assert_eq!(mode & 0o777, 0o700);
