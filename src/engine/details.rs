@@ -29,7 +29,8 @@ impl Engine {
         known_comments: Option<u64>,
     ) -> Result<Box<StoryDetails>, Unread> {
         let (jira, login, _) = self.jira_of_now();
-        self.details_from(jira, login, key, known_comments).await
+        let details = self.details_from(jira, login, key, known_comments).await;
+        details.map_err(|silence| silence.unread)
     }
 
     /// The story of a work, but only from the site where the user handed it over.
@@ -46,7 +47,14 @@ impl Engine {
             return Err(NoStory::Elsewhere(now));
         }
         let story = self.details_from(jira, login, key, None).await;
-        story.map_err(NoStory::Unread)
+        // Whoever reads one in a window may be about to bring it back, but a step would
+        // only keep others waiting.
+        story.map_err(|Silence { unread, is_refused }| {
+            NoStory::Unread(Unread {
+                is_final: unread.is_final || is_refused,
+                ..unread
+            })
+        })
     }
 
     /// With the number of its login and its account, if anybody knows it.
@@ -63,16 +71,19 @@ impl Engine {
         login: u64,
         key: StoryKey,
         known_comments: Option<u64>,
-    ) -> Result<Box<StoryDetails>, Unread> {
+    ) -> Result<Box<StoryDetails>, Silence> {
         let turns = self.sources().turns(Feed::Jira);
         if let Some(why) = turns.closed() {
-            return Err(unread(&why));
+            return Err(silence(&why));
         }
         let ask = async move { jira.details(&key, known_comments).await };
         let answer = tokio::select! {
             // First, so that nothing of an old account is ever told.
             biased;
-            () = self.until_other_login(login) => return Err(Unread::for_now(LOGIN_CHANGED)),
+            () = self.until_other_login(login) => return Err(Silence {
+                unread: Unread::for_now(LOGIN_CHANGED),
+                is_refused: false,
+            }),
             answer = fetch(CALL_LIMIT, "Jira", ask) => answer,
         };
         if let Err(why) = &answer
@@ -81,7 +92,22 @@ impl Engine {
         {
             turns.close(why.clone());
         }
-        answer.map(Box::new).map_err(|error| unread(&error))
+        answer.map(Box::new).map_err(|error| silence(&error))
+    }
+}
+
+/// Why Jira gave no story.
+struct Silence {
+    unread: Unread,
+    /// It has answered, and asking again changes nothing. A story can be deleted, for
+    /// example.
+    is_refused: bool,
+}
+
+fn silence(error: &PortError) -> Silence {
+    Silence {
+        unread: unread(error),
+        is_refused: matches!(error, PortError::Refused(_)),
     }
 }
 

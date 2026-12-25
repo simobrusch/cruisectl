@@ -71,6 +71,29 @@ async fn each_step_gets_the_story_of_now() {
     assert_ne!(before.title, after.title);
 }
 
+/// Nobody has to wait for it.
+#[tokio::test(start_paused = true)]
+async fn a_story_that_is_gone_is_a_question_at_once() {
+    let two = Two::new().await;
+    let gone = "Jira can't find this. It may be deleted, or you may not see it.";
+    two.t
+        .fake
+        .on_story(failing(PortError::Refused(gone.into())));
+    let start = Instant::now();
+
+    let result = now(&two.t.engine)
+        .story(&saved(Some(samples::account())))
+        .await;
+
+    let text = "The story can't be read from Jira: Jira can't find this. It may be deleted, \
+        or you may not see it";
+    assert_eq!(result, failure(text, false));
+    assert!(start.elapsed() < Duration::from_secs(1));
+    // A window asks again: whoever reads it can be about to repair it.
+    let unread = two.t.engine.details(key(STORY), None).await;
+    assert!(!unread.expect_err("no story").is_final);
+}
+
 /// Another site can have a story with the same key.
 #[tokio::test(start_paused = true)]
 async fn a_story_of_another_site_is_never_taken_for_it() {
