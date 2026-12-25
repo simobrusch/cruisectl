@@ -441,7 +441,14 @@ mod tests {
                 ],
                 "l",
             ),
-            // Main has deleted one of three, and nobody can tell which one.
+            // It can be the first or the last one of ours.
+            (
+                ["q f l g f", "m f g f", "o f l f g l g", "o m f f l g"],
+                "g",
+            ),
+            (["q l f f l", "m f l", "o l f l z l", "o m l l"], "l"),
+            // Main has deleted one of a few, and nobody can tell which one.
+            (["q g g", "m g", "o g l g", "o m g"], "g"),
             (
                 [
                     "q a r t a w r l k a t s k k g g g s",
@@ -494,6 +501,9 @@ mod tests {
             // They are directly below each other, so the text is the same.
             ["q l f z", "m l f z", "o l l f z", "o m l f z"],
             ["q l l f z", "m l f z", "o l l f z", "o m l f z"],
+            // Only a line of ours between them is gone, or nothing.
+            ["q l f z", "m l f z", "o l g l f z", "o m l l f z"],
+            ["q l l f", "m l l f", "o l g l g l f", "o m l g l g l f"],
             // Main has moved it.
             ["q x a b", "m a b x", "o x a b", "o m a b x"],
             ["q x a", "m a x", "o x a", "o m a x"],
