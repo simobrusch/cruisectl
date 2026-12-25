@@ -224,7 +224,7 @@ async fn branches_with_names_that_are_no_text_stay_apart() {
     assert_eq!(named, ["a\\xfe", "a\\xff"]);
     let ids = [theirs];
     let tip = world.commit_of(folder.path(), "HEAD");
-    let pushed = world.folders.push(&folder, &tip, &ids).await;
+    let pushed = world.folders.push(&folder, &tip, &ids, &[]).await;
     pushed.expect("the user agreed");
 }
 
@@ -238,7 +238,7 @@ async fn push_after_question(world: &World, folder: &WorkFolder, name: &str) {
     assert_eq!(names, [name]);
     let ids: Vec<Commit> = branches[0].commits.iter().map(|x| x.id.clone()).collect();
     let tip = world.commit_of(folder.path(), "HEAD");
-    let pushed = world.folders.push(folder, &tip, &ids).await;
+    let pushed = world.folders.push(folder, &tip, &ids, &[]).await;
     pushed.expect("the user agreed");
 }
 
@@ -302,7 +302,7 @@ async fn commits_of_a_deleted_branch_need_the_user() {
     let text = GitError::Deleted(branches).to_string();
     assert!(text.starts_with("1 commit comes from other,"), "{text}");
     let tip = world.commit_of(folder.path(), "HEAD");
-    let push = async |agreed: &[Commit]| world.folders.push(&folder, &tip, agreed).await;
+    let push = async |agreed: &[Commit]| world.folders.push(&folder, &tip, agreed, &[]).await;
     let other = push(std::slice::from_ref(&tip)).await;
     assert!(matches!(other, Err(GitError::Deleted(_))));
     assert_eq!(push(&ids).await, Ok(()));

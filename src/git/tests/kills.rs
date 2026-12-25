@@ -48,7 +48,7 @@ async fn work_until_killed() {
         }
         let state = folders.state(&folder, None).await.expect("state");
         let tip = state.commit.expect("commit");
-        folders.push(&folder, &tip, &[]).await.expect("push");
+        folders.push(&folder, &tip, &[], &[]).await.expect("push");
         let trashed = folders
             .remove(&folder, &Agreed::default(), None)
             .await
@@ -86,7 +86,7 @@ async fn push(world: &World, folder: &WorkFolder) {
     let commits = branches.iter().flat_map(|one| &one.commits);
     let agreed: Vec<_> = commits.map(|commit| commit.id.clone()).collect();
     let tip = world.commit_of(folder.path(), "HEAD");
-    let pushed = world.folders.push(folder, &tip, &agreed).await;
+    let pushed = world.folders.push(folder, &tip, &agreed, &[]).await;
     pushed.expect("push with a yes");
 }
 

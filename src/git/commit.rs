@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use super::agreed_files::AgreedFiles;
+use super::compare::parted;
 use super::create_commit::{Author, NewCommit};
 use super::differ::{Change, differ};
 use super::doubts::Look;
@@ -49,17 +51,15 @@ impl WorkFolders {
     /// `since` stay, and then the newest one is returned even if there is
     /// nothing to add. So it can be called again after a crash.
     ///
-    /// `agreed` are files that were a [`Refused::Doubts`] before. It counts for a
-    /// path, whatever the reason and the content are by then. So once an agent
-    /// has worked again, forget what was agreed to and ask anew. No agent may be
-    /// running. If this fails, no file and no branch has changed, but the
-    /// agent's commits can be on the branch already.
+    /// `agreed` is the answer to a [`Refused::Doubts`] or [`Refused::Markers`]
+    /// from before. No agent may be running. If this fails, no file and no branch
+    /// has changed, but the agent's commits can be on the branch already.
     pub async fn commit_all(
         &self,
         folder: &WorkFolder,
         since: &Commit,
         message: &str,
-        agreed: &[PathBuf],
+        agreed: &AgreedFiles,
     ) -> Result<Committed, GitError> {
         let message = readable(message);
         if message.is_empty() {
@@ -76,16 +76,18 @@ impl WorkFolders {
         let old = tree_of(&own, &tip).await?;
         let start = tree_of(&own, since).await?;
         let mut olds = vec![start.to_string()];
-        // Main may have come in with a commit of the user.
+        // Main may have come in with a commit of the user, also an older one.
         let main = self.store.tip(&self.store.repo().default_branch).await?;
-        if let Some(main) = main
-            && leads_to(&own, &main, &tip).await?
-        {
-            olds.push(tree_of(&own, &main).await?.to_string());
+        if let Some(main) = main {
+            olds.extend(
+                parted(&own, &main, &tip)
+                    .await?
+                    .map(|main| main.to_string()),
+            );
         }
         let olds: Vec<&str> = olds.iter().map(String::as_str).collect();
         refuse(
-            marked(&own, &olds, &files.tree, &[]).await?,
+            marked(&own, &olds, &files.tree, &[], &agreed.examples).await?,
             Refused::Markers,
         )?;
         let look = Look {
@@ -93,7 +95,7 @@ impl WorkFolders {
             commits: [since, &tip],
             rules: &[since],
         };
-        let is_agreed = |path: &Path, _| agreed.iter().any(|known| known == path);
+        let is_agreed = |path: &Path, _| agreed.has_doubt(path);
         refuse(look.doubts(&own, is_agreed).await?, Refused::Doubts)?;
         if files.tree == old {
             return self.done(&own, tip, Some(since), files).await;

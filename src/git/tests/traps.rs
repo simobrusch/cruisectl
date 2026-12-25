@@ -124,7 +124,7 @@ impl Trapped {
         let commit = folders.state(folder, tip.as_ref()).await.expect(name);
         assert!(commit.ahead > Some(0), "{name}");
         let commit = commit.commit.expect(name);
-        folders.push(folder, &commit, &[]).await.expect(name);
+        folders.push(folder, &commit, &[], &[]).await.expect(name);
         assert_eq!(world.commit_of("remote", BRANCH), commit, "{name}");
 
         let file = folder.path().join("total.rs");

@@ -5,6 +5,7 @@
 
 use std::collections::HashSet;
 use std::ffi::OsStr;
+use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
@@ -203,9 +204,33 @@ pub(super) async fn merged(
     ours: &Commit,
     main: &Commit,
 ) -> Result<(Tree, Vec<PathBuf>), GitError> {
+    merged_with(own, ours, main, &["merge.conflictStyle=merge"]).await
+}
+
+/// The same, for [`parts`](super::hunks::parts): each conflict has the old lines
+/// too, and marks of this length.
+pub(super) async fn merged_for_parts(
+    own: &StandIn<'_>,
+    ours: &Commit,
+    main: &Commit,
+    length: usize,
+) -> Result<(Tree, Vec<PathBuf>), GitError> {
+    let file = own.name("long-marks");
+    let line = format!("* conflict-marker-size={length}\n");
+    fs::write(&file, line).map_err(|error| GitError::file(&file, &error))?;
+    let attributes = format!("core.attributesFile={}", file.display());
+    let settings = ["merge.conflictStyle=diff3", &attributes];
+    merged_with(own, ours, main, &settings).await
+}
+
+async fn merged_with(
+    own: &StandIn<'_>,
+    ours: &Commit,
+    main: &Commit,
+    settings: &[&str],
+) -> Result<(Tree, Vec<PathBuf>), GitError> {
+    let settings = settings.iter().flat_map(|setting| ["-c", *setting]);
     let words = [
-        "-c",
-        "merge.conflictStyle=merge",
         "-c",
         "merge.directoryRenames=true",
         "-c",
@@ -218,8 +243,8 @@ pub(super) async fn merged(
         ours.as_str(),
         main.as_str(),
     ];
-    let call = own.call(words).long();
-    let answer = own.answer(&call).await?;
+    let words: Vec<&str> = settings.chain(words).collect();
+    let answer = own.answer(&own.words(&words).long()).await?;
     if !matches!(answer.code, Some(0 | 1)) {
         // An older one takes the words for the names of trees.
         let is_old = answer.code == Some(129) || answer.errors.contains("usage:");

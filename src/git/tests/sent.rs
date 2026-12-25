@@ -141,7 +141,7 @@ async fn a_note_stays_until_a_push_with_it_has_arrived() {
     world.script("remote/hooks/post-receive", &gone);
     world.push(&folder).await.expect("the remote had it");
     let agreed = [commit.clone()];
-    let push = async |tip: &Commit| world.folders.push(&folder, tip, &agreed).await;
+    let push = async |tip: &Commit| world.folders.push(&folder, tip, &agreed, &[]).await;
     // The remote says no to what the user agreed to: nothing new is known about
     // the first push.
     world.script("remote/hooks/pre-receive", "exit 1");
