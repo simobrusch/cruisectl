@@ -14,14 +14,13 @@ mod rights;
 mod trouble;
 mod whole;
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
 use tokio::time::advance;
 
 use super::*;
-use crate::domain::{IssueId, Person, Story};
+use crate::domain::{IssueId, Story};
 use crate::jira::JiraCloud;
 use crate::jira::fake::Seen;
 use crate::jira::fake::data::{Data, TestClock};
@@ -41,15 +40,7 @@ impl Reader {
     /// Nothing is read yet.
     pub(super) fn new(data: Data) -> Self {
         let clock = data.clock.clone();
-        let fake = Fake::start();
-        fake.hold(data);
-        let me = Person {
-            id: "alex-1".into(),
-            name: "Alex".into(),
-        };
-        let time = clock.clone();
-        let jira = JiraCloud::new(client(&fake), SITE, me, 7, Arc::default());
-        let jira = jira.with_clock(Box::new(move || time.running()));
+        let (fake, jira) = crate::jira::fake::cloud(data);
         Self { fake, jira, clock }
     }
 

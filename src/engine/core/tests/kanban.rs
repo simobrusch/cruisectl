@@ -20,11 +20,10 @@ struct Kanban {
 
 impl Kanban {
     async fn with(data: Data) -> Self {
-        let jira = Jira::start();
-        jira.hold(data);
+        let (jira, client) = jira::cloud(data);
         let dir = tempdir().expect("temp dir");
         let ports = Ports {
-            jira: Arc::new(jira::cloud(&jira)),
+            jira: Arc::new(client),
             ..demo::ports(jiff::Timestamp::UNIX_EPOCH)
         };
         let engine = Engine::with_pause(ports, open_store(&dir), false, Duration::ZERO);
@@ -175,7 +174,7 @@ async fn after_a_start_the_board_keeps_its_stories_while_its_list_is_missing() {
         data.broken.insert(path.into(), jira::Reply::text(500, ""));
     });
     let ports = Ports {
-        jira: Arc::new(jira::cloud(&t.jira)),
+        jira: Arc::new(jira::cloud_on(&t.jira)),
         ..demo::ports(jiff::Timestamp::UNIX_EPOCH)
     };
     let store = open_store(&t.dir);

@@ -89,7 +89,7 @@ impl Piped {
         tokio::spawn(started.session.watch(wished, says));
         let feeder = tokio::spawn(feed(started.stdin, input));
         let (tell, errors) = watch::channel(None);
-        let mut pipe = Output::new(started.stderr, state.clone());
+        let mut pipe = Output::of_pipe(started.stderr, state.clone());
         tokio::spawn(async move {
             let mut tail = Tail::new(MOST_ERRORS);
             while let Some(piece) = pipe.next(pending()).await {
@@ -98,7 +98,7 @@ impl Piped {
             tell.send_replace(Some(tail.text()));
         });
         Self {
-            output: Mutex::new(Output::new(started.stdout, state.clone())),
+            output: Mutex::new(Output::of_pipe(started.stdout, state.clone())),
             errors,
             feeder: feeder.abort_handle(),
             state,

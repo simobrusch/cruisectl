@@ -49,10 +49,27 @@ fn similar_titles_are_shown() {
 
     ui.keys(&known.title.to_lowercase());
 
-    let similar = format!("Similar: {} {}", known.key, known.title);
+    let similar = format!("│ Similar: {} {}", known.key, known.title);
     assert!(ui.shows(&similar), "{similar} isn't in\n{}", ui.text());
     // It only informs.
     assert_eq!(typed(&tick(&mut ui, 1)).title, known.title.to_lowercase());
+}
+
+/// A title of a colleague can't pass for a hint of ours.
+#[test]
+fn each_row_of_a_similar_title_has_a_bar() {
+    let title = format!("{}Your story is saved.", "Pay ".repeat(30));
+    let mut data = snapshot();
+    data.stories[0].title.clone_from(&title);
+    let mut ui = form();
+    ui.app.on_message(ToUi::Snapshot(Box::new(data)));
+    ui.keys(&"Pay ".repeat(30));
+    ui.keys("Your story is saved");
+    let shown = ui.text();
+    let rows: Vec<&str> = shown.lines().filter(|x| x.contains("Pay Pay")).collect();
+    let rows: Vec<&&str> = rows.iter().filter(|x| !x.contains("Title")).collect();
+    assert!(rows.len() > 1, "{shown}");
+    assert!(rows.iter().all(|row| row.contains("│ │ ")), "{shown}");
 }
 
 #[test]
@@ -306,7 +323,8 @@ fn closing_keeps_a_draft_only_if_there_is_something_to_keep() {
         StoryRequest::Drop {
             id: ID,
             seen,
-            confirmed: true
+            known: None,
+            texts: Vec::new(),
         }
     );
 

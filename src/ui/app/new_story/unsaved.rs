@@ -61,7 +61,12 @@ impl App {
             StoryStep::LookAgain => StoryRequest::LookAgain { id },
             StoryStep::StopAi => StoryRequest::Ai(AiRequest::Stop { id }),
             StoryStep::CreateAnyway => return self.create_anyway(id, false),
-            StoryStep::Drop => return self.drop_unsaved(id, false),
+            StoryStep::Drop => StoryRequest::Drop {
+                id,
+                seen: None,
+                known: None,
+                texts: Vec::new(),
+            },
         };
         self.ask_about_card(id, request, What::Other)
     }
@@ -72,14 +77,12 @@ impl App {
         self.ask_about_card(id, request, What::Anyway(id))
     }
 
-    /// `confirmed` if the user knows what is lost.
-    pub(super) fn drop_unsaved(&mut self, id: Uuid, confirmed: bool) -> Vec<Effect> {
-        let request = StoryRequest::Drop {
-            id,
-            seen: None,
-            confirmed,
-        };
-        self.ask_about_card(id, request, What::Drop(id))
+    /// The user knows what is lost. The request is the engine's own.
+    pub(super) fn drop_known(&mut self, request: StoryRequest) -> Vec<Effect> {
+        match request {
+            StoryRequest::Drop { id, .. } => self.ask_about_card(id, request, What::Other),
+            _ => Vec::new(),
+        }
     }
 
     pub(super) fn ask_about_card(

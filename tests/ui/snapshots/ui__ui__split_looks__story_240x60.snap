@@ -4,7 +4,7 @@ expression: look(size).ui.text()
 ---
   DEMO    Sprint 42   4 days left                                                                                                                                                                            6 need you   2 working   1 waiting
  My work  Board  Backlog  Pipelines  Agents  Log                                                                                                                                                                                 synced 20s ago
- Esc Back   Tab Next tab   / Search   o Browser   Ctrl+w v Split   Ctrl+w s Split below   Ctrl+w q Close   Ctrl+w = Equal   Ctrl+w z Full screen   Ctrl+w t New tab   Ctrl+w T To a new tab   Ctrl+w x Swap   : Type a command   ? All keys
+ Esc Back   e Edit   o Browser   / Search   Tab Next tab   Ctrl+w v Split   Ctrl+w s Split below   Ctrl+w q Close   Ctrl+w = Equal   Ctrl+w z Full screen   Ctrl+w t New tab   Ctrl+w T To a new tab   …   : Type a command   ? All keys
 ─ NAVIGATION ─ PAY-151 ────────────────────────────────────────────────────────────────────────────────────────────────│─ shell in alpha ─ ● running ───────────────────────────────────────────────────────────────────────────────────────────
  PAY-151  Add rate limit                                                                                   In Progress │$ cargo test
  1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks                                                      │all fine in alpha

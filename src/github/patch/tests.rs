@@ -114,7 +114,7 @@ fn no_code_or_hidden_mark_is_left_in_a_patch() {
     let text = "@@ -1 +1 @@ \u{1b}[2Jfn\u{202e}\n-\u{1b}[31ma\u{200b}\r\n+\tif \u{2066}b\u{7}";
     let hunks = patch(text).expect("a good patch");
     assert_eq!(hunks[0].header, "@@ -1 +1 @@ fn");
-    assert_eq!(shown(&hunks[0].lines), ["- 1 . a", "+ . 1     if b"]);
+    assert_eq!(shown(&hunks[0].lines), ["- 1 . a", "+ . 1 \tif b"]);
 }
 
 #[test]
@@ -136,6 +136,30 @@ fn a_huge_patch_is_cut_and_says_so() {
     let long = patch(&format!("@@ -0,0 +1 @@\n+{}", "x".repeat(50_000))).expect("a good patch");
     let text = &long[0].lines[0].text;
     assert!(text.len() < 5_000 && text.ends_with("[cut]"));
+}
+
+/// Somebody copies them, and a Makefile without its tabs doesn't work.
+#[test]
+fn code_keeps_its_tabs() {
+    let hunks = patch("@@ -0,0 +1 @@\n+\tgo run\t./...").expect("a good patch");
+    assert_eq!(hunks[0].lines[0].text, "\tgo run\t./...");
+}
+
+#[test]
+fn a_row_knows_what_of_it_is_code() {
+    let code = |line: &str| {
+        let hunks = patch(&format!("@@ -0,0 +1 @@\n+{line}")).expect("a good patch");
+        let (code, is_cut) = hunks[0].lines[0].code();
+        (code.to_string(), is_cut)
+    };
+    let most = "x".repeat(4_000);
+    assert_eq!(code(&most), (most.clone(), false));
+    assert_eq!(code(&format!("{most}y")), (most.clone(), true));
+    // Codes that nobody sees don't count, however long they are.
+    let title = format!("\u{1b}]{}\u{7}", "t".repeat(70_000));
+    assert_eq!(code(&format!("a{title}b")), ("ab".into(), false));
+    // This one says it itself.
+    assert_eq!(code("a [cut]"), ("a [cut]".into(), false));
 }
 
 #[test]

@@ -184,6 +184,10 @@ impl App {
         (optional, self.key_hints(&[Cmd::CommandPrompt, Cmd::Help]))
     }
 
+    fn name_of_open(&self) -> Option<&'static str> {
+        self.detail.as_ref()?.name_of_open(self.snapshot.as_ref()?)
+    }
+
     /// Commands without a key are left out.
     fn key_hints(&self, cmds: &[Cmd]) -> Vec<Hint> {
         let hint = |cmd: &Cmd| {
@@ -200,6 +204,7 @@ impl App {
                 Cmd::Approve if self.doubt().is_some() => "Settled",
                 Cmd::Story => "Story",
                 Cmd::ToggleSprint if !self.board().has_sprints() => BOARD_OR_BACKLOG,
+                Cmd::Open => self.name_of_open().unwrap_or(binding.action.description),
                 _ => binding.action.description,
             };
             let keys = display(binding.keys.first()?);

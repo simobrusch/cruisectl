@@ -6,7 +6,9 @@ use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use serde_json::json;
 
-use super::{Client, JiraCloud, web};
+use super::JiraCloud;
+use super::client::Client;
+use super::web;
 use crate::domain::Person;
 use crate::http::fake::Service;
 use crate::http::web::Web;
@@ -16,6 +18,7 @@ pub(crate) use crate::http::fake::{Reply, Seen};
 
 pub(crate) mod create;
 pub(crate) mod data;
+mod edit;
 mod sprints;
 mod whole;
 pub(crate) mod writes;
@@ -27,18 +30,26 @@ pub(crate) const API: &str = "api.atlassian.com";
 
 pub(crate) type Fake = crate::http::fake::Fake<Data>;
 
-/// The board of Alex on this server.
-pub(crate) fn cloud(fake: &Fake) -> JiraCloud {
+/// A client of a Jira with this data, whose clock is that of the data.
+pub(crate) fn cloud(data: Data) -> (Fake, JiraCloud) {
+    let fake = Fake::start();
+    fake.hold(data);
+    let jira = cloud_on(&fake);
+    (fake, jira)
+}
+
+/// Another client of the same Jira, such as after a start of the engine.
+pub(crate) fn cloud_on(fake: &Fake) -> JiraCloud {
+    let time = fake.edit(|data| data.clock.clone());
     let web = Web::to_fake(fake);
     let base = web::site(&web, SITE).expect("a site");
-    let token = Secret::new("made-up-token");
-    let client = Client::new(web, base, "alex@example.com", &token);
+    let client = Client::new(web, base, "alex@example.com", &Secret::new("made-up-token"));
     let me = Person {
         id: "alex-1".into(),
         name: "Alex".into(),
     };
-    let board = 7;
-    JiraCloud::new(client, SITE, me, board, Arc::default())
+    let jira = JiraCloud::new(client, SITE, me, 7, Arc::default());
+    jira.with_clock(Box::new(move || time.running()))
 }
 
 impl Service for Data {

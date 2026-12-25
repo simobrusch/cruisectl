@@ -4,6 +4,7 @@
 use jiff::Timestamp;
 use uuid::Uuid;
 
+use crate::domain::quoted;
 use crate::engine::create::desk::Entry;
 use crate::engine::state::State;
 use crate::engine::text::one_line;
@@ -52,9 +53,9 @@ impl State {
         let one = finished.find(|one| one.is_from_note_of(draft, now))?;
         let mut stories = self.board.stories.iter();
         let story = stories.find(|story| story.key == one.key);
-        let title = story.map(|story| format!(" “{}”", one_line(&story.title)));
+        let title = story.map(|story| format!("\n{}", quoted(&one_line(&story.title))));
         let title = title.unwrap_or_default();
-        Some(format!("{}{title} was made from the same note.", one.key))
+        Some(format!("{} was made from the same note.{title}", one.key))
     }
 
     /// Those that an AI writes, but began later than this one. If two counted for
@@ -73,19 +74,19 @@ fn may_be_in_jira(entry: &Entry) -> bool {
 }
 
 fn says(entry: &Entry) -> String {
-    let title = one_line(entry.draft.title.trim());
+    let title = quoted(&one_line(entry.draft.title.trim()));
     if entry.is_sending {
         return format!(
-            "The story “{title}” from the same note is being sent to Jira, see :backlog."
+            "Another story from the same note is being sent to Jira, see :backlog.\n{title}"
         );
     }
     if may_be_in_jira(entry) {
         return format!(
-            "The story “{title}” from the same note may already be in Jira, see :backlog."
+            "Another story from the same note may already be in Jira, see :backlog.\n{title}"
         );
     }
     if entry.ai.is_some() {
         return "An AI is writing a story from the same note, see :backlog.".into();
     }
-    format!("The draft “{title}” was made from the same note.")
+    format!("Another draft was made from the same note.\n{title}")
 }

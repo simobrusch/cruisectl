@@ -1,5 +1,5 @@
 {
-  "protocol": 17,
+  "protocol": 18,
   "to_engine": [
     [
       {
@@ -143,8 +143,12 @@
               "kind": "Bug",
               "typing": {
                 "edited": [
-                  "00000000-0000-0000-0000-000000000004"
+                  {
+                    "file": "00000000-0000-0000-0000-000000000004",
+                    "version": 1
+                  }
                 ],
+                "edits": "PAY-1",
                 "now": "00000000-0000-0000-0000-000000000003",
                 "seen": [
                   "00000000-0000-0000-0000-000000000002"
@@ -178,6 +182,21 @@
           },
           "ask": 1,
           "request": {
+            "Edit": {
+              "key": "PAY-1"
+            }
+          }
+        }
+      },
+      {
+        "NewStory": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
             "Keep": {
               "id": "00000000-0000-0000-0000-000000000001",
               "input": {
@@ -195,8 +214,12 @@
               },
               "typing": {
                 "edited": [
-                  "00000000-0000-0000-0000-000000000004"
+                  {
+                    "file": "00000000-0000-0000-0000-000000000004",
+                    "version": 1
+                  }
                 ],
+                "edits": "PAY-1",
                 "now": "00000000-0000-0000-0000-000000000003",
                 "seen": [
                   "00000000-0000-0000-0000-000000000002"
@@ -234,8 +257,12 @@
               },
               "typing": {
                 "edited": [
-                  "00000000-0000-0000-0000-000000000004"
+                  {
+                    "file": "00000000-0000-0000-0000-000000000004",
+                    "version": 1
+                  }
                 ],
+                "edits": "PAY-1",
                 "now": "00000000-0000-0000-0000-000000000003",
                 "seen": [
                   "00000000-0000-0000-0000-000000000002"
@@ -286,11 +313,35 @@
           "ask": 1,
           "request": {
             "Drop": {
-              "confirmed": true,
               "id": "00000000-0000-0000-0000-000000000001",
+              "known": {
+                "doubt": "Missing",
+                "version": "00000000-0000-0000-0000-000000000001"
+              },
               "seen": [
                 "00000000-0000-0000-0000-000000000001"
+              ],
+              "texts": [
+                {
+                  "file": "00000000-0000-0000-0000-000000000001",
+                  "version": 1
+                }
               ]
+            }
+          }
+        }
+      },
+      {
+        "NewStory": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Shown": {
+              "notice": "00000000-0000-0000-0000-000000000001"
             }
           }
         }
@@ -1659,6 +1710,32 @@
             "since": "1970-01-01T00:00:06Z",
             "target": "shop/pay#12",
             "what": "GitHub: comment"
+          }
+        ],
+        "edits": [
+          {
+            "key": "PAY-1",
+            "stage": "Writing",
+            "story": "1",
+            "title": "Pay by card"
+          },
+          {
+            "key": "PAY-2",
+            "stage": "Saving",
+            "story": "2",
+            "title": "Pay by card"
+          },
+          {
+            "key": "PAY-3",
+            "stage": "Unclear",
+            "story": "3",
+            "title": "Pay by card"
+          },
+          {
+            "key": "PAY-4",
+            "stage": "Replaced",
+            "story": "4",
+            "title": "Pay by card"
           }
         ],
         "elsewhere": 1,
@@ -4646,6 +4723,20 @@
         "Outcome": {
           "id": 1,
           "outcome": {
+            "Replaced": {
+              "key": "PAY-1",
+              "notice": {
+                "id": "00000000-0000-0000-0000-000000000001",
+                "text": "Somebody saved this too."
+              }
+            }
+          }
+        }
+      },
+      {
+        "Outcome": {
+          "id": 1,
+          "outcome": {
             "NeedsConfirmation": "Move it?"
           }
         }
@@ -6143,7 +6234,158 @@
       {
         "NewStory": {
           "answer": {
+            "Partly": {
+              "page": {
+                "edit": {
+                  "held_back": [
+                    "summary"
+                  ],
+                  "is_changed": true,
+                  "key": "PAY-1",
+                  "locked": {
+                    "summary": "No."
+                  },
+                  "may_arrive": true,
+                  "url": "https://example.com/browse/PAY-1"
+                },
+                "form": {
+                  "cannot": [
+                    "Region"
+                  ],
+                  "fields": [
+                    {
+                      "id": "customfield_1",
+                      "is_required": true,
+                      "kind": "Text",
+                      "name": "Team"
+                    },
+                    {
+                      "id": "customfield_1",
+                      "is_required": true,
+                      "kind": "LongText",
+                      "name": "Team"
+                    },
+                    {
+                      "id": "customfield_1",
+                      "is_required": true,
+                      "kind": "Number",
+                      "name": "Team"
+                    },
+                    {
+                      "id": "customfield_1",
+                      "is_required": true,
+                      "kind": "Date",
+                      "name": "Team"
+                    },
+                    {
+                      "id": "customfield_1",
+                      "is_required": true,
+                      "kind": {
+                        "One": [
+                          {
+                            "label": "Cards",
+                            "via": "1"
+                          }
+                        ]
+                      },
+                      "name": "Team"
+                    },
+                    {
+                      "id": "customfield_1",
+                      "is_required": true,
+                      "kind": {
+                        "Many": [
+                          {
+                            "label": "Cards",
+                            "via": "1"
+                          }
+                        ]
+                      },
+                      "name": "Team"
+                    },
+                    {
+                      "id": "customfield_1",
+                      "is_required": true,
+                      "kind": {
+                        "Person": [
+                          {
+                            "label": "Cards",
+                            "via": "1"
+                          }
+                        ]
+                      },
+                      "name": "Team"
+                    },
+                    {
+                      "id": "customfield_1",
+                      "is_required": true,
+                      "kind": "Labels",
+                      "name": "Team"
+                    },
+                    {
+                      "id": "customfield_1",
+                      "is_required": true,
+                      "kind": "Parent",
+                      "name": "Team"
+                    }
+                  ],
+                  "has_estimate": true,
+                  "kind": "Story",
+                  "kinds": [
+                    "Story"
+                  ],
+                  "project": "PAY",
+                  "text": "## Why"
+                },
+                "found": {
+                  "field": "customfield_1",
+                  "file": "00000000-0000-0000-0000-000000000004",
+                  "text": "Found"
+                },
+                "id": "00000000-0000-0000-0000-000000000001",
+                "input": {
+                  "estimate": 2.5,
+                  "fields": {
+                    "labels": [
+                      "cards"
+                    ]
+                  },
+                  "kind": "Story",
+                  "project": "PAY",
+                  "sprint": 1,
+                  "text": "## Why",
+                  "title": "Pay by card"
+                },
+                "notes": [
+                  "A note."
+                ],
+                "version": "00000000-0000-0000-0000-000000000002"
+              },
+              "replaced": {
+                "id": "00000000-0000-0000-0000-000000000001",
+                "text": "Somebody saved this too."
+              }
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "NewStory": {
+          "answer": {
             "Page": {
+              "edit": {
+                "held_back": [
+                  "summary"
+                ],
+                "is_changed": true,
+                "key": "PAY-1",
+                "locked": {
+                  "summary": "No."
+                },
+                "may_arrive": true,
+                "url": "https://example.com/browse/PAY-1"
+              },
               "form": {
                 "cannot": [
                   "Region"
@@ -6296,6 +6538,21 @@
       {
         "NewStory": {
           "answer": {
+            "WouldLose": {
+              "question": "Throw it away?",
+              "yes": {
+                "Open": {
+                  "id": "00000000-0000-0000-0000-000000000001"
+                }
+              }
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "NewStory": {
+          "answer": {
             "NotSent": {
               "id": "00000000-0000-0000-0000-000000000001",
               "why": "No."
@@ -6316,6 +6573,17 @@
         "NewStory": {
           "answer": {
             "Failed": "No."
+          },
+          "ask": 1
+        }
+      },
+      {
+        "NewStory": {
+          "answer": {
+            "Replaced": {
+              "id": "00000000-0000-0000-0000-000000000001",
+              "text": "Somebody saved this too."
+            }
           },
           "ask": 1
         }
