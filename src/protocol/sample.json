@@ -1,5 +1,5 @@
 {
-  "protocol": 19,
+  "protocol": 20,
   "to_engine": [
     [
       {
@@ -4336,6 +4336,7 @@
               "repo": "shop/pay"
             },
             "repo": "shop/pay",
+            "series": "1",
             "state": "Failed",
             "url": "https://github.com/shop/pay/actions/runs/7",
             "workflow": "deploy"
@@ -4353,6 +4354,7 @@
               "repo": "shop/pay"
             },
             "repo": "shop/pay",
+            "series": "1",
             "state": "Failed",
             "url": "https://github.com/shop/pay/actions/runs/7",
             "workflow": "deploy"

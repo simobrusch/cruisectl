@@ -360,12 +360,17 @@ fn failed_runs_and_jobs_come_first_with_their_log() {
         let other = |id, workflow: &str, state, minutes| Run {
             id,
             workflow: workflow.into(),
+            series: match workflow {
+                "CI" => failed.series.clone(),
+                other => other.into(),
+            },
             state,
             at: ago(minutes),
             ..failed.clone()
         };
         s.runs.insert(0, other(50, "Docs", RunState::Passed, 1));
-        s.runs.insert(0, other(51, "CI", RunState::Passed, 90));
+        // Newer runs have higher IDs.
+        s.runs.insert(0, other(0, "CI", RunState::Passed, 90));
     });
     let text = tab(s, story(148), "6").text();
 

@@ -234,6 +234,37 @@ fn a_failed_run_on_main_needs_you() {
 }
 
 #[test]
+fn the_default_branch_need_not_be_main() {
+    let reasons = |default_branch: Option<&str>, branch: &str| {
+        let list = work_list(&Snapshot {
+            repos: vec![Repo {
+                id: "shop/pay".into(),
+                default_branch: default_branch.map(String::from),
+                right: RepoRight::Read,
+                synced_at: None,
+                quick_environments: Vec::new(),
+            }],
+            runs: vec![Run {
+                branch: branch.into(),
+                ..run(4, RunState::Failed)
+            }],
+            ..snapshot()
+        });
+        let reasons = list.needs_you.into_iter().map(|item| item.reason);
+        reasons.collect::<Vec<_>>()
+    };
+
+    assert_eq!(reasons(Some("trunk"), "trunk"), ["deploy failed on trunk"]);
+    assert!(reasons(Some("trunk"), "main").is_empty());
+    // As long as nobody knows it, the usual names count.
+    assert_eq!(reasons(None, "master"), ["deploy failed on master"]);
+    assert_eq!(reasons(None, "main"), ["deploy failed on main"]);
+    assert!(reasons(None, "trunk").is_empty());
+    // The one of a fork is another branch.
+    assert!(reasons(Some("main"), "octocat:main").is_empty());
+}
+
+#[test]
 fn a_failed_run_on_another_branch_does_not_need_you() {
     let list = with_run(Run {
         branch: "feat/card".into(),

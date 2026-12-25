@@ -3,6 +3,7 @@
 use std::time::Instant;
 
 use super::*;
+use crate::pty::network_tests::{HOST, ask, echo};
 use crate::pty::tests::fake::SECRET;
 
 const LONG: Duration = Duration::from_secs(3600);
@@ -164,4 +165,76 @@ except OSError:
 END"#;
     let end = Stage::new().test(script, LONG).await;
     assert_eq!(end.output, "hello over tcp\nrefused\n");
+}
+
+#[tokio::test]
+async fn a_test_run_has_no_way_out() {
+    if !has_sandbox() {
+        return;
+    }
+    let server = echo().await;
+    let stage = Stage::new();
+    let end = stage
+        .test(
+            &format!(
+                "env | grep -i proxy || echo none
+                 (head -n 1 </dev/tcp/127.0.0.1/{}) || true
+                 (head -n 1 </dev/tcp/192.88.98.1/443) || true
+                 (head -n 1 </dev/tcp/example.com/443) || true
+                 tail -n +3 /proc/net/dev | wc -l",
+                server.port()
+            ),
+            LONG,
+        )
+        .await;
+    assert_eq!(end.code, Some(0), "{}", end.output);
+    assert!(end.output.starts_with("none\n"), "{}", end.output);
+    assert!(!end.output.contains("welcome"), "{}", end.output);
+    // Only the network of the sandbox itself.
+    assert!(end.output.ends_with("\n1\n"), "{}", end.output);
+    assert!(end.blocked.is_empty());
+}
+
+#[tokio::test]
+async fn tests_reach_a_server_they_started_themselves() {
+    if !has_sandbox() {
+        return;
+    }
+    // Perl is there wherever Git is.
+    let server = "perl -MIO::Socket::INET -e '
+        $s = IO::Socket::INET->new(Listen => 1, LocalAddr => q(127.0.0.1)) or die;
+        print $s->sockport, qq(\\n); close STDOUT; $c = $s->accept; print $c qq(it works\\n)'";
+    let command = format!(
+        "exec 3< <({server})
+         read -r port <&3
+         head -n 1 </dev/tcp/127.0.0.1/$port"
+    );
+    let end = Stage::new().test(&command, LONG).await;
+    assert_eq!(end.output, "it works\n");
+}
+
+#[tokio::test]
+async fn tests_reach_what_the_settings_name_and_say_what_they_miss() {
+    if !has_sandbox() {
+        return;
+    }
+    let mut stage = Stage::new();
+    let internet = stage.with_internet().await;
+    let port = echo().await.port();
+    stage.network = Network {
+        hosts: vec![HOST.into()],
+        local_port: Some(port),
+    };
+    let command = [
+        ask(HOST, HOST),
+        ask("other.example.com", "other.example.com"),
+        format!("head -n 1 </dev/tcp/127.0.0.1/{port}"),
+    ];
+    let end = stage.test(&command.join("\n"), LONG).await;
+    assert_eq!(end.output.matches("welcome").count(), 2, "{}", end.output);
+    assert_eq!(internet.connected().len(), 1);
+    assert_eq!(
+        end.blocked,
+        ["other.example.com isn't on the list of allowed hosts"]
+    );
 }

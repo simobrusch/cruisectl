@@ -2,6 +2,7 @@
 //! what it lacks.
 
 mod names;
+mod runs;
 
 use std::collections::{HashMap, HashSet};
 use std::mem;
@@ -77,11 +78,17 @@ impl Hub {
     /// What the next fetch has to ask for. Until its answer is taken, it counts
     /// as lost.
     pub fn next_ask(&mut self, now: Timestamp) -> GitHubAsk {
-        let (changed, runs) = self.names.next(now);
+        let (changed, mut runs) = self.names.next(now);
         let mut items = self.clients.iter().rev().map(|(_, item)| item);
+        let on_screen = items.find_map(Option::clone);
+        // The list may not reach down to it, and its ID alone doesn't name its repo.
+        let shown = self.data.runs.iter();
+        let shown = shown.filter(|run| on_screen == Some(ItemRef::Run(run.id)));
+        let shown: Vec<_> = shown.map(name).filter(|x| !runs.contains(x)).collect();
+        runs.extend(shown);
         GitHubAsk {
             watched: !self.clients.is_empty(),
-            on_screen: items.find_map(Option::clone),
+            on_screen,
             changed,
             runs,
             whole: !mem::replace(&mut self.has_answer, false),
@@ -206,10 +213,11 @@ fn whole(fetched: &GitHubFetched, new: &GitHubData, old: GitHubData, now: Timest
     let repos: Vec<Repo> = repos.chain(kept.cloned()).collect();
     let is_watched = |id: &str| repos.iter().any(|repo| repo.id == id);
 
+    let read = runs::with_known_jobs(once(new.runs.clone()), &old.runs);
     let runs = kept_runs(fetched, new, old.runs, now);
     let runs = runs.into_iter();
     let runs = runs.filter(|run| is_watched(&run.repo) && !is_gone(GitHubItem::Run(name(run))));
-    let runs = once(new.runs.clone()).into_iter().chain(runs).collect();
+    let mut runs: Vec<Run> = read.into_iter().chain(runs).collect();
 
     let read: HashSet<&PrId> = new.prs.iter().map(|pr| &pr.id).collect();
     let is_kept = |pr: &Pr| {
@@ -221,9 +229,11 @@ fn whole(fetched: &GitHubFetched, new: &GitHubData, old: GitHubData, now: Timest
         ended.is_none_or(|at| now.duration_since(at) < KEPT)
     };
     let prs = once(new.prs.clone()).into_iter().chain(kept);
+    let prs: Vec<Pr> = prs.filter(is_recent).collect();
+    runs::link(&mut runs, &prs);
     GitHubData {
         me: new.me.clone().or(old.me),
-        prs: prs.filter(is_recent).collect(),
+        prs,
         repos,
         runs,
     }

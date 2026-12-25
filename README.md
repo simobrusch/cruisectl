@@ -101,6 +101,8 @@ A number before a key repeats a move: `7j` goes down 7 times, and `7G` goes to l
 
 On the board, `/@lena` shows the cards of one person and `/@me` your own. More words after the name search in these cards.
 
+In `:pipelines`, the same shows the runs of their pull requests. Words can name the repo, the workflow and the branch, such as `/api deploy main`.
+
 In a story, `Enter` also opens the link in the selected row, and `Esc` then goes back to the story before.
 
 | Command | What it does |
@@ -289,6 +291,27 @@ The engine of the demo also ends on its own, 10 minutes after you close the UI, 
 ## Proxies
 
 Requests to Jira use the proxy in `HTTPS_PROXY` or `ALL_PROXY`. For a SOCKS proxy that should also look up names, write `socks5h://` instead of `socks5://`.
+
+## What agents and tests can reach
+
+cruisectl can't hand a story to an agent yet. This is how it will work, and the settings are read already.
+
+An agent that works by itself, and the tests that it runs, get a network of their own. Your other programs, your local network and the rest of the internet are not in it. An agent reaches only the service of its AI, and tests reach only the servers that they start themselves. If something else was needed, cruisectl names it.
+
+You can allow more for each repo:
+
+```toml
+[[repos]]
+path = "~/work/web"
+package_servers = ["registry.npmjs.org"] # for agents that change files, and for tests
+local_port = 5432 # a port of this computer, for tests
+```
+
+**Every service that can be reached can still receive data**, a server on this list and also the service of the AI. Whatever an agent or a test can read, such as your code, it could send there, even to the account of somebody else. So name only servers that you trust.
+
+An agent can't use the local port itself, but it writes the tests, and those can. So name no port behind which something important lies.
+
+The connections go straight to the internet and don't use your own proxy.
 
 ## Files
 

@@ -171,6 +171,7 @@ pub fn run(id: u64, state: RunState) -> Run {
         attempt: 1,
         repo: "shop/pay".into(),
         workflow: "deploy".into(),
+        series: "1".into(),
         branch: "main".into(),
         head: Sha("c0".into()),
         event: "push".into(),

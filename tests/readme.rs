@@ -96,6 +96,16 @@ fn the_example_for_the_way_out_works() {
 }
 
 #[test]
+fn the_example_for_the_network_works() {
+    let home = tempfile::tempdir().expect("temp dir");
+    std::fs::create_dir_all(home.path().join("work/web")).expect("create");
+    let text = example("## What agents and tests can reach");
+    let config = Config::parse(&text, Some(home.path())).expect("valid settings");
+    let network = &config.repos[0].network;
+    assert!(!network.hosts.is_empty() && network.local_port.is_some());
+}
+
+#[test]
 fn the_example_for_jira_works() {
     let config = Config::parse(&example("## Connect Jira"), None).expect("valid settings");
     assert_eq!(config.jira.expect("an account").board, Some(42));

@@ -10,6 +10,9 @@
 //! that started it may answer. If it can, it still lived when all was tied, and from
 //! then on its end is the end of everything. Each start has two pipes of its own, so
 //! that no answer reaches another one.
+//!
+//! If the program has a way out, the last step opens it before that, and the engine
+//! takes its sockets before it answers. See [`WayOut`].
 
 use std::io::{self, PipeReader, PipeWriter, Read, Write, pipe};
 use std::os::fd::AsRawFd;
@@ -21,6 +24,7 @@ use rustix::event::{PollFd, PollFlags, poll};
 use rustix::process::{Pid, Signal};
 use rustix::time::Timespec;
 
+use super::network::WayOut;
 use super::starter::on_lasting_thread;
 use crate::family::Process;
 
@@ -37,14 +41,21 @@ const PAUSE: Timespec = Timespec {
 /// closes what else is open:
 /// `bwrap` hands on files that this process got from whoever started it. Only
 /// bash can close those with a number above 9.
+///
+/// The next two are only for a way out, and otherwise empty: this program itself, and
+/// the real standard input, or nothing if that is the terminal. The socket for the
+/// way out has had its place until here.
 pub(super) const WITH_FILTER: &str = r#"exec 3<"$1" 4<"$2" 5>"$3" || exit 1
-shift 3
+last=5
+if [ -n "$4" ]; then
+    last=7
+    exec 6<&0 7<"$4" || exit 1
+    if [ -n "$5" ]; then exec <"$5" || exit 1; else exec <&1; fi
+fi
+shift 5
 for file in /proc/self/fd/*; do
     fd=${file##*/}
-    case $fd in
-    [0-5]) ;;
-    *) exec {fd}<&- ;;
-    esac
+    [ "$fd" -le "$last" ] || exec {fd}<&-
 done
 exec "$@""#;
 /// Runs inside. There, the limit only counts what is in the sandbox (since Linux
@@ -60,6 +71,9 @@ exec "$@""#;
 /// Then it says so, and only a line of the engine lets it go on. Each wait is a read
 /// of the engine's pipe: it takes no processor, ends at once if the engine is gone,
 /// and has a limit. The program gets neither of the pipes.
+///
+/// The first argument says how many of the next ones are the command that opens the
+/// way out. It gets the socket, and the program gets nothing of that either.
 pub(super) const WITH_LIMIT: &str = r#"ulimit -u 4096 2>/dev/null
 ulimit -f 8388608 2>/dev/null
 filters() {
@@ -80,6 +94,16 @@ until filters 1; [ "$count" = "$ours" ]; do
     read -r -t 0.01 -u 4
     [ "$?" -gt 128 ] || exit 1
 done
+words=$1
+shift
+if [ "$words" -gt 0 ]; then
+    if ! "${@:1:words}" <&6 >/dev/null; then
+        echo "the way to the network could not be opened, so nothing was started" >&2
+        exit 1
+    fi
+    shift "$words"
+    exec 6<&- 7<&-
+fi
 echo >&5 || exit 1
 exec 5>&-
 read -r -t 30 -u 4
@@ -91,18 +115,25 @@ fi
 exec 4<&-
 exec "$@""#;
 
+/// The variable that keeps bash from reading its settings. It would do that if its
+/// standard input is a socket, since it takes that for a login from elsewhere.
+pub(super) const NO_LOGIN: (&str, &str) = ("SHLVL", "1");
+
 /// Our ends of both pipes, and those that the sandbox opens by their paths. No
 /// program inherits any of them.
 pub(super) struct GoAhead {
     ready: (PipeReader, PipeWriter),
     go: (PipeReader, PipeWriter),
+    /// `None` if the program may reach nothing.
+    pub way_out: Option<WayOut>,
 }
 
 impl GoAhead {
-    pub fn new() -> io::Result<Self> {
+    pub fn new(way_out: Option<WayOut>) -> io::Result<Self> {
         Ok(Self {
             ready: pipe()?,
             go: pipe()?,
+            way_out,
         })
     }
 
@@ -128,6 +159,12 @@ impl GoAhead {
         let deadline = Instant::now() + limit;
         self.answer(move |mut all| {
             if !all.wait(deadline, || program.is_there()) {
+                program.send(Signal::KILL);
+                return;
+            }
+            // Before the program starts, or it could find nobody there.
+            if let Some(Err(error)) = all.way_out.take().map(WayOut::open) {
+                tracing::warn!("a sandbox got no way out: {}", error.kind());
                 program.send(Signal::KILL);
                 return;
             }

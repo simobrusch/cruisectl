@@ -19,6 +19,12 @@ pub trait Entry {
     /// What the filter looks through.
     fn texts(&self) -> Vec<&str>;
 
+    /// Whether the filter finds it. `wanted` is in lowercase and not empty.
+    fn matches(&self, wanted: &str) -> bool {
+        let mut texts = self.texts().into_iter();
+        texts.any(|text| clean(text).to_lowercase().contains(wanted))
+    }
+
     /// The title in at most `columns`, if it is not simply cut at its end.
     fn short_title(&self, _columns: usize) -> Option<String> {
         None
@@ -123,8 +129,7 @@ impl<Id: Clone + PartialEq> ListState<Id> {
     /// Whether the filter lets the entry through.
     pub fn matches(&self, entry: &impl Entry<Id = Id>) -> bool {
         let wanted = self.filter.trim().to_lowercase();
-        let mut texts = entry.texts().into_iter();
-        wanted.is_empty() || texts.any(|text| clean(text).to_lowercase().contains(&wanted))
+        wanted.is_empty() || entry.matches(&wanted)
     }
 
     /// The item under the cursor, unless the filter hides everything.

@@ -67,12 +67,12 @@ fn the_end_of_the_old_engine_does_not_end_the_restart() {
 #[test]
 fn only_a_demo_with_a_new_engine_started_afresh() {
     let afresh = "The demo started afresh, so your changes are gone.";
-    for (start, is_new, text) in [
+    for (open, is_new, text) in [
         (Ui::demo as fn() -> Ui, true, afresh),
         (Ui::demo, false, ""),
         (Ui::real, true, ""),
     ] {
-        let mut ui = start();
+        let mut ui = open();
         ui.app.on_disconnect();
         ui.keys("r");
         if is_new {

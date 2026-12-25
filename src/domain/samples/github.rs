@@ -314,6 +314,7 @@ pub fn run() -> Run {
         attempt: 2,
         repo: "shop/pay".into(),
         workflow: "deploy".into(),
+        series: "1".into(),
         branch: "main".into(),
         head: sha(),
         event: "push".into(),
