@@ -186,7 +186,7 @@ async fn merge(
     hands: &Hands<'_>,
     id: &PrId,
     head: &Sha,
-    method: MergeMethod,
+    method: Option<MergeMethod>,
     (title, text): (&str, &str),
 ) -> Result<Made, Failed> {
     let (owner, name) = owner_and_name(&id.repo)?;
@@ -207,15 +207,18 @@ async fn merge(
             "{id} is part of a stack, and a merge would take others along. Merge it in the \
              browser."
         )
-    } else if !pr.is_merge_queue_enabled && !now.repository.allows(method) {
+    } else if pr.is_merge_queue_enabled && method.is_some() {
+        format!("{id} has to go through a merge queue now. Look at it again.")
+    } else if !pr.is_merge_queue_enabled && method.is_none() {
+        "There is no merge queue any more. Look at it again.".into()
+    } else if method.is_some_and(|method| !now.repository.allows(method)) {
         let repo = &id.repo;
         format!("{repo} doesn't allow this way of merging any more. Look at it again.")
     } else {
         // GitHub also has a way around the rules of a repo, which is never used here.
         let mut body = json!({"sha": head.0});
-        if pr.is_merge_queue_enabled {
-            body["merge_action"] = "merge_queue".into();
-        } else {
+        body["merge_action"] = "merge_queue".into();
+        if let Some(method) = method {
             body["merge_action"] = "direct_merge".into();
             body["merge_method"] = name_of(method).into();
             if method != MergeMethod::Rebase {
@@ -247,11 +250,11 @@ async fn merge(
 
 impl Outcome {
     /// Whether it is the merge that the user wants. A queue has a way of its own.
-    fn is_about(&self, head: &Sha, method: MergeMethod) -> bool {
+    fn is_about(&self, head: &Sha, method: Option<MergeMethod>) -> bool {
         let details = &self.details;
         let its = details.merge_method.as_deref();
         details.expected_head_sha.as_ref() == Some(&head.0)
-            && its.is_none_or(|its| its == name_of(method))
+            && its.is_none_or(|its| method.is_none_or(|method| its == name_of(method)))
     }
 }
 

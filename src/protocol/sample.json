@@ -1,5 +1,5 @@
 {
-  "protocol": 27,
+  "protocol": 30,
   "to_engine": [
     [
       {
@@ -876,6 +876,7 @@
                 "lines": [
                   {
                     "body": "Why twice?",
+                    "code": "pay();",
                     "from": null,
                     "line": 3,
                     "path": "src/card.rs",
@@ -883,6 +884,7 @@
                   },
                   {
                     "body": "Why twice?",
+                    "code": "pay();",
                     "from": 1,
                     "line": 3,
                     "path": "src/card.rs",
@@ -915,6 +917,7 @@
                 "lines": [
                   {
                     "body": "Why twice?",
+                    "code": "pay();",
                     "from": null,
                     "line": 3,
                     "path": "src/card.rs",
@@ -922,6 +925,7 @@
                   },
                   {
                     "body": "Why twice?",
+                    "code": "pay();",
                     "from": 1,
                     "line": 3,
                     "path": "src/card.rs",
@@ -956,6 +960,7 @@
                 "lines": [
                   {
                     "body": "Why twice?",
+                    "code": "pay();",
                     "from": null,
                     "line": 3,
                     "path": "src/card.rs",
@@ -963,6 +968,7 @@
                   },
                   {
                     "body": "Why twice?",
+                    "code": "pay();",
                     "from": 1,
                     "line": 3,
                     "path": "src/card.rs",
@@ -1479,6 +1485,7 @@
               "lines": [
                 {
                   "body": "Why twice?",
+                  "code": "pay();",
                   "from": null,
                   "line": 3,
                   "path": "src/card.rs",
@@ -1486,7 +1493,18 @@
                 },
                 {
                   "body": "Why twice?",
+                  "code": "pay();",
                   "from": 1,
+                  "line": 3,
+                  "path": "src/card.rs",
+                  "side": "New"
+                }
+              ],
+              "lost": [
+                {
+                  "body": "Why twice?",
+                  "code": "pay();",
+                  "from": null,
                   "line": 3,
                   "path": "src/card.rs",
                   "side": "New"
@@ -4630,6 +4648,46 @@
             "synced_at": null
           }
         ],
+        "reviews": [
+          {
+            "at": "1970-01-01T00:00:06Z",
+            "body": "Almost there.",
+            "head": "a1b2c3",
+            "lines": [
+              {
+                "body": "Why twice?",
+                "code": "pay();",
+                "from": null,
+                "line": 3,
+                "path": "src/card.rs",
+                "side": "Old"
+              },
+              {
+                "body": "Why twice?",
+                "code": "pay();",
+                "from": 1,
+                "line": 3,
+                "path": "src/card.rs",
+                "side": "New"
+              }
+            ],
+            "lost": [
+              {
+                "body": "Why twice?",
+                "code": "pay();",
+                "from": null,
+                "line": 3,
+                "path": "src/card.rs",
+                "side": "New"
+              }
+            ],
+            "pr": {
+              "number": 12,
+              "repo": "shop/pay"
+            },
+            "verdict": "RequestChanges"
+          }
+        ],
         "revision": 3,
         "runs": [
           {
@@ -6339,6 +6397,7 @@
                 "clean": {
                   "Clean": "a1b2c3"
                 },
+                "deletes_branch": true,
                 "has_queue": true,
                 "head": "a1b2c3",
                 "is_stacked": true,
@@ -6855,6 +6914,7 @@
               "lines": [
                 {
                   "body": "Why twice?",
+                  "code": "pay();",
                   "from": null,
                   "line": 3,
                   "path": "src/card.rs",
@@ -6862,7 +6922,18 @@
                 },
                 {
                   "body": "Why twice?",
+                  "code": "pay();",
                   "from": 1,
+                  "line": 3,
+                  "path": "src/card.rs",
+                  "side": "New"
+                }
+              ],
+              "lost": [
+                {
+                  "body": "Why twice?",
+                  "code": "pay();",
+                  "from": null,
                   "line": 3,
                   "path": "src/card.rs",
                   "side": "New"

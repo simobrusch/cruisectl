@@ -16,11 +16,11 @@ const METHODS: [(MergeMethod, &str); 3] = [
     (MergeMethod::Rebase, "rebase"),
 ];
 
-fn merge(method: MergeMethod) -> Deed {
+fn merge(method: impl Into<Option<MergeMethod>>) -> Deed {
     Deed::Merge {
         pr: pr(),
         head: head(),
-        method,
+        method: method.into(),
         title: "Retry failed webhooks (#7)".into(),
         body: "They got lost.\n\nNow they don't.".into(),
     }
@@ -107,15 +107,14 @@ async fn a_merge_goes_out_as_the_user_saw_it() {
 
 #[tokio::test(start_paused = true)]
 async fn bypass_is_never_sent() {
-    for has_queue in [false, true] {
-        for (method, name) in METHODS {
-            let pr = with(now(), "isMergeQueueEnabled", has_queue);
-            let (fake, client) = github(before(&pr)).await;
-            says(&fake, 202, &waits(ID, "a1", name));
-            send(&client, &merge(method)).await.expect("a merge");
-            let sent = changes(&fake)[0].json();
-            assert!(!sent.to_string().contains("bypass"), "{sent}");
-        }
+    let methods = METHODS.map(|(method, name)| (Some(method), name));
+    for (method, name) in methods.into_iter().chain([(None, "squash")]) {
+        let pr = with(now(), "isMergeQueueEnabled", method.is_none());
+        let (fake, client) = github(before(&pr)).await;
+        says(&fake, 202, &waits(ID, "a1", name));
+        send(&client, &merge(method)).await.expect("a merge");
+        let sent = changes(&fake)[0].json();
+        assert!(!sent.to_string().contains("bypass"), "{sent}");
     }
 }
 
@@ -129,7 +128,7 @@ async fn queued_is_not_merged() {
         &answer("enqueued", &json!({"message": "Added"})),
     );
 
-    let made = send(&client, &merge(MergeMethod::Squash)).await;
+    let made = send(&client, &merge(None)).await;
 
     assert_eq!(made, Ok(Made::Queued));
     // The queue decides about the rest.
@@ -138,8 +137,22 @@ async fn queued_is_not_merged() {
 
     let later = answer("enqueued", &json!({"message": "Added"}));
     let data = Data::default().page(&format!("{MERGE}/{ID}"), later);
-    let found = found(data, &merge(MergeMethod::Squash), Some(ID)).await;
+    let found = found(data, &merge(None), Some(ID)).await;
     assert_eq!(found, Found::Made(Made::Queued));
+}
+
+/// The user has agreed to the one and not to the other.
+#[tokio::test(start_paused = true)]
+async fn a_queue_that_comes_or_goes_stops_the_merge() {
+    let queued = before(&with(now(), "isMergeQueueEnabled", true));
+    assert_eq!(
+        objection(queued, &merge(MergeMethod::Squash)).await,
+        "shop/pay#7 has to go through a merge queue now. Look at it again."
+    );
+    assert_eq!(
+        objection(before(&now()), &merge(None)).await,
+        "There is no merge queue any more. Look at it again."
+    );
 }
 
 #[tokio::test(start_paused = true)]

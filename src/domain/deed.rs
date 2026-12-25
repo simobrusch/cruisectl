@@ -91,7 +91,8 @@ pub enum Deed {
     Merge {
         pr: PrId,
         head: Sha,
-        method: MergeMethod,
+        /// `None` if the merge queue decides, which also makes the texts itself.
+        method: Option<MergeMethod>,
         title: String,
         body: String,
     },

@@ -19,6 +19,8 @@ pub struct MergePlan {
     pub has_queue: bool,
     /// Whether a merge would take other pull requests along.
     pub is_stacked: bool,
+    /// Whether GitHub deletes the branch on its own after the merge.
+    pub deletes_branch: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

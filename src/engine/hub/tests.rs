@@ -76,6 +76,7 @@ fn the_plan_for_a_merge_knows_the_own_answers() {
         ways: Vec::new(),
         has_queue: false,
         is_stacked: false,
+        deletes_branch: false,
     };
     let mut hub = Hub::of_saved(GitHubData {
         prs: vec![of_pr.clone()],

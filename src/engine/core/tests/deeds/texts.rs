@@ -332,7 +332,11 @@ async fn notes_that_cannot_be_saved_are_not_called_kept() {
 #[tokio::test(start_paused = true)]
 async fn the_notes_go_once_that_review_was_sent() {
     let w = World::new().await;
-    let (pr, draft) = (w.pr(), notes(&w.pr()));
+    let pr = w.pr();
+    let draft = ReviewDraft {
+        lost: Vec::new(),
+        ..notes(&pr)
+    };
     let review = |lines: &[crate::domain::LineRemark]| Deed::Review {
         pr: pr.id.clone(),
         head: pr.head.clone(),
@@ -350,4 +354,25 @@ async fn the_notes_go_once_that_review_was_sent() {
 
     w.agree(2, &review(&draft.lines)).await;
     assert_eq!(read().await, Ok(None));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_note_that_was_not_sent_stays() {
+    let w = World::new().await;
+    let (pr, draft) = (w.pr(), notes(&w.pr()));
+    assert!(!draft.lost.is_empty());
+    let keep = DraftRequest::Keep(Box::new(draft.clone()));
+    w.t.engine.draft(keep).await.expect("kept");
+    let review = Deed::Review {
+        pr: pr.id.clone(),
+        head: pr.head.clone(),
+        verdict: ReviewKind::Comment,
+        body: draft.body.clone(),
+        lines: draft.lines.clone(),
+    };
+
+    w.agree(1, &review).await;
+
+    let left = w.t.engine.draft(DraftRequest::Read(pr.id)).await;
+    assert_eq!(left, Ok(Some(Box::new(draft))));
 }

@@ -30,6 +30,7 @@ pub(super) fn merge(pr: &Pr) -> MergePlan {
         ],
         has_queue: false,
         is_stacked: false,
+        deletes_branch: false,
     }
 }
 

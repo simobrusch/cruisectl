@@ -30,6 +30,7 @@ fn note(side: Side, line: u32, from: Option<u32>) -> LineRemark {
         side,
         line,
         from,
+        code: String::new(),
         body: format!("About line {line}."),
     }
 }

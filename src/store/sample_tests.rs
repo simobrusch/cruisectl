@@ -71,7 +71,7 @@ fn current() -> Value {
         "account": [account()],
         "pr_link": links(),
         "remark_answer": answers(),
-        "review_draft": [review_draft()],
+        "review_draft": drafts(),
         "deed": saved_deeds(),
         "action_log": log_of(SAMPLES.len()),
         "own_session": saved_sessions(),
@@ -88,6 +88,23 @@ fn current() -> Value {
 
 fn queue() -> [WorkId; 2] {
     [2, 1].map(work_id)
+}
+
+/// The first one is as older versions saved it, without the code of its notes.
+fn drafts() -> [ReviewDraft; 2] {
+    let new = review_draft();
+    let mut old = ReviewDraft {
+        lost: Vec::new(),
+        ..review_draft()
+    };
+    for note in &mut old.lines {
+        note.code.clear();
+    }
+    let pr = PrId {
+        number: 13,
+        ..pr_id()
+    };
+    [old, ReviewDraft { pr, ..new }]
 }
 
 fn links() -> [PrLink; 2] {
@@ -285,10 +302,7 @@ fn rows_of_every_version_can_be_read() {
         assert_keeps(&store.links(), sample.known(&links(), "pr_link"));
         assert_keeps(&store.answers(), sample.known(&answers(), "remark_answer"));
         assert_keeps(&store.deeds(), sample.known(&saved_deeds(), "deed"));
-        assert_keeps(
-            &store.drafts(),
-            sample.known(&[review_draft()], "review_draft"),
-        );
+        assert_keeps(&store.drafts(), sample.known(&drafts(), "review_draft"));
         assert_keeps(&store.works(), sample.known(&saved_works(), "work"));
         let steps = store.work_steps(work_id(1));
         assert_keeps(&steps, sample.known(&step_lines(), "work_step"));

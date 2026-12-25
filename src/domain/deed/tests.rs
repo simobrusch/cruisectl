@@ -1,7 +1,7 @@
 use super::*;
 use crate::domain::fixtures::{pr, run, snapshot};
 use crate::domain::samples::{deeds, sha};
-use crate::domain::{Cleanliness, Gap, Pr, Run, RunState, Snapshot};
+use crate::domain::{Cleanliness, Flaw, Gap, MergeBlock, MergeState, Pr, Run, RunState, Snapshot};
 
 /// The snapshot knows the pull request and the run of all the sample deeds.
 fn known(change: impl FnOnce(Pr) -> Pr) -> Snapshot {
@@ -26,11 +26,11 @@ fn known(change: impl FnOnce(Pr) -> Pr) -> Snapshot {
     }
 }
 
-fn merge(head: &str) -> Deed {
+fn merge_at(head: &str) -> Deed {
     Deed::Merge {
         pr: crate::domain::samples::pr_id(),
         head: Sha(head.into()),
-        method: MergeMethod::Squash,
+        method: Some(MergeMethod::Squash),
         title: String::new(),
         body: String::new(),
     }
@@ -127,39 +127,128 @@ fn an_empty_name_never_counts_as_typed() {
     assert!(!nothing.is_met_by(&Consent::Typed(String::new())));
 }
 
+fn unclean() -> Cleanliness {
+    Cleanliness::NotClean {
+        flaws: vec![Flaw::Conflict, Flaw::CheckFailed("test".into())],
+        gaps: vec![Gap::StillRunning("lint".into()), Gap::NoCheckRan],
+    }
+}
+
+const ALL_OF_IT: &str = "It isn't clean:\n\
+    - The branch has conflicts with its target. Resolve them.\n\
+    - The check \"test\" didn't pass. Open it to see why.\n\
+    - The check \"lint\" isn't finished. Wait for it.\n\
+    - No check has really run. Start one, or test it yourself.";
+
+#[test]
+fn an_unclean_pr_names_everything_before_it_goes_out() {
+    let s = |clean| known(|pr| Pr { clean, ..pr });
+    let id = crate::domain::samples::pr_id();
+    let head = Sha("a1b2c3d4e5".into());
+    let send = Deed::SetDraft {
+        pr: id.clone(),
+        head: head.clone(),
+        draft: false,
+    };
+    let start = "Send shop/pay#12 \"Add card form\" at a1b2c3d to the team? \
+        Its reviewers get a message.";
+    assert_eq!(text(&send, &s(unclean())), format!("{start}\n{ALL_OF_IT}"));
+    let gaps = Cleanliness::Unknown(vec![Gap::NoCheckRan]);
+    assert_eq!(
+        text(&send, &s(gaps)),
+        format!(
+            "{start}\nNobody knows whether it is clean:\n\
+             - No check has really run. Start one, or test it yourself."
+        )
+    );
+    let clean = || Cleanliness::Clean(head.clone());
+    assert_eq!(text(&send, &s(clean())), start);
+
+    // Whoever gets a message is named before the list.
+    let both = Errand {
+        then: Some(Deed::AskReviewers {
+            pr: id,
+            head: head.clone(),
+            people: vec!["lena".into()],
+        }),
+        ..send.into()
+    };
+    let Some(Ask::Yes(both)) = question_about(&both, &s(unclean())) else {
+        panic!("a yes is enough");
+    };
+    let people = "After that: Ask \"lena\" to review";
+    assert!(both.contains(&format!("\n{people}")), "{both}");
+    assert!(both.ends_with(ALL_OF_IT), "{both}");
+}
+
 #[test]
 fn a_merge_says_what_speaks_against_it() {
     let head = "a1b2c3d4e5";
-    let with = |clean| known(|pr| Pr { clean, ..pr });
+    let with = |clean, merge| known(|pr| Pr { clean, merge, ..pr });
     let clean = |sha: &str| Cleanliness::Clean(Sha(sha.into()));
     let start = "Merge shop/pay#12 \"Add card form\" at a1b2c3d into \"main\" as one commit?";
-    for (clean, doubt) in [
-        (clean(head), ""),
-        (clean("0ld"), " Nobody knows whether it is clean."),
+    let ready = || MergeState::Ready;
+    let blocked = MergeState::Blocked {
+        by: vec![MergeBlock::Conflict, MergeBlock::ReviewMissing],
+        gaps: Vec::new(),
+    };
+    for (clean, merge, doubts) in [
+        (clean(head), ready(), String::new()),
         (
-            Cleanliness::Unknown(vec![Gap::NoCheckRan]),
-            " Nobody knows whether it is clean.",
+            clean("0ld"),
+            ready(),
+            "\nNobody knows whether it is clean.".into(),
+        ),
+        (unclean(), ready(), format!("\n{ALL_OF_IT}")),
+        // What is said already isn't said twice.
+        (
+            unclean(),
+            blocked,
+            format!(
+                "\n{ALL_OF_IT}\nGitHub may refuse it:\n\
+                 - An approval is missing. Ask for a review."
+            ),
         ),
         (
-            Cleanliness::NotClean {
-                flaws: Vec::new(),
-                gaps: Vec::new(),
-            },
-            " It isn't clean.",
+            clean(head),
+            MergeState::Unknown(vec![Gap::MergeStatePending]),
+            "\nGitHub may refuse it:\n\
+             - GitHub is still looking for conflicts. Wait a few seconds."
+                .into(),
         ),
     ] {
-        assert_eq!(text(&merge(head), &with(clean)), format!("{start}{doubt}"));
+        let said = text(&merge_at(head), &with(clean, merge));
+        assert_eq!(said, format!("{start}{doubts}"));
     }
 
-    let older = text(&merge("0ld"), &with(clean(head)));
-    assert!(older.ends_with(" It has newer commits."), "{older}");
+    let older = text(&merge_at("0ld"), &with(clean(head), ready()));
+    assert!(older.ends_with("\nIt has newer commits."), "{older}");
     // Nothing is known about it.
-    let unknown = text(&merge(head), &snapshot());
+    let unknown = text(&merge_at(head), &snapshot());
     let start = "Merge shop/pay#12 at a1b2c3d as one commit?";
     assert_eq!(
         unknown,
-        format!("{start} Nobody knows whether it is clean.")
+        format!("{start}\nNobody knows whether it is clean.")
     );
+}
+
+/// The queue decides how, and nothing is merged yet when it's in there.
+#[test]
+fn a_question_about_a_queue_promises_no_merge() {
+    let Deed::Merge { pr, head, .. } = merge_at("a1b2c3d4e5") else {
+        panic!("a merge");
+    };
+    let queued = Deed::Merge {
+        pr,
+        head,
+        method: None,
+        title: String::new(),
+        body: String::new(),
+    };
+    let said = text(&queued, &known(|pr| pr));
+    let start = "Put shop/pay#12 \"Add card form\" at a1b2c3d into the merge queue of \"main\"? \
+        GitHub merges it when its turn comes.";
+    assert!(said.starts_with(start), "{said}");
 }
 
 /// The numbers of runs are only unique in a repo as far as we know.
@@ -190,11 +279,14 @@ fn names_of_others_stand_in_quotes_on_one_line() {
         title: tricky.into(),
         base: tricky.into(),
         branch: tricky.into(),
+        // Nothing to list, which would stand on lines of its own.
+        clean: Cleanliness::Clean(pr.head.clone()),
+        merge: MergeState::Ready,
         ..pr
     });
     let pr = crate::domain::samples::pr_id();
     let own = [
-        merge("a1b2c3d4e5"),
+        merge_at("a1b2c3d4e5"),
         Deed::DeleteBranch {
             pr: pr.clone(),
             branch: tricky.into(),
@@ -232,7 +324,7 @@ fn a_long_name_does_not_push_the_question_away() {
         ..pr
     });
 
-    let text = text(&merge("a1b2c3d4e5"), &s);
+    let text = text(&merge_at("a1b2c3d4e5"), &s);
 
     assert!(text.chars().count() < 300, "{text}");
     assert!(text.contains("\u{2026}\""), "{text}");

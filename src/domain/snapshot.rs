@@ -6,8 +6,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    Cancelled, Doubt, Ended, ItemRef, JiraAccount, KeptText, Person, Pr, Repo, Review, Run,
-    Session, Shell, StatusId, Story, StoryKey, Unsaved, UnsavedEdit, UnsentPost, Verdict,
+    Cancelled, Doubt, Ended, ItemRef, JiraAccount, KeptText, Person, Pr, Repo, Review, ReviewDraft,
+    Run, Session, Shell, StatusId, Story, StoryKey, Unsaved, UnsavedEdit, UnsentPost, Verdict,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +157,8 @@ pub struct Snapshot {
     pub ended: Vec<Ended>,
     /// What the user wrote for GitHub and what is not there, newest first.
     pub texts: Vec<KeptText>,
+    /// The notes of reviews that the user has not sent.
+    pub reviews: Vec<ReviewDraft>,
     pub cancelled: Vec<Cancelled>,
     /// One entry for each action.
     pub log: Vec<LogEntry>,

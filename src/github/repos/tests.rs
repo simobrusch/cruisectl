@@ -339,6 +339,11 @@ impl World {
         self.fake.edit(|github| github.put(path, rules));
     }
 
+    /// What the older protection of its `main` asks for.
+    pub fn protect(&self, rule: Value) {
+        self.edit(|shop| shop.protected.insert("main".into(), rule));
+    }
+
     fn edit<T>(&self, change: impl FnOnce(&mut Shop) -> T) -> T {
         change(&mut self.shop.lock().expect("lock"))
     }

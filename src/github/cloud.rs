@@ -12,7 +12,7 @@ use super::line::WHOLE_READ_OF_USER;
 use super::reader::{Hands, Reader};
 use super::repos::{Lists, Watched};
 use super::writing::WHOLE;
-use super::{changes, deeds, deployments, failure, repos, rules, talk, workflows};
+use super::{changes, deeds, deployments, failure, merge_plan, repos, talk, workflows};
 use crate::domain::{Content, Deed, Made, Subject};
 use crate::ports::{
     DEED_LIMIT, Found, GitHub, GitHubAsk, GitHubFetched, GitHubHands, LOOK_LIMIT, LoginProblem,
@@ -58,7 +58,7 @@ impl GitHub for GitHubCloud {
     }
 
     async fn look(&self, at: &Subject) -> Result<Content, PortError> {
-        Ok(look(&self.reader().for_user(), at).await?)
+        Ok(look(&self.reader().for_user(), &self.lists, at).await?)
     }
 
     fn try_login_again(&self) {
@@ -100,11 +100,14 @@ fn as_far_as_known(found: Found, deed: &Deed, sent: &Sent) -> Found {
     }
 }
 
-async fn look(on: &Reader, at: &Subject) -> Result<Content, Failed> {
+async fn look(on: &Reader, lists: &Lists, at: &Subject) -> Result<Content, Failed> {
     match at {
         Subject::Changes(pr) => changes::read(on, pr).await.map(Content::Changes),
         Subject::Talk(pr) => talk::read(on, pr).await.map(Content::Talk),
-        Subject::MergePlan(pr) => rules::plan(on, pr).await.map(Content::MergePlan),
+        Subject::MergePlan(pr) => {
+            let plan = merge_plan::read(on, &lists.watched(), pr).await;
+            plan.map(Content::MergePlan)
+        }
         Subject::NewPr { repo, branch } => {
             let plan = deeds::open::plan(on, repo, branch).await;
             plan.map(Content::NewPr)

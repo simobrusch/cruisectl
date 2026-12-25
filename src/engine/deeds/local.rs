@@ -36,6 +36,10 @@ pub struct Reviews {
 }
 
 impl Reviews {
+    pub fn all(&self) -> &[ReviewDraft] {
+        &self.drafts
+    }
+
     fn of(&self, pr: &PrId) -> Option<&ReviewDraft> {
         self.drafts.iter().find(|draft| draft.pr == *pr)
     }
@@ -112,7 +116,7 @@ impl Engine {
                 }
                 DraftRequest::KeepText { .. } | DraftRequest::DropText(_) => return Ok(None),
             };
-            self.save(&state.store);
+            self.publish(&mut state);
             (pr, state.store.clone())
         };
         if !is_saved(&disk, Source::SavedReviews).await {
@@ -158,7 +162,12 @@ impl State {
             return;
         };
         let draft = self.reviews.of(pr);
-        if draft.is_some_and(|draft| draft.body == *body && draft.lines == *lines) {
+        // The text of the review is only in the draft if a window has kept it there.
+        let is_sent = |draft: &ReviewDraft| {
+            let has_text = draft.body.is_empty() || draft.body == *body;
+            has_text && draft.lost.is_empty() && draft.lines == *lines
+        };
+        if draft.is_some_and(is_sent) {
             self.change_review(pr, None);
         }
     }

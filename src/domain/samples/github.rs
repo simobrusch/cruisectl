@@ -287,6 +287,7 @@ pub fn review_draft() -> ReviewDraft {
         side,
         line: 3,
         from,
+        code: "pay();".into(),
         body: "Why twice?".into(),
     };
     ReviewDraft {
@@ -295,6 +296,7 @@ pub fn review_draft() -> ReviewDraft {
         verdict: Some(ReviewKind::RequestChanges),
         body: "Almost there.".into(),
         lines: vec![remark(Side::Old, None), remark(Side::New, Some(1))],
+        lost: vec![remark(Side::New, None)],
         at: at(6),
     }
 }

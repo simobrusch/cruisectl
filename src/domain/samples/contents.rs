@@ -273,6 +273,7 @@ fn merge_plan() -> MergePlan {
         ways: methods.map(way).into(),
         has_queue: true,
         is_stacked: true,
+        deletes_branch: true,
     }
 }
 

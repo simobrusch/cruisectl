@@ -167,6 +167,7 @@ fn snapshot() -> Snapshot {
             is_made: true,
         }],
         texts: vec![kept_text()],
+        reviews: vec![review_draft()],
         cancelled: vec![Cancelled {
             repo: "shop/pay".into(),
             run: 7,

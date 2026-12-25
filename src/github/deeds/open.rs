@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::now::{Answer, unclear, whole};
-use crate::clean::clean_lines;
+use crate::clean::clean_draft;
 use crate::domain::{Deed, Made, NewPr, PrId, Sha};
 use crate::github::cloud::not_yet;
 use crate::github::error::Failed;
@@ -260,7 +260,7 @@ pub(in crate::github) async fn plan(
         head: target.map(|target| Sha(target.oid)),
         base: default.name,
         title: tidy(&title),
-        body: clean_lines(&body.replace("\r\n", "\n").replace('\t', "    ")),
+        body: clean_draft(&body),
         existing: existing.map(|pr| id(repo, pr.number)).max(),
     })
 }
