@@ -32,7 +32,7 @@ The most important keys. Press `?` in cruisectl for all of them.
 | `S` | Open a shell |
 | `a` | Approve or accept |
 | `x` | Stop or reject |
-| `p` | Send a pull request to the team |
+| `p` | Send to the team |
 | `r` | Run again |
 | `u` | Undo |
 | `:` | Type a command |
