@@ -90,10 +90,10 @@ fn enter_on_a_failed_run_shows_why_and_where() {
             "Why it failed",
             "src/date.rs:41",
             "parse_date_utc FAILED",
+            "expected 2026-03-29T01:00",
             "The log around it",
             "running 48 tests",
             "> parse_date_utc FAILED",
-            "expected 2026-03-29T01:00",
             "test result: FAILED",
         ],
     );
@@ -230,7 +230,7 @@ fn the_message_is_found_by_its_text_if_the_count_is_wrong() {
 #[test]
 fn a_log_without_a_known_message_starts_at_its_end() {
     let mut ui = why_with(FAILED, |failure| {
-        failure.jobs = vec![other_job(103, "unit tests")]
+        failure.jobs = vec![other_job(103, "unit tests")];
     });
     ui.key(ENTER);
     ui.read_changed(|content| {
@@ -481,9 +481,11 @@ fn nothing_from_a_log_reaches_the_terminal_as_a_code() {
     }
 }
 
+type Screen = (&'static str, fn() -> Ui);
+
 #[test]
 fn it_looks_tidy() {
-    let screens: [(&str, fn() -> Ui); 5] = [
+    let screens: [Screen; 5] = [
         ("failure", || why(FAILED)),
         ("failure_guess", || why(NIGHTLY)),
         ("failure_others", || {

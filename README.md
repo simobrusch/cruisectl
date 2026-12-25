@@ -101,6 +101,8 @@ In `:pipelines`, the same shows the runs of their pull requests. Words can name 
 
 In a story, `Enter` also opens the link in the selected row, and `Esc` then goes back to the story before.
 
+On a failed run in the Checks tab, `Enter` shows why it failed, with the lines of the log around the message. `Enter` again shows the whole log of the step, where `/` searches. Of a run that isn't over yet, you see the steps that are done.
+
 | Command | What it does |
 |---|---|
 | `:work` | What needs you, and what is next |

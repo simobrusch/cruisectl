@@ -4,7 +4,7 @@ expression: ui.text()
 ---
   DEMO    Sprint 42   4 days left                                                                                            6 need you   2 working   1 waiting
  My work  Board                                                                                                                                  synced 20s ago
- Esc Back   e Edit   o Browser   / Search   Tab Next tab   : Type a command   ? All keys
+ Esc Back   Enter Reason   e Edit   o Browser   / Search   Tab Next tab   : Type a command   ? All keys
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  PAY-148  Fix date parsing                                                                                                                          In Progress
  1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks
@@ -14,7 +14,7 @@ expression: ui.text()
 ▌✗ CI   failed   4m
    ✗ unit tests    3m 2s
 
-     End of the log
+     Why unit tests failed   src/date.rs:41
      parse_date_utc FAILED
        expected 2026-03-29T01:00
        got      2026-03-29T02:00

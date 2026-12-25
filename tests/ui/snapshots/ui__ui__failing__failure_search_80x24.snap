@@ -1,0 +1,27 @@
+---
+source: tests/ui/failing.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board                                                  synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────
+ ✗ unit tests   Log of Run tests
+
+     log line 141
+     log line 142
+     log line 143
+     log line 144
+     log line 145
+     log line 146
+     log line 147
+     log line 148
+     log line 149
+     log line 150
+▌    needle
+     a line that is far too long for a small window a line that is far too long
+      for a small window a line that is far too long for a small window a line
+     that is far too long for a small window a line that is far too long for a
+     small window
+ Search: needle   1 of 1                                         141-155 of 303
+ n Next   N Previous   / Search   Esc End search
