@@ -437,4 +437,4 @@ impl GitHubHands for GitHubAccount {
 
 #[cfg(test)]
 #[path = "github_account_tests.rs"]
-mod tests;
+pub(super) mod tests;
