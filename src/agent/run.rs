@@ -198,11 +198,12 @@ impl StepRunner for Runner {
             return AgentEnd::only(StepEnd::Failed { why, again: false });
         }
         let mut program = Claude::new(&job);
-        let begun = Instant::now();
         let (piped, mut keeper) = match self.start_agent(work, place, &job, &program).await {
             Ok(started) => started,
             Err(refusal) => return self.refused(&refusal, &job),
         };
+        // The start can wait for the service, which is no work of the agent either.
+        let begun = Instant::now();
         let mut watch = self.watch(place, job.limits.time, Some(job.limits.quiet));
         let mut lines = Lines::default();
         let mut is_strange = false;
@@ -223,23 +224,27 @@ impl StepRunner for Runner {
         let over = CancellationToken::new();
         let following = async {
             let followed = following.await;
+            // What comes after it is no work of the agent.
+            let took = begun.elapsed();
             over.cancel();
-            followed
+            (followed, took)
         };
         let watching = async {
             keeper.watch(&over).await;
             stop_all.cancel();
         };
-        let (followed, ()) = tokio::join!(following, watching);
+        let ((followed, took), ()) = tokio::join!(following, watching);
         let login = keeper.finish().await;
         if let Some(line) = lines.last() {
             let signs = program.read(&line);
             is_strange |= signs.iter().any(|sign| matches!(sign, Sign::Strange(_)));
         }
-        let end = program.end(followed.code, begun.elapsed());
+        let end = program.end(followed.code, took);
         let how = self.how(end.end, &followed, is_strange, &job);
         let how = match (how, login.verdict.failure()) {
-            (how, _) if followed.is_left || stop.is_cancelled() => how,
+            (how, _) if followed.is_left => how,
+            // A stop can also come after the end, while the service is asked.
+            (StepEnd::Stopped, _) if stop.is_cancelled() => StepEnd::Stopped,
             (_, Some(why)) => {
                 let why = why.into();
                 StepEnd::Failed { why, again: false }
