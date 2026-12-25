@@ -54,7 +54,7 @@ impl Book for Fused {
         self.book.notes(kind, work).await
     }
 
-    async fn accepted(&self, work: WorkId) -> Result<Vec<WeakId>, StoreError> {
+    async fn accepted(&self, work: WorkId) -> Result<Vec<(WeakId, Agreed)>, StoreError> {
         self.book.accepted(work).await
     }
 

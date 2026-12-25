@@ -118,6 +118,7 @@ pub fn nothing() -> Snapshot {
         under_way: Vec::new(),
         doubts: Vec::new(),
         texts: Vec::new(),
+        reviews: Vec::new(),
         cancelled: Vec::new(),
         ended: Vec::new(),
         is_cut: false,

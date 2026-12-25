@@ -48,6 +48,7 @@ const GONE: &str = "This work isn't there any more.";
 const ENDING: &str = "cruisectl is ending, so nothing was changed. Try again after the next start.";
 const HAS_BEGUN: &str =
     "This work doesn't wait to begin any more, so it has no place in the queue.";
+const NO_REASON: &str = "Write why this is fine. Nothing was changed.";
 const NO_QUEUE: &str = "Could not read in which order new works begin, so the oldest comes first. \
      Move them if you want another order.";
 
@@ -216,13 +217,17 @@ impl Works {
         self.send(id, wish, None).await
     }
 
-    /// Lets these weakened checks pass. The reason is saved with them.
+    /// Lets these weakened checks pass. The reason is saved with them, and others read it
+    /// in the pull request.
     pub async fn accept(
         &self,
         id: WorkId,
         checks: Vec<WeakId>,
         reason: &str,
     ) -> Result<(), String> {
+        if clean(reason).trim().is_empty() {
+            return Err(NO_REASON.into());
+        }
         let reason = Some(reason.to_string());
         self.send(id, Wish::Accept(checks), reason).await
     }

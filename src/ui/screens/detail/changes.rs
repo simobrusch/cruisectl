@@ -9,7 +9,8 @@ use super::diff;
 use super::doc::{About, Doc, removed};
 use super::shorten::{Long, fit_path};
 use super::words::count;
-use crate::domain::{ChangeKind, Changes, FileChange, Pr, Subject};
+use crate::domain::{ChangeKind, Changes, FileChange, LineRemark, Pr, ReviewDraft, Subject};
+use crate::ui::forms::review::place;
 use crate::ui::screens::looks::Looks;
 use crate::ui::text::{clean, width};
 
@@ -17,22 +18,30 @@ const INDENT: &str = "  ";
 const OPEN: &str = "▾ ";
 const FOLDED: &str = "▸ ";
 
-/// `folded` are the paths of the files that show only their names.
-pub fn draw(
-    doc: &mut Doc,
-    pr: &Pr,
-    looks: &Looks,
-    folded: Option<&BTreeSet<String>>,
-    context: &Context,
-) {
+/// What is the user's own in here.
+pub struct Reader<'a> {
+    /// The paths of the files that show only their names.
+    pub folded: Option<&'a BTreeSet<String>>,
+    /// The notes that nobody else has seen.
+    pub draft: Option<&'a ReviewDraft>,
+}
+
+pub fn draw(doc: &mut Doc, pr: &Pr, looks: &Looks, reader: &Reader, context: &Context) {
     let at = Subject::Changes(pr.id.clone());
     if let Some((state, style)) = looks.state(&at, context.now, context.theme) {
         doc.wrapped(Span::raw(""), &state, style);
         doc.gap();
     }
     if let Some(changes) = looks.changes(&pr.id) {
-        let is_folded = |file: &FileChange| folded.is_some_and(|all| all.contains(&file.path));
-        draw_files(doc, changes, is_folded);
+        let is_folded =
+            |file: &FileChange| reader.folded.is_some_and(|all| all.contains(&file.path));
+        // They may be about an older commit.
+        let draft = reader.draft.cloned().map(|draft| draft.moved_to(changes));
+        let (notes, lost) = draft
+            .map(|draft| (draft.lines, draft.lost))
+            .unwrap_or_default();
+        draw_lost(doc, &lost);
+        draw_files(doc, changes, &notes, is_folded);
     }
 }
 
@@ -41,7 +50,27 @@ pub fn part(file: &FileChange) -> String {
     format!("file {}", file.path)
 }
 
-fn draw_files(doc: &mut Doc, changes: &Changes, is_folded: impl Fn(&FileChange) -> bool) {
+/// Notes that no line here belongs to.
+fn draw_lost(doc: &mut Doc, lost: &[LineRemark]) {
+    if lost.is_empty() {
+        return;
+    }
+    doc.prose_note(
+        "These notes of yours have no line here any more. Your next review can take them into \
+         its text.",
+    );
+    for note in lost {
+        diff::draw_note(doc, &format!("{}: ", place(note)), &note.body);
+    }
+    doc.gap();
+}
+
+fn draw_files(
+    doc: &mut Doc,
+    changes: &Changes,
+    notes: &[LineRemark],
+    is_folded: impl Fn(&FileChange) -> bool,
+) {
     let files = &changes.files;
     if files.is_empty() && changes.is_cut {
         doc.prose_note(
@@ -84,7 +113,7 @@ fn draw_files(doc: &mut Doc, changes: &Changes, is_folded: impl Fn(&FileChange) 
         if let Some(old) = &file.old_path {
             doc.note(&format!("Before: {}", clean(old)));
         }
-        diff::draw(doc, index, file);
+        diff::draw(doc, index, file, notes);
     }
 }
 

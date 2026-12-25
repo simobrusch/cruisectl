@@ -93,7 +93,7 @@ pub use judge::{Verdict, judge};
 pub use next::next;
 pub use progress::Fingerprint;
 pub use queue::may_start;
-pub use recover::after_restart;
+pub use recover::{after_restart, inspect_anew};
 pub use rules::{
     FACTS_EVERY, LoopLimits, LoopRules, MERGES, RED_TESTS, RERUNS, REVIEWS, ROUNDS, TRIES,
 };

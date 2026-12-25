@@ -171,7 +171,11 @@ impl Script for World {
             },
             Step::Describe => LoopDeed::Describe {
                 pr: pr(),
-                part: format!("clean: {:?}", work.described),
+                part: [
+                    format!("clean: {:?}", work.described),
+                    accepted(saved.beside.weakened.as_deref()).unwrap_or_default(),
+                ]
+                .join("\n"),
                 was: PartHash(self.truth().pr(&pr()).part.clone()),
             },
             Step::Rerun { run, attempt } => LoopDeed::Rerun {

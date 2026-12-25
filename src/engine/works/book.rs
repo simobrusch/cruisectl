@@ -9,6 +9,7 @@ use tokio::time::{Instant, sleep};
 
 use super::entries::ACCEPTED;
 use super::outside::{Book, Page};
+use crate::domain::weakened::Agreed;
 use crate::domain::work::{WeakId, WorkId};
 use crate::store::{Loaded, LostWork, Note, NoteKind, SavedWork, StepLine, Store, StoreError};
 
@@ -69,12 +70,16 @@ impl Book for StoreBook {
         self.call(move |store| store.notes(kind, work)).await
     }
 
-    async fn accepted(&self, work: WorkId) -> Result<Vec<WeakId>, StoreError> {
+    async fn accepted(&self, work: WorkId) -> Result<Vec<(WeakId, Agreed)>, StoreError> {
         let notes = self.notes(NoteKind::Accepted, work);
         // What can't be read is asked about once more.
         let notes = notes.await?.items.into_iter();
         let notes = notes.filter(|note| note.version == ACCEPTED);
-        Ok(notes.map(|note| WeakId(note.id)).collect())
+        let agreed = notes.filter_map(|note| {
+            let agreed = serde_json::from_value(note.json).ok()?;
+            Some((WeakId(note.id), agreed))
+        });
+        Ok(agreed.collect())
     }
 
     async fn save(&self, page: Page) -> Result<(), StoreError> {

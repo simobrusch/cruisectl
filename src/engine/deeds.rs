@@ -20,6 +20,8 @@ mod turns;
 mod warning;
 mod words;
 
+use std::sync::Arc;
+
 use jiff::Timestamp;
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -43,7 +45,7 @@ use super::state::State;
 use super::sync::Feed;
 use super::text::{REPORT, STOPPING};
 use super::trouble::Source;
-use crate::domain::{Ask, Consent, Deed, DeedId, Errand, Made, question_about};
+use crate::domain::{Ask, Consent, Deed, DeedId, Errand, Made, Snapshot, question_about};
 use crate::ports::PortError;
 use crate::protocol::ActionOutcome;
 use crate::store::SavedDeed;
@@ -52,6 +54,7 @@ const OTHER_LOGIN: &str = "You are logged in to GitHub as somebody else now. Loo
     first.";
 const UNKNOWN_LOGIN: &str = "cruisectl doesn't know yet who is logged in to GitHub. Try again \
     after the next sync.";
+const REVIEW_ON_ITS_WAY: &str = "Another review of this is on its way. Wait for its end.";
 const NOT_LOGGED: &str = "The action log couldn't be saved, so this wasn't sent to GitHub.";
 const NOT_KNOWN: &str = "This couldn't be saved on your computer, so it wasn't sent to GitHub. \
     Check the disk space, then try again.";
@@ -168,6 +171,10 @@ impl Engine {
         if state.deeds.has(&id) {
             return Err(ActionOutcome::Busy(ON_ITS_WAY.into()));
         }
+        // Both can have the same notes.
+        if state.deeds.has_review_like(&order.errand.deed) {
+            return Err(ActionOutcome::Busy(REVIEW_ON_ITS_WAY.into()));
+        }
         let past = state.known.past(&id, Timestamp::now());
         let agreed = state.deeds.knows(order, past);
         let has_agreed = agreed.is_some_and(|ask| ask.is_met_by(consent));
@@ -217,20 +224,27 @@ impl Engine {
         let snapshot = self.updates().borrow().clone();
         let next = order.errand.then.as_ref();
         let objection = objection(deed, &snapshot, now)
+            .or_else(|| state.objection_to_notes(&order.errand))
             .or_else(|| next.and_then(|next| objection_to_next(next, &snapshot)));
         if let Some(why) = objection {
             // Perhaps we are the ones with the old data.
             self.read_soon(state, deed, None, None);
             return Err(ActionOutcome::Failed(refused(&why, past)));
         }
-        let ask = question_about(&order.errand, &quick.within(snapshot));
+        let snapshot = with_plans(state, quick.within(snapshot), deed);
+        let ask = question_about(&order.errand, &snapshot);
         let ask = ask.ok_or_else(|| ActionOutcome::Failed(unchanged(REPORT)))?;
         let me = order.me.as_deref();
         let doubtful_login = state.known.doubtful_login(me, deed);
+        let has_doubtful_review = match deed {
+            Deed::Review { pr, .. } => state.known.has_doubtful_review(&order.id(), pr),
+            _ => false,
+        };
         Ok(Question {
             ask,
             past,
             doubtful_login,
+            has_doubtful_review,
         })
     }
 
@@ -360,8 +374,7 @@ impl Engine {
             state.end_deed(&order.id(), before, end);
         }
         if end.made().is_some_and(is_sure) {
-            state.review_was_sent(deed);
-            state.turn_was_made(&order.id());
+            state.was_made(&order.id());
         }
     }
 
@@ -409,6 +422,22 @@ impl Engine {
         let engine = self.clone();
         tokio::spawn(async move { engine.read_after(over).await });
     }
+}
+
+/// What was read for a merge can be newer than the list, or say more.
+fn with_plans(state: &State, mut snapshot: Arc<Snapshot>, deed: &Deed) -> Arc<Snapshot> {
+    let (Deed::Merge { pr: id, .. }
+    | Deed::SetDraft { pr: id, .. }
+    | Deed::AskReviewers { pr: id, .. }
+    | Deed::AskCopilot { pr: id, .. }) = deed
+    else {
+        return snapshot;
+    };
+    let prs = &mut Arc::make_mut(&mut snapshot).prs;
+    if let Some(pr) = prs.iter_mut().find(|pr| pr.id == *id) {
+        *pr = state.github.with_plan(pr.clone());
+    }
+    snapshot
 }
 
 /// Whether GitHub has answered for good.

@@ -195,8 +195,8 @@ impl Folders for World {
         Ok(commit)
     }
 
-    async fn inspect(&self, work: &WorkPlace) -> Result<Vec<WeakId>, Failure> {
-        let weak = |truth: &mut Truth| truth.plan.weakened.clone().map(WeakId);
+    async fn inspect(&self, work: &WorkPlace) -> Result<Vec<WeakChange>, Failure> {
+        let weak = |truth: &mut Truth| truth.plan.weakened.as_deref().map(weak_change);
         let weak = self.in_folder(work, weak).await;
         Ok(weak.into_iter().collect())
     }

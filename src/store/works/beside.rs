@@ -70,6 +70,7 @@ impl Beside {
             sent: reader.part("sent"),
             last_run: reader.part("last_run"),
             told: reader.part("told"),
+            weakened: reader.part("weakened"),
         };
         lost.logins += usize::from(is_login_lost);
         lost.others += usize::from(reader.is_damaged);

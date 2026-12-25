@@ -45,6 +45,7 @@ impl Side {
         let source = match text {
             Text::NotText(_) => return Err(nowhere("it is no text")),
             Text::Whole(source) if source.len() <= MAX_BYTES => source,
+            Text::Link(_) | Text::Submodule(_) => return Ok(Self::default()),
             Text::Whole(_) | Text::TooLarge(_) => return Err(nowhere("it is too large")),
         };
         let language = LANGUAGES[index];
@@ -114,6 +115,8 @@ fn unreadable(file: &FilePair, lost: Lost) -> Weakened {
         Some(Text::TooLarge(hash)) => format!("too large {hash}"),
         Some(Text::NotText(hash)) => format!("no text {hash}"),
         Some(Text::Whole(text)) => format!("text {text}"),
+        Some(Text::Link(to)) => format!("link {to}"),
+        Some(Text::Submodule(commit)) => format!("submodule {commit}"),
     };
     let texts = [whole(&file.was), whole(&file.now)];
     let id = [texts[0].as_str(), texts[1].as_str()].join("\n");

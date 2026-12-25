@@ -5,6 +5,7 @@ use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::now::latest;
 use crate::domain::{Deed, Made, PrId, RemarkId, SeenRemark, ThreadId};
 use crate::github::error::{Failed, unreadable};
 use crate::github::one::said::MOST_COMMENTS;
@@ -290,6 +291,7 @@ async fn resolve(
     seen: &[SeenRemark],
 ) -> Result<Made, Failed> {
     let (now, _) = read_before(hands, pr, thread).await?;
+    let latest = latest();
     let unread = now.newest.unread(seen).filter(|_| resolved);
     let why = match (resolved, now.is_resolved) {
         (true, true) => "Somebody has resolved this conversation already.",
@@ -309,7 +311,8 @@ async fn resolve(
             } else {
                 (REOPEN, "unresolveReviewThread")
             };
-            let changed = hands.change(mutation, json!({"thread": thread.0})).await?;
+            let changed = hands.change_until(latest, mutation, json!({"thread": thread.0}));
+            let changed = changed.await?;
             let (data, _) = changed.split();
             let is_done = data[field]["thread"]["isResolved"] == Value::Bool(resolved);
             return is_done.then_some(Made::Done).ok_or_else(unclear);

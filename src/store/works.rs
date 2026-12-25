@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use super::{Loaded, Store, StoreError};
 use crate::agent::PriceBefore;
+use crate::domain::weakened::{Agreed, SeenChange, WeakId};
 use crate::domain::work::{
     Conversation, RunNotes, Spent, Step, StepEnd, StepRecord, Work, WorkId, WorkPlace, Yield,
 };
@@ -66,6 +67,10 @@ pub struct Beside {
     pub last_run: Option<RunNotes>,
     /// The story as an agent has read it last.
     pub told: Option<ToldStory>,
+    /// The weakened checks as the newest inspection has found them. The work itself
+    /// only knows their IDs. `None` if nobody knows them, which isn't the same as none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weakened: Option<Vec<SeenChange>>,
 }
 
 /// The place of a work of which nobody knows how far it came, or if it is over.
@@ -105,6 +110,24 @@ impl Beside {
         let mut known = self.prices.iter();
         let known = known.find(|(id, _)| *id == conversation.id);
         known.map_or(PriceBefore::Unknown, |(_, price)| *price)
+    }
+
+    /// Notes the yes of the user to these weakened checks.
+    pub fn agree(&mut self, checks: &[WeakId], agreed: &Agreed) {
+        for seen in self.weakened.iter_mut().flatten() {
+            if checks.contains(seen.change.id()) {
+                seen.agreed = Some(agreed.clone());
+            }
+        }
+    }
+
+    /// Whether the texts of all these weakened checks are there.
+    pub fn knows(&self, checks: &[WeakId]) -> bool {
+        let is_there = |id: &WeakId| {
+            let mut seen = self.weakened.iter().flatten();
+            seen.any(|seen| seen.change.id() == id)
+        };
+        checks.iter().all(is_there)
     }
 
     pub fn set_price(&mut self, conversation: Uuid, price: PriceBefore) {

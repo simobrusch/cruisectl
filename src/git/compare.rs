@@ -3,7 +3,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use super::blobs::{Blob, Most, one_line, read_blobs};
-use super::differ::{Change, differ};
+use super::differ::{Change, LINK, SUBMODULE, differ};
 use super::error::GitError;
 use super::program::failure;
 use super::repo::Commit;
@@ -125,8 +125,8 @@ fn sides(change: &Change) -> [Option<FileSide>; 2] {
         path: path.clone(),
         kind: match kind {
             "100755" => FileKind::Program,
-            "120000" => FileKind::Link,
-            "160000" => FileKind::Submodule,
+            LINK => FileKind::Link,
+            SUBMODULE => FileKind::Submodule,
             _ => FileKind::Plain,
         },
         id: id.to_string(),
@@ -153,7 +153,8 @@ fn text_of(blob: Blob) -> Text {
 impl Store {
     /// A file as it is in a commit of the remote, which no agent can change.
     /// `None` if there is none. A link is followed if it stays in the repo. Of
-    /// more than 1 MB, or if it is no text, it is a [`GitError::File`].
+    /// more than 1 MB, or with a zero in it, it is a [`GitError::File`]. What isn't
+    /// UTF-8 has other characters in its place: a tool may read it all the same.
     pub async fn file_at(&self, commit: &Commit, path: &str) -> Result<Option<String>, GitError> {
         let exists = format!("{commit}^{{commit}}");
         let call = self.call(["cat-file", "-e", &exists]);
@@ -184,10 +185,10 @@ impl Store {
             return Err(wrong("it has more than 1 MB"));
         }
         let text = self.git.ask(&self.call(["cat-file", "blob", id])).await?;
-        match text_of(Blob::Whole(text)) {
-            Text::Whole(text) => Ok(Some(text)),
-            _ => Err(wrong("it is no text")),
+        if text.contains(&0) {
+            return Err(wrong("it is no text"));
         }
+        Ok(Some(String::from_utf8_lossy(&text).into_owned()))
     }
 }
 
