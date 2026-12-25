@@ -258,7 +258,7 @@ fn a_check_waiting_for_approval_needs_you() {
         series: id.to_string(),
         ..run(id, RunState::WaitingForApproval)
     });
-    let runs = [7, 8].map(|id| ItemRef::Run(id));
+    let runs = [7, 8].map(ItemRef::Run);
     let items = with(PrState::Open, known.to_vec()).into_iter();
     assert_eq!(items.map(|work| work.item).collect::<Vec<_>>(), runs);
 }
