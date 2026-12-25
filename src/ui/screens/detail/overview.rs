@@ -141,13 +141,18 @@ fn draw_pr(doc: &mut Doc, subject: &Subject, pr: &Pr) {
         doc.field("Author", vec![Span::raw(clean(&pr.author.name))]);
     }
     let (current, _) = subject.runs_of(pr);
-    doc.field("Checks", checks(&current, doc.theme));
+    let nothing = if subject.knows_runs_of(pr) {
+        "None ran yet"
+    } else {
+        "Not read yet"
+    };
+    doc.field("Checks", checks(&current, nothing, doc.theme));
     doc.field_list("Reviews", reviews(pr, doc.theme));
     doc.field("Comments", vec![Span::raw(comments(pr))]);
 }
 
-/// How many jobs are in which state, the most urgent first.
-fn checks(runs: &[&Run], theme: Theme) -> Vec<Span<'static>> {
+/// How many jobs are in which state, the most urgent first, or `nothing` without any.
+fn checks(runs: &[&Run], nothing: &'static str, theme: Theme) -> Vec<Span<'static>> {
     // A run that has not started its jobs counts as one.
     let states: Vec<RunState> = runs
         .iter()
@@ -189,7 +194,7 @@ fn checks(runs: &[&Run], theme: Theme) -> Vec<Span<'static>> {
             let text = format!("{} {}", mark.symbol, counts.join(", "));
             vec![Span::styled(text, mark.style)]
         }
-        None => vec![Span::raw("None ran yet")],
+        None => vec![Span::raw(nothing)],
     }
 }
 

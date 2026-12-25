@@ -6,8 +6,9 @@ use ratatui::text::Span;
 use super::Context;
 use super::doc::{Doc, GAP};
 use super::shorten::Long;
+use super::subject::Subject;
 use super::words::{age, count, duration, run_mark};
-use crate::domain::{Failure, Job, Run, RunState};
+use crate::domain::{Failure, Job, Pr, Run, RunState};
 use crate::ui::screens::looks::{Looks, failure_of, lines_of, notes_of};
 use crate::ui::text::{clean, pad, width};
 
@@ -19,14 +20,14 @@ pub fn part(id: u64) -> String {
     format!("run {id}")
 }
 
-pub fn draw(
-    doc: &mut Doc,
-    (current, earlier): (Vec<&Run>, Vec<&Run>),
-    looks: &Looks,
-    context: &Context,
-) {
+pub fn draw(doc: &mut Doc, subject: &Subject, pr: &Pr, looks: &Looks, context: &Context) {
+    let (current, earlier) = subject.runs_of(pr);
     if current.is_empty() {
-        doc.note("No checks ran yet.");
+        doc.note(if subject.knows_runs_of(pr) {
+            "No checks ran yet."
+        } else {
+            "Not read yet."
+        });
         return;
     }
     draw_runs(doc, current, Some(looks), context);

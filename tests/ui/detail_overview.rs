@@ -294,3 +294,43 @@ fn a_team_is_marked_and_needs_no_time() {
     let row = row.expect("somebody has to review");
     assert!(row.contains("Alex (team)"), "{row}");
 }
+
+/// The demo sprint, where these repos were never read.
+fn unread(is_it: impl Fn(&Repo) -> bool) -> Snapshot {
+    with(|s| {
+        let repos = s.repos.iter_mut().filter(|repo| is_it(repo));
+        repos.for_each(|repo| repo.synced_at = None);
+    })
+}
+
+#[test]
+fn checks_that_nobody_has_read_are_not_called_missing() {
+    let unknown = with(|s| s.repos.clear());
+    for data in [unread(|repo| repo.id == REPO), unknown] {
+        let overview = tab(data.clone(), story(133), "1");
+        assert_eq!(value(&overview, "Checks"), "Not read yet");
+        let checks = tab(data, story(133), "6");
+        assert!(checks.shows("Not read yet."), "{}", checks.text());
+        assert!(!checks.shows("No checks ran yet."), "{}", checks.text());
+    }
+    // What another repo lacks says nothing about this one.
+    let of_other = unread(|repo| repo.id != REPO);
+    let overview = tab(of_other.clone(), story(133), "1");
+    assert_eq!(value(&overview, "Checks"), "None ran yet");
+    assert!(tab(of_other, story(133), "6").shows("No checks ran yet."));
+}
+
+#[test]
+fn an_open_view_follows_when_the_checks_are_read() {
+    for (number, before, after) in [
+        ("1", "Not read yet", "None ran yet"),
+        ("6", "Not read yet.", "No checks ran yet."),
+    ] {
+        let mut ui = tab(unread(|_| true), story(133), number);
+        assert!(ui.shows(before), "{}", ui.text());
+
+        show(&mut ui, snapshot());
+
+        assert!(ui.shows(after), "{}", ui.text());
+    }
+}

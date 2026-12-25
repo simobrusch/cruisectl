@@ -486,7 +486,7 @@ impl Detail {
             }
             (Tab::Review, Some(pr)) => review::draw(&mut doc, pr, &self.looks, context),
             (Tab::Checks, Some(pr)) => {
-                checks::draw(&mut doc, subject.runs_of(pr), &self.looks, context);
+                checks::draw(&mut doc, subject, pr, &self.looks, context);
             }
             (_, None) => match subject.run {
                 Some(run) => checks::draw_run(&mut doc, run, Some(&self.looks), context),

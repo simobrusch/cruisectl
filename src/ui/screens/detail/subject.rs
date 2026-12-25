@@ -118,6 +118,14 @@ impl<'a> Subject<'a> {
         (current, replaced)
     }
 
+    /// Whether GitHub has told what runs there are for a pull request. Otherwise it
+    /// may have some although we know none.
+    pub fn knows_runs_of(&self, pr: &Pr) -> bool {
+        let mut repos = self.snapshot.repos.iter();
+        let repo = repos.find(|repo| repo.id == pr.id.repo);
+        repo.is_some_and(|repo| repo.synced_at.is_some())
+    }
+
     pub fn has_failed_run(&self, pr: &Pr) -> bool {
         let (current, _) = self.runs_of(pr);
         current.iter().any(|run| run.state.has_failed())
