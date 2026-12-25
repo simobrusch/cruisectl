@@ -42,9 +42,14 @@ pub enum Found {
     NotDone,
     /// Nobody can tell now, for example because GitHub doesn't answer.
     Unclear,
+    /// Nobody could look, for this reason. With `again`, another look may work.
+    Failed {
+        why: String,
+        again: bool,
+    },
     /// The branch on GitHub has a commit that we don't know.
     ForeignCommit,
-    /// The branch has a pull request that somebody closed.
+    /// The branch has a pull request that somebody closed or merged.
     ClosedPr(PrId),
 }
 

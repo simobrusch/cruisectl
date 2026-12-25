@@ -5,11 +5,13 @@
 
 use serde_json::{Value, json};
 
+use super::works::tests::{notes, saved_ready, saved_works, step_lines, work_id};
 use super::*;
 use crate::domain::samples::*;
+use crate::domain::work::WorkId;
 use crate::domain::*;
 
-const SAMPLES: [&str; 9] = [
+const SAMPLES: [&str; 10] = [
     include_str!("sample_v1.json"),
     include_str!("sample_v2.json"),
     include_str!("sample_v3.json"),
@@ -19,6 +21,7 @@ const SAMPLES: [&str; 9] = [
     include_str!("sample_v7.json"),
     include_str!("sample_v8.json"),
     include_str!("sample_v9.json"),
+    include_str!("sample_v10.json"),
 ];
 
 const WHAT_TO_DO: &str = "Rows from an earlier version can no longer be read. \
@@ -72,7 +75,19 @@ fn current() -> Value {
         "deed": saved_deeds(),
         "action_log": log_of(SAMPLES.len()),
         "own_session": saved_sessions(),
+        "work": saved_works().iter().map(|saved| json!({
+            "work": saved.work,
+            "beside": saved.beside,
+        })).collect::<Vec<_>>(),
+        "work_step": step_lines(),
+        "work_note": notes(),
+        "ready": saved_ready(),
+        "queue": queue(),
     })
+}
+
+fn queue() -> [WorkId; 2] {
+    [2, 1].map(work_id)
 }
 
 fn links() -> [PrLink; 2] {
@@ -151,6 +166,36 @@ fn database(path: &Path, version: usize, sample: &Value) {
                     let sql = "INSERT INTO review_drafts VALUES ('shop/pay', ?1, ?2)";
                     store.conn.execute(sql, [&id, &json])
                 }
+                "work" => {
+                    let sql = "INSERT INTO works SELECT ?1 ->> '$.work.id',
+                        ?1 ->> '$.work.story', ?1 ->> '$.work.repo', ?1 ->> '$.work.branch',
+                        ?1 -> '$.work', ?1 -> '$.beside'";
+                    store.conn.execute(sql, [json])
+                }
+                "work_step" => {
+                    let sql = "INSERT INTO work_steps (work, step, part, json)
+                        VALUES (?1, ?2, ?2, ?3)";
+                    store
+                        .conn
+                        .execute(sql, [work_id(1).0.to_string(), id, json])
+                }
+                "work_note" => ["findings", "proofs", "accepted"]
+                    .map(|table| {
+                        let sql = format!("INSERT INTO {table} VALUES (?1, ?2, ?3)");
+                        let work = work_id(1).0.to_string();
+                        store.conn.execute(&sql, [&work, &id, &json])
+                    })
+                    .into_iter()
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(|counts| counts.len()),
+                "ready" => {
+                    let sql = "INSERT INTO ready VALUES ('shop', ?1, ?2)";
+                    store.conn.execute(sql, [&id, &json])
+                }
+                "queue" => {
+                    let sql = "INSERT INTO queue (work) VALUES (?1 ->> '$')";
+                    store.conn.execute(sql, [json])
+                }
                 "deed" => {
                     let id = &row["id"].as_str().expect("an ID");
                     let sql = "INSERT INTO deeds VALUES (?1, ?2)";
@@ -166,19 +211,28 @@ fn database(path: &Path, version: usize, sample: &Value) {
     }
 }
 
-/// The rows that this sample has. Only those of older versions may lack some.
-fn known<'a, T>(all: &'a [T], sample: &Value, kind: &str, is_newest: bool) -> &'a [T] {
-    let count = sample[kind].as_array().map_or(0, Vec::len);
-    assert!(!is_newest || count == all.len(), "{kind}: {LACKS_ROWS}");
-    &all[..count]
+/// The rows that one version wrote.
+struct Sample {
+    rows: Value,
+    is_newest: bool,
+}
+
+impl Sample {
+    /// Those of `all` that it has. Only older versions may lack some.
+    fn known<'a, T>(&self, all: &'a [T], kind: &str) -> &'a [T] {
+        let count = self.rows[kind].as_array().map_or(0, Vec::len);
+        let is_right = !self.is_newest || count == all.len();
+        assert!(is_right, "{kind}: {LACKS_ROWS}");
+        &all[..count]
+    }
 }
 
 /// A migration may have emptied the cache, which is only a copy. Otherwise all rows
 /// of the sample have to be there.
-fn assert_reads<T: Cached + PartialEq>(store: &Store, all: &[T], sample: &Value, is_newest: bool) {
+fn assert_reads<T: Cached + PartialEq>(store: &Store, all: &[T], sample: &Sample) {
     let loaded = store.load::<T>().expect("load");
-    let known = known(all, sample, T::KIND, is_newest);
-    let is_right = loaded.items == known || loaded.items.is_empty() && !is_newest;
+    let known = sample.known(all, T::KIND);
+    let is_right = loaded.items == known || loaded.items.is_empty() && !sample.is_newest;
     assert!(
         loaded.problems.is_empty() && is_right,
         "{}: {WHAT_TO_DO}",
@@ -201,15 +255,18 @@ fn rows_of_every_version_can_be_read() {
         database(&path, index + 1, &sample);
 
         let store = Store::open(&path).expect("upgrade");
-        let is_newest = index + 1 == SAMPLES.len();
+        let sample = Sample {
+            rows: sample,
+            is_newest: index + 1 == SAMPLES.len(),
+        };
 
-        assert_reads(&store, &stories(), &sample, is_newest);
-        assert_reads(&store, &repos(), &sample, is_newest);
-        assert_reads(&store, &[alex()], &sample, is_newest);
-        assert_reads(&store, &prs(), &sample, is_newest);
-        assert_reads(&store, &runs(), &sample, is_newest);
-        assert_reads(&store, &sessions(), &sample, is_newest);
-        assert_reads(&store, &[sprint()], &sample, is_newest);
+        assert_reads(&store, &stories(), &sample);
+        assert_reads(&store, &repos(), &sample);
+        assert_reads(&store, &[alex()], &sample);
+        assert_reads(&store, &prs(), &sample);
+        assert_reads(&store, &runs(), &sample);
+        assert_reads(&store, &sessions(), &sample);
+        assert_reads(&store, &[sprint()], &sample);
         let meta = store.load_meta().expect(WHAT_TO_DO);
         assert!(meta.is_none_or(|meta| meta == board()), "{WHAT_TO_DO}");
         let own = store.load_sessions().expect("load");
@@ -225,22 +282,23 @@ fn rows_of_every_version_can_be_read() {
         let mut entries = store.recent_log(100).expect("log").items;
         entries.reverse();
         assert!(entries == log_of(index + 1), "action log: {WHAT_TO_DO}");
-        assert_keeps(
-            &store.links(),
-            known(&links(), &sample, "pr_link", is_newest),
-        );
-        assert_keeps(
-            &store.answers(),
-            known(&answers(), &sample, "remark_answer", is_newest),
-        );
-        assert_keeps(
-            &store.deeds(),
-            known(&saved_deeds(), &sample, "deed", is_newest),
-        );
+        assert_keeps(&store.links(), sample.known(&links(), "pr_link"));
+        assert_keeps(&store.answers(), sample.known(&answers(), "remark_answer"));
+        assert_keeps(&store.deeds(), sample.known(&saved_deeds(), "deed"));
         assert_keeps(
             &store.drafts(),
-            known(&[review_draft()], &sample, "review_draft", is_newest),
+            sample.known(&[review_draft()], "review_draft"),
         );
+        assert_keeps(&store.works(), sample.known(&saved_works(), "work"));
+        let steps = store.work_steps(work_id(1));
+        assert_keeps(&steps, sample.known(&step_lines(), "work_step"));
+        for kind in [NoteKind::Finding, NoteKind::Proof, NoteKind::Accepted] {
+            let saved = store.notes(kind, work_id(1));
+            assert_keeps(&saved, sample.known(&notes(), "work_note"));
+        }
+        let ready = store.ready_records();
+        assert_keeps(&ready, sample.known(&saved_ready(), "ready"));
+        assert_keeps(&store.queue(), sample.known(&queue(), "queue"));
     }
 }
 

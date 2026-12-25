@@ -9,14 +9,14 @@ use super::{Check, CheckState, Gap, Pr, PrId, Run, RunState, Snapshot, newest};
 /// Repo, series and branch.
 type Series<'a> = (&'a str, &'a str, &'a str);
 /// When a run started, its ID, and whether it passed or failed.
-type Sibling = (Timestamp, u64, bool);
+type End = (Timestamp, u64, bool);
 
 /// The runs of a snapshot, prepared for many questions about them.
 pub struct RunIndex<'a> {
     by_pr: HashMap<&'a PrId, Vec<&'a Run>>,
     /// Runs that name no pull request, by repo and then by branch.
     by_branch: HashMap<&'a str, HashMap<&'a str, Vec<&'a Run>>>,
-    siblings: HashMap<Series<'a>, Vec<Sibling>>,
+    siblings: HashMap<Series<'a>, Vec<&'a Run>>,
 }
 
 impl<'a> RunIndex<'a> {
@@ -35,7 +35,7 @@ impl<'a> RunIndex<'a> {
                 }
             }
             let siblings = index.siblings.entry(series(run)).or_default();
-            siblings.push(sibling(run));
+            siblings.push(run);
         }
         index
     }
@@ -71,7 +71,7 @@ impl<'a> RunIndex<'a> {
         let runs: Vec<&Run> = self.runs_of(pr).collect();
         let is_replaced = |run: &&Run| {
             let mut own = runs.iter().filter(|new| series(new) == series(run));
-            own.any(|new| replaces(&sibling(new), run)) || is_replaced_by_check(pr, run, &runs)
+            own.any(|new| replaces(new, run)) || is_replaced_by_check(pr, run, &runs)
         };
         let (replaced, current) = runs.iter().partition(|run| is_replaced(run));
         (current, replaced)
@@ -141,14 +141,17 @@ fn is_told_by(run: RunState, job: RunState) -> bool {
     }
 }
 
-fn sibling(run: &Run) -> Sibling {
-    let is_finished = run.state == RunState::Passed || run.state.has_failed();
-    (run.at, run.id, is_finished)
+/// Whether a run of the same series replaces another one. A workflow can do something
+/// else for each event, so on the same commit both count, as they do on GitHub.
+fn replaces(new: &Run, run: &Run) -> bool {
+    let is_finished = new.state == RunState::Passed || new.state.has_failed();
+    let is_beside = new.head == run.head && new.event != run.event;
+    !is_beside && is_outdone_by((new.at, new.id, is_finished), run)
 }
 
-fn replaces((at, id, is_finished): &Sibling, run: &Run) -> bool {
-    let is_newer = *at >= run.at && *id > run.id;
-    is_newer && (*is_finished || !run.state.has_failed())
+fn is_outdone_by((at, id, is_finished): End, run: &Run) -> bool {
+    let is_newer = at >= run.at && id > run.id;
+    is_newer && (is_finished || !run.state.has_failed())
 }
 
 /// The same by a run that isn't `known`, as only the newest ones are read. The checks
@@ -173,7 +176,7 @@ fn is_replaced_by_check(pr: &Pr, run: &Run, known: &[&Run]) -> bool {
     later.into_iter().any(|(id, checks)| {
         let at = checks.iter().filter_map(|check| check.at).max();
         let is_finished = !is_cut && has_result(&checks);
-        at.is_some_and(|at| replaces(&(at, id, is_finished), run))
+        at.is_some_and(|at| is_outdone_by((at, id, is_finished), run))
     })
 }
 
@@ -431,6 +434,44 @@ mod tests {
 
             assert_eq!(index.is_superseded(&s.runs[0]), replaced, "{old:?} {new:?}");
             assert!(!index.is_superseded(&s.runs[1]));
+        }
+    }
+
+    /// Such as a workflow that runs for a push and for the pull request too. They can
+    /// do different things, and GitHub counts both.
+    #[test]
+    fn a_pass_does_not_hide_the_failure_of_another_event_on_the_same_commit() {
+        let of = |id, state, event: &str, head: &str| Run {
+            event: event.into(),
+            head: Sha(head.into()),
+            pr: Some(pr_id(1)),
+            ..run(id, state)
+        };
+        let failed = of(1, RunState::Failed, "push", "aaa");
+        let passed = |event, head| of(2, RunState::Passed, event, head);
+        let pr = Pr {
+            head: Sha("aaa".into()),
+            ..pr(1)
+        };
+
+        for (new, is_replaced) in [
+            (passed("pull_request", "aaa"), false),
+            // It can have other inputs.
+            (passed("workflow_dispatch", "aaa"), false),
+            (passed("schedule", "aaa"), false),
+            (passed("push", "aaa"), true),
+            (passed("pull_request", "bbb"), true),
+            (passed("push", "bbb"), true),
+        ] {
+            let why = format!("{} at {}", new.event, new.head.0);
+            let s = Snapshot {
+                runs: vec![failed.clone(), new],
+                ..snapshot()
+            };
+            let index = RunIndex::new(&s);
+            assert_eq!(index.is_superseded(&s.runs[0]), is_replaced, "{why}");
+            assert_eq!(index.has_failed_checks(&pr), !is_replaced, "{why}");
+            assert_eq!(index.sorted_runs_of(&pr).1.len() == 1, is_replaced, "{why}");
         }
     }
 

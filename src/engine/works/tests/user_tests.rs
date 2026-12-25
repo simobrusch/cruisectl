@@ -1,0 +1,158 @@
+//! What the user wants, also while something runs.
+
+use super::*;
+
+#[tokio::test(start_paused = true)]
+async fn a_paused_work_stays_paused() {
+    let (mut stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
+    let id = ids[0];
+    stage.until_step(id, Step::Build).await;
+    stage.wish(id, Wish::Pause).await;
+    stage.until(id, "quiet", |state| !state.is_busy).await;
+    let runs = stage.world.truth().runs.clone();
+
+    for _ in 0..2 {
+        sleep(Duration::from_secs(60 * 60)).await;
+        assert_eq!(stage.work(id).hold, Some(Hold::Paused));
+        assert_eq!(stage.world.truth().runs, runs);
+        assert_eq!(stage.world.truth().agents, 0);
+        stage.restart().await;
+    }
+
+    stage.wish(id, Wish::Go).await;
+    stage.until_phase(id, Phase::Clean).await;
+}
+
+/// The agent may still write its last file.
+#[tokio::test(start_paused = true)]
+async fn go_right_after_a_pause_waits_for_the_end_of_the_step() {
+    let (stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
+    stage.until_step(ids[0], Step::Build).await;
+
+    stage.wish(ids[0], Wish::Pause).await;
+    stage.wish(ids[0], Wish::Go).await;
+
+    stage.until_phase(ids[0], Phase::Clean).await;
+    let files = stage.world.truth().folders["feat/pay-1"].files.clone();
+    assert_eq!(files, "start+form");
+    assert_eq!(stage.work(ids[0]).counts.failed, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_folder_is_only_free_for_the_user_when_nothing_runs() {
+    let plan = Plan {
+        is_endless: true,
+        ..Plan::default()
+    };
+    let (stage, ids) = Stage::with(plan, settings(), 1).await;
+    let id = ids[0];
+    stage.until_step(id, Step::Plan).await;
+    assert!(stage.state(id).is_busy);
+
+    stage.wish(id, Wish::TakeOver).await;
+    stage.until(id, "quiet", |state| !state.is_busy).await;
+
+    assert_eq!(stage.work(id).hold, Some(Hold::TakenOver));
+    let _user = stage.world.enter("feat/pay-1");
+    sleep(Duration::from_secs(60 * 60)).await;
+    assert_eq!(stage.world.truth().agents, 0);
+}
+
+/// Time passes for it meanwhile, which starts and ends nothing.
+#[tokio::test(start_paused = true)]
+async fn a_long_step_stays_busy_until_its_end() {
+    let (stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
+    stage.until_step(ids[0], Step::Plan).await;
+
+    sleep(LONG.mul_f32(0.9)).await;
+
+    let state = stage.state(ids[0]);
+    assert!(state.is_busy);
+    assert_eq!(state.saved.work.phase, Phase::Doing(Step::Plan));
+    assert_eq!(stage.world.truth().agents, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_work_ends_its_step_and_begins_nothing() {
+    let (stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
+    stage.until_step(ids[0], Step::Build).await;
+
+    stage.wish(ids[0], Wish::Drop).await;
+    let is_over = |state: &WorkState| state.saved.work.step.is_none() && !state.is_busy;
+    stage.until(ids[0], "over", is_over).await;
+    sleep(Duration::from_secs(60 * 60)).await;
+
+    assert_eq!(stage.work(ids[0]).phase, Phase::Dropped);
+    assert_eq!(stage.world.truth().deeds, Vec::<String>::new());
+    assert_eq!(stage.world.truth().runs.len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_order_to_a_clean_work_begins_the_next_round() {
+    let plan = Plan::default();
+    let (stage, ids) = Stage::with(plan, settings(), 1).await;
+    stage.until_phase(ids[0], Phase::Clean).await;
+
+    stage
+        .wish(ids[0], Wish::SendBack("Also for Visa".into()))
+        .await;
+
+    stage.until_step(ids[0], Step::Fix).await;
+    stage.until_phase(ids[0], Phase::Clean).await;
+    let remote = stage.world.truth().remote["feat/pay-1"].clone();
+    assert_eq!(remote.files, "start+form+fix");
+}
+
+/// Nothing runs there now, but it isn't known yet what the last step did.
+#[tokio::test(start_paused = true)]
+async fn a_folder_is_not_free_before_the_last_step_is_clear() {
+    let (mut stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
+    stage.until_step(ids[0], Step::Build).await;
+    stage.world.truth().plan.is_loud = true;
+    stage.restart().await;
+    let is_waiting = |state: &WorkState| state.saved.work.wait.is_some() && !state.is_busy;
+    stage.until(ids[0], "waiting", is_waiting).await;
+
+    stage.wish(ids[0], Wish::TakeOver).await;
+
+    assert!(stage.state(ids[0]).is_busy);
+    stage.until(ids[0], "quiet", |state| !state.is_busy).await;
+}
+
+/// The words of the user would be gone without anybody saying so.
+#[tokio::test(start_paused = true)]
+async fn a_wish_that_changes_nothing_is_an_error() {
+    let (stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
+    stage.until_step(ids[0], Step::Build).await;
+    let before = stage.saved(ids[0]);
+
+    let wish = Wish::SendBack("Also for Visa".into());
+    let error = stage.works.wish(ids[0], wish).await;
+
+    let expected = "That isn't possible at this point, so nothing was changed. \
+        Look at the work again.";
+    assert_eq!(error, Err(expected.into()));
+    assert_eq!(stage.saved(ids[0]), before);
+}
+
+/// The work itself is still there.
+#[tokio::test(start_paused = true)]
+async fn a_wish_that_nobody_hears_says_why() {
+    let (stage, ids) = Stage::with(Plan::default(), settings(), 2).await;
+    stage.world.truth().plan.mistake = Some(ids[0]);
+    let has_trouble = |state: &WorkState| state.trouble.is_some();
+    stage.until(ids[0], "in trouble", has_trouble).await;
+
+    let error = stage.works.wish(ids[0], Wish::Pause).await;
+    let expected = "Something went wrong with this work. Restart cruisectl to go on.";
+    assert_eq!(error, Err(expected.into()));
+
+    stage.works.close().await;
+    let error = stage.works.wish(ids[1], Wish::Pause).await;
+    let expected = "cruisectl is ending, so nothing was changed. Try again after the next start.";
+    assert_eq!(error, Err(expected.into()));
+
+    let nobody = WorkId(Uuid::nil());
+    let error = stage.works.wish(nobody, Wish::Pause).await;
+    assert_eq!(error, Err("This work isn't there any more.".into()));
+}
