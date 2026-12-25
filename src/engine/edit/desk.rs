@@ -37,6 +37,24 @@ pub struct Sender {
     pub number: u64,
 }
 
+/// Where the last words of an edit are.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Words {
+    OnDisk,
+    /// They go with the engine.
+    InMemory,
+}
+
+impl Words {
+    pub fn after(save: &Result<(), String>) -> Self {
+        if save.is_ok() {
+            Self::OnDisk
+        } else {
+            Self::InMemory
+        }
+    }
+}
+
 /// One story that is edited.
 pub struct EditEntry {
     pub edit: StoryEdit,
@@ -48,19 +66,21 @@ pub struct EditEntry {
     pub is_sought: bool,
     /// Whether a text for it was still in the user's editor when a window closed.
     pub has_left_text: bool,
+    pub words: Words,
     /// By window: a yes is only about what that one has shown.
     talks: HashMap<Uuid, Talk>,
     turn: Turn,
 }
 
 impl EditEntry {
-    pub fn new(edit: StoryEdit) -> Self {
+    pub fn new(edit: StoryEdit, words: Words) -> Self {
         Self {
             edit,
             is_sending: false,
             sender: None,
             is_sought: false,
             has_left_text: false,
+            words,
             talks: HashMap::new(),
             turn: Turn::default(),
         }
@@ -213,6 +233,11 @@ impl Edits {
     /// The changes that Jira doesn't have, one for each story.
     pub fn shown(&self, account: &Account) -> Vec<UnsavedEdit> {
         let mut seen = BTreeSet::new();
+        let only_in_memory: BTreeSet<_> = self
+            .missed(account)
+            .filter(|entry| entry.words == Words::InMemory)
+            .map(|entry| &entry.edit.story.id.0)
+            .collect();
         self.missed(account)
             .filter(|entry| seen.insert(entry.edit.story.id.0.clone()))
             .map(|entry| UnsavedEdit {
@@ -220,6 +245,7 @@ impl Edits {
                 key: entry.edit.story.key.clone(),
                 title: entry.edit.input.title.clone(),
                 stage: entry.stage(),
+                is_on_disk: !only_in_memory.contains(&entry.edit.story.id.0),
             })
             .collect()
     }

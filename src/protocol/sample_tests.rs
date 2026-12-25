@@ -187,6 +187,7 @@ fn edits() -> Vec<UnsavedEdit> {
         key: StoryKey(format!("PAY-{number}")),
         title: "Pay by card".into(),
         stage,
+        is_on_disk: number != 1,
     };
     vec![
         edit(1, EditStage::Writing),

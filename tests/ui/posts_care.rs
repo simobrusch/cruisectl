@@ -81,7 +81,9 @@ fn a_question_is_answered_before_anything_is_sent() {
 fn a_closed_form_keeps_its_text() {
     let mut ui = form();
     ui.keys("Half a tho");
-    assert_eq!(typed(&ui.key(ESC)).input.text, "Half a tho");
+    let effects = ui.key(ESC);
+    assert_eq!(typed(&effects).input.text, "Half a tho");
+    kept(&mut ui, asked(&effects).0);
     assert!(ui.bottom().contains("Kept as a draft"), "{}", ui.bottom());
 
     let mut empty = form();
@@ -95,6 +97,7 @@ fn looking_at_a_draft_from_before_does_not_throw_it_away() {
     page.is_kept = true;
     page.input.text = "From yesterday".into();
     let mut ui = form_with(page);
+    receive(&mut ui, unsent(PostStage::Writing));
     assert_eq!(ui.key(ESC), []);
     assert!(ui.bottom().contains("Kept as a draft"), "{}", ui.bottom());
 }

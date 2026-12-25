@@ -74,6 +74,9 @@ impl App {
             Some(key) if self.can_older_arrive() => {
                 format!("Kept. An older change of {key} can still arrive, or has by now.")
             }
+            Some(key) if self.has_replaced() => {
+                format!("Kept. Edit {key} again to see what was replaced in Jira.")
+            }
             Some(key) => format!("Kept, but {key} isn't changed in Jira yet. Edit it to go on."),
             None => self.kept_draft().into(),
         }
@@ -81,9 +84,18 @@ impl App {
 
     /// Whether nobody knows if Jira has the change that is open.
     fn is_unclear(&mut self) -> bool {
-        let key = self.writing().and_then(|writing| writing.edits.clone());
+        self.edit_stage() == Some(EditStage::Unclear)
+    }
+
+    /// Whether Jira has some of the change that is open, or all of it.
+    fn has_replaced(&mut self) -> bool {
+        self.edit_stage() == Some(EditStage::Replaced)
+    }
+
+    fn edit_stage(&mut self) -> Option<EditStage> {
+        let key = self.writing()?.edits.clone()?;
         let mut edits = self.snapshot.iter().flat_map(|s| &s.edits);
-        edits.any(|edit| Some(&edit.key) == key.as_ref() && edit.stage == EditStage::Unclear)
+        edits.find(|edit| edit.key == key).map(|edit| edit.stage)
     }
 
     /// Whether Jira may get, or have by now, a change from before the one that is open.
@@ -118,4 +130,15 @@ impl App {
             .with_notice(ToShow::Replaced(notice.id));
         self.dialogs.push_front(question.into());
     }
+}
+
+/// The snapshot doesn't say whose change of the story it is. The words of the form
+/// can be in another one, which stays.
+pub(super) fn on_its_way(key: &str) -> String {
+    format!("A change of {key} is on its way to Jira. Edit it again to see what is left.")
+}
+
+/// Jira has it, the user took it back, or another window threw it away.
+pub(super) fn no_change(key: &str) -> String {
+    format!("{key} has no unsaved change any more.")
 }

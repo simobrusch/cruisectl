@@ -70,6 +70,23 @@ pub fn asked(effects: &[Effect]) -> (u64, StoryRequest) {
     }
 }
 
+/// The engine has saved what this question had.
+pub fn kept(ui: &mut Ui, ask: u64) {
+    let answered = StoryAnswer::Kept {
+        id: ID,
+        remarks: Vec::new(),
+        moved: None,
+    };
+    answer(ui, ask, answered);
+}
+
+/// The same for a new story. The engine shows a draft before it says that it is
+/// saved.
+pub fn kept_and_shown(ui: &mut Ui, ask: u64) {
+    show(ui, &[(7, None, UnsavedStage::Writing)]);
+    kept(ui, ask);
+}
+
 /// The backlog with an empty form over it, and the cursor in the title.
 pub fn form_with(page: StoryPage) -> Ui {
     let mut ui = Ui::demo();

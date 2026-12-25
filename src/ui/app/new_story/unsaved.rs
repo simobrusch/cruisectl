@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::ai::writes;
-use super::{App, Dialog, Effect, Engine, Note, WAITING, What};
+use super::{App, Dialog, Effect, Engine, Note, ON_ITS_WAY, WAITING, What};
 use crate::domain::{AiRequest, StoryRequest, Unsaved, UnsavedStage};
 use crate::ui::app::menu::Menu;
 use crate::ui::hits::{StoryStep, Target};
@@ -17,7 +17,7 @@ impl App {
             UnsavedStage::Writing | UnsavedStage::Refused(_) | UnsavedStage::AiStopped(_) => {
                 return self.open_form(StoryRequest::Open { id }, true, story.name());
             }
-            UnsavedStage::Saving => "This story is on its way to Jira.".to_string(),
+            UnsavedStage::Saving => ON_ITS_WAY.to_string(),
             UnsavedStage::Created(key) => {
                 format!("{key} was created. The board has it soon.")
             }

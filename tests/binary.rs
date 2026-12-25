@@ -18,6 +18,8 @@ mod restart;
 mod settings;
 #[path = "binary/terminals.rs"]
 mod terminals;
+#[path = "binary/two_windows.rs"]
+mod two_windows;
 #[path = "binary/ui.rs"]
 mod ui;
 #[path = "binary/way_out.rs"]

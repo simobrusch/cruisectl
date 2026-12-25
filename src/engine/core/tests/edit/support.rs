@@ -126,6 +126,12 @@ impl Editor {
         self.t.now().edits.iter().map(|edit| edit.stage).collect()
     }
 
+    /// Whether the snapshot calls them safe.
+    pub fn are_on_disk(&self) -> Vec<bool> {
+        let now = self.t.now();
+        now.edits.iter().map(|edit| edit.is_on_disk).collect()
+    }
+
     pub fn on_disk(&self) -> Vec<StoryEdit> {
         let (edits, problems) = drafts(&self.t.dir).edits().all();
         assert_eq!(problems, Vec::<String>::new());
