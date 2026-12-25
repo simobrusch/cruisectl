@@ -1,5 +1,6 @@
 //! Logins of steps that nobody ended, and what can go wrong with their files.
 
+use super::super::about::About;
 use super::super::copy::StepCopy;
 use super::super::home::prepare;
 use super::super::keeper::{Keeper, settle};
@@ -16,7 +17,8 @@ impl Stage {
 
     /// What the next step says about those of before.
     fn told_later(&self) -> Option<&'static str> {
-        *self.runner.about_left.lock().expect("no panic")
+        let left = self.runner.about_left.lock().expect("no panic");
+        left.map(About::text)
     }
 
     /// A step renewed its login, which counts now, and then the engine ended.
@@ -204,7 +206,8 @@ async fn nothing_is_told_about_a_login_that_no_longer_counts() {
     drop(stage.copy());
 
     let registry = Arc::clone(&stage.people) as _;
-    assert_eq!(settle(left, &registry, &Arc::default()).await, None);
+    let settled = settle(left, &registry, &Arc::default()).await;
+    assert_eq!(settled.about, None);
 }
 
 /// The other step began with the renewed login, and left something broken.
@@ -219,8 +222,8 @@ async fn a_renewal_is_told_also_beside_another_left_step() {
         assert_eq!(left.len(), 2);
         left.sort_by_key(|copy| copy.is_renewed != is_first);
         let registry = Arc::clone(&stage.people) as _;
-        let told = settle(left, &registry, &Arc::default()).await;
-        let told = told.expect("something to tell");
+        let settled = settle(left, &registry, &Arc::default()).await;
+        let told = settled.about.expect("something to tell").text();
         assert!(told.contains("log in for agents again"), "{told}");
     }
 
@@ -283,4 +286,145 @@ async fn a_renewed_login_counts_also_if_nothing_else_can_be_written() {
     let keeper = Keeper::new(copy, registry, Arc::default(), Duration::ZERO);
     assert_eq!(keeper.finish().await.verdict, Verdict::Renewed);
     assert_eq!(stage.counts(), half_renewed("renewed"));
+}
+
+/// The next engine has a new runner, and only what is on the disk.
+fn after_a_restart(stage: &Stage) -> Runner {
+    let mut runner = Runner::new(&stage.data, stage.fake.env());
+    runner.registry = Arc::clone(&stage.people) as _;
+    runner
+}
+
+/// The copy is gone by then, so nothing else would tell it.
+#[tokio::test]
+async fn what_became_of_a_left_login_is_known_until_the_user_logs_in() {
+    for (name, words) in [
+        ("unknown", "was cut off"),
+        ("renewed", "log in for agents again"),
+    ] {
+        let stage = Stage::new();
+        stage.people.belongs("renewed", "sam");
+        stage.crashed_with(&a_login(name));
+        for try_ in ["at once", "after a restart"] {
+            let logins = after_a_restart(&stage).settle_logins(Program::Claude).await;
+            let about = logins.about.expect(try_);
+            assert!(about.contains(words), "{name} {try_}: {about}");
+            assert!(!logins.is_open, "{name} {try_}");
+            assert_eq!(stage.copies(), 0);
+        }
+
+        stage.user_logs_in("new");
+        let logins = stage.runner.settle_logins(Program::Claude).await;
+        assert_eq!(logins, Logins::default(), "{name}");
+        // Also when it has moved to its place.
+        stage.copy().delete();
+        let logins = stage.runner.settle_logins(Program::Claude).await;
+        assert_eq!(logins, Logins::default(), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_left_login_that_nobody_could_check_is_tried_again() {
+    let stage = Stage::new();
+    stage.people.belongs("renewed", "sam");
+    stage.people.is_silent(true);
+    stage.crashed_with(&a_login("renewed"));
+
+    let logins = stage.runner.settle_logins(Program::Claude).await;
+    assert!(logins.is_open);
+    let about = logins.about.expect("something to tell");
+    assert!(about.contains("could not be checked"), "{about}");
+
+    stage.people.is_silent(false);
+    let logins = stage.runner.settle_logins(Program::Claude).await;
+    assert!(!logins.is_open);
+    let about = logins.about.expect("something to tell");
+    assert!(about.contains("log in for agents again"), "{about}");
+    assert_eq!(stage.counts(), half_renewed("renewed"));
+}
+
+/// The engine can end before it has saved what the step said.
+#[tokio::test]
+async fn a_renewal_of_a_step_that_ended_is_known_after_a_restart() {
+    if !has_sandbox() {
+        return;
+    }
+    let stage = Stage::playing(&renew(&a_login("renewed")));
+    stage.people.belongs("renewed", "sam");
+    assert!(is_done(&stage.run(job()).await));
+
+    let logins = after_a_restart(&stage).settle_logins(Program::Claude).await;
+    let about = logins.about.expect("something to tell");
+    assert!(about.contains("log in for agents again"), "{about}");
+}
+
+/// It was only about a login that may not work any more.
+#[tokio::test]
+async fn a_step_that_worked_ends_the_doubt_about_the_login() {
+    if !has_sandbox() {
+        return;
+    }
+    let stage = Stage::playing("");
+    stage.crashed_with(&a_login("unknown"));
+    let logins = stage.runner.settle_logins(Program::Claude).await;
+    assert!(logins.about.is_some());
+
+    assert!(is_done(&stage.run(job()).await));
+
+    let logins = stage.runner.settle_logins(Program::Claude).await;
+    assert_eq!(logins, Logins::default());
+}
+
+/// But a renewed one surely ends some hours later.
+#[tokio::test]
+async fn a_step_that_worked_does_not_end_what_is_known_of_a_renewal() {
+    if !has_sandbox() {
+        return;
+    }
+    let stage = Stage::playing("");
+    stage.crashed_after_renewal().await;
+    stage.runner.settle_logins(Program::Claude).await;
+    assert!(is_done(&stage.run(job()).await));
+    // Nor does a later one that was cut off.
+    stage.crashed_with("{}");
+
+    let logins = stage.runner.settle_logins(Program::Claude).await;
+    let about = logins.about.expect("something to tell");
+    assert!(about.contains("log in for agents again"), "{about}");
+}
+
+/// Otherwise nobody would ever hear of it.
+#[tokio::test]
+async fn a_copy_stays_until_it_is_noted_what_became_of_it() {
+    let stage = Stage::new();
+    stage.people.belongs("renewed", "sam");
+    stage.crashed_with(&a_login("renewed"));
+    let note = stage.data.join("agent-homes/claude/about-login");
+    fs::create_dir_all(note.join("in the way")).expect("create");
+
+    let logins = stage.runner.settle_logins(Program::Claude).await;
+    assert!(logins.is_open && logins.about.is_some());
+    assert_eq!(stage.copies(), 1);
+
+    fs::remove_dir_all(&note).expect("remove");
+    let logins = stage.runner.settle_logins(Program::Claude).await;
+    let about = logins.about.expect("something to tell");
+    assert!(about.contains("log in for agents again"), "{about}");
+    assert_eq!(stage.copies(), 0);
+}
+
+#[tokio::test]
+async fn a_note_that_can_not_be_read_is_not_taken_for_a_good_login() {
+    let stage = Stage::new();
+    drop(stage.copy());
+    let note = stage.data.join("agent-homes/claude/about-login");
+    write(&note, "something else");
+    let logins = stage.runner.settle_logins(Program::Claude).await;
+    let about = logins.about.expect("something to tell");
+    assert!(about.contains("can't be read"), "{about}");
+    // The user can end it.
+    stage.user_logs_in("new");
+    stage.copy().delete();
+    let logins = stage.runner.settle_logins(Program::Claude).await;
+    assert_eq!(logins, Logins::default());
 }

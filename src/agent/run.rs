@@ -10,10 +10,11 @@ use async_trait::async_trait;
 use tokio::task::spawn_blocking;
 use tokio_util::sync::CancellationToken;
 
+use super::about::{self, About};
 use super::claude::Claude;
 use super::disks::{Room, room};
 use super::follow::{Cut, Followed, follow};
-use super::home::{HomeError, is_conversation_gone, login_command};
+use super::home::{Folders, HomeError, is_conversation_gone, login_command};
 use super::leak::{self, Seen};
 use super::lines::Lines;
 use super::owner::{self, Registry};
@@ -39,7 +40,7 @@ type Start = Arc<dyn Fn(Launch, Vec<u8>) -> Result<Piped, StartError> + Send + S
 /// the user has to log in again some hours later.
 ///
 /// **Call [`Runner::settle_logins`] when the engine starts.** If an engine ends while a
-/// step runs, the copy of its login stays until then.
+/// step runs, the copy of its login stays until then. Show what it says.
 ///
 /// **Don't use it for the user yet.** Nobody has tried with the real program whether
 /// it renews its login as we expect, and what it writes beside it.
@@ -51,7 +52,7 @@ pub struct Runner {
     /// The values of the logins that steps had. Only in memory.
     pub(super) seen: Arc<Mutex<Seen>>,
     /// What the next step has to tell about the logins of steps that nobody ended.
-    pub(super) about_left: Arc<Mutex<Option<&'static str>>>,
+    pub(super) about_left: Arc<Mutex<Option<About>>>,
     pub(super) env: Vec<(String, String)>,
     pub(super) start: Start,
     /// Knows whose login it is.
@@ -255,6 +256,9 @@ impl StepRunner for Runner {
             }
             (how, None) => how,
         };
+        if matches!(how, StepEnd::Done(_)) {
+            self.login_works(&job).await;
+        }
         let end = AgentEnd {
             end: how,
             about_login: self.about_login(login.verdict.text(login.was_renewed)),
@@ -283,6 +287,20 @@ impl Runner {
         spawn_blocking(look).await.unwrap_or(false)
     }
 
+    /// The program answered, so the service took the login.
+    async fn login_works(&self, job: &StepJob) {
+        let folders = Folders::new(&self.data_dir, job.choice.program);
+        let noting = spawn_blocking(move || {
+            let _all = folders.lock()?;
+            about::works(&folders)
+        });
+        // Then the user reads a doubt that is over, which costs them little.
+        if let Err(error) = noting.await.map_err(io::Error::other).flatten() {
+            let kind = error.kind();
+            tracing::warn!("could not note that the login of agents works: {kind}");
+        }
+    }
+
     /// What the user should know, also about logins that were left before.
     fn about_login(&self, login: Option<String>) -> Option<String> {
         let mut left = self
@@ -290,7 +308,11 @@ impl Runner {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let left = left.take();
-        let all: Vec<_> = left.map(Into::into).into_iter().chain(login).collect();
+        let all: Vec<_> = left
+            .map(|left| left.text().into())
+            .into_iter()
+            .chain(login)
+            .collect();
         (!all.is_empty()).then(|| all.join(" "))
     }
 
