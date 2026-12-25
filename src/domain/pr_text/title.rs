@@ -77,10 +77,12 @@ pub fn title(story: TitleStory<'_>, pattern: Option<&str>, habit: &[String]) -> 
         title: subject.into(),
     };
     let first = parts.together();
-    let is_conventional =
-        Conventional::read(&first).is_some_and(|title| title.subject.starts_with(subject));
-    if is_conventional {
-        if !starts_large(&newest) && !is_nameless {
+    let conventional = Conventional::read(&first);
+    let is_conventional = conventional.is_some();
+    if let Some(conventional) = conventional {
+        // The key of the story can stand before it.
+        let is_first = conventional.subject.starts_with(subject);
+        if is_first && !starts_large(&newest) && !is_nameless {
             parts.title = with_small_start(&parts.title);
         }
         let without_end = parts.title.trim_end_matches('.');

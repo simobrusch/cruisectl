@@ -103,6 +103,11 @@ fn without_its_marks_nothing_is_written() {
         (whole.replace(END, ""), PartMissing::Damaged),
         (format!("{whole}{whole}"), PartMissing::Doubled),
         (format!("{whole}\n{END}"), PartMissing::Doubled),
+        (format!("{START}\n{whole}"), PartMissing::Doubled),
+        (
+            whole.replace(END, &format!("{END} and more")),
+            PartMissing::Damaged,
+        ),
         (format!("{END}\n{START}"), PartMissing::Damaged),
         // Whoever moved it into a line of theirs has changed it.
         (

@@ -80,6 +80,7 @@ fn only_known_types_are_a_habit() {
         ("fix:pay", false),
         ("fix(: pay", false),
         ("fix(): pay", false),
+        ("fix(a)(b): pay", false),
         ("fix", false),
         ("fix: ", false),
     ] {
@@ -130,6 +131,8 @@ fn a_conventional_title_keeps_the_usual_rules() {
     ] {
         assert_eq!(of("Story", title, None, &small), expected);
     }
+    let key = with("{type}: {key} {title}", "Pay by card.");
+    assert_eq!(key, "feat: PAY-12 Pay by card");
     let long = of("Story", &"Pay by card ".repeat(20), None, &small);
     assert!(long.starts_with("feat: pay by card Pay"), "{long}");
     assert!(long.ends_with(['y', 'd']) || long.ends_with('…'), "{long}");
@@ -157,6 +160,8 @@ fn a_long_title_is_cut_at_a_word_and_keeps_its_key() {
     assert!(cut.ends_with("… (PAY-12)"), "{cut}");
     assert!((240..=256).contains(&cut.chars().count()), "{cut}");
     assert!(!cut.contains(" … "), "{cut}");
+    let at_a_space = plain(&format!("{} yy zzzzzz", "x".repeat(245)));
+    assert!(at_a_space.ends_with("x yy…"), "{at_a_space}");
     let one_word = plain(&"é".repeat(400));
     assert_eq!(one_word.chars().count(), 256);
     assert!(one_word.ends_with("é…"), "{one_word}");

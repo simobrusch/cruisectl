@@ -47,6 +47,8 @@ fn what_does_something_on_github_is_code() {
         ("@\u{200b}anna", "`@anna`"),
         (r"\@anna \#12", "`@anna` `#12`"),
         ("`a``b`", "```a``b```"),
+        ("`a`*`b`*", "`ab`"),
+        ("Fixes #12 `[skip ci]`", "Fixes `# 12` `(skip ci)`"),
         ("`foo`s and (`bar`),", "`foo`s and (`bar`),"),
         ("costs $5 and $6", "costs `$5` and `$6`"),
     ] {
@@ -128,6 +130,12 @@ fn no_line_becomes_a_heading_or_a_list() {
 }
 
 #[test]
+fn very_deep_lists_stay_readable() {
+    let text = shown(&format!("{}a", "- ".repeat(20)));
+    assert_eq!(text, "* * * * * * a");
+}
+
+#[test]
 fn no_words_are_no_text() {
     for text in ["", " \n", "***", "-", "[a]: https://a.example", "\u{200b}"] {
         assert_eq!(said(text, MANY), None, "{text}");
@@ -152,6 +160,11 @@ fn a_long_text_is_cut_and_says_so() {
         "{text}"
     );
     assert!((80..=100).contains(&text.chars().count()), "{text}");
+
+    // What wasn't even read is told too.
+    let far = format!("a{}b", " ".repeat(MANY));
+    let text = said(&far, 100).expect("a text");
+    assert_eq!(text, "a\n\nThe rest is too long to show here.");
 
     let one_word = said(&"é".repeat(200), 100).expect("a text");
     assert_eq!(one_word, "The rest is too long to show here.");

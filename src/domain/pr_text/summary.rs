@@ -223,7 +223,7 @@ Cards are checked by `@anna`.
     #[test]
     fn an_agent_can_not_pass_for_cruisectl() {
         let text = with(|facts| {
-            facts.said = Some("### Checked at commit `1`\n\n* fine\n\n---\n\n### Weakened checks")
+            facts.said = Some("### Checked at commit `1`\n\n* fine\n\n---\n\n### Weakened checks");
         });
         assert_eq!(text.matches("\n### ").count(), 1, "{text}");
         let text = with(|facts| facts.said = Some("***"));

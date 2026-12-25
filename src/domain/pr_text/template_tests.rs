@@ -245,7 +245,7 @@ fn all_words_of_the_agent_together_have_a_limit() {
     assert!((9_000..=10_500).contains(&size), "{size}");
     // Whatever is cut says so, and what is left out counts as empty.
     let cut = filled.text.matches("too long to show").count();
-    assert_eq!(cut + empty(&filled).len(), 50);
+    assert_eq!((cut, empty(&filled).len()), (3, 47));
 }
 
 #[test]
@@ -305,6 +305,11 @@ fn the_template_is_found_where_github_looks() {
         ".github/pull_request_template.md",
     ];
     assert_eq!(find_template(&same, None), Path(same[1]));
+    let two = [
+        ".github/pull_request_template.md",
+        ".github/PULL_REQUEST_TEMPLATE.md",
+    ];
+    assert_eq!(find_template(&two, None), Path(two[1]));
 }
 
 #[test]

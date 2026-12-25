@@ -162,6 +162,12 @@ fn no_secret_and_no_mark_gets_in() {
     assert!(part.ends_with("(hidden)"), "{part}");
 }
 
+#[test]
+fn our_part_closes_nothing_and_skips_no_checks() {
+    let text = with(|facts| facts.summary = "Fixes #12 [skip ci]");
+    assert!(text.ends_with("\n\nFixes # 12 (skip ci)\n"), "{text}");
+}
+
 /// GitHub refuses more than 65,536 characters.
 #[test]
 fn the_longest_text_fits() {
