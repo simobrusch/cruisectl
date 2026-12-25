@@ -1,7 +1,7 @@
 //! The store and what waits to be saved there.
 //!
-//! A database can be slow or locked. So only one thread uses it, which is not
-//! the one of the engine, and the engine just adds to the queue.
+//! A database can be slow or locked. So nobody uses it on the thread of the engine, which
+//! just adds to the queue.
 
 use std::io;
 use std::path::PathBuf;
@@ -63,7 +63,8 @@ impl Disk {
         }))
     }
 
-    /// For those who save with their own patience and wait for each save.
+    /// For those who save with their own patience and wait for each save. Never lock it on
+    /// the thread of the engine.
     pub fn shared(&self) -> Arc<Mutex<Store>> {
         self.0.store.clone()
     }

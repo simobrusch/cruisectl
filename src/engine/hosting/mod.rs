@@ -9,8 +9,8 @@ mod settings;
 mod shown;
 mod unbuilt;
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::watch;
@@ -24,7 +24,7 @@ use self::shown::view;
 use super::Engine;
 use super::state::State;
 use super::trouble::Source;
-use super::works::{Outside, Settings, StoreBook, Works};
+use super::works::{Book, Outside, Settings, StoreBook, Works};
 use crate::config::Config;
 use crate::store::SavedWork;
 
@@ -53,7 +53,8 @@ impl Host {
             works: Works::new(outside, Settings::default()),
             logins,
             settings: Reader::new(settings),
-            has_waiting: AtomicBool::default(),
+            // Nobody has looked yet.
+            has_waiting: AtomicBool::new(true),
             closed: None,
             ending: CancellationToken::new(),
             is_settled: watch::Sender::new(false),
@@ -77,11 +78,9 @@ impl Engine {
     }
 
     /// Whether an engine before has left works that aren't over, or may have.
-    fn has_open_works(&self) -> bool {
-        let store = self.lock().store.shared();
-        let store = store.lock().unwrap_or_else(PoisonError::into_inner);
+    async fn has_open_works(&self) -> bool {
         let is_open = |saved: &SavedWork| !saved.work.phase.is_over();
-        store.works().map_or(true, |works| {
+        self.book().works().await.map_or(true, |works| {
             !works.problems.is_empty() || works.items.iter().any(is_open)
         })
     }
@@ -92,10 +91,12 @@ impl Engine {
         let Some(host) = self.host() else {
             return;
         };
-        let has_waiting = self.has_open_works();
-        host.has_waiting.store(has_waiting, Ordering::Relaxed);
-        let loops = async { tokio::join!(self.look_after_logins(&host), self.drive(&host)) };
-        host.ending.run_until_cancelled(loops).await;
+        let running = async {
+            let has_waiting = self.has_open_works().await;
+            host.has_waiting.store(has_waiting, Ordering::Relaxed);
+            tokio::join!(self.look_after_logins(&host), self.drive(&host))
+        };
+        host.ending.run_until_cancelled(running).await;
     }
 
     /// Lets no step begin any more, and waits until those that run have ended and are
@@ -159,8 +160,8 @@ impl Engine {
     /// Reads the settings, which count for the works from now on. If they can't be
     /// read, the last ones stay, and the user hears why.
     async fn loop_settings(&self, host: &Host) -> Result<Config, String> {
-        let result = host.settings.read().await;
         let has_waiting = host.has_waiting.load(Ordering::Relaxed);
+        let result = host.settings.read(has_waiting).await;
         let why = result.as_ref().err().map(|why| {
             if has_waiting {
                 format!("No agent goes on before this is fixed: {why}")

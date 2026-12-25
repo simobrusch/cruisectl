@@ -124,7 +124,7 @@ fn settings(world: &World, more: &str) -> String {
 /// In a data folder of its own, so that nothing is linked yet.
 fn folders(world: &World, text: &Arc<Mutex<String>>) -> GitFolders {
     let (text, home) = (text.clone(), world.path("home"));
-    let read = move || {
+    let read = move |_| {
         let text = text.lock().expect("no panic").clone();
         let config = Config::parse(&text, Some(&home));
         config.map_err(|problems| explain(Path::new("config.toml"), &problems, ""))

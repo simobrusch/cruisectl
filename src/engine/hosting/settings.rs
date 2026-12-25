@@ -10,8 +10,9 @@ use crate::engine::github_account::with_names;
 use crate::engine::text::SLOW_DISK;
 use crate::engine::works::Settings;
 
-/// Reads the settings anew. The error is for the user.
-pub type ReadSettings = Arc<dyn Fn() -> Result<Config, String> + Send + Sync>;
+/// Reads the settings anew. It is told whether the user surely has some, and then missing
+/// ones are an error. The error is for the user.
+pub type ReadSettings = Arc<dyn Fn(bool) -> Result<Config, String> + Send + Sync>;
 
 const MICROS: u64 = 1_000_000;
 
@@ -31,10 +32,10 @@ impl Reader {
     }
 
     /// In the settings that this returns, each repo has its name on GitHub if it has one.
-    pub async fn read(&self) -> Found {
+    pub async fn read(&self, are_there: bool) -> Found {
         let (settings, calls) = (self.settings.clone(), self.calls.clone());
         let read = move || {
-            let config = with_names(settings()?);
+            let config = with_names(settings(are_there)?);
             let settings = settings_of(&config);
             Ok((config, settings))
         };

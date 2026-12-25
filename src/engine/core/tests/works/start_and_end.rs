@@ -174,17 +174,23 @@ async fn without_works_nothing_is_said_about_agents_that_wait() {
     office.until("told", told).await;
 }
 
+/// A user whose folders are all below the one of the office.
+fn paths(office: &Office) -> Paths {
+    let home = office.home.path();
+    let folders = Folders {
+        config: home.join("config"),
+        data: home.join("data"),
+        runtime: None,
+        temp: home.to_path_buf(),
+    };
+    Paths::in_folders(&folders, 1000, &Profile::default())
+}
+
 /// The usual limits could be looser than those that the user has set.
 #[tokio::test(start_paused = true)]
 async fn no_work_goes_on_if_the_settings_of_the_user_are_gone() {
     let mut office = left_behind().await;
-    let folders = Folders {
-        config: office.home.path().join("config"),
-        data: office.home.path().join("data"),
-        runtime: None,
-        temp: office.home.path().to_path_buf(),
-    };
-    let paths = Paths::in_folders(&folders, 1000, &Profile::default());
+    let paths = paths(&office);
 
     office.run_with(Host::of_computer(&office.t.engine, &paths));
 
@@ -212,7 +218,7 @@ async fn settings_that_hang_are_read_only_once() {
     let disk = Disk(is_back.clone());
     let read = {
         let (asked, home) = (asked.clone(), office.home.path().to_path_buf());
-        move || {
+        move |_| {
             asked.fetch_add(1, Ordering::Relaxed);
             while !is_back.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(5));
@@ -244,4 +250,35 @@ async fn settings_that_hang_are_read_only_once() {
     tokio::time::pause();
     office.until("loaded", |now| now.works.is_some()).await;
     assert_eq!(office.problems(), Vec::<String>::new());
+}
+
+/// Another program can hold it for seconds, and meanwhile the user wants to see something.
+#[tokio::test]
+async fn a_locked_database_does_not_hold_up_the_engine_at_the_start() {
+    let mut office = left_behind().await;
+    let other = rusqlite::Connection::open(database(&office.t.dir)).expect("open");
+    other.execute_batch("BEGIN IMMEDIATE").expect("lock");
+    // Whoever saves waits for the lock, and has the store until then.
+    let store = office.t.engine.lock().store.shared();
+    let (has_it, it_has) = std::sync::mpsc::channel();
+    let saving = std::thread::spawn(move || {
+        let _store = store.lock().expect("no panic");
+        has_it.send(()).expect("send");
+        std::thread::sleep(Duration::from_secs(2));
+    });
+    it_has.recv().expect("it has the store");
+    let begun = Instant::now();
+
+    let host = Host::of_computer(&office.t.engine, &paths(&office));
+    office.run_with(host);
+    let mut longest = Duration::ZERO;
+    while begun.elapsed() < Duration::from_secs(1) {
+        let before = Instant::now();
+        sleep(Duration::from_millis(5)).await;
+        longest = longest.max(before.elapsed());
+    }
+
+    assert!(longest < Duration::from_millis(800), "{longest:?}");
+    assert!(begun.elapsed() < Duration::from_millis(1_800));
+    saving.join().expect("no panic");
 }

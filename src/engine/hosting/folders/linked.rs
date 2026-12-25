@@ -43,7 +43,8 @@ impl Linked {
 
     /// What the user has set for a repo. Without it, nothing happens there any more.
     pub async fn settings_of(&self, repo: &str) -> Result<(Config, RepoConfig), Failure> {
-        let config = self.settings.read().await;
+        // There is a work, so there were settings.
+        let config = self.settings.read(true).await;
         let (config, _) = config.map_err(|why| Failure {
             why: without_stop(&why),
             again: true,

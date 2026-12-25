@@ -1,7 +1,10 @@
 //! Two windows, and texts that were still in the user's editor.
 
+use std::path::{Path, PathBuf};
+
 use super::*;
 use crate::domain::StoryPage;
+use crate::engine::core::tests::create::support::drafts;
 use crate::story_draft::EditedText;
 
 /// The same form after more was typed in this window.
@@ -97,7 +100,38 @@ async fn two_changes_of_a_story_are_on_disk_only_if_both_are() {
     let one = e.open().await;
     assert_eq!(one.input.title, "One");
     e.ask(keep(&one)).await;
-    assert_eq!(e.are_on_disk(), [false], "the other one isn't saved");
+    // The next save that works brings the other one along.
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(e.are_on_disk(), [true]);
+    assert_eq!(e.titles_on_disk(), ["One", "Two"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_change_that_the_disk_did_not_take_is_saved_by_itself() {
+    let e = editor().await;
+    let page = e.titled("Mine").await;
+    let folder = e.break_disk();
+    e.ask(keep(&page)).await;
+    sleep(Duration::from_secs(10 * 60)).await;
+    assert_eq!(e.are_on_disk(), [false]);
+
+    std::fs::remove_file(&folder).expect("removed");
+    sleep(Duration::from_secs(2 * 60)).await;
+
+    assert_eq!(e.are_on_disk(), [true]);
+    assert_eq!(e.titles_on_disk(), ["Mine"]);
+}
+
+/// The file of the edit that it goes on with is still there.
+#[tokio::test(start_paused = true)]
+async fn a_change_that_is_saved_later_leaves_no_older_one() {
+    let e = editor().await;
+    let (_, folder, away) = only_in_memory(&e).await;
+    repair(&folder, &away);
+    sleep(Duration::from_secs(2 * 60)).await;
+
+    assert_eq!(e.are_on_disk(), [true]);
+    assert_eq!(e.titles_on_disk(), ["Mine"]);
 }
 
 /// What Jira has changed meanwhile makes a new edit of it.
@@ -214,4 +248,88 @@ async fn a_text_from_a_closed_window_is_offered_for_the_same_story() {
     let found = e.open().await.found.expect("a text");
     assert_eq!(found.text, "From the editor");
     assert_eq!(e.t.now().unsaved, [], "it's no new story");
+}
+
+/// A change that goes on with one whose file is still there, and the folder of
+/// both, for when the disk works again.
+async fn only_in_memory(e: &Editor) -> (StoryPage, PathBuf, PathBuf) {
+    let page = e.titled("Mine").await;
+    e.ask(keep(&page)).await;
+    e.elsewhere(|input| input.estimate = Some(8.0)).await;
+    let folder = drafts(&e.t.dir).edits().folder().to_path_buf();
+    let away = folder.with_extension("away");
+    std::fs::rename(&folder, &away).expect("moved");
+    std::fs::write(&folder, "no folder").expect("written");
+    let page = e.open().await;
+    assert_eq!(e.are_on_disk(), [false]);
+    (page, folder, away)
+}
+
+fn repair(folder: &Path, away: &Path) {
+    std::fs::remove_file(folder).expect("removed");
+    std::fs::rename(away, folder).expect("moved back");
+}
+
+/// Before it was saved again.
+#[tokio::test(start_paused = true)]
+async fn a_change_that_is_thrown_away_leaves_no_older_one() {
+    let e = editor().await;
+    let (page, folder, away) = only_in_memory(&e).await;
+    repair(&folder, &away);
+
+    assert_eq!(e.ask(throw_away(&page)).await, done(""));
+
+    assert_eq!(e.titles_on_disk(), Vec::<String>::new());
+    let e = e.restarted().await;
+    assert_eq!(e.stages(), []);
+}
+
+/// Then the file of the editor is the only one that has the text.
+#[tokio::test(start_paused = true)]
+async fn a_text_stays_until_the_disk_has_its_change() {
+    let e = editor().await;
+    let mut page = e.titled("Mine").await;
+    e.ask(keep(&page)).await;
+    let folder = e.break_disk();
+    let path = e.left_in_editor(&page, "Long words");
+    page.input.text = "Long words".into();
+    let answer = e.ask(keep(&page)).await;
+    assert!(matches!(answer, StoryAnswer::NotSent { .. }), "{answer:?}");
+    e.t.engine.gather_texts().await;
+    assert!(path.exists());
+
+    std::fs::remove_file(&folder).expect("removed");
+    e.ask(keep(&page)).await;
+    let turn = {
+        let state = e.t.engine.lock();
+        state.edits.find(page.id, &None).expect("a change").turn()
+    };
+    let saving = turn.lock_owned().await;
+    e.t.engine.gather_texts().await;
+    assert!(path.exists(), "nobody knows what the disk gets now");
+    drop(saving);
+    e.t.engine.gather_texts().await;
+    assert!(!path.exists());
+}
+
+/// The disk hangs while the user throws it away. Later it does that after all.
+#[tokio::test(start_paused = true)]
+async fn a_change_that_a_late_removal_takes_is_saved_again() {
+    let e = editor().await;
+    let page = e.titled("Mine").await;
+    e.ask(keep(&page)).await;
+    let store = e.t.engine.desk().expect("a desk").edits.clone();
+    let hang = store.hang();
+    let too_late = store.until_too_late();
+    let answer = e.unseen(throw_away(&page));
+    let (answer, ()) = tokio::join!(answer, too_late);
+    let why = "The disk took too long.".to_string();
+    assert_eq!(answer, StoryAnswer::Failed(why));
+    assert_eq!(e.are_on_disk(), [false]);
+    drop(hang);
+
+    sleep(Duration::from_secs(120)).await;
+
+    assert_eq!(e.are_on_disk(), [true]);
+    assert_eq!(e.titles_on_disk(), ["Mine"]);
 }
