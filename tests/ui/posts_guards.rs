@@ -337,6 +337,16 @@ fn a_long_warning_has_to_be_read_to_its_end() {
     assert!(has_read(&ui.click("n No")));
 }
 
+#[test]
+fn an_open_warning_goes_with_its_account_and_stays_in_the_engine() {
+    let (mut ui, ask) = sent();
+    answer(&mut ui, ask, careful());
+    assert!(ui.shows("Others see it now."), "{}", ui.text());
+    receive(&mut ui, of_another_account());
+    assert!(!ui.shows("Others see it now."), "{}", ui.text());
+    assert!(!has_read(&ui.keys("n")));
+}
+
 /// It is about the comment of somebody else's login, and the engine keeps it.
 #[test]
 fn a_warning_of_another_account_stays_there() {

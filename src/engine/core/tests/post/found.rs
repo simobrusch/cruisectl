@@ -149,3 +149,24 @@ async fn what_an_editor_saves_after_its_text_was_taken_stays() {
     let found = w.open(window.page.id).await.page.found.expect("a text");
     assert_eq!(found.text, "Saved since");
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_text_stays_if_its_comment_can_not_be_removed() {
+    let w = writer().await;
+    let mut window = w.start(STORY, PostKind::Comment).await.typed("One");
+    w.keep(&mut window).await;
+    drop(edit(&w, &window, "One and two"));
+    let (_, yes) = loss(w.ask(window.drop_it()).await);
+    let file = w
+        .store()
+        .posts()
+        .folder()
+        .join(format!("{}.json", window.page.id));
+    std::fs::remove_file(&file).expect("a draft");
+    std::fs::create_dir(&file).expect("in the way");
+
+    let answer = w.ask(yes).await;
+
+    assert!(matches!(answer, PostAnswer::Failed(_)), "{answer:?}");
+    assert_eq!((w.stages().len(), left(&w)), (1, 1));
+}
