@@ -14,6 +14,7 @@
 
 mod carry;
 mod findings;
+mod places;
 #[cfg(test)]
 mod tests;
 
@@ -22,7 +23,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use super::Sha;
-use super::proof::{Answer, CriterionId, Proposal, Target};
+use super::proof::{CriterionId, Proposal};
 use super::weakened::FilePair;
 use super::work::FindingId;
 use crate::clean::clean;
@@ -80,8 +81,7 @@ pub struct CriterionAnswer {
     /// With the words of a finding as its dispute, if one speaks against a
     /// criterion that is said to be met.
     pub proposal: Proposal,
-    /// How the reviewer explains its answer. Always there if the criterion isn't
-    /// met.
+    /// How the reviewer explains its answer.
     pub words: Option<Said>,
 }
 
@@ -165,15 +165,15 @@ pub enum FindingState {
     /// The writer says that this commit fixes it. That is only a claim until a
     /// review of the commit.
     Fixed(Sha),
-    /// A reason without words is none, and the finding stays open.
+    /// Without a reason it stays `Open`.
     Rejected {
-        reason: String,
+        reason: Said,
         by: By,
     },
     /// The writer rejected it for this reason, and the reviewer still says that
     /// it is one. The user decides: `Rejected` by them, or `Wanted`.
     Disputed {
-        reason: String,
+        reason: Said,
     },
     /// The user wants it fixed, so the writer can't reject it any more.
     Wanted,
@@ -187,9 +187,9 @@ pub enum By {
     User,
 }
 
-/// One line that an agent wrote. It has nothing in it that could control a
-/// terminal, hide something or look like another line of ours. A long one is
-/// cut and then ends with `…`.
+/// One line that an agent or the user wrote. It says something, and nothing in
+/// it can control a terminal, hide or look like another line of ours. A long one
+/// is cut and then ends with `…`.
 ///
 /// `Debug` leaves it out. Take care where it leaves cruisectl: it can still
 /// have a name with `@` or close an issue.
@@ -199,34 +199,73 @@ pub struct Said(String);
 
 impl Said {
     /// `None` if the text says nothing.
-    pub fn of(_text: &str) -> Option<Self> {
-        None
+    pub fn of(text: &str) -> Option<Self> {
+        Self::cut_at(text, LONGEST_WORDS)
     }
 
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    fn cut_at(text: &str, most: usize) -> Option<Self> {
+        let line = Self::whole(text);
+        if !line.contains(char::is_alphanumeric) {
+            return None;
+        }
+        Some(Self(match line.char_indices().nth(most) {
+            Some((end, _)) => format!("{}…", &line[..end]),
+            None => line,
+        }))
+    }
+
+    /// All of the text in one line.
+    fn whole(text: &str) -> String {
+        let text = clean(text);
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
 }
 
 impl AiFinding {
-    /// Whether the writer has to do something about it.
+    /// Whether the writer has to do something about it. A claim to have fixed it
+    /// changes nothing: the commit of this review still has it.
     pub fn starts_round(&self) -> bool {
-        false
+        match &self.state {
+            FindingState::Wanted => true,
+            FindingState::Open | FindingState::Fixed(_) => self.weight == Weight::High,
+            FindingState::Rejected { .. } | FindingState::Disputed { .. } | FindingState::Gone => {
+                false
+            }
+        }
+    }
+}
+
+impl FindingState {
+    /// Whether the finding still speaks against the change.
+    fn stands(&self) -> bool {
+        !matches!(self, Self::Rejected { .. } | Self::Gone)
     }
 }
 
 impl ReviewAnswer {
     /// The findings that the writer has to do something about, or `None` if this
     /// is no review of `head`. Disputes aren't among them.
-    pub fn open_for(&self, _head: &Sha) -> Option<Vec<FindingId>> {
-        None
+    pub fn open_for(&self, head: &Sha) -> Option<Vec<FindingId>> {
+        let open = self.findings.iter().filter(|one| one.starts_round());
+        let ids = open.map(|one| one.id.clone());
+        (self.commit == *head).then(|| ids.collect())
     }
 
     /// The findings that only the user can decide about. As long as there is one,
     /// the pull request isn't clean.
     pub fn disputes(&self) -> Vec<&AiFinding> {
-        Vec::new()
+        let is_disputed = |state: &FindingState| matches!(state, FindingState::Disputed { .. });
+        let disputes = self.findings.iter().filter(|one| is_disputed(&one.state));
+        disputes.collect()
     }
+}
+
+fn is_blank(text: &str) -> bool {
+    clean(text).trim().is_empty()
 }
 
 /// Leaves out the path, because it can come from an agent.

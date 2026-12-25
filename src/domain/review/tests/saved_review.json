@@ -1,1 +1,129 @@
-{}
+{
+  "commit": "a1b2c3",
+  "criteria": [
+    {
+      "proposal": {
+        "criterion": "visa",
+        "commit": "a1b2c3",
+        "answer": "Met",
+        "target": null,
+        "dispute": null
+      },
+      "words": "It takes the card."
+    }
+  ],
+  "description": "differs",
+  "findings": [
+    {
+      "id": "f1",
+      "about": "Code",
+      "place": {
+        "path": "src/pay.rs",
+        "line": 2,
+        "found": "Yes"
+      },
+      "words": "The card number gets into the log.",
+      "weight": "high",
+      "state": "Open",
+      "seen": "a1b2c3",
+      "more": "Still there."
+    },
+    {
+      "id": "f2",
+      "about": {
+        "Criterion": "visa"
+      },
+      "place": {
+        "path": "src/pay.rs",
+        "line": null,
+        "found": "NoFile"
+      },
+      "words": "The card number gets into the log.",
+      "weight": "low",
+      "state": {
+        "Fixed": "a1b2c3"
+      },
+      "seen": "a1b2c3",
+      "more": null
+    },
+    {
+      "id": "f3",
+      "about": "NotDone",
+      "place": {
+        "path": "src/pay.rs",
+        "line": 9,
+        "found": "NoLine"
+      },
+      "words": "The card number gets into the log.",
+      "weight": "low",
+      "state": {
+        "Rejected": {
+          "reason": "The log is only for tests.",
+          "by": "User"
+        }
+      },
+      "seen": "a1b2c3",
+      "more": null
+    },
+    {
+      "id": "f4",
+      "about": "NotDescribed",
+      "place": {
+        "path": "src/pay.rs",
+        "line": 9,
+        "found": "Unread"
+      },
+      "words": "The card number gets into the log.",
+      "weight": "low",
+      "state": {
+        "Rejected": {
+          "reason": "The log is only for tests.",
+          "by": "Writer"
+        }
+      },
+      "seen": "a1b2c3",
+      "more": null
+    },
+    {
+      "id": "f5",
+      "about": "Code",
+      "place": null,
+      "words": "The card number gets into the log.",
+      "weight": "low",
+      "state": {
+        "Disputed": {
+          "reason": "The log is only for tests."
+        }
+      },
+      "seen": "a1b2c3",
+      "more": null
+    },
+    {
+      "id": "f6",
+      "about": "Code",
+      "place": null,
+      "words": "The card number gets into the log.",
+      "weight": "low",
+      "state": "Wanted",
+      "seen": "a1b2c3",
+      "more": null
+    },
+    {
+      "id": "f7",
+      "about": "Code",
+      "place": null,
+      "words": "The card number gets into the log.",
+      "weight": "low",
+      "state": "Gone",
+      "seen": "a1b2c3",
+      "more": null
+    }
+  ],
+  "checked": [
+    "Every path that takes a card"
+  ],
+  "left_out": {
+    "findings": 1,
+    "checked": 2
+  }
+}

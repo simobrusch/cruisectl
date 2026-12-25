@@ -10,6 +10,7 @@ mod saved_tests;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::domain::proof::{Answer, Target};
 use crate::domain::weakened::Text;
 
 const PAY: &str = "src/pay.rs";

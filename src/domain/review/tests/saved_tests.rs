@@ -27,7 +27,7 @@ fn sample() -> ReviewAnswer {
             found,
         })
     };
-    let reason = || "The log is only for tests.".to_owned();
+    let reason = || words("The log is only for tests.");
     let (user, writer) = (By::User, By::Writer);
     let rejected = |by| FindingState::Rejected {
         reason: reason(),
@@ -93,4 +93,22 @@ fn sample() -> ReviewAnswer {
         },
         commit,
     }
+}
+
+/// Answers of the user are saved under this ID.
+#[test]
+fn the_id_of_a_finding_never_changes() {
+    let two_lines = found(vec![finding(2, LEAK), finding(4, LEAK)]);
+    let ids = |answer: &Value| -> Vec<String> {
+        let review = Case::new().review(answer);
+        review.findings.into_iter().map(|one| one.id.0).collect()
+    };
+
+    let one = "ac68b715b2bbc964225a5783bef200e3c1a9493d3473d2641d926edcbb8b5170";
+    assert_eq!(ids(&found(vec![finding(2, LEAK)])), [one]);
+    let two = [
+        "4e713fa856a8b4344d7fd9af9aa0da1e9a01bee09d570090cc5167cdfa8c8d17",
+        "8acf262b35627350107190d886b753cad48c920b2fcb30f2acb0a012e5e275cf",
+    ];
+    assert_eq!(ids(&two_lines), two);
 }

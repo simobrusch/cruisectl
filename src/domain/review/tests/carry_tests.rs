@@ -6,14 +6,14 @@ const REASON: &str = "The log is only for tests.";
 
 fn rejected(by: By) -> FindingState {
     FindingState::Rejected {
-        reason: REASON.into(),
+        reason: said(REASON),
         by,
     }
 }
 
 fn disputed() -> FindingState {
     FindingState::Disputed {
-        reason: REASON.into(),
+        reason: said(REASON),
     }
 }
 
@@ -111,25 +111,6 @@ fn a_finding_that_nobody_mentions_stays_open() {
 
     let id = review.findings[0].id.clone();
     assert_eq!(review.open_for(&review.commit), Some(vec![id]));
-}
-
-#[test]
-fn a_rejection_without_a_reason_is_none() {
-    for by in [By::User, By::Writer] {
-        let blank = FindingState::Rejected {
-            reason: " \u{200b}\n".into(),
-            by,
-        };
-        let review = before(blank.clone());
-        let open = review.open_for(&review.commit).expect("a review");
-        assert_eq!(open.len(), 1);
-        for now in ["still_there", "unsure", "gone"] {
-            let review = next(blank.clone(), &earlier(now));
-            let is_gone = only_state(&review) == FindingState::Gone;
-            let is_open = only_state(&review) == FindingState::Open;
-            assert!(if now == "gone" { is_gone } else { is_open }, "{now}");
-        }
-    }
 }
 
 /// The commit that was reviewed still has it.
@@ -273,6 +254,27 @@ fn a_criterion_that_is_still_not_met_is_no_second_finding() {
     let next = case.review(&changed(not_met("Now it crashes."), "/earlier", gone));
     assert_eq!(words(&next), ["Amex is taken too.", "Now it crashes."]);
     assert_eq!(next.findings[1].state, FindingState::Open);
+}
+
+/// The user has rejected what was wrong then.
+#[test]
+fn a_rejection_never_covers_what_else_is_wrong_with_a_criterion() {
+    let not_met = with("/criteria/1/answer", json!("not_met"));
+    let not_met = |words: &str| changed(not_met.clone(), "/criteria/1/words", json!(words));
+    let mut review = Case::new().review(&not_met("Nothing tells about Amex."));
+    review.findings[0].state = rejected(By::User);
+    let case = Case::after(&review, CODE);
+    let states = |answer: &Value| -> Vec<FindingState> {
+        let next = case.review(answer);
+        next.findings.into_iter().map(|one| one.state).collect()
+    };
+
+    let crash = not_met("It crashes.");
+    let still = earlier("still_there")["earlier"].clone();
+    assert_eq!(states(&crash), [rejected(By::User), FindingState::Open]);
+    // The reviewer says that it is the same.
+    let same = changed(crash, "/earlier", still);
+    assert_eq!(states(&same), [rejected(By::User)]);
 }
 
 #[test]

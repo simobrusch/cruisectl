@@ -326,7 +326,7 @@ fn no_text_of_the_agent_is_in_debug() {
 
     let mut review = Case::new().review(&answer);
     review.findings[0].state = FindingState::Rejected {
-        reason: LEAK.into(),
+        reason: said(LEAK),
         by: By::Writer,
     };
     let text = format!("{review:?}");

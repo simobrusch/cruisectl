@@ -1,8 +1,19 @@
 //! Reads what the reviewer answered.
 
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde_json::{Number, Value, json};
 
-use super::{Asked, ReviewAnswer};
+use super::carry::{Now, Word, carry_over};
+use super::places::{Files, each_with_id, from_root, line_number};
+use super::{
+    About, AiFinding, Asked, CriterionAnswer, Described, FindingState, LeftOut, MOST_CHECKED,
+    MOST_FINDINGS, ReviewAnswer, Said, Weight, is_blank,
+};
+use crate::domain::proof::{Answer, CriterionId, Proposal, Target};
+use crate::domain::work::FindingId;
+
+/// In characters. No path or name of a test is so long.
+const LONGEST_NAME: usize = 1_000;
 
 /// Why an answer is no review. Ask once more, and then the user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -23,11 +34,409 @@ pub enum NoReview {
     DescriptionLeftOut,
 }
 
-/// The form of the answer, as a JSON Schema.
-pub fn shape() -> Value {
-    json!({})
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAnswer {
+    criteria: Vec<RawCriterion>,
+    description: Option<Described>,
+    findings: Vec<RawFinding>,
+    earlier: Vec<RawWord>,
+    checked: Vec<String>,
 }
 
-pub fn read_review(_answer: &Value, _asked: &Asked) -> Result<ReviewAnswer, NoReview> {
-    Err(NoReview::Form)
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCriterion {
+    number: u64,
+    answer: RawVerdict,
+    words: Option<String>,
+    proof: Option<RawProof>,
+}
+
+/// From the worst to the best.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RawVerdict {
+    NotMet,
+    Unsure,
+    Met,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawProof {
+    kind: RawKind,
+    path: Option<String>,
+    line: Option<Number>,
+    name: Option<String>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RawKind {
+    Test,
+    Change,
+    Check,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawFinding {
+    about: RawAbout,
+    criterion: Option<u64>,
+    path: Option<String>,
+    line: Option<Number>,
+    words: String,
+    weight: Weight,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RawAbout {
+    Code,
+    NotDone,
+    NotDescribed,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawWord {
+    number: u64,
+    now: Now,
+    line: Option<Number>,
+    words: Option<String>,
+}
+
+/// The form of the answer, as a JSON Schema. What the parts mean, the order to
+/// the reviewer has to say.
+///
+/// - `criteria`: one for each criterion, by its number.
+/// - `description`: `null` only if the reviewer didn't get it.
+/// - `findings`: only new ones. `criterion` is the number of the one that isn't
+///   met because of it.
+/// - `earlier`: one for each finding that it was told about, by its number.
+/// - `checked`: what it has looked at, also if it found nothing.
+pub fn shape() -> Value {
+    let text = json!({ "type": "string" });
+    let maybe_text = json!({ "type": ["string", "null"] });
+    let number = json!({ "type": "integer" });
+    let maybe_number = json!({ "type": ["integer", "null"] });
+    let one_of = |words: &[&str]| json!({ "type": "string", "enum": words });
+    let list = |item: Value| json!({ "type": "array", "items": item });
+
+    let mut proof = object(&json!({
+        "kind": one_of(&["test", "change", "check"]),
+        "path": maybe_text,
+        "line": maybe_number,
+        "name": maybe_text,
+    }));
+    proof["type"] = json!(["object", "null"]);
+    let criterion = object(&json!({
+        "number": number,
+        "answer": one_of(&["met", "not_met", "unsure"]),
+        "words": maybe_text,
+        "proof": proof,
+    }));
+    let finding = object(&json!({
+        "about": one_of(&["code", "not_done", "not_described"]),
+        "criterion": maybe_number,
+        "path": maybe_text,
+        "line": maybe_number,
+        "words": text,
+        "weight": one_of(&["high", "low"]),
+    }));
+    let earlier = object(&json!({
+        "number": number,
+        "now": one_of(&["still_there", "gone", "unsure"]),
+        "line": maybe_number,
+        "words": maybe_text,
+    }));
+    object(&json!({
+        "criteria": list(criterion),
+        "description": {
+            "type": ["string", "null"],
+            "enum": ["fits", "differs", "unsure", null],
+        },
+        "findings": list(finding),
+        "earlier": list(earlier),
+        "checked": list(text),
+    }))
+}
+
+/// One that has all of these parts and nothing else.
+fn object(parts: &Value) -> Value {
+    let names = parts.as_object().into_iter().flat_map(|parts| parts.keys());
+    json!({
+        "type": "object",
+        "properties": parts,
+        "required": names.collect::<Vec<_>>(),
+        "additionalProperties": false,
+    })
+}
+
+/// What the answer says, together with what was known before.
+///
+/// Of parts that contradict each other the worse one counts.
+pub fn read_review(answer: &Value, asked: &Asked) -> Result<ReviewAnswer, NoReview> {
+    if !has_objects(answer) {
+        return Err(NoReview::Form);
+    }
+    let raw = RawAnswer::deserialize(answer).map_err(|_| NoReview::Form)?;
+    let checked: Vec<Said> = raw.checked.iter().filter_map(|it| Said::of(it)).collect();
+    if checked.is_empty() {
+        return Err(NoReview::NothingChecked);
+    }
+    if asked.has_description && raw.description.is_none() {
+        return Err(NoReview::DescriptionLeftOut);
+    }
+    let ids: Vec<CriterionId> = asked
+        .criteria
+        .iter()
+        .map(|it| CriterionId::of(it))
+        .collect();
+    let mut criteria = criteria(&raw.criteria, &ids, asked)?;
+    let words = words(&raw.earlier, asked.earlier.len())?;
+    let not_met: Vec<About> = (criteria.iter())
+        .filter(|it| it.is(Answer::NotMet))
+        .map(CriterionAnswer::about)
+        .collect();
+    // What isn't met is never a small thing.
+    let with_weight = |finding: AiFinding| AiFinding {
+        weight: if not_met.contains(&finding.about) {
+            Weight::High
+        } else {
+            finding.weight
+        },
+        ..finding
+    };
+    let earlier: Vec<AiFinding> = asked.earlier.iter().cloned().map(with_weight).collect();
+
+    let mut files = Files::of(asked.changes);
+    let mut new = Vec::new();
+    for raw in &raw.findings {
+        let (finding, text) = finding(raw, &ids, asked, &mut files)?;
+        new.push((with_weight(finding), text));
+    }
+    // An old rejection that the reviewer doesn't mention can be about something else.
+    let explains = |(old, word): &(&AiFinding, &Word)| {
+        word.now == Now::StillThere || old.state.after(word.now, old.weight).stands()
+    };
+    for one in criteria.iter().filter(|it| it.is(Answer::NotMet)) {
+        let about = one.about();
+        let mut old = earlier.iter().zip(&words).filter(explains);
+        let is_told =
+            new.iter().any(|(it, _)| it.about == about) || old.any(|(it, _)| it.about == about);
+        if !is_told {
+            let words = one.words.clone().ok_or(NoReview::NoWords)?;
+            let text = words.0.clone();
+            let place = place_of(one.proposal.target.as_ref(), &mut files);
+            let found = new_finding(about, place, words, Weight::High, asked);
+            new.push((found, text));
+        }
+    }
+
+    let new = each_with_id(new, &mut files);
+    let (mut findings, mut new) = carry_over(&earlier, words, new, asked.commit, &mut files);
+    new.sort_by_key(|one| std::cmp::Reverse(one.weight));
+    let left_out = LeftOut {
+        findings: new.len().saturating_sub(MOST_FINDINGS),
+        checked: checked.len().saturating_sub(MOST_CHECKED),
+    };
+    findings.extend(new.into_iter().take(MOST_FINDINGS));
+
+    for one in criteria.iter_mut().filter(|it| it.is(Answer::Met)) {
+        let about = one.about();
+        let mut against = findings
+            .iter()
+            .filter(|it| it.state.stands() && it.about == about);
+        one.proposal.dispute = against.next().map(|it| it.words.0.clone());
+    }
+    let told = raw.description.filter(|_| asked.has_description);
+    let description = told.map(|told| described(told, &findings)).transpose()?;
+    Ok(ReviewAnswer {
+        commit: asked.commit.clone(),
+        criteria,
+        description,
+        findings,
+        checked: checked.into_iter().take(MOST_CHECKED).collect(),
+        left_out,
+    })
+}
+
+/// Whether there is an object wherever one belongs. A list would be read as its
+/// parts in their order.
+fn has_objects(answer: &Value) -> bool {
+    let entries = |name: &str| answer[name].as_array().into_iter().flatten();
+    let is_proof = |entry: &Value| {
+        let proof = entry.get("proof");
+        proof.is_none_or(|proof| proof.is_object() || proof.is_null())
+    };
+    answer.is_object()
+        && entries("criteria").all(|entry| entry.is_object() && is_proof(entry))
+        && entries("findings").all(Value::is_object)
+        && entries("earlier").all(Value::is_object)
+}
+
+/// The entry of a list that has this number, from 1.
+fn numbered<T>(all: &[T], number: u64) -> Option<&T> {
+    all.get(usize::try_from(number).ok()?.checked_sub(1)?)
+}
+
+fn criteria(
+    raw: &[RawCriterion],
+    ids: &[CriterionId],
+    asked: &Asked,
+) -> Result<Vec<CriterionAnswer>, NoReview> {
+    if raw.iter().any(|it| numbered(ids, it.number).is_none()) {
+        return Err(NoReview::UnknownCriterion);
+    }
+    let is_answered = |number: u64| raw.iter().any(|it| it.number == number);
+    if !(1..).zip(ids).all(|(number, _)| is_answered(number)) {
+        return Err(NoReview::CriterionLeftOut);
+    }
+    let mut all: Vec<CriterionAnswer> = Vec::new();
+    for id in ids {
+        if all.iter().any(|it| it.proposal.criterion == *id) {
+            continue;
+        }
+        let about = raw.iter().filter(|it| numbered(ids, it.number) == Some(id));
+        let worst = about.min_by_key(|it| it.answer);
+        all.extend(worst.map(|raw| criterion(raw, id, asked)));
+    }
+    Ok(all)
+}
+
+fn criterion(raw: &RawCriterion, id: &CriterionId, asked: &Asked) -> CriterionAnswer {
+    CriterionAnswer {
+        proposal: Proposal {
+            criterion: id.clone(),
+            commit: asked.commit.clone(),
+            answer: match raw.answer {
+                RawVerdict::Met => Answer::Met,
+                RawVerdict::NotMet => Answer::NotMet,
+                RawVerdict::Unsure => Answer::Unsure,
+            },
+            target: raw.proof.as_ref().and_then(target),
+            dispute: None,
+        },
+        words: raw.words.as_deref().and_then(Said::of),
+    }
+}
+
+/// `None` if a part is missing or can't be one. Cut or cleaned, it could be the
+/// name of something else.
+fn target(raw: &RawProof) -> Option<Target> {
+    let whole = |text: &Option<String>| {
+        let text = text.as_deref().filter(|text| !is_blank(text))?;
+        let is_short = text.chars().nth(LONGEST_NAME).is_none();
+        is_short.then(|| text.to_owned())
+    };
+    let path = || whole(&raw.path).map(|path| from_root(&path).to_owned());
+    Some(match raw.kind {
+        RawKind::Test => Target::Test {
+            path: path()?,
+            name: whole(&raw.name)?,
+        },
+        RawKind::Change => Target::Change {
+            path: path()?,
+            line: raw.line.as_ref().and_then(line_number)?,
+        },
+        RawKind::Check => Target::Check {
+            name: whole(&raw.name)?,
+        },
+    })
+}
+
+/// Where to look for a criterion that isn't met.
+fn place_of(target: Option<&Target>, files: &mut Files) -> Option<super::Place> {
+    match target? {
+        Target::Test { path, .. } => files.place(path, None),
+        Target::Change { path, line } => files.place(path, Some(&(*line).into())),
+        Target::Check { .. } => None,
+    }
+}
+
+/// With all of its words.
+fn finding(
+    raw: &RawFinding,
+    ids: &[CriterionId],
+    asked: &Asked,
+    files: &mut Files,
+) -> Result<(AiFinding, String), NoReview> {
+    let words = Said::of(&raw.words).ok_or(NoReview::NoWords)?;
+    let criterion = match raw.criterion {
+        Some(number) => Some(numbered(ids, number).ok_or(NoReview::UnknownCriterion)?),
+        None => None,
+    };
+    let about = match (raw.about, criterion) {
+        (RawAbout::NotDone, _) => About::NotDone,
+        (RawAbout::NotDescribed, _) => About::NotDescribed,
+        (RawAbout::Code, Some(id)) => About::Criterion(id.clone()),
+        (RawAbout::Code, None) => About::Code,
+    };
+    let path = raw.path.as_deref().unwrap_or_default();
+    let place = files.place(path, raw.line.as_ref());
+    let found = new_finding(about, place, words, raw.weight, asked);
+    Ok((found, Said::whole(&raw.words)))
+}
+
+/// Without its ID.
+fn new_finding(
+    about: About,
+    place: Option<super::Place>,
+    words: Said,
+    weight: Weight,
+    asked: &Asked,
+) -> AiFinding {
+    AiFinding {
+        id: FindingId(String::new()),
+        about,
+        place,
+        words,
+        weight,
+        state: FindingState::Open,
+        seen: asked.commit.clone(),
+        more: None,
+    }
+}
+
+/// One word for each earlier finding.
+fn words(raw: &[RawWord], count: usize) -> Result<Vec<Word>, NoReview> {
+    let mut words: Vec<Option<Word>> = vec![None; count];
+    for raw in raw {
+        let index = usize::try_from(raw.number).ok();
+        let index = index.and_then(|number| number.checked_sub(1));
+        let place = index.and_then(|index| words.get_mut(index));
+        let place = place.ok_or(NoReview::UnknownFinding)?;
+        if place.as_ref().is_none_or(|before| before.now < raw.now) {
+            *place = Some(Word {
+                now: raw.now,
+                line: raw.line.clone(),
+                more: raw.words.as_deref().and_then(Said::of),
+            });
+        }
+    }
+    Ok(words.into_iter().map(Option::unwrap_or_default).collect())
+}
+
+/// One that differs has to be a finding, or nobody knows what to do about it.
+fn described(told: Described, findings: &[AiFinding]) -> Result<Described, NoReview> {
+    let about = |it: &&AiFinding| matches!(it.about, About::NotDone | About::NotDescribed);
+    let differs = || findings.iter().filter(about);
+    let is_told = differs().any(|it| it.state != FindingState::Gone);
+    if told == Described::Differs && !is_told {
+        return Err(NoReview::NoWords);
+    }
+    let stands = differs().any(|it| it.state.stands());
+    Ok(if stands { Described::Differs } else { told })
+}
+
+impl CriterionAnswer {
+    fn is(&self, answer: Answer) -> bool {
+        self.proposal.answer == answer
+    }
+
+    fn about(&self) -> About {
+        About::Criterion(self.proposal.criterion.clone())
+    }
 }
