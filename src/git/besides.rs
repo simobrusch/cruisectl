@@ -9,8 +9,11 @@
 //! - new lines right after those of main, or before a line that both sides have,
 //! - our own old value after main's one,
 //! - our version of a line that main has replaced by a completely different one,
-//! - a line of ours that is gone, also one of several equal copies on both sides, as
-//!   long as all lines of main are there in main's order,
+//! - our version of a line of main, if we have added one next to it that is more like
+//!   the old one,
+//! - a line of ours that is gone, also if main has the same one, as long as that one is
+//!   still at its place. If they are directly below each other, only their number
+//!   counts, since the text is the same whichever one is gone,
 //! - a bracket of main that is at another line, or gone next to other changes.
 //!
 //! And two things in other files:

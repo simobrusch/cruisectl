@@ -271,6 +271,67 @@ async fn a_line_of_main_that_is_gone_asks_even_if_we_have_added_it_elsewhere() {
     assert_eq!(silent(texts, &[("gone", solution)]).await, NOBODY);
 }
 
+/// We have added a block right next to main's, and it has the same line. Without the
+/// one of main, all lines of main are still there in main's order.
+#[tokio::test]
+async fn a_line_of_main_that_is_gone_asks_next_to_the_same_one_of_ours() {
+    let read = "@login\ndef one():\n    read()\n\nend\n";
+    let both = "@login\ndef two():\n    write()\n\n@login\ndef one():\n    read()\n\nend\n";
+    let check = "if a {\n    check(x);\n}\nuse(x);\n";
+    // `!` stands before the line that the solution loses.
+    for (name, base, ours, instead) in [
+        (
+            "in a block",
+            check,
+            "if a {\n!    check(x);\n}\nif o {\n    check(x);\n}\nuse(x);\n",
+            "",
+        ),
+        (
+            "at the end of a function",
+            "def one():\n    read()\n    unlock()\n\nend\n",
+            "def one():\n    read()\n!    unlock()\n\ndef two():\n    write()\n    unlock()\n\nend\n",
+            "",
+        ),
+        (
+            "before a function",
+            read,
+            &*both.replace("\n@login\ndef one", "\n!@login\ndef one"),
+            "",
+        ),
+        (
+            "return",
+            "fn one() {\n    go();\n    return Err(e);\n}\nend\n",
+            "fn one() {\n    go();\n!    return Err(e);\n}\nfn two() {\n    no();\n    return Err(e);\n}\nend\n",
+            "",
+        ),
+        (
+            "comment",
+            read,
+            &*both.replace("\n@login\ndef one", "\n!@login\ndef one"),
+            "# @login\n",
+        ),
+        (
+            "in our version",
+            check,
+            "if a {\n!    check(x, o);\n}\nif o {\n    check(x, o);\n}\nuse(x);\n",
+            "",
+        ),
+    ] {
+        let (before, after) = ours.split_once('!').expect("a line to lose");
+        let (_, after_it) = after.split_once('\n').expect("the end of the line");
+        let texts = [
+            &*format!("a\nq\nb\n{base}"),
+            &*format!("a\no\nb\n{before}{after}"),
+            &*format!("a\nm\nb\n{base}"),
+        ];
+        let solutions = [
+            ("good", format!("a\no\nm\nb\n{before}{after}")),
+            ("gone", format!("a\no\nm\nb\n{before}{instead}{after_it}")),
+        ];
+        assert_eq!(silent(texts, &solutions).await, ["good"], "{name}");
+    }
+}
+
 /// We have changed a line of main, and neither version of it is there.
 #[tokio::test]
 async fn a_line_of_main_that_is_gone_in_our_version_asks() {

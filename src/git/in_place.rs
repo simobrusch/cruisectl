@@ -6,7 +6,14 @@
 //! main. But what both sides have kept is in the same order in both, and so is what
 //! main has added. So all of that has to be in the solution in this order. A line of
 //! main that we have changed can be there in our version instead.
+//!
+//! That isn't enough next to a new block of ours that has the same line, such as
+//! `@login` before two functions. Without the one of main, its lines are still in this
+//! order. So no line of main may be gone from where we have it while another line of
+//! ours stands for it. Often the text doesn't tell which one of ours is main's. Then it
+//! counts as gone if any that can be main's is gone.
 
+use std::ops::Range;
 use std::time::Instant;
 
 use super::text_lines::{Alignment, Counts, aligned, is_quiet, key};
@@ -93,37 +100,56 @@ impl Sides<'_, '_> {
         let to_ours = aligned(&base, &ours, until)?;
         let from_ours = aligned(&ours, &now, until)?;
         let versions = self.versions(&to_ours, until)?;
-        let in_now = Counts::of(now.iter().copied());
+        // Lines of the solution that are none of ours.
+        let others = now.iter().zip(&from_ours.old);
+        let others = others.filter_map(|(line, ours)| ours.is_none().then_some(*line));
+        let others = Counts::of(others);
+
+        let ranges = ranges(&base, &ours, &to_main, &to_ours);
+        let mut lost = lost(&ranges, &ours, &from_ours, until)?;
 
         let mut joined = self.joined.clone();
         let mut needed = Vec::new();
         for (at, line) in main.iter().enumerate() {
-            let by_us = to_main.old[at].filter(|old| to_ours.new[*old].is_none());
-            let version = by_us.map(|old| versions[old]);
-            let line = match version {
+            let old = to_main.old[at];
+            let is_kept = old.is_some_and(|old| to_ours.new[old].is_some());
+            // Where we have this line, or our version of it.
+            let our = old.and_then(|old| to_ours.new[old].or(versions[old]));
+            let line = match our {
                 // We have deleted it.
-                Some(None) => continue,
+                None if old.is_some() => continue,
                 // Our version can also be where we have it.
-                Some(Some(ours)) if from_ours.new[ours].is_some() => continue,
-                Some(Some(version)) if in_now.get(ours[version]) > 0 => ours[version],
+                Some(our) if !is_kept && from_ours.new[our].is_some() => continue,
+                Some(our) if !is_kept && others.get(ours[our]) > 0 => ours[our],
                 _ => *line,
             };
             let stands = joined.iter().position(|(main, _)| *main == line);
             let line = stands.map_or(line, |at| joined.remove(at).1);
             if !is_quiet(line) {
-                needed.push((at, line));
+                needed.push((at, line, old.map_or(0..0, |old| ranges[old].clone())));
             }
         }
-        let lines: Vec<&[u8]> = needed.iter().map(|(_, line)| *line).collect();
+        let lines: Vec<&[u8]> = needed.iter().map(|(_, line, _)| *line).collect();
         let to_now = aligned(&lines, &now, until)?;
         let mut way = Way {
             gone: Vec::new(),
             back: Vec::new(),
             now: vec![None; main.len()],
         };
-        for ((at, _), now) in needed.iter().zip(&to_now.new) {
+        for ((at, _, places), now) in needed.iter().zip(&to_now.new) {
+            if Instant::now() >= until {
+                return None;
+            }
             way.now[*at] = *now;
-            if now.is_none() {
+            // If it can be gone from where we have it, another line of ours doesn't stand
+            // for it.
+            let is_other = now.is_some_and(|now| from_ours.old[now].is_some());
+            let mut runs = touched(&mut lost, places, &ours);
+            let run = runs.find(|run| is_other && run.gone > 0);
+            if let Some(run) = run {
+                run.gone -= 1;
+                way.gone.push(*at);
+            } else if now.is_none() {
                 way.gone.push(*at);
             }
         }
@@ -148,6 +174,109 @@ impl Sides<'_, '_> {
         }
         Some(versions)
     }
+}
+
+/// For each old line that both sides have kept, where it can be in ours: at each line in
+/// the range that says the same. If we have added the same line close to it, nobody can
+/// tell which one is the old one.
+fn ranges(
+    base: &[&[u8]],
+    ours: &[&[u8]],
+    to_main: &Alignment,
+    to_ours: &Alignment,
+) -> Vec<Range<usize>> {
+    let mut ranges = vec![0..0; to_ours.new.len()];
+    let kept = to_ours.new.iter().enumerate();
+    let kept: Vec<(usize, &[u8])> = kept
+        .filter_map(|(old, new)| Some((old, ours[(*new)?])))
+        .collect();
+    let mut at = 0;
+    for (old, line) in &kept {
+        while ours[at] != *line {
+            at += 1;
+        }
+        ranges[*old].start = at;
+        at += 1;
+    }
+    let mut end = ours.len();
+    for (old, line) in kept.iter().rev() {
+        while ours[end - 1] != *line {
+            end -= 1;
+        }
+        ranges[*old].end = end;
+        end -= 1;
+    }
+    // Main may have deleted some of a few equal lines directly below each other. Then
+    // nobody can tell which ones, and each one that is left can be where any was.
+    let mut start = 0;
+    for same in base.chunk_by(|one, other| one == other) {
+        let run = start..start + same.len();
+        start = run.end;
+        let by_us: Vec<usize> = run.filter(|old| to_ours.new[*old].is_some()).collect();
+        let by_both = by_us.iter().copied();
+        let by_both: Vec<usize> = by_both.filter(|old| to_main.new[*old].is_some()).collect();
+        let last = by_us.len() - by_both.len();
+        let places: Vec<_> = (0..by_both.len())
+            .map(|at| ranges[by_us[at]].start..ranges[by_us[last + at]].end)
+            .collect();
+        for old in by_us {
+            ranges[old] = 0..0;
+        }
+        for (old, places) in by_both.into_iter().zip(places) {
+            ranges[old] = places;
+        }
+    }
+    ranges
+}
+
+/// Equal lines of ours directly below each other. Only their number counts, since the
+/// text is the same whichever one is gone.
+struct Run {
+    places: Range<usize>,
+    /// So many that can be old ones are gone.
+    gone: usize,
+}
+
+/// Those that say the same as the first line of `range`, and that are in it.
+fn touched<'r>(
+    runs: &'r mut [Run],
+    range: &'r Range<usize>,
+    ours: &'r [&[u8]],
+) -> impl Iterator<Item = &'r mut Run> {
+    let first = runs.partition_point(|run| run.places.end <= range.start);
+    let runs = runs[first..].iter_mut();
+    let runs = runs.take_while(|run| run.places.start < range.end);
+    runs.filter(|run| ours[run.places.start] == ours[range.start])
+}
+
+/// Which lines of ours are gone that can be old ones. Those that only we have go first.
+fn lost(
+    ranges: &[Range<usize>],
+    ours: &[&[u8]],
+    from_ours: &Alignment,
+    until: Instant,
+) -> Option<Vec<Run>> {
+    let mut runs = Vec::new();
+    let mut start = 0;
+    for same in ours.chunk_by(|one, other| one == other) {
+        let places = start..start + same.len();
+        start = places.end;
+        runs.push(Run { places, gone: 0 });
+    }
+    // First how many old lines can be in each run.
+    for range in ranges.iter().filter(|range| !range.is_empty()) {
+        if Instant::now() >= until {
+            return None;
+        }
+        for run in touched(&mut runs, range, ours) {
+            run.gone += 1;
+        }
+    }
+    for run in &mut runs {
+        let left = from_ours.new[run.places.clone()].iter().flatten().count();
+        run.gone = run.gone.min(run.places.len()).saturating_sub(left);
+    }
+    Some(runs)
 }
 
 #[cfg(test)]
@@ -277,6 +406,58 @@ mod tests {
     }
 
     #[test]
+    fn an_equal_line_of_ours_right_next_to_it_stands_for_no_line_of_main() {
+        // All lines of main are still there in main's order.
+        for (texts, gone) in [
+            (["q l f z", "m l f z", "o l g l f z", "o m l g f z"], "l"),
+            (
+                ["q i c u z", "m i c u z", "o i c j c u z", "o m i j c u z"],
+                "c",
+            ),
+            (["q l f z", "m l f z", "o l g l f z", "o m l g f z l"], "l"),
+            // Nobody can tell which one of ours is main's.
+            (["q l f z", "m l f z", "o l g l f z", "o m g l f z"], "l"),
+            // Our version of it.
+            (
+                [
+                    "q i c(x) u",
+                    "m i c(x) u",
+                    "o i c(x,o) j c(x,o) u",
+                    "o m i j c(x,o) u",
+                ],
+                "c(x)",
+            ),
+            // One of main's two is gone.
+            (
+                ["q l l f z", "m l l f z", "o l g l l f z", "o m l g l f z"],
+                "l",
+            ),
+            (
+                [
+                    "q l l f z",
+                    "m l l f z",
+                    "o l l g h l f z",
+                    "o m l g h l f z",
+                ],
+                "l",
+            ),
+            // Main has deleted one of three, and nobody can tell which one.
+            (
+                [
+                    "q a r t a w r l k a t s k k g g g s",
+                    "m a r t k a w k r l k l a t s k k g g s",
+                    "o a r g l a t a w r t a l k a t s k g l g g g w s",
+                    "o m a r g l a t k a w k r t a l k l a t s k l g g w s",
+                ],
+                "g",
+            ),
+        ] {
+            let found = misplaced(texts, soon()).expect("in time");
+            assert_eq!(found, [gone, ""], "{texts:?}");
+        }
+    }
+
+    #[test]
     fn lines_of_main_that_are_at_their_places_are_not_misplaced() {
         for texts in [
             ["q x a b", "m x a b", "o x a b x", "o m x a b x"],
@@ -302,6 +483,17 @@ mod tests {
             ["q n c(x) z", "q n s c(x) z", "o c(x,o) z", "o c(x,o) n s z"],
             // Or it is where main has it.
             ["q c(x) z", "q m c(x) z", "c(x,o) o p z", "o p m c(x,o) z"],
+            [
+                "q i c(x) u",
+                "m i c(x) u",
+                "o i c(x,o) j c(x,o) u",
+                "o m i c(x) j c(x,o) u",
+            ],
+            // Ours is right next to it.
+            ["q l f z", "m l f z", "o l g l f z", "o m l g l f z"],
+            // They are directly below each other, so the text is the same.
+            ["q l f z", "m l f z", "o l l f z", "o m l f z"],
+            ["q l l f z", "m l f z", "o l l f z", "o m l f z"],
             // Main has moved it.
             ["q x a b", "m a b x", "o x a b", "o m a b x"],
             ["q x a", "m a x", "o x a", "o m a x"],
