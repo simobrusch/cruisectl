@@ -284,19 +284,8 @@ impl Runner {
         spawn_blocking(look).await.unwrap_or(false)
     }
 
-    /// What the user should know, also about logins that were left before.
     fn about_login(&self, login: Option<String>) -> Option<String> {
-        let mut left = self
-            .about_left
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let left = left.take();
-        let all: Vec<_> = left
-            .map(|left| left.text().into())
-            .into_iter()
-            .chain(login)
-            .collect();
-        (!all.is_empty()).then(|| all.join(" "))
+        with_left(&self.about_left, login)
     }
 
     /// What we did to the program counts more than what it says itself.
@@ -327,6 +316,14 @@ impl Runner {
             (_, end) => end,
         }
     }
+}
+
+/// What the user should know, also about logins that were left before.
+pub(super) fn with_left(left: &Mutex<Option<About>>, login: Option<String>) -> Option<String> {
+    let left = left.lock().unwrap_or_else(PoisonError::into_inner).take();
+    let left = left.map(|left| left.text().into());
+    let all: Vec<_> = left.into_iter().chain(login).collect();
+    (!all.is_empty()).then(|| all.join(" "))
 }
 
 /// What can be known before a start. The reason has the form of the one in

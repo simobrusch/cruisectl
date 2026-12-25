@@ -5,6 +5,7 @@ use std::io;
 use std::sync::{Arc, PoisonError};
 
 use tokio::task::{JoinError, spawn_blocking};
+use uuid::Uuid;
 
 use super::about;
 use super::claude::Claude;
@@ -42,7 +43,8 @@ impl Runner {
         job: &StepJob,
         program: &Claude,
     ) -> Result<(Piped, Keeper), Refusal> {
-        let (home, copy) = self.open_home(work, job).await?;
+        let (program_of, conversation) = (job.choice.program, job.conversation.id);
+        let (home, copy) = self.open_home(work, program_of, conversation).await?;
         let keeper = Keeper::new(
             copy,
             Arc::clone(&self.registry),
@@ -114,13 +116,14 @@ impl Runner {
         Ok((folders, settled))
     }
 
-    async fn open_home(
+    pub(super) async fn open_home(
         &self,
         work: &WorkId,
-        job: &StepJob,
+        program: ai::Program,
+        conversation: Uuid,
     ) -> Result<(AgentHome, StepCopy), Refusal> {
-        let (folders, _) = self.settle_left(job.choice.program).await?;
-        let (work, conversation) = (*work, job.conversation.id);
+        let (folders, _) = self.settle_left(program).await?;
+        let work = *work;
         let seen = self.seen.clone();
         let opening = spawn_blocking(move || {
             let (home, copy) = home::open(&folders, &work, conversation)?;
@@ -161,13 +164,7 @@ impl Runner {
         if input.len() > MOST_INPUT {
             return Err(Refusal::TooLarge);
         }
-        for (name, value) in environment {
-            let value = value.into_string().map_err(|_| {
-                let why = "The folder for the data of cruisectl has a name that isn't text.";
-                Refusal::Home(HomeError::Unusable(why.into()))
-            })?;
-            home.variables.push((name.into(), value));
-        }
+        add_variables(&mut home, environment)?;
         let args = arguments.into_iter().map(OsString::from).collect();
         let may_write = job.rights == Rights::Write;
         let mut hosts: Vec<_> = hosts.iter().copied().map(String::from).collect();
@@ -184,6 +181,21 @@ impl Runner {
     }
 }
 
-fn crashed(error: JoinError) -> Refusal {
+/// Those that the program gets besides the usual ones.
+pub(super) fn add_variables(
+    home: &mut AgentHome,
+    variables: Vec<(&'static str, OsString)>,
+) -> Result<(), Refusal> {
+    for (name, value) in variables {
+        let value = value.into_string().map_err(|_| {
+            let why = "The folder for the data of cruisectl has a name that isn't text.";
+            Refusal::Home(HomeError::Unusable(why.into()))
+        })?;
+        home.variables.push((name.into(), value));
+    }
+    Ok(())
+}
+
+pub(super) fn crashed(error: JoinError) -> Refusal {
     Refusal::Start(io::Error::other(error).into())
 }

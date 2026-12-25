@@ -18,6 +18,7 @@ mod brief;
 mod claude;
 mod copilot;
 mod error;
+mod open;
 mod open_code;
 #[cfg(test)]
 mod tests;
@@ -28,6 +29,7 @@ use std::path::{Component, Path, PathBuf};
 
 pub use brief::{Brief, INSTRUCTIONS};
 pub use error::LiveError;
+pub use open::{LiveAgents, LiveLogin, Opened};
 
 use crate::ai::{AiError, Choice, Program, is_model};
 use crate::clean::clean;

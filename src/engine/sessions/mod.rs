@@ -30,6 +30,7 @@ use crate::{pty, terminal};
 
 pub use desk::Desk;
 pub use own::Own;
+pub use running::NewSession;
 pub use terminals::Terminals;
 pub use viewers::Client;
 

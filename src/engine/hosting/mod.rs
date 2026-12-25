@@ -2,6 +2,7 @@
 //! shows them and passes on what the user wants.
 
 mod folders;
+mod live;
 mod logins;
 mod real;
 mod requests;
@@ -17,6 +18,7 @@ use tokio::sync::watch;
 use tokio::time::{MissedTickBehavior, interval, sleep};
 use tokio_util::sync::CancellationToken;
 
+use self::live::Live;
 pub use self::logins::AgentLogins;
 pub use self::settings::ReadSettings;
 use self::settings::Reader;
@@ -43,6 +45,8 @@ pub struct Host {
     has_waiting: AtomicBool,
     /// Why no story can be handed over at all.
     closed: Option<&'static str>,
+    /// For agents in terminals. Without it, there are none.
+    live: Option<Live>,
     ending: CancellationToken,
     /// Whether the logins were looked at since the start.
     is_settled: watch::Sender<bool>,
@@ -58,6 +62,7 @@ impl Host {
             // Nobody has looked yet.
             has_waiting: AtomicBool::new(true),
             closed: None,
+            live: None,
             ending: CancellationToken::new(),
             is_settled: watch::Sender::new(false),
         }
@@ -68,6 +73,14 @@ impl Host {
     pub fn closed(self, why: &'static str) -> Self {
         Self {
             closed: Some(why),
+            ..self
+        }
+    }
+
+    #[must_use]
+    fn with_live(self, live: Live) -> Self {
+        Self {
+            live: Some(live),
             ..self
         }
     }
@@ -100,6 +113,7 @@ impl Engine {
                 self.look_after_logins(&host),
                 self.drive(&host),
                 host.folders.clean_up(),
+                self.take_over_left(&host),
             )
         };
         host.ending.run_until_cancelled(running).await;
@@ -110,7 +124,7 @@ impl Engine {
     pub(super) async fn close_works(&self) {
         if let Some(host) = self.host() {
             host.ending.cancel();
-            host.works.close().await;
+            tokio::join!(host.works.close(), host.close_live());
             self.show_works(&host);
         }
     }

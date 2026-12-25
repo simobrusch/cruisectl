@@ -71,6 +71,17 @@ impl WorkFolders {
         state.unwrap_or(Err(GitError::TimedOut))
     }
 
+    /// The newest commit of its branch. `None` if something else is checked out there.
+    /// It costs little, so it can be asked every few seconds while an agent runs.
+    pub async fn checked_out(&self, folder: &WorkFolder) -> Result<Option<Commit>, GitError> {
+        self.check(folder).await?;
+        let own = StandIn::of_folder(&self.store, &folder.path).await?;
+        if !on_branch(&own, &folder.branch).await? {
+            return Ok(None);
+        }
+        own_tip(&own, &folder.branch).await
+    }
+
     async fn look_at(
         &self,
         folder: &WorkFolder,

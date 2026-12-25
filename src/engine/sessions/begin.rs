@@ -15,7 +15,7 @@ use super::watch::Watch;
 use super::worker::{End, Output, Worker};
 use super::{MAX_SESSIONS, Told, pty_size};
 use crate::clean::clean;
-use crate::domain::{How, SessionState};
+use crate::domain::SessionState;
 use crate::pty::{self, Launch, Leftover, Running, Stopped};
 use crate::terminal::{Colors, Screen, Size};
 
@@ -148,7 +148,7 @@ struct Ending {
     id: Uuid,
     running: Arc<Running>,
     told: Arc<watch::Sender<Told>>,
-    stopped: Arc<OnceLock<How>>,
+    stopped: Arc<OnceLock<SessionState>>,
     /// The thread ends when nobody else has it.
     shared: Weak<Shared>,
 }
@@ -165,10 +165,7 @@ impl Ending {
             Stopped::Gone => Vec::new(),
             Stopped::Left { processes } => vec![left_note(&processes)],
         };
-        let state = self
-            .stopped
-            .get()
-            .map_or(state, |how| SessionState::Ended(*how));
+        let state = self.stopped.get().cloned().unwrap_or(state);
         let tell = || {
             self.told.send_modify(|told| {
                 told.set(state, None);

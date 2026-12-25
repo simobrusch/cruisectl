@@ -9,7 +9,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use super::Told;
-use crate::domain::{Actor, How, JiraAccount, Session, SessionState, Shell, Why};
+use crate::domain::{Actor, How, JiraAccount, Session, SessionState, Shell, StoryKey, Why};
 use crate::engine::state::State;
 use crate::engine::text::{self, Label};
 use crate::engine::trouble::Source;
@@ -31,6 +31,8 @@ pub struct OwnSession {
     is_claimed: bool,
     /// As in [`Told`].
     unwatched_since: Option<Timestamp>,
+    /// What the engine has to say about its folder and its login right now.
+    remarks: Vec<String>,
 }
 
 impl OwnSession {
@@ -40,6 +42,7 @@ impl OwnSession {
             news: Some(news),
             is_claimed: false,
             unwatched_since: None,
+            remarks: Vec::new(),
         }
     }
 
@@ -67,7 +70,8 @@ impl OwnSession {
             let since = since.strftime("%-d %b, %H:%M");
             format!("Too many files to watch, no output since {since}.")
         });
-        self.saved.notes.iter().cloned().chain(unwatched).collect()
+        let notes = self.saved.notes.iter().chain(&self.remarks);
+        notes.cloned().chain(unwatched).collect()
     }
 
     fn can_resume(&self) -> bool {
@@ -114,7 +118,7 @@ impl Own {
             folder: x.saved.folder.clone(),
             state: x.saved.state.clone(),
             since: x.saved.since,
-            notes: x.saved.notes.clone(),
+            notes: x.notes(),
         };
         shells.map(shell).collect()
     }
@@ -124,6 +128,51 @@ impl Own {
         let of_agents = self.0.iter().filter(|x| x.saved.program != Program::Shell);
         let mut folders = of_agents.map(|x| &x.saved.folder);
         folders.any(|other| other.starts_with(folder) || folder.starts_with(other))
+    }
+
+    /// Whether an agent works in this folder or in one above it right now.
+    pub fn has_agent_at_work_in(&self, folder: &Path) -> bool {
+        let mut running = self.0.iter().filter(|x| x.news.is_some());
+        running.any(|x| x.saved.program != Program::Shell && folder.starts_with(&x.saved.folder))
+    }
+
+    /// `None` if it has ended, or if there is none.
+    pub fn news_of(&self, id: Uuid) -> Option<watch::Receiver<Told>> {
+        let session = self.0.iter().find(|x| x.saved.id == id)?;
+        session.news.clone()
+    }
+
+    /// The agents that ended with an engine, the newest first. Nobody may have looked
+    /// after what they left.
+    pub fn left_by_engines(&self) -> Vec<SavedSession> {
+        let with_engine = |x: &&OwnSession| {
+            let how = [How::EngineLost, How::EngineStopped].map(SessionState::Ended);
+            x.saved.program != Program::Shell && how.contains(&x.saved.state)
+        };
+        let left = self.0.iter().rev().filter(with_engine);
+        left.map(|x| x.saved.clone()).collect()
+    }
+
+    /// The folder in which an agent last worked on this story in this repo.
+    pub fn last_folder_of(
+        &self,
+        account: Option<&JiraAccount>,
+        story: &StoryKey,
+        repo: &str,
+    ) -> Option<&Path> {
+        let is_it = |x: &&OwnSession| {
+            let Program::Agent {
+                story: of,
+                repo: at,
+                ..
+            } = &x.saved.program
+            else {
+                return false;
+            };
+            of == story && at.eq_ignore_ascii_case(repo) && x.saved.account.as_ref() == account
+        };
+        let last = self.0.iter().rev().find(is_it)?;
+        Some(&last.saved.folder)
     }
 
     /// Returns whether this session can be resumed. Then nobody else can do it.
@@ -183,6 +232,7 @@ impl State {
                 news: None,
                 is_claimed: false,
                 unwatched_since: None,
+                remarks: Vec::new(),
             });
         }
         for saved in &lost {
@@ -248,6 +298,31 @@ impl State {
             self.save_own_sessions();
         }
         true
+    }
+
+    /// What the engine says about a session right now, in place of what it said before.
+    /// Returns whether that is news.
+    pub fn remark(&mut self, id: Uuid, remarks: Vec<String>) -> bool {
+        let Some(session) = self.own.find(id).filter(|x| x.remarks != remarks) else {
+            return false;
+        };
+        session.remarks = remarks;
+        true
+    }
+
+    /// The same, but for good: it also stays after the next start.
+    pub fn note(&mut self, id: Uuid, notes: Vec<String>) {
+        let Some(session) = self.own.find(id) else {
+            return;
+        };
+        session.remarks.clear();
+        let known = &mut session.saved.notes;
+        for note in notes {
+            if !known.contains(&note) {
+                known.push(note);
+            }
+        }
+        self.save_own_sessions();
     }
 
     /// The engine ends. Whatever still runs, it is not ours any more.

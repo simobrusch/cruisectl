@@ -23,6 +23,8 @@ use crate::terminal::{Colors, Size};
 /// Between two snapshots because of what the sessions tell.
 const PAUSE: Duration = Duration::from_millis(200);
 const NO_SANDBOX: &str = "An agent only starts in a sandbox. Please report this.";
+const BESIDE_AN_AGENT: &str = "An agent works in this folder. Don't switch branches or commit here \
+     before it has ended, or cruisectl stops it.";
 const USUAL_SHELL: &str = "/bin/sh";
 
 /// A session to start. Its folder has to be a full path without links.
@@ -175,8 +177,17 @@ impl Engine {
         size: Size,
         colors: Colors,
     ) -> Result<Uuid, String> {
-        let real = spawn_blocking(move || real_folder(&folder)).await;
-        let folder = real.map_err(|_| CRASHED.to_string())??;
+        let root = self.work_root();
+        let real = spawn_blocking(move || {
+            let folder = real_folder(&folder)?;
+            let is_near = root.is_some_and(|root| is_near_work_folders(&folder, &root));
+            Ok::<_, String>((folder, is_near))
+        });
+        let (folder, is_near) = real.await.map_err(|_| CRASHED.to_string())??;
+        let (has_agent, had_agent) = {
+            let own = &self.lock().own;
+            (own.has_agent_at_work_in(&folder), own.has_agent_in(&folder))
+        };
         let is_set = |(name, value): &&(String, String)| name == "SHELL" && !value.is_empty();
         let shell = env.iter().find(is_set).map(|(_, value)| value.as_str());
         let launch = Launch {
@@ -184,7 +195,7 @@ impl Engine {
             args: Vec::new(),
             size: pty_size(size),
             limits: Limits::CleanUpOnly {
-                in_work_folder: self.lock().own.has_agent_in(&folder),
+                in_work_folder: is_near || had_agent,
             },
             folder,
             env,
@@ -193,7 +204,13 @@ impl Engine {
             colors,
             ..NewSession::new(Program::Shell, launch, size)
         };
-        self.start_session(new).await
+        let id = self.start_session(new).await?;
+        if has_agent {
+            self.change(|state| {
+                state.remark(id, vec![BESIDE_AN_AGENT.into()]);
+            });
+        }
+        Ok(id)
     }
 
     /// As if it had started a program. Whoever has the sender plays it.
@@ -272,6 +289,14 @@ fn environment() -> Vec<(String, String)> {
         Some((name.into_string().ok()?, value.into_string().ok()?))
     };
     std::env::vars_os().filter_map(texts).collect()
+}
+
+/// Whether agents have work folders inside, around or at this folder. What an agent left
+/// there stays, however long ago its session was. All are below `root`.
+fn is_near_work_folders(folder: &Path, root: &Path) -> bool {
+    // Without a look into it, there could be some.
+    let has_some = || root.read_dir().map_or(true, |mut all| all.next().is_some());
+    folder.starts_with(root) || root.starts_with(folder) && root.exists() && has_some()
 }
 
 /// The full path without links, or a text for the user.
