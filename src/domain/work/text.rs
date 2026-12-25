@@ -135,7 +135,7 @@ fn question(need: &Need) -> String {
         ),
         Need::PrClosed(pr) => {
             let pr = quoted(&pr.to_string());
-            format!("Somebody closed {pr}. Open it again and go on, or drop the work.")
+            format!("{pr} is closed or merged. Open it again and go on, or drop the work.")
         }
         Need::CheckNeedsYou(name) => {
             let name = quoted(name);

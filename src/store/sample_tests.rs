@@ -5,11 +5,13 @@
 
 use serde_json::{Value, json};
 
+use super::works::tests::{notes, saved_ready, saved_works, step_lines, work_id};
 use super::*;
 use crate::domain::samples::*;
+use crate::domain::work::WorkId;
 use crate::domain::*;
 
-const SAMPLES: [&str; 9] = [
+const SAMPLES: [&str; 10] = [
     include_str!("sample_v1.json"),
     include_str!("sample_v2.json"),
     include_str!("sample_v3.json"),
@@ -19,6 +21,7 @@ const SAMPLES: [&str; 9] = [
     include_str!("sample_v7.json"),
     include_str!("sample_v8.json"),
     include_str!("sample_v9.json"),
+    include_str!("sample_v10.json"),
 ];
 
 const WHAT_TO_DO: &str = "Rows from an earlier version can no longer be read. \
@@ -69,7 +72,19 @@ fn current() -> Value {
         "deed": saved_deeds(),
         "action_log": log_of(SAMPLES.len()),
         "own_session": saved_sessions(),
+        "work": saved_works().iter().map(|saved| json!({
+            "work": saved.work,
+            "beside": saved.beside,
+        })).collect::<Vec<_>>(),
+        "work_step": step_lines(),
+        "work_note": notes(),
+        "ready": saved_ready(),
+        "queue": queue(),
     })
+}
+
+fn queue() -> [WorkId; 2] {
+    [2, 1].map(work_id)
 }
 
 fn links() -> [PrLink; 2] {
@@ -148,6 +163,36 @@ fn database(path: &Path, version: usize, sample: &Value) {
                     let sql = "INSERT INTO review_drafts VALUES ('shop/pay', ?1, ?2)";
                     store.conn.execute(sql, [&id, &json])
                 }
+                "work" => {
+                    let sql = "INSERT INTO works SELECT ?1 ->> '$.work.id',
+                        ?1 ->> '$.work.story', ?1 ->> '$.work.repo', ?1 ->> '$.work.branch',
+                        ?1 -> '$.work', ?1 -> '$.beside'";
+                    store.conn.execute(sql, [json])
+                }
+                "work_step" => {
+                    let sql = "INSERT INTO work_steps (work, step, part, json)
+                        VALUES (?1, ?2, ?2, ?3)";
+                    store
+                        .conn
+                        .execute(sql, [work_id(1).0.to_string(), id, json])
+                }
+                "work_note" => ["findings", "proofs", "accepted"]
+                    .map(|table| {
+                        let sql = format!("INSERT INTO {table} VALUES (?1, ?2, ?3)");
+                        let work = work_id(1).0.to_string();
+                        store.conn.execute(&sql, [&work, &id, &json])
+                    })
+                    .into_iter()
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(|counts| counts.len()),
+                "ready" => {
+                    let sql = "INSERT INTO ready VALUES ('shop', ?1, ?2)";
+                    store.conn.execute(sql, [&id, &json])
+                }
+                "queue" => {
+                    let sql = "INSERT INTO queue (work) VALUES (?1 ->> '$')";
+                    store.conn.execute(sql, [json])
+                }
                 "deed" => {
                     let id = &row["id"].as_str().expect("an ID");
                     let sql = "INSERT INTO deeds VALUES (?1, ?2)";
@@ -217,6 +262,16 @@ fn rows_of_every_version_can_be_read() {
         assert_keeps(&store.answers(), &answers(), &sample["remark_answer"]);
         assert_keeps(&store.deeds(), &saved_deeds(), &sample["deed"]);
         assert_keeps(&store.drafts(), &[review_draft()], &sample["review_draft"]);
+        assert_keeps(&store.works(), &saved_works(), &sample["work"]);
+        let steps = store.work_steps(work_id(1));
+        assert_keeps(&steps, &step_lines(), &sample["work_step"]);
+        for kind in [NoteKind::Finding, NoteKind::Proof, NoteKind::Accepted] {
+            let saved = store.notes(kind, work_id(1));
+            assert_keeps(&saved, &notes(), &sample["work_note"]);
+        }
+        let ready = store.ready_records();
+        assert_keeps(&ready, &saved_ready(), &sample["ready"]);
+        assert_keeps(&store.queue(), &queue(), &sample["queue"]);
     }
 }
 
