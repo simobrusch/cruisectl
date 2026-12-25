@@ -159,19 +159,29 @@ impl Engine {
         let late = {
             let mut state = self.lock();
             let entry = state.new_stories.find(id, account.as_ref());
-            entry.and_then(|entry| mem::take(&mut entry.late))
+            entry.and_then(|entry| {
+                entry.is_going = matches!(entry.late, Some(Late::Removal(_)));
+                mem::take(&mut entry.late)
+            })
         };
         let save = match late {
             None => return Ok(()),
             Some(Late::Save(save)) => save,
             Some(Late::Removal(removal)) => {
-                match follow(removal, Late::Removal).await {
+                let removed = follow(removal, Late::Removal).await;
+                // In one step, or it would count as on disk in between.
+                let mut state = self.lock();
+                match removed {
+                    // It is still going until the entry has it back.
                     Err(late @ Unwritten::Late(_)) => return Err(late),
                     Ok(Ok(Removal::Gone)) | Err(Unwritten::Broken) => {
-                        self.lock().forget_save(id, account);
+                        state.forget_save(id, account);
                     }
                     // What was saved last is still there, or somebody else changed it.
                     Ok(Ok(Removal::Kept { .. }) | Err(_)) => {}
+                }
+                if let Some(entry) = state.new_stories.find(id, account.as_ref()) {
+                    entry.is_going = false;
                 }
                 return Ok(());
             }
@@ -248,6 +258,7 @@ impl State {
             Unwritten::Late(late) => {
                 if let Some(entry) = self.new_stories.find(id, account.as_ref()) {
                     entry.late = Some(late);
+                    entry.is_going = false;
                 }
                 SLOW_DISK
             }

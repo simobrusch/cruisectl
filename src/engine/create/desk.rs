@@ -144,6 +144,8 @@ pub struct Entry {
     pub search: Search,
     /// The next step has to wait for this one.
     pub late: Option<Late>,
+    /// Whether that step waits for a removal that came late.
+    pub is_going: bool,
     /// Held by whoever saves or sends it.
     pub turn: Arc<Mutex<()>>,
 }
@@ -159,13 +161,15 @@ impl Entry {
             ai: None,
             search: Search::Off,
             late: None,
+            is_going: false,
             turn: Arc::default(),
         }
     }
 
     /// Whether the disk has these words, and nothing takes them away.
     pub fn is_on_disk(&self) -> bool {
-        self.draft.is_unchanged() && !matches!(self.late, Some(Late::Removal(_)))
+        let is_going = self.is_going || matches!(self.late, Some(Late::Removal(_)));
+        self.draft.is_unchanged() && !is_going
     }
 
     fn stage(&self) -> UnsavedStage {

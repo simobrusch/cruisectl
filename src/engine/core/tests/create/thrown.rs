@@ -241,3 +241,58 @@ async fn a_story_that_a_late_removal_leaves_is_still_the_same() {
         (vec!["Newer words".into()], 1)
     );
 }
+
+/// They keep it then, which has to wait for the removal. Meanwhile, a new window looks
+/// for what editors left.
+#[tokio::test(start_paused = true)]
+async fn a_story_does_not_count_as_saved_while_a_removal_is_awaited() {
+    let w = writer().await;
+    let page = w.written(None).await;
+    w.ask(keep(&page)).await;
+    // Its window still has it.
+    let file = found::edit(&w, &page, &page.input.text);
+    let path = file.path().to_path_buf();
+    let (_, yes) = would_lose(w.ask(drop_it(page.id)).await);
+    let hangs = w.t.engine.desk().expect("a desk").store.keeps_all.clone();
+    hangs.store(true, Ordering::SeqCst);
+    let passing = async {
+        loop {
+            tokio::time::advance(Duration::from_secs(16)).await;
+        }
+    };
+    tokio::select! {
+        _ = w.t.engine.new_story(None, yes) => {}
+        () = passing => unreachable!(),
+    }
+    drop(file);
+    let is_awaited = || {
+        let mut state = w.t.engine.lock();
+        let entry = state.new_stories.find(page.id, None).expect("a draft");
+        entry.late.is_none()
+    };
+    let look = async {
+        while !is_awaited() {
+            tokio::task::yield_now().await;
+        }
+        w.t.engine.gather_texts().await;
+        w.t.engine.change(|_| {});
+        // Another look can still have the file open, so `found::left` could miss it.
+        let seen = (path.exists(), w.unsaved()[0].is_on_disk);
+        hangs.store(false, Ordering::SeqCst);
+        seen
+    };
+
+    let (answer, seen) = tokio::join!(w.ask(keep(&page)), look);
+
+    assert_eq!(seen, (true, false));
+    assert!(matches!(answer, StoryAnswer::Kept { .. }), "{answer:?}");
+    for _ in 0..100 {
+        w.t.engine.gather_texts().await;
+        if !path.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!((path.exists(), w.unsaved()[0].is_on_disk), (false, true));
+    assert_eq!(w.texts(), [page.input.text]);
+}
