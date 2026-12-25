@@ -285,3 +285,29 @@ async fn our_version_of_a_deleted_line_is_told_once_and_only_as_often_as_it_is_b
     let missing = format!("{:?}", case.missing().await);
     assert_eq!(missing.matches("allow(users)").count(), 1, "{missing}");
 }
+
+/// Main's next line only begins with the same word.
+#[tokio::test]
+async fn our_version_of_a_deleted_line_asks_next_to_a_line_that_begins_like_it() {
+    for (texts, solution) in [
+        (
+            [
+                "s\nself.allow()\nself.name = \"the old name here\"\nz\n",
+                "s\nself.allow(users)\nself.name = \"the old name here\"\nz\n",
+                "s\nself.name = \"something new\"\nz\n",
+            ],
+            "s\nself.allow(users)\nself.name = \"something new\"\nz\n",
+        ),
+        (
+            [
+                "s:\n  - run: allow\n  - run: one two three four\nz:\n",
+                "s:\n  - run: allow users\n  - run: one two three four\nz:\n",
+                "s:\n  - run: five six seven\nz:\n",
+            ],
+            "s:\n  - run: allow users\n  - run: five six seven\nz:\n",
+        ),
+    ] {
+        let solutions = [("ours", solution.to_string())];
+        assert_eq!(silent(texts, &solutions).await, NOBODY);
+    }
+}

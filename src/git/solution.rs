@@ -13,7 +13,7 @@ use super::moved::MovedTo;
 use super::named_changes::NamedChanges;
 use super::place::Lacks;
 use super::private::is_private;
-use super::text_lines::Counts;
+use super::text_lines::{Counts, key};
 
 /// A real merge takes much less than a second.
 const PATIENCE: Duration = Duration::from_secs(15);
@@ -135,6 +135,15 @@ impl<'a> Report<'a> {
         let places = self.places.get(path).into_iter().flatten();
         let lines = places.flat_map(|place| of(&place.lacks).clone());
         Counts::of_lines(&lines.collect::<Vec<_>>())
+    }
+
+    /// Lines of main in a file, each with the one with both changes that stands for
+    /// it.
+    pub fn joined(&self, path: &Path) -> Vec<(&'a [u8], &'a [u8])> {
+        let places = self.places.get(path).into_iter().flatten();
+        let lacks = places.map(|place| &place.lacks);
+        let pairs = lacks.flat_map(|lacks| lacks.replaced.iter().zip(&lacks.joined));
+        pairs.map(|(main, now)| (key(main), key(now))).collect()
     }
 }
 

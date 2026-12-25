@@ -9,7 +9,8 @@
 //! - new lines right after those of main, or before a line that both sides have,
 //! - our own old value after main's one,
 //! - our version of a line that main has replaced by a completely different one,
-//! - lines that both sides have, in another order or moved to another place,
+//! - a line of ours that is gone, also one of several equal copies on both sides, as
+//!   long as all lines of main are there in main's order,
 //! - a bracket of main that is at another line, or gone next to other changes.
 //!
 //! And two things in other files:
@@ -25,6 +26,7 @@ use std::time::Instant;
 use super::changed_files::found;
 use super::differ::Change;
 use super::hunks::{Hunk, Lines, Part, has_conflict, lines, with_side};
+use super::in_place;
 use super::line_ends::{self, Text};
 use super::missing::Found;
 use super::place::Lacks;
@@ -208,6 +210,7 @@ fn look_at_lines<'a>(path: &'a Path, texts: &Texts<'a>, report: &mut Report<'a>)
         expected,
         ..
     } = texts;
+    look_at_places(path, texts, report)?;
     let to_main = main.to(now, report.until)?;
     let to_ours = ours.to(now, report.until)?;
     let [in_main, in_ours, in_now] = [main, ours, now].map(|text| Counts::of_lines(&text.lines));
@@ -266,6 +269,42 @@ fn look_at_lines<'a>(path: &'a Path, texts: &Texts<'a>, report: &mut Report<'a>)
         report.besides(path, places);
     }
     (Instant::now() < report.until).then_some(())
+}
+
+/// Lines of main that aren't where main has them, and lines that are where main has
+/// deleted them.
+fn look_at_places<'a>(path: &'a Path, texts: &Texts<'a>, report: &mut Report<'a>) -> Option<()> {
+    let sides = in_place::Sides {
+        base: &texts.base.lines,
+        main: &texts.main.lines,
+        ours: &texts.ours.lines,
+        now: &texts.now.lines,
+        joined: report.joined(path),
+    };
+    let misplaced = sides.misplaced(report.until)?;
+    let mut told = report.lines(path, |lacks| &lacks.added);
+    for (at, line) in misplaced.gone {
+        let text = texts.main.lines[at];
+        if told.take(key(text)) == 0 {
+            let lacks = Lacks {
+                added: vec![text],
+                ..Lacks::default()
+            };
+            report.place(path, Some(found(line, false, lacks)));
+        }
+    }
+    let mut told = report.lines(path, |lacks| &lacks.removed);
+    let mut back = Vec::new();
+    for at in misplaced.back {
+        let text = texts.now.lines[at];
+        if told.take(key(text)) == 0 {
+            add(&mut back, at + 1, text);
+        }
+    }
+    for found in back {
+        report.place(path, Some(found));
+    }
+    Some(())
 }
 
 fn between(old: &Lines<'_>, new: &Lines<'_>, until: Instant) -> Option<Alignment> {

@@ -240,6 +240,91 @@ async fn a_line_that_main_adds_once_more_has_to_be_there_twice() {
     assert_eq!(silent(texts, &solutions).await, ["twice"]);
 }
 
+/// Our new copy at another place doesn't stand for the line that main has.
+#[tokio::test]
+async fn a_line_of_main_that_is_gone_asks_even_if_we_have_added_it_elsewhere() {
+    let base = "a\nq\nb\ncheck(x)\nuse(x)\nc\nd\ne\nf\n";
+    let ours = base.replace("q\n", "o\n");
+    let ours = ours.replace("e\n", "e\ncheck(x)\nother(x)\n");
+    let main = base.replace("q\n", "m\n");
+    let good = ours.replace("o\n", "o\nm\n");
+    let with = |line: &str| good.replacen("check(x)\n", line, 1);
+    let texts = [base, &*ours, &*main];
+    let solutions = [
+        ("gone", with("")),
+        ("comment", with("# check(x)\n")),
+        ("in an if", with("if x: check(x)\n")),
+        ("at another place", with("").replace("d\n", "d\ncheck(x)\n")),
+    ];
+    assert_eq!(silent(texts, &solutions).await, NOBODY);
+    let good = [
+        ("both", good.clone()),
+        ("only main's", good.replace("e\ncheck(x)\n", "e\n")),
+    ];
+    assert_eq!(silent(texts, &good).await, ["both", "only main's"]);
+
+    // Main has added the copy.
+    let main = main.replace("d\n", "d\ncheck(x)\n");
+    let ours = base.replace("q\n", "o\n");
+    let solution = main.replace("m\n", "o\nm\n").replacen("check(x)\n", "", 1);
+    let texts = [base, &*ours, &*main];
+    assert_eq!(silent(texts, &[("gone", solution)]).await, NOBODY);
+}
+
+/// We have changed a line of main, and neither version of it is there.
+#[tokio::test]
+async fn a_line_of_main_that_is_gone_in_our_version_asks() {
+    let base = "a\nq\nb\ncheck(x)\nuse(x)\nc\nd\ne\nf\n";
+    let ours = base.replace("q\n", "o\n");
+    let ours = ours.replace("check(x)", "check(x, o)");
+    let main = base.replace("q\n", "m\n");
+    let good = ours.replace("o\nb", "o\nm\nb");
+    let with = |line: &str| good.replace("check(x, o)\n", line);
+    let solutions = [
+        ("gone", with("")),
+        ("comment", with("# check(x, o)\n")),
+        ("later", with("").replace("d\n", "d\ncheck(x, o)\n")),
+        ("ours", good.clone()),
+        ("main's", with("check(x)\n")),
+    ];
+    let texts = [base, &*ours, &*main];
+    assert_eq!(silent(texts, &solutions).await, ["ours", "main's"]);
+}
+
+/// A line with the changes of both sides has a place too.
+#[tokio::test]
+async fn a_line_with_both_changes_at_another_place_asks() {
+    let base = "a\nq\nb\ncheck(x)\nuse(x)\nc\nd\ne\nf\n";
+    let ours = base.replace("check(x)", "check(x, o)");
+    let main = base.replace("check(x)", "check(x, m)");
+    let good = base.replace("check(x)", "check(x, o, m)");
+    let later = base.replace("check(x)\nuse(x)\n", "use(x)\ncheck(x, o, m)\n");
+    let solutions = [("good", good), ("later", later)];
+    let texts = [base, &*ours, &*main];
+    assert_eq!(silent(texts, &solutions).await, ["good"]);
+}
+
+/// We have swapped two lines, so either one can be the one that is at its place.
+#[tokio::test]
+async fn neither_of_two_lines_that_we_have_swapped_can_go_elsewhere() {
+    let base = "a\nq\nb\none()\ntwo()\nc\nd\ne\nf\n";
+    let ours = base.replace("q\n", "o\n");
+    let ours = ours.replace("one()\ntwo()\n", "two()\none()\n");
+    let main = base.replace("q\n", "m\n");
+    let good = ours.replace("o\nb", "o\nm\nb");
+    let later = |line: &str| {
+        let without = good.replace(line, "");
+        without.replace("e\n", &format!("e\n{line}"))
+    };
+    let solutions = [
+        ("one", later("one()\n")),
+        ("two", later("two()\n")),
+        ("good", good.clone()),
+    ];
+    let texts = [base, &*ours, &*main];
+    assert_eq!(silent(texts, &solutions).await, ["good"]);
+}
+
 /// Main's new line and the one that we have at another place say the same.
 #[tokio::test]
 async fn a_new_line_of_both_sides_can_be_there_once() {

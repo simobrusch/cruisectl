@@ -73,6 +73,7 @@ mod fresh;
 mod half_merge;
 mod hunks;
 mod import;
+mod in_place;
 mod inside;
 mod joined;
 mod keep;

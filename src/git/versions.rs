@@ -87,6 +87,7 @@ impl Sides<'_, '_> {
         let words: Vec<Words<'_>> = ours.iter().map(|line| Words::of(line)).collect();
         // Without a line that is clearly the new version of a deleted one, each of
         // ours can be.
+        let mut gone = Vec::new();
         let mut is_unclear = false;
         let mut told: HashSet<&[u8]> = HashSet::new();
         for at in old.clone().filter(|at| deleted[*at]) {
@@ -96,10 +97,12 @@ impl Sides<'_, '_> {
             let old = Words::of(self.base[at]);
             is_unclear |= !words.iter().any(|new| new.likeness(&old).is_some());
             told.extend(old.all.iter().map(|(word, _)| word));
+            gone.push(old);
         }
         let ours = new.clone().zip(&words).zip(&pairs.old);
         let ours = ours.filter(|((at, words), pair)| {
-            let is_of_other = pair.is_some_and(|pair| !deleted[old.start + pair]);
+            let is_of_other = pair.is_some_and(|pair| !deleted[old.start + pair])
+                && !gone.iter().any(|gone| words.likeness(gone).is_some());
             let mut all = words.all.iter();
             let is_like = is_unclear || all.any(|(word, _)| told.contains(word));
             !is_of_other && is_like && !is_quiet(self.ours[*at])
@@ -130,19 +133,22 @@ impl<'a> Words<'a> {
     }
 
     /// How much of both lines is the same, in thousandths, if this one can be a new
-    /// version of `old`: it begins with the same word, and has half of the others.
+    /// version of `old`: it begins with the same word, and half of the words of the
+    /// longer one are in both.
     fn likeness(&self, old: &Self) -> Option<usize> {
         let shared = old.all.iter();
         let shared = shared.map(|(word, count)| count.min(self.all.get(word)));
         let shared: usize = shared.sum();
         let is_version = self.first.is_some() && self.first == old.first;
-        let is_version = is_version && shared * 2 >= old.count;
-        is_version.then(|| shared * 1000 / self.count.max(old.count))
+        let longer = self.count.max(old.count);
+        let is_version = is_version && shared * 2 >= longer;
+        is_version.then(|| shared * 1000 / longer)
     }
 }
 
-/// Which new line is which old one. Both have to be most like each other, and no
-/// other one may be as much like it.
+/// Which new line is which old one. More than half of the words have to be the same,
+/// since many lines begin with the same word, such as `self`. Both have to be most
+/// like each other, and no other one may be as much like it.
 fn pairs(old: &[&[u8]], new: &[&[u8]], until: Instant) -> Option<Alignment> {
     let mut pairs = Alignment {
         new: vec![None; old.len()],
@@ -162,7 +168,7 @@ fn pairs(old: &[&[u8]], new: &[&[u8]], until: Instant) -> Option<Alignment> {
             if Instant::now() >= until {
                 return None;
             }
-            if let Some(likeness) = new.likeness(old) {
+            if let Some(likeness) = new.likeness(old).filter(|likeness| *likeness > 500) {
                 best_old[at].add(other, likeness);
                 best_new[other].add(at, likeness);
             }
@@ -173,6 +179,32 @@ fn pairs(old: &[&[u8]], new: &[&[u8]], until: Instant) -> Option<Alignment> {
         if let Some(new) = new {
             pairs.new[at] = Some(new);
             pairs.old[new] = Some(at);
+        }
+    }
+    Some(pairs)
+}
+
+/// The same, but nothing that can be a new version of an old line is left out, such as
+/// that of two equal ones. These are each other's in their order.
+pub(super) fn all_pairs(old: &[&[u8]], new: &[&[u8]], until: Instant) -> Option<Alignment> {
+    let mut pairs = pairs(old, new, until)?;
+    if old.len().saturating_mul(new.len()) > MOST_PAIRS {
+        return Some(pairs);
+    }
+    let words: Vec<Words<'_>> = old.iter().map(|line| Words::of(line)).collect();
+    for (at, line) in new.iter().enumerate() {
+        if Instant::now() >= until {
+            return None;
+        }
+        if pairs.old[at].is_some() {
+            continue;
+        }
+        let new = Words::of(line);
+        let is_left = |old: &usize| pairs.new[*old].is_none();
+        let mut old = (0..words.len()).filter(is_left);
+        if let Some(old) = old.find(|old| new.likeness(&words[*old]).is_some()) {
+            pairs.new[old] = Some(at);
+            pairs.old[at] = Some(old);
         }
     }
     Some(pairs)
@@ -233,24 +265,40 @@ mod tests {
             (["c = 3|a()", "c = 30", "c = 3|a(o)"], "a(o)"),
             (["a()|c = 3", "c = 30|d = 4", "a(o)|c = 3"], "a(o)"),
             // The other line is in our change too.
-            (["a()|c = 3", "c = 30", "a(o)|c = 5"], "a(o)"),
+            (["a()|c(x) = 3", "c(x) = 30", "a(o)|c(x) = 5"], "a(o)"),
+            (["a()|c = 3", "c = 30", "a(o)|c = 5"], "a(o)|c = 5"),
             // What we have added has none of its words.
             (["a()", "", "a(o)|log(x)|}"], "a(o)"),
             (["a(1, 2)", "", "a(1)|a(2)"], "a(1)|a(2)"),
-            (["a(u)|c = u", "c = 3", "a(o)|c = u + 5"], "a(o)"),
+            (["a(u)|c(x) = u", "c(x) = 3", "a(o)|c(x) = u + 5"], "a(o)"),
             // Nobody can tell which line is the new version.
             (["a()", "", "b(o)|log(x)"], "b(o)|log(x)"),
             (["a()", "", "b(o)|log(a)|}"], "b(o)|log(a)"),
             (["a(1, 2, 3)", "", "a(o)|b(x)"], "a(o)|b(x)"),
+            // One shared word doesn't make it the same line, also if we have changed
+            // that one more.
+            (
+                ["s.a()|s.n = 1 2 3 4", "s.n = 5 6", "s.a(o)|s.n = 1 2 3 4"],
+                "s.a(o)",
+            ),
+            (
+                ["ret x|ret a + b + c", "ret d(e)", "ret x + 1|ret a + b + c"],
+                "ret x + 1",
+            ),
+            (["s.a()|b = 3", "s.c()", "s.a(o)|b = 3"], "s.a(o)"),
+            // Nor does it make it the new version.
+            (["s.a()", "", "s.n = 5 6 7|b(o)"], "s.n = 5 6 7|b(o)"),
+            // Our version is more like the other old line.
+            (["s.a()|s.u = 3", "s.u = 30", "s.a(u, 3)"], "s.a(u, 3)"),
             // Or which one is gone.
             (["a(1)|a(2)", "a(3)", "a(1)|a(o)"], "a(o)"),
             (["a(1)|a(2)", "a(3)", "a(o)|a(2)"], "a(o)"),
             // Main has changed or moved it.
             (["a()", "b()", "a(o)"], ""),
-            (["a(1)|c = 3", "a(2)|c = 4", "a(o)|c = 3"], ""),
+            (["a(x, 1)|c = 3", "a(x, 2)|c = 4", "a(x, o)|c = 3"], ""),
             (["a()|b|c", "b|c|a()", "a(o)|b|c"], ""),
             // We have not changed it.
-            (["a()|c = 3", "c = 30", "a()|c = 5"], ""),
+            (["a()|c(x) = 3", "c(x) = 30", "a()|c(x) = 5"], ""),
             // A bracket alone says nothing.
             (["}|c = 3", "c = 30", "} o|c = 3"], ""),
         ] {
