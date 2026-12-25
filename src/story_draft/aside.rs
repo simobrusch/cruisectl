@@ -10,7 +10,7 @@ use std::sync::PoisonError;
 
 use uuid::Uuid;
 
-use super::editing::{ABOUT, EditorFiles, TEXT, create, is_left, read};
+use super::editing::{ABOUT, EditorFiles, TEXT, is_left, read};
 use crate::domain::KnownText;
 
 /// Of a file that is about to go.
@@ -145,7 +145,9 @@ impl EditorFiles {
             Err(_) => {
                 let new = Uuid::new_v4();
                 let mut about = File::open(self.path(id, ABOUT))?;
-                io::copy(&mut about, &mut create(&self.path(new, ABOUT))?)?;
+                // Its lock holds until the text is there too.
+                let mut note = self.create_note(new)?;
+                io::copy(&mut about, &mut note)?;
                 fs::rename(aside, self.path(new, TEXT))
             }
         }
@@ -168,7 +170,7 @@ fn is_there(path: &Path) -> bool {
     path.try_exists().unwrap_or(true)
 }
 
-fn delete(path: &Path) {
+pub(super) fn delete(path: &Path) {
     match fs::remove_file(path) {
         Err(error) if error.kind() != ErrorKind::NotFound => {
             tracing::warn!("could not remove the file of an editor: {}", error.kind());
