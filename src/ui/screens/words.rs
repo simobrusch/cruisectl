@@ -144,6 +144,16 @@ pub fn run_mark(state: RunState, theme: Theme) -> Mark {
     }
 }
 
+/// What started a run, such as `push`. Empty if GitHub didn't tell.
+pub fn run_event(event: &str) -> String {
+    match event {
+        "workflow_dispatch" => "by hand".into(),
+        "schedule" => "by schedule".into(),
+        "merge_group" => "merge queue".into(),
+        other => clean(other).replace('_', " "),
+    }
+}
+
 pub fn run_word(state: RunState) -> &'static str {
     match state {
         RunState::Queued => "queued",

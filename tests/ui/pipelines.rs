@@ -199,7 +199,7 @@ fn the_details_name_the_run_and_its_attempt() {
 
     assert_shows(
         &wide(open(":pipelines", data)),
-        &["Run 20412345679, attempt 3"],
+        &["Run 20412345679, attempt 3   pull request"],
     );
 }
 
@@ -387,6 +387,63 @@ fn a_failure_stays_while_its_commit_only_passed_for_another_event() {
 
     assert_shows(&open(":pipelines", data.clone()), &["Failed  2"]);
     assert_shows(&open(":work", data), &["Nightly e2e failed on main"]);
+}
+
+#[test]
+fn two_rows_with_one_name_say_what_started_them() {
+    let mut data = one_repo();
+    let failed = &data.runs[1];
+    assert_eq!(
+        (&*failed.workflow, &*failed.event),
+        ("Nightly e2e", "schedule")
+    );
+    let of = |id, event: &str, branch: &str| Run {
+        id,
+        state: RunState::Passed,
+        event: event.into(),
+        branch: branch.into(),
+        at: ago(1),
+        ..failed.clone()
+    };
+    let other_branch = of(71, "push", "trunk");
+    data.runs
+        .extend([of(70, "workflow_dispatch", "main"), other_branch]);
+
+    for size in [(80, 24), (100, 24)] {
+        let mut ui = open(":pipelines", data.clone());
+        ui.size = size;
+        for text in ["by schedule", "by hand"] {
+            let row = row_of(&ui, &format!("  {text}"));
+            assert!(row.contains("Nightly") && row.contains("  main  "), "{row}");
+        }
+        // The others are unique without it.
+        for text in ["Deploy staging", "trunk"] {
+            let row = row_of(&ui, text);
+            assert!(!row.contains("push") && !row.contains("by "), "{row}");
+        }
+    }
+    // What is on the screen can be found.
+    let mut ui = open(":pipelines", data);
+    ui.keys("/by hand");
+    assert_shows(&ui, &["  by hand  "]);
+    assert!(!ui.shows("by schedule"), "{}", ui.text());
+}
+
+/// It would only name a difference that nobody sees.
+#[test]
+fn a_row_does_not_say_what_started_a_run_if_the_other_one_is_gone() {
+    let mut data = one_repo();
+    let cancelled = Run {
+        id: 70,
+        state: RunState::Cancelled,
+        event: "push".into(),
+        at: ago(1),
+        ..data.runs[1].clone()
+    };
+    data.runs.push(cancelled);
+    let ui = open(":pipelines", data);
+    assert!(ui.shows("Nightly e2e"), "{}", ui.text());
+    assert!(!ui.shows("by schedule"), "{}", ui.text());
 }
 
 #[test]

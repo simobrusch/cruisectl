@@ -7,7 +7,7 @@ use ratatui::text::{Line, Span};
 
 use super::super::View;
 use super::super::looks::{failure_of, missing_jobs, reasons};
-use super::super::words::{age, duration, run_mark, run_word};
+use super::super::words::{age, duration, run_event, run_mark, run_word};
 use super::Row;
 use crate::domain::{Job, Run, RunState};
 use crate::ui::text::{clean, fit, pad, width, wrap};
@@ -63,7 +63,11 @@ pub fn lines(row: &Row, view: &View, area: Rect) -> Vec<Line<'static>> {
 fn head(row: &Row, view: &View, columns: usize) -> Vec<Line<'static>> {
     let (run, theme) = (row.run, view.theme);
     let workflow = fit(&clean(&run.workflow), columns);
-    let number = format!("Run {}, attempt {}", run.id, run.attempt);
+    let mut number = format!("Run {}, attempt {}", run.id, run.attempt);
+    let event = run_event(&run.event);
+    if !event.is_empty() {
+        number = format!("{number}{GAP}{event}");
+    }
     let mut lines = vec![
         Line::styled(workflow, theme.title()),
         Line::styled(origin(row, view, columns), theme.dim()),
