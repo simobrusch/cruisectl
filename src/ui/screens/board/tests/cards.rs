@@ -16,11 +16,11 @@ fn a_card_shows_what_matters_now() {
     for (name, text) in [
         (
             "PAY-142",
-            "PAY-142 #88 5 pts / Retry failed webhooks / Alex · your check",
+            "PAY-142 #88 5 pts / Retry failed webhooks / Alex · your check · clean",
         ),
         (
             "PAY-148",
-            "PAY-148 #90 2 pts / Fix date parsing / Alex · checks failed · copilot works",
+            "PAY-148 #90 2 pts / Fix date parsing / Alex · not clean: checks failed / copilot works",
         ),
         (
             "PAY-151",
@@ -28,11 +28,11 @@ fn a_card_shows_what_matters_now() {
         ),
         (
             "PAY-133",
-            "PAY-133 #83 5 pts / Audit log endpoint / Alex · waiting for Lena",
+            "PAY-133 #83 5 pts / Audit log endpoint / Alex · waits too long: 5d / not proven: required checks missing / waiting for Lena",
         ),
         (
             "PAY-129",
-            "PAY-129 #91 3 pts / Token refresh / Lena · your review",
+            "PAY-129 #91 3 pts / Token refresh / Lena · your review / not proven: required checks missing",
         ),
         ("PAY-158", "PAY-158 2 pts / Update API docs / Unassigned"),
         (
@@ -133,7 +133,7 @@ fn a_wide_card_has_the_title_beside_the_key() {
     assert!(card[0].ends_with("  #88  5 pts"), "{card:?}");
     assert!(card[1].starts_with("          lines are"), "{card:?}");
     assert!(card[1].ends_with('…'), "{card:?}");
-    assert_eq!(card[2].trim(), "Alex · your check");
+    assert_eq!(card[2].trim(), "Alex · your check · clean");
 }
 
 #[test]
@@ -150,9 +150,9 @@ fn a_name_is_only_shortened_to_make_room() {
     };
 
     let start = "PAY-142 #88 5 pts / Retry failed webhooks";
-    let both = format!("{start} / Maximilian Weber · your check");
+    let both = format!("{start} / Maximilian Weber · your check / clean");
     assert_eq!(named("Maximilian Weber", 160), both);
-    let below = format!("{start} / Maximilian Weber / your check");
+    let below = format!("{start} / Maximilian Weber / your check · clean");
     assert_eq!(named("Maximilian Weber", 100), below);
 }
 

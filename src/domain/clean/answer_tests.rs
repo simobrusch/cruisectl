@@ -93,6 +93,17 @@ fn no_answer_settles_the_remark_of_a_colleague() {
     assert!(pr.remarks.expect("remarks")[0].open);
 }
 
+/// It only stops asking for the user: nothing about the pull request is proven by it.
+#[test]
+fn a_remark_of_a_colleague_that_was_seen_waits_no_more() {
+    let remark = || head_of("A", false, RemarkKind::Thread);
+
+    let pr = answered(remark(), open("A"), &Answered::Seen);
+
+    assert_eq!(pr.clean, open("A"));
+    assert!(!pr.remarks.expect("remarks")[0].open);
+}
+
 #[test]
 fn an_answer_changes_nothing_else() {
     let remarks = [head_of("A", true, RemarkKind::Thread)];

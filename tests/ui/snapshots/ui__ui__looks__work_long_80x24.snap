@@ -17,7 +17,7 @@ expression: ui.text()
    PAY-148  Fix date parsing for customers wi…  copilot works                4m
 
  Waiting for others  1
-   PAY-133  Audit log endpoint for customers …  waiting for Lena             1d
+   PAY-133  Audit log endpoint for customers …  waiting for Lena            5d!
 
  To do  1
    PAY-155  Cache customer lookup for custome…  ready

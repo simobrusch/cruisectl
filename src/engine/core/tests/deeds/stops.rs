@@ -87,11 +87,17 @@ async fn a_stop_before_a_second_try_keeps_what_was_known() {
     let (engine, client, me) = (w.t.engine.clone(), w.t.me, w.login());
     let errand = deed.clone().into();
     let doing = async move { engine.do_deed(client, 1, Some(&me), errand, &YES).await };
+    // The disk only goes on once nothing else is to do, so not before the stop.
+    w.t.engine.lock().store.be_slow(Duration::from_secs(1));
     let task = tokio::spawn(doing);
-    // It is written down now, but GitHub hasn't got it.
-    while w.last_line().stage != Stage::Sent {
+    for _ in 0..1_000 {
+        if w.last_line().stage == Stage::Sent {
+            break;
+        }
         tokio::task::yield_now().await;
     }
+    let stage = w.last_line().stage;
+    assert_eq!(stage, Stage::Sent, "written down, but GitHub hasn't got it");
 
     w.t.engine.give_up_waiting();
 

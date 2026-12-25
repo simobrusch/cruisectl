@@ -1,6 +1,6 @@
 //! What needs you, what agents do, and what is next.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
 use ratatui::Frame;
@@ -63,6 +63,8 @@ struct Row {
     person: String,
     reason: String,
     since: Timestamp,
+    /// Whether it is about a review or an answer that somebody was asked for.
+    is_asked: bool,
 }
 
 impl Entry for Row {
@@ -206,6 +208,8 @@ struct Items<'a> {
     stories: HashMap<&'a StoryKey, &'a Story>,
     prs: HashMap<&'a PrId, &'a Pr>,
     runs: HashMap<u64, &'a Run>,
+    /// The reviews and answers that somebody was asked for, and since when.
+    asked: HashSet<(ItemRef, Timestamp)>,
 }
 
 impl<'a> Items<'a> {
@@ -219,8 +223,20 @@ impl<'a> Items<'a> {
             stories: stories.collect(),
             prs: prs.collect(),
             runs: runs.collect(),
+            asked: snapshot.prs.iter().flat_map(asked).collect(),
         }
     }
+}
+
+/// What a pull request waits for, by itself and by its story: a list can show either.
+fn asked(pr: &Pr) -> impl Iterator<Item = (ItemRef, Timestamp)> {
+    let story = pr.story.clone().map(ItemRef::Story);
+    let items: Vec<_> = story
+        .into_iter()
+        .chain([ItemRef::Pr(pr.id.clone())])
+        .collect();
+    let waits = pr.waits().into_iter();
+    waits.flat_map(move |since| items.clone().into_iter().map(move |item| (item, since)))
 }
 
 fn groups(s: &Snapshot, work: &WorkList) -> Vec<Group<Row>> {
@@ -265,6 +281,7 @@ fn row(found: &Items, work: &WorkItem, kind: Kind) -> Row {
         person: String::new(),
         reason: clean(&work.reason),
         since: work.since,
+        is_asked: found.asked.contains(&(work.item.clone(), work.since)),
         item: work.item.clone(),
     };
     match &row.item {
@@ -305,16 +322,22 @@ fn pr_key(id: &PrId) -> String {
 }
 
 fn cells(row: &Row, view: &View) -> Vec<Span<'static>> {
+    let is_late = row.is_asked && row.since < view.too_long_ago();
+    let (mark, waited_style) = if is_late {
+        ("!", view.theme.warning())
+    } else {
+        ("", view.theme.dim())
+    };
     let waited = if row.since == Timestamp::MAX {
         String::new()
     } else {
-        age(view.now, row.since)
+        age(view.now, row.since) + mark
     };
     vec![
         Span::raw(row.key.clone()),
         Span::raw(row.title.clone()),
         Span::styled(row.reason.clone(), style(row.kind, view.theme)),
-        Span::styled(waited, view.theme.dim()),
+        Span::styled(waited, waited_style),
     ]
 }
 

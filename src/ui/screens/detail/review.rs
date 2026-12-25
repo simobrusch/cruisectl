@@ -82,7 +82,11 @@ fn draw_group(doc: &mut Doc, group: &str, mut remarks: Vec<(&Thread, &Remark)>, 
         let after = vec![Span::raw(author), doc.dim(format!("{GAP}{at}"))];
         let place = Long::path(Span::styled(place(thread), context.theme.key()));
         doc.line_with(Vec::new(), place, after);
-        doc.prose(2, &remark.text);
+        if clean(&remark.text).trim().is_empty() {
+            doc.note("  Without a text.");
+        } else {
+            doc.prose(2, &remark.text);
+        }
     }
 }
 
