@@ -30,7 +30,11 @@ impl Adapter for Claude {
         add("--disallowedTools", login);
         if ask.words.is_some() {
             // It lies outside of the work folder, so there would be a question.
-            add("--allowedTools", format!("Read(//**/{TASK})"));
+            // In a rule, a second slash begins a full path.
+            add(
+                "--allowedTools",
+                format!("Read(/{}/{TASK})", ask.places.temp),
+            );
         }
         // The options for tools take any number of values, so the first words may
         // not follow them.
@@ -46,8 +50,10 @@ impl Adapter for Claude {
             environment: vec![
                 ("CLAUDE_CONFIG_DIR", ask.places.home.into()),
                 ("DISABLE_AUTOUPDATER", "1".into()),
-                // It could not reach the places for these anyway.
+                // For reports, and also so that no session is published as a page
+                // on claude.ai. That would go to the host that has to be open.
                 ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1".into()),
+                ("CLAUDE_CODE_DISABLE_ARTIFACT", "1".into()),
                 ("ENABLE_CLAUDEAI_MCP_SERVERS", "false".into()),
             ],
             hosts: &HOSTS,

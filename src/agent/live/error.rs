@@ -10,6 +10,13 @@ pub enum LiveError {
     /// Something is wrong with the chosen program or model.
     #[error(transparent)]
     Choice(#[from] AiError),
+    /// So nobody can say what an agent could do with it.
+    #[error(
+        "{} can't work in a terminal of cruisectl yet: an agent could use its login on GitHub, and \
+         it isn't known for what. Choose another AI program.",
+        .0.name()
+    )]
+    UnknownRights(Program),
     #[error(
         "{} is set to use another service, in {setting}. An agent in a terminal can only use the \
          program's own one so far. Choose another AI program, or remove that setting.",
@@ -31,6 +38,11 @@ pub enum LiveError {
         clean(&folder.display().to_string())
     )]
     OddFolder { folder: PathBuf, odd: char },
+    #[error(
+        "The folder {:?} can't be used for an agent, because its path isn't written in full.",
+        clean(&folder.display().to_string())
+    )]
+    PartOfPath { folder: PathBuf },
     #[error(
         "The instructions and the story are too long for an agent ({size} KiB, at most {most} \
          KiB). Shorten the instructions, or the description of the story in Jira."

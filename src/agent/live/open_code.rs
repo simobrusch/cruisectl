@@ -6,15 +6,17 @@ use super::{Adapter, Ask, Command, LiveError, Names, copilot};
 use crate::ai::{AiError, Program, Version};
 
 const PROGRAM: Program = Program::OpenCode;
-/// The oldest ones whose options were looked at.
-const FIRST_OF_1: Version = Version(1, 2, 7);
+/// The first one with `--pure`.
+const FIRST_OF_1: Version = Version(1, 3, 4);
+/// The oldest one whose options were looked at.
 const FIRST_OF_2: Version = Version(2, 2, 6);
 
 /// The providers that `OpenCode` knows by itself, and the servers behind them.
-/// Those with an address in the user's settings are not in here.
+/// Those with an address in the user's settings are not in here. For Copilot,
+/// `api.github.com` is left out: an agent could write to it with any login.
 const PROVIDERS: [(&str, &[&str]); 5] = [
     ("anthropic", &["api.anthropic.com"]),
-    ("github-copilot", &copilot::HOSTS),
+    ("github-copilot", &copilot::MODELS),
     ("openai", &["api.openai.com"]),
     ("opencode", &["opencode.ai"]),
     ("openrouter", &["openrouter.ai"]),
@@ -47,9 +49,11 @@ impl Adapter for OpenCode {
             Some((provider, name)) if !name.is_empty() => provider,
             _ => return Err(AiError::BadModel(model.into()).into()),
         };
-        let hosts = hosts(provider)?;
+        let hosts = hosts(provider, release)?;
         let mut arguments = match release {
-            Release::One => vec![format!("--model={model}")],
+            // A command of an agent could leave a plugin in the home, which would run
+            // at the next start.
+            Release::One => vec!["--pure".into(), format!("--model={model}")],
             // Otherwise a server that already runs is used, with its settings. The
             // model has no option here, only a setting.
             Release::Two => vec!["--standalone".into()],
@@ -101,7 +105,11 @@ fn release(text: &str) -> Result<Release, AiError> {
     }
 }
 
-fn hosts(provider: &str) -> Result<&'static [&'static str], LiveError> {
+fn hosts(provider: &str, release: Release) -> Result<&'static [&'static str], LiveError> {
+    if (provider, release) == ("github-copilot", Release::One) {
+        // It doesn't know the hosts for each plan.
+        return Ok(&copilot::MODELS[..1]);
+    }
     let known = PROVIDERS.iter().find(|(name, _)| *name == provider);
     known.map(|(_, hosts)| *hosts).ok_or_else(|| {
         let [names @ .., last] = PROVIDERS.map(|(name, _)| name);
@@ -120,7 +128,7 @@ fn rules_of_repo(places: &Names) -> Value {
 
 fn of_version_1(model: &str, provider: &str, places: &Names) -> Value {
     // Has the login. A command of the agent can still read it.
-    let login = json!({ "*/opencode/auth.json": "deny" });
+    let login = "*/opencode/auth.json";
     json!({
         "share": "disabled",
         "autoupdate": false,
@@ -128,17 +136,26 @@ fn of_version_1(model: &str, provider: &str, places: &Names) -> Value {
         // Otherwise it could take a model of another company for small things.
         "enabled_providers": [provider],
         "instructions": rules_of_repo(places),
+        // The last rule that fits counts. So all that isn't named here is asked for,
+        // also what a later version adds.
         "permission": {
-            // It asks for any other folder by itself.
-            "external_directory": { format!("{}/*", places.temp): "allow" },
-            "read": login,
-            "edit": login,
+            "*": "ask",
+            "edit": { "*": "ask", login: "deny" },
+            "external_directory": { "*": "ask", format!("{}/*", places.temp): "allow" },
+            "glob": "allow",
+            "grep": "allow",
+            "list": "allow",
+            "question": "allow",
+            "read": { "*": "allow", "*.env": "ask", "*.env.*": "ask", login: "deny" },
+            "todowrite": "allow",
         },
     })
 }
 
 /// One mistake in here, and `OpenCode` would ignore all of it.
 fn of_version_2(model: &str, provider: &str, places: &Names) -> Value {
+    // Has the login, in one of its files. A command of the agent can still read it.
+    let login = "*/opencode/opencode*.db*";
     let rule = |action, resource: &str, effect| json!({ "action": action, "resource": resource, "effect": effect });
     json!({
         "share": "disabled",
@@ -152,10 +169,18 @@ fn of_version_2(model: &str, provider: &str, places: &Names) -> Value {
             rule("mcp.use", "*", "deny"),
             rule("plugin.use", "*", "deny"),
         ],
-        // The last rule that fits counts.
+        // The same as for version 1.
         "permissions": [
-            rule("external_directory", "*", "ask"),
+            rule("*", "*", "ask"),
+            rule("read", "*", "allow"),
+            rule("read", "*.env", "ask"),
+            rule("read", "*.env.*", "ask"),
+            rule("glob", "*", "allow"),
+            rule("grep", "*", "allow"),
+            rule("question", "*", "allow"),
             rule("external_directory", &format!("{}/*", places.temp), "allow"),
+            rule("read", login, "deny"),
+            rule("edit", login, "deny"),
         ],
     })
 }

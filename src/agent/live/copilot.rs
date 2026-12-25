@@ -6,21 +6,28 @@ use crate::ai::{AiError, Program, Version};
 /// The oldest one whose options were looked at.
 const FIRST: Version = Version(1, 0, 116);
 
-/// Where it checks the login, and its service. Which one of the last three it
-/// uses depends on the plan of the user, which we don't know.
-pub(super) const HOSTS: [&str; 5] = [
-    "api.github.com",
+/// Where it checks the login, and its service. **The first one is all of GitHub's
+/// API**, since only whole hosts can be allowed: whoever has a token can write
+/// there. So [`live_start`](super::live_start) doesn't let it start yet.
+const HOSTS: [&str; 5] = ["api.github.com", MODELS[0], MODELS[1], MODELS[2], MODELS[3]];
+/// The service with the models. Which one of the last three is used depends on
+/// the plan of the user, which we don't know.
+pub(super) const MODELS: [&str; 4] = [
     "api.githubcopilot.com",
     "api.individual.githubcopilot.com",
     "api.business.githubcopilot.com",
     "api.enterprise.githubcopilot.com",
 ];
 
-const ALWAYS: [&str; 3] = [
+/// The servers that a repo names in its settings are not off: they start once the
+/// user trusts the folder.
+const ALWAYS: [&str; 4] = [
     "--no-auto-update",
     // Otherwise it would load conversations from other computers.
     "--sync-session=off",
     "--disable-builtin-mcps",
+    // The option before leaves this one on.
+    "--disable-mcp-server=computer-use",
 ];
 
 pub(super) struct Copilot;

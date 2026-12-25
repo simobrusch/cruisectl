@@ -22,7 +22,7 @@ async fn an_agent_in_the_sandbox_finds_its_task_and_its_variables() {
             home: fake.login.clone(),
             temp: fake.temp.clone(),
         };
-        let live = live_start(&job(program), &places, version);
+        let live = describe(&job(program), &places, version);
         let live = live.unwrap_or_else(|error| panic!("{error}"));
         let task = live.task.as_ref().expect("a task");
         task.save().expect("should save");

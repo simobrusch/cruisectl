@@ -16,20 +16,42 @@ fn a_provider_with_unknown_servers_is_refused() {
     );
 }
 
+/// The token of its login could do more on GitHub than use the model.
+#[test]
+fn copilot_can_not_start_before_the_rights_of_its_login_are_known() {
+    for job in [job(Program::Copilot), resumed(Program::Copilot)] {
+        let result = live_start(&job, &places(), COPILOT);
+
+        let text = result.err().expect("should be refused").to_string();
+        assert_eq!(
+            text,
+            "GitHub Copilot CLI can't work in a terminal of cruisectl yet: an agent could use its \
+             login on GitHub, and it isn't known for what. Choose another AI program."
+        );
+    }
+    for (program, version) in [
+        (Program::Claude, CLAUDE),
+        (Program::OpenCode, OPEN_CODE_1),
+        (Program::OpenCode, OPEN_CODE_2),
+    ] {
+        assert!(live_start(&job(program), &places(), version).is_ok());
+    }
+}
+
 #[test]
 fn versions_that_nobody_looked_at_are_refused() {
     for (program, version, is_known) in [
         (Program::Copilot, "1.0.116", true),
         (Program::Copilot, "1.0.115", false),
         (Program::Copilot, "", false),
-        (Program::OpenCode, "1.2.7", true),
-        (Program::OpenCode, "1.2.6", false),
+        (Program::OpenCode, "1.3.4", true),
+        (Program::OpenCode, "1.3.3", false),
         (Program::OpenCode, "2.2.6", true),
         (Program::OpenCode, "2.2.5", false),
         (Program::OpenCode, "3.0.0", false),
         (Program::OpenCode, "local", false),
     ] {
-        let start = live_start(&job(program), &places(), version);
+        let start = describe(&job(program), &places(), version);
         match start {
             Ok(_) => assert!(is_known, "{version}"),
             Err(LiveError::Choice(AiError::WrongVersion { version: found, .. })) => {
@@ -86,7 +108,8 @@ fn another_service_is_refused() {
 /// They are a part of rules, settings and the first words.
 #[test]
 fn folders_that_a_program_could_misread_are_refused() {
-    for odd in ['`', '"', '{', '*', ')', '\n', '\u{202e}'] {
+    let all = "`\"\\{}[]()*?,\n\u{7f}\u{202e}\u{200b}\u{2028}\u{2029}";
+    for odd in all.chars() {
         let name = Path::new("/a").join(format!("a{odd}b"));
         let folder = |usual: PathBuf, is_odd| if is_odd { name.clone() } else { usual };
         for which in 0..3 {
@@ -104,12 +127,28 @@ fn folders_that_a_program_could_misread_are_refused() {
             };
             let text = expected.to_string();
             assert_eq!(result.err(), Some(expected));
-            assert!(!text.contains(['\n', '\u{202e}']), "{text:?}");
+            let is_hidden = |c: char| c.is_control() || "\u{202e}\u{200b}\u{2028}".contains(c);
+            assert!(!text.contains(is_hidden), "{text:?}");
         }
     }
     let mut places = places();
     places.home = "/home/zoë@example/it's mine".into();
-    assert!(live_start(&job(Program::Copilot), &places, COPILOT).is_ok());
+    assert!(live_start(&job(Program::Claude), &places, CLAUDE).is_ok());
+}
+
+#[test]
+fn a_folder_that_is_not_named_in_full_is_refused() {
+    for name in ["t", "", "./t", "/t/../h", "/t/..", "/t/./x", "/t//x"] {
+        let mut places = places();
+        places.temp = name.into();
+
+        let result = live_start(&job(Program::Claude), &places, CLAUDE);
+
+        let expected = LiveError::PartOfPath {
+            folder: name.into(),
+        };
+        assert_eq!(result.err(), Some(expected), "{name}");
+    }
 }
 
 #[test]
