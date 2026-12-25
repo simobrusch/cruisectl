@@ -403,6 +403,19 @@ fn nothing_is_offered_without_that_merge() {
     }
 }
 
+/// The branch would be deleted with a login that didn't merge.
+#[test]
+fn another_login_is_offered_no_branch() {
+    let mut ui = after_merge();
+    let other = with(|s| {
+        merged(s);
+        s.github_me = Some(person("lena"));
+    });
+    ui.app.on_message(ToUi::Snapshot(Box::new(other)));
+    assert_eq!(tick(&mut ui), []);
+    shows(&ui, &["to \"Done\"?"]);
+}
+
 #[test]
 fn only_what_makes_sense_is_offered() {
     // GitHub deletes the branch itself.

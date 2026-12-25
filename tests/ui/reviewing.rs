@@ -4,6 +4,7 @@ use crossterm::event::KeyCode;
 use cruisectl::domain::*;
 use cruisectl::protocol::{ActionOutcome, DraftRequest, ToEngine, ToUi};
 use cruisectl::ui::app::Effect;
+use jiff::SignedDuration;
 
 use super::detail_support::*;
 use super::support::*;
@@ -134,7 +135,11 @@ fn form_with_old(ui: &mut Ui, key: &str, notes: ReviewDraft, change: impl Fn(&mu
         Effect::Send(ToEngine::Look { ask, at }) => Some((ask, at)),
         _ => None,
     });
-    let (ask, at) = looks.next().expect("a question about the changes");
+    let asked = looks.next().expect("a question about the changes");
+    has_changes(ui, asked, change);
+}
+
+fn has_changes(ui: &mut Ui, (ask, at): (u64, Subject), change: impl Fn(&mut Changes)) {
     assert_eq!(at, Subject::Changes(pr_id(HERS)));
     let content = wait(cruisectl::demo::ports(now()).github.look(&at));
     let Ok(Content::Changes(mut changes)) = content else {
@@ -379,6 +384,20 @@ fn a_review_is_never_about_commits_that_nobody_saw() {
     };
     let mut ui = changes(snapshot());
     form_with_old(&mut ui, "a", old, |changes| {
+        changes.head = Sha("feedfeed".into());
+    });
+    shows(&ui, &["New commits came since you looked."]);
+    assert_eq!(ui.ctrl('s'), []);
+
+    // They can also come while the form is open.
+    let old = ReviewDraft {
+        head: Sha("0ld".into()),
+        ..draft(vec![note("Why?")])
+    };
+    let mut ui = changes(snapshot());
+    form_with_old(&mut ui, "a", old, |_| {});
+    let asked = ui.looks_for(now() + SignedDuration::from_mins(1));
+    has_changes(&mut ui, asked.expect("another look"), |changes| {
         changes.head = Sha("feedfeed".into());
     });
     shows(&ui, &["New commits came since you looked."]);
