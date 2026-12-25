@@ -1,0 +1,123 @@
+# Reference
+
+## Keys
+
+The most important keys. Press `?` in cruisectl for all of them.
+
+| Key | What it does |
+|---|---|
+| `h` or `Left` | Move left |
+| `j` or `Down` | Move down |
+| `k` or `Up` | Move up |
+| `l` or `Right` | Move right |
+| `gg` or `Home` | Go to the top |
+| `G` or `End` | Go to the bottom |
+| `Enter` | Open |
+| `Esc` | Back |
+| `/` | Filter or search |
+| `H` | Card left |
+| `L` | Card right |
+| `J` | Rank down |
+| `K` | Rank up |
+| `M` | Move to a sprint |
+| `o` | Open in the browser |
+| `R` | Read the story again |
+| `w` | New story |
+| `e` | Edit |
+| `c` | Comment |
+| `C` | Answer a comment |
+| `E` | Edit your comment |
+| `T` | Log time |
+| `B` | Start or end a sprint |
+| `S` | Open a shell |
+| `x` | Stop or reject |
+| `r` | Run again |
+| `u` | Undo |
+| `:` | Type a command |
+| `?` | All keys |
+
+A number before a key repeats a move: `7j` goes down 7 times, and `7G` goes to line 7.
+
+On the board, `/@lena` shows the cards of one person and `/@me` your own. More words after the name search in these cards.
+
+In `:pipelines`, the same shows the runs of their pull requests. Words can name the repo, the workflow and the branch, such as `/api deploy main`.
+
+On a run, `r` runs the failed jobs, all of them or a single one again, on the same commit as before, and `x` cancels it. `:run` starts a workflow and asks for what it needs.
+
+In a story, `Enter` also opens the link in the selected row, and `Esc` then goes back to the story before.
+
+On a failed run in the Checks tab, `Enter` shows why it failed, with the lines of the log around the message. `Enter` again shows the whole log of the step, where `/` searches. Of a run that isn't over yet, you see the steps that are done.
+
+| Command | What it does |
+|---|---|
+| `:work` | What needs you, and what is next |
+| `:board` | The board of the sprint, or the whole board if it has no sprints |
+| `:backlog` | The sprints and the backlog in order |
+| `:pipelines` | Runs of GitHub Actions |
+| `:agents` | Coding agents and shells |
+| `:shell` | Open a shell |
+| `:run` | Start a workflow of GitHub Actions |
+| `:new` | Write a new story |
+| `:log-time` | Log time on the story |
+| `:unsent` | Comments and time that Jira doesn't have yet, and comments to check |
+| `:ai` | Let an AI write a story from the words behind it, or suggest the next ones |
+| `:sprint` | Create, start or complete a sprint |
+| `:link` | Choose the story of a pull request |
+| `:log` | Everything you and your agents did |
+| `:sync` | Get new data now |
+| `:q` | Close cruisectl; the engine keeps running |
+| `:shutdown` | Stop the engine |
+
+## Your own keys
+
+Add the keys to your settings file, `~/.config/cruisectl/default.toml`:
+
+```toml
+[keys]
+half_down = ["ctrl+d", "space"]
+undo = ["U"]
+next_tab = ["g t"]
+```
+
+A key that you set replaces the default keys of that action. For a sequence, put a space between the keys. [This list](../src/ui/actions.rs) has the names of all actions, such as `half_down`, with their default keys. The demo always uses the default keys.
+
+## The engine
+
+cruisectl starts a background process, the engine, which keeps running when you close the UI. To stop it, type `:shutdown` in the UI, or run:
+
+```
+cruisectl stop --demo
+```
+
+The engine of the demo also ends on its own, 10 minutes after you close the UI, unless a shell still runs in it. The next demo then starts afresh. Without `--demo`, `cruisectl stop` stops the engine of your own data.
+
+## What agents and tests can reach
+
+cruisectl can't hand a story to an agent yet. This is how it will work, and the settings are read already.
+
+An agent that works by itself, and the tests that it runs, get a network of their own. Your other programs, your local network and the rest of the internet are not in it. An agent reaches only the service of its AI, and tests reach only the servers that they start themselves. If something else was needed, cruisectl names it.
+
+You can allow more for each repo:
+
+```toml
+[[repos]]
+path = "~/work/web"
+package_servers = ["registry.npmjs.org"] # for agents that change files, and for tests
+local_port = 5432 # a port of this computer, for tests
+```
+
+**Every service that can be reached can still receive data**, a server on this list and also the service of the AI. Whatever an agent or a test can read, such as your code, it could send there, even to the account of somebody else. So name only servers that you trust.
+
+An agent can't use the local port itself, but it writes the tests, and those can. So name no port behind which something important lies.
+
+The connections go straight to the internet and don't use your own proxy.
+
+## Files
+
+| What | Where |
+|---|---|
+| Settings | `~/.config/cruisectl/<profile>.toml` |
+| Data, logs and your panes | `~/.local/share/cruisectl/<profile>/` |
+| Socket of the engine | `$XDG_RUNTIME_DIR/cruisectl/<profile>/` |
+
+The profile is `default` unless you choose one with `--profile`; the demo uses `demo`. To remove everything, stop the engine and delete these folders.

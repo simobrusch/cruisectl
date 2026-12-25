@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use serde::{Deserialize, Serialize};
 
-/// Jira stories, GitHub pull requests, pipelines and coding agents in one place.
+/// A terminal UI for issues, pull requests and coding agents.
 #[derive(Debug, Parser)]
 #[command(version)]
 pub struct Cli {
