@@ -1,5 +1,7 @@
 //! Comments and logged time in the demo.
 
+use rustix::process::Signal;
+
 use super::home::Home;
 use super::ui::Ui;
 
@@ -90,6 +92,24 @@ fn a_text_is_still_there_after_a_restart() {
     ui.wait_for(&["Who sees it", "Half a thought"]);
     ui.press("\x1b");
     ui.wait_for(&["Kept as a draft"]);
+    ui.quit();
+}
+
+/// Nobody waits until the last words are on disk, but the next window tells of
+/// them.
+#[test]
+fn the_next_window_tells_of_words_typed_just_before_the_end() {
+    let home = Home::new();
+    let mut ui = story(&home, "PAY-142");
+    ui.press("c");
+    ui.wait_for(&["Comment on PAY-142", "Who sees it"]);
+    ui.press("Half a thought");
+    ui.wait_for(&["Half a thought"]);
+    ui.signal(Signal::TERM);
+    ui.ended();
+
+    let mut ui = home.open_sized(&["--demo"], WIDE.0, WIDE.1);
+    ui.wait_for(&["1 comment or log entry isn't in Jira yet"]);
     ui.quit();
 }
 

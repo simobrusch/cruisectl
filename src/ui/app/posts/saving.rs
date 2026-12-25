@@ -86,6 +86,11 @@ impl Saves {
         true
     }
 
+    /// The question that has the newest text, until the engine has saved it.
+    pub fn last(&self) -> Option<u64> {
+        self.keeping.map(|(ask, _)| ask)
+    }
+
     /// Whether this question was the save on its way, which is over now.
     pub fn has_failed(&mut self, ask: u64) -> bool {
         self.keeping.take_if(|(number, _)| *number == ask).is_some()

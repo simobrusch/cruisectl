@@ -25,7 +25,9 @@ fn leaving_while_it_is_sent_throws_nothing_away() {
     ui.keys("It works.");
     ui.ctrl('s');
     assert_eq!(ui.key(ESC), []);
-    assert!(ui.bottom().contains("Kept as a draft"), "{}", ui.bottom());
+    // Nothing says yet that it is a draft.
+    let says = "This is still on its way to Jira. See :unsent.";
+    assert!(ui.bottom().contains(says), "{}", ui.bottom());
 }
 
 #[test]

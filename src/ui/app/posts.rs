@@ -40,6 +40,7 @@ const LOADING: &str = "Asking Jira...";
 const KEPT: &str = "Kept as a draft. It's in the story, and in :unsent.";
 const NOT_KEPT: &str = "The engine isn't running, so the last words aren't saved. Restart it \
                         with Ctrl+r, or throw the text away with Ctrl+x.";
+const ON_ITS_WAY: &str = "This is still on its way to Jira. See :unsent.";
 const NO_STORY: &str = "Only stories can be commented so far. Open one, or go to one in a list.";
 const NO_COMMENT: &str = "Go to a comment in the text of the story first.";
 const NOT_YOURS: &str = "You can only edit your own comments.";
@@ -70,6 +71,8 @@ pub(super) struct Posts {
     asked: Vec<Asked>,
     /// Those that the user has heard of, and whether each was one to check.
     told: HashSet<(Uuid, bool)>,
+    /// Those that were in a snapshot already.
+    seen: HashSet<Uuid>,
 }
 
 /// A question that the engine hasn't answered.
@@ -79,6 +82,8 @@ struct Asked {
     /// By now, the user can see another one.
     account: Option<JiraAccount>,
     what: What,
+    /// What to say once the text is saved, if its form has closed meanwhile.
+    kept: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -243,6 +248,7 @@ impl App {
             ask: self.last_ask,
             account: account.clone(),
             what,
+            kept: None,
         });
         Effect::Send(ToEngine::Post {
             ask: self.last_ask,
@@ -280,9 +286,13 @@ impl App {
     fn stop_waiting_for_post(&mut self) -> Vec<Effect> {
         let saved = self.keep_post_now();
         let is_typed = self.posting().is_some_and(|posting| posting.is_typed);
-        self.close_posting();
-        if is_typed {
-            self.messages.inform(KEPT);
+        if saved.is_some() {
+            self.close_kept_post();
+        } else {
+            self.close_posting();
+            if is_typed {
+                self.messages.inform(ON_ITS_WAY);
+            }
         }
         saved.into_iter().collect()
     }
@@ -364,9 +374,18 @@ impl App {
             return self.throw_post_away();
         }
         let saved = self.keep_post_now();
-        self.close_posting();
-        self.messages.inform(KEPT);
+        self.close_kept_post();
         saved.into_iter().collect()
+    }
+
+    /// The text is a draft, or on its way to become one.
+    fn close_kept_post(&mut self) {
+        let last = self.posting().and_then(|posting| posting.saves.last());
+        self.close_posting();
+        let mut asked = self.posts.asked.iter_mut();
+        let asked = asked.find(|asked| Some(asked.ask) == last);
+        let text = Self::kept_or_wait(KEPT.into(), asked.map(|asked| &mut asked.kept));
+        self.messages.inform(&text);
     }
 
     pub(super) fn on_post_yes(&mut self, yes: PostYes) -> Vec<Effect> {

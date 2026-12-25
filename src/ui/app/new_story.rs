@@ -75,6 +75,8 @@ pub(super) struct Asked {
     name: String,
     /// Whether it is about a change of a story that Jira has.
     is_edit: bool,
+    /// What to say once the text is saved, if its form has closed meanwhile.
+    kept: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -256,6 +258,7 @@ impl App {
             account: account.clone(),
             what,
             name: clean(name),
+            kept: None,
         });
         Effect::Send(ToEngine::NewStory {
             ask: self.last_ask,
@@ -295,12 +298,23 @@ impl App {
     fn stop_waiting(&mut self) -> Vec<Effect> {
         // The words before another work type may not be on disk yet.
         let saved = self.keep_now();
-        let kept = self.kept_text();
-        self.close_writing();
         if saved.is_some() {
-            self.messages.inform(&kept);
+            self.close_kept();
+        } else {
+            self.close_writing();
         }
         saved.into_iter().collect()
+    }
+
+    /// The text is a draft, or on its way to become one.
+    fn close_kept(&mut self) {
+        let text = self.kept_text();
+        let last = self.writing().and_then(|writing| writing.keeping);
+        self.close_writing();
+        let mut asked = self.asked.iter_mut();
+        let asked = asked.find(|asked| last.is_some_and(|last| last.ask == asked.ask));
+        let text = Self::kept_or_wait(text, asked.map(|asked| &mut asked.kept));
+        self.messages.inform(&text);
     }
 
     /// What to say when a new story stays as a draft.
@@ -409,9 +423,7 @@ impl App {
         }
         let mistake = writing.form.as_ref().and_then(Form::mistake);
         let saved = self.keep_now();
-        let kept = self.kept_text();
-        self.close_writing();
-        self.messages.inform(&kept);
+        self.close_kept();
         if let Some(mistake) = mistake {
             self.messages
                 .fail(&format!("One thing wasn't kept: {mistake}"));

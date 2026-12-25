@@ -29,7 +29,7 @@ impl App {
             // said it already.
             (StoryAnswer::Page(_), _) | (StoryAnswer::Done(_), What::Idea) => {}
             (StoryAnswer::Kept { id, remarks, moved }, _) => {
-                self.on_kept(ask, id, remarks, moved);
+                self.on_kept(&asked, id, remarks, moved);
             }
             (StoryAnswer::NeedsAgreement(problems), _) if is_awaited => {
                 let text = format!("{}\nCreate the story anyway?", problems.join("\n"));
@@ -189,17 +189,18 @@ impl App {
         }
     }
 
-    fn on_kept(&mut self, ask: u64, id: Uuid, remarks: Vec<String>, moved: Option<String>) {
+    fn on_kept(&mut self, asked: &Asked, id: Uuid, remarks: Vec<String>, moved: Option<String>) {
+        let is_foreign = self.is_foreign(asked);
         let writing = self.writing();
         let kept = writing.and_then(|writing| {
-            let kept = writing.keeping.take_if(|keeping| keeping.ask == ask)?;
+            let kept = writing
+                .keeping
+                .take_if(|keeping| keeping.ask == asked.ask)?;
             Some((writing, kept))
         });
         let Some((writing, kept)) = kept else {
             // The form was closed meanwhile.
-            if let Some(why) = moved {
-                self.messages.fail(&why);
-            }
+            self.say_kept(asked.kept.as_deref(), moved.as_deref(), is_foreign);
             return;
         };
         writing.note_kept(kept);
@@ -240,6 +241,7 @@ impl App {
             What::Anyway(_) => why.into(),
             _ => format!("Not created: {why}{name}"),
         };
+        self.end_saving(asked.kept.as_deref());
         self.messages.fail(&text);
     }
 
@@ -248,6 +250,7 @@ impl App {
         let mut asked = self.asked.iter();
         let sent = asked.find(|x| matches!(x.what, What::Send | What::Anyway(_)));
         let unknown = sent.map(|x| if x.is_edit { edit::UNKNOWN } else { UNKNOWN });
+        let is_unsaved = self.asked.iter().any(|asked| asked.kept.is_some());
         self.asked.clear();
         self.dialogs.retain_mut(|dialog| match dialog {
             Dialog::Story(writing) => writing.lose_engine(),
@@ -255,6 +258,9 @@ impl App {
             Dialog::Ideas(_) | Dialog::Form(_) => true,
             _ => false,
         });
+        if is_unsaved {
+            self.say_unknown_save();
+        }
         if let Some(unknown) = unknown {
             self.messages.fail(unknown);
         }

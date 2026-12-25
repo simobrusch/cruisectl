@@ -9,7 +9,7 @@ use ratatui::style::Color;
 use super::backlog::set_sprint;
 use super::detail_support::*;
 use super::lists::*;
-use super::new_story_support::{answer, asked, page, unsaved};
+use super::new_story_support::{answer, asked, kept as is_kept, page, unsaved};
 use super::support::*;
 
 const KINDS: [BoardKind; 4] = [
@@ -607,7 +607,8 @@ fn a_kept_draft_is_only_in_the_backlog() {
         ui
     };
     let mut ui = new_form();
-    ui.key(ESC);
+    let (ask, _) = asked(&ui.key(ESC));
+    is_kept(&mut ui, ask);
     assert_eq!(ui.bottom(), kept);
 
     // Jira asks something after the form was closed.

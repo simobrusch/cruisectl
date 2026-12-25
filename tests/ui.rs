@@ -36,6 +36,7 @@ mod ui {
     mod held_keys;
     mod help;
     mod kanban;
+    mod keeping;
     mod lists;
     mod log;
     mod looking;

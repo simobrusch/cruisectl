@@ -174,6 +174,7 @@ fn a_yes_saves_the_words_of_the_form_below_and_closes_it() {
         panic!("{sent:?}")
     };
     assert_eq!((input.title.as_str(), key.0.as_str()), ("Shops want", KEY));
+    kept(&mut ui, asked(&effects[1..2]).0);
     assert!(ui.shows("Kept as a draft"), "{}", ui.text());
     ui.key(KeyCode::Esc);
     assert!(!ui.shows("Shops want"), "{}", ui.text());

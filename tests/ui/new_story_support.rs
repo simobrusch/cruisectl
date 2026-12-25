@@ -70,6 +70,16 @@ pub fn asked(effects: &[Effect]) -> (u64, StoryRequest) {
     }
 }
 
+/// The engine has saved what this question had.
+pub fn kept(ui: &mut Ui, ask: u64) {
+    let answered = StoryAnswer::Kept {
+        id: ID,
+        remarks: Vec::new(),
+        moved: None,
+    };
+    answer(ui, ask, answered);
+}
+
 /// The backlog with an empty form over it, and the cursor in the title.
 pub fn form_with(page: StoryPage) -> Ui {
     let mut ui = Ui::demo();

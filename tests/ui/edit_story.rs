@@ -224,8 +224,9 @@ fn closing_keeps_a_change_but_drops_a_story_that_was_only_looked_at() {
 
     let mut ui = edited_form();
     ui.keys("!");
-    let (_, request) = asked(&ui.key(ESC));
+    let (ask, request) = asked(&ui.key(ESC));
     assert!(matches!(request, StoryRequest::Keep { .. }), "{request:?}");
+    kept(&mut ui, ask);
     assert!(
         ui.shows("Kept, but PAY-142 isn't changed in Jira yet"),
         "{}",

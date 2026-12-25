@@ -16,6 +16,7 @@ mod frame;
 mod header;
 pub(in crate::ui) mod hints;
 mod ideas;
+mod kept;
 mod kept_panes;
 mod keys;
 mod menu;
@@ -239,6 +240,8 @@ pub struct App {
     /// What the last frame offers for a click, and what it was about.
     hits: Hits,
     seen: RefCell<Option<Seen>>,
+    /// When this window first looked at the clock.
+    started: Option<Timestamp>,
     /// How many snapshots have come.
     snapshots: u64,
     /// The last click, for a second one.
@@ -305,6 +308,7 @@ impl App {
             before: RefCell::new(None),
             hits: Hits::default(),
             seen: RefCell::new(None),
+            started: None,
             snapshots: 0,
             last_click: None,
             last_run: None,

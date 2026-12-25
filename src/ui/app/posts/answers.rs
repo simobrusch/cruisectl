@@ -19,8 +19,9 @@ impl App {
         let Some(at) = asked.position(|asked| asked.ask == ask) else {
             return;
         };
-        let Asked { account, what, .. } = self.posts.asked.remove(at);
-        let is_foreign = account != self.account();
+        let asked = self.posts.asked.remove(at);
+        let Asked { account, what, .. } = &asked;
+        let is_foreign = *account != self.account();
         let is_awaited = self
             .posting()
             .is_some_and(|posting| posting.waits_for.take_if(|x| *x == ask).is_some());
@@ -28,7 +29,7 @@ impl App {
             PostAnswer::Page(page) if is_awaited => self.show_post(*page),
             // The user has closed the form meanwhile.
             PostAnswer::Page(_) => {}
-            PostAnswer::Kept { id, moved } => self.on_kept_post(ask, id, moved),
+            PostAnswer::Kept { id, moved } => self.on_kept_post(&asked, id, moved),
             PostAnswer::Ask {
                 question,
                 agree,
@@ -48,7 +49,7 @@ impl App {
                 self.dialogs.push_front(question.into());
             }
             PostAnswer::Ask { .. } => self.messages.inform(KEPT),
-            PostAnswer::NotSent { id, why } => self.on_unsent(ask, id, &why, is_awaited),
+            PostAnswer::NotSent { id, why } => self.on_unsent(&asked, id, &why, is_awaited),
             PostAnswer::Done(text) => {
                 // An older try that Jira has is what the user wanted too.
                 self.end_post(is_awaited, &what);
@@ -104,32 +105,35 @@ impl App {
         }
     }
 
-    fn on_kept_post(&mut self, ask: u64, id: Uuid, moved: Option<String>) {
+    fn on_kept_post(&mut self, asked: &Asked, id: Uuid, moved: Option<String>) {
+        let is_foreign = asked.account != self.account();
         let posting = self.posting();
-        let posting = posting.and_then(|posting| posting.saves.note_kept(ask).then_some(posting));
+        let posting =
+            posting.and_then(|posting| posting.saves.note_kept(asked.ask).then_some(posting));
         match posting.and_then(|posting| posting.sheet.as_mut()) {
             Some(sheet) => {
                 sheet.id = id;
                 sheet.tell(moved);
             }
             // The form was closed meanwhile.
-            None => {
-                if let Some(why) = moved {
-                    self.messages.fail(&why);
-                }
-            }
+            None => self.say_kept(asked.kept.as_deref(), moved.as_deref(), is_foreign),
         }
     }
 
     /// The text is still there: in the form, or as a draft.
-    fn on_unsent(&mut self, ask: u64, id: Uuid, why: &str, is_awaited: bool) {
+    fn on_unsent(&mut self, asked: &Asked, id: Uuid, why: &str, is_awaited: bool) {
         let posting = self.posting();
         let posting = posting.and_then(|posting| {
-            let has_failed = posting.saves.has_failed(ask);
+            let has_failed = posting.saves.has_failed(asked.ask);
             (has_failed || is_awaited).then_some(posting)
         });
         let Some(posting) = posting else {
-            self.messages.fail(&format!("Not sent: {why}"));
+            let what = match asked.what {
+                What::Keep => "Not saved",
+                _ => "Not sent",
+            };
+            self.end_saving(asked.kept.as_deref());
+            self.messages.fail(&format!("{what}: {why}"));
             return;
         };
         // The next save may work.
@@ -154,7 +158,11 @@ impl App {
     pub(in crate::ui::app) fn lose_post_answers(&mut self) {
         let mut asked = self.posts.asked.iter();
         let is_unknown = asked.any(|asked| matches!(asked.what, What::Send(_)));
+        let is_unsaved = self.posts.asked.iter().any(|asked| asked.kept.is_some());
         self.posts.asked.clear();
+        if is_unsaved {
+            self.say_unknown_save();
+        }
         if is_unknown {
             self.messages.fail(UNKNOWN);
         }
