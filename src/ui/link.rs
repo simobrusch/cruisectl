@@ -81,6 +81,9 @@ impl Link {
                 }
             }
         })?;
+        if client.is_new() {
+            worker.tell(Input::StartedEngine);
+        }
         let (orders, to_do) = unbounded_channel();
         let (end, ended) = mpsc::channel();
         thread::spawn(move || {

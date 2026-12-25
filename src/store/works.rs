@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::{Loaded, Store, StoreError};
 use crate::agent::PriceBefore;
 use crate::domain::work::{
-    Conversation, Spent, Step, StepEnd, StepRecord, Work, WorkId, WorkPlace, Yield,
+    Conversation, RunNotes, Spent, Step, StepEnd, StepRecord, Work, WorkId, WorkPlace, Yield,
 };
 use crate::domain::{JiraAccount, PrId, ReadyRecord, Sha, StoryKey};
 
@@ -91,37 +91,6 @@ pub struct SentDeed {
     pub head: Option<Sha>,
     /// By the clock of GitHub. `None` if nobody knew its time.
     pub since: Option<Timestamp>,
-}
-
-/// What to show about the last run of an agent. All of it is safe to show.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RunNotes {
-    pub step: Uuid,
-    #[serde(default)]
-    pub words: String,
-    /// What it wanted to do and wasn't allowed to.
-    #[serde(default)]
-    pub refused: Vec<String>,
-    /// What it couldn't reach.
-    #[serde(default)]
-    pub blocked: Vec<String>,
-    /// The names of the user's proxies that it didn't use.
-    #[serde(default)]
-    pub left_out: Vec<String>,
-    #[serde(default)]
-    pub about_login: Option<String>,
-    /// Nothing limited its memory.
-    #[serde(default)]
-    pub is_memory_open: bool,
-}
-
-/// Without the texts of the agent.
-impl fmt::Debug for RunNotes {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RunNotes")
-            .field("step", &self.step)
-            .finish_non_exhaustive()
-    }
 }
 
 /// An entry about a step. There is one when it begins and one when it ends.

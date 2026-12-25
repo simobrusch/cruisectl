@@ -1,11 +1,15 @@
 //! Whose sessions a snapshot has, and which of them still run.
 
-use super::{Session, Shell, Snapshot};
+use super::{JiraAccount, Session, Shell, Snapshot, StoryKey};
 
 impl Snapshot {
     /// Whether the session is about a story of the site that is shown.
     pub fn is_of_site(&self, session: &Session) -> bool {
-        match (&session.account, &self.account) {
+        self.is_same_site(session.account.as_ref())
+    }
+
+    pub(super) fn is_same_site(&self, account: Option<&JiraAccount>) -> bool {
+        match (account, self.account.as_ref()) {
             (Some(its), Some(shown)) => its.has_same_site(shown),
             (its, shown) => its.is_none() && shown.is_none(),
         }
@@ -13,9 +17,13 @@ impl Snapshot {
 
     /// The key, with the site and the login of the session if others are shown.
     pub fn story_of(&self, session: &Session) -> String {
-        let mut name = session.story.to_string();
-        if let Some(its) = &session.account {
-            if !self.is_of_site(session) {
+        self.name_of(&session.story, session.account.as_ref())
+    }
+
+    fn name_of(&self, story: &StoryKey, account: Option<&JiraAccount>) -> String {
+        let mut name = story.to_string();
+        if let Some(its) = account {
+            if !self.is_same_site(account) {
                 name = format!("{name} at {}", its.site);
             }
             let shown = self.account.as_ref();
@@ -40,6 +48,25 @@ impl Snapshot {
         } else {
             self.running_sessions()
         }
+    }
+
+    /// The stories with which agents go on by themselves, also after a stop of the
+    /// engine.
+    pub fn stories_under_way(&self) -> Vec<String> {
+        let works = self.works.iter().flatten();
+        let works = works.filter(|work| work.is_under_way());
+        works
+            .map(|work| self.name_of(&work.story, work.account.as_ref()))
+            .collect()
+    }
+
+    /// What a stop of the engine means for them, if there are any.
+    pub fn works_at_stop(&self) -> Option<String> {
+        let stories = self.stories_under_way();
+        let names = (!stories.is_empty()).then(|| stories.join(", "))?;
+        Some(format!(
+            "Agents work on {names}. They stop now and go on after the next start."
+        ))
     }
 
     pub fn running_shells(&self) -> Vec<String> {

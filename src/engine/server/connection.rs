@@ -208,6 +208,15 @@ impl Server {
                     })
                     .await;
                 }
+                Some(ToEngine::Work { id, request }) => {
+                    let place = place_in(&outcomes)?;
+                    let engine = self.engine.clone();
+                    self.begin(async move {
+                        let outcome = Box::pin(engine.work(*request)).await;
+                        place.send(ToUi::Outcome { id, outcome });
+                    })
+                    .await;
+                }
                 Some(ToEngine::Settle { id, at, is_there }) => {
                     let engine = self.engine.clone();
                     self.begin(async move { engine.settle(&id, at, is_there).await })

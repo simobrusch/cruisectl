@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use cruisectl::demo;
+use cruisectl::domain::work::{Hold, Phase, Spent, Step, WorkId, WorkView};
 use cruisectl::domain::{Action, Content, Snapshot, Status, StatusId, StoryKey, Subject};
 use cruisectl::ports::{Ask, GitHubAsk};
 use cruisectl::protocol::{ActionOutcome, PROTOCOL, ToEngine, ToUi, UndoOffer};
@@ -63,6 +64,7 @@ pub fn snapshot() -> Snapshot {
         runs: github.runs,
         sessions: wait(ports.agents.sessions()).expect("demo agents answer"),
         shells: Vec::new(),
+        works: Some(Vec::new()),
         pending: Vec::new(),
         putting_back: Vec::new(),
         under_way: Vec::new(),
@@ -91,6 +93,38 @@ pub fn quiet_snapshot() -> Snapshot {
     Snapshot {
         sessions: Vec::new(),
         ..real_snapshot()
+    }
+}
+
+/// Agents go on with two stories by themselves, and a third one needs the user.
+pub fn with_works(snapshot: Snapshot) -> Snapshot {
+    let work = |number: u128, story: &str, hold| WorkView {
+        id: WorkId(uuid::Uuid::from_u128(number)),
+        account: None,
+        story: StoryKey(story.into()),
+        repo: "shop/billing-api".into(),
+        branch: format!("feat/{story}"),
+        agent: Some("claude".into()),
+        phase: Phase::Doing(Step::Build),
+        step: Some(Step::Build),
+        hold,
+        wait: None,
+        since: now(),
+        round: 0,
+        pr: None,
+        spent: Spent::default(),
+        place: None,
+        trouble: None,
+        last_run: None,
+    };
+    let works = vec![
+        work(1, "PAY-151", None),
+        work(2, "PAY-155", None),
+        work(3, "PAY-158", Some(Hold::Paused)),
+    ];
+    Snapshot {
+        works: Some(works),
+        ..snapshot
     }
 }
 

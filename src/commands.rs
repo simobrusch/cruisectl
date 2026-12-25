@@ -76,7 +76,7 @@ pub fn run(cli: &Cli) -> ExitCode {
             let home = std::env::home_dir();
             let mut context = Context {
                 paths: &paths,
-                flags: profile_flags(&profile),
+                flags: profile.flags(),
                 home: home.as_deref(),
                 interactive: stdin.is_terminal(),
                 has_screen: io::stdout().is_terminal(),
@@ -142,17 +142,6 @@ fn dispatch(cli: &Cli, context: &mut Context) -> Result<(), String> {
         }
         None => start::start(context, cli.demo),
     }
-}
-
-fn profile_flags(profile: &Profile) -> String {
-    if *profile == Profile::default() {
-        return String::new();
-    }
-    // Its name is reserved, so no command takes it.
-    if *profile == Profile::demo() {
-        return " --demo".into();
-    }
-    format!(" --profile {}", profile.name())
 }
 
 fn is_missing(file: &Path) -> bool {

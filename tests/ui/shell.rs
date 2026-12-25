@@ -168,6 +168,25 @@ fn shutdown_without_agents_does_not_ask() {
     assert_eq!(ui.command(":shutdown"), [Effect::Send(ToEngine::Shutdown)]);
 }
 
+/// They go on by themselves after the next start, which has to be known before.
+#[test]
+fn shutdown_names_the_stories_that_agents_go_on_with_later() {
+    let mut ui = Ui::showing(with_works(quiet_snapshot()));
+
+    assert_eq!(ui.command(":shutdown"), []);
+    let expected = "Agents work on PAY-151, PAY-155. They stop now";
+    assert!(ui.shows(expected), "{}", ui.text());
+    assert!(ui.shows("after the next start."), "{}", ui.text());
+    assert!(!ui.shows("will end"), "{}", ui.text());
+    assert_eq!(ui.keys("y"), [Effect::Send(ToEngine::Shutdown)]);
+
+    // With sessions, which don't go on.
+    let mut ui = Ui::showing(with_works(real_snapshot()));
+    ui.command(":shutdown");
+    assert!(ui.shows("2 sessions are running and will end"));
+    assert!(ui.shows("Agents work on PAY-151, PAY-155."));
+}
+
 #[test]
 fn shutdown_before_the_first_data_goes_by_the_welcome() {
     let mut ui = Ui::fresh();

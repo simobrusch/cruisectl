@@ -9,6 +9,7 @@ use index::Index;
 use runs::{check_reasons, run_reasons};
 pub use sessions::newest_sessions;
 use sessions::{agents_working, stopped_sessions};
+use works::{held_works, item_of_work, open_works, works_under_way, works_waiting};
 
 use super::{MergeState, Pr, PrId, Readiness, Review, Snapshot, Story, StoryKey, Verdict, checks};
 
@@ -45,19 +46,22 @@ pub fn work_list(s: &Snapshot) -> WorkList {
     // The order of the calls is the order of precedence between the groups.
     WorkList {
         needs_you: place(oldest_first(s, needs_you(s)), s, &mut taken),
-        agents_working: place(oldest_first(s, agents_working(s)), s, &mut taken),
+        agents_working: place(oldest_first(s, working(s)), s, &mut taken),
         waiting: place(oldest_first(s, waiting(s)), s, &mut taken),
         todo: place(todo(s), s, &mut taken),
     }
 }
 
 /// Keeps the first entry of each item that is not in an earlier group and does
-/// not belong to a done story of mine.
+/// not belong to a done story of mine. While an agent still has the story, it stays.
 fn place(ordered: Vec<WorkItem>, s: &Index, taken: &mut HashSet<ItemRef>) -> Vec<WorkItem> {
+    let with_works: HashSet<ItemRef> = open_works(s).map(|work| item_of_work(s, work)).collect();
     ordered
         .into_iter()
         .filter(|w| {
-            !story_of(s, &w.item).is_some_and(|story| is_mine(s, story) && is_done(s, story))
+            let story = story_of(s, &w.item);
+            let is_over = story.is_some_and(|story| is_mine(s, story) && is_done(s, story));
+            !is_over || with_works.contains(&w.item)
         })
         .filter(|w| taken.insert(w.item.clone()))
         .collect()
@@ -89,7 +93,15 @@ fn needs_you(s: &Index) -> Vec<WorkItem> {
     let ready = ready_to_merge(s, &reasons);
     reasons.extend(ready);
     reasons.extend(unclear_stories(s));
+    // Until the user answers, a work stands still, whatever else is there.
+    let held = held_works(s);
+    reasons.retain(|other| !held.iter().any(|work| work.item == other.item));
+    reasons.extend(held);
     reasons
+}
+
+fn working(s: &Index) -> Vec<WorkItem> {
+    [agents_working(s), works_under_way(s)].concat()
 }
 
 /// My open pull requests, which are mine to bring to an end.
@@ -183,19 +195,19 @@ fn unclear_stories(s: &Index) -> impl Iterator<Item = WorkItem> {
         .map(|story| story_item(story, "unclear"))
 }
 
-/// Followed pull requests with a reviewer who has not answered.
+/// Followed pull requests with a reviewer who has not answered, and works that go on
+/// by themselves later.
 fn waiting(s: &Index) -> Vec<WorkItem> {
-    followed_prs(s)
-        .flat_map(|(item, pr)| {
-            pr.reviewers
-                .iter()
-                .filter(|r| r.verdict == Verdict::Waiting)
-                .map(move |r| {
-                    let reason = format!("waiting for {}", r.name());
-                    work_item(item.clone(), reason, since(r))
-                })
-        })
-        .collect()
+    let people = followed_prs(s).flat_map(|(item, pr)| {
+        pr.reviewers
+            .iter()
+            .filter(|r| r.verdict == Verdict::Waiting)
+            .map(move |r| {
+                let reason = format!("waiting for {}", r.name());
+                work_item(item.clone(), reason, since(r))
+            })
+    });
+    people.chain(works_waiting(s)).collect()
 }
 
 /// Started stories and pull requests that nothing is happening on, then
@@ -323,6 +335,7 @@ fn work_item(item: ItemRef, reason: impl Into<String>, since: Timestamp) -> Work
 mod index;
 mod runs;
 mod sessions;
+mod works;
 
 #[cfg(test)]
 mod follow_up_tests;
@@ -334,3 +347,5 @@ mod placement_tests;
 mod tests;
 #[cfg(test)]
 mod turn_tests;
+#[cfg(test)]
+mod work_tests;

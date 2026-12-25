@@ -5,6 +5,7 @@
 
 use tokio::io::AsyncWrite;
 
+use crate::domain::work::WorkView;
 use crate::domain::{Gap, Pr, Run, Session, Snapshot};
 use crate::protocol::{FrameError, ToUi, write_frame};
 
@@ -42,9 +43,21 @@ pub(super) async fn write_snapshot(
 
 /// Without what the agents said.
 fn without_outputs(snapshot: Snapshot) -> Snapshot {
-    if snapshot.sessions.iter().all(|x| x.output.is_empty()) {
+    let has_words = snapshot
+        .works
+        .iter()
+        .flatten()
+        .any(|x| x.last_run.is_some());
+    if !has_words && snapshot.sessions.iter().all(|x| x.output.is_empty()) {
         return snapshot;
     }
+    let works = snapshot.works.map(|works| {
+        let works = works.into_iter().map(|work| WorkView {
+            last_run: None,
+            ..work
+        });
+        works.collect()
+    });
     let sessions = snapshot.sessions.into_iter().map(|session| Session {
         output: String::new(),
         ..session
@@ -53,6 +66,7 @@ fn without_outputs(snapshot: Snapshot) -> Snapshot {
     with_problem(
         Snapshot {
             sessions,
+            works,
             ..snapshot
         },
         LEFT_OUT,
@@ -135,6 +149,7 @@ fn bare(snapshot: Snapshot) -> Snapshot {
         prs: Vec::new(),
         runs: Vec::new(),
         sessions: Vec::new(),
+        works: None,
         edits: Vec::new(),
         posts: Vec::new(),
         pending: Vec::new(),

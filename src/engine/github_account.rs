@@ -12,7 +12,7 @@ use tokio::sync::Mutex;
 use super::log::Hidden;
 use crate::cli::Service;
 use crate::config::setup::github_remote;
-use crate::config::{Config, GitHubConfig, TokenFrom, explain};
+use crate::config::{Config, GitHubConfig, RepoConfig, TokenFrom, explain};
 use crate::domain::{Content, Deed, Made, Subject};
 use crate::github::{Connected, Connecting, Failed, GitHubCloud, Source, Wanted, Watched};
 use crate::ports::{Found, GitHub, GitHubAsk, GitHubFetched, GitHubHands, PortError, Sent};
@@ -62,12 +62,17 @@ impl Settled {
 pub fn repos_on_github(config: &Config) -> Vec<String> {
     let mut repos: Vec<String> = Vec::new();
     for repo in &config.repos {
-        let named = repo.github.clone();
-        let named = named.or_else(|| github_remote(&repo.path, &config.github.host));
+        let named = name_on_github(repo, &config.github.host);
         let is_new = |name: &String| !repos.iter().any(|known| known.eq_ignore_ascii_case(name));
         repos.extend(named.filter(is_new));
     }
     repos
+}
+
+/// What the settings say, or else the remote of the folder.
+pub fn name_on_github(repo: &RepoConfig, host: &str) -> Option<String> {
+    let named = repo.github.clone();
+    named.or_else(|| github_remote(&repo.path, host))
 }
 
 impl GitHubAccess {

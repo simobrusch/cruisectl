@@ -18,6 +18,7 @@ mod edit;
 mod ending;
 mod failure;
 pub(crate) mod github_account;
+mod hosting;
 pub(crate) mod hub;
 pub mod lifecycle;
 mod linking;

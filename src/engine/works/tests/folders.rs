@@ -136,7 +136,9 @@ impl Folders for World {
     }
 
     async fn inspect(&self, work: &WorkPlace) -> Result<Vec<WeakId>, Failure> {
-        Ok(self.in_folder(work, |_| Vec::new()).await)
+        let weak = |truth: &mut Truth| truth.plan.weakened.clone().map(WeakId);
+        let weak = self.in_folder(work, weak).await;
+        Ok(weak.into_iter().collect())
     }
 
     async fn push(&self, work: &WorkPlace, commit: &Sha) -> Result<(), Failure> {

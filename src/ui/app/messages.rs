@@ -113,6 +113,10 @@ impl Messages {
         }
     }
 
+    pub fn has_news(&self) -> bool {
+        self.news.is_some()
+    }
+
     /// Takes the place of this news, but not of any other.
     pub fn go_on(&mut self, from: &str, text: &str) {
         if self.news.as_ref().is_none_or(|news| news.text == from) {

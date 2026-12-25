@@ -1,0 +1,75 @@
+//! What the user's settings say about works.
+
+use std::sync::Arc;
+
+use crate::config::{Config, RepoConfig};
+use crate::domain::work::{LoopLimits, LoopRules};
+use crate::engine::create::on_disk;
+use crate::engine::github_account::name_on_github;
+use crate::engine::works::Settings;
+
+/// Reads the settings anew. The error is for the user.
+pub type ReadSettings = Arc<dyn Fn() -> Result<Config, String> + Send + Sync>;
+
+const MICROS: u64 = 1_000_000;
+
+/// In the settings that this returns, each repo has its name on GitHub if it has one.
+pub(super) async fn read(settings: ReadSettings) -> Result<(Config, Settings), String> {
+    on_disk(move || {
+        let config = with_names(settings()?);
+        let settings = settings_of(&config);
+        Ok((config, settings))
+    })
+    .await?
+}
+
+fn with_names(config: Config) -> Config {
+    let named = |repo: &RepoConfig| RepoConfig {
+        github: name_on_github(repo, &config.github.host),
+        ..repo.clone()
+    };
+    Config {
+        repos: config.repos.iter().map(named).collect(),
+        ..config
+    }
+}
+
+fn settings_of(config: &Config) -> Settings {
+    let own = config.of_loop;
+    let of_repo = |ask_before_push, copilot| LoopRules {
+        ask_before_push,
+        copilot,
+        step_seconds: u64::from(own.minutes) * 60,
+        seconds: u64::from(own.hours) * 60 * 60,
+        micro_dollars: u64::from(own.dollars) * MICROS,
+    };
+    let mut of_repos: Vec<(String, LoopRules)> = Vec::new();
+    for repo in &config.repos {
+        let Some(name) = &repo.github else {
+            continue;
+        };
+        let (asks, copilot) = (repo.ask_before_push, repo.copilot_review.is_some());
+        let mut known = of_repos.iter_mut();
+        match known.find(|(known, _)| known.eq_ignore_ascii_case(name)) {
+            // Two folders of one repo: a push needs no question and a review may cost
+            // money only if both say so.
+            Some((_, rules)) => {
+                *rules = of_repo(rules.ask_before_push || asks, rules.copilot && copilot);
+            }
+            None => of_repos.push((name.clone(), of_repo(asks, copilot))),
+        }
+    }
+    Settings {
+        limits: LoopLimits {
+            agents: usize::try_from(own.agents).unwrap_or(usize::MAX),
+            waiting_prs: usize::try_from(own.waiting_prs).unwrap_or(usize::MAX),
+        },
+        // A repo can be missing for a moment, as when its folder is on a disk that isn't
+        // there. Nobody knows then what the user has set for it.
+        rules: of_repo(true, false),
+        of_repos,
+    }
+}
+
+#[cfg(test)]
+mod tests;

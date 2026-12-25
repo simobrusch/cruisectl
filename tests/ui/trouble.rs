@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use crossterm::event::KeyCode;
+use cruisectl::domain::Snapshot;
 use cruisectl::protocol::{ActionOutcome, PROTOCOL, ToEngine, ToUi};
 use cruisectl::ui::app::{App, Effect};
 use cruisectl::ui::keymap::KeyMap;
@@ -84,6 +85,43 @@ fn only_a_demo_with_a_new_engine_started_afresh() {
         ui.keys("j");
         assert_eq!(ui.bottom(), "");
     }
+}
+
+/// Agents use up a plan or money, so nobody may miss that they go on.
+#[test]
+fn a_new_engine_tells_with_which_stories_agents_go_on() {
+    let told = "Agents go on with PAY-151, PAY-155.";
+    let mut ui = Ui::fresh();
+    ui.app.on_started_engine();
+    ui.app.on_message(same_version());
+    let not_read_yet = Snapshot {
+        works: None,
+        ..quiet_snapshot()
+    };
+    ui.app.on_message(ToUi::Snapshot(Box::new(not_read_yet)));
+    assert_eq!(ui.bottom(), "");
+
+    let loaded = || ToUi::Snapshot(Box::new(with_works(quiet_snapshot())));
+    ui.app.on_message(loaded());
+    assert_eq!(ui.bottom().trim(), told);
+    ui.keys("j");
+    ui.app.on_message(loaded());
+    assert_eq!(ui.bottom(), "", "once is enough");
+
+    // After a restart too.
+    ui.app.on_disconnect();
+    ui.keys("r");
+    ui.app.on_new_engine();
+    ui.app.on_message(same_version());
+    ui.app.on_message(loaded());
+    assert_eq!(ui.bottom().trim(), told);
+}
+
+/// Then somebody else has seen it, or nothing has stopped.
+#[test]
+fn an_engine_that_ran_already_does_not_tell_of_its_works() {
+    let ui = Ui::showing(with_works(quiet_snapshot()));
+    assert_eq!(ui.bottom(), "");
 }
 
 #[test]

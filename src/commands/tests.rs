@@ -155,7 +155,7 @@ impl World {
     pub fn run(&self, args: &[&str], input: &str) -> Outcome {
         let args = std::iter::once("cruisectl").chain(args.iter().copied());
         let cli = Cli::try_parse_checked(args).expect("should parse");
-        let flags = profile_flags(&profile_of(&cli).expect("a valid name"));
+        let flags = profile_of(&cli).expect("a valid name").flags();
         self.with(flags, input, |context| dispatch(&cli, context))
     }
 
@@ -380,7 +380,7 @@ fn demo_mode_asks_for_nothing() {
 #[test]
 fn hints_keep_the_profile() {
     let work = Profile::parse("work").expect("a valid name");
-    assert_eq!(profile_flags(&work), " --profile work");
+    assert_eq!(work.flags(), " --profile work");
     // The engine always gets its profile as an option.
-    assert_eq!(profile_flags(&Profile::default()), "");
+    assert_eq!(Profile::default().flags(), "");
 }
