@@ -66,6 +66,9 @@
 //! - A script that only another script starts, or that only another repo names, also
 //!   if it is a submodule. What counts is named by a file that controls the checks
 //!   itself, so a review has to look at every changed script.
+//! - A file that is used by a path through several links, if one of them leads to a
+//!   folder above itself or comes twice. Such links can give each file thousands of
+//!   names, and then every changed file would ask. A changed link itself always asks.
 //! - Other files that the checks use: named in settings or instructions without a
 //!   `./`, `../`, `/` or `@` in front, by a pattern such as `src/*.ts`, by a
 //!   program that puts the name together, or in a folder that a tool reads by

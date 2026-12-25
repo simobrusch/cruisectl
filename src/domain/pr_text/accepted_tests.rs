@@ -375,6 +375,15 @@ fn no_words_from_a_repo_close_an_issue() {
             "fix https://github.com/shop/pay/issues/1",
             "fix https://github.com/shop/pay/issues/ 1",
         ),
+        // GitHub may see the word behind any other character.
+        ("TODO(fixes #12)", "TODO(fixes # 12)"),
+        ("x;closes #12", "x;closes # 12"),
+        ("noqa:fixes #12", "noqa:fixes # 12"),
+        ("a/fixes #12", "a/fixes # 12"),
+        ("fixes - #12", "fixes - # 12"),
+        ("\u{200b}fixes #12", "<U+200B>fixes # 12"),
+        // No numbers of issues.
+        ("fix 2024-12 for all", "fix 2024-12 for all"),
         ("prefixes #12", "prefixes #12"),
         ("fixes the color #12", "fixes the color #12"),
     ] {

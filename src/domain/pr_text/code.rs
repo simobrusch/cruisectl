@@ -1,12 +1,10 @@
 //! Puts foreign text into code, where GitHub does nothing with it.
 
 use crate::clean::show_hidden;
+use crate::domain::closes_nothing;
 
 /// How many characters of a name or a reason are shown.
 const MAX_SHOWN: usize = 300;
-
-/// GitHub closes the issue that comes after one of them in the message of a commit.
-const CLOSING: &str = "close closes closed fix fixes fixed resolve resolves resolved";
 
 /// One line, in which everything that nobody sees has a name, and which closes no issue.
 pub(super) fn line(text: &str) -> String {
@@ -19,41 +17,7 @@ pub(super) fn line(text: &str) -> String {
             _ => line.push(c),
         }
     }
-    without_closing(&line)
-}
-
-/// With a space in each number that comes after a closing word.
-fn without_closing(line: &str) -> String {
-    let mut is_after = false;
-    let mut safe = String::new();
-    for word in line.split_inclusive(char::is_whitespace) {
-        let start = word.trim_start_matches(|c: char| !c.is_alphanumeric());
-        let (start, rest) = start.split_once(':').unwrap_or((start, ""));
-        let start = start.trim_end().to_ascii_lowercase();
-        let is_closing = CLOSING.split(' ').any(|word| word == start);
-        // A colon can stand by itself.
-        let is_nothing = word.trim_end().trim_matches(':').is_empty();
-        let has_number = is_after || is_closing && !rest.is_empty();
-        let number = has_number.then(|| number_in(word)).flatten();
-        let (before, number) = word.split_at(number.unwrap_or(word.len()));
-        safe.push_str(before);
-        if !number.is_empty() {
-            safe.push(' ');
-            safe.push_str(number);
-        }
-        is_after = is_closing || is_after && is_nothing;
-    }
-    safe
-}
-
-/// Where the number of an issue starts, as in `#12`, `GH-12` and an address.
-fn number_in(word: &str) -> Option<usize> {
-    let mut before = ' ';
-    word.char_indices().find_map(|(at, c)| {
-        let is_start = c.is_ascii_digit() && "#-/".contains(before);
-        before = c;
-        is_start.then_some(at)
-    })
+    closes_nothing(&line)
 }
 
 /// The text within a sentence. If it is long, it ends with `…`.
