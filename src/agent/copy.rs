@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use super::about::{self, About};
 use super::account::{self, Account};
 use super::home::{ACCOUNT, Folders, HomeError, LOGIN, take_new_login};
 use super::login::renewed;
@@ -194,6 +195,16 @@ impl StepCopy {
         }
     }
 
+    /// Notes what the user should know about the login that counts, unless that is
+    /// another one than the step knows of.
+    pub fn note(&self, about: About) -> io::Result<()> {
+        let _all = self.folders.lock()?;
+        if self.is_outdated() {
+            return Ok(());
+        }
+        about::note(&self.folders, about)
+    }
+
     /// Whether the login that counts is another one than the step knows of.
     pub fn is_outdated(&self) -> bool {
         plain::read(&self.folders.login.join(LOGIN)).is_ok_and(|counts| counts != self.login)
@@ -231,7 +242,8 @@ fn delete(folder: &Path) {
     }
 }
 
-fn digest(login: &[u8]) -> String {
+/// Tells one login from another, without holding it.
+pub(super) fn digest(login: &[u8]) -> String {
     use std::fmt::Write as _;
     let mut text = String::new();
     for byte in Sha256::digest(login) {

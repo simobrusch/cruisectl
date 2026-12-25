@@ -370,4 +370,4 @@ fn did_not_start(log: &Mark, paths: &Paths, ended: Option<ExitStatus>) -> Client
 
 #[cfg(test)]
 #[path = "client_tests.rs"]
-mod tests;
+pub(super) mod tests;

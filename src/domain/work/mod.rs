@@ -74,6 +74,7 @@ mod tests;
 mod text;
 mod turn;
 mod user;
+mod view;
 mod waiting;
 
 use serde::{Deserialize, Serialize};
@@ -100,6 +101,8 @@ pub use state::{Counts, Phase, Reruns, RoundMark, Work};
 pub use step::{
     Before, Conversation, LimitKind, Merged, Spent, Step, StepEnd, StepRecord, Tree, Yield,
 };
+
+pub use view::{HandOver, RunNotes, UserWish, WorkRequest, WorkView};
 
 /// One story in one repo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

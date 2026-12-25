@@ -80,17 +80,21 @@ pub fn settings() -> Settings {
     }
 }
 
-fn works(world: &Arc<World>, book: &Arc<Fused>, settings: &Settings) -> Works {
-    let outside = Outside {
+/// All that is made up. The book is the real one.
+pub(in crate::engine) fn outside(world: &Arc<World>, book: Arc<dyn Book>) -> Outside {
+    Outside {
         runner: world.clone(),
         folders: world.clone(),
         github: world.clone(),
         hands: world.clone(),
         clock: world.clone(),
         script: world.clone(),
-        book: book.clone(),
-    };
-    Works::new(outside, settings.clone())
+        book,
+    }
+}
+
+fn works(world: &Arc<World>, book: &Arc<Fused>, settings: &Settings) -> Works {
+    Works::new(outside(world, book.clone()), settings.clone())
 }
 
 pub fn new_work(number: usize) -> NewWork {

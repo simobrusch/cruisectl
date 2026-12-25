@@ -70,8 +70,9 @@ impl World {
 
     /// Every deed is for one person.
     fn is_logged_in(&self, me: &str) -> bool {
-        assert_eq!(me, ME);
-        !self.truth().plan.has_other_login
+        let truth = self.truth();
+        assert_eq!(me, truth.plan.me.as_deref().unwrap_or(ME));
+        !truth.plan.has_other_login
     }
 
     /// Whether the answer to a deed that was just made gets lost.

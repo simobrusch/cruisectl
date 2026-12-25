@@ -2,61 +2,14 @@ use rusqlite::ErrorCode;
 use serde_json::json;
 
 use super::*;
-use crate::domain::samples::{account, at, details, key, pr_id, sha, stories};
+use crate::domain::samples::*;
 use crate::domain::work::*;
-use crate::domain::{Fingerprint as StoryPrint, Gap, Readiness, RemarkId, Sha, StoryKey};
+use crate::domain::{Fingerprint as StoryPrint, Readiness, Sha, StoryKey};
 use crate::store::Copies;
 use crate::store::tests::temp_store;
 
 pub fn work_id(number: u128) -> WorkId {
     WorkId(Uuid::from_u128(number))
-}
-
-fn conversation() -> Conversation {
-    Conversation {
-        id: Uuid::from_u128(77),
-        is_started: true,
-    }
-}
-
-fn wish() -> Open {
-    Open::Wish {
-        id: OrderId(1),
-        text: "Also for Visa".into(),
-    }
-}
-
-fn undo() -> Open {
-    Open::Undo {
-        id: OrderId(2),
-        check: WeakId("w1".into()),
-    }
-}
-
-fn points() -> Vec<Open> {
-    vec![
-        wish(),
-        undo(),
-        Open::Check {
-            name: "build".into(),
-            run: Some(5),
-            job: None,
-        },
-        Open::Remark(RemarkId("IC_1".into())),
-        Open::Finding(FindingId("f1".into())),
-        Open::Conflict(vec!["a.rs".into()]),
-        Open::Weakened(WeakId("w2".into())),
-    ]
-}
-
-fn spent() -> Spent {
-    Spent {
-        seconds: 9,
-        turns: Some(2),
-        tokens: Some(3),
-        micro_dollars: Some(4),
-        is_price_complete: false,
-    }
 }
 
 fn record(number: u128, step: Step) -> StepRecord {
@@ -144,61 +97,6 @@ fn full() -> Work {
     }
 }
 
-fn holds() -> Vec<Hold> {
-    let left = LeftOver {
-        orders: points(),
-        done: vec![wish()],
-        commit: Some(sha()),
-        change: Change::Yes,
-    };
-    let needs = [
-        Need::StepFailed {
-            step: Step::Push,
-            why: "no".into(),
-        },
-        Need::Stalled(Step::Plan),
-        Need::StepLimit {
-            step: Step::Build,
-            kind: LimitKind::Turns,
-        },
-        Need::UsageLimit,
-        Need::Login("claude /login".into()),
-        Need::GaveUp("I can't".into()),
-        Need::StepUnclear(Step::Open),
-        Need::TestsRed,
-        Need::NoChange,
-        Need::WorkLimit(LimitKind::Price),
-        Need::RoundsUsed(points()),
-        Need::NoProgress {
-            sign: Standstill::OldTree,
-            open: points(),
-        },
-        Need::RerunsUsed { run: 5 },
-        Need::MergesUsed,
-        Need::ReviewsUsed,
-        Need::NotFinished {
-            left,
-            points: points(),
-        },
-        Need::ForeignCommit,
-        Need::PrClosed(pr_id()),
-        Need::ConflictUnclear,
-        Need::CheckNeedsYou("deploy".into()),
-        Need::Unproven(vec![Gap::ChecksChanged("a.yml".into())]),
-        Need::NotCleanWithTeam(points()),
-        Need::WaitedTooLong(Why::AiReview),
-        Need::NotReadable(vec!["phase".into()]),
-    ];
-    let others = [
-        Hold::Paused,
-        Hold::TakenOver,
-        Hold::AskPush,
-        Hold::Weakened(vec![WeakId("w1".into())]),
-    ];
-    let needs = needs.into_iter().map(Hold::Needs);
-    others.into_iter().chain(needs).collect()
-}
-
 fn beside() -> Beside {
     Beside {
         account: Some(account()),
@@ -213,15 +111,7 @@ fn beside() -> Beside {
             head: Some(sha()),
             since: Some(at(5)),
         }),
-        last_run: Some(RunNotes {
-            step: Uuid::from_u128(20),
-            words: "I built the form.".into(),
-            refused: vec!["git push".into()],
-            blocked: vec!["example.com was not allowed".into()],
-            left_out: vec!["HTTPS_PROXY".into()],
-            about_login: Some("Log in again".into()),
-            is_memory_open: true,
-        }),
+        last_run: Some(run_notes()),
     }
 }
 

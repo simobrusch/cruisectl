@@ -10,6 +10,7 @@ use async_trait::async_trait;
 use tokio::task::spawn_blocking;
 use tokio_util::sync::CancellationToken;
 
+use super::about::About;
 use super::claude::Claude;
 use super::disks::{Room, room};
 use super::follow::{Cut, Followed, follow};
@@ -39,7 +40,7 @@ type Start = Arc<dyn Fn(Launch, Vec<u8>) -> Result<Piped, StartError> + Send + S
 /// the user has to log in again some hours later.
 ///
 /// **Call [`Runner::settle_logins`] when the engine starts.** If an engine ends while a
-/// step runs, the copy of its login stays until then.
+/// step runs, the copy of its login stays until then. Show what it says.
 ///
 /// **Don't use it for the user yet.** Nobody has tried with the real program whether
 /// it renews its login as we expect, and what it writes beside it.
@@ -51,7 +52,7 @@ pub struct Runner {
     /// The values of the logins that steps had. Only in memory.
     pub(super) seen: Arc<Mutex<Seen>>,
     /// What the next step has to tell about the logins of steps that nobody ended.
-    pub(super) about_left: Arc<Mutex<Option<&'static str>>>,
+    pub(super) about_left: Arc<Mutex<Option<About>>>,
     pub(super) env: Vec<(String, String)>,
     pub(super) start: Start,
     /// Knows whose login it is.
@@ -290,7 +291,11 @@ impl Runner {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let left = left.take();
-        let all: Vec<_> = left.map(Into::into).into_iter().chain(login).collect();
+        let all: Vec<_> = left
+            .map(|left| left.text().into())
+            .into_iter()
+            .chain(login)
+            .collect();
         (!all.is_empty()).then(|| all.join(" "))
     }
 

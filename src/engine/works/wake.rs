@@ -55,6 +55,10 @@ async fn give_agents(hub: &Hub) {
 fn send(hub: &Hub, id: WorkId, event: Event, done: Option<oneshot::Sender<Result<(), String>>>) {
     if let Some(mail) = hub.mail_of(id) {
         // Without a driver, the engine is about to end.
-        let _ = mail.send(Mail { event, done });
+        let _ = mail.send(Mail {
+            event,
+            done,
+            reason: None,
+        });
     }
 }
