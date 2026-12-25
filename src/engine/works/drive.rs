@@ -23,7 +23,7 @@ use crate::agent::PriceBefore;
 use crate::domain::weakened::SeenChange;
 use crate::domain::work::{
     Event, FACTS_EVERY, Hold, Next, Order, Phase, RunNotes, Step, StepRecord, Work, WorkId,
-    after_restart, next,
+    after_restart, inspect_anew, next,
 };
 use crate::store::{Beside, Note, NoteKind, SavedWork, SentDeed, StoreError};
 
@@ -231,7 +231,14 @@ impl Driver {
         };
         let Next { work, order } = match event {
             Some(event) => next(&before.work, event, &rules, now),
-            None => after_restart(&before.work),
+            None => {
+                let is_lost = matches!(&before.work.hold,
+                    Some(Hold::Weakened(checks)) if !before.beside.knows(checks));
+                // Nobody can judge what isn't shown.
+                let anew = is_lost.then(|| inspect_anew(&before.work, &rules, now));
+                anew.flatten()
+                    .unwrap_or_else(|| after_restart(&before.work))
+            }
         };
         let order = order.or_else(|| self.look_at_github(&work, event, now));
         if order == Some(Order::Stop) {

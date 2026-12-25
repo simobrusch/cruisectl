@@ -115,7 +115,7 @@ fn beside() -> Beside {
             since: Some(at(5)),
         }),
         last_run: Some(run_notes()),
-        weakened: Vec::new(),
+        weakened: None,
     }
 }
 
@@ -150,6 +150,7 @@ fn weakened() -> Vec<SeenChange> {
     let controls = Controls {
         id: WeakId("w2".into()),
         files: vec![workflow],
+        more: 2,
     };
     let agreed = Agreed {
         reason: "It was a bad test.".into(),
@@ -206,7 +207,7 @@ pub fn saved_works() -> Vec<SavedWork> {
     let with_checks = SavedWork {
         work: queued(100),
         beside: Beside {
-            weakened: weakened(),
+            weakened: Some(weakened()),
             ..Beside::default()
         },
     };
@@ -412,7 +413,7 @@ const NO_NOTES: &str = "Could not read some notes about 1 work, such as what its
 #[test]
 fn a_damaged_part_beside_a_work_takes_no_other_with_it() {
     let mut saved = saved_works().remove(0);
-    saved.beside.weakened = weakened();
+    saved.beside.weakened = Some(weakened());
     let default = Beside::default();
     let cases: [(&str, &str, Beside); 7] = [
         (

@@ -66,9 +66,9 @@ pub struct Beside {
     pub sent: Option<SentDeed>,
     pub last_run: Option<RunNotes>,
     /// The weakened checks as the newest inspection has found them. The work itself
-    /// only knows their IDs.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub weakened: Vec<SeenChange>,
+    /// only knows their IDs. `None` if nobody knows them, which isn't the same as none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weakened: Option<Vec<SeenChange>>,
 }
 
 impl Beside {
@@ -84,11 +84,20 @@ impl Beside {
 
     /// Notes the yes of the user to these weakened checks.
     pub fn agree(&mut self, checks: &[WeakId], agreed: &Agreed) {
-        for seen in &mut self.weakened {
+        for seen in self.weakened.iter_mut().flatten() {
             if checks.contains(seen.change.id()) {
                 seen.agreed = Some(agreed.clone());
             }
         }
+    }
+
+    /// Whether the texts of all these weakened checks are there.
+    pub fn knows(&self, checks: &[WeakId]) -> bool {
+        let is_there = |id: &WeakId| {
+            let mut seen = self.weakened.iter().flatten();
+            seen.any(|seen| seen.change.id() == id)
+        };
+        checks.iter().all(is_there)
     }
 
     pub fn set_price(&mut self, conversation: Uuid, price: PriceBefore) {

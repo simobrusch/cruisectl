@@ -3,6 +3,10 @@
 //! Colleagues read it, and GitHub acts on it: a name can notify somebody, and a number
 //! can close an issue. So whatever comes from a repo, an agent or a story stands in
 //! code, where GitHub shows it as it is and does nothing.
+//!
+//! A merge can make the description the message of a commit, and there it is plain text.
+//! So words that would close an issue there are broken up. A name or a number can still
+//! become a link.
 
 mod accepted;
 mod code;

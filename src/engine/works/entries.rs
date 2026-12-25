@@ -24,8 +24,8 @@ pub(super) fn learned(beside: &Beside, outcome: Option<&Outcome>) -> Beside {
     if outcome.run.is_some() {
         beside.last_run.clone_from(&outcome.run);
     }
-    if let Some(weakened) = &outcome.weakened {
-        beside.weakened.clone_from(weakened);
+    if outcome.weakened.is_some() {
+        beside.weakened.clone_from(&outcome.weakened);
     }
     beside
 }

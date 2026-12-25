@@ -8,7 +8,9 @@ use tokio::task::spawn_blocking;
 use super::failure::failed;
 use crate::domain::weakened::{self, NotRead, Text, WantedTexts, WeakChange, weakened_from};
 use crate::engine::works::Failure;
-use crate::git::{self, Commit, FilePair, FileSide, GitError, Store, WorkFolder, WorkFolders};
+use crate::git::{
+    self, Commit, FileKind, FilePair, FileSide, GitError, Store, WorkFolder, WorkFolders,
+};
 
 /// All that `folder` has weakened since `main`, for a repo whose tests are run with
 /// this command.
@@ -29,9 +31,10 @@ pub(super) async fn weakened(
         return Ok(Vec::new());
     }
     let paths = folders.store().paths_at(main).await.map_err(failed)?;
+    let links = folders.store().links_at(main).await.map_err(failed)?;
     let command = command.to_string();
     let wanted = beside(move || {
-        let wanted = WantedTexts::new(paths, &command);
+        let wanted = WantedTexts::new(paths, &links, &command);
         (wanted.wanted(), wanted)
     });
     let (needed, mut wanted) = wanted.await?;
@@ -85,9 +88,40 @@ fn pair(FilePair { was, now }: FilePair) -> Option<weakened::FilePair> {
 }
 
 fn text(side: FileSide) -> Text {
-    match side.text {
-        git::Text::Whole(text) => Text::Whole(text),
-        git::Text::NotText => Text::NotText(side.id),
-        git::Text::NotRead => Text::TooLarge(side.id),
+    match (side.kind, side.text) {
+        (FileKind::Submodule, _) => Text::Submodule(side.id),
+        (FileKind::Link, git::Text::Whole(to)) => Text::Link(to),
+        (FileKind::Link, _) => Text::Link(side.id),
+        (_, git::Text::Whole(text)) => Text::Whole(text),
+        (_, git::Text::NotText) => Text::NotText(side.id),
+        (_, git::Text::NotRead) => Text::TooLarge(side.id),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What lies behind these isn't in the change, so nobody may take them for a text
+    /// or for a large file.
+    #[test]
+    fn a_link_and_a_submodule_stay_what_they_are() {
+        let side = |kind, id: &str, text| {
+            let (path, id) = ("tools".into(), id.into());
+            Some(FileSide {
+                path,
+                kind,
+                id,
+                text,
+            })
+        };
+        let whole = git::Text::Whole("../a".into());
+        let change = FilePair {
+            was: side(FileKind::Link, "a1", whole),
+            now: side(FileKind::Submodule, "b2", git::Text::NotRead),
+        };
+        let change = pair(change).expect("a change");
+        assert_eq!(change.was, Some(Text::Link("../a".into())));
+        assert_eq!(change.now, Some(Text::Submodule("b2".into())));
     }
 }

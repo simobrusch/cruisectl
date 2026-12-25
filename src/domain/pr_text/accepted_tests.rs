@@ -35,7 +35,7 @@ fn check(weak: Weakened) -> SeenChange {
 }
 
 fn text(seen: &[SeenChange]) -> String {
-    accepted(seen).expect("a text")
+    accepted(Some(seen)).expect("a text")
 }
 
 fn part(skipped: usize, text: &str) -> LinePart {
@@ -58,7 +58,10 @@ fn file(path: &str) -> ControlFile {
 
 fn controls(files: Vec<ControlFile>) -> SeenChange {
     let id = WeakId("w2".into());
-    agreed(WeakChange::Controls(Controls { id, files }), REASON)
+    agreed(
+        WeakChange::Controls(Controls { id, files, more: 0 }),
+        REASON,
+    )
 }
 
 #[test]
@@ -87,8 +90,8 @@ fn without_a_yes_nothing_is_said() {
         agreed: None,
         ..check(gone())
     };
-    assert_eq!(accepted(&[]), None);
-    assert_eq!(accepted(std::slice::from_ref(&open)), None);
+    assert_eq!(accepted(Some(&[])), None);
+    assert_eq!(accepted(Some(std::slice::from_ref(&open))), None);
     let other = Weakened {
         path: "tests/other.rs".into(),
         ..gone()
@@ -191,7 +194,7 @@ fn nothing_from_a_repo_leaves_its_code() {
         let changes = [WeakChange::Check(weak), {
             let id = WeakId("w2".into());
             let files = vec![changed, file("justfile")];
-            WeakChange::Controls(Controls { id, files })
+            WeakChange::Controls(Controls { id, files, more: 0 })
         }];
         let text = text(&changes.map(|change| agreed(change, hostile)));
         let (plain, code) = read(&text);
@@ -264,21 +267,16 @@ fn a_long_list_still_fits() {
 
 #[test]
 fn a_large_change_of_one_file_is_cut_with_its_count() {
-    let line = |number| ChangedLine {
-        is_new: true,
-        number,
-        below: None,
-        parts: vec![part(0, &"x".repeat(98))],
-    };
     let large = ControlFile {
-        lines: (1..=1_000).map(line).collect(),
+        lines: added(1_000),
+        hidden_new: 20,
         ..file("justfile")
     };
     let text = text(&[controls(vec![large])]);
     assert!(text.chars().count() < 5_000, "{}", text.len());
     let shown = text.matches("+ xx").count();
     assert!(shown > 20, "{shown}");
-    let rest = format!("{} more lines don't fit here.\n```\n", 1_000 - shown);
+    let rest = format!("Not shown here: {} more new lines.\n```\n", 1_020 - shown);
     assert!(text.ends_with(&rest), "{text}");
 }
 
@@ -292,4 +290,100 @@ fn long_names_and_reasons_are_cut() {
     let text = text(&[agreed(change, &"because ".repeat(1_000))]);
     assert!(text.chars().count() < 3_000, "{}", text.len());
     assert!(text.contains("…`, line 3"), "{text}");
+}
+
+fn added(count: usize) -> Vec<ChangedLine> {
+    let line = |number| ChangedLine {
+        is_new: true,
+        number,
+        below: None,
+        parts: vec![part(0, &"x".repeat(98))],
+    };
+    let count = u32::try_from(count).expect("a small number");
+    (1..=count).map(line).collect()
+}
+
+/// Whoever reads it has to know at least which files it is about.
+#[test]
+fn files_behind_a_large_one_are_named_and_show_lines_too() {
+    let new = |path: &str, count| ControlFile {
+        words: vec!["This file is new.".into()],
+        lines: added(count),
+        ..file(path)
+    };
+    let others = ["b.yml", "c.yml", "d.yml", "e.yml"].map(|path| new(path, 2));
+    let files = [vec![new("a.yml", 100)], others.to_vec()].concat();
+    let text = text(&[controls(files)]);
+    assert!(
+        text.contains(
+            "**5 files that control the checks: `a.yml`, `b.yml`, `c.yml`, `d.yml`, `e.yml`**"
+        ),
+        "{text}"
+    );
+    for path in ["b.yml", "c.yml", "d.yml", "e.yml"] {
+        let shown = format!("File: {path}\nThis file is new.\n+ xx");
+        assert!(text.contains(&shown), "{path}\n{text}");
+    }
+    assert!(text.chars().count() < 6_000, "{}", text.len());
+}
+
+#[test]
+fn files_without_a_place_are_counted() {
+    let many = (0..200).map(|n| file(&format!("ci/{n}-{}.sh", "x".repeat(80))));
+    let mut change = controls(many.collect());
+    if let WeakChange::Controls(controls) = &mut change.change {
+        controls.more = 300;
+    }
+    let text = text(&[change]);
+    assert!(
+        text.contains("**500 files that control the checks: `ci/0-"),
+        "{text}"
+    );
+    let titled = text.matches(".sh`").count();
+    assert!(titled > 3, "{titled}");
+    assert!(
+        text.contains(&format!(" and {} more**", 500 - titled)),
+        "{text}"
+    );
+    let shown = text.matches("File: ").count();
+    let rest = format!("{} more files don't fit here.\n```\n", 500 - shown);
+    assert!(text.ends_with(&rest), "{text}");
+}
+
+/// Nobody may take a list that got lost for one with nothing in it.
+#[test]
+fn a_list_that_nobody_knows_is_said() {
+    let text = accepted(None).expect("a text");
+    let expected = "\
+### Weakened checks
+
+cruisectl couldn't read which weakened checks were accepted. Look at every change of a test and \
+of a file that controls the checks.
+";
+    assert_eq!(text, expected);
+}
+
+/// If the description becomes the message of a commit, it is plain text, and such
+/// words would close an issue.
+#[test]
+fn no_words_from_a_repo_close_an_issue() {
+    for (text, expected) in [
+        ("fixes #12", "fixes # 12"),
+        ("Closes: shop/pay#7, #8", "Closes: shop/pay# 7, #8"),
+        ("resolved GH-3", "resolved GH- 3"),
+        (
+            "fix https://github.com/shop/pay/issues/1",
+            "fix https://github.com/shop/pay/issues/ 1",
+        ),
+        ("prefixes #12", "prefixes #12"),
+        ("fixes the color #12", "fixes the color #12"),
+    ] {
+        let weak = Weakened {
+            was: text.into(),
+            ..gone()
+        };
+        let text = self::text(&[agreed(WeakChange::Check(weak), text)]);
+        assert!(text.contains(&format!("`{expected}`")), "{text}");
+        assert!(text.contains(&format!("\n- {expected}\n")), "{text}");
+    }
 }

@@ -42,7 +42,13 @@ fn a_text_of_the_base_that_is_too_large_is_never_silent() {
 
 #[test]
 fn a_text_that_nobody_gave_is_an_error() {
-    let wanted = || WantedTexts::new(vec![CI.into(), "justfile".into(), "src/a.rs".into()], "");
+    let wanted = || {
+        WantedTexts::new(
+            vec![CI.into(), "justfile".into(), "src/a.rs".into()],
+            &[],
+            "",
+        )
+    };
     let mut some = wanted();
     assert_eq!(some.wanted(), [CI, "justfile"]);
     some.read(CI, &Text::Whole(String::new()));
@@ -56,7 +62,7 @@ fn a_text_that_nobody_gave_is_an_error() {
 
 #[test]
 fn a_base_text_that_git_found_too_large_asks() {
-    let mut wanted = WantedTexts::new(vec![CI.into()], "");
+    let mut wanted = WantedTexts::new(vec![CI.into()], &[], "");
     wanted.read(CI, &Text::TooLarge("a1".into()));
     let used = wanted.done().expect("all texts");
     let controls = weakened_from(&[other()], &used).controls;
@@ -67,7 +73,7 @@ fn a_base_text_that_git_found_too_large_asks() {
 #[test]
 fn a_file_of_the_checks_that_is_no_text_makes_every_change_ask() {
     let reason = |path: &str, command: &str| {
-        let mut wanted = WantedTexts::new(vec![path.into()], command);
+        let mut wanted = WantedTexts::new(vec![path.into()], &[], command);
         assert_eq!(wanted.wanted(), [path]);
         wanted.read(path, &Text::NotText("a1".into()));
         let used = wanted.done().expect("all texts");
@@ -176,4 +182,71 @@ fn all_that_asks_is_in_the_changes() {
     let changes = judged.changes();
     let found: Vec<_> = changes.iter().map(|change| change.id().clone()).collect();
     assert_eq!(found, ids);
+}
+
+/// They can name any other file, so nobody can say which ones matter.
+#[test]
+fn settings_that_nobody_can_read_make_every_change_ask() {
+    let asks = |path: &str, text: &Text| {
+        let mut wanted = WantedTexts::new(vec![path.into()], &[], "");
+        assert_eq!(wanted.wanted(), [path]);
+        wanted.read(path, text);
+        let used = wanted.done().expect("all texts");
+        weakened_from(&[other()], &used).controls.is_some()
+    };
+    for text in [Text::NotText("a1".into()), Text::TooLarge("a1".into())] {
+        for path in ["jest.config.js", "pytest.ini", "build.gradle", "AGENTS.md"] {
+            assert!(asks(path, &text), "{path}");
+        }
+        for path in [
+            ".github/logo.PNG",
+            "gradle/wrapper/gradle-wrapper.jar",
+            ".yarn/releases/yarn-4.5.0.cjs",
+            ".pnp.cjs",
+        ] {
+            assert!(!asks(path, &text), "{path}");
+        }
+    }
+}
+
+#[test]
+fn the_rest_counts_every_finding_and_names_every_kind() {
+    let tests = |count: usize| -> String {
+        let test = |n| format!("#[test]\nfn t{n}() {{ assert!(pay({n})); }}\n");
+        (0..count).map(test).collect()
+    };
+    let gone = |number| pair(&format!("tests/f{number}.rs"), &tests(1_000), "fn a() {}\n");
+    let mut files: Vec<_> = (0..8).map(gone).collect();
+    files.push(pair(
+        "src/a.rs",
+        "fn a() {}\n",
+        "#[allow(dead_code)]\nfn a() {}\n",
+    ));
+    let found = weakened_from(&files, &used(&[], &[], "")).weakened;
+    assert_eq!(found.len(), 501);
+    // Among the 500 are 96 of the fifth file, and all of the four before it: 100 of each and
+    // one for its rest.
+    let words = "There are 3905 more findings, about tests that are gone, lint rules. \
+        Look at all changed files.";
+    assert_eq!(found[500].words, words);
+}
+
+/// All of them are saved with the work and sent to the window.
+#[test]
+fn of_very_many_files_the_rest_is_counted() {
+    let data = |number: usize| created(&format!(".a/{number}.txt"), "x\n");
+    let mut files: Vec<_> = (0..1_000).map(data).collect();
+    files.push(pair(".github/workflows/z.yml", "on: push\n", "on: pull\n"));
+    files.push(pair("clippy.toml", "a = 1\n", "a = 2\n"));
+    let question = |files: &[FilePair]| {
+        let used = used(files, &[], "");
+        weakened_from(files, &used).controls.expect("a question")
+    };
+    let controls = question(&files);
+    assert_eq!((controls.files.len(), controls.more), (200, 802));
+    // What holds commands can do the most harm.
+    assert_eq!(controls.files[0].path, ".github/workflows/z.yml");
+    // Also one that isn't shown belongs to the question.
+    files[999] = created(".a/999.txt", "y\n");
+    assert_ne!(question(&files).id, controls.id);
 }

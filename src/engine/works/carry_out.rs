@@ -52,19 +52,28 @@ fn failed(Failure { why, again }: Failure) -> StepEnd {
     StepEnd::Failed { why, again }
 }
 
-pub(super) async fn carry_out(task: Task) -> Outcome {
+pub(super) async fn carry_out(mut task: Task) -> Outcome {
     // This clock stands still while the computer sleeps.
     let began = Instant::now();
     if task.record.step.needs_agent() {
         return let_agent(&task).await;
     }
-    let ending = task.on_this_computer_or_github().await;
+    let mut weakened = None;
+    let ending = match task.accepted_anew().await {
+        Ok(anew) => {
+            if anew.is_some() {
+                task.saved.beside.weakened.clone_from(&anew);
+                weakened = anew;
+            }
+            task.on_this_computer_or_github().await
+        }
+        Err(ending) => ending,
+    };
     let spent = Spent {
         seconds: began.elapsed().as_secs(),
         ..Spent::default()
     };
     let step = task.record.id;
-    let mut weakened = None;
     let event = match ending {
         // What was stopped has not failed.
         Ending::Is(StepEnd::Failed { .. }) if task.stop.is_cancelled() => Event::Ended {
@@ -188,6 +197,31 @@ impl Task {
             SeenChange { change, agreed }
         });
         Ok(seen.collect())
+    }
+
+    /// The text of the pull request tells what the user has accepted. If the list got
+    /// lost, this makes it anew. `None` if there is no need, or if something was never
+    /// accepted: then the text says that nobody knows the list.
+    async fn accepted_anew(&self) -> Result<Option<Vec<SeenChange>>, Ending> {
+        let has_text = matches!(self.record.step, Step::Open | Step::Describe);
+        if !has_text || self.saved.beside.weakened.is_some() {
+            return Ok(None);
+        }
+        let place = self.place();
+        let _folder = tokio::select! {
+            biased;
+            () = self.stop.cancelled() => return Err(Ending::Is(StepEnd::Stopped)),
+            folder = self.hub.folder(&place) => folder,
+        };
+        match self.inspect(&place).await {
+            Ok(seen) => {
+                let is_known = seen.iter().all(|seen| seen.agreed.is_some());
+                Ok(is_known.then_some(seen))
+            }
+            Err(failure) if failure.again => Err(Ending::Is(failed(failure))),
+            // Without the folder, for example, the work can still tell what it did.
+            Err(_) => Ok(None),
+        }
     }
 
     async fn on_github(&self) -> Ending {
