@@ -3,6 +3,7 @@
 //! The engine asks every few seconds, and what is due is decided here: a list costs
 //! GitHub much more time than one pull request.
 
+mod details;
 mod pipelines;
 
 use std::collections::{HashMap, HashSet};
@@ -18,7 +19,7 @@ use tokio::time::Instant;
 use super::budget::{Api, Pace};
 use super::error::Failed;
 use super::found::{Found, Missing};
-use super::prs::{self, About, Around, WithList, WithOne};
+use super::prs::{self, About, Listed, WithList, WithOne};
 use super::reader::Reader;
 use super::runs::Runs;
 use super::signal::Signal;
@@ -96,6 +97,7 @@ fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Rhythm {
     turns: HashMap<String, Turn>,
     runs: pipelines::Turns,
+    details: details::Details,
     signal: Signal,
     /// Repos in small letters that have news.
     news: HashSet<String>,
@@ -177,7 +179,9 @@ struct Round<'a> {
     lists: &'a Lists,
     watched: &'a Watched,
     abouts: HashMap<String, About>,
-    prs: Vec<Pr>,
+    /// The pull requests as they came. What becomes of them also depends on what is
+    /// read later in the round.
+    listed: Vec<Listed>,
     read: HashSet<String>,
     runs: Vec<Run>,
     /// The repos whose runs were read.
@@ -199,18 +203,29 @@ pub(super) async fn fetch(
     if ask.whole || is_urgent {
         rhythm.turns.clear();
         rhythm.runs.clear();
+        rhythm.details.read_all_soon();
     }
     rhythm.turns.retain(|repo, _| watched.repos.contains(repo));
     rhythm.runs.retain(|repo, _| watched.repos.contains(repo));
+    let is_watched = |repo: &str| watched.repos.iter().any(|known| known == repo);
+    rhythm.details.retain(is_watched);
     let mut round = Round::new(on, lists, &watched);
 
-    for id in by_name(ask) {
+    let on_screen = match &ask.on_screen {
+        Some(ItemRef::Pr(id)) => Some(id),
+        _ => None,
+    };
+    let pace = on.pace(Api::GraphQl);
+    let unsettled = match pace {
+        Pace::OnlyUser => Vec::new(),
+        Pace::Normal | Pace::Slow => rhythm.details.unsettled(),
+    };
+    for id in by_name(on_screen, &ask.changed, &unsettled) {
         round.read_one(id).await?;
     }
     if watched.notifications && ask.watched {
         rhythm.news.extend(rhythm.signal.look(on).await);
     }
-    let pace = on.pace(Api::GraphQl);
     for repo in rhythm.due(&watched.repos, pace) {
         if started.elapsed() >= ROUND {
             break;
@@ -219,6 +234,10 @@ pub(super) async fn fetch(
         rhythm.news.remove(&repo.to_lowercase());
         rhythm.turns.insert(repo.clone(), turn);
     }
+    let details = &mut rhythm.details;
+    round
+        .read_details(details, on_screen, pace, started)
+        .await?;
     round.read_runs(ask, &mut rhythm.runs, started).await?;
     // Only a round that comes to its end counts.
     let problems = watched
@@ -230,19 +249,26 @@ pub(super) async fn fetch(
     if pace == Pace::OnlyUser {
         round.problems.push(NEARLY_USED_UP.into());
     }
+    round.tell_problems_of_details(&rhythm.details);
     round.tell_problems_of_runs(&rhythm.runs);
+    let prs = round.made(&rhythm.details);
     *lock(&lists.rhythm) = rhythm;
-    Ok(round.fetched(ask))
+    Ok(round.fetched(ask, prs))
 }
 
-/// What the user looks at, and what the engine names.
-fn by_name(ask: &GitHubAsk) -> Vec<&PrId> {
-    let shown = match &ask.on_screen {
-        Some(ItemRef::Pr(id)) => Some(id),
-        _ => None,
-    };
-    let others = ask.changed.iter().filter(|id| Some(*id) != shown);
-    shown.into_iter().chain(others).collect()
+/// What the user looks at, what the engine names, and what GitHub may know by now.
+fn by_name<'a>(
+    on_screen: Option<&'a PrId>,
+    changed: &'a [PrId],
+    unsettled: &'a [PrId],
+) -> Vec<&'a PrId> {
+    let mut all: Vec<&PrId> = Vec::new();
+    for id in on_screen.into_iter().chain(changed).chain(unsettled) {
+        if !all.contains(&id) {
+            all.push(id);
+        }
+    }
+    all
 }
 
 /// Whether the other repos would fail in the same way.
@@ -260,7 +286,7 @@ impl<'a> Round<'a> {
             lists,
             watched,
             abouts: HashMap::new(),
-            prs: Vec::new(),
+            listed: Vec::new(),
             read: HashSet::new(),
             runs: Vec::new(),
             read_runs_of: HashSet::new(),
@@ -276,10 +302,17 @@ impl<'a> Round<'a> {
         variables: Value,
     ) -> Result<Found<T>, Failed> {
         let found = self.on.ask(question, variables).await;
-        if matches!(found, Err(Failed::MissingRight { .. })) {
-            self.lists.lacks_right.store(true, Ordering::Relaxed);
+        if let Err(error) = &found {
+            self.note_right(error);
         }
         found
+    }
+
+    /// A new login might have the right that this one lacks.
+    fn note_right(&self, error: &Failed) {
+        if matches!(error, Failed::MissingRight { .. }) {
+            self.lists.lacks_right.store(true, Ordering::Relaxed);
+        }
     }
 
     async fn read_one(&mut self, id: &PrId) -> Result<(), Failed> {
@@ -303,8 +336,9 @@ impl<'a> Round<'a> {
         let path = "repository.pullRequest";
         let repo = answer.repository;
         if let Some(node) = repo.pull_request {
-            let pr = self.pr(node, &id.repo, &repo.about, missing.as_ref(), path);
-            self.prs.push(pr);
+            let right = repo.about.right();
+            let listed = Listed::new(&id.repo, right, node, missing.as_ref(), path);
+            self.listed.push(listed);
         } else if is_not_found(missing.as_ref(), path) {
             self.gone.push(GitHubItem::Pr(id.clone()));
         } else {
@@ -338,7 +372,7 @@ impl<'a> Round<'a> {
         let (owner, name) = repo.split_once('/').unwrap_or((repo, ""));
         let question = prs::open_prs(self.watched.teams);
         let mut after: Option<String> = None;
-        let mut read: Vec<Pr> = Vec::new();
+        let mut read: Vec<Listed> = Vec::new();
         let mut lacks = Lacks::default();
         // Also those that GitHub left out.
         let mut count = 0;
@@ -357,7 +391,8 @@ impl<'a> Round<'a> {
             for (index, node) in list.nodes.into_iter().enumerate() {
                 let path = format!("repository.pullRequests.nodes.{index}");
                 if let Some(node) = node {
-                    read.push(self.pr(node, repo, &about, missing.as_ref(), &path));
+                    let right = about.right();
+                    read.push(Listed::new(repo, right, node, missing.as_ref(), &path));
                 } else {
                     let why = prs::denied(missing.as_ref(), &path);
                     lacks.some(why.first().map(|denied| denied.why.to_string()));
@@ -385,35 +420,16 @@ impl<'a> Round<'a> {
         }
         read.truncate(MOST_PRS);
         // One that was also read by itself is older than the list by now.
-        let is_older = |pr: &Pr| read.iter().any(|new| new.id == pr.id);
-        self.prs.retain(|pr| !is_older(pr));
-        self.prs.extend(read);
+        let is_older = |pr: &Listed| read.iter().any(|new| new.id == pr.id);
+        self.listed.retain(|pr| !is_older(pr));
+        self.listed.extend(read);
         self.read.insert(repo.into());
         Ok(lacks)
     }
 
-    fn pr(
-        &self,
-        node: prs::Node,
-        repo: &str,
-        about: &About,
-        missing: Option<&Missing>,
-        path: &str,
-    ) -> Pr {
-        let (lacks_checks, lacks_more) = prs::lacks(missing, path);
-        let around = Around {
-            repo,
-            right: about.right(),
-            ai_reviewers: &self.watched.ai_reviewers,
-            lacks_checks,
-            lacks_more,
-        };
-        prs::pr(node, &around)
-    }
-
-    fn fetched(self, ask: &GitHubAsk) -> GitHubFetched {
+    fn fetched(self, ask: &GitHubAsk, prs: Vec<Pr>) -> GitHubFetched {
         let is_named = !(ask.changed.is_empty() && ask.runs.is_empty());
-        let is_empty = self.read.is_empty() && self.prs.is_empty() && self.read_runs_of.is_empty();
+        let is_empty = self.read.is_empty() && prs.is_empty() && self.read_runs_of.is_empty();
         let has_data = ask.whole || is_named || !is_empty;
         let now = Timestamp::now();
         let mut missing = Vec::new();
@@ -439,7 +455,7 @@ impl<'a> Round<'a> {
         let data = GitHubData {
             me: Some(self.on.me().clone()),
             repos,
-            prs: self.prs,
+            prs,
             runs: self.runs,
         };
         GitHubFetched {

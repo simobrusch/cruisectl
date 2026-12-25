@@ -7,15 +7,16 @@ use std::time::Duration;
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
+mod details;
 mod pipelines;
 
 use super::*;
 use crate::domain::{ItemRef, PrId, PrState, RepoRight};
 use crate::engine::hub::Hub;
-use crate::github::GitHubCloud;
 use crate::github::fake::{API, Data, Fake, Reply, Seen};
 use crate::github::runs::tests::running;
 use crate::github::tests::start;
+use crate::github::{Client, GitHubCloud};
 use crate::ports::{GitHub, GitHubItem, GitHubPart, PortError};
 
 const SHOP: [&str; 5] = ["shop/pay", "shop/web", "shop/api", "shop/ops", "shop/docs"];
@@ -64,6 +65,12 @@ struct Shop {
     broken: HashMap<String, Reply>,
     /// What GitHub says about any single one.
     one: Option<Reply>,
+    /// The same when it's read in full.
+    whole: Option<Reply>,
+    /// Somebody pushes once the first page of one was read in full.
+    pushes_after_a_page: bool,
+    /// What an old protection asks for, by branch.
+    protected: HashMap<String, Value>,
     /// GitHub gives `null` for this one in the list.
     left_out: Option<u32>,
     /// Each page after this one fails.
@@ -131,11 +138,130 @@ impl Shop {
             if pr.is_some() { &[] } else { &error },
         )
     }
+
+    /// One pull request in full.
+    fn whole(&self, variables: &Value) -> Reply {
+        if let Some(reply) = &self.whole {
+            return reply.clone();
+        }
+        match self.in_full(variables) {
+            Some(data) => Reply::graph(&data, &[]),
+            None => self.one(variables),
+        }
+    }
+
+    /// A page of each list that is asked for. The field `whole` of a pull request
+    /// has what only this question reads.
+    fn in_full(&self, variables: &Value) -> Option<Value> {
+        let mut prs = self.prs.get(&Self::repo(variables)).into_iter().flatten();
+        let pr = prs.find(|pr| pr["number"] == variables["number"])?;
+        let commit = &pr["commits"]["nodes"][0]["commit"];
+        let rollup = &commit["statusCheckRollup"];
+        let all = &pr["whole"]["checks"];
+        let checks = if all.is_array() {
+            all
+        } else {
+            &rollup["contexts"]
+        };
+        let contexts = page(checks, variables, "checks");
+        let mut answer = if variables["isFirst"] == true {
+            pr.clone()
+        } else {
+            json!({})
+        };
+        let whole = answer.as_object_mut().expect("an object");
+        whole.remove("commits");
+        whole.remove("whole");
+        let is_pushed = self.pushes_after_a_page && variables["isFirst"] != true;
+        let head = if is_pushed {
+            &json!("b2")
+        } else {
+            &pr["headRefOid"]
+        };
+        whole.insert("at".into(), head.clone());
+        whole.insert(
+            "newest".into(),
+            json!({"nodes": [{"commit": {
+                "oid": commit["oid"],
+                "statusCheckRollup": contexts.map(|contexts| json!({"contexts": contexts})),
+                "checkSuites": page(&pr["whole"]["suites"], variables, "suites"),
+            }}]}),
+        );
+        for name in ["threads", "comments", "reviews", "files"] {
+            whole.insert(
+                name.into(),
+                json!(page(&pr["whole"][name], variables, name)),
+            );
+        }
+        let others = pr["whole"]["othersOnBranch"].as_u64().unwrap_or_default();
+        whole.insert(
+            "headRef".into(),
+            json!({"associatedPullRequests": {"totalCount": 1 + others}}),
+        );
+        let asked = pr["whole"]["asked"].as_array().cloned();
+        whole.insert("asked".into(), json!({"nodes": asked.unwrap_or_default()}));
+        if variables["signatures"] == true {
+            let signed = pr["whole"]["signatures"].clone();
+            whole.insert("signatures".into(), signed);
+        }
+        Some(json!({"repository": {
+            "viewerPermission": "WRITE",
+            "defaultBranchRef": {"name": "main"},
+            "pullRequest": answer,
+        }}))
+    }
+
+    /// The data of the answer about this one of `shop/pay` in full.
+    fn answer_in_full(&self, number: u32) -> Value {
+        let mut asked = json!({
+            "owner": "shop", "name": "pay", "number": number, "first": 100, "isFirst": true,
+        });
+        for name in [
+            "threads", "comments", "reviews", "files", "checks", "suites",
+        ] {
+            asked[format!("with_{name}")] = json!(true);
+        }
+        self.in_full(&asked).expect("a pull request")
+    }
+
+    fn protection(&self, variables: &Value) -> Reply {
+        let branch = variables["branch"].as_str().expect("a branch");
+        let branch = branch.strip_prefix("refs/heads/").expect("a full name");
+        let rule = self.protected.get(branch);
+        Reply::graph(
+            &json!({"repository": {"ref": {"refUpdateRule": rule}}}),
+            &[],
+        )
+    }
+}
+
+/// The page of a list that the variables ask for, or `None` if they don't. The list
+/// is `null`, its nodes, or an object with a count of its own.
+fn page(list: &Value, variables: &Value, name: &str) -> Option<Value> {
+    if variables[format!("with_{name}")] != true {
+        return None;
+    }
+    let nodes = list.as_array().or_else(|| list["nodes"].as_array());
+    if nodes.is_none() && name == "checks" {
+        return None;
+    }
+    let nodes = nodes.cloned().unwrap_or_default();
+    let start = variables[name]
+        .as_str()
+        .map_or(0, |at| at.parse().expect("a number"));
+    let first = usize::try_from(variables["first"].as_u64().expect("a number")).expect("small");
+    let end = nodes.len().min(start + first);
+    Some(json!({
+        "totalCount": list["totalCount"].as_u64().unwrap_or(nodes.len() as u64),
+        "pageInfo": {"hasNextPage": end < nodes.len(), "endCursor": end.to_string()},
+        "nodes": nodes[start..end],
+    }))
 }
 
 pub(in crate::github) struct World {
     pub fake: Fake,
     shop: Arc<Mutex<Shop>>,
+    client: Client,
     pub cloud: GitHubCloud,
 }
 
@@ -167,23 +293,47 @@ impl World {
             let prs = numbers.iter().copied().map(node).collect();
             shop.prs.insert((*repo).into(), prs);
             data.actions.open(&format!("/repos/{repo}"));
+            data.put(&format!("/repos/{repo}/rules/branches/main"), json!([]));
         }
         let shop = Arc::new(Mutex::new(shop));
         let (lists, ones) = (shop.clone(), shop.clone());
+        let (wholes, protections) = (shop.clone(), shop.clone());
         let data = data
             .person("ghp_made-up-by-alex", 101, "alex")
             .page("/notifications", json!([]))
             .answers("OpenPrs", move |asked| {
                 lists.lock().expect("lock").list(asked)
             })
-            .answers("OnePr", move |asked| ones.lock().expect("lock").one(asked));
+            .answers("OnePr", move |asked| ones.lock().expect("lock").one(asked))
+            .answers("WholePr", move |asked| {
+                wholes.lock().expect("lock").whole(asked)
+            })
+            .answers("Protection", move |asked| {
+                protections.lock().expect("lock").protection(asked)
+            });
         let (fake, client) = start(data).await;
         let watched = Watched {
             repos: repos.iter().map(ToString::to_string).collect(),
             ..watched
         };
-        let cloud = GitHubCloud::new(client, watched);
-        Self { fake, shop, cloud }
+        let cloud = GitHubCloud::new(client.clone(), watched);
+        Self {
+            fake,
+            shop,
+            client,
+            cloud,
+        }
+    }
+
+    /// GitHub gives its lists, but no pull request in full.
+    pub fn gives_only_lists(&self) {
+        self.edit(|shop| shop.whole = Some(Reply::says(500, "Oops")));
+    }
+
+    /// What the rules of `shop/pay` ask for before a merge into `main`.
+    pub fn rules(&self, rules: Value) {
+        let path = "/repos/shop/pay/rules/branches/main";
+        self.fake.edit(|github| github.put(path, rules));
     }
 
     fn edit<T>(&self, change: impl FnOnce(&mut Shop) -> T) -> T {

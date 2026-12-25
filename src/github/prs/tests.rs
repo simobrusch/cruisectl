@@ -45,13 +45,13 @@ fn key(key: &str) -> StoryKey {
 }
 
 /// The checks as GitHub gives them.
-fn rollup(total: usize, nodes: &Value) -> Value {
+pub(crate) fn rollup(total: usize, nodes: &Value) -> Value {
     json!({"contexts": {"totalCount": total, "nodes": nodes}})
 }
 
-const ROLLUP: &str = "/commits/nodes/0/commit/statusCheckRollup";
+pub(crate) const ROLLUP: &str = "/commits/nodes/0/commit/statusCheckRollup";
 
-fn run(name: &str, status: &str, conclusion: Option<&str>) -> Value {
+pub(crate) fn run(name: &str, status: &str, conclusion: Option<&str>) -> Value {
     json!({
         "__typename": "CheckRun",
         "databaseId": 55,
@@ -64,6 +64,7 @@ fn run(name: &str, status: &str, conclusion: Option<&str>) -> Value {
             "app": {"databaseId": 15368},
             "workflowRun": {
                 "databaseId": 9,
+                "runAttempt": 1,
                 "event": "pull_request",
                 "workflow": {"databaseId": 3, "name": "CI"},
             },
@@ -96,7 +97,7 @@ async fn the_facts_of_a_pull_request_are_read() {
     // The engine knows the stories and decides.
     assert_eq!((pr.link, pr.story), (Link::None, None));
     assert_eq!(pr.also, ["PAY-142", "PAY-133", "UTF-8"].map(key));
-    assert_eq!(pr.remarks, None, "nobody has read them");
+    assert_eq!(pr.remarks, Some(vec![]));
 }
 
 #[tokio::test(start_paused = true)]
@@ -170,12 +171,12 @@ async fn a_check_keeps_its_run_and_its_state() {
         workflow: Some("CI".into()),
         workflow_id: Some(3),
         event: Some("pull_request".into()),
-        pr: None,
+        pr: Some(7),
         app: Some(15368),
         run: Some(9),
-        attempt: None,
+        attempt: Some(1),
         state: CheckState::Passed,
-        need: Need::Unknown,
+        need: Need::Optional,
         job: Some(55),
         url: Some("https://github.com/shop/pay/actions/runs/9/job/55".into()),
         at: Some("2026-12-23T10:00:00Z".parse().expect("a time")),
@@ -222,9 +223,14 @@ async fn every_state_of_a_check_is_known() {
 #[tokio::test(start_paused = true)]
 async fn a_pull_request_from_a_list_is_never_clean() {
     let checks = json!([run("Test", "COMPLETED", Some("SUCCESS"))]);
-    let pr = read(&[(ROLLUP, rollup(1, &checks))]).await;
+    let world = World::new(&[PAY], &[]).await;
+    world.gives_only_lists();
+    let mut pr = node(7);
+    *pr.pointer_mut(ROLLUP).expect("a field") = rollup(1, &checks);
+    let pr = of_world(&world, pr).await;
 
     assert_eq!(gaps(&pr)[0], Gap::NotReadYet);
+    assert_eq!(pr.remarks, None, "nobody has read them");
     assert!(!gaps(&pr).contains(&Gap::NoCheckRan));
     assert_eq!(pr.merge, MergeState::Ready, "GitHub would merge it");
 }
@@ -494,7 +500,7 @@ async fn a_team_without_a_name_is_shown_and_a_gap() {
         let names: Vec<_> = pr.reviewers.iter().map(Review::name).collect();
         assert_eq!(names, ["unnamed (team)"], "{kind}");
         let unread = Gap::SourceFailed("all reviewers".into());
-        assert_eq!(gaps(&pr)[..2], [Gap::NotReadYet, unread], "{kind}");
+        assert_eq!(gaps(&pr)[0], unread, "{kind}");
     }
 }
 
@@ -511,7 +517,6 @@ async fn a_reviewer_of_an_unknown_kind_is_a_gap() {
     assert!(gaps(&pr).contains(&unread), "{:?}", gaps(&pr));
 }
 
-/// The first gap would hide these until something reads the rest.
 #[tokio::test(start_paused = true)]
 async fn each_part_that_is_missing_is_a_gap() {
     let cut = json!({"totalCount": 12, "nodes": []});
@@ -523,7 +528,7 @@ async fn each_part_that_is_missing_is_a_gap() {
     ] {
         let pr = read(&[(path, value)]).await;
         let failed = Gap::SourceFailed(what.into());
-        assert_eq!(gaps(&pr)[..2], [Gap::NotReadYet, failed], "{path}");
+        assert_eq!(gaps(&pr)[0], failed, "{path}");
     }
 }
 

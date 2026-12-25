@@ -3,7 +3,9 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::domain::{Answered, FilePlace, Person, RemarkId, RemarkKind, Row, settles};
+use crate::domain::{
+    AiRemark, Answered, FilePlace, Person, RemarkHead, RemarkId, RemarkKind, Row, settles,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Talk {
@@ -14,6 +16,57 @@ pub struct Talk {
     pub has_pending_review: bool,
     /// Whether there is more than we read.
     pub is_cut: bool,
+}
+
+impl Talk {
+    /// The same without the texts. What a colleague said waits for the author of the
+    /// pull request until that one has said something later, or until the colleague
+    /// has approved: `approvals` has who did so, and when.
+    pub fn heads(&self, author: &Person, approvals: &[(Person, Timestamp)]) -> Vec<RemarkHead> {
+        let is_by_author = |remark: &Remark| remark.author.id == author.id;
+        let is_answered = |thread: &Thread, remark: &Remark| {
+            let is_later = |other: &Remark| is_by_author(other) && other.at > remark.at;
+            if thread.kind == ThreadKind::Lines {
+                return thread.remarks.iter().any(is_later);
+            }
+            // Below the pull request, an answer doesn't say what it is about.
+            let others = self.threads.iter().filter(|x| x.kind != ThreadKind::Lines);
+            let has_approved =
+                |(who, at): &(Person, Timestamp)| who.id == remark.author.id && *at >= remark.at;
+            let mut others = others.flat_map(|thread| &thread.remarks);
+            others.any(is_later) || approvals.iter().any(has_approved)
+        };
+        let of_thread = |thread: &Thread| -> Vec<RemarkHead> {
+            let is_open = |remark: &Remark| {
+                let is_done =
+                    !remark.from_ai && (is_by_author(remark) || is_answered(thread, remark));
+                !remark.is_settled() && !is_done
+            };
+            let head = |remark: &Remark| RemarkHead {
+                id: remark.id.clone(),
+                author: remark.author.clone(),
+                from_ai: remark.from_ai,
+                kind: remark.kind,
+                at: remark.at,
+                place: thread.place.clone(),
+                open: is_open(remark),
+            };
+            thread.remarks.iter().map(head).collect()
+        };
+        self.threads.iter().flat_map(of_thread).collect()
+    }
+
+    /// What matters for "clean".
+    pub fn ai_remarks(&self) -> Vec<AiRemark> {
+        let remarks = self.threads.iter().flat_map(|thread| &thread.remarks);
+        let of_ai = remarks.filter(|remark| remark.from_ai);
+        let of_ai = of_ai.map(|remark| AiRemark {
+            id: remark.id.clone(),
+            kind: remark.kind,
+            answer: remark.answer.clone(),
+        });
+        of_ai.collect()
+    }
 }
 
 /// GitHub's ID of a thread. A comment that can't be answered in a thread has its

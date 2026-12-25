@@ -123,14 +123,12 @@ impl<'a> RunIndex<'a> {
     }
 }
 
-/// Whether the check is a job of the run, at the attempt that is known. Where GitHub
-/// doesn't name the attempt, an earlier one is known by its start.
+/// Whether the check is a job of the run, at the attempt that is known. GitHub doesn't
+/// name the attempt of a check, so an earlier one is also known by its start.
 fn is_job_of(check: &Check, run: &Run) -> bool {
-    check.run == Some(run.id)
-        && match check.attempt {
-            Some(attempt) => attempt == run.attempt,
-            None => check.at.is_none_or(|at| at >= run.at),
-        }
+    let is_of_attempt = check.attempt.is_none_or(|attempt| attempt == run.attempt);
+    let is_since_its_start = check.at.is_none_or(|at| at >= run.at);
+    check.run == Some(run.id) && is_of_attempt && is_since_its_start
 }
 
 /// Whether a job in the state `job` shows that its run is in the state `run`.

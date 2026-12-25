@@ -14,6 +14,8 @@ use crate::secrets::{Secret, redact};
 pub(super) const SSO: &str = "X-GitHub-SSO";
 const NEEDED_RIGHTS: &str = "X-Accepted-GitHub-Permissions";
 const NEEDED_SCOPES: &str = "X-Accepted-OAuth-Scopes";
+/// How GitHub begins when the plan of a repo lacks something. No login can change that.
+pub(super) const NOT_IN_PLAN: &str = "Upgrade to GitHub";
 const TOO_LATE: &str = "GitHub didn't answer in time. Try again.";
 pub(super) const SCOPES: &str = "X-OAuth-Scopes";
 
@@ -157,6 +159,7 @@ pub(super) fn explain(reply: &Reply, host: &str, secrets: &[Secret]) -> Failed {
     let words = words_of_github(&reply.body, secrets);
     let or = |ours: &str| words.clone().unwrap_or_else(|| ours.into());
     match status {
+        403 if or("").starts_with(NOT_IN_PLAN) => Failed::Refused(or("")),
         403 => Failed::MissingRight {
             needs: missing_right(&reply.headers, secrets)
                 .unwrap_or_else(|| or("GitHub gives no reason")),
