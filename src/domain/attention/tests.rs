@@ -229,15 +229,16 @@ fn a_run_waiting_for_approval_needs_you() {
 /// Its run isn't among the known ones, so only the pull request can be named.
 #[test]
 fn a_check_waiting_for_approval_needs_you() {
-    let waiting = |run| Check {
+    let waiting = |run, second| Check {
         run: Some(run),
+        at: Some(at(second)),
         ..check("deploy", CheckState::AwaitingApproval)
     };
     let with = |state, runs: Vec<Run>| {
         let pr = Pr {
             state,
-            // One reason is enough for both.
-            checks: vec![waiting(7), waiting(8)],
+            // One reason is enough for both, as old as the first.
+            checks: vec![waiting(7, 3), waiting(8, 1)],
             ..pr(1)
         };
         let prs = vec![pr];

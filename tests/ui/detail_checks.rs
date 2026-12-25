@@ -199,3 +199,22 @@ fn the_overview_says_who_unknown_runs_wait_for() {
     assert!(value(&ui, "Preview").starts_with("Runs for #83"));
     assert!(value(&ui, "Coverage").starts_with("Runs for #83"));
 }
+
+#[test]
+fn a_hint_is_as_old_as_its_reason() {
+    let of_run = |name, state, minutes| Check {
+        workflow: Some("CI".into()),
+        at: Some(ago(minutes)),
+        ..check(name, state, Some(900))
+    };
+    let hint = |state, who| {
+        let checks = vec![of_run("lint", state, 20), of_run("test", state, 50)];
+        value(&overview(with_checks(Vec::new(), checks)), who)
+    };
+
+    // The run started with its first job, and the last failure is the news.
+    let running = hint(CheckState::Running, "CI");
+    assert!(running.ends_with("50m"), "{running}");
+    let failed = hint(CheckState::Failed, "You");
+    assert!(failed.ends_with("20m"), "{failed}");
+}
