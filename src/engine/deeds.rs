@@ -13,6 +13,7 @@ mod known;
 mod local;
 mod objections;
 mod queue;
+mod quick;
 mod texts;
 mod tries;
 mod warning;
@@ -28,6 +29,7 @@ pub use self::local::Reviews;
 use self::objections::{objection, objection_to_next};
 pub use self::queue::Deeds;
 use self::queue::{First, Question, item};
+use self::quick::Quick;
 pub use self::texts::Texts;
 use self::warning::with_past;
 use self::words::{End, ON_ITS_WAY, label, message, not_sent, refused, result};
@@ -109,7 +111,8 @@ impl Engine {
             me: me.map(Into::into),
             errand,
         };
-        let turn = match self.begin_deed(&order, consent) {
+        let quick = self.quick_environments(&order.errand.deed).await;
+        let turn = match self.begin_deed(&order, consent, &quick) {
             Ok(turn) => turn,
             Err(outcome) => return outcome,
         };
@@ -141,7 +144,12 @@ impl Engine {
     }
 
     /// Gives the deed a number and a place in the queue, or asks the user first.
-    fn begin_deed(&self, order: &Order, consent: &Consent) -> Result<Turn, ActionOutcome> {
+    fn begin_deed(
+        &self,
+        order: &Order,
+        consent: &Consent,
+        quick: &Quick,
+    ) -> Result<Turn, ActionOutcome> {
         let mut state = self.lock();
         if !order.errand.is_sound() {
             return Err(ActionOutcome::Failed(unchanged(REPORT)));
@@ -160,7 +168,7 @@ impl Engine {
         {
             return Ok(Turn::LooksFirst(Box::new(saved.clone())));
         }
-        let question = self.question_now(&mut state, order)?;
+        let question = self.question_now(&mut state, order, quick)?;
         let was_asked = state.deeds.was_asked(order, &question);
         if !(was_asked && question.ask.is_met_by(consent)) {
             return Err(state.ask_about(order, question));
@@ -188,7 +196,12 @@ impl Engine {
     }
 
     /// What the user has to agree to now, or why the deed can't go out.
-    fn question_now(&self, state: &mut State, order: &Order) -> Result<Question, ActionOutcome> {
+    fn question_now(
+        &self,
+        state: &mut State,
+        order: &Order,
+        quick: &Quick,
+    ) -> Result<Question, ActionOutcome> {
         self.may_act(state, order)?;
         let (deed, now) = (&order.errand.deed, Timestamp::now());
         let past = state.known.past(&order.id(), now);
@@ -201,7 +214,7 @@ impl Engine {
             self.read_soon(state, deed, None, None);
             return Err(ActionOutcome::Failed(refused(&why, past)));
         }
-        let ask = question_about(&order.errand, &snapshot);
+        let ask = question_about(&order.errand, &quick.within(snapshot));
         let ask = ask.ok_or_else(|| ActionOutcome::Failed(unchanged(REPORT)))?;
         let me = order.me.as_deref();
         let doubtful_login = state.known.doubtful_login(me, deed);
@@ -218,7 +231,9 @@ impl Engine {
             return ActionOutcome::Failed(unchanged(STOPPING));
         }
         let since = self.time_of_github().await;
-        if let Err(outcome) = self.check_again(number, order, since) {
+        // Again, because it can have waited for long.
+        let quick = self.quick_environments(&order.errand.deed).await;
+        if let Err(outcome) = self.check_again(number, order, &quick, since) {
             return outcome;
         }
         let Some(end) = self.send_off(number, order).await else {
@@ -235,7 +250,7 @@ impl Engine {
                     Err(outcome) => outcome,
                 }
             }
-            _ => self.finish_deed(number, order, &end),
+            _ => self.finish_deed(number, order, &quick, &end),
         };
         if end.made().is_some_and(is_over) {
             self.drop_text(text).await;
@@ -265,13 +280,14 @@ impl Engine {
         &self,
         number: u64,
         order: &Order,
+        quick: &Quick,
         since: Option<Timestamp>,
     ) -> Result<(), ActionOutcome> {
         let mut state = self.lock();
         if state.stop.is_on || state.deeds.is_next(number).is_none() {
             return Err(ActionOutcome::Failed(unchanged(STOPPING)));
         }
-        let outcome = match self.question_now(&mut state, order) {
+        let outcome = match self.question_now(&mut state, order, quick) {
             Ok(question) if state.deeds.is_agreed(number, &question) => {
                 self.write_down(&mut state, number, order, since);
                 return Ok(());
@@ -339,7 +355,7 @@ impl Engine {
         }
     }
 
-    fn finish_deed(&self, number: u64, order: &Order, end: &End) -> ActionOutcome {
+    fn finish_deed(&self, number: u64, order: &Order, quick: &Quick, end: &End) -> ActionOutcome {
         let mut state = self.lock();
         if state.stop.is_on {
             return state.stop.outcome(number);
@@ -363,7 +379,7 @@ impl Engine {
             },
             End::Not(why) => ActionOutcome::Failed(refused(&why.to_string(), past)),
             End::Absent(why) => ActionOutcome::Failed(unchanged(why)),
-            End::Unclear => match self.question_now(&mut state, order) {
+            End::Unclear => match self.question_now(&mut state, order, quick) {
                 Ok(question) => state.ask_about(order, question),
                 Err(_) => ActionOutcome::Failed(result(end, &label(deed))),
             },

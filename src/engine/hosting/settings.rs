@@ -59,6 +59,13 @@ fn settings_of(config: &Config) -> Settings {
             None => of_repos.push((name.clone(), of_repo(asks, copilot))),
         }
     }
+    // The folder of another copy is missing, which could be the stricter one.
+    for (name, rules) in &mut of_repos {
+        let mut missing = config.missing_repos.iter();
+        if missing.any(|other| other.github.eq_ignore_ascii_case(name)) {
+            *rules = of_repo(true, false);
+        }
+    }
     Settings {
         limits: LoopLimits {
             agents: usize::try_from(own.agents).unwrap_or(usize::MAX),

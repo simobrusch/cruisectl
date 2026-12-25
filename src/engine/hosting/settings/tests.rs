@@ -63,3 +63,10 @@ fn of_two_folders_of_a_repo_the_stricter_one_counts() {
         assert!(rules.ask_before_push && !rules.copilot);
     }
 }
+
+#[test]
+fn a_missing_folder_of_a_repo_counts_as_the_strict_one() {
+    let (loose, gone) = ("copilot_review = \"lite\"", repo("gone", ""));
+    let rules = settings(&[repo("pay", loose), gone].concat()).rules_of("shop/pay");
+    assert!(rules.ask_before_push && !rules.copilot);
+}

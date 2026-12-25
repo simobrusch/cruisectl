@@ -3,15 +3,16 @@
 use toml::de::{DeTable, DeValue};
 
 use super::{Checker, Value, suggestion};
-use crate::config::{AgentEntry, AiProject, DEFAULT_BRANCH, RepoConfig, expand_home};
+use crate::config::{AgentEntry, AiProject, DEFAULT_BRANCH, MissingRepo, RepoConfig, expand_home};
 
 const AGENTS: [&str; 4] = ["claude", "copilot", "gemini", "opencode"];
 /// This reviewer can also run on GitHub, so it does not need to see the code here.
 const GITHUB_REVIEWER: &str = "copilot";
 const LIST_MESSAGE: &str = "\"repos\" must be a list of tables, like [[repos]].";
-const FIELDS: [&str; 16] = [
+const FIELDS: [&str; 17] = [
     "path",
     "github",
+    "quick_environments",
     "jira_projects",
     "agents",
     "agent",
@@ -60,8 +61,17 @@ impl Checker<'_> {
             stories,
         });
         let branch = self.text(table, "branch").map(|(branch, _)| branch);
+        let github = self.github_repo(table);
+        let quick_environments = self.quick_environments(table);
+        if let (None, Some(github)) = (&path, &github) {
+            self.missing_repos.push(MissingRepo {
+                github: github.clone(),
+                quick_environments: quick_environments.clone(),
+            });
+        }
         Some(RepoConfig {
-            github: self.github_repo(table),
+            github,
+            quick_environments,
             jira_projects: projects,
             agent,
             reviewer,
