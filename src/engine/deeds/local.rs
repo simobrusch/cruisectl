@@ -1,6 +1,7 @@
 //! What stays on this computer: answers to remarks, links, and the notes of a
 //! review that isn't sent yet.
 
+use jiff::Timestamp;
 use tokio::time::timeout;
 
 use super::unchanged;
@@ -81,7 +82,12 @@ impl Engine {
                 if matches!(&answer, Answered::Rejected(why) if why.trim().is_empty()) {
                     return Err(NO_REASON.into());
                 }
-                state.keep_answer(pr, remark, Some(OwnAnswer { answer, edited }));
+                let own = OwnAnswer {
+                    answer,
+                    at: Timestamp::now(),
+                    edited,
+                };
+                state.keep_answer(pr, remark, Some(own));
                 state.store.clone()
             }
             Deed::ForgetAnswer { pr, remark } => {

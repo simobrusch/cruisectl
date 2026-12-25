@@ -84,6 +84,7 @@ fn the_plan_for_a_merge_knows_the_own_answers() {
     });
     let answer = OwnAnswer {
         answer: Answered::Rejected("We need it.".into()),
+        at: Timestamp::UNIX_EPOCH,
         edited: None,
     };
     hub.load_answers([(pr_id(1), remark.id, answer)]);

@@ -175,9 +175,10 @@ impl Hub {
         prs.find(|pr| pr.id == *id)?.is_resolved(thread)
     }
 
-    /// Whether the user has said something here about this remark.
-    pub fn has_answer_to(&self, pr: &PrId, remark: &RemarkId) -> bool {
-        self.answers.contains_key(&(pr.clone(), remark.clone()))
+    /// When the user said something here about this remark.
+    pub fn answered_at(&self, pr: &PrId, remark: &RemarkId) -> Option<Timestamp> {
+        let answer = self.answers.get(&(pr.clone(), remark.clone()))?;
+        Some(answer.at)
     }
 
     /// Whether a person wrote this remark, as far as anybody knows.

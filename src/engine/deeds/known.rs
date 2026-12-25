@@ -68,6 +68,10 @@ impl Known {
         self.deeds.get(id)
     }
 
+    pub fn all(&self) -> impl Iterator<Item = &SavedDeed> {
+        self.deeds.values()
+    }
+
     /// Since when that is known what is known now.
     pub fn since(&self, id: &DeedId) -> Timestamp {
         self.get(id)
@@ -133,17 +137,6 @@ impl Known {
         });
         let name = others.next()?.name.clone();
         Some(name.unwrap_or_else(|| "somebody else".into()))
-    }
-
-    /// What the user resolved or opened again without hearing whether GitHub did it,
-    /// oldest first.
-    pub fn doubtful_turns(&self) -> Vec<SavedDeed> {
-        let is_doubtful = |saved: &&SavedDeed| {
-            saved.state == DeedState::Unclear && matches!(saved.deed, Deed::Resolve { .. })
-        };
-        let mut turns: Vec<_> = self.deeds.values().filter(is_doubtful).cloned().collect();
-        turns.sort_by_key(|saved| saved.sent_at);
-        turns
     }
 
     pub fn cancelled(&self) -> Vec<Cancelled> {
@@ -388,31 +381,10 @@ impl State {
             let label = label(deed);
             self.log_action(&label, &result(end, &label));
             if end.made().is_some() {
-                self.thread_was_turned(deed);
+                self.turn_was_made(&saved.id);
             }
         }
         is_settled
-    }
-
-    /// GitHub was read again after these. A thread that is as the user wanted it counts
-    /// as turned by them, with what they saw. If it was somebody else, too much is open
-    /// then, and never too little.
-    pub fn settle_turns(&mut self, doubtful: &[SavedDeed]) {
-        for saved in doubtful {
-            let Deed::Resolve {
-                pr,
-                thread,
-                resolved,
-                ..
-            } = &saved.deed
-            else {
-                continue;
-            };
-            let is_mine = saved.me == self.github.me_now;
-            if is_mine && self.github.is_resolved(pr, thread) == Some(*resolved) {
-                self.note_found(saved, &saved.deed, &End::found(saved, Made::Done));
-            }
-        }
     }
 
     /// The user has looked for the try of this time. Does nothing if that isn't the
@@ -420,7 +392,7 @@ impl State {
     pub fn settle_deed(&mut self, id: &DeedId, at: Timestamp, is_there: bool) {
         let saved = self.known.get(id);
         let saved = saved.filter(|deed| is_open(deed) && deed.sent_at == at);
-        let Some(deed) = saved.map(|saved| saved.deed.clone()) else {
+        let Some(label) = saved.map(|deed| label(&deed.deed)) else {
             return;
         };
         if self.deeds.has(id) {
@@ -432,9 +404,9 @@ impl State {
             (DeedState::NotMade, NOT_SEEN)
         };
         self.change_deed(id, state);
-        self.log_action(&label(&deed), saw);
+        self.log_action(&label, saw);
         if is_there {
-            self.thread_was_turned(&deed);
+            self.turn_was_made(id);
         }
     }
 

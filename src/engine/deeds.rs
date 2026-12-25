@@ -16,6 +16,7 @@ mod queue;
 mod quick;
 mod texts;
 mod tries;
+mod turns;
 mod warning;
 mod words;
 
@@ -31,6 +32,7 @@ pub use self::queue::Deeds;
 use self::queue::{First, Question, item};
 use self::quick::Quick;
 pub use self::texts::Texts;
+pub use self::turns::is_told;
 use self::warning::with_past;
 use self::words::{End, ON_ITS_WAY, label, message, not_sent, refused, result};
 pub use self::words::{is_on_github, unchanged};
@@ -359,7 +361,7 @@ impl Engine {
         }
         if end.made().is_some_and(is_sure) {
             state.review_was_sent(deed);
-            state.thread_was_turned(deed);
+            state.turn_was_made(&order.id());
         }
     }
 

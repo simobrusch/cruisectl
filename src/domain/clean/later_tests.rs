@@ -100,6 +100,19 @@ fn whoever_resolves_has_seen_only_what_was_there() {
     assert_eq!(later(&[pr, late, more()]), []);
 }
 
+/// The user opens and resolves it again. What is known then still has it as resolved the
+/// first time, and a reading from in between comes late.
+#[test]
+fn a_late_reading_does_not_make_a_thread_forget_what_was_seen() {
+    let mut pr = first(reading(true, &["1"]));
+    pr.reopen(&thread());
+    pr.resolve(&thread(), &[id("1")]);
+
+    let late = reading(false, &["1"]);
+    let more = reading(true, &["1", "2"]);
+    assert_eq!(later(&[pr, late, more]), [id("2")]);
+}
+
 #[test]
 fn a_person_opens_no_resolved_thread() {
     let mut more = reading(true, &["1", "2"]);

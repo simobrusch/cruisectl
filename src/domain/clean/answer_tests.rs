@@ -52,6 +52,7 @@ fn fixed(commit: &str, in_branch: Option<bool>) -> Answered {
 fn to_the_first(answer: &Answered) -> OwnAnswer {
     OwnAnswer {
         answer: answer.clone(),
+        at: Timestamp::UNIX_EPOCH,
         edited: None,
     }
 }

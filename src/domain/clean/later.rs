@@ -61,7 +61,8 @@ impl Pr {
         self.resolved.push(ResolvedThread {
             id: thread.clone(),
             remarks: seen.to_vec(),
-            is_shown: self.is_resolved(thread) == Some(true),
+            // What was read last can be from before, also if it calls it resolved.
+            is_shown: false,
         });
     }
 

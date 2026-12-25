@@ -12,6 +12,7 @@ use crate::domain::{Pr, Remark, RemarkHead, Sha, Talk, Thread};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnAnswer {
     pub answer: Answered,
+    pub at: Timestamp,
     /// When the text that they saw was changed the last time, `None` if it never was.
     /// Some bots write each of their reviews over the one before, so an answer is
     /// about one text only.
