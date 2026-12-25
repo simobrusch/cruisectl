@@ -1,38 +1,63 @@
-//! The changed files with their diffs.
+//! The changed files of a pull request.
 
-use ratatui::style::Style;
+use std::collections::BTreeSet;
+
 use ratatui::text::Span;
 
 use super::Context;
-use super::doc::{Doc, code, removed};
+use super::diff;
+use super::doc::{About, Doc, removed};
 use super::shorten::{Long, fit_path};
 use super::words::count;
-use crate::domain::{ChangeBody, Changes, FileChange, Hunk, Pr, Row, RowKind, Subject};
+use crate::domain::{ChangeKind, Changes, FileChange, Pr, Subject};
 use crate::ui::screens::looks::Looks;
 use crate::ui::text::{clean, width};
 
-/// The columns of a line number.
-const NUMBER: usize = 4;
 const INDENT: &str = "  ";
+const OPEN: &str = "▾ ";
+const FOLDED: &str = "▸ ";
 
-pub fn draw(doc: &mut Doc, pr: &Pr, looks: &Looks, context: &Context) {
+/// `folded` are the paths of the files that show only their names.
+pub fn draw(
+    doc: &mut Doc,
+    pr: &Pr,
+    looks: &Looks,
+    folded: Option<&BTreeSet<String>>,
+    context: &Context,
+) {
     let at = Subject::Changes(pr.id.clone());
     if let Some((state, style)) = looks.state(&at, context.now, context.theme) {
         doc.wrapped(Span::raw(""), &state, style);
         doc.gap();
     }
     if let Some(changes) = looks.changes(&pr.id) {
-        draw_files(doc, changes);
+        let is_folded = |file: &FileChange| folded.is_some_and(|all| all.contains(&file.path));
+        draw_files(doc, changes, is_folded);
     }
 }
 
-fn draw_files(doc: &mut Doc, changes: &Changes) {
+/// Where the name of a file stands above its lines.
+pub fn part(file: &FileChange) -> String {
+    format!("file {}", file.path)
+}
+
+fn draw_files(doc: &mut Doc, changes: &Changes, is_folded: impl Fn(&FileChange) -> bool) {
     let files = &changes.files;
+    if files.is_empty() && changes.is_cut {
+        doc.prose_note(
+            "GitHub listed no files, but there are some. \
+             Open the pull request in the browser to see them.",
+        );
+        return;
+    }
     if files.is_empty() {
         doc.note("No changed files.");
         return;
     }
-    let sum = |lines: fn(&FileChange) -> u32| files.iter().map(lines).sum::<u32>();
+    let sum = |lines: fn(&FileChange) -> u32| {
+        let lines = files.iter().map(|file| u64::from(lines(file)));
+        lines.sum::<u64>()
+    };
     let mut total = vec![Span::styled(
         count(files.len(), "file", "files"),
         doc.theme.title(),
@@ -40,27 +65,50 @@ fn draw_files(doc: &mut Doc, changes: &Changes) {
     total.extend(sizes(doc, sum(|file| file.added), sum(|file| file.removed)));
     doc.line(total);
     if changes.is_cut {
-        doc.note("There are more files. GitHub doesn't list them all.");
+        doc.prose_note(
+            "There are more files. Open the pull request in the browser to see them all.",
+        );
     }
     if files.len() > 1 {
         draw_list(doc, files);
     }
-    for file in files {
+    for (index, file) in files.iter().enumerate() {
         doc.gap();
-        doc.part(format!("file {}", file.path));
-        let path = Span::styled(clean(&file.path), doc.theme.title());
-        doc.line_with(Vec::new(), Long::path(path), Vec::new());
+        doc.part(part(file));
+        let is_folded = is_folded(file);
+        draw_name(doc, file, is_folded);
+        doc.about(About::File(index));
+        if is_folded {
+            continue;
+        }
         if let Some(old) = &file.old_path {
             doc.note(&format!("Before: {}", clean(old)));
         }
-        draw_body(doc, &file.body);
+        diff::draw(doc, index, file);
     }
+}
+
+/// The name, what happened to the file, and its size if no lines follow.
+fn draw_name(doc: &mut Doc, file: &FileChange, is_folded: bool) {
+    let mark = Span::raw(if is_folded { FOLDED } else { OPEN });
+    let path = Span::styled(clean(&file.path), doc.theme.title());
+    let word = match file.kind {
+        ChangeKind::Added => "   new",
+        ChangeKind::Removed => "   deleted",
+        ChangeKind::Renamed => "   renamed",
+        ChangeKind::Copied => "   copied",
+        ChangeKind::Modified | ChangeKind::Other => "",
+    };
+    let word = (!word.is_empty()).then(|| doc.dim(word));
+    let sizes = is_folded.then(|| sizes(doc, file.added.into(), file.removed.into()));
+    let after = word.into_iter().chain(sizes.into_iter().flatten());
+    doc.line_with(vec![mark], Long::path(path), after.collect());
 }
 
 /// Every file with its sizes, which start in the same column.
 fn draw_list(doc: &mut Doc, files: &[FileChange]) {
     let rows = files.iter().map(|file| {
-        let sizes = sizes(doc, file.added, file.removed);
+        let sizes = sizes(doc, file.added.into(), file.removed.into());
         (clean(&file.path), sizes)
     });
     let rows: Vec<_> = rows.collect();
@@ -70,65 +118,19 @@ fn draw_list(doc: &mut Doc, files: &[FileChange]) {
     // Whole folders are cut, so the longest path may leave some of the room.
     let paths = rows.iter().map(|(path, _)| width(&fit_path(path, room)));
     let most = paths.max().unwrap_or(0);
-    for (path, sizes) in rows {
+    for (index, (path, sizes)) in rows.into_iter().enumerate() {
         let missing = most.saturating_sub(width(&fit_path(&path, most)));
         let gap = Span::raw(" ".repeat(missing));
         let path = Long::path(Span::raw(path)).at_most(most);
         let after = [gap].into_iter().chain(sizes).collect();
         doc.line_with(vec![Span::raw(INDENT)], path, after);
+        doc.about(About::Listed(index));
     }
 }
 
-fn sizes(doc: &Doc, added: u32, removed_lines: u32) -> [Span<'static>; 2] {
+fn sizes(doc: &Doc, added: u64, removed_lines: u64) -> [Span<'static>; 2] {
     [
         Span::styled(format!("   +{added}"), doc.theme.good()),
         Span::styled(format!(" -{removed_lines}"), removed(doc.theme)),
     ]
-}
-
-fn draw_body(doc: &mut Doc, body: &ChangeBody) {
-    let why = match body {
-        ChangeBody::Rows(hunks) if !hunks.is_empty() => {
-            for hunk in hunks {
-                draw_hunk(doc, hunk);
-            }
-            return;
-        }
-        ChangeBody::OnlyRenamed => "Only the name changed.",
-        ChangeBody::TooLarge => "No preview. The change is too large.",
-        ChangeBody::Binary => "No preview. The file is binary.",
-        ChangeBody::Rows(_) | ChangeBody::NoPatch => "No preview. The file is binary or too large.",
-        ChangeBody::Unreadable => "No preview. The answer of GitHub can't be read.",
-    };
-    doc.note(why);
-}
-
-fn draw_hunk(doc: &mut Doc, hunk: &Hunk) {
-    doc.note(&code(&hunk.header));
-    let mut was_change = false;
-    for row in &hunk.lines {
-        draw_row(doc, row);
-        let is_change = matches!(row.kind, RowKind::Added | RowKind::Removed);
-        if let Some(drawn) = doc.rows.last_mut() {
-            drawn.starts_change = is_change && !was_change;
-        }
-        was_change = is_change;
-    }
-}
-
-fn draw_row(doc: &mut Doc, row: &Row) {
-    let (sign, style, number) = match row.kind {
-        RowKind::Added => ('+', doc.theme.good(), row.new),
-        RowKind::Removed => ('-', removed(doc.theme), row.old),
-        RowKind::Same => (' ', Style::new(), row.new),
-        RowKind::NoNewline | RowKind::Cut => {
-            doc.note(&format!("{}{}", " ".repeat(NUMBER + 1), code(&row.text)));
-            return;
-        }
-    };
-    let number = number.map(|number| number.to_string()).unwrap_or_default();
-    doc.line(vec![
-        doc.dim(format!("{number:>NUMBER$} ")),
-        Span::styled(format!("{sign} {}", code(&row.text)), style),
-    ]);
 }
