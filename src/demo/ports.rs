@@ -1,13 +1,13 @@
 //! The ports of the demo: the made-up sprint, kept in memory.
 
-use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use async_trait::async_trait;
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use super::agents::agents;
+use super::agents::{agents, started};
 use super::edit::Issues;
 use super::posts::Posts;
 use super::sprints::Sprints;
@@ -22,6 +22,7 @@ use crate::ports::{
     JiraData, LostPost, Moving, NewPost, NewSprint, NotPosted, OpenPost, Place, PortError, Ports,
     Posted, RankMove, Refusal, Sent, SprintMove, SprintStart, StatusMove, Unplanned,
 };
+use crate::pty::Launch;
 
 /// The story that the demo never lets into the last column, to show a refusal.
 const NEEDS_APPROVAL: &str = "PAY-133";
@@ -45,6 +46,7 @@ pub fn ports(now: Timestamp) -> Ports {
         fresh: Mutex::default(),
         issues: Mutex::default(),
         posts: Mutex::default(),
+        folder: OnceLock::new(),
     });
     Ports {
         jira: demo.clone(),
@@ -69,6 +71,8 @@ struct Demo {
     issues: Mutex<Issues>,
     /// Comments and logged time since the start.
     posts: Mutex<Posts>,
+    /// Where the programs that play agents run.
+    folder: OnceLock<PathBuf>,
 }
 
 impl Demo {
@@ -296,7 +300,12 @@ impl Agents for Demo {
     }
 
     fn of_demo(&self, folder: &Path) -> Vec<DemoAgent> {
+        let _ = self.folder.set(folder.into());
         agents(&self.sessions, folder)
+    }
+
+    fn play(&self, instructions: &str) -> Option<Launch> {
+        Some(started(instructions, self.folder.get()?))
     }
 }
 

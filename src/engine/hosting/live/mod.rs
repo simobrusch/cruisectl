@@ -3,6 +3,7 @@
 //! The user sees everything that an agent is told before it starts. Meanwhile, the
 //! engine watches its login and its folder, and in the end it takes over the commits.
 
+mod demo;
 mod follow;
 mod left;
 mod offer;
@@ -40,9 +41,6 @@ pub(super) struct Live {
     pause: Duration,
     /// Where all work folders are.
     root: PathBuf,
-    /// Scripts play the agents, so they need no sandbox.
-    #[cfg(test)]
-    is_fake: bool,
 }
 
 impl Live {
@@ -56,8 +54,6 @@ impl Live {
             tasks: TaskTracker::new(),
             pause: PAUSE,
             root: data.join(WORK),
-            #[cfg(test)]
-            is_fake: false,
         }
     }
 }
@@ -117,6 +113,10 @@ impl Engine {
                     Box::pin(starting).await
                 }
             },
+            _ if self.lock().demo => {
+                let made_up = self.agent_of_demo(account.as_ref(), request, screen);
+                made_up.await
+            }
             _ => Err(NO_AGENTS.into()),
         };
         answer.unwrap_or_else(AgentAnswer::Failed)
@@ -138,3 +138,6 @@ impl Host {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

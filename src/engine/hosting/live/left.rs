@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use super::follow::not_taken;
+use super::follow::{not_taken, put_away};
 use crate::domain::work::{WorkId, WorkPlace};
 use crate::engine::Engine;
 use crate::engine::hosting::Host;
@@ -17,7 +17,9 @@ impl Engine {
         let Some(live) = &host.live else {
             return;
         };
-        let left = self.lock().own.left_by_engines();
+        let mut left = self.lock().own.ended_agents();
+        // The engine can also have ended right after its agent.
+        left.retain(|session| !session.notes.contains(&put_away(&session.folder)));
         if left.is_empty() {
             return;
         }
@@ -27,7 +29,7 @@ impl Engine {
             let Program::Agent { story, repo, .. } = session.program else {
                 continue;
             };
-            // The newest session of a folder comes first.
+            // The newest one has all that the others left.
             if !seen.insert(session.folder.clone()) {
                 continue;
             }
@@ -61,8 +63,11 @@ impl Engine {
                 branch,
             };
             match live.folders.take_over(&work).await {
-                Ok(Some(what)) => self.change(|state| state.note(session.id, vec![what])),
-                Ok(None) => {}
+                Ok(what) => {
+                    let about = what.into_iter().chain([put_away(&session.folder)]);
+                    self.change(|state| state.note(session.id, about.collect()));
+                }
+                // The next engine tries it again.
                 Err(failure) => {
                     self.change(|state| state.note(session.id, vec![not_taken(&failure.why)]));
                 }

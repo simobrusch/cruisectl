@@ -142,15 +142,11 @@ impl Own {
         session.news.clone()
     }
 
-    /// The agents that ended with an engine, the newest first. Nobody may have looked
-    /// after what they left.
-    pub fn left_by_engines(&self) -> Vec<SavedSession> {
-        let with_engine = |x: &&OwnSession| {
-            let how = [How::EngineLost, How::EngineStopped].map(SessionState::Ended);
-            x.saved.program != Program::Shell && how.contains(&x.saved.state)
-        };
-        let left = self.0.iter().rev().filter(with_engine);
-        left.map(|x| x.saved.clone()).collect()
+    /// All agents that have ended, the newest first.
+    pub fn ended_agents(&self) -> Vec<SavedSession> {
+        let is_one = |x: &&OwnSession| x.news.is_none() && x.saved.program != Program::Shell;
+        let ended = self.0.iter().rev().filter(is_one);
+        ended.map(|x| x.saved.clone()).collect()
     }
 
     /// The folder in which an agent last worked on this story in this repo.

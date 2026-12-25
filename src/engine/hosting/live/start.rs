@@ -94,8 +94,6 @@ impl Engine {
         let new = NewSession {
             colors: screen.1,
             conversation: Some(conversation.id.to_string()),
-            #[cfg(test)]
-            is_fake: live.is_fake,
             ..NewSession::new(runs, launch, screen.0)
         };
         // All this took a while.

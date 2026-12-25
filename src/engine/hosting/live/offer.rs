@@ -42,6 +42,16 @@ impl Engine {
         for repo in &mut repos {
             self.keep_branch(live, account, key, repo).await;
         }
+        self.offer_in(account, key, repos).await
+    }
+
+    /// With the story as Jira has it now.
+    pub(super) async fn offer_in(
+        &self,
+        account: Option<&JiraAccount>,
+        key: &StoryKey,
+        repos: Vec<AgentRepo>,
+    ) -> Result<Offer, String> {
         let details = self.details(key.clone(), None).await;
         let details = details.map_err(|unread| unread.why)?;
         self.check_account(account)?;
@@ -91,7 +101,7 @@ impl Engine {
     }
 
     /// The story, if the user still has the account that they saw.
-    fn story_on_board(
+    pub(super) fn story_on_board(
         &self,
         account: Option<&JiraAccount>,
         key: &StoryKey,

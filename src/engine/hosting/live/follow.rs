@@ -1,5 +1,6 @@
 //! Looks after an agent in a terminal until its work is put away.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -77,10 +78,7 @@ impl Engine {
             Err(failure) => about.lasting.push(not_taken(&failure.why)),
         }
         folders.leave(&opening.place).await;
-        about.lasting.push(format!(
-            "Its files are in {}.",
-            opening.place.folder.display()
-        ));
+        about.lasting.push(put_away(&opening.place.folder));
         self.change(|state| state.note(session, about.lasting));
         drop(claim);
     }
@@ -123,6 +121,11 @@ impl Engine {
             let _ = news.wait_for(|told| told.state.is_over()).await;
         }
     }
+}
+
+/// The last note of every agent whose work was put away, also if that failed.
+pub(super) fn put_away(folder: &Path) -> String {
+    format!("Its files are in {}.", folder.display())
 }
 
 /// Never as if there was nothing to say.
