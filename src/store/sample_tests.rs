@@ -163,10 +163,12 @@ fn database(path: &Path, version: usize, sample: &Value) {
     }
 }
 
-/// A migration may have emptied the cache, which is only a copy.
-fn assert_reads<T: Cached + PartialEq>(store: &Store, expected: &[T]) {
+/// A migration may have emptied the cache, which is only a copy. Otherwise all rows
+/// of the sample have to be there. Older samples may have fewer.
+fn assert_reads<T: Cached + PartialEq>(store: &Store, all: &[T], sample: &Value) {
     let loaded = store.load::<T>().expect("load");
-    let is_right = loaded.items.is_empty() || loaded.items == expected;
+    let count = sample[T::KIND].as_array().map_or(0, Vec::len);
+    let is_right = loaded.items.is_empty() || loaded.items == all[..count];
     assert!(
         loaded.problems.is_empty() && is_right,
         "{}: {WHAT_TO_DO}",
@@ -191,13 +193,13 @@ fn rows_of_every_version_can_be_read() {
 
         let store = Store::open(&path).expect("upgrade");
 
-        assert_reads(&store, &stories());
-        assert_reads(&store, &repos());
-        assert_reads(&store, &[alex()]);
-        assert_reads(&store, &prs());
-        assert_reads(&store, &runs());
-        assert_reads(&store, &sessions());
-        assert_reads(&store, &[sprint()]);
+        assert_reads(&store, &stories(), &sample);
+        assert_reads(&store, &repos(), &sample);
+        assert_reads(&store, &[alex()], &sample);
+        assert_reads(&store, &prs(), &sample);
+        assert_reads(&store, &runs(), &sample);
+        assert_reads(&store, &sessions(), &sample);
+        assert_reads(&store, &[sprint()], &sample);
         let meta = store.load_meta().expect(WHAT_TO_DO);
         assert!(meta.is_none_or(|meta| meta == board()), "{WHAT_TO_DO}");
         let own = store.load_sessions().expect("load");

@@ -117,11 +117,6 @@ fn gaps() -> Vec<Gap> {
         Gap::CheckUnclear(build()),
         Gap::ApprovalPending(build()),
         Gap::FixUnconfirmed(RemarkId("IC_1".into())),
-        Gap::AiReviewUnclear {
-            who: "copilot".into(),
-            says: "I was unable to review this pull request.".into(),
-        },
-        Gap::AiReviewOutdated("copilot".into()),
         Gap::RightUnknown,
         Gap::QueueUnknown,
         Gap::MergeStateUnclear,
@@ -234,6 +229,17 @@ pub fn pr() -> Pr {
     }
 }
 
+/// Apart from `gaps`, since rows that were saved with those must stay as they are.
+fn ai_review_gaps() -> Vec<Gap> {
+    vec![
+        Gap::AiReviewUnclear {
+            who: "copilot".into(),
+            says: "I was unable to review this pull request.".into(),
+        },
+        Gap::AiReviewOutdated("copilot".into()),
+    ]
+}
+
 /// One with every link, state, cleanliness and merge state that `pr` leaves out.
 pub fn prs() -> Vec<Pr> {
     let numbered = |number, change: fn(Pr) -> Pr| {
@@ -266,6 +272,10 @@ pub fn prs() -> Vec<Pr> {
         numbered(16, |pr| Pr {
             link: Link::None,
             story: None,
+            ..pr
+        }),
+        numbered(17, |pr| Pr {
+            clean: Cleanliness::Unknown(ai_review_gaps()),
             ..pr
         }),
     ]
