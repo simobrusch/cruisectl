@@ -86,6 +86,8 @@ struct Asked {
     /// By now, the user can see another one.
     account: Option<JiraAccount>,
     what: What,
+    /// The draft that it saves or sends.
+    draft: Option<Uuid>,
     /// What to say once the text is saved, if its form has closed meanwhile.
     kept: Option<String>,
 }
@@ -255,7 +257,12 @@ impl App {
         what: What,
     ) -> Effect {
         self.last_ask += 1;
+        let draft = match &request {
+            PostRequest::Keep(post) | PostRequest::Send { post, .. } => Some(post.id),
+            _ => None,
+        };
         self.posts.asked.push(Asked {
+            draft,
             ask: self.last_ask,
             account: account.clone(),
             what,

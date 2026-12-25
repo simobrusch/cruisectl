@@ -2,11 +2,13 @@
 //! answers a save, so its snapshot says whether the disk has the text.
 
 use cruisectl::domain::*;
+use cruisectl::protocol::ToEngine;
 use cruisectl::ui::app::Effect;
 
 use super::edit_story::{KEY, account, edit_page, form_of, with_edit};
 use super::support::*;
 use super::{new_story_support as stories, posts_support as posts};
+use crossterm::event::KeyCode;
 
 const DISK: &str = "The disk is full.";
 const SAVING: &str = "Saving...";
@@ -49,6 +51,36 @@ fn story_over(data: Snapshot) -> Ui {
     ui
 }
 
+fn change(stage: EditStage, is_on_disk: bool) -> Snapshot {
+    let mut data = with_edit(stage);
+    data.edits[0].is_on_disk = is_on_disk;
+    data.account = Some(account());
+    data
+}
+
+/// The same with a change of a story.
+fn change_over(data: Snapshot) -> Ui {
+    let mut ui = form_of(edit_page(&[], true));
+    posts::receive(&mut ui, data);
+    ui
+}
+
+/// Without a change of the story.
+fn no_change() -> Snapshot {
+    Snapshot {
+        account: Some(account()),
+        ..snapshot()
+    }
+}
+
+/// The number of the only question about a text.
+fn number(effects: &[Effect]) -> u64 {
+    match effects {
+        [Effect::Send(ToEngine::Post { ask, .. } | ToEngine::NewStory { ask, .. })] => *ask,
+        other => panic!("one question, not {other:?}"),
+    }
+}
+
 fn not_saved(ui: &mut Ui, ask: u64) {
     let (id, why) = (posts::ID, DISK.to_string());
     posts::answer(ui, ask, PostAnswer::NotSent { id, why });
@@ -69,10 +101,8 @@ fn closed_again() -> Vec<(Ui, u64, &'static str)> {
     assert_eq!(stories::typed(&effects).title, TEXT);
     let (story_ask, _) = stories::asked(&effects);
 
-    // The snapshot doesn't say it of a change, so the engine is always asked.
-    let page = edit_page(&[], true);
-    let input = page.input.clone();
-    let mut edit = form_of(page);
+    let input = edit_page(&[], true).input;
+    let mut edit = change_over(change(EditStage::Writing, false));
     let effects = edit.key(ESC);
     assert_eq!(stories::typed(&effects), input);
     let (edit_ask, _) = stories::asked(&effects);
@@ -106,7 +136,7 @@ fn a_failed_save_says_where_the_text_still_is() {
     for (mut ui, ask, next) in closed_again() {
         let mut data = comment(PostStage::Writing, false);
         data.unsaved = story(UnsavedStage::Writing, false).unsaved;
-        data.edits = with_edit(EditStage::Writing).edits;
+        data.edits = change(EditStage::Writing, false).edits;
         if next.contains(KEY) {
             // Those of another account are elsewhere.
             data.account = Some(account());
@@ -127,6 +157,17 @@ fn a_draft_on_disk_is_called_kept_at_once() {
         assert_eq!(ui.key(ESC), []);
         assert!(ui.bottom().contains("Kept as a draft."), "{}", ui.bottom());
     }
+    // Another window may have typed more since. Then this one has old words.
+    let told = [
+        (EditStage::Writing, "Kept, but PAY-142 isn't changed"),
+        (EditStage::Unclear, "It's unclear whether PAY-142"),
+        (EditStage::Replaced, "to see what was replaced"),
+    ];
+    for (stage, text) in told {
+        let mut ui = change_over(change(stage, true));
+        assert_eq!(ui.key(ESC), []);
+        assert!(ui.bottom().contains(text), "{}", ui.bottom());
+    }
 }
 
 /// Saving it again would bring back what was thrown away.
@@ -138,6 +179,7 @@ fn a_draft_that_another_window_ended_is_not_called_kept() {
         comment_over(comment(PostStage::Arrived, true)),
         story_over(snapshot()),
         story_over(story(UnsavedStage::Created(key), true)),
+        change_over(no_change()),
     ];
     for mut ui in ended {
         assert_eq!(ui.key(ESC), []);
@@ -149,7 +191,9 @@ fn a_draft_that_another_window_ended_is_not_called_kept() {
 fn a_draft_that_another_window_sends_is_on_its_way() {
     let post = comment_over(comment(PostStage::Sending, true));
     let new = story_over(story(UnsavedStage::Saving, true));
-    for mut ui in [post, new] {
+    let edit = change_over(change(EditStage::Saving, true));
+    let forms = vec![post, new, edit];
+    for mut ui in forms {
         assert_eq!(ui.key(ESC), []);
         assert!(ui.bottom().contains("on its way to Jira"), "{}", ui.text());
     }
@@ -180,16 +224,176 @@ fn a_snapshot_that_lacks_something_leaves_it_to_the_engine() {
     }
 }
 
-/// Jira may have all of it since, and then the engine has nothing to save.
+/// Another window can have sent the same text since.
 #[test]
-fn a_story_that_was_created_meanwhile_is_not_called_kept() {
-    let mut ui = story_over(story(UnsavedStage::Writing, true));
-    ui.keys("!");
-    let (ask, _) = stories::asked(&ui.key(ESC));
+fn a_saved_text_is_called_kept_only_if_it_is_still_a_draft() {
     let created = UnsavedStage::Created(StoryKey("PAY-170".into()));
-    posts::receive(&mut ui, story(created, true));
-    stories::kept(&mut ui, ask);
-    assert!(ui.bottom().contains(GONE), "{}", ui.bottom());
+    let told = [
+        (story(created, true), GONE),
+        // The board shows it already.
+        (snapshot(), GONE),
+        (story(UnsavedStage::Saving, true), "on its way to Jira"),
+        (story(UnsavedStage::Writing, true), "Kept as a draft."),
+    ];
+    for (data, text) in told {
+        let mut ui = story_over(story(UnsavedStage::Writing, true));
+        ui.keys("!");
+        let (ask, _) = stories::asked(&ui.key(ESC));
+        posts::receive(&mut ui, data);
+        stories::kept(&mut ui, ask);
+        assert!(ui.bottom().contains(text), "{}", ui.bottom());
+    }
+    let told = [
+        (
+            comment(PostStage::Arrived, true),
+            "Jira has your comment, but check who",
+        ),
+        (comment(PostStage::Sending, true), "on its way to Jira"),
+        (comment(PostStage::Writing, true), "Kept as a draft."),
+    ];
+    for (data, text) in told {
+        let mut ui = comment_over(comment(PostStage::Writing, true));
+        ui.keys("!");
+        let (ask, _) = posts::asked(&ui.key(ESC));
+        posts::receive(&mut ui, data);
+        posts::kept(&mut ui, ask);
+        assert!(ui.bottom().contains(text), "{}", ui.bottom());
+        ui.key(ESC);
+        assert!(!ui.shows("Kept"), "{}", ui.text());
+    }
+    let told = [
+        (change(EditStage::Saving, true), "on its way to Jira"),
+        (change(EditStage::Writing, true), "Kept, but PAY-142"),
+    ];
+    for (data, text) in told {
+        let mut ui = change_over(change(EditStage::Writing, true));
+        ui.keys("!");
+        let (ask, _) = stories::asked(&ui.key(ESC));
+        posts::receive(&mut ui, data);
+        stories::kept(&mut ui, ask);
+        assert!(ui.bottom().contains(text), "{}", ui.bottom());
+    }
+}
+
+/// The user typed something and took it back, so nothing waits for Jira.
+#[test]
+fn a_story_left_as_it_is_has_no_change_to_save() {
+    let told = "PAY-142 has no change to save.";
+    for is_answered_first in [true, false] {
+        let mut ui = form_of(edit_page(&[], false));
+        ui.keys("!");
+        ui.key(KeyCode::Backspace);
+        let save = |ui: &mut Ui, effects: &[Effect]| {
+            let (ask, _) = stories::asked(effects);
+            posts::receive(ui, no_change());
+            stories::kept(ui, ask);
+        };
+        if is_answered_first {
+            let effects = stories::tick(&mut ui, 0);
+            save(&mut ui, &effects);
+            assert_eq!(ui.key(ESC), []);
+        } else {
+            let effects = ui.key(ESC);
+            save(&mut ui, &effects);
+        }
+        assert!(ui.bottom().contains(told), "{}", ui.bottom());
+    }
+}
+
+/// The later save has all words of the older one.
+#[test]
+fn a_failed_save_is_no_news_while_a_later_one_is_on_its_way() {
+    type Saved = fn(&mut Ui, u64);
+    let forms = || -> Vec<(Ui, Snapshot, Saved)> {
+        let post = |is_on_disk| comment(PostStage::Writing, is_on_disk);
+        let new = |is_on_disk| story(UnsavedStage::Writing, is_on_disk);
+        let edit = |is_on_disk| change(EditStage::Writing, is_on_disk);
+        vec![
+            (comment_over(post(true)), post(false), posts::kept),
+            (story_over(new(true)), new(false), stories::kept),
+            (change_over(edit(true)), edit(false), stories::kept),
+        ]
+    };
+    for is_saved in [true, false] {
+        for (mut ui, in_memory, saved) in forms() {
+            ui.keys("a");
+            let older = number(&stories::tick(&mut ui, 10));
+            ui.keys("b");
+            let later = number(&ui.key(ESC));
+            posts::receive(&mut ui, in_memory);
+            not_saved(&mut ui, older);
+            assert!(ui.bottom().contains(SAVING), "{}", ui.bottom());
+            if is_saved {
+                saved(&mut ui, later);
+                assert!(ui.bottom().contains("Kept"), "{}", ui.bottom());
+                continue;
+            }
+            not_saved(&mut ui, later);
+            let text = ui.bottom();
+            assert!(text.contains("to try again"), "{text}");
+            assert!(!text.contains("more)"), "{text}");
+        }
+    }
+}
+
+/// The user went on with the text before its save failed.
+#[test]
+fn a_form_opened_again_takes_over_the_failed_save_of_the_closed_one() {
+    let mut post = comment_over(comment(PostStage::Writing, true));
+    post.keys("!");
+    let closed = number(&post.key(ESC));
+    comment_again(&mut post);
+    post.keys("?");
+    posts::asked(&posts::tick(&mut post, 10));
+
+    let mut new = story_over(story(UnsavedStage::Writing, true));
+    new.keys("!");
+    let new_closed = number(&new.key(ESC));
+    story_again(&mut new);
+    new.keys("?");
+    stories::asked(&stories::tick(&mut new, 10));
+
+    for (mut ui, closed) in [(post, closed), (new, new_closed)] {
+        not_saved(&mut ui, closed);
+        assert!(!ui.shows(DISK), "{}", ui.text());
+    }
+}
+
+fn comment_again(ui: &mut Ui) {
+    ui.command(":unsent");
+    let (ask, _) = posts::asked(&ui.keys("1"));
+    let page = PostAnswer::Page(Box::new(posts::page(PostKind::Comment)));
+    posts::answer(ui, ask, page);
+}
+
+fn story_again(ui: &mut Ui) {
+    let (ask, _) = stories::asked(&ui.key(ENTER));
+    let page = StoryAnswer::Page(Box::new(stories::page()));
+    stories::answer(ui, ask, page);
+}
+
+/// Jira's answer isn't about the words, so the user has to know it.
+#[test]
+fn a_refusal_is_news_although_the_draft_is_saved_again() {
+    let mut ui = story_over(story(UnsavedStage::Writing, true));
+    ui.click("Priority");
+    ui.double_click("High");
+    let sent = number(&ui.ctrl('s'));
+    ui.key(ESC);
+    story_again(&mut ui);
+    ui.keys("!");
+    stories::asked(&stories::tick(&mut ui, 10));
+    not_saved(&mut ui, sent);
+    assert!(ui.shows(&format!("Not created: {DISK}")), "{}", ui.text());
+
+    let mut ui = comment_over(comment(PostStage::Writing, true));
+    let sent = number(&ui.ctrl('s'));
+    ui.key(ESC);
+    comment_again(&mut ui);
+    ui.keys("!");
+    posts::asked(&posts::tick(&mut ui, 10));
+    not_saved(&mut ui, sent);
+    assert!(ui.shows(&format!("Not sent: {DISK}")), "{}", ui.text());
 }
 
 /// The user threw a comment away, and the engine asks whether that is meant.
@@ -234,7 +438,8 @@ fn two_closed() -> (Ui, u64, u64) {
     ui.keys("First");
     let (first, _) = posts::asked(&ui.key(ESC));
     let (page, _) = posts::asked(&ui.keys("T"));
-    let time = posts::page(PostKind::Time);
+    let mut time = posts::page(PostKind::Time);
+    time.id = uuid::Uuid::from_u128(98);
     posts::answer(&mut ui, page, PostAnswer::Page(Box::new(time)));
     ui.keys("1h");
     let (second, _) = posts::asked(&ui.key(ESC));
@@ -269,6 +474,7 @@ fn a_comment_and_a_story_wait_for_each_other() {
         let (post, _) = posts::asked(&ui.key(ESC));
         let (page, _) = stories::asked(&ui.keys("e"));
         let edit = edit_page(&[], false);
+        posts::receive(&mut ui, with_edit(EditStage::Writing));
         stories::answer(&mut ui, page, StoryAnswer::Page(Box::new(edit)));
         ui.keys("!");
         let (story, _) = stories::asked(&ui.key(ESC));

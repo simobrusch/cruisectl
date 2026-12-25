@@ -608,6 +608,9 @@ fn a_kept_draft_is_only_in_the_backlog() {
     };
     let mut ui = new_form();
     let (ask, _) = asked(&ui.key(ESC));
+    let mut data = kanban(BoardKind::ColumnsAndBacklog);
+    data.unsaved = unsaved(&[(7, None, UnsavedStage::Writing)]).unsaved;
+    ui.app.on_message(ToUi::Snapshot(Box::new(data)));
     is_kept(&mut ui, ask);
     assert_eq!(ui.bottom(), kept);
 

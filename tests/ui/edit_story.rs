@@ -82,6 +82,13 @@ pub fn with_edit(stage: EditStage) -> cruisectl::domain::Snapshot {
     data
 }
 
+/// The engine shows a change before it says that it is saved.
+pub fn change_shown(ui: &mut Ui, stage: EditStage) {
+    let mut data = with_edit(stage);
+    data.account = Some(account());
+    ui.app.on_message(ToUi::Snapshot(Box::new(data)));
+}
+
 #[test]
 fn the_form_looks_right_in_every_window() {
     for size in SIZES {
@@ -232,6 +239,7 @@ fn closing_keeps_a_change_but_drops_a_story_that_was_only_looked_at() {
     ui.keys("!");
     let (ask, request) = asked(&ui.key(ESC));
     assert!(matches!(request, StoryRequest::Keep { .. }), "{request:?}");
+    change_shown(&mut ui, EditStage::Writing);
     kept(&mut ui, ask);
     assert!(
         ui.shows("Kept, but PAY-142 isn't changed in Jira yet"),
@@ -240,10 +248,10 @@ fn closing_keeps_a_change_but_drops_a_story_that_was_only_looked_at() {
     );
 
     // Nothing was typed in this window, but there is something from before.
-    // The engine says whether it still has that.
-    let page = edit_page(&[], true);
-    let mut ui = form_of(page.clone());
-    assert_eq!(typed(&ui.key(ESC)), page.input);
+    let mut ui = form_of(edit_page(&[], true));
+    change_shown(&mut ui, EditStage::Writing);
+    assert_eq!(ui.key(ESC), []);
+    assert!(ui.shows("Kept, but PAY-142"), "{}", ui.text());
 }
 
 #[test]
@@ -319,9 +327,10 @@ fn a_text_from_the_editor_stays_after_a_no() {
     let mut ui = form_of(page);
     assert!(ui.shows("From the editor"), "{}", ui.text());
     ui.keys("n");
-    // A drop would delete it.
-    let (_, request) = asked(&ui.key(ESC));
-    assert!(matches!(request, StoryRequest::Keep { .. }), "{request:?}");
+    // The engine shows it as a change. A drop would delete it.
+    change_shown(&mut ui, EditStage::Writing);
+    assert_eq!(ui.key(ESC), []);
+    assert!(ui.shows("Kept, but PAY-142"), "{}", ui.text());
 }
 
 #[test]

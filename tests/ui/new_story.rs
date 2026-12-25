@@ -299,7 +299,7 @@ fn closing_while_jira_answers_keeps_the_words() {
 
     let effects = ui.key(ESC);
     assert_eq!(typed(&effects).title, "Pay by card");
-    kept(&mut ui, asked(&effects).0);
+    kept_and_shown(&mut ui, asked(&effects).0);
     assert!(ui.bottom().trim_start().starts_with("Kept as a draft."));
 }
 
@@ -334,7 +334,7 @@ fn closing_keeps_a_draft_only_if_there_is_something_to_keep() {
     ui.keys("Pay");
     let effects = ui.key(ESC);
     assert_eq!(typed(&effects).title, "Pay");
-    kept(&mut ui, asked(&effects).0);
+    kept_and_shown(&mut ui, asked(&effects).0);
     assert!(ui.bottom().trim_start().starts_with("Kept as a draft."));
 
     let mut ui = form();

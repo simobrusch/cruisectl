@@ -5,7 +5,7 @@ use cruisectl::domain::*;
 use cruisectl::protocol::ToUi;
 use jiff::SignedDuration;
 
-use super::edit_story::{edit_page, form_of};
+use super::edit_story::{KEY, account, edit_page, form_of, with_edit};
 use super::support::*;
 use super::{new_story_support as stories, posts_support as posts};
 
@@ -33,6 +33,19 @@ fn closed() -> Vec<(Ui, u64, &'static str)> {
         (story, story_ask, "Kept as a draft."),
         (edit, edit_ask, "Kept, but PAY-142 isn't changed"),
     ]
+}
+
+/// The draft of one of these forms as the engine shows it once it is saved.
+fn draft(kept: &str, is_story: bool) -> Snapshot {
+    if kept.contains(KEY) {
+        let mut data = with_edit(EditStage::Writing);
+        data.account = Some(account());
+        data
+    } else if is_story {
+        stories::unsaved(&[(7, None, UnsavedStage::Writing)])
+    } else {
+        posts::unsent(PostStage::Writing)
+    }
 }
 
 /// The engine's answer to a save. Nobody else asked with this number.
@@ -67,9 +80,10 @@ fn answer(ui: &mut Ui, ask: u64, failed: Option<&str>, moved: Option<&str>) {
 
 #[test]
 fn a_closed_form_says_kept_once_it_is_saved() {
-    for (mut ui, ask, kept) in closed() {
+    for (at, (mut ui, ask, kept)) in closed().into_iter().enumerate() {
         assert!(ui.bottom().contains(SAVING), "{}", ui.bottom());
         assert!(!ui.shows("Kept"), "{}", ui.text());
+        posts::receive(&mut ui, draft(kept, at == 1));
         answer(&mut ui, ask, None, None);
         assert!(ui.bottom().contains(kept), "{}", ui.bottom());
     }
@@ -85,9 +99,10 @@ fn a_form_closed_during_a_save_waits_for_it() {
     story.keys("Pay by card");
     let (story_ask, _) = stories::asked(&stories::tick(&mut story, 1));
 
-    for (mut ui, ask) in [(post, post_ask), (story, story_ask)] {
+    for (mut ui, ask, is_story) in [(post, post_ask, false), (story, story_ask, true)] {
         assert_eq!(ui.key(ESC), []);
         assert!(!ui.shows("Kept"), "{}", ui.text());
+        posts::receive(&mut ui, draft("", is_story));
         answer(&mut ui, ask, None, None);
         assert!(ui.bottom().contains("Kept as a draft."), "{}", ui.bottom());
     }
@@ -103,10 +118,8 @@ fn a_form_that_is_saved_says_kept_at_once() {
     let (story_ask, _) = stories::asked(&stories::tick(&mut story, 1));
 
     // The engine shows a draft before it answers.
-    let mut data = posts::unsent(PostStage::Writing);
-    data.unsaved = stories::unsaved(&[(7, None, UnsavedStage::Writing)]).unsaved;
-    for (mut ui, ask) in [(post, post_ask), (story, story_ask)] {
-        posts::receive(&mut ui, data.clone());
+    for (mut ui, ask, is_story) in [(post, post_ask, false), (story, story_ask, true)] {
+        posts::receive(&mut ui, draft("", is_story));
         answer(&mut ui, ask, None, None);
         assert_eq!(ui.key(ESC), []);
         assert!(ui.bottom().contains("Kept as a draft."), "{}", ui.bottom());

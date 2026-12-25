@@ -13,6 +13,7 @@ pub(super) const UNKNOWN: &str = "It's unclear whether the change was saved. Edi
 /// The engine keeps the text until a window with that account has shown it.
 pub(in crate::ui::app) const NOT_HERE: &str =
     "Somebody's text was replaced. Edit the story in its own account to see it.";
+pub(super) const ON_ITS_WAY: &str = "This change is on its way to Jira.";
 const NO_STORY: &str = "Only stories can be edited.";
 
 impl Writing {
@@ -74,6 +75,9 @@ impl App {
             Some(key) if self.can_older_arrive() => {
                 format!("Kept. An older change of {key} can still arrive, or has by now.")
             }
+            Some(key) if self.has_replaced() => {
+                format!("Kept. Edit {key} again to see what was replaced in Jira.")
+            }
             Some(key) => format!("Kept, but {key} isn't changed in Jira yet. Edit it to go on."),
             None => self.kept_draft().into(),
         }
@@ -81,9 +85,27 @@ impl App {
 
     /// Whether nobody knows if Jira has the change that is open.
     fn is_unclear(&mut self) -> bool {
-        let key = self.writing().and_then(|writing| writing.edits.clone());
+        self.edit_stage() == Some(EditStage::Unclear)
+    }
+
+    /// Whether Jira has some of the change that is open, or all of it.
+    fn has_replaced(&mut self) -> bool {
+        self.edit_stage() == Some(EditStage::Replaced)
+    }
+
+    fn edit_stage(&mut self) -> Option<EditStage> {
+        let key = self.writing()?.edits.clone()?;
         let mut edits = self.snapshot.iter().flat_map(|s| &s.edits);
-        edits.any(|edit| Some(&edit.key) == key.as_ref() && edit.stage == EditStage::Unclear)
+        edits.find(|edit| edit.key == key).map(|edit| edit.stage)
+    }
+
+    /// What to say if the form leaves the story as it is.
+    pub(super) fn unchanged_text(&mut self) -> Option<String> {
+        let writing = self.writing()?;
+        let input = writing.form.as_ref()?.input();
+        let is_same = writing.unchanged.as_ref() == Some(&input);
+        let key = self.edited_key().filter(|_| is_same)?;
+        Some(no_change(&key))
     }
 
     /// Whether Jira may get, or have by now, a change from before the one that is open.
@@ -118,4 +140,9 @@ impl App {
             .with_notice(ToShow::Replaced(notice.id));
         self.dialogs.push_front(question.into());
     }
+}
+
+/// About a story with this key, whose text is the one that Jira has.
+pub(super) fn no_change(key: &str) -> String {
+    format!("{key} has no change to save.")
 }

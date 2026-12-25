@@ -3,7 +3,8 @@
 use uuid::Uuid;
 
 use super::{
-    App, Asked, Dialog, Engine, Form, GONE, NOT_HERE, Rest, UNKNOWN, What, Writing, Yes, edit,
+    App, Asked, Dialog, Engine, Form, NOT_HERE, Rest, UNKNOWN, What, Writing, Yes, edit,
+    where_it_is,
 };
 use crate::domain::{Notice, StoryAnswer, StoryKey, StoryPage};
 use crate::ui::app::questions::{Question, ToShow};
@@ -75,7 +76,7 @@ impl App {
                 self.messages.forget_news();
                 self.tell_replaced_by(&asked, &notice);
             }
-            (StoryAnswer::NeedsConfirmation(_), What::Send) if asked.is_edit => {
+            (StoryAnswer::NeedsConfirmation(_), What::Send) if asked.edits.is_some() => {
                 let text = format!(
                     "{} isn't saved: Jira has a question. Edit it again.",
                     asked.name
@@ -175,6 +176,8 @@ impl App {
                 // Its story may have another key by now.
                 writing.edits = Some(edit.key.clone());
             }
+            let is_changed = page.edit.as_ref().is_none_or(|edit| edit.is_changed);
+            writing.unchanged = (!is_changed).then(|| page.input.clone());
             writing.is_typed |= page.edit.as_ref().is_some_and(|edit| edit.is_changed);
             writing.form = Some(match writing.form.take() {
                 Some(form) => {
@@ -202,11 +205,14 @@ impl App {
         });
         let Some((writing, kept)) = kept else {
             // The form was closed meanwhile.
-            let rest = self.rest_of_story(asked.account.as_ref(), id);
-            let kept = asked.kept.as_deref();
-            // Then there was nothing to save.
-            let kept = kept.map(|kept| if rest == Rest::InJira { GONE } else { kept });
-            self.say_kept(kept, moved.as_deref(), is_foreign);
+            let edits = asked.edits.as_ref();
+            let rest = self.rest_of_draft(asked.account.as_ref(), edits, id);
+            let kept = asked.kept.as_deref().map(|kept| match edits {
+                // The engine has the text, but nothing in it is new to Jira.
+                Some(key) if rest == Rest::Gone => edit::no_change(&clean(&key.0)),
+                _ => where_it_is(rest, edits.is_some(), kept),
+            });
+            self.say_kept(kept.as_deref(), moved.as_deref(), is_foreign);
             return;
         };
         writing.note_kept(kept);
@@ -235,6 +241,9 @@ impl App {
             }
             return;
         }
+        if what == What::Keep && self.is_asked_again(asked) {
+            return;
+        }
         // The news first: a long title would push it out of a small window.
         let name = match asked.name.as_str() {
             "" => String::new(),
@@ -245,7 +254,7 @@ impl App {
                 Some(next) => format!("Not saved. {next} to try again: {why}"),
                 None => format!("Not saved: {why}{name}"),
             },
-            _ if asked.is_edit => format!("Not in Jira: {why}{name}"),
+            _ if asked.edits.is_some() => format!("Not in Jira: {why}{name}"),
             // An earlier try may have worked, so it says only what is known.
             What::Anyway(_) => why.into(),
             _ => format!("Not created: {why}{name}"),
@@ -254,24 +263,35 @@ impl App {
         self.messages.fail(&text);
     }
 
+    /// Whether a later question has all words of this one. Then only its answer
+    /// counts.
+    fn is_asked_again(&self, asked: &Asked) -> bool {
+        let is_later = |x: &Asked| x.draft == asked.draft && x.ask > asked.ask;
+        self.asked.iter().any(is_later)
+    }
+
     /// Where a closed form's text still is, if only the engine's memory has it.
     fn how_to_try_again(&self, asked: &Asked, id: Uuid) -> Option<String> {
         asked.kept.as_ref()?;
-        let account = asked.account.as_ref();
-        if asked.is_edit {
-            let edits = &self.all_of(account)?.edits;
-            let is_there = edits.iter().any(|edit| clean(&edit.key.0) == asked.name);
-            return is_there.then(|| format!("Edit {}", asked.name));
-        }
-        let is_there = self.rest_of_story(account, id) == Rest::InMemory;
-        is_there.then(|| "Open it in :backlog".into())
+        let edits = asked.edits.as_ref();
+        let rest = self.rest_of_draft(asked.account.as_ref(), edits, id);
+        (rest == Rest::InMemory).then(|| match edits {
+            Some(key) => format!("Edit {}", clean(&key.0)),
+            None => "Open it in :backlog".into(),
+        })
     }
 
     /// The forms stay without an engine, with a word about what is unknown.
     pub(in crate::ui::app) fn lose_story_answers(&mut self) {
         let mut asked = self.asked.iter();
         let sent = asked.find(|x| matches!(x.what, What::Send | What::Anyway(_)));
-        let unknown = sent.map(|x| if x.is_edit { edit::UNKNOWN } else { UNKNOWN });
+        let unknown = sent.map(|x| {
+            if x.edits.is_some() {
+                edit::UNKNOWN
+            } else {
+                UNKNOWN
+            }
+        });
         let is_unsaved = self.asked.iter().any(Asked::is_saving);
         self.asked.clear();
         self.dialogs.retain_mut(|dialog| match dialog {

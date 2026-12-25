@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::App;
 use super::new_story::Asked;
-use crate::domain::{JiraAccount, PostStage, Snapshot, UnsavedStage};
+use crate::domain::{EditStage, JiraAccount, PostStage, Snapshot, StoryKey, UnsavedStage};
 
 const SAVING: &str = "Saving...";
 /// Here, neither `:unsent` nor the board show it.
@@ -71,6 +71,20 @@ impl App {
                 _ if story.is_on_disk => Rest::OnDisk,
                 _ => Rest::InMemory,
             },
+        }
+    }
+
+    /// The same for a change of this story. A story has one sign for all its
+    /// changes, and none if they leave it as it is.
+    pub(super) fn rest_of_edit(&self, account: Option<&JiraAccount>, key: &StoryKey) -> Rest {
+        let Some(snapshot) = self.all_of(account) else {
+            return Rest::Unknown;
+        };
+        match snapshot.edits.iter().find(|edit| edit.key == *key) {
+            None => Rest::Gone,
+            Some(edit) if edit.stage == EditStage::Saving => Rest::OnItsWay,
+            Some(edit) if edit.is_on_disk => Rest::OnDisk,
+            Some(_) => Rest::InMemory,
         }
     }
 
