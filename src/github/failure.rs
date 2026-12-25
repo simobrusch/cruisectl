@@ -422,8 +422,7 @@ fn fitting(mut lines: Vec<LogLine>, mut is_cut: bool) -> Log {
     let mut text = 0;
     let has_room = |(index, line): &(usize, &LogLine)| {
         text += line.text.len();
-        // This note would only repeat that the log is cut.
-        *index < MOST_ROWS && text <= MOST_TEXT && line.kind != LineKind::Cut
+        *index < MOST_ROWS && text <= MOST_TEXT
     };
     let count = lines.iter().rev().enumerate().take_while(has_room).count();
     let extra = lines.len() - count;

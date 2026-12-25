@@ -424,6 +424,27 @@ fn a_running_job_shows_its_finished_steps() {
     ));
 }
 
+/// The list of runs can be older than the answer about this one.
+#[test]
+fn no_job_still_runs_in_a_run_that_is_over() {
+    let ui = why_with(RUNNING, |failure| failure.is_running = false);
+
+    assert!(!ui.shows("Still running"), "{}", ui.text());
+}
+
+#[test]
+fn a_run_that_starts_again_leaves_the_old_failure_on_the_screen() {
+    let mut ui = why(FAILED);
+    let mut newer = snapshot();
+    let run = newer.runs.iter_mut().find(|run| run.id == 1);
+    let run = run.expect("the run");
+    (run.attempt, run.state) = (run.attempt + 1, RunState::Running);
+
+    show(&mut ui, newer);
+
+    assert_shows(&ui, &["✗ CI   failed", "Why it failed"]);
+}
+
 #[test]
 fn a_log_that_is_complete_is_read_once() {
     let mut ui = log(FAILED);

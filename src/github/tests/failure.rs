@@ -189,6 +189,22 @@ async fn the_first_failed_job_wins() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_job_that_took_too_long_names_the_step_it_was_stopped_in() {
+    let took_too_long = ("completed", Some("timed_out"));
+    let steps = [PASSED, CANCELLED, CANCELLED];
+    let jobs = [job(51, "unit tests", took_too_long, 9, &steps)];
+    let (fake, client) = start(alex().attempt(FAILED, &jobs)).await;
+    put_log(&fake, 51, Some(2), ok("the last sign of life\n"));
+
+    let failure = failure(&client).await.expect("a failure");
+
+    let job = &failure.jobs[0];
+    let step = job.step.as_ref().expect("a step");
+    assert_eq!((step.number, step.name.as_str()), (2, "Check out"));
+    assert_eq!(texts(&job.log), ["the last sign of life"]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_broken_workflow_file_is_named() {
     let startup = ("completed", Some("startup_failure"));
     for (outcome, is_broken) in [
@@ -341,7 +357,6 @@ async fn a_huge_log_stays_small_in_memory() {
     let end = format!("bytes={start_of_end}-{}", size - 1);
     assert_eq!(ranges, [format!("bytes=0-{}", 2 * MB - 1), end]);
     assert_eq!((log.before, log.missing), (None, Some(NoLog::TooLarge)));
-    // Half a line at the start says nothing.
     assert!(log.lines.iter().all(|line| line.text == "123456789"));
     // It has to go through a socket in one piece.
     assert_eq!(log.lines.len(), 50_000);
@@ -380,6 +395,8 @@ async fn a_finding_at_the_end_of_a_huge_log_is_a_guess() {
         (job.log.before, job.log.missing),
         (None, Some(NoLog::TooLarge))
     );
+    // Half a line at the start says nothing.
+    assert_eq!(texts(&job.log)[0], "expected 5, got 4");
 }
 
 /// Tokens for single repos can't get the right to read them.
