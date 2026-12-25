@@ -25,7 +25,9 @@ fn leaving_while_it_is_sent_throws_nothing_away() {
     ui.keys("It works.");
     ui.ctrl('s');
     assert_eq!(ui.key(ESC), []);
-    assert!(ui.bottom().contains("Kept as a draft"), "{}", ui.bottom());
+    // Nothing says yet that it is a draft.
+    let says = "This is still on its way to Jira. See :unsent.";
+    assert!(ui.bottom().contains(says), "{}", ui.bottom());
 }
 
 #[test]
@@ -500,6 +502,7 @@ fn a_loss_is_named_before_a_text_goes() {
     let (ask, sent) = asked(&ui.keys("y"));
     assert_eq!(sent, request);
 
+    receive(&mut ui, unsent(PostStage::Writing));
     answer(&mut ui, ask, lossy());
     assert_eq!(ui.keys("n"), []);
     assert!(ui.bottom().contains("Kept as a draft"), "{}", ui.bottom());
@@ -514,6 +517,7 @@ fn a_story_that_only_has_a_change_can_be_commented() {
         key: StoryKey("OPS-5".into()),
         title: "Moved away".into(),
         stage: EditStage::Writing,
+        is_on_disk: true,
     }];
     let mut ui = Ui::showing(data);
     ui.size = (160, 45);

@@ -20,6 +20,7 @@ mod ui {
     mod clicks_reading;
     mod clicks_screens;
     mod clicks_timing;
+    mod closing;
     mod counts;
     mod deploying;
     mod detail;
@@ -43,6 +44,7 @@ mod ui {
     mod held_keys;
     mod help;
     mod kanban;
+    mod keeping;
     mod links;
     mod lists;
     mod log;

@@ -292,7 +292,7 @@ impl Draft {
     }
 
     /// Whether the user typed nothing since the last save.
-    pub(super) fn is_unchanged(&self) -> bool {
+    pub fn is_unchanged(&self) -> bool {
         let last = self.last.as_ref();
         last.is_some_and(|last| last.content == self.content())
     }

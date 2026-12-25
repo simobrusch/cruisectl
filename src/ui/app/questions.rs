@@ -20,7 +20,7 @@ use super::pasted::Texts;
 use super::posts::PostYes;
 use super::shown::Shown;
 use super::sprints;
-use crate::domain::{Action, Doubt, Errand, Person};
+use crate::domain::{Action, Doubt, Errand, Person, PostRequest};
 use crate::ui::hits::{Hits, Pane, Target};
 use crate::ui::text::{clean, wrap_quoted};
 use crate::ui::theme::Theme;
@@ -205,6 +205,17 @@ impl Question {
     pub fn kept_story(&self) -> Option<Uuid> {
         match self.yes {
             Answer::Story(Yes::TakeBack(id)) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// The comment that stays after a no.
+    pub fn kept_post(&self) -> Option<Uuid> {
+        match &self.yes {
+            Answer::Post(PostYes::Drop(request)) => match **request {
+                PostRequest::Drop { id, .. } => Some(id),
+                _ => None,
+            },
             _ => None,
         }
     }

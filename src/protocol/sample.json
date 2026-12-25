@@ -1982,24 +1982,28 @@
         ],
         "edits": [
           {
+            "is_on_disk": false,
             "key": "PAY-1",
             "stage": "Writing",
             "story": "1",
             "title": "Pay by card"
           },
           {
+            "is_on_disk": true,
             "key": "PAY-2",
             "stage": "Saving",
             "story": "2",
             "title": "Pay by card"
           },
           {
+            "is_on_disk": true,
             "key": "PAY-3",
             "stage": "Unclear",
             "story": "3",
             "title": "Pay by card"
           },
           {
+            "is_on_disk": true,
             "key": "PAY-4",
             "stage": "Replaced",
             "story": "4",

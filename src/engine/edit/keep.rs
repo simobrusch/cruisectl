@@ -3,7 +3,7 @@
 use tokio::sync::OwnedMutexGuard;
 use uuid::Uuid;
 
-use super::desk::EditEntry;
+use super::desk::{EditEntry, Words};
 use super::{Account, Engine, GONE, Typed};
 use crate::domain::StoryAnswer;
 use crate::engine::state::State;
@@ -125,7 +125,7 @@ impl State {
             may_arrive: false,
             ..copy
         };
-        let entry = EditEntry::new(edit.clone());
+        let entry = EditEntry::new(edit.clone(), Words::InMemory);
         let turn = entry.turn().try_lock_owned().ok();
         self.edits.open.push(entry);
         Taken {
