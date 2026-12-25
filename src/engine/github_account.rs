@@ -12,8 +12,8 @@ use tokio::sync::Mutex;
 use super::log::Hidden;
 use crate::cli::Service;
 use crate::config::setup::github_remote;
-use crate::config::{Config, GitHubConfig, TokenFrom, explain};
-use crate::domain::{Content, Deed, Made, Subject};
+use crate::config::{Config, GitHubConfig, RepoConfig, TokenFrom, explain};
+use crate::domain::{Content, Deed, Made, Repo, Subject};
 use crate::github::{Connected, Connecting, Failed, GitHubCloud, Source, Wanted, Watched};
 use crate::ports::{Found, GitHub, GitHubAsk, GitHubFetched, GitHubHands, PortError, Sent};
 use crate::secrets::github::{GitHubToken, entry, token_for};
@@ -43,42 +43,56 @@ struct Settled {
     repos: Vec<String>,
 }
 
-impl Settled {
-    /// Whether the same login is meant.
-    fn has_login_of(&self, other: &Self) -> bool {
-        let login = |of: &Self| {
-            (
-                of.github.host.clone(),
-                of.github.user.clone(),
-                of.github.token,
-            )
-        };
-        login(self) == login(other)
-    }
+/// Whether the same login is meant.
+fn is_same_login(one: &GitHubConfig, other: &GitHubConfig) -> bool {
+    let login = |of: &GitHubConfig| (of.host.clone(), of.user.clone(), of.token);
+    login(one) == login(other)
 }
 
 /// The repos on this GitHub: what the settings say, or else the remote of the
 /// folder. Two folders can have the same one.
 pub fn repos_on_github(config: &Config) -> Vec<String> {
     let mut repos: Vec<String> = Vec::new();
-    for repo in &config.repos {
-        let named = repo.github.clone();
-        let named = named.or_else(|| github_remote(&repo.path, &config.github.host));
-        let is_new = |name: &String| !repos.iter().any(|known| known.eq_ignore_ascii_case(name));
-        repos.extend(named.filter(is_new));
+    for (name, _) in folders_on_github(config) {
+        if !repos.iter().any(|known| known.eq_ignore_ascii_case(&name)) {
+            repos.push(name);
+        }
     }
     repos
 }
 
+fn folders_on_github(config: &Config) -> impl Iterator<Item = (String, &RepoConfig)> {
+    config.repos.iter().filter_map(|repo| {
+        let named = repo.github.clone();
+        let named = named.or_else(|| github_remote(&repo.path, &config.github.host));
+        Some((named?, repo))
+    })
+}
+
+/// The environments of this repo for which a yes is enough. If two folders have the
+/// same repo, that's only what both of them say.
+fn quick_environments(config: &Config, repo: &str) -> Vec<String> {
+    let folders = folders_on_github(config).filter(|(name, _)| name.eq_ignore_ascii_case(repo));
+    let lists = folders.map(|(_, folder)| folder.quick_environments.clone());
+    let both = |mut all: Vec<String>, more: Vec<String>| {
+        all.retain(|name| more.contains(name));
+        all
+    };
+    lists.reduce(both).unwrap_or_default()
+}
+
 impl GitHubAccess {
-    fn settings(&self) -> Settings {
+    fn config(&self) -> Result<Config, PortError> {
         let file = &self.settings;
-        let config = if file.exists() {
-            let config = Config::load(file);
-            config.map_err(|problems| PortError::Refused(explain(file, &problems, &self.flags)))?
-        } else {
-            Config::default()
-        };
+        if !file.exists() {
+            return Ok(Config::default());
+        }
+        let config = Config::load(file);
+        config.map_err(|problems| PortError::Refused(explain(file, &problems, &self.flags)))
+    }
+
+    fn settings(&self) -> Settings {
+        let config = self.config()?;
         let repos = repos_on_github(&config);
         if repos.is_empty() {
             let next = "Add a repo that is on GitHub to your settings.";
@@ -275,7 +289,7 @@ impl Login {
         let (Ok(new), Ok(old), Some(link)) = (new, old, self.link()) else {
             return false;
         };
-        if !new.has_login_of(&old) {
+        if !is_same_login(&new.github, &old.github) {
             return false;
         }
         link.cloud
@@ -283,6 +297,20 @@ impl Login {
         let mut settings = self.settings.lock().unwrap_or_else(PoisonError::into_inner);
         *settings = Ok(new.clone());
         true
+    }
+
+    /// Notes for which environments a yes is enough. The settings are read again each
+    /// time, unlike the rest of them: whoever takes an environment out has to count on
+    /// it. If they can't be read or mean another login, there are none.
+    fn set_quick_environments(&self, repos: &mut [Repo]) {
+        let config = self.access.config().ok().filter(|new| {
+            let old = self.settings();
+            old.is_ok_and(|old| is_same_login(&new.github, &old.github))
+        });
+        for repo in repos {
+            let quick = config.as_ref().map(|new| quick_environments(new, &repo.id));
+            repo.quick_environments = quick.unwrap_or_default();
+        }
     }
 
     async fn read<T>(
@@ -380,7 +408,13 @@ impl Login {
 impl GitHub for GitHubAccount {
     async fn fetch(&self, ask: &GitHubAsk) -> Result<GitHubFetched, PortError> {
         let login = self.login_now();
-        login.read(async |cloud| cloud.fetch(ask).await).await
+        let fetched = login.read(async |cloud| cloud.fetch(ask).await).await;
+        fetched.map(|mut fetched| {
+            if let Some(data) = &mut fetched.data {
+                login.set_quick_environments(&mut data.repos);
+            }
+            fetched
+        })
     }
 
     async fn look(&self, at: &Subject) -> Result<Content, PortError> {

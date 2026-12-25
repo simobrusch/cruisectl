@@ -62,6 +62,9 @@ pub struct RepoConfig {
     pub path: PathBuf,
     /// `owner/name` on GitHub. Without it, the remote of the folder says it.
     pub github: Option<String>,
+    /// The environments on GitHub that a deployment may go to after a yes. For all
+    /// others, the user types the name.
+    pub quick_environments: Vec<String>,
     pub jira_projects: Vec<String>,
     /// The agents that may see this code. Empty means none.
     pub agents: Vec<AgentEntry>,

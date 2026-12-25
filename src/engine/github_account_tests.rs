@@ -76,6 +76,12 @@ impl World {
         fs::write(self.settings(), text).expect("write");
     }
 
+    /// Adds this line to the last repo of the settings.
+    pub(in crate::engine) fn add(&self, line: &str) {
+        let text = fs::read_to_string(self.settings()).expect("settings");
+        fs::write(self.settings(), format!("{text}{line}\n")).expect("write");
+    }
+
     /// From now on, `gh` has this token. The answer is the script in its place.
     fn with_gh(&mut self, token: &str) -> PathBuf {
         let script = self.folder.path().join("gh");
@@ -155,6 +161,15 @@ async fn repos(account: &GitHubAccount) -> Result<Vec<String>, PortError> {
     Ok(repos.map(|repo| repo.id).collect())
 }
 
+/// The environments of each repo for which a yes is enough.
+async fn quick(account: &GitHubAccount) -> Vec<(String, Vec<String>)> {
+    let fetched = account.fetch(&whole()).await.expect("an answer");
+    let repos = fetched.data.expect("data").repos.into_iter();
+    repos
+        .map(|repo| (repo.id, repo.quick_environments))
+        .collect()
+}
+
 async fn problems(account: &GitHubAccount, ask: &GitHubAsk) -> Vec<String> {
     account.fetch(ask).await.expect("an answer").problems
 }
@@ -197,6 +212,78 @@ async fn a_repo_is_named_by_the_settings_or_by_its_remote() {
     let config = Config::parse(&settings.concat(), None).expect("fine");
 
     assert_eq!(repos_on_github(&config), ["shop/web", "shop/api"]);
+}
+
+#[tokio::test]
+async fn a_quick_environment_belongs_to_the_repo_that_names_it() {
+    let world = World::new();
+    world.write("", &["shop/web", "shop/pay"]);
+    world.add("quick_environments = [\"staging\"]");
+
+    let found = quick(&world.account()).await;
+
+    let expected = [
+        ("shop/web".to_string(), Vec::new()),
+        ("shop/pay".to_string(), vec!["staging".to_string()]),
+    ];
+    assert_eq!(found, expected);
+}
+
+/// Nobody has to say that the settings are other ones now.
+#[tokio::test]
+async fn an_environment_is_quick_only_as_long_as_the_settings_say_so() {
+    let world = World::new();
+    let account = world.account();
+    let is_quick = async || quick(&account).await[0].1 == ["staging"];
+    let set = |github: &str| {
+        world.write(github, &["shop/pay"]);
+        world.add("quick_environments = [\"staging\"]");
+    };
+    assert!(!is_quick().await);
+
+    set("");
+    assert!(is_quick().await);
+    world.write("", &["shop/pay"]);
+    assert!(!is_quick().await, "removed");
+
+    set("");
+    assert!(is_quick().await);
+    world.add("quick_environments = [\"staging\"]");
+    assert!(!is_quick().await, "settings that can't be read");
+
+    set("");
+    assert!(is_quick().await);
+    set("host = \"example.ghe.com\"");
+    assert!(!is_quick().await, "a repo with the same name elsewhere");
+
+    set("");
+    assert!(is_quick().await);
+    world.write("", &["shop/web"]);
+    world.add("quick_environments = [\"staging\"]");
+    assert!(!is_quick().await, "another repo");
+    assert_eq!(world.logins(), 1, "it's the same connection all the time");
+}
+
+#[test]
+fn two_folders_of_a_repo_have_to_agree_on_quick_environments() {
+    let folders = TempDir::new().expect("temp dir");
+    let quick = |lists: [&str; 2]| {
+        let one = |(index, list): (usize, &str)| {
+            let folder = folders.path().join(index.to_string());
+            fs::create_dir_all(&folder).expect("create");
+            let name = ["shop/pay", "Shop/Pay"][index];
+            let folder = folder.display();
+            format!("[[repos]]\npath = \"{folder}\"\ngithub = \"{name}\"\n{list}\n")
+        };
+        let text: String = lists.into_iter().enumerate().map(one).collect();
+        quick_environments(&Config::parse(&text, None).expect("fine"), "shop/pay")
+    };
+    let both = "quick_environments = [\"staging\", \"test\"]";
+
+    assert_eq!(quick([both, both]), ["staging", "test"]);
+    assert_eq!(quick([both, "quick_environments = [\"test\"]"]), ["test"]);
+    assert_eq!(quick([both, ""]), [""; 0]);
+    assert_eq!(quick(["", both]), [""; 0]);
 }
 
 #[tokio::test]

@@ -23,6 +23,7 @@ const HEAD: &str = "a1b2c3d4e5";
 const PRODUCTION: u64 = 5;
 
 const QUESTION: &str = "Type production to go on.";
+const QUICK: &str = "quick_environments = [\"production\"]";
 /// The field for the word, still empty.
 const NO_WORD: &str = "\u{2502} >  ";
 
@@ -111,7 +112,10 @@ struct Person {
 
 impl Person {
     async fn new() -> Self {
-        let world = github();
+        Self::with(github()).await
+    }
+
+    async fn with(world: World) -> Self {
         let account = Arc::new(world.account());
         let setup = Setup::new(0);
         let ports = Ports {
@@ -179,6 +183,13 @@ impl Person {
         panic!("no {text:?} in\n{}", self.screen());
     }
 
+    /// A question that asks for no word.
+    async fn sees_only_a_yes(&mut self) {
+        self.sees("Please confirm").await;
+        let screen = self.screen();
+        assert!(!screen.contains("to go on"), "{screen}");
+    }
+
     /// Looks at the screen for a second first, as a person does.
     async fn press(&mut self, key: KeyCode) {
         self.screen();
@@ -233,7 +244,18 @@ impl Person {
 
 /// The list of runs, with the form to approve or reject the only one.
 async fn at_the_run(key: &str) -> Person {
-    let mut alex = Person::new().await;
+    at_the_run_of(github(), key).await
+}
+
+/// The same, with this line about the repo in the settings.
+async fn at_the_run_with(line: &str, key: &str) -> Person {
+    let world = github();
+    world.add(line);
+    at_the_run_of(world, key).await
+}
+
+async fn at_the_run_of(world: World, key: &str) -> Person {
+    let mut alex = Person::with(world).await;
     alex.sees("deployment waits").await;
     alex.types(":pipelines").await;
     alex.press(KeyCode::Enter).await;
@@ -324,4 +346,48 @@ async fn a_lost_answer_of_github_sends_nothing_twice() {
     alex.press(KeyCode::Enter).await;
     alex.sees("obody knows").await;
     alex.has_sent("approved", "");
+}
+
+#[tokio::test]
+async fn a_quick_environment_is_approved_on_github_after_a_yes() {
+    let mut alex = at_the_run_with(QUICK, "a").await;
+    alex.press(KeyCode::Enter).await;
+    alex.sees_only_a_yes().await;
+    assert_eq!(alex.sent().len(), 0);
+
+    alex.github_takes_it();
+    alex.press(KeyCode::Char('y')).await;
+    alex.sees("Approved production for run 9 of shop/pay, attempt 2.")
+        .await;
+    alex.has_sent("approved", "");
+}
+
+#[tokio::test]
+async fn an_environment_with_almost_the_name_of_a_quick_one_needs_its_name() {
+    for name in ["staging", "Production", "production ", "prod", "*"] {
+        let line = format!("quick_environments = [\"{name}\"]");
+        let mut alex = at_the_run_with(&line, "a").await;
+        alex.press(KeyCode::Enter).await;
+        alex.sees(QUESTION).await;
+        alex.press(KeyCode::Char('y')).await;
+        alex.press(KeyCode::Enter).await;
+        alex.sees(NO_WORD).await;
+        assert_eq!(alex.sent().len(), 0, "{name}");
+        tokio::time::resume();
+    }
+}
+
+/// The question is still open while the user takes it out of the settings.
+#[tokio::test]
+async fn a_yes_is_not_enough_once_the_settings_say_so() {
+    let mut alex = at_the_run_with(QUICK, "a").await;
+    alex.press(KeyCode::Enter).await;
+    alex.sees_only_a_yes().await;
+
+    alex.world
+        .add("quick_environments = [] # and twice isn't valid");
+    alex.setup.server.engine.sync().await;
+    alex.press(KeyCode::Char('y')).await;
+    alex.sees(QUESTION).await;
+    assert_eq!(alex.sent().len(), 0);
 }
