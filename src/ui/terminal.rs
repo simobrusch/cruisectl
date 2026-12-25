@@ -39,6 +39,11 @@ const REDRAW: Duration = Duration::from_secs(1);
 /// How soon the keys are left to an editor that starts.
 const POLL: Duration = Duration::from_millis(100);
 
+/// How long a key waits that could be the start of a late answer. Programs take
+/// `Esc` and a key soon after it for `Alt` with that key, Neovim within 50 ms. So
+/// this has to be far shorter, or the two would come too close together.
+const HOLD: Duration = Duration::from_millis(10);
+
 /// Whatever makes the UI do something.
 #[derive(Debug)]
 pub enum Input {
@@ -248,9 +253,11 @@ fn read_events(sender: Sender, gate: Arc<Gate>, mut late: Option<Late>) {
     thread::spawn(move || {
         loop {
             gate.pass();
+            let holds_a_key = late.as_ref().is_some_and(Late::holds_a_key);
             // Without a limit, it would read the first key of an editor.
+            let limit = if holds_a_key { HOLD } else { POLL };
             let event =
-                event::poll(POLL).and_then(|is_there| is_there.then(event::read).transpose());
+                event::poll(limit).and_then(|is_there| is_there.then(event::read).transpose());
             let now = Timestamp::now();
             let events = match (event, &mut late) {
                 (Ok(None), None) => continue,

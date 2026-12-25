@@ -1,9 +1,9 @@
 //! A terminal that answers our questions only after we have stopped waiting.
 
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use super::home::Home;
+use super::home::{Home, until};
 use super::ui::Ui;
 
 /// As xterm answers all of them.
@@ -65,5 +65,40 @@ fn late_answers_in_pieces_type_nothing_into_a_program() {
     ui.wait_for(&["beforeafter^[^[]1"]);
     ui.press("\x11");
     ui.wait_for(&["NAVIGATION"]);
+    ui.quit();
+}
+
+/// The connection stands still in the middle of an answer.
+#[test]
+fn a_late_answer_that_stalls_presses_no_keys() {
+    let home = Home::new();
+    let mut ui = unanswered(&home);
+
+    let answers = answers();
+    let (start, rest) = answers.split_at("\x1b]10;rgb:1e1e/C0".len());
+    ui.press(start);
+    sleep(Duration::from_secs(3));
+    ui.press(rest);
+    ui.command(":board");
+
+    ui.wait_for(&["To Do", "In Progress"]);
+    ui.quit();
+}
+
+/// Programs tell `Esc` from `Alt` by the time until the next key, so it can't be
+/// held for long.
+#[test]
+fn without_answers_an_escape_still_counts_at_once() {
+    let home = Home::new();
+    let mut ui = unanswered(&home);
+    // On a busy computer, one try alone can take long.
+    until("a quick Esc", || {
+        ui.press("?");
+        ui.wait_for(&["Card left"]);
+        let start = Instant::now();
+        ui.press("\x1b");
+        ui.wait_until("page without help", |screen| !screen.contains("Card left"));
+        start.elapsed() < Duration::from_millis(60)
+    });
     ui.quit();
 }

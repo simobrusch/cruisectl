@@ -10,8 +10,8 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::outer::color_names;
 
-/// How long the rest of an answer may take to come. After that, its keys count,
-/// so that no key of the user is held forever.
+/// How long the rest of an answer may take to come. No key of the user is held
+/// longer.
 const PATIENCE: SignedDuration = SignedDuration::from_secs(2);
 
 /// Looks at all events, as long as answers are missing.
@@ -27,7 +27,7 @@ pub(super) struct Late {
 enum Fits {
     /// Nothing is missing.
     Whole,
-    /// Hardly anybody types that.
+    /// Nobody types that without a pause.
     Start,
     /// The user can have pressed these keys as well, above all `Esc`.
     MaybeStart,
@@ -92,7 +92,18 @@ impl Late {
             return Vec::new();
         }
         // The start stays: its rest can still come.
-        take(&mut self.held)
+        let held = take(&mut self.held);
+        let text: String = held.iter().map(|(event, _)| sent(event)).collect();
+        // Less than that can be a key that only happens to fit.
+        if fits(&text) == Fits::Start {
+            return Vec::new();
+        }
+        held
+    }
+
+    /// Whether something is held that is probably a key of the user.
+    pub fn holds_a_key(&self) -> bool {
+        !self.held.is_empty() && fits(&self.start) == Fits::MaybeStart
     }
 }
 
@@ -189,7 +200,12 @@ mod tests {
                 c => KeyEvent::new(KeyCode::Char(c), modifiers),
             };
             let key = match (c, rest.clone().next()) {
-                ('\x1b', Some(next)) if next != '\x1b' => {
+                // The second one is lost.
+                ('\x1b', Some('\x1b')) => {
+                    rest.next();
+                    key(c, KeyModifiers::NONE)
+                }
+                ('\x1b', Some(next)) => {
                     rest.next();
                     key(next, KeyModifiers::ALT)
                 }
@@ -311,13 +327,45 @@ mod tests {
         assert_eq!(after(&mut late, 100), events("\x1b"));
     }
 
+    /// crossterm leaves out the start of the answer, so this looks like one that
+    /// was cut after its first byte.
+    #[test]
+    fn an_escape_is_lost_only_if_an_answer_comes_together_with_it() {
+        let mut late = late();
+        assert_eq!(
+            pass(&mut late, events(&format!("\x1b{COLOR}j"))),
+            events("j")
+        );
+
+        let mut apart = events("\x1b");
+        apart.extend(events(&format!("{COLOR}j")));
+        let mut both = events("\x1b");
+        both.extend(events("j"));
+        assert_eq!(pass(&mut late, apart), both);
+    }
+
     #[test]
     fn no_key_is_held_forever() {
-        let typed = "\x1b]11;rg";
-        let mut late = late();
-        assert_eq!(pass(&mut late, events(typed)), []);
-        assert_eq!(after(&mut late, 1_900), []);
-        assert_eq!(after(&mut late, 2_000), events(typed));
+        for cut in ["\x1b]11;", "\x1b]11;rgb:1e", "\x1b[?62;"] {
+            let mut late = Late::new(cut.as_bytes(), NOW);
+            let key = events(if cut.ends_with("11;") { "r" } else { "1" });
+            assert_eq!(pass(&mut late, key.clone()), [], "{cut:?}");
+            assert_eq!(after(&mut late, 1_900), [], "{cut:?}");
+            assert_eq!(after(&mut late, 2_000), key, "{cut:?}");
+        }
+    }
+
+    /// Nobody types that much of an answer at once.
+    #[test]
+    fn an_answer_that_stalls_presses_no_keys() {
+        for cut in "\x1b]11;".len()..COLOR.len() {
+            let mut late = late();
+            let mut counting = pass(&mut late, events(&COLOR[..cut]));
+            counting.extend(after(&mut late, 60_000));
+            counting.extend(pass(&mut late, events(&COLOR[cut..])));
+            assert_eq!(counting, [], "after {cut}");
+            assert_eq!(late, Late::new(b"", NOW), "after {cut}");
+        }
     }
 
     #[test]
