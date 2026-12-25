@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -10,6 +11,8 @@ use super::*;
 use crate::cli::Service;
 use crate::domain::{IssueId, Spot, StatusId, StoryKey};
 use crate::engine::Engine;
+use crate::engine::blocking::tests::{HANGS, hang, slow_down};
+use crate::engine::settings_file::SOON;
 use crate::jira::fake::data::Data;
 use crate::jira::fake::{Fake, Reply, SITE, Seen};
 use crate::jira::refused;
@@ -29,6 +32,8 @@ struct World {
     store: Arc<MemoryStore>,
     env: Arc<Mutex<Option<&'static str>>>,
     hidden: Hidden,
+    /// How long the engine waits for the settings.
+    soon: Duration,
     /// The last one in the keyring.
     token: Arc<Mutex<&'static str>>,
 }
@@ -53,6 +58,7 @@ impl World {
             store: Arc::default(),
             env: Arc::default(),
             hidden: Hidden::default(),
+            soon: Duration::from_secs(2),
             token: Arc::new(Mutex::new(TOKEN)),
         };
         world.write(&format!("{JIRA}board = 7\n"));
@@ -93,7 +99,7 @@ impl World {
         let (env, fake, hidden) = (self.env.clone(), self.fake.clone(), self.hidden.clone());
         let token = self.token.clone();
         Account::new(Access {
-            settings: self.settings(),
+            settings: SettingsFile::new(self.settings(), " --profile work").waiting(self.soon),
             flags: " --profile work".into(),
             store,
             env: Box::new(move |name| {
@@ -528,4 +534,49 @@ async fn our_changes_are_forgotten_with_the_account() {
 
         assert_eq!(order(&account).await, ["PAY-1", "PAY-2"], "{number}");
     }
+}
+
+/// Else the whole engine would stand still, and nobody could even stop it.
+#[tokio::test]
+async fn settings_that_hang_hold_nobody_up() {
+    let world = World::new();
+    let account = world.account();
+    hang(&world.settings());
+    let start = Instant::now();
+
+    // What was read before still counts.
+    assert_eq!(stories(&account).await.map(|all| all.is_empty()), Ok(false));
+    for _ in 0..10 {
+        account.login_changed();
+    }
+    assert!(start.elapsed() < HANGS / 2);
+
+    let account = world.account();
+    for _ in 0..10 {
+        let why = stories(&account).await.expect_err("fails").to_string();
+        assert_eq!(why, "The disk took too long.");
+    }
+    assert!(start.elapsed() < HANGS);
+}
+
+/// Such as with many repos on a slow network disk.
+#[tokio::test]
+async fn settings_on_a_slow_disk_still_lead_to_a_login() {
+    let mut world = World::new();
+    world.soon = SOON;
+    let good = fs::read_to_string(world.settings()).expect("settings");
+    fs::write(world.settings(), "[oops").expect("write");
+    let account = world.account();
+    slow_down(&world.settings(), Duration::from_secs(1), &good);
+
+    let start = Instant::now();
+    assert!(stories(&account).await.is_err());
+    account.current();
+    assert!(
+        start.elapsed() < Duration::from_millis(800),
+        "nobody waits for it"
+    );
+
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(stories(&account).await.is_ok());
 }

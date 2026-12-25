@@ -10,7 +10,7 @@ use std::io;
 use tokio::runtime::Runtime;
 
 use super::background::{Told, ask, runtime, tell_of_login};
-use super::{Context, is_missing, say};
+use super::{Context, say};
 use crate::cli::Service;
 use crate::config::edit::complete;
 use crate::config::setup::{self, SetupError, Target, ask_account};
@@ -18,6 +18,7 @@ use crate::config::{Config, JiraConfig, TokenFrom, explain};
 use crate::domain::Person;
 use crate::engine::github_account::repos_on_github;
 use crate::files;
+use crate::files::is_missing;
 use crate::jira::{Client, connect_over};
 use crate::paths::{Paths, create_private_dir};
 use crate::ports::{LoginProblem, PortError};

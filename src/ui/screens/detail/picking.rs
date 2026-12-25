@@ -1,16 +1,20 @@
-//! Folding the files of a pull request and selecting lines of them.
+//! Folding the files and the conversations of a pull request, and selecting lines.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 
 use super::doc::{About, Doc};
 use super::pager::Pager;
+use super::review::{self, Folds};
 use super::subject::Subject;
 use super::{Detail, Prepared, Tab, changes, words};
-use crate::domain::{ChangeBody, Changes, FileChange, LineRemark, PrId, Row, Snapshot};
+use crate::domain::{
+    ChangeBody, Changes, FileChange, LineRemark, PrId, Remark, Row, Snapshot, Talk, Thread,
+};
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
 use crate::ui::forms::review::{Seen, Wish};
+use crate::ui::forms::text::{Said, step};
 use crate::ui::forms::{self, Wanted};
 
 const NO_CODE: &str = "Go to a line of code first.";
@@ -21,6 +25,7 @@ const TOO_FAR: &str = "Select lines of one part of a file. A note can't be about
 pub(super) struct Picked {
     /// The paths of the files that show only their names.
     folded: BTreeMap<PrId, BTreeSet<String>>,
+    folds: BTreeMap<PrId, Folds>,
     /// The other end of the selection than the cursor. It ends with the lines
     /// that the user saw, so it never means others.
     from: Option<Pager>,
@@ -29,6 +34,10 @@ pub(super) struct Picked {
 impl Picked {
     pub fn folded(&self, pr: &PrId) -> Option<&BTreeSet<String>> {
         self.folded.get(pr)
+    }
+
+    pub fn folds(&self, pr: &PrId) -> Option<&Folds> {
+        self.folds.get(pr)
     }
 
     /// `false` if nothing was selected.
@@ -41,6 +50,7 @@ impl Detail {
     /// Whether the command is one for the changes, at a place where it works.
     pub(super) fn picks(&self, cmd: Cmd, subject: &Subject) -> bool {
         match cmd {
+            Cmd::Open if self.tab == Tab::Review => self.thread_at_cursor(subject).is_some(),
             Cmd::Open => matches!(
                 self.about_cursor(subject),
                 Some(About::Listed(_) | About::File(_) | About::Line { .. })
@@ -80,6 +90,10 @@ impl Detail {
 
     fn name_of_file(&self, s: &Snapshot) -> Option<&'static str> {
         let subject = Subject::find(&self.item, s)?;
+        if let Some((thread, _)) = self.thread_at_cursor(&subject) {
+            let is_folded = review::is_folded(thread, self.folds());
+            return Some(if is_folded { "Unfold" } else { "Fold" });
+        }
         match self.about_cursor(&subject)? {
             About::Listed(_) => Some("Go to the file"),
             About::File(_) | About::Line { .. } => {
@@ -97,6 +111,7 @@ impl Detail {
 
     pub(super) fn pick(&mut self, cmd: Cmd, subject: &Subject) -> Vec<Effect> {
         match cmd {
+            Cmd::Open if self.tab == Tab::Review => self.turn_thread(subject),
             Cmd::Open => self.open_file(subject),
             Cmd::SelectLines if !self.picked.end_selection() => {
                 let doc = self.doc(subject);
@@ -141,6 +156,75 @@ impl Detail {
         }
     }
 
+    /// Folds the conversation with the cursor, or shows all of it.
+    fn turn_thread(&mut self, subject: &Subject) {
+        let found = self.thread_at_cursor(subject).map(|(thread, _)| {
+            let is_folded = review::is_folded(thread, self.folds());
+            (thread.id.clone(), review::part_of(thread), is_folded)
+        });
+        let Some(((id, part, is_folded), pr)) = found.zip(self.pr.clone()) else {
+            return;
+        };
+        let folds = self.picked.folds.entry(pr).or_default();
+        folds.insert(id, !is_folded);
+        self.prepared = Prepared::default();
+        let doc = self.doc(subject);
+        if let Some(row) = doc.start(&part) {
+            self.pagers[Tab::Review.index()].jump(&doc, row);
+        }
+    }
+
+    fn folds(&self) -> Option<&Folds> {
+        self.picked.folds(self.pr.as_ref()?)
+    }
+
+    fn talk(&self) -> Option<&Talk> {
+        let pr = self.pr.as_ref().filter(|_| self.tab == Tab::Review)?;
+        self.looks.talk(pr)
+    }
+
+    /// Also the remark, if the cursor is on one.
+    fn thread_at_cursor(&self, subject: &Subject) -> Option<(&Thread, Option<&Remark>)> {
+        let talk = self.talk()?;
+        let doc = self.doc(subject);
+        let row = doc.rows.get(self.pagers[self.tab.index()].index(&doc))?;
+        review::at_part(talk, &row.part)
+    }
+
+    /// What the keys for a remark are about. Above the remarks of a conversation, that is
+    /// the first one that waits.
+    pub(super) fn said_at_cursor(&self, s: &Snapshot) -> Option<Said> {
+        let subject = Subject::find(&self.item, s)?;
+        let (thread, remark) = self.thread_at_cursor(&subject)?;
+        let mut remarks = thread.remarks.iter();
+        let remark = remark
+            .or_else(|| remarks.find(|remark| remark.open))
+            .or(thread.remarks.first())?;
+        let me = s.github_me.as_ref();
+        Some(Said {
+            thread: thread.id.clone(),
+            kind: thread.kind,
+            place: thread.place.clone(),
+            is_resolved: thread.is_resolved,
+            can: thread.can,
+            seen: thread.remarks.iter().map(Remark::as_seen).collect(),
+            remark: remark.clone(),
+            is_mine: me.is_some_and(|me| me.id == remark.author.id),
+            has_pending_review: self.talk()?.has_pending_review,
+        })
+    }
+
+    /// What this key does to the remark under the cursor, for a hint. `None` if that is
+    /// nothing.
+    pub(in crate::ui) fn name_in_talk(&self, cmd: Cmd, s: &Snapshot) -> Option<&'static str> {
+        let wanted = forms::wanted(cmd, &self.form_place(s), s)?;
+        let Wanted::Text(_, wish, said) = wanted else {
+            return None;
+        };
+        let step = step(wish, said.as_deref()).ok()?;
+        Some(step.name())
+    }
+
     /// How many files in front show only their names, so that a search misses
     /// what is in them.
     pub(super) fn folded_count(&self) -> usize {
@@ -154,10 +238,21 @@ impl Detail {
 
     /// A search has to see everything.
     pub(super) fn unfold_all(&mut self) {
-        let folded = self
-            .pr
-            .as_ref()
-            .and_then(|pr| self.picked.folded.remove(pr));
+        let Some(pr) = self.pr.clone() else {
+            return;
+        };
+        if let Some(talk) = self.talk() {
+            let folds = talk.threads.iter().map(|thread| (thread.id.clone(), false));
+            let folds: Folds = folds.collect();
+            if self.picked.folds.insert(pr, folds.clone()) != Some(folds) {
+                self.prepared = Prepared::default();
+            }
+            return;
+        }
+        if self.tab != Tab::Changes {
+            return;
+        }
+        let folded = self.picked.folded.remove(&pr);
         if folded.is_some_and(|paths| !paths.is_empty()) {
             self.prepared = Prepared::default();
         }

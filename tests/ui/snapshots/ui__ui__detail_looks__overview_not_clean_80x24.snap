@@ -23,5 +23,5 @@ expression: ui.text()
  State         ✗ Not clean
                ✗ The check "unit tests" didn't pass. Open it to see why.
                ✗ The check "integration" was cancelled. Start it again.
- Merge         ! Blocked: still a draft, "unit tests" failed, an approval is
-                                                                     1-15 of 19
+               ✗ A comment of an AI is open. Fix it, or reject it with a
+                                                                     1-15 of 21

@@ -1,6 +1,8 @@
 use std::fs;
 use std::os::unix::fs::symlink;
+use std::path::PathBuf;
 use std::sync::Mutex as StdMutex;
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 use tempfile::TempDir;
@@ -8,6 +10,8 @@ use tempfile::TempDir;
 use super::*;
 use crate::domain::PrId;
 use crate::domain::samples::deeds;
+use crate::engine::blocking::tests::{HANGS, hang, slow_down};
+use crate::engine::settings_file::SOON;
 use crate::github::fake::{API, Data, Fake, Reply};
 use crate::github::tests::{no_gh, node, web};
 use crate::github::{Gh, connect_as};
@@ -26,6 +30,8 @@ pub(in crate::engine) struct World {
     pub(in crate::engine) fake: Arc<Fake>,
     store: Arc<MemoryStore>,
     hidden: Hidden,
+    /// How long the engine waits for the settings.
+    soon: Duration,
     logins: Arc<StdMutex<Vec<Asked>>>,
     gh: Gh,
 }
@@ -47,6 +53,7 @@ impl World {
             fake: Arc::new(fake),
             store: Arc::default(),
             hidden: Hidden::default(),
+            soon: Duration::from_secs(2),
             logins: Arc::default(),
             gh: no_gh(),
         };
@@ -129,7 +136,7 @@ impl World {
         let gh = self.gh.clone();
         let (fake, logins) = (self.fake.clone(), self.logins.clone());
         GitHubAccount::new(GitHubAccess {
-            settings: self.settings(),
+            settings: SettingsFile::new(self.settings(), " --profile work").waiting(self.soon),
             flags: " --profile work".into(),
             store,
             env: Box::new(|_| None),
@@ -856,4 +863,69 @@ async fn the_time_of_github_is_known_once_somebody_is_logged_in() {
     repos(&account).await.expect("data");
 
     assert!(account.now().await.is_some());
+}
+
+/// Else the whole engine would stand still, and nobody could even stop it.
+#[tokio::test]
+async fn settings_that_hang_hold_nobody_up() {
+    let world = World::new();
+    let account = world.account();
+    hang(&world.settings());
+    let start = Instant::now();
+
+    // What was read before still counts.
+    assert_eq!(repos(&account).await, Ok(vec!["shop/pay".to_string()]));
+    for _ in 0..10 {
+        assert_eq!(account.quick_environments("shop/pay"), [""; 0]);
+    }
+    assert!(start.elapsed() < HANGS / 2);
+
+    let account = world.account();
+    for _ in 0..10 {
+        let why = problem(&account).await;
+        assert_eq!(why, "The disk took too long.");
+    }
+    assert!(start.elapsed() < HANGS);
+}
+
+/// Such as with many repos on a slow network disk.
+#[tokio::test]
+async fn settings_on_a_slow_disk_still_lead_to_a_login() {
+    let mut world = World::new();
+    world.soon = SOON;
+    let good = fs::read_to_string(world.settings()).expect("settings");
+    fs::write(world.settings(), "[oops").expect("write");
+    let account = world.account();
+    slow_down(&world.settings(), Duration::from_secs(1), &good);
+
+    let start = Instant::now();
+    assert!(repos(&account).await.is_err());
+    account.try_login_again();
+    assert!(
+        start.elapsed() < Duration::from_millis(800),
+        "nobody waits for it"
+    );
+
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(repos(&account).await.is_ok());
+}
+
+/// An approval can't be undone, so what the settings said a moment ago doesn't count.
+#[tokio::test]
+async fn a_late_answer_never_makes_an_environment_quick() {
+    let world = World::new();
+    let account = world.account();
+    repos(&account).await.expect("a connection");
+    let without = fs::read_to_string(world.settings()).expect("settings");
+    world.add("quick_environments = [\"staging\"]");
+    let with = fs::read_to_string(world.settings()).expect("settings");
+    let longer_than_anybody_waits = Duration::from_millis(2_500);
+
+    slow_down(&world.settings(), longer_than_anybody_waits, &with);
+    assert_eq!(account.quick_environments("shop/pay"), [""; 0], "too late");
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+
+    slow_down(&world.settings(), longer_than_anybody_waits, &without);
+    let quick = account.quick_environments("shop/pay");
+    assert_eq!(quick, [""; 0], "taken out meanwhile");
 }

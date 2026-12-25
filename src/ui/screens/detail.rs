@@ -49,6 +49,7 @@ use pager::Pager;
 use picking::Picked;
 use prepared::{Basis, Prepared};
 use reading::Reading;
+use review::Reader;
 use subject::{Subject, home};
 use tab::first_place;
 
@@ -249,7 +250,7 @@ impl Detail {
                 }
             }
             _ => {
-                if self.tab == Tab::Changes && matches!(cmd, Cmd::NextMatch | Cmd::PreviousMatch) {
+                if matches!(cmd, Cmd::NextMatch | Cmd::PreviousMatch) {
                     self.unfold_all();
                 }
                 self.move_in_text(cmd, &subject);
@@ -342,7 +343,7 @@ impl Detail {
         let before = self.before_search.get_or_insert(self.pagers[index].clone());
         self.pagers[index] = before.clone();
         self.search = text.into();
-        if self.tab == Tab::Changes && !text.is_empty() {
+        if !text.is_empty() {
             self.unfold_all();
         }
         let Some(subject) = Subject::find(&self.item, s) else {
@@ -370,18 +371,24 @@ impl Detail {
         let is_mine = comment.is_some_and(|comment| comment.author.id == s.me.id);
         let has_changes = || self.doc(&subject).rows.iter().any(|row| row.starts_change);
         let in_code = |cmd| self.name_in_code(cmd, s).is_some();
+        let in_talk = |cmd| self.name_in_talk(cmd, s).is_some();
         [
             (Cmd::Back, true),
             (Cmd::Comment, in_code(Cmd::Comment)),
-            (Cmd::Approve, in_code(Cmd::Approve)),
-            (Cmd::Stop, in_code(Cmd::Stop)),
+            (Cmd::Approve, in_code(Cmd::Approve) || in_talk(Cmd::Approve)),
+            (Cmd::Stop, in_code(Cmd::Stop) || in_talk(Cmd::Stop)),
+            (Cmd::Comment, in_talk(Cmd::Comment)),
+            (
+                Cmd::Open,
+                self.tab == Tab::Review && self.picks(Cmd::Open, &subject),
+            ),
             (Cmd::Open, self.has_link(&subject)),
             (Cmd::Open, self.name_of_logs(s).is_some()),
             (Cmd::Reload, self.reading().is_some_and(Reading::lacks_text)),
             (Cmd::Edit, subject.story.is_some()),
             (
                 Cmd::Comment,
-                self.tab != Tab::Changes && may(|closed| &closed.comments),
+                !matches!(self.tab, Tab::Changes | Tab::Review) && may(|closed| &closed.comments),
             ),
             (
                 Cmd::Browser,
@@ -389,7 +396,10 @@ impl Detail {
             ),
             (Cmd::NextMatch, !self.search.is_empty()),
             (Cmd::NextChange, self.tab == Tab::Changes && has_changes()),
-            (Cmd::Open, self.picks(Cmd::Open, &subject)),
+            (
+                Cmd::Open,
+                self.tab != Tab::Review && self.picks(Cmd::Open, &subject),
+            ),
             (Cmd::Filter, true),
             (Cmd::SelectLines, self.picks(Cmd::SelectLines, &subject)),
             (Cmd::Copy, self.picks(Cmd::Copy, &subject)),
@@ -500,7 +510,13 @@ impl Detail {
                 };
                 changes::draw(&mut doc, pr, &self.looks, &reader, context);
             }
-            (Tab::Review, Some(pr)) => review::draw(&mut doc, pr, &self.looks, context),
+            (Tab::Review, Some(pr)) => {
+                let reader = Reader {
+                    me: subject.snapshot.github_me.as_ref(),
+                    folds: self.picked.folds(&pr.id),
+                };
+                review::draw(&mut doc, pr, &self.looks, &reader, context);
+            }
             (Tab::Checks, Some(pr)) => {
                 checks::draw(&mut doc, subject, pr, &self.looks, context);
             }

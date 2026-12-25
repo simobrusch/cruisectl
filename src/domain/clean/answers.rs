@@ -2,9 +2,28 @@
 //!
 //! They are on this computer only, so whoever reads GitHub doesn't know them.
 
+use jiff::Timestamp;
+
 use super::{Answered, Cleanliness, Flaw, Gap, RemarkId, RemarkKind, Standing};
 use super::{has_read_all, in_order, judged, standing_after};
 use crate::domain::{Pr, Remark, RemarkHead, Sha, Talk, Thread};
+
+/// What the user said here about a remark.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnAnswer {
+    pub answer: Answered,
+    pub at: Timestamp,
+    /// When the text that they saw was changed the last time, `None` if it never was.
+    /// Some bots write each of their reviews over the one before, so an answer is
+    /// about one text only.
+    pub edited: Option<Timestamp>,
+}
+
+impl OwnAnswer {
+    fn about(&self, edited: Option<Timestamp>) -> Option<&Answered> {
+        (self.edited == edited).then_some(&self.answer)
+    }
+}
 
 /// Whether this answer leaves nothing to do about such a remark of an AI.
 pub fn settles(kind: RemarkKind, answer: &Answered) -> bool {
@@ -53,12 +72,13 @@ impl Cleanliness {
         &self,
         head: &Sha,
         remarks: &[RemarkHead],
-        answer_to: impl Fn(&RemarkId) -> Option<&'a Answered>,
+        answer_to: impl Fn(&RemarkId) -> Option<&'a OwnAnswer>,
     ) -> Self {
         let standing = |id: &RemarkId| {
             let mut of_ai = remarks.iter().filter(|remark| remark.from_ai);
             let remark = of_ai.find(|remark| remark.id == *id)?;
-            let answer = valid(answer_to(id)?, head)?;
+            let answer = answer_to(id)?.about(remark.edited)?;
+            let answer = valid(answer, head)?;
             Some(standing_after(remark.kind, &answer))
         };
         let (flaws, gaps) = match self {
@@ -103,13 +123,13 @@ impl Pr {
     /// See [`Cleanliness::with_answers`]. A remark of a colleague waits no more once
     /// the user has marked it as seen, which says nothing about "clean".
     #[must_use]
-    pub fn with_answers<'a>(self, answer_to: impl Fn(&RemarkId) -> Option<&'a Answered>) -> Self {
+    pub fn with_answers<'a>(self, answer_to: impl Fn(&RemarkId) -> Option<&'a OwnAnswer>) -> Self {
         let Some(remarks) = &self.remarks else {
             return self;
         };
         let clean = self.clean.with_answers(&self.head, remarks, &answer_to);
         let is_settled = |remark: &RemarkHead| {
-            let answer = answer_to(&remark.id);
+            let answer = answer_to(&remark.id).and_then(|own| own.about(remark.edited));
             if !remark.from_ai {
                 return answer == Some(&Answered::Seen);
             }
@@ -134,15 +154,20 @@ impl Talk {
     pub fn with_answers<'a>(
         self,
         head: &Sha,
-        answer_to: impl Fn(&RemarkId) -> Option<&'a Answered>,
+        answer_to: impl Fn(&RemarkId) -> Option<&'a OwnAnswer>,
     ) -> Self {
         let answered = |remark: Remark| {
-            let own = answer_to(&remark.id).filter(|_| !remark.is_settled());
+            let own = answer_to(&remark.id).and_then(|own| own.about(remark.edited));
+            let own = own.filter(|_| !remark.is_settled());
             let own = own.filter(|own| remark.from_ai || **own == Answered::Seen);
             let own = own.and_then(|answer| valid(answer, head));
-            Remark {
-                answer: own.or(remark.answer),
+            let answered = Remark {
+                answer: own.or_else(|| remark.answer.clone()),
                 ..remark
+            };
+            Remark {
+                open: answered.open && !answered.is_settled(),
+                ..answered
             }
         };
         let threads = self.threads.into_iter().map(|thread| Thread {

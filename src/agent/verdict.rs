@@ -1,5 +1,7 @@
 //! What is known about the login of a step, and what the user has to know of it.
 
+use super::about::About;
+
 /// What is known about the login that a step has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Verdict {
@@ -19,22 +21,13 @@ pub(super) enum Verdict {
     Restless,
 }
 
-const RENEWED: &str = "The agent renewed its login. Only a part of that can be checked, so the \
-     rest was thrown away. It works for some hours, then log in for agents again.";
-
-/// Which one to tell, if there is room for only one. A renewed login surely ends some
-/// hours later, and the others only may not work.
-pub(super) fn more_urgent(before: Option<&'static str>, new: &'static str) -> &'static str {
-    before.filter(|before| *before == RENEWED).unwrap_or(new)
-}
-
 impl Verdict {
     /// What the user should know after a step, also about a login that was renewed
     /// earlier in it, since that one counts then.
     pub fn text(self, was_renewed: bool) -> Option<String> {
         let what = match self {
             Self::Ours => return None,
-            Self::Renewed => return Some(RENEWED.into()),
+            Self::Renewed => return Some(About::Renewed.text().into()),
             Self::Unclear | Self::NoAnswer => {
                 "The agent changed its login, and nobody could confirm that it is still yours."
             }
@@ -51,19 +44,21 @@ impl Verdict {
         Some(format!("{what} {then}"))
     }
 
-    /// The same for a step that nobody ended. A later one tells it.
-    pub fn text_of_left(self, was_renewed: bool) -> Option<&'static str> {
+    /// What stays to be known after a step.
+    pub fn about(self, was_renewed: bool) -> Option<About> {
+        (self == Self::Renewed || was_renewed).then_some(About::Renewed)
+    }
+
+    /// The same for a step that nobody ended.
+    pub fn about_left(self, was_renewed: bool) -> Option<About> {
         match self {
             // The next one that starts asks again.
             Self::Ours | Self::NoAnswer => None,
-            Self::Renewed => Some(RENEWED),
+            Self::Renewed => Some(About::Renewed),
             // The second token never comes back, so what is left always differs from the
             // login that counts. That is no reason to call it lost.
-            _ if was_renewed => Some(RENEWED),
-            Self::Unclear | Self::Broken | Self::Foreign | Self::Restless => Some(
-                "An agent was cut off earlier, and its login could not be taken over. If \
-                 agents can't log in any more, log in for them again.",
-            ),
+            _ if was_renewed => Some(About::Renewed),
+            Self::Unclear | Self::Broken | Self::Foreign | Self::Restless => Some(About::CutOff),
         }
     }
 

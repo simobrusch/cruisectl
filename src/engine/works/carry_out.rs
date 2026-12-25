@@ -12,10 +12,11 @@ use super::outside::{Cut, Failure, Reading};
 use super::shelf::Hub;
 use crate::agent::{AgentEnd, PriceBefore, Rights};
 use crate::clean::clean;
+use crate::domain::work::RunNotes;
 use crate::domain::work::{
     Conversation, Event, Found, Spent, Step, StepEnd, StepRecord, WorkPlace, Yield,
 };
-use crate::store::{Note, NoteKind, RunNotes, SavedWork};
+use crate::store::{Note, NoteKind, SavedWork};
 
 pub(super) struct Task {
     pub hub: Arc<Hub>,

@@ -155,6 +155,8 @@ pub struct Place {
     pub run: Option<u64>,
     /// The commit and the lines in the changes that are in front.
     pub seen: Option<Box<review::Seen>>,
+    /// The remark under the cursor.
+    pub said: Option<Box<text::Said>>,
 }
 
 /// What a command is about. Each part belongs to one file.
@@ -163,7 +165,8 @@ pub enum Wanted {
     Link(PrId),
     /// A new pull request, for this story if there is one.
     Open(Option<StoryKey>),
-    Text(PrId, text::Wish),
+    /// Also what it is about, if the cursor is on a remark.
+    Text(PrId, text::Wish, Option<Box<text::Said>>),
     /// Also what is on the screen, if those are its changes.
     Review(PrId, review::Wish, Option<Box<review::Seen>>),
     Merge(PrId, Option<Sha>),
@@ -192,7 +195,7 @@ pub fn wanted(cmd: Cmd, place: &Place, s: &Snapshot) -> Option<Wanted> {
         return Some(wanted);
     }
     let review = |wish| Some(Wanted::Review(pr.clone(), wish, place.seen.clone()));
-    let text = |wish| Some(Wanted::Text(pr.clone(), wish));
+    let text = |wish| Some(Wanted::Text(pr.clone(), wish, place.said.clone()));
     match (cmd, place.tab) {
         (Cmd::Link, _) => Some(Wanted::Link(pr)),
         (Cmd::Merge, _) => {
@@ -282,7 +285,7 @@ pub fn open(wanted: &Wanted, s: &Snapshot) -> Result<Opened, String> {
     match wanted {
         Wanted::Link(pr) => link::open(pr, s),
         Wanted::Open(story) => open::open(story.as_ref(), s),
-        Wanted::Text(pr, wish) => text::open(pr, *wish, s),
+        Wanted::Text(pr, wish, said) => text::open(pr, *wish, said.as_deref()),
         Wanted::Review(pr, wish, seen) => review::open(pr, *wish, seen.as_deref(), s),
         Wanted::Merge(pr, seen) => merge::open(pr, seen.as_ref(), s),
         Wanted::Start(wish) => start::open(wish, s),

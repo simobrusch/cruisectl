@@ -22,7 +22,8 @@ const BRANCH: &str = "feat/PAY-157";
 const HEAD: &str = "a1b2c3d4e5";
 const PRODUCTION: u64 = 5;
 
-const QUESTION: &str = "Type production to go on.";
+/// The end of the question, which fits into one row.
+const QUESTION: &str = "production to go on.";
 const QUICK: &str = "quick_environments = [\"production\"]";
 /// The field for the word, still empty.
 const NO_WORD: &str = "\u{2502} >  ";
@@ -274,6 +275,8 @@ async fn a_deployment_is_approved_on_github_after_its_name() {
     alex.types("Ship it").await;
     alex.press(KeyCode::Enter).await;
     alex.sees(QUESTION).await;
+    alex.sees("(run 9,").await;
+    alex.sees("attempt 2)").await;
     alex.types("staging").await;
     alex.press(KeyCode::Enter).await;
     alex.sees(NO_WORD).await;

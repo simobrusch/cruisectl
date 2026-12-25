@@ -5,6 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+use super::work::WorkView;
 use super::{
     Cancelled, Doubt, Ended, ItemRef, JiraAccount, KeptText, Person, Pr, Repo, Review, ReviewDraft,
     Run, Session, Shell, StatusId, Story, StoryKey, Unsaved, UnsavedEdit, UnsentPost, Verdict,
@@ -145,6 +146,8 @@ pub struct Snapshot {
     pub sessions: Vec<Session>,
     /// The user's shells, which only this engine knows.
     pub shells: Vec<Shell>,
+    /// What agents do by themselves. `None` as long as nobody has read it.
+    pub works: Option<Vec<WorkView>>,
     pub pending: Vec<StoryKey>,
     /// Those of them whose undo is half done. The rest has to wait until Jira's
     /// lists agree.

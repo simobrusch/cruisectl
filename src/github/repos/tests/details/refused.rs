@@ -12,8 +12,13 @@ fn comment_of_an_ai() -> Value {
         "path": "src/webhook.rs",
         "line": 42,
         "originalLine": 42,
+        "originalStartLine": null,
+        "diffSide": "RIGHT",
+        "startDiffSide": null,
+        "subjectType": "LINE",
         "viewerCanReply": true,
         "viewerCanResolve": true,
+        "viewerCanUnresolve": false,
         "comments": {"totalCount": 1, "nodes": [{
             "id": "C1",
             "body": "This never ends.",

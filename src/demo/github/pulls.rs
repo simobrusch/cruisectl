@@ -3,13 +3,14 @@
 use jiff::Timestamp;
 
 use super::deeds::refused;
-use super::{plans, prs};
+use super::{Site, plans, prs};
 use crate::domain::{
     Deed, Made, MergeState, Person, Pr, PrId, PrState, Review, ReviewKind, Sha, Verdict,
 };
 use crate::ports::{GitHubData, PortError};
 
-pub(super) fn make(deed: &Deed, data: &mut GitHubData, now: Timestamp) -> Result<Made, PortError> {
+pub(super) fn make(deed: &Deed, site: &mut Site, now: Timestamp) -> Result<Made, PortError> {
+    let data = &mut site.data;
     let me = data.me.clone();
     match deed {
         Deed::Open {
@@ -45,14 +46,14 @@ pub(super) fn make(deed: &Deed, data: &mut GitHubData, now: Timestamp) -> Result
                 ReviewKind::RequestChanges => Verdict::ChangesRequested,
                 ReviewKind::Comment => Verdict::Commented,
             };
-            change(data, pr, head, now, |pr| {
+            change(site, pr, head, now, |pr| {
                 pr.reviewers.retain(|review| review.person.id != me.id);
                 let commit = Some(pr.head.clone());
                 pr.reviewers.push(prs::review(me, verdict, now, commit));
             })
         }
-        Deed::SetDraft { pr, head, draft } => change(data, pr, head, now, |pr| pr.draft = *draft),
-        Deed::AskReviewers { pr, head, people } => change(data, pr, head, now, |pr| {
+        Deed::SetDraft { pr, head, draft } => change(site, pr, head, now, |pr| pr.draft = *draft),
+        Deed::AskReviewers { pr, head, people } => change(site, pr, head, now, |pr| {
             for name in people {
                 let person = Person {
                     id: name.to_lowercase(),
@@ -96,18 +97,22 @@ fn known<'a>(data: &'a mut GitHubData, id: &PrId, head: &Sha) -> Result<&'a mut 
 }
 
 fn change(
-    data: &mut GitHubData,
+    site: &mut Site,
     id: &PrId,
     head: &Sha,
     now: Timestamp,
     change: impl FnOnce(&mut Pr),
 ) -> Result<Made, PortError> {
-    let run = data.runs.iter().find(|run| run.pr.as_ref() == Some(id));
+    let run = site
+        .data
+        .runs
+        .iter()
+        .find(|run| run.pr.as_ref() == Some(id));
     let run = run.cloned();
-    let pr = known(data, id, head)?;
+    let pr = known(&mut site.data, id, head)?;
     change(pr);
     // Whether it can be merged follows from that.
-    *pr = prs::judged(pr.clone(), run.as_ref(), now);
+    *pr = prs::judged(pr.clone(), run.as_ref(), &site.talks);
     pr.updated = now;
     Ok(Made::Done)
 }

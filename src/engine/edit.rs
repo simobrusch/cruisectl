@@ -4,6 +4,7 @@
 //! was when the user began. After a lost answer, a look at the story tells what
 //! became of the change. Only the user gets here: no agent has a way to it.
 
+mod again;
 mod desk;
 mod keep;
 mod notice;
@@ -175,7 +176,7 @@ impl Engine {
         if let Some(notice) = &edit.to_show {
             return self.keep_notice(edit, notice).await;
         }
-        self.remove_edit(edit.id).await?;
+        self.remove_edit(edit).await?;
         let text = if edit.may_arrive { MAY_ARRIVE } else { "" };
         Ok(StoryAnswer::Done(text.into()))
     }
@@ -223,7 +224,7 @@ impl Engine {
             };
             return self.replace_edit(edit, &next).await;
         }
-        self.remove_edit(edit.id).await?;
+        self.remove_edit(edit).await?;
         // Without its story, the text becomes a draft.
         self.gather_texts().await;
         Ok(())
@@ -233,20 +234,51 @@ impl Engine {
         let desk = self.desk().ok_or(NO_DRAFTS)?;
         let (store, edit) = (desk.edits.clone(), edit.clone());
         let (id, account) = (edit.id, edit.account.clone());
-        let saved = on_disk(move || store.save(&edit)).await;
-        let saved = saved.unwrap_or_else(|_| Err(SLOW_DISK.into()));
-        if let Some(entry) = self.lock().edits.find_mut(id, &account) {
-            entry.words = Words::after(&saved);
+        let is_late = {
+            let state = self.lock();
+            let entry = state.edits.find(id, &account);
+            entry.is_some_and(EditEntry::is_only_in_memory)
+        };
+        let saved = on_disk(move || {
+            store.save(&edit)?;
+            // Those that it goes on with had to stay until now.
+            for old in edit.was.iter().filter(|_| is_late) {
+                store.remove(*old)?;
+            }
+            Ok(())
+        });
+        let saved = saved.await.unwrap_or_else(|_| Err(SLOW_DISK.into()));
+        let is_more_left = {
+            let mut state = self.lock();
+            if let Some(entry) = state.edits.find_mut(id, &account) {
+                entry.words = Words::after(&saved);
+            }
+            !state.edits.in_memory().is_empty()
+        };
+        if saved.is_err() {
+            self.save_edits_again();
+        } else if is_more_left {
+            self.lock().edits.disk_works.notify_one();
         }
         saved
     }
 
     /// The caller has its turn.
-    async fn remove_edit(&self, id: Uuid) -> Result<(), String> {
+    async fn remove_edit(&self, edit: &StoryEdit) -> Result<(), String> {
         let desk = self.desk().ok_or(NO_DRAFTS)?;
-        let store = desk.edits.clone();
-        on_disk(move || store.remove(id)).await??;
-        self.change(|state| state.edits.remove(id));
+        let (store, gone) = (desk.edits.clone(), edit.clone());
+        let removed = on_disk(move || store.remove_with_older(&gone)).await;
+        if let Err(why) = removed.and_then(|removed| removed) {
+            // A disk that hangs can still do it later.
+            self.change(|state| {
+                if let Some(entry) = state.edits.find_mut(edit.id, &edit.account) {
+                    entry.words = Words::InMemory;
+                }
+            });
+            self.save_edits_again();
+            return Err(why);
+        }
+        self.change(|state| state.edits.remove(edit.id));
         Ok(())
     }
 }

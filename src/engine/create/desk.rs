@@ -6,23 +6,23 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use tokio::sync::Mutex;
-use tokio::task::{JoinHandle, spawn_blocking};
+use tokio::task::spawn_blocking;
 use tokio::time::{Instant, timeout};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::ai::{AiDesk, Look};
-use super::keep::Written;
+use super::keep::Late;
 use crate::ai::Programs;
 use crate::config::Config;
-use crate::domain::{JiraAccount, StoryInput, StoryKey, Unsaved, UnsavedStage, in_line};
+use crate::domain::{JiraAccount, KnownText, StoryInput, StoryKey, Unsaved, UnsavedStage, in_line};
 use crate::engine::text::{REPORT, SLOW_DISK};
 use crate::story_draft::{
     Draft, DraftStage, DraftStore, EditStore, Finished, PostStore, Sources, Template, TemplateFile,
 };
 
 /// How long the disk may take.
-pub(super) const DISK_LIMIT: Duration = Duration::from_secs(15);
+pub(in crate::engine) const DISK_LIMIT: Duration = Duration::from_secs(15);
 /// How long a new story may stay beside the board. By then Jira's lists have it,
 /// or the board leaves it out.
 pub(super) const LAG: Duration = Duration::from_secs(2 * 60);
@@ -132,6 +132,9 @@ pub struct Entry {
     pub draft: Draft,
     /// The text of the template, as long as we know it.
     pub template: Option<String>,
+    /// The text of the editor that it began with. Its words come from there, so
+    /// nobody needs that one any more.
+    pub made_from: Option<KnownText>,
     /// Whether the user typed something, so that it is on disk.
     pub is_kept: bool,
     pub is_sending: bool,
@@ -139,8 +142,10 @@ pub struct Entry {
     /// it any more.
     pub ai: Option<AiRun>,
     pub search: Search,
-    /// A save that nobody waits for any more, but that may still work.
-    pub late: Option<JoinHandle<Written>>,
+    /// The next step has to wait for this one.
+    pub late: Option<Late>,
+    /// Whether that step waits for a removal that came late.
+    pub is_going: bool,
     /// Held by whoever saves or sends it.
     pub turn: Arc<Mutex<()>>,
 }
@@ -150,13 +155,21 @@ impl Entry {
         Self {
             draft,
             template,
+            made_from: None,
             is_kept: false,
             is_sending: false,
             ai: None,
             search: Search::Off,
             late: None,
+            is_going: false,
             turn: Arc::default(),
         }
+    }
+
+    /// Whether the disk has these words, and nothing takes them away.
+    pub fn is_on_disk(&self) -> bool {
+        let is_going = self.is_going || matches!(self.late, Some(Late::Removal(_)));
+        self.draft.is_unchanged() && !is_going
     }
 
     fn stage(&self) -> UnsavedStage {
@@ -183,6 +196,8 @@ pub struct Entries {
     pub open: Vec<Entry>,
     /// Drafts that are stories now. A window may still have them open.
     pub finished: Vec<Finished>,
+    /// The texts of the editor that these began with.
+    used: Vec<KnownText>,
     /// Whether `finished` may lack some, because the disk didn't give them.
     pub is_unread: bool,
     /// Whether the disk lacks something of `finished`.
@@ -205,6 +220,31 @@ impl Entries {
         self.open.iter_mut().find(is_it)
     }
 
+    /// The one that was made from this file of the editor.
+    pub fn find_made_from(
+        &mut self,
+        file: Uuid,
+        account: Option<&JiraAccount>,
+    ) -> Option<&mut Entry> {
+        let is_it = |entry: &&mut Entry| {
+            let is_from = entry.made_from.is_some_and(|text| text.file == file);
+            (entry.draft.id == file || is_from) && entry.draft.account.as_ref() == account
+        };
+        self.open.iter_mut().find(is_it)
+    }
+
+    /// Jira has the story of this draft.
+    pub fn end(&mut self, id: Uuid) {
+        let entries = self.open.iter().filter(|entry| entry.draft.id == id);
+        self.used
+            .extend(entries.filter_map(|entry| entry.made_from));
+        self.remove(id);
+    }
+
+    pub fn is_used(&self, text: KnownText) -> bool {
+        self.used.contains(&text)
+    }
+
     pub fn remove(&mut self, id: Uuid) {
         self.open.retain(|entry| entry.draft.id != id);
     }
@@ -215,7 +255,7 @@ impl Entries {
             stage: UnsavedStage::Created(key),
             ..shown(draft, UnsavedStage::Saving)
         };
-        self.remove(draft.id);
+        self.end(draft.id);
         let account = draft.account.clone();
         self.arriving.push((account, story, Instant::now()));
     }
@@ -235,6 +275,7 @@ impl Entries {
                 Search::Until(end) => Some(end),
                 Search::Off | Search::Once => None,
             },
+            is_on_disk: entry.is_on_disk(),
             ..shown(&entry.draft, entry.stage())
         });
         let arriving = self.arriving.iter().filter(|(owner, story, since)| {

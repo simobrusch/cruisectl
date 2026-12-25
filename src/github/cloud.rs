@@ -49,6 +49,50 @@ impl GitHubCloud {
     fn reader(&self) -> Reader {
         Reader::new(self.client.clone())
     }
+
+    async fn look_at(&self, on: &Reader, at: &Subject) -> Result<Content, Failed> {
+        match at {
+            Subject::Changes(pr) => changes::read(on, pr).await.map(Content::Changes),
+            Subject::Talk(pr) => {
+                let ai_reviewers = self.lists.ai_reviewers();
+                talk::read(on, pr, &ai_reviewers).await.map(Content::Talk)
+            }
+            Subject::MergePlan(pr) => {
+                let plan = merge_plan::read(on, &self.lists.watched(), pr).await;
+                plan.map(Content::MergePlan)
+            }
+            Subject::NewPr { repo, branch } => {
+                let plan = deeds::open::plan(on, repo, branch).await;
+                plan.map(Content::NewPr)
+            }
+            Subject::Failure { repo, run, attempt } => {
+                let read = failure::read(on, repo, *run, *attempt).await;
+                read.map(Content::Failure)
+            }
+            Subject::Log {
+                repo,
+                run,
+                job,
+                step,
+            } => {
+                let log = failure::log(on, repo, *run, *job, *step).await;
+                log.map(Content::Log)
+            }
+            Subject::Workflows { repo } => workflows::list(on, repo).await.map(Content::Workflows),
+            Subject::Inputs {
+                repo,
+                workflow,
+                branch,
+            } => {
+                let inputs = workflows::inputs(on, repo, *workflow, branch).await;
+                inputs.map(Content::Inputs)
+            }
+            Subject::Deployments { repo, run } => {
+                let waiting = deployments::read(on, repo, *run).await;
+                waiting.map(Content::Deployments)
+            }
+        }
+    }
 }
 
 #[async_trait]
@@ -58,7 +102,7 @@ impl GitHub for GitHubCloud {
     }
 
     async fn look(&self, at: &Subject) -> Result<Content, PortError> {
-        Ok(look(&self.reader().for_user(), &self.lists, at).await?)
+        Ok(self.look_at(&self.reader().for_user(), at).await?)
     }
 
     fn try_login_again(&self) {
@@ -97,47 +141,6 @@ fn as_far_as_known(found: Found, deed: &Deed, sent: &Sent) -> Found {
     match found {
         _ if sent.since.is_none() && deed.is_sought_by_time() => Found::Unclear,
         found => found,
-    }
-}
-
-async fn look(on: &Reader, lists: &Lists, at: &Subject) -> Result<Content, Failed> {
-    match at {
-        Subject::Changes(pr) => changes::read(on, pr).await.map(Content::Changes),
-        Subject::Talk(pr) => talk::read(on, pr).await.map(Content::Talk),
-        Subject::MergePlan(pr) => {
-            let plan = merge_plan::read(on, &lists.watched(), pr).await;
-            plan.map(Content::MergePlan)
-        }
-        Subject::NewPr { repo, branch } => {
-            let plan = deeds::open::plan(on, repo, branch).await;
-            plan.map(Content::NewPr)
-        }
-        Subject::Failure { repo, run, attempt } => {
-            let read = failure::read(on, repo, *run, *attempt).await;
-            read.map(Content::Failure)
-        }
-        Subject::Log {
-            repo,
-            run,
-            job,
-            step,
-        } => {
-            let log = failure::log(on, repo, *run, *job, *step).await;
-            log.map(Content::Log)
-        }
-        Subject::Workflows { repo } => workflows::list(on, repo).await.map(Content::Workflows),
-        Subject::Inputs {
-            repo,
-            workflow,
-            branch,
-        } => {
-            let inputs = workflows::inputs(on, repo, *workflow, branch).await;
-            inputs.map(Content::Inputs)
-        }
-        Subject::Deployments { repo, run } => {
-            let waiting = deployments::read(on, repo, *run).await;
-            waiting.map(Content::Deployments)
-        }
     }
 }
 

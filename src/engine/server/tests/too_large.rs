@@ -1,6 +1,7 @@
 //! Snapshots that do not fit into one message, and a client that takes none.
 
 use super::*;
+use crate::domain::samples::work_views;
 use crate::store::Cached;
 
 const NOTE: &str = "Some details are too large to show.";
@@ -82,6 +83,26 @@ async fn seen(setup: &Setup) -> Snapshot {
     let stopped = timeout(LIMIT, setup.server.stop.cancelled()).await;
     stopped.expect("should stop");
     *snapshot
+}
+
+/// What an agent says at its end can be long, but the user has to see what it asks.
+#[tokio::test(start_paused = true)]
+async fn of_a_work_only_the_words_of_its_agent_are_left_out() {
+    let setup = Setup::synced().await;
+    let mut works = work_views();
+    let notes = works[0].last_run.as_mut().expect("notes");
+    notes.words = "w".repeat(17 * MIB);
+    let saved = works.clone();
+    setup
+        .server
+        .engine
+        .change(|state| state.works = Some(saved));
+
+    let seen = seen(&setup).await;
+
+    works[0].last_run = None;
+    assert!(seen.works == Some(works), "all else is there");
+    assert_eq!(seen.problems, [NOTE]);
 }
 
 #[tokio::test(start_paused = true)]

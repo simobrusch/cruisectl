@@ -15,22 +15,22 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::carry_out::{Task, carry_out};
-use super::entries::{learned, lines};
+use super::entries::{accepted, learned, lines};
 use super::look_up::look_up;
 use super::outside::Page;
 use super::shelf::Hub;
 use crate::agent::PriceBefore;
 use crate::domain::work::{
-    Event, FACTS_EVERY, Hold, Next, Order, Phase, Step, StepRecord, Work, WorkId, after_restart,
-    next,
+    Event, FACTS_EVERY, Hold, Next, Order, Phase, RunNotes, Step, StepRecord, Work, WorkId,
+    after_restart, next,
 };
-use crate::store::{Beside, Note, NoteKind, RunNotes, SavedWork, SentDeed, StoreError};
+use crate::store::{Beside, Note, NoteKind, SavedWork, SentDeed, StoreError};
 
 /// How long a deed waits for the time of GitHub. Without it, one whose answer
 /// gets lost can be harder to find.
 const TIME_LIMIT: Duration = Duration::from_secs(10);
 
-const NOTHING_CHANGED: &str = "That isn't possible at this point, so nothing was changed. \
+pub(super) const NOTHING_CHANGED: &str = "That isn't possible at this point, so nothing was changed. \
      Look at the work again.";
 /// After a mistake of ours.
 pub(super) const MISTAKE: &str = "Something went wrong with this work. Restart cruisectl to go on.";
@@ -40,6 +40,8 @@ pub(super) const MISTAKE: &str = "Something went wrong with this work. Restart c
 pub(super) struct Mail {
     pub event: Event,
     pub done: Option<oneshot::Sender<Result<(), String>>>,
+    /// Why the user accepts weakened checks.
+    pub reason: Option<String>,
 }
 
 /// What came of an order.
@@ -245,7 +247,11 @@ impl Driver {
         }
         let saved = SavedWork { work, beside };
         let lines = lines(&before.work, event, &saved.work, now);
-        let notes = outcome.map_or_else(Vec::new, |outcome| outcome.notes.clone());
+        let notes = match news {
+            News::Outcome(outcome) => outcome.notes.clone(),
+            News::Mail(mail) => accepted(&before.work, mail, now),
+            News::Restart => Vec::new(),
+        };
         let has_changed = saved != *before || !lines.is_empty() || !notes.is_empty();
         let is_new = has_changed || order.is_some();
         if has_changed {

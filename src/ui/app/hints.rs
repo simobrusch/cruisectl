@@ -201,14 +201,20 @@ impl App {
         detail.name_in_code(cmd, snapshot)
     }
 
+    fn name_in_talk(&self, cmd: Cmd) -> Option<&'static str> {
+        self.detail
+            .as_ref()?
+            .name_in_talk(cmd, self.snapshot.as_ref()?)
+    }
+
     /// Commands without a key are left out.
     fn key_hints(&self, cmds: &[Cmd]) -> Vec<Hint> {
         let hint = |cmd: &Cmd| {
             let mut bindings = self.keymap.bindings().iter();
             let binding = bindings.find(|binding| binding.action.cmd == *cmd)?;
-            let in_code = self.name_in_code(*cmd);
+            let on_pr = self.name_in_talk(*cmd).or_else(|| self.name_in_code(*cmd));
             let what = match cmd {
-                _ if in_code.is_some() => in_code.unwrap_or_default(),
+                _ if on_pr.is_some() => on_pr.unwrap_or_default(),
                 Cmd::Filter if self.detail.is_some() => "Search",
                 Cmd::Filter => "Filter",
                 Cmd::Browser => "Browser",

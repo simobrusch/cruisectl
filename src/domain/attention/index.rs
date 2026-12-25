@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Deref;
 
 use super::newest_sessions;
+use super::works::open_works;
 use crate::domain::{Pr, RunIndex, Snapshot, Story, StoryKey};
 
 #[expect(
@@ -29,13 +30,16 @@ impl<'a> Index<'a> {
             }
         }
         let working = newest_sessions(snapshot).filter(|x| x.state.is_active());
+        let working = working.map(|session| &session.story);
+        let works = open_works(snapshot).filter(|work| work.is_under_way());
+        let with_agent = working.chain(works.map(|work| &work.story));
         // Should a key come twice, its first story wins.
         let stories = snapshot.stories.iter().rev().map(|x| (&x.key, x));
         Self {
             snapshot,
             stories: stories.collect(),
             prs,
-            with_agent: working.map(|session| &session.story).collect(),
+            with_agent: with_agent.collect(),
             run_index: RunIndex::new(snapshot),
         }
     }

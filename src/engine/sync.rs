@@ -263,11 +263,13 @@ impl Engine {
                 return None;
             }
             let github = self.ports().github.clone();
-            let (login, ask) = {
+            let (login, ask, doubtful) = {
                 let mut state = self.lock();
                 (
                     *self.github_logins().borrow(),
                     state.github.next_ask(Timestamp::now()),
+                    // Only an answer to a later question proves something about them.
+                    state.known.doubtful_turns(),
                 )
             };
             let asked = ask.clone();
@@ -285,7 +287,7 @@ impl Engine {
             let round = Round::of(&answer);
             self.take_in(|state| {
                 if *self.github_logins().borrow() == login {
-                    state.take_github(&ask, answer);
+                    state.take_github(&ask, answer, &doubtful);
                 }
             });
             if round == Round::Worked {

@@ -81,6 +81,10 @@ impl Lists {
         lock(&self.watched).clone()
     }
 
+    pub fn ai_reviewers(&self) -> Vec<String> {
+        lock(&self.watched).ai_reviewers.clone()
+    }
+
     /// Whether a new login might read more. The rights of a token can change while it
     /// stays the same, and GitHub names them only at a login.
     pub fn could_gain(&self) -> bool {

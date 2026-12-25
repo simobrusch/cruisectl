@@ -76,6 +76,8 @@ pub fn alarming_sprint(name: &str, commenter: &str) -> Snapshot {
                 at: now(),
                 place: None,
                 open: true,
+                edited: None,
+                thread: None,
             }])
         } else {
             pr.remarks.clone()
@@ -110,6 +112,7 @@ pub fn nothing() -> Snapshot {
         runs: Vec::new(),
         sessions: Vec::new(),
         shells: Vec::new(),
+        works: Some(Vec::new()),
         pending: Vec::new(),
         putting_back: Vec::new(),
         under_way: Vec::new(),

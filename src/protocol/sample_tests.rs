@@ -157,6 +157,7 @@ fn snapshot() -> Snapshot {
         runs: runs(),
         sessions: sessions(),
         shells: vec![shell()],
+        works: Some(work_views()),
         pending: vec![key()],
         putting_back: vec![key()],
         under_way: vec![ItemRef::Pr(pr_id()), ItemRef::Run(7), ItemRef::Story(key())],
@@ -644,6 +645,10 @@ fn a_changed_format_needs_a_new_protocol_number() {
                 at: doubt().at,
                 is_there: true,
             }),
+            json!(work_requests().into_iter().map(|request| ToEngine::Work {
+                id: 1,
+                request: Box::new(request),
+            }).collect::<Vec<_>>()),
             json!(drafts),
             json!(screens),
             json!(ToEngine::Sync),

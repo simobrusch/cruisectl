@@ -268,13 +268,20 @@ impl Engine {
     pub(super) async fn remove_post(&self, id: Uuid) -> Result<(), String> {
         let desk = self.desk().ok_or(NO_DRAFTS)?;
         let (store, rest) = (desk.posts.clone(), self.lock().posts.rest_of(id));
-        on_disk(move || match rest {
+        let removed = on_disk(move || match rest {
             Some(rest) => store.save(&rest),
             None => store.remove(id),
-        })
-        .await??;
-        self.change(|state| state.posts.remove(id));
-        Ok(())
+        });
+        let removed = removed.await.and_then(|removed| removed);
+        self.change(|state| {
+            if removed.is_ok() {
+                state.posts.remove(id);
+            } else {
+                // A disk that hangs can still do it later.
+                state.posts.not_on_disk(id);
+            }
+        });
+        removed
     }
 }
 

@@ -31,9 +31,10 @@ use super::text::NO_DATA;
 use super::trouble::{Source, Trouble};
 use super::undo::Undo;
 use super::wish::Wish;
+use crate::domain::work::WorkView;
 use crate::domain::{BoardKind, Person, Session, Snapshot, Story, StoryKey};
 use crate::ports::{AccountNow, Ask, Fetched, JiraData, Part, PortError};
-use crate::store::{Loaded, RemarkAnswer, Store, StoreError};
+use crate::store::{Loaded, Store, StoreError};
 
 /// Without news, only the age of the data changes. If the last one gets lost, the
 /// next start shows an older one, and syncs at once.
@@ -91,11 +92,13 @@ pub struct State {
     pub texts: Texts,
     pub reviews: Reviews,
     /// Answers to remarks since the start, until they are surely on the disk.
-    unsaved_answers: Vec<RemarkAnswer>,
+    unsaved_answers: Vec<github::UnsavedAnswer>,
     /// As the agents tell them.
     sessions: Vec<Session>,
     /// Those that the engine started itself.
     pub own: Own,
+    /// `None` until they are loaded.
+    pub works: Option<Vec<WorkView>>,
     pub changes: Vec<Change>,
     /// What the open questions are about, by client and request.
     pub questions: HashMap<(Uuid, u64), Question>,
@@ -148,6 +151,7 @@ impl State {
             unsaved_answers: Vec::new(),
             sessions: Vec::new(),
             own: Own::default(),
+            works: None,
             changes: Vec::new(),
             questions: HashMap::new(),
             wishes: Vec::new(),
@@ -260,6 +264,7 @@ impl State {
             runs: self.github.data.runs.clone(),
             sessions: self.own.with_others(&self.sessions),
             shells: self.own.shells(),
+            works: self.works.clone(),
             pending: self.pending(),
             putting_back: self.putting_back(),
             under_way: self.deeds.under_way(),

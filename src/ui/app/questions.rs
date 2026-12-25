@@ -179,8 +179,10 @@ impl Question {
         Self::new(paragraphs, Answer::Sprint(yes))
     }
 
-    pub fn shutdown(running: Running) -> Self {
+    /// `works` is what happens to the stories that agents do by themselves.
+    pub fn shutdown(running: Running, works: Option<String>) -> Self {
         let mut paragraphs = running.will_end();
+        paragraphs.extend(works.map(|works| clean(&works)));
         paragraphs.push("Stop the engine?".into());
         Self::new(paragraphs, Answer::Shutdown(running))
     }

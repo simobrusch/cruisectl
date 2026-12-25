@@ -5,8 +5,10 @@ mod ends;
 mod follow;
 mod guards;
 mod known;
+mod orders;
 mod settled;
 mod stops;
+mod talk;
 mod texts;
 
 use super::fake_hands::Hands;

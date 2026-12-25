@@ -316,6 +316,7 @@ fn an_answer_for_another_look_is_ignored() {
             threads: Vec::new(),
             has_pending_review: false,
             is_cut: false,
+            is_refused: false,
         })))
     };
 

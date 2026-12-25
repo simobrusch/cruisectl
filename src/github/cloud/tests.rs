@@ -1,7 +1,7 @@
 use std::any::type_name;
 
 use super::*;
-use crate::domain::samples::{deeds, subjects};
+use crate::domain::samples::deeds;
 use crate::github::fake::{Data, Fake};
 use crate::github::tests::start;
 
@@ -62,26 +62,23 @@ async fn what_is_not_built_yet_says_so_and_asks_nothing() {
     let before = fake.seen().len();
     let expected = PortError::NotSent("This is not available yet.".into());
 
-    let is_built = |at: &Subject| !matches!(at, Subject::Talk(_));
-    for at in subjects().into_iter().filter(|at| !is_built(at)) {
-        assert_eq!(cloud.look(&at).await, Err(expected.clone()), "{at:?}");
-    }
     let is_built = |deed: &Deed| {
         !matches!(
             deed,
             Deed::Link { .. }
                 | Deed::ForgetLink { .. }
                 | Deed::Answer { .. }
-                | Deed::Comment { .. }
-                | Deed::Reply { .. }
-                | Deed::Resolve { .. }
+                | Deed::ForgetAnswer { .. }
                 | Deed::Describe { .. }
         )
     };
     for deed in deeds().into_iter().filter(|deed| !is_built(deed)) {
         let here = matches!(
             deed,
-            Deed::Link { .. } | Deed::ForgetLink { .. } | Deed::Answer { .. }
+            Deed::Link { .. }
+                | Deed::ForgetLink { .. }
+                | Deed::Answer { .. }
+                | Deed::ForgetAnswer { .. }
         );
         let made = cloud.make(ALEX, &deed).await;
         let found = cloud.find_out(ALEX, &deed, &Sent::default()).await;

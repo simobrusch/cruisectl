@@ -83,27 +83,33 @@ fn column(line: &str, text: &str) -> usize {
 #[test]
 fn long_places_and_names_keep_line_author_and_age() {
     let long = threads(|threads| {
-        let thread = &mut threads[0];
-        thread.place = Some(place(DEEP));
-        let remark = &mut thread.remarks[0];
-        remark.author.name = "Maximiliana Alexandra von Hohenstein-Winterfeld".into();
-        remark.from_ai = true;
+        // One that is folded, and one with its code.
+        for index in [0, 2] {
+            let thread = &mut threads[index];
+            thread.place = Some(place(DEEP));
+            let remark = &mut thread.remarks[0];
+            remark.author.name = "Maximiliana Alexandra von Hohenstein-Winterfeld".into();
+            remark.from_ai = true;
+        }
     });
     let ui = tab_with(snapshot(), story(139), "5", long);
 
-    let line = line(&ui, "retry.rs:52");
-    assert!(line.contains("…/"), "{line}");
-    assert!(line.contains("retry.rs:52   Maximiliana"), "{line}");
-    assert!(line.ends_with("… (AI)   8m"), "{line}");
+    let folded = line(&ui, "▸ …/");
+    assert!(folded.contains("retry.rs:52   Maximiliana"), "{folded}");
+    assert!(folded.contains("… (AI)   40m"), "{folded}");
+    let open = line(&ui, "▾ …/");
+    assert!(open.ends_with("retry.rs:52"), "{open}");
+    let author = line(&ui, "  Maximiliana");
+    assert!(author.ends_with("… (AI)   8m"), "{author}");
 }
 
 #[test]
 fn a_file_name_that_does_not_fit_shows_its_end() {
     let name = format!("{}_end.rs", "x".repeat(200));
-    let long = threads(|threads| threads[0].place = Some(place(&name)));
+    let long = threads(|threads| threads[2].place = Some(place(&name)));
     let ui = tab_with(snapshot(), story(139), "5", long);
 
-    assert!(ui.shows("xx_end.rs:52   Jonas   8m"), "{}", ui.text());
+    assert!(ui.shows("xx_end.rs:52"), "{}", ui.text());
 }
 
 #[test]

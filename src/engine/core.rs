@@ -14,6 +14,7 @@ use super::change::Progress;
 use super::create::Desk;
 use super::edit::Latest;
 use super::failure::Failure;
+use super::hosting::Host;
 use super::pace::MIN_PAUSE;
 use super::sessions::Terminals;
 use super::state::State;
@@ -59,6 +60,8 @@ struct Shared {
     next_news: tokio::sync::Mutex<Instant>,
     /// Where drafts are. Without it, nobody can write new stories.
     desk: OnceLock<Arc<Desk>>,
+    /// The works of agents. Without it, there are none.
+    host: OnceLock<Arc<Host>>,
     /// Held by whoever changes a sprint: one at a time, since a change has several
     /// steps.
     sprint_turn: tokio::sync::Mutex<()>,
@@ -87,6 +90,7 @@ impl Engine {
                 terminals: Terminals::default(),
                 next_news: tokio::sync::Mutex::new(Instant::now()),
                 desk: OnceLock::new(),
+                host: OnceLock::new(),
                 sprint_turn: tokio::sync::Mutex::default(),
             }),
         }
@@ -382,6 +386,15 @@ impl Engine {
     /// Fails if there is one already.
     pub(super) fn set_desk(&self, desk: Desk) -> Result<(), Arc<Desk>> {
         self.shared.desk.set(Arc::new(desk))
+    }
+
+    pub(super) fn host(&self) -> Option<Arc<Host>> {
+        self.shared.host.get().cloned()
+    }
+
+    /// The first one counts.
+    pub(super) fn set_host(&self, host: Host) {
+        let _ = self.shared.host.set(Arc::new(host));
     }
 
     pub(super) fn sprint_turn(&self) -> &tokio::sync::Mutex<()> {

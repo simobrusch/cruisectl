@@ -27,13 +27,23 @@ const PAGE: &str = "https://github.com/shop/billing-api";
 /// GitHub's own app, which reports the jobs of GitHub Actions as checks.
 const ACTIONS: u64 = 15368;
 
-pub(super) fn github(now: Timestamp) -> GitHubData {
+/// All of it, with what the user did there.
+pub(super) struct Site {
+    pub data: GitHubData,
+    talks: talk::Talks,
+}
+
+pub(super) fn site(now: Timestamp) -> Site {
     let runs = runs::runs(now);
-    GitHubData {
-        me: Some(alex()),
-        repos: vec![repo(REPO, MAIN, now), repo(SHOP, TRUNK, now)],
-        prs: prs::prs(now, &runs),
-        runs,
+    let talks = talk::all(now);
+    Site {
+        data: GitHubData {
+            me: Some(alex()),
+            repos: vec![repo(REPO, MAIN, now), repo(SHOP, TRUNK, now)],
+            prs: prs::prs(now, &runs, &talks),
+            runs,
+        },
+        talks,
     }
 }
 
@@ -48,13 +58,14 @@ fn repo(id: &str, default_branch: &str, now: Timestamp) -> Repo {
     }
 }
 
-/// What a click on the subject shows. It knows only what is in `data`.
-pub(super) fn look(at: &Subject, data: &GitHubData, now: Timestamp) -> Result<Content, PortError> {
+/// What a click on the subject shows. It knows only what is in `site`.
+pub(super) fn look(at: &Subject, site: &Site) -> Result<Content, PortError> {
+    let data = &site.data;
     let content = match at {
         Subject::Changes(pr) => {
             find(data, pr).and_then(|pr| Some(Content::Changes(changes::of(pr)?)))
         }
-        Subject::Talk(pr) => find(data, pr).map(|pr| Content::Talk(talk::of(pr.id.number, now))),
+        Subject::Talk(pr) => find(data, pr).map(|pr| Content::Talk(talk::of(pr, &site.talks))),
         Subject::MergePlan(pr) => find(data, pr).map(|pr| Content::MergePlan(plans::merge(pr))),
         Subject::NewPr { repo, branch } => {
             is_ours(repo).then(|| Content::NewPr(plans::new_pr(branch, &data.prs)))

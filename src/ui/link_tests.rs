@@ -16,6 +16,7 @@ use crate::domain::samples::key;
 use crate::domain::{Snapshot, fixtures};
 use crate::protocol::PROTOCOL;
 use crate::ui::app::App;
+use crate::ui::client;
 use crate::ui::inbox::{Receiver, channel};
 use crate::ui::keymap::KeyMap;
 use crate::ui::terminal::handle;
@@ -114,4 +115,54 @@ fn an_opener_that_works_is_nothing_to_talk_about() {
     let end = inputs.recv_timeout(limit).expect_err("nothing to say");
     assert_eq!(end, mpsc::RecvTimeoutError::Disconnected);
     assert!(folder.path().join("seen").exists());
+}
+
+/// Agents may go on by themselves then, which the user has to hear.
+#[test]
+fn an_engine_that_was_started_here_is_reported_as_started() {
+    for runs_already in [false, true] {
+        let folder = tempfile::tempdir().expect("temp dir");
+        let paths = client::tests::paths(&folder);
+        let started = folder.path().join("started");
+        let program = folder.path().join("program");
+        let script = format!("#!/bin/sh\n: > '{}'\n", started.display());
+        fs::write(&program, script).expect("write");
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("should run");
+        if runs_already {
+            fs::write(&started, "").expect("write");
+        }
+        let (is_ready, ready) = mpsc::channel();
+        let (end, ended) = tokio::sync::oneshot::channel::<()>();
+        let of_engine = paths.clone();
+        let engine = thread::spawn(move || {
+            let runtime = Builder::new_current_thread().enable_all().build();
+            runtime.expect("runtime").block_on(async {
+                is_ready.send(()).expect("send");
+                while !started.exists() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                let (listener, lock) = client::tests::listen(&of_engine);
+                is_ready.send(()).expect("send");
+                let welcome = client::tests::framed(&client::tests::welcome()).await;
+                let stream = client::tests::answer(&listener, &welcome).await;
+                let _ = ended.await;
+                drop((stream, lock));
+            });
+        });
+        ready.recv().expect("runs");
+        if runs_already {
+            ready.recv().expect("listens");
+        }
+
+        let (sender, inputs) = channel();
+        let find = Box::new(move || Ok(program.clone()));
+        let link = Link::open_with(find, &paths, false, sender, || ()).expect("should open");
+
+        let first = inputs.recv_timeout(Duration::from_secs(10));
+        let is_told = matches!(first, Ok(Input::StartedEngine));
+        assert_eq!(is_told, !runs_already);
+        end.send(()).expect("send");
+        link.close();
+        engine.join().expect("engine");
+    }
 }

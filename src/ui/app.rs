@@ -80,7 +80,7 @@ use crate::protocol::{ToEngine, ToUi, UndoOffer};
 use crate::story_draft::{EditedPost, EditedText};
 use deeds::{Asked, Offer, OpenForm};
 use dialogs::{Dialog, Sent};
-use engine::Engine;
+use engine::{Engine, WorksNews};
 use messages::Messages;
 use mouse::Click;
 use names::Names;
@@ -225,6 +225,7 @@ pub struct App {
     on_screen: Option<ItemRef>,
     /// How many drafts of other accounts the user has heard of.
     elsewhere: usize,
+    works_news: WorksNews,
     /// What the engine hasn't answered about new stories.
     asked: Vec<new_story::Asked>,
     /// What it hasn't answered about sprints.
@@ -305,6 +306,7 @@ impl App {
             last_ask: 0,
             on_screen: None,
             elsewhere: 0,
+            works_news: WorksNews::Known,
             asked: Vec::new(),
             sprints_asked: Vec::new(),
             looks: Looks::default(),
@@ -407,6 +409,7 @@ impl App {
                 self.tell_elsewhere();
                 self.follow_stories();
                 self.tell_unsent();
+                self.tell_works();
                 self.leave_missing_panes();
                 self.follow_story_held();
                 self.follow_session_held();

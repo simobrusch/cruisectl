@@ -64,6 +64,7 @@ fn answer() -> LoopDeed {
         pr: pr_id(),
         remark: RemarkId("IC_1".into()),
         answer: Answered::Rejected("It is on purpose".into()),
+        edited: None,
     }
 }
 

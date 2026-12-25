@@ -13,10 +13,10 @@ mod pipelines;
 use super::*;
 use crate::domain::{ItemRef, PrId, PrState, RepoRight};
 use crate::engine::hub::Hub;
+use crate::github::GitHubCloud;
 use crate::github::fake::{API, Data, Fake, Reply, Seen};
 use crate::github::runs::tests::running;
 use crate::github::tests::start;
-use crate::github::{Client, GitHubCloud};
 use crate::ports::{GitHub, GitHubItem, GitHubPart, PortError};
 
 const SHOP: [&str; 5] = ["shop/pay", "shop/web", "shop/api", "shop/ops", "shop/docs"];
@@ -150,6 +150,13 @@ impl Shop {
         }
     }
 
+    /// What was said about one, which the same field has.
+    fn talk(&self, variables: &Value) -> Reply {
+        let mut asked = variables.clone();
+        asked["isFirst"] = json!(true);
+        self.whole(&asked)
+    }
+
     /// A page of each list that is asked for. The field `whole` of a pull request
     /// has what only this question reads.
     fn in_full(&self, variables: &Value) -> Option<Value> {
@@ -264,7 +271,6 @@ fn page(list: &Value, variables: &Value, name: &str) -> Option<Value> {
 pub(in crate::github) struct World {
     pub fake: Fake,
     shop: Arc<Mutex<Shop>>,
-    client: Client,
     pub cloud: GitHubCloud,
 }
 
@@ -301,6 +307,7 @@ impl World {
         let shop = Arc::new(Mutex::new(shop));
         let (lists, ones) = (shop.clone(), shop.clone());
         let (wholes, protections) = (shop.clone(), shop.clone());
+        let talks = shop.clone();
         let data = data
             .person("ghp_made-up-by-alex", 101, "alex")
             .page("/notifications", json!([]))
@@ -311,6 +318,7 @@ impl World {
             .answers("WholePr", move |asked| {
                 wholes.lock().expect("lock").whole(asked)
             })
+            .answers("Talk", move |asked| talks.lock().expect("lock").talk(asked))
             .answers("Protection", move |asked| {
                 protections.lock().expect("lock").protection(asked)
             });
@@ -319,13 +327,8 @@ impl World {
             repos: repos.iter().map(ToString::to_string).collect(),
             ..watched
         };
-        let cloud = GitHubCloud::new(client.clone(), watched);
-        Self {
-            fake,
-            shop,
-            client,
-            cloud,
-        }
+        let cloud = GitHubCloud::new(client, watched);
+        Self { fake, shop, cloud }
     }
 
     /// GitHub gives its lists, but no pull request in full.

@@ -16,6 +16,7 @@ mod queue;
 mod quick;
 mod texts;
 mod tries;
+mod turns;
 mod warning;
 mod words;
 
@@ -31,6 +32,7 @@ pub use self::queue::Deeds;
 use self::queue::{First, Question, item};
 use self::quick::Quick;
 pub use self::texts::Texts;
+pub use self::turns::is_told;
 use self::warning::with_past;
 use self::words::{End, ON_ITS_WAY, label, message, not_sent, refused, result};
 pub use self::words::{is_on_github, unchanged};
@@ -102,9 +104,16 @@ impl Engine {
     ) -> ActionOutcome {
         if matches!(
             errand.deed,
-            Deed::Link { .. } | Deed::ForgetLink { .. } | Deed::Answer { .. }
+            Deed::Link { .. }
+                | Deed::ForgetLink { .. }
+                | Deed::Answer { .. }
+                | Deed::ForgetAnswer { .. }
         ) {
-            return self.do_here(me, errand.deed).await;
+            let outcome = self.do_here(me, errand.deed).await;
+            if let (ActionOutcome::Done(_), Some(text)) = (&outcome, &errand.text) {
+                self.throw_away(text).await;
+            }
+            return outcome;
         }
         let order = Order {
             by: (client, request),
@@ -352,6 +361,7 @@ impl Engine {
         }
         if end.made().is_some_and(is_sure) {
             state.review_was_sent(deed);
+            state.turn_was_made(&order.id());
         }
     }
 
@@ -427,7 +437,7 @@ fn outcome_of(deed: &Deed, made: &Made, left: Option<&str>, since: Timestamp) ->
 
 impl State {
     /// Whether the user still has the login that they saw.
-    fn may_act(&self, me: Option<&str>) -> Result<(), &'static str> {
+    pub(super) fn may_act(&self, me: Option<&str>) -> Result<(), &'static str> {
         match (self.github.me_now.as_deref(), me) {
             _ if self.stop.is_on => Err(STOPPING),
             (None, _) => Err(UNKNOWN_LOGIN),

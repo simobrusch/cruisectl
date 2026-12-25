@@ -59,6 +59,7 @@ impl Detail {
             pr: shown,
             run: at_cursor.or(opened),
             seen: self.seen_at_cursor(s).map(Box::new),
+            said: self.said_at_cursor(s).map(Box::new),
         }
     }
 

@@ -3,6 +3,7 @@
 use jiff::Timestamp;
 use uuid::Uuid;
 
+use super::work::{Phase, Spent, WorkId, WorkView};
 use super::*;
 use crate::domain::samples::{columns, status};
 
@@ -62,6 +63,7 @@ pub fn snapshot() -> Snapshot {
         runs: Vec::new(),
         sessions: Vec::new(),
         shells: Vec::new(),
+        works: Some(Vec::new()),
         pending: Vec::new(),
         putting_back: Vec::new(),
         under_way: Vec::new(),
@@ -127,6 +129,7 @@ pub fn pr(number: u32) -> Pr {
         merge: MergeState::Unknown(vec![Gap::NotReadYet]),
         remarks: None,
         open_threads: None,
+        resolved: Vec::new(),
         updated: at(1),
     }
 }
@@ -141,6 +144,8 @@ pub fn remark(author: Person, second: i64) -> RemarkHead {
         at: at(second),
         place: None,
         open: true,
+        edited: None,
+        thread: None,
     }
 }
 
@@ -196,5 +201,28 @@ pub fn session(story: &str, state: SessionState, since: i64) -> Session {
         output: String::new(),
         notes: Vec::new(),
         can_resume: false,
+    }
+}
+
+/// A work on the story since this second.
+pub fn work(story: &str, phase: Phase, since: i64) -> WorkView {
+    WorkView {
+        id: WorkId(Uuid::from_u128(1)),
+        account: None,
+        story: key(story),
+        repo: "shop/pay".into(),
+        branch: format!("feat/{story}"),
+        agent: Some("claude".into()),
+        phase,
+        step: None,
+        hold: None,
+        wait: None,
+        since: at(since),
+        round: 0,
+        pr: None,
+        spent: Spent::default(),
+        place: None,
+        trouble: None,
+        last_run: None,
     }
 }

@@ -9,7 +9,7 @@ const AGENTS: [&str; 4] = ["claude", "copilot", "gemini", "opencode"];
 /// This reviewer can also run on GitHub, so it does not need to see the code here.
 const GITHUB_REVIEWER: &str = "copilot";
 const LIST_MESSAGE: &str = "\"repos\" must be a list of tables, like [[repos]].";
-const FIELDS: [&str; 14] = [
+const FIELDS: [&str; 17] = [
     "path",
     "github",
     "quick_environments",
@@ -20,6 +20,9 @@ const FIELDS: [&str; 14] = [
     "branch",
     "test",
     "ask_before_push",
+    "copilot_review",
+    "pr_title",
+    "review_column",
     "templates",
     "ai_stories",
     "package_servers",
@@ -44,8 +47,9 @@ impl Checker<'_> {
 
     fn repo(&mut self, table: &DeTable<'_>, at: usize) -> Option<RepoConfig> {
         self.unknown_fields(table, &FIELDS);
-        let path = self.required(table, "path", at);
-        let path = path.and_then(|(path, at)| self.folder(&path, at));
+        let written = self.required(table, "path", at);
+        let path = written.as_ref();
+        let path = path.and_then(|(path, at)| self.folder(path, *at));
         let agents = self.agents(table);
         let agent = self.chosen(table, "agent", &agents, None);
         let reviewer = self.chosen(table, "reviewer", &agents, Some(GITHUB_REVIEWER));
@@ -60,9 +64,11 @@ impl Checker<'_> {
         let branch = self.text(table, "branch").map(|(branch, _)| branch);
         let github = self.github_repo(table);
         let quick_environments = self.quick_environments(table);
-        if let (None, Some(github)) = (&path, &github) {
+        if let (None, Some((folder, _)), Some(github)) = (&path, written, &github) {
             self.missing_repos.push(MissingRepo {
+                folder,
                 github: github.clone(),
+                agents: agents.clone(),
                 quick_environments: quick_environments.clone(),
             });
         }
@@ -75,6 +81,9 @@ impl Checker<'_> {
             branch: branch.unwrap_or_else(|| DEFAULT_BRANCH.to_string()),
             test: self.text(table, "test").map(|(test, _)| test),
             ask_before_push: self.flag(table, "ask_before_push", false),
+            copilot_review: self.copilot_review(table),
+            pr_title: self.pr_title(table),
+            review_column: self.review_column(table),
             templates: self.templates(table),
             network: self.network(table),
             agents,

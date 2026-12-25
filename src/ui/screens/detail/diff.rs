@@ -4,7 +4,7 @@ use ratatui::style::Style;
 use ratatui::text::Span;
 
 use super::doc::{About, Doc, code, removed};
-use crate::domain::{ChangeBody, ChangeKind, FileChange, Hunk, LineRemark, Row, RowKind};
+use crate::domain::{ChangeBody, ChangeKind, FileChange, LineRemark, Row, RowKind};
 use crate::ui::text::width;
 
 /// The least columns of a line number, so that most files look alike.
@@ -18,7 +18,7 @@ pub fn draw(doc: &mut Doc, index: usize, file: &FileChange, notes: &[LineRemark]
         ChangeBody::Rows(hunks) if !hunks.is_empty() => hunks,
         body => return doc.prose_note(why_no_lines(file.kind, body)),
     };
-    let columns = number_columns(hunks);
+    let columns = number_columns(hunks.iter().flat_map(|hunk| &hunk.lines));
     for (at, hunk) in hunks.iter().enumerate() {
         doc.note(&code(&hunk.header));
         let mut was_change = false;
@@ -94,15 +94,15 @@ fn why_no_lines(kind: ChangeKind, body: &ChangeBody) -> &'static str {
 }
 
 /// So that all lines of a file start in the same column.
-fn number_columns(hunks: &[Hunk]) -> usize {
-    let rows = hunks.iter().flat_map(|hunk| &hunk.lines);
+pub fn number_columns<'a>(rows: impl IntoIterator<Item = &'a Row>) -> usize {
+    let rows = rows.into_iter();
     let highest = rows.filter_map(|row| row.old.max(row.new)).max();
     highest
         .map_or(0, |number| number.to_string().len())
         .max(NUMBER)
 }
 
-fn draw_row(doc: &mut Doc, row: &Row, columns: usize) {
+pub fn draw_row(doc: &mut Doc, row: &Row, columns: usize) {
     let (sign, style) = match row.kind {
         RowKind::Added => ('+', doc.theme.good()),
         RowKind::Removed => ('-', removed(doc.theme)),

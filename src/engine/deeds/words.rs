@@ -1,9 +1,12 @@
 //! How deeds read in the log and in messages.
 
+use jiff::Timestamp;
+
 use super::known::Past;
 use crate::domain::{Deed, Made, MadeItem, PrId, RerunWhat, ReviewKind, Sha};
 use crate::engine::text::{Label, one_line};
 use crate::ports::{LoginProblem, PortError};
+use crate::store::SavedDeed;
 
 /// How every deed begins in the log. It tells them from changes in Jira, also in
 /// old entries, so it can't change.
@@ -35,6 +38,15 @@ pub enum End {
 }
 
 impl End {
+    /// A later look has found this.
+    pub fn found(saved: &SavedDeed, made: Made) -> Self {
+        if saved.is_one_of_many(Timestamp::now()) {
+            Self::OneOf(made)
+        } else {
+            Self::Made(made)
+        }
+    }
+
     /// What is there now, whichever try it is from.
     pub fn made(&self) -> Option<&Made> {
         match self {
@@ -159,7 +171,9 @@ pub fn label(deed: &Deed) -> Label {
         Deed::Link { pr, .. } | Deed::ForgetLink { pr } => {
             ("link".into(), pr.to_string(), "Linked".into())
         }
-        Deed::Answer { pr, .. } => ("mark a remark".into(), pr.to_string(), "Marked".into()),
+        Deed::Answer { pr, .. } | Deed::ForgetAnswer { pr, .. } => {
+            ("mark a remark".into(), pr.to_string(), "Marked".into())
+        }
         Deed::Comment { pr, .. } => ("comment".into(), pr.to_string(), "Commented on".into()),
         Deed::Reply { pr, .. } => ("answer".into(), pr.to_string(), "Answered on".into()),
         Deed::Resolve { pr, resolved, .. } => {

@@ -15,6 +15,7 @@ mod stopping;
 mod terminals;
 mod too_large;
 mod wishes;
+mod works;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
