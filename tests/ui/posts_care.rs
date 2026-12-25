@@ -97,6 +97,7 @@ fn looking_at_a_draft_from_before_does_not_throw_it_away() {
     page.is_kept = true;
     page.input.text = "From yesterday".into();
     let mut ui = form_with(page);
+    receive(&mut ui, unsent(PostStage::Writing));
     assert_eq!(ui.key(ESC), []);
     assert!(ui.bottom().contains("Kept as a draft"), "{}", ui.bottom());
 }

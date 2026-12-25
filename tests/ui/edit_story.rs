@@ -41,14 +41,19 @@ pub fn edit_page(locked: &[&str], is_changed: bool) -> StoryPage {
     }
 }
 
-/// The details of the story with its form over them.
-pub fn form_of(page: StoryPage) -> Ui {
-    let mut data = snapshot();
-    data.account = Some(JiraAccount {
+/// The account of these forms.
+pub fn account() -> Option<JiraAccount> {
+    Some(JiraAccount {
         site: "example.atlassian.net".into(),
         email: "alex@example.com".into(),
         board: 1,
-    });
+    })
+}
+
+/// The details of the story with its form over them.
+pub fn form_of(page: StoryPage) -> Ui {
+    let mut data = snapshot();
+    data.account = account();
     let mut ui = Ui::showing(data);
     ui.command(":backlog");
     ui.keys(&format!("/{KEY}"));
@@ -234,8 +239,10 @@ fn closing_keeps_a_change_but_drops_a_story_that_was_only_looked_at() {
     );
 
     // Nothing was typed in this window, but there is something from before.
-    let mut ui = form_of(edit_page(&[], true));
-    assert_eq!(ui.key(ESC), []);
+    // The engine says whether it still has that.
+    let page = edit_page(&[], true);
+    let mut ui = form_of(page.clone());
+    assert_eq!(typed(&ui.key(ESC)), page.input);
 }
 
 #[test]
@@ -312,7 +319,8 @@ fn a_text_from_the_editor_stays_after_a_no() {
     assert!(ui.shows("From the editor"), "{}", ui.text());
     ui.keys("n");
     // A drop would delete it.
-    assert_eq!(ui.key(ESC), []);
+    let (_, request) = asked(&ui.key(ESC));
+    assert!(matches!(request, StoryRequest::Keep { .. }), "{request:?}");
 }
 
 #[test]

@@ -102,7 +102,11 @@ fn a_form_that_is_saved_says_kept_at_once() {
     story.keys("Pay by card");
     let (story_ask, _) = stories::asked(&stories::tick(&mut story, 1));
 
+    // The engine shows a draft before it answers.
+    let mut data = posts::unsent(PostStage::Writing);
+    data.unsaved = stories::unsaved(&[(7, None, UnsavedStage::Writing)]).unsaved;
     for (mut ui, ask) in [(post, post_ask), (story, story_ask)] {
+        posts::receive(&mut ui, data.clone());
         answer(&mut ui, ask, None, None);
         assert_eq!(ui.key(ESC), []);
         assert!(ui.bottom().contains("Kept as a draft."), "{}", ui.bottom());
@@ -114,7 +118,7 @@ fn a_save_that_failed_is_never_called_kept() {
     for (mut ui, ask, _) in closed() {
         answer(&mut ui, ask, Some(DISK), None);
         assert!(ui.bottom().contains(DISK), "{}", ui.bottom());
-        assert!(!ui.bottom().contains("Not sent"), "{}", ui.bottom());
+        assert!(ui.bottom().contains("Not saved"), "{}", ui.bottom());
         ui.key(ESC);
         assert!(!ui.shows("Kept") && !ui.shows(SAVING), "{}", ui.text());
     }
@@ -159,6 +163,8 @@ fn a_text_kept_for_another_account_says_so() {
             board: 9,
         });
         posts::receive(&mut ui, data);
+        // The change of the account is news too, and it goes first.
+        ui.key(ESC);
         answer(&mut ui, ask, None, None);
         let kept = "Kept as a draft, in its own account.";
         assert!(ui.bottom().contains(kept), "{}", ui.bottom());

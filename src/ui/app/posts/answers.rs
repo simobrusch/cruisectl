@@ -2,7 +2,7 @@
 
 use uuid::Uuid;
 
-use super::{App, Asked, Engine, KEPT, PostSheet, PostYes, Question, What};
+use super::{App, Asked, Engine, KEPT, PostSheet, PostYes, Question, Rest, TRY_AGAIN, What};
 use crate::domain::{PostAnswer, PostNotice, PostPage, StoryKey};
 use crate::ui::app::questions::ToShow;
 
@@ -45,7 +45,7 @@ impl App {
             }
             PostAnswer::WouldLose { .. } if is_foreign => self.messages.fail(NOT_DROPPED),
             PostAnswer::WouldLose { question, yes } => {
-                let question = Question::post(&question, PostYes::Drop(yes)).after_no(KEPT);
+                let question = Question::post(&question, PostYes::Drop(yes));
                 self.dialogs.push_front(question.into());
             }
             PostAnswer::Ask { .. } => self.messages.inform(KEPT),
@@ -128,11 +128,14 @@ impl App {
             (has_failed || is_awaited).then_some(posting)
         });
         let Some(posting) = posting else {
+            let is_kept = asked.kept.is_some();
+            let rest = self.rest_of_post(asked.account.as_ref(), id);
             let what = match asked.what {
+                What::Keep if is_kept && rest == Rest::InMemory => TRY_AGAIN,
                 What::Keep => "Not saved",
                 _ => "Not sent",
             };
-            self.end_saving(asked.kept.as_deref());
+            self.end_saving();
             self.messages.fail(&format!("{what}: {why}"));
             return;
         };
@@ -158,7 +161,7 @@ impl App {
     pub(in crate::ui::app) fn lose_post_answers(&mut self) {
         let mut asked = self.posts.asked.iter();
         let is_unknown = asked.any(|asked| matches!(asked.what, What::Send(_)));
-        let is_unsaved = self.posts.asked.iter().any(|asked| asked.kept.is_some());
+        let is_unsaved = self.posts.is_saving();
         self.posts.asked.clear();
         if is_unsaved {
             self.say_unknown_save();

@@ -264,7 +264,8 @@ fn closing_never_says_that_an_older_change_is_not_in_jira() {
     let mut page = edit_page(&[], true);
     page.edit.as_mut().expect("an edit").may_arrive = true;
     let mut ui = form_of(page);
-    assert_eq!(ui.key(KeyCode::Esc), []);
+    let (ask, _) = asked(&ui.key(KeyCode::Esc));
+    kept(&mut ui, ask);
     assert!(!ui.shows("isn't changed in Jira yet"), "{}", ui.text());
     let text = format!("An older change of {} can still arrive", key().0);
     assert!(ui.shows(&text), "{}", ui.text());

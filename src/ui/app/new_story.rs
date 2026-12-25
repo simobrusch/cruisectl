@@ -19,6 +19,7 @@ pub(super) use self::edit::NOT_HERE;
 use self::saving::{Carried, Keeping, Offer};
 use super::dialogs::Dialog;
 use super::hints::{Hint, place};
+use super::kept::{GONE, Rest};
 use super::questions::Question;
 use super::shown::Shown;
 use super::{App, Effect, Engine, Note};
@@ -35,6 +36,7 @@ const KEPT: &str = "Kept as a draft. It's in :backlog, or on the board in its sp
 const KEPT_IN_LIST: &str = "Kept as a draft. It's in :backlog.";
 const NOT_KEPT: &str = "The engine isn't running, so the last words aren't saved. Restart it \
                         with Ctrl+r, or throw the story away with Ctrl+x.";
+const ON_ITS_WAY: &str = "This story is on its way to Jira.";
 /// Short enough for a small window.
 const UNKNOWN: &str = "It's unclear whether the story was created. Look at the board first.";
 
@@ -117,6 +119,13 @@ pub(super) enum Yes {
     LetAi(u64),
     /// Delete the story that was made from this draft.
     TakeBack(Uuid),
+}
+
+impl Asked {
+    /// Whether the engine still saves the text of a closed form.
+    pub fn is_saving(&self) -> bool {
+        self.kept.is_some()
+    }
 }
 
 impl Yes {
@@ -299,21 +308,42 @@ impl App {
         // The words before another work type may not be on disk yet.
         let saved = self.keep_now();
         if saved.is_some() {
-            self.close_kept();
+            self.close_kept(Rest::OnDisk);
         } else {
             self.close_writing();
         }
         saved.into_iter().collect()
     }
 
-    /// The text is a draft, or on its way to become one.
-    fn close_kept(&mut self) {
-        let text = self.kept_text();
+    /// Where the text of the form is, as far as the window knows.
+    fn rest_of_open_story(&mut self) -> Rest {
+        let writing = self.writing();
+        // The snapshot has a change without its ID, and doesn't say whether it is
+        // on disk. The engine takes the same text again and changes nothing.
+        let writing = writing.filter(|writing| writing.edits.is_none());
+        let open = writing.and_then(|writing| {
+            let form = writing.form.as_ref()?;
+            Some((writing.account.clone(), form.id))
+        });
+        open.map_or(Rest::Unknown, |(account, id)| {
+            self.rest_of_story(account.as_ref(), id)
+        })
+    }
+
+    /// Closes the form. If the engine still saves the text, its answer counts, and
+    /// else `rest` does.
+    fn close_kept(&mut self, rest: Rest) {
+        let kept = self.kept_text();
         let last = self.writing().and_then(|writing| writing.keeping);
         self.close_writing();
         let mut asked = self.asked.iter_mut();
         let asked = asked.find(|asked| last.is_some_and(|last| last.ask == asked.ask));
-        let text = Self::kept_or_wait(text, asked.map(|asked| &mut asked.kept));
+        let text = match (asked, rest) {
+            (Some(asked), _) => Self::wait_for_save(kept, &mut asked.kept),
+            (None, Rest::OnItsWay) => ON_ITS_WAY.into(),
+            (None, Rest::InJira | Rest::Gone) => GONE.into(),
+            (None, _) => kept,
+        };
         self.messages.inform(&text);
     }
 
@@ -411,9 +441,14 @@ impl App {
     /// Closes the form. What was typed stays as a draft.
     fn leave_story(&mut self) -> Vec<Effect> {
         let is_connected = self.engine == Engine::Connected;
+        let rest = self.rest_of_open_story();
         let Some(writing) = self.writing() else {
             return Vec::new();
         };
+        let is_known = writing.is_dirty || writing.keeping.is_some();
+        if writing.is_typed && !is_known {
+            writing.is_dirty = rest.needs_save();
+        }
         if writing.is_dirty && !is_connected {
             self.say_alone();
             return Vec::new();
@@ -423,7 +458,7 @@ impl App {
         }
         let mistake = writing.form.as_ref().and_then(Form::mistake);
         let saved = self.keep_now();
-        self.close_kept();
+        self.close_kept(rest);
         if let Some(mistake) = mistake {
             self.messages
                 .fail(&format!("One thing wasn't kept: {mistake}"));

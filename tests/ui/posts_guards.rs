@@ -502,6 +502,7 @@ fn a_loss_is_named_before_a_text_goes() {
     let (ask, sent) = asked(&ui.keys("y"));
     assert_eq!(sent, request);
 
+    receive(&mut ui, unsent(PostStage::Writing));
     answer(&mut ui, ask, lossy());
     assert_eq!(ui.keys("n"), []);
     assert!(ui.bottom().contains("Kept as a draft"), "{}", ui.bottom());

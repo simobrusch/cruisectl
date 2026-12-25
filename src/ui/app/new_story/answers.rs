@@ -2,10 +2,12 @@
 
 use uuid::Uuid;
 
-use super::{App, Asked, Dialog, Engine, Form, NOT_HERE, UNKNOWN, What, Writing, Yes, edit};
+use super::{
+    App, Asked, Dialog, Engine, Form, GONE, NOT_HERE, Rest, UNKNOWN, What, Writing, Yes, edit,
+};
 use crate::domain::{Notice, StoryAnswer, StoryKey, StoryPage};
 use crate::ui::app::questions::{Question, ToShow};
-use crate::ui::text::fit;
+use crate::ui::text::{clean, fit};
 
 /// Columns for a title in a message.
 pub(super) const NAME: usize = 30;
@@ -200,7 +202,11 @@ impl App {
         });
         let Some((writing, kept)) = kept else {
             // The form was closed meanwhile.
-            self.say_kept(asked.kept.as_deref(), moved.as_deref(), is_foreign);
+            let rest = self.rest_of_story(asked.account.as_ref(), id);
+            let kept = asked.kept.as_deref();
+            // Then there was nothing to save.
+            let kept = kept.map(|kept| if rest == Rest::InJira { GONE } else { kept });
+            self.say_kept(kept, moved.as_deref(), is_foreign);
             return;
         };
         writing.note_kept(kept);
@@ -235,14 +241,30 @@ impl App {
             name => format!(" ({})", fit(name, NAME)),
         };
         let text = match what {
+            What::Keep => match self.how_to_try_again(asked, id) {
+                Some(next) => format!("Not saved. {next} to try again: {why}"),
+                None => format!("Not saved: {why}{name}"),
+            },
             _ if asked.is_edit => format!("Not in Jira: {why}{name}"),
-            What::Keep => format!("Not saved: {why}{name}"),
             // An earlier try may have worked, so it says only what is known.
             What::Anyway(_) => why.into(),
             _ => format!("Not created: {why}{name}"),
         };
-        self.end_saving(asked.kept.as_deref());
+        self.end_saving();
         self.messages.fail(&text);
+    }
+
+    /// Where a closed form's text still is, if only the engine's memory has it.
+    fn how_to_try_again(&self, asked: &Asked, id: Uuid) -> Option<String> {
+        asked.kept.as_ref()?;
+        let account = asked.account.as_ref();
+        if asked.is_edit {
+            let edits = &self.all_of(account)?.edits;
+            let is_there = edits.iter().any(|edit| clean(&edit.key.0) == asked.name);
+            return is_there.then(|| format!("Edit {}", asked.name));
+        }
+        let is_there = self.rest_of_story(account, id) == Rest::InMemory;
+        is_there.then(|| "Open it in :backlog".into())
     }
 
     /// The forms stay without an engine, with a word about what is unknown.
@@ -250,7 +272,7 @@ impl App {
         let mut asked = self.asked.iter();
         let sent = asked.find(|x| matches!(x.what, What::Send | What::Anyway(_)));
         let unknown = sent.map(|x| if x.is_edit { edit::UNKNOWN } else { UNKNOWN });
-        let is_unsaved = self.asked.iter().any(|asked| asked.kept.is_some());
+        let is_unsaved = self.asked.iter().any(Asked::is_saving);
         self.asked.clear();
         self.dialogs.retain_mut(|dialog| match dialog {
             Dialog::Story(writing) => writing.lose_engine(),
