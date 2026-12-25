@@ -18,6 +18,7 @@ expression: ui.text()
  │ Unassig│  7  Comment (c)                                          │
           │  8  Log time (T)                                         │
           │  9  Undo: PAY-158 to In Progress (u)                     │
+          │     Open a pull request (:pr)                            │
           │     Type a command (:)                                   │
           │     All keys (?)                                         │
           │                                                          │

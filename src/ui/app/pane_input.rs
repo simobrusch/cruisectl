@@ -124,6 +124,7 @@ impl App {
             }
             Answer::Stop(session) => self.stop_session(session),
             Answer::Act(..)
+            | Answer::Move(_)
             | Answer::Deed(_)
             | Answer::Shutdown(_)
             | Answer::Restart(_)

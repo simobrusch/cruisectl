@@ -89,8 +89,9 @@ impl Form for Probe {
         self.seen += 1;
     }
 
-    fn on_draft(&mut self, _: Result<Option<&ReviewDraft>, &str>) {
+    fn on_draft(&mut self, _: Result<Option<&ReviewDraft>, &str>) -> FormStep {
         self.drafts += 1;
+        FormStep::Stay
     }
 
     fn holds(&self) -> Option<Deed> {

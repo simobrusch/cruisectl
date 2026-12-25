@@ -563,6 +563,7 @@ fn a_text_that_was_kept_is_back_in_its_own_conversation() {
     };
     let data = with(|s| {
         s.texts.push(KeptText {
+            notes: Vec::new(),
             id: uuid::Uuid::nil(),
             me: s.github_me.as_ref().map(|me| me.id.clone()),
             deed: kept.clone(),
@@ -835,6 +836,7 @@ fn a_reason_that_was_kept_is_not_said_to_be_missing_on_github() {
     };
     let data = with(|s| {
         s.texts.push(KeptText {
+            notes: Vec::new(),
             id: uuid::Uuid::nil(),
             me: s.github_me.as_ref().map(|me| me.id.clone()),
             deed: deed.clone(),
