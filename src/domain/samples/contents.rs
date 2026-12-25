@@ -152,6 +152,11 @@ pub fn contents() -> Vec<Content> {
             inputs: Some(inputs()),
         }),
         Content::Deployments(Deployments {
+            attempt: 2,
+            head: sha(),
+            title: "Add card form".into(),
+            started_by: Some("lena".into()),
+            is_mine: false,
             waiting: vec![Deployment {
                 environment: 5,
                 name: "production".into(),

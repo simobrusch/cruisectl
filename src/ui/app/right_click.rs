@@ -92,9 +92,17 @@ impl App {
             let label = keys.map_or_else(|| what.into(), |keys| format!("{what} ({keys})"));
             (label, Target::Cmd(cmd))
         };
+        // A run that waits for an approval is rejected, which ends it too.
+        let waits = self.works_on_runs(Cmd::Approve);
+        let stop = if waits {
+            "Reject the deployment"
+        } else {
+            "Cancel this run"
+        };
         let all = [
+            (Cmd::Approve, "Approve the deployment"),
             (Cmd::Rerun, "Run again"),
-            (Cmd::Stop, "Cancel this run"),
+            (Cmd::Stop, stop),
             (Cmd::StartRun, "Start a workflow"),
         ];
         let works = all.into_iter().filter(|(cmd, _)| self.works_on_runs(*cmd));

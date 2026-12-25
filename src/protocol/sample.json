@@ -1,5 +1,5 @@
 {
-  "protocol": 25,
+  "protocol": 26,
   "to_engine": [
     [
       {
@@ -6391,6 +6391,11 @@
           "answer": {
             "Ok": {
               "Deployments": {
+                "attempt": 2,
+                "head": "a1b2c3",
+                "is_mine": false,
+                "started_by": "lena",
+                "title": "Add card form",
                 "waiting": [
                   {
                     "environment": 5,
