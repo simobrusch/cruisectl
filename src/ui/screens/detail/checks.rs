@@ -6,9 +6,9 @@ use ratatui::text::Span;
 use super::Context;
 use super::doc::{Doc, GAP};
 use super::shorten::Long;
-use super::subject::Subject;
+use super::subject::{NoChecks, Subject};
 use super::words::{age, count, duration, run_mark};
-use crate::domain::{Failure, Job, Pr, Run, RunState};
+use crate::domain::{Check, Failure, Job, Pr, Run, RunState};
 use crate::ui::screens::looks::{Looks, failure_of, lines_of, notes_of};
 use crate::ui::text::{clean, pad, width};
 
@@ -22,21 +22,41 @@ pub fn part(id: u64) -> String {
 
 pub fn draw(doc: &mut Doc, subject: &Subject, pr: &Pr, looks: &Looks, context: &Context) {
     let (current, earlier) = subject.runs_of(pr);
-    if current.is_empty() {
-        doc.note(if subject.knows_runs_of(pr) {
-            "No checks ran yet."
-        } else {
-            "Not read yet."
+    let others = subject.other_checks(pr);
+    if current.is_empty() && others.is_empty() {
+        doc.note(match subject.no_checks(pr) {
+            NoChecks::Unread => "Not read yet.",
+            NoChecks::NoneRan => "No checks ran yet.",
+            NoChecks::NoneFound => "None among the newest runs. Look on GitHub.",
         });
         return;
     }
     draw_runs(doc, current, Some(looks), context);
+    if !others.is_empty() {
+        doc.gap();
+        doc.part("others");
+        doc.heading("Other checks", "Look at them on GitHub");
+        draw_others(doc, others, context);
+    }
     if !earlier.is_empty() {
         doc.gap();
         doc.part("earlier");
         doc.heading("Earlier runs", "");
         // Nobody needs their logs any more, so nobody reads them.
         draw_runs(doc, earlier, None, context);
+    }
+}
+
+/// Those without a known run, so there is no more to tell about them.
+fn draw_others(doc: &mut Doc, checks: Vec<(RunState, Check)>, context: &Context) {
+    for (state, check) in checks {
+        let mark = run_mark(state, context.theme);
+        let symbol = Span::styled(format!("{} ", mark.symbol), mark.style);
+        let word = Span::styled(format!("{GAP}{}", mark.word), mark.style);
+        let at = check.at.map(|at| format!("{GAP}{}", age(context.now, at)));
+        let after = [word].into_iter().chain(at.map(|at| doc.dim(at))).collect();
+        let name = Span::raw(clean(&check.name));
+        doc.line_with(vec![symbol], Long::text(name), after);
     }
 }
 
@@ -149,7 +169,7 @@ fn draw_log(doc: &mut Doc, failure: &Failure) {
     doc.gap();
 }
 
-fn urgency(state: RunState) -> u8 {
+pub fn urgency(state: RunState) -> u8 {
     match state {
         RunState::Failed | RunState::TimedOut | RunState::StartupFailure => 0,
         RunState::WaitingForApproval | RunState::ActionRequired | RunState::Other => 1,

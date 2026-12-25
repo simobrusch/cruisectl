@@ -7,7 +7,7 @@ use super::Context;
 use super::agent;
 use super::doc::{Doc, GAP, LABEL};
 use super::shorten::{Long, name};
-use super::subject::Subject;
+use super::subject::{NoChecks, Subject};
 use super::waiting::waits;
 use super::words::{age, link_text, open_threads, pr_state, run_mark, verdict_mark};
 use crate::domain::{Link, Pr, Readiness, Run, RunState, Story};
@@ -141,18 +141,25 @@ fn draw_pr(doc: &mut Doc, subject: &Subject, pr: &Pr) {
         doc.field("Author", vec![Span::raw(clean(&pr.author.name))]);
     }
     let (current, _) = subject.runs_of(pr);
-    let nothing = if subject.knows_runs_of(pr) {
-        "None ran yet"
-    } else {
-        "Not read yet"
+    let others = subject.other_checks(pr);
+    let others = others.iter().map(|(state, _)| *state);
+    let nothing = match subject.no_checks(pr) {
+        NoChecks::Unread => "Not read yet",
+        NoChecks::NoneRan => "None ran yet",
+        NoChecks::NoneFound => "None among the newest runs",
     };
-    doc.field("Checks", checks(&current, nothing, doc.theme));
+    doc.field("Checks", checks(&current, others, nothing, doc.theme));
     doc.field_list("Reviews", reviews(pr, doc.theme));
     doc.field("Comments", vec![Span::raw(comments(pr))]);
 }
 
 /// How many jobs are in which state, the most urgent first, or `nothing` without any.
-fn checks(runs: &[&Run], nothing: &'static str, theme: Theme) -> Vec<Span<'static>> {
+fn checks(
+    runs: &[&Run],
+    others: impl Iterator<Item = RunState>,
+    nothing: &'static str,
+    theme: Theme,
+) -> Vec<Span<'static>> {
     // A run that has not started its jobs counts as one.
     let states: Vec<RunState> = runs
         .iter()
@@ -164,6 +171,7 @@ fn checks(runs: &[&Run], nothing: &'static str, theme: Theme) -> Vec<Span<'stati
                 jobs
             }
         })
+        .chain(others)
         .collect();
     let mut counts = Vec::new();
     let mut worst = None;

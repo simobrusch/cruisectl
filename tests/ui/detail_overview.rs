@@ -314,10 +314,107 @@ fn checks_that_nobody_has_read_are_not_called_missing() {
         assert!(!checks.shows("No checks ran yet."), "{}", checks.text());
     }
     // What another repo lacks says nothing about this one.
-    let of_other = unread(|repo| repo.id != REPO);
+    let mut of_other = unread(|repo| repo.id != REPO);
+    of_other.repos.sort_by_key(|repo| repo.id == REPO);
     let overview = tab(of_other.clone(), story(133), "1");
     assert_eq!(value(&overview, "Checks"), "None ran yet");
     assert!(tab(of_other, story(133), "6").shows("No checks ran yet."));
+}
+
+/// A check of #83 that ended like this in a run of GitHub Actions, or elsewhere.
+fn check(name: &str, state: CheckState, run: Option<u64>) -> Check {
+    Check {
+        name: name.into(),
+        workflow: None,
+        workflow_id: None,
+        event: None,
+        pr: None,
+        app: None,
+        run,
+        attempt: None,
+        state,
+        need: Need::Optional,
+        job: None,
+        url: None,
+        at: Some(ago(60)),
+    }
+}
+
+/// Only the newest runs of a repo are read, and other services have none at all.
+#[test]
+fn checks_without_a_known_run_are_shown() {
+    let in_run = |run| Check {
+        workflow_id: Some(7),
+        event: Some("pull_request".into()),
+        pr: Some(83),
+        app: Some(1),
+        attempt: Some(1),
+        ..check("e2e", CheckState::Failed, Some(run))
+    };
+    let data = with(|s| {
+        pr_in(s, 83).checks = vec![
+            check("cover\u{202e}age", CheckState::Passed, None),
+            // The later one replaces it.
+            in_run(998),
+            in_run(999),
+        ];
+    });
+    let overview = tab(data.clone(), story(133), "1");
+    assert_eq!(value(&overview, "Checks"), "✗ 1 failed, 1 passed");
+
+    let checks = tab(data.clone(), story(133), "6");
+    let place = |text: &str| {
+        checks
+            .text()
+            .find(text)
+            .unwrap_or_else(|| panic!("no {text}"))
+    };
+    assert!(place("✗ e2e") < place("✓ coverage"), "{}", checks.text());
+    for wrong in ["No checks ran yet.", "Not read yet.", "\u{202e}"] {
+        assert!(!checks.shows(wrong), "{}", checks.text());
+    }
+
+    // The same if nobody could read the runs.
+    let unread = with(|s| {
+        s.repos.clear();
+        pr_in(s, 83).checks = pr_in(&mut data.clone(), 83).checks.clone();
+    });
+    let overview = tab(unread, story(133), "1");
+    assert_eq!(value(&overview, "Checks"), "✗ 1 failed, 1 passed");
+}
+
+/// Beside runs that are known, so that nothing looks better than it is.
+#[test]
+fn a_check_counts_once_beside_the_known_runs() {
+    let data = with(|s| {
+        let other = check("Preview", CheckState::Failed, None);
+        pr_in(s, 88).checks.push(other);
+    });
+    let overview = tab(data.clone(), story(142), "1");
+    assert_eq!(value(&overview, "Checks"), "✗ 1 failed, 14 passed");
+    let checks = tab(data, story(142), "6");
+    assert!(checks.shows("Other checks"), "{}", checks.text());
+    assert!(checks.shows("✗ Preview"), "{}", checks.text());
+    let checks = tab(snapshot(), story(142), "6");
+    assert!(!checks.shows("Other checks"), "{}", checks.text());
+}
+
+/// Such as with a token that may not read checks.
+#[test]
+fn no_check_is_only_claimed_if_github_says_so() {
+    let data = with(|s| {
+        let gaps = vec![Gap::NotReadYet, Gap::ChecksNotReadable];
+        pr_in(s, 83).clean = Cleanliness::Unknown(gaps);
+    });
+    let overview = tab(data.clone(), story(133), "1");
+    assert_eq!(value(&overview, "Checks"), "None among the newest runs");
+    let checks = tab(data, story(133), "6");
+    assert!(
+        checks.shows("None among the newest runs."),
+        "{}",
+        checks.text()
+    );
+    assert!(!checks.shows("No checks ran yet."), "{}", checks.text());
 }
 
 #[test]
