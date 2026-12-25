@@ -53,10 +53,23 @@ impl Client {
         parts: &[&str],
         body: &Value,
     ) -> Result<Answer, Failed> {
+        self.send_until(None, me, method, parts, body).await
+    }
+
+    /// The same, but nothing goes out after `latest`, because what the caller has read
+    /// before may be wrong by then. That also counts for the second time with a new token.
+    pub async fn send_until(
+        &self,
+        latest: Option<Instant>,
+        me: &str,
+        method: Method,
+        parts: &[&str],
+        body: &Value,
+    ) -> Result<Answer, Failed> {
         let shared = &*self.shared;
         let url = shared.line.address(parts, &[])?;
         let request = || with_body(method.clone(), &url, body);
-        let Written { reply, held } = shared.write(me, Api::Rest, &request).await?;
+        let Written { reply, held } = shared.write(me, Api::Rest, latest, &request).await?;
         if !reply.is_success() {
             return Err(shared.refusal(&reply, &held));
         }
@@ -85,7 +98,7 @@ impl Client {
         let url: Url = shared.line.address(&["graphql"], &[])?;
         let body = json!({"query": mutation, "variables": variables});
         let request = || with_body(Method::POST, &url, &body);
-        let Written { reply, held } = shared.write(me, Api::GraphQl, &request).await?;
+        let Written { reply, held } = shared.write(me, Api::GraphQl, None, &request).await?;
         if !reply.is_success() {
             return Err(shared.refusal(&reply, &held));
         }
@@ -110,6 +123,7 @@ impl Shared {
         &self,
         me: &str,
         api: Api,
+        true_until: Option<Instant>,
         request: &(dyn Fn() -> Request + Sync),
     ) -> Result<Written, Failed> {
         let ends = Instant::now() + WHOLE;
@@ -117,8 +131,10 @@ impl Shared {
         // Later, there isn't enough time left for the answer.
         let latest = ends - FOR_THE_ANSWER;
         // One change after another, with the pause between them.
-        let changed = timeout_at(latest, line.changed.lock()).await;
-        let mut changed = changed.map_err(|_| in_line())?;
+        let lock_until = true_until.map_or(latest, |until| until.min(latest));
+        let is_too_late = || true_until.is_some_and(|until| Instant::now() >= until);
+        let changed = timeout_at(lock_until, line.changed.lock()).await;
+        let mut changed = changed.map_err(|_| if is_too_late() { too_old() } else { in_line() })?;
         let mut is_refused = false;
         loop {
             if let Some(last) = *changed {
@@ -127,6 +143,9 @@ impl Shared {
             let ready = keys.ready(line, api, Whose::User, latest).await;
             let (held, turn) = ready.map_err(Locked::for_change)?;
             belongs_to(&held, me)?;
+            if is_too_late() {
+                return Err(too_old());
+            }
             // Also counts if the caller gives up during the request.
             *changed = Some(Instant::now());
             let sent = line.send(turn, &held.pass, api, request(), ends).await;
@@ -146,6 +165,10 @@ impl Shared {
             keys.expire(&held);
         }
     }
+}
+
+fn too_old() -> Failed {
+    Failed::NotSent("The last look at GitHub is too old by now. Try again.".into())
 }
 
 fn belongs_to(held: &Held, me: &str) -> Result<(), Failed> {

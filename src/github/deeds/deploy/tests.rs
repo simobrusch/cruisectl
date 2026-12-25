@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
@@ -209,6 +211,32 @@ async fn a_refusal_of_github_keeps_its_words() {
     assert_eq!(made, Err(Failed::Refused(why.into())));
 }
 
+/// The checks can wait behind another change, and meanwhile somebody can start the run
+/// again.
+#[tokio::test(start_paused = true)]
+async fn what_was_checked_too_long_ago_is_not_sent() {
+    const OTHER: &str = "/repos/shop/pay/actions/runs/8/cancel";
+    let (fake, client) = github(run(), &[production()]).await;
+    let slow = Reply::json(200, &run()).after(Duration::from_secs(2));
+    fake.on("GET", API, RUN, slow);
+    let slow = Reply::json(202, &json!({})).after(Duration::from_secs(9));
+    fake.on("POST", API, OTHER, slow);
+    let other = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let at = ["repos", "shop", "pay", "actions", "runs", "8", "cancel"];
+        client.send(ALEX, Method::POST, &at, &json!({})).await
+    };
+
+    let deed = deploy(true);
+    let (made, other) = tokio::join!(send(&client, &deed), other);
+
+    assert!(other.is_ok(), "{other:?}");
+    let why = "The last look at GitHub is too old by now. Try again.";
+    assert_eq!(made, Err(Failed::NotSent(why.into())));
+    let sent = changes(&fake);
+    assert!(sent.iter().all(|seen| seen.url.path() == OTHER), "{sent:?}");
+}
+
 /// What became of the deed, if GitHub has these answers and still waits for these.
 async fn became(run: Value, answers: &[Value], pending: &[Value], deed: &Deed) -> Found {
     let (fake, client) = github(run, pending).await;
@@ -222,14 +250,28 @@ async fn became(run: Value, answers: &[Value], pending: &[Value], deed: &Deed) -
     found.expect("an answer")
 }
 
+/// The run in its first attempt, so that no answer can be about one before.
+fn first_run() -> Value {
+    with(run(), "run_attempt", 1)
+}
+
 fn goes_on() -> Value {
-    with(run(), "status", "in_progress")
+    with(first_run(), "status", "in_progress")
+}
+
+/// The answer that got lost.
+fn lost(approve: bool) -> Deed {
+    let mut deed = deploy(approve);
+    if let Deed::Deploy { attempt, .. } = &mut deed {
+        *attempt = 1;
+    }
+    deed
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_lost_approval_is_found() {
     for (approve, state) in [(true, "approved"), (false, "rejected")] {
-        let deed = deploy(approve);
+        let deed = lost(approve);
         let mine = answer(101, state, "Ship it", &[PRODUCTION]);
         let elsewhere = answer(102, "approved", "", &[STAGING]);
 
@@ -237,9 +279,10 @@ async fn a_lost_approval_is_found() {
         assert_eq!(found, Found::Made(Made::Done));
     }
     // The end of a rejected run says nothing against it.
-    let over = with(with(run(), "status", "completed"), "conclusion", "failure");
+    let over = with(first_run(), "status", "completed");
+    let over = with(over, "conclusion", "failure");
     let mine = answer(101, "rejected", "Ship it", &[PRODUCTION]);
-    let found = became(over, &[mine], &[], &deploy(false)).await;
+    let found = became(over, &[mine], &[], &lost(false)).await;
     assert_eq!(found, Found::Made(Made::Done));
 }
 
@@ -253,6 +296,45 @@ async fn an_answer_that_github_does_not_have_was_not_made() {
     ] {
         let found = became(run(), &answers, &[production()], &deploy(true)).await;
         assert_eq!(found, Found::NotMade(None), "{answers:?}");
+        // Something let it go on, and most likely this very answer.
+        let found = became(goes_on(), &answers, &[], &lost(true)).await;
+        assert_eq!(found, Found::Unclear, "{answers:?}");
+    }
+}
+
+/// It can arrive while cruisectl looks for it. Then it no longer waits.
+#[tokio::test(start_paused = true)]
+async fn what_waits_is_read_after_the_answers() {
+    let (fake, client) = github(first_run(), &[production()]).await;
+    fake.edit(|github| github.put(APPROVALS, json!([])));
+
+    let (reader, sent) = (Reader::new(client.for_user()), Sent::default());
+    let found = find(&reader, &lost(true), &sent).await;
+
+    assert_eq!(found, Ok(Found::NotMade(None)));
+    let read: Vec<_> = fake.seen().into_iter().map(|seen| seen.url).collect();
+    let read: Vec<_> = read.iter().map(reqwest::Url::path).collect();
+    assert!(read.ends_with(&[APPROVALS, PENDING, RUN]), "{read:?}");
+}
+
+/// The timer goes on after an approval, so the environment can still be in the list.
+#[tokio::test(start_paused = true)]
+async fn what_waits_for_a_timer_too_can_have_the_answer() {
+    let timer = with(production(), "wait_timer", 30);
+    let found = became(first_run(), &[], &[timer], &lost(true)).await;
+    assert_eq!(found, Found::Unclear);
+}
+
+/// GitHub's history doesn't name the attempt.
+#[tokio::test(start_paused = true)]
+async fn an_answer_in_a_later_attempt_can_be_an_older_one() {
+    let over = with(with(run(), "status", "completed"), "conclusion", "failure");
+    for run in [with(run(), "status", "in_progress"), over] {
+        for deed in [deploy(true), deploy(true).without_text()] {
+            let mine = answer(101, "approved", "Ship it", &[PRODUCTION]);
+            let found = became(run.clone(), &[mine], &[], &deed).await;
+            assert_eq!(found, Found::Unclear);
+        }
     }
 }
 
@@ -262,22 +344,22 @@ async fn an_answer_that_can_be_an_older_one_proves_nothing() {
     let mine = || answer(101, "approved", "Ship it", &[PRODUCTION]);
     let of_lena = answer(102, "approved", "", &[PRODUCTION]);
     let cancelled = with(
-        with(run(), "status", "completed"),
+        with(first_run(), "status", "completed"),
         "conclusion",
         "cancelled",
     );
     let other = answer(101, "approved", "Not yet", &[PRODUCTION]);
-    let again = with(goes_on(), "run_attempt", 3);
+    let again = with(goes_on(), "run_attempt", 2);
     for (run, answers, pending) in [
         // The run waits for the same environment, perhaps for another job of it.
-        (run(), vec![mine()], vec![production()]),
+        (first_run(), vec![mine()], vec![production()]),
         (goes_on(), vec![mine(), of_lena], vec![]),
         (cancelled, vec![mine()], vec![]),
         (goes_on(), vec![other], vec![]),
         (again.clone(), vec![mine()], vec![]),
         (again, vec![], vec![]),
     ] {
-        let found = became(run, &answers, &pending, &deploy(true)).await;
+        let found = became(run, &answers, &pending, &lost(true)).await;
         assert_eq!(found, Found::Unclear, "{answers:?}");
     }
 }
@@ -286,7 +368,7 @@ async fn an_answer_that_can_be_an_older_one_proves_nothing() {
 #[tokio::test(start_paused = true)]
 async fn a_lost_approval_is_found_without_its_comment() {
     let mine = answer(101, "approved", "Ship it", &[PRODUCTION]);
-    let deed = deploy(true).without_text();
+    let deed = lost(true).without_text();
     let found = became(goes_on(), &[mine], &[], &deed).await;
     assert_eq!(found, Found::Made(Made::Done));
 }
@@ -300,7 +382,7 @@ async fn a_list_of_answers_that_lacks_some_proves_nothing() {
     fake.on("GET", API, APPROVALS, page);
     let sent = Sent::default();
 
-    let found = find(&Reader::new(client.for_user()), &deploy(true), &sent).await;
+    let found = find(&Reader::new(client.for_user()), &lost(true), &sent).await;
 
     assert_eq!(found, Ok(Found::Unclear));
 }

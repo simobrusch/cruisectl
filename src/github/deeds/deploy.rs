@@ -1,8 +1,11 @@
 //! Answers for the environments that a run waits for.
 
+use std::time::Duration;
+
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::json;
+use tokio::time::Instant;
 
 use crate::domain::{Deed, Deployment, Made};
 use crate::github::deployments::{Now, what_waits};
@@ -46,8 +49,13 @@ fn state(approve: bool) -> &'static str {
     if approve { "approved" } else { "rejected" }
 }
 
+/// For so long, what was read about the run counts as true.
+const FRESH: Duration = Duration::from_secs(3);
+
 /// GitHub itself compares neither the attempt nor the commit, so both are read right
-/// before.
+/// before. A gap remains: if somebody ends the run, starts it again and it waits for the
+/// same environment, all within [`FRESH`] and the way to GitHub, the new attempt gets the
+/// answer. It has the same commit, since a run never changes that.
 pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed> {
     let Deed::Deploy {
         repo,
@@ -62,6 +70,7 @@ pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed>
     };
     let read = what_waits(&hands.reader(), repo, *run).await;
     let (waiting, now) = read.map_err(Failed::before_change)?;
+    let latest = Instant::now() + FRESH;
     let is_mine = now.is_by(&hands.reader().me().id);
     if let Some(why) = objection(deed, &now, &waiting, is_mine) {
         return Err(Failed::NotSent(why));
@@ -79,7 +88,7 @@ pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed>
     ];
     let ids: Vec<u64> = environments.iter().map(|(id, _)| *id).collect();
     let body = json!({"environment_ids": ids, "state": state(*approve), "comment": comment});
-    hands.send(Method::POST, &at, &body).await?;
+    hands.send_until(latest, Method::POST, &at, &body).await?;
     Ok(Made::Done)
 }
 
@@ -141,6 +150,7 @@ pub(super) async fn find(on: &Reader, deed: &Deed, _: &Sent) -> Result<Found, Fa
     let Read::Whole(answers) = &*answers else {
         return Ok(Found::Unclear);
     };
+    // Last, so that it shows an answer that arrived meanwhile.
     let (waiting, now) = what_waits(on, repo, *run).await?;
     if now.attempt() != *attempt {
         return Ok(Found::Unclear);
@@ -152,16 +162,27 @@ pub(super) async fn find(on: &Reader, deed: &Deed, _: &Sent) -> Result<Found, Fa
             .any(|its| its.is_about(id) && is_it(its, deed, me))
     };
     let ids = || environments.iter().map(|(id, _)| *id);
+    let waits = |id| waiting.iter().find(|its| its.environment == id);
     if !ids().any(mine) {
-        return Ok(Found::NotMade(None));
+        // If it doesn't wait any more, most likely this very answer let it go on. With a
+        // timer, it can still wait after an answer.
+        let is_untouched = ids().all(|id| waits(id).is_some_and(|its| its.wait_minutes == 0));
+        return Ok(if is_untouched {
+            Found::NotMade(None)
+        } else {
+            Found::Unclear
+        });
     }
-    // The user's answer can also be one for an attempt or a job before. Then the run
-    // still waits, or something else let it go on.
+    if *attempt > 1 {
+        // It can be the answer for an attempt before.
+        return Ok(Found::Unclear);
+    }
+    // It can also be one for a job before. Then the run still waits, or something else
+    // let it go on.
     let is_surely_it = ids().all(|id| {
         let mut its = answers.iter().filter(|its| its.is_about(id));
         let is_only_mine = its.all(|its| is_it(its, deed, me) && has_comment(its, deed));
-        let still_waits = waiting.iter().any(|its| its.environment == id);
-        mine(id) && is_only_mine && !still_waits
+        mine(id) && is_only_mine && waits(id).is_none()
     });
     Ok(if is_surely_it && !now.was_cancelled() {
         Found::Made(Made::Done)
