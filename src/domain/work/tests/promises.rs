@@ -51,7 +51,8 @@ fn assert_agent_is_counted(before: &Work, event: &Event, after: &Work) {
         return;
     };
     let is_agent = |open: &StepRecord| open.id == *step && open.step.needs_agent();
-    if *found == Found::Unclear && before.step.as_ref().is_some_and(is_agent) {
+    let is_unclear = matches!(found, Found::Unclear | Found::Failed { .. });
+    if is_unclear && before.step.as_ref().is_some_and(is_agent) {
         assert!(after.runs_agent(), "it may still run: {after:?}");
     }
 }

@@ -1,0 +1,793 @@
+use rusqlite::ErrorCode;
+use serde_json::json;
+
+use super::*;
+use crate::domain::samples::{account, at, details, key, pr_id, sha, stories};
+use crate::domain::work::*;
+use crate::domain::{Fingerprint as StoryPrint, Gap, Readiness, RemarkId, Sha, StoryKey};
+use crate::store::Copies;
+use crate::store::tests::temp_store;
+
+pub fn work_id(number: u128) -> WorkId {
+    WorkId(Uuid::from_u128(number))
+}
+
+fn conversation() -> Conversation {
+    Conversation {
+        id: Uuid::from_u128(77),
+        is_started: true,
+    }
+}
+
+fn wish() -> Open {
+    Open::Wish {
+        id: OrderId(1),
+        text: "Also for Visa".into(),
+    }
+}
+
+fn undo() -> Open {
+    Open::Undo {
+        id: OrderId(2),
+        check: WeakId("w1".into()),
+    }
+}
+
+fn points() -> Vec<Open> {
+    vec![
+        wish(),
+        undo(),
+        Open::Check {
+            name: "build".into(),
+            run: Some(5),
+            job: None,
+        },
+        Open::Remark(RemarkId("IC_1".into())),
+        Open::Finding(FindingId("f1".into())),
+        Open::Conflict(vec!["a.rs".into()]),
+        Open::Weakened(WeakId("w2".into())),
+    ]
+}
+
+fn spent() -> Spent {
+    Spent {
+        seconds: 9,
+        turns: Some(2),
+        tokens: Some(3),
+        micro_dollars: Some(4),
+        is_price_complete: false,
+    }
+}
+
+fn record(number: u128, step: Step) -> StepRecord {
+    StepRecord {
+        id: Uuid::from_u128(number),
+        step,
+        attempt: 2,
+        before: Before {
+            head: Some(sha()),
+            tree: Some(Tree("t1".into())),
+            conversation: Some(conversation()),
+            told: points(),
+        },
+        began: at(3),
+        is_left: true,
+        is_stopped: true,
+        is_counted: true,
+        is_gone: true,
+        why: Some("no".into()),
+    }
+}
+
+fn queued(number: u128) -> Work {
+    let branch = format!("feat/pay-{number}");
+    Work::new(work_id(number), key(), "shop/pay".into(), branch, at(1))
+}
+
+/// Every field has something in it.
+fn full() -> Work {
+    Work {
+        phase: Phase::Doing(Step::Fix),
+        round: 2,
+        step: Some(record(21, Step::Fix)),
+        conversation: Some(conversation()),
+        base: Some(Sha("b".into())),
+        head: Some(sha()),
+        pushed: Some(sha()),
+        reviewed: Some(sha()),
+        pr: Some(pr_id()),
+        is_ready: true,
+        is_finishing: true,
+        open: points(),
+        carried_out: vec![wish()],
+        begun: vec![OrderId(1)],
+        next_order: OrderId(3),
+        rejected: vec![Rejection {
+            point: wish(),
+            reason: "It is on purpose".into(),
+        }],
+        past: vec![RoundMark {
+            tree: Tree("t0".into()),
+            failures: Vec::new(),
+            has_fix: true,
+        }],
+        reruns: vec![Reruns {
+            run: 5,
+            times: 1,
+            attempt: 1,
+        }],
+        spent: spent(),
+        files: Files {
+            folder: Folder::Unread {
+                told: vec![OrderId(1)],
+            },
+            trees: vec![Tree("t0".into()), Tree("t1".into())],
+            committed: Some(Tree("t0".into())),
+            has_gap: true,
+        },
+        described: Some(sha()),
+        waited: vec![Waited {
+            why: Why::ChecksRunning,
+            seconds: 60,
+            looked: at(4),
+        }],
+        counts: Counts {
+            steps: 9,
+            failed: 1,
+            red: 1,
+            merges: 1,
+            reviews: 1,
+            is_merged: true,
+            more: 1,
+        },
+        ..queued(1)
+    }
+}
+
+fn holds() -> Vec<Hold> {
+    let left = LeftOver {
+        orders: points(),
+        done: vec![wish()],
+        commit: Some(sha()),
+        change: Change::Yes,
+    };
+    let needs = [
+        Need::StepFailed {
+            step: Step::Push,
+            why: "no".into(),
+        },
+        Need::Stalled(Step::Plan),
+        Need::StepLimit {
+            step: Step::Build,
+            kind: LimitKind::Turns,
+        },
+        Need::UsageLimit,
+        Need::Login("claude /login".into()),
+        Need::GaveUp("I can't".into()),
+        Need::StepUnclear(Step::Open),
+        Need::TestsRed,
+        Need::NoChange,
+        Need::WorkLimit(LimitKind::Price),
+        Need::RoundsUsed(points()),
+        Need::NoProgress {
+            sign: Standstill::OldTree,
+            open: points(),
+        },
+        Need::RerunsUsed { run: 5 },
+        Need::MergesUsed,
+        Need::ReviewsUsed,
+        Need::NotFinished {
+            left,
+            points: points(),
+        },
+        Need::ForeignCommit,
+        Need::PrClosed(pr_id()),
+        Need::ConflictUnclear,
+        Need::CheckNeedsYou("deploy".into()),
+        Need::Unproven(vec![Gap::ChecksChanged("a.yml".into())]),
+        Need::NotCleanWithTeam(points()),
+        Need::WaitedTooLong(Why::AiReview),
+        Need::NotReadable(vec!["phase".into()]),
+    ];
+    let others = [
+        Hold::Paused,
+        Hold::TakenOver,
+        Hold::AskPush,
+        Hold::Weakened(vec![WeakId("w1".into())]),
+    ];
+    let needs = needs.into_iter().map(Hold::Needs);
+    others.into_iter().chain(needs).collect()
+}
+
+fn beside() -> Beside {
+    Beside {
+        account: Some(account()),
+        agent: Some("claude".into()),
+        me: Some("a1".into()),
+        prices: vec![
+            (Uuid::from_u128(77), PriceBefore::Known(5)),
+            (Uuid::from_u128(78), PriceBefore::Unknown),
+        ],
+        sent: Some(SentDeed {
+            step: Step::AskCopilot,
+            head: Some(sha()),
+            since: Some(at(5)),
+        }),
+        last_run: Some(RunNotes {
+            step: Uuid::from_u128(20),
+            words: "I built the form.".into(),
+            refused: vec!["git push".into()],
+            blocked: vec!["example.com was not allowed".into()],
+            left_out: vec!["HTTPS_PROXY".into()],
+            about_login: Some("Log in again".into()),
+            is_memory_open: true,
+        }),
+    }
+}
+
+/// Every phase and every kind of question.
+pub fn saved_works() -> Vec<SavedWork> {
+    let first = SavedWork {
+        work: full(),
+        beside: beside(),
+    };
+    let waiting = Work {
+        phase: Phase::Doing(Step::Build),
+        wait: Some(Waiting {
+            why: Why::UsageLimit,
+            since: at(3),
+            until: Some(at(9)),
+        }),
+        ..queued(2)
+    };
+    let phases = [
+        Phase::Queued,
+        Phase::Checking,
+        Phase::Clean,
+        Phase::WithTeam,
+        Phase::Merged,
+        Phase::Dropped,
+    ];
+    let held = holds()
+        .into_iter()
+        .map(|hold| (Phase::Checking, Some(hold)));
+    let rest = phases.into_iter().map(|phase| (phase, None)).chain(held);
+    let rest = rest.zip(3..).map(|((phase, hold), number)| Work {
+        phase,
+        hold,
+        ..queued(number)
+    });
+    let rest = std::iter::once(waiting).chain(rest).map(|work| SavedWork {
+        work,
+        beside: Beside::default(),
+    });
+    std::iter::once(first).chain(rest).collect()
+}
+
+/// The beginning and the end of each kind of step.
+pub fn step_lines() -> Vec<StepLine> {
+    let tree = || Tree("t1".into());
+    let answers = vec![
+        Answer {
+            point: wish(),
+            how: Settled::Fixed,
+        },
+        Answer {
+            point: undo(),
+            how: Settled::Rejected("No".into()),
+        },
+    ];
+    let done = |step, result| (step, StepResult::Said(StepEnd::Done(result)));
+    let said = |end| (Step::Build, StepResult::Said(end));
+    let steps = vec![
+        done(
+            Step::Folder,
+            Yield::Folder {
+                base: sha(),
+                tree: tree(),
+            },
+        ),
+        done(Step::Plan, Yield::Plan("First the form".into())),
+        done(
+            Step::Build,
+            Yield::Files {
+                tree: tree(),
+                answers,
+            },
+        ),
+        done(
+            Step::Test,
+            Yield::Tested {
+                tree: tree(),
+                passed: true,
+            },
+        ),
+        done(Step::Commit, Yield::Commit(Some(sha()))),
+        done(Step::Inspect, Yield::Inspected(vec![WeakId("w1".into())])),
+        done(Step::Push, Yield::Pushed(sha())),
+        done(Step::Open, Yield::Opened(pr_id())),
+        done(Step::AskCopilot, Yield::Nothing),
+        done(Step::Review, Yield::Reviewed),
+        done(Step::Describe, Yield::Nothing),
+        done(Step::Rerun { run: 5, attempt: 1 }, Yield::Nothing),
+        done(Step::MergeMain, Yield::MergedMain(Merged::Nothing)),
+        done(
+            Step::MergeMain,
+            Yield::MergedMain(Merged::Done {
+                commit: sha(),
+                tree: tree(),
+            }),
+        ),
+        done(
+            Step::MergeMain,
+            Yield::MergedMain(Merged::Conflict {
+                files: vec!["a.rs".into()],
+                tree: tree(),
+            }),
+        ),
+        done(Step::ReadFolder, Yield::Read(tree())),
+        said(StepEnd::Failed {
+            why: "no".into(),
+            again: true,
+        }),
+        said(StepEnd::Limit(LimitKind::Time)),
+        said(StepEnd::UsageLimit { until: Some(at(9)) }),
+        said(StepEnd::Login("claude /login".into())),
+        said(StepEnd::GaveUp("I can't".into())),
+        said(StepEnd::Stalled),
+        said(StepEnd::Stopped),
+        (Step::Open, StepResult::Seen(Yield::Opened(pr_id()))),
+        (Step::Push, StepResult::NotDone),
+        (Step::Push, StepResult::ForeignCommit),
+        (Step::Open, StepResult::ClosedPr(pr_id())),
+        (Step::Test, StepResult::Unknown),
+    ];
+    let lines = steps
+        .into_iter()
+        .zip(1..)
+        .flat_map(|((step, result), number)| {
+            let began = record(number, step);
+            let ended = StepPart::Ended {
+                result,
+                spent: (number % 2 == 0).then(spent),
+                at: at(8),
+            };
+            let id = began.id;
+            [StepPart::Began(Box::new(began)), ended].map(|part| StepLine { step: id, part })
+        });
+    lines.collect()
+}
+
+pub fn notes() -> Vec<Note> {
+    vec![
+        Note {
+            id: "n1".into(),
+            version: 1,
+            json: json!({"text": "A part is missing", "is_new": true}),
+        },
+        Note {
+            id: "n2".into(),
+            version: 7,
+            json: json!(["a later version"]),
+        },
+    ]
+}
+
+/// The user's own word, and the rules'.
+pub fn saved_ready() -> Vec<SavedReady> {
+    let story = StoryPrint::of(&stories()[0], &details());
+    let mine = ReadyRecord::by_me(story.clone(), Readiness::Ready, at(5));
+    let rules = ReadyRecord::by_rules(story, Readiness::TooBig("Split it.".into()), at(5));
+    let saved = |(story, record): (&str, ReadyRecord)| SavedReady {
+        site: account().site,
+        story: StoryKey(story.into()),
+        record,
+    };
+    [("PAY-1", mine), ("PAY-2", rules)].map(saved).to_vec()
+}
+
+#[test]
+fn a_work_comes_back_as_it_was_saved() {
+    let (_dir, mut store) = temp_store();
+    let works = saved_works();
+    for saved in &works {
+        store.save_work(saved, &[]).expect("save");
+    }
+
+    let loaded = store.works().expect("load");
+
+    assert_eq!(loaded.items, works);
+    assert_eq!(loaded.problems, Vec::<String>::new());
+}
+
+#[test]
+fn a_work_is_there_once_with_its_newest_state() {
+    let (_dir, mut store) = temp_store();
+    let first = saved_works().remove(0);
+    let later = SavedWork {
+        work: Work {
+            phase: Phase::Clean,
+            ..first.work.clone()
+        },
+        beside: Beside::default(),
+    };
+    store.save_work(&first, &[]).expect("save");
+    store.save_work(&later, &[]).expect("save again");
+
+    assert_eq!(store.works().expect("load").items, [later]);
+}
+
+/// Its place is known without its text, so the user can be asked about it.
+#[test]
+fn a_damaged_work_is_a_question_and_not_lost() {
+    let (_dir, mut store) = temp_store();
+    let saved = saved_works().remove(0);
+    store.save_work(&saved, &[]).expect("save");
+    let sql = "UPDATE works SET work = 'private words'";
+    store.conn.execute(sql, []).expect("damage");
+
+    let loaded = store.works().expect("load");
+
+    let [read] = &loaded.items[..] else {
+        panic!("one work, not {}", loaded.items.len());
+    };
+    assert_eq!(read.work.place(), saved.work.place());
+    let hold = &read.work.hold;
+    assert!(matches!(hold, Some(Hold::Needs(Need::NotReadable(_)))));
+    assert_eq!(read.beside, saved.beside);
+}
+
+/// What it lacks is unknown and not empty, so somebody has to say so.
+#[test]
+fn damage_beside_a_work_is_told_and_the_work_stays() {
+    let (_dir, mut store) = temp_store();
+    let saved = saved_works().remove(0);
+    store.save_work(&saved, &[]).expect("save");
+    let sql = "UPDATE works SET beside = 'private words'";
+    store.conn.execute(sql, []).expect("damage");
+
+    let loaded = store.works().expect("load");
+
+    assert_eq!(loaded.items[0].work, saved.work);
+    assert_eq!(loaded.items[0].beside, Beside::default());
+    assert_eq!(loaded.problems, [NO_LOGIN, NO_NOTES]);
+}
+
+const NO_LOGIN: &str = "Could not read for which GitHub login 1 work may act. Nothing \
+    is sent to GitHub there any more, so finish by hand, or drop and start again.";
+const NO_NOTES: &str = "Could not read some notes about 1 work, such as what its agent has \
+    cost. What is lost counts as unknown from now on.";
+
+/// Without its login, for example, a work can't end at all.
+#[test]
+fn a_damaged_part_beside_a_work_takes_no_other_with_it() {
+    let saved = saved_works().remove(0);
+    let default = Beside::default();
+    let cases: [(&str, &str, Beside); 6] = [
+        (
+            "me",
+            NO_LOGIN,
+            Beside {
+                me: default.me,
+                ..saved.beside.clone()
+            },
+        ),
+        (
+            "account",
+            NO_NOTES,
+            Beside {
+                account: default.account,
+                ..saved.beside.clone()
+            },
+        ),
+        (
+            "agent",
+            NO_NOTES,
+            Beside {
+                agent: default.agent,
+                ..saved.beside.clone()
+            },
+        ),
+        (
+            "prices",
+            NO_NOTES,
+            Beside {
+                prices: default.prices,
+                ..saved.beside.clone()
+            },
+        ),
+        (
+            "sent",
+            NO_NOTES,
+            Beside {
+                sent: default.sent,
+                ..saved.beside.clone()
+            },
+        ),
+        (
+            "last_run",
+            NO_NOTES,
+            Beside {
+                last_run: default.last_run,
+                ..saved.beside.clone()
+            },
+        ),
+    ];
+    for (part, problem, expected) in cases {
+        let (_dir, mut store) = temp_store();
+        store.save_work(&saved, &[]).expect("save");
+        let sql = "UPDATE works SET beside = json_set(beside, '$.' || ?1, 7)";
+        store.conn.execute(sql, [part]).expect("damage");
+
+        let loaded = store.works().expect("load");
+
+        assert_ne!(expected, saved.beside, "{part} has something in it");
+        assert_eq!(loaded.items[0].beside, expected, "{part}");
+        assert_eq!(loaded.problems, [problem], "{part}");
+
+        let sql = "UPDATE works SET beside = json_remove(beside, '$.' || ?1)";
+        store.conn.execute(sql, [part]).expect("remove");
+        let loaded = store.works().expect("load");
+        assert_eq!(loaded.items[0].beside, expected, "{part} is only missing");
+        assert_eq!(loaded.problems, Vec::<String>::new(), "{part}");
+    }
+}
+
+#[test]
+fn a_work_without_a_readable_id_is_counted() {
+    let (_dir, store) = temp_store();
+    let sql = "INSERT INTO works VALUES ('x', 'PAY-1', 'shop/pay', 'feat/pay-1', '{}', '{}')";
+    store.conn.execute(sql, []).expect("insert");
+
+    let loaded = store.works().expect("load");
+
+    assert!(loaded.items.is_empty());
+    let expected = "Could not read 1 work, so it was skipped.";
+    assert_eq!(loaded.problems, [expected]);
+}
+
+#[test]
+fn the_price_of_a_conversation_is_only_known_if_it_was_saved() {
+    let mut beside = Beside::default();
+    let new = Conversation {
+        is_started: false,
+        ..conversation()
+    };
+    assert_eq!(beside.price_before(&new), PriceBefore::New);
+    assert_eq!(beside.price_before(&conversation()), PriceBefore::Unknown);
+
+    beside.set_price(conversation().id, PriceBefore::Known(1));
+    beside.set_price(conversation().id, PriceBefore::Known(4));
+
+    assert_eq!(beside.price_before(&conversation()), PriceBefore::Known(4));
+    assert_eq!(beside.prices.len(), 1);
+}
+
+#[test]
+fn the_steps_of_a_work_come_back_in_their_order() {
+    let (_dir, mut store) = temp_store();
+    let works = saved_works();
+    let lines = step_lines();
+    let (first, second) = lines.split_at(7);
+    store.save_work(&works[0], first).expect("save");
+    store
+        .save_work(&works[1], &[other_line()])
+        .expect("another");
+    store.save_work(&works[0], second).expect("save");
+
+    let loaded = store.work_steps(works[0].work.id).expect("load");
+
+    assert_eq!(loaded.items, lines);
+    assert_eq!(loaded.problems, Vec::<String>::new());
+}
+
+fn other_line() -> StepLine {
+    StepLine {
+        step: Uuid::from_u128(999),
+        part: StepPart::Began(Box::new(record(999, Step::Plan))),
+    }
+}
+
+/// A save can be tried again after an error that came too late.
+#[test]
+fn a_step_begins_and_ends_once() {
+    let (_dir, mut store) = temp_store();
+    let saved = saved_works().remove(0);
+    let lines = &step_lines()[..2];
+    let another_end = StepLine {
+        step: lines[1].step,
+        part: StepPart::Ended {
+            result: StepResult::Unknown,
+            spent: None,
+            at: at(99),
+        },
+    };
+    for lines in [lines, lines, &[another_end]] {
+        store.save_work(&saved, lines).expect("save");
+    }
+
+    assert_eq!(store.work_steps(saved.work.id).expect("load").items, lines);
+}
+
+#[test]
+fn nobody_can_change_the_steps() {
+    let (_dir, mut store) = temp_store();
+    let saved = saved_works().remove(0);
+    let lines = &step_lines()[..2];
+    store.save_work(&saved, lines).expect("save");
+
+    for sql in [
+        "UPDATE work_steps SET json = '{}'",
+        "DELETE FROM work_steps",
+        "INSERT OR REPLACE INTO work_steps VALUES (1, 'w', 's', 'began', '{}')",
+    ] {
+        let error = store.conn.execute(sql, []).expect_err(sql);
+        assert!(error.to_string().contains("only added to"), "{error}");
+    }
+    let replace = "INSERT OR REPLACE INTO work_steps (work, step, part, json)
+        SELECT work, step, part, '{}' FROM work_steps";
+    store.conn.execute(replace, []).expect("nothing happens");
+    assert_eq!(store.work_steps(saved.work.id).expect("load").items, lines);
+}
+
+#[test]
+fn what_a_step_gives_besides_is_saved_with_its_end() {
+    let (_dir, mut store) = temp_store();
+    let saved = saved_works().remove(0);
+    let [first, second] = [0, 1].map(|nth| notes().remove(nth));
+    let both = [
+        (NoteKind::Finding, first.clone()),
+        (NoteKind::Proof, second.clone()),
+    ];
+
+    let lines = &step_lines()[..2];
+    store.save_work_with(&saved, lines, &both).expect("save");
+
+    let id = saved.work.id;
+    assert_eq!(
+        store.notes(NoteKind::Finding, id).expect("load").items,
+        [first]
+    );
+    assert_eq!(
+        store.notes(NoteKind::Proof, id).expect("load").items,
+        [second]
+    );
+    assert_eq!(store.work_steps(id).expect("load").items, lines);
+}
+
+/// Or the next start would do a step again that it knows nothing about.
+#[test]
+fn a_full_disk_saves_neither_the_work_nor_its_step() {
+    let (_dir, mut store) = temp_store();
+    let saved = saved_works().remove(0);
+    store.save_work(&saved, &[]).expect("save");
+    let pages = "PRAGMA max_page_count = 1";
+    store.conn.query_row(pages, [], |_| Ok(())).expect("limit");
+    let later = SavedWork {
+        work: Work {
+            branch: "x".repeat(100_000),
+            ..saved.work.clone()
+        },
+        beside: Beside::default(),
+    };
+
+    let error = store
+        .save_work(&later, &step_lines())
+        .expect_err("it is full");
+
+    assert!(
+        matches!(&error, StoreError::Database(error)
+            if error.sqlite_error_code() == Some(ErrorCode::DiskFull)),
+        "{error}"
+    );
+    let id = saved.work.id;
+    assert_eq!(store.works().expect("load").items, [saved]);
+    assert_eq!(store.work_steps(id).expect("load").items, []);
+}
+
+#[test]
+fn notes_belong_to_one_work_and_one_kind() {
+    let (_dir, mut store) = temp_store();
+    let kinds = [NoteKind::Finding, NoteKind::Proof, NoteKind::Accepted];
+    let notes = notes();
+    for (kind, note) in kinds.into_iter().zip([&notes[0], &notes[1], &notes[0]]) {
+        store
+            .save_notes(kind, work_id(1), std::slice::from_ref(note))
+            .expect("save");
+    }
+    let newer = Note {
+        version: 2,
+        json: json!(null),
+        ..notes[0].clone()
+    };
+    store
+        .save_notes(
+            NoteKind::Finding,
+            work_id(1),
+            &[newer.clone(), notes[1].clone()],
+        )
+        .expect("save");
+
+    let of = |kind, number| store.notes(kind, work_id(number)).expect("load").items;
+    assert_eq!(of(NoteKind::Finding, 1), [newer, notes[1].clone()]);
+    assert_eq!(of(NoteKind::Proof, 1), notes[1..]);
+    assert_eq!(of(NoteKind::Accepted, 1), notes[..1]);
+    assert_eq!(of(NoteKind::Finding, 2), []);
+}
+
+#[test]
+fn a_story_has_one_ready_record_on_each_site() {
+    let (_dir, mut store) = temp_store();
+    let mut saved = saved_ready();
+    for ready in &saved {
+        store.save_ready(ready).expect("save");
+    }
+    let elsewhere = SavedReady {
+        site: "https://other.example".into(),
+        ..saved[0].clone()
+    };
+    saved[0].record = saved[1].record.clone();
+    for ready in [&elsewhere, &saved[0]] {
+        store.save_ready(ready).expect("save");
+    }
+
+    let loaded = store.ready_records().expect("load").items;
+
+    assert_eq!(loaded.len(), 3);
+    for ready in saved.iter().chain([&elsewhere]) {
+        assert!(loaded.contains(ready), "{ready:?}");
+    }
+}
+
+#[test]
+fn the_queue_keeps_the_order_of_the_user() {
+    let (_dir, mut store) = temp_store();
+    let ids = [3, 1, 2].map(work_id);
+    store.save_queue(&ids).expect("save");
+    assert_eq!(store.queue().expect("load").items, ids);
+
+    store.save_queue(&ids[1..]).expect("save again");
+
+    assert_eq!(store.queue().expect("load").items, ids[1..]);
+}
+
+#[test]
+fn damaged_places_in_the_queue_are_counted() {
+    let (_dir, mut store) = temp_store();
+    store.save_queue(&[work_id(1)]).expect("save");
+    let blob = "INSERT INTO queue (work) VALUES (x'ff')";
+    store.conn.execute(blob, []).expect("damage");
+    let loaded = store.queue().expect("load");
+    assert_eq!(loaded.items, [work_id(1)]);
+    let one = "Could not read 1 place in the queue, so it was skipped.";
+    assert_eq!(loaded.problems, [one]);
+
+    let text = "INSERT INTO queue (work) VALUES ('no id')";
+    store.conn.execute(text, []).expect("damage");
+    let loaded = store.queue().expect("load");
+    assert_eq!(loaded.items, [work_id(1)]);
+    let two = "Could not read 2 places in the queue, so they were skipped.";
+    assert_eq!(loaded.problems, [two]);
+}
+
+/// They have branches and pull requests, which stay after a logout too.
+#[test]
+fn works_stay_when_the_board_is_forgotten() {
+    let (_dir, mut store) = temp_store();
+    let saved = saved_works().remove(0);
+    store.save_work(&saved, &step_lines()).expect("save");
+
+    store.forget_board(Copies::Delete).expect("forget");
+
+    assert_eq!(store.works().expect("load").items, [saved]);
+}
+
+/// Their texts come from stories, agents and repos.
+#[test]
+fn what_is_printed_of_a_work_has_none_of_its_texts() {
+    let saved = saved_works().remove(0);
+    let text = format!("{saved:?} {:?} {:?}", step_lines(), notes());
+    for private in ["Visa", "form", "on purpose", "git push", "missing", "a.rs"] {
+        assert!(!text.contains(private), "{private} in {text}");
+    }
+}

@@ -11,6 +11,7 @@ mod log;
 mod remarks;
 mod sessions;
 mod wipe;
+mod works;
 
 #[cfg(test)]
 mod sample_tests;
@@ -39,6 +40,10 @@ pub use links::PrLink;
 pub use remarks::RemarkAnswer;
 pub use sessions::{Program, SavedSession};
 pub use wipe::{Copies, is_marked, mark};
+pub use works::{
+    Beside, Note, NoteKind, RunNotes, SavedReady, SavedWork, SentDeed, StepLine, StepPart,
+    StepResult,
+};
 
 /// One entry per database version, oldest first. Never change a released one.
 /// When a cached type changes, add one with `DELETE FROM cache WHERE kind <>
@@ -119,6 +124,67 @@ const MIGRATIONS: &[&str] = &[
     "DELETE FROM cache WHERE kind <> 'account'",
     // Runs got what tells which of them can replace each other.
     "DELETE FROM cache WHERE kind = 'run'",
+    // The works of the automatic loop. They are the user's own too. A work can be
+    // found by its place even if the rest of it can't be read. Its steps say what
+    // may have been done already, so they are only added to.
+    "
+    CREATE TABLE works (
+        id TEXT PRIMARY KEY,
+        story TEXT NOT NULL,
+        repo TEXT NOT NULL,
+        branch TEXT NOT NULL,
+        work TEXT NOT NULL,
+        beside TEXT NOT NULL
+    );
+    CREATE TABLE work_steps (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        work TEXT NOT NULL,
+        step TEXT NOT NULL,
+        part TEXT NOT NULL,
+        json TEXT NOT NULL,
+        UNIQUE (step, part)
+    );
+    CREATE INDEX work_steps_of ON work_steps (work, seq);
+    CREATE TRIGGER work_steps_no_update BEFORE UPDATE ON work_steps
+    BEGIN SELECT RAISE(ABORT, 'the steps of a work are only added to'); END;
+    CREATE TRIGGER work_steps_no_delete BEFORE DELETE ON work_steps
+    BEGIN SELECT RAISE(ABORT, 'the steps of a work are only added to'); END;
+    CREATE TRIGGER work_steps_no_replace BEFORE INSERT ON work_steps
+    WHEN EXISTS (SELECT 1 FROM work_steps WHERE seq = NEW.seq)
+    BEGIN SELECT RAISE(ABORT, 'the steps of a work are only added to'); END;
+    -- What was saved first stays, also if the same is saved again.
+    CREATE TRIGGER work_steps_once BEFORE INSERT ON work_steps
+    WHEN EXISTS (SELECT 1 FROM work_steps WHERE step = NEW.step AND part = NEW.part)
+    BEGIN SELECT RAISE(IGNORE); END;
+    CREATE TABLE findings (
+        work TEXT NOT NULL,
+        id TEXT NOT NULL,
+        json TEXT NOT NULL,
+        PRIMARY KEY (work, id)
+    );
+    CREATE TABLE proofs (
+        work TEXT NOT NULL,
+        id TEXT NOT NULL,
+        json TEXT NOT NULL,
+        PRIMARY KEY (work, id)
+    );
+    CREATE TABLE accepted (
+        work TEXT NOT NULL,
+        id TEXT NOT NULL,
+        json TEXT NOT NULL,
+        PRIMARY KEY (work, id)
+    );
+    CREATE TABLE ready (
+        site TEXT NOT NULL,
+        story TEXT NOT NULL,
+        json TEXT NOT NULL,
+        PRIMARY KEY (site, story)
+    );
+    CREATE TABLE queue (
+        place INTEGER PRIMARY KEY,
+        work TEXT NOT NULL UNIQUE
+    );
+",
 ];
 
 #[derive(Debug, Error)]
@@ -162,6 +228,8 @@ pub enum StoreError {
     OldCopy { path: PathBuf, source: io::Error },
     #[error("The saved board settings are damaged. Sync to load them again.")]
     DamagedMeta,
+    #[error("Something went wrong while saving. Restart cruisectl.")]
+    Interrupted,
 }
 
 /// How long a single call waits while another program has locked the database.

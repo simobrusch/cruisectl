@@ -41,7 +41,7 @@ fn job(id: u64, state: RunState) -> Job {
 }
 
 /// Each with the number of failures that the overview counts.
-fn failures() -> [(&'static str, Snapshot, &'static str); 9] {
+fn failures() -> [(&'static str, Snapshot, &'static str); 10] {
     let of_run = |state| Check {
         workflow: Some("CI".into()),
         workflow_id: Some(7),
@@ -53,6 +53,10 @@ fn failures() -> [(&'static str, Snapshot, &'static str); 9] {
         ..run_of(502, state, "bbb", 10)
     };
     let (passed, running, failed) = (RunState::Passed, RunState::Running, RunState::Failed);
+    let of = |event: &str, run| Run {
+        event: event.into(),
+        ..run
+    };
     // GitHub names both jobs as checks, whatever is known about their run.
     let lint = || Check {
         name: "lint".into(),
@@ -60,6 +64,17 @@ fn failures() -> [(&'static str, Snapshot, &'static str); 9] {
     };
     let by_checks = |runs| with_checks(runs, vec![lint(), of_run(CheckState::Passed)]);
     [
+        (
+            "the same workflow passed for another event",
+            with_checks(
+                vec![
+                    of("push", run_of(501, failed, "bbb", 100)),
+                    of("pull_request", run_of(502, passed, "bbb", 10)),
+                ],
+                Vec::new(),
+            ),
+            "✗ 1 failed, 1 passed",
+        ),
         (
             "nobody knows the run",
             by_checks(Vec::new()),

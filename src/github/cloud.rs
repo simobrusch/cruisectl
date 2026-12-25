@@ -77,8 +77,11 @@ impl GitHubHands for GitHubCloud {
     async fn find_out(&self, me: &str, deed: &Deed, sent: &Sent) -> Result<Found, PortError> {
         let reader = self.reader().for_user();
         if reader.me().id != me {
-            let text = "You are logged in to GitHub as somebody else now.";
-            return Err(PortError::NotSent(text.into()));
+            return Err(PortError::Login {
+                // The login of now is a good one, it only may not look for this.
+                problem: LoginProblem::MissingScope,
+                text: "You are logged in to GitHub as somebody else now.".into(),
+            });
         }
         let found = deeds::find(&reader, deed, sent).await?;
         Ok(as_far_as_known(found, deed, sent))

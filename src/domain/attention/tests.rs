@@ -263,6 +263,25 @@ fn a_check_waiting_for_approval_needs_you() {
     assert_eq!(items.map(|work| work.item).collect::<Vec<_>>(), runs);
 }
 
+/// GitHub still waits, whatever else has run on the commit since.
+#[test]
+fn a_deployment_waits_on_beside_a_run_for_another_event() {
+    let reasons = |event: &str| {
+        let newer = Run {
+            event: event.into(),
+            at: at(2),
+            ..run(5, RunState::Passed)
+        };
+        let runs = vec![run(4, RunState::WaitingForApproval), newer];
+        let list = work_list(&Snapshot { runs, ..snapshot() });
+        let reasons = list.needs_you.into_iter().map(|item| item.reason);
+        reasons.collect::<Vec<_>>()
+    };
+
+    assert_eq!(reasons("workflow_dispatch"), ["deployment waits"]);
+    assert!(reasons("push").is_empty());
+}
+
 #[test]
 fn a_failed_run_on_main_needs_you() {
     let list = with_run(run(4, RunState::Failed));
