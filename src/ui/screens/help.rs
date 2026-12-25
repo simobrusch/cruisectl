@@ -22,6 +22,7 @@ const COMMANDS: &[(&str, &str)] = &[
     (":pipelines", "Open the pipelines"),
     (":agents", "Open the agents and shells"),
     (":shell", "Open a shell"),
+    (":run", "Start a workflow"),
     (":log", "Open the log"),
     (":new", "Write a new story"),
     (":log-time", "Log time on the story"),
@@ -156,7 +157,6 @@ fn draw_position(
 fn place(action: &Action, board: BoardKind) -> (&'static str, &'static str) {
     match action.cmd {
         Cmd::ToggleSprint if !board.has_sprints() => (action.group, BOARD_OR_BACKLOG),
-        Cmd::Rerun => (action.group, "Restart stopped engine"),
         cmd if cmd.is_later() => (LATER, action.description),
         _ => (action.group, action.description),
     }
@@ -318,10 +318,6 @@ mod tests {
             .collect();
         keys.sort_unstable();
         assert_eq!(keys, ["a", "m", "p", "s", "t"]);
-        // This is all that `r` does so far.
-        let mut entries = groups.iter().flat_map(|group| &group.entries);
-        let is_restart = |entry: &Entry| entry.what == "Restart stopped engine";
-        assert!(entries.any(|entry| entry.keys == "r" && is_restart(entry)));
     }
 
     #[test]

@@ -15,7 +15,7 @@ mod dragging;
 mod engine;
 mod frame;
 mod header;
-mod hints;
+pub(in crate::ui) mod hints;
 mod ideas;
 mod kept_panes;
 mod keys;

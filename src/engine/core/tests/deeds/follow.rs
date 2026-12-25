@@ -17,6 +17,7 @@ pub(super) fn merge_and_delete(pr: &Pr) -> Errand {
         deed: merge(pr),
         then: Some(delete_branch(pr)),
         text: None,
+        start: None,
     }
 }
 
@@ -131,6 +132,7 @@ async fn only_what_belongs_together_can_follow() {
             deed,
             then: Some(then),
             text: None,
+            start: None,
         };
         let text = text(w.order(1, &errand, &Consent::None).await);
         assert!(text.starts_with("Nothing was changed. "), "{text}");

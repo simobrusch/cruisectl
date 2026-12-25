@@ -4,6 +4,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+use jiff::Timestamp;
 use reqwest::Method;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -46,6 +47,11 @@ impl Reader {
     /// See [`Client::pace`].
     pub fn pace(&self, api: Api) -> Pace {
         self.0.pace(api)
+    }
+
+    /// See [`Client::now`].
+    pub async fn now(&self) -> Option<Timestamp> {
+        self.0.now().await
     }
 
     /// See [`Client::try_login_again`].

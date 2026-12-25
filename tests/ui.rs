@@ -33,6 +33,8 @@ mod ui {
     mod edit_story;
     mod edit_texts;
     mod empty;
+    mod failing;
+    mod failing_care;
     mod first_tab;
     mod frame;
     mod held_keys;
@@ -60,6 +62,7 @@ mod ui {
     mod reading;
     mod reading_looks;
     mod refreshing;
+    mod runs;
     mod services;
     mod shell;
     mod size;

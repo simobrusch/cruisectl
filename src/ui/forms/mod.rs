@@ -80,6 +80,11 @@ pub trait Form: Debug {
     /// What was read for [`FormStep::Look`].
     fn on_look(&mut self, _content: &Content) {}
 
+    /// What to read as soon as it opens. See [`FormStep::Look`].
+    fn first_look(&self) -> Option<Subject> {
+        None
+    }
+
     /// The answer to [`FormStep::Draft`]: the notes as they are now, or why they
     /// aren't saved. The app says that too.
     fn on_draft(&mut self, _answer: Result<Option<&ReviewDraft>, &str>) {}
@@ -131,7 +136,7 @@ pub enum Wanted {
     Start(start::Wish),
     /// The run that waits, and whether it may go on.
     Deploy(u64, bool),
-    /// Why this run failed.
+    /// Why this run failed, or its logs so far.
     Failure(u64),
 }
 
@@ -167,12 +172,14 @@ pub fn wanted(cmd: Cmd, place: &Place, s: &Snapshot) -> Option<Wanted> {
 fn for_run(cmd: Cmd, id: u64, tab: Option<Tab>, s: &Snapshot) -> Option<Wanted> {
     let run = s.runs.iter().find(|run| run.id == id)?;
     let waits = run.state == RunState::WaitingForApproval;
+    // The steps that are done can be read while the others still run.
+    let has_logs = run.state.has_failed() || run.state == RunState::Running;
     match cmd {
         Cmd::Approve if waits => Some(Wanted::Deploy(id, true)),
         Cmd::Stop if waits => Some(Wanted::Deploy(id, false)),
         Cmd::Stop => Some(Wanted::Start(start::Wish::Cancel(id))),
         Cmd::Rerun => Some(Wanted::Start(start::Wish::Again(id))),
-        Cmd::Open if tab.is_some() && run.state.has_failed() => Some(Wanted::Failure(id)),
+        Cmd::Open if tab.is_some() && has_logs => Some(Wanted::Failure(id)),
         _ => None,
     }
 }
