@@ -161,6 +161,7 @@ fn a_template_notifies_nobody_and_closes_nothing() {
     for (template, expected) in [
         ("cc @shop/pay", "cc @ shop/pay"),
         ("<sub>@anna</sub>", "<sub>@ anna</sub>"),
+        ("<p>\n@anna\n</p>", "<p>\n@ anna\n</p>"),
         ("&#64;anna", "&#64; anna"),
         ("[^1]\n\n[^1]: @anna", "[^1]\n\n[^1]: @ anna"),
         ("| @anna |\n|---|", "| @ anna |\n|---|"),

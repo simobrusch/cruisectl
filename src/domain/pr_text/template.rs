@@ -257,14 +257,16 @@ impl Read {
         for (event, range) in Parser::new_ext(text, Options::ENABLE_TASKLISTS).into_offset_iter() {
             match event {
                 Event::Start(tag) => {
-                    if depth == 0 && matches!(tag, Tag::Heading { .. }) {
-                        name = Some(String::new());
+                    if matches!(tag, Tag::Heading { .. }) {
+                        name = (depth == 0).then(String::new);
                     }
                     depth += 1;
                 }
                 Event::End(tag) => {
                     depth -= 1;
-                    if let (TagEnd::Heading(_), Some(name)) = (tag, name.take_if(|_| depth == 0)) {
+                    if matches!(tag, TagEnd::Heading(_))
+                        && let Some(name) = name.take()
+                    {
                         read.add(&name, text, range.end);
                     }
                 }

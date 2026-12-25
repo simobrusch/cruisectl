@@ -39,6 +39,8 @@ Written by `Claude Code` with `opus`, started by `alex` in cruisectl.
 ### Checked
 ";
     assert_eq!(with(|_| {}), expected);
+    let short = with(|facts| facts.summary = "");
+    assert!(short.ends_with(" in cruisectl.\n"), "{short:?}");
 }
 
 #[test]

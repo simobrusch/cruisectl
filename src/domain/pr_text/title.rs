@@ -209,12 +209,7 @@ impl Parts<'_> {
 /// The text up to there, but no half word if there are others.
 fn cut(text: &str, end: usize) -> &str {
     let start = &text[..end];
-    let is_whole = text[end..].starts_with(char::is_whitespace);
-    let start = match start.rfind(char::is_whitespace) {
-        Some(space) if !is_whole => &start[..space],
-        _ => start,
-    };
-    start.trim_end()
+    start.rsplit_once(' ').map_or(start, |(words, _)| words)
 }
 
 #[cfg(test)]
