@@ -35,7 +35,7 @@ async fn every_deed_is_asked_about_or_answered_with_a_plain_no() {
     let (mut client, _served) = setup.connect(1 << 20).await;
 
     let is_kept_here = |deed: &Deed| {
-        let kept = matches!(deed, Deed::Answer { .. });
+        let kept = matches!(deed, Deed::Answer { .. } | Deed::ForgetAnswer { .. });
         kept || matches!(deed, Deed::Link { .. } | Deed::ForgetLink { .. })
     };
     for deed in deeds().into_iter().filter(|deed| !is_kept_here(deed)) {
@@ -117,6 +117,7 @@ async fn whoever_reads_the_talk_sees_the_own_answer() {
         pr,
         remark: RemarkId("AI_1".into()),
         answer: answer.clone(),
+        edited: None,
     };
 
     let outcome = answer_to(&mut client, Some(me(&setup)), deed).await;
@@ -139,12 +140,13 @@ async fn a_remark_of_a_person_is_not_settled_here() {
         pr,
         remark: remark.clone(),
         answer: Answered::Rejected("We need it.".into()),
+        edited: None,
     };
 
     let text = text(answer_to(&mut client, Some(me(&setup)), deed).await);
 
     let expected = "Nothing was changed. A person wrote this. \
-                    Answer it on GitHub, or mark it as seen.";
+                    Answer it, or mark it as seen.";
     assert_eq!(text, expected);
     assert!(is_open(&setup, &remark));
 }
@@ -164,6 +166,7 @@ async fn a_remark_of_a_person_can_be_marked_as_seen() {
         pr: pr.clone(),
         remark: remark.clone(),
         answer: Answered::Seen,
+        edited: None,
     };
 
     let outcome = answer_to(&mut client, Some(me(&setup)), deed).await;

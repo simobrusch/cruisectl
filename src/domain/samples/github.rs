@@ -190,8 +190,8 @@ fn team_review() -> Review {
     }
 }
 
-pub fn pr() -> Pr {
-    let remark = RemarkHead {
+fn remark() -> RemarkHead {
+    RemarkHead {
         id: RemarkId("IC_1".into()),
         author: alex(),
         from_ai: true,
@@ -199,7 +199,12 @@ pub fn pr() -> Pr {
         at: at(1),
         place: Some(place()),
         open: true,
-    };
+        edited: None,
+        thread: None,
+    }
+}
+
+pub fn pr() -> Pr {
     Pr {
         id: pr_id(),
         url: "https://github.com/shop/pay/pull/12".into(),
@@ -223,9 +228,10 @@ pub fn pr() -> Pr {
             by: blocks(),
             gaps: gaps(),
         },
-        remarks: Some(vec![remark]),
+        remarks: Some(vec![remark()]),
         open_threads: Some(2),
         updated: at(3),
+        resolved: Vec::new(),
     }
 }
 
@@ -276,6 +282,22 @@ pub fn prs() -> Vec<Pr> {
         }),
         numbered(17, |pr| Pr {
             clean: Cleanliness::Unknown(ai_review_gaps()),
+            ..pr
+        }),
+        numbered(18, |pr| Pr {
+            remarks: Some(vec![RemarkHead {
+                edited: Some(at(2)),
+                thread: Some(ThreadHead {
+                    id: ThreadId("PRRT_1".into()),
+                    is_resolved: true,
+                }),
+                ..remark()
+            }]),
+            resolved: vec![ResolvedThread {
+                id: ThreadId("PRRT_1".into()),
+                remarks: vec![RemarkId("IC_1".into())],
+                is_shown: true,
+            }],
             ..pr
         }),
     ]

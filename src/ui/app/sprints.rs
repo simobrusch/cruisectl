@@ -9,6 +9,7 @@ use jiff::Timestamp;
 
 pub(super) use self::form::SprintBox;
 use self::form::Wish;
+use self::words::Named;
 use super::dialogs::{Dialog, UNCHANGED};
 use super::menu::Menu;
 use super::questions::Question;
@@ -144,28 +145,35 @@ impl App {
         None
     }
 
+    /// All of the board, as far as they are known.
+    fn sprints(&self) -> &[Sprint] {
+        self.snapshot.as_ref().map_or(&[], |s| &s.sprints)
+    }
+
+    fn named(&self, id: u64, name: &str) -> Named {
+        Named::new(id, name, self.sprints())
+    }
+
     pub(super) fn on_sprint_step(&mut self, step: SprintStep) -> Vec<Effect> {
         let name = |id: u64, app: &Self| {
-            let mut sprints = app.snapshot.iter().flat_map(|s| &s.sprints);
-            let sprint = sprints.find(|sprint| sprint.id == id);
-            sprint.map_or_else(|| "the sprint".into(), |sprint| words::named(&sprint.name))
+            let sprint = app.sprints().iter().find(|sprint| sprint.id == id);
+            app.named(id, sprint.map_or("the sprint", |sprint| &sprint.name))
         };
         let (title, name, request) = match step {
             SprintStep::Create => {
-                let sprints = self.snapshot.as_ref().map(|s| &s.sprints[..]);
-                let name = words::next_name(sprints.unwrap_or_default());
+                let name = words::next_name(self.sprints());
                 self.show_sprint(SprintBox::create(&name));
                 return Vec::new();
             }
             SprintStep::Start(id) => {
                 let name = name(id, self);
                 let request = SprintRequest::BeforeStart { sprint: id };
-                (words::start(&name), name, request)
+                (name.start(), name.in_text(), request)
             }
             SprintStep::Complete(id) => {
                 let name = name(id, self);
                 let request = SprintRequest::BeforeEnd { sprint: id };
-                (words::complete(&name), name, request)
+                (name.complete(), name.in_text(), request)
             }
         };
         self.show_sprint(SprintBox::look(title));
@@ -239,15 +247,20 @@ impl App {
 
     fn change_sprint(&mut self, request: SprintRequest) -> Vec<Effect> {
         let (doing, name, done) = match &request {
-            SprintRequest::Create { name, .. } => ("Creating", name, "created"),
-            SprintRequest::Start { seen, .. } => ("Starting", &seen.name, "started"),
-            SprintRequest::Complete { seen, .. } => ("Completing", &seen.sprint.name, "completed"),
+            SprintRequest::Create { name, .. } => ("Creating", words::named(name), "created"),
+            SprintRequest::Start { seen, .. } => {
+                let name = self.named(seen.id, &seen.name).in_text();
+                ("Starting", name, "started")
+            }
+            SprintRequest::Complete { seen, .. } => {
+                let name = self.named(seen.sprint.id, &seen.sprint.name).in_text();
+                ("Completing", name, "completed")
+            }
             // These only look.
             SprintRequest::BeforeStart { .. } | SprintRequest::BeforeEnd { .. } => {
                 return Vec::new();
             }
         };
-        let name = words::named(name);
         let unclear = format!("It's unclear whether {name} was {done}. Look at the board first.");
         self.ask_about_sprint(request, format!("{doing} {name}..."), Some(unclear))
     }
@@ -256,8 +269,7 @@ impl App {
         self.dialogs.pop_front();
         match yes {
             Yes::GoOn(report) => {
-                let sprints = self.snapshot.as_ref().map(|s| &s.sprints[..]);
-                let form = SprintBox::complete(*report, sprints.unwrap_or_default());
+                let form = SprintBox::complete(*report, self.sprints());
                 self.show_sprint(form);
                 Vec::new()
             }
@@ -296,12 +308,14 @@ impl App {
         match answer {
             SprintAnswer::Start { sprint, active } => {
                 let today = self.time_zone.to_datetime(self.drawn_at.get()).date();
-                let form = SprintBox::start(sprint, &active, today, &self.time_zone);
+                let title = self.named(sprint.id, &sprint.name).start();
+                let form = SprintBox::start(title, sprint, &active, today, &self.time_zone);
                 self.show_sprint(form);
             }
             SprintAnswer::End { report, note } => {
                 self.close_sprint_box();
-                let text = words::report(&report, note.as_deref());
+                let name = self.named(report.sprint.id, &report.sprint.name);
+                let text = words::report(&name, &report, note.as_deref());
                 let yes = if report.blocking.is_empty() {
                     Yes::GoOn(Box::new(report))
                 } else {
@@ -321,6 +335,10 @@ impl App {
                 else {
                     return;
                 };
+                // The question of the engine has only names.
+                let name = self.named(seen.id, &seen.name);
+                let about = name.needs_id().then(|| words::about(&name));
+                let text: Vec<String> = about.into_iter().chain([question]).collect();
                 let request = SprintRequest::Start {
                     seen,
                     goal,
@@ -328,7 +346,7 @@ impl App {
                     ends,
                     agreed: Some(active),
                 };
-                self.ask_sprint_question(&[question], Yes::Start(Box::new(request)));
+                self.ask_sprint_question(&text, Yes::Start(Box::new(request)));
             }
             SprintAnswer::Done(text) => {
                 self.close_sprint_box();
@@ -371,15 +389,13 @@ impl App {
 
 /// What can be done with those that are active, or with the others.
 fn steps(sprints: &[Sprint], is_active: bool) -> impl Iterator<Item = (String, Target)> {
-    let sprints = sprints.iter().filter(move |x| x.active == is_active);
-    sprints.map(|sprint| {
+    let listed = sprints.iter().filter(move |x| x.active == is_active);
+    listed.map(|sprint| {
+        let name = Named::new(sprint.id, &sprint.name, sprints);
         let (label, step) = if sprint.active {
-            (
-                words::complete(&sprint.name),
-                SprintStep::Complete(sprint.id),
-            )
+            (name.complete(), SprintStep::Complete(sprint.id))
         } else {
-            (words::start(&sprint.name), SprintStep::Start(sprint.id))
+            (name.start(), SprintStep::Start(sprint.id))
         };
         (label, Target::Sprint(step))
     })

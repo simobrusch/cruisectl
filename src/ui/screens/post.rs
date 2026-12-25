@@ -4,12 +4,12 @@
 mod area;
 mod draw;
 
+pub(in crate::ui) use self::area::Area;
 pub(in crate::ui) use self::draw::title;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use uuid::Uuid;
 
-use self::area::Area;
 use super::prompt::input::Input;
 use crate::domain::{Audience, Person, PostInput, PostKind, PostPage};
 

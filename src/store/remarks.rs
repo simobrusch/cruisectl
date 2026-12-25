@@ -12,6 +12,9 @@ pub struct RemarkAnswer {
     pub remark: RemarkId,
     pub answer: Answered,
     pub at: Timestamp,
+    /// When the text that they saw was changed the last time, `None` if it never was.
+    #[serde(default)]
+    pub edited: Option<Timestamp>,
 }
 
 impl Store {
@@ -24,6 +27,12 @@ impl Store {
         let PrId { repo, number } = &answer.pr;
         self.conn
             .execute(sql, (repo, number, &answer.remark.0, json))?;
+        Ok(())
+    }
+
+    pub fn forget_answer(&mut self, pr: &PrId, remark: &RemarkId) -> Result<(), StoreError> {
+        let sql = "DELETE FROM remark_answers WHERE repo = ?1 AND number = ?2 AND remark = ?3";
+        self.conn.execute(sql, (&pr.repo, pr.number, &remark.0))?;
         Ok(())
     }
 
@@ -48,6 +57,7 @@ mod tests {
             remark: RemarkId(remark.into()),
             answer,
             at: at(5),
+            edited: None,
         };
         let rejected = answer("IC_1", Answered::Rejected("We need it.".into()));
         for answer in [
@@ -60,6 +70,9 @@ mod tests {
 
         let saved = store.answers().expect("load").items;
 
-        assert_eq!(saved, [rejected, answer("IC_2", Answered::Seen)]);
+        assert_eq!(saved, [rejected.clone(), answer("IC_2", Answered::Seen)]);
+        let second = RemarkId("IC_2".into());
+        store.forget_answer(&pr_id(), &second).expect("forget");
+        assert_eq!(store.answers().expect("load").items, [rejected]);
     }
 }

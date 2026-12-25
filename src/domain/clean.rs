@@ -8,7 +8,8 @@ use super::checks::{Outcome, Presence, Weighed, has_read_all, in_order, weigh};
 use super::{Check, CheckState, Need, Required, Sha};
 use crate::clean::clean;
 
-pub use answers::settles;
+pub use answers::{OwnAnswer, settles};
+pub use later::ResolvedThread;
 pub(super) use runs::maybe_replaced;
 use runs::runs_to_explain;
 
@@ -348,6 +349,7 @@ impl Gap {
 }
 
 mod answers;
+mod later;
 mod runs;
 mod text;
 
@@ -355,6 +357,8 @@ mod text;
 mod answer_tests;
 #[cfg(test)]
 mod hidden_tests;
+#[cfg(test)]
+mod later_tests;
 #[cfg(test)]
 mod random_tests;
 #[cfg(test)]

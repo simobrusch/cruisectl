@@ -10,7 +10,7 @@ use crate::ui::screens::prompt::input::typed_character;
 use crate::ui::text::{clean, width};
 
 #[derive(Debug)]
-pub(super) struct Area {
+pub(in crate::ui) struct Area {
     text: String,
     /// The byte that the cursor is on, always between two characters.
     cursor: usize,
@@ -22,7 +22,7 @@ pub(super) struct Area {
 
 /// Where the cursor is in the rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Place {
+pub(in crate::ui) struct Place {
     pub row: usize,
     pub column: usize,
 }

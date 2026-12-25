@@ -1,0 +1,26 @@
+---
+source: tests/ui/detail_looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left                                                                                            6 need you   2 working   1 waiting
+ My work  Board                                                                                                                                  synced 20s ago
+ Esc Back   c Comment   e Edit   o Browser   / Search   Tab Next tab   T Log time   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ PAY-148  Fix date parsing                                                                                                                          In Progress
+ 1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks
+
+ #90 Fix date parsing   draft
+
+▌Reviewers
+ Nobody was asked yet.
+
+ Open  2
+ ▾ Review   Copilot (AI)   3m
+   This reads dates in the time zone of the account. One comment.
+
+ ▾ src/date.rs:22
+   21   21       let local: DateTime = text.parse()?;
+   22      -     Ok(local.to_timestamp(zone.offset_now())?)
+        22 +     Ok(local.to_zoned(zone.clone())?.timestamp())
+   Copilot (AI)   3m
+   `to_zoned` fails for a time that a change of the clocks skips. Say what should happen then.
