@@ -34,8 +34,11 @@ async fn demo_diffs_add_up() {
         };
         assert_eq!(changes.head, pr.head);
         for file in changes.files {
-            let ChangeBody::Rows(hunks) = file.body else {
-                panic!("{} can't be read", file.path);
+            let hunks = match file.body {
+                ChangeBody::Rows(hunks) => hunks,
+                ChangeBody::OnlyRenamed if (file.added, file.removed) == (0, 0) => continue,
+                ChangeBody::TooLarge if file.added > 0 => continue,
+                other => panic!("{}: {other:?}", file.path),
             };
             let rows = || hunks.iter().flat_map(|hunk| &hunk.lines);
             let count = |kind| rows().filter(|row| row.kind == kind).count();
@@ -47,6 +50,22 @@ async fn demo_diffs_add_up() {
             assert_eq!(file.removed as usize, removed, "{}", file.path);
         }
     }
+}
+
+#[tokio::test]
+async fn some_files_come_without_lines() {
+    let ports = ports(now());
+    let at = Subject::Changes(PrId {
+        repo: REPO.into(),
+        number: 83,
+    });
+    let Content::Changes(changes) = look(&ports, &at).await else {
+        panic!("other content");
+    };
+
+    let has = |body: &ChangeBody| changes.files.iter().any(|file| file.body == *body);
+    assert!(has(&ChangeBody::OnlyRenamed));
+    assert!(has(&ChangeBody::TooLarge));
 }
 
 #[tokio::test]

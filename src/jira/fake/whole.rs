@@ -62,7 +62,9 @@ impl Data {
                 answer["properties"] = json!(issue.properties);
             }
             if param(seen, "expand").as_deref() == Some("changelog") {
-                let entries = &issue.history;
+                let late = self.forms.old_history.get();
+                self.forms.old_history.set(late.saturating_sub(1));
+                let entries = &issue.history[late.min(1).min(issue.history.len())..];
                 answer["changelog"] =
                     json!({"histories": entries, "total": entries.len() + issue.older_history});
             }

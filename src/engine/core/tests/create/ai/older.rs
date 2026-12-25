@@ -65,7 +65,7 @@ async fn a_draft_that_the_user_changed_stays_and_is_named() {
 
     let result = ended(a.ask(write(NOTE)).await);
 
-    let why = "was made from the same note.";
+    let why = "was made from the same note";
     assert!(result.text.contains(why), "{}", result.text);
     assert_eq!(a.w.count("create"), 0);
     assert!(a.w.texts().contains(&changed[0]));
@@ -137,7 +137,7 @@ async fn the_form_names_the_story_of_the_same_note() {
     let StoryAnswer::NeedsAgreement(why) = &answer else {
         panic!("a question, not {answer:?}")
     };
-    let made = "PAY-201 “Pay by invoice” was made from the same note.";
+    let made = "PAY-201 was made from the same note.\n│ Pay by invoice";
     assert!(why.iter().any(|why| why == made), "{why:?}");
     let answer = a.w.ask(window.send(true, true)).await;
     assert_eq!(answer, done("Created PAY-202."));

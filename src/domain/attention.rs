@@ -244,8 +244,12 @@ fn is_with_agent(s: &Index, pr: &Pr) -> bool {
 }
 
 /// Whether an unstarted story belongs to the sprint at hand. Without an active
-/// sprint every story does.
+/// sprint every story does, and on a board without sprints what isn't in its
+/// backlog.
 fn is_up_next(s: &Index, story: &Story) -> bool {
+    if !s.board.has_sprints() {
+        return !s.is_in_backlog(story);
+    }
     let mut active = s.sprints.iter().filter(|x| x.active).peekable();
     active.peek().is_none() || active.any(|x| Some(x.id) == story.sprint)
 }
@@ -268,11 +272,14 @@ fn is_mine(s: &Index, story: &Story) -> bool {
 }
 
 /// Whether nobody has begun with the story, so that it is in the first column
-/// with a status.
+/// with a status or in the one of the backlog.
 pub fn is_unstarted(s: &Snapshot, story: &Story) -> bool {
     // Without columns no story is started.
-    s.first_column()
-        .is_none_or(|first| s.column_of(story) == Some(first) && !is_done(s, story))
+    s.first_column().is_none_or(|first| {
+        let column = s.column_of(story);
+        let is_first = column.is_some() && [Some(first), s.backlog_column()].contains(&column);
+        is_first && !is_done(s, story)
+    })
 }
 
 /// Whether the story is in the last column with a status.

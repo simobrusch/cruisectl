@@ -14,10 +14,10 @@ use super::hints::{Hint, place};
 use super::keys::is_plain;
 use super::questions::{AROUND, INNER, draw_box};
 use super::shown::Shown;
-use crate::domain::{AiIdea, AiIdeas, AiNote, JiraAccount, StoryKey};
+use crate::domain::{AiIdea, AiIdeas, AiNote, BAR, JiraAccount, StoryKey};
 use crate::ui::hits::{Hits, Pane, Target};
 use crate::ui::screens::prompt::input::Input;
-use crate::ui::text::{clean, fit, width, wrap};
+use crate::ui::text::{clean, fit, width, wrap, wrap_quoted};
 use crate::ui::theme::Theme;
 
 const WAITING: &str = "One moment, until your picks are saved...";
@@ -373,8 +373,11 @@ impl Row {
 
     fn details(&self, theme: Theme) -> Vec<Line<'static>> {
         let idea = &self.idea;
-        let similar = idea.similar.iter().map(|other| format!("Similar: {other}"));
-        let similar = similar.flat_map(|text| wrap(&clean(&text), INNER));
+        let similar = idea
+            .similar
+            .iter()
+            .map(|other| format!("{BAR}Similar: {other}"));
+        let similar = similar.flat_map(|text| wrap_quoted(&clean(&text), INNER));
         let mut lines: Vec<Line> = similar
             .map(|text| Line::styled(text, theme.warning()))
             .collect();

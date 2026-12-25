@@ -1,0 +1,48 @@
+---
+source: tests/ui/edit_story.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left                                                                                            5 need you   0 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                                                                                                 synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ┌ Edit PAY-142 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+ │ ▌Title*           Retry failed webhooks                                                                                                                    │
+ │  Description      7 lines                                                                                                                                  │
+ │  Estimate         5                                                                                                                                        │
+ │  Priority*        Low (locked)                                                                                                                             │
+ │  Due date                                                                                                                                                  │
+ │                                                                                                                                                            │
+ │ ## Why                                                                                                                                                     │
+ │                                                                                                                                                            │
+ │ Shops really want it.                                                                                                                                      │
+ │                                                                                                                                                            │
+ │ ## Acceptance criteria                                                                                                                                     │
+ │                                                                                                                                                            │
+ │ - [ ] It works                                                                                                                                             │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │ Tab Next   Enter Go on   Ctrl+s Save   Esc Close   Ctrl+x Throw away                                                                                       │
+ └────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘

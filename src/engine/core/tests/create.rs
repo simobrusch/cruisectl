@@ -6,6 +6,7 @@ mod drafts;
 mod found;
 mod protections;
 pub mod support;
+pub mod thrown;
 mod windows;
 
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -223,7 +224,8 @@ async fn a_story_for_the_active_sprint_or_with_problems_asks_first() {
         problems[0].starts_with("Line 1: Nothing closes the hint"),
         "{problems:?}"
     );
-    let question = "Create this story in Sprint 42? The whole team sees this.";
+    let question = "This story goes into the active sprint: “Sprint 42”. The whole team sees it at \
+                    once. Create it?";
     let answer = w.ask(ask(true, false)).await;
     assert_eq!(answer, StoryAnswer::NeedsConfirmation(question.into()));
     assert_eq!(w.count("create"), 0);

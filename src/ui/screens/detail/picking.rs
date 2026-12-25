@@ -1,0 +1,218 @@
+//! Folding the files of a pull request and selecting lines of them.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::RangeInclusive;
+
+use super::doc::{About, Doc};
+use super::pager::Pager;
+use super::subject::Subject;
+use super::{Detail, Prepared, Tab, changes, words};
+use crate::domain::{ChangeBody, Changes, FileChange, PrId, Row, Snapshot};
+use crate::ui::Cmd;
+use crate::ui::app::Effect;
+
+const NO_CODE: &str = "Go to a line of code first.";
+
+/// What the user picked in the changes.
+#[derive(Default)]
+pub(super) struct Picked {
+    /// The paths of the files that show only their names.
+    folded: BTreeMap<PrId, BTreeSet<String>>,
+    /// The other end of the selection than the cursor. It ends with the lines
+    /// that the user saw, so it never means others.
+    from: Option<Pager>,
+}
+
+impl Picked {
+    pub fn folded(&self, pr: &PrId) -> Option<&BTreeSet<String>> {
+        self.folded.get(pr)
+    }
+
+    /// `false` if nothing was selected.
+    pub fn end_selection(&mut self) -> bool {
+        self.from.take().is_some()
+    }
+}
+
+impl Detail {
+    /// Whether the command is one for the changes, at a place where it works.
+    pub(super) fn picks(&self, cmd: Cmd, subject: &Subject) -> bool {
+        match cmd {
+            Cmd::Open => matches!(
+                self.about_cursor(subject),
+                Some(About::Listed(_) | About::File(_) | About::Line { .. })
+            ),
+            Cmd::SelectLines | Cmd::Copy => {
+                self.picked.from.is_some()
+                    || matches!(self.about_cursor(subject), Some(About::Line { .. }))
+            }
+            _ => false,
+        }
+    }
+
+    /// Why one of these commands does nothing here.
+    pub(super) fn why_not_picked(&self) -> &'static str {
+        if self.tab == Tab::Changes {
+            NO_CODE
+        } else {
+            "Use this in the Changes tab or an open terminal."
+        }
+    }
+
+    /// What `Enter` does in the changes, for a hint.
+    pub fn name_of_open(&self, s: &Snapshot) -> Option<&'static str> {
+        let subject = Subject::find(&self.item, s)?;
+        match self.about_cursor(&subject)? {
+            About::Listed(_) => Some("Go to the file"),
+            About::File(_) | About::Line { .. } => {
+                let file = self.file_at_cursor(&subject)?;
+                let is_folded = self.is_folded(&file.path);
+                Some(if is_folded { "Unfold" } else { "Fold" })
+            }
+        }
+    }
+
+    /// Whether `Enter` folds something or goes to a file.
+    pub(in crate::ui) fn opens_file(&self, s: &Snapshot) -> bool {
+        self.name_of_open(s).is_some()
+    }
+
+    pub(super) fn pick(&mut self, cmd: Cmd, subject: &Subject) -> Vec<Effect> {
+        match cmd {
+            Cmd::Open => self.open_file(subject),
+            Cmd::SelectLines if !self.picked.end_selection() => {
+                let doc = self.doc(subject);
+                let mut from = self.pagers[Tab::Changes.index()].clone();
+                let index = from.index(&doc);
+                from.go_to(&doc, index);
+                self.picked.from = Some(from);
+            }
+            Cmd::Copy => {
+                let lines = self.picked_lines(subject);
+                let code: Vec<&str> = lines.iter().map(|(code, _)| *code).collect();
+                let cut = lines.iter().filter(|(_, is_cut)| *is_cut).count();
+                let notice = copied(&code, cut);
+                let effect = Effect::Copy(code.join("\n"));
+                self.picked.end_selection();
+                self.notice = Some(notice);
+                return vec![effect];
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    /// Goes from the list to the file, or folds the one with the cursor.
+    fn open_file(&mut self, subject: &Subject) {
+        let Some(file) = self.file_at_cursor(subject) else {
+            return;
+        };
+        let (path, part) = (file.path.clone(), changes::part(file));
+        let is_listed = matches!(self.about_cursor(subject), Some(About::Listed(_)));
+        if !is_listed && let Some(pr) = self.pr.clone() {
+            self.picked.end_selection();
+            let folded = self.picked.folded.entry(pr).or_default();
+            if !folded.remove(&path) {
+                folded.insert(path);
+            }
+            self.prepared = Prepared::default();
+        }
+        let doc = self.doc(subject);
+        if let Some(row) = doc.start(&part) {
+            self.pagers[Tab::Changes.index()].jump(&doc, row);
+        }
+    }
+
+    /// How many files in front show only their names, so that a search misses
+    /// what is in them.
+    pub(super) fn folded_count(&self) -> usize {
+        let changes = self.changes().filter(|_| self.tab == Tab::Changes);
+        let files = changes.map_or(&[][..], |changes| &changes.files);
+        files
+            .iter()
+            .filter(|file| self.is_folded(&file.path))
+            .count()
+    }
+
+    /// A search has to see everything.
+    pub(super) fn unfold_all(&mut self) {
+        let folded = self
+            .pr
+            .as_ref()
+            .and_then(|pr| self.picked.folded.remove(pr));
+        if folded.is_some_and(|paths| !paths.is_empty()) {
+            self.prepared = Prepared::default();
+        }
+    }
+
+    /// The selected rows of the open tab. Not all of them have to be code.
+    pub(super) fn selection(&self, doc: &Doc) -> Option<RangeInclusive<usize>> {
+        let from = self
+            .picked
+            .from
+            .as_ref()
+            .filter(|_| self.tab == Tab::Changes)?;
+        let (from, to) = (from.index(doc), self.pagers[self.tab.index()].index(doc));
+        Some(from.min(to)..=from.max(to))
+    }
+
+    /// The selected lines, or else the one with the cursor, and whether each was
+    /// cut.
+    fn picked_lines(&self, subject: &Subject) -> Vec<(&str, bool)> {
+        let doc = self.doc(subject);
+        let at = self.pagers[Tab::Changes.index()].index(&doc);
+        let rows = self.selection(&doc).unwrap_or(at..=at);
+        let rows = doc.rows.get(rows).unwrap_or_default();
+        let lines = rows.iter().filter_map(|row| self.line(row.about?));
+        lines.map(Row::code).collect()
+    }
+
+    fn line(&self, about: About) -> Option<&Row> {
+        let About::Line { file, hunk, line } = about else {
+            return None;
+        };
+        match &self.changes()?.files.get(file)?.body {
+            ChangeBody::Rows(hunks) => hunks.get(hunk)?.lines.get(line),
+            _ => None,
+        }
+    }
+
+    fn about_cursor(&self, subject: &Subject) -> Option<About> {
+        if self.tab != Tab::Changes {
+            return None;
+        }
+        let doc = self.doc(subject);
+        let index = self.pagers[self.tab.index()].index(&doc);
+        doc.rows.get(index)?.about
+    }
+
+    fn file_at_cursor(&self, subject: &Subject) -> Option<&FileChange> {
+        let (About::Listed(index) | About::File(index) | About::Line { file: index, .. }) =
+            self.about_cursor(subject)?;
+        self.changes()?.files.get(index)
+    }
+
+    fn is_folded(&self, path: &str) -> bool {
+        let folded = self.pr.as_ref().and_then(|pr| self.picked.folded(pr));
+        folded.is_some_and(|paths| paths.contains(path))
+    }
+
+    pub(super) fn changes(&self) -> Option<&Changes> {
+        self.looks.changes(self.pr.as_ref()?)
+    }
+}
+
+/// What to say about copied lines, of which some were `cut`.
+fn copied(lines: &[&str], cut: usize) -> String {
+    let what = match lines {
+        [line] => words::count(line.chars().count(), "character", "characters"),
+        lines => format!("{} lines", lines.len()),
+    };
+    let missing = match cut {
+        0 => String::new(),
+        1 if lines.len() == 1 => " The line was too long and is cut.".into(),
+        1 => " One was too long and is cut.".into(),
+        cut => format!(" {cut} were too long and are cut."),
+    };
+    format!("Copied {what}.{missing}")
+}

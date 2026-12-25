@@ -21,7 +21,7 @@ fn has_story(a: &Author) -> bool {
 async fn an_untouched_story_goes_after_a_yes() {
     let (a, id) = made().await;
 
-    let question = "Delete PAY-201 “Pay by invoice” from Jira? Its text is gone then.";
+    let question = "Delete PAY-201 from Jira? Its text is gone then.\n│ Pay by invoice";
     let answer = a.ask(back(id, false)).await;
     assert_eq!(answer, StoryAnswer::NeedsConfirmation(question.into()));
     assert_eq!((a.w.count("delete"), has_story(&a)), (0, true));

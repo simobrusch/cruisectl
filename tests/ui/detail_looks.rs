@@ -59,6 +59,22 @@ fn agent() {
 #[test]
 fn changes() {
     check_moved("changes", story(142), "4", "]c");
+    check("changes_without_lines", story(133), "4");
+}
+
+#[test]
+fn a_folded_file_and_selected_lines() {
+    for size in SIZES {
+        let mut ui = detail(snapshot(), story(142));
+        ui.app = ui.app.with_time_zone(TimeZone::UTC);
+        ui.size = size;
+        ui.keys("4");
+        ui.read();
+        ui.keys("]c");
+        ui.key(ENTER);
+        ui.keys("]cVjj");
+        save("changes_picked", &ui);
+    }
 }
 
 #[test]

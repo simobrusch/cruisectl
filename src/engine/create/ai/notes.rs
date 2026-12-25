@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::outcome::Outcome;
 use super::verdict::Reason;
 use super::{Account, Engine, GONE, STOPPED};
-use crate::domain::{AiNote, FormKind, LONGEST_NOTE, MOST_AI_STORIES, StoryForm};
+use crate::domain::{AiNote, FormKind, LONGEST_NOTE, MOST_AI_STORIES, StoryForm, in_line};
 use crate::engine::create::desk::{AiRun, Entry};
 use crate::engine::create::naming_fields;
 use crate::engine::state::State;
@@ -175,7 +175,7 @@ impl State {
         let other = replaced.and_then(|draft| self.made_from_note(draft, now, &[]));
         match other {
             Some(other) => Untaken {
-                outcome: Outcome::Nothing(format!("{USED_AGAIN} {other}")),
+                outcome: Outcome::Nothing(format!("{USED_AGAIN} {}", in_line(&other))),
                 is_lost: false,
             },
             None => Untaken::lost(Outcome::Nothing(GONE.into())),

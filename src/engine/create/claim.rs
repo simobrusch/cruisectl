@@ -26,7 +26,7 @@ const SENT: &str = "This story was sent to Jira meanwhile. What you typed is a d
 
 /// What a window sends.
 #[derive(Clone, Copy)]
-pub(super) struct Typed<'a> {
+pub(in crate::engine) struct Typed<'a> {
     pub input: &'a StoryInput,
     pub typing: &'a Typing,
 }

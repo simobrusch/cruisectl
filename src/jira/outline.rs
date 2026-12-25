@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use super::board::{Board, Parts};
 use super::cloud::State;
 use super::lists::Source;
-use crate::domain::{BoardKind, Column, Sprint, StatusId, list_name};
+use crate::domain::{BoardKind, Column, Sprint, StatusId, Story, list_name};
 
 /// A copy of what the last fetch found out. The original is locked as long as a
 /// fetch runs, and a change should not wait for that.
@@ -52,15 +52,25 @@ impl Outline {
         self.parts.sprints
     }
 
-    /// The lists that together are this sprint, or the backlog for `None`. A
-    /// board without sprints counts as a backlog, with its real one behind it.
-    pub fn sources(&self, sprint: Option<u64>) -> Vec<Source> {
-        match sprint {
-            Some(id) => vec![Source::Sprint(id)],
-            None if self.parts.sprints => vec![Source::Backlog],
-            None if self.parts.backlog => vec![Source::Board, Source::Backlog],
-            None => vec![Source::Board],
-        }
+    /// See [`Parts::can_plan`].
+    pub fn can_plan(&self, list: Option<u64>) -> bool {
+        self.parts.can_plan(list)
+    }
+
+    /// See [`Parts::sources`].
+    pub fn sources(&self, list: Option<u64>) -> Vec<Source> {
+        self.parts.sources(list)
+    }
+
+    /// Whether the story has to stay on the board. A backlog that is a list of its
+    /// own has only stories that are still to do.
+    pub fn stays_on_board(&self, story: &Story) -> bool {
+        self.kind == BoardKind::ColumnsAndBacklog && self.is_done(&story.status.id) == Some(true)
+    }
+
+    /// Whether Jira didn't tell yet if there is a backlog.
+    pub fn may_lack_backlog(&self) -> bool {
+        self.kind == BoardKind::Unclear
     }
 
     pub fn list_name(&self, sprint: Option<u64>) -> String {

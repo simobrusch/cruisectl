@@ -2,8 +2,8 @@
 
 use uuid::Uuid;
 
-use super::{App, Dialog, Engine, Form, KEPT, UNKNOWN, What, Writing, Yes};
-use crate::domain::{StoryAnswer, StoryPage};
+use super::{App, Asked, Dialog, Engine, Form, NOT_HERE, UNKNOWN, What, Writing, Yes, edit};
+use crate::domain::{Notice, StoryAnswer, StoryKey, StoryPage};
 use crate::ui::app::questions::Question;
 use crate::ui::text::fit;
 
@@ -22,6 +22,9 @@ impl App {
         let ai = self.take_request(ask);
         match (answer, asked.what) {
             (StoryAnswer::Page(page), _) if is_awaited => self.show_page(*page),
+            (StoryAnswer::Partly { page, replaced }, _) => {
+                self.on_partly(*page, replaced, is_awaited, &asked);
+            }
             // The user has closed the form meanwhile, or the box with the ideas has
             // said it already.
             (StoryAnswer::Page(_), _) | (StoryAnswer::Done(_), What::Idea) => {}
@@ -30,26 +33,21 @@ impl App {
             }
             (StoryAnswer::NeedsAgreement(problems), _) if is_awaited => {
                 let text = format!("{}\nCreate the story anyway?", problems.join("\n"));
-                let question = Question::story(&text, Yes::Agree);
-                self.dialogs.push_front(question.into());
+                self.ask_yes(&text, Yes::Agree);
             }
             (StoryAnswer::NeedsConfirmation(text), _) if is_awaited => {
-                let question = Question::story(&text, Yes::Confirm);
-                self.dialogs.push_front(question.into());
+                self.ask_yes(&text, Yes::Confirm);
             }
             (StoryAnswer::NeedsConfirmation(text), What::Anyway(id)) => {
-                let question = Question::story(&text, Yes::CreateAnyway(id));
-                self.dialogs.push_front(question.into());
+                self.ask_yes(&text, Yes::CreateAnyway(id));
             }
-            (StoryAnswer::NeedsConfirmation(text), What::Drop(id)) => {
+            (StoryAnswer::WouldLose { question, yes }, _) => {
                 self.messages.forget_news();
-                let question = Question::story(&text, Yes::Drop(id));
-                self.dialogs.push_front(question.into());
+                self.ask_yes(&question, Yes::Send(yes));
             }
             (StoryAnswer::NeedsConfirmation(text), What::Back(id)) => {
                 self.messages.forget_news();
-                let question = Question::story(&text, Yes::TakeBack(id));
-                self.dialogs.push_front(question.into());
+                self.ask_yes(&text, Yes::TakeBack(id));
             }
             (
                 StoryAnswer::NeedsAiConsent {
@@ -70,11 +68,23 @@ impl App {
                 self.messages.forget_news();
                 self.messages.fail(&why);
             }
-            (StoryAnswer::NeedsAgreement(_) | StoryAnswer::NeedsConfirmation(_), _) => {
-                self.messages.inform(KEPT);
+            (StoryAnswer::Replaced(notice), _) => {
+                self.end_send(What::Send, is_awaited);
+                self.messages.forget_news();
+                self.tell_replaced_by(&asked, &notice);
             }
-            (StoryAnswer::NotSent { id, why }, what) => {
-                self.on_not_sent(ask, id, &why, is_awaited, what, &asked.name);
+            (StoryAnswer::NeedsConfirmation(_), What::Send) if asked.is_edit => {
+                let text = format!(
+                    "{} isn't saved: Jira has a question. Edit it again.",
+                    asked.name
+                );
+                self.messages.fail(&text);
+            }
+            (StoryAnswer::NeedsAgreement(_) | StoryAnswer::NeedsConfirmation(_), _) => {
+                self.messages.inform(self.kept_draft());
+            }
+            (StoryAnswer::NotSent { id, why }, _) => {
+                self.on_not_sent(id, &why, is_awaited, &asked);
             }
             (StoryAnswer::Done(text), what) => {
                 self.end_send(what, is_awaited);
@@ -102,6 +112,51 @@ impl App {
         }
     }
 
+    fn ask_yes(&mut self, text: &str, yes: Yes) {
+        self.dialogs.push_front(Question::story(text, yes).into());
+    }
+
+    /// Jira has some of a change, or something of others was replaced.
+    fn on_partly(
+        &mut self,
+        page: StoryPage,
+        replaced: Option<Notice>,
+        is_awaited: bool,
+        asked: &Asked,
+    ) {
+        if is_awaited {
+            self.show_page(page);
+            if replaced.is_some() && self.is_foreign(asked) {
+                self.messages.fail(NOT_HERE);
+            } else if let Some(notice) = replaced {
+                let text = format!("{}\nGo on with what isn't saved yet?", notice.text);
+                let question = Question::story(&text, Yes::GoOn).with_notice(notice.id);
+                self.dialogs.push_front(question.into());
+            }
+            return;
+        }
+        if let Some(note) = page.notes.first() {
+            self.messages.forget_news();
+            self.messages.fail(&format!("{note} ({})", asked.name));
+        }
+        if let Some(notice) = replaced {
+            self.tell_replaced_by(asked, &notice);
+        }
+    }
+
+    /// Whether the user sees another account by now.
+    fn is_foreign(&self, asked: &Asked) -> bool {
+        asked.account != self.account()
+    }
+
+    fn tell_replaced_by(&mut self, asked: &Asked, notice: &Notice) {
+        if self.is_foreign(asked) {
+            self.messages.fail(NOT_HERE);
+        } else {
+            self.tell_replaced(notice, &StoryKey(asked.name.clone()));
+        }
+    }
+
     fn end_send(&mut self, what: What, is_awaited: bool) {
         if what == What::Send && is_awaited {
             self.close_writing();
@@ -113,6 +168,11 @@ impl App {
         let snapshot = self.snapshot.take();
         if let Some(writing) = self.writing() {
             writing.seen = vec![page.version];
+            if let Some(edit) = &page.edit {
+                // Its story may have another key by now.
+                writing.edits = Some(edit.key.clone());
+            }
+            writing.is_typed |= page.edit.as_ref().is_some_and(|edit| edit.is_changed);
             writing.form = Some(match writing.form.take() {
                 Some(form) => {
                     // The engine has it only in memory so far.
@@ -151,15 +211,8 @@ impl App {
     }
 
     /// The text is still there: in the form, or as a draft.
-    fn on_not_sent(
-        &mut self,
-        ask: u64,
-        id: Uuid,
-        why: &str,
-        is_awaited: bool,
-        what: What,
-        name: &str,
-    ) {
+    fn on_not_sent(&mut self, id: Uuid, why: &str, is_awaited: bool, asked: &Asked) {
+        let (ask, what) = (asked.ask, asked.what);
         let writing = self.writing();
         let has_failed =
             |writing: &Writing| writing.keeping.is_some_and(|keeping| keeping.ask == ask);
@@ -175,11 +228,12 @@ impl App {
             return;
         }
         // The news first: a long title would push it out of a small window.
-        let name = match name {
+        let name = match asked.name.as_str() {
             "" => String::new(),
             name => format!(" ({})", fit(name, NAME)),
         };
         let text = match what {
+            _ if asked.is_edit => format!("Not in Jira: {why}{name}"),
             What::Keep => format!("Not saved: {why}{name}"),
             // An earlier try may have worked, so it says only what is known.
             What::Anyway(_) => why.into(),
@@ -191,15 +245,16 @@ impl App {
     /// The forms stay without an engine, with a word about what is unknown.
     pub(in crate::ui::app) fn lose_story_answers(&mut self) {
         let mut asked = self.asked.iter();
-        let is_unknown = asked.any(|x| matches!(x.what, What::Send | What::Anyway(_)));
+        let sent = asked.find(|x| matches!(x.what, What::Send | What::Anyway(_)));
+        let unknown = sent.map(|x| if x.is_edit { edit::UNKNOWN } else { UNKNOWN });
         self.asked.clear();
         self.dialogs.retain_mut(|dialog| match dialog {
             Dialog::Story(writing) => writing.lose_engine(),
             Dialog::Ideas(_) | Dialog::Form(_) => true,
             _ => false,
         });
-        if is_unknown {
-            self.messages.fail(UNKNOWN);
+        if let Some(unknown) = unknown {
+            self.messages.fail(unknown);
         }
         self.lose_ai();
     }

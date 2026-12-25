@@ -2,7 +2,9 @@
 
 use serde_json::Value;
 
-use crate::domain::{Choice, FormField, FormKind, Sprint, StoryForm, StoryInput};
+use crate::domain::{
+    Choice, ESTIMATE, EditPart, FormField, FormKind, Sprint, StoryForm, StoryInput, TEXT, TITLE,
+};
 use crate::ui::screens::prompt::input::Input;
 use crate::ui::text::clean;
 
@@ -40,6 +42,10 @@ pub(super) struct Row {
     pub entry: Entry,
     /// Until then, the value stays as it came.
     pub is_changed: bool,
+    /// Why it can't be changed.
+    pub locked: Option<String>,
+    /// Whether something of the user waits in it although it is locked.
+    pub is_held: bool,
 }
 
 impl Row {
@@ -48,6 +54,8 @@ impl Row {
             slot,
             entry,
             is_changed: false,
+            locked: None,
+            is_held: false,
         }
     }
 
@@ -60,6 +68,12 @@ impl Row {
             Slot::Sprint => "Sprint".into(),
             Slot::Field(field) => clean(&field.name),
         }
+    }
+
+    /// Whether the user can only look at it in the browser.
+    pub fn is_closed(&self) -> bool {
+        let has_text = matches!(self.entry, Entry::Long(_)) && (self.is_held || self.is_changed);
+        self.locked.is_some() && !has_text
     }
 
     pub fn is_required(&self) -> bool {
@@ -109,6 +123,17 @@ impl Row {
         })
     }
 
+    /// The ID by which an edit knows its field.
+    fn field_id(&self) -> Option<&str> {
+        match &self.slot {
+            Slot::Kind | Slot::Sprint => None,
+            Slot::Title => Some(TITLE),
+            Slot::Text => Some(TEXT),
+            Slot::Estimate => Some(ESTIMATE),
+            Slot::Field(field) => Some(&field.id),
+        }
+    }
+
     /// The ID of its field in Jira, `None` for the usual ones.
     pub fn long_field(&self) -> Option<&str> {
         match &self.slot {
@@ -131,6 +156,22 @@ fn estimate(typed: &str) -> Result<Option<f32>, String> {
     let number = typed.parse::<f32>().ok();
     let number = number.filter(|number| number.is_finite() && *number >= 0.0);
     number.map(Some).ok_or_else(|| WRONG_ESTIMATE.into())
+}
+
+/// The rows for a story that Jira has. Its work type and its sprint aren't
+/// changed here.
+pub(super) fn rows_to_edit(form: &StoryForm, input: &StoryInput, edit: &EditPart) -> Vec<Row> {
+    let all = rows(form, input, &[]).into_iter();
+    let shown = all.filter(|row| row.slot != Slot::Kind);
+    let with_lock = shown.map(|row| {
+        let id = row.field_id().unwrap_or_default();
+        Row {
+            locked: edit.locked.get(id).cloned(),
+            is_held: edit.held_back.iter().any(|held| held == id),
+            ..row
+        }
+    });
+    with_lock.collect()
 }
 
 /// A row for each part that the form has. `sprints` is empty without sprints.

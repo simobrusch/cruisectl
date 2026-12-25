@@ -1,5 +1,6 @@
 //! The text of a tab as rows that fit the width.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use ratatui::style::Style;
@@ -43,6 +44,22 @@ pub enum Link {
 /// The columns of a row that are a link.
 pub type Links = Vec<(Range<usize>, Link)>;
 
+/// What a row of the changes stands for. The numbers are places in the lists of
+/// [`Changes`](crate::domain::Changes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum About {
+    /// A file in the list at the top.
+    Listed(usize),
+    /// The name of a file above its lines.
+    File(usize),
+    /// A line of a file.
+    Line {
+        file: usize,
+        hunk: usize,
+        line: usize,
+    },
+}
+
 #[derive(Debug, Clone)]
 pub struct Row {
     pub line: Line<'static>,
@@ -53,6 +70,7 @@ pub struct Row {
     pub cut: Option<Cut>,
     /// The first line of a change.
     pub starts_change: bool,
+    pub about: Option<About>,
     /// Which part of the text it belongs to.
     pub part: String,
     pub links: Links,
@@ -74,6 +92,8 @@ pub struct Doc {
     pub follows: bool,
     pub width: usize,
     part: String,
+    /// The first row of every part. Looking for it takes long in long texts.
+    starts: HashMap<String, usize>,
 }
 
 impl Doc {
@@ -84,6 +104,7 @@ impl Doc {
             follows: false,
             width,
             part: String::new(),
+            starts: HashMap::new(),
         }
     }
 
@@ -126,6 +147,11 @@ impl Doc {
 
     pub fn note(&mut self, text: &str) {
         self.line(vec![self.dim(text)]);
+    }
+
+    /// A note that goes on in the next row if it is too long.
+    pub fn prose_note(&mut self, text: &str) {
+        self.wrapped(Span::raw(""), text, self.theme.dim());
     }
 
     /// A label with its value.
@@ -221,15 +247,26 @@ impl Doc {
 
     /// A row whose first `lead` bytes are not part of the text.
     pub fn push(&mut self, line: Line<'static>, lead: usize, join: Join) {
+        if !self.starts.contains_key(&self.part) {
+            self.starts.insert(self.part.clone(), self.rows.len());
+        }
         self.rows.push(Row {
             line,
             lead,
             join,
             cut: None,
             starts_change: false,
+            about: None,
             part: self.part.clone(),
             links: Vec::new(),
         });
+    }
+
+    /// Says what the last row stands for.
+    pub fn about(&mut self, about: About) {
+        if let Some(row) = self.rows.last_mut() {
+            row.about = Some(about);
+        }
     }
 
     /// Makes parts of the last row links.
@@ -239,10 +276,17 @@ impl Doc {
         }
     }
 
+    /// The first row of a part.
+    pub fn start(&self, part: &str) -> Option<usize> {
+        let start = self.starts.get(part).copied();
+        // The end can be gone, see `trim_end`.
+        start.filter(|start| *start < self.rows.len())
+    }
+
     /// Describes the row so that a click finds the same one in newer data.
     pub fn row_id(&self, index: usize) -> Option<RowId> {
         let row = self.rows.get(index)?;
-        let start = self.rows.iter().position(|other| other.part == row.part)?;
+        let start = self.start(&row.part)?;
         Some(RowId {
             part: row.part.clone(),
             offset: index.saturating_sub(start),
@@ -252,7 +296,7 @@ impl Doc {
 
     /// The row, if it still says the same at the same place.
     pub fn find(&self, id: &RowId) -> Option<usize> {
-        let start = self.rows.iter().position(|row| row.part == id.part)?;
+        let start = self.start(&id.part)?;
         let index = start + id.offset;
         let row = self.rows.get(index)?;
         (row.part == id.part && row.line.to_string() == id.text).then_some(index)

@@ -5,7 +5,7 @@ use std::str::Split;
 
 use thiserror::Error;
 
-use super::log_text::tidy;
+use super::log_text::{tidy, tidy_code};
 use crate::domain::{Hunk, Row, RowKind};
 
 #[cfg(test)]
@@ -114,7 +114,7 @@ impl Open {
             kind,
             old: number(in_old, |open| &mut open.old)?,
             new: number(in_new, |open| &mut open.new)?,
-            text: tidy(text.strip_suffix('\r').unwrap_or(text)),
+            text: tidy_code(text.strip_suffix('\r').unwrap_or(text)),
         })
     }
 }

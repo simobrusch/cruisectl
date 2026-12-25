@@ -3,7 +3,7 @@
 use super::panes::LIST;
 use super::questions::Question;
 use super::{App, Effect, Engine};
-use crate::domain::{Doubt, ItemRef, Snapshot, Unsaved};
+use crate::domain::{BoardKind, Doubt, ItemRef, Snapshot, Unsaved};
 use crate::ui::command::{self, Cmd, ScreenId};
 use crate::ui::hits::Target;
 use crate::ui::key::display;
@@ -11,7 +11,7 @@ use crate::ui::layout::Direction;
 use crate::ui::screens::detail::Detail;
 use crate::ui::screens::help::Help;
 use crate::ui::screens::prompt::{Kind, Prompt};
-use crate::ui::unsaved::behind;
+use crate::ui::unsaved::{behind, off_the_board};
 
 const NOT_HERE: &str = "Close this first.";
 
@@ -72,11 +72,10 @@ impl App {
                     .inform(&cmd.notice().unwrap_or(NOT_HERE.into()));
             }
             Cmd::Help => {
-                let snapshot = self.snapshot.as_ref();
-                let has_sprints = snapshot.is_none_or(|s| s.board.has_sprints());
+                let board = self.board();
                 self.help = match self.help {
                     Some(_) => None,
-                    None => Some(Help::new(&self.keymap, has_sprints)),
+                    None => Some(Help::new(&self.keymap, board)),
                 }
             }
             Cmd::Back if self.help.is_some() => self.help = None,
@@ -92,6 +91,12 @@ impl App {
             },
         }
         Vec::new()
+    }
+
+    /// What the board has. Until it is there, sprints are likely.
+    pub(super) fn board(&self) -> BoardKind {
+        let snapshot = self.snapshot.as_ref();
+        snapshot.map(|s| s.board).unwrap_or_default()
     }
 
     /// What the cursor is on, if the user can say that it's settled.
@@ -164,6 +169,9 @@ impl App {
         if cmd == Cmd::Undo {
             return self.undo_latest();
         }
+        if cmd == Cmd::Edit {
+            return self.edit_here();
+        }
         let (effects, notice) = match &mut self.detail {
             Some(detail) if cmd == Cmd::Back => {
                 if !detail.end_search() {
@@ -179,6 +187,11 @@ impl App {
             Some(detail) => (detail.on_cmd(cmd, snapshot), detail.take_notice()),
             None => {
                 let item = page.screen.current(snapshot).filter(|_| cmd == Cmd::Open);
+                if let Some(ItemRef::Story(key)) = &item
+                    && let Some(key) = off_the_board(key)
+                {
+                    return self.edit_story(&key);
+                }
                 if let Some(story) = item.as_ref().and_then(|item| unsaved_in(item, snapshot)) {
                     let story = story.clone();
                     return self.open_unsaved(&story);

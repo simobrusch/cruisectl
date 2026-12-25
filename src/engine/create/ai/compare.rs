@@ -5,7 +5,7 @@
 use uuid::Uuid;
 
 use super::{Account, in_background};
-use crate::domain::{Likeness, StoryKey};
+use crate::domain::{Likeness, StoryKey, quoted};
 use crate::engine::state::State;
 use crate::engine::text::one_line;
 
@@ -22,6 +22,16 @@ impl Other {
         let key = self.key.as_ref().map(|key| format!("{key} "));
         let title = one_line(&self.title);
         format!("{}“{title}”", key.unwrap_or_default())
+    }
+
+    /// Why it stands in the way of a new story. Its title is behind a bar.
+    pub fn is_the_same(&self) -> String {
+        let key = self.key.as_ref().map(|key| format!(", {key}"));
+        let title = quoted(&one_line(&self.title));
+        format!(
+            "There is a very similar story{}.\n{title}",
+            key.unwrap_or_default()
+        )
     }
 
     /// Such as `PAY-12 Pay by card`.

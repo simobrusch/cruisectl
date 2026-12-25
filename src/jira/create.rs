@@ -211,7 +211,7 @@ fn created(issue: &Value) -> Option<Created> {
 }
 
 /// People who can be given work in the project.
-async fn people(client: &Client, project: &str) -> Result<Vec<Choice>, PortError> {
+pub(super) async fn people(client: &Client, project: &str) -> Result<Vec<Choice>, PortError> {
     let query = [("project", project), ("maxResults", PAGE)];
     let found: Vec<Value> = client.get(PEOPLE, &query).await?;
     let is_person = |x: &&Value| x["active"] != false && x["accountType"] != "app";

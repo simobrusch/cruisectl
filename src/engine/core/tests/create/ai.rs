@@ -119,15 +119,14 @@ async fn a_similar_story_stops_at_the_draft() {
 
     let result = ended(a.ask(write(NOTE)).await);
 
-    let why = format!(
-        "There is a very similar story: {} “{}”.",
-        known.key, known.title
-    );
+    let start = format!("There is a very similar story, {}", known.key);
+    let why = format!("{start}: “{}”.", known.title);
     let text = format!("Not created. {why} It's a draft in :backlog.");
     assert_eq!((result.text, result.is_ok), (text, false));
     assert_eq!(a.w.count("create"), 0);
     assert_eq!(a.w.stages(), [UnsavedStage::AiStopped(why.clone())]);
     let page = a.page(a.ids()[0]).await;
+    let why = format!("{start}.\n│ {}", known.title);
     assert_eq!(page.notes, [why.clone(), format!("Your note was: {NOTE}")]);
     // The user sees it again before it goes to Jira.
     let mut window = Window::of(&page);
@@ -143,7 +142,7 @@ async fn two_notes_about_the_same_make_one_story() {
 
     assert_eq!(keys(&result.made), ["PAY-201"]);
     assert_eq!(a.w.count("create"), 1);
-    let why = "There is a very similar story: PAY-201 “Pay by invoice”.";
+    let why = "There is a very similar story, PAY-201: “Pay by invoice”.";
     assert_eq!(a.w.stages(), [UnsavedStage::AiStopped(why.into())]);
 }
 

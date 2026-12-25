@@ -85,6 +85,7 @@ The most important ones. Press `?` in cruisectl for all of them.
 | `o` | Open in the browser |
 | `R` | Read the story again |
 | `w` | New story |
+| `e` | Edit |
 | `B` | Start or end a sprint |
 | `S` | Open a shell |
 | `x` | Stop or reject |
@@ -103,7 +104,7 @@ In a story, `Enter` also opens the link in the selected row, and `Esc` then goes
 | Command | What it does |
 |---|---|
 | `:work` | What needs you, and what is next |
-| `:board` | The board of the sprint |
+| `:board` | The board of the sprint, or the whole board if it has no sprints |
 | `:backlog` | The sprints and the backlog in order |
 | `:pipelines` | Runs of GitHub Actions |
 | `:agents` | Coding agents and shells |
@@ -116,11 +117,25 @@ In a story, `Enter` also opens the link in the selected row, and `Esc` then goes
 | `:q` | Close cruisectl; the engine keeps running |
 | `:shutdown` | Stop the engine |
 
+### Kanban boards
+
+A board without sprints shows all of its stories in their columns. If it has a backlog, `:backlog` lists the board and the backlog, and `b` takes a story from one to the other. In a company-managed project the backlog is a column of the board, so there the story gets another status. In a team-managed project, finished stories stay on the board.
+
+A column with a limit shows `3/4`. With `! 5/4` it has too many stories, and with `! 1 (min 2)` too few. That is only a warning, and you can still move every story.
+
 ### New stories
 
 `w` opens a form for a new story. The description starts with the template of its work type, and `Enter` on it opens your editor: the one in `$VISUAL` or `$EDITOR`, or else `nvim`, `vim` or `vi`. `Ctrl+s` creates the story.
 
 What you type is kept as a draft on your computer until Jira has the story. Drafts stand in the backlog, or in the sprint you chose, marked as "not saved"; `Enter` opens them again. If Jira's answer gets lost, cruisectl looks for the story and never creates it a second time unless you say so. If a terminal closes while your editor is open, the next start offers what you saved there. If you change a draft in two windows, both texts stay.
+
+### Editing a story
+
+`e` opens the same form for a story that Jira has: under the cursor on the board and in the lists, or the one that is open. `Ctrl+s` saves only what you changed. What your project's edit screen in Jira doesn't have is locked, and the form says why.
+
+Before it saves, cruisectl looks at what Jira has now. If somebody else changed another field or another paragraph, both changes stay. If it's the same one, you see both versions and decide. A description that can't come back from your editor as it was is locked; `Enter` on it opens your browser. If your text no longer has a picture or a file, cruisectl asks before it saves.
+
+A change that isn't in Jira yet is kept on your computer. The story says "change not saved", and `e` goes on with it. `u` takes a saved change back, unless somebody changed the same field since.
 
 ### Sprints
 
