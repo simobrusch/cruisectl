@@ -2,6 +2,7 @@
 //! however it ends.
 
 mod editing;
+mod late;
 mod lifecycle;
 mod outer;
 mod pace;
@@ -27,6 +28,7 @@ use super::inbox::{Receiver, Sender};
 use super::theme::Theme;
 use crate::protocol::ToUi;
 use editing::Gate;
+use late::Late;
 pub use lifecycle::end_on_panic;
 use lifecycle::{Modes, Session, end_program, listen_for_signals};
 use pace::{Pace, next};
@@ -88,7 +90,7 @@ pub fn run(
         let _ = sender.send(Input::Terminal(Event::Key(key), Timestamp::now()));
     }
     let gate = Arc::new(Gate::default());
-    read_events(sender, gate.clone());
+    read_events(sender, gate.clone(), answers.late);
     let modes = Modes {
         mouse,
         exact_keys: answers.outer.has_exact_keys,
@@ -242,22 +244,30 @@ pub(super) fn handle(app: &mut App, input: Input) -> io::Result<Vec<Effect>> {
 }
 
 /// Passes on what the terminal sends, until nobody listens any more.
-fn read_events(sender: Sender, gate: Arc<Gate>) {
+fn read_events(sender: Sender, gate: Arc<Gate>, mut late: Option<Late>) {
     thread::spawn(move || {
         loop {
             gate.pass();
             // Without a limit, it would read the first key of an editor.
-            let input = match event::poll(POLL)
-                .and_then(|is_there| is_there.then(event::read).transpose())
-            {
-                Ok(None) => continue,
-                Ok(Some(event)) => Input::Terminal(event, Timestamp::now()),
-                Err(error) => Input::Broken(error),
+            let event =
+                event::poll(POLL).and_then(|is_there| is_there.then(event::read).transpose());
+            let now = Timestamp::now();
+            let events = match (event, &mut late) {
+                (Ok(None), None) => continue,
+                (Ok(None), Some(late)) => late.on_silence(now),
+                (Ok(Some(event)), None) => vec![(event, now)],
+                (Ok(Some(event)), Some(late)) => late.take(event, now),
+                (Err(error), _) => {
+                    let _ = sender.send(Input::Broken(error));
+                    gate.close();
+                    return;
+                }
             };
-            let broken = matches!(input, Input::Broken(_));
-            if sender.send(input).is_err() || broken {
-                gate.close();
-                return;
+            for (event, at) in events {
+                if sender.send(Input::Terminal(event, at)).is_err() {
+                    gate.close();
+                    return;
+                }
             }
         }
     });

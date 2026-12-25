@@ -10,6 +10,8 @@ mod demo;
 mod editor;
 #[path = "binary/home.rs"]
 mod home;
+#[path = "binary/late_answers.rs"]
+mod late_answers;
 #[path = "binary/no_network.rs"]
 mod no_network;
 #[path = "binary/restart.rs"]
