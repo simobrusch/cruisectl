@@ -223,12 +223,8 @@ fn for_deployment(cmd: Cmd, place: &Place, pr: &PrId, s: &Snapshot) -> Option<Wa
     checks.retain(|check| check.state == CheckState::AwaitingApproval);
     // Runs and checks aren't read at the same moment.
     let is_known = |check: &Check| {
-        let mut runs = s.runs.iter();
-        runs.any(|run| {
-            run.repo == pr.repo
-                && Some(run.id) == check.run
-                && check.attempt.is_none_or(|attempt| run.attempt >= attempt)
-        })
+        let mut runs = s.runs.iter().filter(|run| Some(run.id) == check.run);
+        runs.any(|run| check.attempt.is_none_or(|attempt| run.attempt >= attempt))
     };
     if checks.is_empty() {
         return None;
