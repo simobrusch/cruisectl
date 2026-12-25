@@ -7,11 +7,14 @@ use std::time::Duration;
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
+mod pipelines;
+
 use super::*;
 use crate::domain::{ItemRef, PrId, PrState, RepoRight};
 use crate::engine::hub::Hub;
 use crate::github::GitHubCloud;
-use crate::github::fake::{API, Data, Fake, Reply};
+use crate::github::fake::{API, Data, Fake, Reply, Seen};
+use crate::github::runs::tests::running;
 use crate::github::tests::start;
 use crate::ports::{GitHub, GitHubItem, GitHubPart, PortError};
 
@@ -158,11 +161,12 @@ impl World {
         Self::of(data, repos, numbers, Watched::default()).await
     }
 
-    async fn of(data: Data, repos: &[&str], numbers: &[u32], watched: Watched) -> Self {
+    async fn of(mut data: Data, repos: &[&str], numbers: &[u32], watched: Watched) -> Self {
         let mut shop = Shop::default();
         for repo in repos {
             let prs = numbers.iter().copied().map(node).collect();
             shop.prs.insert((*repo).into(), prs);
+            data.actions.open(&format!("/repos/{repo}"));
         }
         let shop = Arc::new(Mutex::new(shop));
         let (lists, ones) = (shop.clone(), shop.clone());
@@ -192,6 +196,11 @@ impl World {
             prs.retain(|known| known["number"] != pr["number"]);
             prs.insert(0, pr);
         });
+    }
+
+    pub fn run(&self, repo: &str, run: Value) {
+        let repo = format!("/repos/{repo}");
+        self.fake.edit(|github| github.actions.put(&repo, run));
     }
 
     pub fn breaks(&self, repo: &str, reply: Reply) {
@@ -287,17 +296,6 @@ async fn five_repos_one_fails_four_stay_fresh() {
     // The engine forgets the problems of each round, and it's still there.
     after(20).await;
     assert_eq!(world.fetch(&next()).await.problems, [problem]);
-}
-
-/// Nobody reads them yet, and an empty list would look as if there were none.
-#[tokio::test(start_paused = true)]
-async fn the_runs_are_never_said_to_be_read() {
-    let world = World::new(&SHOP[..1], &[7]).await;
-
-    let fetched = world.fetch(&whole()).await;
-
-    assert_eq!(fetched.missing, [GitHubPart::Runs("shop/pay".into())]);
-    assert_eq!(fetched.data.expect("data").repos[0].synced_at, None);
 }
 
 #[tokio::test(start_paused = true)]
@@ -473,6 +471,11 @@ async fn a_merged_pr_is_read_once_more() {
 async fn the_busiest_hour_stays_below_half() {
     let numbers: Vec<u32> = (1..=20).collect();
     let world = World::with(&SHOP, &numbers, true).await;
+    for (repo, first) in SHOP.iter().zip([10, 20, 30, 40, 50]) {
+        for id in first..first + 3 {
+            world.run(repo, running(id));
+        }
+    }
     let ask = GitHubAsk {
         on_screen: Some(ItemRef::Pr(id("shop/pay", 8))),
         ..next()
@@ -495,7 +498,9 @@ async fn the_busiest_hour_stays_below_half() {
     let rest = seen.len() - graphql;
     assert!(graphql > 700, "it reads them all: {graphql}");
     assert!(graphql < 2_500, "{graphql} of 5,000");
-    assert!(rest < 100, "{rest} of 5,000");
+    // Most of them are free, since nothing has changed. This counts them all.
+    assert!(rest > 1_000, "it reads the jobs too: {rest}");
+    assert!(rest < 2_500, "{rest} of 5,000");
 }
 
 fn news(repo: &str, minute: u32) -> Value {
@@ -553,7 +558,8 @@ async fn little_that_is_left_makes_the_pauses_longer() {
     world.fetch(&whole()).await;
 
     after(65).await;
-    assert_eq!(world.fetch(&next()).await.data, None);
+    // The runs have a limit of their own.
+    assert_eq!(world.fetch(&next()).await.missing, [prs_of("shop/pay")]);
     after(65).await;
     world.fetch(&next()).await;
     assert_eq!(world.asked("OpenPrs").len(), 2);

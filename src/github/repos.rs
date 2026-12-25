@@ -3,11 +3,14 @@
 //! The engine asks every few seconds, and what is due is decided here: a list costs
 //! GitHub much more time than one pull request.
 
+mod pipelines;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::time::Instant;
@@ -17,8 +20,9 @@ use super::error::Failed;
 use super::found::{Found, Missing};
 use super::prs::{self, About, Around, WithList, WithOne};
 use super::reader::Reader;
+use super::runs::Runs;
 use super::signal::Signal;
-use crate::domain::{ItemRef, Pr, PrId, Repo};
+use crate::domain::{ItemRef, Pr, PrId, Repo, Run};
 use crate::ports::{GitHubAsk, GitHubData, GitHubFetched, GitHubItem, GitHubPart};
 
 /// GitHub took up to 9 of its 10 seconds for a page of 20.
@@ -52,6 +56,7 @@ pub struct Watched {
 pub(super) struct Lists {
     watched: Mutex<Watched>,
     rhythm: Mutex<Rhythm>,
+    runs: Runs,
     is_urgent: AtomicBool,
     /// GitHub refused a whole question, as the login has no right to something in it.
     lacks_right: AtomicBool,
@@ -90,6 +95,7 @@ fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Clone, Debug, Default)]
 struct Rhythm {
     turns: HashMap<String, Turn>,
+    runs: pipelines::Turns,
     signal: Signal,
     /// Repos in small letters that have news.
     news: HashSet<String>,
@@ -173,6 +179,9 @@ struct Round<'a> {
     abouts: HashMap<String, About>,
     prs: Vec<Pr>,
     read: HashSet<String>,
+    runs: Vec<Run>,
+    /// The repos whose runs were read.
+    read_runs_of: HashSet<String>,
     cut: Vec<GitHubPart>,
     gone: Vec<GitHubItem>,
     problems: Vec<String>,
@@ -189,8 +198,10 @@ pub(super) async fn fetch(
     let mut rhythm = lock(&lists.rhythm).clone();
     if ask.whole || is_urgent {
         rhythm.turns.clear();
+        rhythm.runs.clear();
     }
     rhythm.turns.retain(|repo, _| watched.repos.contains(repo));
+    rhythm.runs.retain(|repo, _| watched.repos.contains(repo));
     let mut round = Round::new(on, lists, &watched);
 
     for id in by_name(ask) {
@@ -208,6 +219,7 @@ pub(super) async fn fetch(
         rhythm.news.remove(&repo.to_lowercase());
         rhythm.turns.insert(repo.clone(), turn);
     }
+    round.read_runs(ask, &mut rhythm.runs, started).await?;
     // Only a round that comes to its end counts.
     let problems = watched
         .repos
@@ -218,6 +230,7 @@ pub(super) async fn fetch(
     if pace == Pace::OnlyUser {
         round.problems.push(NEARLY_USED_UP.into());
     }
+    round.tell_problems_of_runs(&rhythm.runs);
     *lock(&lists.rhythm) = rhythm;
     Ok(round.fetched(ask))
 }
@@ -249,6 +262,8 @@ impl<'a> Round<'a> {
             abouts: HashMap::new(),
             prs: Vec::new(),
             read: HashSet::new(),
+            runs: Vec::new(),
+            read_runs_of: HashSet::new(),
             cut: Vec::new(),
             gone: Vec::new(),
             problems: Vec::new(),
@@ -398,21 +413,25 @@ impl<'a> Round<'a> {
 
     fn fetched(self, ask: &GitHubAsk) -> GitHubFetched {
         let is_named = !(ask.changed.is_empty() && ask.runs.is_empty());
-        let has_data = ask.whole || is_named || !(self.read.is_empty() && self.prs.is_empty());
+        let is_empty = self.read.is_empty() && self.prs.is_empty() && self.read_runs_of.is_empty();
+        let has_data = ask.whole || is_named || !is_empty;
+        let now = Timestamp::now();
         let mut missing = Vec::new();
         let mut repos = Vec::new();
         for id in &self.watched.repos {
             if !self.read.contains(id) {
                 missing.push(GitHubPart::Prs(id.clone()));
             }
-            // Nothing reads them yet.
-            missing.push(GitHubPart::Runs(id.clone()));
+            if !self.read_runs_of.contains(id) {
+                missing.push(GitHubPart::Runs(id.clone()));
+            }
             let about = self.abouts.get(id).cloned().unwrap_or_default();
             repos.push(Repo {
                 id: id.clone(),
                 default_branch: about.default_branch(),
                 right: about.right(),
-                synced_at: None,
+                // Of what isn't missing.
+                synced_at: Some(now),
                 quick_environments: Vec::new(),
             });
         }
@@ -420,7 +439,7 @@ impl<'a> Round<'a> {
             me: Some(self.on.me().clone()),
             repos,
             prs: self.prs,
-            runs: Vec::new(),
+            runs: self.runs,
         };
         GitHubFetched {
             data: has_data.then_some(data),
