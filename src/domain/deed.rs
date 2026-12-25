@@ -280,6 +280,9 @@ pub enum Consent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Made {
     Done,
+    /// It is done, but somebody else changed the same text around that moment. GitHub keeps
+    /// only the last one, so what they wrote can be gone.
+    DoneOver,
     Opened(PrId),
     /// The new comment or answer.
     Commented(RemarkId),
