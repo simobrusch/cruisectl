@@ -178,6 +178,18 @@ fn checks_of_an_earlier_attempt_do_not_count() {
     assert_eq!(counted(Some(2), None, Some(jobs)), "✓ 1 passed");
 }
 
+/// Only runs of GitHub Actions can be started again.
+#[test]
+fn a_cut_off_check_of_another_service_is_not_run_again() {
+    for state in [CheckState::Cancelled, CheckState::Stale] {
+        let checks = vec![check("Preview", state, None)];
+        let ui = overview(with_checks(Vec::new(), checks));
+        let hint = value(&ui, "You");
+        assert!(hint.starts_with("Look at Preview on GitHub"), "{hint}");
+        assert!(!ui.shows("Run again"), "{}", ui.text());
+    }
+}
+
 #[test]
 fn the_author_is_told_about_every_failure() {
     for (why, s, _) in failures() {

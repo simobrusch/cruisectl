@@ -112,7 +112,11 @@ fn wait_for_author(subject: &Subject, pr: &Pr) -> Vec<Wait> {
     }
     let is_cut_off = |run: &Progress| matches!(run.state, RunState::Cancelled | RunState::Stale);
     for run in all_runs(subject, pr).into_iter().filter(is_cut_off) {
-        let what = format!("Run again for #{number}: {}", run.workflow);
+        let what = if run.is_of_service {
+            format!("Look at {} on GitHub", run.workflow)
+        } else {
+            format!("Run again for #{number}: {}", run.workflow)
+        };
         waits.push(Wait::new(author.clone(), what, run.at));
     }
     for review in &pr.reviewers {
@@ -167,6 +171,8 @@ fn waits_for_runs(subject: &Subject, pr: &Pr) -> Vec<Wait> {
 /// A run, as far as it matters who has to do something about it.
 struct Progress {
     workflow: String,
+    /// Another service than GitHub Actions, where nobody can start it again from here.
+    is_of_service: bool,
     state: RunState,
     at: Option<Timestamp>,
 }
@@ -176,6 +182,7 @@ fn all_runs(subject: &Subject, pr: &Pr) -> Vec<Progress> {
     let (known, _) = subject.runs_of(pr);
     let known = known.into_iter().map(|run| Progress {
         workflow: short(&run.workflow),
+        is_of_service: false,
         state: run.state,
         at: Some(run.at),
     });
@@ -194,6 +201,7 @@ fn all_runs(subject: &Subject, pr: &Pr) -> Vec<Progress> {
         }
         let run = Progress {
             workflow: short(check.workflow.as_ref().unwrap_or(&check.name)),
+            is_of_service: check.run.is_none(),
             state,
             at: check.at,
         };
