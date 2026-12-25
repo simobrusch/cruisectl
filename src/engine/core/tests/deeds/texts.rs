@@ -400,3 +400,102 @@ async fn a_note_that_was_not_sent_stays() {
     let left = w.t.engine.draft(DraftRequest::Read(pr.id)).await;
     assert_eq!(left, Ok(Some(Box::new(draft))));
 }
+
+/// A review with all of these notes, whose answer got lost.
+async fn lost_review() -> (World, PrId) {
+    let w = world().await;
+    let pr = w.pr();
+    let draft = ReviewDraft {
+        lost: Vec::new(),
+        ..notes(&pr)
+    };
+    let review = Deed::Review {
+        pr: pr.id.clone(),
+        head: pr.head.clone(),
+        verdict: ReviewKind::Comment,
+        body: draft.body.clone(),
+        lines: draft.lines.clone(),
+    };
+    let keep = DraftRequest::Keep(Box::new(draft));
+    w.t.engine.draft(keep).await.expect("kept");
+    let errand = Errand {
+        text: Some(Uuid::from_u128(7).into()),
+        ..review.into()
+    };
+    w.hands
+        .answer(Err(PortError::NoAnswer("The line broke.".into())));
+    let asked = w.agree_to(1, &errand).await;
+    assert!(matches!(asked, NeedsConfirmation(_)), "{asked:?}");
+    assert_eq!(w.t.now().reviews.len(), 1);
+    (w, pr.id)
+}
+
+/// Or the user would send them a second time.
+#[tokio::test(start_paused = true)]
+async fn the_notes_of_a_lost_review_go_once_the_user_saw_it() {
+    let (w, pr) = lost_review().await;
+    let doubt = w.t.now().doubts[0].clone();
+
+    w.t.engine.settle(&doubt.id, doubt.at, true).await;
+
+    assert_eq!(w.t.now().reviews, []);
+    let read = DraftRequest::Read(pr);
+    assert_eq!(w.t.engine.draft(read).await, Ok(None));
+    w.t.engine.saved().await;
+    assert_eq!(restarted(w).await.t.now().reviews, []);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_notes_of_a_lost_review_stay_if_the_user_did_not_see_it() {
+    let (w, _) = lost_review().await;
+    let doubt = w.t.now().doubts[0].clone();
+
+    w.t.engine.settle(&doubt.id, doubt.at, false).await;
+
+    assert_eq!(w.t.now().reviews.len(), 1);
+}
+
+/// The engine can end between the two.
+#[tokio::test(start_paused = true)]
+async fn the_notes_of_a_review_that_is_there_already_go_with_the_next_start() {
+    let (w, _) = lost_review().await;
+    let (store, text) = (drafts(&w.t.dir), w.t.now().texts[0].clone());
+    let draft = w.t.now().reviews[0].clone();
+    let doubt = w.t.now().doubts[0].clone();
+    w.t.engine.settle(&doubt.id, doubt.at, true).await;
+    store.keep_text(&text).expect("saves");
+    let keep = DraftRequest::Keep(Box::new(draft));
+    w.t.engine.draft(keep).await.expect("kept");
+    w.t.engine.saved().await;
+
+    let w = restarted(w).await;
+
+    assert_eq!(kept(&w), []);
+    assert_eq!(w.t.now().reviews, []);
+}
+
+/// What was written since isn't on GitHub.
+#[tokio::test(start_paused = true)]
+async fn newer_notes_stay_when_a_lost_review_is_found() {
+    let (w, _) = lost_review().await;
+    let mut draft = w.t.now().reviews[0].clone();
+    draft.lines.pop();
+    let keep = DraftRequest::Keep(Box::new(draft.clone()));
+    w.t.engine.draft(keep).await.expect("kept");
+    let doubt = w.t.now().doubts[0].clone();
+
+    w.t.engine.settle(&doubt.id, doubt.at, true).await;
+
+    assert_eq!(w.t.now().reviews, [draft]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_notes_of_a_lost_review_go_once_it_is_found() {
+    let (w, _) = lost_review().await;
+    let review = kept(&w).remove(0).1;
+    w.hands.find(Ok(Found::Made(Made::Done)));
+
+    w.say(2, &review, &Consent::None).await;
+
+    assert_eq!(w.t.now().reviews, []);
+}

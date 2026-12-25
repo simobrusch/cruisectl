@@ -64,12 +64,22 @@ impl Engine {
     /// Drops the texts that GitHub has, going by what is known of their deeds. The
     /// engine can end before it does that itself.
     pub async fn drop_sent_texts(&self) {
-        let sent: Vec<Uuid> = {
-            let state = self.lock();
-            let sent = state.texts.0.iter().filter(|text| state.was_sent(text));
-            sent.map(|text| text.id).collect()
+        self.drop_sent(|_| true).await;
+    }
+
+    /// The notes of a review go with its text, or the user would send them twice.
+    async fn drop_sent(&self, is_one: impl Fn(&KeptText) -> bool) {
+        let ids: Vec<Uuid> = {
+            let mut state = self.lock();
+            let texts = state.texts.0.iter();
+            let sent = texts.filter(|text| is_one(text) && state.was_sent(text));
+            let sent: Vec<KeptText> = sent.cloned().collect();
+            for text in &sent {
+                state.review_was_sent(&text.deed);
+            }
+            sent.iter().map(|text| text.id).collect()
         };
-        for id in sent {
+        for id in ids {
             self.drop_text(Some(id)).await;
         }
     }
@@ -147,18 +157,7 @@ impl Engine {
     /// The deed was found on GitHub, so nobody needs its text any more. One that was
     /// written again since stays.
     pub(super) async fn drop_text_of(&self, deed: &DeedId) {
-        let ids: Vec<Uuid> = {
-            let state = self.lock();
-            let its = state
-                .texts
-                .0
-                .iter()
-                .filter(|text| id_of(text) == *deed && state.was_sent(text));
-            its.map(|text| text.id).collect()
-        };
-        for id in ids {
-            self.drop_text(Some(id)).await;
-        }
+        self.drop_sent(|text| id_of(text) == *deed).await;
     }
 
     async fn write_text(
