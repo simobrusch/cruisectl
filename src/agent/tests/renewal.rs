@@ -82,6 +82,8 @@ async fn an_answer_still_counts_if_the_step_ends_before_it() {
         stage.people.is_silent(true);
         write(&stage.fake.temp.join("end"), "");
         wait_until(|| stage.running() == 0).await;
+        // Only now is the step over, a moment after its last process.
+        tokio::time::sleep(Duration::from_millis(300)).await;
         stage.people.answers();
     };
     let (end, ()) = tokio::join!(stage.run(job()), look);
