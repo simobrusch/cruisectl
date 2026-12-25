@@ -180,6 +180,7 @@ impl Program for Claude {
                 .map_or_else(|| words.unwrap_or(&self.words).text(), events::advice),
             refused: self.refused.list(),
             spent: self.spent(took),
+            has_own_price: false,
             is_conversation_lost: false,
             left_out: Vec::new(),
             blocked: Vec::new(),

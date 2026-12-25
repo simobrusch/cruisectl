@@ -4,6 +4,7 @@ use serde_json::Value;
 
 use super::fault::{BAD_LOGIN, Fault, Limit, explain};
 use super::{NAME, failed};
+use crate::agent::ending::micro_dollars;
 use crate::agent::words::{Words, shown};
 use crate::domain::work::{LimitKind, StepEnd, Yield};
 
@@ -183,13 +184,6 @@ fn words(event: &Value) -> Words {
         words.add(error.as_str().unwrap_or_default());
     }
     words
-}
-
-/// `None` if it is no price.
-fn micro_dollars(dollars: f64) -> Option<u64> {
-    // Through a text, because a number can't be converted without a cast that
-    // hides what doesn't fit.
-    format!("{:.0}", dollars * 1e6).parse().ok()
 }
 
 /// All that went through the model in this run.

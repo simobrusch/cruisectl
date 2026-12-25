@@ -19,6 +19,7 @@ mod leak;
 mod lines;
 pub mod live;
 mod login;
+mod opencode;
 mod owner;
 mod passed;
 mod plain;
@@ -29,6 +30,7 @@ mod runner;
 #[cfg(test)]
 pub(crate) mod samples;
 mod start;
+mod task;
 mod test_run;
 #[cfg(test)]
 mod tests;

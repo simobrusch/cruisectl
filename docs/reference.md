@@ -124,6 +124,14 @@ pr_title = "{type}: {title} ({key})" # without it, titles look like the ones tha
 review_column = "In Review" # where stories wait for the team
 ```
 
+Claude Code and OpenCode can work by themselves. For OpenCode:
+
+- You need version 2, from 2.2.6 on.
+- Name a model with its service, such as `agents = ["opencode: anthropic/claude-sonnet-5"]`. The service can be `anthropic`, `openai`, `opencode` or `openrouter`.
+- Agents have a login of their own, and it has to be an API key. An account, such as the one of ChatGPT, doesn't work. If the key is missing, cruisectl shows the command to add it.
+- OpenCode rarely says when a limit of the service ends. cruisectl then asks you how to go on.
+- If OpenCode doesn't know the price of a model, `dollars` can't limit it. `minutes`, `turns` and `hours` still do.
+
 Changes count within a minute. If the settings have a mistake or the file is gone, the last good ones stay, and after a start no work goes on before you have fixed it.
 
 When the engine stops, the steps that run are ended, and the work goes on after the next start. Stories that wait to begin still do so then. cruisectl names all of them both times.
