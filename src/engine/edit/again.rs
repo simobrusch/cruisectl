@@ -10,6 +10,7 @@ use tokio::sync::Notify;
 use tokio::time::sleep;
 use uuid::Uuid;
 
+use super::desk::EditEntry;
 use super::{Account, Engine};
 
 /// The next pause is twice as long, up to the longest one: a disk that hangs keeps
@@ -60,7 +61,7 @@ impl Engine {
     }
 
     async fn save_edit_again(&self, account: &Account, id: Uuid) {
-        let turn = self.lock().edits.find(id, account).map(|x| x.turn());
+        let turn = self.lock().edits.find(id, account).map(EditEntry::turn);
         // Whoever has the turn saves it, or says why not.
         let Some(_turn) = turn.and_then(|turn| turn.try_lock_owned().ok()) else {
             return;
