@@ -39,7 +39,8 @@ pub enum LiveError {
     )]
     OddFolder { folder: PathBuf, odd: char },
     #[error(
-        "The folder {:?} can't be used for an agent, because its path isn't written in full.",
+        "The folder {:?} can't be used for an agent. Set it to a full path that begins with / and \
+         has no .. in it.",
         clean(&folder.display().to_string())
     )]
     PartOfPath { folder: PathBuf },

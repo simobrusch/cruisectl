@@ -188,6 +188,10 @@ fn open_code_1_asks_for_all_but_reading_the_work_folder_and_its_task() {
                 },
                 "todowrite": "allow",
             },
+            "agent": {
+                "explore": { "permission": { "edit": "deny", "task": "deny" } },
+                "plan": { "permission": { "edit": "deny", "task": { "general": "deny" } } },
+            },
         })
     );
 }
@@ -240,6 +244,16 @@ fn open_code_2_asks_for_all_but_reading_the_work_folder_and_its_task() {
                 rule("read", "*/opencode/opencode*.db*", "deny"),
                 rule("edit", "*/opencode/opencode*.db*", "deny"),
             ],
+            "agents": {
+                "explore": { "permissions": [
+                    rule("edit", "*", "deny"),
+                    rule("subagent", "*", "deny"),
+                ]},
+                "plan": { "permissions": [
+                    rule("edit", "*", "deny"),
+                    rule("subagent", "general", "deny"),
+                ]},
+            },
         })
     );
 }

@@ -149,6 +149,13 @@ fn of_version_1(model: &str, provider: &str, places: &Names) -> Value {
             "read": { "*": "allow", "*.env": "ask", "*.env.*": "ask", login: "deny" },
             "todowrite": "allow",
         },
+        // OpenCode refuses these two agents any change, but the rules above come
+        // after its own ones. A plain "deny" still counts after the user said
+        // "always" to another agent. The one for `general` doesn't.
+        "agent": {
+            "explore": { "permission": { "edit": "deny", "task": "deny" } },
+            "plan": { "permission": { "edit": "deny", "task": { "general": "deny" } } },
+        },
     })
 }
 
@@ -182,5 +189,15 @@ fn of_version_2(model: &str, provider: &str, places: &Names) -> Value {
             rule("read", login, "deny"),
             rule("edit", login, "deny"),
         ],
+        "agents": {
+            "explore": { "permissions": [
+                rule("edit", "*", "deny"),
+                rule("subagent", "*", "deny"),
+            ]},
+            "plan": { "permissions": [
+                rule("edit", "*", "deny"),
+                rule("subagent", "general", "deny"),
+            ]},
+        },
     })
 }

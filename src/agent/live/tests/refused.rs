@@ -138,7 +138,7 @@ fn folders_that_a_program_could_misread_are_refused() {
 
 #[test]
 fn a_folder_that_is_not_named_in_full_is_refused() {
-    for name in ["t", "", "./t", "/t/../h", "/t/..", "/t/./x", "/t//x"] {
+    for name in ["t", "", "./t", "/t/../h", "/t/.."] {
         let mut places = places();
         places.temp = name.into();
 
@@ -149,6 +149,30 @@ fn a_folder_that_is_not_named_in_full_is_refused() {
         };
         assert_eq!(result.err(), Some(expected), "{name}");
     }
+    let error = LiveError::PartOfPath { folder: "t".into() };
+    assert_eq!(
+        error.to_string(),
+        "The folder \"t\" can't be used for an agent. Set it to a full path that begins with / \
+         and has no .. in it."
+    );
+}
+
+#[test]
+fn a_slash_too_many_in_a_folder_does_no_harm() {
+    let usual = start(&job(Program::OpenCode), OPEN_CODE_1);
+    let places = Places {
+        folder: "//w/".into(),
+        home: "/h/".into(),
+        temp: "/./t//".into(),
+    };
+
+    let start = live_start(&job(Program::OpenCode), &places, OPEN_CODE_1);
+
+    let start = start.unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(start.arguments, usual.arguments);
+    assert_eq!(start.environment, usual.environment);
+    let path = |start: LiveStart| start.task.expect("a task").path.into_os_string();
+    assert_eq!(path(start), path(usual));
 }
 
 #[test]

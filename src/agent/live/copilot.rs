@@ -43,7 +43,7 @@ impl Adapter for Copilot {
                 advice: "Update it and try again.",
             }));
         }
-        let home = ask.places.home;
+        let home = &ask.places.home;
         let mut arguments: Vec<String> = ALWAYS.map(String::from).into();
         // Has the login if there is no keyring. A command of the agent can still
         // read it.

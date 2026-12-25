@@ -7,6 +7,10 @@
 //! folder. `OpenCode` would ask for nearly nothing by default, so our settings make
 //! it ask as well. It never asks about a folder, so it gets no settings of the repo.
 //!
+//! **These questions help the user, but they are no limit:** a command that was
+//! allowed once can change what the program asks for afterwards. The limit is the
+//! sandbox with its [`Network`].
+//!
 //! **Arguments are no place for a story**, since everybody on this computer can
 //! read them. They only name a file with the task, see [`TaskFile`].
 
@@ -106,7 +110,7 @@ fn describe(job: &LiveJob, places: &Places, version: &str) -> Result<LiveStart, 
         home: name(&places.home)?,
         temp: name(&places.temp)?,
     };
-    let task = job.brief.as_ref().map(|brief| task(brief, places.temp));
+    let task = job.brief.as_ref().map(|brief| task(brief, &places.temp));
     let task = task.transpose()?;
     let ask = Ask {
         model: choice.model.as_deref(),
@@ -147,14 +151,14 @@ struct Ask<'a> {
     version: &'a str,
     /// What is sent at once, if anything.
     words: Option<String>,
-    places: Names<'a>,
+    places: Names,
 }
 
 /// The [`Places`], without anything that could end a rule or a setting.
-struct Names<'a> {
-    folder: &'a str,
-    home: &'a str,
-    temp: &'a str,
+struct Names {
+    folder: String,
+    home: String,
+    temp: String,
 }
 
 struct Command {
@@ -183,17 +187,17 @@ fn check(choice: &Choice) -> Result<(), LiveError> {
 
 /// The folder as text. It becomes a part of rules, settings and the first words,
 /// and each program reads these in its own way.
-fn name(folder: &Path) -> Result<&str, LiveError> {
-    let parts: PathBuf = folder.components().collect();
+fn name(folder: &Path) -> Result<String, LiveError> {
     let is_up = |part| part == Component::ParentDir;
-    let is_plain = parts.as_os_str() == folder.as_os_str() && !folder.components().any(is_up);
-    if !folder.is_absolute() || !is_plain {
+    if !folder.is_absolute() || folder.components().any(is_up) {
         return Err(LiveError::PartOfPath {
             folder: folder.into(),
         });
     }
+    // Without a slash too many, which a rule would take for something else.
+    let folder: PathBuf = folder.components().collect();
     let refuse = |odd| LiveError::OddFolder {
-        folder: folder.into(),
+        folder: folder.clone(),
         odd,
     };
     let text = folder.to_str();
@@ -204,7 +208,7 @@ fn name(folder: &Path) -> Result<&str, LiveError> {
     };
     match text.chars().find(is_odd) {
         Some(odd) => Err(refuse(odd)),
-        None => Ok(text),
+        None => Ok(text.into()),
     }
 }
 
