@@ -458,6 +458,9 @@ mod tests {
 
         for (new, is_replaced) in [
             (passed("pull_request", "aaa"), false),
+            // It can have other inputs.
+            (passed("workflow_dispatch", "aaa"), false),
+            (passed("schedule", "aaa"), false),
             (passed("push", "aaa"), true),
             (passed("pull_request", "bbb"), true),
             (passed("push", "bbb"), true),
