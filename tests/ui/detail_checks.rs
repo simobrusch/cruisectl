@@ -41,7 +41,7 @@ fn job(id: u64, state: RunState) -> Job {
 }
 
 /// Each with the number of failures that the overview counts.
-fn failures() -> [(&'static str, Snapshot, &'static str); 5] {
+fn failures() -> [(&'static str, Snapshot, &'static str); 9] {
     let of_run = |state| Check {
         workflow: Some("CI".into()),
         workflow_id: Some(7),
@@ -53,11 +53,40 @@ fn failures() -> [(&'static str, Snapshot, &'static str); 5] {
         ..run_of(502, state, "bbb", 10)
     };
     let (passed, running, failed) = (RunState::Passed, RunState::Running, RunState::Failed);
+    // GitHub names both jobs as checks, whatever is known about their run.
+    let lint = || Check {
+        name: "lint".into(),
+        ..of_run(CheckState::Failed)
+    };
+    let by_checks = |runs| with_checks(runs, vec![lint(), of_run(CheckState::Passed)]);
     [
+        (
+            "nobody knows the run",
+            by_checks(Vec::new()),
+            "✗ 1 failed, 1 passed",
+        ),
+        (
+            "nobody has read the jobs of a run that passed",
+            by_checks(vec![run_of(502, passed, "bbb", 100)]),
+            "✗ 1 failed, 1 passed",
+        ),
+        (
+            "nobody has read the jobs of a run that goes on",
+            by_checks(vec![run_of(502, running, "bbb", 100)]),
+            "✗ 1 failed, 1 running, 1 passed",
+        ),
         (
             "the newer run failed too, but is behind the newest ones",
             with_checks(vec![old()], vec![of_run(CheckState::Failed)]),
             "✗ 1 failed",
+        ),
+        (
+            "the list of its jobs is still empty",
+            by_checks(vec![Run {
+                jobs: Some(Vec::new()),
+                ..run_of(502, running, "bbb", 100)
+            }]),
+            "✗ 1 failed, 1 running, 1 passed",
         ),
         (
             "another service has no runs",
@@ -114,6 +143,39 @@ fn passed_jobs_do_not_hide_how_their_run_stands() {
         let ui = overview(with_checks(vec![run], Vec::new()));
         assert_eq!(value(&ui, "Checks"), counted, "{state:?}");
     }
+}
+
+/// GitHub may tell about the run and about the pull request at different times, and
+/// it doesn't always name the attempt.
+#[test]
+fn checks_of_an_earlier_attempt_do_not_count() {
+    let counted = |attempt, started: Option<i64>, jobs| {
+        let run = Run {
+            attempt: 2,
+            jobs,
+            ..run_of(502, RunState::Passed, "bbb", 30)
+        };
+        let failed = Check {
+            attempt,
+            at: started.map(ago),
+            ..check("lint", CheckState::Failed, Some(502))
+        };
+        value(&overview(with_checks(vec![run], vec![failed])), "Checks")
+    };
+
+    for (attempt, started, text) in [
+        (Some(1), Some(20), "✓ 1 passed"),
+        (Some(2), Some(20), "✗ 1 failed"),
+        (None, Some(31), "✓ 1 passed"),
+        (None, Some(30), "✗ 1 failed"),
+        (None, None, "✗ 1 failed"),
+    ] {
+        let was = counted(attempt, started, None);
+        assert_eq!(was, text, "{attempt:?} {started:?}");
+    }
+    // As soon as the jobs are known, they say more.
+    let jobs = vec![job(1, RunState::Passed)];
+    assert_eq!(counted(Some(2), None, Some(jobs)), "✓ 1 passed");
 }
 
 #[test]
