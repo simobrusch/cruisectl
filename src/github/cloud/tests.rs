@@ -67,7 +67,11 @@ async fn what_is_not_built_yet_says_so_and_asks_nothing() {
     let is_built = |at: &Subject| {
         matches!(
             at,
-            Subject::Changes(_) | Subject::Workflows { .. } | Subject::Inputs { .. }
+            Subject::Changes(_)
+                | Subject::Failure { .. }
+                | Subject::Log { .. }
+                | Subject::Workflows { .. }
+                | Subject::Inputs { .. }
         )
     };
     for at in subjects().into_iter().filter(|at| !is_built(at)) {

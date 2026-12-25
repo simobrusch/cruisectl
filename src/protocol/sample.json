@@ -1,5 +1,5 @@
 {
-  "protocol": 22,
+  "protocol": 23,
   "to_engine": [
     [
       {
@@ -5981,6 +5981,7 @@
           "answer": {
             "Ok": {
               "Failure": {
+                "is_running": true,
                 "is_workflow_broken": true,
                 "jobs": [
                   {
@@ -5998,6 +5999,7 @@
                       ]
                     },
                     "id": 9,
+                    "lacks_notes": true,
                     "log": {
                       "before": 120,
                       "lines": [
@@ -6055,7 +6057,10 @@
                       "missing": null
                     },
                     "name": "build",
-                    "step": "Run tests"
+                    "step": {
+                      "name": "Run tests",
+                      "number": 4
+                    }
                   },
                   {
                     "finding": {
@@ -6070,13 +6075,17 @@
                       ]
                     },
                     "id": 9,
+                    "lacks_notes": true,
                     "log": {
                       "before": null,
                       "lines": [],
                       "missing": "Gone"
                     },
                     "name": "build",
-                    "step": "Run tests"
+                    "step": {
+                      "name": "Run tests",
+                      "number": 4
+                    }
                   },
                   {
                     "finding": {
@@ -6091,13 +6100,17 @@
                       ]
                     },
                     "id": 9,
+                    "lacks_notes": true,
                     "log": {
                       "before": null,
                       "lines": [],
                       "missing": "StillRunning"
                     },
                     "name": "build",
-                    "step": "Run tests"
+                    "step": {
+                      "name": "Run tests",
+                      "number": 4
+                    }
                   },
                   {
                     "finding": {
@@ -6112,13 +6125,17 @@
                       ]
                     },
                     "id": 9,
+                    "lacks_notes": true,
                     "log": {
                       "before": null,
                       "lines": [],
                       "missing": "TooLarge"
                     },
                     "name": "build",
-                    "step": "Run tests"
+                    "step": {
+                      "name": "Run tests",
+                      "number": 4
+                    }
                   },
                   {
                     "finding": {
@@ -6133,15 +6150,47 @@
                       ]
                     },
                     "id": 9,
+                    "lacks_notes": true,
                     "log": {
                       "before": null,
                       "lines": [],
                       "missing": "Failed"
                     },
                     "name": "build",
-                    "step": "Run tests"
+                    "step": {
+                      "name": "Run tests",
+                      "number": 4
+                    }
+                  },
+                  {
+                    "finding": {
+                      "from": "Annotation",
+                      "is_sure": true,
+                      "place": {
+                        "line": 3,
+                        "path": "src/card.rs"
+                      },
+                      "text": [
+                        "test failed"
+                      ]
+                    },
+                    "id": 9,
+                    "lacks_notes": true,
+                    "log": {
+                      "before": null,
+                      "lines": [],
+                      "missing": {
+                        "Refused": "No."
+                      }
+                    },
+                    "name": "build",
+                    "step": {
+                      "name": "Run tests",
+                      "number": 4
+                    }
                   }
-                ]
+                ],
+                "missing": "Failed"
               }
             }
           },

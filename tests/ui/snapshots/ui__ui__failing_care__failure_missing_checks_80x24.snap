@@ -1,0 +1,27 @@
+---
+source: tests/ui/failing_care.rs
+expression: checks.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board                                                  synced 20s ago
+ Esc Back   Enter Reason   e Edit   …   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────
+ PAY-148  Fix date parsing                                          In Progress
+ 1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks
+
+ #90 Fix date parsing   draft
+
+▌✗ CI   failed   4m
+   ✗ unit tests    3m 2s
+
+     Probably why unit tests failed   src/date.rs:41
+     parse_date_utc FAILED
+       expected 2026-03-29T01:00
+       got      2026-03-29T02:00
+     The log of unit tests can't be read. GitHub doesn't let your login do
+     this: Must have admin rights to Repository.
+     What GitHub noted about this job could not be read, and may name another
+     reason. cruisectl tries it again.
+
+     Probably why build failed   src/date.rs:41
+                                                                     1-13 of 23

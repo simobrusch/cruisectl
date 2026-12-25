@@ -1,6 +1,7 @@
 //! A GitHub server for tests.
 
 mod actions;
+pub(crate) mod failures;
 pub(crate) mod workflows;
 
 use std::collections::{HashMap, VecDeque};
