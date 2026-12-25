@@ -12,7 +12,7 @@ mod quiet;
 mod temp;
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -35,6 +35,7 @@ use crate::engine::works::{Cut, Failure, Folders, Guide, Newest, Start, TestRun,
 use crate::git::{
     Agreed, AgreedFiles, Commit, GitError, Head, Kept, MainMerged, Taken, WorkFolder, WorkFolders,
 };
+use crate::pty::Network;
 
 /// Where a repo says how to work in it.
 const GUIDES: [&str; 2] = ["CLAUDE.md", "AGENTS.md"];
@@ -69,30 +70,32 @@ impl GitFolders {
         self.linked.clean_up(now).await;
     }
 
-    /// The Git folder of the agent is shown in the copy too, for tests that ask Git.
+    /// In a copy with a Git folder of its own, so that nothing the tests do there can be
+    /// taken for the work of the agent.
     async fn test_copy(
         &self,
         work: &WorkPlace,
-        place: &AgentPlace,
-        copy: &Path,
-        command: &str,
+        [copy, git, temp]: &[PathBuf; 3],
+        test: (&str, Network),
         limit: Duration,
         stop: CancellationToken,
     ) -> Result<Cut<Tested>, Failure> {
         let (folders, folder) = self.open(work).await?;
-        let tree = folders.copy(&folder, copy).await.map_err(failed)?;
+        if !folders.store().has_sandbox() {
+            return Err(failed(GitError::NoSandbox));
+        }
+        let copied = folders.copy(&folder, copy, git).await.map_err(failed)?;
+        let (command, network) = test;
         let place = AgentPlace {
-            folder: copy.into(),
-            // Submodules are empty in the copy, and nobody uses Git there later.
-            covered: Vec::new(),
-            ..place.clone()
+            network,
+            ..AgentPlace::new(&copied.git, temp.clone())
         };
         let run = self.runner.run_test(&place, command, limit, stop).await;
         let end = run.map_err(|why| Failure {
             why: without_stop(&why),
             again: true,
         })?;
-        result_of(tree_of(&tree), command, end)
+        result_of(tree_of(&copied.tree), command, end)
     }
 
     /// The folder of a work that has one.
@@ -149,7 +152,7 @@ impl Folders for GitFolders {
     async fn agent_place(&self, work: &WorkPlace) -> Result<AgentPlace, Failure> {
         let (folders, folder) = self.open(work).await?;
         let (_, repo) = self.linked.settings_of(&work.repo).await?;
-        let git = folders.prepare_agent(&folder).await.map_err(failed)?;
+        let git = folders.prepare_unattended(&folder).await.map_err(failed)?;
         let temp = self.temps.create().await?;
         Ok(AgentPlace {
             network: repo.network,
@@ -176,18 +179,10 @@ impl Folders for GitFolders {
             return Ok(Cut::Done(Tested { tree, run: None }));
         };
         let limit = Duration::from_secs(u64::from(config.of_loop.minutes) * 60);
-        let place = self.agent_place(work).await?;
-        let copy = match self.temps.create().await {
-            Ok(copy) => copy,
-            Err(failure) => {
-                self.leave_place(&place).await;
-                return Err(failure);
-            }
-        };
-        let tested = self.test_copy(work, &place, &copy, &command, limit, stop);
-        let tested = tested.await;
-        self.temps.delete(&copy).await;
-        self.leave_place(&place).await;
+        let temps = self.temps.several().await?;
+        let test = (command.as_str(), repo.network);
+        let tested = self.test_copy(work, &temps, test, limit, stop).await;
+        self.temps.delete_all(&temps).await;
         tested
     }
 

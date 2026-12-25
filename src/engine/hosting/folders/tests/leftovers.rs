@@ -56,6 +56,16 @@ async fn each_step_has_another_folder_for_its_own_files() {
     assert_eq!(names_in(&first), ["left.txt"]);
 }
 
+/// Programs make sockets in their folder, and the whole path of one can have 107
+/// characters.
+#[tokio::test]
+async fn the_name_of_a_folder_for_a_step_is_short() {
+    let site = Site::new().await;
+    let folder = site.folders.temps.create().await.expect("a folder");
+    let name = folder.file_name().expect("a name");
+    assert!(name.len() < 20, "{}", name.display());
+}
+
 #[tokio::test]
 async fn what_a_step_has_left_is_gone_after_it() {
     let site = Site::new().await;

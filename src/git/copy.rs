@@ -1,51 +1,92 @@
 //! The files of a commit in a folder of their own, so that nothing else can make tests
-//! pass: no file that Git ignores, and none that an earlier run has left.
+//! pass: no file that Git ignores, and none that an earlier run has left. It has a Git
+//! folder of its own too, since tests can commit, and nobody may take that for the work
+//! of the agent.
 
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::Path;
 
-use uuid::Uuid;
-
+use super::agent::AgentGit;
+use super::call::Call;
 use super::error::GitError;
 use super::files::on_disk;
+use super::staged::LeftBehind;
 use super::state::check_idle;
-use super::tree::Tree;
+use super::transfer::pack_with;
+use super::tree::{Tree, tip_of};
 use super::work_folder::{WorkFolder, WorkFolders};
 
+/// What [`WorkFolders::copy`] has made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Copied {
+    /// The files in the copy.
+    pub tree: Tree,
+    /// For the sandbox of the tests.
+    pub git: AgentGit,
+}
+
 impl WorkFolders {
-    /// Writes the files that [`WorkFolders::commit_all`] would commit now into this empty
-    /// folder, as a checkout would, and returns what they are. It has an empty `.git`, for
-    /// the Git folder of an agent, and submodules are empty too. The work folder stays as
-    /// it is.
-    pub async fn copy(&self, folder: &WorkFolder, to: &Path) -> Result<Tree, GitError> {
-        let root = to.to_path_buf();
-        on_disk(move || make_ready(&root).map_err(|error| GitError::file(&root, &error))).await?;
+    /// Writes the files that [`WorkFolders::commit_all`] would commit now into the empty
+    /// folder `to`, as a checkout would. Submodules are empty there. The work folder stays
+    /// as it is.
+    ///
+    /// The empty folder `git` becomes the Git folder for it: the branch is at the newest
+    /// commit, and all files are staged. So Git knows also the new ones, and finds that no
+    /// file has changed since. Nothing in it ever comes back.
+    pub async fn copy(
+        &self,
+        folder: &WorkFolder,
+        to: &Path,
+        git: &Path,
+    ) -> Result<Copied, GitError> {
+        let (root, data) = (to.to_path_buf(), git.to_path_buf());
+        on_disk(move || {
+            for folder in [&root, &data] {
+                check_empty(folder).map_err(|error| GitError::file(folder, &error))?;
+            }
+            let place = root.join(".git");
+            fs::create_dir(&place).map_err(|error| GitError::file(&place, &error))
+        })
+        .await?;
         let _lock = self.enter(folder).await?;
         check_idle(&folder.data()).await?;
         let (own, files) = self.look(folder).await?;
+        let tip = tip_of(&own, folder).await?;
+        let see = |call: Call| match &files.objects {
+            Some(objects) => call.with("GIT_OBJECT_DIRECTORY", objects),
+            None => call,
+        };
+        let wanted = format!("{tip}\n{}\n{}", files.tree, own.without_known().await?);
+        let packed = pack_with(&own, &wanted, None, see).await?;
+        self.fill_repo(folder, git, &tip, &packed, None).await?;
         // In an index of its own there are no marks of the user, such as those for files
         // that Git should not look at.
-        let index = own.name(&Uuid::new_v4().to_string());
         let ask = async |words: &[&str]| {
-            let call = own.words(words).long().with("GIT_INDEX_FILE", &index);
-            let call = call.with("GIT_WORK_TREE", to);
-            let call = match &files.objects {
-                Some(objects) => call.with("GIT_OBJECT_DIRECTORY", objects),
-                None => call,
-            };
-            own.ask(&call).await
+            let call = own.words(words).long();
+            let call = call.with("GIT_INDEX_FILE", git.join("index"));
+            own.ask(&see(call.with("GIT_WORK_TREE", to))).await
         };
         ask(&["read-tree", files.tree.as_str()]).await?;
-        ask(&["checkout-index", "--all"]).await?;
-        Ok(files.tree)
+        // With the times of the files, or Git would have to look into each of them.
+        ask(&["checkout-index", "--all", "--index"]).await?;
+        Ok(Copied {
+            tree: files.tree,
+            git: AgentGit {
+                folder: to.into(),
+                git: git.into(),
+                reads: vec![self.objects()],
+                submodules: Vec::new(),
+                left_behind: LeftBehind::default(),
+            },
+        })
     }
 }
 
 /// Git leaves files that are there already as they are.
-fn make_ready(folder: &Path) -> io::Result<()> {
+fn check_empty(folder: &Path) -> io::Result<()> {
     if fs::read_dir(folder)?.next().is_some() {
         return Err(ErrorKind::DirectoryNotEmpty.into());
     }
-    fs::create_dir(folder.join(".git"))
+    Ok(())
 }

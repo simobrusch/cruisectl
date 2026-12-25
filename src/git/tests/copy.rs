@@ -5,14 +5,26 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use super::story::Story;
-use crate::git::{GitError, Tree};
+use super::world::BRANCH;
+use crate::git::{AgentGit, Copied, GitError, Tree};
+
+/// An empty folder in the place of the last one.
+fn empty(story: &Story, name: &str) -> PathBuf {
+    let folder = story.world.path(name);
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir(&folder).expect("folder");
+    folder
+}
+
+async fn try_copy(story: &Story) -> Copied {
+    let (to, git) = (empty(story, "copy"), empty(story, "copy-git"));
+    let copied = story.world.folders.copy(&story.folder, &to, &git).await;
+    copied.expect("should copy")
+}
 
 async fn copy(story: &Story) -> (Tree, PathBuf) {
-    let to = story.world.path("copy");
-    let _ = fs::remove_dir_all(&to);
-    fs::create_dir(&to).expect("folder");
-    let copied = story.world.folders.copy(&story.folder, &to).await;
-    (copied.expect("should copy"), to)
+    let Copied { tree, git } = try_copy(story).await;
+    (tree, git.folder)
 }
 
 fn read(folder: &Path, name: &str) -> Option<String> {
@@ -40,7 +52,7 @@ async fn a_copy_has_exactly_the_files_that_a_commit_would_have() {
     assert_eq!(read(&copy, "src/tax.rs"), None);
     let script = fs::metadata(copy.join("run.sh")).expect("a file");
     assert_eq!(script.permissions().mode() & 0o111, 0o111);
-    // The Git folder of an agent is shown there.
+    // The one that belongs to the copy is shown there.
     let git = fs::read_dir(copy.join(".git")).expect("a folder");
     assert_eq!(git.count(), 0);
     let committed = story.try_commit(&story.start).await.expect("commit");
@@ -84,8 +96,60 @@ async fn a_folder_with_something_in_it_gets_no_copy() {
     fs::create_dir(&to).expect("folder");
     fs::write(to.join("left.rs"), "from before\n").expect("write");
 
-    let copied = story.world.folders.copy(&story.folder, &to).await;
+    let git = empty(&story, "copy-git");
+    let copied = story.world.folders.copy(&story.folder, &to, &git).await;
 
     assert!(matches!(copied, Err(GitError::File { .. })), "{copied:?}");
     assert_eq!(read(&to, "total.rs"), None);
+}
+
+/// Tests ask it for the names of all files, or whether generated ones have changed.
+#[tokio::test]
+async fn git_in_the_copy_knows_exactly_its_files() {
+    let story = Story::new().await;
+    story.write("before.rs", "from an earlier step\n");
+    let tip = story.commit(&story.start).await;
+    story.write("total.rs", "changed\n");
+    story.write("new.rs", "new\n");
+    story.write("run.log", "ignored\n");
+    fs::remove_file(story.path("src/tax.rs")).expect("delete");
+
+    let Copied { tree, git } = try_copy(&story).await;
+
+    let ask = |words: &[&str]| story.world.agent_git(&git, words);
+    // This one compares the times of the files and doesn't look into them.
+    assert_eq!(ask(&["diff-files", "--name-only"]), "");
+    assert_eq!(
+        ask(&["status", "--porcelain"]),
+        "A  new.rs\nD  src/tax.rs\nM  total.rs"
+    );
+    assert_eq!(ask(&["write-tree"]), tree.as_str());
+    assert_eq!(ask(&["rev-parse", "HEAD"]), tip.as_str());
+    assert_eq!(ask(&["branch", "--show-current"]), BRANCH);
+    assert_eq!(ask(&["config", "user.name"]), "Robin");
+    ask(&["fsck", "--strict"]);
+}
+
+/// Otherwise the commit of a test would be pushed with the story, and a tag would keep
+/// the next agent from its work.
+#[tokio::test]
+async fn what_tests_do_with_git_ends_with_the_copy() {
+    let story = Story::new().await;
+    story.write("new.rs", "new\n");
+    let refs = || story.git(&["for-each-ref"]);
+    let before = refs();
+
+    let AgentGit { folder, git, .. } = try_copy(&story).await.git;
+    let ask = |words: &[&str]| {
+        let place = ["--git-dir", git.to_str().expect("text"), "--work-tree", "."];
+        story.world.git_in(&folder, &[&place, words].concat())
+    };
+    ask(&["commit", "--quiet", "-m", "from a test"]);
+    ask(&["tag", "-a", "-m", "a tag", "tested"]);
+    fs::write(folder.join("total.rs"), "changed\n").expect("write");
+    ask(&["stash", "--quiet"]);
+
+    assert_eq!(refs(), before);
+    let commit = story.commit(&story.start).await;
+    assert_eq!(story.parents(&commit), [story.start.clone()]);
 }

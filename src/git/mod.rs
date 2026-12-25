@@ -143,6 +143,7 @@ pub use agreed_files::AgreedFiles;
 pub use branch::{NameError, branch_name, check_branch};
 pub use commit::Committed;
 pub use compare::{FileKind, FilePair, FileSide, Text};
+pub use copy::Copied;
 pub use create::Created;
 pub(crate) use error::brought_back;
 pub use error::{Busy, GitError, Operation, Taken, TooBig};

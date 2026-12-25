@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::agent::mark_unattended;
 use super::create::Created;
 use super::error::{GitError, Taken};
 use super::files::rename;
@@ -124,6 +125,11 @@ impl WorkFolders {
             return Err(GitError::Missing(old.path.clone()));
         }
         self.set_aside(&old.branch).await?;
+        // The user wants its commits, whoever made them.
+        let data = self.folder_of(&old.branch).data();
+        if data.exists() {
+            mark_unattended(&data, false).await?;
+        }
         rename(&old.path, &self.agent_of(&old.branch)).await
     }
 

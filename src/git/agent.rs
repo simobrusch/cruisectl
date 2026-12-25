@@ -6,6 +6,7 @@
 
 use std::fmt::Write;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -29,7 +30,12 @@ use super::submodules::index;
 use super::transfer::{pack, unpack};
 use super::walk::Place;
 use super::work_folder::{WorkFolder, WorkFolders, name_of};
+use crate::files::replace;
 use crate::pty::{AgentHome, Limits, Network};
+
+/// Lies in the work folder's Git folder as long as the agent there is one that nobody
+/// watches. That one can't reach it.
+const UNATTENDED: &str = "cruisectl-unattended";
 
 /// What the sandbox of an agent has to show.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,6 +83,21 @@ impl WorkFolders {
     /// [`WorkFolders::import`] and [`WorkFolders::put_agent_aside`]. No agent
     /// may still be running here.
     pub async fn prepare_agent(&self, folder: &WorkFolder) -> Result<AgentGit, GitError> {
+        self.prepare(folder, false).await
+    }
+
+    /// The same for an agent that nobody watches. It may only change files: its commits
+    /// are never taken over, so their messages reach nobody. They stay in one of
+    /// [`WorkFolders::old_agents`].
+    pub async fn prepare_unattended(&self, folder: &WorkFolder) -> Result<AgentGit, GitError> {
+        self.prepare(folder, true).await
+    }
+
+    async fn prepare(
+        &self,
+        folder: &WorkFolder,
+        is_unattended: bool,
+    ) -> Result<AgentGit, GitError> {
         if !self.store.git.has_sandbox() {
             return Err(GitError::NoSandbox);
         }
@@ -103,6 +124,8 @@ impl WorkFolders {
         let new = self.build_agent(folder, &own, &tip).await?;
         drop_ref(&own, WAITING).await?;
         self.set_aside(&folder.branch).await?;
+        // Now, while there is none that it could be about.
+        mark_unattended(&folder.data(), is_unattended).await?;
         rename(&new.path, &git).await?;
         Ok(AgentGit {
             folder: folder.path.clone(),
@@ -130,6 +153,14 @@ impl WorkFolders {
             }
         };
         self.set_aside(branch).await
+    }
+
+    /// Leaves the commits of an agent that nobody watched where nobody looks for new ones.
+    pub(super) async fn leave_unattended(&self, folder: &WorkFolder) -> Result<(), GitError> {
+        if folder.data().join(UNATTENDED).exists() {
+            self.set_aside(&folder.branch).await?;
+        }
+        Ok(())
     }
 
     /// Also called for a branch whose work folder is gone.
@@ -178,6 +209,25 @@ impl WorkFolders {
         tip: &Commit,
     ) -> Result<Arc<Temp>, GitError> {
         let temp = Arc::new(self.store.scratch.folder()?);
+        // Also files that are only in the index so far.
+        let wanted = format!("{tip}\n{}", self.store.without_known().await?);
+        let packed = pack(own, &wanted, Some("--indexed-objects")).await?;
+        self.fill_repo(folder, &temp.path, tip, &packed, Some(&temp))
+            .await?;
+        self.copy_index(folder, own, &temp.path).await?;
+        Ok(temp)
+    }
+
+    /// Makes a repo in this empty folder: with the branch at `tip`, and with the objects
+    /// that are in the pack. `kept` stays as long as Git writes there.
+    pub(super) async fn fill_repo(
+        &self,
+        folder: &WorkFolder,
+        data: &Path,
+        tip: &Commit,
+        packed: &Path,
+        kept: Option<&Arc<Temp>>,
+    ) -> Result<(), GitError> {
         let refs = format!("{tip} refs/heads/{}\n", folder.branch);
         let layout = Layout {
             config: core(false, self.store.format) + &self.who_commits(folder).await?,
@@ -185,18 +235,14 @@ impl WorkFolders {
             borrows_from: Some(&self.objects()),
             refs: refs.as_bytes(),
         };
-        let written = layout.write(&temp.path);
-        written.map_err(|error| GitError::file(&temp.path, &error))?;
-        // Also files that are only in the index so far.
-        let wanted = format!("{tip}\n{}", self.store.without_known().await?);
-        let packed = pack(own, &wanted, Some("--indexed-objects")).await?;
+        let written = layout.write(data);
+        written.map_err(|error| GitError::file(data, &error))?;
         let call = |words: [&str; 4]| {
-            let call = Call::new(Settings::Ours, words).with("GIT_DIR", &temp.path);
-            call.keep(&temp)
+            let call = Call::new(Settings::Ours, words).with("GIT_DIR", data);
+            kept.into_iter().fold(call, Call::keep)
         };
-        self.store.git.ask(&unpack(call, &packed)?).await?;
-        self.copy_index(folder, own, &temp.path).await?;
-        Ok(temp)
+        let unpacked = self.store.git.ask(&unpack(call, packed)?).await;
+        unpacked.map(drop)
     }
 
     /// In one piece, although the user may have split it.
@@ -237,6 +283,23 @@ impl WorkFolders {
         }
         Ok(text)
     }
+}
+
+/// Notes whose commits the next Git folder of an agent will have.
+pub(super) async fn mark_unattended(data: &Path, is_unattended: bool) -> Result<(), GitError> {
+    let mark = data.join(UNATTENDED);
+    on_disk(move || {
+        let done = if is_unattended {
+            replace(&mark, "")
+        } else {
+            match fs::remove_file(&mark) {
+                Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+                gone => gone,
+            }
+        };
+        done.map_err(|error| GitError::file(&mark, &error))
+    })
+    .await
 }
 
 /// The full paths of these folders, with no link on the way: the sandbox would

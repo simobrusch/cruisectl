@@ -449,6 +449,37 @@ async fn what_tests_do_with_git_stays_in_the_copy() {
     assert_eq!(newest.parents, [base], "only our commit is there");
 }
 
+/// The agent was told not to commit, and its message could stop the checks on GitHub.
+#[tokio::test]
+async fn what_an_agent_commits_itself_is_pushed_with_our_message() {
+    let site = Site::new().await;
+    if !has_sandbox(&site.world.git) {
+        return;
+    }
+    let base = site.make().await;
+    let agent = site.folders.agent_place(&place()).await.expect("a place");
+    site.write("new.rs", "new\n").await;
+    let git = |words: &[&str]| {
+        let place = [
+            "--git-dir",
+            agent.git.to_str().expect("text"),
+            "--work-tree",
+            ".",
+        ];
+        site.world.git_in(&agent.folder, &[&place, words].concat())
+    };
+    git(&["add", "new.rs"]);
+    git(&["commit", "--quiet", "-m", "wip [skip ci]"]);
+    site.folders.leave_place(&agent).await;
+
+    let commit = site.commit(&base).await;
+
+    let newest = site.folders.newest(&place()).await.expect("newest");
+    assert_eq!((newest.commit, newest.parents), (commit, vec![base]));
+    let log = ["log", "--format=%s", "-1"];
+    assert_eq!(site.world.git_in(&agent.folder, &log), "Round");
+}
+
 /// Some tests ask Git whether generated files have changed, or for the names of all files.
 #[tokio::test]
 async fn git_in_the_copy_knows_the_files_as_they_are() {

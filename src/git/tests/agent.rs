@@ -7,8 +7,11 @@ use jiff::Timestamp;
 
 use super::hidden::HIDDEN;
 use super::remove::kept;
+use super::story::Story;
 use super::world::{BRANCH, World, has_sandbox};
-use crate::git::{AgentGit, Busy, GitError, Kept, LostCommit, Operation, Store, WorkFolders};
+use crate::git::{
+    AgentGit, Busy, GitError, Imported, Kept, LostCommit, Operation, Store, WorkFolders,
+};
 
 #[tokio::test]
 async fn an_agent_starts_where_the_work_folder_is() {
@@ -325,4 +328,65 @@ async fn all_paths_for_the_sandbox_are_real() {
     for path in [&agent.folder, &agent.git, &agent.reads[0]] {
         assert_eq!(path, &path.canonicalize().expect("path"));
     }
+}
+
+/// Its messages could stop the checks on GitHub, and it was told not to commit.
+#[tokio::test]
+async fn commits_of_an_agent_that_nobody_watches_are_not_taken_over() {
+    let story = Story::new().await;
+    if !has_sandbox(&story.world.git) {
+        return;
+    }
+    let folders = &story.world.folders;
+    let agent = folders.prepare_unattended(&story.folder).await;
+    let agent = agent.expect("should prepare");
+    story.world.agent_work(&agent, "round.rs");
+    fs::write(story.path("later.rs"), "later\n").expect("write");
+
+    let committed = story.commit(&story.start).await;
+
+    assert_eq!(story.parents(&committed), [story.start.clone()]);
+    let message = ["show", "--no-patch", "--format=%B", committed.as_str()];
+    assert_eq!(story.git(&message), "work");
+    let files = story.files_in(committed.as_str());
+    for file in ["round.rs", "later.rs"] {
+        assert!(files.contains(&file.to_string()), "{files:?}");
+    }
+    let old = folders.old_agents().await.expect("list");
+    assert_eq!(old.len(), 1, "nothing is lost");
+    folders
+        .prepare_agent(&story.folder)
+        .await
+        .expect("the next one");
+}
+
+/// The next one can be an agent that the user talks to.
+#[tokio::test]
+async fn commits_of_the_next_agent_count_again() {
+    let story = Story::new().await;
+    if !has_sandbox(&story.world.git) {
+        return;
+    }
+    let folders = &story.world.folders;
+    let first = folders.prepare_unattended(&story.folder).await;
+    let left = story
+        .world
+        .agent_work(&first.expect("should prepare"), "round.rs");
+    let second = story.world.prepare(&story.folder).await;
+    let commit = story.world.agent_work(&second, "next.rs");
+
+    story.tree().await;
+    assert_eq!(story.head(), commit);
+
+    // Whoever puts an old one back wants what is in it.
+    let old = folders.old_agents().await.expect("list");
+    let old = old.last().expect("the first one");
+    folders
+        .prepare_unattended(&story.folder)
+        .await
+        .expect("a third");
+    folders.restore_agent(old).await.expect("should put back");
+    let imported = folders.import(&story.folder).await.expect("should import");
+    let theirs = matches!(&imported, Imported::Diverged { theirs, .. } if *theirs == left);
+    assert!(theirs, "{imported:?}");
 }
