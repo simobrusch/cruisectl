@@ -555,13 +555,13 @@ fn deeds_to_do() -> Vec<ToEngine> {
         errand: Box::new(deed.into()),
         consent,
     });
-    let whole = ToEngine::Do {
+    let whole = [errand(), start_errand()].map(|errand| ToEngine::Do {
         id: 1,
         me: Some(alex().id),
-        errand: Box::new(errand()),
+        errand: Box::new(errand),
         consent: Consent::Yes,
-    };
-    does.chain([whole]).collect()
+    });
+    does.chain(whole).collect()
 }
 
 fn drafts() -> ([ToEngine; 5], [ToUi; 3]) {

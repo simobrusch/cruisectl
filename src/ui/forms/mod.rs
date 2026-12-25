@@ -80,6 +80,11 @@ pub trait Form: Debug {
     /// What was read for [`FormStep::Look`].
     fn on_look(&mut self, _content: &Content) {}
 
+    /// What to read as soon as it opens. See [`FormStep::Look`].
+    fn first_look(&self) -> Option<Subject> {
+        None
+    }
+
     /// The answer to [`FormStep::Draft`]: the notes as they are now, or why they
     /// aren't saved. The app says that too.
     fn on_draft(&mut self, _answer: Result<Option<&ReviewDraft>, &str>) {}
