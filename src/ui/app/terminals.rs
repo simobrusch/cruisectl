@@ -49,7 +49,12 @@ impl App {
 
     /// Whether the ends of clicks and drags are of use.
     pub fn wants_drags(&self) -> bool {
-        self.panes.is_shown
+        self.panes.is_shown || self.carry.is_some()
+    }
+
+    /// Whether the pointer has something since the button went down.
+    pub fn is_holding(&self) -> bool {
+        self.panes.drag.is_some() || self.carry.is_some()
     }
 
     /// The shape of the cursor and whether it blinks, if a program has it.
@@ -61,6 +66,9 @@ impl App {
     /// The user went to another window, or came back.
     pub fn on_focus(&mut self, has_focus: bool) {
         self.panes.is_away = !has_focus;
+        if !has_focus {
+            self.end_drag();
+        }
     }
 
     /// Whether keys go to a program. The question about a paste interrupts that,

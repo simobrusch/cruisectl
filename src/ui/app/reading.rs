@@ -25,6 +25,7 @@ impl App {
     /// Call this after every change and at least once a second.
     pub fn on_tick(&mut self, now: Timestamp) -> Vec<Effect> {
         self.messages.on_tick(now);
+        self.scroll_at_edge(now);
         self.tell_new_commits();
         let kept = self.keep_story(now);
         let asked = self.ask_engine(now);

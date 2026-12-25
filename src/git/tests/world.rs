@@ -173,7 +173,7 @@ impl World {
     /// Pushes what is checked out.
     pub async fn push(&self, folder: &WorkFolder) -> Result<Commit, GitError> {
         let commit = self.commit_of(folder.path(), "HEAD");
-        let pushed = self.folders.push(folder, &commit, &[]).await;
+        let pushed = self.folders.push(folder, &commit, &[], &[]).await;
         pushed.map(|()| commit)
     }
 

@@ -1,0 +1,27 @@
+---
+source: tests/ui/failing_care.rs
+expression: form.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board                                                  synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────
+ ✗ CI   failed   shop/billing-api   PAY-148-fix-date-parsing
+
+▌✗ unit tests   Run tests
+   Probably why it failed   src/date.rs:41
+     parse_date_utc FAILED
+       expected 2026-03-29T01:00
+       got      2026-03-29T02:00
+   The log can't be read. GitHub doesn't let your login do this: Must have
+   admin rights to Repository.
+   What GitHub noted about this job could not be read, and may name another
+   reason. cruisectl tries it again.
+
+   GitHub didn't send all jobs, so another one may have failed first. cruisectl
+   tries it again.
+
+ Other failed jobs
+ ✗ build   Run tests
+     Probably: parse_date_utc FAILED
+ Enter Whole log   / Search   Esc Close

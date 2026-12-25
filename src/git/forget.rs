@@ -10,13 +10,14 @@ use super::error::GitError;
 use super::half_merge::{HalfMerge, drop_note};
 use super::keep::keep_ours;
 use super::lacking::lacking;
-use super::markers::marked;
+use super::markers::{MarkedFile, marked};
+use super::missing::MissingChange;
 use super::refused::Refused;
 use super::repo::Commit;
 use super::stand_in::StandIn;
 use super::state::{check_idle, on_branch};
 use super::status::paths_in;
-use super::tree::{Purpose, Tree, sorted, tip_of, tree_of};
+use super::tree::{Purpose, Tree, tip_of, tree_of};
 use super::work_folder::{WorkFolder, WorkFolders};
 
 /// What is left to do in a merge of main. Hand it to
@@ -24,9 +25,10 @@ use super::work_folder::{WorkFolder, WorkFolders};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StillOpen {
     /// Files with marks of a conflict, in the work folder or on the branch.
-    pub marks: Vec<PathBuf>,
-    /// Files in which the branch or the work folder lacks what main has changed.
-    pub lacking: Vec<PathBuf>,
+    pub marks: Vec<MarkedFile>,
+    /// What main has changed, but the branch or the work folder lacks. A file is
+    /// here twice if it lacks something in both, but not the same.
+    pub lacking: Vec<MissingChange>,
     /// The newest commit of the branch and all files in the work folder, as they
     /// were for this look.
     pub tip: Commit,
@@ -102,12 +104,17 @@ impl WorkFolders {
         // The branch can have all while the files are the old ones, if an undo was
         // cut off. The next commit would take back what main has changed.
         for files in [&tree, &branch] {
-            marks.extend(marked(own, &olds, files, &half.files).await?);
+            marks.extend(marked(own, &olds, files, &half.files, &[]).await?);
             lacks.extend(lacking(own, half, files).await?);
         }
+        // Of the same path, the one of the work folder stays the first.
+        marks.sort_by(|one, other| one.path.cmp(&other.path));
+        marks.dedup();
+        lacks.sort_by(|one, other| one.path.cmp(&other.path));
+        lacks.dedup();
         Ok(StillOpen {
-            marks: sorted(marks),
-            lacking: sorted(lacks),
+            marks,
+            lacking: lacks,
             tip,
             tree,
         })

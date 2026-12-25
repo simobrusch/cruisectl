@@ -226,6 +226,8 @@ pub fn before_jira(s: &Snapshot) -> Option<&'static str> {
     })
 }
 
+pub const NO_SPRINTS: &str = "This board has no sprints.";
+
 /// Where `h` and `l` do nothing, but another key goes to the side. The app puts
 /// in the key.
 pub const TO_THE_LEFT: &str = "Use {pane_left} for the pane to the left.";
@@ -238,12 +240,16 @@ pub const TO_THE_NEXT_TAB: &str = "Use {next_tab} for the next tab.";
 pub fn notice(cmd: Cmd, is_filtered: bool) -> Option<String> {
     let text = match cmd {
         Cmd::MoveLeft | Cmd::MoveRight | Cmd::CardLeft | Cmd::CardRight => "Use this in :board.",
-        Cmd::RankDown | Cmd::RankUp | Cmd::ToggleSprint | Cmd::Select => "Use this in :backlog.",
+        Cmd::RankDown | Cmd::RankUp | Cmd::ToggleSprint | Cmd::ToSprint | Cmd::Select => {
+            "Use this in :backlog."
+        }
         Cmd::Tab(_) | Cmd::NextTab | Cmd::PreviousTab | Cmd::NextChange | Cmd::PreviousChange => {
             "Use this in the details of an item."
         }
         Cmd::Type | Cmd::Copy | Cmd::SelectLines => "Use this in an open terminal.",
-        Cmd::Stop | Cmd::Story => "Use this in :agents.",
+        Cmd::Stop => "Use this on an agent or a run.",
+        Cmd::Story => "Use this in :agents.",
+        Cmd::Rerun => "Use this on a run.",
         Cmd::Browser | Cmd::Reload => "Use this in the details of a story.",
         // With a filter, they have no use only if there is no match.
         Cmd::NextMatch | Cmd::PreviousMatch if is_filtered => NOTHING_MATCHES,

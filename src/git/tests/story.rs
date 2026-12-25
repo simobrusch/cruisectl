@@ -1,13 +1,14 @@
 //! A story in its work folder, and a main branch that moves on.
 
 use std::ffi::OsString;
+use std::fmt::Debug;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::world::World;
 use crate::git::{
-    Commit, Committed, ForgottenMerge, GitError, MainMerged, Refused, StillOpen, Tree, Undone,
-    WorkFolder,
+    AgreedFiles, Commit, Committed, ForgottenMerge, GitError, MainMerged, MarkedFile,
+    MissingChange, Refused, StillOpen, Tree, Undone, WorkFolder,
 };
 
 /// The user, as in the settings. The variables of `World` name someone else.
@@ -92,8 +93,18 @@ impl Story {
     }
 
     pub async fn try_commit(&self, since: &Commit) -> Result<Committed, GitError> {
+        self.commit_with(since, &AgreedFiles::default()).await
+    }
+
+    pub async fn commit_with(
+        &self,
+        since: &Commit,
+        agreed: &AgreedFiles,
+    ) -> Result<Committed, GitError> {
         let folders = &self.world.folders;
-        folders.commit_all(&self.folder, since, "work", &[]).await
+        folders
+            .commit_all(&self.folder, since, "work", agreed)
+            .await
     }
 
     pub async fn commit(&self, since: &Commit) -> Commit {
@@ -129,8 +140,37 @@ impl Story {
     }
 
     pub async fn finish(&self, since: &Commit, main: &Commit) -> Result<Committed, GitError> {
+        self.finish_with(since, main, &AgreedFiles::default()).await
+    }
+
+    pub async fn finish_with(
+        &self,
+        since: &Commit,
+        main: &Commit,
+        agreed: &AgreedFiles,
+    ) -> Result<Committed, GitError> {
         let folders = &self.world.folders;
-        folders.finish_merge(&self.folder, since, main, &[]).await
+        folders
+            .finish_merge(&self.folder, since, main, agreed)
+            .await
+    }
+
+    /// What the merge that waits may lack of main.
+    pub async fn missing(&self, since: &Commit, main: &Commit) -> Vec<MissingChange> {
+        match self.finish(since, main).await {
+            Err(GitError::Refused(Refused::Dropped(missing))) => missing,
+            finished => panic!("{finished:?}"),
+        }
+    }
+
+    /// The end of a merge after the user has agreed to all that it may lack.
+    pub async fn finish_anyway(&self, since: &Commit, main: &Commit) -> Committed {
+        let agreed = AgreedFiles {
+            missing: self.missing(since, main).await,
+            ..AgreedFiles::default()
+        };
+        let finished = self.finish_with(since, main, &agreed).await;
+        finished.expect("finish")
     }
 
     pub async fn undo(&self) -> Option<Undone> {
@@ -177,6 +217,54 @@ impl Story {
     pub fn status(&self) -> String {
         self.git(&["status", "--porcelain"])
     }
+}
+
+/// The names of the files alone, each once.
+pub fn files_of(missing: &[MissingChange]) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = missing.iter().map(|change| change.path.clone()).collect();
+    files.dedup();
+    files
+}
+
+pub fn agreed_to(doubts: &[impl AsRef<Path>]) -> AgreedFiles {
+    AgreedFiles {
+        doubts: doubts
+            .iter()
+            .map(|path| path.as_ref().to_path_buf())
+            .collect(),
+        ..AgreedFiles::default()
+    }
+}
+
+/// The files with marks of a conflict.
+pub fn names_of(marked: &[MarkedFile]) -> Vec<PathBuf> {
+    marked.iter().map(|file| file.path.clone()).collect()
+}
+
+/// Fails unless this was refused because of marks in these files.
+#[track_caller]
+pub fn has_marks<T: Debug>(result: Result<T, GitError>, files: &[&str]) -> Vec<MarkedFile> {
+    let Err(GitError::Refused(Refused::Markers(marked))) = result else {
+        panic!("no marks were found");
+    };
+    assert_eq!(
+        names_of(&marked),
+        files.iter().map(PathBuf::from).collect::<Vec<_>>()
+    );
+    marked
+}
+
+/// Fails unless this was refused because these files may lack something of main.
+#[track_caller]
+pub fn is_dropped<T: Debug>(result: Result<T, GitError>, files: &[&str]) -> Vec<MissingChange> {
+    let Err(GitError::Refused(Refused::Dropped(missing))) = result else {
+        panic!("nothing is missing");
+    };
+    assert_eq!(
+        files_of(&missing),
+        files.iter().map(PathBuf::from).collect::<Vec<_>>()
+    );
+    missing
 }
 
 /// Put together, or scanners take this file for one with keys.

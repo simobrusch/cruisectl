@@ -444,7 +444,7 @@ fn every_list_offers_a_comment_and_time_for_its_story() {
             ("Log time (T)", PostKind::Time),
         ] {
             let mut ui = Ui::demo();
-            ui.size = (200, 45);
+            ui.size = (240, 45);
             ui.command(screen);
             ui.right_click(title);
             let (_, request) = asked(&ui.click(entry));

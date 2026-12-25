@@ -24,11 +24,7 @@ fn help_lists_every_key_and_command_in_groups() {
     for binding in KeyMap::default().bindings() {
         let action = binding.action;
         assert!(help.contains(action.group), "{}", action.group);
-        // So far this key only restarts a stopped engine.
-        let what = match action.name {
-            "rerun" => "Restart stopped engine",
-            _ => action.description,
-        };
+        let what = action.description;
         assert!(help.contains(what), "{what}");
         for keys in &binding.keys {
             assert!(help.contains(&display(keys)), "{}", display(keys));
@@ -71,8 +67,8 @@ fn the_position_in_the_help_covers_no_text() {
     let row = |ui: &Ui| ui.lines().swap_remove(22).trim().to_string();
     assert!(row(&ui).starts_with("1-18 of "), "{}", row(&ui));
 
-    ui.size = (120, 56);
-    let last = ui.lines().swap_remove(54);
+    ui.size = (120, 57);
+    let last = ui.lines().swap_remove(55);
     assert_eq!(last, "", "everything is in view");
 }
 
