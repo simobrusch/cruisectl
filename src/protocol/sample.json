@@ -1,5 +1,5 @@
 {
-  "protocol": 19,
+  "protocol": 20,
   "to_engine": [
     [
       {
@@ -1639,6 +1639,216 @@
           "session": "00000000-0000-0000-0000-000000000002"
         }
       }
+    ],
+    [
+      {
+        "Post": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Start": {
+              "key": "PAY-1",
+              "kind": "Comment"
+            }
+          }
+        }
+      },
+      {
+        "Post": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Start": {
+              "key": "PAY-1",
+              "kind": {
+                "Reply": "7"
+              }
+            }
+          }
+        }
+      },
+      {
+        "Post": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Start": {
+              "key": "PAY-1",
+              "kind": {
+                "Edit": "8"
+              }
+            }
+          }
+        }
+      },
+      {
+        "Post": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Start": {
+              "key": "PAY-1",
+              "kind": "Time"
+            }
+          }
+        }
+      },
+      {
+        "Post": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Open": {
+              "id": "00000000-0000-0000-0000-000000000001"
+            }
+          }
+        }
+      },
+      {
+        "Post": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Keep": {
+              "id": "00000000-0000-0000-0000-000000000001",
+              "input": {
+                "people": [
+                  {
+                    "id": "a1",
+                    "name": "Alex"
+                  }
+                ],
+                "spent": "1h 30m",
+                "started": "2026-12-24 09:30",
+                "text": "@Alex Example, done."
+              },
+              "key": "PAY-1",
+              "kind": "Comment",
+              "typing": {
+                "edited": [
+                  {
+                    "file": "00000000-0000-0000-0000-000000000004",
+                    "version": 9
+                  }
+                ],
+                "edits": null,
+                "now": "00000000-0000-0000-0000-000000000003",
+                "seen": [
+                  "00000000-0000-0000-0000-000000000002"
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "Post": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Send": {
+              "agreed": "00000000-0000-0000-0000-000000000005",
+              "post": {
+                "id": "00000000-0000-0000-0000-000000000001",
+                "input": {
+                  "people": [
+                    {
+                      "id": "a1",
+                      "name": "Alex"
+                    }
+                  ],
+                  "spent": "1h 30m",
+                  "started": "2026-12-24 09:30",
+                  "text": "@Alex Example, done."
+                },
+                "key": "PAY-1",
+                "kind": "Comment",
+                "typing": {
+                  "edited": [
+                    {
+                      "file": "00000000-0000-0000-0000-000000000004",
+                      "version": 9
+                    }
+                  ],
+                  "edits": null,
+                  "now": "00000000-0000-0000-0000-000000000003",
+                  "seen": [
+                    "00000000-0000-0000-0000-000000000002"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "Post": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Drop": {
+              "confirmed": true,
+              "id": "00000000-0000-0000-0000-000000000001",
+              "seen": [
+                "00000000-0000-0000-0000-000000000002"
+              ],
+              "texts": [
+                {
+                  "file": "00000000-0000-0000-0000-000000000004",
+                  "version": 7
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "Post": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Shown": {
+              "id": "00000000-0000-0000-0000-000000000001"
+            }
+          }
+        }
+      }
     ]
   ],
   "to_ui": [
@@ -1819,6 +2029,75 @@
         ],
         "pending": [
           "PAY-1"
+        ],
+        "posts": [
+          {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "is_on_disk": true,
+            "key": "PAY-1",
+            "kind": "Comment",
+            "since": "1970-01-01T00:00:07Z",
+            "stage": "Writing",
+            "start": "Done."
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "is_on_disk": true,
+            "key": "PAY-1",
+            "kind": "Comment",
+            "since": "1970-01-01T00:00:07Z",
+            "stage": "Sending",
+            "start": "Done."
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "is_on_disk": true,
+            "key": "PAY-1",
+            "kind": "Comment",
+            "since": "1970-01-01T00:00:07Z",
+            "stage": "Unclear",
+            "start": "Done."
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "is_on_disk": true,
+            "key": "PAY-1",
+            "kind": "Comment",
+            "since": "1970-01-01T00:00:07Z",
+            "stage": {
+              "Unknown": "Busy."
+            },
+            "start": "Done."
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "is_on_disk": true,
+            "key": "PAY-1",
+            "kind": "Comment",
+            "since": "1970-01-01T00:00:07Z",
+            "stage": "Missing",
+            "start": "Done."
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "is_on_disk": true,
+            "key": "PAY-1",
+            "kind": "Comment",
+            "since": "1970-01-01T00:00:07Z",
+            "stage": {
+              "Refused": "No."
+            },
+            "start": "Done."
+          },
+          {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "is_on_disk": true,
+            "key": "PAY-1",
+            "kind": "Comment",
+            "since": "1970-01-01T00:00:07Z",
+            "stage": "Arrived",
+            "start": "Done."
+          }
         ],
         "problems": [
           "You're offline."
@@ -4906,10 +5185,19 @@
                   "size": 2048
                 }
               ],
+              "closed": {
+                "comments": "Customers would see it.",
+                "time": "Off."
+              },
               "comment_total": 4,
               "comments": [
                 {
                   "at": "1970-01-01T00:00:08Z",
+                  "audience": {
+                    "id": "7f1a",
+                    "kind": "Group",
+                    "name": "staff"
+                  },
                   "author": {
                     "id": "a1",
                     "name": "Alex"
@@ -6658,6 +6946,144 @@
               ],
               "remark": "The backlog couldn't be read."
             }
+          },
+          "ask": 1
+        }
+      }
+    ],
+    [
+      {
+        "Post": {
+          "answer": {
+            "Page": {
+              "form": {
+                "answered": null,
+                "audience": {
+                  "id": "7f1a",
+                  "kind": "Group",
+                  "name": "staff"
+                },
+                "day": {
+                  "day": 480,
+                  "week": 2400
+                },
+                "knows_readers": true,
+                "notes": [
+                  "Jira didn't say who is there."
+                ],
+                "people": [
+                  {
+                    "id": "a1",
+                    "name": "Alex"
+                  }
+                ]
+              },
+              "found": {
+                "field": null,
+                "file": "00000000-0000-0000-0000-000000000004",
+                "text": "Done."
+              },
+              "id": "00000000-0000-0000-0000-000000000001",
+              "input": {
+                "people": [
+                  {
+                    "id": "a1",
+                    "name": "Alex"
+                  }
+                ],
+                "spent": "1h 30m",
+                "started": "2026-12-24 09:30",
+                "text": "@Alex Example, done."
+              },
+              "is_kept": true,
+              "key": "PAY-1",
+              "kind": "Time",
+              "may_be_there": true,
+              "version": "00000000-0000-0000-0000-000000000002"
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Post": {
+          "answer": {
+            "Kept": {
+              "id": "00000000-0000-0000-0000-000000000001",
+              "moved": "Moved."
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Post": {
+          "answer": {
+            "Ask": {
+              "agree": "00000000-0000-0000-0000-000000000005",
+              "audience": {
+                "id": "7f1a",
+                "kind": "Group",
+                "name": "staff"
+              },
+              "id": "00000000-0000-0000-0000-000000000001",
+              "question": "Send it?"
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Post": {
+          "answer": {
+            "NotSent": {
+              "id": "00000000-0000-0000-0000-000000000001",
+              "why": "No."
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Post": {
+          "answer": {
+            "WouldLose": {
+              "question": "Throw it away?",
+              "yes": {
+                "Open": {
+                  "id": "00000000-0000-0000-0000-000000000001"
+                }
+              }
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Post": {
+          "answer": {
+            "Done": "Sent."
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Post": {
+          "answer": {
+            "Careful": {
+              "comment": "10001",
+              "id": "00000000-0000-0000-0000-000000000001",
+              "key": "PAY-1",
+              "text": "Look at it."
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Post": {
+          "answer": {
+            "Failed": "No."
           },
           "ask": 1
         }

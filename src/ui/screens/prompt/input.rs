@@ -104,7 +104,7 @@ impl Input {
 }
 
 /// The character that was typed, or `None` for a shortcut such as `Ctrl+d`.
-fn typed_character(c: char, modifiers: KeyModifiers) -> Option<char> {
+pub(in crate::ui) fn typed_character(c: char, modifiers: KeyModifiers) -> Option<char> {
     let ctrl = modifiers.contains(KeyModifiers::CONTROL);
     let alt = modifiers.contains(KeyModifiers::ALT);
     // Some terminals report AltGr as Ctrl+Alt.

@@ -369,7 +369,7 @@ fn the_top_lists_the_keys_that_work() {
     assert!(!hints(&ui).contains("Next tab"), "{}", hints(&ui));
     assert!(hints(&ui).contains("Esc Back"), "{}", hints(&ui));
     assert!(!hints(&ui).contains("Next change"));
-    for description in ["Start an agent", "Approve", "Comment", "Open in the"] {
+    for description in ["Start an agent", "Approve", "Edit your", "Open in the"] {
         assert!(!hints(&ui).contains(description), "{}", hints(&ui));
     }
 

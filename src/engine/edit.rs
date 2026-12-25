@@ -29,7 +29,7 @@ use super::trouble::Source;
 use crate::domain::{
     EditPart, KnownText, Notice, StoryAnswer, StoryForm, StoryPage, StoryRequest, TEXT,
 };
-use crate::story_draft::{EditState, StoryEdit};
+use crate::story_draft::{EditState, EditedText, StoryEdit};
 
 const GONE: &str = "This change isn't here any more. Jira has it, or it was thrown away. Close this \
                     and open the story again.";
@@ -249,8 +249,8 @@ impl Engine {
 /// Names all texts of the editor that would go with this edit.
 fn would_lose(edit: &StoryEdit, seen: Option<&[Uuid]>, left: &Left) -> StoryAnswer {
     let (id, story) = (edit.id, &edit.story);
-    let name = |field: Option<&str>| {
-        let field = field_name(story, field.unwrap_or(TEXT));
+    let name = |about: &EditedText| {
+        let field = field_name(story, about.field.as_deref().unwrap_or(TEXT));
         format!("{}, {field}", story.key)
     };
     let texts = left.told(name).unwrap_or_default();

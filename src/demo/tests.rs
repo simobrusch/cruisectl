@@ -11,6 +11,7 @@ mod changes;
 mod deeds;
 mod details;
 mod github;
+mod posts;
 mod sprints;
 
 fn now() -> Timestamp {
@@ -48,6 +49,7 @@ async fn snapshot(ports: &Ports) -> Snapshot {
         columns: jira.columns,
         unsaved: Vec::new(),
         edits: Vec::new(),
+        posts: Vec::new(),
         elsewhere: 0,
         denied: Vec::new(),
         stories: jira.stories,

@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::{
     Cancelled, Doubt, Ended, ItemRef, JiraAccount, KeptText, Person, Pr, Repo, Review, Run,
-    Session, Shell, StatusId, Story, StoryKey, Unsaved, UnsavedEdit, Verdict,
+    Session, Shell, StatusId, Story, StoryKey, Unsaved, UnsavedEdit, UnsentPost, Verdict,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,6 +131,8 @@ pub struct Snapshot {
     pub unsaved: Vec<Unsaved>,
     /// Changes of stories that aren't in Jira yet.
     pub edits: Vec<UnsavedEdit>,
+    /// Comments and logged time that Jira doesn't have, of all stories.
+    pub posts: Vec<UnsentPost>,
     /// How many more there are of another account or board.
     pub elsewhere: usize,
     /// Empty as long as nobody knows.

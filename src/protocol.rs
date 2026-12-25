@@ -18,13 +18,13 @@ pub use terminal::{HISTORY_PAGE, Input, MAX_INPUT, Signal};
 use crate::cli::Service;
 use crate::domain::{
     Action, Ages, Choice, Consent, Content, Deed, DeedId, Errand, FieldAsk, ItemRef, JiraAccount,
-    MadeItem, Notice, PrId, ReviewDraft, Snapshot, SprintAnswer, SprintRequest, StoryAnswer,
-    StoryDetails, StoryKey, StoryRequest, Subject, TextRef, Unread,
+    MadeItem, Notice, PostAnswer, PostRequest, PrId, ReviewDraft, Snapshot, SprintAnswer,
+    SprintRequest, StoryAnswer, StoryDetails, StoryKey, StoryRequest, Subject, TextRef, Unread,
 };
 use crate::terminal::{Changes, Colors, Page, Size};
 
 /// Grows whenever another message changes shape, which a stored sample checks.
-pub const PROTOCOL: u32 = 19;
+pub const PROTOCOL: u32 = 20;
 
 /// What became of an action, in words for the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,6 +131,14 @@ pub enum ToEngine {
         /// As in [`ToEngine::Act`].
         account: Option<JiraAccount>,
         request: Box<StoryRequest>,
+    },
+    /// Something about a comment or logged time. Every one gets an answer with the
+    /// same number.
+    Post {
+        ask: u64,
+        /// As in [`ToEngine::Act`].
+        account: Option<JiraAccount>,
+        request: Box<PostRequest>,
     },
     /// Something about a whole sprint. It is no [`Action`]: it has no undo. Every
     /// one gets an answer with the same number.
@@ -287,6 +295,10 @@ pub enum ToUi {
     NewStory {
         ask: u64,
         answer: StoryAnswer,
+    },
+    Post {
+        ask: u64,
+        answer: PostAnswer,
     },
     Sprint {
         ask: u64,

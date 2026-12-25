@@ -11,10 +11,11 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::domain::{JiraAccount, StoryInput, StoryKey};
+use crate::domain::{JiraAccount, PostInput, PostKind, StoryInput, StoryKey};
 use crate::paths::{Paths, create_private_dir};
 
 /// More than Jira would ever take.
@@ -71,6 +72,17 @@ impl EditedText {
     }
 }
 
+/// Which comment this text belongs to. It can be all that is left of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EditedPost {
+    pub draft: Uuid,
+    pub account: Option<JiraAccount>,
+    pub key: StoryKey,
+    pub kind: PostKind,
+    /// As it was before the editor started.
+    pub input: PostInput,
+}
+
 /// A file that belongs to a window. Dropping this doesn't delete it, but then
 /// others may take its text.
 #[derive(Debug)]
@@ -125,18 +137,27 @@ fn is_missing(removed: &io::Result<()>) -> bool {
 
 /// A text whose window is gone.
 #[derive(Debug, PartialEq)]
-pub struct LeftText {
+pub struct LeftText<A = EditedText> {
     pub file: Uuid,
-    pub about: EditedText,
+    pub about: A,
     pub text: String,
 }
 
-#[derive(Debug, Default)]
-pub struct LeftTexts {
+#[derive(Debug)]
+pub struct LeftTexts<A = EditedText> {
     /// The oldest one first.
-    pub texts: Vec<LeftText>,
+    pub texts: Vec<LeftText<A>>,
     /// Those that can't be read, or that belong to nothing.
     pub unreadable: Vec<PathBuf>,
+}
+
+impl<A> Default for LeftTexts<A> {
+    fn default() -> Self {
+        Self {
+            texts: Vec::new(),
+            unreadable: Vec::new(),
+        }
+    }
 }
 
 impl EditorFiles {
@@ -149,6 +170,14 @@ impl EditorFiles {
         }
     }
 
+    /// Those with comments, which no older version may take for stories.
+    pub fn of_posts(paths: &Paths) -> Self {
+        Self {
+            folder: paths.data_dir.join("editing-comments"),
+            ..Self::new(paths)
+        }
+    }
+
     /// Removes everything, for the demo.
     pub fn clear(&self) -> io::Result<()> {
         match fs::remove_dir_all(&self.folder) {
@@ -158,7 +187,7 @@ impl EditorFiles {
     }
 
     /// A new file with this text, which only the user can read.
-    pub fn lend(&self, about: &EditedText, text: &str) -> io::Result<EditorFile> {
+    pub fn lend(&self, about: &impl Serialize, text: &str) -> io::Result<EditorFile> {
         create_private_dir(&self.folder)?;
         let id = Uuid::new_v4();
         let mut lock = create(&self.path(id, ABOUT))?;
@@ -187,6 +216,11 @@ impl EditorFiles {
 
     /// The texts that no window has any more. Blocks.
     pub fn left(&self) -> LeftTexts {
+        self.left_of()
+    }
+
+    /// The same for any kind of text.
+    pub fn left_of<A: DeserializeOwned>(&self) -> LeftTexts<A> {
         let _turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
         self.bring_back();
         let mut left = LeftTexts::default();
@@ -209,7 +243,7 @@ impl EditorFiles {
         left
     }
 
-    fn take(&self, id: Uuid, left: &mut LeftTexts) {
+    fn take<A: DeserializeOwned>(&self, id: Uuid, left: &mut LeftTexts<A>) {
         let path = self.path(id, TEXT);
         let about = read(&self.path(id, ABOUT)).ok();
         let about = about.and_then(|about| serde_json::from_str(&about).ok());

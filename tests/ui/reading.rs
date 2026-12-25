@@ -221,6 +221,7 @@ fn commented(count: i64, words: usize) -> StoryDetails {
             "Comment {number}. {}",
             "word ".repeat(words)
         ))],
+        audience: None,
     };
     StoryDetails {
         comments: (1..=count).map(comment).collect(),
@@ -347,6 +348,7 @@ fn control_characters_never_reach_the_terminal() {
         author: person(evil),
         at: now(),
         text: inner(),
+        audience: None,
     }];
 
     let text = told(details);

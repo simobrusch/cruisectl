@@ -10,17 +10,23 @@ use super::desk::{Entry, input, on_disk, with_input};
 use super::{Account, Engine, Source, State};
 use crate::domain::{DraftDoubt, FoundText, KnownDraft, KnownText, StoryInput, named, start_of};
 use crate::engine::text::one_line;
-use crate::story_draft::{Aside, Draft, DraftStage, LeftText, LeftTexts, Template};
+use crate::story_draft::{
+    Aside, Draft, DraftStage, EditedText, EditorFiles, LeftText, LeftTexts, Template,
+};
 
 /// What closed windows left for one draft or edit.
-pub(in crate::engine) struct Left {
+pub(in crate::engine) struct Left<A = EditedText> {
     /// The draft doesn't have these. The oldest one first.
-    waiting: Vec<LeftText>,
+    waiting: Vec<LeftText<A>>,
     /// Those that it has.
     taken: Vec<KnownText>,
 }
 
-impl Left {
+impl<A> Left<A> {
+    pub fn new(waiting: Vec<LeftText<A>>, taken: Vec<KnownText>) -> Self {
+        Self { waiting, taken }
+    }
+
     pub fn is_nothing(&self) -> bool {
         self.waiting.is_empty()
     }
@@ -40,16 +46,15 @@ impl Left {
         waiting.chain(self.taken.iter().copied()).collect()
     }
 
-    /// Names each text that would be lost. `name` is for the ID of a field, which
-    /// is `None` for the description.
-    pub fn told(&self, name: impl Fn(Option<&str>) -> String) -> Option<String> {
+    /// Names each text that would be lost.
+    pub fn told(&self, name: impl Fn(&A) -> String) -> Option<String> {
         let start = match self.waiting.len() {
             0 => return None,
             1 => "This text was still in your editor and goes with it:",
             _ => "These texts were still in your editor and go with it:",
         };
         let texts = self.waiting.iter().map(|text| {
-            let name = name(text.about.field.as_deref());
+            let name = name(&text.about);
             format!("{name}:\n{}", start_of(&text.text))
         });
         let lines: Vec<String> = [start.into()].into_iter().chain(texts).collect();
@@ -177,46 +182,21 @@ impl Engine {
         &self,
         texts: Vec<KnownText>,
     ) -> Result<Option<Vec<Aside>>, String> {
-        let Some(desk) = self.desk().filter(|_| !texts.is_empty()) else {
-            return Ok(Some(Vec::new()));
-        };
-        let store = desk.store.clone();
-        let aside = on_disk(move || store.editing().set_aside(&texts)).await?;
-        aside.map_err(|error| format!("The files of your editor can't be moved: {}.", error.kind()))
+        set_aside(self.story_files(), texts).await
     }
 
     /// `is_over` if nobody needs them any more. Else they are where they were.
     pub(in crate::engine) async fn end_aside(&self, aside: Vec<Aside>, is_over: bool) {
-        let Some(desk) = self.desk().filter(|_| !aside.is_empty()) else {
-            return;
-        };
-        let store = desk.store.clone();
-        let ended = on_disk(move || {
-            if is_over {
-                store.editing().discard(aside);
-            } else {
-                store.editing().put_back(aside);
-            }
-        });
-        if let Err(why) = ended.await {
-            tracing::warn!("could not end with the files of an editor: {why}");
-        }
+        end_aside(self.story_files(), aside, is_over).await;
     }
 
     /// These are part of a draft on disk now.
-    pub(in crate::engine) async fn remove_texts(&self, files: &[KnownText]) {
-        let Some(desk) = self.desk().filter(|_| !files.is_empty()) else {
-            return;
-        };
-        let (store, files) = (desk.store.clone(), files.to_vec());
-        let removed = on_disk(move || {
-            for file in files {
-                store.editing().remove(file);
-            }
-        });
-        if let Err(why) = removed.await {
-            tracing::warn!("could not remove the files of an editor: {why}");
-        }
+    pub(in crate::engine) async fn remove_texts(&self, texts: &[KnownText]) {
+        remove_texts(self.story_files(), texts).await;
+    }
+
+    fn story_files(&self) -> Option<EditorFiles> {
+        self.desk().map(|desk| desk.store.editing().clone())
     }
 
     async fn left_texts(&self) -> LeftTexts {
@@ -232,7 +212,56 @@ impl Engine {
     }
 }
 
-fn known(text: &LeftText) -> KnownText {
+/// See [`Engine::set_aside`]. Without files, there is nothing to take away.
+pub(in crate::engine) async fn set_aside(
+    files: Option<EditorFiles>,
+    texts: Vec<KnownText>,
+) -> Result<Option<Vec<Aside>>, String> {
+    let Some(files) = files.filter(|_| !texts.is_empty()) else {
+        return Ok(Some(Vec::new()));
+    };
+    let aside = on_disk(move || files.set_aside(&texts)).await?;
+    aside.map_err(|error| format!("The files of your editor can't be moved: {}.", error.kind()))
+}
+
+/// See [`Engine::end_aside`].
+pub(in crate::engine) async fn end_aside(
+    files: Option<EditorFiles>,
+    aside: Vec<Aside>,
+    is_over: bool,
+) {
+    let Some(files) = files.filter(|_| !aside.is_empty()) else {
+        return;
+    };
+    let ended = on_disk(move || {
+        if is_over {
+            files.discard(aside);
+        } else {
+            files.put_back(aside);
+        }
+    });
+    if let Err(why) = ended.await {
+        tracing::warn!("could not end with the files of an editor: {why}");
+    }
+}
+
+/// These are safe elsewhere. One that was saved again since stays.
+pub(in crate::engine) async fn remove_texts(files: Option<EditorFiles>, texts: &[KnownText]) {
+    let Some(files) = files.filter(|_| !texts.is_empty()) else {
+        return;
+    };
+    let texts = texts.to_vec();
+    let removed = on_disk(move || {
+        for text in texts {
+            files.remove(text);
+        }
+    });
+    if let Err(why) = removed.await {
+        tracing::warn!("could not remove the files of an editor: {why}");
+    }
+}
+
+pub(in crate::engine) fn known<A>(text: &LeftText<A>) -> KnownText {
     KnownText::of(text.file, &text.text)
 }
 
@@ -282,8 +311,8 @@ impl Lost<'_> {
 
     fn texts(&self) -> Option<String> {
         let draft = self.draft;
-        self.left.told(|field| {
-            let field = field.map_or("Description", |id| {
+        self.left.told(|about| {
+            let field = about.field.as_deref().map_or("Description", |id| {
                 draft.names.get(id).map_or(id, String::as_str)
             });
             let field = named(&one_line(field));

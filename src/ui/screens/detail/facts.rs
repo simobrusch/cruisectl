@@ -1,7 +1,8 @@
 //! The data that the texts about an item are made of.
 
 use super::subject::Subject;
-use crate::domain::{BoardKind, Column, Person, Pr, Run, Session, Sprint, Story};
+use super::talk::unsent_of;
+use crate::domain::{BoardKind, Column, Person, Pr, Run, Session, Sprint, Story, UnsentPost};
 
 /// A copy of that data. As long as it stays the same, so do the texts, whatever
 /// else is new in a snapshot.
@@ -18,6 +19,7 @@ pub struct Facts {
     board: BoardKind,
     columns: Vec<Column>,
     sprints: Vec<Sprint>,
+    posts: Vec<UnsentPost>,
 }
 
 impl Facts {
@@ -38,6 +40,7 @@ impl Facts {
             board: snapshot.board,
             columns: snapshot.columns.clone(),
             sprints: snapshot.sprints.clone(),
+            posts: unsent_of(subject).cloned().collect(),
         }
     }
 }
