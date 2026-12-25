@@ -10,6 +10,7 @@ use super::{Detail, Prepared, Tab, changes, words};
 use crate::domain::{ChangeBody, Changes, FileChange, PrId, Row, Snapshot};
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
+use crate::ui::forms::{self, Wanted};
 
 const NO_CODE: &str = "Go to a line of code first.";
 
@@ -59,8 +60,23 @@ impl Detail {
         }
     }
 
-    /// What `Enter` does in the changes, for a hint.
+    /// What `Enter` does in the changes and on a run, for a hint.
     pub fn name_of_open(&self, s: &Snapshot) -> Option<&'static str> {
+        self.name_of_logs(s).or_else(|| self.name_of_file(s))
+    }
+
+    /// The screen with the logs of the run under the cursor, if it has one.
+    pub(super) fn name_of_logs(&self, s: &Snapshot) -> Option<&'static str> {
+        let wanted = forms::wanted(Cmd::Open, &self.form_place(s), s);
+        let Some(Wanted::Failure(id)) = wanted else {
+            return None;
+        };
+        let run = s.runs.iter().find(|run| run.id == id)?;
+        let has_failed = run.state.has_failed();
+        Some(if has_failed { "Reason" } else { "Logs" })
+    }
+
+    fn name_of_file(&self, s: &Snapshot) -> Option<&'static str> {
         let subject = Subject::find(&self.item, s)?;
         match self.about_cursor(&subject)? {
             About::Listed(_) => Some("Go to the file"),
@@ -72,7 +88,7 @@ impl Detail {
         }
     }
 
-    /// Whether `Enter` folds something or goes to a file.
+    /// Whether `Enter` folds something, goes to a file or shows logs.
     pub(in crate::ui) fn opens_file(&self, s: &Snapshot) -> bool {
         self.name_of_open(s).is_some()
     }

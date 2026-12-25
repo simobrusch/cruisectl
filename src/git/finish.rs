@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use super::agreed_files::AgreedFiles;
 use super::aside::Aside;
 use super::commit::{Committed, check_changed, refuse};
 use super::create_commit::NewCommit;
@@ -32,20 +33,18 @@ impl WorkFolders {
     /// more commit.
     ///
     /// If a file lacks what main has changed in it, this asks with
-    /// [`Refused::Dropped`]: also if its conflict was solved as it was before, or
-    /// if somebody has changed the same lines again.
+    /// [`Refused::Dropped`], which has the missing lines. Some solutions are right
+    /// without them, but nobody can tell from the lines alone. So let the one who
+    /// has solved it answer first, and ask the user about what is left.
     ///
-    /// `agreed` are files that were a [`Refused::Doubts`] or a
-    /// [`Refused::Dropped`] before. It can be called again after a crash, with
-    /// the same ones. They count for a path, whatever the reason and the content
-    /// are by then. So once an agent has worked again, forget them and ask anew.
-    /// No agent may be running.
+    /// `agreed` is the answer to a refusal from before. It can be called again
+    /// after a crash, with the same one. No agent may be running.
     pub async fn finish_merge(
         &self,
         folder: &WorkFolder,
         since: &Commit,
         main: &Commit,
-        agreed: &[PathBuf],
+        agreed: &AgreedFiles,
     ) -> Result<Committed, GitError> {
         let _lock = self.enter(folder).await?;
         let own = StandIn::of_folder(&self.store, &folder.path).await?;
@@ -134,17 +133,16 @@ async fn check_solved(
     half: &HalfMerge,
     files: &Files,
     commits: [&Commit; 2],
-    agreed: &[PathBuf],
+    agreed: &AgreedFiles,
 ) -> Result<Vec<PathBuf>, GitError> {
     let olds = [&half.ours, &half.main].map(Commit::as_str);
-    let marks = marked(own, &olds, &files.tree, &half.files).await?;
+    let marks = marked(own, &olds, &files.tree, &half.files, &agreed.examples).await?;
     refuse(marks, Refused::Markers)?;
     let by_main = differ(own, half.ours.as_str(), half.tree.as_str(), &[]).await?;
     let after = differ(own, half.tree.as_str(), files.tree.as_str(), &[]).await?;
-    // A key asks first: whoever agrees to a file agrees to all about it.
     check_doubts(own, half, files, commits, [&by_main, &after], agreed).await?;
     let mut dropped = lacking(own, half, &files.tree).await?;
-    dropped.retain(|path| !agreed.contains(path));
+    dropped.retain(|change| !agreed.missing.contains(change));
     refuse(dropped, Refused::Dropped)?;
     Ok(by_main.into_iter().map(|change| change.path).collect())
 }
@@ -157,11 +155,10 @@ async fn check_doubts(
     files: &Files,
     commits: [&Commit; 2],
     [by_main, after]: [&[Change]; 2],
-    agreed: &[PathBuf],
+    agreed: &AgreedFiles,
 ) -> Result<(), GitError> {
     let by_main: HashSet<&Path> = by_main.iter().map(|change| change.path.as_path()).collect();
     let after: HashSet<&Path> = after.iter().map(|change| change.path.as_path()).collect();
-    let agreed: HashSet<&Path> = agreed.iter().map(PathBuf::as_path).collect();
     let look = Look {
         files,
         commits,
@@ -171,9 +168,11 @@ async fn check_doubts(
     let is_fine = |path: &Path, why| {
         let is_of_main = match why {
             Doubtful::Large(_) | Doubtful::Ignored => true,
-            Doubtful::Private | Doubtful::Converted | Doubtful::Rescued => !after.contains(path),
+            Doubtful::Private | Doubtful::Converted | Doubtful::Rescued { .. } => {
+                !after.contains(path)
+            }
         };
-        agreed.contains(path) || (by_main.contains(path) && is_of_main)
+        agreed.has_doubt(path) || (by_main.contains(path) && is_of_main)
     };
     refuse(look.doubts(own, is_fine).await?, Refused::Doubts)
 }

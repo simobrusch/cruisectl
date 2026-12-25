@@ -10,7 +10,7 @@ use super::error::GitError;
 use super::filters::check_filters;
 use super::lock::Lock;
 use super::lost::{LostCommit, lines, lost_commits};
-use super::markers::marked;
+use super::markers::{ExampleMarks, marked};
 use super::program::failure;
 use super::refused::Refused;
 use super::repo::Commit;
@@ -37,7 +37,8 @@ impl WorkFolders {
     /// imported first. While a merge of main is open, it is
     /// [`Refused::MergeWaits`], also if someone else has ended it and nobody has
     /// looked at the files yet. If the commit has marks of a conflict that main
-    /// doesn't have, it is [`Refused::Markers`].
+    /// doesn't have, it is [`Refused::Markers`], apart from the `examples` that
+    /// the user has agreed to.
     ///
     /// If the remote has rewritten another branch that this one is based on, it
     /// is [`GitError::Removed`]: the push would bring the old commits back. If it
@@ -49,6 +50,7 @@ impl WorkFolders {
         folder: &WorkFolder,
         commit: &Commit,
         agreed: &[Commit],
+        examples: &[ExampleMarks],
     ) -> Result<(), GitError> {
         let branch = folder.branch.as_str();
         if is_shared(self.store.repo(), branch) {
@@ -60,7 +62,7 @@ impl WorkFolders {
         let own = deadline.limit(self.check_tip(folder, commit)).await?;
         // Commits of others that came by hand are not new.
         deadline.outside(self.store.fetch()).await?;
-        let checked = self.check_history(&own, folder, commit, agreed);
+        let checked = self.check_history(&own, folder, commit, agreed, examples);
         deadline.limit(checked).await?;
         let remote = self.store.ask_remote(branch).await?;
         let default = remote.default_branch.ok_or(GitError::NoDefaultBranch)?;
@@ -99,6 +101,7 @@ impl WorkFolders {
         folder: &WorkFolder,
         commit: &Commit,
         agreed: &[Commit],
+        examples: &[ExampleMarks],
     ) -> Result<(), GitError> {
         // Before any question: the remote wouldn't take it anyway.
         if let Some(theirs) = self.store.tip(&folder.branch).await? {
@@ -108,7 +111,7 @@ impl WorkFolders {
                 return Err(GitError::Rejected(why.to_string()));
             }
         }
-        self.check_marks(own, commit).await?;
+        self.check_marks(own, commit, examples).await?;
         let known = self.store.without_known().await?;
         self.check_removed(own, folder, commit, &known, agreed)
             .await?;
@@ -117,7 +120,12 @@ impl WorkFolders {
 
     /// Fails if the commit has marks of a conflict that main doesn't have. The
     /// user or an agent can have committed them without us.
-    async fn check_marks(&self, own: &StandIn<'_>, commit: &Commit) -> Result<(), GitError> {
+    async fn check_marks(
+        &self,
+        own: &StandIn<'_>,
+        commit: &Commit,
+        examples: &[ExampleMarks],
+    ) -> Result<(), GitError> {
         let main = self.store.tip(&self.store.repo().default_branch).await?;
         let olds = match &main {
             Some(main) => {
@@ -132,7 +140,10 @@ impl WorkFolders {
         };
         let olds: Vec<&str> = olds.iter().map(String::as_str).collect();
         let files = tree_of(own, commit).await?;
-        refuse(marked(own, &olds, &files, &[]).await?, Refused::Markers)
+        refuse(
+            marked(own, &olds, &files, &[], examples).await?,
+            Refused::Markers,
+        )
     }
 
     /// Finds out whether the commit has arrived, whatever Git said, and drops the

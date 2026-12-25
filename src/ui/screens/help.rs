@@ -23,6 +23,7 @@ const COMMANDS: &[(&str, &str)] = &[
     (":agents", "Open the agents and shells"),
     (":shell", "Open a shell"),
     (":link", "Link a PR to a story"),
+    (":run", "Start a workflow"),
     (":log", "Open the log"),
     (":new", "Write a new story"),
     (":log-time", "Log time on the story"),
@@ -157,7 +158,6 @@ fn draw_position(
 fn place(action: &Action, board: BoardKind) -> (&'static str, &'static str) {
     match action.cmd {
         Cmd::ToggleSprint if !board.has_sprints() => (action.group, BOARD_OR_BACKLOG),
-        Cmd::Rerun => (action.group, "Restart stopped engine"),
         cmd if cmd.is_later() => (LATER, action.description),
         _ => (action.group, action.description),
     }
@@ -186,7 +186,7 @@ fn groups(keymap: &KeyMap, board: BoardKind) -> Vec<Group> {
     let bindings = keymap.bindings().iter();
     let is_known = |cmd| match cmd {
         Cmd::ToggleSprint => board.has_backlog(),
-        Cmd::Sprints => has_sprints,
+        Cmd::Sprints | Cmd::ToSprint => has_sprints,
         _ => true,
     };
     for binding in bindings.filter(|x| is_known(x.action.cmd)) {
@@ -319,10 +319,6 @@ mod tests {
             .collect();
         keys.sort_unstable();
         assert_eq!(keys, ["a", "m", "p", "s", "t"]);
-        // This is all that `r` does so far.
-        let mut entries = groups.iter().flat_map(|group| &group.entries);
-        let is_restart = |entry: &Entry| entry.what == "Restart stopped engine";
-        assert!(entries.any(|entry| entry.keys == "r" && is_restart(entry)));
     }
 
     #[test]

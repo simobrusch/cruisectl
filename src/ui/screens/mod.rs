@@ -7,6 +7,7 @@ mod agents;
 mod backlog;
 mod board;
 pub mod detail;
+pub mod dragging;
 pub mod failure;
 pub(super) mod help;
 mod list;
@@ -22,7 +23,8 @@ mod work;
 
 pub(super) use agents::story_of_session;
 pub(super) use words::{
-    AGENTS, GITHUB, is_about_connection, may_not, misses, needs_user, notice, session_mark,
+    AGENTS, GITHUB, NO_SPRINTS, is_about_connection, may_not, misses, needs_user, notice,
+    session_mark,
 };
 
 use std::collections::BTreeMap;
@@ -55,6 +57,14 @@ pub struct View<'a> {
     pub theme: Theme,
     /// Add here what can be clicked.
     pub hits: &'a Hits,
+}
+
+/// A sprint or the backlog, where the chosen stories can go.
+pub struct Way {
+    /// What a list to choose from says about it.
+    pub label: String,
+    pub name: String,
+    pub action: Action,
 }
 
 /// The part between the header and the message line.
@@ -128,6 +138,16 @@ pub trait Screen {
     /// What the cursor is on if nobody knows whether it was made, which
     /// [`Cmd::Approve`] settles for the user.
     fn doubt(&self, _snapshot: &Snapshot) -> Option<Doubt> {
+        None
+    }
+
+    /// The sprints and the backlog, as far as the chosen stories can go there.
+    fn ways(&self, _snapshot: &Snapshot) -> Vec<Way> {
+        Vec::new()
+    }
+
+    /// For stories that the mouse can drag here.
+    fn drags(&self) -> Option<&dyn dragging::Drags> {
         None
     }
 

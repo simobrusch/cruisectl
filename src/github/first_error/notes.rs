@@ -80,8 +80,17 @@ pub(super) fn stands_in(part: &str, text: &str) -> bool {
 /// An annotation that GitHub marked nowhere in the log, such as its note that
 /// the job took too long.
 pub(super) fn outside<'n, 'a>(notes: &'n [Note<'a>], log: &[LogLine]) -> Option<&'n Note<'a>> {
-    let is_in_log = |note: &Note| log.iter().any(|line| is_marked_as(line, note));
-    notes.iter().find(|note| !is_in_log(note))
+    notes.iter().find(|note| !is_in(log, note))
+}
+
+/// The first annotation that says why, if GitHub marked it before these lines.
+pub(super) fn before<'n, 'a>(notes: &'n [Note<'a>], log: &[LogLine]) -> Option<&'n Note<'a>> {
+    let mut earlier = notes.iter().take_while(|note| !is_in(log, note));
+    earlier.find(|note| !note.is_summary)
+}
+
+fn is_in(log: &[LogLine], note: &Note) -> bool {
+    log.iter().any(|line| is_marked_as(line, note))
 }
 
 impl Note<'_> {

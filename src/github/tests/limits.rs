@@ -83,17 +83,19 @@ async fn a_missing_right_is_named() {
     };
 
     let one = refused(fine("contents=read")).await;
-    assert_eq!(one, needs("contents: read"));
+    assert_eq!(one, needs(&format!("{LACKS} (needs contents: read)")));
     let several = refused(fine("pull_requests=write,contents=read; issues=write")).await;
     let text = "pull requests: write and contents: read, or issues: write";
-    assert_eq!(several, needs(text));
+    assert_eq!(several, needs(&format!("{LACKS} (needs {text})")));
     assert_eq!(
         refused(classic("gist")).await,
-        needs("the scope public_repo or repo")
+        needs("No. (needs the scope public_repo or repo)")
     );
     // Here the token may do it, but not the person.
     assert_eq!(refused(classic("gist, repo")).await, needs("No."));
     assert_eq!(refused(Reply::says(403, LACKS)).await, needs(LACKS));
+    let silent = Reply::text(403, "").header(RIGHTS, "contents=read");
+    assert_eq!(refused(silent).await, needs("contents: read"));
 }
 
 #[tokio::test(start_paused = true)]

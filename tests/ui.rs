@@ -12,6 +12,7 @@ mod ui {
     mod changes;
     mod choosing;
     mod choosing_looks;
+    mod choosing_sprints;
     mod clicks;
     mod clicks_dialogs;
     mod clicks_early;
@@ -28,10 +29,14 @@ mod ui {
     mod detail_search;
     mod detail_support;
     mod detail_tabs;
+    mod dragging;
+    mod dragging_care;
     mod edit_replaced;
     mod edit_story;
     mod edit_texts;
     mod empty;
+    mod failing;
+    mod failing_care;
     mod first_tab;
     mod frame;
     mod held_keys;
@@ -61,6 +66,7 @@ mod ui {
     mod reading;
     mod reading_looks;
     mod refreshing;
+    mod runs;
     mod services;
     mod shell;
     mod size;

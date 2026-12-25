@@ -16,11 +16,11 @@ expression: ui.text()
  Running  2                                          │    ✗  unit tests   3m 2s
    ●  Deploy preview  web-shop     trunk         2m  │    –  integration  cancelled
    ●  CI              billing-api  #85 PAY-139   3m  │
-                                                     │  Log
- Passed today  3                                     │    parse_date_utc FAILED
-   ✓  CI              billing-api  #88 PAY-142  34m  │      expected 2026-03-29T01:00
-   ✓  CI              web-shop     trunk        50m  │      got      2026-03-29T02:00
-   ✓  Deploy staging  billing-api  main          2h  │
+                                                     │  Why unit tests failed
+ Passed today  3                                     │    src/date.rs:41
+   ✓  CI              billing-api  #88 PAY-142  34m  │    parse_date_utc FAILED
+   ✓  CI              web-shop     trunk        50m  │      expected 2026-03-29T01:00
+   ✓  Deploy staging  billing-api  main          2h  │      got      2026-03-29T02:00
                                                      │
                                                      │
                                                      │

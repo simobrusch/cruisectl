@@ -1,0 +1,27 @@
+---
+source: tests/ui/failing.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board                                                  synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────
+ ✗ CI   failed   shop/billing-api   PAY-148-fix-date-parsing
+
+▌✗ unit tests   Run tests
+   Why it failed   src/date.rs:41
+     parse_date_utc FAILED
+       expected 2026-03-29T01:00
+       got      2026-03-29T02:00
+
+   The log around it
+     1 line before
+     cargo test --locked
+        Compiling billing-api v2.14.0
+         Finished `test` profile in 41.20s
+          Running unittests src/lib.rs
+     running 48 tests
+     audit::keeps_every_entry ... ok
+     export::names_all_columns ... ok
+                                                                     1-15 of 25
+ Enter Whole log   / Search   Esc Close

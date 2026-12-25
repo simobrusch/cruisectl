@@ -8,8 +8,8 @@ use super::doc::{Doc, GAP};
 use super::shorten::Long;
 use super::subject::{NoChecks, Subject};
 use super::words::{age, count, duration, run_mark};
-use crate::domain::{Check, Failure, Job, Pr, Run, RunState};
-use crate::ui::screens::looks::{Looks, failure_of, lines_of, notes_of};
+use crate::domain::{Check, Job, Pr, Run, RunState};
+use crate::ui::screens::looks::{Looks, Reason, failure_of, missing_jobs, reasons};
 use crate::ui::text::{clean, pad, width};
 
 /// How much of a log is shown.
@@ -137,36 +137,40 @@ fn draw_failure(doc: &mut Doc, run: &Run, looks: &Looks, context: &Context) {
         doc.wrapped(Span::raw("    "), &state, style);
         doc.gap();
     }
-    if let Some(failure) = looks.failure(run) {
-        draw_log(doc, failure);
-        for note in notes_of(failure) {
-            doc.wrapped(Span::raw("    "), &note, context.theme.warning());
-        }
+    let Some(failure) = looks.failure(run) else {
+        return;
+    };
+    for reason in reasons(failure) {
+        draw_reason(doc, &reason);
+    }
+    if let Some(note) = missing_jobs(failure) {
+        doc.wrapped(Span::raw("    "), note, doc.theme.warning());
         doc.gap();
     }
 }
 
-/// The end of the log, right below the jobs that failed.
-fn draw_log(doc: &mut Doc, failure: &Failure) {
-    let lines = lines_of(failure);
-    if lines.is_empty() {
-        return;
-    }
-    doc.gap();
-    let hidden = lines.len().saturating_sub(LOG_LINES);
-    let before: u64 = failure.jobs.iter().filter_map(|job| job.log.before).sum();
-    let before = match before.saturating_add(hidden as u64) {
-        0 => String::new(),
-        before => {
+/// The message, or the end of the log, right below the jobs that failed.
+fn draw_reason(doc: &mut Doc, reason: &Reason) {
+    if !reason.lines.is_empty() {
+        doc.gap();
+        let title = Span::styled(format!("    {}", reason.title), doc.theme.title());
+        let place = reason.place.as_ref();
+        let place = place.map(|place| Span::raw(format!("{GAP}{place}")));
+        let hidden = reason.lines.len().saturating_sub(LOG_LINES);
+        let before = reason
+            .before
+            .map(|before| before.saturating_add(hidden as u64));
+        let before = before.filter(|before| *before > 0).map(|before| {
             let before = usize::try_from(before).unwrap_or(usize::MAX);
-            format!("{} before", count(before, "line", "lines"))
-        }
-    };
-    doc.line(vec![
-        Span::styled("    End of the log", doc.theme.title()),
-        doc.dim(format!("   {before}")),
-    ]);
-    doc.recorded(4, &lines[hidden..].join("\n"), Style::new());
+            let before = count(before, "line", "lines");
+            doc.dim(format!("{GAP}{before} before"))
+        });
+        doc.line([title].into_iter().chain(place).chain(before).collect());
+        doc.recorded(4, &reason.lines[hidden..].join("\n"), Style::new());
+    }
+    for note in &reason.notes {
+        doc.wrapped(Span::raw("    "), note, doc.theme.warning());
+    }
     doc.gap();
 }
 

@@ -40,6 +40,23 @@ pub struct Finding {
     pub is_sure: bool,
 }
 
+impl Finding {
+    /// Where the message stands in these lines, if it does. They have to be the ones
+    /// that it was found in.
+    pub fn index_in(&self, lines: &[LogLine]) -> Option<usize> {
+        match self.from {
+            Source::Log(at) => (at < lines.len()).then_some(at),
+            Source::Annotation => {
+                let texts = self.text.iter().map(|text| text.trim());
+                let texts: Vec<&str> = texts.filter(|text| !text.is_empty()).collect();
+                let has_one = |line: &LogLine| texts.iter().any(|text| line.text.contains(text));
+                let mut lines = lines.iter();
+                lines.position(|line| line.kind == LineKind::Error && has_one(line))
+            }
+        }
+    }
+}
+
 /// A place in the files of the repository.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilePlace {

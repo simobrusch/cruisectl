@@ -84,7 +84,7 @@ async fn a_conflict_waits_for_someone_to_solve_it() {
     let busy = Err(GitError::Refused(Refused::MergeWaits));
     assert_eq!(story.try_commit(&ours).await, busy);
 
-    story.write("total.rs", "both\n");
+    story.write("total.rs", "ours\ntheirs\n");
     story.write("more.rs", "more\n");
     let tree = story.tree().await;
     let committed = story.finish(&ours, &main).await.expect("finish");
@@ -287,7 +287,7 @@ async fn repos_with_longer_ids_work_too() {
     let settings = format!("[commit]\ngpgSign = true\n[gpg]\nprogram = {gpg}");
     story.world.append("home/settings", &settings);
     conflict(story.merge(&ours, &main).await);
-    story.write("total.rs", "both\n");
+    story.write("total.rs", "ours\ntheirs\n");
 
     let committed = story.finish(&ours, &main).await.expect("finish");
 

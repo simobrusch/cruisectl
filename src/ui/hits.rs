@@ -62,6 +62,9 @@ pub enum Target {
     Post(Uuid),
     /// Does this with a sprint.
     Sprint(SprintStep),
+    /// Moves stories to the sprint with this name or to the backlog, if that would
+    /// still do the same.
+    ToSprint(String, Box<Plan>),
     /// A part that the wheel can scroll.
     Pane(Pane),
     /// Chooses the pane, or moves it.

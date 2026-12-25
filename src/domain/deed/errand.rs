@@ -18,6 +18,19 @@ pub struct Errand {
     pub then: Option<Deed>,
     /// How the engine names the user's text until it's sent, see [`KeptText`].
     pub text: Option<TextRef>,
+    /// Only for the start of a workflow.
+    pub start: Option<StartNames>,
+}
+
+/// What the question before a start has to say, and the deed doesn't know. As the
+/// user saw it when they decided.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartNames {
+    pub workflow: String,
+    /// Such as `ci.yml`. Another workflow can have the same name.
+    pub file: String,
+    /// The inputs for which GitHub gets no value.
+    pub unset: Vec<String>,
 }
 
 /// Names a text that the engine keeps for a form. Whoever changes a text gives it a
@@ -49,6 +62,7 @@ impl From<Deed> for Errand {
             deed,
             then: None,
             text: None,
+            start: None,
         }
     }
 }

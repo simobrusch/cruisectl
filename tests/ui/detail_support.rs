@@ -249,7 +249,7 @@ pub fn threads(change: impl Fn(&mut Vec<Thread>)) -> impl Fn(&mut Content) {
     }
 }
 
-/// Another log of the first job that failed.
+/// Another log of the first job that failed, in which nobody found a message.
 pub fn log_of(lines: Vec<String>) -> impl Fn(&mut Content) {
     move |content| {
         if let Content::Failure(failure) = content {
@@ -258,7 +258,9 @@ pub fn log_of(lines: Vec<String>) -> impl Fn(&mut Content) {
                 kind: LineKind::Plain,
                 text: text.clone(),
             };
+            failure.jobs[0].finding = None;
             failure.jobs[0].log.lines = lines.iter().map(line).collect();
+            failure.jobs[0].log.before = Some(0);
         }
     }
 }

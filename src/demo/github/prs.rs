@@ -53,7 +53,7 @@ fn pr(number: u32, story: u32, title: &str, branch: &str, updated: Timestamp) ->
 }
 
 /// With all that follows from its run and from what was said about it.
-fn judged(pr: Pr, run: Option<&Run>, now: Timestamp) -> Pr {
+pub(super) fn judged(pr: Pr, run: Option<&Run>, now: Timestamp) -> Pr {
     let checks = run.map(runs::checks).unwrap_or_default();
     let talk = talk::of(pr.id.number, now);
     let evidence = Evidence {
