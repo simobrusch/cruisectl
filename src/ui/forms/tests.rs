@@ -141,7 +141,6 @@ fn what_is_not_built_yet_says_so() {
         Wanted::Text(pr(), text::Wish::Reply),
         Wanted::Review(pr(), review::Wish::Approve),
         Wanted::Merge(pr()),
-        Wanted::Deploy(RUN, true),
     ] {
         let opened = open(&wanted, &snapshot()).map(|_| ());
         assert_eq!(opened, Err(NOT_YET.into()), "{wanted:?}");

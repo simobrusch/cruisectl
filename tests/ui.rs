@@ -20,6 +20,7 @@ mod ui {
     mod clicks_screens;
     mod clicks_timing;
     mod counts;
+    mod deploying;
     mod detail;
     mod detail_long;
     mod detail_looks;

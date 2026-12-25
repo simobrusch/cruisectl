@@ -1,0 +1,27 @@
+---
+source: tests/ui/deploying.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                 synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────
+ Approve "Deploy production" in shop/billing-api on "v2.14.0"
+ Commit 2a95cf7, "Release 2.14.0". Started by lena.
+ One of its reviewers is enough: alex, jonas.
+
+ Comment >
+
+ ▌ production  waits for you
+   europe      only a timer, 30 minutes
+   backup      waits for somebody else
+
+
+
+
+
+
+
+
+
+ Enter Approve   ↓ Down   ↑ Up   Esc Cancel
