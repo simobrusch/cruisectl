@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use cruisectl::domain::work::{Hold, Phase};
 use cruisectl::domain::{SessionState, Shell};
 use cruisectl::protocol::{ToEngine, ToUi};
 use cruisectl::ui::app::{App, Effect};
@@ -185,6 +186,39 @@ fn shutdown_names_the_stories_that_agents_go_on_with_later() {
     ui.command(":shutdown");
     assert!(ui.shows("2 sessions are running and will end"));
     assert!(ui.shows("Agents work on PAY-151, PAY-155."));
+}
+
+/// They begin by themselves too.
+#[test]
+fn shutdown_names_the_stories_that_wait_to_begin() {
+    let paused = Some(Hold::Paused);
+    let works = [
+        ("PAY-151", Phase::Checking, None),
+        ("PAY-157", Phase::Queued, None),
+        ("PAY-158", Phase::Queued, paused),
+    ];
+    let mut ui = Ui::showing(showing_works(quiet_snapshot(), &works));
+    assert_eq!(ui.command(":shutdown"), []);
+    assert!(ui.shows("Agents work on PAY-151."), "{}", ui.text());
+    assert!(ui.shows("PAY-157 waits to begin"), "{}", ui.text());
+    assert!(!ui.shows("PAY-158 wait"), "{}", ui.text());
+
+    let mut ui = Ui::showing(showing_works(quiet_snapshot(), &works[1..]));
+    assert_eq!(ui.command(":shutdown"), []);
+    assert!(ui.shows("PAY-157 waits to begin"), "{}", ui.text());
+    assert!(!ui.shows("Agents work on"), "{}", ui.text());
+
+    // After a failure of the disk it tries again.
+    let mut snapshot = showing_works(quiet_snapshot(), &works[..1]);
+    for work in snapshot.works.iter_mut().flatten() {
+        work.trouble = Some("The disk is full.".into());
+    }
+    let mut ui = Ui::showing(snapshot);
+    assert_eq!(ui.command(":shutdown"), []);
+    assert!(ui.shows("Agents work on PAY-151."), "{}", ui.text());
+
+    let mut ui = Ui::showing(showing_works(quiet_snapshot(), &works[2..]));
+    assert_eq!(ui.command(":shutdown"), [Effect::Send(ToEngine::Shutdown)]);
 }
 
 #[test]

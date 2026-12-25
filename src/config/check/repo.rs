@@ -47,8 +47,9 @@ impl Checker<'_> {
 
     fn repo(&mut self, table: &DeTable<'_>, at: usize) -> Option<RepoConfig> {
         self.unknown_fields(table, &FIELDS);
-        let path = self.required(table, "path", at);
-        let path = path.and_then(|(path, at)| self.folder(&path, at));
+        let written = self.required(table, "path", at);
+        let path = written.as_ref();
+        let path = path.and_then(|(path, at)| self.folder(path, *at));
         let agents = self.agents(table);
         let agent = self.chosen(table, "agent", &agents, None);
         let reviewer = self.chosen(table, "reviewer", &agents, Some(GITHUB_REVIEWER));
@@ -63,9 +64,11 @@ impl Checker<'_> {
         let branch = self.text(table, "branch").map(|(branch, _)| branch);
         let github = self.github_repo(table);
         let quick_environments = self.quick_environments(table);
-        if let (None, Some(github)) = (&path, &github) {
+        if let (None, Some((folder, _)), Some(github)) = (&path, written, &github) {
             self.missing_repos.push(MissingRepo {
+                folder,
                 github: github.clone(),
+                agents: agents.clone(),
                 quick_environments: quick_environments.clone(),
             });
         }

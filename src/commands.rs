@@ -14,6 +14,7 @@ use std::time::Duration;
 use crate::clean::clean_lines;
 use crate::cli::{Cli, Command, Service};
 use crate::config::setup::Talk;
+use crate::files::is_missing;
 use crate::github::{Connecting, Wanted, connect as connect_to_github};
 use crate::jira::Web;
 use crate::paths::{PathError, Paths, Profile};
@@ -142,10 +143,6 @@ fn dispatch(cli: &Cli, context: &mut Context) -> Result<(), String> {
         }
         None => start::start(context, cli.demo),
     }
-}
-
-fn is_missing(file: &Path) -> bool {
-    matches!(file.symlink_metadata(), Err(error) if error.kind() == io::ErrorKind::NotFound)
 }
 
 fn name_of(service: Service) -> &'static str {

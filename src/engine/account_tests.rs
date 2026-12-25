@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -10,6 +11,7 @@ use super::*;
 use crate::cli::Service;
 use crate::domain::{IssueId, Spot, StatusId, StoryKey};
 use crate::engine::Engine;
+use crate::engine::blocking::tests::{HANGS, hang};
 use crate::jira::fake::data::Data;
 use crate::jira::fake::{Fake, Reply, SITE, Seen};
 use crate::jira::refused;
@@ -93,7 +95,7 @@ impl World {
         let (env, fake, hidden) = (self.env.clone(), self.fake.clone(), self.hidden.clone());
         let token = self.token.clone();
         Account::new(Access {
-            settings: self.settings(),
+            settings: SettingsFile::new(self.settings(), " --profile work"),
             flags: " --profile work".into(),
             store,
             env: Box::new(move |name| {
@@ -528,4 +530,27 @@ async fn our_changes_are_forgotten_with_the_account() {
 
         assert_eq!(order(&account).await, ["PAY-1", "PAY-2"], "{number}");
     }
+}
+
+/// Else the whole engine would stand still, and nobody could even stop it.
+#[tokio::test]
+async fn settings_that_hang_hold_nobody_up() {
+    let world = World::new();
+    let account = world.account();
+    hang(&world.settings());
+    let start = Instant::now();
+
+    // What was read before still counts.
+    assert_eq!(stories(&account).await.map(|all| all.is_empty()), Ok(false));
+    for _ in 0..10 {
+        account.login_changed();
+    }
+    assert!(start.elapsed() < HANGS / 2);
+
+    let account = world.account();
+    for _ in 0..10 {
+        let why = stories(&account).await.expect_err("fails").to_string();
+        assert_eq!(why, "The disk took too long.");
+    }
+    assert!(start.elapsed() < HANGS);
 }

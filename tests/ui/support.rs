@@ -98,16 +98,26 @@ pub fn quiet_snapshot() -> Snapshot {
 
 /// Agents go on with two stories by themselves, and a third one needs the user.
 pub fn with_works(snapshot: Snapshot) -> Snapshot {
-    let work = |number: u128, story: &str, hold| WorkView {
+    let doing = Phase::Doing(Step::Build);
+    let works = [
+        ("PAY-151", doing, None),
+        ("PAY-155", doing, None),
+        ("PAY-158", doing, Some(Hold::Paused)),
+    ];
+    showing_works(snapshot, &works)
+}
+
+pub fn showing_works(snapshot: Snapshot, works: &[(&str, Phase, Option<Hold>)]) -> Snapshot {
+    let work = |(number, (story, phase, hold)): (u128, &(&str, Phase, Option<Hold>))| WorkView {
         id: WorkId(uuid::Uuid::from_u128(number)),
         account: None,
-        story: StoryKey(story.into()),
+        story: StoryKey((*story).into()),
         repo: "shop/billing-api".into(),
         branch: format!("feat/{story}"),
         agent: Some("claude".into()),
-        phase: Phase::Doing(Step::Build),
-        step: Some(Step::Build),
-        hold,
+        phase: *phase,
+        step: None,
+        hold: hold.clone(),
         wait: None,
         since: now(),
         round: 0,
@@ -117,13 +127,8 @@ pub fn with_works(snapshot: Snapshot) -> Snapshot {
         trouble: None,
         last_run: None,
     };
-    let works = vec![
-        work(1, "PAY-151", None),
-        work(2, "PAY-155", None),
-        work(3, "PAY-158", Some(Hold::Paused)),
-    ];
     Snapshot {
-        works: Some(works),
+        works: Some((1..).zip(works).map(work).collect()),
         ..snapshot
     }
 }

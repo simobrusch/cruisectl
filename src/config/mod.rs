@@ -28,6 +28,7 @@ pub use github::{GitHubConfig, TokenFrom};
 
 use crate::domain::Effort;
 pub(crate) use crate::domain::{cloud_site, github_host};
+use crate::files;
 use crate::paths::with_profile;
 use crate::pty::Network;
 
@@ -99,9 +100,9 @@ pub struct RepoConfig {
 /// The limits for agents that work by themselves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LoopConfig {
-    /// How many run at once on this computer.
+    /// How many run at once in this profile. Another one has an engine of its own.
     pub agents: u32,
-    /// No new story begins while so many pull requests wait for the team.
+    /// No new story begins while so many pull requests of agents wait for the team.
     pub waiting_prs: u32,
     /// For one step of an agent.
     pub minutes: u32,
@@ -124,10 +125,13 @@ impl Default for LoopConfig {
     }
 }
 
-/// What a repo without its folder still says about GitHub.
+/// What a repo without its folder still says, since another folder can have the same one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MissingRepo {
+    /// The folder, as the user wrote it.
+    pub folder: String,
     pub github: String,
+    pub agents: Vec<AgentEntry>,
     pub quick_environments: Vec<String>,
 }
 
@@ -180,6 +184,15 @@ impl Config {
             }]
         })?;
         Self::parse(&text, std::env::home_dir().as_deref())
+    }
+
+    /// The same, or `None` if there is no such file. Whatever else is in the way, such as a
+    /// link that leads nowhere, is a mistake: the user has settings then.
+    pub fn load_if_there(file: &Path) -> Result<Option<Config>, Vec<ConfigProblem>> {
+        if files::is_missing(file) {
+            return Ok(None);
+        }
+        Self::load(file).map(Some)
     }
 
     /// Like [`Config::load`], with the folder that `~` stands for.

@@ -127,6 +127,23 @@ fn it_names_the_stories_that_agents_go_on_with_later() {
 }
 
 #[test]
+fn it_names_a_story_that_only_waits_to_begin() {
+    let world = World::new();
+    let shown = Snapshot {
+        works: Some(vec![work("PAY-1", Phase::Queued, 1)]),
+        ..snapshot()
+    };
+    let engine = engine_showing(&world, PROTOCOL, 0, Duration::ZERO, shown);
+
+    let outcome = world.run(&["stop"], "");
+
+    let expected =
+        "PAY-1 waits to begin and will do so by itself after the next start.\nStopped.\n";
+    assert_eq!(outcome.output, expected);
+    assert_eq!(engine.join().expect("engine"), Some(ToEngine::Shutdown));
+}
+
+#[test]
 fn it_stops_an_idle_engine_of_any_version_without_asking() {
     let world = World::new();
     let engine = engine(&world, 0);

@@ -1,7 +1,7 @@
 //! The Jira account of the user. It's connected when it's first needed, and
 //! again after a new login.
 
-use std::path::PathBuf;
+use std::convert::identity;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError};
 
@@ -10,9 +10,11 @@ use jiff::Timestamp;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
+use super::blocking::NoAnswer;
 use super::log::Hidden;
+use super::settings_file::{SettingsFile, too_slow};
 use crate::cli::Service;
-use crate::config::{Config, JiraConfig, explain};
+use crate::config::JiraConfig;
 use crate::domain::{
     Created, IssueId, JiraAccount, NewStory, PostKind, SprintContents, SprintFacts, Status,
     StoryDetails, StoryForm, StoryKey,
@@ -34,7 +36,7 @@ type Settings = Result<(JiraConfig, u64), PortError>;
 
 /// What an account needs from outside.
 pub struct Access {
-    pub settings: PathBuf,
+    pub settings: SettingsFile,
     /// The profile as an option for the commands in messages, or empty.
     pub flags: String,
     pub store: Arc<dyn SecretStore>,
@@ -44,17 +46,19 @@ pub struct Access {
 }
 
 impl Access {
+    /// Fails if the disk hangs.
+    fn settings_in_time(&self) -> Result<Settings, NoAnswer> {
+        let config = self.settings.read(identity)?;
+        Ok(config.and_then(|config| {
+            let jira = config.jira.and_then(|jira| Some((jira.board?, jira)));
+            let (board, jira) = jira.ok_or_else(|| self.not_connected("setup"))?;
+            Ok((jira, board))
+        }))
+    }
+
     fn settings(&self) -> Settings {
-        let file = &self.settings;
-        let config = if file.exists() {
-            let config = Config::load(file);
-            config.map_err(|problems| PortError::Refused(explain(file, &problems, &self.flags)))?
-        } else {
-            Config::default()
-        };
-        let jira = config.jira.and_then(|jira| Some((jira.board?, jira)));
-        let (board, jira) = jira.ok_or_else(|| self.not_connected("setup"))?;
-        Ok((jira, board))
+        let settings = self.settings_in_time();
+        settings.unwrap_or_else(|error| Err(too_slow(error)))
     }
 
     fn not_connected(&self, command: &str) -> PortError {
@@ -87,14 +91,14 @@ impl Account {
     }
 
     /// Whoever edits the settings by hand doesn't have to start anything again,
-    /// as long as nobody is connected yet.
+    /// as long as nobody is connected yet. If the disk hangs, what was read last stays.
     fn login_now(&self) -> Arc<Login> {
         let mut login = self.login();
-        if !login.is_in_use() {
-            let settings = self.access.settings();
-            if settings != login.settings {
-                *login = login.with(settings);
-            }
+        if !login.is_in_use()
+            && let Ok(settings) = self.access.settings_in_time()
+            && settings != login.settings
+        {
+            *login = login.with(settings);
         }
         login.clone()
     }

@@ -1,7 +1,10 @@
 //! The start and the end of the engine, and what is read again meanwhile.
 
+use std::sync::atomic::AtomicBool;
+
 use super::*;
 use crate::domain::work::Step;
+use crate::paths::{Folders, Paths, Profile};
 
 const LOG_IN: &str = "Log in for agents again.";
 
@@ -119,7 +122,8 @@ async fn no_work_goes_on_before_the_settings_can_be_read() {
     sleep(MINUTE * 10).await;
     assert_eq!(office.t.now().works, None);
     assert_eq!(office.world.truth().runs.len(), runs);
-    assert_eq!(office.problems(), ["line 3: Oops."]);
+    let told = "No agent goes on before this is fixed: line 3: Oops.";
+    assert_eq!(office.problems(), [told]);
 
     office.set(Ok("ask_before_push = true"));
     let held = office.until_work("held", |work| work.hold.is_some()).await;
@@ -158,4 +162,86 @@ async fn works_that_can_not_be_read_are_told() {
     let now = office.until("loaded", |now| now.works.is_some()).await;
     assert_eq!(now.works, Some(Vec::new()));
     assert_eq!(now.problems, ["Could not read 1 work, so it was skipped."]);
+}
+
+/// Most users have none, and shouldn't have to wonder about it.
+#[tokio::test(start_paused = true)]
+async fn without_works_nothing_is_said_about_agents_that_wait() {
+    let mut office = Office::closed(Plan::default()).await;
+    office.set(Err("line 3: Oops."));
+    office.run();
+    let told = |now: &Snapshot| now.problems == ["line 3: Oops."];
+    office.until("told", told).await;
+}
+
+/// The usual limits could be looser than those that the user has set.
+#[tokio::test(start_paused = true)]
+async fn no_work_goes_on_if_the_settings_of_the_user_are_gone() {
+    let mut office = left_behind().await;
+    let folders = Folders {
+        config: office.home.path().join("config"),
+        data: office.home.path().join("data"),
+        runtime: None,
+        temp: office.home.path().to_path_buf(),
+    };
+    let paths = Paths::in_folders(&folders, 1000, &Profile::default());
+
+    office.run_with(Host::of_computer(&office.t.engine, &paths));
+
+    let is_told = |now: &Snapshot| now.problems.iter().any(|line| line.contains("is gone"));
+    let now = office.until("told", is_told).await;
+    assert_eq!(now.works, None);
+}
+
+/// Brings a disk back, also after a failure. Else the test would wait for it.
+struct Disk(Arc<AtomicBool>);
+
+impl Drop for Disk {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// A folder of a repo can be on a disk that is gone. Each read would hold a thread until
+/// there are none left, and then nothing could be saved.
+#[tokio::test]
+async fn settings_that_hang_are_read_only_once() {
+    let mut office = Office::closed(Plan::default()).await;
+    let asked = Arc::new(AtomicUsize::new(0));
+    let is_back = Arc::new(AtomicBool::new(false));
+    let disk = Disk(is_back.clone());
+    let read = {
+        let (asked, home) = (asked.clone(), office.home.path().to_path_buf());
+        move || {
+            asked.fetch_add(1, Ordering::Relaxed);
+            while !is_back.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Config::parse(&of_repo(""), Some(&home)).map_err(|problems| problems[0].to_string())
+        }
+    };
+    let book = Arc::new(office.t.engine.book());
+    let outside = outside(&office.world, book);
+    office.run_with(Host::new(outside, office.logins.clone(), Arc::new(read)));
+    while asked.load(Ordering::Relaxed) == 0 {
+        sleep(Duration::from_millis(5)).await;
+    }
+
+    tokio::time::pause();
+    for _ in 0..10 * 60 {
+        tokio::time::advance(Duration::from_secs(1)).await;
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+    }
+    assert_eq!(office.problems(), ["The disk took too long."]);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(asked.load(Ordering::Relaxed), 1);
+
+    drop(disk);
+    tokio::time::resume();
+    std::thread::sleep(Duration::from_millis(100));
+    tokio::time::pause();
+    office.until("loaded", |now| now.works.is_some()).await;
+    assert_eq!(office.problems(), Vec::<String>::new());
 }
