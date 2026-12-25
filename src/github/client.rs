@@ -301,8 +301,12 @@ impl Client {
         let ends = self.end();
         let heard = self.read(Api::Rest, ends, &|| get(&url)).await?;
         if heard.reply.status != 302 {
-            self.good(heard)?;
-            return Err(unreadable());
+            let is_gone = heard.reply.status == 410;
+            return Err(match self.good(heard) {
+                Err(Failed::Refused(_)) if is_gone => Failed::NotFound,
+                Err(failed) => failed,
+                Ok(_) => unreadable(),
+            });
         }
         let api = line.base.host_str().unwrap_or_default();
         let place = logs::place(&heard.reply, line.web.scheme(), api)?;

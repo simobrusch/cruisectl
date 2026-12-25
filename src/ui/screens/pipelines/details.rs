@@ -233,12 +233,9 @@ fn why(run: &Run, view: &View) -> Why {
     let lines = reason.lines.into_iter();
     Why {
         title: reason.title,
-        // What is cut is on the other side.
-        lines: if is_log {
-            state.chain(lines).chain(notes).collect()
-        } else {
-            state.chain(place).chain(notes).chain(lines).collect()
-        },
+        // A log is cut at its start and a message at its end. The notes may go missing
+        // before the message does, as they are on the screen of the run too.
+        lines: state.chain(place).chain(lines).chain(notes).collect(),
         is_log,
     }
 }

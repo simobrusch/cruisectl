@@ -13,6 +13,7 @@ use crate::github::fake::failures::*;
 
 const JOBS: &str = "/repos/shop/pay/actions/runs/5/attempts/2/jobs";
 const STEP_LOG: &str = "/repos/shop/pay/actions/jobs/51/steps/3/logs";
+const JOB_LOG: &str = "/repos/shop/pay/actions/jobs/51/logs";
 
 /// The log of a step that ends with this message.
 fn ends_with(message: &str) -> String {
@@ -126,6 +127,36 @@ fn first_page(fake: &Fake, jobs: &[Value], next: Reply) {
 
 fn too_late() -> Reply {
     Reply::text(200, "").after(Duration::from_secs(60))
+}
+
+/// GitHub itself can say so too, before it names the host of the logs.
+#[tokio::test(start_paused = true)]
+async fn a_log_that_github_calls_gone_is_no_refusal() {
+    let gone = || Reply::says(410, "Logs for this run have expired.");
+    let (fake, client) = start(one_failed()).await;
+    fake.on("GET", API, STEP_LOG, gone());
+    fake.on("GET", API, JOB_LOG, gone());
+    tells_time(&fake, "10:13");
+
+    let read = failure(&client).await.expect("a failure");
+
+    assert_eq!(read.jobs[0].log.missing, Some(NoLog::Gone));
+    assert!(read.is_final());
+    for step in [Some(3), None] {
+        let log = log_of(&client, 51, step).await.expect("an answer");
+        assert_eq!(log.missing, Some(NoLog::Gone));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_log_of_the_job_stands_in_for_one_that_github_calls_gone() {
+    let (fake, client) = start(one_failed()).await;
+    fake.on("GET", API, STEP_LOG, Reply::says(410, "Gone."));
+    put_log(&fake, 51, None, ok(ends_with("expected 5, got 4")));
+
+    let read = failure(&client).await.expect("a failure");
+
+    assert_eq!(first_text(&read).0, "expected 5, got 4");
 }
 
 #[tokio::test(start_paused = true)]

@@ -363,32 +363,52 @@ fn a_message_that_is_cut_beside_the_list_has_a_mark() {
     assert!(!ui.shows("row 40"));
 }
 
+/// A guess from an annotation, and nearly everything else is missing.
+fn lacks_much(failure: &mut Failure) {
+    let mut guess = failure.jobs[0].clone();
+    (guess.id, guess.name) = (101, "build".into());
+    guess.finding.as_mut().expect("a finding").is_sure = false;
+    failure.jobs.push(guess);
+    let why = "GitHub doesn't let your login do this: Must have admin rights to Repository.";
+    let first = &mut failure.jobs[0];
+    first.finding.as_mut().expect("a finding").from = Source::Annotation;
+    first.finding.as_mut().expect("a finding").is_sure = false;
+    first.lacks_notes = true;
+    first.log = Log {
+        missing: Some(NoLog::Refused(why.into())),
+        ..Log::default()
+    };
+    failure.missing = Some(NoJobs::Failed);
+}
+
 /// A lot is missing, and each of it is told once.
 #[test]
 fn it_looks_tidy_if_much_is_missing() {
-    let change = |failure: &mut Failure| {
-        let mut guess = failure.jobs[0].clone();
-        (guess.id, guess.name) = (101, "build".into());
-        guess.finding.as_mut().expect("a finding").is_sure = false;
-        failure.jobs.push(guess);
-        let why = "GitHub doesn't let your login do this: Must have admin rights to Repository.";
-        let first = &mut failure.jobs[0];
-        first.finding.as_mut().expect("a finding").from = Source::Annotation;
-        first.finding.as_mut().expect("a finding").is_sure = false;
-        first.lacks_notes = true;
-        first.log = Log {
-            missing: Some(NoLog::Refused(why.into())),
-            ..Log::default()
-        };
-        failure.missing = Some(NoJobs::Failed);
-    };
-    let mut form = why_with(FAILED, change);
-    let mut checks = checks_with(change);
-    let side = side_with(change);
+    let mut form = why_with(FAILED, lacks_much);
+    let mut checks = checks_with(lacks_much);
+    let side = side_with(lacks_much);
     form.size = (80, 24);
     checks.size = (80, 24);
 
     insta::assert_snapshot!("failure_missing_80x24", form.text());
     insta::assert_snapshot!("failure_missing_checks_80x24", checks.text());
     insta::assert_snapshot!("failure_missing_pipelines_160x45", side.text());
+}
+
+/// The notes are on the screen with the whole reason too, so they may go missing here.
+#[test]
+fn in_a_small_window_the_reason_goes_before_what_is_missing() {
+    let mut ui = side_with(lacks_much);
+    ui.size = (100, 24);
+
+    assert_order(
+        &ui,
+        &[
+            "src/date.rs:41",
+            "parse_date_utc FAILED",
+            "2026-03-29T02:00",
+        ],
+    );
+    // There is more to it.
+    assert!(ui.lines().iter().any(|line| line.trim_end().ends_with('…')));
 }
