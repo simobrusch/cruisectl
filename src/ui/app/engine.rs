@@ -50,6 +50,7 @@ impl App {
             Engine::OtherVersion
         };
         self.find_engine();
+        self.find_engine_for_post();
         self.undo = None;
         self.busy = Some(busy);
         self.engine_version = version.into();
@@ -64,6 +65,7 @@ impl App {
     fn lose_engine(&mut self, engine: Engine) {
         self.engine = engine;
         self.lose_story_answers();
+        self.lose_post_answers();
         self.lose_sprint_answers();
         if self.deeds.iter().any(|asked| asked.is_agreed) {
             self.messages.fail(UNKNOWN_DEED);

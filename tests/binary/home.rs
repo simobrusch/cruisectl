@@ -92,6 +92,10 @@ impl Home {
         env
     }
 
+    pub fn program(&self) -> &Path {
+        &self.program
+    }
+
     /// Opens the program in a terminal of 80x24.
     pub fn open(&self, args: &[&str]) -> Ui {
         self.open_sized(args, 80, 24)

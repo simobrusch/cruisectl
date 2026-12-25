@@ -172,9 +172,10 @@ fn event_loop(
                     match effect {
                         Effect::Quit => return Ok(()),
                         Effect::Edit(about) => {
-                            let start = Timestamp::now();
-                            app.on_edited(edit(What::Story(&about))?);
-                            away = Some(start..=Timestamp::now());
+                            away = Some(lend(app, What::Story(&about), &mut edit)?);
+                        }
+                        Effect::EditPost(about) => {
+                            away = Some(lend(app, What::Post(&about), &mut edit)?);
                         }
                         Effect::EditText(text) => {
                             let start = Timestamp::now();
@@ -193,6 +194,17 @@ fn event_loop(
             }
         }
     }
+}
+
+/// Returns when the editor had the keys.
+fn lend(
+    app: &mut App,
+    what: What,
+    edit: &mut impl FnMut(What) -> io::Result<Edited>,
+) -> io::Result<RangeInclusive<Timestamp>> {
+    let start = Timestamp::now();
+    app.on_edited(edit(what)?);
+    Ok(start..=Timestamp::now())
 }
 
 fn is_for_editor(input: &Input, away: Option<&RangeInclusive<Timestamp>>) -> bool {

@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::create::Forms;
+use super::posts::Posts;
 use super::writes::{RANK_FIELD, Writes, way};
 use super::{Reply, Seen};
 use crate::domain::ON_BOARD;
@@ -98,6 +99,7 @@ pub(crate) struct Data {
     pub(crate) clock: TestClock,
     pub(crate) writes: Writes,
     pub(crate) forms: Forms,
+    pub(crate) posts: Posts,
 }
 
 impl Data {
@@ -136,6 +138,7 @@ impl Data {
             clock: TestClock::new(),
             writes: Writes::new(),
             forms: Forms::new(),
+            posts: Posts::new(),
         };
         for (number, sprint) in [(1, Some(1)), (2, Some(1)), (3, Some(2)), (4, None)] {
             data.add(number, sprint);
@@ -218,6 +221,7 @@ impl Data {
                 "summary": format!("Story {number}"),
                 "issuetype": {"name": "Story", "subtask": false},
                 "status": {"id": "1", "name": "To Do"},
+                "project": {"key": "PAY", "projectTypeKey": "software"},
             }),
             updated: self.clock.now(),
             created: self.clock.now(),
@@ -272,6 +276,9 @@ impl Data {
         let path = seen.url.path();
         if (&*seen.method, path) == ("POST", "/rest/api/3/issue/bulkfetch") {
             return Some(self.bulk(seen));
+        }
+        if let Some(reply) = self.answer_post(seen) {
+            return Some(reply);
         }
         if let Some(reply) = self.answer_new(seen) {
             return Some(reply);

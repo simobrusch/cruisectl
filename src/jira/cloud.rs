@@ -17,15 +17,15 @@ use super::memory::Memory;
 use super::outline::Outline;
 use super::round::Round;
 use super::writer::Writer;
-use super::{create, details};
+use super::{create, details, post};
 use crate::clock::{Clock, Moment, since_start};
 use crate::domain::{
-    Changed, Created, Denied, HistoryMark, IssueId, Landed, NewStory, OpenStory, Person, Sprint,
-    SprintContents, SprintFacts, Status, StoryChange, StoryDetails, StoryForm, StoryKey,
+    Changed, Created, Denied, HistoryMark, IssueId, Landed, NewStory, OpenStory, Person, PostKind,
+    Sprint, SprintContents, SprintFacts, Status, StoryChange, StoryDetails, StoryForm, StoryKey,
 };
 use crate::ports::{
-    Ask, Fetched, Jira, JiraData, NewSprint, Part, PortError, RankMove, Refusal, SprintMove,
-    SprintStart, StatusMove, Unplanned,
+    Ask, Fetched, Jira, JiraData, LostPost, NewPost, NewSprint, NotPosted, OpenPost, Part,
+    PortError, Posted, RankMove, Refusal, SprintMove, SprintStart, StatusMove, Unplanned,
 };
 
 /// While someone looks, the engine asks more often than this, otherwise less.
@@ -126,7 +126,13 @@ impl Jira for JiraCloud {
         key: &StoryKey,
         known_comments: Option<u64>,
     ) -> Result<StoryDetails, PortError> {
-        details::read(&self.client, &self.site, key, known_comments).await
+        details::read(
+            (&self.client, &self.memory),
+            &self.site,
+            key,
+            known_comments,
+        )
+        .await
     }
 
     async fn move_story(&self, change: &StatusMove) -> Result<Status, PortError> {
@@ -186,6 +192,18 @@ impl Jira for JiraCloud {
     async fn take_back(&self, key: &StoryKey, mark: Uuid, is_sure: bool) -> Result<(), PortError> {
         let writer = self.writer(Limit::start());
         writer.take_back(key, mark, is_sure).await
+    }
+
+    async fn open_post(&self, key: &StoryKey, kind: &PostKind) -> Result<OpenPost, PortError> {
+        post::open(&self.client, &self.memory, &self.me.id, (key, kind)).await
+    }
+
+    async fn post(&self, post: &NewPost) -> Result<Posted, NotPosted> {
+        self.writer(Limit::start()).post(post).await
+    }
+
+    async fn find_post(&self, lost: &LostPost) -> Result<Option<Posted>, PortError> {
+        post::find(&self.client, &self.me.id, lost).await
     }
 
     async fn sprints(&self) -> Result<Vec<SprintFacts>, PortError> {

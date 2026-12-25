@@ -116,6 +116,8 @@ impl EditEntry {
 /// An undo that is on its way.
 pub struct Undoing {
     pub number: u64,
+    /// The number of the change that it takes back. No other undo has it.
+    pub change: u64,
     pub account: Account,
     pub key: StoryKey,
 }
@@ -128,8 +130,9 @@ pub struct Edits {
     gone: Vec<StoryEdit>,
     /// What each window can undo, the newest last.
     pub undo: HashMap<Uuid, Vec<EditUndo>>,
-    /// The undo that is on its way for a window.
-    pub undoing: HashMap<Uuid, Undoing>,
+    /// The undos that are on their way for a window. There can be several: one of
+    /// another account, or one of a later edit.
+    pub undoing: HashMap<Uuid, Vec<Undoing>>,
 }
 
 impl Edits {
