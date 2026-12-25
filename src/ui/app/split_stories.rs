@@ -3,7 +3,7 @@
 
 use super::panes::LIST;
 use super::{App, Kind};
-use crate::domain::{ItemRef, Snapshot};
+use crate::domain::{ItemRef, Repo, Snapshot};
 use crate::ui::layout::{PaneId, Shows};
 use crate::ui::screens::detail::Detail;
 
@@ -130,10 +130,12 @@ impl App {
 
 /// Whether the service has answered, so that what is missing is gone.
 fn could_know(snapshot: &Snapshot, item: &ItemRef) -> bool {
-    match item {
-        ItemRef::Story(_) => snapshot.synced_at.is_some(),
-        ItemRef::Pr(_) | ItemRef::Run(_) => {
-            snapshot.repos.iter().all(|repo| repo.synced_at.is_some())
-        }
-    }
+    let is_read = |repo: &Repo| repo.synced_at.is_some();
+    let repo = match item {
+        ItemRef::Story(_) => return snapshot.synced_at.is_some(),
+        ItemRef::Pr(id) => snapshot.repos.iter().find(|repo| repo.id == id.repo),
+        // It doesn't say of which repo it is.
+        ItemRef::Run(_) => None,
+    };
+    repo.map_or_else(|| snapshot.repos.iter().all(is_read), is_read)
 }

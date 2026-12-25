@@ -1,9 +1,11 @@
 //! The arrangement of the last time.
 
+use cruisectl::domain::ItemRef;
 use cruisectl::protocol::{ActionOutcome, ToEngine, ToUi};
 use cruisectl::ui::app::{App, Effect};
 use cruisectl::ui::keymap::KeyMap;
 
+use super::detail_support::{REPO, pr, story};
 use super::split_support::*;
 use super::support::*;
 
@@ -191,4 +193,33 @@ fn a_pane_that_waits_for_its_story_offers_no_undo() {
     assert!(ui.shows("Loading..."), "{}", ui.text());
     assert_eq!(ui.bottom(), " Moved PAY-155 to In Progress.");
     assert_eq!(ui.keys("u"), []);
+}
+
+/// One that was closed since the last time is in no list. Whether that is so can be
+/// told as soon as its own repo was read, whatever the others lack.
+#[test]
+fn a_pull_request_that_is_gone_leaves_its_pane_once_its_repo_was_read() {
+    let mut split = start(None);
+    split.keys("/PAY-151");
+    split.key(ENTER);
+    split.keys("gs");
+    let text = kept(&mut split).expect("a story to keep");
+    let json = |item: &ItemRef| serde_json::to_string(item).expect("JSON");
+    let closed = text.replace(&json(&story(151)), &json(&pr(9999)));
+    assert_ne!(closed, text);
+
+    let mut ui = Ui::with(App::new(KeyMap::default()).with_kept_panes(Some(&closed)));
+    ui.size = LARGE;
+    ui.app.on_message(same_version());
+    let mut data = with_shells(6);
+    data.repos.iter_mut().for_each(|repo| repo.synced_at = None);
+    ui.app.on_message(ToUi::Snapshot(Box::new(data.clone())));
+    ui.command(":agents");
+    assert!(ui.shows("Loading..."), "{}", ui.text());
+
+    let read = data.repos.iter_mut().find(|repo| repo.id == REPO);
+    read.expect("its repo").synced_at = Some(now());
+    ui.app.on_message(ToUi::Snapshot(Box::new(data)));
+
+    assert!(!ui.shows("Loading..."), "{}", ui.text());
 }
