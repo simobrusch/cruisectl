@@ -1,6 +1,5 @@
 ---
 source: tests/ui/kanban.rs
-assertion_line: 498
 expression: ui.text()
 ---
   DEMO                                                                                                                       6 need you   2 working   1 waiting

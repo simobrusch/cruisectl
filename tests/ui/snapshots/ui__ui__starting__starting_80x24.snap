@@ -1,6 +1,5 @@
 ---
 source: tests/ui/starting.rs
-assertion_line: 110
 expression: ui.text()
 ---
   DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
