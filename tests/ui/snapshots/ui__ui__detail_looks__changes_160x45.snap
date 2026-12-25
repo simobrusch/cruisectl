@@ -4,7 +4,7 @@ expression: ui.text()
 ---
   DEMO    Sprint 42   4 days left                                                                                            6 need you   2 working   1 waiting
  My work  Board                                                                                                                                  synced 20s ago
- Esc Back   e Edit   c Comment   o Browser   ]c Next change   / Search   Tab Next tab   T Log time   : Type a command   ? All keys
+ Esc Back   e Edit   c Comment   o Browser   ]c Next change   Enter Fold   / Search   V Select lines   y Copy   …   : Type a command   ? All keys
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  PAY-142  Retry failed webhooks                                                                                                                     In Progress
  1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks
@@ -16,33 +16,33 @@ expression: ui.text()
    tests/webhook_retry.rs   +7 -0
    config/shared.toml       +2 -1
 
- src/webhook/retry.rs
+ ▾ src/webhook/retry.rs
  @@ -38,3 +38,10 @@ impl Sender {
-   38       async fn deliver(&self, hook: Hook) -> Result<()> {
-▌  39 -         self.send(&hook).await
-   39 +         for attempt in 0..self.max_retries {
-   40 +             if self.send(&hook).await.is_ok() {
-   41 +                 return Ok(());
-   42 +             }
-   43 +             sleep(self.backoff(attempt)).await;
-   44 +         }
-   45 +         self.alerts.raise(Alert::WebhookFailed(hook.id)).await;
-   46 +         Err(Error::RetriesExhausted)
-   47       }
+   38   38       async fn deliver(&self, hook: Hook) -> Result<()> {
+▌  39      -         self.send(&hook).await
+        39 +         for attempt in 0..self.max_retries {
+        40 +             if self.send(&hook).await.is_ok() {
+        41 +                 return Ok(());
+        42 +             }
+        43 +             sleep(self.backoff(attempt)).await;
+        44 +         }
+        45 +         self.alerts.raise(Alert::WebhookFailed(hook.id)).await;
+        46 +         Err(Error::RetriesExhausted)
+   40   47       }
 
- tests/webhook_retry.rs
+ ▾ tests/webhook_retry.rs
  @@ -38 +38,8 @@ mod support;
-   38   use support::{hook, sender, FlakyServer};
-   39 +
-   40 + #[tokio::test]
-   41 + async fn a_failed_webhook_is_sent_again() {
-   42 +     let server = FlakyServer::failing(2);
-   43 +     sender(&server).deliver(hook()).await.expect("delivered");
-   44 +     assert_eq!(server.calls(), 3);
-   45 + }
+   38   38   use support::{hook, sender, FlakyServer};
+        39 +
+        40 + #[tokio::test]
+        41 + async fn a_failed_webhook_is_sent_again() {
+        42 +     let server = FlakyServer::failing(2);
+        43 +     sender(&server).deliver(hook()).await.expect("delivered");
+        44 +     assert_eq!(server.calls(), 3);
+        45 + }
 
- config/shared.toml
+ ▾ config/shared.toml
  @@ -4 +4,2 @@ [http]
-    4 - timeout_seconds = 10
-    4 + timeout_seconds = 30
-    5 + max_retries = 5
+    4      - timeout_seconds = 10
+         4 + timeout_seconds = 30
+         5 + max_retries = 5

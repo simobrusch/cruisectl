@@ -98,6 +98,12 @@ fn keys_for_terminals_say_where() {
             if screen == ":agents" && key != "V" && key != "y" {
                 continue;
             }
+            let text = match key {
+                "V" | "y" if screen == DETAILS => {
+                    " Use this in the Changes tab or an open terminal."
+                }
+                _ => text,
+            };
             let mut ui = open_any(screen, snapshot());
             assert_eq!(press(&mut ui, key), 0);
             assert_eq!(ui.bottom(), text, "{screen} {key}");

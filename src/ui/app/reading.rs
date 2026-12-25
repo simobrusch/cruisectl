@@ -25,6 +25,7 @@ impl App {
     /// Call this after every change and at least once a second.
     pub fn on_tick(&mut self, now: Timestamp) -> Vec<Effect> {
         self.messages.on_tick(now);
+        self.tell_new_commits();
         let kept = self.keep_story(now);
         let asked = self.ask_engine(now);
         let told = self.tell_panes(now);
@@ -41,6 +42,15 @@ impl App {
         let post = self.keep_post_now();
         let kept = self.keep_now().into_iter().chain(post);
         kept.chain(panes).collect()
+    }
+
+    /// Here and not with the answer of GitHub, since the way to the changes can lead
+    /// through any command.
+    fn tell_new_commits(&mut self) {
+        let mut stories = self.stories_in_view().into_iter();
+        if let Some(news) = stories.find_map(Detail::news) {
+            self.messages.inform(&news);
+        }
     }
 
     fn ask_engine(&mut self, now: Timestamp) -> Vec<Effect> {
@@ -190,9 +200,14 @@ impl App {
     }
 
     pub(super) fn open_page(&mut self) -> Vec<Effect> {
-        let reading = self.detail.as_ref().and_then(|detail| detail.reading());
-        let Some(reading) = reading else {
-            let text = "Only stories can be opened in the browser so far.";
+        let detail = self.detail.as_ref();
+        let pr = detail.zip(self.snapshot.as_ref());
+        if let Some((pr, has_changes)) = pr.and_then(|(detail, s)| detail.page(s)) {
+            let (number, page) = (pr.id.number, browser::page_of_pr(pr, has_changes));
+            return self.open_pull_request(number, page);
+        }
+        let Some(reading) = detail.and_then(|detail| detail.reading()) else {
+            let text = "Only stories and pull requests can be opened so far.";
             self.messages.inform(text);
             return Vec::new();
         };
@@ -221,6 +236,22 @@ impl App {
         };
         self.messages
             .inform(&format!("Opening {key} in the browser."));
+        vec![Effect::Browse(page)]
+    }
+
+    fn open_pull_request(&mut self, number: u32, page: Option<String>) -> Vec<Effect> {
+        if self.demo {
+            let text = "The pull requests of the demo have no page.";
+            self.messages.inform(text);
+            return Vec::new();
+        }
+        let Some(page) = page else {
+            let text = format!("The page of #{number} isn't on GitHub, so it wasn't opened.");
+            self.messages.fail(&text);
+            return Vec::new();
+        };
+        let text = format!("Opening #{number} in the browser.");
+        self.messages.inform(&text);
         vec![Effect::Browse(page)]
     }
 

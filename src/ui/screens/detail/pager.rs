@@ -51,12 +51,21 @@ impl Pager {
         let Some(place) = &self.place else {
             return if doc.follows { last } else { 0 };
         };
-        let mut rows = doc.rows.iter();
-        let Some(start) = rows.position(|row| row.part == place.part) else {
+        let Some(start) = doc.start(&place.part) else {
             return place.index.min(last);
         };
-        let rest = rows.take_while(|row| row.part == place.part).count();
-        start + place.offset.min(rest)
+        let is_in_part = |index: &usize| {
+            let row = doc.rows.get(*index);
+            row.is_some_and(|row| row.part == place.part)
+        };
+        // Most parts are as long as before, so nothing has to be counted.
+        let at = Some(start + place.offset).filter(is_in_part);
+        at.unwrap_or_else(|| {
+            (start..doc.rows.len())
+                .take_while(is_in_part)
+                .last()
+                .unwrap_or(start)
+        })
     }
 
     /// Moves the cursor if the command is one for moving.
@@ -144,7 +153,7 @@ impl Pager {
         let Some(part) = doc.rows.get(index).map(|row| row.part.clone()) else {
             return;
         };
-        let start = doc.rows.iter().position(|row| row.part == part);
+        let start = doc.start(&part);
         self.place = Some(Place {
             part,
             offset: index - start.unwrap_or(index),
