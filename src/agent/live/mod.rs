@@ -4,8 +4,8 @@
 //!
 //! **What the options are for:** the user decides in the program itself what the
 //! agent may do, so its own questions stay on, also the one whether to trust the
-//! folder. What it could reach without a question is what the sandbox and the
-//! [`Network`] leave open.
+//! folder. `OpenCode` asks for little and never about a folder, so there the sandbox
+//! and the [`Network`] are what holds an agent back.
 //!
 //! **Arguments are no place for a story**, since everybody on this computer can
 //! read them. They only name a file with the task, see [`TaskFile`].
@@ -31,7 +31,7 @@ use crate::domain::work::Conversation;
 use crate::files;
 use crate::pty::Network;
 
-/// What the file with the first words is called in the temp folder.
+/// What the file with the task is called in the temp folder.
 const TASK: &str = "cruisectl-task.md";
 
 /// What an agent in a terminal should do. It holds the story, so it has no
@@ -71,7 +71,7 @@ pub struct LiveStart {
     pub task: Option<TaskFile>,
 }
 
-/// The file with the first words for the agent.
+/// What the first words send the agent to: its instructions and the story.
 pub struct TaskFile {
     pub path: PathBuf,
     pub text: String,
