@@ -1,0 +1,24 @@
+---
+source: tests/ui/detail_looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left                                                                                            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                                                                                                 synced 20s ago
+ L Card right   / Filter   Enter Open   w New story   e Edit   B Sprints   c Comment   T Log time   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ To Do                                3  In Progress                          3  In Review                            3  Done                                 1
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ──────────────────────────────────────  ──────────────────────────────────────  ──────────────────────────────────────
+ ┃ PAY-155                        3 pts  │ PAY-142                   #88  5 pts  │ PAY-139                   #85  2 pts  │ PAY-130                         1 pt
+ ┃ Cache customer lookup                 │ Retry failed webhooks                 │ Rename export columns                 │ Clean up old jobs
+ ┃ Alex                                  │ Alex · your check · clean             │ Alex · Jonas commented                │ Jonas · Released
+                                                                                 │ not proven: checks not finished
+ │ PAY-157                        5 pts  │ PAY-151                        3 pts
+ │ Improve errors                        │ Add rate limit                        │ PAY-133                   #83  5 pts
+ │ Alex · unclear                        │ Alex · claude works                   │ Audit log endpoint
+                                                                                 │ Alex · waiting for Lena
+ │ PAY-158                        2 pts  │ PAY-148                   #90  2 pts  │ not proven: required checks missing
+ │ Update API docs                       │ Fix date parsing
+ │ Unassigned                            │ Alex · not clean: checks failed       │ PAY-129                   #91  3 pts
+                                         │ copilot works                         │ Token refresh
+                                                                                 │ Lena · your review
+                                                                                 │ not proven: required checks missing

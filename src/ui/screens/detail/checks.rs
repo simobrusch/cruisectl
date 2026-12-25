@@ -1,5 +1,7 @@
 //! The runs with their jobs, the failed ones first.
 
+use std::collections::BTreeSet;
+
 use ratatui::style::Style;
 use ratatui::text::Span;
 
@@ -8,7 +10,7 @@ use super::doc::{Doc, GAP};
 use super::shorten::Long;
 use super::subject::{NoChecks, Subject};
 use super::words::{age, count, duration, run_mark};
-use crate::domain::{Check, Failure, Job, Pr, Run, RunState};
+use crate::domain::{Check, Failure, Gap, Job, MergeBlock, MergeState, Pr, Run, RunState};
 use crate::ui::screens::looks::{Looks, failure_of, lines_of, notes_of};
 use crate::ui::text::{clean, pad, width};
 
@@ -23,6 +25,9 @@ pub fn part(id: u64) -> String {
 pub fn draw(doc: &mut Doc, subject: &Subject, pr: &Pr, looks: &Looks, context: &Context) {
     let (current, earlier) = subject.runs_of(pr);
     let others = subject.run_index.other_checks(pr);
+    if pr.is_open() {
+        draw_missing(doc, pr);
+    }
     if current.is_empty() && others.is_empty() {
         doc.note(match subject.no_checks(pr) {
             NoChecks::Unread => "Not read yet.",
@@ -45,6 +50,33 @@ pub fn draw(doc: &mut Doc, subject: &Subject, pr: &Pr, looks: &Looks, context: &
         // Nobody needs their logs any more, so nobody reads them.
         draw_runs(doc, earlier, None, context);
     }
+}
+
+/// The required checks that nothing else here tells about, as they never started.
+fn draw_missing(doc: &mut Doc, pr: &Pr) {
+    let of_clean = pr.clean.gaps().iter().filter_map(|gap| match gap {
+        Gap::RequiredMissing(name) => Some(name),
+        _ => None,
+    });
+    let by = match &pr.merge {
+        MergeState::Blocked { by, .. } => &by[..],
+        MergeState::Ready | MergeState::Unknown(_) => &[],
+    };
+    let of_merge = by.iter().filter_map(|block| match block {
+        MergeBlock::CheckMissing(name) => Some(name),
+        _ => None,
+    });
+    let names: BTreeSet<&String> = of_clean.chain(of_merge).collect();
+    if names.is_empty() {
+        return;
+    }
+    doc.part("missing");
+    doc.heading("Required, but not started", "Find out what they wait for");
+    for name in names {
+        let symbol = Span::styled("○ ", doc.theme.warning());
+        doc.line_with(vec![symbol], Long::text(Span::raw(clean(name))), Vec::new());
+    }
+    doc.gap();
 }
 
 /// Those without a known run, so there is no more to tell about them.

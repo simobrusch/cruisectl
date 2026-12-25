@@ -2,8 +2,65 @@
 
 use std::fmt;
 
-use super::{Flaw, Gap};
+use super::{Cleanliness, Flaw, Gap, is_blank};
 use crate::domain::checks::quoted;
+
+impl Cleanliness {
+    /// The answer with its most important reason, for a card. Names from outside
+    /// are left out, since they can be long.
+    pub fn short(&self) -> String {
+        let (answer, reason) = match self {
+            Self::Clean(_) => ("clean", None),
+            Self::NotClean { flaws, .. } => ("not clean", flaws.first().map(Flaw::short)),
+            Self::Unknown(gaps) => ("not proven", gaps.first().map(Gap::short)),
+        };
+        match reason {
+            Some(reason) => format!("{answer}: {reason}"),
+            None => answer.into(),
+        }
+    }
+}
+
+impl Flaw {
+    pub fn short(&self) -> &'static str {
+        match self {
+            Self::Conflict => "conflicts",
+            Self::CheckFailed(_) | Self::FailedInRun { .. } => "checks failed",
+            Self::CheckCancelled(_) => "a check was cancelled",
+            Self::OpenAiRemark(_) => "AI comments open",
+        }
+    }
+}
+
+impl Gap {
+    pub fn short(&self) -> &'static str {
+        match self {
+            Self::NotReadYet => "not read yet",
+            Self::ChecksNotReadable => "checks can't be read",
+            Self::SourceFailed(_) => "couldn't read all of it",
+            Self::MoreThanWeRead(_) => "too much to read",
+            Self::ChecksChanged(_) => "it changes the checks",
+            Self::MaybeReplaced(_) => "a failure may be hidden",
+            Self::RequiredUnknown => "required checks unknown",
+            Self::RequiredMissing(_) => "required checks missing",
+            Self::RequiredAppUnknown(_) => "required check unclear",
+            Self::NoCheckRan => "no check ran",
+            Self::CheckUnclear(_) => "a check is unclear",
+            Self::ApprovalPending(_) => "a check needs approval",
+            Self::FixUnconfirmed(_) => "a fix isn't confirmed",
+            Self::AiReviewUnclear { .. } => "AI review unclear",
+            Self::AiReviewOutdated(_) => "AI review outdated",
+            Self::RightUnknown => "your rights are unknown",
+            Self::QueueUnknown => "merge queue unknown",
+            Self::MergeStateUnclear => "GitHub's answer is new",
+            Self::CancelledThenSkipped { .. } => "a cancelled check",
+            Self::CheckStale(_) => "a check never ended",
+            Self::StillRunning(_) => "checks not finished",
+            Self::AiReviewPending(_) => "AI review not finished",
+            Self::MergeStatePending => "conflicts not known yet",
+        }
+    }
+}
 
 impl fmt::Display for Flaw {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -100,6 +157,10 @@ impl fmt::Display for Gap {
                  Look at the fix."
                     .into()
             }
+            Self::AiReviewUnclear { who, says } if is_blank(says) => format!(
+                "Nothing proves that {} has really reviewed this. Ask for a new review.",
+                quoted(who)
+            ),
             Self::AiReviewUnclear { who, says } => format!(
                 "Nothing proves that {} has really reviewed this. It says: {}. \
                  Ask for a new review.",

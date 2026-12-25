@@ -126,6 +126,7 @@ fn a_pull_request_without_a_story_names_its_author() {
         let pr = pr_in(s, 91);
         pr.story = None;
         pr.reviewers.clear();
+        pr.merge = MergeState::Unknown(vec![Gap::NotReadYet]);
     });
     let ui = tab(s, pr(91), "1");
 
@@ -185,7 +186,7 @@ fn a_merge_waits_for_the_checks() {
         (RunState::Failed, "You", "Fix the checks of #83"),
     ] {
         let ui = approved(&[passed, state]);
-        assert!(!ui.shows("Merge"), "{state:?}\n{}", ui.text());
+        assert!(!ui.shows("Merge #83"), "{state:?}\n{}", ui.text());
         assert!(value(&ui, who).starts_with(what), "{}", ui.text());
     }
 }

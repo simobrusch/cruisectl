@@ -11,7 +11,7 @@ use super::shorten::{Long, name};
 use super::subject::{NoChecks, Subject};
 use super::waiting::waits;
 use super::words::{age, link_text, open_threads, pr_state, run_mark, verdict_mark};
-use crate::domain::{Link, Pr, Readiness, RunState, Story};
+use crate::domain::{Cleanliness, Link, MergeState, Pr, Readiness, RunState, Story};
 use crate::ui::text::{clean, pad, width};
 use crate::ui::theme::Theme;
 
@@ -141,6 +141,10 @@ fn draw_pr(doc: &mut Doc, subject: &Subject, pr: &Pr) {
     if !subject.is_me(&pr.author) {
         doc.field("Author", vec![Span::raw(clean(&pr.author.name))]);
     }
+    if pr.is_open() {
+        draw_answer(doc, &pr.clean);
+        draw_merge(doc, pr);
+    }
     let states = subject.run_index.check_states(pr);
     let nothing = match subject.no_checks(pr) {
         NoChecks::Unread => "Not read yet",
@@ -150,6 +154,54 @@ fn draw_pr(doc: &mut Doc, subject: &Subject, pr: &Pr) {
     doc.field("Checks", checks(&states, nothing, doc.theme));
     doc.field_list("Reviews", reviews(pr, doc.theme));
     doc.field("Comments", vec![Span::raw(comments(pr))]);
+}
+
+/// Whether it is clean, with everything that speaks against it.
+fn draw_answer(doc: &mut Doc, clean: &Cleanliness) {
+    let theme = doc.theme;
+    let (text, style, flaws) = match clean {
+        Cleanliness::Clean(_) => ("✓ Clean", theme.good(), &[][..]),
+        Cleanliness::NotClean { flaws, .. } => ("✗ Not clean", theme.danger(), &flaws[..]),
+        Cleanliness::Unknown(_) => ("? Not proven", theme.warning(), &[][..]),
+    };
+    doc.field("State", vec![Span::styled(text, style)]);
+    let flaws = flaws.iter().map(ToString::to_string);
+    draw_reasons(doc, "✗", flaws);
+    draw_reasons(doc, "?", clean.gaps().iter().map(ToString::to_string));
+}
+
+/// Whether GitHub would merge it, with all that stops it in one line. What nobody
+/// knows is written out below, unless the state says it already.
+fn draw_merge(doc: &mut Doc, pr: &Pr) {
+    let (symbol, style, gaps) = match &pr.merge {
+        MergeState::Ready => ("✓", doc.theme.good(), &[][..]),
+        MergeState::Blocked { gaps, .. } => ("!", doc.theme.warning(), &gaps[..]),
+        MergeState::Unknown(gaps) => ("?", doc.theme.warning(), &gaps[..]),
+    };
+    doc.long_field("Merge", &format!("{symbol} {}", pr.merge.short()), style);
+    let known = pr.clean.gaps();
+    let others = gaps.iter().filter(|gap| !known.contains(gap));
+    draw_reasons(doc, "?", others.map(ToString::to_string));
+}
+
+/// Each on rows of its own. Some have the same words, such as those about comments.
+fn draw_reasons(doc: &mut Doc, symbol: &str, reasons: impl Iterator<Item = String>) {
+    let mut counted: Vec<(String, usize)> = Vec::new();
+    for reason in reasons {
+        match counted.iter_mut().find(|(text, _)| *text == reason) {
+            Some((_, times)) => *times += 1,
+            None => counted.push((reason, 1)),
+        }
+    }
+    for (reason, times) in counted {
+        let times = match times {
+            1 => String::new(),
+            times => format!(" ({times} times)"),
+        };
+        let below_the_label = Span::raw(" ".repeat(LABEL));
+        let text = format!("{symbol} {reason}{times}");
+        doc.wrapped(below_the_label, &text, Style::new());
+    }
 }
 
 /// How many jobs are in which state, the most urgent first, or `nothing` without any.

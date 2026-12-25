@@ -11,12 +11,13 @@ expression: ui.text()
  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ──────────────────────────────────────  ──────────────────────────────────────  ──────────────────────────────────────
  ┃ PAY-155                        3 pts  │ PAY-142                   #88  5 pts  │ PAY-139                   #85  2 pts
  ┃ Cache customer lookup                 │ Retry failed webhooks                 │ Rename export columns
- ┃ Alex                                  │ Alex · your check                     │ Alex · Jonas commented
-
- │ PAY-157                        5 pts  │ PAY-151                        3 pts  │ PAY-133                   #83  5 pts
- │ Improve errors                        │ Add rate limit                        │ Audit log endpoint
- │ Alex · unclear                        │ Alex · claude works                   │ Alex · waiting for Lena
-
-                                         │ PAY-148                   #90  2 pts
+ ┃ Alex                                  │ Alex · your check · clean             │ Alex · Jonas commented
+                                                                                 │ not proven: checks not finished
+ │ PAY-157                        5 pts  │ PAY-151                        3 pts
+ │ Improve errors                        │ Add rate limit                        │ PAY-133                   #83  5 pts
+ │ Alex · unclear                        │ Alex · claude works                   │ Audit log endpoint
+                                                                                 │ Alex · waiting for Lena
+                                         │ PAY-148                   #90  2 pts  │ not proven: required checks missing
                                          │ Fix date parsing
-                                         │ Alex · checks failed · copilot works
+                                         │ Alex · not clean: checks failed
+                                         │ copilot works

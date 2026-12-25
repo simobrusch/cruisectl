@@ -12,6 +12,13 @@ pub fn settles(kind: RemarkKind, answer: &Answered) -> bool {
 }
 
 impl Cleanliness {
+    pub fn flaws(&self) -> &[Flaw] {
+        match self {
+            Self::NotClean { flaws, .. } => flaws,
+            Self::Clean(_) | Self::Unknown(_) => &[],
+        }
+    }
+
     pub fn gaps(&self) -> &[Gap] {
         match self {
             Self::Clean(_) => &[],

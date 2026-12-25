@@ -5,19 +5,22 @@ use std::collections::HashMap;
 use ratatui::style::Style;
 
 use crate::domain::{
-    ItemRef, Pr, Review, RunIndex, SessionState, Snapshot, Story, StoryKey, Verdict, WorkItem,
-    WorkList,
+    Cleanliness, Flaw, ItemRef, Pr, Review, RunIndex, SessionState, Snapshot, Story, StoryKey,
+    Verdict, WorkItem, WorkList,
 };
 use crate::ui::text::clean;
 use crate::ui::theme::Theme;
 use crate::ui::unsaved::{edit_mark, is_unsaved};
 
+const CHECKS_FAILED: &str = "checks failed";
 const PUTTING_BACK: &str = "being put back";
 
 /// A short text on a card.
 #[derive(Clone)]
 pub(super) struct Fact {
     pub text: String,
+    /// What says enough where the whole text would need several lines.
+    pub narrow: Option<String>,
     pub style: Style,
     /// Such a fact is always shown.
     pub needs_attention: bool,
@@ -61,26 +64,51 @@ impl<'a> Facts<'a> {
         let key = &story.key;
         let fact = |text: String, style, needs_attention| Fact {
             text: clean(&text),
+            narrow: None,
             style,
             needs_attention,
         };
         let reasons = self.reasons(key);
         // With a reason to act, it is not the others who are waited for.
         let waiting = self.waiting_for(key).filter(|_| reasons.is_empty());
-        let failed = self.checks_failed(key).then(|| "checks failed".into());
+        let answer = self.answer(key).map(|clean| (clean.short(), clean));
+        let is_said = |text: &str| {
+            let answer = answer.as_ref().map(|(answer, _)| answer.as_str());
+            answer.is_some_and(|answer| answer.ends_with(&format!(": {text}")))
+        };
+        let failed = self.checks_failed(key) && !is_said(CHECKS_FAILED);
+        let failed = failed.then(|| CHECKS_FAILED.into());
         let status = self.status(story).map(String::from);
         let status = status.map(|text| fact(text, theme.dim(), true));
-        let reasons = reasons.into_iter();
+        let reasons = reasons.into_iter().filter(|text| !is_said(text));
         let reasons = reasons.map(|text| fact(text, theme.warning(), true));
         let half_undone = self.snapshot.putting_back.contains(key);
         let half_undone = half_undone.then(|| fact(PUTTING_BACK.into(), theme.active(), true));
         let edit = edit_mark(story, self.snapshot);
         let edit = edit.map(|text| fact(text.into(), theme.warning(), true));
+        let answer = answer.as_ref().map(|(text, clean)| {
+            let style = match clean {
+                Cleanliness::Clean(_) => theme.good(),
+                Cleanliness::NotClean { .. } => theme.danger(),
+                Cleanliness::Unknown(_) => theme.dim(),
+            };
+            // What is wrong matters more than that something is.
+            let narrow = match clean {
+                Cleanliness::NotClean { flaws, .. } => flaws.first().map(Flaw::short),
+                Cleanliness::Unknown(_) => Some("not proven"),
+                Cleanliness::Clean(_) => None,
+            };
+            Fact {
+                narrow: narrow.map(String::from),
+                ..fact(text.clone(), style, true)
+            }
+        });
         status
             .into_iter()
             .chain(edit)
             .chain(half_undone)
             .chain(reasons)
+            .chain(answer)
             .chain(failed.map(|text| fact(text, theme.danger(), true)))
             .chain(
                 self.working_agent(key)
@@ -147,6 +175,21 @@ impl<'a> Facts<'a> {
         }
         let names: Vec<String> = asked.iter().map(|review| review.name()).collect();
         (!names.is_empty()).then(|| format!("waiting for {}", names.join(", ")))
+    }
+
+    /// Whether the story is clean, which is only as good as its worst open pull
+    /// request. The most important reason counts among equal ones.
+    fn answer(&self, key: &StoryKey) -> Option<&'a Cleanliness> {
+        let rank = |clean: &Cleanliness| match clean {
+            Cleanliness::NotClean { flaws, gaps } => {
+                (0, flaws.first().cloned(), gaps.first().cloned())
+            }
+            Cleanliness::Unknown(gaps) => (1, None, gaps.first().cloned()),
+            Cleanliness::Clean(_) => (2, None, None),
+        };
+        self.open_prs(key)
+            .map(|pr| &pr.clean)
+            .min_by_key(|clean| rank(clean))
     }
 
     fn checks_failed(&self, key: &StoryKey) -> bool {

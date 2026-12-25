@@ -4,8 +4,8 @@ use jiff::Timestamp;
 
 use super::{ago, copilot, jonas, lena};
 use crate::domain::{
-    Answered, FilePlace, Person, Remark, RemarkHead, RemarkId, RemarkKind, Talk, Thread, ThreadId,
-    ThreadKind, ThreadRights,
+    Answered, FilePlace, Person, Remark, RemarkId, RemarkKind, Talk, Thread, ThreadId, ThreadKind,
+    ThreadRights,
 };
 
 pub(super) fn of(number: u32, now: Timestamp) -> Talk {
@@ -32,23 +32,6 @@ pub(super) fn of(number: u32, now: Timestamp) -> Talk {
         has_pending_review: false,
         is_cut: false,
     }
-}
-
-/// The same without the texts.
-pub(super) fn heads(talk: &Talk) -> Vec<RemarkHead> {
-    let of_thread = |thread: &Thread| {
-        let head = |remark: &Remark| RemarkHead {
-            id: remark.id.clone(),
-            author: remark.author.clone(),
-            from_ai: remark.from_ai,
-            kind: remark.kind,
-            at: remark.at,
-            place: thread.place.clone(),
-            open: !remark.is_settled(),
-        };
-        thread.remarks.iter().map(head).collect::<Vec<_>>()
-    };
-    talk.threads.iter().flat_map(of_thread).collect()
 }
 
 pub(super) fn open_threads(talk: &Talk) -> u32 {

@@ -11,17 +11,17 @@ expression: ui.text()
  │ PAY-155                        3 pts  │ PAY-206                        3 pts  │ PAY-139                   #85  2 pts  │ PAY-130                         1 pt
  │ Cache customer lookup                 │ Follow-up 206 for the export of long  │ Rename export columns                 │ Clean up old jobs
  │ Alex                                  │ invoices                              │ Alex · Jonas commented                │ Jonas · Released
-                                         │ Alex
- │ PAY-157                        5 pts                                          │ PAY-133                   #83  5 pts
- │ Improve errors                        │ PAY-207                        3 pts  │ Audit log endpoint
- │ Alex · unclear                        │ Follow-up 207 for the export of long  │ Alex · waiting for Lena
-                                         │ invoices
- │ PAY-158                        2 pts  │ Alex                                  │ PAY-129                   #91  3 pts
- │ Update API docs                                                               │ Token refresh
- │ Unassigned                            │ PAY-208                        3 pts  │ Lena · your review
-                                         │ Follow-up 208 for the export of long
-                                         │ invoices
-                                         │ Alex
+                                         │ Alex                                  │ not proven: checks not finished
+ │ PAY-157                        5 pts
+ │ Improve errors                        │ PAY-207                        3 pts  │ PAY-133                   #83  5 pts
+ │ Alex · unclear                        │ Follow-up 207 for the export of long  │ Audit log endpoint
+                                         │ invoices                              │ Alex · waiting for Lena
+ │ PAY-158                        2 pts  │ Alex                                  │ not proven: required checks missing
+ │ Update API docs
+ │ Unassigned                            │ PAY-208                        3 pts  │ PAY-129                   #91  3 pts
+                                         │ Follow-up 208 for the export of long  │ Token refresh
+                                         │ invoices                              │ Lena · your review
+                                         │ Alex                                  │ not proven: required checks missing
 
                                          │ PAY-209                        3 pts
                                          │ Follow-up 209 for the export of long

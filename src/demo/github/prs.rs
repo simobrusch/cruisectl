@@ -5,9 +5,9 @@ use jiff::Timestamp;
 
 use super::{ACTIONS, MAIN, PAGE, ago, alex, jonas, key, lena, pr_id, runs, talk};
 use crate::domain::{
-    AiRemark, Check, Cleanliness, Evidence, Gap, Link, MergeFacts, MergeQueue, MergeState,
-    MergeStatus, Person, Pr, PrState, Required, Review, ReviewDecision, Run, Sha, Verdict,
-    cleanliness, merge_state,
+    Check, Cleanliness, Evidence, Gap, Link, MergeFacts, MergeQueue, MergeState, MergeStatus,
+    Person, Pr, PrState, Required, Review, ReviewDecision, Run, Sha, Verdict, cleanliness,
+    merge_state,
 };
 
 const REQUIRED: [&str; 2] = ["build", "unit tests"];
@@ -61,7 +61,7 @@ fn judged(pr: Pr, run: Option<&Run>, now: Timestamp) -> Pr {
         checks: checks.clone(),
         runs: Some(run.map(runs::as_check).into_iter().collect()),
         required: required(),
-        ai_remarks: ai_remarks(&talk),
+        ai_remarks: talk.ai_remarks(),
         conflict: Some(false),
         changed_checks: Vec::new(),
         gaps: Vec::new(),
@@ -69,7 +69,7 @@ fn judged(pr: Pr, run: Option<&Run>, now: Timestamp) -> Pr {
     Pr {
         clean: cleanliness(&evidence),
         merge: merge_state(&facts(&pr, &checks)),
-        remarks: Some(talk::heads(&talk)),
+        remarks: Some(talk.heads(&pr.author, &[])),
         open_threads: Some(talk::open_threads(&talk)),
         checks,
         ..pr
@@ -82,17 +82,6 @@ fn required() -> Vec<Required> {
         app: Some(ACTIONS),
     };
     REQUIRED.map(required).into()
-}
-
-fn ai_remarks(talk: &crate::domain::Talk) -> Vec<AiRemark> {
-    let remarks = talk.threads.iter().flat_map(|thread| &thread.remarks);
-    let ai = remarks.filter(|remark| remark.from_ai);
-    ai.map(|remark| AiRemark {
-        id: remark.id.clone(),
-        kind: remark.kind,
-        answer: remark.answer.clone(),
-    })
-    .collect()
 }
 
 /// The repo wants a review of everybody who was asked.

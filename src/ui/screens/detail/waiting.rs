@@ -6,7 +6,8 @@ use super::shorten::name as short;
 use super::subject::Subject;
 use super::words::{count, open_threads};
 use crate::domain::{
-    Person, Pr, Readiness, RunState, Session, SessionState, Verdict, Wants, is_mergeable,
+    Flaw, MergeBlock, MergeState, Person, Pr, Readiness, RunState, Session, SessionState, Verdict,
+    Wants, is_mergeable,
 };
 use crate::ui::text::clean;
 
@@ -127,10 +128,57 @@ fn wait_for_author(subject: &Subject, pr: &Pr) -> Vec<Wait> {
             waits.push(wait(what, pr.updated));
         }
     }
+    waits.extend(hurdles(pr).into_iter().map(|what| wait(what, pr.updated)));
     if waits.is_empty() && is_mergeable(pr) {
         waits.push(wait(format!("Merge #{number}"), pr.updated));
     }
+    // It may be nothing to fix, so it doesn't hide the merge.
+    let flaws = pr.clean.flaws().iter();
+    let of_ai = flaws.filter(|flaw| matches!(flaw, Flaw::OpenAiRemark(_)));
+    let of_ai = of_ai.count();
+    if of_ai > 0 {
+        let comments = count(of_ai, "comment", "comments");
+        waits.push(wait(
+            format!("Look at {comments} of an AI on #{number}"),
+            pr.updated,
+        ));
+    }
     waits
+}
+
+/// What else the author has to do before the merge, as far as nobody was asked to.
+fn hurdles(pr: &Pr) -> Vec<String> {
+    let number = pr.id.number;
+    let by = match &pr.merge {
+        MergeState::Blocked { by, .. } => &by[..],
+        MergeState::Ready | MergeState::Unknown(_) => &[],
+    };
+    let is_blocked = |block| by.contains(&block);
+    let lacks_approval = is_blocked(MergeBlock::ReviewMissing)
+        || is_blocked(MergeBlock::CodeOwnerMissing)
+        || is_blocked(MergeBlock::LastPushNotApproved);
+    // Whoever has to answer already is waited for, and nobody reviews a draft.
+    let is_open_to_review = !pr.draft
+        && !pr
+            .reviewers
+            .iter()
+            .any(|review| matches!(review.verdict, Verdict::Waiting | Verdict::ChangesRequested));
+    let hurdles = [
+        (
+            pr.has_conflict(),
+            format!("Resolve the conflicts of #{number}"),
+        ),
+        (
+            is_blocked(MergeBlock::Behind),
+            format!("Bring #{number} up to date"),
+        ),
+        (
+            lacks_approval && is_open_to_review,
+            format!("Ask for a review of #{number}"),
+        ),
+    ];
+    let hurdles = hurdles.into_iter().filter(|(is_there, _)| *is_there);
+    hurdles.map(|(_, what)| what).collect()
 }
 
 fn waits_for_reviewers(subject: &Subject, pr: &Pr) -> Vec<Wait> {

@@ -35,7 +35,15 @@ pub(super) fn lines(
         None => vec![fit("Unassigned", room)],
     };
     let packed = |name: &str, facts: &[Fact]| pack(name, facts, theme, room);
-    let mut facts = facts.to_vec();
+    let fitting = facts.iter().cloned().map(|fact| match fact.narrow {
+        Some(narrow) if width(&fact.text) > room => Fact {
+            text: narrow,
+            narrow: None,
+            ..fact
+        },
+        _ => fact,
+    });
+    let mut facts: Vec<Fact> = fitting.collect();
     loop {
         for limit in [USUAL_LINES, MOST_LINES] {
             let mut options = names.iter().map(|name| packed(name, &facts));

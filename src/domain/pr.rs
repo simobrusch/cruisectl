@@ -6,7 +6,8 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Check, Cleanliness, FilePlace, MergeState, Person, RemarkId, RemarkKind, Sha, StoryKey,
+    Check, Cleanliness, FilePlace, Flaw, MergeBlock, MergeState, Person, RemarkId, RemarkKind, Sha,
+    StoryKey,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -66,6 +67,13 @@ impl Pr {
 
     pub fn is_merged(&self) -> bool {
         matches!(self.state, PrState::Merged(_))
+    }
+
+    /// Whether it can't go into its target as it is. The checks and GitHub's word on
+    /// merging can be read at different times, and one of them is enough.
+    pub fn has_conflict(&self) -> bool {
+        let is_blocked = matches!(&self.merge, MergeState::Blocked { by, .. } if by.contains(&MergeBlock::Conflict));
+        is_blocked || self.clean.flaws().contains(&Flaw::Conflict)
     }
 
     /// How many threads are open that nobody has read, so that it is unknown who
