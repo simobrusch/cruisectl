@@ -96,10 +96,10 @@ fn a_moved_card_is_still_there_after_a_restart_of_the_ui() {
     ui.quit();
 }
 
-/// The keys from "Try it", in the smallest window.
+/// The keys from "The demo" in the guide, in the smallest window.
 #[test]
-fn the_first_steps_in_the_readme_work() {
-    let steps = include_str!("../../README.md");
+fn the_first_steps_in_the_guide_work() {
+    let steps = include_str!("../../docs/guide.md");
     let steps = steps
         .lines()
         .find(|line| line.starts_with("The demo needs"));
@@ -394,7 +394,7 @@ fn it_can_be_used_with_the_mouse() {
     ui.quit();
 }
 
-/// Like in the README, with the made-up AI.
+/// Like in the guide, with the made-up AI.
 #[test]
 fn an_ai_writes_a_story_and_suggests_more() {
     let home = Home::new();
