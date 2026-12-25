@@ -14,7 +14,7 @@ use super::prs::{
     reviewer, shown, without_and_with_teams,
 };
 use super::reader::Reader;
-use crate::domain::{AiRemark, Check, Gap, Person, PrId, RemarkHead, Review};
+use crate::domain::{AiRemark, Check, Gap, Person, PrId, RemarkHead, Repeat, Review};
 use said::{Around, Comment, Said, Thread, Written, lists_of_said, who};
 
 /// GitHub gives no more at once.
@@ -224,6 +224,7 @@ pub(super) struct Full {
     /// Of those who neither approved nor asked for changes.
     pub reviews: Vec<Review>,
     pub heads: Vec<RemarkHead>,
+    pub repeats: Vec<Repeat>,
     pub ai_remarks: Vec<AiRemark>,
     pub changed_checks: Vec<String>,
     /// What couldn't be read, beside the checks.
@@ -535,6 +536,7 @@ impl Gathered {
             asked: self.asked,
             reviews: said.reviews,
             heads: said.heads,
+            repeats: said.repeats,
             ai_remarks: said.ai_remarks,
             changed_checks: files.map(|path| crate::clean::clean(&path)).collect(),
             gaps,

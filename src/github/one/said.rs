@@ -7,7 +7,7 @@ use serde::Deserialize;
 use crate::clean::clean;
 use crate::domain::{
     AiRemark, AiReview, Answered, FilePlace, Gap, Person, Remark, RemarkHead, RemarkId, RemarkKind,
-    Review, Row, RowKind, Sha, Talk, ThreadId, ThreadKind, ThreadRights, Verdict,
+    Repeat, Review, Row, RowKind, Sha, Talk, ThreadId, ThreadKind, ThreadRights, Verdict,
 };
 use crate::github::log_text::first_lines;
 use crate::github::patch::patch;
@@ -175,6 +175,7 @@ impl Written {
 pub(in crate::github) struct Said {
     pub talk: Talk,
     pub heads: Vec<RemarkHead>,
+    pub repeats: Vec<Repeat>,
     pub ai_remarks: Vec<AiRemark>,
     /// Of those who neither approved nor asked for changes.
     pub reviews: Vec<Review>,
@@ -239,6 +240,7 @@ impl Said {
         let talk = talk.with_open(&around.author, &approvals);
         Self {
             heads: talk.heads(),
+            repeats: talk.repeats(),
             ai_remarks: talk.ai_remarks(),
             talk,
             reviews: given,

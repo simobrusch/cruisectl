@@ -548,6 +548,7 @@ pub(super) fn pr(listed: Listed, around: &Around) -> Pr {
         open_threads: open_threads(&node),
         // Only the engine remembers what was there before.
         resolved: Vec::new(),
+        repeats: full.map(|full| full.repeats.clone()).unwrap_or_default(),
         head,
         url: node.url,
         base: node.base_ref_name,

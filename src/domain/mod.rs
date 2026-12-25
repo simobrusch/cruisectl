@@ -12,6 +12,7 @@ mod ai_story;
 mod attention;
 mod checks;
 mod clean;
+mod copilot_review;
 mod criteria;
 mod deed;
 mod details;
@@ -61,8 +62,9 @@ pub use attention::{
 pub use checks::{Check, CheckState, Need, Required, Sha, newest};
 pub use clean::{
     AiRemark, Answered, Cleanliness, Evidence, Flaw, Gap, NextStep, OwnAnswer, RemarkId,
-    RemarkKind, ResolvedThread, cleanliness, settles,
+    RemarkKind, Repeat, ResolvedThread, cleanliness, settles,
 };
+pub use copilot_review::CopilotReview;
 pub use criteria::{CriteriaReading, criteria, has_definition_of_done, pieces, read_criteria};
 pub use deed::{
     Ask, Cancelled, Consent, Deed, DeedId, Doubt, Effort, Ended, Errand, KeptText, Made, MadeItem,

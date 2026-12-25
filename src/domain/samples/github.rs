@@ -234,6 +234,7 @@ pub fn pr() -> Pr {
         open_threads: Some(2),
         updated: at(3),
         resolved: Vec::new(),
+        repeats: Vec::new(),
     }
 }
 

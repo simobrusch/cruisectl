@@ -4,8 +4,8 @@ use std::slice;
 
 use super::*;
 use crate::domain::{
-    Answered, Content, PrId, RemarkKind, RowKind, Subject, Talk, Thread, ThreadHead, ThreadId,
-    ThreadKind, ThreadRights,
+    Answered, Content, CopilotReview, PrId, RemarkKind, Repeat, RowKind, Subject, Talk, Thread,
+    ThreadHead, ThreadId, ThreadKind, ThreadRights,
 };
 use crate::github::fake::Reply;
 use jiff::Timestamp;
@@ -469,6 +469,81 @@ async fn a_remark_about_lines_names_its_thread() {
         };
         assert_eq!(threads, [Some(its), None]);
     }
+}
+
+/// Copilot forgets what became of its earlier comments, and says them again.
+#[tokio::test(start_paused = true)]
+async fn a_comment_that_comes_again_names_the_old_one() {
+    let old = thread(true, &[comment("1", &copilot(), EARLY)]);
+    let new = thread(false, &[comment("2", &copilot(), LATE)]);
+    let mut elsewhere = new.clone();
+    elsewhere["line"] = json!(43);
+    for (new, expected) in [(new, vec![("2", vec!["1"])]), (elsewhere, vec![])] {
+        let pr = read(with(&json!({"threads": [old, new]}))).await;
+
+        let repeats: Vec<_> = pr.repeats.iter().map(names).collect();
+        assert_eq!(repeats, expected);
+        assert_eq!(
+            flaws(&pr),
+            [open_remark("2")],
+            "only the user has an answer"
+        );
+    }
+}
+
+fn names(repeat: &Repeat) -> (&str, Vec<&str>) {
+    let of = repeat.of.iter().map(|old| old.id.0.as_str());
+    (&repeat.remark.id.0, of.collect())
+}
+
+/// All that the loop has to know about it.
+#[tokio::test(start_paused = true)]
+async fn what_became_of_the_review_by_copilot_is_known() {
+    let says = |text: &str| {
+        let mut review = overview();
+        review["body"] = json!(text);
+        review
+    };
+    let unable = "Copilot was unable to review this pull request";
+    let no_file = "Copilot wasn't able to review any files in this pull request.";
+    let mut old = overview();
+    old["commit"]["oid"] = json!("a0");
+    let mut approved = overview();
+    approved["state"] = json!("APPROVED");
+    let mut without_effort = says(unable);
+    without_effort["copilotCodeReviewEffort"] = Value::Null;
+    let of_colleague = review(
+        "PRR_2",
+        &person(105, "copilot-fan"),
+        "COMMENTED",
+        LATE,
+        "Nice.",
+    );
+    for (reviews, expected) in [
+        (vec![], CopilotReview::None),
+        (vec![overview()], CopilotReview::Finished),
+        (vec![approved], CopilotReview::Finished),
+        (vec![old], CopilotReview::Old),
+        (vec![says(unable)], CopilotReview::Refused(unable.into())),
+        (vec![without_effort], CopilotReview::Refused(unable.into())),
+        (vec![says(no_file)], CopilotReview::Refused(no_file.into())),
+        (
+            vec![says("Hello.")],
+            CopilotReview::Unclear("Hello.".into()),
+        ),
+        (vec![of_colleague.clone()], CopilotReview::None),
+        (vec![overview(), of_colleague], CopilotReview::Finished),
+    ] {
+        let pr = read(with(&json!({"reviews": reviews}))).await;
+        assert_eq!(pr.copilot_review(), expected);
+    }
+
+    // It was asked once more.
+    let mut again = with(&json!({"reviews": [overview()]}));
+    again["reviewRequests"] = json!({"totalCount": 1, "nodes": [
+        {"asCodeOwner": false, "requestedReviewer": copilot()},
+    ]});
+    assert_eq!(read(again).await.copilot_review(), CopilotReview::Waiting);
 }
 
 #[tokio::test(start_paused = true)]

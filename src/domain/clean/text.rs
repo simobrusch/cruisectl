@@ -4,6 +4,7 @@ use std::fmt;
 
 use super::{Cleanliness, Flaw, Gap, is_blank};
 use crate::domain::checks::quoted;
+use crate::domain::copilot_review::is_refusal;
 
 impl Cleanliness {
     /// The answer with its most important reason, for a card. Names from outside
@@ -48,6 +49,7 @@ impl Gap {
             Self::CheckUnclear(_) => "a check is unclear",
             Self::ApprovalPending(_) => "a check needs approval",
             Self::FixUnconfirmed(_) => "a fix isn't confirmed",
+            Self::AiReviewUnclear { says, .. } if is_refusal(says) => "AI couldn't review",
             Self::AiReviewUnclear { .. } => "AI review unclear",
             Self::AiReviewOutdated(_) => "AI review outdated",
             Self::RightUnknown => "your rights are unknown",
@@ -160,6 +162,12 @@ impl fmt::Display for Gap {
             Self::AiReviewUnclear { who, says } if is_blank(says) => format!(
                 "Nothing proves that {} has really reviewed this. Ask for a new review.",
                 quoted(who)
+            ),
+            Self::AiReviewUnclear { who, says } if is_refusal(says) => format!(
+                "{} couldn't review this. It says: {}. Review it without Copilot, \
+                 or ask again once that has changed.",
+                quoted(who),
+                quoted(says)
             ),
             Self::AiReviewUnclear { who, says } => format!(
                 "Nothing proves that {} has really reviewed this. It says: {}. \
