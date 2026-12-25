@@ -3,11 +3,14 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::raw::{RawRun, RawWorkflow};
-use super::{MOST_READ, RunRound};
+use super::{JobsDue, MOST_READ, RunRound};
 use crate::domain::{Run, RunState};
 
 /// A run that no answer had for so many rounds is forgotten.
 const KEPT: u64 = 100;
+/// GitHub can refuse the jobs of a run for as long as it is in the list. So many rounds
+/// pass before they are asked for again.
+const REFUSED: u64 = 10;
 
 /// What is known about one repo.
 #[derive(Debug, Default)]
@@ -30,6 +33,8 @@ struct Seen {
     went_on: bool,
     /// In which round its jobs were asked for last.
     asked: Option<u64>,
+    /// In which state it was then.
+    asked_in: Option<RunState>,
     /// In which state it was when its jobs were read last.
     read: Option<RunState>,
 }
@@ -42,7 +47,9 @@ impl Memory {
         self.seen.retain(|_, seen| seen.round >= oldest);
         self.named.retain(|_, round| *round >= oldest);
         if is_whole {
-            self.seen.values_mut().for_each(|seen| seen.read = None);
+            for seen in self.seen.values_mut() {
+                (seen.asked_in, seen.read) = (None, None);
+            }
         }
     }
 
@@ -100,7 +107,7 @@ impl Memory {
             seen.round = self.round;
             seen.went_on |= run.state.may_go_on();
             let is_on_screen = round.on_screen == Some(run.id);
-            if is_on_screen || seen.is_due(run.state, round.due.jobs) {
+            if is_on_screen || seen.is_due(run, self.round, round.due.jobs) {
                 due.push((!is_on_screen, seen.asked, key));
             }
         }
@@ -111,7 +118,8 @@ impl Memory {
 
     /// Only when a request goes out: whoever the round never got to is next.
     pub fn ask_jobs(&mut self, run: &Run) {
-        self.seen.entry((run.id, run.attempt)).or_default().asked = Some(self.round);
+        let seen = self.seen.entry((run.id, run.attempt)).or_default();
+        (seen.asked, seen.asked_in) = (Some(self.round), Some(run.state));
     }
 
     /// Nothing more is to be learned about its jobs in this state.
@@ -121,14 +129,24 @@ impl Memory {
 }
 
 impl Seen {
-    fn is_due(&self, state: RunState, is_time: bool) -> bool {
-        match state {
+    fn is_due(&self, run: &Run, round: u64, due: JobsDue) -> bool {
+        // Those of its jobs that weren't started again keep their old start, so their
+        // checks look like those of the attempt before until the jobs are read.
+        let is_rerun = due != JobsDue::Ends && run.attempt > 1;
+        let is_new = self.asked_in != Some(run.state);
+        let is_long_ago = self.asked.is_some_and(|asked| round - asked >= REFUSED);
+        match run.state {
             // One that waits can go on, and then wait for something else.
-            RunState::Queued | RunState::Running | RunState::WaitingForApproval => is_time,
+            RunState::Queued | RunState::Running | RunState::WaitingForApproval => {
+                due == JobsDue::All || is_rerun && is_new
+            }
             // Its workflow has not begun, or nobody knows what this is.
             RunState::ActionRequired | RunState::Other => false,
             // How it ended is worth a last look.
-            _ => self.went_on && self.read != Some(state),
+            _ => {
+                let is_due = self.went_on || is_rerun && (is_new || is_long_ago);
+                is_due && self.read != Some(run.state)
+            }
         }
     }
 }

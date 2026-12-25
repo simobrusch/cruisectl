@@ -34,11 +34,22 @@ const NO_PRS: (&str, &str) = ("exclude_pull_requests", "true");
 
 type List = Arc<Found<Page<RawRun>>>;
 
+/// Whose jobs to read, besides those of the run on the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum JobsDue {
+    /// Only those that say how a run has ended.
+    #[default]
+    Ends,
+    /// Those of runs that were started again too, if they can be new.
+    Reruns,
+    /// Those of all runs that aren't over too.
+    All,
+}
+
 /// What it's time for, besides the list of the newest runs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RunsDue {
-    /// The jobs of the runs that aren't over.
-    pub jobs: bool,
+    pub jobs: JobsDue,
     /// Old runs that wait for approval.
     pub waiting: bool,
     /// The list of workflows, which seldom changes. It is also read when a run is of
