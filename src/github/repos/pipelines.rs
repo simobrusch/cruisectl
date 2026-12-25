@@ -9,7 +9,7 @@ use super::{ROUND, Round};
 use crate::domain::ItemRef;
 use crate::github::budget::{Api, Pace};
 use crate::github::error::Failed;
-use crate::github::runs::{ReadRuns, RunRound, RunsDue};
+use crate::github::runs::{JobsDue, ReadRuns, RunRound, RunsDue};
 use crate::ports::{GitHubAsk, GitHubItem, GitHubPart};
 
 /// Between two looks at the newest runs of a repo.
@@ -73,8 +73,13 @@ impl Pauses {
 
 impl Turn {
     fn due(&self, pauses: Pauses) -> RunsDue {
+        let jobs = match pauses {
+            Pauses(None) => JobsDue::Ends,
+            _ if pauses.is_over(self.jobs, JOBS) => JobsDue::All,
+            Pauses(Some(_)) => JobsDue::Reruns,
+        };
         RunsDue {
-            jobs: pauses.is_over(self.jobs, JOBS),
+            jobs,
             waiting: pauses.is_over(self.waiting, WAITING),
             workflows: pauses.is_over(self.workflows, WORKFLOWS),
         }
@@ -100,7 +105,7 @@ impl Turn {
         }
         let time = |is_due: bool, old| if is_due { Some(at) } else { old };
         Self {
-            jobs: time(due.jobs, looked.jobs),
+            jobs: time(due.jobs == JobsDue::All, looked.jobs),
             waiting: time(due.waiting, looked.waiting),
             workflows: time(due.workflows, looked.workflows),
             is_known: true,

@@ -109,7 +109,11 @@ async fn nobody_looks_for_the_deed_of_somebody_else() {
 
     let found = cloud.find_out("102", &deeds()[3], &Sent::default()).await;
 
-    assert!(matches!(found, Err(PortError::NotSent(text)) if text.contains("somebody else")));
+    let Err(PortError::Login { problem, text }) = found else {
+        panic!("another answer: {found:?}");
+    };
+    assert!(text.contains("somebody else"), "{text}");
+    assert!(!problem.is_refused(), "the login of now is a good one");
 }
 
 #[test]

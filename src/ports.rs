@@ -18,6 +18,7 @@ use crate::pty::Launch;
 
 mod error;
 mod github;
+mod hands;
 mod not_connected;
 mod post;
 mod sprints;
@@ -27,6 +28,7 @@ pub use github::{
     Found, GitHub, GitHubAsk, GitHubData, GitHubFetched, GitHubHands, GitHubItem, GitHubPart,
     RunId, Sent,
 };
+pub use hands::{FewHands, LoopDeed, LoopHands};
 use not_connected::NotConnected;
 pub use not_connected::not_connected;
 pub use post::{
