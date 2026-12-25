@@ -183,6 +183,11 @@ async fn a_deployment_of_the_demo_is_answered_once() {
         assert_eq!(run.state, state);
         assert_eq!(states(&run), [Passed, Passed, Passed, state]);
         demo.refuses(&deed).await;
+        let mut none = deed;
+        if let Deed::Deploy { environments, .. } = &mut none {
+            environments.clear();
+        }
+        demo.refuses(&none).await;
         let at = Subject::Deployments {
             repo: REPO.into(),
             run: WAITING,
