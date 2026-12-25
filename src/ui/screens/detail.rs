@@ -370,11 +370,13 @@ impl Detail {
         let comment = self.comment(s);
         let is_mine = comment.is_some_and(|comment| comment.author.id == s.me.id);
         let has_changes = || self.doc(&subject).rows.iter().any(|row| row.starts_change);
+        let in_code = |cmd| self.name_in_code(cmd, s).is_some();
         let in_talk = |cmd| self.name_in_talk(cmd, s).is_some();
         [
             (Cmd::Back, true),
-            (Cmd::Approve, in_talk(Cmd::Approve)),
-            (Cmd::Stop, in_talk(Cmd::Stop)),
+            (Cmd::Comment, in_code(Cmd::Comment)),
+            (Cmd::Approve, in_code(Cmd::Approve) || in_talk(Cmd::Approve)),
+            (Cmd::Stop, in_code(Cmd::Stop) || in_talk(Cmd::Stop)),
             (Cmd::Comment, in_talk(Cmd::Comment)),
             (
                 Cmd::Open,
@@ -386,7 +388,7 @@ impl Detail {
             (Cmd::Edit, subject.story.is_some()),
             (
                 Cmd::Comment,
-                self.tab != Tab::Review && may(|closed| &closed.comments),
+                !matches!(self.tab, Tab::Changes | Tab::Review) && may(|closed| &closed.comments),
             ),
             (
                 Cmd::Browser,
@@ -501,7 +503,12 @@ impl Detail {
             (Tab::Agent, _) => agent::draw(&mut doc, &subject.sessions, context),
             (Tab::Changes, Some(pr)) => {
                 let folded = self.picked.folded(&pr.id);
-                changes::draw(&mut doc, pr, &self.looks, folded, context);
+                let mut drafts = subject.snapshot.reviews.iter();
+                let reader = changes::Reader {
+                    folded,
+                    draft: drafts.find(|draft| draft.pr == pr.id),
+                };
+                changes::draw(&mut doc, pr, &self.looks, &reader, context);
             }
             (Tab::Review, Some(pr)) => {
                 let reader = Reader {

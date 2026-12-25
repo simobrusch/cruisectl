@@ -136,6 +136,21 @@ impl<'a> Hands<'a> {
         self.client.send(self.me, method, parts, body).await
     }
 
+    /// See [`Client::send_or`].
+    pub async fn send_or(
+        &self,
+        method: Method,
+        parts: &[&str],
+        body: &Value,
+        or: (u16, fn(&Value) -> bool),
+        latest: Instant,
+    ) -> Result<Answer, Failed> {
+        let sending = self
+            .client
+            .send_or(self.me, method, parts, body, or, latest);
+        sending.await
+    }
+
     /// See [`Client::send_until`].
     pub async fn send_until(
         &self,
@@ -151,11 +166,15 @@ impl<'a> Hands<'a> {
     }
 
     /// See [`Client::change`].
-    pub async fn change(
+    pub async fn change_until(
         &self,
+        latest: Instant,
         mutation: &'static str,
         variables: Value,
     ) -> Result<Found<Value>, Failed> {
-        self.client.change(self.me, mutation, variables).await
+        let sending = self
+            .client
+            .change(Some(latest), self.me, mutation, variables);
+        sending.await
     }
 }

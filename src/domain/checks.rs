@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::Gap;
-use crate::clean::clean;
+use super::quote::without_quotes;
 
 pub use newest::newest;
 pub(super) use newest::{Weighed, weigh};
@@ -181,8 +181,7 @@ pub(super) fn in_order<T: Ord>(reasons: impl IntoIterator<Item = T>) -> Vec<T> {
 
 /// A name from outside for a text: safe, short and with clear ends.
 pub(super) fn quoted(name: &str) -> String {
-    let name = clean(name).replace('"', "'");
-    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name = without_quotes(name);
     match name.char_indices().nth(MAX_NAME) {
         Some((end, _)) => format!("\"{}…\"", &name[..end]),
         None if name.is_empty() => "without a name".into(),

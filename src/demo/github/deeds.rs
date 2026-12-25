@@ -3,7 +3,7 @@
 
 use jiff::Timestamp;
 
-use super::{Site, deployments, prs, runs, talk, workflows};
+use super::{Site, deployments, prs, pulls, runs, talk, workflows};
 use crate::domain::{
     Deed, Input, Job, Made, PrId, Remark, RemarkId, RerunWhat, Run, RunState, Talk, Thread,
     ThreadId, ThreadKind,
@@ -150,7 +150,7 @@ fn answer(deed: &Deed, site: &mut Site, now: Timestamp) -> Result<Made, PortErro
             *thread = talk::resolved(thread.clone(), *resolved);
             Ok(Made::Done)
         }),
-        _ => Err(refused("The demo can't do this yet.")),
+        deed => pulls::make(deed, site, now),
     }
 }
 
@@ -236,6 +236,6 @@ fn note(run: &Run, site: &mut Site) {
     }
 }
 
-fn refused(why: &str) -> PortError {
+pub(super) fn refused(why: &str) -> PortError {
     PortError::Refused(why.into())
 }

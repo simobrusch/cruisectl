@@ -1,0 +1,27 @@
+---
+source: tests/ui/reviewing_team.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board                                                  synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────
+ Send shop/billing-api#88 "Retry failed webhooks" to the team
+ Commit c3f8a91. It is a draft now. Others get a message once it isn't.
+ It is clean.
+▌Names of people or teams, such as lena or shop/payments, with commas between
+ them. A review by Copilot can cost money, so it has a question of its own.
+
+ Reviewers > lena, @shop/payments lena
+ Copilot   > [No]    Lite     Balanced     Max
+
+ Known here: Jonas  Lena
+
+
+
+
+
+
+
+
+ Ctrl+s Send   Tab Next   Esc Cancel

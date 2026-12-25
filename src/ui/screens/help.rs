@@ -16,6 +16,8 @@ use crate::ui::theme::Theme;
 
 /// Every usable command. A test compares this with the known commands.
 const COMMANDS: &[(&str, &str)] = &[
+    (":help", "All keys"),
+    (":q, :quit", "Close, engine keeps running"),
     (":work", "Open My work"),
     (":board", "Open the board"),
     (":backlog", "Open the backlog"),
@@ -23,6 +25,8 @@ const COMMANDS: &[(&str, &str)] = &[
     (":agents", "Open the agents and shells"),
     (":shell", "Open a shell"),
     (":link", "Link a PR to a story"),
+    (":pr", "Open a pull request"),
+    (":merge", "Merge a pull request"),
     (":run", "Start a workflow"),
     (":log", "Open the log"),
     (":new", "Write a new story"),
@@ -31,8 +35,6 @@ const COMMANDS: &[(&str, &str)] = &[
     (":ai", "Let an AI write or suggest"),
     (":sprint", "Start or end a sprint"),
     (":sync", "Get the newest data now"),
-    (":help", "All keys"),
-    (":q, :quit", "Close, engine keeps running"),
     (":shutdown", "Stop the engine"),
 ];
 
@@ -318,7 +320,7 @@ mod tests {
             .map(|entry| entry.keys.as_str())
             .collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["m", "p", "s", "t"]);
+        assert_eq!(keys, ["m", "s", "t"]);
     }
 
     #[test]

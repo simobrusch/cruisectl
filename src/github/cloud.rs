@@ -12,7 +12,7 @@ use super::line::WHOLE_READ_OF_USER;
 use super::reader::{Hands, Reader};
 use super::repos::{Lists, Watched};
 use super::writing::WHOLE;
-use super::{changes, deeds, deployments, failure, repos, rules, talk, workflows};
+use super::{changes, deeds, deployments, failure, merge_plan, repos, talk, workflows};
 use crate::domain::{Content, Deed, Made, Subject};
 use crate::ports::{
     DEED_LIMIT, Found, GitHub, GitHubAsk, GitHubFetched, GitHubHands, LOOK_LIMIT, LoginProblem,
@@ -57,7 +57,10 @@ impl GitHubCloud {
                 let ai_reviewers = self.lists.ai_reviewers();
                 talk::read(on, pr, &ai_reviewers).await.map(Content::Talk)
             }
-            Subject::MergePlan(pr) => rules::plan(on, pr).await.map(Content::MergePlan),
+            Subject::MergePlan(pr) => {
+                let plan = merge_plan::read(on, &self.lists.watched(), pr).await;
+                plan.map(Content::MergePlan)
+            }
             Subject::NewPr { repo, branch } => {
                 let plan = deeds::open::plan(on, repo, branch).await;
                 plan.map(Content::NewPr)

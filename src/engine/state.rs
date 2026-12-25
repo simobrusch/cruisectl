@@ -271,6 +271,7 @@ impl State {
             doubts: self.known.doubts(),
             ended: self.known.ended(Timestamp::now()),
             texts: self.shown_texts(),
+            reviews: self.reviews.all().to_vec(),
             cancelled: self.known.cancelled(),
             log: self.shown_log(),
             synced_at: self.synced_at,

@@ -7,6 +7,9 @@ use super::queue::Question;
 use super::words::{label, what};
 use crate::domain::{Ask, Deed};
 
+const DOUBTFUL_REVIEW: &str = "Nobody knows whether your last review of this arrived. Look at it \
+    on GitHub first. If you send this now, some of it may be there twice.";
+
 /// The question with what is known of the same deed from before.
 pub fn with_past(question: &Question, deed: &Deed, now: Timestamp) -> Ask {
     let elsewhere = question.doubtful_login.as_ref().map(|name| {
@@ -17,7 +20,8 @@ pub fn with_past(question: &Question, deed: &Deed, now: Timestamp) -> Ask {
     });
     let warnings = warning(question.past, deed, now)
         .into_iter()
-        .chain(elsewhere);
+        .chain(elsewhere)
+        .chain(question.has_doubtful_review.then(|| DOUBTFUL_REVIEW.into()));
     let warnings: String = warnings.map(|warning| warning + "\n").collect();
     question.ask.clone().map(|text| warnings + &text)
 }

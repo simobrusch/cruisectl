@@ -39,8 +39,12 @@ pub struct OpenForm {
     pub named: Option<Deed>,
     /// The number of the last question about notes.
     pub draft_ask: Option<u64>,
+    /// What it wants after the answer to that.
+    pub next: Option<FormStep>,
     /// Set once GitHub has taken its deed.
     pub taken: Option<Taken>,
+    /// That deed.
+    pub sent: Option<Deed>,
     pub shown: Shown,
 }
 
@@ -55,7 +59,9 @@ impl OpenForm {
             text: Uuid::new_v4().into(),
             named: None,
             draft_ask: None,
+            next: None,
             taken: None,
+            sent: None,
             shown: Shown::default(),
         }
     }
@@ -69,6 +75,7 @@ impl OpenForm {
             }
             self.named = Some(deed.clone());
         }
+        self.text.notes = self.form.notes_in_text().to_vec();
         self.text.clone()
     }
 
