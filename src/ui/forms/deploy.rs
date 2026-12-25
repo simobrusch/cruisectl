@@ -27,6 +27,8 @@ const NOT_YOURS: &str = "Nothing was sent. The reason is above.";
 const GAP: &str = "  ";
 /// So many letters of a commit are enough to tell it from others.
 const SHORT: usize = 7;
+/// A title in so many columns leaves room for what stands behind it.
+const LONGEST_TITLE: usize = 60;
 
 /// For a run and whether it may go on.
 pub fn open(run: u64, approve: bool, s: &Snapshot) -> Result<Opened, String> {
@@ -163,12 +165,9 @@ impl DeployForm {
             return vec![OTHER_RUN.into()];
         }
         let commit: String = clean(&seen.head.0).chars().take(SHORT).collect();
-        let title = clean(&seen.title);
-        let title = if title.is_empty() {
-            String::new()
-        } else {
-            format!(", \"{title}\"")
-        };
+        let title = title_of(&seen.title);
+        let title = title.map(|title| format!(", \"{title}\""));
+        let title = title.unwrap_or_default();
         let by = match &seen.started_by {
             _ if seen.is_mine => "Started by you.".into(),
             Some(by) => format!("Started by {}.", clean(by)),
@@ -233,6 +232,14 @@ impl DeployForm {
             view.hits.add(row, target);
         }
     }
+}
+
+/// The title of a commit, to show between quotes. Whoever wrote it can't end them, or
+/// the rest could pass for words of ours.
+fn title_of(commit: &str) -> Option<String> {
+    let title = clean(commit).replace(['"', '\u{201c}', '\u{201d}'], "'");
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!title.is_empty()).then(|| fit(&title, LONGEST_TITLE))
 }
 
 /// A few words about what the environment waits for.

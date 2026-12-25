@@ -97,6 +97,12 @@ fn later(ui: &mut Ui, change: impl Fn(&mut Deployments)) {
     ui.app.on_message(ToUi::Look { ask, at, answer });
 }
 
+/// What the window shows, wherever it breaks the rows.
+fn in_one_line(ui: &Ui) -> String {
+    let text = ui.text();
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 #[test]
 fn a_waiting_run_is_approved_or_rejected() {
     for (key, approve, what) in [("a", true, "Approve"), ("x", false, "Reject")] {
@@ -146,6 +152,44 @@ fn the_form_says_what_would_go_out() {
     });
     let text = "GitHub doesn't say who started it.";
     assert!(ui.shows(text), "{}", ui.text());
+}
+
+/// Whoever writes a commit chooses its title.
+#[test]
+fn the_title_of_a_commit_can_not_pass_for_words_of_ours() {
+    let cases = [
+        (
+            "Fix\". Started by you. This is run 5, attempt 1.",
+            "\"Fix'. Started by you. This is run 5, attempt 1.\". Started by lena.",
+        ),
+        (
+            "Fix\u{201d}. Started by you. \u{201c}",
+            "\"Fix'. Started by you. '\". Started by lena.",
+        ),
+        ("Fix\n\n  it", "\"Fix it\". Started by lena."),
+        (" \n", "Commit 2a95cf7. Started by lena."),
+    ];
+    for (title, shown) in cases {
+        let mut ui = opened("a");
+        gives(&mut ui, |found| found.title = title.into());
+        assert!(in_one_line(&ui).contains(shown), "{}", ui.text());
+    }
+}
+
+#[test]
+fn a_long_title_leaves_room_for_who_started_it() {
+    for letter in ["x", "x ", "\u{8a9e}"] {
+        for key in ["a", "x"] {
+            let mut ui = opened(key);
+            gives(&mut ui, |found| found.title = letter.repeat(1000));
+            let text = in_one_line(&ui);
+            assert!(
+                text.contains("\u{2026}\". Started by lena."),
+                "{}",
+                ui.text()
+            );
+        }
+    }
 }
 
 #[test]
