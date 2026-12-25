@@ -29,6 +29,7 @@
                 ./Cargo.lock
                 ./Cargo.toml
                 ./README.md
+                ./docs
                 ./src
                 ./tests
               ];

@@ -20,7 +20,7 @@ Use cruisectl to:
 
 The picture shows the demo, which has made-up data and agents.
 
-cruisectl is in early development. It works with Jira, and in part with GitHub. Some features have only been tested against mock servers. The focus is on functionality for now, and the look comes later. The [roadmap](#roadmap) shows what is planned.
+cruisectl is in early development. It works with Jira Cloud, and [in part](docs/guide.md#pull-requests-and-their-stories) with GitHub. Everything on GitHub and most changes in Jira have only been tested against mock servers so far. The focus is on functionality for now, and the look comes later. The [roadmap](#roadmap) shows what is planned.
 
 ## Agent harness
 
@@ -66,8 +66,8 @@ nix run github:simobrusch/cruisectl -- --demo
 
 | | Works today | Planned |
 |---|---|---|
-| Issues | Jira | GitHub Issues, GitLab Issues, Linear |
-| Pull requests and pipelines | GitHub, in part | GitLab |
+| Issues | Jira Cloud | GitHub Issues, GitLab Issues, Linear |
+| Pull requests and pipelines | GitHub, [in part](docs/guide.md#pull-requests-and-their-stories) | GitLab |
 | Coding agents | None | Claude Code, GitHub Copilot CLI, OpenCode, Codex, Gemini, local models |
 | Systems | Linux | macOS |
 

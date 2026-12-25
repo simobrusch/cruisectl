@@ -46,6 +46,8 @@ A column with a limit shows `3/4`. With `! 5/4` it has too many stories, and wit
 
 ## Pull requests and their stories
 
+cruisectl can't show comments on pull requests yet. It can't open, review or merge them either. On GitHub, it can only start, rerun and cancel workflows so far.
+
 The board shows the open pull requests of a story, and `:work` those that wait for you. For each repo, cruisectl reads at most 100.
 
 A pull request belongs to the story whose key is in its branch, or else in its title. A key that is only in its text is a guess, marked with `?`. If that is wrong, select the pull request in `:work` or open it, and type `:link`. It offers the stories of your board, "No story", and later also to let the branch and the title decide again. This changes nothing on GitHub.
@@ -99,7 +101,7 @@ Moving, `/` and `n` work there as well, also in older lines. `o` opens a link af
 
 Drag to select, and use the wheel to see older lines. A program that wants the mouse gets it while you type. A program can use your clipboard only after you allow it.
 
-If a program needs `Ctrl+q`, choose another key at the top of your settings file: Ctrl or Alt with a key, or a function key. Keys that a pasted text contains or that programs can't do without, such as `Ctrl+j` and `Ctrl+c`, are refused. If your terminal doesn't mark what you paste, only a control character that really is in the text can end typing. `Ctrl+\` `Ctrl+n` always works.
+If a program needs `Ctrl+q`, choose another key at the top of your [settings file](reference.md#files): Ctrl or Alt with a key, or a function key. Keys that a pasted text contains or that programs can't do without, such as `Ctrl+j` and `Ctrl+c`, are refused. If your terminal doesn't mark what you paste, only a control character that really is in the text can end typing. `Ctrl+\` `Ctrl+n` always works.
 
 ```toml
 leave_terminal = "ctrl+g"
@@ -152,7 +154,7 @@ With the mouse, a first click chooses a pane. Drag a border to resize, a title t
 
 ## The mouse
 
-Everything on the screen can be clicked, and nothing needs a mouse. A click selects and a double click opens. A right click lists what you can do with a story, or with all selected ones, and the wheel scrolls what is under the pointer. Drag a card to another column, or a story of the backlog to another place or onto the name of a sprint; `Esc` cancels. To select text, hold `Shift`; in some terminals it is another key. To turn the mouse off, put this at the top of your settings file:
+Everything on the screen can be clicked, and nothing needs a mouse. A click selects and a double click opens. A right click lists what you can do with a story, or with all selected ones, and the wheel scrolls what is under the pointer. Drag a card to another column, or a story of the backlog to another place or onto the name of a sprint; `Esc` cancels. To select text, hold `Shift`; in some terminals it is another key. To turn the mouse off, put this at the top of your [settings file](reference.md#files):
 
 ```
 mouse = false

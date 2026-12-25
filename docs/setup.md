@@ -10,7 +10,7 @@ You need a site in Jira Cloud, whose address ends with `.atlassian.net`, and an 
 cruisectl setup
 ```
 
-It asks for your site, your email, the token and your project, tests them, and finds your board. The token goes into the keyring of your system, never into a file. The rest goes into your settings:
+It asks for your site, your email, the token and your project, tests them, and finds your board. The token goes into the keyring of your system, never into a file. The rest goes into your settings, `~/.config/cruisectl/default.toml`:
 
 ```toml
 [jira]
