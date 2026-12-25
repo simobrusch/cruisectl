@@ -36,9 +36,14 @@ pub(super) fn span(text: &str) -> String {
 
 /// These lines as the block of a difference.
 pub(super) fn block(lines: &[String]) -> String {
+    fenced("diff", lines)
+}
+
+/// These lines as a block of code in this language.
+pub(super) fn fenced(language: &str, lines: &[String]) -> String {
     let text = lines.join("\n");
     let fence = "`".repeat(3.max(longest_run(&text) + 1));
-    format!("{fence}diff\n{text}\n{fence}\n")
+    format!("{fence}{language}\n{text}\n{fence}\n")
 }
 
 fn longest_run(text: &str) -> usize {

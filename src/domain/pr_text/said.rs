@@ -1,0 +1,364 @@
+//! The words of an agent as Markdown that can't do anything.
+//!
+//! An agent can be led by what it has read, so its Markdown isn't passed on. It is read, and
+//! what it says is written anew with nothing but paragraphs, lists and code. Every word that
+//! means something to GitHub, such as a name, a number of an issue or an address, stands in
+//! code. So nothing is hidden, nothing stays open, and no box is ticked.
+
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+
+use super::code::{fenced, span};
+use super::confidential::{without_secrets, without_tokens};
+use super::quiet::quiet;
+use crate::clean::clean_lines;
+
+const CUT: &str = "The rest is too long to show here.";
+/// How much is read, for each character that can be shown.
+const READ: usize = 4;
+/// Deeper lists look like this one.
+const DEEPEST: usize = 6;
+
+/// `None` if it says nothing. At most `most` characters come back.
+pub(super) fn said(text: &str, most: usize) -> Option<String> {
+    let text = clean_lines(&without_secrets(text).replace('\t', "    "));
+    let end = text.char_indices().nth(most.saturating_mul(READ));
+    let mut writer = Writer {
+        is_cut: end.is_some(),
+        ..Writer::default()
+    };
+    let text = end.map_or(text.as_str(), |(end, _)| &text[..end]);
+    for event in Parser::new_ext(text, Options::ENABLE_TASKLISTS) {
+        writer.take(event);
+    }
+    writer.end_line();
+    writer.written(most)
+}
+
+/// A paragraph or a block of code.
+struct Block {
+    /// What stands before its first line, and before all others.
+    first: String,
+    others: String,
+    /// Whether it is the start of an item that can follow without an empty line.
+    is_close: bool,
+    /// The words of a paragraph, or the lines of code.
+    parts: Vec<String>,
+    is_code: bool,
+}
+
+impl Block {
+    /// With only the first `count` parts.
+    fn written(&self, count: usize) -> String {
+        let mut parts = self.parts[..count].to_vec();
+        if count < self.parts.len() {
+            parts.push("…".into());
+        }
+        let text = if self.is_code {
+            fenced("", &parts)
+        } else {
+            parts.join(" ")
+        };
+        let text = quiet(&without_tokens(&text));
+        let others = format!("\n{}", self.others);
+        format!("{}{}", self.first, text.trim_end().replace('\n', &others))
+    }
+}
+
+/// An item of a list that isn't over.
+struct Item {
+    marker: String,
+    /// Whether it needs no empty line before it.
+    can_follow: bool,
+    is_written: bool,
+}
+
+struct List {
+    /// The number of the next item, if it has numbers.
+    number: Option<u64>,
+    has_items: bool,
+}
+
+enum Piece {
+    Text(String),
+    Code(String),
+}
+
+impl Piece {
+    fn text(&self) -> &str {
+        match self {
+            Self::Text(text) | Self::Code(text) => text,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Writer {
+    blocks: Vec<Block>,
+    items: Vec<Item>,
+    lists: Vec<List>,
+    /// The paragraph so far.
+    line: Vec<Piece>,
+    /// The addresses of links and pictures that aren't over, and where their words start.
+    links: Vec<(String, usize)>,
+    /// The block of code or HTML so far.
+    code: Option<String>,
+    is_cut: bool,
+}
+
+impl Writer {
+    fn take(&mut self, event: Event<'_>) {
+        match event {
+            Event::Start(tag) => self.start(tag),
+            Event::End(tag) => self.end(tag),
+            Event::Text(text) | Event::Html(text) if self.code.is_some() => {
+                self.code.get_or_insert_default().push_str(&text);
+            }
+            Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => {
+                self.line.push(Piece::Text(text.to_string()));
+            }
+            Event::Code(text) => self.line.push(Piece::Code(text.to_string())),
+            Event::SoftBreak | Event::HardBreak => self.line.push(Piece::Text(" ".into())),
+            Event::TaskListMarker(is_ticked) => {
+                let sign = if is_ticked { "[x]" } else { "[ ]" };
+                let sign = Piece::Code(sign.into());
+                self.line.extend([sign, Piece::Text(" ".into())]);
+            }
+            Event::Rule => self.end_line(),
+            // Nobody asked the parser for them.
+            Event::InlineMath(_) | Event::DisplayMath(_) | Event::FootnoteReference(_) => {}
+        }
+    }
+
+    fn start(&mut self, tag: Tag<'_>) {
+        match tag {
+            Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
+                self.links.push((dest_url.to_string(), self.line.len()));
+                return;
+            }
+            Tag::Emphasis | Tag::Strong => return,
+            _ => self.end_line(),
+        }
+        match tag {
+            Tag::List(number) => self.lists.push(List {
+                number,
+                has_items: false,
+            }),
+            Tag::Item => self.start_item(),
+            Tag::CodeBlock(_) | Tag::HtmlBlock => self.code = Some(String::new()),
+            _ => {}
+        }
+    }
+
+    fn start_item(&mut self) {
+        let Some(list) = self.lists.last_mut() else {
+            return;
+        };
+        // Only a list without numbers, or from one on, can follow words directly.
+        let can_begin = !self.items.is_empty() && list.number.is_none_or(|number| number == 1);
+        let can_follow = list.has_items || can_begin;
+        list.has_items = true;
+        // Other signs than most templates have, so that no list of theirs goes on.
+        let marker = list.number.as_mut().map_or("* ".into(), |number| {
+            let marker = format!("{number}) ");
+            *number += 1;
+            marker
+        });
+        self.items.push(Item {
+            marker,
+            can_follow,
+            is_written: false,
+        });
+    }
+
+    fn end(&mut self, tag: TagEnd) {
+        match tag {
+            TagEnd::Link | TagEnd::Image => {
+                let Some((address, start)) = self.links.pop() else {
+                    return;
+                };
+                let words: String = self.line[start..].iter().map(Piece::text).collect();
+                if words != address {
+                    let start = Piece::Text(" (".into());
+                    let end = Piece::Text(")".into());
+                    self.line.extend([start, Piece::Code(address), end]);
+                }
+            }
+            TagEnd::Emphasis | TagEnd::Strong => {}
+            TagEnd::CodeBlock | TagEnd::HtmlBlock => {
+                let code = self.code.take().unwrap_or_default();
+                let lines = code.trim_end().split('\n').map(super::code::line);
+                self.add(lines.collect(), true);
+            }
+            TagEnd::List(_) => {
+                self.end_line();
+                self.lists.pop();
+            }
+            TagEnd::Item => {
+                self.end_line();
+                self.items.pop();
+            }
+            _ => self.end_line(),
+        }
+    }
+
+    /// The paragraph is over.
+    fn end_line(&mut self) {
+        let words = words(std::mem::take(&mut self.line));
+        if !words.is_empty() {
+            self.add(words, false);
+        }
+    }
+
+    fn add(&mut self, parts: Vec<String>, is_code: bool) {
+        let depth = self.items.len().min(DEEPEST);
+        let items = &mut self.items[..depth];
+        let new = items.iter().find(|item| !item.is_written);
+        let is_close = new.is_some_and(|item| item.can_follow);
+        let (mut first, mut others) = (String::new(), String::new());
+        for item in items {
+            let space = " ".repeat(item.marker.len());
+            first += if item.is_written {
+                &space
+            } else {
+                &item.marker
+            };
+            others += &space;
+            item.is_written = true;
+        }
+        self.blocks.push(Block {
+            first,
+            others,
+            is_close,
+            parts,
+            is_code,
+        });
+    }
+
+    fn written(self, most: usize) -> Option<String> {
+        if self.blocks.is_empty() {
+            return None;
+        }
+        let end = CUT.chars().count() + "\n\n".len();
+        let most = most.saturating_sub(end);
+        let mut text = String::new();
+        let mut size = 0;
+        let mut is_cut = self.is_cut;
+        for block in &self.blocks {
+            let gap = match text.is_empty() {
+                true => "",
+                false if block.is_close => "\n",
+                false => "\n\n",
+            };
+            let left = most.saturating_sub(size + gap.len());
+            let fits = |count: usize| block.written(count).chars().count() <= left;
+            let all = block.parts.len();
+            let count = if fits(all) {
+                all
+            } else {
+                is_cut = true;
+                // The longest start that fits.
+                let counts: Vec<usize> = (1..all).collect();
+                counts.partition_point(|count| fits(*count))
+            };
+            if count > 0 {
+                let written = format!("{gap}{}", block.written(count));
+                size += written.chars().count();
+                text += &written;
+            }
+            if is_cut && count < all {
+                break;
+            }
+        }
+        if is_cut {
+            let gap = if text.is_empty() { "" } else { "\n\n" };
+            text = format!("{text}{gap}{CUT}");
+        }
+        Some(text)
+    }
+}
+
+/// The words of a paragraph, each ready to be written.
+fn words(line: Vec<Piece>) -> Vec<String> {
+    let mut words: Vec<Vec<Piece>> = vec![Vec::new()];
+    let last = |words: &mut Vec<Vec<Piece>>, piece| {
+        if let Some(word) = words.last_mut() {
+            word.push(piece);
+        }
+    };
+    for piece in line {
+        match piece {
+            Piece::Code(code) => last(&mut words, Piece::Code(code)),
+            Piece::Text(text) => {
+                for (at, part) in text.split(char::is_whitespace).enumerate() {
+                    if at > 0 {
+                        words.push(Vec::new());
+                    }
+                    if !part.is_empty() {
+                        last(&mut words, Piece::Text(part.into()));
+                    }
+                }
+            }
+        }
+    }
+    let words = words.into_iter().filter(|word| !word.is_empty());
+    let words = words.enumerate();
+    words.map(|(at, word)| written(&word, at == 0)).collect()
+}
+
+fn written(word: &[Piece], is_first: bool) -> String {
+    let all: String = word.iter().map(Piece::text).collect();
+    let is_code = |piece: &Piece| matches!(piece, Piece::Code(_));
+    if !word.iter().any(is_code) {
+        return if is_first && starts_block(&all) {
+            span(&all)
+        } else {
+            with_code(&all)
+        };
+    }
+    let is_apart = !word.windows(2).any(|pair| pair.iter().all(is_code));
+    let is_plain = |piece: &Piece| is_code(piece) || !is_active(piece.text());
+    if !is_apart || !word.iter().all(is_plain) {
+        return span(&all);
+    }
+    let parts = word.iter().map(|piece| match piece {
+        Piece::Text(text) => text.clone(),
+        Piece::Code(code) => span(code),
+    });
+    parts.collect()
+}
+
+/// The word, in code if it would do something. The signs around it stay outside.
+fn with_code(word: &str) -> String {
+    if !is_active(word) {
+        return word.into();
+    }
+    let core = word.trim_start_matches(['(', '"', '\'']);
+    let before = &word[..word.len() - core.len()];
+    let core = core.trim_end_matches([')', ',', '.', ';', ':', '!', '?', '"', '\'']);
+    let after = &word[before.len() + core.len()..];
+    format!("{before}{}{after}", span(core))
+}
+
+/// Whether Markdown or GitHub makes something else of the word than its text.
+fn is_active(word: &str) -> bool {
+    let small = word.to_ascii_lowercase();
+    let has_number = |sign: &str| {
+        let mut parts = small.split(sign).skip(1);
+        parts.any(|part| part.starts_with(|c: char| c.is_ascii_digit()))
+    };
+    word.contains(|c| "`\\*_[]<>&~|$@".contains(c))
+        || ["://", "www."].iter().any(|sign| small.contains(sign))
+        || ["#", "gh-"].iter().any(|sign| has_number(sign))
+}
+
+/// Whether a line that starts with this word becomes a heading, a list or a line.
+fn starts_block(word: &str) -> bool {
+    let is_only = |signs: &str| word.chars().all(|c| signs.contains(c));
+    let number = word.strip_suffix(['.', ')']);
+    let is_number = |number: &str| number.chars().all(|c| c.is_ascii_digit());
+    is_only("#") || is_only("-") || is_only("=") || word == "+" || number.is_some_and(is_number)
+}
+
+#[cfg(test)]
+#[path = "said_tests.rs"]
+mod tests;

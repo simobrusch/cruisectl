@@ -1,0 +1,259 @@
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+
+use super::*;
+
+const MANY: usize = 1_000;
+
+fn shown(text: &str) -> String {
+    said(text, MANY).expect("a text")
+}
+
+#[test]
+fn plain_words_and_lists_stay_as_they_are() {
+    for text in [
+        "Cards are checked now.",
+        "One.\n\nTwo, with `code`.",
+        "It does:\n\n* one\n* two\n  * three\n* four",
+        "1) one\n2) two\n   * a\n   * b\n3) three",
+        "* one\n\n  more\n\n  ```\n  a  b\n  ```\n* two",
+        "a\n\n5) five\n6) six",
+        "```\nfn it_pays() {\n    @anna\n}\n```",
+    ] {
+        assert_eq!(shown(text), text);
+    }
+}
+
+#[test]
+fn what_does_something_on_github_is_code() {
+    for (text, expected) in [
+        ("Ask @anna.", "Ask `@anna`."),
+        ("(@shop/pay)", "(`@shop/pay`)"),
+        (
+            "See #12, shop/pay#7 and GH-3",
+            "See `#12`, `shop/pay#7` and `GH-3`",
+        ),
+        ("at https://a.example/x", "at `https://a.example/x`"),
+        ("at www.a.example", "at `www.a.example`"),
+        ("alex@shop.example", "`alex@shop.example`"),
+        ("&#64;anna", "`@anna`"),
+        ("&amp;#64;anna", "`&#64;anna`"),
+        ("@**anna**", "`@anna`"),
+        ("@`anna`", "`@anna`"),
+        ("@\u{200b}anna", "`@anna`"),
+        (r"\@anna \#12", "`@anna` `#12`"),
+        ("`a``b`", "```a``b```"),
+        ("`foo`s and (`bar`),", "`foo`s and (`bar`),"),
+        ("costs $5 and $6", "costs `$5` and `$6`"),
+    ] {
+        assert_eq!(shown(text), expected, "{text}");
+    }
+}
+
+#[test]
+fn an_address_stands_beside_its_words() {
+    for (text, expected) in [
+        (
+            "[the guide](https://a.example \"t\")",
+            "the guide (`https://a.example`)",
+        ),
+        ("[a](javascript:x)", "a (`javascript:x`)"),
+        (
+            "![pic](https://a.example/p.png)",
+            "pic (`https://a.example/p.png`)",
+        ),
+        ("<https://a.example>", "`https://a.example`"),
+        ("[](https://a.example)", "(`https://a.example`)"),
+        (
+            "[@anna](https://a.example)",
+            "`@anna` (`https://a.example`)",
+        ),
+    ] {
+        assert_eq!(shown(text), expected, "{text}");
+    }
+}
+
+#[test]
+fn no_box_is_ticked() {
+    let text = "- [x] Tested\n- [ ] Not tested\n- [X] a";
+    assert_eq!(shown(text), "* `[x]` Tested\n* `[ ]` Not tested\n* `[x]` a");
+}
+
+/// Crossed out text would say the opposite without its line.
+#[test]
+fn the_meaning_stays_without_the_looks() {
+    assert_eq!(shown("~~tested~~ it"), "`~~tested~~` it");
+    assert_eq!(shown("**Not** *yet*"), "Not yet");
+    assert_eq!(shown("> quoted"), "quoted");
+}
+
+#[test]
+fn nothing_is_hidden_and_nothing_stays_open() {
+    for (text, expected) in [
+        ("a <!-- b --> c", "a `<!--` b `-->` c"),
+        ("<!-- b", "```\n<!-- b\n```"),
+        (
+            "<details>\n<summary>x</summary>",
+            "```\n<details>\n<summary>x</summary>\n```",
+        ),
+        ("a <b>c</b>", "a `<b>c</b>`"),
+        ("```\nopen", "```\nopen\n```"),
+        ("~~~mermaid\n```\n~~~", "````\n```\n````"),
+        ("a\u{202e}b", "ab"),
+    ] {
+        assert_eq!(shown(text), expected, "{text}");
+    }
+}
+
+#[test]
+fn no_line_becomes_a_heading_or_a_list() {
+    for (text, expected) in [
+        ("# Reviewed", "Reviewed"),
+        ("Reviewed\n===", "Reviewed"),
+        (r"\# Reviewed", "`#` Reviewed"),
+        (r"\- a", "`-` a"),
+        (r"\+ a", "`+` a"),
+        (r"2026\. a", "`2026.` a"),
+        (r"7\) a", "`7)` a"),
+        (r"\-\-\-", "`---`"),
+        (r"\=\=\=", "`===`"),
+        ("a\n\\# b", "a # b"),
+    ] {
+        assert_eq!(shown(text), expected, "{text}");
+    }
+}
+
+#[test]
+fn no_words_are_no_text() {
+    for text in ["", " \n", "***", "-", "[a]: https://a.example", "\u{200b}"] {
+        assert_eq!(said(text, MANY), None, "{text}");
+    }
+}
+
+#[test]
+fn a_long_text_is_cut_and_says_so() {
+    let text = said(&"word ".repeat(MANY), 100).expect("a text");
+    assert!(text.starts_with("word word"), "{text}");
+    assert!(
+        text.ends_with("word …\n\nThe rest is too long to show here."),
+        "{text}"
+    );
+    assert!((80..=100).contains(&text.chars().count()), "{text}");
+
+    let lines = format!("One.\n\n```\n{}```", "line\n".repeat(MANY));
+    let text = said(&lines, 100).expect("a text");
+    assert!(text.starts_with("One.\n\n```\nline\n"), "{text}");
+    assert!(
+        text.ends_with("line\n…\n```\n\nThe rest is too long to show here."),
+        "{text}"
+    );
+    assert!((80..=100).contains(&text.chars().count()), "{text}");
+
+    let one_word = said(&"é".repeat(200), 100).expect("a text");
+    assert_eq!(one_word, "The rest is too long to show here.");
+}
+
+/// What GitHub makes of it: only paragraphs, lists and code.
+fn check(source: &str, text: &str) {
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_FOOTNOTES
+        | Options::ENABLE_MATH
+        | Options::ENABLE_GFM;
+    let ending = format!("{text}\n\nEND");
+    let mut last = String::new();
+    let mut open = 0_usize;
+    for event in Parser::new_ext(&ending, options) {
+        match event {
+            Event::Start(Tag::CodeBlock(_)) => open += 1,
+            Event::End(TagEnd::CodeBlock) => open -= 1,
+            Event::Start(Tag::Paragraph) => last.clear(),
+            Event::Text(words) if open == 0 => {
+                assert!(!words.contains(['@', '<', '$']), "{source:?} gave {text:?}");
+                assert!(
+                    !words.contains("#1") && !words.contains("://"),
+                    "{source:?} gave {text:?}"
+                );
+                last.push_str(&words);
+            }
+            Event::Text(_)
+            | Event::Code(_)
+            | Event::Start(Tag::List(_) | Tag::Item)
+            | Event::End(_) => {}
+            other => panic!("{source:?} gave {text:?} with {other:?}"),
+        }
+    }
+    assert_eq!(last, "END", "{source:?} gave {text:?}");
+}
+
+#[test]
+fn whatever_an_agent_writes_stays_harmless() {
+    const PIECES: [&str; 46] = [
+        "\n",
+        "\n",
+        "\n\n",
+        "\n\n",
+        " ",
+        " ",
+        "    ",
+        "\t",
+        "\r",
+        "a",
+        "b",
+        "é",
+        "@anna",
+        "@",
+        "#12",
+        "#",
+        "## ",
+        "`",
+        "``",
+        "```",
+        "~~~",
+        "~~",
+        "*",
+        "**",
+        "_",
+        "- ",
+        "- [x] ",
+        "1. ",
+        "+ ",
+        "> ",
+        "[",
+        "]",
+        "](https://a.example)",
+        "![",
+        "<",
+        "<!--",
+        "-->",
+        "<details>",
+        "</p>",
+        "&#64;",
+        "&amp;",
+        "\\",
+        "|",
+        "|---|\n",
+        "---",
+        "===",
+    ];
+    let mut random = fastrand::Rng::with_seed(11);
+    for _ in 0..20_000 {
+        let count = random.usize(1..14);
+        let source: String = (0..count)
+            .map(|_| PIECES[random.usize(..PIECES.len())])
+            .collect();
+        let most = random.usize(60..300);
+        if let Some(text) = said(&source, most) {
+            check(&source, &text);
+            assert!(text.chars().count() <= most, "{source:?} gave {text:?}");
+        }
+    }
+}
+
+/// Nested lists and long rows would otherwise be read again and again.
+#[test]
+fn an_endless_text_ends() {
+    for piece in ["- ", "> ", "[", "*", "`", "<!--", "a\n", "1) ", "@a "] {
+        let _ = said(&piece.repeat(400_000 / piece.len()), MANY);
+    }
+}
