@@ -70,6 +70,38 @@ async fn what_is_dropped_while_the_disk_writes_is_not_sent() {
     assert!(w.hands.deeds().is_empty());
 }
 
+/// The user takes it out of the settings after the yes, while something else about
+/// the run is on its way.
+#[tokio::test(start_paused = true)]
+async fn an_approval_that_waits_needs_the_name_if_the_settings_change() {
+    let w = World::new().await;
+    let run = w.run();
+    let set = |names: &[&str]| {
+        let names = names.iter().map(|name| (*name).to_string());
+        *w.t.fake.quick.lock().expect("lock") = names.collect();
+    };
+    let first = Deed::Cancel {
+        repo: run.repo.clone(),
+        run: run.id,
+        attempt: run.attempt,
+        force: false,
+    };
+    set(&["production"]);
+    w.hands.take_seconds(5);
+    let cancelling = w.begin(1, &first).await;
+    let approving = w.begin(2, &deploy(&run)).await;
+
+    set(&[]);
+
+    cancelling.await.expect("no panic");
+    let outcome = approving.await.expect("no panic");
+    assert!(
+        matches!(outcome, ActionOutcome::NeedsTyped { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(w.hands.deeds(), [first]);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_deployment_of_another_commit_is_refused() {
     let w = World::new().await;

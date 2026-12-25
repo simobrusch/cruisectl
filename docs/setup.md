@@ -58,7 +58,10 @@ ai_reviewers = ["review-helper"] # accounts that are an AI, beside all bots
 [[repos]]
 path = "~/work/pay"
 github = "shop/pay" # if the remote of the folder is another repo
+quick_environments = ["staging"] # approve deployments to these with a yes
 ```
+
+To approve a deployment, you type the name of its environment. For those in `quick_environments`, a yes is enough. Write each name exactly as GitHub shows it: any other one still has to be typed. A change of this list counts at once. If two folders have the same repo, add the environment to both, and give both `github`: without it, a folder that is missing doesn't count.
 
 Without `login`, the login of gh comes first, and your token counts only if gh isn't installed or nobody is logged in there. For GitHub Enterprise Cloud with an address of its own, add `host = "example.ghe.com"`. A saved token belongs to the host it was saved for, and cruisectl sends it only to the API of that host.
 

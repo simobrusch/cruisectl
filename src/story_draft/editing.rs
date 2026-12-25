@@ -59,6 +59,20 @@ impl EditedText {
         }
     }
 
+    /// Whether this text and all else in the form is as in this story.
+    pub fn is_same_as(&self, text: &str, input: &StoryInput) -> bool {
+        let known = self.text_in(input);
+        let mut mine = self.with_text(known);
+        // An empty field can also be missing.
+        if let Some(id) = self.field.as_ref().filter(|_| known.is_empty()) {
+            match input.fields.get(id) {
+                Some(value) => mine.fields.insert(id.clone(), value.clone()),
+                None => mine.fields.remove(id),
+            };
+        }
+        text.trim() == known.trim() && mine == *input
+    }
+
     /// The story with this text.
     pub fn with_text(&self, text: &str) -> StoryInput {
         let mut input = self.input.clone();
@@ -292,3 +306,7 @@ pub(super) fn read(path: &Path) -> io::Result<String> {
     }
     Ok(text)
 }
+
+#[cfg(test)]
+#[path = "editing_tests.rs"]
+mod tests;
