@@ -97,6 +97,11 @@ pub fn what_moved(keys: &[StoryKey], place: &str) -> String {
     one_line(&format!("{} {place}", who(keys)))
 }
 
+/// The same for a change of what a story says.
+pub fn what_edited(key: &StoryKey) -> String {
+    one_line(&format!("the edit of {key}"))
+}
+
 /// For changes that can only be taken back together.
 pub fn last_changes(keys: &[StoryKey]) -> String {
     one_line(&format!("the last changes of {}", who(keys)))
@@ -235,6 +240,7 @@ pub fn result(outcome: &ActionOutcome) -> String {
             one_line(&unchanged(&error.to_string()))
         }
         ActionOutcome::Done(_)
+        | ActionOutcome::Replaced { .. }
         | ActionOutcome::Made { .. }
         | ActionOutcome::Taken { .. }
         | ActionOutcome::NeedsConfirmation(_)

@@ -53,6 +53,7 @@ pub fn snapshot() -> Snapshot {
         columns: columns(&["To Do", "In Progress", "Done"]),
         stories: Vec::new(),
         unsaved: Vec::new(),
+        edits: Vec::new(),
         elsewhere: 0,
         denied: Vec::new(),
         repos: Vec::new(),

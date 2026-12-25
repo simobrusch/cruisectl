@@ -68,8 +68,7 @@ impl State {
             Some(Reason::doubt("the same note was used before", why))
         });
         let reason = reason.or_else(|| {
-            let name = same?.name();
-            let why = format!("There is a very similar story: {name}.");
+            let why = same?.is_the_same();
             Some(Reason::doubt("a similar story exists", why))
         });
         let reason = reason.or_else(|| self.not_compared().filter(|_| plan.creates));

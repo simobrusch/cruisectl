@@ -14,6 +14,7 @@ mod create;
 mod deeds;
 mod details;
 mod disk;
+mod edit;
 mod ending;
 mod failure;
 mod hub;

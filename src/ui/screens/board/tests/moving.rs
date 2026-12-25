@@ -248,7 +248,13 @@ fn the_top_lists_only_moves_that_are_possible() {
     let filter = Cmd::Filter;
     assert_eq!(
         board.available(&snapshot),
-        [Cmd::CardRight, filter, Cmd::NewStory, Cmd::Sprints]
+        [
+            Cmd::CardRight,
+            filter,
+            Cmd::NewStory,
+            Cmd::Edit,
+            Cmd::Sprints
+        ]
     );
 
     board.on_cmd(Cmd::MoveRight, &snapshot);
@@ -259,13 +265,20 @@ fn the_top_lists_only_moves_that_are_possible() {
             filter,
             Cmd::CardLeft,
             Cmd::NewStory,
+            Cmd::Edit,
             Cmd::Sprints
         ]
     );
     board.on_cmd(Cmd::MoveRight, &snapshot);
     assert_eq!(
         board.available(&snapshot),
-        [filter, Cmd::CardLeft, Cmd::NewStory, Cmd::Sprints]
+        [
+            filter,
+            Cmd::CardLeft,
+            Cmd::NewStory,
+            Cmd::Edit,
+            Cmd::Sprints
+        ]
     );
     assert_eq!(
         board.available(&nothing()),
@@ -285,6 +298,7 @@ fn the_top_says_how_to_clear_a_filter() {
             Cmd::Filter,
             Cmd::Back,
             Cmd::NewStory,
+            Cmd::Edit,
             Cmd::Sprints
         ]
     );
@@ -339,7 +353,10 @@ fn actions_without_permission_are_not_offered() {
     snapshot.denied = denied.into();
     let mut screen = board();
     screen.on_cmd(Cmd::MoveRight, &snapshot);
-    assert_eq!(screen.available(&snapshot), [Cmd::Filter, Cmd::NewStory]);
+    assert_eq!(
+        screen.available(&snapshot),
+        [Cmd::Filter, Cmd::NewStory, Cmd::Edit]
+    );
 
     let mut ui = Ui::showing(snapshot.clone(), LARGE);
     ui.keys("l");
@@ -353,5 +370,5 @@ fn actions_without_permission_are_not_offered() {
 
     // The board also shows stories of a project where it's allowed.
     snapshot.denied[0].project = "PA".into();
-    assert_eq!(screen.available(&snapshot).len(), 4);
+    assert_eq!(screen.available(&snapshot).len(), 5);
 }

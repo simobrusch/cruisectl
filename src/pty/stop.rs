@@ -121,7 +121,11 @@ impl Session {
             wished = wish.changed() => wished.is_ok(),
         };
         self.crew.look().await;
-        self.crew.ask_to_end();
+        // It would do more if it was asked. A shell still has to tell its jobs.
+        let has_no_time = !has_time || *wish.borrow() == Wish::EndNow;
+        if !(has_no_time && self.crew.is_sandbox()) {
+            self.crew.ask_to_end();
+        }
         let patience = self.crew.patience();
         if has_time {
             tokio::select! {

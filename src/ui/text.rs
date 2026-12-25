@@ -7,6 +7,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 pub use crate::clean::clean;
+use crate::domain::BAR;
 
 const CUT: &str = "…";
 
@@ -59,6 +60,18 @@ pub fn wrap(text: &str, limit: usize) -> Vec<String> {
         }
     }
     lines
+}
+
+/// The same for a line that may be of a text behind a bar. Each row has it then.
+pub fn wrap_quoted(line: &str, limit: usize) -> Vec<String> {
+    let Some(text) = line.strip_prefix(BAR) else {
+        return wrap(line, limit);
+    };
+    let rows = wrap(text, limit.saturating_sub(width(BAR)));
+    if rows.is_empty() {
+        return vec![BAR.into()];
+    }
+    rows.into_iter().map(|row| format!("{BAR}{row}")).collect()
 }
 
 /// The longest start of the text that fits.

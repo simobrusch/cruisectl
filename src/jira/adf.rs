@@ -40,6 +40,7 @@ mod tree;
 mod write;
 
 pub use crate::domain::criteria;
+pub(super) use align::align;
 pub use edit::{Editable, NotEditable, open};
 use node::{attr, attr_text, children, is_inline, is_list, kind};
 pub use placeholder::Placeholder;

@@ -7,8 +7,8 @@ use super::support::*;
 use super::*;
 
 /// What the user hears if the note may be a story already.
-const PERHAPS: &str = "The story “Customers want to pay by invoice.” from the same note may \
-                       already be in Jira, see :backlog.";
+const PERHAPS: &str = "Another story from the same note may already be in Jira, see :backlog.\n\
+                       │ Customers want to pay by invoice.";
 const WORDS: &str = "It isn't clear who pays the fee.";
 
 /// The draft of a try without an AI, as its form shows it.
@@ -41,7 +41,10 @@ async fn a_note_whose_story_may_be_in_jira_makes_no_second_one() {
 
     let result = ended(a.ask(write(NOTE)).await);
 
-    assert_eq!((result.text, result.is_ok), (waits(PERHAPS), false));
+    assert_eq!(
+        (result.text, result.is_ok),
+        (waits(&crate::domain::in_line(PERHAPS)), false)
+    );
     assert_eq!(a.w.count("create"), 1);
     // Only a yes to exactly this creates it all the same.
     let mut window = newest(&a, page.id).await;
@@ -65,8 +68,8 @@ async fn a_note_whose_story_is_being_sent_makes_no_second_one() {
 
     let result = ended(a.ask(write(NOTE)).await);
 
-    let why = "The story “Customers want to pay by invoice.” from the same note is being sent \
-               to Jira, see :backlog.";
+    let why = "Another story from the same note is being sent to Jira, see :backlog: \
+               “Customers want to pay by invoice.”.";
     assert_eq!((result.text, result.is_ok), (waits(why), false));
     let sent = sending.await.expect("no panic");
     assert_eq!(sent, done("Created PAY-201."));
@@ -86,7 +89,7 @@ async fn a_draft_that_jira_refused_stays_and_counts() {
 
     let result = ended(a.ask(write(NOTE)).await);
 
-    let why = "The draft “Customers want to pay by invoice.” was made from the same note.";
+    let why = "Another draft was made from the same note: “Customers want to pay by invoice.”.";
     assert_eq!(result.text, waits(why));
     assert_eq!(a.w.count("create"), 1);
     assert!(a.w.stages().contains(&refused), "{:?}", a.w.stages());
@@ -195,7 +198,8 @@ async fn create_anyway_names_the_other_story_of_the_note() {
     };
     let answer = a.w.ask(asked).await;
 
-    let question = "PAY-201 “Pay by invoice” was made from the same note. Create this one too?";
+    let question = "PAY-201 was made from the same note.\n│ Pay by invoice\n\
+                    Create this one too?";
     assert_eq!(answer, StoryAnswer::NeedsConfirmation(question.into()));
     assert_eq!(a.w.count("create"), 2);
     let answer = a.w.ask(anyway(&page)).await;
@@ -215,14 +219,14 @@ async fn a_late_yes_hears_where_its_note_is() {
 
     let early = ended(a.ask(yes(first.clone())).await);
 
-    let draft = "This note was used again meanwhile. The draft “Customers want to pay by \
-                 invoice.” was made from the same note.";
+    let draft = "This note was used again meanwhile. Another draft was made from the \
+                 same note: “Customers want to pay by invoice.”.";
     assert_eq!((&*early.text, &*early.unsaved), (draft, &[][..]));
     let made = ended(a.ask(yes(second)).await);
     assert_eq!(keys(&made.made), ["PAY-201"], "{}", made.text);
     let late = ended(a.ask(yes(first)).await);
-    let story = "This note was used again meanwhile. PAY-201 “Pay by invoice” was made from the \
-                 same note.";
+    let story = "This note was used again meanwhile. PAY-201 was made from the same note: \
+                 “Pay by invoice”.";
     assert_eq!((&*late.text, &*late.unsaved), (story, &[][..]));
     assert_eq!(a.w.count("create"), 1);
 }

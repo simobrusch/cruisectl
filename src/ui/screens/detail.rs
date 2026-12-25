@@ -362,18 +362,19 @@ impl Detail {
         [
             (Cmd::Back, true),
             (Cmd::Open, self.has_link(&subject)),
-            (Cmd::Reload, self.reading().is_some_and(Reading::lacks_text)),
-            (Cmd::NextTab, subject.tabs().len() > 1),
-            (Cmd::NextMatch, !self.search.is_empty()),
-            (Cmd::NextChange, self.tab == Tab::Changes && has_changes()),
-            (Cmd::Open, self.picks(Cmd::Open, &subject)),
-            (Cmd::Filter, true),
+            (Cmd::Edit, subject.story.is_some()),
             (
                 Cmd::Browser,
                 subject.story.is_some() || self.shown_page(&subject).is_some(),
             ),
+            (Cmd::Reload, self.reading().is_some_and(Reading::lacks_text)),
+            (Cmd::NextMatch, !self.search.is_empty()),
+            (Cmd::NextChange, self.tab == Tab::Changes && has_changes()),
+            (Cmd::Open, self.picks(Cmd::Open, &subject)),
+            (Cmd::Filter, true),
             (Cmd::SelectLines, self.picks(Cmd::SelectLines, &subject)),
             (Cmd::Copy, self.picks(Cmd::Copy, &subject)),
+            (Cmd::NextTab, subject.tabs().len() > 1),
         ]
         .into_iter()
         .filter_map(|(cmd, works)| works.then_some(cmd))

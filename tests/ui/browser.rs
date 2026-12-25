@@ -142,7 +142,9 @@ fn the_address_looks_right() {
 
 #[test]
 fn the_key_is_listed_where_it_works() {
-    assert!(hints(&reading(whole(142))).contains("o Browser"));
+    let mut story = reading(whole(142));
+    story.size = (160, 45);
+    assert!(hints(&story).contains("o Browser"));
     let run = detail(snapshot(), cruisectl::domain::ItemRef::Run(2));
     assert!(!hints(&run).contains("Browser"));
 }

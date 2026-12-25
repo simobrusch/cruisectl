@@ -16,6 +16,7 @@ use crate::ui::Cmd;
 use crate::ui::hits::{Hits, Pane, Target};
 use crate::ui::text::{clean, fit, width, wrap};
 use crate::ui::theme::Theme;
+use crate::ui::unsaved::edit_mark;
 
 /// Between the keys that switch the pull request, and what follows them.
 const BETWEEN_KEYS: &str = "/";
@@ -223,7 +224,10 @@ fn title(subject: &Subject, context: &Context) -> Line<'static> {
         (
             name,
             parent.unwrap_or_default() + &clean(&story.title),
-            Span::raw(clean(&story.status.name)),
+            Span::raw(match edit_mark(story, subject.snapshot) {
+                Some(mark) => format!("{mark} · {}", clean(&story.status.name)),
+                None => clean(&story.status.name),
+            }),
         )
     } else if let Some(pr) = subject.prs.first() {
         let name = format!("#{}", pr.id.number);
