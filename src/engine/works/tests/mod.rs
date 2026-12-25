@@ -39,8 +39,8 @@ use crate::domain::{
     Pr, PrId, PrState as State, RerunWhat, Review, Sha, Subject, Verdict as Said,
 };
 use crate::ports::{
-    Found as Sought, GitHub, GitHubAsk, GitHubData, GitHubFetched, LoginProblem, LoopDeed,
-    LoopHands, PortError, Sent,
+    Found as Sought, GitHub, GitHubAsk, GitHubFetched, LoopDeed, LoopHands, PortError, Sent,
+    other_login,
 };
 use crate::pty::Network;
 use crate::store::{Loaded, Note, NoteKind, StepPart, StepResult, Store};

@@ -179,14 +179,17 @@ async fn a_pull_request_that_just_changed_is_not_called_clean() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_plan_is_about_one_commit() {
-    let mut repo = proposal();
-    repo["pullRequest"]["headRefOid"] = json!("b2");
-    let world = world(&repo).await;
+async fn a_plan_is_about_one_commit_and_one_target() {
+    for (name, other) in [("headRefOid", "b2"), ("baseRefName", "next")] {
+        let mut repo = proposal();
+        repo["pullRequest"][name] = json!(other);
+        let world = world(&repo).await;
 
-    let why = look(&world).await.expect_err("two commits");
+        let why = look(&world).await.expect_err("two answers");
 
-    assert!(why.to_string().starts_with("New commits came"), "{why}");
+        let text = why.to_string();
+        assert!(text.starts_with("New commits came"), "{name}: {text}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

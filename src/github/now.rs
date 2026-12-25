@@ -1,0 +1,75 @@
+//! One pull request as it is now, for whoever has a question about it alone.
+
+use jiff::{SignedDuration, Timestamp};
+
+use super::error::Failed;
+use super::one::{self, Read, Wish};
+use super::prs::{self, Around, Listed};
+use super::reader::Reader;
+use super::repos::{Watched, concerns_all};
+use super::rules::{self, Rules};
+use crate::domain::{Cleanliness, Gap, Pr, PrId};
+
+/// So long after a change, checks can still appear.
+const SETTLING: SignedDuration = SignedDuration::from_secs(60);
+
+pub(super) struct Now {
+    pub pr: Pr,
+    /// What its target asks for, or `None` if nobody could read it. The pull request
+    /// isn't called clean then.
+    pub rules: Option<Rules>,
+}
+
+/// `None` if its repo doesn't have it.
+pub(super) async fn read(on: &Reader, watched: &Watched, id: &PrId) -> Result<Option<Now>, Failed> {
+    let wish = Wish {
+        teams: watched.teams,
+        // Only the pull request says which branch it goes into, and so whether they
+        // matter. Without a rule for them, they stop nothing.
+        signatures: true,
+        ai_reviewers: &watched.ai_reviewers,
+    };
+    let (listed, full) = match one::read(on, id, &wish).await? {
+        Read::Done(read) => {
+            let (_, listed, full) = *read;
+            (listed, full)
+        }
+        Read::Gone => return Ok(None),
+        Read::Moved => return Err(moved()),
+    };
+    let base = listed.mark().base;
+    let rules = match rules::read(on, &id.repo, &base).await {
+        Ok(rules) => Some(rules),
+        Err(why) if concerns_all(&why) => return Err(why),
+        Err(_) => None,
+    };
+    let around = Around {
+        ai_reviewers: &watched.ai_reviewers,
+        full: Some(&full),
+        has_failed: false,
+        is_early: is_early(&listed),
+        rules: rules.as_ref(),
+    };
+    let mut pr = prs::pr(listed, &around);
+    if rules.is_none() {
+        pr.clean = with_unknown_rules(pr.clean, &base);
+    }
+    Ok(Some(Now { pr, rules }))
+}
+
+/// If the clocks differ, it can look as if it changed in the future.
+fn is_early(listed: &Listed) -> bool {
+    Timestamp::now().duration_since(listed.mark().updated) < SETTLING
+}
+
+fn with_unknown_rules(clean: Cleanliness, branch: &str) -> Cleanliness {
+    clean.with_gap(Gap::SourceFailed(format!("the rules of {branch}")))
+}
+
+pub(super) fn moved() -> Failed {
+    let why = "New commits came while this was read. cruisectl tries it again soon.";
+    Failed::Conflict(why.into())
+}
+
+#[cfg(test)]
+mod tests;

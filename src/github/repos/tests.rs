@@ -69,6 +69,8 @@ struct Shop {
     whole: Option<Reply>,
     /// Somebody pushes once the first page of one was read in full.
     pushes_after_a_page: bool,
+    /// How long each page of one in full takes.
+    takes: Duration,
     /// What an old protection asks for, by branch.
     protected: HashMap<String, Value>,
     /// GitHub gives `null` for this one in the list.
@@ -145,7 +147,7 @@ impl Shop {
             return reply.clone();
         }
         match self.in_full(variables) {
-            Some(data) => Reply::graph(&data, &[]),
+            Some(data) => Reply::graph(&data, &[]).after(self.takes),
             None => self.one(variables),
         }
     }
@@ -336,6 +338,20 @@ impl World {
         self.edit(|shop| shop.whole = Some(Reply::says(500, "Oops")));
     }
 
+    /// What GitHub says about any single one in full.
+    pub fn answers_in_full(&self, reply: Reply) {
+        self.edit(|shop| shop.whole = Some(reply));
+    }
+
+    pub fn takes_for_a_page(&self, takes: Duration) {
+        self.edit(|shop| shop.takes = takes);
+    }
+
+    /// Somebody pushes while one is read in full.
+    pub fn pushes_after_a_page(&self) {
+        self.edit(|shop| shop.pushes_after_a_page = true);
+    }
+
     /// What the rules of `shop/pay` ask for before a merge into `main`.
     pub fn rules(&self, rules: Value) {
         let path = "/repos/shop/pay/rules/branches/main";
@@ -386,7 +402,7 @@ impl World {
     }
 
     /// The questions with this name, by repo.
-    fn asked(&self, name: &str) -> Vec<String> {
+    pub fn asked(&self, name: &str) -> Vec<String> {
         let seen = self.fake.seen().into_iter();
         let seen = seen.filter(|seen| seen.url.path() == "/graphql");
         let seen = seen.filter(|seen| seen.operation().as_deref() == Some(name));
