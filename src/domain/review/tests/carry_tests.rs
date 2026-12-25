@@ -76,6 +76,17 @@ fn a_low_finding_is_never_disputed() {
     assert_eq!(only_state(&next), rejected(By::Writer));
 }
 
+/// Otherwise it would be enough to say it once more, but lower.
+#[test]
+fn a_finding_never_becomes_a_smaller_one() {
+    let mut low = finding(2, LEAK);
+    low["weight"] = json!("low");
+
+    let review = next(FindingState::Open, &found(vec![low]));
+
+    assert!(review.findings[0].starts_round());
+}
+
 #[test]
 fn each_state_has_its_next_one() {
     let fixed = || FindingState::Fixed(Sha("d4e5f6".into()));

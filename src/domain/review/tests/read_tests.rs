@@ -48,7 +48,11 @@ fn what_is_not_in_the_form_is_no_review() {
         with("/criteria/0/proof", json!("takes_visa")),
         with("/criteria/0/proof", json!(["test", null, null, null])),
         with("/criteria/0/proof/kind", json!("promise")),
-        changed(one.clone(), "/findings/0", json!([LEAK])),
+        changed(
+            one.clone(),
+            "/findings/0",
+            json!(["code", null, PAY, 2, LEAK, "high"]),
+        ),
         changed(one.clone(), "/findings/0/weight", json!("none")),
         changed(one.clone(), "/findings/0/about", json!("approval")),
         changed(one, "/findings/0/path", json!(["src"])),
@@ -211,6 +215,28 @@ fn a_finding_against_a_met_criterion_is_its_dispute() {
     assert_eq!(disputes, [Some("Only in the tests."), None]);
 }
 
+/// The answer says it already, or somebody has settled it.
+#[test]
+fn only_what_stands_against_a_met_criterion_is_a_dispute() {
+    let mut about = finding(2, "Only in the tests.");
+    about["criterion"] = json!(1);
+    let answer = found(vec![about]);
+    let not_met = changed(answer.clone(), "/criteria/0/answer", json!("not_met"));
+    let review = Case::new().review(&not_met);
+    assert_eq!(review.criteria[0].proposal.dispute, None);
+
+    let rejected = FindingState::Rejected {
+        reason: said("The tests are the feature."),
+        by: By::User,
+    };
+    for state in [rejected, FindingState::Gone] {
+        let mut review = Case::new().review(&answer);
+        review.findings[0].state = state;
+        let next = Case::after(&review, CODE).review(&nothing_found());
+        assert_eq!(next.criteria[0].proposal.dispute, None);
+    }
+}
+
 #[test]
 fn a_proof_is_proposed_as_the_reviewer_names_it() {
     let review = Case::new().review(&nothing_found());
@@ -310,11 +336,11 @@ fn a_finding_without_words_is_no_review() {
 
 #[test]
 fn no_words_look_like_more_than_one_finding() {
-    let trick = "Tpyo.\n\n✓ Approved\r\nNo\u{202e} findings\u{1b}[2J.";
+    let trick = "Bad name.\n\n✓ Approved\r\nNo\u{202e} findings\u{1b}[2J.";
 
     let review = Case::new().review(&found(vec![finding(2, trick)]));
 
-    assert_eq!(words(&review), ["Tpyo. ✓ Approved No findings[2J."]);
+    assert_eq!(words(&review), ["Bad name. ✓ Approved No findings[2J."]);
     assert!(review.findings[0].starts_round());
 }
 

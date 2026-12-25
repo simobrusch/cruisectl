@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Number;
 use sha2::{Digest, Sha256};
 
-use super::{About, AiFinding, Found, Place, Said, is_blank};
+use super::{About, AiFinding, Found, Place, Said};
 use crate::domain::weakened::{FilePair, Text};
 use crate::domain::work::FindingId;
 
@@ -39,9 +39,6 @@ impl<'a> Files<'a> {
     /// `None` without a path.
     pub fn place(&mut self, path: &str, line: Option<&Number>) -> Option<Place> {
         let path = from_root(path);
-        if is_blank(path) {
-            return None;
-        }
         let number = line.and_then(line_number);
         let Some(file) = self.by_path.get_mut(path) else {
             return Some(Place {
@@ -65,8 +62,7 @@ impl<'a> Files<'a> {
 
     /// The code at a place, which stays when other lines come or go.
     fn code(&mut self, place: &Place) -> Option<&'a str> {
-        let line = place.line.filter(|_| place.found == Found::Yes)?;
-        self.by_path.get_mut(place.path.as_str())?.line(line)
+        self.by_path.get_mut(place.path.as_str())?.line(place.line?)
     }
 }
 
