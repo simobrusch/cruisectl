@@ -116,7 +116,8 @@ pub(super) fn groups(s: &Snapshot) -> Vec<Group<Row<'_>>> {
     let sprints = in_order(s).map(|sprint| {
         let rows = rows(s, |story| story.sprint == Some(sprint.id));
         let active = if sprint.active { "active, " } else { "" };
-        let id = id_if_needed(s, sprint);
+        let id = id_if_needed(&s.sprints, sprint);
+        let id = id.map_or_else(String::new, |id| format!("{id}, "));
         Group {
             name: clean(&sprint.name),
             note: format!("{id}{active}{}", total(&rows)),
@@ -143,14 +144,12 @@ fn short(name: &str) -> String {
 
 /// The ID in Jira, if another list looks the same by its name. Sprints of two
 /// teams on one board often do, and they can agree in all numbers as well.
-fn id_if_needed(s: &Snapshot, sprint: &Sprint) -> String {
+pub(in crate::ui) fn id_if_needed(sprints: &[Sprint], sprint: &Sprint) -> Option<String> {
     let name = short(&sprint.name);
-    let others = s.sprints.iter().filter(|other| other.id != sprint.id);
+    let others = sprints.iter().filter(|other| other.id != sprint.id);
     let mut names = others.map(|other| short(&other.name));
-    if name == BACKLOG || names.any(|other| other == name) {
-        return format!("ID {}, ", sprint.id);
-    }
-    String::new()
+    let is_needed = name == BACKLOG || names.any(|other| other == name);
+    is_needed.then(|| format!("ID {}", sprint.id))
 }
 
 fn groups_without_sprints(s: &Snapshot) -> Vec<Group<Row<'_>>> {

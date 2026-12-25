@@ -446,6 +446,72 @@ fn the_key_lists_everything_that_can_be_done() {
     assert_eq!(request, SprintRequest::BeforeEnd { sprint: 42 });
 }
 
+/// The sprints of a board, from ID 42 on. Only the first ones are active.
+fn with_sprints(active: usize, names: &[&str]) -> Snapshot {
+    let sprints = (42..).zip(names).enumerate();
+    let sprints = sprints.map(|(at, (id, name))| Sprint {
+        id,
+        name: (*name).into(),
+        goal: String::new(),
+        ends: None,
+        active: at < active,
+    });
+    Snapshot {
+        sprints: sprints.collect(),
+        ..snapshot()
+    }
+}
+
+#[test]
+fn the_list_tells_sprints_with_the_same_name_apart() {
+    let long = "The sprint with a name that is far too long for the list";
+    let ends = [format!("{long}, part 1"), format!("{long}, part 2")];
+    for [one, other] in [
+        ["Same", "Same"],
+        // These only look the same.
+        ["Same", " Same\u{200b} "],
+        [&ends[0], &ends[1]],
+    ] {
+        let mut ui = Ui::showing(with_sprints(1, &["Sprint 42", one, other]));
+        ui.keys("B");
+        let lines = ui.lines();
+        for start in ["2  Start ", "3  Start "] {
+            let id = if start.starts_with('2') {
+                "ID 43"
+            } else {
+                "ID 44"
+            };
+            let line = lines.iter().find(|line| line.contains(start));
+            assert!(line.is_some_and(|x| x.contains(id)), "{}", ui.text());
+        }
+        let (_, request) = asked(&ui.keys("3"));
+        assert_eq!(request, SprintRequest::BeforeStart { sprint: 44 });
+    }
+}
+
+#[test]
+fn the_commands_tell_sprints_with_the_same_name_apart_too() {
+    for (command, active) in [(":sprint start", 0), (":sprint close", 2)] {
+        let mut ui = Ui::showing(with_sprints(active, &["Same", "Same"]));
+        assert_eq!(ui.command(command), []);
+        assert!(ui.shows("Same  ID 42"), "{command}\n{}", ui.text());
+        let (_, request) = asked(&ui.click("Same  ID 43"));
+        let expected = match active {
+            0 => SprintRequest::BeforeStart { sprint: 43 },
+            _ => SprintRequest::BeforeEnd { sprint: 43 },
+        };
+        assert_eq!(request, expected, "{command}");
+    }
+}
+
+#[test]
+fn a_sprint_with_a_name_of_its_own_is_listed_without_an_id() {
+    let mut ui = Ui::showing(with_sprints(1, &["Same", "same but longer"]));
+    ui.keys("B");
+    assert!(ui.shows("Start same but longer"), "{}", ui.text());
+    assert!(!ui.shows("ID 4"), "{}", ui.text());
+}
+
 #[test]
 fn the_mouse_completes_a_sprint_too() {
     let mut ui = Ui::demo();

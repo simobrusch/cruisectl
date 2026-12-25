@@ -21,6 +21,7 @@ use crate::ui::Cmd;
 use crate::ui::app::Effect;
 use crate::ui::hits::{Pane, Spot};
 use dragging::Shown;
+pub(in crate::ui) use rows::id_if_needed;
 use rows::{cells, groups, section_of};
 
 const COLUMNS: [Column; 5] = [

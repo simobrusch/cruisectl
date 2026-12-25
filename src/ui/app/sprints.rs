@@ -17,7 +17,7 @@ use crate::domain::{Right, Sprint, SprintAnswer, SprintReport, SprintRequest};
 use crate::protocol::ToEngine;
 use crate::ui::SprintCmd;
 use crate::ui::hits::{Plan, SprintStep, Target};
-use crate::ui::screens::{NO_SPRINTS, Way, may_not};
+use crate::ui::screens::{NO_SPRINTS, Way, id_if_needed, may_not};
 
 const NONE_ACTIVE: &str = "No sprint is active, so there is none to complete.";
 const NONE_TO_START: &str = "There is no sprint to start. Create one with :sprint create.";
@@ -371,8 +371,8 @@ impl App {
 
 /// What can be done with those that are active, or with the others.
 fn steps(sprints: &[Sprint], is_active: bool) -> impl Iterator<Item = (String, Target)> {
-    let sprints = sprints.iter().filter(move |x| x.active == is_active);
-    sprints.map(|sprint| {
+    let listed = sprints.iter().filter(move |x| x.active == is_active);
+    listed.map(|sprint| {
         let (label, step) = if sprint.active {
             (
                 words::complete(&sprint.name),
@@ -381,6 +381,8 @@ fn steps(sprints: &[Sprint], is_active: bool) -> impl Iterator<Item = (String, T
         } else {
             (words::start(&sprint.name), SprintStep::Start(sprint.id))
         };
-        (label, Target::Sprint(step))
+        let id = id_if_needed(sprints, sprint);
+        let id = id.map_or_else(String::new, |id| format!("  {id}"));
+        (format!("{label}{id}"), Target::Sprint(step))
     })
 }
