@@ -52,6 +52,11 @@ impl App {
         self.panes.is_shown || self.carry.is_some()
     }
 
+    /// Whether the pointer has something since the button went down.
+    pub fn is_holding(&self) -> bool {
+        self.panes.drag.is_some() || self.carry.is_some()
+    }
+
     /// The shape of the cursor and whether it blinks, if a program has it.
     pub fn cursor_shape(&self) -> Option<(CursorShape, bool)> {
         let pane = self.panes.open().filter(|_| self.is_typing());

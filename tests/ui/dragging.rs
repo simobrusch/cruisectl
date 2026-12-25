@@ -34,7 +34,7 @@ fn board() -> Ui {
 }
 
 /// The backlog in a window with room for all of it.
-fn tall() -> Ui {
+pub fn tall() -> Ui {
     let mut ui = backlog();
     ui.size = (100, 30);
     ui
@@ -50,14 +50,14 @@ fn rank(id: u64, key: &str, before: Option<&str>) -> Effect {
 }
 
 /// Takes the story and holds it over the place with this text.
-fn carry(ui: &mut Ui, story: &str, to: &str) -> (u16, u16) {
+pub fn carry(ui: &mut Ui, story: &str, to: &str) -> (u16, u16) {
     let to = ui.place_of(to);
     carry_to(ui, story, to);
     assert_shows(ui, &["Esc Cancel"]);
     to
 }
 
-fn carry_to(ui: &mut Ui, story: &str, to: (u16, u16)) {
+pub fn carry_to(ui: &mut Ui, story: &str, to: (u16, u16)) {
     let from = ui.place_of(story);
     assert_eq!(ui.mouse(LEFT, from), []);
     assert_eq!(ui.mouse(DRAG, to), []);

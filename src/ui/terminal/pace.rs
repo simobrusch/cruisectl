@@ -66,13 +66,14 @@ pub fn next(app: &App, inputs: &Receiver) -> Result<Input, RecvTimeoutError> {
     }
 }
 
-/// Whether nothing comes of it: some terminals report every move of the mouse.
+/// Whether nothing comes of it: some terminals report every move of the mouse,
+/// and one without a button only tells that the end of a drag got lost.
 fn is_idle(app: &App, input: &Input) -> bool {
     let Input::Terminal(Event::Mouse(event), _) = input else {
         return false;
     };
     match event.kind {
-        MouseEventKind::Moved => true,
+        MouseEventKind::Moved => !app.is_holding(),
         MouseEventKind::Drag(_) | MouseEventKind::Up(_) => !app.wants_drags(),
         _ => false,
     }
@@ -80,13 +81,19 @@ fn is_idle(app: &App, input: &Input) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crossterm::event::{KeyCode, KeyEvent};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent};
     use jiff::Timestamp;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
     use uuid::Uuid;
 
     use super::*;
+    use crate::domain::fixtures::{session, snapshot, story};
+    use crate::domain::{SessionState, Snapshot};
     use crate::protocol::{Signal, ToUi};
     use crate::terminal::{Changes, Page};
+    use crate::ui::inbox::channel;
+    use crate::ui::keymap::KeyMap;
 
     fn view() -> Input {
         Input::Message(ToUi::View {
@@ -156,5 +163,102 @@ mod tests {
         pace.has_drawn(start);
         pace.note(&view());
         assert!(pace.rest(start).is_some(), "only the first one");
+    }
+
+    const LEFT: MouseButton = MouseButton::Left;
+
+    fn draw(app: &App) -> Vec<String> {
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).expect("test terminal");
+        let frame = terminal
+            .draw(|frame| app.draw(frame, Timestamp::UNIX_EPOCH))
+            .expect("draw");
+        let cells: Vec<&str> = frame.buffer.content.iter().map(|x| x.symbol()).collect();
+        cells.chunks(80).map(|row| row.concat()).collect()
+    }
+
+    fn mouse(kind: MouseEventKind, row: u16) -> Event {
+        Event::Mouse(MouseEvent {
+            kind,
+            column: 10,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    }
+
+    fn on_mouse(app: &mut App, kind: MouseEventKind, row: u16) {
+        let Event::Mouse(event) = mouse(kind, row) else {
+            unreachable!("made here")
+        };
+        app.on_mouse(event, Timestamp::now());
+        draw(app);
+    }
+
+    /// The pointer holds the row with this text over the last one.
+    fn holding(command: &str, data: Snapshot, text: &str) -> App {
+        let mut app = App::new(KeyMap::default());
+        app.on_message(ToUi::Snapshot(Box::new(data)));
+        for c in command.chars() {
+            app.on_key(KeyCode::Char(c).into(), Timestamp::now());
+        }
+        app.on_key(KeyCode::Enter.into(), Timestamp::now());
+        let rows = draw(&app);
+        let row = rows.iter().position(|row| row.contains(text));
+        let row = row.unwrap_or_else(|| panic!("no {text}: {rows:#?}"));
+        on_mouse(
+            &mut app,
+            MouseEventKind::Down(LEFT),
+            u16::try_from(row).expect("small"),
+        );
+        on_mouse(&mut app, MouseEventKind::Drag(LEFT), 22);
+        app
+    }
+
+    fn holding_a_story() -> App {
+        let stories = (100..140).map(|number| story(&format!("PAY-{number}")));
+        let data = Snapshot {
+            stories: stories.collect(),
+            ..snapshot()
+        };
+        holding(":backlog", data, "PAY-100")
+    }
+
+    /// What the loop gets of this event, if it doesn't throw it away.
+    fn passes(app: &App, kind: MouseEventKind) -> bool {
+        let (sender, receiver) = channel();
+        let event = Input::Terminal(mouse(kind, 12), Timestamp::now());
+        sender.send(event).expect("send");
+        sender.send(key()).expect("send");
+        let first = next(app, &receiver).expect("an input");
+        matches!(first, Input::Terminal(Event::Mouse(_), _))
+    }
+
+    /// The terminal lost the release. Without this, the thing would stay held.
+    #[test]
+    fn a_move_without_a_button_ends_every_drag() {
+        let data = Snapshot {
+            sessions: vec![session("PAY-1", SessionState::Working, 0)],
+            ..snapshot()
+        };
+        for mut app in [holding_a_story(), holding(":agents", data, "PAY-1 ")] {
+            let before = draw(&app).concat();
+            assert!(before.contains("Esc Cancel"), "{before}");
+            assert!(passes(&app, MouseEventKind::Moved));
+            on_mouse(&mut app, MouseEventKind::Moved, 12);
+            let after = draw(&app).concat();
+            assert!(!after.contains("Esc Cancel"), "{after}");
+            assert!(!passes(&app, MouseEventKind::Moved), "nothing is held");
+        }
+    }
+
+    #[test]
+    fn a_list_scrolls_on_under_a_resting_pointer() {
+        let app = holding_a_story();
+        assert!(app.is_scrolling());
+        let (_sender, receiver) = channel();
+        let start = Instant::now();
+        let result = next(&app, &receiver);
+        assert!(matches!(result, Err(RecvTimeoutError::Timeout)));
+        // Else it would be a row each second.
+        assert!(start.elapsed() < REDRAW / 2, "{:?}", start.elapsed());
     }
 }
