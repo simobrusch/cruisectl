@@ -60,7 +60,7 @@ impl World {
     }
 
     /// Settings with these repos, whose folders have no remote.
-    fn write(&self, github: &str, repos: &[&str]) {
+    pub(in crate::engine) fn write(&self, github: &str, repos: &[&str]) {
         let mut text = format!("[github]\n{github}\n");
         for repo in repos {
             let folder = self.folder.path().join(repo.replace('/', "-"));
@@ -74,6 +74,12 @@ impl World {
             text += &lines.join("\n");
         }
         fs::write(self.settings(), text).expect("write");
+    }
+
+    /// Adds this line to the last repo of the settings.
+    pub(in crate::engine) fn add(&self, line: &str) {
+        let text = fs::read_to_string(self.settings()).expect("settings");
+        fs::write(self.settings(), format!("{text}{line}\n")).expect("write");
     }
 
     /// From now on, `gh` has this token. The answer is the script in its place.
@@ -197,6 +203,96 @@ async fn a_repo_is_named_by_the_settings_or_by_its_remote() {
     let config = Config::parse(&settings.concat(), None).expect("fine");
 
     assert_eq!(repos_on_github(&config), ["shop/web", "shop/api"]);
+}
+
+#[tokio::test]
+async fn a_quick_environment_belongs_to_the_repo_that_names_it() {
+    let world = World::new();
+    world.write("", &["shop/web", "shop/pay"]);
+    world.add("quick_environments = [\"staging\"]");
+    let account = world.account();
+
+    assert_eq!(account.quick_environments("shop/web"), [""; 0]);
+    assert_eq!(account.quick_environments("shop/pay"), ["staging"]);
+    assert_eq!(account.quick_environments("shop/other"), [""; 0]);
+}
+
+/// Nobody has to say that the settings are other ones now.
+#[tokio::test]
+async fn an_environment_is_quick_only_as_long_as_the_settings_say_so() {
+    let world = World::new();
+    let account = world.account();
+    repos(&account).await.expect("a connection");
+    let is_quick = || account.quick_environments("shop/pay") == ["staging"];
+    let set = |github: &str| {
+        world.write(github, &["shop/pay"]);
+        world.add("quick_environments = [\"staging\"]");
+    };
+    assert!(!is_quick());
+
+    set("");
+    assert!(is_quick());
+    world.write("", &["shop/pay"]);
+    assert!(!is_quick(), "removed");
+
+    set("");
+    assert!(is_quick());
+    world.add("quick_environments = [\"staging\"]");
+    assert!(!is_quick(), "settings that can't be read");
+
+    set("");
+    assert!(is_quick());
+    set("host = \"example.ghe.com\"");
+    assert!(!is_quick(), "a repo with the same name elsewhere");
+
+    set("");
+    assert!(is_quick());
+    fs::remove_file(world.settings()).expect("remove");
+    assert!(!is_quick(), "no settings");
+}
+
+#[test]
+fn two_folders_of_a_repo_have_to_agree_on_quick_environments() {
+    let folders = TempDir::new().expect("temp dir");
+    let quick = |lists: [&str; 2]| {
+        let one = |(index, list): (usize, &str)| {
+            let folder = folders.path().join(index.to_string());
+            fs::create_dir_all(&folder).expect("create");
+            let name = ["shop/pay", "Shop/Pay"][index];
+            let folder = folder.display();
+            format!("[[repos]]\npath = \"{folder}\"\ngithub = \"{name}\"\n{list}\n")
+        };
+        let text: String = lists.into_iter().enumerate().map(one).collect();
+        quick_environments(&Config::parse(&text, None).expect("fine"), "shop/pay")
+    };
+    let both = "quick_environments = [\"staging\", \"test\"]";
+
+    assert_eq!(quick([both, both]), ["staging", "test"]);
+    assert_eq!(quick([both, "quick_environments = [\"test\"]"]), ["test"]);
+    assert_eq!(quick([both, ""]), [""; 0]);
+    assert_eq!(quick(["", both]), [""; 0]);
+}
+
+/// It can be on a disk that isn't plugged in. That must not make anything easier.
+#[test]
+fn a_missing_folder_still_has_a_say_on_quick_environments() {
+    let folders = TempDir::new().expect("temp dir");
+    let quick = |missing: &str| {
+        let folder = folders.path().display();
+        let text = format!(
+            "[[repos]]\npath = \"{folder}\"\ngithub = \"shop/pay\"\n\
+             quick_environments = [\"staging\", \"test\"]\n\
+             [[repos]]\npath = \"{folder}/missing\"\n{missing}\n"
+        );
+        let config = Config::parse(&text, None).expect("fine");
+        assert_eq!(repos_on_github(&config), ["shop/pay"]);
+        quick_environments(&config, "shop/pay")
+    };
+
+    assert_eq!(quick("github = \"Shop/Pay\""), [""; 0]);
+    let less = "github = \"shop/pay\"\nquick_environments = [\"test\"]";
+    assert_eq!(quick(less), ["test"]);
+    assert_eq!(quick("github = \"shop/web\""), ["staging", "test"]);
 }
 
 #[tokio::test]
@@ -654,6 +750,21 @@ async fn a_single_question_that_is_refused_counts_too() {
     repos(&account).await.expect("data");
 
     assert_eq!(world.logins(), 2);
+}
+
+/// The one who sent the deed is logged out, and the one of now is no worse for it.
+#[tokio::test]
+async fn a_look_for_the_deed_of_somebody_else_costs_no_login() {
+    let world = World::new();
+    let account = world.account();
+    repos(&account).await.expect("data");
+
+    let found = account.find_out("102", &deeds()[0], &Sent::default()).await;
+    assert!(matches!(found, Err(PortError::Login { .. })), "{found:?}");
+    account.try_login_again();
+    repos(&account).await.expect("data");
+
+    assert_eq!(world.logins(), 1);
 }
 
 #[tokio::test]

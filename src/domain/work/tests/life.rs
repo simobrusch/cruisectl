@@ -171,6 +171,10 @@ impl Life {
             let found = match self.random.u8(..20) {
                 0 => Found::Unclear,
                 1 => Found::ForeignCommit,
+                2 => Found::Failed {
+                    why: "no login".into(),
+                    again: self.random.bool(),
+                },
                 _ => self.world.look_up(&self.work, &record),
             };
             let step = record.id;

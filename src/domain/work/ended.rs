@@ -66,13 +66,13 @@ impl Turn<'_> {
         };
         // While nobody knows how it ended, the time isn't known either.
         let spent = match found {
-            Found::Unclear => spent,
+            Found::Unclear | Found::Failed { .. } => spent,
             _ => Some(spent.unwrap_or_else(|| self.guess(&record))),
         };
         let is_done = matches!(found, Found::Done(_));
         let work = count(work, id, spent, is_done);
         let work = match found {
-            Found::Unclear => with_program(work, id, false),
+            Found::Unclear | Found::Failed { .. } => with_program(work, id, false),
             _ => without_doubt(work),
         };
         let step = record.step;
@@ -83,13 +83,32 @@ impl Turn<'_> {
         };
         match found {
             Found::Unclear => self.wait_on(work, Why::StepUnclear),
+            Found::Failed { .. } if work.phase.is_over() => Next::rest(closed(work)),
+            // The step stays open, because it may have been done before.
+            Found::Failed { why, again } => {
+                let next = if *again {
+                    self.wait_on(work.clone(), Why::StepUnclear)
+                } else {
+                    let wait = None;
+                    Next::rest(Work {
+                        wait,
+                        ..work.clone()
+                    })
+                };
+                if *again && next.work.hold == work.hold {
+                    return next;
+                }
+                let why = why.clone();
+                self.ask(next.work, Need::StepFailed { step, why })
+            }
             Found::Done(result) if is_left(&work, &record) => {
                 self.left(work, &record, &StepEnd::Done(result.clone()))
             }
             _ if is_left(&work, &record) => self.proceed(closed(work)),
             Found::Done(result) => self.done(work, &record, result),
             Found::NotDone if record.attempt > 0 => {
-                let why = "it didn't come to an end".into();
+                let unknown = || "it didn't come to an end".into();
+                let why = record.why.clone().unwrap_or_else(unknown);
                 self.retry(work, &record, Need::StepFailed { step, why })
             }
             Found::NotDone if work.hold.is_some() => Next::rest(closed(work)),
@@ -134,7 +153,15 @@ impl Turn<'_> {
             self.ask(Work { step: None, ..work }, need)
         } else if record.step.looks_first() {
             // It may have arrived all the same, and GitHub may need a moment.
-            Next::rest(self.wait(work, Why::StepUnclear))
+            let why = match need {
+                Need::StepFailed { why, .. } => Some(why),
+                _ => None,
+            };
+            let step = Some(StepRecord {
+                why,
+                ..record.clone()
+            });
+            Next::rest(self.wait(Work { step, ..work }, Why::StepUnclear))
         } else {
             self.retry(work, record, need)
         }

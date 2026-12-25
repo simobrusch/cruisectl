@@ -146,3 +146,68 @@ fn a_step_that_is_gone_leaves_no_doubt() {
     let work = send(&stopped, &finds(&stopped, Found::NotDone)).work;
     assert_eq!((work.step, work.wait), (None, None));
 }
+
+/// What failed with this reason. With `again`, another look may work.
+fn no_look(again: bool) -> Found {
+    let why = "no login".into();
+    Found::Failed { why, again }
+}
+
+fn failed(step: Step) -> Need {
+    let why = "no login".into();
+    Need::StepFailed { step, why }
+}
+
+/// The step may have been done before, so it is looked at again and not begun.
+#[test]
+fn a_look_that_can_not_work_is_a_question_at_once() {
+    let work = until(queued(), Step::Open);
+    let next = send(&work, &finds(&work, no_look(false)));
+
+    assert_eq!((need(&next.work), next.order), (&failed(Step::Open), None));
+    let id = |work: &Work| work.step.as_ref().map(|step| step.id);
+    assert_eq!(id(&next.work), id(&work), "it stays open");
+    assert_eq!(looks(&wish(&next.work, Wish::Go)), Step::Open);
+}
+
+/// Also if the user has paused it since, or the work doesn't need it any more.
+#[test]
+fn what_nobody_could_look_at_is_never_forgotten() {
+    let work = until(queued(), Step::Open);
+    let paused = wish(&work, Wish::Pause).work;
+    let asked = send(&paused, &finds(&paused, no_look(false))).work;
+    assert_eq!(need(&asked), &failed(Step::Open));
+    let later = send(&paused, &finds(&paused, no_look(true))).work;
+    assert_eq!(later.hold, Some(Hold::Paused));
+
+    let left = StepRecord {
+        is_left: true,
+        ..work.step.clone().expect("a step")
+    };
+    let work = Work {
+        step: Some(left),
+        ..work
+    };
+    let asked = send(&work, &finds(&work, no_look(false))).work;
+    assert_eq!(need(&asked), &failed(Step::Open));
+    assert_eq!(looks(&wish(&asked, Wish::Go)), Step::Open);
+}
+
+#[test]
+fn a_look_that_may_work_later_is_a_question_after_an_hour() {
+    let unclear = |work: &Work| finds(work, no_look(true));
+    let work = until(queued(), Step::Commit);
+    let waiting = looks_on(work, unclear, 0, 55);
+    assert_eq!(waiting.hold, None);
+    let work = looks_on(waiting, unclear, 56, 61);
+    assert_eq!(need(&work), &failed(Step::Commit));
+}
+
+#[test]
+fn a_dropped_work_asks_nothing_about_its_last_step() {
+    let dropped = wish(&until(queued(), Step::Open), Wish::Drop).work;
+    for again in [true, false] {
+        let next = send(&dropped, &finds(&dropped, no_look(again)));
+        assert_eq!((next.work.hold, next.work.step), (None, None));
+    }
+}

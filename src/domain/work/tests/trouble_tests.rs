@@ -70,6 +70,21 @@ fn a_push_that_failed_is_looked_up_before_it_is_repeated() {
     assert_eq!(looks(&next), Step::Push);
 }
 
+/// The look only shows that nothing has arrived, not why.
+#[test]
+fn a_push_that_keeps_failing_is_asked_about_with_its_reason() {
+    let looked = until(queued(), Step::Push);
+    let mut work = send(&looked, &finds(&looked, Found::NotDone)).work;
+    for _ in 0..3 {
+        let failed = send(&work, &ends(&work, failed(true))).work;
+        work = send(&failed, &finds(&failed, Found::NotDone)).work;
+    }
+
+    let why = "the disk is full".into();
+    let step = Step::Push;
+    assert_eq!(need(&work), &Need::StepFailed { step, why });
+}
+
 #[test]
 fn a_stalled_agent_gets_another_try_and_then_the_user_is_asked() {
     let mut work = until(queued(), Step::Build);

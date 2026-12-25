@@ -328,7 +328,9 @@ fn bearing(gap: &Gap) -> Bearing {
         Gap::ChecksChanged(_)
         | Gap::NoCheckRan
         | Gap::AiReviewPending(_)
-        | Gap::FixUnconfirmed(_) => Bearing::Nothing,
+        | Gap::FixUnconfirmed(_)
+        | Gap::AiReviewUnclear { .. }
+        | Gap::AiReviewOutdated(_) => Bearing::Nothing,
     }
 }
 

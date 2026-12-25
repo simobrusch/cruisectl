@@ -360,6 +360,23 @@ fn a_failure_that_a_newer_run_replaced_is_left_out() {
 }
 
 #[test]
+fn a_failure_stays_while_its_commit_only_passed_for_another_event() {
+    let mut data = one_repo();
+    let newer = Run {
+        id: 70,
+        state: RunState::Passed,
+        event: "push".into(),
+        at: ago(1),
+        ..data.runs[1].clone()
+    };
+    assert_ne!(newer.event, data.runs[1].event);
+    data.runs.push(newer);
+
+    assert_shows(&open(":pipelines", data.clone()), &["Failed  2"]);
+    assert_shows(&open(":work", data), &["Nightly e2e failed on main"]);
+}
+
+#[test]
 fn jobs_that_nobody_has_read_are_not_shown_as_none() {
     let mut data = snapshot();
     data.runs[0].jobs = None;

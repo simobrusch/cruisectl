@@ -1,5 +1,5 @@
 {
-  "protocol": 26,
+  "protocol": 27,
   "to_engine": [
     [
       {
@@ -4140,6 +4140,416 @@
             ],
             "state": "Open",
             "story": null,
+            "title": "Add card form",
+            "updated": "1970-01-01T00:00:03Z",
+            "url": "https://github.com/shop/pay/pull/12"
+          },
+          {
+            "also": [
+              "PAY-2"
+            ],
+            "author": {
+              "id": "a1",
+              "name": "Alex"
+            },
+            "base": "main",
+            "branch": "feat/card",
+            "checks": [
+              {
+                "app": 15368,
+                "at": "1970-01-01T00:00:04Z",
+                "attempt": 1,
+                "event": "push",
+                "job": 9,
+                "name": "build",
+                "need": "Required",
+                "pr": 12,
+                "run": 7,
+                "state": "Waiting",
+                "url": "https://github.com/shop/pay/actions/runs/7/job/9",
+                "workflow": "CI",
+                "workflow_id": 3
+              },
+              {
+                "app": 15368,
+                "at": "1970-01-01T00:00:04Z",
+                "attempt": 1,
+                "event": "push",
+                "job": 9,
+                "name": "build",
+                "need": "Optional",
+                "pr": 12,
+                "run": 7,
+                "state": "Running",
+                "url": "https://github.com/shop/pay/actions/runs/7/job/9",
+                "workflow": "CI",
+                "workflow_id": 3
+              },
+              {
+                "app": 15368,
+                "at": "1970-01-01T00:00:04Z",
+                "attempt": 1,
+                "event": "push",
+                "job": 9,
+                "name": "build",
+                "need": "Unknown",
+                "pr": 12,
+                "run": 7,
+                "state": "Passed",
+                "url": "https://github.com/shop/pay/actions/runs/7/job/9",
+                "workflow": "CI",
+                "workflow_id": 3
+              },
+              {
+                "app": 15368,
+                "at": "1970-01-01T00:00:04Z",
+                "attempt": 1,
+                "event": "push",
+                "job": 9,
+                "name": "build",
+                "need": "Required",
+                "pr": 12,
+                "run": 7,
+                "state": "Skipped",
+                "url": "https://github.com/shop/pay/actions/runs/7/job/9",
+                "workflow": "CI",
+                "workflow_id": 3
+              },
+              {
+                "app": 15368,
+                "at": "1970-01-01T00:00:04Z",
+                "attempt": 1,
+                "event": "push",
+                "job": 9,
+                "name": "build",
+                "need": "Optional",
+                "pr": 12,
+                "run": 7,
+                "state": "Neutral",
+                "url": "https://github.com/shop/pay/actions/runs/7/job/9",
+                "workflow": "CI",
+                "workflow_id": 3
+              },
+              {
+                "app": 15368,
+                "at": "1970-01-01T00:00:04Z",
+                "attempt": 1,
+                "event": "push",
+                "job": 9,
+                "name": "build",
+                "need": "Unknown",
+                "pr": 12,
+                "run": 7,
+                "state": "Failed",
+                "url": "https://github.com/shop/pay/actions/runs/7/job/9",
+                "workflow": "CI",
+                "workflow_id": 3
+              },
+              {
+                "app": 15368,
+                "at": "1970-01-01T00:00:04Z",
+                "attempt": 1,
+                "event": "push",
+                "job": 9,
+                "name": "build",
+                "need": "Required",
+                "pr": 12,
+                "run": 7,
+                "state": "TimedOut",
+                "url": "https://github.com/shop/pay/actions/runs/7/job/9",
+                "workflow": "CI",
+                "workflow_id": 3
+              },
+              {
+                "app": 15368,
+                "at": "1970-01-01T00:00:04Z",
+                "attempt": 1,
+                "event": "push",
+                "job": 9,
+                "name": "build",
+                "need": "Optional",
+                "pr": 12,
+                "run": 7,
+                "state": "Cancelled",
+                "url": "https://github.com/shop/pay/actions/runs/7/job/9",
+                "workflow": "CI",
+                "workflow_id": 3
+              },
+              {
+                "app": 15368,
+                "at": "1970-01-01T00:00:04Z",
+                "attempt": 1,
+                "event": "push",
+                "job": 9,
+                "name": "build",
+                "need": "Unknown",
+                "pr": 12,
+                "run": 7,
+                "state": "ActionRequired",
+                "url": "https://github.com/shop/pay/actions/runs/7/job/9",
+                "workflow": "CI",
+                "workflow_id": 3
+              },
+              {
+                "app": 15368,
+                "at": "1970-01-01T00:00:04Z",
+                "attempt": 1,
+                "event": "push",
+                "job": 9,
+                "name": "build",
+                "need": "Required",
+                "pr": 12,
+                "run": 7,
+                "state": "StartupFailure",
+                "url": "https://github.com/shop/pay/actions/runs/7/job/9",
+                "workflow": "CI",
+                "workflow_id": 3
+              },
+              {
+                "app": 15368,
+                "at": "1970-01-01T00:00:04Z",
+                "attempt": 1,
+                "event": "push",
+                "job": 9,
+                "name": "build",
+                "need": "Optional",
+                "pr": 12,
+                "run": 7,
+                "state": "AwaitingApproval",
+                "url": "https://github.com/shop/pay/actions/runs/7/job/9",
+                "workflow": "CI",
+                "workflow_id": 3
+              },
+              {
+                "app": 15368,
+                "at": "1970-01-01T00:00:04Z",
+                "attempt": 1,
+                "event": "push",
+                "job": 9,
+                "name": "build",
+                "need": "Unknown",
+                "pr": 12,
+                "run": 7,
+                "state": "Stale",
+                "url": "https://github.com/shop/pay/actions/runs/7/job/9",
+                "workflow": "CI",
+                "workflow_id": 3
+              },
+              {
+                "app": 15368,
+                "at": "1970-01-01T00:00:04Z",
+                "attempt": 1,
+                "event": "push",
+                "job": 9,
+                "name": "build",
+                "need": "Required",
+                "pr": 12,
+                "run": 7,
+                "state": "Other",
+                "url": "https://github.com/shop/pay/actions/runs/7/job/9",
+                "workflow": "CI",
+                "workflow_id": 3
+              }
+            ],
+            "clean": {
+              "Unknown": [
+                {
+                  "AiReviewUnclear": {
+                    "says": "I was unable to review this pull request.",
+                    "who": "copilot"
+                  }
+                },
+                {
+                  "AiReviewOutdated": "copilot"
+                }
+              ]
+            },
+            "draft": true,
+            "head": "a1b2c3",
+            "id": {
+              "number": 17,
+              "repo": "shop/pay"
+            },
+            "link": "Branch",
+            "merge": {
+              "Blocked": {
+                "by": [
+                  "NoRight",
+                  "InQueue",
+                  "Draft",
+                  "Conflict",
+                  "Behind",
+                  "ChangesRequested",
+                  {
+                    "CheckFailed": "build"
+                  },
+                  {
+                    "CheckMissing": "build"
+                  },
+                  {
+                    "CheckStale": "build"
+                  },
+                  {
+                    "CheckNeedsApproval": "build"
+                  },
+                  "NotSigned",
+                  {
+                    "OpenThreads": 2
+                  },
+                  "ReviewMissing",
+                  "CodeOwnerMissing",
+                  "LastPushNotApproved",
+                  {
+                    "CheckRunning": "build"
+                  },
+                  "UnknownReason"
+                ],
+                "gaps": [
+                  "NotReadYet",
+                  "ChecksNotReadable",
+                  {
+                    "SourceFailed": "the rules of shop/pay"
+                  },
+                  {
+                    "MoreThanWeRead": "comments"
+                  },
+                  {
+                    "ChecksChanged": ".github/workflows/ci.yml"
+                  },
+                  {
+                    "MaybeReplaced": "build"
+                  },
+                  "RequiredUnknown",
+                  {
+                    "RequiredMissing": "build"
+                  },
+                  {
+                    "RequiredAppUnknown": "build"
+                  },
+                  "NoCheckRan",
+                  {
+                    "CheckUnclear": "build"
+                  },
+                  {
+                    "ApprovalPending": "build"
+                  },
+                  {
+                    "FixUnconfirmed": "IC_1"
+                  },
+                  "RightUnknown",
+                  "QueueUnknown",
+                  "MergeStateUnclear",
+                  {
+                    "CancelledThenSkipped": {
+                      "check": "build",
+                      "run": 7
+                    }
+                  },
+                  {
+                    "CheckStale": "build"
+                  },
+                  {
+                    "StillRunning": "build"
+                  },
+                  {
+                    "AiReviewPending": "copilot"
+                  },
+                  "MergeStatePending"
+                ]
+              }
+            },
+            "open_threads": 2,
+            "remarks": [
+              {
+                "at": "1970-01-01T00:00:01Z",
+                "author": {
+                  "id": "a1",
+                  "name": "Alex"
+                },
+                "from_ai": true,
+                "id": "IC_1",
+                "kind": "ChangesRequested",
+                "open": true,
+                "place": {
+                  "line": 3,
+                  "path": "src/card.rs"
+                }
+              }
+            ],
+            "reviewers": [
+              {
+                "ai": {
+                  "effort": "balanced",
+                  "first_line": "Read 3 of 3 files."
+                },
+                "asked": "1970-01-01T00:00:02Z",
+                "commit": "a1b2c3",
+                "is_team": false,
+                "person": {
+                  "id": "a1",
+                  "name": "Alex"
+                },
+                "verdict": "Waiting"
+              },
+              {
+                "ai": {
+                  "effort": "balanced",
+                  "first_line": "Read 3 of 3 files."
+                },
+                "asked": "1970-01-01T00:00:02Z",
+                "commit": "a1b2c3",
+                "is_team": false,
+                "person": {
+                  "id": "a1",
+                  "name": "Alex"
+                },
+                "verdict": "Approved"
+              },
+              {
+                "ai": {
+                  "effort": "balanced",
+                  "first_line": "Read 3 of 3 files."
+                },
+                "asked": "1970-01-01T00:00:02Z",
+                "commit": "a1b2c3",
+                "is_team": false,
+                "person": {
+                  "id": "a1",
+                  "name": "Alex"
+                },
+                "verdict": "ChangesRequested"
+              },
+              {
+                "ai": {
+                  "effort": "balanced",
+                  "first_line": "Read 3 of 3 files."
+                },
+                "asked": "1970-01-01T00:00:02Z",
+                "commit": "a1b2c3",
+                "is_team": false,
+                "person": {
+                  "id": "a1",
+                  "name": "Alex"
+                },
+                "verdict": "Commented"
+              },
+              {
+                "ai": {
+                  "effort": "balanced",
+                  "first_line": "Read 3 of 3 files."
+                },
+                "asked": "1970-01-01T00:00:02Z",
+                "commit": "a1b2c3",
+                "is_team": false,
+                "person": {
+                  "id": "a1",
+                  "name": "Alex"
+                },
+                "verdict": "Dismissed"
+              }
+            ],
+            "state": "Open",
+            "story": "PAY-1",
             "title": "Add card form",
             "updated": "1970-01-01T00:00:03Z",
             "url": "https://github.com/shop/pay/pull/12"

@@ -1,0 +1,27 @@
+---
+source: tests/ui/detail_looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board                                                  synced 20s ago
+ Esc Back   e Edit   c Comment   o Browser   …   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────
+ PAY-148  Fix date parsing                                          In Progress
+ 1 Overview   2 Story   3 Agent   4 Changes   5 Review   6 Checks
+
+▌Waiting for
+ copilot       Works on it   4m
+
+ Status        In Progress
+ Person        Alex (you)
+ Points        2
+ Sprint        Sprint 42
+ Readiness     Not checked yet
+ Agent         copilot   ● working   4m
+
+ Pull request  #90 Fix date parsing   draft
+ State         ✗ Not clean
+               ✗ The check "unit tests" didn't pass. Open it to see why.
+               ✗ The check "integration" was cancelled. Start it again.
+ Merge         ! Blocked: still a draft, "unit tests" failed, an approval is
+                                                                     1-15 of 19

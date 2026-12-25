@@ -417,3 +417,41 @@ fn a_started_story_of_mine_is_in_exactly_one_group() {
         }
     }
 }
+
+#[test]
+fn conflicts_need_the_author_of_the_pr() {
+    let by_merge = Pr {
+        merge: MergeState::Blocked {
+            by: vec![MergeBlock::Draft, MergeBlock::Conflict],
+            gaps: Vec::new(),
+        },
+        ..linked(1, Vec::new())
+    };
+    let by_clean = Pr {
+        clean: Cleanliness::NotClean {
+            flaws: vec![Flaw::Conflict],
+            gaps: Vec::new(),
+        },
+        ..linked(1, Vec::new())
+    };
+    for pr in [by_merge, by_clean] {
+        let list = with_prs(vec![pr.clone()]);
+        let reasons = [(pay_1(), "conflicts", at(UPDATED))];
+        assert_eq!(summary(&list.needs_you), reasons);
+
+        let of_lena = Pr {
+            author: lena(),
+            ..pr.clone()
+        };
+        assert!(with_prs(vec![of_lena]).needs_you.is_empty());
+
+        // The agent resolves them itself.
+        let list = work_list(&Snapshot {
+            stories: vec![started("PAY-1")],
+            prs: vec![pr],
+            sessions: vec![session("PAY-1", SessionState::Working, 1)],
+            ..snapshot()
+        });
+        assert!(list.needs_you.is_empty(), "{:?}", list.needs_you);
+    }
+}

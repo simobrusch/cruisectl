@@ -22,6 +22,12 @@ pub(super) enum Verdict {
 const RENEWED: &str = "The agent renewed its login. Only a part of that can be checked, so the \
      rest was thrown away. It works for some hours, then log in for agents again.";
 
+/// Which one to tell, if there is room for only one. A renewed login surely ends some
+/// hours later, and the others only may not work.
+pub(super) fn more_urgent(before: Option<&'static str>, new: &'static str) -> &'static str {
+    before.filter(|before| *before == RENEWED).unwrap_or(new)
+}
+
 impl Verdict {
     /// What the user should know after a step, also about a login that was renewed
     /// earlier in it, since that one counts then.
@@ -46,11 +52,14 @@ impl Verdict {
     }
 
     /// The same for a step that nobody ended. A later one tells it.
-    pub fn text_of_left(self) -> Option<&'static str> {
+    pub fn text_of_left(self, was_renewed: bool) -> Option<&'static str> {
         match self {
             // The next one that starts asks again.
             Self::Ours | Self::NoAnswer => None,
             Self::Renewed => Some(RENEWED),
+            // The second token never comes back, so what is left always differs from the
+            // login that counts. That is no reason to call it lost.
+            _ if was_renewed => Some(RENEWED),
             Self::Unclear | Self::Broken | Self::Foreign | Self::Restless => Some(
                 "An agent was cut off earlier, and its login could not be taken over. If \
                  agents can't log in any more, log in for them again.",

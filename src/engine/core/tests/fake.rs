@@ -141,6 +141,8 @@ pub struct Fake {
     github_news: Mutex<Option<GitHubFetched>>,
     /// The last question about all that GitHub has.
     github_ask: Mutex<GitHubAsk>,
+    /// The environments of every repo for which a yes is enough.
+    pub quick: Mutex<Vec<String>>,
     agents: Mutex<Reply>,
     creations: Mutex<Reply>,
     searches: Mutex<Reply>,
@@ -217,6 +219,7 @@ impl Fake {
             look: Mutex::default(),
             github_news: Mutex::default(),
             github_ask: Mutex::default(),
+            quick: Mutex::default(),
             agents: Mutex::default(),
             creations: Mutex::default(),
             searches: Mutex::default(),
@@ -983,6 +986,10 @@ impl GitHub for Fake {
         let takes = *self.look.lock().expect("lock");
         sleep(takes).await;
         self.world.github.look(at).await
+    }
+
+    fn quick_environments(&self, _: &str) -> Vec<String> {
+        self.quick.lock().expect("lock").clone()
     }
 }
 

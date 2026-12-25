@@ -12,6 +12,7 @@ const USER_MESSAGE: &str = "Write the name of your GitHub account, like alex, wi
 const LOGIN_MESSAGE: &str = "Write \"gh\" for the login of gh, or \"own\" for the token of \
     cruisectl login github. Remove the line to try both.";
 const REPO_MESSAGE: &str = "Write the owner and the name of the repo, like shop/pay.";
+const ENVIRONMENT_MESSAGE: &str = "Write the name of an environment, like staging.";
 
 impl Checker<'_> {
     pub(super) fn github(&mut self, document: &DeTable<'_>) -> GitHubConfig {
@@ -40,6 +41,19 @@ impl Checker<'_> {
     pub(super) fn github_repo(&mut self, table: &DeTable<'_>) -> Option<String> {
         let repo = |name: &str| is_github_repo(name).then(|| name.to_string());
         self.checked(table, "github", repo, REPO_MESSAGE)
+    }
+
+    /// They stay exactly as written, because GitHub's own names are compared with them.
+    pub(super) fn quick_environments(&mut self, table: &DeTable<'_>) -> Vec<String> {
+        let mut names = Vec::new();
+        for (name, at) in self.texts(table, "quick_environments") {
+            if name.trim().is_empty() {
+                self.report(at, ENVIRONMENT_MESSAGE);
+            } else {
+                names.push(name);
+            }
+        }
+        names
     }
 
     /// What `read` makes of a text, or the message if that is nothing.

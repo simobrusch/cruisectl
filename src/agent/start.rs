@@ -12,6 +12,7 @@ use super::keeper::{Keeper, settle};
 use super::leak;
 use super::program::{Call, Program};
 use super::refusal::Refusal;
+use super::verdict::more_urgent;
 use super::{AgentPlace, Rights, Runner, StepJob};
 use crate::ai;
 use crate::domain::work::WorkId;
@@ -66,7 +67,8 @@ impl Runner {
         let (folders, left) = looking.await.map_err(crashed)?.map_err(Refusal::Home)?;
         if let Some(told) = settle(left, &self.registry, &self.seen).await {
             let about = &self.about_left;
-            *about.lock().unwrap_or_else(PoisonError::into_inner) = Some(told);
+            let mut about = about.lock().unwrap_or_else(PoisonError::into_inner);
+            *about = Some(more_urgent(*about, told));
         }
         Ok(folders)
     }
@@ -92,7 +94,13 @@ impl Runner {
             drop(seen);
             Ok((home, copy))
         });
-        opening.await.map_err(crashed)?.map_err(Refusal::Home)
+        let (home, copy) = opening.await.map_err(crashed)?.map_err(Refusal::Home)?;
+        if copy.is_new {
+            // What was to be told is about the login before.
+            let about = &self.about_left;
+            about.lock().unwrap_or_else(PoisonError::into_inner).take();
+        }
+        Ok((home, copy))
     }
 
     async fn start_in(

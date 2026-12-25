@@ -43,6 +43,24 @@ fn save(name: &str, ui: &Ui) {
 fn overview() {
     check("overview", story(142), "1");
     check("overview_in_review", story(139), "1");
+    check("overview_not_clean", story(148), "1");
+}
+
+/// One card for each answer: clean, not clean and not proven.
+#[test]
+fn the_board() {
+    for size in SIZES {
+        let mut ui = Ui::demo();
+        ui.size = size;
+        ui.command(":board");
+        save("board", &ui);
+        if size.0 < 100 {
+            ui.keys("l");
+            save("board_in_progress", &ui);
+            ui.keys("l");
+            save("board_in_review", &ui);
+        }
+    }
 }
 
 #[test]

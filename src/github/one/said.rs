@@ -1,0 +1,339 @@
+//! What people and AIs said about a pull request, and what each of them still
+//! waits for.
+
+use jiff::Timestamp;
+use serde::Deserialize;
+
+use super::Listed;
+use crate::clean::clean;
+use crate::domain::{
+    AiRemark, AiReview, Answered, FilePlace, Gap, Person, Remark, RemarkHead, RemarkId, RemarkKind,
+    Review, Row, RowKind, Sha, Talk, ThreadId, ThreadKind, ThreadRights, Verdict,
+};
+use crate::github::log_text::tidy_lines;
+use crate::github::patch::patch;
+use crate::github::prs::{Account, Oid, Part, first_line, is_ai, is_same, person};
+
+/// Copilot begins the text of a real review like this. One that it couldn't do has
+/// no mark, and only the words tell.
+const COPILOT_MARK: &str = "<!-- ccr-overview-v2 -->";
+/// So many lines before a remark are enough to see what it is about.
+const MOST_LINES: usize = 20;
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "separate facts, as GitHub gives them"
+)]
+pub(super) struct Thread {
+    id: String,
+    is_resolved: bool,
+    is_outdated: bool,
+    path: String,
+    line: Option<u32>,
+    original_line: Option<u32>,
+    viewer_can_reply: bool,
+    viewer_can_resolve: bool,
+    comments: Part<Comment>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Comment {
+    id: String,
+    body: String,
+    created_at: Timestamp,
+    author: Option<Account>,
+    /// Only about lines, as is all that follows.
+    state: Option<String>,
+    #[serde(default)]
+    is_copilot_code_review: bool,
+    diff_hunk: Option<String>,
+}
+
+/// A review with its text.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Written {
+    id: String,
+    body: String,
+    state: String,
+    created_at: Timestamp,
+    submitted_at: Option<Timestamp>,
+    is_copilot_code_review: bool,
+    copilot_code_review_effort: Option<String>,
+    commit: Option<Oid>,
+    author: Option<Account>,
+}
+
+impl Written {
+    fn at(&self) -> Timestamp {
+        self.submitted_at.unwrap_or(self.created_at)
+    }
+
+    fn is_draft(&self) -> bool {
+        self.state == "PENDING"
+    }
+
+    /// Whether it says yes or no, or did so before somebody dismissed it.
+    fn is_opinion(&self) -> bool {
+        matches!(
+            self.state.as_str(),
+            "APPROVED" | "CHANGES_REQUESTED" | "DISMISSED"
+        )
+    }
+
+    fn author(&self) -> Person {
+        person(self.author.as_ref())
+    }
+}
+
+pub(super) struct Said {
+    pub talk: Talk,
+    pub heads: Vec<RemarkHead>,
+    pub ai_remarks: Vec<AiRemark>,
+    /// Of those who neither approved nor asked for changes.
+    pub reviews: Vec<Review>,
+    pub gaps: Vec<Gap>,
+}
+
+/// Who is who in a pull request.
+struct Around<'a> {
+    author: Person,
+    /// Names from the settings that count as an AI.
+    ai_reviewers: &'a [String],
+}
+
+impl Around<'_> {
+    /// Whether somebody has to deal with what this account says as with an AI. One
+    /// that made the pull request itself doesn't review it.
+    fn is_ai(&self, account: Option<&Account>, is_copilot: bool) -> bool {
+        let is_own = is_same(&person(account), &self.author);
+        is_copilot || !is_own && account.is_some_and(|x| is_ai(x, self.ai_reviewers))
+    }
+}
+
+impl Said {
+    /// `is_cut` says whether there is more than this.
+    pub fn of(
+        threads: Vec<Thread>,
+        comments: Vec<Comment>,
+        reviews: Vec<Written>,
+        pr: &Listed,
+        ai_reviewers: &[String],
+        is_cut: bool,
+    ) -> Self {
+        let around = Around {
+            author: pr.author(),
+            ai_reviewers,
+        };
+        let has_pending_review = reviews.iter().any(Written::is_draft);
+        let mut reviews: Vec<_> = reviews.into_iter().filter(|x| !x.is_draft()).collect();
+        reviews.sort_by_key(Written::at);
+        let mut gaps = Vec::new();
+        let is_too_long = |thread: &Thread| !thread.is_resolved && !thread.comments.is_whole();
+        let has_long_thread = threads.iter().any(is_too_long);
+        if has_long_thread {
+            gaps.push(Gap::MoreThanWeRead("comments".into()));
+        }
+        let doubts = doubts_about_copilot(&reviews, pr);
+        gaps.extend(doubts.iter().cloned());
+
+        let approvals = reviews.iter().filter(|review| review.state == "APPROVED");
+        let approvals: Vec<_> = approvals.map(|x| (x.author(), x.at())).collect();
+        let given = who_only_commented(&reviews, &around);
+        let texts = texts_of(&reviews, doubts.is_empty(), &around);
+        let threads = threads.into_iter().filter_map(|x| of_lines(x, &around));
+        let comments = comments.into_iter().map(|x| below(x, &around));
+        let mut threads: Vec<_> = threads.chain(comments).chain(texts).collect();
+        threads.sort_by_key(|thread| thread.remarks[0].at);
+        let talk = Talk {
+            threads,
+            has_pending_review,
+            is_cut: is_cut || has_long_thread,
+        };
+        Self {
+            heads: talk.heads(&around.author, &approvals),
+            ai_remarks: talk.ai_remarks(),
+            talk,
+            reviews: given,
+            gaps,
+        }
+    }
+}
+
+/// Why the newest review of Copilot proves nothing. One that it was asked for again
+/// is waited for anyway.
+fn doubts_about_copilot(reviews: &[Written], pr: &Listed) -> Vec<Gap> {
+    let mut of_copilot = reviews.iter().filter(|x| x.is_copilot_code_review);
+    let Some(newest) = of_copilot.next_back() else {
+        return Vec::new();
+    };
+    let who = newest.author();
+    if pr.asked().iter().any(|asked| is_same(asked, &who)) {
+        return Vec::new();
+    }
+    let is_of_head = newest
+        .commit
+        .as_ref()
+        .is_some_and(|x| x.oid == pr.mark().head.0);
+    let has_effort = newest.copilot_code_review_effort.is_some();
+    let who = who.name;
+    if !is_of_head {
+        vec![Gap::AiReviewOutdated(who)]
+    } else if has_effort && newest.body.trim_start().starts_with(COPILOT_MARK) {
+        Vec::new()
+    } else {
+        let says = first_line(&newest.body);
+        vec![Gap::AiReviewUnclear { who, says }]
+    }
+}
+
+/// The newest review of everybody who never said yes or no.
+fn who_only_commented(reviews: &[Written], around: &Around) -> Vec<Review> {
+    let mut given: Vec<Review> = Vec::new();
+    for review in reviews.iter().rev() {
+        let author = review.author();
+        let is_known = given.iter().any(|known| is_same(&known.person, &author));
+        let mut own = reviews.iter().filter(|x| is_same(&x.author(), &author));
+        if is_known || is_same(&author, &around.author) || own.any(Written::is_opinion) {
+            continue;
+        }
+        let is_ai = around.is_ai(review.author.as_ref(), review.is_copilot_code_review);
+        let effort = review.copilot_code_review_effort.as_deref();
+        given.push(Review {
+            person: author,
+            is_team: false,
+            verdict: Verdict::Commented,
+            asked: Some(review.at()),
+            commit: review.commit.as_ref().map(|commit| Sha(commit.oid.clone())),
+            ai: is_ai.then(|| AiReview {
+                effort: effort.map(|effort| clean(effort).to_lowercase()),
+                first_line: first_line(&review.body),
+            }),
+        });
+    }
+    given.reverse();
+    given
+}
+
+/// The reviews that have a text, each as a thread of its own. An AI that wants
+/// changes has to be dealt with whether it says why or not.
+fn texts_of(
+    reviews: &[Written],
+    is_copilot_proven: bool,
+    around: &Around,
+) -> Vec<crate::domain::Thread> {
+    let newest_of_copilot = reviews.iter().rposition(|x| x.is_copilot_code_review);
+    let is_from_ai =
+        |review: &Written| around.is_ai(review.author.as_ref(), review.is_copilot_code_review);
+    let counts = |review: &Written| {
+        let wants_changes = review.state == "CHANGES_REQUESTED" && is_from_ai(review);
+        wants_changes || !first_line(&review.body).is_empty()
+    };
+    let thread = |(index, review): (usize, &Written)| {
+        let author = review.author();
+        let from_ai = is_from_ai(review);
+        let mut later = reviews[index + 1..].iter();
+        let is_replaced = from_ai && later.any(|x| x.is_opinion() && is_same(&x.author(), &author));
+        let is_copilot = review.is_copilot_code_review;
+        // What is wrong with its newest review is told as a doubt, and the older
+        // ones are about other commits.
+        let is_void = is_copilot && !(is_copilot_proven && newest_of_copilot == Some(index));
+        let kind = match review.state.as_str() {
+            "CHANGES_REQUESTED" => RemarkKind::ChangesRequested,
+            "APPROVED" if from_ai => RemarkKind::Summary,
+            _ if is_copilot => RemarkKind::Summary,
+            _ => RemarkKind::Thread,
+        };
+        let is_overtaken = is_replaced && kind != RemarkKind::Thread;
+        let is_settled = review.state == "DISMISSED" || is_overtaken || is_void;
+        alone(
+            Remark {
+                id: RemarkId(review.id.clone()),
+                author,
+                from_ai,
+                kind,
+                at: review.at(),
+                text: tidy_lines(&review.body),
+                answer: is_settled.then_some(Answered::Resolved),
+            },
+            ThreadKind::Review,
+        )
+    };
+    let reviews = reviews.iter().enumerate();
+    let reviews = reviews.filter(|(_, review)| counts(review));
+    reviews.map(thread).collect()
+}
+
+/// A comment below the pull request.
+fn below(comment: Comment, around: &Around) -> crate::domain::Thread {
+    alone(remark(comment, false, around), ThreadKind::Conversation)
+}
+
+fn remark(comment: Comment, is_resolved: bool, around: &Around) -> Remark {
+    let author = comment.author.as_ref();
+    Remark {
+        id: RemarkId(comment.id),
+        author: person(author),
+        from_ai: around.is_ai(author, comment.is_copilot_code_review),
+        kind: RemarkKind::Thread,
+        at: comment.created_at,
+        text: tidy_lines(&comment.body),
+        answer: is_resolved.then_some(Answered::Resolved),
+    }
+}
+
+/// A remark that can't be answered in a thread.
+fn alone(remark: Remark, kind: ThreadKind) -> crate::domain::Thread {
+    crate::domain::Thread {
+        id: ThreadId(remark.id.0.clone()),
+        kind,
+        place: None,
+        lines: Vec::new(),
+        is_resolved: false,
+        is_outdated: false,
+        can: ThreadRights {
+            reply: false,
+            resolve: false,
+        },
+        remarks: vec![remark],
+    }
+}
+
+/// `None` if there is nothing but a draft in it.
+fn of_lines(thread: Thread, around: &Around) -> Option<crate::domain::Thread> {
+    let comments = thread.comments.nodes.into_iter().flatten();
+    // Nobody but its author sees a draft.
+    let is_sent = |comment: &Comment| comment.state.as_deref() != Some("PENDING");
+    let comments: Vec<_> = comments.filter(is_sent).collect();
+    let hunk = comments.first()?.diff_hunk.clone().unwrap_or_default();
+    let remarks = comments.into_iter();
+    let remarks = remarks.map(|x| remark(x, thread.is_resolved, around));
+    Some(crate::domain::Thread {
+        id: ThreadId(thread.id),
+        kind: ThreadKind::Lines,
+        place: Some(FilePlace {
+            path: clean(&thread.path),
+            line: thread.line.or(thread.original_line),
+        }),
+        lines: last_lines(&hunk),
+        is_resolved: thread.is_resolved,
+        is_outdated: thread.is_outdated,
+        can: ThreadRights {
+            reply: thread.viewer_can_reply,
+            resolve: thread.viewer_can_resolve,
+        },
+        remarks: remarks.collect(),
+    })
+}
+
+/// GitHub cuts the changes after the line that a remark is about, so they never have
+/// all the lines that they promise.
+fn last_lines(hunk: &str) -> Vec<Row> {
+    let hunks = patch(hunk).unwrap_or_default().into_iter();
+    let is_code = |row: &Row| !matches!(row.kind, RowKind::Cut | RowKind::NoNewline);
+    let mut rows: Vec<_> = hunks.flat_map(|hunk| hunk.lines).filter(is_code).collect();
+    rows.split_off(rows.len().saturating_sub(MOST_LINES))
+}

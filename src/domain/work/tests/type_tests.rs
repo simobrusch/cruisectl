@@ -173,6 +173,7 @@ fn steps_and_waits_are_kept() {
         is_stopped: false,
         is_counted: true,
         is_gone: false,
+        why: None,
     };
     assert_kept(vec![record]);
     assert_kept(vec![Waited {
