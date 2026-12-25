@@ -28,7 +28,8 @@ use super::ReadSettings;
 use crate::agent::{AgentPlace, Runner, TestEnd, TestStop};
 use crate::clean::clean;
 use crate::domain::Sha;
-use crate::domain::work::{Merged, Tree, WeakId, WorkPlace};
+use crate::domain::weakened::WeakChange;
+use crate::domain::work::{Merged, Tree, WorkPlace};
 use crate::engine::create::on_disk;
 use crate::engine::works::{Cut, Failure, Folders, Newest, Start};
 use crate::git::{
@@ -189,7 +190,7 @@ impl Folders for GitFolders {
         Ok(committed.commit.as_ref().map(sha))
     }
 
-    async fn inspect(&self, work: &WorkPlace) -> Result<Vec<WeakId>, Failure> {
+    async fn inspect(&self, work: &WorkPlace) -> Result<Vec<WeakChange>, Failure> {
         // The last fetch can be hours ago, and what the checks use can have changed since.
         let folders = self.linked.newest(&work.repo).await?;
         let folder = folder_of(&folders, work).await?;
