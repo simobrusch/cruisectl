@@ -423,6 +423,53 @@ async fn tests_change_nothing_in_the_folder() {
     assert_eq!(site.read("README.md").await, "Totals\n");
 }
 
+/// Otherwise a commit of a test would be pushed with the story, and its tag would keep the
+/// next agent from its work.
+#[tokio::test]
+async fn what_tests_do_with_git_stays_in_the_copy() {
+    let command = "git commit --quiet --allow-empty -m test && git tag -a -m tag tested";
+    let site = Site::with(&format!("test = \"{command}\"")).await;
+    if !has_sandbox(&site.world.git) {
+        return;
+    }
+    let base = site.make().await;
+    site.write("new.rs", "new\n").await;
+
+    let tested = tested(&site).await;
+
+    assert!(
+        tested.is_fine(),
+        "{:?}",
+        tested.run.map(|run| run.end.output)
+    );
+    let next = site.folders.agent_place(&place()).await;
+    assert!(next.is_ok(), "{next:?}");
+    site.commit(&base).await;
+    let newest = site.folders.newest(&place()).await.expect("newest");
+    assert_eq!(newest.parents, [base], "only our commit is there");
+}
+
+/// Some tests ask Git whether generated files have changed, or for the names of all files.
+#[tokio::test]
+async fn git_in_the_copy_knows_the_files_as_they_are() {
+    for command in [
+        "git diff --exit-code",
+        "git ls-files --error-unmatch new.rs",
+        "test \\\"$(git diff --cached --name-only | xargs)\\\" = 'new.rs total.rs'",
+    ] {
+        let site = Site::with(&format!("test = \"{command}\"")).await;
+        if !has_sandbox(&site.world.git) {
+            return;
+        }
+        site.make().await;
+        site.write("new.rs", "new\n").await;
+        site.write("total.rs", "changed\n").await;
+        let tested = tested(&site).await;
+        let output = tested.run.as_ref().map(|run| &run.end.output);
+        assert!(tested.is_fine(), "{command}: {output:?}");
+    }
+}
+
 #[tokio::test]
 async fn without_a_test_command_nothing_fails() {
     let site = Site::new().await;
