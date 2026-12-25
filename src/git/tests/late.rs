@@ -212,7 +212,9 @@ async fn a_rescued_file_is_not_committed_unseen() {
 
     let doubt = Doubt {
         path: names[0].clone(),
-        why: Doubtful::Rescued,
+        why: Doubtful::Rescued {
+            loses_filter: false,
+        },
     };
     assert_eq!(asks, Err(GitError::Refused(Refused::Doubts(vec![doubt]))));
 }
@@ -260,7 +262,7 @@ async fn nothing_is_put_aside_without_need() {
     conflict(story.merge(&ours, &main).await);
     story.undo().await.expect("undone");
     conflict(story.merge(&ours, &main).await);
-    story.write("a.txt", "both\r\n");
+    story.write("a.txt", "ours\r\nmain\r\n");
     story.finish(&ours, &main).await.expect("finish");
 
     let names = fs::read_dir(story.folder.path()).expect("folder");

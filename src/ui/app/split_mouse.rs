@@ -42,11 +42,15 @@ pub(super) struct Pull {
 }
 
 impl Pull {
-    fn new(from: Position) -> Self {
+    pub fn new(from: Position) -> Self {
         Self { from, at: None }
     }
 
-    fn to(self, at: Position) -> Self {
+    pub fn at(self) -> Option<Position> {
+        self.at
+    }
+
+    pub fn to(self, at: Position) -> Self {
         let is_far = at.x.abs_diff(self.from.x) > 1 || at.y != self.from.y;
         let at = (is_far || self.at.is_some()).then_some(at);
         Self { at, ..self }
@@ -246,6 +250,9 @@ impl App {
 
     /// Where the pointer would drop what it holds.
     pub(super) fn landing(&self) -> Option<Landing> {
+        if let Some(text) = self.story_landing_text() {
+            return Some(Landing { area: None, text });
+        }
         let Some(Drag::Moving(load, Pull { at: Some(at), .. })) = self.panes.drag else {
             return None;
         };
@@ -282,14 +289,25 @@ impl App {
         Some(Landing { area, text })
     }
 
+    /// Cancels the drag of a session that is gone. Call this after each snapshot.
+    pub(super) fn follow_session_held(&mut self) {
+        if let Some(Drag::Moving(Load::Session(id), _)) = self.panes.drag
+            && self.session_name(id).is_none()
+        {
+            self.end_drag();
+        }
+    }
+
     /// Without a release. A border stays where it is, and nothing is dropped.
     pub(super) fn end_drag(&mut self) {
+        self.put_story_back();
         self.panes.drag = None;
     }
 
     /// Everything is as before the drag. Returns whether there was one.
     pub(super) fn cancel_drag(&mut self) -> bool {
         let had_effect = self.can_cancel_drag();
+        self.put_story_back();
         if let Some(Drag::Border(_, before)) = self.panes.drag.take() {
             self.panes.tabs = *before;
         }
@@ -299,7 +317,7 @@ impl App {
     pub(super) fn can_cancel_drag(&self) -> bool {
         match &self.panes.drag {
             Some(Drag::Border(_, before)) => **before != self.panes.tabs,
-            _ => self.is_dragging(),
+            _ => self.is_dragging() || self.is_dragging_story(),
         }
     }
 

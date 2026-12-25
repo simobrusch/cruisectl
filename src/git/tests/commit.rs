@@ -6,10 +6,10 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
-use super::story::{Story, WHO};
+use super::story::{Story, WHO, has_marks};
 use super::traps::{SETTINGS, Trapped};
 use super::world::has_sandbox;
-use crate::git::{Commit, GitError, Refused};
+use crate::git::{AgreedFiles, Commit, GitError, Refused};
 
 fn refused<T>(why: Refused) -> Result<T, GitError> {
     Err(GitError::Refused(why))
@@ -244,8 +244,7 @@ async fn markers_of_a_conflict_are_never_committed() {
 
     let committed = story.try_commit(&story.start).await;
 
-    let files = ["other.rs", "total.rs"].map(PathBuf::from).to_vec();
-    assert_eq!(committed, refused(Refused::Markers(files)));
+    has_marks(committed, &["other.rs", "total.rs"]);
     assert_eq!(story.head(), story.start);
 
     // Those that were there before are none, and neither is a title.
@@ -262,11 +261,12 @@ async fn a_commit_needs_a_name_and_a_message() {
     let story = Story::new().await;
     story.write("new.rs", "new\n");
     let folders = &story.world.folders;
-    let nothing = folders.commit_all(&story.folder, &story.start, " \n\u{7}", &[]);
+    let none = AgreedFiles::default();
+    let nothing = folders.commit_all(&story.folder, &story.start, " \n\u{7}", &none);
     assert_eq!(nothing.await, refused(Refused::NoMessage));
 
     let message = "feat: a title\0\u{1b}[31m\n\n-m text\n# not a comment\n";
-    let named = folders.commit_all(&story.folder, &story.start, message, &[]);
+    let named = folders.commit_all(&story.folder, &story.start, message, &none);
     named.await.expect("commit");
     let written = story.git(&["show", "-s", "--format=%B"]);
     assert_eq!(written, "feat: a title[31m\n\n-m text\n# not a comment");
