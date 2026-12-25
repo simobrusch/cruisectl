@@ -203,6 +203,15 @@ fn a_note_never_goes_to_other_code_that_reads_the_same() {
     assert_eq!(note.line, 11);
     assert_eq!(after(note, std::slice::from_ref(&second)), None);
 
+    // One line beside it is the same there too.
+    let first_with = |after| rows(10, &["+if is_admin(user) {", "+    return Ok(());", after]);
+    let other = rows(
+        50,
+        &["+if is_admin(user) {", "+    return Ok(());", "+log();"],
+    );
+    let note = note_in(&[first_with("+audit();"), other.clone()], OK);
+    assert_eq!(after(note, &[other]), None);
+
     // It was there only once, and then others wrote the same elsewhere.
     let note = note_in(std::slice::from_ref(&first), OK);
     assert_eq!(after(note.clone(), std::slice::from_ref(&second)), None);
