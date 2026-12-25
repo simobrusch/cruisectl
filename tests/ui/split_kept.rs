@@ -1,6 +1,6 @@
 //! The arrangement of the last time.
 
-use cruisectl::domain::ItemRef;
+use cruisectl::domain::{ItemRef, PrId};
 use cruisectl::protocol::{ActionOutcome, ToEngine, ToUi};
 use cruisectl::ui::app::{App, Effect};
 use cruisectl::ui::keymap::KeyMap;
@@ -247,6 +247,26 @@ fn a_run_that_is_gone_leaves_its_pane_also_if_only_the_ages_are_new() {
     let read = data.repos.iter_mut();
     read.for_each(|repo| repo.synced_at = Some(now()));
     ui.app.on_message(ToUi::Synced(data.ages()));
+
+    assert!(!ui.shows("Loading..."), "{}", ui.text());
+}
+
+/// Such as one that was added to the settings a moment ago.
+#[test]
+fn a_pull_request_of_an_unknown_repo_waits_until_all_were_read() {
+    let id = PrId {
+        repo: "shop/new".into(),
+        number: 1,
+    };
+    let mut ui = with_pane_of(&ItemRef::Pr(id));
+    let mut data = with_shells(6);
+    data.repos[1].synced_at = None;
+    ui.app.on_message(ToUi::Snapshot(Box::new(data.clone())));
+    ui.command(":agents");
+    assert!(ui.shows("Loading..."), "{}", ui.text());
+
+    data.repos[1].synced_at = Some(now());
+    ui.app.on_message(ToUi::Snapshot(Box::new(data)));
 
     assert!(!ui.shows("Loading..."), "{}", ui.text());
 }
