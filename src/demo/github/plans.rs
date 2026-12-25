@@ -19,6 +19,7 @@ pub(super) fn merge(pr: &Pr) -> MergePlan {
         base: pr.base.clone(),
         merge: pr.merge.clone(),
         clean: pr.clean.clone(),
+        remarks: pr.remarks.clone(),
         ways: vec![
             way(MergeMethod::Squash, format!("{} (#{number})", pr.title), ""),
             way(

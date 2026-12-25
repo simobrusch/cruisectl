@@ -152,6 +152,7 @@ pub(super) async fn read(on: &Reader, watched: &Watched, id: &PrId) -> Result<Me
         base: pr.base,
         merge: pr.merge,
         clean,
+        remarks: pr.remarks,
         ways: repo.ways(rules.as_ref()),
         has_queue: proposal.is_merge_queue_enabled,
         is_stacked: proposal.stack.is_some(),

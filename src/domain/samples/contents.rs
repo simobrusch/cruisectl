@@ -276,6 +276,7 @@ fn merge_plan() -> MergePlan {
         base: "main".into(),
         merge: MergeState::Ready,
         clean: Cleanliness::Clean(sha()),
+        remarks: Some(Vec::new()),
         ways: methods.map(way).into(),
         has_queue: true,
         is_stacked: true,

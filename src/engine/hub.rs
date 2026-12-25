@@ -15,7 +15,8 @@ use self::ages::Ages;
 use self::names::{Names, name};
 use super::parts::once;
 use crate::domain::{
-    Content, ItemRef, OwnAnswer, Pr, PrId, RemarkId, Repo, RepoRight, Run, Subject, ThreadId,
+    Content, ItemRef, MergePlan, OwnAnswer, Pr, PrId, RemarkId, Repo, RepoRight, Run, Subject,
+    ThreadId,
 };
 use crate::ports::{GitHubAsk, GitHubData, GitHubFetched, GitHubItem, GitHubPart, PortError};
 
@@ -220,13 +221,21 @@ impl Hub {
                 let talk = talk.with_later_remarks(&pr.resolved);
                 Content::Talk(talk.with_answers(&pr.head, self.answer_to(id)))
             }
-            Content::MergePlan(mut plan) => {
-                let remarks = pr.remarks.as_deref().unwrap_or_default();
-                plan.clean = plan
-                    .clean
-                    .with_open(&plan.head, &pr.later_remarks())
-                    .with_answers(&plan.head, remarks, self.answer_to(id));
-                Content::MergePlan(plan)
+            Content::MergePlan(plan) => {
+                // It was read just now, so it can know more than the list.
+                let read = Pr {
+                    head: plan.head.clone(),
+                    clean: plan.clean,
+                    remarks: plan.remarks,
+                    ..pr.clone()
+                };
+                let read = read.remembering(Some(pr)).with_later_remarks();
+                let read = read.with_answers(self.answer_to(id));
+                Content::MergePlan(MergePlan {
+                    clean: read.clean,
+                    remarks: read.remarks,
+                    ..plan
+                })
             }
             other => other,
         }
