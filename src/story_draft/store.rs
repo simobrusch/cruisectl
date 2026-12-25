@@ -57,6 +57,9 @@ pub struct DraftStore {
     /// it is the one after that.
     #[cfg(test)]
     pub(crate) held: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// Removals wait as long as a test has this on.
+    #[cfg(test)]
+    pub(crate) keeps_all: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// What a save needs from the computer, so that tests can let it fail.
@@ -170,6 +173,8 @@ impl DraftStore {
             pace: std::sync::Arc::default(),
             #[cfg(test)]
             held: std::sync::Arc::default(),
+            #[cfg(test)]
+            keeps_all: std::sync::Arc::default(),
         }
     }
 

@@ -152,3 +152,35 @@ fn the_demo_begins_without_any() {
     store.clear().expect("cleared");
     assert_eq!(store.all(), (Vec::new(), Vec::new()));
 }
+
+/// The disk hung, and nobody waits for the older ones any more.
+#[test]
+fn a_late_save_never_undoes_a_newer_one() {
+    let (_dir, store) = store();
+    for round in 0..40 {
+        let old = post(1, "Old words");
+        let hold = store.order.hold();
+        let count = store.order.count();
+        let late = [(); 3].map(|()| {
+            let (store, old) = (store.clone(), old.clone());
+            std::thread::spawn(move || store.save(&old).expect("saved"))
+        });
+        while store.order.count() < count + 3 {
+            std::thread::yield_now();
+        }
+        drop(hold);
+        let new = post(1, "New words");
+        let is_removed = round % 2 == 1;
+        if is_removed {
+            store.remove(old.id).expect("removed");
+        } else {
+            store.save(&new).expect("saved");
+        }
+        for one in late {
+            one.join().expect("done");
+        }
+        let left = if is_removed { vec![] } else { vec![new] };
+        assert_eq!(store.all().0, left, "round {round}");
+        store.remove(old.id).expect("removed");
+    }
+}

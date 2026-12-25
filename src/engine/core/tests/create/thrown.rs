@@ -148,3 +148,151 @@ pub fn save_next(t: &Setup, path: std::path::PathBuf, text: &str) {
     let next = &desk.store.editing().just_before;
     *next.lock().expect("lock") = Some((path, text.into()));
 }
+
+/// The disk hangs while the user throws it away, twice. They keep it then, and the
+/// disk goes on at that moment.
+#[tokio::test(start_paused = true)]
+async fn a_story_is_kept_only_after_a_late_removal() {
+    for newer in [None, Some("Newer words")] {
+        let w = writer().await;
+        let mut page = w.written(None).await;
+        w.ask(keep(&page)).await;
+        let (_, yes) = would_lose(w.ask(drop_it(page.id)).await);
+        let hangs = w.t.engine.desk().expect("a desk").store.keeps_all.clone();
+        hangs.store(true, Ordering::SeqCst);
+        for _ in 0..2 {
+            let passing = async {
+                loop {
+                    tokio::time::advance(Duration::from_secs(16)).await;
+                }
+            };
+            let answer = tokio::select! {
+                answer = w.t.engine.new_story(None, yes.clone()) => answer,
+                () = passing => unreachable!(),
+            };
+            let too_long = StoryAnswer::Failed("The disk took too long.".into());
+            if answer != too_long {
+                hangs.store(false, Ordering::SeqCst);
+            }
+            assert_eq!(answer, too_long);
+        }
+        w.t.engine.saved().await;
+        let counts_as_saved = w.unsaved()[0].is_on_disk;
+
+        if let Some(newer) = newer {
+            page.input.text = newer.into();
+        }
+        let release = async {
+            // Enough for a save that doesn't wait for the removal.
+            for _ in 0..50 {
+                std::thread::sleep(Duration::from_millis(1));
+                tokio::task::yield_now().await;
+            }
+            hangs.store(false, Ordering::SeqCst);
+        };
+        let (answer, ()) = tokio::join!(w.ask(keep(&page)), release);
+        // A removal that nobody waited for would be over by then.
+        std::thread::sleep(Duration::from_millis(50));
+
+        assert!(!counts_as_saved);
+        let kept = matches!(&answer, StoryAnswer::Kept { id, moved: None, .. } if *id == page.id);
+        assert!(kept, "{answer:?}");
+        assert_eq!(w.texts(), [page.input.text]);
+        let unsaved = w.unsaved();
+        assert_eq!((unsaved.len(), unsaved[0].is_on_disk), (1, true));
+    }
+}
+
+/// The disk hangs, and then it can't remove it.
+#[tokio::test(start_paused = true)]
+async fn a_story_that_a_late_removal_leaves_is_still_the_same() {
+    let w = writer().await;
+    let mut page = w.written(None).await;
+    w.ask(keep(&page)).await;
+    let (_, yes) = would_lose(w.ask(drop_it(page.id)).await);
+    let hangs = w.t.engine.desk().expect("a desk").store.keeps_all.clone();
+    hangs.store(true, Ordering::SeqCst);
+    let passing = async {
+        loop {
+            tokio::time::advance(Duration::from_secs(16)).await;
+        }
+    };
+    tokio::select! {
+        _ = w.t.engine.new_story(None, yes) => {}
+        () = passing => unreachable!(),
+    }
+    let folder = paths(&w.t.dir).data_dir.join("drafts");
+    let away = folder.with_extension("away");
+    std::fs::rename(&folder, &away).expect("moved");
+    std::fs::write(&folder, "no folder").expect("written");
+    hangs.store(false, Ordering::SeqCst);
+    page.input.text = "Newer words".into();
+    let answer = w.ask(keep(&page)).await;
+    assert!(matches!(answer, StoryAnswer::NotSent { .. }), "{answer:?}");
+    std::fs::remove_file(&folder).expect("removed");
+    std::fs::rename(&away, &folder).expect("moved back");
+
+    let answer = w.ask(keep(&page)).await;
+
+    let kept = matches!(&answer, StoryAnswer::Kept { id, moved: None, .. } if *id == page.id);
+    assert!(kept, "{answer:?}");
+    assert_eq!(
+        (w.texts(), w.unsaved().len()),
+        (vec!["Newer words".into()], 1)
+    );
+}
+
+/// They keep it then, which has to wait for the removal. Meanwhile, a new window looks
+/// for what editors left.
+#[tokio::test(start_paused = true)]
+async fn a_story_does_not_count_as_saved_while_a_removal_is_awaited() {
+    let w = writer().await;
+    let page = w.written(None).await;
+    w.ask(keep(&page)).await;
+    // Its window still has it.
+    let file = found::edit(&w, &page, &page.input.text);
+    let path = file.path().to_path_buf();
+    let (_, yes) = would_lose(w.ask(drop_it(page.id)).await);
+    let hangs = w.t.engine.desk().expect("a desk").store.keeps_all.clone();
+    hangs.store(true, Ordering::SeqCst);
+    let passing = async {
+        loop {
+            tokio::time::advance(Duration::from_secs(16)).await;
+        }
+    };
+    tokio::select! {
+        _ = w.t.engine.new_story(None, yes) => {}
+        () = passing => unreachable!(),
+    }
+    drop(file);
+    let is_awaited = || {
+        let mut state = w.t.engine.lock();
+        let entry = state.new_stories.find(page.id, None).expect("a draft");
+        entry.late.is_none()
+    };
+    let look = async {
+        while !is_awaited() {
+            tokio::task::yield_now().await;
+        }
+        w.t.engine.gather_texts().await;
+        w.t.engine.change(|_| {});
+        // Another look can still have the file open, so `found::left` could miss it.
+        let seen = (path.exists(), w.unsaved()[0].is_on_disk);
+        hangs.store(false, Ordering::SeqCst);
+        seen
+    };
+
+    let (answer, seen) = tokio::join!(w.ask(keep(&page)), look);
+
+    assert_eq!(seen, (true, false));
+    assert!(matches!(answer, StoryAnswer::Kept { .. }), "{answer:?}");
+    for _ in 0..100 {
+        w.t.engine.gather_texts().await;
+        if !path.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!((path.exists(), w.unsaved()[0].is_on_disk), (false, true));
+    assert_eq!(w.texts(), [page.input.text]);
+}
