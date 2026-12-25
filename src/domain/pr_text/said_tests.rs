@@ -24,6 +24,11 @@ fn plain_words_and_lists_stay_as_they_are() {
 }
 
 #[test]
+fn an_empty_item_takes_no_other_with_it() {
+    assert_eq!(shown("a\n\n1.\n2. b\n3. c"), "a\n\n2) b\n3) c");
+}
+
+#[test]
 fn what_does_something_on_github_is_code() {
     for (text, expected) in [
         ("Ask @anna.", "Ask `@anna`."),

@@ -67,14 +67,14 @@ impl Block {
 /// An item of a list that isn't over.
 struct Item {
     marker: String,
-    /// Whether it needs no empty line before it.
-    can_follow: bool,
+    number: Option<u64>,
     is_written: bool,
 }
 
 struct List {
     /// The number of the next item, if it has numbers.
     number: Option<u64>,
+    /// Whether one of its items is written.
     has_items: bool,
 }
 
@@ -150,22 +150,15 @@ impl Writer {
     }
 
     fn start_item(&mut self) {
-        let Some(list) = self.lists.last_mut() else {
-            return;
-        };
-        // Only a list without numbers, or from one on, can follow words directly.
-        let can_begin = !self.items.is_empty() && list.number.is_none_or(|number| number == 1);
-        let can_follow = list.has_items || can_begin;
-        list.has_items = true;
-        // Other signs than most templates have, so that no list of theirs goes on.
-        let marker = list.number.as_mut().map_or("* ".into(), |number| {
-            let marker = format!("{number}) ");
-            *number += 1;
-            marker
-        });
+        let next = self.lists.last_mut().and_then(|list| list.number.as_mut());
+        let number = next.as_deref().copied();
+        if let Some(next) = next {
+            *next += 1;
+        }
         self.items.push(Item {
-            marker,
-            can_follow,
+            // Other signs than most templates have, so that no list of theirs goes on.
+            marker: number.map_or("* ".into(), |number| format!("{number}) ")),
+            number,
             is_written: false,
         });
     }
@@ -211,20 +204,27 @@ impl Writer {
 
     fn add(&mut self, parts: Vec<String>, is_code: bool) {
         let depth = self.items.len().min(DEEPEST);
-        let items = &mut self.items[..depth];
-        let new = items.iter().find(|item| !item.is_written);
-        let is_close = new.is_some_and(|item| item.can_follow);
         let (mut first, mut others) = (String::new(), String::new());
-        for item in items {
+        let mut is_close = None;
+        // Each item belongs to the list of the same depth.
+        for (at, (item, list)) in self.items.iter_mut().zip(&mut self.lists).enumerate() {
+            if at == depth {
+                break;
+            }
             let space = " ".repeat(item.marker.len());
-            first += if item.is_written {
-                &space
+            if item.is_written {
+                first += &space;
             } else {
-                &item.marker
-            };
+                first += &item.marker;
+                // Only a list without numbers, or from one on, can follow words directly.
+                let can_begin = at > 0 && item.number.is_none_or(|number| number == 1);
+                is_close.get_or_insert(list.has_items || can_begin);
+            }
             others += &space;
             item.is_written = true;
+            list.has_items = true;
         }
+        let is_close = is_close.unwrap_or_default();
         self.blocks.push(Block {
             first,
             others,
