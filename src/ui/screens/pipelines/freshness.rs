@@ -10,7 +10,7 @@ use crate::ui::text::clean;
 /// Quiet repos are read less often, but never this rarely.
 const OLD: SignedDuration = SignedDuration::from_mins(10);
 const NO_RUNS: &str = "No pipeline runs yet. Runs of GitHub Actions show up here.";
-const UNREAD: &str = "The pipeline runs of GitHub aren't read yet.";
+const UNREAD: &str = "The pipeline runs were not read yet.";
 const NO_ANSWER: &str = "No data from GitHub yet.";
 
 /// The line above the list, if a repo was not read or not for a while. It names
@@ -55,7 +55,7 @@ pub fn or_unread(s: &Snapshot, nothing: &'static str) -> &'static str {
 pub fn empty_text(s: &Snapshot) -> String {
     let otherwise = match (was_never_read(s), s.has_trouble()) {
         (false, _) => NO_RUNS,
-        // GitHub has answered, so there is nothing to wait for.
+        // The pull requests are there, so more than "no data" is known.
         (true, _) if s.github_me.is_some() => UNREAD,
         (true, true) => NO_ANSWER,
         (true, false) => LOADING,

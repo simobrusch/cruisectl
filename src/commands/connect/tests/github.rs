@@ -112,13 +112,14 @@ fn a_fine_grained_token_warns_at_login() {
     let outcome = world.run(&["login", "github"], "");
 
     assert_eq!(outcome.result, Ok(()));
-    assert!(
-        outcome
-            .output
-            .contains("doesn't let a fine-grained token read checks"),
-        "{}",
-        outcome.output
-    );
+    let said = outcome.output.split_whitespace().collect::<Vec<_>>();
+    let said = said.join(" ");
+    for part in [
+        "doesn't let a fine-grained token read checks",
+        "To start, rerun or cancel workflows, it needs the permission \"Actions: write\".",
+    ] {
+        assert!(said.contains(part), "{said}");
+    }
     assert!(world.token(Service::Github).is_some(), "it still works");
 }
 

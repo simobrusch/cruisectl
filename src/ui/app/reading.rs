@@ -30,10 +30,11 @@ impl App {
         self.tell_new_commits();
         let kept = self.keep_story(now);
         let asked = self.ask_engine(now);
+        let on_screen = self.tell_on_screen();
         let told = self.tell_panes(now);
         let panes = self.keep_panes();
         let post = self.keep_post(now);
-        let all = kept.into_iter().chain(post).chain(asked);
+        let all = kept.into_iter().chain(post).chain(asked).chain(on_screen);
         all.chain(told).chain(panes).collect()
     }
 

@@ -55,6 +55,8 @@ fn only_the_newest_result_of_a_workflow_counts() {
             s.runs.push(Run {
                 id: 99,
                 state,
+                // Those of the copied run have failed.
+                jobs: None,
                 at: ago(minutes),
                 ..failed
             });

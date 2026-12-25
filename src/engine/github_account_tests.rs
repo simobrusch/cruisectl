@@ -39,7 +39,8 @@ impl World {
             "defaultBranchRef": {"name": "main"},
             "pullRequests": {"pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": []},
         }});
-        let data = Data::default().person(TOKEN, 101, "alex");
+        let mut data = Data::default().person(TOKEN, 101, "alex");
+        data.actions.open("/repos/shop/pay");
         fake.hold(data.query("OpenPrs", Reply::graph(&empty, &[])));
         let world = Self {
             folder: TempDir::new().expect("temp dir"),

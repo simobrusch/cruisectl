@@ -9,15 +9,6 @@ fn overview(number: u32) -> Ui {
     tab(snapshot(), story(number), "1")
 }
 
-/// The value next to a label.
-fn value(ui: &Ui, label: &str) -> String {
-    let lines = body(ui);
-    let mut texts = lines.iter().map(|line| line.trim_matches(['▌', ' ']));
-    let found = texts.find_map(|line| line.strip_prefix(label));
-    let found = found.unwrap_or_else(|| panic!("no {label} in\n{}", ui.text()));
-    found.trim().to_string()
-}
-
 #[test]
 fn the_overview_shows_the_state() {
     let ui = overview(142);
@@ -293,4 +284,176 @@ fn a_team_is_marked_and_needs_no_time() {
     let row = lines.iter().find(|line| line.contains("Review #85"));
     let row = row.expect("somebody has to review");
     assert!(row.contains("Alex (team)"), "{row}");
+}
+
+/// The demo sprint, where these repos were never read.
+fn unread(is_it: impl Fn(&Repo) -> bool) -> Snapshot {
+    with(|s| {
+        let repos = s.repos.iter_mut().filter(|repo| is_it(repo));
+        repos.for_each(|repo| repo.synced_at = None);
+    })
+}
+
+#[test]
+fn checks_that_nobody_has_read_are_not_called_missing() {
+    let unknown = with(|s| s.repos.clear());
+    for data in [unread(|repo| repo.id == REPO), unknown] {
+        let overview = tab(data.clone(), story(133), "1");
+        assert_eq!(value(&overview, "Checks"), "Not read yet");
+        let checks = tab(data, story(133), "6");
+        assert!(checks.shows("Not read yet."), "{}", checks.text());
+        assert!(!checks.shows("No checks ran yet."), "{}", checks.text());
+    }
+    // What another repo lacks says nothing about this one.
+    let mut of_other = unread(|repo| repo.id != REPO);
+    of_other.repos.sort_by_key(|repo| repo.id == REPO);
+    let overview = tab(of_other.clone(), story(133), "1");
+    assert_eq!(value(&overview, "Checks"), "None ran yet");
+    assert!(tab(of_other, story(133), "6").shows("No checks ran yet."));
+}
+
+/// Only the newest runs of a repo are read, and other services have none at all.
+#[test]
+fn checks_without_a_known_run_are_shown() {
+    let in_run = |run| Check {
+        workflow_id: Some(7),
+        event: Some("pull_request".into()),
+        pr: Some(83),
+        app: Some(1),
+        attempt: Some(1),
+        ..check("e2e", CheckState::Failed, Some(run))
+    };
+    let data = with(|s| {
+        pr_in(s, 83).checks = vec![
+            check("cover\u{202e}age", CheckState::Passed, None),
+            // The later one replaces it.
+            in_run(998),
+            in_run(999),
+        ];
+    });
+    let overview = tab(data.clone(), story(133), "1");
+    assert_eq!(value(&overview, "Checks"), "✗ 1 failed, 1 passed");
+
+    let checks = tab(data.clone(), story(133), "6");
+    let place = |text: &str| {
+        checks
+            .text()
+            .find(text)
+            .unwrap_or_else(|| panic!("no {text}"))
+    };
+    assert!(place("✗ e2e") < place("✓ coverage"), "{}", checks.text());
+    for wrong in ["No checks ran yet.", "Not read yet.", "\u{202e}"] {
+        assert!(!checks.shows(wrong), "{}", checks.text());
+    }
+
+    // The same if nobody could read the runs.
+    let unread = with(|s| {
+        s.repos.clear();
+        pr_in(s, 83).checks = pr_in(&mut data.clone(), 83).checks.clone();
+    });
+    let overview = tab(unread, story(133), "1");
+    assert_eq!(value(&overview, "Checks"), "✗ 1 failed, 1 passed");
+}
+
+/// Beside runs that are known, so that nothing looks better than it is.
+#[test]
+fn a_check_counts_once_beside_the_known_runs() {
+    let data = with(|s| {
+        let other = check("Preview", CheckState::Failed, None);
+        pr_in(s, 88).checks.push(other);
+    });
+    let overview = tab(data.clone(), story(142), "1");
+    assert_eq!(value(&overview, "Checks"), "✗ 1 failed, 14 passed");
+    let checks = tab(data, story(142), "6");
+    assert!(checks.shows("Other checks"), "{}", checks.text());
+    assert!(checks.shows("✗ Preview"), "{}", checks.text());
+    let checks = tab(snapshot(), story(142), "6");
+    assert!(!checks.shows("Other checks"), "{}", checks.text());
+}
+
+/// Its branch goes on, as `develop` does after each release.
+#[test]
+fn a_merged_pull_request_keeps_its_own_checks() {
+    let data = with(|s| {
+        let pr = pr_in(s, 83);
+        pr.head = Sha("aaa".into());
+        pr.state = PrState::Merged(ago(50));
+        pr.clean = Cleanliness::Unknown(vec![Gap::NotReadYet]);
+        pr.checks = vec![check("test", CheckState::Passed, Some(501))];
+        s.runs.extend([
+            run_of(501, RunState::Passed, "aaa", 100),
+            run_of(502, RunState::Failed, "bbb", 10),
+        ]);
+    });
+
+    let overview = tab(data.clone(), story(133), "1");
+    assert_eq!(value(&overview, "Checks"), "✓ 1 passed");
+    let checks = tab(data, story(133), "6");
+    assert!(!checks.shows("Earlier runs"), "{}", checks.text());
+}
+
+/// The run that fixed it is behind the newest ones, so only its check is known.
+#[test]
+fn a_failure_of_an_older_commit_gives_way_to_a_newer_check() {
+    let data = with(|s| {
+        let pr = pr_in(s, 83);
+        pr.head = Sha("bbb".into());
+        pr.checks = vec![Check {
+            workflow_id: Some(7),
+            ..check("test", CheckState::Passed, Some(502))
+        }];
+        s.runs.push(run_of(501, RunState::Failed, "aaa", 100));
+    });
+
+    let overview = tab(data.clone(), story(133), "1");
+    assert_eq!(value(&overview, "Checks"), "✓ 1 passed");
+    assert!(!overview.shows("Fix the checks"), "{}", overview.text());
+    let checks = tab(data.clone(), story(133), "6");
+    let place = |text: &str| {
+        checks
+            .text()
+            .find(text)
+            .unwrap_or_else(|| panic!("no {text}"))
+    };
+    assert!(place("✓ test") < place("Earlier runs"), "{}", checks.text());
+    assert!(place("Earlier runs") < place("✗ CI"), "{}", checks.text());
+
+    let mut board = Ui::showing(data);
+    board.size = (160, 45);
+    board.command(":board");
+    board.keys("/pay-133");
+    assert!(!board.shows("checks failed"), "{}", board.text());
+}
+
+/// Such as with a token that may not read checks.
+#[test]
+fn no_check_is_only_claimed_if_github_says_so() {
+    let data = with(|s| {
+        let gaps = vec![Gap::NotReadYet, Gap::ChecksNotReadable];
+        pr_in(s, 83).clean = Cleanliness::Unknown(gaps);
+    });
+    let overview = tab(data.clone(), story(133), "1");
+    assert_eq!(value(&overview, "Checks"), "None among the newest runs");
+    let checks = tab(data, story(133), "6");
+    assert!(
+        checks.shows("None among the newest runs."),
+        "{}",
+        checks.text()
+    );
+    assert!(!checks.shows("No checks ran yet."), "{}", checks.text());
+}
+
+#[test]
+fn an_open_view_follows_when_the_checks_are_read() {
+    for (number, before, after) in [
+        ("1", "Not read yet", "None ran yet"),
+        ("6", "Not read yet.", "No checks ran yet."),
+    ] {
+        let mut ui = tab(unread(|_| true), story(133), number);
+        assert!(ui.shows(before), "{}", ui.text());
+
+        show(&mut ui, snapshot());
+
+        assert!(ui.shows(after), "{}", ui.text());
+    }
 }

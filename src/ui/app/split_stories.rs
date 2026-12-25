@@ -130,10 +130,18 @@ impl App {
 
 /// Whether the service has answered, so that what is missing is gone.
 fn could_know(snapshot: &Snapshot, item: &ItemRef) -> bool {
+    let mut repos = snapshot.repos.iter();
+    let was_all_read = || {
+        let mut repos = snapshot.repos.iter();
+        repos.all(|repo| repo.synced_at.is_some())
+    };
     match item {
         ItemRef::Story(_) => snapshot.synced_at.is_some(),
-        ItemRef::Pr(_) | ItemRef::Run(_) => {
-            snapshot.repos.iter().all(|repo| repo.synced_at.is_some())
-        }
+        ItemRef::Pr(id) => match repos.find(|repo| repo.id == id.repo) {
+            Some(repo) => repo.knows_prs,
+            None => was_all_read(),
+        },
+        // It doesn't say of which repo it is.
+        ItemRef::Run(_) => was_all_read(),
     }
 }

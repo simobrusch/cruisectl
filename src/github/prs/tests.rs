@@ -225,7 +225,19 @@ async fn a_pull_request_from_a_list_is_never_clean() {
     let pr = read(&[(ROLLUP, rollup(1, &checks))]).await;
 
     assert_eq!(gaps(&pr)[0], Gap::NotReadYet);
+    assert!(!gaps(&pr).contains(&Gap::NoCheckRan));
     assert_eq!(pr.merge, MergeState::Ready, "GitHub would merge it");
+}
+
+/// This is all that tells it from a pull request whose checks nobody knows.
+#[tokio::test(start_paused = true)]
+async fn a_commit_without_any_check_is_known_to_have_none() {
+    for none in [json!(null), rollup(0, &json!([]))] {
+        let pr = read(&[(ROLLUP, none)]).await;
+
+        assert_eq!(pr.checks, []);
+        assert!(gaps(&pr).contains(&Gap::NoCheckRan), "{:?}", pr.clean);
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -268,6 +280,7 @@ async fn checks_that_can_not_be_read_are_no_empty_list() {
     let prs = fetched.data.expect("data").prs;
     assert!(!gaps(&prs[0]).contains(&Gap::ChecksNotReadable));
     assert!(gaps(&prs[1]).contains(&Gap::ChecksNotReadable));
+    assert!(!gaps(&prs[1]).contains(&Gap::NoCheckRan));
     assert_eq!(fetched.problems, [""; 0], "it was said at the login");
 }
 
@@ -278,6 +291,8 @@ async fn more_checks_than_one_page_are_a_gap() {
 
     let more = Gap::MoreThanWeRead("checks".into());
     assert!(gaps(&pr).contains(&more));
+    let pr = read(&[(ROLLUP, rollup(130, &json!([])))]).await;
+    assert!(!gaps(&pr).contains(&Gap::NoCheckRan));
 }
 
 /// Somebody pushed while GitHub was answering.
@@ -293,6 +308,7 @@ async fn checks_of_another_commit_do_not_count() {
     assert_eq!(pr.checks, []);
     let failed = Gap::SourceFailed("the checks".into());
     assert!(gaps(&pr).contains(&failed));
+    assert!(!gaps(&pr).contains(&Gap::NoCheckRan));
 }
 
 /// GitHub calls it `CLEAN` also for somebody who may only read.

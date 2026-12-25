@@ -1,5 +1,5 @@
 {
-  "protocol": 24,
+  "protocol": 25,
   "to_engine": [
     [
       {
@@ -4152,6 +4152,7 @@
           {
             "default_branch": "main",
             "id": "shop/pay",
+            "knows_prs": false,
             "quick_environments": [
               "staging"
             ],
@@ -4161,6 +4162,7 @@
           {
             "default_branch": "main",
             "id": "shop/pay",
+            "knows_prs": false,
             "quick_environments": [
               "staging"
             ],
@@ -4170,6 +4172,7 @@
           {
             "default_branch": "main",
             "id": "shop/pay",
+            "knows_prs": false,
             "quick_environments": [
               "staging"
             ],
@@ -4179,6 +4182,7 @@
           {
             "default_branch": "main",
             "id": "shop/pay",
+            "knows_prs": false,
             "quick_environments": [
               "staging"
             ],
@@ -4188,6 +4192,7 @@
           {
             "default_branch": "main",
             "id": "shop/pay",
+            "knows_prs": false,
             "quick_environments": [
               "staging"
             ],
@@ -4197,6 +4202,7 @@
           {
             "default_branch": "main",
             "id": "shop/pay",
+            "knows_prs": false,
             "quick_environments": [
               "staging"
             ],
@@ -4206,6 +4212,7 @@
           {
             "default_branch": null,
             "id": "shop/pay",
+            "knows_prs": false,
             "quick_environments": [
               "staging"
             ],
