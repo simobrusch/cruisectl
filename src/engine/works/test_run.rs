@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::outside::Tested;
 use crate::agent::TestStop;
 use crate::domain::work::Tree;
-use crate::store::Note;
+use crate::store::{Loaded, Note};
 
 /// There is only one for each work: the last one counts.
 const ID: &str = "tests";
@@ -66,9 +66,14 @@ pub(super) fn note(tested: &Tested, at: Timestamp) -> Note {
 
 /// How the last run failed, for the agent that has to repair it. An error means that
 /// nobody can read what it said.
-pub(super) fn failure(notes: &[Note]) -> Result<Option<Value>, ()> {
-    let Some(note) = notes.iter().find(|note| note.id == ID) else {
-        return Ok(None);
+pub(super) fn failure(notes: &Loaded<Note>) -> Result<Option<Value>, ()> {
+    let Some(note) = notes.items.iter().find(|note| note.id == ID) else {
+        // It can be the one that couldn't be read.
+        return if notes.problems.is_empty() {
+            Ok(None)
+        } else {
+            Err(())
+        };
     };
     if note.version != VERSION {
         return Err(());

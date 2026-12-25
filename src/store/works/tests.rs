@@ -112,14 +112,14 @@ fn beside() -> Beside {
             since: Some(at(5)),
         }),
         last_run: Some(run_notes()),
-        told: Some(told()),
+        told: None,
     }
 }
 
 fn told() -> ToldStory {
     ToldStory {
         title: "Pay by card".into(),
-        print: crate::domain::Fingerprint::of_details(&crate::domain::samples::details()),
+        print: StoryPrint::of(&stories()[0], &details()),
         changed: Some(at(6)),
     }
 }
@@ -160,7 +160,14 @@ pub fn saved_works() -> Vec<SavedWork> {
         work,
         beside: Beside::default(),
     });
-    std::iter::once(first).chain(rest).collect()
+    let read = SavedWork {
+        work: queued(37),
+        beside: Beside {
+            told: Some(told()),
+            ..beside()
+        },
+    };
+    std::iter::once(first).chain(rest).chain([read]).collect()
 }
 
 /// The beginning and the end of each kind of step.
@@ -360,7 +367,7 @@ const NO_NOTES: &str = "Could not read some notes about 1 work, such as what its
 /// Without its login, for example, a work can't end at all.
 #[test]
 fn a_damaged_part_beside_a_work_takes_no_other_with_it() {
-    let saved = saved_works().remove(0);
+    let saved = saved_works().pop().expect("a work");
     let default = Beside::default();
     let cases: [(&str, &str, Beside); 7] = [
         (

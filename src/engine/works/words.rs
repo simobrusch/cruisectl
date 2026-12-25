@@ -201,7 +201,7 @@ impl Words {
                     .push("the plan, which can't be read any more".into()),
             }
             let notes = self.book.notes(NoteKind::Proof, work.id).await;
-            match test_run::failure(&notes.map_err(|error| unread(&error))?.items) {
+            match test_run::failure(&notes.map_err(|error| unread(&error))?) {
                 Ok(None) => {}
                 Ok(Some(run)) => briefing.explain("failed_tests", run, FAILED_TESTS),
                 Err(()) => {

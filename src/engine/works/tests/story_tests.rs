@@ -418,6 +418,43 @@ async fn a_new_conversation_gets_the_plan_too() {
     );
 }
 
+/// Nothing that is missing looks as if it had never been there.
+#[tokio::test(start_paused = true)]
+async fn an_agent_hears_that_the_plan_or_the_tests_can_not_be_read() {
+    let plan = Plan {
+        tests_want: Some("+repair".into()),
+        ..plan()
+    };
+    let turns = [
+        Turn::plans(),
+        Turn::builds("+a"),
+        Turn::builds("+b"),
+        Turn::builds("+c"),
+    ];
+    let (stage, id) = office(plan, turns).await;
+    stage.until_held(id).await;
+    let (without_steps, mut record) = failed_check();
+    record.step = Step::Build;
+    record.before.told.clear();
+    let tests = "what the last run of the tests said, which can't be read any more";
+    for damage in [
+        "UPDATE proofs SET json = json_set(json, '$.version', 9)",
+        "UPDATE proofs SET json = json_set(json, '$.version', 1, '$.json.at', 9)",
+        "UPDATE proofs SET json = 'x'",
+    ] {
+        stage.damage(damage);
+        let told = words(&stage).job(&stage.saved(id), &record).await;
+        let data = told.map_err(|failure| failure.why).expect("a job").job.data;
+        assert_eq!(data["left_out"], json!([tests]), "{damage}");
+        assert_eq!(data.get("failed_tests"), None);
+    }
+
+    let told = words(&stage).job(&without_steps, &record).await;
+    let data = told.map_err(|failure| failure.why).expect("a job").job.data;
+    let steps = "the plan, which can't be read any more";
+    assert_eq!(data["left_out"], json!([steps]));
+}
+
 #[tokio::test(start_paused = true)]
 async fn without_the_story_or_the_settings_no_agent_begins() {
     let failure = Failure {
