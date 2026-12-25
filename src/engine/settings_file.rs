@@ -80,3 +80,29 @@ impl SettingsFile {
 pub fn too_slow(_: NoAnswer) -> PortError {
     PortError::Refused(SLOW_DISK.into())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::convert::identity;
+    use std::thread::sleep;
+
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::engine::blocking::tests::slow_down;
+
+    #[test]
+    fn after_a_change_the_settings_of_before_do_not_count() {
+        let folder = TempDir::new().expect("tempdir");
+        let file = folder.path().join("config.toml");
+        slow_down(&file, Duration::from_millis(200), "");
+        let settings = SettingsFile::new(file, "").waiting(Duration::from_millis(50));
+        // Each look begins a read, and this one has the answer to an earlier one.
+        while settings.read(Look::Again, identity).is_err() {
+            sleep(Duration::from_millis(20));
+        }
+        sleep(Duration::from_millis(600));
+
+        assert!(settings.read(Look::Changed, identity).is_err());
+    }
+}
