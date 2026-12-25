@@ -151,5 +151,5 @@ async fn what_tests_do_with_git_ends_with_the_copy() {
 
     assert_eq!(refs(), before);
     let commit = story.commit(&story.start).await;
-    assert_eq!(story.parents(&commit), [story.start.clone()]);
+    assert_eq!(story.parents(&commit), std::slice::from_ref(&story.start));
 }

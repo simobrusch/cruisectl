@@ -345,7 +345,10 @@ async fn commits_of_an_agent_that_nobody_watches_are_not_taken_over() {
 
     let committed = story.commit(&story.start).await;
 
-    assert_eq!(story.parents(&committed), [story.start.clone()]);
+    assert_eq!(
+        story.parents(&committed),
+        std::slice::from_ref(&story.start)
+    );
     let message = ["show", "--no-patch", "--format=%B", committed.as_str()];
     assert_eq!(story.git(&message), "work");
     let files = story.files_in(committed.as_str());

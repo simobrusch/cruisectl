@@ -59,7 +59,7 @@ impl Temps {
 
     /// As many as this. If one can't be made, there is none.
     pub async fn several<const N: usize>(&self) -> Result<[PathBuf; N], Failure> {
-        let mut folders = [const { PathBuf::new() }; N];
+        let mut folders = std::array::from_fn(|_| PathBuf::new());
         for at in 0..N {
             match self.create().await {
                 Ok(folder) => folders[at] = folder,
