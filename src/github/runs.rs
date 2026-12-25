@@ -39,6 +39,8 @@ type List = Arc<Found<Page<RawRun>>>;
 pub struct RunsDue {
     /// The jobs of the runs that aren't over.
     pub jobs: bool,
+    /// Those of runs that were started again, at once and not only when it's time.
+    pub reruns: bool,
     /// Old runs that wait for approval.
     pub waiting: bool,
     /// The list of workflows, which seldom changes. It is also read when a run is of

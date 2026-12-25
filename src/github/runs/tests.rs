@@ -152,6 +152,7 @@ impl Repo {
 fn due() -> RunRound<'static> {
     let due = RunsDue {
         jobs: true,
+        reruns: true,
         waiting: true,
         workflows: false,
     };
@@ -207,8 +208,7 @@ async fn a_run_says_what_github_says() {
         url: "https://github.com/shop/pay/actions/runs/4".into(),
         pr: None,
         state: RunState::Failed,
-        // Those of a later attempt are read at once, and this one has none.
-        jobs: Some(Vec::new()),
+        jobs: None,
         // The time of this attempt, not of the first one.
         at: "2026-12-24T11:30:00Z".parse().expect("a time"),
     };
@@ -652,45 +652,97 @@ async fn whoever_has_no_answer_gets_the_jobs_of_an_ended_run_again() {
     }
 }
 
+/// A round in which it's time for nothing else.
+fn only_reruns() -> RunRound<'static> {
+    let due = RunsDue {
+        reruns: true,
+        ..RunsDue::default()
+    };
+    RunRound {
+        due,
+        ..RunRound::default()
+    }
+}
+
+/// The second attempt of this run.
+fn again(run: Value) -> Value {
+    with(run, json!({"run_attempt": 2}))
+}
+
+/// The one job of a run, as GitHub lists it for this attempt.
+fn lint_of(attempt: u32) -> Vec<Value> {
+    let job = job(10, "lint", "completed", Some("failure"));
+    vec![with(job, json!({"run_attempt": attempt}))]
+}
+
 /// GitHub copies the jobs that weren't started again with their old start. Only this
 /// list tells that they are of the new attempt.
 #[tokio::test(start_paused = true)]
-async fn the_jobs_of_a_rerun_are_read_at_once_and_then_as_those_of_others() {
-    let again = |run| with(run, json!({"run_attempt": 2}));
-    let of_attempt = |attempt: u32| {
-        let job = job(10, "lint", "completed", Some("failure"));
-        vec![with(job, json!({"run_attempt": attempt}))]
-    };
+async fn the_jobs_of_a_rerun_are_read_as_soon_as_it_is_seen() {
     for run in [passed(1), failed(1), running(1)] {
         let repo = Repo::with([again(run), passed(2)]).await;
-        repo.put_jobs(1, of_attempt(2));
+        repo.put_jobs(1, lint_of(2));
 
+        // Little is left of what GitHub allows.
         let read = repo.read(RunRound::default()).await;
+        assert_eq!(names(find(&read, 1)), None);
+
+        let read = repo.read(only_reruns()).await;
         assert_eq!(names(find(&read, 1)), Some(vec!["lint"]));
         assert_eq!(names(find(&read, 2)), None);
 
         let count = repo.asked().len();
-        repo.read(RunRound::default()).await;
+        repo.read(only_reruns()).await;
         assert_eq!(repo.asked()[count..], ["runs"]);
     }
+}
 
-    // One whose jobs can't be had is asked for again, but not in every round.
-    let repo = Repo::with([again(passed(1))]).await;
-    repo.put_jobs(1, of_attempt(1));
-    for (round, jobs) in [
-        (RunRound::default(), 1),
-        (RunRound::default(), 0),
-        (due(), 1),
-    ] {
-        let count = repo.asked().len();
-        let read = repo.read(round).await;
-        assert_eq!(find(&read, 1).jobs, None);
-        let asked = repo.asked().split_off(count);
-        assert_eq!(
-            asked.iter().filter(|path| path.ends_with("jobs")).count(),
-            jobs
-        );
+/// The engine only keeps the jobs of a run that is still in the same state.
+#[tokio::test(start_paused = true)]
+async fn the_jobs_of_a_rerun_are_read_again_when_its_state_changes() {
+    let repo = Repo::with([]).await;
+    repo.put_jobs(1, lint_of(2));
+    for state in [run(1, "queued", None), running(1), waiting(1), failed(1)] {
+        repo.put(again(state));
+        for is_new in [true, false] {
+            let read = repo.read(only_reruns()).await;
+            let run = find(&read, 1);
+            assert_eq!(run.jobs.is_some(), is_new, "{:?}", run.state);
+        }
     }
+
+    // Whoever has lost an answer needs them too.
+    let whole = RunRound {
+        whole: true,
+        ..only_reruns()
+    };
+    assert!(find(&repo.read(whole).await, 1).jobs.is_some());
+}
+
+/// Each of them would cost a request in every round, for as long as it is in the list.
+#[tokio::test(start_paused = true)]
+async fn a_rerun_whose_jobs_can_not_be_had_is_seldom_asked_for() {
+    let repo = Repo::with([again(passed(1))]).await;
+    repo.put_jobs(1, lint_of(1));
+    let mut asked = Vec::new();
+    for round in 1..=21 {
+        let (jobs, read) = repo.jobs_asked().await;
+        assert_eq!(find(&read, 1).jobs, None);
+        if !jobs.is_empty() {
+            asked.push(round);
+        }
+    }
+    assert_eq!(asked, [1, 11, 21]);
+
+    repo.put_jobs(1, lint_of(2));
+    for _ in 22..=31 {
+        repo.jobs_asked().await;
+    }
+    let count = repo.asked().len();
+    for _ in 32..=50 {
+        repo.jobs_asked().await;
+    }
+    assert!(repo.asked()[count..].iter().all(|path| path == "runs"));
 }
 
 /// First for the test system, then for the real one.

@@ -75,6 +75,7 @@ impl Turn {
     fn due(&self, pauses: Pauses) -> RunsDue {
         RunsDue {
             jobs: pauses.is_over(self.jobs, JOBS),
+            reruns: pauses.0.is_some(),
             waiting: pauses.is_over(self.waiting, WAITING),
             workflows: pauses.is_over(self.workflows, WORKFLOWS),
         }

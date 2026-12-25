@@ -302,6 +302,33 @@ async fn a_hundred_old_failures_cost_little() {
     assert!((500..=700).contains(&runs), "{runs} of 5,000");
 }
 
+/// GitHub has the runs, but refuses to list their jobs for as long as they are there.
+#[tokio::test(start_paused = true)]
+async fn a_hundred_reruns_without_jobs_cost_little() {
+    let world = World::new(&SHOP, &[7]).await;
+    for id in 1..=100 {
+        let repo = SHOP[usize::try_from(id % 5).expect("small")];
+        world.run(repo, with(failed(id), json!({"run_attempt": 2})));
+        let jobs = format!("/repos/{repo}/actions/runs/{id}/jobs");
+        world
+            .fake
+            .on("GET", API, &jobs, Reply::says(404, "Not Found"));
+    }
+
+    world.fetch(&whole()).await;
+    for _ in 0..180 {
+        after(20).await;
+        world.fetch(&next()).await;
+    }
+
+    let seen = world.fake.seen();
+    let jobs = seen
+        .iter()
+        .filter(|seen| seen.url.path().ends_with("/jobs"));
+    let jobs = jobs.count();
+    assert!((100..=700).contains(&jobs), "{jobs} of 5,000");
+}
+
 /// The engine gives up after 5 minutes, and the pull requests would be lost too.
 #[tokio::test(start_paused = true)]
 async fn runs_without_an_answer_do_not_lose_the_pull_requests() {
@@ -524,6 +551,31 @@ async fn little_that_is_left_is_for_the_run_on_the_screen() {
     let problem = "Most of what GitHub allows per hour is used up. \
                    The pipeline runs are read again later.";
     assert_eq!(fetched.problems, [problem]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_little_left_the_jobs_of_reruns_wait() {
+    let world = World::new(&SHOP[..1], &[7]).await;
+    let runs = (1..=5).map(|id| with(failed(id), json!({"run_attempt": 2})));
+    let list = json!({"total_count": 5, "workflow_runs": runs.collect::<Vec<_>>()});
+    let list = |left| Reply::json(200, &list).left("core", left, 3_000);
+    let (pay, none) = ("shop/pay", json!({"total_count": 0, "workflow_runs": []}));
+    world.breaks_runs(pay, Reply::json(200, &none).left("core", 100, 3_000));
+    world.breaks_runs(pay, list(100));
+    world.breaks_runs(pay, list(4_900));
+    world.fetch(&whole()).await;
+    let others = || (2..=5).map(|id| world.asked_actions(pay, &format!("runs/{id}/jobs")));
+
+    after(20).await;
+    let fetched = world.fetch(&on_screen(pay, 1)).await;
+    assert_eq!(run_ids(&fetched).len(), 5);
+    assert_eq!(world.asked_actions(pay, "runs/1/jobs"), 1);
+    assert_eq!(others().sum::<usize>(), 0);
+
+    // The hour is over.
+    after(3_100).await;
+    world.fetch(&next()).await;
+    assert_eq!(others().collect::<Vec<_>>(), [1, 1, 1, 1]);
 }
 
 /// Whoever lost an answer needs the jobs of ended runs again, also if the next
