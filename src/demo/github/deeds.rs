@@ -105,12 +105,21 @@ pub(in crate::demo) fn make(
             note(&run, site);
             Ok(Made::Done)
         }
+        deed => answer(deed, site, now),
+    }
+}
+
+/// What changes the talk about a pull request.
+fn answer(deed: &Deed, site: &mut Site, now: Timestamp) -> Result<Made, PortError> {
+    match deed {
         Deed::Comment { pr, body } => {
             let remark = said(site, body, now)?;
             let id = remark.id.clone();
             change(site, pr, |talk| {
-                talk.threads
-                    .push(talk::below(remark, ThreadKind::Conversation));
+                talk.threads.push(Thread {
+                    id: ThreadId(remark.id.0.clone()),
+                    ..talk::below(remark, ThreadKind::Conversation)
+                });
                 Ok(Made::Commented(id))
             })
         }

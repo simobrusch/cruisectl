@@ -274,7 +274,7 @@ async fn a_lost_reply_is_found_again() {
         // GitHub rounds down, and it can change how lines end.
         let same = own("PRRC_9", 5, "Yes,\r\nboth stay.");
         let made = Found::Made(Made::Commented(RemarkId("PRRC_9".into())));
-        assert_eq!(became(&[same.clone()], 1, &deed).await, made);
+        assert_eq!(became(std::slice::from_ref(&same), 1, &deed).await, made);
 
         let earlier = own("PRRC_1", 4, "Yes,\nboth stay.");
         let other = own("PRRC_2", 9, "No.");
