@@ -39,7 +39,7 @@ async fn a_yes_only_counts_for_drafts_that_still_wait() {
     let request = write_all(&["Gone", "Changed", "Stopped"]);
     let (_, asked) = consent(a.ask(request.clone()).await);
     let ids = a.ids();
-    a.w.ask(drop_it(ids[0])).await;
+    a.w.throw_away(ids[0]).await;
     let mut window = Window::open(&a.w, ids[1]).await;
     window.page.input.text = "My own words".into();
     a.w.ask(window.keep()).await;

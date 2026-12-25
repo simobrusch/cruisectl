@@ -7,7 +7,7 @@
 
 A terminal UI for Jira stories, GitHub pull requests, pipelines and coding agents in one place. You set the direction, the agents do the work.
 
-> **Early development.** The demo works, with a made-up sprint. With your own Jira you can look at your board and backlog, and move, rank and plan stories. You can also open shells that keep running in the background. GitHub is not connected yet, and coding agents cannot be started yet. Linux only.
+> **Early development.** The demo works, with a made-up sprint. With your own Jira you can look at your board and backlog, move, rank and plan stories, and start and complete sprints. You can also open shells that keep running in the background. GitHub is not connected yet, and coding agents cannot be started yet. Linux only.
 
 ## Try it
 
@@ -90,6 +90,7 @@ The most important ones. Press `?` in cruisectl for all of them.
 | `C` | Answer a comment |
 | `E` | Edit your comment |
 | `T` | Log time |
+| `B` | Start or end a sprint |
 | `S` | Open a shell |
 | `x` | Stop or reject |
 | `u` | Undo |
@@ -114,6 +115,7 @@ In a story, `Enter` also opens the link in the selected row, and `Esc` then goes
 | `:log-time` | Log time on the story |
 | `:unsent` | Comments and time that Jira doesn't have yet, and comments to check |
 | `:ai` | Let an AI write a story from the words behind it, or suggest the next ones |
+| `:sprint` | Create, start or complete a sprint |
 | `:log` | Everything you and your agents did |
 | `:sync` | Get new data now |
 | `:q` | Close cruisectl; the engine keeps running |
@@ -142,6 +144,10 @@ The form says who will see the comment. An answer to a comment that only some pe
 What you type is kept as a draft until Jira has it, and `:unsent` lists what is left. If Jira's answer gets lost, cruisectl looks for the comment and never sends it a second time unless you say so. If your comment was changed in Jira while you were editing it, cruisectl shows both texts and asks.
 
 If other people can see your comment than the form said, or cruisectl can't find out who can, it warns you. The warning stays in `:unsent` until you have read it.
+
+### Sprints
+
+`B` or `:sprint` lists what you can do with the sprints of your board. `:sprint create`, `:sprint start` and `:sprint close` go there directly. Before a sprint ends, cruisectl shows what is still open in it, also stories that your board hides, and asks where those of your board go. Stories of other boards go to their own backlogs. It ends the sprint only after everything open has left it, and only after you typed its name, because Jira can't take that back. If anything goes wrong on the way, the sprint stays open, and cruisectl names the stories that have already left it.
 
 ### Terminals
 

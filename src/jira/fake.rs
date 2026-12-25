@@ -20,6 +20,7 @@ pub(crate) mod create;
 pub(crate) mod data;
 mod edit;
 pub(crate) mod posts;
+mod sprints;
 mod whole;
 pub(crate) mod writes;
 

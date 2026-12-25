@@ -3,9 +3,11 @@
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rustix::process::Signal;
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 
@@ -106,9 +108,9 @@ async fn an_agent_can_not_detach_anything() {
     for is_dropped in [false, true] {
         let mut launch = fake.launch(&script, fake.agent());
         let mark = fake.root.display().to_string();
-        launch.env.push(("LC_TEST".into(), mark.clone()));
+        launch.env.push(("LC_NAME".into(), mark.clone()));
         let running = start(launch).expect("should start");
-        let all = || with_variable(&format!("LC_TEST={mark}")).len();
+        let all = || with_variable(&format!("LC_NAME={mark}")).len();
         wait_until(|| fake.temp.join("ready").exists() && all() >= 7).await;
         if is_dropped {
             drop(running);
@@ -155,6 +157,27 @@ async fn what_can_not_be_ended_is_named() {
     // That the terminal was closed, it heard from the system.
     assert!(shell.path("closed").exists());
     assert_eq!(running.wait().await, Ended::Code(4));
+}
+
+/// Nobody would wake it if we were killed before we could end it.
+#[tokio::test]
+async fn nothing_of_a_shell_is_ever_frozen() {
+    static SENT: Mutex<Vec<Signal>> = Mutex::new(Vec::new());
+    let shell = Shell::new();
+    // The shell itself is ended in another way, which isn't recorded here.
+    let script = "trap '' HUP; (while :; do sleep 0.01; done) & echo ready; wait";
+    let running = start_sending(shell.launch(script), None, |one, signal| {
+        SENT.lock().expect("a list").push(signal);
+        one.send(signal);
+    });
+    let running = running.expect("should start");
+    read_until(&running, "ready").await;
+
+    drop(running);
+    wait_until(|| shell.all().is_empty()).await;
+
+    let sent = SENT.lock().expect("a list");
+    assert!(sent.contains(&Signal::KILL) && !sent.contains(&Signal::STOP));
 }
 
 /// Such a child is not known by a variable or its parents.
@@ -250,7 +273,7 @@ async fn others_survive() {
 async fn a_shell_has_no_mark_of_ours() {
     // An engine that is started in it would hand the mark on to others.
     let (text, _) = finish(&Shell::new().start("env")).await;
-    assert!(text.contains("LC_TEST="), "{text}");
+    assert!(text.contains("LC_NAME="), "{text}");
     assert!(!text.contains("CRUISECTL_"), "{text}");
 }
 
@@ -301,7 +324,7 @@ async fn engine_that_gets_killed() {
     let fake = Fake::new();
     let script = format!("{CHILDREN} exec sleep 1000");
     let mut launch = fake.launch(&script, fake.agent());
-    launch.env.push(("LC_TEST".into(), mark));
+    launch.env.push(("LC_NAME".into(), mark));
     finish(&start(launch).expect("should start")).await;
 }
 
@@ -313,7 +336,7 @@ async fn no_agent_survives_a_killed_engine() {
     // The helper can't clean up, so its files are in here as well.
     let folder = temp_dir();
     let mark = folder.path().canonicalize().expect("a path");
-    let all = || with_variable(&format!("LC_TEST={}", mark.display())).len();
+    let all = || with_variable(&format!("LC_NAME={}", mark.display())).len();
     let test = "pty::tests::ending::engine_that_gets_killed";
     let engine = Command::new(std::env::current_exe().expect("this program"))
         .args(["--exact", test, "--ignored"])

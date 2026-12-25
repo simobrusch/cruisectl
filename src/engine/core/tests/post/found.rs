@@ -1,7 +1,7 @@
 //! Texts that were in the user's editor when the window was closed.
 
 use super::*;
-use crate::domain::PostRequest;
+use crate::domain::{KnownText, PostRequest};
 use crate::story_draft::{EditedPost, EditorFile};
 
 fn edit(w: &Writer, window: &Window, text: &str) -> EditorFile {
@@ -46,7 +46,7 @@ async fn a_text_from_a_closed_window_is_offered() {
     assert_eq!(w.texts(), ["One"]);
 
     open.input.text = found.text;
-    let post = open.post(&[id]);
+    let post = open.post(&[KnownText::of(id, "One and two")]);
     w.ask(PostRequest::Keep(post)).await;
     assert_eq!((w.texts(), left(&w)), (vec!["One and two".into()], 0));
 }
@@ -106,4 +106,46 @@ async fn a_yes_throws_away_only_the_texts_that_were_named() {
     assert_eq!((w.texts(), left(&w)), (vec!["One".into()], 2));
     assert_eq!(w.ask(yes).await, done(""));
     assert_eq!(left(&w), 0);
+}
+
+/// An editor saves this right before the next file goes.
+fn save_next(w: &Writer, file: &EditorFile, text: &str) {
+    let desk = w.t.engine.desk().expect("a desk");
+    let next = &desk.posts.editing().just_before;
+    *next.lock().expect("lock") = Some((file.path().into(), text.into()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_an_editor_saves_at_this_moment_is_asked_about() {
+    let w = writer().await;
+    let mut window = w.start(STORY, PostKind::Comment).await.typed("One");
+    w.keep(&mut window).await;
+    let file = edit(&w, &window, "Read");
+    save_next(&w, &file, "Saved at this moment");
+    drop(file);
+    let (_, yes) = loss(w.ask(window.drop_it()).await);
+
+    let (question, yes) = loss(w.ask(yes).await);
+
+    assert!(question.contains("│ Saved at this moment"), "{question}");
+    assert_eq!((w.texts(), left(&w)), (vec!["One".into()], 1));
+    assert_eq!(w.ask(yes).await, done(""));
+    assert_eq!((w.texts(), left(&w)), (vec![], 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_an_editor_saves_after_its_text_was_taken_stays() {
+    let w = writer().await;
+    let mut window = w.start(STORY, PostKind::Comment).await.typed("One");
+    let file = edit(&w, &window, "Taken");
+    let known = KnownText::of(file.id, "Taken");
+    save_next(&w, &file, "Saved since");
+    drop(file);
+    window.input.text = "Taken".into();
+    let post = window.post(&[known]);
+    w.ask(PostRequest::Keep(post)).await;
+
+    assert_eq!((w.texts(), left(&w)), (vec!["Taken".into()], 1));
+    let found = w.open(window.page.id).await.page.found.expect("a text");
+    assert_eq!(found.text, "Saved since");
 }

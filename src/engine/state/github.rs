@@ -13,7 +13,7 @@ impl State {
     pub(super) fn load_github(&mut self) {
         self.github = Hub::of_saved(GitHubData {
             me: self.loaded(Source::SavedPrs, self.store.load()).pop(),
-            repos: self.loaded(Source::SavedPrs, self.store.load()),
+            repos: self.loaded_repos(),
             prs: self.loaded(Source::SavedPrs, self.store.load()),
             runs: self.loaded(Source::SavedPrs, self.store.load()),
         });
@@ -21,6 +21,16 @@ impl State {
         let answers = answers.into_iter();
         self.github
             .load_answers(answers.map(|saved| (saved.pr, saved.remark, saved.answer)));
+    }
+
+    fn loaded_repos(&mut self) -> Vec<Repo> {
+        let repos: Vec<Repo> = self.loaded(Source::SavedPrs, self.store.load());
+        // What a yes is enough for comes from the settings, never from old data.
+        let asking = repos.into_iter().map(|repo| Repo {
+            quick_environments: Vec::new(),
+            ..repo
+        });
+        asking.collect()
     }
 
     /// Takes the answer to this question.

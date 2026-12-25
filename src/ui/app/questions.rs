@@ -12,13 +12,15 @@ use ratatui::widgets::{Block, Clear, Padding, Paragraph};
 use unicode_width::UnicodeWidthStr;
 use uuid::Uuid;
 
+use super::deeds::Asked;
 use super::dialogs::{SKIP, STILL_FIRST};
 use super::hints::{Hint, place};
 use super::new_story::Yes;
 use super::pasted::Texts;
 use super::posts::PostYes;
 use super::shown::Shown;
-use crate::domain::Action;
+use super::sprints;
+use crate::domain::{Action, Doubt, Errand, Person};
 use crate::ui::hits::{Hits, Pane, Target};
 use crate::ui::text::{clean, wrap_quoted};
 use crate::ui::theme::Theme;
@@ -37,6 +39,8 @@ pub(in crate::ui) const AROUND: u16 = 4;
 pub(super) enum Answer {
     /// Send this action again, confirmed.
     Act(u64, Action),
+    /// The same for something on GitHub.
+    Deed(Box<Asked>),
     /// This many working agents stop with the engine, as the question says.
     Shutdown(Running),
     Restart(Running),
@@ -44,6 +48,7 @@ pub(super) enum Answer {
     Story(Yes),
     /// About the comment that is open.
     Post(PostYes),
+    Sprint(sprints::Yes),
     /// Give this text to the programs that the question names.
     Paste(Texts),
     /// Let this session copy, from now on without a question. The text is the
@@ -52,6 +57,14 @@ pub(super) enum Answer {
     /// Open this address in the browser.
     Link(String),
     Stop(Uuid),
+    /// Close the program, though a text is on its way.
+    Quit,
+    /// Go on with this login on GitHub, and send this.
+    OtherLogin(Box<(Person, Errand)>),
+    /// Forget the text of the open form for GitHub, and close it.
+    DropText,
+    /// This is on GitHub. A no says that it isn't.
+    Seen(Box<Doubt>),
 }
 
 #[derive(Debug)]
@@ -64,6 +77,9 @@ pub(super) struct Question {
     pub yes: Answer,
     /// What to tell the user after a no.
     pub after_no: Option<&'static str>,
+    /// What was replaced, if this shows it. The engine keeps it until the user has
+    /// closed this question.
+    pub notice: Option<Uuid>,
     /// Whether a yes has to wait until the end of the text was on the screen.
     needs_reading: bool,
     /// The first visible row of the text.
@@ -82,11 +98,20 @@ impl Question {
             rows: OnceCell::new(),
             yes,
             after_no: None,
+            notice: None,
             needs_reading: true,
             offset: 0,
             last_offset: Cell::new(None),
             read: Cell::new(false),
             shown: Shown::default(),
+        }
+    }
+
+    /// The same question in other words.
+    pub fn say(&mut self, paragraphs: Vec<String>) {
+        if self.paragraphs != paragraphs {
+            self.paragraphs = paragraphs;
+            self.rows = OnceCell::new();
         }
     }
 
@@ -119,10 +144,28 @@ impl Question {
         }
     }
 
+    pub fn quit() -> Self {
+        let text = "Your text is still on its way. Quit anyway?";
+        Self::new(vec![text.into()], Answer::Quit)
+    }
+
     /// About the new story that is open.
     pub fn story(text: &str, yes: Yes) -> Self {
         let paragraphs = text.lines().map(clean).collect();
         Self::new(paragraphs, Answer::Story(yes))
+    }
+
+    pub fn with_notice(self, notice: Uuid) -> Self {
+        Self {
+            notice: Some(notice),
+            ..self
+        }
+    }
+
+    /// About a sprint, with a paragraph for each text.
+    pub fn sprint(text: &[String], yes: sprints::Yes) -> Self {
+        let paragraphs = text.iter().map(|text| clean(text)).collect();
+        Self::new(paragraphs, Answer::Sprint(yes))
     }
 
     pub fn shutdown(running: Running) -> Self {
@@ -169,6 +212,7 @@ impl Question {
     pub fn again(self) -> Self {
         Self {
             after_no: self.after_no,
+            notice: self.notice,
             needs_reading: self.needs_reading,
             ..Self::new(self.paragraphs, self.yes)
         }
@@ -180,6 +224,16 @@ impl Question {
 
     pub fn takes_answers(&self, now: Timestamp) -> bool {
         self.shown.takes_answers(now)
+    }
+
+    pub fn takes_yes(&self, now: Timestamp) -> bool {
+        self.was_read() && self.takes_answers(now)
+    }
+
+    /// After any answer to a question with a notice, the engine forgets that text
+    /// for good. So a no has to wait there like a yes.
+    pub fn takes_no(&self, now: Timestamp) -> bool {
+        self.notice.is_none() || self.takes_yes(now)
     }
 
     /// The number of the undo that it is about.
@@ -259,9 +313,15 @@ impl Question {
 
     /// The keys that work now.
     fn answers(&self, scrolls: bool) -> Vec<Hint> {
+        let is_seen = matches!(self.yes, Answer::Seen(_));
+        let (yes, no) = if is_seen {
+            ("It is there", "It isn't there")
+        } else {
+            ("Yes", "No")
+        };
         let hints = [
-            (self.was_read(), 'y', "Yes"),
-            (true, 'n', "No"),
+            (self.was_read(), 'y', yes),
+            (self.notice.is_none() || self.was_read(), 'n', no),
             (self.undo().is_some(), SKIP, "Skip"),
             (scrolls, 'j', "Read on"),
             (scrolls, 'k', "Back up"),
@@ -271,7 +331,8 @@ impl Question {
             let target = Target::key(KeyCode::Char(key));
             Hint::new(key, what, target)
         };
-        shown.map(hint).collect()
+        let later = Hint::new("Esc", "Not now", Target::key(KeyCode::Esc));
+        shown.map(hint).chain(is_seen.then_some(later)).collect()
     }
 }
 

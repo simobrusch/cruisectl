@@ -69,7 +69,7 @@ fn after_a_no_the_form_has_the_readers_of_the_question() {
 #[test]
 fn unsent_ones_are_not_denied_if_nobody_knows() {
     let mut data = snapshot();
-    data.is_bare = true;
+    data.is_cut = true;
     let mut ui = Ui::showing(data);
     ui.command(":unsent");
     assert!(ui.bottom().contains("too much data"), "{}", ui.bottom());

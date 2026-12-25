@@ -3,6 +3,7 @@
 use super::*;
 use crate::domain::{ESTIMATE, OpenStory, StoryPage, StoryRequest, TEXT};
 use crate::engine::core::tests::create::support::{drafts, would_lose};
+use crate::engine::core::tests::create::thrown::save_next;
 
 const WHY: &str = "Edit it in your browser.";
 
@@ -113,7 +114,7 @@ async fn a_text_in_the_editor_never_goes_without_a_question() {
     let drop = StoryRequest::Drop {
         id: page.id,
         seen: Some(vec![page.version]),
-        confirmed: false,
+        known: None,
         texts: Vec::new(),
     };
     let (question, yes) = would_lose(e.ask(drop).await);
@@ -150,11 +151,11 @@ async fn every_text_that_would_go_is_named() {
     let drop = StoryRequest::Drop {
         id: page.id,
         seen: Some(vec![page.version]),
-        confirmed: true,
+        known: None,
         texts: Vec::new(),
     };
     let (question, yes) = would_lose(e.ask(drop).await);
-    for text in ["Text ONE", "Text TWO", "PAY-157, Description"] {
+    for text in ["Text ONE", "Text TWO", "PAY-157, “Description”"] {
         assert!(question.contains(text), "{text} isn't in {question}");
     }
     let left = || drafts(&e.t.dir).editing().left().texts.len();
@@ -185,4 +186,20 @@ async fn a_line_that_is_kept_and_written_on_costs_a_colleague_nothing() {
     let text = text_of(&e, KEY).await;
     assert!(text.contains("Mine, and more."), "{answer:?}: {text}");
     assert!(text.contains("Theirs."), "{answer:?}: {text}");
+}
+
+/// The editor saves between the look at its file and the end of it.
+#[tokio::test(start_paused = true)]
+async fn what_an_editor_saves_at_this_moment_is_asked_about() {
+    let e = editor().await;
+    let page = e.open().await;
+    let path = e.left_in_editor(&page, "Read");
+    let page = e.open().await;
+    let (_, yes) = would_lose(e.ask(throw_away(&page)).await);
+    save_next(&e.t, path, "Saved at this moment");
+    let (question, yes) = would_lose(e.ask(yes).await);
+    assert!(question.contains("│ Saved at this moment"), "{question}");
+    assert_eq!(e.stages().len(), 1);
+    assert_eq!(e.ask(yes).await, done(""));
+    assert_eq!(drafts(&e.t.dir).editing().left().texts.len(), 0);
 }

@@ -26,6 +26,7 @@ mod ui {
     mod detail_search;
     mod detail_support;
     mod detail_tabs;
+    mod edit_replaced;
     mod edit_story;
     mod edit_texts;
     mod empty;
@@ -67,9 +68,11 @@ mod ui {
     mod split_names;
     mod split_panes;
     mod split_random;
+    mod split_select;
     mod split_support;
     mod split_tabs;
     mod split_together;
+    mod sprints;
     mod sub_tasks;
     mod support;
     mod terminal_keys;
@@ -82,6 +85,7 @@ mod ui {
     mod terminals;
     mod totals;
     mod trouble;
+    mod undoing;
     mod unsaved;
     mod way_back;
     mod wheel;

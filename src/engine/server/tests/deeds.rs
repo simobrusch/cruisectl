@@ -14,7 +14,7 @@ async fn answer_to(client: &mut DuplexStream, me: Option<String>, deed: Deed) ->
     let deed = ToEngine::Do {
         id: 1,
         me,
-        deed,
+        errand: Box::new(deed.into()),
         consent: Consent::Yes,
     };
     send(client, deed).await;
@@ -28,16 +28,27 @@ fn text(outcome: ActionOutcome) -> String {
     }
 }
 
+/// Until the ports can do them.
 #[tokio::test(start_paused = true)]
-async fn every_deed_is_answered_with_a_plain_no() {
+async fn every_deed_is_asked_about_or_answered_with_a_plain_no() {
     let setup = Setup::synced().await;
     let (mut client, _served) = setup.connect(1 << 20).await;
 
     let is_kept_here = |deed: &Deed| matches!(deed, Deed::Answer { .. });
     for deed in deeds().into_iter().filter(|deed| !is_kept_here(deed)) {
-        let text = text(answer_to(&mut client, Some(me(&setup)), deed).await);
-        let expected = "Nothing was changed. cruisectl can't do this on GitHub yet.";
-        assert_eq!(text, expected);
+        let first = answer_to(&mut client, Some(me(&setup)), deed.clone()).await;
+        let last = match first {
+            ActionOutcome::NeedsConfirmation(_) => {
+                answer_to(&mut client, Some(me(&setup)), deed).await
+            }
+            other => other,
+        };
+        if let ActionOutcome::NeedsTyped { word, .. } = last {
+            assert_eq!(word, "production");
+            continue;
+        }
+        let text = text(last);
+        assert!(text.starts_with("Nothing was changed. "), "{text}");
     }
 }
 

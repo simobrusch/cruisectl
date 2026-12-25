@@ -11,9 +11,22 @@ use crate::ui::text::plain;
 #[derive(Debug)]
 struct Named {
     name: String,
-    /// No other session with this name has it.
-    number: usize,
-    is_numbered: bool,
+    /// Only if the name alone isn't enough.
+    number: Option<usize>,
+}
+
+impl Named {
+    /// With the number. No two sessions have the same.
+    fn whole(&self) -> String {
+        match self.number {
+            Some(number) => numbered(&self.name, number),
+            None => self.name.clone(),
+        }
+    }
+}
+
+fn numbered(name: &str, number: usize) -> String {
+    format!("{name} {number}")
 }
 
 #[derive(Debug, Default)]
@@ -42,13 +55,12 @@ impl Names {
 
     /// The number, if the name alone isn't enough.
     pub fn number(&self, session: Uuid) -> Option<usize> {
-        let named = self.named.get(&session)?;
-        named.is_numbered.then_some(named.number)
+        self.named.get(&session)?.number
     }
 
     pub fn with_number(&self, session: Uuid, name: &str) -> String {
         match self.number(session) {
-            Some(number) => format!("{name} {number}"),
+            Some(number) => numbered(name, number),
             None => name.into(),
         }
     }
@@ -68,46 +80,65 @@ impl Names {
         let shells = shells.map(|shell| (shell.id, of_shell(shell)));
         let all: Vec<(Uuid, String)> = agents.chain(shells).collect();
 
-        let there: BTreeSet<Uuid> = all.iter().map(|(id, _)| *id).collect();
-        self.named.retain(|id, _| there.contains(id));
-        // Those with a number of the last time come first, so that nobody else
-        // takes it.
-        let (known, new): (Vec<_>, Vec<_>) = all
-            .into_iter()
-            .partition(|(id, _)| self.kept.contains_key(id));
-        for (id, name) in known.into_iter().chain(new) {
-            self.add(id, name);
+        let mut known = std::mem::take(&mut self.named);
+        for (id, name) in &all {
+            let same = known.remove(id).filter(|named| named.name == *name);
+            let new = || Named {
+                name: name.clone(),
+                number: None,
+            };
+            self.named.insert(*id, same.unwrap_or_else(new));
         }
-        self.kept.clear();
-        self.number_twins();
+        let mut taken = self.taken();
+        self.take_kept(&all, &mut taken);
+        self.number_new(&all, &mut taken);
     }
 
-    fn add(&mut self, id: Uuid, name: String) {
-        let is_known = |named: &Named| named.name == name;
-        if self.named.get(&id).is_some_and(is_known) {
-            return;
-        }
-        self.named.remove(&id);
-        let same = self.named.values().filter(|named| named.name == name);
-        let taken: BTreeSet<usize> = same.map(|named| named.number).collect();
-        let kept = self.kept.get(&id).copied();
-        let kept = kept.filter(|number| *number > 0 && !taken.contains(number));
-        let free = (1..=taken.len() + 1).find(|number| !taken.contains(number));
-        let named = Named {
-            name,
-            number: kept.or(free).unwrap_or(1),
-            is_numbered: kept.is_some(),
-        };
-        self.named.insert(id, named);
+    /// The whole names of those with a number.
+    fn taken(&self) -> BTreeSet<String> {
+        let all = self.named.values();
+        let numbered = all.filter(|named| named.number.is_some());
+        numbered.map(Named::whole).collect()
     }
 
-    fn number_twins(&mut self) {
-        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-        for named in self.named.values() {
-            *counts.entry(named.name.clone()).or_default() += 1;
+    /// Those with a number of the last time come first, so that nobody else takes
+    /// it.
+    fn take_kept(&mut self, all: &[(Uuid, String)], taken: &mut BTreeSet<String>) {
+        let kept = std::mem::take(&mut self.kept);
+        for (id, name) in all {
+            let number = kept.get(id).copied().filter(|number| *number > 0);
+            let free = number.filter(|number| taken.insert(numbered(name, *number)));
+            if let Some(named) = self.named.get_mut(id).filter(|_| free.is_some()) {
+                named.number = free;
+            }
         }
-        for named in self.named.values_mut() {
-            named.is_numbered |= counts[&named.name] > 1;
+    }
+
+    /// Gives a number to those that could be mixed up with another one. It must
+    /// not make the name of a third one, such as of a folder called "api 1".
+    fn number_new(&mut self, all: &[(Uuid, String)], taken: &mut BTreeSet<String>) {
+        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+        for (_, name) in all {
+            *counts.entry(name).or_default() += 1;
+        }
+        let most = 2 * all.len() + 1;
+        for (id, name) in all {
+            let is_clear = counts[name.as_str()] == 1 && !taken.contains(name);
+            let Some(named) = self.named.get_mut(id) else {
+                continue;
+            };
+            if is_clear || named.number.is_some() {
+                continue;
+            }
+            let is_free = |number: &usize| {
+                let whole = numbered(name, *number);
+                !counts.contains_key(whole.as_str()) && !taken.contains(&whole)
+            };
+            named.number = (1..=most).find(is_free);
+            taken.insert(named.whole());
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

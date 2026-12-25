@@ -217,7 +217,7 @@ fn undo_puts_a_card_back() {
     let home = Home::new();
     let mut ui = board(&home);
     ui.press("L");
-    ui.wait_for(&["Moved PAY-155 to In Progress."]);
+    ui.wait_for(&["Moved PAY-155 to In Progress.   u Undo: PAY-155 to In Progress"]);
 
     ui.press("u");
 

@@ -9,6 +9,9 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use serde::Serialize;
+
+use crate::domain::KnownText;
 use crate::paths::Paths;
 use crate::story_draft::{EditedPost, EditedText, EditorFile, EditorFiles};
 
@@ -62,17 +65,15 @@ impl Edited {
     }
 }
 
-/// What a text belongs to.
+/// What to change in the editor.
 #[derive(Clone, Copy, Debug)]
-pub enum About<'a> {
+pub enum What<'a> {
+    /// A text of a story, which has a draft on disk.
     Story(&'a EditedText),
+    /// The same for a comment.
     Post(&'a EditedPost),
-}
-
-impl<'a> From<&'a EditedText> for About<'a> {
-    fn from(about: &'a EditedText) -> Self {
-        Self::Story(about)
-    }
+    /// Any other text.
+    Text(&'a str),
 }
 
 #[derive(Clone, Debug)]
@@ -100,18 +101,42 @@ impl Editor {
     }
 
     /// Blocks until the editor ends. It gets the terminal of this program.
-    pub fn edit<'a>(&self, about: impl Into<About<'a>>) -> Edited {
-        let (files, before, lent) = match about.into() {
-            About::Story(about) => {
-                let before = about.text_in(&about.input);
-                (&self.files, before, self.files.lend(about, before))
-            }
-            About::Post(about) => {
-                let before = &*about.input.text;
-                (&self.posts, before, self.posts.lend(about, before))
-            }
+    pub fn edit(&self, what: What) -> Edited {
+        match what {
+            What::Story(about) => self.edit_draft(&self.files, about, about.text_in(&about.input)),
+            What::Post(about) => self.edit_draft(&self.posts, about, &about.input.text),
+            What::Text(text) => self.edit_text(text),
+        }
+    }
+
+    /// The caller keeps the text, so the file goes unless only it has the new one.
+    fn edit_text(&self, before: &str) -> Edited {
+        let file = match self.files.lend_alone(before) {
+            Ok(file) => file,
+            Err(source) => return Edited::nothing(&EditorError::File(source)),
         };
-        let file = match lent {
+        let ended = self.run(file.path());
+        let text = match (file.read(), ended.is_ok()) {
+            (Ok(text), _) => text,
+            (Err(_), true) => {
+                return Edited::nothing(&EditorError::Unreadable(file.keep()));
+            }
+            (Err(_), false) => before.into(),
+        };
+        let is_new = text != before;
+        let why = match ended {
+            Err(error) => Some(error),
+            Ok(()) => (!is_new).then_some(EditorError::Unchanged),
+        };
+        Edited {
+            text: is_new.then_some(text),
+            file: None,
+            why: why.map(|why| why.to_string()),
+        }
+    }
+
+    fn edit_draft(&self, files: &EditorFiles, about: &impl Serialize, before: &str) -> Edited {
+        let file = match files.lend(about, before) {
             Ok(file) => file,
             Err(source) => return Edited::nothing(&EditorError::File(source)),
         };
@@ -127,8 +152,11 @@ impl Editor {
                 file: Some(file),
                 why: ended.err().map(|error| error.to_string()),
             },
-            (Ok(_) | Err(_), ended) => {
-                files.remove(file.id);
+            (read, ended) => {
+                // Without a look at it, it stays.
+                if let Ok(text) = read {
+                    files.remove(KnownText::of(file.id, &text));
+                }
                 Edited::nothing(&ended.err().unwrap_or(EditorError::Unchanged))
             }
         }

@@ -113,7 +113,7 @@ async fn a_crash_while_jira_saves_is_settled_by_a_look() {
             assert_eq!(e.stages(), [EditStage::Writing]);
             let note = &e.open().await.notes[0];
             assert!(
-                note.contains("It doesn't have your change of: Title."),
+                note.contains("It doesn't have your change of: “Title”."),
                 "{note}"
             );
         }
@@ -151,7 +151,7 @@ async fn after_a_lost_answer_the_user_hears_what_jira_has() {
         panic!("not saved")
     };
     assert!(
-        why.contains("It doesn't have your change of: Title."),
+        why.contains("It doesn't have your change of: “Title”."),
         "{why}"
     );
     // Now it works.
@@ -284,7 +284,7 @@ async fn throwing_away_a_change_leaves_jira_alone() {
     let request = |seen| crate::domain::StoryRequest::Drop {
         id: page.id,
         seen: Some(seen),
-        confirmed: true,
+        known: None,
         texts: Vec::new(),
     };
     let answer = e.ask(request(vec![Uuid::from_u128(1)])).await;

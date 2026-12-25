@@ -9,6 +9,7 @@ mod before;
 mod choices;
 mod commands;
 mod count;
+mod deeds;
 mod dialogs;
 mod engine;
 mod frame;
@@ -40,9 +41,12 @@ mod split_frame;
 mod split_hints;
 mod split_mouse;
 mod split_stories;
+mod sprints;
 mod subject;
 mod terminals;
 mod together;
+mod typed;
+mod undoing;
 mod way;
 
 pub(super) use choices::list::List;
@@ -68,9 +72,10 @@ use super::screens::{self, Page};
 use super::theme::Theme;
 use super::unsaved::among_others;
 use super::{Cmd, ScreenId};
-use crate::domain::{Action, ItemRef, Snapshot, StoryKey};
-use crate::protocol::{ToEngine, ToUi};
+use crate::domain::{Action, ItemRef, Snapshot};
+use crate::protocol::{ToEngine, ToUi, UndoOffer};
 use crate::story_draft::{EditedPost, EditedText};
+use deeds::{Asked, OpenForm};
 use dialogs::{Dialog, Sent};
 use engine::Engine;
 use messages::Messages;
@@ -98,6 +103,9 @@ pub enum Effect {
     Edit(Box<EditedText>),
     /// The same for a comment.
     EditPost(Box<EditedPost>),
+    /// The same for a text that is nowhere on disk. Tell
+    /// [`App::on_edited_text`].
+    EditText(String),
     /// Put this into the clipboard. The user wants it or has agreed.
     Copy(String),
     /// Keep this arrangement of panes for the next time, see
@@ -124,6 +132,8 @@ const HOW_TO_QUIT: &str = "Type :q to quit.";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Note {
     HowToQuit,
+    /// Quitting would lose a text, and there is no room to ask.
+    QuitAgain,
     /// Something could not be sent. It also goes once the engine is there.
     NoEngine,
 }
@@ -144,6 +154,8 @@ pub struct Scene {
 struct Unseen {
     pending: Vec<Key>,
     prompt: Option<Prompt>,
+    /// Whether the user knows that quitting now can lose a text.
+    was_warned: bool,
 }
 
 pub struct App {
@@ -190,17 +202,26 @@ pub struct App {
     messages: Messages,
     /// Actions without a final outcome, by the ID they were sent with.
     sent: Vec<Sent>,
+    /// The same for what the user does on GitHub.
+    deeds: Vec<Asked>,
+    /// Forms that the user closed while an answer was on its way.
+    aside: Vec<OpenForm>,
+    /// What a deed has just made. It opens once the snapshot has it, if the user
+    /// does nothing else before that.
+    made: Option<ItemRef>,
+    /// Whether the user has heard of the texts from before.
+    told_texts: bool,
     last_id: u64,
+    /// The latest change that can be undone, as the engine says.
+    undo: Option<UndoOffer>,
     /// The number of the last question about a story or something on GitHub.
     last_ask: u64,
     /// How many drafts of other accounts the user has heard of.
     elsewhere: usize,
     /// What the engine hasn't answered about new stories.
     asked: Vec<new_story::Asked>,
-    /// The story in which a change of somebody else was replaced.
-    replaced: Option<StoryKey>,
-    /// Texts of others that this window has shown and the engine still keeps.
-    shown: Vec<uuid::Uuid>,
+    /// What it hasn't answered about sprints.
+    sprints_asked: Vec<sprints::Asked>,
     /// What the screens show from GitHub. The detail view has its own.
     looks: Looks,
     ai: new_story::AiStories,
@@ -264,12 +285,16 @@ impl App {
             dialogs: VecDeque::new(),
             messages: Messages::default(),
             sent: Vec::new(),
+            deeds: Vec::new(),
+            aside: Vec::new(),
+            made: None,
+            told_texts: false,
             last_id: 0,
+            undo: None,
             last_ask: 0,
             elsewhere: 0,
             asked: Vec::new(),
-            replaced: None,
-            shown: Vec::new(),
+            sprints_asked: Vec::new(),
             looks: Looks::default(),
             ai: new_story::AiStories::default(),
             posts: posts::Posts::default(),
@@ -368,6 +393,8 @@ impl App {
                 self.follow_stories();
                 self.tell_unsent();
                 self.leave_missing_panes();
+                self.follow_names();
+                self.follow_deeds();
             }
             ToUi::Synced(ages) => {
                 if let Some(snapshot) = &mut self.snapshot {
@@ -381,6 +408,7 @@ impl App {
                     self.last_click = None;
                 }
             }
+            ToUi::CanUndo(offer) => self.undo = offer,
             ToUi::NewStory { ask, answer } => {
                 self.last_click = None;
                 self.on_story_answer(ask, answer);
@@ -389,7 +417,12 @@ impl App {
                 self.last_click = None;
                 self.on_post_answer(ask, answer);
             }
+            ToUi::Sprint { ask, answer } => {
+                self.last_click = None;
+                self.on_sprint_answer(ask, *answer);
+            }
             ToUi::Details { ask, key, answer } => self.on_details(ask, &key, answer),
+            ToUi::Draft { ask, answer } => self.on_draft(ask, &answer),
             ToUi::Look { ask, answer, .. } => self.on_look(ask, answer),
             ToUi::Bye => self.on_disconnect(),
             message => self.on_session(message),
@@ -451,6 +484,7 @@ impl App {
     fn note_text(&self, note: Note) -> String {
         match (note, self.engine) {
             (Note::HowToQuit, _) => HOW_TO_QUIT.into(),
+            (Note::QuitAgain, _) => "Type :q again to quit: a text is on its way.".into(),
             (Note::NoEngine, Engine::Starting) => "The engine isn't ready yet.".into(),
             (Note::NoEngine, Engine::OtherVersion) => self.other_version(),
             (Note::NoEngine, _) => {

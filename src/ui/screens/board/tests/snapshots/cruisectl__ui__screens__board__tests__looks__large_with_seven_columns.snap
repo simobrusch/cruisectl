@@ -4,7 +4,7 @@ expression: ui.text()
 ---
   DEMO    Sprint 42   4 days left                                                                                            5 need you   2 working   1 waiting
  My work  Board  Backlog  Pipelines  Agents  Log                                                                                                 synced 20s ago
- L Card right   / Filter   Enter Open   H Card left   w New story   e Edit   c Comment   T Log time   : Type a command   ? All keys
+ L Card right   / Filter   Enter Open   H Card left   w New story   e Edit   B Sprints   c Comment   T Log time   : Type a command   ? All keys
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
                                                                                                                                                 1 more column →
  Inbox                   0  Ready                  3  In Progress             3  In Review               3  Testing                0  Waiting for release     0

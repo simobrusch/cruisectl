@@ -64,11 +64,11 @@ pub enum EditState {
 
 impl StoryEdit {
     /// Whether there is something that Jira doesn't have, as far as is known, or
-    /// that the user hasn't seen. A field that is locked by now counts too: nobody
-    /// may forget what the user typed there.
+    /// that the user hasn't seen, or a warning to give. A field that is locked by
+    /// now counts too: nobody may forget what the user typed there.
     pub fn is_changed(&self) -> bool {
         let is_sent = matches!(self.state, EditState::Sent(_));
-        is_sent || self.to_show.is_some() || self.has_text()
+        is_sent || self.to_show.is_some() || self.may_arrive || self.has_text()
     }
 
     /// Whether the user wants something else than the story had.

@@ -9,6 +9,7 @@ use std::fs::{self, DirEntry, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -20,14 +21,19 @@ use crate::paths::{Paths, create_private_dir};
 /// More than Jira would ever take.
 const LONGEST: u64 = 4 << 20;
 /// What a text belongs to.
-const ABOUT: &str = "json";
+pub(super) const ABOUT: &str = "json";
 /// Many editors show Markdown better if the file is called so.
-const TEXT: &str = "md";
+pub(super) const TEXT: &str = "md";
 
 /// The folder for these files.
 #[derive(Clone, Debug)]
 pub struct EditorFiles {
-    folder: PathBuf,
+    pub(super) folder: PathBuf,
+    /// Nobody looks for texts while one is taken away.
+    pub(super) turn: Arc<Mutex<()>>,
+    /// An editor saves this right before the next file is taken away.
+    #[cfg(test)]
+    pub just_before: Arc<Mutex<Option<(PathBuf, String)>>>,
 }
 
 /// Which text of which story this is.
@@ -97,6 +103,38 @@ impl EditorFile {
     }
 }
 
+/// A file with a text that the window still has.
+#[derive(Debug)]
+pub struct LoneFile(Option<PathBuf>);
+
+impl LoneFile {
+    pub fn path(&self) -> &Path {
+        self.0.as_deref().unwrap_or(Path::new(""))
+    }
+
+    pub fn read(&self) -> io::Result<String> {
+        read(self.path())
+    }
+
+    /// Leaves it there for the user.
+    pub fn keep(mut self) -> PathBuf {
+        self.0.take().unwrap_or_default()
+    }
+}
+
+impl Drop for LoneFile {
+    fn drop(&mut self) {
+        let removed = self.0.take().map(fs::remove_file);
+        if let Some(Err(error)) = removed.filter(|x| !is_missing(x)) {
+            tracing::warn!("could not remove the file of an editor: {}", error.kind());
+        }
+    }
+}
+
+fn is_missing(removed: &io::Result<()>) -> bool {
+    matches!(removed, Err(error) if error.kind() == ErrorKind::NotFound)
+}
+
 /// A text whose window is gone.
 #[derive(Debug, PartialEq)]
 pub struct LeftText<A = EditedText> {
@@ -126,6 +164,9 @@ impl EditorFiles {
     pub fn new(paths: &Paths) -> Self {
         Self {
             folder: paths.data_dir.join("editing"),
+            turn: Arc::default(),
+            #[cfg(test)]
+            just_before: Arc::default(),
         }
     }
 
@@ -133,6 +174,7 @@ impl EditorFiles {
     pub fn of_posts(paths: &Paths) -> Self {
         Self {
             folder: paths.data_dir.join("editing-comments"),
+            ..Self::new(paths)
         }
     }
 
@@ -160,17 +202,16 @@ impl EditorFiles {
         })
     }
 
-    /// Call this once the text is safe, or if there is nothing new in it.
-    pub fn remove(&self, id: Uuid) {
-        // The text first: without it, the other one means nothing.
-        for end in [TEXT, ABOUT] {
-            match fs::remove_file(self.path(id, end)) {
-                Err(error) if error.kind() != ErrorKind::NotFound => {
-                    tracing::warn!("could not remove the file of an editor: {}", error.kind());
-                }
-                _ => {}
-            }
-        }
+    /// The same for a text that belongs to no draft. Nobody looks for such a file
+    /// later: it goes when this is dropped.
+    pub fn lend_alone(&self, text: &str) -> io::Result<LoneFile> {
+        create_private_dir(&self.folder)?;
+        // With a name that `left` takes for none of the others.
+        let path = self.folder.join(format!("{}.text.{TEXT}", Uuid::new_v4()));
+        let mut written = create(&path)?;
+        let file = LoneFile(Some(path));
+        written.write_all(text.as_bytes())?;
+        Ok(file)
     }
 
     /// The texts that no window has any more. Blocks.
@@ -180,6 +221,8 @@ impl EditorFiles {
 
     /// The same for any kind of text.
     pub fn left_of<A: DeserializeOwned>(&self) -> LeftTexts<A> {
+        let _turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
+        self.bring_back();
         let mut left = LeftTexts::default();
         let entries = fs::read_dir(&self.folder).into_iter().flatten().flatten();
         let has_end = |entry: &DirEntry, end: &str| entry.path().extension() == Some(end.as_ref());
@@ -206,7 +249,7 @@ impl EditorFiles {
         let about = about.and_then(|about| serde_json::from_str(&about).ok());
         match (read(&path), about) {
             // A crash came before there was a text, or while it was removed.
-            (Err(error), _) if error.kind() == ErrorKind::NotFound => self.remove(id),
+            (Err(error), _) if error.kind() == ErrorKind::NotFound => self.forget(id),
             (Ok(text), Some(about)) => left.texts.push(LeftText {
                 file: id,
                 about,
@@ -216,7 +259,7 @@ impl EditorFiles {
         }
     }
 
-    fn path(&self, id: Uuid, end: &str) -> PathBuf {
+    pub(super) fn path(&self, id: Uuid, end: &str) -> PathBuf {
         self.folder.join(format!("{id}.{end}"))
     }
 }
@@ -230,17 +273,17 @@ fn is_alone(text: &Path) -> bool {
     is_ours && !is_there(&text.with_extension(ABOUT)) && is_there(text)
 }
 
-fn is_left(path: &Path) -> bool {
+pub(super) fn is_left(path: &Path) -> bool {
     File::open(path).is_ok_and(|file| file.try_lock().is_ok())
 }
 
 /// Only the user can read it.
-fn create(path: &Path) -> io::Result<File> {
+pub(super) fn create(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true).mode(0o600).open(path)
 }
 
-fn read(path: &Path) -> io::Result<String> {
+pub(super) fn read(path: &Path) -> io::Result<String> {
     let mut text = String::new();
     let file = File::open(path)?;
     file.take(LONGEST + 1).read_to_string(&mut text)?;

@@ -99,7 +99,7 @@ async fn a_refused_estimate_hides_no_replaced_text() {
     in_the_gap(&o);
     let answer = format!("{:?}", o.ask(send(&page, false)).await);
     assert!(answer.contains("What Lena wrote"), "{answer}");
-    assert!(answer.contains("Not saved: Estimate. No."), "{answer}");
+    assert!(answer.contains("Not saved: “Estimate”. No."), "{answer}");
 }
 
 #[tokio::test(start_paused = true)]

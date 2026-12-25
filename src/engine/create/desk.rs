@@ -29,7 +29,7 @@ pub(super) const LAG: Duration = Duration::from_secs(2 * 60);
 
 /// Where drafts and templates are.
 pub struct Desk {
-    pub(super) store: DraftStore,
+    pub(in crate::engine) store: DraftStore,
     pub(in crate::engine) edits: EditStore,
     pub(in crate::engine) posts: PostStore,
     /// `None` in the demo, which has nothing to do with the user's settings.

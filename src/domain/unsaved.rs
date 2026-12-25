@@ -1,6 +1,7 @@
 //! Stories in the making, and what the UI and the engine say about them.
 
 use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -98,6 +99,33 @@ pub struct KnownText {
     pub version: u64,
 }
 
+impl KnownText {
+    pub fn of(file: Uuid, text: &str) -> Self {
+        let mut version = DefaultHasher::new();
+        text.hash(&mut version);
+        Self {
+            file,
+            version: version.finish(),
+        }
+    }
+}
+
+/// A new story as a question about throwing it away has shown it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownDraft {
+    pub version: Uuid,
+    pub doubt: Option<DraftDoubt>,
+}
+
+/// Why a new story can be in Jira all the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DraftDoubt {
+    /// Nobody knows what became of it.
+    Sent,
+    /// It was sent, and Jira doesn't show it.
+    Missing,
+}
+
 /// What a window knows about the text that it sends. Several can have the same
 /// draft open, and none may write over what it hasn't seen.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,9 +136,9 @@ pub struct Typing {
     pub seen: Vec<Uuid>,
     /// Names the version with this text from now on.
     pub now: Uuid,
-    /// The files of the user's editor whose text is part of this one. They go once
-    /// it is on disk.
-    pub edited: Vec<Uuid>,
+    /// The files of the user's editor whose text is part of this one, as the window
+    /// has read them. They go once it is on disk.
+    pub edited: Vec<KnownText>,
     /// The story of Jira that is edited, `None` for a new one. What is typed must
     /// never become the other.
     pub edits: Option<StoryKey>,
@@ -120,7 +148,7 @@ pub struct Typing {
 /// closed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FoundText {
-    /// For [`Typing::edited`], if the user wants it.
+    /// Goes with the text into [`Typing::edited`], if the user wants it.
     pub file: Uuid,
     /// The ID of its field, `None` for the description.
     pub field: Option<String>,
@@ -212,14 +240,15 @@ pub enum StoryRequest {
     /// Sends a story again that wasn't found. `confirmed` as for
     /// [`StoryRequest::Send`].
     CreateAnyway { id: Uuid, confirmed: bool },
-    /// Throws the draft away. A window with its form names what it saw of the
-    /// text, as in [`Typing::seen`], and has asked the user. Without the form, the
-    /// user has to know first what became of it: `confirmed`. `texts` are those of
-    /// the user's editor that the user knows to go with it.
+    /// Throws a draft or an edit away. A window with the form names what it knew of
+    /// the text, as in [`Typing::seen`], and has asked the user. `known` and `texts`
+    /// are what the user has read in the engine's own question: how a new story was
+    /// then, and those texts of the editor that go with it. If that isn't all that
+    /// would be lost now, the engine asks.
     Drop {
         id: Uuid,
         seen: Option<Vec<Uuid>>,
-        confirmed: bool,
+        known: Option<KnownDraft>,
         texts: Vec<KnownText>,
     },
     /// The window has shown the [`Notice`] with this ID.

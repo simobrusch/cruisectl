@@ -288,6 +288,10 @@ impl Engine {
                     state.take_github(&ask, answer);
                 }
             });
+            if round == Round::Worked {
+                let engine = self.clone();
+                tokio::spawn(async move { engine.look_for_taken().await });
+            }
             Some(round)
         };
         turns.take(by, fetch).await;

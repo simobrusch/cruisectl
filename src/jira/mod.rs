@@ -3,7 +3,6 @@
 pub mod adf;
 mod board;
 mod client;
-mod clock;
 mod cloud;
 mod comment;
 mod create;
@@ -27,6 +26,8 @@ mod reading;
 mod refusal;
 mod rights;
 mod round;
+mod sprint_changes;
+mod sprint_contents;
 mod sprints;
 mod stories;
 mod take_back;

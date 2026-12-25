@@ -5,7 +5,7 @@ use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 use super::{App, Effect, Engine, PostYes, Question, What};
-use crate::domain::{FoundText, PostRequest, Typing, start_of};
+use crate::domain::{FoundText, KnownText, PostRequest, Typing, start_of};
 use crate::story_draft::{EditedPost, EditorFile};
 use crate::ui::editor::Edited;
 
@@ -29,7 +29,7 @@ pub(super) struct Saves {
 /// saved that.
 #[derive(Debug)]
 struct Carried {
-    id: Uuid,
+    text: KnownText,
     /// Says that this window still needs it.
     _file: Option<EditorFile>,
     /// The first question that had its text.
@@ -40,7 +40,7 @@ struct Carried {
 #[derive(Debug)]
 struct Offer {
     text: String,
-    file: Option<Uuid>,
+    file: Option<KnownText>,
     guard: Option<EditorFile>,
 }
 
@@ -61,7 +61,7 @@ impl Saves {
         Typing {
             seen,
             now,
-            edited: self.carried.iter().map(|one| one.id).collect(),
+            edited: self.carried.iter().map(|one| one.text).collect(),
             edits: None,
         }
     }
@@ -169,8 +169,8 @@ impl App {
         let text = text?;
         let start = start_of(&text);
         posting.saves.offer = Some(Offer {
+            file: file.as_ref().map(|file| KnownText::of(file.id, &text)),
             text,
-            file: file.as_ref().map(|file| file.id),
             guard: file,
         });
         match why {
@@ -187,8 +187,8 @@ impl App {
         let start = found.start();
         if let Some(posting) = self.posting() {
             posting.saves.offer = Some(Offer {
+                file: Some(KnownText::of(found.file, &found.text)),
                 text: found.text,
-                file: Some(found.file),
                 guard: None,
             });
             let text = format!("{FOUND}\n{start}\nUse it instead of the one in the draft?");
@@ -211,8 +211,8 @@ impl App {
         };
         sheet.problem = None;
         sheet.on_edited(offer.text);
-        posting.saves.carried.extend(offer.file.map(|id| Carried {
-            id,
+        posting.saves.carried.extend(offer.file.map(|text| Carried {
+            text,
             _file: offer.guard,
             sent_in: None,
         }));

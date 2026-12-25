@@ -6,7 +6,7 @@ use super::App;
 use super::panes::LIST;
 use crate::protocol::ToUi;
 use crate::ui::Cmd;
-use crate::ui::pane::Pane;
+use crate::ui::pane::{Listed, Pane};
 use crate::ui::screens::detail::Detail;
 
 const HAS_ENDED: &str = "The program has ended. Press Esc to go back.";
@@ -105,7 +105,7 @@ impl App {
         for id in self.panes.sessions() {
             let is_there = self.session_name(id).is_some();
             if let Some(pane) = self.panes.of(id).filter(|_| is_there) {
-                pane.is_known = true;
+                pane.listed = Listed::Yes;
             }
         }
     }
@@ -134,13 +134,13 @@ impl App {
                 continue;
             };
             if let Some(is_over) = state {
-                pane.is_known = true;
+                pane.listed = Listed::Yes;
                 // The engine that could tell its end is gone.
                 if is_over && !pane.has_ended() && pane.has_view() {
                     pane.on_end();
                     self.say_ended(id);
                 }
-            } else if pane.is_known && !pane.has_ended() {
+            } else if pane.listed == Listed::Yes && !pane.has_ended() {
                 self.leave_gone(id);
             }
         }

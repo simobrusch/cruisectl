@@ -173,6 +173,16 @@ pub fn send(page: &StoryPage, confirmed: bool) -> StoryRequest {
     }
 }
 
+/// As from the form.
+pub fn throw_away(page: &StoryPage) -> StoryRequest {
+    StoryRequest::Drop {
+        id: page.id,
+        seen: Some(vec![page.version]),
+        known: None,
+        texts: Vec::new(),
+    }
+}
+
 /// The form after this answer, as the window goes on with it.
 pub fn followed(page: &StoryPage, answer: StoryAnswer) -> StoryPage {
     match answer {

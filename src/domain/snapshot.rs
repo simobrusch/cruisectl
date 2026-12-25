@@ -1,13 +1,13 @@
 //! Everything the engine knows at one moment.
 
-use jiff::{Timestamp, civil::Date};
+use jiff::{SignedDuration, Timestamp, civil::Date};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    ItemRef, JiraAccount, Person, Pr, Repo, Review, Run, Session, Shell, StatusId, Story, StoryKey,
-    Unsaved, UnsavedEdit, UnsentPost, Verdict,
+    Cancelled, Doubt, Ended, ItemRef, JiraAccount, KeptText, Person, Pr, Repo, Review, Run,
+    Session, Shell, StatusId, Story, StoryKey, Unsaved, UnsavedEdit, UnsentPost, Verdict,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +71,8 @@ pub enum Right {
     Rank,
     /// Into a sprint and out of it.
     Plan,
+    /// To create, start and complete sprints.
+    Sprints,
 }
 
 /// A right that the user surely lacks for the stories of a project. A board can
@@ -80,6 +82,9 @@ pub struct Denied {
     pub project: String,
     pub right: Right,
 }
+
+/// How long an ordinary cancel has to end a run.
+const TIME_TO_CANCEL: SignedDuration = SignedDuration::from_mins(1);
 
 /// The state that the engine sends to the UI.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -120,15 +125,22 @@ pub struct Snapshot {
     pub putting_back: Vec<StoryKey>,
     /// Pull requests and runs that something is being done to on GitHub.
     pub under_way: Vec<ItemRef>,
+    /// What was sent to GitHub and is not settled, newest first.
+    pub doubts: Vec<Doubt>,
+    /// How the others ended that were settled in the last day.
+    pub ended: Vec<Ended>,
+    /// What the user wrote for GitHub and what is not there, newest first.
+    pub texts: Vec<KeptText>,
+    pub cancelled: Vec<Cancelled>,
     /// One entry for each action.
     pub log: Vec<LogEntry>,
     /// When Jira last answered.
     pub synced_at: Option<Timestamp>,
     pub problems: Vec<String>,
-    /// Whether most of it was left out, because there was too much. Then an empty
-    /// list says nothing.
-    pub is_bare: bool,
     pub pauses: Vec<Pause>,
+    /// Some of it was too long and is left out, so what is missing here can still be
+    /// there.
+    pub is_cut: bool,
 }
 
 /// A service that nobody asks for new data right now.
@@ -183,6 +195,20 @@ impl Snapshot {
         }
     }
 
+    /// Whether an ordinary cancel didn't work, so that the user may force it.
+    pub fn may_force(&self, repo: &str, run: u64, attempt: u32, now: Timestamp) -> bool {
+        let is_it = |known: &&Run| known.repo == repo && known.id == run;
+        let run_now = self.runs.iter().find(is_it);
+        let goes_on = run_now.is_some_and(|run| run.attempt == attempt && run.state.may_go_on());
+        let had_time = |cancelled: &Cancelled| {
+            cancelled.repo == repo
+                && cancelled.run == run
+                && cancelled.attempt == attempt
+                && now.duration_since(cancelled.at) >= TIME_TO_CANCEL
+        };
+        goes_on && self.cancelled.iter().any(had_time)
+    }
+
     /// Whether this is about a review that the user has not given yet. A team
     /// can be answered by anybody in it, and nobody knows who that is.
     pub fn waits_for_my_review(&self, review: &Review) -> bool {
@@ -221,10 +247,22 @@ impl Snapshot {
 
     /// The project of the story, if the user surely lacks this right there.
     pub fn denies(&self, right: Right, story: &StoryKey) -> Option<&str> {
-        let (project, _) = story.0.rsplit_once('-')?;
+        let project = story.project()?;
         let mut denied = self.denied.iter().filter(|denied| denied.right == right);
         let denied = denied.find(|denied| denied.project == project)?;
         Some(&denied.project)
+    }
+
+    /// The project whose sprints the user surely may not change.
+    pub fn denies_sprints(&self) -> Option<&str> {
+        let mut denied = self.denied.iter();
+        let denied = denied.find(|denied| denied.right == Right::Sprints)?;
+        Some(&denied.project)
+    }
+
+    /// Whether there are sprints to create, to start and to complete here.
+    pub fn can_change_sprints(&self) -> bool {
+        self.board.has_sprints() && self.denies_sprints().is_none()
     }
 
     /// The last column that has a status.
@@ -267,8 +305,12 @@ impl LogEntry {
     pub const UNKNOWN: &str = "cruisectl ended before it could save the result, so it's unclear \
         whether this worked. After the next sync, the board shows what Jira says.";
 
+    /// The same for a change on GitHub.
+    pub const UNKNOWN_ON_GITHUB: &str = "cruisectl ended before it could save the result, so \
+        it's unclear whether this worked. Look at it on GitHub.";
+
     pub fn is_unknown(&self) -> bool {
-        self.result == Self::UNKNOWN
+        [Self::UNKNOWN, Self::UNKNOWN_ON_GITHUB].contains(&self.result.as_str())
     }
 }
 

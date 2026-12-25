@@ -15,6 +15,7 @@ use ratatui::text::Line;
 use uuid::Uuid;
 
 pub(super) use self::ai::AiStories;
+pub(super) use self::edit::NOT_HERE;
 use self::saving::{Carried, Keeping, Offer};
 use super::dialogs::Dialog;
 use super::hints::{Hint, place};
@@ -66,6 +67,8 @@ pub(super) struct Writing {
 #[derive(Debug)]
 pub(super) struct Asked {
     ask: u64,
+    /// Whose data the answer is about.
+    account: Option<JiraAccount>,
     what: What,
     /// How the user knows the story.
     name: String,
@@ -103,14 +106,24 @@ pub(super) enum Yes {
     Send(Box<StoryRequest>),
     /// What the user's editor left.
     UseText,
-    /// Edit the story once more.
-    EditAgain,
+    /// Edit this story once more.
+    EditAgain(StoryKey),
     /// Go on with the form that is open.
     GoOn,
     /// The texts of this request may go to the AI program.
     LetAi(u64),
     /// Delete the story that was made from this draft.
     TakeBack(Uuid),
+}
+
+impl Yes {
+    /// Whether it does something with the form that is open.
+    pub fn is_about_form(&self) -> bool {
+        matches!(
+            self,
+            Self::Agree | Self::Confirm | Self::ThrowAway | Self::UseText
+        )
+    }
 }
 
 impl Writing {
@@ -193,6 +206,7 @@ impl App {
             self.note = Some(Note::NoEngine);
             return Vec::new();
         }
+        let left = self.leave_form_below();
         let account = self.account();
         let edits = match &request {
             StoryRequest::Edit { key } => Some(key.clone()),
@@ -201,7 +215,23 @@ impl App {
         let effect = self.ask(account.clone(), request, What::Page, name);
         let writing = Writing::new(account, edits, self.last_ask, is_typed);
         self.dialogs.push_front(Dialog::Story(Box::new(writing)));
-        vec![effect]
+        left.into_iter().chain([effect]).collect()
+    }
+
+    /// A question can come over a form, and its answer can open another story. Only
+    /// one form is saved and gets answers, so there is never a second one.
+    fn leave_form_below(&mut self) -> Vec<Effect> {
+        let Some(writing) = self.writing() else {
+            return Vec::new();
+        };
+        let effects = if writing.waits_for.is_some() {
+            self.stop_waiting()
+        } else {
+            self.leave_story()
+        };
+        // They would be about the next form.
+        self.dialogs.retain(|dialog| !dialog.is_about_form());
+        effects
     }
 
     fn ask(
@@ -222,6 +252,7 @@ impl App {
         self.asked.push(Asked {
             is_edit,
             ask: self.last_ask,
+            account: account.clone(),
             what,
             name: clean(name),
         });
@@ -392,7 +423,7 @@ impl App {
             StoryRequest::Drop {
                 id,
                 seen,
-                confirmed: true,
+                known: None,
                 texts: Vec::new(),
             },
             What::Other,
@@ -415,7 +446,7 @@ impl App {
             Yes::Send(request) => self.drop_known(*request),
             Yes::LetAi(ask) => self.on_ai_allowed(ask),
             Yes::TakeBack(id) => self.ask_back(id, true),
-            Yes::EditAgain => self.edit_replaced(),
+            Yes::EditAgain(key) => self.edit_story(&key),
             Yes::GoOn => Vec::new(),
             Yes::UseText => {
                 self.use_offer();

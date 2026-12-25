@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use crossterm::event::KeyCode;
-use cruisectl::domain::{Action, Snapshot};
+use cruisectl::domain::Snapshot;
 use cruisectl::ui::app::App;
 use cruisectl::ui::key::display;
 use cruisectl::ui::keymap::{Binding, KeyMap};
@@ -93,7 +93,6 @@ fn keys_for_terminals_say_where() {
             ("V", " Use this in an open terminal."),
             ("y", " Use this in an open terminal."),
             ("i", " Use this in an open terminal."),
-            ("x", " Use this in :agents."),
             ("g s", " Use this in :agents."),
         ] {
             if screen == ":agents" && key != "V" && key != "y" {
@@ -103,6 +102,22 @@ fn keys_for_terminals_say_where() {
             assert_eq!(press(&mut ui, key), 0);
             assert_eq!(ui.bottom(), text, "{screen} {key}");
         }
+    }
+}
+
+/// It stops an agent, and later also something on GitHub.
+#[test]
+fn stopping_something_on_github_comes_later() {
+    for screen in everywhere().filter(|screen| *screen != ":agents") {
+        let is_on_github = [":work", ":pipelines", DETAILS].contains(&screen);
+        let text = if is_on_github {
+            " Not available yet."
+        } else {
+            " Use this in :agents."
+        };
+        let mut ui = open_any(screen, snapshot());
+        assert_eq!(press(&mut ui, "x"), 0);
+        assert_eq!(ui.bottom(), text, "{screen}");
     }
 }
 
@@ -145,7 +160,8 @@ fn shift_tab_goes_to_the_tab_before() {
 fn u_undoes_from_everywhere() {
     for screen in everywhere() {
         let mut ui = open_any(screen, snapshot());
-        assert_eq!(ui.keys("u"), [act(1, Action::undo(), false)], "{screen}");
+        ui.app.on_message(can_undo(0, "PAY-155 to In Progress"));
+        assert_eq!(ui.keys("u"), [act(1, undo(), false)], "{screen}");
         ui.size = (120, 56);
         ui.keys("?");
         assert!(ui.shows("Undo"), "{}", ui.text());

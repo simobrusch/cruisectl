@@ -24,8 +24,10 @@ pub fn finish(via: Option<&str>) -> Action {
     }
 }
 
+/// The question says what it is about, so the number does not matter.
 pub fn undo_via(via: &str) -> Action {
     Action::Undo {
+        change: 0,
         via: Some(via.into()),
         fields: Vec::new(),
     }
@@ -194,7 +196,7 @@ async fn an_own_change_in_between_is_no_colleague() {
 async fn an_undo_asks_again_about_a_new_owner() {
     let t = synced_engine().await;
     t.act(finish(None)).await;
-    choosing(&t, Action::undo(), false).await;
+    choosing(&t, t.latest_undo(), false).await;
     give_to(&t, "PAY-142", "Lena");
 
     assert_eq!(ask(&t, undo_via("51"), false).await, whose("Lena"));
@@ -208,7 +210,7 @@ async fn an_undo_asks_again_about_a_new_owner() {
 async fn an_answered_undo_leaves_the_move_of_a_colleague() {
     let t = synced_engine().await;
     t.act(finish(None)).await;
-    choosing(&t, Action::undo(), false).await;
+    choosing(&t, t.latest_undo(), false).await;
     t.moved_elsewhere("PAY-142", "Done", "In Review").await;
     t.engine.sync().await;
     let sent = t.fake.changes().len();
@@ -223,7 +225,7 @@ async fn an_answered_undo_leaves_the_move_of_a_colleague() {
 async fn the_answers_of_an_undo_outlive_a_busy_story() {
     let t = synced_engine().await;
     t.act(finish(None)).await;
-    choosing(&t, Action::undo(), false).await;
+    choosing(&t, t.latest_undo(), false).await;
     t.fake.on_change(after(5));
     let engine = t.engine.clone();
     let action = rank("PAY-142", None);
@@ -247,7 +249,7 @@ async fn two_changes(t: &Setup) {
 async fn a_skipped_undo_makes_room_for_the_one_before_it() {
     let t = synced_engine().await;
     two_changes(&t).await;
-    choosing(&t, Action::undo(), false).await;
+    choosing(&t, t.latest_undo(), false).await;
     let sent = t.fake.changes().len();
 
     let undone = ask(&t, Action::SkipUndo, false).await;
@@ -266,7 +268,7 @@ async fn a_skipped_undo_makes_room_for_the_one_before_it() {
 async fn the_undo_after_a_skipped_one_asks_for_itself() {
     let t = synced_engine().await;
     two_changes(&t).await;
-    choosing(&t, Action::undo(), true).await;
+    choosing(&t, t.latest_undo(), true).await;
     give_to(&t, "PAY-155", "Lena");
     let sent = t.fake.changes().len();
 
@@ -275,7 +277,7 @@ async fn the_undo_after_a_skipped_one_asks_for_itself() {
     let question = "PAY-155 is Lena's story. Move it anyway?";
     assert_eq!(outcome, asks(question));
     assert_eq!(t.fake.changes().len(), sent);
-    let undone = ask(&t, Action::undo(), true).await;
+    let undone = ask(&t, t.latest_undo(), true).await;
     assert_eq!(undone, done("Undone: moved PAY-155 to To Do."));
 }
 
@@ -283,7 +285,7 @@ async fn the_undo_after_a_skipped_one_asks_for_itself() {
 async fn skipping_the_last_undo_sends_nothing() {
     let t = synced_engine().await;
     t.act(finish(None)).await;
-    choosing(&t, Action::undo(), false).await;
+    choosing(&t, t.latest_undo(), false).await;
     let sent = t.fake.changes().len();
 
     let outcome = ask(&t, Action::SkipUndo, false).await;
@@ -298,7 +300,7 @@ async fn skipping_the_last_undo_sends_nothing() {
 async fn an_undo_is_only_skipped_once_the_one_before_it_starts() {
     let t = synced_engine().await;
     two_changes(&t).await;
-    choosing(&t, Action::undo(), false).await;
+    choosing(&t, t.latest_undo(), false).await;
     t.fake.on_change(after(5));
     let engine = t.engine.clone();
     let action = rank("PAY-155", None);
@@ -338,7 +340,7 @@ async fn only_the_last_ten_questions_of_a_client_are_kept() {
 async fn skipping_never_takes_back_a_newer_change() {
     let t = synced_engine().await;
     two_changes(&t).await;
-    choosing(&t, Action::undo(), false).await;
+    choosing(&t, t.latest_undo(), false).await;
     t.engine
         .act(t.me, 8, move_to("PAY-158", "In Progress"), true)
         .await;

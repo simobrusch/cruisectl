@@ -6,8 +6,8 @@ use super::super::create::drafts;
 use super::super::fake::{Reply, failing};
 use super::super::{Setup, open_store, synced_engine};
 use crate::domain::{
-    Audience, AudienceKind, PostAnswer, PostInput, PostKind, PostNotice, PostPage, PostRequest,
-    PostStage, StoryKey, TypedPost, Typing,
+    Audience, AudienceKind, KnownText, PostAnswer, PostInput, PostKind, PostNotice, PostPage,
+    PostRequest, PostStage, StoryKey, TypedPost, Typing,
 };
 use crate::engine::{Desk, Engine};
 use crate::ports::{PortError, Posted};
@@ -81,7 +81,7 @@ impl Window {
         Self { input, ..self }
     }
 
-    pub fn post(&mut self, edited: &[Uuid]) -> TypedPost {
+    pub fn post(&mut self, edited: &[KnownText]) -> TypedPost {
         let (seen, now) = (self.seen.clone(), Uuid::new_v4());
         self.seen.push(now);
         TypedPost {

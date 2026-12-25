@@ -8,20 +8,23 @@ use uuid::Uuid;
 
 use super::address::Address;
 use super::choices::{Choices, Reaction};
+use super::deeds::OpenForm;
 use super::ideas::Ideas;
 use super::keys::is_plain;
 use super::menu::{Menu, Picked};
-use super::new_story::Writing;
+use super::new_story::{NOT_HERE, Writing};
 use super::pasted::Texts;
 use super::posts::Posting;
 use super::questions::{Answer, Question};
+use super::sprints::SprintBox;
+use super::typed::TypedWord;
 use super::{App, Effect};
-use crate::domain::Action;
+use crate::domain::{Action, Consent};
 use crate::protocol::{ActionOutcome, ToEngine};
 use crate::ui::hits::Hits;
 use crate::ui::theme::Theme;
 
-const UNCHANGED: &str = "Nothing was changed.";
+pub(super) const UNCHANGED: &str = "Nothing was changed.";
 /// After a cancelled undo, which would hide the older ones for good.
 pub(super) const STILL_FIRST: &str =
     "Nothing was changed. The next undo asks this again, and u there skips it.";
@@ -46,6 +49,12 @@ pub(super) enum Dialog {
     Post(Box<Posting>),
     /// What an AI suggests.
     Ideas(Box<Ideas>),
+    /// What a sprint needs before it is created, starts or ends.
+    Sprint(Box<SprintBox>),
+    /// What the user fills in for GitHub.
+    Form(Box<OpenForm>),
+    /// Needs a certain word instead of a yes.
+    Typed(Box<TypedWord>),
 }
 
 /// An action that the engine has not answered yet.
@@ -98,6 +107,10 @@ impl Dialog {
             Self::Story(writing) => writing.draw(frame, body, theme, now, waiting, hits),
             Self::Post(posting) => posting.draw(frame, body, theme, now, hits),
             Self::Ideas(ideas) => ideas.draw(frame, body, theme, now, hits),
+            Self::Sprint(sprint) => sprint.draw(frame, body, theme, now, hits),
+            Self::Typed(typed) => typed.draw(frame, body, theme, now, hits),
+            // It shows data as a screen does, so the frame draws it like one.
+            Self::Form(_) => {}
         }
     }
 
@@ -111,11 +124,20 @@ impl Dialog {
             Self::Story(writing) => writing.takes_answers(now),
             Self::Post(posting) => posting.takes_answers(now),
             Self::Ideas(ideas) => ideas.takes_answers(now),
+            Self::Sprint(sprint) => sprint.takes_answers(now),
+            Self::Form(form) => form.takes_answers(now),
+            Self::Typed(typed) => typed.takes_answers(now),
         }
     }
 
     pub fn is_restart(&self) -> bool {
         matches!(self, Self::Question(question) if matches!(question.yes, Answer::Restart(_)))
+    }
+
+    /// Whether it is the form that a question about its sprint lies on top of. It
+    /// is no question of its own.
+    pub fn is_sprint_form(&self) -> bool {
+        matches!(self, Self::Sprint(_))
     }
 
     /// Whether it asks about a text that the user has just pasted.
@@ -138,17 +160,27 @@ impl Dialog {
         matches!(self, Self::Question(question) if is_it(&question.yes))
     }
 
+    pub fn is_about_form(&self) -> bool {
+        let is_it = |yes: &Answer| matches!(yes, Answer::Story(yes) if yes.is_about_form());
+        matches!(self, Self::Question(question) if is_it(&question.yes))
+    }
+
     pub fn is_about_story(&self) -> bool {
         match self {
             Self::Question(question) => {
                 matches!(
                     question.yes,
-                    Answer::Act(..) | Answer::Story(_) | Answer::Post(_)
+                    Answer::Act(..) | Answer::Story(_) | Answer::Post(_) | Answer::Sprint(_)
                 )
             }
-            // It knows its account, and nobody wants to lose a text.
-            Self::Story(_) | Self::Post(_) => false,
-            Self::Choices(_) | Self::Address(_) | Self::Menu(_) | Self::Ideas(_) => true,
+            // It knows its account, and nobody wants to lose a text. The others are
+            // about GitHub.
+            Self::Story(_) | Self::Post(_) | Self::Form(_) | Self::Typed(_) => false,
+            Self::Choices(_)
+            | Self::Address(_)
+            | Self::Menu(_)
+            | Self::Ideas(_)
+            | Self::Sprint(_) => true,
         }
     }
 
@@ -157,11 +189,7 @@ impl Dialog {
         match self {
             Self::Question(question) => Self::Question(question.again()),
             Self::Choices(choices) => Self::Choices(choices.again()),
-            other @ (Self::Address(_)
-            | Self::Menu(_)
-            | Self::Story(_)
-            | Self::Post(_)
-            | Self::Ideas(_)) => other,
+            other => other,
         }
     }
 }
@@ -169,7 +197,7 @@ impl Dialog {
 impl App {
     pub(super) fn on_outcome(&mut self, id: u64, outcome: ActionOutcome) {
         let Some(index) = self.sent.iter().position(|sent| sent.id == id) else {
-            return;
+            return self.on_deed_outcome(id, outcome);
         };
         let Sent {
             action,
@@ -179,15 +207,25 @@ impl App {
         } = self.sent.remove(index);
         match outcome {
             ActionOutcome::Done(text) if text.is_empty() => {}
-            ActionOutcome::Done(text) => self.messages.inform(&text),
-            ActionOutcome::Replaced { key, notice } => self.tell_replaced(&notice, &key.0),
-            ActionOutcome::Failed(text) => self.messages.fail(&text),
+            ActionOutcome::Done(text) => {
+                let offer = self.offer_after(id);
+                self.messages.inform_with(&text, offer);
+            }
+            ActionOutcome::Replaced { .. } if is_foreign => self.messages.fail(NOT_HERE),
+            ActionOutcome::Replaced { key, notice } => self.tell_replaced(&notice, &key),
+            // Some of the stories may have moved.
+            ActionOutcome::Failed(text) => {
+                let offer = self.offer_after(id);
+                self.messages.fail_with(&text, offer);
+            }
             ActionOutcome::Busy(text) => {
                 self.messages.fail(&text);
                 self.dialogs.extend(question.map(Dialog::again));
             }
-            // Only a deed gets this, and the UI has no form for one yet.
-            ActionOutcome::NeedsTyped { question, .. } => self.messages.fail(&question),
+            // Only a deed gets the others.
+            ActionOutcome::Made { text, .. }
+            | ActionOutcome::Taken { text, .. }
+            | ActionOutcome::NeedsTyped { question: text, .. } => self.messages.fail(&text),
             ActionOutcome::Choose { .. }
             | ActionOutcome::NeedsFields(_)
             | ActionOutcome::NeedsConfirmation(_)
@@ -245,6 +283,9 @@ impl App {
                 let wish = ideas.on_key(event, now);
                 self.on_ideas_wish(wish)
             }
+            Some(Dialog::Sprint(_)) => self.on_sprint_key(event, now),
+            Some(Dialog::Form(_)) => self.on_form_key(event),
+            Some(Dialog::Typed(_)) => self.on_typed_key(event, now),
             None => Vec::new(),
         }
     }
@@ -265,7 +306,8 @@ impl App {
 
     /// Every key except the answers and those for scrolling is ignored. Nothing
     /// counts before the question was drawn. A yes or a skip has to wait for a
-    /// moment, and a yes also for the end of the text. A no changes nothing.
+    /// moment, and a yes also for the end of the text. A no counts at once, unless
+    /// it closes a text of somebody else that is shown only here.
     fn on_answer(&mut self, event: KeyEvent, now: Timestamp) -> Vec<Effect> {
         let Some(Dialog::Question(question)) = self.dialogs.front_mut() else {
             return Vec::new();
@@ -279,8 +321,13 @@ impl App {
             }
             return Vec::new();
         }
-        let yes = is_plain(event, 'y') && question.was_read() && question.takes_answers(now);
-        let no = is_plain(event, 'n') || event.code == KeyCode::Esc;
+        if let Some(doubt) = question.is_not_there(event, now) {
+            return self.settle_doubt(doubt, false);
+        }
+        let yes = is_plain(event, 'y') && question.takes_yes(now);
+        let can_say_no = !matches!(question.yes, Answer::Seen(_));
+        let is_no = can_say_no && is_plain(event, 'n') || event.code == KeyCode::Esc;
+        let no = is_no && question.takes_no(now);
         if !(yes || no) {
             match event.code {
                 KeyCode::Down => question.scroll_down(),
@@ -291,13 +338,22 @@ impl App {
             }
             return Vec::new();
         }
+        let shown = question.notice;
         if yes {
             let answer = question.yes.clone();
-            return self.settle(answer);
+            // First, or the story would come with the same text again.
+            let shown = shown.map(|notice| self.say_shown(notice));
+            let settled = self.settle(answer);
+            return shown.into_iter().chain(settled).collect();
         }
         if let Answer::Copy(session, _) = question.yes {
             self.panes.may_copy.insert(session, false);
         }
+        let refused = match &question.yes {
+            Answer::Deed(asked) => Some(asked.id),
+            _ => None,
+        };
+        let keeps_text = matches!(question.yes, Answer::DropText);
         let kept = question.kept_story();
         self.posts.read.extend(question.notice());
         if let Some(text) = question.after_no {
@@ -307,12 +363,34 @@ impl App {
         if let Some(id) = kept {
             self.settle_made(id);
         }
-        Vec::new()
+        if let Some(id) = refused {
+            self.reopen_form(id);
+        }
+        if keeps_text {
+            return self.keep_text();
+        }
+        let shown = shown.map(|notice| self.say_shown(notice));
+        shown.into_iter().collect()
     }
 
     fn settle(&mut self, answer: Answer) -> Vec<Effect> {
         match answer {
             Answer::Act(id, action) => self.act_again(id, action, true),
+            Answer::Deed(asked) => {
+                self.dialogs.pop_front();
+                self.send_deed(*asked, Consent::Yes)
+            }
+            Answer::Quit => self.quit(),
+            Answer::OtherLogin(both) => {
+                self.dialogs.pop_front();
+                let (now, errand) = *both;
+                self.go_on_as(&now, errand)
+            }
+            Answer::DropText => {
+                self.dialogs.pop_front();
+                self.drop_text()
+            }
+            Answer::Seen(doubt) => self.settle_doubt(*doubt, true),
             // By now it would stop more than the user has read.
             Answer::Shutdown(named) if self.sessions_to_lose().has_more_than(&named) => {
                 self.dialogs.pop_front();
@@ -331,6 +409,7 @@ impl App {
             Answer::Restart(_) => self.restart_engine(),
             Answer::Story(yes) => self.on_yes(yes),
             Answer::Post(yes) => self.on_post_yes(yes),
+            Answer::Sprint(yes) => self.on_sprint_yes(yes),
             answer => {
                 self.dialogs.pop_front();
                 self.settle_for_pane(answer)
@@ -354,11 +433,12 @@ impl App {
         })]
     }
 
-    /// What the engine asks then is about the undo before it.
+    /// What the engine asks then is about the undo before it. It knows from `id`
+    /// which one that is, so nothing has to name the change.
     fn skip_undo(&mut self, id: u64) -> Vec<Effect> {
         self.sent.push(Sent {
             question: self.dialogs.pop_front(),
-            ..Sent::new(id, Action::undo())
+            ..Sent::new(id, Action::undo(0))
         });
         vec![Effect::Send(ToEngine::Act {
             id,

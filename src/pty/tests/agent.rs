@@ -54,8 +54,7 @@ async fn it_sees_nothing_of_the_home_but_its_login() {
     if !has_sandbox() {
         return;
     }
-    let mut fake = Fake::new();
-    fake.logins.push(fake.home.join(".missing"));
+    let fake = Fake::new();
 
     let (text, _) = fake
         .as_agent(
@@ -69,7 +68,6 @@ async fn it_sees_nothing_of_the_home_but_its_login() {
     assert!(text.contains("home: .agent\r\n"), "{text}");
     assert!(text.contains("the agent's own login"), "{text}");
     assert!(!text.contains(SECRET), "{text}");
-    assert!(!text.contains(".missing"), "{text}");
     assert!(!text.contains("sees "), "{text}");
     assert!(text.ends_with("end\r\n"), "{text}");
 }
@@ -86,11 +84,10 @@ async fn it_changes_nothing_but_its_own() {
     let (text, _) = fake
         .as_agent(
             "try() { \"$@\" && echo \"it did: $*\"; }; objects=../../store/objects; \
-             for folder in ~/.agent $objects; do try touch $folder/new; try mkdir $folder/new; \
+             for folder in $objects; do try touch $folder/new; try mkdir $folder/new; \
              try ln -s /usr $folder/new; try cp file $folder/new; try chmod 777 $folder; \
              try rm -rf $folder; try mv $folder ~/moved; done; \
-             try touch ~/.agent/login; try cp file ~/.agent/login; try rm -f ~/.agent/login; \
-             try mv ~/.agent/login ~/.agent/new; try chmod 777 ~/.agent/login; \
+             try rm -rf ~/.agent; try mv ~/.agent ~/moved; \
              try mv file \"$TMPDIR/new\"",
         )
         .await;
@@ -277,14 +274,13 @@ async fn odd_names_open_nothing_else() {
         let mut fake = fake;
         let login = fake.home.join(OsStr::from_bytes(name));
         write(&login.join("login"), "the agent's own login");
-        fake.logins = vec![login];
+        fake.login = login;
         let before = not_its_own(&fake);
 
         let (text, ended) = fake
             .as_agent(
                 "cat ~/*/login; echo two >file; git commit -qam two && echo committed; \
-                 cat ~/.agent/login ~/.ssh/id_ed25519; mv .git old; for one in ~/*/login; do \
-                 echo bad >\"$one\"; done",
+                 cat ~/.agent/login ~/.ssh/id_ed25519; mv .git old",
             )
             .await;
 

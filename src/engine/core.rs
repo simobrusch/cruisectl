@@ -59,6 +59,9 @@ struct Shared {
     next_news: tokio::sync::Mutex<Instant>,
     /// Where drafts are. Without it, nobody can write new stories.
     desk: OnceLock<Arc<Desk>>,
+    /// Held by whoever changes a sprint: one at a time, since a change has several
+    /// steps.
+    sprint_turn: tokio::sync::Mutex<()>,
 }
 
 impl Engine {
@@ -84,6 +87,7 @@ impl Engine {
                 terminals: Terminals::default(),
                 next_news: tokio::sync::Mutex::new(Instant::now()),
                 desk: OnceLock::new(),
+                sprint_turn: tokio::sync::Mutex::default(),
             }),
         }
     }
@@ -185,6 +189,7 @@ impl Engine {
         let mut state = self.lock();
         state.forget_client(client);
         state.github.forget_client(client);
+        state.deeds.forget_client(client);
     }
 
     /// How many sessions a stop of the engine would end.
@@ -377,6 +382,10 @@ impl Engine {
     /// Fails if there is one already.
     pub(super) fn set_desk(&self, desk: Desk) -> Result<(), Arc<Desk>> {
         self.shared.desk.set(Arc::new(desk))
+    }
+
+    pub(super) fn sprint_turn(&self) -> &tokio::sync::Mutex<()> {
+        &self.shared.sprint_turn
     }
 
     pub(super) fn sources(&self) -> &Sources {

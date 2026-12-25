@@ -179,7 +179,7 @@ async fn an_unclear_story_can_be_thrown_away() {
     let page = w.written(None).await;
     w.send(&page).await;
 
-    assert_eq!(w.ask(drop_it(page.id)).await, done(""));
+    assert_eq!(w.throw_away(page.id).await, done(""));
 
     assert_eq!((w.stages(), w.on_disk()), (vec![], vec![]));
 }
@@ -315,20 +315,22 @@ async fn throwing_an_unclear_story_away_asks_first() {
     let throw = || StoryRequest::Drop {
         id: page.id,
         seen: None,
-        confirmed: false,
+        known: None,
         texts: Vec::new(),
     };
 
     let answer = w.ask(throw()).await;
-    let text = "Jira may have this story already.\nThrow it away?";
+    let text = "Jira may have this story already.\n\
+                │ Pay by card\n│ Customers ask for it.\nThrow it away?";
     assert_eq!(would_lose(answer).0, text);
 
     // A text that the user has never seen here.
     drop(found::edit(&w, &page, "One\n\nTwo\nThree\nFour\nFive\n"));
     let answer = w.ask(throw()).await;
     let text = "Jira may have this story already.\n\
+                │ Pay by card\n│ Customers ask for it.\n\
                 This text was still in your editor and goes with it:\n\
-                “Pay by card”, Description:\n\
+                “Pay by card”, “Description”:\n\
                 │ One\n│ Two\n│ Three\n│ …\nThrow it away?";
     let (question, yes) = would_lose(answer);
     assert_eq!(question, text);

@@ -113,6 +113,13 @@ impl EditEntry {
     }
 }
 
+/// An undo that is on its way.
+pub struct Undoing {
+    pub number: u64,
+    pub account: Account,
+    pub key: StoryKey,
+}
+
 /// All edits, of all accounts.
 #[derive(Default)]
 pub struct Edits {
@@ -121,8 +128,8 @@ pub struct Edits {
     gone: Vec<StoryEdit>,
     /// What each window can undo, the newest last.
     pub undo: HashMap<Uuid, Vec<EditUndo>>,
-    /// The undo that is on its way for a window, with its number.
-    pub undoing: HashMap<Uuid, (u64, StoryKey)>,
+    /// The undo that is on its way for a window.
+    pub undoing: HashMap<Uuid, Undoing>,
 }
 
 impl Edits {
@@ -255,7 +262,7 @@ pub(super) fn merged(before: &StoryEdit, story: OpenStory) -> (StoryEdit, Vec<St
     let changed: Vec<String> = before.story.differs(&before.input).into_keys().collect();
     let old = &before.story.base;
     let named = |ids: Vec<&String>| {
-        let names = ids.into_iter().map(|id| story.name_of(id).to_string());
+        let names = ids.into_iter().map(|id| words::field_name(&story, id));
         names.collect::<Vec<_>>()
     };
     let is_new = |id: &&String| story.base.get(id) != old.get(id);

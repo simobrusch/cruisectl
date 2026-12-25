@@ -170,7 +170,7 @@ fn a_text_that_a_closed_window_left_is_offered() {
     ui.keys("y");
     let sent = typed(&ui.ctrl('s'));
     assert_eq!(sent.input.text, "From before");
-    assert_eq!(sent.typing.edited, [file]);
+    assert_eq!(sent.typing.edited, [KnownText::of(file, "From before")]);
 }
 
 #[test]

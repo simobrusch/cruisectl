@@ -9,6 +9,7 @@ use crate::domain::{
 };
 use crate::ports::no_connection;
 use crate::ui::Cmd;
+use crate::ui::forms::NOT_YET;
 use crate::ui::text::clean;
 use crate::ui::theme::Theme;
 use crate::ui::unsaved::{edit_mark, is_saving, is_unsaved, key_text, off_the_board};
@@ -218,7 +219,11 @@ pub fn notice(cmd: Cmd, is_filtered: bool) -> Option<String> {
         Cmd::NextMatch | Cmd::PreviousMatch => "No filter is on.",
         Cmd::PaneLeft | Cmd::PaneDown | Cmd::PaneUp | Cmd::PaneRight => "There is no pane there.",
         Cmd::Open => "There is nothing to open here.",
-        cmd if cmd.is_later() => "Not available yet.",
+        cmd if cmd.is_later() => NOT_YET,
+        Cmd::Link | Cmd::Merge => {
+            let otherwise = || "Use this on a pull request.".into();
+            return Some(cmd.notice().unwrap_or_else(otherwise));
+        }
         _ => return None,
     };
     Some(text.into())
@@ -247,15 +252,21 @@ pub fn denied(s: &Snapshot, right: Right, stories: &[StoryKey]) -> Option<String
         return Some("This story isn't in Jira yet. Open it to go on.".into());
     }
     let project = stories.iter().find_map(|story| s.denies(right, story))?;
+    Some(may_not(right, project))
+}
+
+/// What Jira doesn't let the user do in a project.
+pub fn may_not(right: Right, project: &str) -> String {
     let what = match right {
-        Right::Move => "move",
-        Right::Rank => "rank",
-        Right::Plan => "plan",
+        Right::Move => "move stories",
+        Right::Rank => "rank stories",
+        Right::Plan => "plan stories",
+        Right::Sprints => "change sprints",
     };
-    Some(format!(
-        "Your Jira account may not {what} stories of {}. Ask a Jira administrator.",
+    format!(
+        "Your Jira account may not {what} of {}. Ask a Jira administrator.",
         clean(project)
-    ))
+    )
 }
 
 /// What an empty screen says if its service, such as `Jira`, is not set up.

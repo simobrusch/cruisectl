@@ -5,7 +5,7 @@ use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 use super::{App, Effect, Engine, What, Writing, Yes};
-use crate::domain::{FoundText, StoryRequest, Typing, start_of};
+use crate::domain::{FoundText, KnownText, StoryRequest, Typing, start_of};
 use crate::story_draft::{EditedText, EditorFile};
 use crate::ui::app::questions::Question;
 use crate::ui::editor::Edited;
@@ -27,7 +27,7 @@ pub(super) struct Keeping {
 /// saved that.
 #[derive(Debug)]
 pub(super) struct Carried {
-    id: Uuid,
+    text: KnownText,
     /// Says that this window still needs it.
     _file: Option<EditorFile>,
     /// The first question that had its text.
@@ -39,7 +39,7 @@ pub(super) struct Carried {
 pub(super) struct Offer {
     field: Option<String>,
     text: String,
-    file: Option<Uuid>,
+    file: Option<KnownText>,
     guard: Option<EditorFile>,
 }
 
@@ -52,7 +52,7 @@ impl Writing {
         Typing {
             seen,
             now,
-            edited: self.carried.iter().map(|one| one.id).collect(),
+            edited: self.carried.iter().map(|one| one.text).collect(),
             edits: self.edits.clone(),
         }
     }
@@ -193,8 +193,8 @@ impl App {
         let Edited { text, file, why } = edited;
         let offer = text.map(|text| Offer {
             field: form.edited_field(),
+            file: file.as_ref().map(|file| KnownText::of(file.id, &text)),
             text,
-            file: file.as_ref().map(|file| file.id),
             guard: file,
         });
         form.problem.clone_from(&why);
@@ -223,8 +223,8 @@ impl App {
             let start = found.start();
             writing.offer = Some(Offer {
                 field: found.field,
+                file: Some(KnownText::of(found.file, &found.text)),
                 text: found.text,
-                file: Some(found.file),
                 guard: None,
             });
             let text = format!("{FOUND}\n{start}\nUse it instead of the one in the draft?");
@@ -247,8 +247,8 @@ impl App {
         };
         form.problem = None;
         let wish = form.on_edited(offer.field.as_deref(), offer.text);
-        writing.carried.extend(offer.file.map(|id| Carried {
-            id,
+        writing.carried.extend(offer.file.map(|text| Carried {
+            text,
             _file: offer.guard,
             sent_in: None,
         }));

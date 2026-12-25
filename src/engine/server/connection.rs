@@ -16,7 +16,7 @@ use super::details::{Asking, write_details};
 use super::fit::write_snapshot;
 use super::looking::Looking;
 use crate::cli::Service;
-use crate::domain::{Action, JiraAccount, Snapshot};
+use crate::domain::{Action, JiraAccount, PostRequest, Snapshot, SprintRequest, StoryRequest};
 use crate::engine::sessions::Desk;
 use crate::engine::sync::Feed;
 use crate::protocol::{FrameError, PROTOCOL, ToEngine, ToUi, read_frame, write_frame};
@@ -102,7 +102,7 @@ impl Server {
         let mut listening = pin!(self.listen(reader, presence.client, outcomes, asking, looking));
         let reported = tokio::select! {
             result = &mut listening => return result,
-            result = self.report(writer, &mut queue, &mut told, &desk) => result,
+            result = self.report(writer, presence.client, &mut queue, &mut told, &desk) => result,
         };
         if reported.is_err() {
             // A client that takes nothing may still ask to stop.
@@ -157,9 +157,8 @@ impl Server {
                     action,
                     confirmed,
                 }) => {
-                    let outcome = outcomes.clone().try_reserve_owned();
-                    let outcome = outcome.map_err(|_| ConnectionError::TooSlow)?;
-                    self.act((client, id, account), action, confirmed, outcome)
+                    let place = place_in(&outcomes)?;
+                    self.act((client, id, account), action, confirmed, place)
                         .await;
                 }
                 Some(ToEngine::NewStory {
@@ -167,28 +166,25 @@ impl Server {
                     account,
                     request,
                 }) => {
-                    let place = outcomes.clone().try_reserve_owned();
-                    let place = place.map_err(|_| ConnectionError::TooSlow)?;
-                    let engine = self.engine.clone();
-                    self.begin(async move {
-                        let answer = engine.story(client, account, *request).await;
-                        place.send(ToUi::NewStory { ask, answer });
-                    })
-                    .await;
+                    let place = place_in(&outcomes)?;
+                    self.write_story((client, ask, account), *request, place)
+                        .await;
                 }
                 Some(ToEngine::Post {
                     ask,
                     account,
                     request,
                 }) => {
-                    let place = outcomes.clone().try_reserve_owned();
-                    let place = place.map_err(|_| ConnectionError::TooSlow)?;
-                    let engine = self.engine.clone();
-                    self.begin(async move {
-                        let answer = Box::pin(engine.post(account, *request)).await;
-                        place.send(ToUi::Post { ask, answer });
-                    })
-                    .await;
+                    let place = place_in(&outcomes)?;
+                    self.write_post(ask, account, *request, place).await;
+                }
+                Some(ToEngine::Sprint {
+                    ask,
+                    account,
+                    request,
+                }) => {
+                    let place = place_in(&outcomes)?;
+                    self.change_sprint(ask, account, *request, place).await;
                 }
                 Some(ToEngine::Details {
                     ask,
@@ -196,13 +192,33 @@ impl Server {
                     known_comments,
                 }) => asking.ask(ask, key, known_comments),
                 Some(ToEngine::Look { ask, at }) => asking.look(ask, at),
-                Some(ToEngine::Do { id, me, deed, .. }) => {
-                    let place = outcomes.clone().try_reserve_owned();
-                    let place = place.map_err(|_| ConnectionError::TooSlow)?;
+                Some(ToEngine::Do {
+                    id,
+                    me,
+                    errand,
+                    consent,
+                }) => {
+                    let place = place_in(&outcomes)?;
                     let engine = self.engine.clone();
                     self.begin(async move {
-                        let outcome = engine.act_on_github(me.as_deref(), deed).await;
+                        let doing = engine.do_deed(client, id, me.as_deref(), *errand, &consent);
+                        // It has many steps, so it's large.
+                        let outcome = Box::pin(doing).await;
                         place.send(ToUi::Outcome { id, outcome });
+                    })
+                    .await;
+                }
+                Some(ToEngine::Settle { id, at, is_there }) => {
+                    let engine = self.engine.clone();
+                    self.begin(async move { engine.settle(&id, at, is_there).await })
+                        .await;
+                }
+                Some(ToEngine::Draft { ask, request }) => {
+                    let place = place_in(&outcomes)?;
+                    let engine = self.engine.clone();
+                    self.begin(async move {
+                        let answer = engine.draft(request).await;
+                        place.send(ToUi::Draft { ask, answer });
                     })
                     .await;
                 }
@@ -246,6 +262,52 @@ impl Server {
         .await;
     }
 
+    async fn write_story(
+        &self,
+        (client, ask, account): (Uuid, u64, Option<JiraAccount>),
+        request: StoryRequest,
+        place: mpsc::OwnedPermit<ToUi>,
+    ) {
+        let engine = self.engine.clone();
+        self.begin(async move {
+            let answer = engine.story(client, account, request).await;
+            place.send(ToUi::NewStory { ask, answer });
+        })
+        .await;
+    }
+
+    async fn write_post(
+        &self,
+        ask: u64,
+        account: Option<JiraAccount>,
+        request: PostRequest,
+        place: mpsc::OwnedPermit<ToUi>,
+    ) {
+        let engine = self.engine.clone();
+        self.begin(async move {
+            let answer = Box::pin(engine.post(account, request)).await;
+            place.send(ToUi::Post { ask, answer });
+        })
+        .await;
+    }
+
+    async fn change_sprint(
+        &self,
+        ask: u64,
+        account: Option<JiraAccount>,
+        request: SprintRequest,
+        place: mpsc::OwnedPermit<ToUi>,
+    ) {
+        let engine = self.engine.clone();
+        self.begin(async move {
+            // It has many steps, so it's large.
+            let answer = Box::pin(engine.sprint(account, request)).await;
+            let answer = Box::new(answer);
+            place.send(ToUi::Sprint { ask, answer });
+        })
+        .await;
+    }
+
     /// Goes as far as it can at once, and with the rest on its own.
     async fn begin(&self, work: impl Future<Output = ()> + Send + 'static) {
         let mut acting = Box::pin(work);
@@ -262,6 +324,7 @@ impl Server {
     async fn report(
         &self,
         mut writer: impl AsyncWrite + Unpin,
+        client: Uuid,
         queue: &mut mpsc::Receiver<ToUi>,
         told: &mut mpsc::Receiver<ToUi>,
         desk: &Desk,
@@ -269,6 +332,7 @@ impl Server {
         let mut updates = self.engine.subscribe();
         let mut ages = self.engine.subscribe_ages();
         write_snapshot(&mut writer, newest(&mut updates)).await?;
+        let mut offered = None;
         let mut more_outcomes = true;
         loop {
             let outcome = tokio::select! {
@@ -296,10 +360,23 @@ impl Server {
                 news = desk.next() => Some(news),
             };
             // Nobody should hear of an outcome before seeing it.
-            if updates.has_changed().unwrap_or(false) {
+            let is_new = updates.has_changed().unwrap_or(false);
+            let snapshot = is_new.then(|| {
                 // The snapshot is read after the age, so it is at least as new.
                 ages.mark_unchanged();
-                write_snapshot(&mut writer, newest(&mut updates)).await?;
+                newest(&mut updates)
+            });
+            if is_new || matches!(outcome, Some(ToUi::Outcome { .. })) {
+                // It is read after the snapshot, so that nothing is missed. A user
+                // who sees the change can undo it, so it goes first.
+                let offer = self.engine.undo_offer(client);
+                if offer != offered {
+                    write_frame(&mut writer, &ToUi::CanUndo(offer.clone())).await?;
+                    offered = offer;
+                }
+            }
+            if let Some(snapshot) = snapshot {
+                write_snapshot(&mut writer, snapshot).await?;
             } else if ages.has_changed().unwrap_or(false) {
                 let ages = ages.borrow_and_update().clone();
                 write_frame(&mut writer, &ToUi::Synced(ages)).await?;
@@ -314,6 +391,12 @@ impl Server {
         }
         Ok(write_frame(&mut writer, &ToUi::Bye).await?)
     }
+}
+
+/// For one answer. Without a place, the client is too slow.
+fn place_in(outcomes: &mpsc::Sender<ToUi>) -> Result<mpsc::OwnedPermit<ToUi>, ConnectionError> {
+    let place = outcomes.clone().try_reserve_owned();
+    place.map_err(|_| ConnectionError::TooSlow)
 }
 
 fn feed_of(service: Service) -> Feed {

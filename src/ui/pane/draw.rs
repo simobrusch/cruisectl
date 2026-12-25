@@ -13,7 +13,8 @@ use crate::ui::theme::Theme;
 
 impl Pane {
     /// The area can have another size than the program, if several panes show it.
-    /// In a smaller one, the part with the cursor is shown.
+    /// In a smaller one, the part with the cursor is shown, but it stands still
+    /// under a button that is down.
     /// `is_active` is whether the keys are for this pane, so that it has the
     /// cursor.
     pub fn draw(&self, frame: &mut Frame, area: Rect, theme: Theme, is_active: bool) {
@@ -47,10 +48,17 @@ impl Pane {
                 (self.view.size, (cursor.column, cursor.row))
             }
         };
-        (
-            first(size.columns, area.width, column),
-            first(size.rows, area.height, row),
-        )
+        let pressed = self.pointer.part_in(area);
+        match pressed.filter(|_| self.is_reading()) {
+            Some((true, first)) => first,
+            Some((false, (left, top))) => {
+                (kept(left, area.width, column), kept(top, area.height, row))
+            }
+            None => (
+                first(size.columns, area.width, column),
+                first(size.rows, area.height, row),
+            ),
+        }
     }
 
     fn draw_past(&self, frame: &mut Frame, area: Rect, theme: Theme, reader: &Reader) {
@@ -91,4 +99,10 @@ impl Pane {
 fn first(length: u16, room: u16, cursor: u16) -> u16 {
     let last = length.saturating_sub(room);
     cursor.saturating_add(1).saturating_sub(room).min(last)
+}
+
+/// Begins where it did, or as near to it as the cursor allows.
+fn kept(first: u16, room: u16, cursor: u16) -> u16 {
+    let least = cursor.saturating_add(1).saturating_sub(room.max(1));
+    first.clamp(least, cursor)
 }

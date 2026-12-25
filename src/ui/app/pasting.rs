@@ -6,6 +6,7 @@ use super::dialogs::Dialog;
 use super::pane_input::{DEAD, sent};
 use super::pasted::Texts;
 use super::questions::Question;
+use super::terminals::NEW_SHELL;
 use super::{App, Effect, Engine};
 use crate::protocol::MAX_INPUT;
 use crate::terminal::{Modes, Paste, encode_paste};
@@ -14,8 +15,7 @@ use crate::ui::hits::Target;
 
 const TOO_LONG: &str = "This text is too long to paste. Put it into a file instead.";
 const NOT_PASTED: &str = "A text was not pasted. Please paste it again.";
-/// It has no name before it runs.
-const NEW_SHELL: &str = "the new shell";
+const NOT_IN_LIST: &str = "a session that is not in the list";
 
 impl App {
     pub(super) fn paste_into_pane(&mut self, text: &str) -> Vec<Effect> {
@@ -70,7 +70,7 @@ impl App {
     }
 
     /// Who the question has to name: everybody, unless there is only one pane.
-    fn names_for(&self, texts: &Texts) -> Vec<String> {
+    pub(super) fn names_for(&self, texts: &Texts) -> Vec<String> {
         if self.panes.is_alone() {
             return Vec::new();
         }
@@ -78,7 +78,10 @@ impl App {
             return vec![NEW_SHELL.into()];
         }
         let sessions = texts.sessions.iter();
-        sessions.map(|id| self.name_of(*id)).collect()
+        let name = |id: &Uuid| self.current_name(*id);
+        sessions
+            .map(|id| name(id).unwrap_or_else(|| NOT_IN_LIST.into()))
+            .collect()
     }
 
     /// The program has changed what it wants since the text was on its way. If

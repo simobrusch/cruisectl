@@ -6,13 +6,14 @@ mod refused;
 use std::collections::HashMap;
 
 use self::refused::Undone;
-use super::super::fake::name_of;
+use super::super::fake::{Answer, name_of};
 use super::super::*;
 use super::claim::{Claim, Touches, is_in, sprint_of};
 use super::ends::Ends;
 use super::expected::{self, Change};
 use super::places::Places;
 use super::told::Facts;
+use super::tries::Tries;
 
 pub struct Running {
     pub task: JoinHandle<ActionOutcome>,
@@ -107,16 +108,22 @@ pub struct Watcher {
     ends: Ends,
     revision: u64,
     places: Places,
+    tries: Tries,
 }
 
 impl Watcher {
+    /// What Jira got, with all tries of a step as one call.
+    pub fn got(&self, t: &Setup) -> Vec<(String, Answer)> {
+        self.tries.as_one(&t.fake.got())
+    }
+
     pub async fn start(&mut self, t: &Setup, action: Action) {
         self.places.forget_all_but(&t.now().pending);
         self.places.note(&t.now().stories);
         let board = t.engine.lock().board.stories.clone();
         let shown = t.now().stories.clone();
         let pending = t.pending();
-        let (names, calls, mut claims) = if action == Action::undo() {
+        let (names, calls, mut claims) = if is_undo(&action) {
             self.expect_undo(t, &board)
         } else {
             let calls = expected::calls(&action, &board);
@@ -130,12 +137,12 @@ impl Watcher {
         let (started, waits) = self.begun_after(t, last);
         match &waits {
             // It undoes a change on its way, not the last one that is done.
-            Some((_, keys)) if action == Action::undo() => {
+            Some((_, keys)) if is_undo(&action) => {
                 self.touches.add(keys.iter().map(|key| &key.0));
             }
             _ => self.touches.add(&names),
         }
-        if action == Action::undo() && started.is_none() {
+        if is_undo(&action) && started.is_none() {
             // It waits, or it only dropped what waited.
             claims.clear();
         }
@@ -184,6 +191,9 @@ impl Watcher {
         running.plan = planned(t, id);
         running.waits = None;
         running.undone = Undone::by(t, id, &before);
+        if running.undone.is_some() {
+            self.tries.allow(&running.plan, t.fake.got_count());
+        }
         let action = running.action.clone();
         self.changes.insert(id, Change { action, before });
     }
@@ -246,7 +256,7 @@ impl Watcher {
             self.sent(t, at, id, calls, board);
         }
         self.places.note(&t.now().stories);
-        self.got = t.fake.got_count();
+        self.got = self.got(t).len();
     }
 
     /// The calls of an undo that waited. Its claims are only known now.
@@ -324,7 +334,7 @@ impl Watcher {
     pub async fn check(&mut self, t: &Setup, when: &str) {
         self.look(t).await;
         let jira = t.fake.stories().await;
-        self.allow_other_neighbors(&t.fake.got());
+        self.allow_other_neighbors(t);
         self.collect_answers(t, &jira, when).await;
         let touches = &self.touches;
         self.shown
@@ -339,7 +349,7 @@ impl Watcher {
     }
 
     async fn collect_answers(&mut self, t: &Setup, jira: &[Story], when: &str) {
-        let got = t.fake.got();
+        let got = self.got(t);
         let (finished, running) = self
             .running
             .drain(..)
@@ -383,7 +393,7 @@ impl Watcher {
                 }
                 _ => continue,
             };
-            self.undone += usize::from(change.action == Action::undo());
+            self.undone += usize::from(is_undo(&change.action));
             for claim in claims {
                 if self.touches.of(&claim.0) == claim.1 {
                     let is_true = claim.0.holds(jira);
@@ -397,7 +407,7 @@ impl Watcher {
     /// Every call is one that the user asked for, or the reverse of one.
     fn check_calls(&self, t: &Setup, when: &str) {
         let mut sent: HashMap<String, usize> = HashMap::new();
-        for call in t.fake.changes() {
+        for (call, _) in self.got(t) {
             *sent.entry(call).or_default() += 1;
         }
         for (call, count) in sent {

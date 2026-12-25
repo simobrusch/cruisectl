@@ -35,6 +35,14 @@ pub enum PaneCmd {
     TypeTogether,
 }
 
+/// What a typed command does with a sprint of the board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SprintCmd {
+    Create,
+    Start,
+    Close,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cmd {
     MoveLeft,
@@ -108,6 +116,16 @@ pub enum Cmd {
     Copy,
     /// Opens the story of an agent.
     Story,
+    /// Lists what can be done with the sprints.
+    Sprints,
+    Sprint(SprintCmd),
+    /// Says which story a pull request belongs to.
+    Link,
+    Merge,
+    /// Opens a pull request on GitHub.
+    OpenPr,
+    /// Starts a workflow.
+    StartRun,
     /// A known command that comes later.
     NotReady(&'static str),
 }
@@ -173,6 +191,8 @@ impl Cmd {
                 | Cmd::Unsent
                 | Cmd::Redraw
                 | Cmd::Show(_)
+                | Cmd::Sprints
+                | Cmd::Sprint(_)
                 | Cmd::Sync
                 | Cmd::Quit
         )
@@ -181,10 +201,18 @@ impl Cmd {
     /// What to tell the user instead of running a command that comes later.
     pub fn notice(self) -> Option<String> {
         match self {
-            Cmd::NotReady(name) => Some(format!("\":{name}\" isn't available yet.")),
+            Cmd::NotReady(name) => Some(not_yet(name)),
+            Cmd::Link => Some(not_yet("link")),
+            Cmd::Merge => Some(not_yet("merge")),
+            Cmd::OpenPr => Some(not_yet("pr")),
+            Cmd::StartRun => Some(not_yet("run")),
             _ => None,
         }
     }
+}
+
+fn not_yet(name: &str) -> String {
+    format!("\":{name}\" isn't available yet.")
 }
 
 /// Every command, sorted by name for completion.
@@ -195,20 +223,23 @@ const COMMANDS: &[(&str, Cmd)] = &[
     ("board", Cmd::Show(ScreenId::Board)),
     ("demo", Cmd::NotReady("demo")),
     ("help", Cmd::Help),
+    ("link", Cmd::Link),
     ("log", Cmd::Show(ScreenId::Log)),
     ("log-time", Cmd::LogTime),
-    ("merge", Cmd::NotReady("merge")),
+    ("merge", Cmd::Merge),
     ("new", Cmd::NewStory),
     ("pipelines", Cmd::Show(ScreenId::Pipelines)),
-    ("pr", Cmd::NotReady("pr")),
+    ("pr", Cmd::OpenPr),
     ("q", Cmd::Quit),
     ("quit", Cmd::Quit),
     ("report", Cmd::NotReady("report")),
-    ("run", Cmd::NotReady("run")),
+    ("run", Cmd::StartRun),
     ("shell", Cmd::Shell),
     ("shutdown", Cmd::Shutdown),
-    ("sprint close", Cmd::NotReady("sprint close")),
-    ("sprint start", Cmd::NotReady("sprint start")),
+    ("sprint", Cmd::Sprints),
+    ("sprint close", Cmd::Sprint(SprintCmd::Close)),
+    ("sprint create", Cmd::Sprint(SprintCmd::Create)),
+    ("sprint start", Cmd::Sprint(SprintCmd::Start)),
     ("sync", Cmd::Sync),
     ("unsent", Cmd::Unsent),
     ("work", Cmd::Show(ScreenId::Work)),
@@ -262,12 +293,17 @@ pub fn parse(input: &str) -> Result<Cmd, String> {
         .ok_or_else(|| format!("Unknown command \"{name}\". Press ? for help."))
 }
 
-/// The usable commands that start with what was typed, sorted by name.
+/// The usable commands that start with what was typed, sorted by name. Those of
+/// two words come after the first one is there.
 pub fn complete(input: &str) -> Vec<&'static str> {
     let start = name_in(input);
     COMMANDS
         .iter()
         .filter(|(name, cmd)| name.starts_with(&start) && cmd.notice().is_none())
+        .filter(|(name, _)| {
+            let first = name.split(' ').next().unwrap_or(name);
+            !name.contains(' ') || start.starts_with(first)
+        })
         .map(|(name, _)| *name)
         .collect()
 }
@@ -290,6 +326,10 @@ mod tests {
             (":new", Cmd::NewStory),
             (":log-time", Cmd::LogTime),
             (":unsent", Cmd::Unsent),
+            (":sprint", Cmd::Sprints),
+            (":sprint create", Cmd::Sprint(SprintCmd::Create)),
+            (":sprint start", Cmd::Sprint(SprintCmd::Start)),
+            (":sprint close", Cmd::Sprint(SprintCmd::Close)),
             (":ai", Cmd::AskAi),
             (":q", Cmd::Quit),
             (":quit", Cmd::Quit),
@@ -306,7 +346,7 @@ mod tests {
         assert_eq!(parse("  :board  "), Ok(Cmd::Show(ScreenId::Board)));
         assert_eq!(
             parse(": sprint   start "),
-            Ok(Cmd::NotReady("sprint start"))
+            Ok(Cmd::Sprint(SprintCmd::Start))
         );
     }
 
@@ -339,22 +379,21 @@ mod tests {
 
     #[test]
     fn later_commands_say_they_are_not_available() {
-        for name in [
-            "report",
-            "demo",
-            "merge",
-            "run",
-            "pr",
-            "sprint start",
-            "sprint close",
-        ] {
+        for name in ["report", "demo"] {
             let cmd = parse(&format!(":{name}"));
             assert_eq!(cmd, Ok(Cmd::NotReady(name)));
         }
-        assert_eq!(
-            Cmd::NotReady("merge").notice(),
-            Some(r#"":merge" isn't available yet."#.to_string())
-        );
+        for (name, cmd) in [
+            ("demo", Cmd::NotReady("demo")),
+            ("link", Cmd::Link),
+            ("merge", Cmd::Merge),
+            ("pr", Cmd::OpenPr),
+            ("run", Cmd::StartRun),
+        ] {
+            assert_eq!(parse(&format!(":{name}")), Ok(cmd));
+            let notice = format!("\":{name}\" isn't available yet.");
+            assert_eq!(cmd.notice(), Some(notice));
+        }
         assert_eq!(Cmd::Quit.notice(), None);
     }
 
@@ -363,7 +402,12 @@ mod tests {
         assert_eq!(complete(":bo"), ["board"]);
         assert_eq!(complete(":b"), ["backlog", "board"]);
         assert_eq!(complete("  :  b "), ["backlog", "board"]);
-        assert_eq!(complete(":s"), ["shell", "shutdown", "sync"]);
+        assert_eq!(complete(":s"), ["shell", "shutdown", "sprint", "sync"]);
+        assert_eq!(
+            complete(":sprint"),
+            ["sprint", "sprint close", "sprint create", "sprint start"]
+        );
+        assert_eq!(complete(": sprint  c"), ["sprint close", "sprint create"]);
         assert!(complete(":foo").is_empty());
     }
 
@@ -385,6 +429,7 @@ mod tests {
                 "quit",
                 "shell",
                 "shutdown",
+                "sprint",
                 "sync",
                 "unsent",
                 "work"

@@ -7,6 +7,7 @@ mod agents;
 mod backlog;
 mod board;
 pub mod detail;
+pub mod failure;
 pub(super) mod help;
 mod list;
 mod log;
@@ -21,7 +22,7 @@ mod work;
 
 pub(super) use agents::story_of_session;
 pub(super) use words::{
-    AGENTS, GITHUB, is_about_connection, misses, needs_user, notice, session_mark,
+    AGENTS, GITHUB, is_about_connection, may_not, misses, needs_user, notice, session_mark,
 };
 
 use std::collections::BTreeMap;
@@ -36,7 +37,7 @@ use super::app::Effect;
 use super::hits::{Hits, Pane, Spot};
 use super::theme::Theme;
 use super::{Cmd, ScreenId};
-use crate::domain::{Action, ItemRef, Snapshot, StoryKey, Subject, WorkList};
+use crate::domain::{Action, Doubt, ItemRef, Snapshot, StoryKey, Subject, WorkList};
 use looks::Looks;
 
 /// What a screen needs to draw itself.
@@ -121,6 +122,12 @@ pub trait Screen {
 
     /// The session under the cursor, which `Enter` opens as a terminal.
     fn session(&self, _snapshot: &Snapshot) -> Option<Uuid> {
+        None
+    }
+
+    /// What the cursor is on if nobody knows whether it was made, which
+    /// [`Cmd::Approve`] settles for the user.
+    fn doubt(&self, _snapshot: &Snapshot) -> Option<Doubt> {
         None
     }
 

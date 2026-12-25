@@ -25,7 +25,7 @@ const COLUMNS: [(&str, &[&str]); 4] = [
     (IN_REVIEW, &[IN_REVIEW]),
     (DONE, &[DONE, RELEASED]),
 ];
-const SPRINT: u64 = 42;
+pub(super) const SPRINT: u64 = 42;
 const NEXT_SPRINT: u64 = 43;
 
 pub(super) fn jira(now: Timestamp) -> JiraData {

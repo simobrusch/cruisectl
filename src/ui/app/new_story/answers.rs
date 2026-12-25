@@ -2,8 +2,8 @@
 
 use uuid::Uuid;
 
-use super::{App, Asked, Dialog, Engine, Form, KEPT, UNKNOWN, What, Writing, Yes, edit};
-use crate::domain::{Notice, StoryAnswer, StoryPage};
+use super::{App, Asked, Dialog, Engine, Form, KEPT, NOT_HERE, UNKNOWN, What, Writing, Yes, edit};
+use crate::domain::{Notice, StoryAnswer, StoryKey, StoryPage};
 use crate::ui::app::questions::Question;
 use crate::ui::text::fit;
 
@@ -71,7 +71,7 @@ impl App {
             (StoryAnswer::Replaced(notice), _) => {
                 self.end_send(What::Send, is_awaited);
                 self.messages.forget_news();
-                self.tell_replaced(&notice, &asked.name);
+                self.tell_replaced_by(&asked, &notice);
             }
             (StoryAnswer::NeedsConfirmation(_), What::Send) if asked.is_edit => {
                 let text = format!(
@@ -126,10 +126,12 @@ impl App {
     ) {
         if is_awaited {
             self.show_page(page);
-            if let Some(notice) = replaced {
-                self.shown.push(notice.id);
+            if replaced.is_some() && self.is_foreign(asked) {
+                self.messages.fail(NOT_HERE);
+            } else if let Some(notice) = replaced {
                 let text = format!("{}\nGo on with what isn't saved yet?", notice.text);
-                self.ask_yes(&text, Yes::GoOn);
+                let question = Question::story(&text, Yes::GoOn).with_notice(notice.id);
+                self.dialogs.push_front(question.into());
             }
             return;
         }
@@ -138,7 +140,20 @@ impl App {
             self.messages.fail(&format!("{note} ({})", asked.name));
         }
         if let Some(notice) = replaced {
-            self.tell_replaced(&notice, &asked.name);
+            self.tell_replaced_by(asked, &notice);
+        }
+    }
+
+    /// Whether the user sees another account by now.
+    fn is_foreign(&self, asked: &Asked) -> bool {
+        asked.account != self.account()
+    }
+
+    fn tell_replaced_by(&mut self, asked: &Asked, notice: &Notice) {
+        if self.is_foreign(asked) {
+            self.messages.fail(NOT_HERE);
+        } else {
+            self.tell_replaced(notice, &StoryKey(asked.name.clone()));
         }
     }
 
@@ -236,7 +251,7 @@ impl App {
         self.dialogs.retain_mut(|dialog| match dialog {
             Dialog::Story(writing) => writing.lose_engine(),
             Dialog::Post(posting) => posting.lose_engine(),
-            Dialog::Ideas(_) => true,
+            Dialog::Ideas(_) | Dialog::Form(_) => true,
             _ => false,
         });
         if let Some(unknown) = unknown {

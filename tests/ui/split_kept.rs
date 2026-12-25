@@ -1,6 +1,6 @@
 //! The arrangement of the last time.
 
-use cruisectl::protocol::{ToEngine, ToUi};
+use cruisectl::protocol::{ActionOutcome, ToEngine, ToUi};
 use cruisectl::ui::app::{App, Effect};
 use cruisectl::ui::keymap::KeyMap;
 
@@ -163,4 +163,32 @@ fn sessions_and_stories_that_are_gone_leave_the_list() {
 fn an_app_without_a_place_for_it_keeps_nothing() {
     let mut split = Split::columns(LARGE, &["alpha", "bravo"]);
     assert_eq!(kept(&mut split), None);
+}
+
+/// The key does nothing in the pane until its story is there.
+#[test]
+fn a_pane_that_waits_for_its_story_offers_no_undo() {
+    let mut split = start(None);
+    split.keys("/PAY-151");
+    split.key(ENTER);
+    split.keys("gs");
+    let text = kept(&mut split).expect("a story to keep");
+    let mut ui = Ui::with(App::new(KeyMap::default()).with_kept_panes(Some(&text)));
+    ui.size = LARGE;
+    ui.app.on_message(same_version());
+    let mut early = with_shells(6);
+    early.synced_at = None;
+    early.stories.retain(|story| story.key.0 != "PAY-151");
+    ui.app.on_message(ToUi::Snapshot(Box::new(early)));
+    ui.command(":board");
+    assert_eq!(ui.keys("L").len(), 1);
+
+    ui.command(":agents");
+    ui.app.on_message(can_undo(1, "PAY-155 to In Progress"));
+    let moved = ActionOutcome::Done("Moved PAY-155 to In Progress.".into());
+    ui.app.on_message(outcome(1, moved));
+
+    assert!(ui.shows("Loading..."), "{}", ui.text());
+    assert_eq!(ui.bottom(), " Moved PAY-155 to In Progress.");
+    assert_eq!(ui.keys("u"), []);
 }

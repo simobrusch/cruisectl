@@ -106,6 +106,7 @@ impl Link {
             Effect::Quit
             | Effect::Edit(_)
             | Effect::EditPost(_)
+            | Effect::EditText(_)
             | Effect::Copy(_)
             | Effect::KeepPanes(_) => return,
         };

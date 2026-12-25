@@ -5,9 +5,9 @@ use uuid::Uuid;
 use super::desk::PostEntry;
 use super::{Account, Engine};
 use crate::domain::FoundText;
-use crate::engine::create::{Left, on_disk};
+use crate::engine::create::{Left, known, on_disk, remove_texts};
 use crate::engine::trouble::Source;
-use crate::story_draft::{EditedPost, LeftText, LeftTexts, PostDraft, PostState};
+use crate::story_draft::{EditedPost, EditorFiles, LeftText, LeftTexts, PostDraft, PostState};
 
 impl Engine {
     /// Finds a place for each text that a closed window left. If its comment is
@@ -26,13 +26,13 @@ impl Engine {
         }
         for text in left.texts {
             let account = text.about.account.clone();
-            let known = self.lock().posts.draft(text.about.draft, &account);
-            let is_safe = match known {
+            let draft = self.lock().posts.draft(text.about.draft, &account);
+            let is_safe = match draft {
                 Some(draft) => draft.input.text.trim() == text.text.trim(),
                 None => self.adopt(&account, &text).await,
             };
             if is_safe {
-                self.remove_post_texts(&[text.file]).await;
+                remove_texts(self.post_files(), &[known(&text)]).await;
             }
         }
         if !problems.is_empty() {
@@ -119,23 +119,12 @@ impl Engine {
             x.file == draft.id || x.text.trim() == draft.input.text.trim()
         };
         let (taken, waiting): (Vec<_>, Vec<_>) = mine.partition(has_it);
-        Left::new(waiting, taken.iter().map(|x| x.file).collect())
+        Left::new(waiting, taken.iter().map(known).collect())
     }
 
-    /// These are part of a draft on disk now.
-    pub(super) async fn remove_post_texts(&self, files: &[Uuid]) {
-        let Some(desk) = self.desk().filter(|_| !files.is_empty()) else {
-            return;
-        };
-        let (store, files) = (desk.posts.clone(), files.to_vec());
-        let removed = on_disk(move || {
-            for file in files {
-                store.editing().remove(file);
-            }
-        });
-        if let Err(why) = removed.await {
-            tracing::warn!("could not remove the files of an editor: {why}");
-        }
+    /// The files of the editor with comments.
+    pub(super) fn post_files(&self) -> Option<EditorFiles> {
+        self.desk().map(|desk| desk.posts.editing().clone())
     }
 
     async fn left_posts(&self) -> LeftTexts<EditedPost> {

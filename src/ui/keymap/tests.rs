@@ -179,6 +179,7 @@ const DEFAULTS: &[(&str, &str, Cmd)] = &[
     ("help", "?", Cmd::Help),
     ("redraw", "ctrl+l", Cmd::Redraw),
     ("toggle_sprint", "b", Cmd::ToggleSprint),
+    ("sprints", "B", Cmd::Sprints),
     ("start_agent", "s", Cmd::StartAgent),
     ("approve", "a", Cmd::Approve),
     ("stop", "x", Cmd::Stop),

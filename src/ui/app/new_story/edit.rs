@@ -1,6 +1,8 @@
 //! Editing a story that Jira has, in the same form as a new one.
 
-use super::{App, Effect, Engine, KEPT, LOADING, Writing, Yes};
+use uuid::Uuid;
+
+use super::{App, Effect, Form, KEPT, LOADING, Writing, Yes};
 use crate::domain::{EditStage, ItemRef, Notice, StoryKey, StoryRequest};
 use crate::protocol::ToEngine;
 use crate::ui::app::questions::Question;
@@ -11,6 +13,9 @@ pub(super) const NOT_KEPT: &str = "The engine isn't running, so the last words a
                                    Restart it with Ctrl+r, or throw the change away with Ctrl+x.";
 /// Short enough for a small window.
 pub(super) const UNKNOWN: &str = "It's unclear whether the change was saved. Edit it again to see.";
+/// The engine keeps the text until a window with that account has shown it.
+pub(in crate::ui::app) const NOT_HERE: &str =
+    "Somebody's text was replaced. Edit the story in its own account to see it.";
 const NO_STORY: &str = "Only stories can be edited.";
 
 impl Writing {
@@ -69,6 +74,9 @@ impl App {
             Some(key) if self.is_unclear() => {
                 format!("Kept. It's unclear whether {key} was changed in Jira.")
             }
+            Some(key) if self.can_older_arrive() => {
+                format!("Kept. An older change of {key} can still arrive, or has by now.")
+            }
             Some(key) => format!("Kept, but {key} isn't changed in Jira yet. Edit it to go on."),
             None => KEPT.into(),
         }
@@ -81,8 +89,17 @@ impl App {
         edits.any(|edit| Some(&edit.key) == key.as_ref() && edit.stage == EditStage::Unclear)
     }
 
+    /// Whether Jira may get, or have by now, a change from before the one that is open.
+    fn can_older_arrive(&mut self) -> bool {
+        let form = self.writing().and_then(|writing| writing.form.as_ref());
+        form.is_some_and(Form::may_arrive)
+    }
+
     pub(super) fn drop_question(&mut self) -> String {
         match self.edited_key() {
+            Some(key) if self.can_older_arrive() => {
+                format!("Throw your change away? An older one of {key} can still arrive in Jira.")
+            }
             Some(key) => format!("Throw your change away? {key} stays as it is in Jira."),
             None => "Throw this story away?".into(),
         }
@@ -95,38 +112,23 @@ impl App {
     }
 
     /// Somebody else's text was replaced. The user may want to put it back.
-    pub(in crate::ui::app) fn tell_replaced(&mut self, notice: &Notice, name: &str) {
-        self.shown.push(notice.id);
-        self.replaced = Some(StoryKey(name.into()));
+    pub(in crate::ui::app) fn tell_replaced(&mut self, notice: &Notice, key: &StoryKey) {
         let text = format!(
             "{}\nEdit the story again to put something back?",
             notice.text
         );
-        self.dialogs
-            .push_front(Question::story(&text, Yes::EditAgain).into());
+        let question = Question::story(&text, Yes::EditAgain(key.clone())).with_notice(notice.id);
+        self.dialogs.push_front(question.into());
     }
 
-    /// The engine needn't keep these any more.
-    pub(in crate::ui::app) fn say_what_was_shown(&mut self) -> Vec<Effect> {
-        if self.engine != Engine::Connected {
-            return Vec::new();
-        }
-        let shown = std::mem::take(&mut self.shown).into_iter();
-        let account = self.account();
-        let tell = |notice| {
-            // Nobody waits for the answer.
-            self.last_ask += 1;
-            Effect::Send(ToEngine::NewStory {
-                ask: self.last_ask,
-                account: account.clone(),
-                request: Box::new(StoryRequest::Shown { notice }),
-            })
-        };
-        shown.map(tell).collect()
-    }
-
-    pub(super) fn edit_replaced(&mut self) -> Vec<Effect> {
-        let key = self.replaced.take();
-        key.map_or(Vec::new(), |key| self.edit_story(&key))
+    /// The user has closed the question with this text, so the engine needn't keep
+    /// it any more. Nobody waits for the answer.
+    pub(in crate::ui::app) fn say_shown(&mut self, notice: Uuid) -> Effect {
+        self.last_ask += 1;
+        Effect::Send(ToEngine::NewStory {
+            ask: self.last_ask,
+            account: self.account(),
+            request: Box::new(StoryRequest::Shown { notice }),
+        })
     }
 }

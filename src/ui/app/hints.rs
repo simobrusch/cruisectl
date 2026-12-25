@@ -161,7 +161,7 @@ impl App {
             }
             (Engine::Connected, ..) if self.awaits_story() => self.key_hints(&[Cmd::Back]),
             (Engine::Connected, Some(snapshot), Some(page)) => {
-                let available = match &self.detail {
+                let mut available = match &self.detail {
                     Some(detail) => detail.available(snapshot),
                     None => {
                         let can_open = page.screen.current(snapshot).is_some();
@@ -172,6 +172,11 @@ impl App {
                         cmds
                     }
                 };
+                if self.has_failed_look() && !available.contains(&Cmd::Reload) {
+                    // A narrow window leaves out the last ones first.
+                    let at = available.iter().position(|cmd| *cmd == Cmd::LogTime);
+                    available.insert(at.unwrap_or(available.len()), Cmd::Reload);
+                }
                 self.key_hints(&available)
             }
             _ => Vec::new(),
@@ -197,7 +202,9 @@ impl App {
                 Cmd::EditComment => "Edit comment",
                 Cmd::Reload => "Reload",
                 Cmd::Shell => "New shell",
+                Cmd::Sprints => "Sprints",
                 Cmd::Stop => "Stop",
+                Cmd::Approve if self.doubt().is_some() => "Settled",
                 Cmd::Story => "Story",
                 _ => binding.action.description,
             };

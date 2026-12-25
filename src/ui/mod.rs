@@ -6,6 +6,7 @@ mod browser;
 pub mod client;
 pub mod command;
 pub mod editor;
+pub mod forms;
 pub mod hits;
 pub mod inbox;
 pub mod keeper;
@@ -21,4 +22,4 @@ pub mod text;
 pub mod theme;
 mod unsaved;
 
-pub use command::{Cmd, PaneCmd, ScreenId};
+pub use command::{Cmd, PaneCmd, ScreenId, SprintCmd};

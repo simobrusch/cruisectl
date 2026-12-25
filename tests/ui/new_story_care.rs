@@ -1,7 +1,9 @@
 //! What the form does so that no text gets lost and no story is made twice, and
 //! how it says so.
 
-use cruisectl::domain::{FoundText, KnownText, StoryAnswer, StoryRequest, Typing, UnsavedStage};
+use cruisectl::domain::{
+    DraftDoubt, FoundText, KnownDraft, KnownText, StoryAnswer, StoryRequest, Typing, UnsavedStage,
+};
 use cruisectl::protocol::ToUi;
 use cruisectl::ui::app::Effect;
 use cruisectl::ui::editor::Edited;
@@ -94,7 +96,7 @@ fn throwing_a_form_away_names_what_it_saw() {
         StoryRequest::Drop {
             id: ID,
             seen,
-            confirmed: true,
+            known: None,
             texts: Vec::new(),
         }
     );
@@ -167,15 +169,19 @@ fn an_unclear_story_can_be_thrown_away() {
     let mut ui = on_card(UnsavedStage::Unclear);
     ui.key(ENTER);
     let (ask, request) = asked(&ui.click("Throw it away"));
-    let throw = |confirmed, texts| StoryRequest::Drop {
+    let throw = |known, texts| StoryRequest::Drop {
         id: ID,
         seen: None,
-        confirmed,
+        known,
         texts,
     };
-    assert_eq!(request, throw(false, Vec::new()));
+    assert_eq!(request, throw(None, Vec::new()));
 
     // Only the engine knows what goes with it, and what a yes is about.
+    let draft = Some(KnownDraft {
+        version: VERSION,
+        doubt: Some(DraftDoubt::Sent),
+    });
     let known = KnownText {
         file: ID,
         version: 3,
@@ -186,7 +192,7 @@ fn an_unclear_story_can_be_thrown_away() {
         ask,
         StoryAnswer::WouldLose {
             question: question.into(),
-            yes: Box::new(throw(true, vec![known])),
+            yes: Box::new(throw(draft, vec![known])),
         },
     );
     assert!(
@@ -195,7 +201,7 @@ fn an_unclear_story_can_be_thrown_away() {
         ui.text()
     );
     let (_, request) = asked(&ui.keys("y"));
-    assert_eq!(request, throw(true, vec![known]));
+    assert_eq!(request, throw(draft, vec![known]));
 }
 
 #[test]
@@ -247,7 +253,8 @@ fn a_text_that_was_still_in_the_editor_is_offered() {
     let saved = tick(&mut ui, 1);
     assert_eq!(typed(&saved).text, "Found words\n");
     // Now the engine may remove its file.
-    assert_eq!(typing(&saved).edited, [Uuid::from_u128(9)]);
+    let known = KnownText::of(Uuid::from_u128(9), "Found words\n");
+    assert_eq!(typing(&saved).edited, [known]);
 
     let mut ui = found();
     ui.keys("n");

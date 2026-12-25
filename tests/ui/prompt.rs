@@ -69,8 +69,8 @@ fn an_empty_prompt_lists_every_command_in_full() {
     let line = bottom(&ui);
     let shown: Vec<_> = line.split_whitespace().skip(1).collect();
     let mut all = command::complete("");
-    // ":q" is enough to find it.
-    all.retain(|name| *name != "quit");
+    // ":q" is enough to find one, and "?" is always at the top for the other.
+    all.retain(|name| !["help", "quit"].contains(name));
     assert_eq!(shown, all);
 }
 

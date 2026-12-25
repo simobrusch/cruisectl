@@ -1,5 +1,6 @@
 //! The demo ports with delays and errors that a test chooses.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -12,15 +13,15 @@ use uuid::Uuid;
 use crate::demo;
 use crate::domain::samples::status;
 use crate::domain::{
-    Changed, Content, Created, FormField, FormKind, HistoryMark, IssueId, Landed, NewStory,
-    OpenStory, PostKind, SavedChange, Session, Status, StatusId, Story, StoryChange, StoryDetails,
-    StoryForm, StoryKey, Subject,
+    Changed, Content, Created, Denied, FormField, FormKind, HistoryMark, IssueId, Landed, NewStory,
+    OpenStory, PostKind, SavedChange, Session, SprintContents, SprintFacts, SprintItem, Status,
+    StatusId, Story, StoryChange, StoryDetails, StoryForm, StoryKey, Subject,
 };
 use crate::engine::call::Call;
 use crate::ports::{
     Agents, Ask, Fetched, GitHub, GitHubAsk, GitHubFetched, Jira, JiraData, LostPost, Moving,
-    NewPost, NotPosted, OpenPost, Part, Place, PortError, Ports, Posted, RankMove, Refusal,
-    SprintMove, StatusMove, Unplanned,
+    NewPost, NewSprint, NotPosted, OpenPost, Part, Place, PortError, Ports, Posted, RankMove,
+    Refusal, SprintMove, SprintStart, StatusMove, Unplanned,
 };
 
 /// The statuses of the demo.
@@ -86,6 +87,21 @@ pub fn panicking() -> Reply {
 /// With the stories that were refused.
 pub type Answer = Option<Result<Vec<String>, PortError>>;
 
+/// A change that Jira got.
+#[derive(Clone, Debug)]
+pub struct Got {
+    pub call: Call,
+    pub sent_at: Instant,
+    pub answer: Answer,
+    pub answered_at: Option<Instant>,
+}
+
+impl Got {
+    pub fn text(&self) -> String {
+        describe(&self.call)
+    }
+}
+
 /// A story that should be last, but went behind `last` with others after it.
 #[derive(Clone, Debug)]
 pub struct Misplaced {
@@ -114,13 +130,17 @@ pub struct Fake {
     /// Stories that should be last, but went behind another one.
     misplaced: Mutex<Vec<Misplaced>>,
     /// Every change that Jira got, and its answer once it is on its way back.
-    got: Mutex<Vec<(String, Answer)>>,
+    got: Mutex<Vec<Got>>,
     changes: Mutex<Reply>,
     fetches: Mutex<Reply>,
     stories: Mutex<Reply>,
     github: Mutex<Reply>,
+    /// How long a look takes.
+    look: Mutex<Duration>,
     /// Told instead of what the demo has.
     github_news: Mutex<Option<GitHubFetched>>,
+    /// The last question about all that GitHub has.
+    github_ask: Mutex<GitHubAsk>,
     agents: Mutex<Reply>,
     creations: Mutex<Reply>,
     searches: Mutex<Reply>,
@@ -142,6 +162,24 @@ pub struct Fake {
     sought: Mutex<Option<LostPost>>,
     /// Changes what Jira says about a comment that somebody wants to write.
     openings: Mutex<fn(&mut OpenPost)>,
+    /// For sprints that are created, started and closed.
+    sprint_changes: Mutex<Reply>,
+    /// For stories of other boards that leave a sprint.
+    drops: Mutex<Reply>,
+    /// What goes wrong at each of the next looks into a sprint.
+    looks: Mutex<VecDeque<Option<PortError>>>,
+    /// What someone else changed about the sprint itself.
+    sprint_edit: Mutex<Option<fn(&mut SprintFacts)>>,
+    /// What the user may not do, or why Jira doesn't tell.
+    rights: Mutex<Result<Vec<Denied>, PortError>>,
+    /// What else is in every sprint, although the board doesn't show it.
+    beside: Mutex<Vec<SprintItem>>,
+    /// How often the contents of a sprint still have what has left it.
+    lags: AtomicUsize,
+    /// How often sub-tasks are still there although their story has left.
+    strays: AtomicUsize,
+    /// What was in the sprint the last time.
+    contents: Mutex<Vec<SprintItem>>,
     /// The name of a field that every new story needs.
     required: Mutex<Option<String>>,
     /// The kind of field that no new story has.
@@ -176,7 +214,9 @@ impl Fake {
             fetches: Mutex::default(),
             stories: Mutex::default(),
             github: Mutex::default(),
+            look: Mutex::default(),
             github_news: Mutex::default(),
+            github_ask: Mutex::default(),
             agents: Mutex::default(),
             creations: Mutex::default(),
             searches: Mutex::default(),
@@ -192,6 +232,15 @@ impl Fake {
             found_as: Mutex::default(),
             sought: Mutex::default(),
             openings: Mutex::new(|_| ()),
+            sprint_changes: Mutex::default(),
+            drops: Mutex::default(),
+            looks: Mutex::default(),
+            sprint_edit: Mutex::default(),
+            rights: Mutex::new(Ok(Vec::new())),
+            beside: Mutex::default(),
+            lags: AtomicUsize::default(),
+            strays: AtomicUsize::default(),
+            contents: Mutex::default(),
             required: Mutex::default(),
             lacking: Mutex::default(),
             no_forms: AtomicBool::default(),
@@ -289,6 +338,42 @@ impl Fake {
         *self.post_searches.lock().expect("lock") = reply;
     }
 
+    pub fn on_sprint(&self, reply: Reply) {
+        *self.sprint_changes.lock().expect("lock") = reply;
+    }
+
+    pub fn on_drop(&self, reply: Reply) {
+        *self.drops.lock().expect("lock") = reply;
+    }
+
+    pub fn on_looks(&self, errors: impl Into<VecDeque<Option<PortError>>>) {
+        *self.looks.lock().expect("lock") = errors.into();
+    }
+
+    /// From now on, a look into a sprint shows it like this.
+    pub fn edit_sprint(&self, edit: fn(&mut SprintFacts)) {
+        *self.sprint_edit.lock().expect("lock") = Some(edit);
+    }
+
+    pub fn on_rights(&self, rights: Result<Vec<Denied>, PortError>) {
+        *self.rights.lock().expect("lock") = rights;
+    }
+
+    /// From now on, this is in every sprint too. A sub-task leaves with its story.
+    pub fn put_beside(&self, item: SprintItem) {
+        self.beside.lock().expect("lock").push(item);
+    }
+
+    /// The contents of a sprint stay as they are for so many looks.
+    pub fn lag(&self, looks: usize) {
+        self.lags.store(looks, SeqCst);
+    }
+
+    /// Sub-tasks stay for so many looks after their story has left.
+    pub fn stray(&self, looks: usize) {
+        self.strays.store(looks, SeqCst);
+    }
+
     pub fn sent_text(&self) -> String {
         self.text.lock().expect("lock").clone()
     }
@@ -326,8 +411,16 @@ impl Fake {
         *self.github.lock().expect("lock") = reply;
     }
 
+    pub fn look_takes(&self, takes: Duration) {
+        *self.look.lock().expect("lock") = takes;
+    }
+
     pub fn tell_github(&self, news: GitHubFetched) {
         *self.github_news.lock().expect("lock") = Some(news);
+    }
+
+    pub fn github_asked(&self) -> GitHubAsk {
+        self.github_ask.lock().expect("lock").clone()
     }
 
     pub fn on_agents(&self, reply: Reply) {
@@ -412,7 +505,7 @@ impl Fake {
     }
 
     /// The changes that Jira got, with its answers so far.
-    pub fn got(&self) -> Vec<(String, Answer)> {
+    pub fn got(&self) -> Vec<Got> {
         self.got.lock().expect("lock").clone()
     }
 
@@ -441,17 +534,22 @@ impl Fake {
         change: impl Future<Output = Result<T, PortError>>,
         refused: impl Fn(&T) -> Vec<String>,
     ) -> Result<T, PortError> {
-        let text = describe(&call);
-        self.note(text.clone());
-        self.sent.lock().expect("lock").push(call);
+        self.note(describe(&call));
+        self.sent.lock().expect("lock").push(call.clone());
         let at = {
             let mut got = self.got.lock().expect("lock");
-            got.push((text, None));
+            got.push(Got {
+                call,
+                sent_at: Instant::now(),
+                answer: None,
+                answered_at: None,
+            });
             got.len() - 1
         };
         let answer = change.await;
         let known = answer.as_ref().map(refused).map_err(Clone::clone);
-        self.got.lock().expect("lock")[at].1 = Some(known);
+        let got = &mut self.got.lock().expect("lock")[at];
+        (got.answer, got.answered_at) = (Some(known), Some(Instant::now()));
         answer
     }
 
@@ -769,11 +867,110 @@ impl Jira for Fake {
         self.note(format!("look {}", change.key));
         answer(&self.searches, self.world.jira.find_change(change).await?).await
     }
+
+    async fn sprints(&self) -> Result<Vec<SprintFacts>, PortError> {
+        self.world.jira.sprints().await
+    }
+
+    async fn sprint(&self, id: u64) -> Result<SprintFacts, PortError> {
+        self.world.jira.sprint(id).await
+    }
+
+    async fn sprint_contents(&self, id: u64) -> Result<SprintContents, PortError> {
+        self.note(format!("look into {id}"));
+        let error = self.looks.lock().expect("lock").pop_front();
+        if let Some(error) = error.flatten() {
+            return Err(error);
+        }
+        let mut contents = self.world.jira.sprint_contents(id).await?;
+        if let Some(edit) = *self.sprint_edit.lock().expect("lock") {
+            edit(&mut contents.sprint);
+        }
+        let mut beside = self.beside.lock().expect("lock").clone();
+        let is_here = |story: &StoryKey| contents.items.iter().any(|x| x.key == *story);
+        let has_left = |x: &SprintItem| x.sub_task_of.as_ref().is_some_and(|x| !is_here(x));
+        if beside.iter().any(has_left) {
+            let looks = self.strays.load(SeqCst);
+            self.strays.store(looks.saturating_sub(1), SeqCst);
+            beside.retain(|item| looks > 0 || !has_left(item));
+        }
+        contents.items.extend(beside);
+        let mut last = self.contents.lock().expect("lock");
+        let is_new = self.lags.load(SeqCst) == 0 || last.is_empty();
+        if is_new {
+            last.clone_from(&contents.items);
+        } else {
+            self.lags.fetch_sub(1, SeqCst);
+            contents.items.clone_from(&last);
+        }
+        Ok(contents)
+    }
+
+    async fn create_sprint(&self, sprint: &NewSprint) -> Result<(), PortError> {
+        self.note(format!("create {}", sprint.name));
+        let reply = self.sprint_changes.lock().expect("lock").clone();
+        if reply.takes_all() {
+            self.world.jira.create_sprint(sprint).await?;
+        }
+        reply.end(()).await
+    }
+
+    async fn start_sprint(&self, start: &SprintStart) -> Result<(), PortError> {
+        self.note(format!("start {}", start.expected.name));
+        let reply = self.sprint_changes.lock().expect("lock").clone();
+        if reply.takes_all() {
+            self.world.jira.start_sprint(start).await?;
+        }
+        reply.end(()).await
+    }
+
+    async fn drop_from_sprint(
+        &self,
+        sprint: u64,
+        stories: &[IssueId],
+    ) -> Result<Vec<IssueId>, PortError> {
+        self.note(format!("drop {} from {sprint}", stories.len()));
+        let reply = self.drops.lock().expect("lock").clone();
+        let is_refused = |id: &IssueId| reply.refuses.contains(&id.0.as_str());
+        let (mut left, taken): (Vec<_>, Vec<_>) = stories.iter().cloned().partition(is_refused);
+        if reply.takes_all() {
+            let of_the_demo = {
+                let mut beside = self.beside.lock().expect("lock");
+                let is_known = |id: &IssueId| beside.iter().all(|x| x.id != *id);
+                let of_the_demo: Vec<_> = taken.iter().filter(|x| is_known(x)).cloned().collect();
+                beside.retain(|item| !taken.contains(&item.id));
+                of_the_demo
+            };
+            left.extend(
+                self.world
+                    .jira
+                    .drop_from_sprint(sprint, &of_the_demo)
+                    .await?,
+            );
+        }
+        reply.end(left).await
+    }
+
+    async fn denied(&self, projects: &[String]) -> Result<Vec<Denied>, PortError> {
+        let mut denied = self.rights.lock().expect("lock").clone()?;
+        denied.retain(|denied| projects.contains(&denied.project));
+        Ok(denied)
+    }
+
+    async fn close_sprint(&self, sprint: &SprintFacts) -> Result<(), PortError> {
+        self.note(format!("close {}", sprint.name));
+        let reply = self.sprint_changes.lock().expect("lock").clone();
+        if reply.takes_all() {
+            self.world.jira.close_sprint(sprint).await?;
+        }
+        reply.end(()).await
+    }
 }
 
 #[async_trait]
 impl GitHub for Fake {
     async fn fetch(&self, ask: &GitHubAsk) -> Result<GitHubFetched, PortError> {
+        self.github_ask.lock().expect("lock").clone_from(ask);
         let news = self.github_news.lock().expect("lock").clone();
         let fetched = match news {
             Some(news) => news,
@@ -783,6 +980,8 @@ impl GitHub for Fake {
     }
 
     async fn look(&self, at: &Subject) -> Result<Content, PortError> {
+        let takes = *self.look.lock().expect("lock");
+        sleep(takes).await;
         self.world.github.look(at).await
     }
 }

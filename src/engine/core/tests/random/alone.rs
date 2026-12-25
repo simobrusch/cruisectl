@@ -18,7 +18,7 @@ fn crowded(random: &mut Random, t: &Setup) -> Action {
             rank(&list[place], Some(&before))
         }
         4 => set_sprint(&[&random.pick(&now.stories).key.0], Some(42)),
-        5 => Action::undo(),
+        5 => t.latest_undo(),
         _ => random.action(&now.stories, &now.pending),
     }
 }
@@ -43,7 +43,7 @@ async fn play_alone(round: u64) -> usize {
         outcomes.push((action, task.await.expect("act")));
     }
     // These stayed in their list, so a rank in the other one can't work.
-    let answers = t.fake.got().into_iter().filter_map(|(_, answer)| answer);
+    let answers = t.fake.got().into_iter().filter_map(|got| got.answer);
     let refused: Vec<String> = answers.filter_map(Result::ok).flatten().collect();
     for (action, outcome) in outcomes {
         let outcome = format!("{outcome:?}");

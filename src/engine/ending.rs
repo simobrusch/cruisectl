@@ -58,6 +58,7 @@ impl State {
             }
         }
         change.progress = Progress::OnItsWay;
+        change.turned_down = None;
         change.sent_from = match &call {
             Call::Rank(rank) => Some(rank.expected.clone()),
             _ => None,
@@ -114,7 +115,7 @@ impl State {
         };
         let mut change = self.changes.remove(at);
         let failure = match mem::replace(&mut change.progress, Progress::NotSent) {
-            Progress::NotSent => Failure::NotSent,
+            Progress::NotSent => change.turned_down.take().unwrap_or(Failure::NotSent),
             Progress::OnItsWay => Failure::NoAnswer,
             Progress::Taken => {
                 change.done.extend(change.steps.pop_front());
@@ -152,10 +153,7 @@ impl State {
     fn complete(&mut self, change: &Change) -> ActionOutcome {
         let stories = &self.board.stories;
         let back = change.back.clone().map(|back| back.after(stories));
-        let undo = back.map(|back| Undo {
-            id: change.id,
-            back,
-        });
+        let undo = back.map(|back| Undo::of(change, back));
         // After a plain refusal, the user may try the same undo again.
         let is_refused = change.done.is_empty() && !change.refused.is_empty();
         self.update_undo(change, undo, !is_refused);
@@ -185,14 +183,7 @@ impl State {
         // After a plain refusal, the user may try the same undo again.
         let spent =
             worked || failure.is_changed() || !change.done.is_empty() || (unclear && in_part);
-        self.update_undo(
-            change,
-            made.map(|back| Undo {
-                id: change.id,
-                back,
-            }),
-            spent,
-        );
+        self.update_undo(change, made.map(|back| Undo::of(change, back)), spent);
         if worked {
             if let Some(Step::Move { key, to, .. }) = step
                 && let Some(story) = find(&self.board.stories, key)

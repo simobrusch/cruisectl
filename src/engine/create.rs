@@ -24,7 +24,7 @@ pub(super) use self::claim::Typed;
 pub(super) use self::desk::on_disk;
 pub use self::desk::{Desk, Entries};
 use self::desk::{Entry, input};
-pub(super) use self::found::Left;
+pub(super) use self::found::{Left, end_aside, known, remove_texts, set_aside};
 use super::Engine;
 use super::core::CALL_LIMIT;
 use super::state::State;
@@ -32,7 +32,7 @@ use super::sync::{Feed, fetch};
 use super::text::{ACCOUNT_CHANGED, SLOW_DISK, STOPPING};
 use super::trouble::Source;
 use crate::domain::{
-    FoundText, JiraAccount, KnownText, StoryAnswer, StoryForm, StoryPage, StoryRequest,
+    FoundText, JiraAccount, KnownDraft, KnownText, StoryAnswer, StoryForm, StoryPage, StoryRequest,
 };
 use crate::ports::{Jira, PortError};
 use crate::story_draft::{Draft, DraftStage, Removal};
@@ -55,13 +55,16 @@ impl Engine {
         }
         let found = on_disk(move || {
             let drafts = store.all().map_err(|error| error.to_string())?;
-            Ok((drafts, store.finished().map_err(|error| error.to_string())))
+            let finished = store.finished().map_err(|error| error.to_string());
+            let texts = store.texts().map_err(|error| error.to_string());
+            Ok((drafts, finished, texts))
         });
         let found = found.await.and_then(|found| found);
         let sent: Vec<(Uuid, Account)> = {
             let mut state = self.lock();
             match found {
-                Ok((found, finished)) => {
+                Ok((found, finished, texts)) => {
+                    state.load_texts(texts);
                     state.new_stories.is_unread = finished.is_err();
                     match finished {
                         Ok(finished) => state.new_stories.finished = finished,
@@ -90,6 +93,7 @@ impl Engine {
         self.load_edits().await;
         self.load_posts().await;
         self.gather_texts().await;
+        self.drop_sent_texts().await;
         for (id, account) in sent {
             self.seek(id, account);
         }
@@ -143,10 +147,10 @@ impl Engine {
             StoryRequest::Drop {
                 id,
                 seen,
-                confirmed,
+                known,
                 texts,
             } => {
-                let known = (confirmed, &*texts);
+                let known = (known, &*texts);
                 self.drop_story(&account, id, seen, known).await
             }
             StoryRequest::Edit { .. } | StoryRequest::Shown { .. } => Err(NO_DRAFTS.into()),
@@ -287,13 +291,13 @@ impl Engine {
     }
 
     /// `seen` are the versions that a window with the form knows, and `known` is what
-    /// the user has read about an earlier try and about texts of their editor.
+    /// the user has read about it and about texts of their editor.
     async fn drop_story(
         &self,
         account: &Account,
         id: Uuid,
         seen: Option<Vec<Uuid>>,
-        (confirmed, texts): (bool, &[KnownText]),
+        known: (Option<KnownDraft>, &[KnownText]),
     ) -> Result<StoryAnswer, String> {
         let turn = {
             let mut state = self.lock();
@@ -310,10 +314,26 @@ impl Engine {
         if self.settle_late_save(account, id).await.is_err() {
             return Err(SLOW_DISK.into());
         }
+        loop {
+            let dropped = self.try_drop(account, id, seen.as_deref(), known).await;
+            if let Some(answer) = dropped? {
+                return Ok(answer);
+            }
+        }
+    }
+
+    /// `None` if an editor has saved a text at this moment. The caller has the turn.
+    async fn try_drop(
+        &self,
+        account: &Account,
+        id: Uuid,
+        seen: Option<&[Uuid]>,
+        (known, texts): (Option<KnownDraft>, &[KnownText]),
+    ) -> Result<Option<StoryAnswer>, String> {
         let draft = {
             let mut state = self.lock();
             let entry = state.new_stories.find(id, account.as_ref()).ok_or(GONE)?;
-            if let Some(seen) = &seen {
+            if let Some(seen) = seen {
                 if entry.draft.stage == DraftStage::Sent {
                     return Err(IS_SENT.into());
                 }
@@ -325,20 +345,29 @@ impl Engine {
         };
         let (draft, is_kept) = draft;
         let left = self.left_for_draft(&draft).await;
-        let is_known = left.is_known(texts) && (confirmed || found::unclear(&draft).is_none());
-        if !is_known && let Some(question) = found::loss(&draft, &left) {
+        let lost = found::Lost {
+            draft: &draft,
+            left: &left,
+            has_form: seen.is_some(),
+        };
+        if let Some(question) = lost.question(known, texts) {
             let yes = StoryRequest::Drop {
                 id,
-                seen,
-                confirmed: true,
+                seen: seen.map(<[Uuid]>::to_vec),
+                known: Some(found::known_draft(&draft)),
                 texts: left.lost(),
             };
             let yes = Box::new(yes);
-            return Ok(StoryAnswer::WouldLose { question, yes });
+            return Ok(Some(StoryAnswer::WouldLose { question, yes }));
         }
         let draft = is_kept.then_some(draft);
-        if self.remove_draft(id, draft, &left.files()).await? {
-            return Ok(StoryAnswer::Done(String::new()));
+        let Some(aside) = self.set_aside(left.all()).await? else {
+            return Ok(None);
+        };
+        let removed = self.remove_draft(id, draft, &[]).await;
+        self.end_aside(aside, removed == Ok(true)).await;
+        if removed? {
+            return Ok(Some(StoryAnswer::Done(String::new())));
         }
         Err(CHANGED_ELSEWHERE.into())
     }
@@ -350,7 +379,7 @@ impl Engine {
         &self,
         id: Uuid,
         draft: Option<Draft>,
-        texts: &[Uuid],
+        texts: &[KnownText],
     ) -> Result<bool, String> {
         let mut kept = None;
         if let Some((draft, desk)) = draft.zip(self.desk()) {

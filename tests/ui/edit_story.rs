@@ -35,6 +35,7 @@ pub fn edit_page(locked: &[&str], is_changed: bool) -> StoryPage {
             locked: locked.collect(),
             held_back: Vec::new(),
             is_changed,
+            may_arrive: false,
         }),
         ..page
     }
@@ -203,15 +204,16 @@ fn a_change_that_was_replaced_is_shown_and_can_be_put_back() {
     let mut ui = edited_form();
     ui.keys("!");
     let (ask, _) = asked(&ui.ctrl('s'));
-    let text = "PAY-142 is saved. But somebody saved this too:\nTitle by Lena:\nTheirs";
+    let text = "PAY-142 is saved. But somebody saved this too:\n“Title” by Lena:\nTheirs";
     answer(
         &mut ui,
         ask,
         StoryAnswer::Replaced(Notice::new(text.into())),
     );
-    assert!(ui.shows("Title by Lena:"), "{}", ui.text());
-    let (_, request) = asked(&ui.keys("y"));
-    assert_eq!(request, StoryRequest::Edit { key: key() });
+    assert!(ui.shows("“Title” by Lena:"), "{}", ui.text());
+    let effects = ui.keys("y");
+    assert_eq!(effects.len(), 2, "first what was shown: {effects:?}");
+    assert_eq!(asked(&effects[1..]).1, StoryRequest::Edit { key: key() });
 }
 
 #[test]

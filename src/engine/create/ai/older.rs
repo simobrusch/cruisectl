@@ -5,6 +5,7 @@ use tokio::sync::OwnedMutexGuard;
 use uuid::Uuid;
 
 use super::{Account, Engine};
+use crate::domain::KnownText;
 use crate::engine::create::found::unclear;
 use crate::engine::state::State;
 use crate::story_draft::Draft;
@@ -13,7 +14,7 @@ pub(super) struct Older {
     pub draft: Draft,
     is_kept: bool,
     /// Files of the editor whose text the draft has.
-    texts: Vec<Uuid>,
+    texts: Vec<KnownText>,
     /// Nobody changes or sends it meanwhile.
     _turn: OwnedMutexGuard<()>,
 }
@@ -35,7 +36,7 @@ impl Engine {
             // The user may have typed in an editor that isn't closed yet.
             let left = self.left_for_draft(&one.draft).await;
             if left.is_nothing() && unclear(&one.draft).is_none() {
-                let texts = left.files();
+                let texts = left.all();
                 older.push(Older { texts, ..one });
             }
         }

@@ -1,5 +1,7 @@
 //! One thing to answer: its question, and the list or the text for it.
 
+use std::cell::Cell;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
@@ -18,6 +20,9 @@ use crate::ui::theme::Theme;
 
 /// The rows for the question. The list below needs the others.
 const MOST_ROWS: usize = 4;
+/// The rows below a question to scroll: a blank one, the text, and what is wrong
+/// with it.
+const BELOW: usize = 3;
 /// Before a text to type, and the columns for the text with its cursor.
 const SIGN: &str = "> ";
 const VISIBLE: usize = INNER - 3;
@@ -25,29 +30,37 @@ const EMPTY: &str = "! Please type something.";
 
 /// One thing to answer.
 #[derive(Debug)]
-pub(super) struct Page {
+pub(in crate::ui::app) struct Page {
     pub asks: Asks,
     pub title: &'static str,
     question: String,
     pub entry: Entry,
+    /// Whether the user can read all of a long question.
+    is_whole: bool,
+    /// The first visible row of the question.
+    offset: usize,
+    /// The last possible offset, going by the last frame.
+    last_offset: Cell<usize>,
     /// Nothing counts before.
     pub shown: Shown,
 }
 
 #[derive(Debug)]
-pub(super) enum Asks {
+pub(in crate::ui::app) enum Asks {
     Way,
     /// For the field with this ID.
     Field(String),
 }
 
 #[derive(Debug)]
-pub(super) enum Entry {
+pub(in crate::ui::app) enum Entry {
     List(List),
-    /// `is_missing` after `Enter` without a text.
     Text {
         input: Input,
-        is_missing: bool,
+        /// Whether nothing is an answer too.
+        is_optional: bool,
+        /// What is wrong with the text, since the last `Enter`.
+        problem: Option<String>,
     },
 }
 
@@ -58,7 +71,18 @@ impl Page {
             title,
             question: clean(question.trim()),
             entry,
+            is_whole: false,
+            offset: 0,
+            last_offset: Cell::new(0),
             shown: Shown::default(),
+        }
+    }
+
+    /// With all of the question. What has no room can be scrolled to.
+    pub fn whole(self) -> Self {
+        Self {
+            is_whole: true,
+            ..self
         }
     }
 
@@ -78,7 +102,7 @@ impl Page {
         title: &str,
         hints: &[Hint],
     ) -> Rect {
-        let mut lines = self.question_rows();
+        let mut lines = self.question_rows(body);
         lines.push(Line::default());
         let above = lines.len();
         let room = usize::from(body.height.saturating_sub(AROUND)).saturating_sub(above);
@@ -89,7 +113,7 @@ impl Page {
                 lines.extend(list.lines(room, theme));
                 foot = list.position();
             }
-            Entry::Text { input, is_missing } => {
+            Entry::Text { input, problem, .. } => {
                 let (before, after) = input.visible(VISIBLE);
                 cursor = Some(2 + width(before));
                 let sign = Span::styled(SIGN, theme.key());
@@ -97,9 +121,8 @@ impl Page {
                     sign,
                     Span::raw(format!("{before}{after}")),
                 ]));
-                if *is_missing {
-                    lines.push(Line::styled(EMPTY, theme.warning()));
-                }
+                let rows = problem.iter().flat_map(|problem| wrap(problem, INNER));
+                lines.extend(rows.map(|row| Line::styled(row, theme.warning())));
             }
         }
         lines.push(Line::default());
@@ -113,9 +136,9 @@ impl Page {
     }
 
     /// Makes clickable what was drawn inside of the box.
-    pub fn place(&self, hits: &Hits, inside: Rect, hints: &[Hint]) {
+    pub fn place(&self, hits: &Hits, body: Rect, inside: Rect, hints: &[Hint]) {
         hits.add(inside, Target::Pane(Pane::Dialog));
-        let entry = inside.rows().skip(self.question_rows().len() + 1);
+        let entry = inside.rows().skip(self.question_rows(body).len() + 1);
         match &self.entry {
             Entry::List(list) => list.place(hits, entry.take(list.visible())),
             Entry::Text { input, .. } => {
@@ -134,14 +157,41 @@ impl Page {
         }
     }
 
-    /// A question that is too long ends with a sign for that.
-    fn question_rows(&self) -> Vec<Line<'static>> {
+    /// The visible rows of the question. One that is too long ends with a sign for
+    /// that, if it isn't one to scroll.
+    fn question_rows(&self, body: Rect) -> Vec<Line<'static>> {
         let mut rows = wrap(&self.question, INNER);
-        if rows.len() > MOST_ROWS {
+        if self.is_whole {
+            let room = usize::from(body.height).saturating_sub(usize::from(AROUND) + BELOW);
+            let visible = rows.len().min(room.max(1));
+            let last = rows.len() - visible;
+            self.last_offset.set(last);
+            let from = self.offset.min(last);
+            rows = rows[from..from + visible].to_vec();
+        } else if rows.len() > MOST_ROWS {
             rows.truncate(MOST_ROWS - 1);
             rows.push("…".into());
         }
         rows.into_iter().map(Line::raw).collect()
+    }
+
+    /// Whether the question has more rows than the last frame.
+    pub fn scrolls(&self, body: Rect) -> bool {
+        // This also finds out how far it goes.
+        self.question_rows(body);
+        self.last_offset.get() > 0
+    }
+
+    /// One row up or down. Other keys are for the answer.
+    pub fn on_scroll_key(&mut self, event: KeyEvent) -> bool {
+        let last = self.last_offset.get();
+        let from = self.offset.min(last);
+        self.offset = match event.code {
+            KeyCode::Down => (from + 1).min(last),
+            KeyCode::Up => from.saturating_sub(1),
+            _ => return false,
+        };
+        true
     }
 }
 
@@ -149,7 +199,28 @@ impl Entry {
     pub fn text() -> Self {
         Self::Text {
             input: Input::default(),
-            is_missing: false,
+            is_optional: false,
+            problem: None,
+        }
+    }
+
+    /// With this text to begin with.
+    pub fn filled(text: &str) -> Self {
+        Self::with(text, false)
+    }
+
+    /// The same, but it can stay empty.
+    pub fn optional(text: &str) -> Self {
+        Self::with(text, true)
+    }
+
+    fn with(text: &str, is_optional: bool) -> Self {
+        let mut input = Input::default();
+        input.insert(text);
+        Self::Text {
+            input,
+            is_optional,
+            problem: None,
         }
     }
 
@@ -157,15 +228,20 @@ impl Entry {
     pub fn on_key(&mut self, event: KeyEvent) -> Option<String> {
         match self {
             Self::List(list) => list.on_key(event),
-            Self::Text { input, is_missing } => {
+            Self::Text {
+                input,
+                is_optional,
+                problem,
+            } => {
                 if event.code != KeyCode::Enter {
-                    *is_missing = false;
+                    *problem = None;
                     input.on_key(event);
                     return None;
                 }
                 let text = input.text().trim();
-                *is_missing = text.is_empty();
-                (!*is_missing).then(|| text.to_string())
+                let is_missing = text.is_empty() && !*is_optional;
+                *problem = is_missing.then(|| EMPTY.into());
+                (!is_missing).then(|| text.to_string())
             }
         }
     }

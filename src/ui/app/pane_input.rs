@@ -124,10 +124,16 @@ impl App {
             }
             Answer::Stop(session) => self.stop_session(session),
             Answer::Act(..)
+            | Answer::Deed(_)
             | Answer::Shutdown(_)
             | Answer::Restart(_)
             | Answer::Story(_)
-            | Answer::Post(_) => Vec::new(),
+            | Answer::Post(_)
+            | Answer::Sprint(_)
+            | Answer::Quit
+            | Answer::OtherLogin(_)
+            | Answer::DropText
+            | Answer::Seen(_) => Vec::new(),
         }
     }
 

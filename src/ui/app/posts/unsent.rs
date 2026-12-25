@@ -25,7 +25,7 @@ impl App {
         let menu = Menu::new(heading(posts), entries, self.subject());
         if menu.is_none() {
             self.messages.inform(match &self.snapshot {
-                Some(snapshot) if snapshot.is_bare => TOO_MUCH,
+                Some(snapshot) if snapshot.is_cut => TOO_MUCH,
                 Some(_) => NONE,
                 None => NO_DATA,
             });

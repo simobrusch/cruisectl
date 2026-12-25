@@ -11,7 +11,6 @@ use uuid::Uuid;
 
 use super::board::Board;
 use super::client::Client;
-use super::clock::{Clock, Moment, since_start};
 use super::limit::Limit;
 use super::lists::{Known, List};
 use super::memory::Memory;
@@ -19,13 +18,14 @@ use super::outline::Outline;
 use super::round::Round;
 use super::writer::Writer;
 use super::{create, details, post};
+use crate::clock::{Clock, Moment, since_start};
 use crate::domain::{
-    Changed, Created, HistoryMark, IssueId, Landed, NewStory, OpenStory, Person, PostKind, Sprint,
-    Status, StoryChange, StoryDetails, StoryForm, StoryKey,
+    Changed, Created, Denied, HistoryMark, IssueId, Landed, NewStory, OpenStory, Person, PostKind,
+    Sprint, SprintContents, SprintFacts, Status, StoryChange, StoryDetails, StoryForm, StoryKey,
 };
 use crate::ports::{
-    Ask, Fetched, Jira, JiraData, LostPost, NewPost, NotPosted, OpenPost, Part, PortError, Posted,
-    RankMove, Refusal, SprintMove, StatusMove, Unplanned,
+    Ask, Fetched, Jira, JiraData, LostPost, NewPost, NewSprint, NotPosted, OpenPost, Part,
+    PortError, Posted, RankMove, Refusal, SprintMove, SprintStart, StatusMove, Unplanned,
 };
 
 /// While someone looks, the engine asks more often than this, otherwise less.
@@ -204,5 +204,43 @@ impl Jira for JiraCloud {
 
     async fn find_post(&self, lost: &LostPost) -> Result<Option<Posted>, PortError> {
         post::find(&self.client, &self.me.id, lost).await
+    }
+
+    async fn sprints(&self) -> Result<Vec<SprintFacts>, PortError> {
+        self.writer(Limit::start()).sprints().await
+    }
+
+    async fn sprint(&self, id: u64) -> Result<SprintFacts, PortError> {
+        self.writer(Limit::start()).sprint(id).await
+    }
+
+    async fn sprint_contents(&self, id: u64) -> Result<SprintContents, PortError> {
+        self.writer(Limit::start()).sprint_contents(id).await
+    }
+
+    async fn denied(&self, projects: &[String]) -> Result<Vec<Denied>, PortError> {
+        super::rights::denied(&self.client, projects).await
+    }
+
+    async fn create_sprint(&self, sprint: &NewSprint) -> Result<(), PortError> {
+        self.writer(Limit::start()).create_sprint(sprint).await
+    }
+
+    async fn start_sprint(&self, start: &SprintStart) -> Result<(), PortError> {
+        self.writer(Limit::start()).start_sprint(start).await
+    }
+
+    async fn drop_from_sprint(
+        &self,
+        sprint: u64,
+        stories: &[IssueId],
+    ) -> Result<Vec<IssueId>, PortError> {
+        self.writer(Limit::start())
+            .drop_from_sprint(sprint, stories)
+            .await
+    }
+
+    async fn close_sprint(&self, sprint: &SprintFacts) -> Result<(), PortError> {
+        self.writer(Limit::start()).close_sprint(sprint).await
     }
 }

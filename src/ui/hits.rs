@@ -15,6 +15,7 @@ use uuid::Uuid;
 use super::Cmd;
 use super::layout::{Border, PaneId};
 use crate::domain::{Action, ItemRef, Snapshot, StoryKey};
+use crate::protocol::UndoOffer;
 
 /// What a click does.
 #[derive(Debug, Clone, PartialEq)]
@@ -28,6 +29,8 @@ pub enum Target {
     Change(Cmd, Box<Plan>),
     /// The same as typing this command.
     Typed(&'static str),
+    /// Undoes this change, if it is still the latest one.
+    Undo(UndoOffer),
     /// Restarts a stopped engine, whatever its key is.
     Restart,
     /// The list of everything that can be done now.
@@ -44,6 +47,8 @@ pub enum Target {
     Spot(Spot),
     /// Selects the row, or opens the link with this number in it.
     Row(RowId, Option<usize>),
+    /// Opens this, wherever the user is.
+    Item(ItemRef),
     /// Opens a shell in this folder.
     Folder(PathBuf),
     /// The option of a dialog with this ID.
@@ -55,6 +60,8 @@ pub enum Target {
     Unsaved(Uuid, StoryStep),
     /// Goes on with a comment or logged time that Jira doesn't have.
     Post(Uuid),
+    /// Does this with a sprint.
+    Sprint(SprintStep),
     /// A part that the wheel can scroll.
     Pane(Pane),
     /// Chooses the pane, or moves it.
@@ -72,6 +79,14 @@ pub enum StoryStep {
     Drop,
     /// Stops the AI that writes it.
     StopAi,
+}
+
+/// The sprints are named by their IDs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SprintStep {
+    Create,
+    Start(u64),
+    Complete(u64),
 }
 
 /// What a command would send, and from where the stories would leave.

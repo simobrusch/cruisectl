@@ -22,19 +22,62 @@ pub const SIZE: Size = Size {
 /// Must never be seen by an agent.
 pub const SECRET: &str = "made-up-secret";
 
-/// Whether the sandbox works, so that a test can run. In CI it has to.
+/// Whether the sandbox works, so that a test can run. In CI it has to. Everywhere,
+/// it has to if `bwrap` alone works: otherwise a mistake of ours would look like a
+/// computer without it, and all these tests would pass.
 pub fn has_sandbox() -> bool {
-    match sandbox_works() {
-        Ok(()) => true,
-        Err(reason) => {
-            assert!(
-                std::env::var_os("CI").is_none(),
-                "CI has to test the sandbox, but: {reason}"
-            );
-            eprintln!("SKIPPED, because the sandbox doesn't work here: {reason}");
-            false
-        }
+    let Err(reason) = sandbox_works() else {
+        return true;
+    };
+    let is_ci = std::env::var_os("CI").is_some();
+    assert!(!is_ci, "CI has to test the sandbox, but: {reason}");
+    assert!(
+        !plain_sandbox_works(),
+        "bwrap works, but not as we use it: {reason}"
+    );
+    eprintln!("SKIPPED, because the sandbox doesn't work here: {reason}");
+    false
+}
+
+/// Without anything of ours. Older versions don't know the option that needs 0.8.
+fn plain_sandbox_works() -> bool {
+    let mut bwrap = Command::new("bwrap");
+    bwrap.args(["--unshare-user", "--unshare-pid", "--disable-userns"]);
+    bwrap.args([
+        "--ro-bind",
+        "/",
+        "/",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "true",
+    ]);
+    bwrap.output().is_ok_and(|output| output.status.success())
+}
+
+/// Whether the systemd of the user limits the memory, `ours` with all that we ask
+/// it for. If it does so alone, ours has to work as well. In CI it has to work
+/// wherever systemd runs, which most containers don't have.
+pub fn has_memory_limit(ours: bool) -> bool {
+    if !ours {
+        let mut systemd = Command::new("systemd-run");
+        systemd.args(["--user", "--scope", "--quiet", "--collect"]);
+        systemd.args(["-p", "MemoryMax=67108864", "/bin/sh", "-c"]);
+        systemd
+            .arg("IFS=: read -r _ _ path </proc/self/cgroup; cat /sys/fs/cgroup$path/memory.max");
+        let output = systemd.output();
+        let alone = output.is_ok_and(|output| output.stdout == b"67108864\n");
+        assert!(!alone, "systemd limits the memory, but not as we ask it to");
+        let is_ci = std::env::var_os("CI").is_some();
+        let is_running = Path::new("/run/systemd/system").exists();
+        assert!(
+            !(is_ci && is_running),
+            "CI has to test the limit, but systemd limits no memory"
+        );
+        eprintln!("SKIPPED, because systemd limits no memory here");
     }
+    ours
 }
 
 /// A folder outside of `/tmp`. A sandbox has a `/tmp` of its own, which would
@@ -119,7 +162,8 @@ pub struct Fake {
     /// The work folder of another agent.
     pub other: PathBuf,
     pub temp: PathBuf,
-    pub logins: Vec<PathBuf>,
+    /// The folder with the login of the agent.
+    pub login: PathBuf,
 }
 
 impl Fake {
@@ -139,7 +183,7 @@ impl Fake {
             git: root.join("agents/story.git"),
             other: root.join("clones/other"),
             temp: root.join("temp"),
-            logins: vec![root.join("home/.agent")],
+            login: root.join("home/.agent"),
             _temp: temp,
             root,
         };
@@ -228,9 +272,10 @@ impl Fake {
         Limits::Agent {
             folder: self.folder.clone(),
             git: self.git.clone(),
+            may_write: true,
             covered: Vec::new(),
             reads: vec![self.objects()],
-            own_login: self.logins.clone(),
+            home: Some(Box::new(AgentHome::new(self.login.clone()))),
             temp: self.temp.clone(),
         }
     }
@@ -311,7 +356,7 @@ impl Shell {
             env: vec![
                 ("PATH".into(), "/usr/bin:/bin".into()),
                 // A language passes our list.
-                ("LC_TEST".into(), self.folder.path().display().to_string()),
+                ("LC_NAME".into(), self.folder.path().display().to_string()),
             ],
             size: SIZE,
             limits: Limits::CleanUpOnly {
@@ -326,7 +371,7 @@ impl Shell {
 
     /// The processes of this shell, also those that it detached.
     pub fn all(&self) -> Vec<u32> {
-        with_variable(&format!("LC_TEST={}", self.folder.path().display()))
+        with_variable(&format!("LC_NAME={}", self.folder.path().display()))
     }
 }
 

@@ -25,6 +25,12 @@ pub enum Source {
     SavedPrs,
     /// What the user said to remarks.
     SavedAnswers,
+    /// What was sent to GitHub.
+    SavedDeeds,
+    /// The notes of reviews that aren't sent yet.
+    SavedReviews,
+    /// Texts for GitHub that aren't there yet.
+    Texts,
     SavedSessions,
     /// The sessions that cruisectl started itself.
     OwnSessions,

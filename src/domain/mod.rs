@@ -24,6 +24,7 @@ mod new_story;
 mod plain;
 mod post;
 mod pr;
+pub mod proof;
 mod quote;
 mod ready;
 mod repo;
@@ -34,6 +35,7 @@ mod running;
 mod session;
 mod snapshot;
 mod spot;
+mod sprints;
 mod story;
 mod subject;
 mod unsaved;
@@ -61,7 +63,10 @@ pub use clean::{
     cleanliness, settles,
 };
 pub use criteria::{CriteriaReading, criteria, has_definition_of_done, pieces, read_criteria};
-pub use deed::{Ask, Consent, Deed, Effort, Made, PartHash, RerunWhat, question};
+pub use deed::{
+    Ask, Cancelled, Consent, Deed, DeedId, Doubt, Effort, Ended, Errand, KeptText, Made, MadeItem,
+    PartHash, RerunWhat, TextRef, question, question_about,
+};
 pub use details::{Attachment, Linked, RichComment, StoryDetails, Unread};
 pub use draft::{LineRemark, ReviewDraft, ReviewKind, Side};
 pub use edit::{
@@ -95,6 +100,10 @@ pub use snapshot::{
     list_name,
 };
 pub use spot::{Spot, ranked};
+pub use sprints::{
+    SprintAnswer, SprintContents, SprintFacts, SprintItem, SprintReport, SprintRequest,
+    SprintState, is_same_name,
+};
 pub use story::{Comment, IssueId, Person, Readiness, Status, StatusId, Story, StoryKey};
 pub use subject::{
     ChangeBody, ChangeKind, Changes, Content, Deployment, Deployments, FailedJob, Failure,
@@ -102,8 +111,8 @@ pub use subject::{
     Thread, ThreadId, ThreadKind, ThreadRights, Workflow, Workflows,
 };
 pub use unsaved::{
-    FoundText, KnownText, Notice, StoryAnswer, StoryInput, StoryPage, StoryRequest, Typing,
-    Unsaved, UnsavedStage, start_of,
+    DraftDoubt, FoundText, KnownDraft, KnownText, Notice, StoryAnswer, StoryInput, StoryPage,
+    StoryRequest, Typing, Unsaved, UnsavedStage, start_of,
 };
 pub use work_time::{work_minutes, work_time};
 

@@ -13,7 +13,7 @@ use signal_hook::consts::SIGINT;
 use signal_hook::flag;
 
 use super::lifecycle::{Modes, active, enter, leave, restore};
-use crate::ui::editor::{About, Edited, Editor};
+use crate::ui::editor::{Edited, Editor, What};
 
 /// How long our other threads may take.
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -138,19 +138,14 @@ impl Drop for Stopped<'_> {
 
 /// Blocks until the editor ends. The outer error means that the terminal can't
 /// be used any more.
-pub(super) fn edit(
-    editor: &Editor,
-    about: About<'_>,
-    gate: &Gate,
-    modes: Modes,
-) -> io::Result<Edited> {
+pub(super) fn edit(editor: &Editor, what: What, gate: &Gate, modes: Modes) -> io::Result<Edited> {
     let Some(_stopped) = gate.stop(PATIENCE) else {
         return Ok(Edited::failed(NO_TERMINAL.into()));
     };
     LOAN.begin();
     restore();
     let usual = tcgetattr(stdin()).ok();
-    let edited = editor.edit(about);
+    let edited = editor.edit(what);
     let is_clean = edited.why.is_none();
     let back = take_back(usual.as_ref(), is_clean, modes);
     LOAN.end(PATIENCE);

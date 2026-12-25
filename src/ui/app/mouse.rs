@@ -54,6 +54,7 @@ impl App {
         // Some terminals report every move.
         if event.kind != MouseEventKind::Moved {
             self.forget_way_out();
+            self.made = None;
         }
         if let Some(effects) = self.on_split_mouse(event, now) {
             return effects;
@@ -167,6 +168,7 @@ impl App {
             Target::Change(cmd, plan) if self.plan(*cmd).as_ref() == Some(&**plan) => *cmd,
             // The way back has several steps, and a double click is one.
             Target::Cmd(cmd) if !cmd.only_looks() || *cmd == Cmd::Back => *cmd,
+            Target::Undo(_) => Cmd::Undo,
             // It does nothing at all, or nothing that must not happen twice.
             _ => return false,
         };
@@ -241,6 +243,16 @@ impl App {
                 choices.point(text, *limit, column(hit, place));
                 Vec::new()
             }
+            (Target::Input { text, limit }, Some(Dialog::Sprint(sprint))) => {
+                sprint.point(text, *limit, column(hit, place));
+                Vec::new()
+            }
+            (Target::Choice(id), Some(Dialog::Sprint(sprint))) => {
+                if sprint.select(id) && is_double {
+                    return self.on_dialog_key(KeyCode::Enter.into(), now);
+                }
+                Vec::new()
+            }
             (Target::Field { row, limit }, Some(Dialog::Story(_))) => {
                 self.on_form(|form| form.on_click(*row, *limit, column(hit, place)))
             }
@@ -259,6 +271,18 @@ impl App {
                     return self.on_dialog_key(KeyCode::Enter.into(), now);
                 }
                 Vec::new()
+            }
+            (Target::Input { text, limit }, Some(Dialog::Typed(typed))) => {
+                typed.point(text, *limit, column(hit, place));
+                Vec::new()
+            }
+            (Target::Input { text, limit }, Some(Dialog::Form(form))) => {
+                form.point(text, *limit, column(hit, place));
+                Vec::new()
+            }
+            (Target::Choice(id), Some(Dialog::Form(form))) => {
+                let step = form.on_choice(id, is_double);
+                self.on_form_step(step)
             }
             (Target::Choice(id), Some(Dialog::Ideas(ideas))) => {
                 ideas.select(id);
@@ -282,6 +306,7 @@ impl App {
                 Vec::new()
             }
             Target::Cmd(cmd) if self.is_still_meant(cmd) => self.run(cmd),
+            Target::Undo(offer) => self.undo_offered(&offer),
             Target::Change(cmd, plan) => {
                 if self.plan(cmd).as_ref() == Some(&*plan) {
                     return self.run(cmd);
@@ -304,6 +329,11 @@ impl App {
             }
             Target::Unsaved(id, step) => self.on_step(id, step),
             Target::Post(id) => self.open_unsent(id),
+            Target::Sprint(step) => self.on_sprint_step(step),
+            Target::Item(item) => {
+                self.open_made(&item);
+                Vec::new()
+            }
             Target::Folder(folder) => self.start_shell(folder),
             Target::Row(row, link) => self.on_row(&row, link.filter(|_| is_double), is_double),
             _ => Vec::new(),

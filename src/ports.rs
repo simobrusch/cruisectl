@@ -10,8 +10,9 @@ use uuid::Uuid;
 
 use crate::domain::{
     BoardKind, Changed, Column, Created, Denied, FieldAnswer, HistoryMark, IssueId, JiraAccount,
-    Landed, NewStory, OpenStory, Person, PostKind, Session, Spot, Sprint, Status, StatusId, Story,
-    StoryChange, StoryDetails, StoryForm, StoryKey, list_name,
+    Landed, NewStory, OpenStory, Person, PostKind, Session, Spot, Sprint, SprintContents,
+    SprintFacts, Status, StatusId, Story, StoryChange, StoryDetails, StoryForm, StoryKey,
+    list_name,
 };
 use crate::pty::Launch;
 
@@ -19,10 +20,12 @@ mod error;
 mod github;
 mod not_connected;
 mod post;
+mod sprints;
 
 pub use error::{LoginProblem, PortError, no_connection};
 pub use github::{
-    Found, GitHub, GitHubAsk, GitHubData, GitHubFetched, GitHubHands, GitHubItem, GitHubPart, RunId,
+    Found, GitHub, GitHubAsk, GitHubData, GitHubFetched, GitHubHands, GitHubItem, GitHubPart,
+    RunId, Sent,
 };
 use not_connected::NotConnected;
 pub use not_connected::not_connected;
@@ -30,10 +33,20 @@ pub use post::{
     CommentEdit, LostPost, NewComment, NewPost, NotPosted, OpenPost, OpenedComment, Posted,
     WorkEntry,
 };
+use sprints::no_sprints;
+pub use sprints::{NewSprint, SprintStart};
 
 /// How long the caller waits for a change. An adapter has to be done before
 /// that: nobody could tell what became of a change that is still on its way.
 pub const CHANGE_LIMIT: Duration = Duration::from_secs(20);
+
+/// The same for a deed on GitHub, which can need a read first and stands in line
+/// behind other changes.
+pub const DEED_LIMIT: Duration = Duration::from_secs(50);
+
+/// How long somebody waits for something to look at on GitHub. An adapter that
+/// runs out of time before that can still give what it has.
+pub const LOOK_LIMIT: Duration = Duration::from_secs(32);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct JiraData {
@@ -305,6 +318,57 @@ pub trait Jira: Send + Sync {
     /// after it was sent proves nothing.
     async fn find_post(&self, _: &LostPost) -> Result<Option<Posted>, PortError> {
         Err(cannot_post())
+    }
+
+    /// The active and the future sprints of the board, in Jira's order.
+    async fn sprints(&self) -> Result<Vec<SprintFacts>, PortError> {
+        Err(no_sprints())
+    }
+
+    /// A sprint in any state, as it is right now.
+    async fn sprint(&self, _: u64) -> Result<SprintFacts, PortError> {
+        Err(no_sprints())
+    }
+
+    /// Everything in the sprint, read without the filter of the board. It is an
+    /// error if anything can't be read: what is missing here would be lost from
+    /// sight with the sprint.
+    async fn sprint_contents(&self, _: u64) -> Result<SprintContents, PortError> {
+        Err(no_sprints())
+    }
+
+    /// What the user surely may not do in these projects. A right that can't be
+    /// read isn't there, because that is no clear no.
+    async fn denied(&self, _projects: &[String]) -> Result<Vec<Denied>, PortError> {
+        Ok(Vec::new())
+    }
+
+    /// Creates a sprint behind the others of the board. Jira would take the same
+    /// one twice.
+    async fn create_sprint(&self, _: &NewSprint) -> Result<(), PortError> {
+        Err(no_sprints())
+    }
+
+    /// It is refused if the sprint isn't as expected any more.
+    async fn start_sprint(&self, _: &SprintStart) -> Result<(), PortError> {
+        Err(no_sprints())
+    }
+
+    /// Takes stories, which this board may not show, out of the sprint and into the
+    /// backlogs of their own boards. Returns those that Jira refused, and those
+    /// that aren't in the sprint any more. Takes at most 50.
+    async fn drop_from_sprint(
+        &self,
+        _sprint: u64,
+        _stories: &[IssueId],
+    ) -> Result<Vec<IssueId>, PortError> {
+        Err(no_sprints())
+    }
+
+    /// Ends the sprint for good. It is refused if it isn't active or
+    /// isn't called like this any more. The caller has looked at what is in it.
+    async fn close_sprint(&self, _: &SprintFacts) -> Result<(), PortError> {
+        Err(no_sprints())
     }
 
     /// The login that counts now. Whoever talks about data of an account uses

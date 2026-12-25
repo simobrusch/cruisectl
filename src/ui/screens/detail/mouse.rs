@@ -5,8 +5,9 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::subject::Subject;
-use super::{Detail, Link};
-use crate::domain::Snapshot;
+use super::{Detail, Link, Tab, checks};
+use crate::domain::{ItemRef, Snapshot};
+use crate::ui::forms::Place;
 use crate::ui::hits::RowId;
 use crate::ui::text::width;
 
@@ -38,6 +39,26 @@ impl Detail {
     pub fn row(&self, s: &Snapshot) -> Option<RowId> {
         let doc = self.doc(&Subject::find(&self.item, s)?);
         doc.row_id(self.pagers[self.tab.index()].index(&doc))
+    }
+
+    /// What the user has in front of them, for a form about it.
+    pub fn form_place(&self, s: &Snapshot) -> Place {
+        let (item, tab, shown) = self.place();
+        let opened = match item {
+            ItemRef::Run(id) => Some(id),
+            _ => None,
+        };
+        let row = self.row(s).filter(|_| tab == Tab::Checks);
+        let at_cursor = row.and_then(|row| {
+            let mut runs = s.runs.iter().map(|run| run.id);
+            runs.find(|id| checks::part(*id) == row.part)
+        });
+        Place {
+            item: Some(item),
+            tab: Some(tab),
+            pr: shown,
+            run: at_cursor.or(opened),
+        }
     }
 
     /// The row with the cursor and its links, each with its text.

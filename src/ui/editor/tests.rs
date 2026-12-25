@@ -64,7 +64,7 @@ fn what_the_editor_saves_is_the_new_text_and_stays_until_it_is_safe() {
     let home = Home::new();
     let editor = home.editor(r#"echo "$(command cat "$1") and more" > "$1""#);
 
-    let edited = editor.edit(&about("Some words"));
+    let edited = editor.edit(What::Story(&about("Some words")));
 
     assert_eq!(edited.text.as_deref(), Some("Some words and more\n"));
     assert_eq!(edited.why, None);
@@ -76,7 +76,9 @@ fn what_the_editor_saves_is_the_new_text_and_stays_until_it_is_safe() {
     assert_eq!(found[0].text, "Some words and more\n");
     assert_eq!(found[0].about, about("Some words"));
 
-    editor.files.remove(found[0].file);
+    editor
+        .files
+        .remove(KnownText::of(found[0].file, &found[0].text));
     assert_eq!(home.files(), [] as [PathBuf; 0]);
 }
 
@@ -85,7 +87,7 @@ fn nobody_else_can_read_the_files() {
     let home = Home::new();
     let script = r#"stat -c %a "$1" "${1%md}json" "$(dirname "$1")" > "$1.modes" 2>/dev/null ||
         stat -f %Lp "$1" "${1%md}json" "$(dirname "$1")" > "$1.modes""#;
-    home.editor(script).edit(&about("Private"));
+    home.editor(script).edit(What::Story(&about("Private")));
 
     let modes = fs::read_to_string(&home.files()[0]).expect("the modes");
     assert_eq!(modes, "600\n600\n700\n");
@@ -97,7 +99,7 @@ fn nobody_else_can_read_the_files() {
 #[test]
 fn an_editor_that_changes_nothing_says_what_may_be_wrong() {
     let home = Home::new();
-    let edited = home.editor("exit 0").edit(&about("Before"));
+    let edited = home.editor("exit 0").edit(What::Story(&about("Before")));
 
     assert_eq!(edited.text, None);
     let why = "The editor changed nothing. If it opens a window of its own, it has to wait, such \
@@ -111,12 +113,12 @@ fn an_editor_that_fails_leaves_what_it_saved() {
     let home = Home::new();
     let failed = "sh ended with an error, so the text is as before.";
 
-    let quits = home.editor("exit 1").edit(&about("Before"));
+    let quits = home.editor("exit 1").edit(What::Story(&about("Before")));
     assert_eq!((quits.text, quits.why.as_deref()), (None, Some(failed)));
     assert_eq!(home.files(), [] as [PathBuf; 0]);
 
     let crashes = home.editor(r#"echo Half > "$1"; kill -9 $$"#);
-    let crashes = crashes.edit(&about("Before"));
+    let crashes = crashes.edit(What::Story(&about("Before")));
     assert_eq!(crashes.why.as_deref(), Some(failed));
     assert_eq!(crashes.text.as_deref(), Some("Half\n"));
 }
@@ -125,7 +127,7 @@ fn an_editor_that_fails_leaves_what_it_saved() {
 fn a_file_that_is_no_text_stays() {
     let home = Home::new();
     let editor = home.editor(r#"printf '\377' > "$1""#);
-    let broken = editor.edit(&about("Before"));
+    let broken = editor.edit(What::Story(&about("Before")));
 
     assert_eq!(broken.text, None);
     let why = broken.why.expect("a reason");
@@ -154,9 +156,12 @@ fn the_wishes_of_the_user_come_first_and_missing_programs_are_skipped() {
     let missing = vec!["/nowhere/to-be-found".into()];
     let mut editor = home.editor(r#"echo Found > "$1""#);
     editor.commands.insert(0, missing.clone());
-    assert_eq!(editor.edit(&about("")).text.as_deref(), Some("Found\n"));
+    assert_eq!(
+        editor.edit(What::Story(&about(""))).text.as_deref(),
+        Some("Found\n")
+    );
     editor.commands = vec![missing];
-    let why = editor.edit(&about("")).why.expect("a reason");
+    let why = editor.edit(What::Story(&about(""))).why.expect("a reason");
     assert!(why.starts_with("No editor was found."), "{why}");
 }
 
@@ -187,10 +192,56 @@ fn a_comment_has_its_own_files() {
             ..PostInput::default()
         },
     };
-    let edited = home.editor("echo Two >> $1").edit(About::Post(&about));
+    let edited = home.editor("echo Two >> $1").edit(What::Post(&about));
     assert_eq!(edited.text.as_deref(), Some("One\nTwo\n"));
     let file = edited.file.expect("its file");
     let folder = home.paths().data_dir.join("editing-comments");
     assert!(folder.is_dir());
     drop(file);
+}
+
+#[test]
+fn a_text_without_a_draft_leaves_no_file() {
+    let home = Home::new();
+    let script = r#"stat -c %a "$1" 2>/dev/null > "$1.mode" || stat -f %Lp "$1" > "$1.mode"
+        mv "$1.mode" "$(dirname "$1")/../mode"; echo More >> "$1""#;
+    let edited = home.editor(script).edit(What::Text("Before\n"));
+
+    assert_eq!(edited.text.as_deref(), Some("Before\nMore\n"));
+    assert_eq!(edited.why, None);
+    assert_eq!(home.files(), [] as [PathBuf; 0]);
+    let mode = home.paths().data_dir.join("mode");
+    assert_eq!(fs::read_to_string(mode).expect("the mode"), "600\n");
+}
+
+#[test]
+fn a_text_stays_if_its_editor_fails() {
+    let home = Home::new();
+    let nothing = home.editor("exit 0").edit(What::Text("Before"));
+    assert_eq!(nothing.text, None);
+    assert!(
+        nothing
+            .why
+            .expect("a reason")
+            .starts_with("The editor changed nothing.")
+    );
+
+    let crashes = home.editor(r#"echo Half > "$1"; kill -9 $$"#);
+    let crashes = crashes.edit(What::Text("Before"));
+    assert_eq!(crashes.text.as_deref(), Some("Half\n"));
+    assert!(crashes.why.is_some());
+    assert_eq!(home.files(), [] as [PathBuf; 0]);
+
+    // Then only the file has what was saved.
+    let editor = home.editor(r#"printf '\377' > "$1""#);
+    let broken = editor.edit(What::Text("Before"));
+    assert_eq!(broken.text, None);
+    let file = home.files().remove(0);
+    let why = broken.why.expect("a reason");
+    assert!(
+        why.contains(&file.display().to_string()),
+        "it names the file"
+    );
+    // The next form for a story must not offer it.
+    assert_eq!(editor.files.left().unreadable, [] as [PathBuf; 0]);
 }

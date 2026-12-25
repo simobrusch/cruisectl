@@ -18,7 +18,7 @@ use super::login::Held;
 use crate::http::web::{Failure, Reply};
 
 /// For everything that one change needs.
-const WHOLE: Duration = Duration::from_secs(18);
+pub(super) const WHOLE: Duration = Duration::from_secs(18);
 /// A change is only sent while this much time is left for its answer.
 const FOR_THE_ANSWER: Duration = Duration::from_secs(5);
 /// GitHub wants a second between two changes.

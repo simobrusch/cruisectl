@@ -1,6 +1,6 @@
 //! What the engine says about an edit.
 
-use crate::domain::{Conflict, OpenStory, Replaced, SavedChange, StoryChange, TEXT, quoted};
+use crate::domain::{Conflict, OpenStory, Replaced, SavedChange, StoryChange, TEXT, named, quoted};
 use crate::engine::text::{Label, one_line};
 
 pub(super) const KEPT: &str = "These changes are from before and aren't in Jira yet.";
@@ -78,7 +78,7 @@ pub(super) fn conflict_question(
             None => (shown(&change.before), shown(&change.after)),
         };
         let theirs = conflict.theirs.as_str();
-        let name = story.name_of(id);
+        let name = field_name(story, id);
         format!(
             "{name}\n{}\n{}\n{}",
             version("Before", &old),
@@ -113,7 +113,7 @@ pub(super) fn drops_question(names: &[String]) -> String {
 /// nothing was replaced.
 pub(super) fn replaced(story: &OpenStory, all: &[Replaced]) -> Option<String> {
     let parts = all.iter().map(|one| {
-        let name = story.name_of(&one.field);
+        let name = field_name(story, &one.field);
         let how = if one.field == TEXT {
             ", in the notation of Jira's history"
         } else {
@@ -139,9 +139,14 @@ pub(super) fn has_change(story: &OpenStory, shown: &str) -> String {
     format!("{} has a change of yours. But {shown}", story.key)
 }
 
-/// The names of these fields, such as `Title, Labels`.
+/// Someone else chose it, so it stands in quotation marks.
+pub(super) fn field_name(story: &OpenStory, id: &str) -> String {
+    named(&one_line(story.name_of(id)))
+}
+
+/// The names of these fields, such as `“Title”, “Labels”`.
 pub(super) fn names(story: &OpenStory, ids: &[String]) -> String {
-    let names: Vec<&str> = ids.iter().map(|id| story.name_of(id)).collect();
+    let names: Vec<String> = ids.iter().map(|id| field_name(story, id)).collect();
     names.join(", ")
 }
 
@@ -157,7 +162,7 @@ pub(super) fn saved_text(story: &OpenStory, saved: &SavedChange, done: &str) -> 
     }
     text += &beside(story, &saved.replaced, saved.is_unchecked);
     for (field, why) in &saved.refused {
-        text = format!("{text} Not saved: {}. {why}", story.name_of(field));
+        text = format!("{text} Not saved: {}. {why}", field_name(story, field));
     }
     text
 }
@@ -169,7 +174,7 @@ pub(super) fn beside(story: &OpenStory, replaced: &[Replaced], is_unchecked: boo
         text += " It's unknown whether somebody else saved the same at that moment.";
     }
     for one in replaced {
-        let name = story.name_of(&one.field);
+        let name = field_name(story, &one.field);
         let who = one_line(&one.who);
         text = format!("{text} A change by {who} was replaced: {name}.");
     }

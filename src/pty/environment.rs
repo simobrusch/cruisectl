@@ -2,6 +2,9 @@
 //! here. The variables of the outer terminal are not, since they would make
 //! programs talk to the wrong one.
 
+use std::env::{join_paths, split_paths};
+use std::path::{Path, PathBuf};
+
 /// Where things are, the language, and the way to the network.
 const COMMON: [&str; 27] = [
     "HOME",
@@ -31,6 +34,23 @@ const COMMON: [&str; 27] = [
     "CLAUDE_CONFIG_DIR",
     "COPILOT_CACHE_HOME",
     "COPILOT_HOME",
+];
+/// All that a system knows. Others that only begin like these are used to bring
+/// values through SSH, and those can be secret.
+const LANGUAGE: [&str; 13] = [
+    "LC_ADDRESS",
+    "LC_ALL",
+    "LC_COLLATE",
+    "LC_CTYPE",
+    "LC_IDENTIFICATION",
+    "LC_MEASUREMENT",
+    "LC_MESSAGES",
+    "LC_MONETARY",
+    "LC_NAME",
+    "LC_NUMERIC",
+    "LC_PAPER",
+    "LC_TELEPHONE",
+    "LC_TIME",
 ];
 /// Who commits.
 const NAMES: [&str; 4] = [
@@ -89,10 +109,32 @@ pub(super) type Variables = Vec<(String, String)>;
 pub(super) fn passed(all: Variables, is_agent: bool) -> Variables {
     let more: &[&str] = if is_agent { &NAMES } else { &SHELL };
     let may_pass =
-        |name: &str| name.starts_with("LC_") || COMMON.contains(&name) || more.contains(&name);
+        |name: &str| LANGUAGE.contains(&name) || COMMON.contains(&name) || more.contains(&name);
     let passed = all.into_iter().filter(|(name, _)| may_pass(name));
     let ours = OURS.map(|(name, value)| (name.into(), value.into()));
     passed.chain(ours).collect()
+}
+
+/// Takes the folders out of `PATH` that are in one of these, where an agent could
+/// leave a program for the next one, and those that aren't full paths.
+pub(super) fn keep_path_out_of(written: &[&Path], variables: &mut Variables) {
+    let real = |path: &Path| path.ancestors().find_map(|part| part.canonicalize().ok());
+    let written: Vec<_> = written.iter().filter_map(|path| real(path)).collect();
+    let is_safe = |folder: &PathBuf| {
+        let place = real(folder);
+        let is_inside = |written: &PathBuf| {
+            folder.starts_with(written)
+                || place.as_ref().is_some_and(|one| one.starts_with(written))
+        };
+        folder.is_absolute() && !written.iter().any(is_inside)
+    };
+    for (_, value) in variables.iter_mut().filter(|(name, _)| name == "PATH") {
+        let safe = join_paths(split_paths(value.as_str()).filter(is_safe));
+        *value = safe
+            .ok()
+            .and_then(|path| path.into_string().ok())
+            .unwrap_or_default();
+    }
 }
 
 /// The names of those whose address holds a login. An agent may not have it.

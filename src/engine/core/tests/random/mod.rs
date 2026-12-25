@@ -8,6 +8,7 @@ mod ends;
 mod expected;
 mod places;
 mod told;
+mod tries;
 mod watcher;
 
 use jiff::{SignedDuration, Timestamp};
@@ -182,7 +183,7 @@ impl Random {
 fn first_waiting(t: &Setup) -> Option<Action> {
     let state = t.engine.lock();
     let mut waiting = state.wishes.iter().map(|wish| wish.action.clone());
-    waiting.find(|action| *action != Action::undo())
+    waiting.find(|action| !is_undo(action))
 }
 
 /// One engine with random changes, a colleague, and syncs.
@@ -230,7 +231,7 @@ impl Game {
                 let action = random.action(&t.now().stories, &t.now().pending);
                 watcher.start(t, action).await;
             }
-            4 | 5 | 9 => watcher.start(t, Action::undo()).await,
+            4 | 5 | 9 => watcher.start(t, t.latest_undo()).await,
             what @ (6 | 10 | 11) => {
                 let jira = t.fake.stories().await;
                 let aimed = first_waiting(t).map(|waiting| random.against(waiting));
@@ -288,7 +289,7 @@ impl Game {
         watcher.start(t, set_sprint(&names, Some(43))).await;
         watcher.pass(t, 1_000).await;
 
-        watcher.start(t, Action::undo()).await;
+        watcher.start(t, t.latest_undo()).await;
         watcher.pass(t, random.below(1_500)).await;
         if let Some(neighbor) = a_neighbor(t) {
             t.elsewhere(set_sprint(&[&neighbor], None)).await;
@@ -359,7 +360,8 @@ async fn play_and_stop(round: u64, endings: &mut Endings) {
     }
     let Game { t, mut watcher, .. } = game;
     watcher.look(&t).await;
-    let got = t.fake.got();
+    let sent = t.fake.got_count();
+    let got = watcher.got(&t);
     let logged = t.now().log.len();
 
     t.engine.give_up_running();
@@ -368,7 +370,7 @@ async fn play_and_stop(round: u64, endings: &mut Endings) {
     assert!(t.pending().is_empty(), "{when}");
     assert_eq!(t.now().log.len(), logged, "{when}");
     wait_ms(60_000).await;
-    assert_eq!(t.fake.got().len(), got.len(), "{when}");
+    assert_eq!(t.fake.got_count(), sent, "{when}");
     watcher.assert_one_line_each(&t, &when).await;
     for running in watcher.running {
         endings.check(running, &got, &when).await;

@@ -275,3 +275,40 @@ fn typing_together_says_when_it_begins() {
     let text = "Keys will go to 2 sessions once you type in one of them.";
     assert!(split.ui.shows(text), "{}", split.ui.text());
 }
+
+#[test]
+fn closing_a_pane_says_that_its_session_runs_on() {
+    let mut split = together();
+    split.window("q");
+    let text = split.ui.text();
+    let off = "Typing together is off, as the pane of shell in bravo is closed.";
+    assert!(text.contains(off), "{text}");
+    assert!(text.contains("The session runs on."), "{text}");
+
+    // The list has taken its place.
+    let mut split = together();
+    split.key(ESC);
+    let text = split.ui.text();
+    let off = "Typing together is off, as shell in bravo is no longer in a pane.";
+    assert!(text.contains(off), "{text}");
+    assert!(text.contains("The session runs on."), "{text}");
+
+    let mut split = Split::columns(LARGE, &["alpha", "bravo"]);
+    split.window("q");
+    let text = split.ui.text();
+    assert!(
+        text.contains("The pane is closed, but shell in bravo runs on."),
+        "{text}"
+    );
+
+    // It is still in the other pane, or it has ended.
+    let mut split = Split::columns(LARGE, &["alpha", "alpha"]);
+    split.window("q");
+    assert!(!split.ui.shows("runs on"), "{}", split.ui.text());
+    let mut split = Split::columns(LARGE, &["alpha", "bravo"]);
+    let mut data = with_shells(6);
+    data.shells[1].state = SessionState::Ended(How::Stopped);
+    split.ui.app.on_message(ToUi::Snapshot(Box::new(data)));
+    split.window("q");
+    assert!(!split.ui.shows("runs on"), "{}", split.ui.text());
+}

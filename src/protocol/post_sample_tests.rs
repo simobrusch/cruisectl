@@ -71,7 +71,10 @@ fn typed() -> TypedPost {
         typing: Typing {
             seen: vec![Uuid::from_u128(2)],
             now: Uuid::from_u128(3),
-            edited: vec![Uuid::from_u128(4)],
+            edited: vec![KnownText {
+                file: Uuid::from_u128(4),
+                version: 9,
+            }],
             edits: None,
         },
         input: input(),

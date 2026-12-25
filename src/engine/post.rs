@@ -17,12 +17,12 @@ use uuid::Uuid;
 pub use self::desk::Posts;
 use self::desk::{PostEntry, new_draft};
 use super::Engine;
-use super::create::{Account, on_disk};
+use super::create::{Account, Left, end_aside, on_disk, set_aside};
 use super::text::SLOW_DISK;
 use super::trouble::Source;
 use crate::domain::{KnownText, PostAnswer, PostForm, PostKind, PostPage, PostRequest, StoryKey};
 use crate::ports::{OpenPost, PortError};
-use crate::story_draft::{PostDraft, PostState};
+use crate::story_draft::{EditedPost, PostDraft, PostState};
 
 const NO_DRAFTS: &str = "Comments can't be written here.";
 const GONE: &str = "This isn't here any more. Jira has it, or it was thrown away.";
@@ -241,27 +241,20 @@ impl Engine {
         if !seen.contains(&draft.version) {
             return Err(CHANGED_ELSEWHERE.into());
         }
-        let left = self.left_for_post(&draft).await;
-        let is_unclear = !draft.tries.is_empty() && !confirmed;
-        if is_unclear || !left.is_known(texts) {
-            let name = title_of(&draft);
-            let doubt = is_unclear.then(|| MAY_BE_THERE.to_string());
-            let lines = doubt.into_iter().chain(left.told(|_| name.clone()));
-            let lines: Vec<String> = lines.collect();
-            let yes = PostRequest::Drop {
-                id,
-                seen: seen.into(),
-                confirmed: true,
-                texts: left.lost(),
-            };
-            return Ok(PostAnswer::WouldLose {
-                question: format!("{}\nThrow it away?", lines.join("\n")),
-                yes: Box::new(yes),
-            });
-        }
-        self.remove_post(id).await?;
-        self.remove_post_texts(&left.files()).await;
-        Ok(PostAnswer::Done(String::new()))
+        // An editor can save a text at this very moment.
+        let aside = loop {
+            let left = self.left_for_post(&draft).await;
+            let is_unclear = !draft.tries.is_empty() && !confirmed;
+            if is_unclear || !left.is_known(texts) {
+                return Ok(would_lose(&draft, seen, is_unclear, &left));
+            }
+            if let Some(aside) = set_aside(self.post_files(), left.all()).await? {
+                break aside;
+            }
+        };
+        let removed = self.remove_post(id).await;
+        end_aside(self.post_files(), aside, removed.is_ok()).await;
+        removed.map(|()| PostAnswer::Done(String::new()))
     }
 
     pub(super) async fn save_post(&self, draft: &PostDraft) -> Result<(), String> {
@@ -282,6 +275,29 @@ impl Engine {
         .await??;
         self.change(|state| state.posts.remove(id));
         Ok(())
+    }
+}
+
+/// Names all that would go with this draft.
+fn would_lose(
+    draft: &PostDraft,
+    seen: &[Uuid],
+    is_unclear: bool,
+    left: &Left<EditedPost>,
+) -> PostAnswer {
+    let name = title_of(draft);
+    let doubt = is_unclear.then(|| MAY_BE_THERE.to_string());
+    let lines = doubt.into_iter().chain(left.told(|_| name.clone()));
+    let lines: Vec<String> = lines.collect();
+    let yes = PostRequest::Drop {
+        id: draft.id,
+        seen: seen.into(),
+        confirmed: true,
+        texts: left.lost(),
+    };
+    PostAnswer::WouldLose {
+        question: format!("{}\nThrow it away?", lines.join("\n")),
+        yes: Box::new(yes),
     }
 }
 

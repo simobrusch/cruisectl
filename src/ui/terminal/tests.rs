@@ -14,7 +14,9 @@ use signal_hook::consts::{SIGHUP, SIGTERM};
 
 use super::lifecycle::*;
 use super::*;
+use crate::domain::fixtures::snapshot;
 use crate::protocol::{PROTOCOL, ToEngine};
+use crate::ui::forms::probe::Probe;
 use crate::ui::inbox::channel;
 use crate::ui::keymap::KeyMap;
 
@@ -57,10 +59,11 @@ fn run_with(on_frame: impl Fn(usize, &Sender)) -> (io::Result<()>, Vec<Effect>, 
             on_frame(frames.len(), &sender);
             Ok(())
         },
-        |about| {
-            let text = match about {
-                About::Story(about) => &about.input.text,
-                About::Post(about) => &about.input.text,
+        |what| {
+            let text = match what {
+                What::Story(about) => &about.input.text,
+                What::Post(about) => &about.input.text,
+                What::Text(text) => text,
             };
             Ok(Edited::failed(format!("{text} and more")))
         },
@@ -432,4 +435,45 @@ fn a_new_screen_leaves_nothing_of_the_last_one() {
     );
     draw(&mut terminal, &app, &mut drawn).expect("draw");
     assert!(!has_leftover(&terminal), "Ctrl+l draws everything anew");
+}
+
+/// What was typed there was for the editor, and the next keys are for us again.
+#[test]
+fn the_terminal_comes_back_after_the_editor() {
+    let (sender, receiver) = channel();
+    let mut app = App::new(KeyMap::default());
+    app.on_message(ToUi::Snapshot(Box::new(snapshot())));
+    app.show_form(Box::new(Probe::default()), None);
+    let before = app.scene();
+    let mut frames = Vec::new();
+    let result = event_loop(
+        &mut app,
+        &receiver,
+        |app| {
+            frames.push(screen(app));
+            match frames.len() {
+                1 => sender.send(key(KeyCode::Tab)).expect("send"),
+                2 => sender.send(key(KeyCode::Char('!'))).expect("send"),
+                _ => sender.send(Input::Ended).expect("send"),
+            }
+            Ok(())
+        },
+        |what| {
+            let What::Text(text) = what else {
+                panic!("{what:?}");
+            };
+            sender.send(key(KeyCode::Char('x'))).expect("send");
+            Ok(Edited {
+                text: Some(format!("{text}Hello")),
+                ..Edited::default()
+            })
+        },
+        |_| {},
+    );
+
+    assert!(result.is_ok());
+    assert!(frames[1].contains("text=<Hello>"), "{}", frames[1]);
+    assert!(frames[2].contains("text=<Hello!>"), "{}", frames[2]);
+    // Whatever the editor left there is drawn over.
+    assert_ne!(app.scene(), before);
 }

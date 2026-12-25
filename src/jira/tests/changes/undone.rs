@@ -32,7 +32,7 @@ async fn undo_with(meanwhile: impl AsyncFnOnce(&Together)) -> (Together, ActionO
         sleep(Duration::from_millis(2_500)).await;
         meanwhile(&t).await;
     };
-    let (undone, ()) = tokio::join!(t.act(Action::undo()), waiting);
+    let (undone, ()) = tokio::join!(t.act(t.latest_undo()), waiting);
     (t, undone)
 }
 
@@ -105,7 +105,7 @@ async fn an_undo_brings_every_story_back_to_its_list_first() {
     assert!(matches!(t.act(plan).await, Done(_)));
     t.fake.edit(|data| data.writes.lags = true);
 
-    let undone = t.act(Action::undo()).await;
+    let undone = t.act(t.latest_undo()).await;
 
     assert!(t.in_jira(Some(1)).contains(&"PAY-1".into()));
     assert!(t.in_jira(None).contains(&"PAY-5".into()));

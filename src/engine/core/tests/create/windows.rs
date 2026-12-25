@@ -64,7 +64,7 @@ async fn a_draft_that_the_other_window_threw_away_isnt_sent_at_once() {
     for restarts in [false, true] {
         let w = writer().await;
         let [one, mut two] = w.in_two_windows(None).await;
-        w.ask(drop_it(one.page.id)).await;
+        w.throw_away(one.page.id).await;
         let w = if restarts { w.restarted().await } else { w };
 
         let answer = w.ask(two.send(true, true)).await;
@@ -134,7 +134,7 @@ async fn a_window_never_throws_away_what_the_other_one_wrote_or_sent() {
     w.t.fake.on_create(lost(0));
     let [mut one, two] = w.in_two_windows(None).await;
     let throw = || StoryRequest::Drop {
-        confirmed: true,
+        known: None,
         texts: Vec::new(),
         id: two.page.id,
         seen: Some(two.seen.clone()),

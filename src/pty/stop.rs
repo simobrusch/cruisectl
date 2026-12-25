@@ -12,10 +12,8 @@ use tokio::time::{sleep, timeout};
 
 use super::crew::Crew;
 use super::helper::{id_of, watch_exit};
-use super::{Ended, Leftover, Stopped};
+use super::{AgentHome, Ended, Leftover, Stopped};
 
-/// How long a program may take to end after its terminal was closed.
-const PATIENCE: Duration = Duration::from_secs(3);
 /// How long a killed process may take to disappear.
 const LAST_WAIT: Duration = Duration::from_secs(2);
 const PAUSE: Duration = Duration::from_millis(10);
@@ -64,6 +62,17 @@ pub(super) enum Wish {
     EndNow,
 }
 
+impl Wish {
+    /// Unless somebody wished for more already.
+    pub fn tell(self, wishes: &watch::Sender<Self>) {
+        wishes.send_if_modified(|now| {
+            let is_more = self > *now;
+            *now = self.max(*now);
+            is_more
+        });
+    }
+}
+
 /// Said of a program that could not be waited for.
 const UNKNOWN: Ended = Ended::Signal(Signal::KILL.as_raw());
 
@@ -74,6 +83,8 @@ pub(super) struct Session {
     has_exited: bool,
     crew: Crew,
     is_done: bool,
+    /// Its lock goes only when nothing can use it any more.
+    home: Option<Box<AgentHome>>,
 }
 
 impl Session {
@@ -89,7 +100,14 @@ impl Session {
             has_exited: false,
             crew,
             is_done: false,
+            home: None,
         })
+    }
+
+    /// Holds the lock of this home until everything has ended.
+    pub fn keep(mut self, home: Option<Box<AgentHome>>) -> Self {
+        self.home = home;
+        self
     }
 
     /// Waits for the end of the program or for the wish to stop it. If nobody
@@ -103,10 +121,15 @@ impl Session {
             wished = wish.changed() => wished.is_ok(),
         };
         self.crew.look().await;
-        self.crew.hang_up();
+        // It would do more if it was asked. A shell still has to tell its jobs.
+        let has_no_time = !has_time || *wish.borrow() == Wish::EndNow;
+        if !(has_no_time && self.crew.is_sandbox()) {
+            self.crew.ask_to_end();
+        }
+        let patience = self.crew.patience();
         if has_time {
             tokio::select! {
-                _ = timeout(PATIENCE, self.quiet()) => {}
+                _ = timeout(patience, self.quiet()) => {}
                 () = no_time_left(&mut wish) => {}
             }
         }
@@ -203,7 +226,7 @@ impl Drop for Session {
             self.kill();
         } else {
             self.crew.look_at_once();
-            self.crew.hang_up();
+            self.crew.ask_to_end();
         }
     }
 }
