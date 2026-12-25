@@ -9,6 +9,7 @@ use super::hints::Hint;
 use super::menu::Menu;
 use super::subject::Subject;
 use super::{App, Effect};
+use crate::ui::Cmd;
 use crate::ui::hits::{Spot, Target};
 use crate::ui::text::clean;
 
@@ -66,11 +67,31 @@ impl App {
         };
         let entries = optional.into_iter().filter_map(entry);
         let entries = entries.chain(self.undo_entry());
+        let entries = entries.chain(self.run_entries());
         let entries = entries.chain(fixed.into_iter().filter_map(entry));
         let title = subject.name().unwrap_or_else(|| "What to do".into());
         let entries = entries.collect();
         let menu = Menu::new(title, entries, subject);
         self.dialogs.extend(menu.map(Dialog::Menu));
+    }
+
+    /// What can be done with runs. The header doesn't offer it.
+    fn run_entries(&self) -> Vec<(String, Target)> {
+        let entry = |(cmd, what): (Cmd, &str)| {
+            let keys = match cmd {
+                Cmd::StartRun => Some(":run".into()),
+                cmd => self.keys_for(cmd),
+            };
+            let label = keys.map_or_else(|| what.into(), |keys| format!("{what} ({keys})"));
+            (label, Target::Cmd(cmd))
+        };
+        let all = [
+            (Cmd::Rerun, "Run again"),
+            (Cmd::Stop, "Cancel this run"),
+            (Cmd::StartRun, "Start a workflow"),
+        ];
+        let works = all.into_iter().filter(|(cmd, _)| self.works_on_runs(*cmd));
+        works.map(entry).collect()
     }
 
     /// For a new shell.

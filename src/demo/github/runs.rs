@@ -3,7 +3,7 @@
 use jiff::Timestamp;
 
 use super::{ACTIONS, MAIN, PAGE, REPO, SHOP, TRUNK, ago, pr_id};
-use crate::domain::{Check, CheckState, Job, Need, Run, RunState, Sha, StepState};
+use crate::domain::{Check, CheckState, Job, Need, Run, RunState, Sha, StepState, Workflow};
 
 /// The checks that the rules of the repo name.
 const REQUIRED: [&str; 2] = ["build", "unit tests"];
@@ -139,6 +139,30 @@ fn shop_run(id: u64, workflow: &str, state: RunState, at: Timestamp, jobs: Vec<J
         head: Sha(SHOP_HEAD.into()),
         url: format!("https://github.com/{SHOP}/actions/runs/{id}"),
         ..run(id, workflow, state, at, jobs)
+    }
+}
+
+/// One that the user has started by hand.
+pub(super) fn started(id: u64, repo: &str, workflow: &Workflow, branch: &str) -> Run {
+    let head = if repo == SHOP {
+        Sha(SHOP_HEAD.into())
+    } else {
+        head(branch)
+    };
+    Run {
+        repo: repo.into(),
+        series: workflow.id.to_string(),
+        branch: branch.into(),
+        head,
+        event: "workflow_dispatch".into(),
+        url: format!("https://github.com/{repo}/actions/runs/{id}"),
+        ..run(
+            id,
+            &workflow.name,
+            RunState::Queued,
+            Timestamp::now(),
+            Vec::new(),
+        )
     }
 }
 

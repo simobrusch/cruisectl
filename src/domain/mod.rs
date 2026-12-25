@@ -65,7 +65,7 @@ pub use clean::{
 pub use criteria::{CriteriaReading, criteria, has_definition_of_done, pieces, read_criteria};
 pub use deed::{
     Ask, Cancelled, Consent, Deed, DeedId, Doubt, Effort, Ended, Errand, KeptText, Made, MadeItem,
-    PartHash, RerunWhat, TextRef, question, question_about,
+    PartHash, RerunWhat, StartNames, TextRef, question, question_about,
 };
 pub use details::{Attachment, Linked, RichComment, StoryDetails, Unread};
 pub use draft::{LineRemark, ReviewDraft, ReviewKind, Side};

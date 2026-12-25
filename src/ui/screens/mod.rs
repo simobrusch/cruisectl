@@ -17,7 +17,7 @@ mod pipelines;
 pub(super) mod post;
 pub(super) mod prompt;
 mod table;
-mod words;
+pub(in crate::ui) mod words;
 mod work;
 
 pub(super) use agents::story_of_session;

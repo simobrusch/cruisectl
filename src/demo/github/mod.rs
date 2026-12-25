@@ -1,6 +1,7 @@
 //! What GitHub has in the demo. All times count back from `now`.
 
 mod changes;
+pub(super) mod deeds;
 mod deployments;
 mod diffs;
 mod failures;
@@ -75,10 +76,9 @@ pub(super) fn look(at: &Subject, data: &GitHubData, now: Timestamp) -> Result<Co
             let job = job.filter(has_step);
             job.map(|job| Content::Log(failures::log(job)))
         }
-        Subject::Workflows { repo } => is_ours(repo).then(|| Content::Workflows(workflows::all())),
+        Subject::Workflows { repo } => workflows::all(repo).map(Content::Workflows),
         Subject::Inputs { repo, workflow, .. } => {
-            let inputs = workflows::inputs(*workflow).filter(|_| is_ours(repo));
-            inputs.map(Content::Inputs)
+            workflows::inputs(repo, *workflow).map(Content::Inputs)
         }
         Subject::Deployments { repo, run } => {
             let run = find_run(data, repo, *run);

@@ -151,7 +151,7 @@ impl Prompt {
     /// The matching commands, unless the only one is already there.
     fn other_matches(&self) -> Vec<&'static str> {
         let mut matches = self.matches();
-        // The whole list just fits with the short form of "quit" alone and without
+        // The whole list is long, so it has only the short form of "quit" and not
         // the help, whose key is always at the top.
         let hidden: &[&str] = if self.text().is_empty() {
             &["help", "quit"]

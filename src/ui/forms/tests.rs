@@ -141,7 +141,6 @@ fn what_is_not_built_yet_says_so() {
         Wanted::Text(pr(), text::Wish::Reply),
         Wanted::Review(pr(), review::Wish::Approve),
         Wanted::Merge(pr()),
-        Wanted::Start(start::Wish::New(None)),
         Wanted::Deploy(RUN, true),
     ] {
         let opened = open(&wanted, &snapshot()).map(|_| ());

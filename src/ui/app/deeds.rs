@@ -82,6 +82,19 @@ impl App {
         }
     }
 
+    /// Whether the command does something with the workflow run or the pull request
+    /// that is open or under the cursor.
+    pub(super) fn works_on_runs(&self, cmd: Cmd) -> bool {
+        let Some(snapshot) = self.snapshot.as_ref().filter(|_| !self.shows_no_item()) else {
+            return false;
+        };
+        let place = self.form_place();
+        let is_there = place.run.is_some() || place.pr.is_some();
+        let wanted = forms::wanted(cmd, &place, snapshot).filter(|_| is_there);
+        let wanted = wanted.filter(|wanted| matches!(wanted, forms::Wanted::Start(_)));
+        wanted.is_some_and(|wanted| forms::open(&wanted, snapshot).is_ok())
+    }
+
     /// Whether a command has nothing that it could be for.
     pub(super) fn shows_no_item(&self) -> bool {
         self.help.is_some() || self.panes.open().is_some() || self.snapshot.is_none()
@@ -177,7 +190,9 @@ impl App {
         let Some(form) = self.form().filter(|form| form.looks.waits_for(ask)) else {
             return Some(answer);
         };
-        if let Ok(content) = &answer {
+        // It can be about what the form wanted before the last key.
+        let is_wanted = form.looks.awaited() == form.wanted.as_ref();
+        if let Some(content) = answer.as_ref().ok().filter(|_| is_wanted) {
             form.form.on_look(content);
         }
         form.looks.answer(ask, answer);

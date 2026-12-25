@@ -62,6 +62,25 @@ pub fn errand() -> Errand {
             head: sha(),
         }),
         text: Some(Uuid::nil().into()),
+        start: None,
+    }
+}
+
+/// A start with what the user saw before it.
+pub fn start_errand() -> Errand {
+    let start = Deed::Start {
+        repo: "shop/pay".into(),
+        workflow: 3,
+        branch: "main".into(),
+        inputs: vec![("target".into(), "staging".into())],
+    };
+    Errand {
+        start: Some(StartNames {
+            workflow: "Deploy".into(),
+            file: "deploy.yml".into(),
+            unset: vec!["note".into()],
+        }),
+        ..start.into()
     }
 }
 

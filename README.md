@@ -93,6 +93,7 @@ The most important ones. Press `?` in cruisectl for all of them.
 | `B` | Start or end a sprint |
 | `S` | Open a shell |
 | `x` | Stop or reject |
+| `r` | Run again |
 | `u` | Undo |
 | `:` | Type a command |
 | `?` | All keys |
@@ -102,6 +103,8 @@ A number before a key repeats a move: `7j` goes down 7 times, and `7G` goes to l
 On the board, `/@lena` shows the cards of one person and `/@me` your own. More words after the name search in these cards.
 
 In `:pipelines`, the same shows the runs of their pull requests. Words can name the repo, the workflow and the branch, such as `/api deploy main`.
+
+On a run, `r` runs the failed jobs, all of them or a single one again, on the same commit as before, and `x` cancels it. `:run` starts a workflow and asks for what it needs. So far this works only in the demo.
 
 In a story, `Enter` also opens the link in the selected row, and `Esc` then goes back to the story before.
 
@@ -115,6 +118,7 @@ On a failed run in the Checks tab, `Enter` shows why it failed, with the lines o
 | `:pipelines` | Runs of GitHub Actions |
 | `:agents` | Coding agents and shells |
 | `:shell` | Open a shell |
+| `:run` | Start a workflow of GitHub Actions |
 | `:new` | Write a new story |
 | `:log-time` | Log time on the story |
 | `:unsent` | Comments and time that Jira doesn't have yet, and comments to check |

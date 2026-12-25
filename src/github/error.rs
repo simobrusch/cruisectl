@@ -39,8 +39,8 @@ pub enum Failed {
     Sso {
         link: Option<String>,
     },
-    /// The login may not do this. `needs` names the right if GitHub does, and
-    /// otherwise has GitHub's words.
+    /// The login may not do this. `needs` has GitHub's words, and the right if GitHub
+    /// names one.
     MissingRight {
         needs: String,
     },
@@ -157,10 +157,17 @@ pub(super) fn explain(reply: &Reply, host: &str, secrets: &[Secret]) -> Failed {
     let words = words_of_github(&reply.body, secrets);
     let or = |ours: &str| words.clone().unwrap_or_else(|| ours.into());
     match status {
-        403 => Failed::MissingRight {
-            needs: missing_right(&reply.headers, secrets)
-                .unwrap_or_else(|| or("GitHub gives no reason")),
-        },
+        403 => {
+            // The header names what the address needs, also if the login has that and
+            // something else is wrong.
+            let right = missing_right(&reply.headers, secrets);
+            let needs = match (&words, right) {
+                (Some(words), Some(right)) => format!("{words} (needs {right})"),
+                (None, Some(right)) => right,
+                (_, None) => or("GitHub gives no reason"),
+            };
+            Failed::MissingRight { needs }
+        }
         404 => Failed::NotFound,
         409 => Failed::Conflict(or("It changed on GitHub in the meantime.")),
         410 => Failed::Refused(or(
@@ -213,7 +220,7 @@ fn page(text: &str, host: &str) -> Option<String> {
     (is_plain && is_ours).then(|| url.into())
 }
 
-/// The right that the login lacks, in words.
+/// The right that the login may lack, in words.
 fn missing_right(headers: &HeaderMap, secrets: &[Secret]) -> Option<String> {
     let all = |text: &str| {
         let rights = text.split(',').map(|right| right.trim().replace('_', " "));
