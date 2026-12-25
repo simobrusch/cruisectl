@@ -35,6 +35,8 @@ pub struct Config {
     pub jira: Option<JiraConfig>,
     pub github: GitHubConfig,
     pub repos: Vec<RepoConfig>,
+    /// Those that are left out of `repos` because their folder is missing.
+    pub missing_repos: Vec<MissingRepo>,
     pub ai: AiConfig,
     /// Whether cruisectl reacts to clicks.
     pub mouse: bool,
@@ -62,6 +64,9 @@ pub struct RepoConfig {
     pub path: PathBuf,
     /// `owner/name` on GitHub. Without it, the remote of the folder says it.
     pub github: Option<String>,
+    /// The environments on GitHub that a deployment may go to after a yes. For all
+    /// others, the user types the name.
+    pub quick_environments: Vec<String>,
     pub jira_projects: Vec<String>,
     /// The agents that may see this code. Empty means none.
     pub agents: Vec<AgentEntry>,
@@ -76,6 +81,13 @@ pub struct RepoConfig {
     /// What its tests may reach: servers with packages, and a port of this computer.
     /// Agents that change files get the servers as well.
     pub network: Network,
+}
+
+/// What a repo without its folder still says about GitHub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingRepo {
+    pub github: String,
+    pub quick_environments: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,6 +116,7 @@ impl Default for Config {
             jira: None,
             github: GitHubConfig::default(),
             repos: Vec::new(),
+            missing_repos: Vec::new(),
             ai: AiConfig::default(),
             mouse: true,
             leave_terminal: None,

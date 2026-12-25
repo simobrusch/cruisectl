@@ -31,8 +31,9 @@ impl Engine {
             let since = self.lock().known.since(&saved.id);
             return outcome_of(deed, made, next.as_deref(), since);
         }
+        let quick = self.quick_environments(deed).await;
         let mut state = self.lock();
-        match self.question_now(&mut state, order) {
+        match self.question_now(&mut state, order, &quick) {
             Ok(question) => state.ask_about(order, question),
             Err(outcome) => outcome,
         }

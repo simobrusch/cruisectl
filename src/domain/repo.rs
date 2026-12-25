@@ -17,8 +17,8 @@ pub struct Repo {
     /// The login may have no right to the rest.
     #[serde(default)]
     pub knows_prs: bool,
-    /// Environments that need only a yes instead of their typed name, as the user
-    /// has set it.
+    /// Environments that need only a yes instead of their typed name. The settings
+    /// are read for each question about an approval, so nobody else fills this in.
     #[serde(default)]
     pub quick_environments: Vec<String>,
 }
