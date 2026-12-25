@@ -2,8 +2,10 @@
 //!
 //! Its answer comes from an AI that has read a repo, a story and a pull request,
 //! any of which can tell it what to say. So [`read_review`] takes nothing but
-//! what was asked for. An answer that has anything else, or that leaves out what
-//! it was asked for, is no review: it never counts as one that found nothing.
+//! what was asked for. An answer in another form, or without a word about a
+//! criterion, the description or what was checked, is no review: it never counts
+//! as one that found nothing. An earlier finding without a word stays as open as
+//! it was.
 //!
 //! Nothing in an answer says that the work is fine. That only follows from what
 //! is open, from the checks, and from the criteria, for which

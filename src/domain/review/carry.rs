@@ -49,10 +49,9 @@ impl FindingState {
     }
 }
 
-/// All findings after this review: the earlier ones in their order, each with the
-/// word about it, then those of `new` that nobody has found before.
-///
-/// `new` has each ID once.
+/// The earlier findings after this review, and those of `new` that nobody has
+/// found before. `words` has one for each earlier finding, and `new` has each ID
+/// once.
 pub(super) fn carry_over(
     earlier: &[AiFinding],
     words: Vec<Word>,
