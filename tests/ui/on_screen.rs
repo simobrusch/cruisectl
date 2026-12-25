@@ -62,8 +62,9 @@ fn a_new_engine_hears_it_again() {
     ui.app.on_disconnect();
     ui.keys("j");
     assert_eq!(told(&mut ui), None, "nobody is there");
+    ui.keys("k");
     ui.app.on_message(same_version());
     ui.app.on_message(ToUi::Snapshot(Box::new(snapshot())));
 
-    assert_eq!(told(&mut ui), Some(Some(ItemRef::Run(2))));
+    assert_eq!(told(&mut ui), Some(Some(ItemRef::Run(1))));
 }

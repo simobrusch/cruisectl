@@ -267,6 +267,14 @@ fn another_login_does_not_make_the_old_data_new() {
     sync(&mut hub, fetched(of(lena(), 2), missing), 2);
 
     assert_eq!(hub.data.repos[0].synced_at, None);
+
+    // The same after a logout, although the same person comes back.
+    sync(&mut hub, fetched(of(lena(), 3), Vec::new()), 3);
+    hub.empty();
+    let missing = vec![GitHubPart::Runs(id.into())];
+    sync(&mut hub, fetched(of(lena(), 4), missing), 4);
+
+    assert_eq!(hub.data.repos[0].synced_at, None);
 }
 
 fn without_prs(repo: &str) -> GitHubData {

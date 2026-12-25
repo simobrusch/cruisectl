@@ -182,6 +182,22 @@ async fn a_run_of_a_repo_that_left_the_settings_is_not_asked_for() {
     assert_eq!(world.asked_actions("shop/web", "runs/1"), 0);
 }
 
+/// The engine has forgotten its runs in the meantime.
+#[tokio::test(start_paused = true)]
+async fn a_repo_that_comes_back_into_the_settings_is_read_at_once() {
+    let world = World::new(&SHOP[..2], &[7]).await;
+    world.run("shop/web", failed(1));
+    world.fetch(&whole()).await;
+    world.cloud.watch(vec!["shop/pay".into()], Vec::new());
+    world.fetch(&next()).await;
+    let both = SHOP[..2].iter().map(ToString::to_string).collect();
+    world.cloud.watch(both, Vec::new());
+
+    let fetched = world.fetch(&next()).await;
+
+    assert!(run_ids(&fetched).contains(&1), "{fetched:?}");
+}
+
 /// Such as with a token that may read no actions there.
 #[tokio::test(start_paused = true)]
 async fn a_repo_whose_runs_can_not_be_read_hides_no_others() {
@@ -261,6 +277,58 @@ async fn runs_without_an_answer_do_not_lose_the_pull_requests() {
     assert_eq!(ids(&fetched).len(), 5);
     let missing = |repo: &&str| fetched.missing.contains(&runs_of(repo));
     assert_eq!(SHOP.iter().filter(|repo| missing(repo)).count(), 5);
+}
+
+/// One repo alone can take that long, although each answer comes in time.
+#[tokio::test(start_paused = true)]
+async fn slow_answers_about_one_repo_do_not_lose_the_pull_requests() {
+    let world = World::new(&SHOP[..1], &[7]).await;
+    let slowly = |below: String, reply: Reply| {
+        let path = format!("/repos/shop/pay/actions/runs/{below}");
+        let slow = reply.after(Duration::from_secs(19));
+        world.fake.on("GET", API, &path, slow);
+    };
+    for id in 1..=10 {
+        world.run("shop/pay", running(id));
+        let jobs = json!({"total_count": 0, "jobs": []});
+        slowly(format!("{id}/jobs"), Reply::json(200, &jobs));
+    }
+    let old = 101..=108;
+    for id in old.clone() {
+        slowly(id.to_string(), Reply::says(404, "Not Found"));
+    }
+    let ask = GitHubAsk {
+        runs: old.map(|id| named("shop/pay", id)).collect(),
+        ..whole()
+    };
+    let started = Instant::now();
+
+    let fetched = world.fetch(&ask).await;
+
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(5 * 60), "{took:?}");
+    assert_eq!(ids(&fetched), ["shop/pay#7"]);
+    assert_eq!(run_ids(&fetched).len(), 10);
+}
+
+/// A round has time for two of these repos only.
+#[tokio::test(start_paused = true)]
+async fn the_run_on_the_screen_comes_before_slow_repos() {
+    let world = World::new(&SHOP, &[7]).await;
+    for repo in SHOP {
+        let list = Reply::json(200, &json!({"total_count": 0, "workflow_runs": []}));
+        world.breaks_runs(repo, list.after(Duration::from_secs(9)));
+    }
+    let last = SHOP[4];
+    world.run(last, failed(1));
+    let started = Instant::now();
+
+    let fetched = world.fetch(&on_screen(last, 1)).await;
+
+    assert!(started.elapsed() < Duration::from_secs(30));
+    assert_eq!(run_ids(&fetched), [1]);
+    let missing = |repo: &&&str| fetched.missing.contains(&runs_of(repo));
+    assert_eq!(SHOP.iter().filter(missing).count(), 3);
 }
 
 /// Many slow pull requests must not keep out the runs either.
