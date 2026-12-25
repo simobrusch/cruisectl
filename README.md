@@ -82,6 +82,7 @@ The most important ones. Press `?` in cruisectl for all of them.
 | `L` | Card right |
 | `J` | Rank down |
 | `K` | Rank up |
+| `M` | Move to a sprint |
 | `o` | Open in the browser |
 | `R` | Read the story again |
 | `w` | New story |
@@ -162,6 +163,8 @@ If other people can see your comment than the form said, or cruisectl can't find
 ### Sprints
 
 `B` or `:sprint` lists what you can do with the sprints of your board. `:sprint create`, `:sprint start` and `:sprint close` go there directly. Before a sprint ends, cruisectl shows what is still open in it, also stories that your board hides, and asks where those of your board go. Stories of other boards go to their own backlogs. It ends the sprint only after everything open has left it, and only after you typed its name, because Jira can't take that back. If anything goes wrong on the way, the sprint stays open, and cruisectl names the stories that have already left it.
+
+In the backlog, `M` lists the sprints and the backlog, to move the story or all selected ones there. If two sprints have the same name, their IDs in Jira stand beside them.
 
 ### Terminals
 

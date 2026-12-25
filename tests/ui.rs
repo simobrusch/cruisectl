@@ -12,6 +12,7 @@ mod ui {
     mod changes;
     mod choosing;
     mod choosing_looks;
+    mod choosing_sprints;
     mod clicks;
     mod clicks_dialogs;
     mod clicks_early;
