@@ -6,6 +6,7 @@ use crate::domain::{
     Choice, ESTIMATE, EditPart, FormField, FormKind, Sprint, StoryForm, StoryInput, TEXT, TITLE,
 };
 use crate::ui::screens::prompt::input::Input;
+use crate::ui::screens::sprint_name::{ACTIVE, BACKLOG, id_if_needed, short, with_id};
 use crate::ui::text::clean;
 
 /// The ID of the option for no value.
@@ -206,15 +207,18 @@ pub(super) fn rows(form: &StoryForm, input: &StoryInput, sprints: &[Sprint]) -> 
 }
 
 fn sprint(picked: Option<u64>, sprints: &[Sprint]) -> Entry {
-    let sprints = sprints.iter().map(|sprint| {
-        let active = if sprint.active { " (active)" } else { "" };
-        option(&sprint.id.to_string(), &format!("{}{active}", sprint.name))
+    let listed = sprints.iter().map(|sprint| {
+        let name = short(&sprint.name);
+        let text = if sprint.active {
+            format!("{name} {ACTIVE}")
+        } else {
+            name
+        };
+        let id = id_if_needed(sprints, sprint.id, &sprint.name);
+        option(&sprint.id.to_string(), &with_id(text, id.as_deref()))
     });
     Entry::Pick {
-        options: [option(NONE, "Backlog")]
-            .into_iter()
-            .chain(sprints)
-            .collect(),
+        options: [option(NONE, BACKLOG)].into_iter().chain(listed).collect(),
         picked: picked.map_or(NONE.into(), |id| id.to_string()),
         other: "A sprint that is over".into(),
     }

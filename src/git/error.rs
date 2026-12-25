@@ -112,11 +112,7 @@ pub enum GitError {
         /// The default branch.
         base: String,
     },
-    #[error(
-        "{}, which the remote may have deleted or set back. A push would bring that back. \
-         Push again if you want it.",
-        commits_from(.0)
-    )]
+    #[error("{} Push again if you want it.", brought_back(.0))]
     Deleted(Vec<DroppedBranch>),
     #[error("Git needs a file at {}, but something else is there. Remove it first.", .0.display())]
     NotAFile(PathBuf),
@@ -145,7 +141,8 @@ impl GitError {
     }
 }
 
-fn commits_from(branches: &[DroppedBranch]) -> String {
+/// What [`GitError::Deleted`] is about, without what to do then.
+pub(crate) fn brought_back(branches: &[DroppedBranch]) -> String {
     let count: usize = branches.iter().map(|branch| branch.commits.len()).sum();
     let names: Vec<&str> = branches.iter().map(|branch| branch.name.as_str()).collect();
     let commits = if count == 1 {
@@ -153,7 +150,11 @@ fn commits_from(branches: &[DroppedBranch]) -> String {
     } else {
         "commits come"
     };
-    format!("{count} {commits} from {}", names.join(", "))
+    format!(
+        "{count} {commits} from {}, which the remote may have deleted or set back. A push would \
+         bring that back.",
+        names.join(", ")
+    )
 }
 
 /// Why commits of an agent were not taken over.

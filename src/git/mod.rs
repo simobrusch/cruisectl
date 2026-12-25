@@ -90,6 +90,7 @@ mod missing;
 mod moved;
 mod named_changes;
 mod nested;
+mod newest;
 mod place;
 mod private;
 mod program;
@@ -115,7 +116,7 @@ mod stand_in;
 mod state;
 mod status;
 #[cfg(test)]
-mod stops;
+pub(crate) mod stops;
 mod store;
 mod submodules;
 mod swap;
@@ -133,7 +134,7 @@ mod way;
 mod work_folder;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use address::Address;
 pub use agent::AgentGit;
@@ -142,6 +143,7 @@ pub use branch::{NameError, branch_name, check_branch};
 pub use commit::Committed;
 pub use compare::{FileKind, FilePair, FileSide, Text};
 pub use create::Created;
+pub(crate) use error::brought_back;
 pub use error::{Busy, GitError, Operation, Taken, TooBig};
 pub use forget::{ForgottenMerge, StillOpen};
 pub use half_merge::HalfMerge;
@@ -153,6 +155,7 @@ pub use merge::MainMerged;
 pub use missing::{Missing, MissingChange, MissingLines};
 pub use moved::Spot;
 pub use nested::{Guarded, NestedRepo};
+pub use newest::Newest;
 pub use program::Git;
 pub use push::DroppedBranch;
 pub use refused::{Doubt, Doubtful, Refused};

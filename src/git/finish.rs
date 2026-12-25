@@ -63,6 +63,7 @@ impl WorkFolders {
         }
         let files = self.files_now(&own, folder, Some(&half), &Purpose::Commit);
         let files = files.await?;
+        agreed.check_tested(&files.tree)?;
         let by_main = check_solved(&own, &half, &files, [since, &tip], agreed).await?;
         let commit = self.end(&own, folder, &half, &files, tip).await?;
         look_anew(&own, &by_main).await?;

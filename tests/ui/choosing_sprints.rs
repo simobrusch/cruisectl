@@ -147,6 +147,7 @@ fn sprints_with_the_same_name_can_be_told_apart() {
         ["Same", "Same"],
         // These only look the same.
         ["Same", " Same\u{200b} "],
+        ["Same sprint", "Same\u{a0}sprint"],
         [&ends[0], &ends[1]],
     ] {
         // Nothing is in them, so they agree in everything else too.

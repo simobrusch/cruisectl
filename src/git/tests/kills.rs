@@ -5,6 +5,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use jiff::Timestamp;
+
 use super::world::{BRANCH, World, environment};
 use crate::git::program::Times;
 use crate::git::{AgentGit, Agreed, Git, GitError, Repo, Store, Taken, WorkFolder, WorkFolders};
@@ -58,9 +60,8 @@ async fn work_until_killed() {
             .remove(&folder, &Agreed::default(), None)
             .await
             .expect("remove");
-        let old = trashed.path.with_file_name("1000~feat~old");
-        fs::rename(&trashed.path, old).expect("rename");
-        folders.clean_up().await.expect("clean up");
+        let later = trashed.since + Duration::from_secs(15 * 24 * 60 * 60);
+        folders.clean_up(later).await.expect("clean up");
     }
 }
 
@@ -134,7 +135,11 @@ async fn a_kill_at_any_moment_leaves_nothing_half_done() {
             assert!(trashed.path.join("total.rs").exists(), "round {round}");
         }
         world.remove(&folder).await.expect("remove");
-        world.folders.clean_up().await.expect("clean up");
+        world
+            .folders
+            .clean_up(Timestamp::now())
+            .await
+            .expect("clean up");
     }
 
     // Git may have worked on for a moment after the last kill.

@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::folders::{Beside, GitFolders};
 use super::unbuilt::Unbuilt;
 use super::{Host, ReadSettings};
 use crate::agent::Runner;
@@ -20,19 +21,19 @@ impl Host {
     pub fn of_computer(engine: &Engine, paths: &Paths) -> Self {
         // One for all steps, since it knows the logins that they had.
         let runner = Arc::new(Runner::new(&paths.data_dir, environment()));
+        let (file, flags) = (paths.config_file.clone(), paths.profile.flags());
+        let settings = settings_in(file, flags);
+        let folders = GitFolders::new(&paths.data_dir, runner.clone(), settings.clone());
         let ports = engine.ports();
-        let unbuilt = Arc::new(Unbuilt);
         let outside = Outside {
             runner: runner.clone(),
-            folders: unbuilt.clone(),
+            folders: Arc::new(Beside::new(folders)),
             github: ports.github.clone(),
             hands: Arc::new(FewHands::new(ports.hands.clone())),
             clock: Arc::new(RealClock),
-            script: unbuilt,
+            script: Arc::new(Unbuilt),
             book: Arc::new(engine.book()),
         };
-        let (file, flags) = (paths.config_file.clone(), paths.profile.flags());
-        let settings = settings_in(file, flags);
         Self::new(outside, runner, settings).closed(NOT_YET)
     }
 }

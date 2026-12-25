@@ -10,7 +10,7 @@ use super::files::{on_disk, private_folder};
 use super::layout::{Layout, core, quoted};
 use super::lock::Lock;
 use super::program::Git;
-use super::repo::{Commit, Repo, RepoSettings, shared_folder};
+use super::repo::{Commit, Repo, RepoName, RepoSettings, shared_folder};
 use super::scratch::{Scratch, Temp};
 use super::stand_in::input;
 use crate::files::replace;
@@ -34,6 +34,34 @@ pub struct Store {
     path: PathBuf,
 }
 
+impl Repo {
+    /// Reads where the folder of the user pushes to, and asks there which branch is
+    /// the default one.
+    pub async fn find(
+        git: &Git,
+        data_dir: &Path,
+        name: RepoName,
+        path: PathBuf,
+    ) -> Result<Self, GitError> {
+        let address = git.address(&path).await?;
+        let mut repo = Self {
+            name,
+            path,
+            address: address.ok_or(GitError::Address("it has no remote origin"))?,
+            // Any name will do for the question.
+            default_branch: "main".to_string(),
+        };
+        let mut store = Store::place(git.clone(), data_dir, &repo).await?;
+        let user = shared_folder(&repo.path).await?;
+        store.format = RepoSettings::read(git, &user).await?.format();
+        let empty = Arc::new(store.scratch.folder()?);
+        let start = store.start(&empty, None, &[])?;
+        let remote = start.ask_remote(&repo.default_branch).await?;
+        repo.default_branch = remote.default_branch.ok_or(GitError::NoDefaultBranch)?;
+        Ok(repo)
+    }
+}
+
 impl Store {
     /// The store of a repo that was linked with this address before.
     ///
@@ -53,7 +81,7 @@ impl Store {
     /// that less has to be loaded. It can take minutes.
     pub async fn link(git: Git, data_dir: &Path, repo: &Repo) -> Result<Self, GitError> {
         let mut store = Self::place(git, data_dir, repo).await?;
-        let user = shared_folder(&repo.path)?;
+        let user = shared_folder(&repo.path).await?;
         let lock = store.lock().await?;
         let Some(old) = store.settings().await? else {
             store.format = RepoSettings::read(&store.git, &user).await?.format();
@@ -87,6 +115,16 @@ impl Store {
         &self.repo
     }
 
+    /// The same store, used with this Git.
+    pub(crate) fn with_git(self, git: Git) -> Self {
+        Self { git, ..self }
+    }
+
+    /// As [`Git::has_sandbox`].
+    pub fn has_sandbox(&self) -> bool {
+        self.git.has_sandbox()
+    }
+
     /// The newest commit of a branch at the last fetch.
     pub async fn tip(&self, branch: &str) -> Result<Option<Commit>, GitError> {
         let name = format!("refs/heads/{branch}");
@@ -98,6 +136,20 @@ impl Store {
         let mut lines = answer.lines().filter_map(|line| line.split_once(' '));
         let line = lines.find(|(_, known)| *known == name);
         Ok(line.and_then(|(commit, _)| Commit::parse(commit)))
+    }
+
+    /// The names of all files in a commit of the remote. One that is no UTF-8 has other
+    /// characters in it, so [`Store::file_at`] doesn't find that file.
+    pub async fn paths_at(&self, commit: &Commit) -> Result<Vec<String>, GitError> {
+        let words = ["ls-tree", "-r", "-z", "--name-only", "--full-tree"];
+        let words = words.into_iter().chain([commit.as_str()]);
+        let call = Call::new(Settings::Ours, words).with("GIT_DIR", &self.path);
+        let names = self.git.ask(&call.long()).await?;
+        let names = names
+            .split(|byte| *byte == 0)
+            .filter(|name| !name.is_empty());
+        let names = names.map(|name| String::from_utf8_lossy(name).into_owned());
+        Ok(names.collect())
     }
 
     /// All branches and tags, each line with a commit and a name. The names are

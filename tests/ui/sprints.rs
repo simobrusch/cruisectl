@@ -1,5 +1,7 @@
 //! Creating, starting and completing sprints.
 
+use std::collections::BTreeSet;
+
 use cruisectl::domain::{
     Denied, IssueId, Right, Snapshot, Sprint, SprintAnswer, SprintFacts, SprintItem, SprintReport,
     SprintRequest, SprintState, StoryKey,
@@ -67,6 +69,14 @@ fn asked(effects: &[Effect]) -> (u64, SprintRequest) {
 fn answer(ui: &mut Ui, ask: u64, answer: SprintAnswer) {
     let answer = Box::new(answer);
     ui.app.on_message(ToUi::Sprint { ask, answer });
+}
+
+/// The same report about a sprint that shares its name.
+fn called_same(id: u64) -> SprintReport {
+    let mut report = report();
+    report.sprint.id = id;
+    report.sprint.name = "Same".into();
+    report
 }
 
 /// The box after the engine has looked into Sprint 42.
@@ -371,6 +381,32 @@ fn a_future_sprint_is_offered_before_an_active_one() {
     assert!(at("2  Sprint 41") < at("3  The backlog"), "{text}");
 }
 
+/// Once the sprint has ended, nobody can take back where they went.
+#[test]
+fn open_stories_go_to_the_chosen_one_of_two_sprints_with_the_same_name() {
+    for (key, id) in [("1", 43), ("2", 44)] {
+        let mut ui = Ui::showing(with_sprints(1, &["Sprint 42", "Same", "Same", "Other"]));
+        let (ask, _) = asked(&ui.command(":sprint close"));
+        let end = SprintAnswer::End {
+            report: report(),
+            note: None,
+        };
+        answer(&mut ui, ask, end);
+        ui.keys("y");
+        let entries = ["1  Same  ID 43", "2  Same  ID 44", "3  Other  "];
+        for entry in entries {
+            assert!(ui.shows(entry), "{entry}\n{}", ui.text());
+        }
+        assert!(!ui.shows("Other  ID"), "{}", ui.text());
+
+        ui.keys(key);
+        ui.keys("Sprint 42");
+        let (_, request) = asked(&ui.key(ENTER));
+        let to_chosen = matches!(request, SprintRequest::Complete { to: Some(to), .. } if to == id);
+        assert!(to_chosen, "{request:?}");
+    }
+}
+
 #[test]
 fn a_day_that_no_clock_reaches_keeps_the_box() {
     let mut ui = starting();
@@ -444,6 +480,220 @@ fn the_key_lists_everything_that_can_be_done() {
     }
     let (_, request) = asked(&ui.keys("1"));
     assert_eq!(request, SprintRequest::BeforeEnd { sprint: 42 });
+}
+
+/// The sprints of a board, from ID 42 on. Only the first ones are active.
+fn with_sprints(active: usize, names: &[&str]) -> Snapshot {
+    let sprints = (42..).zip(names).enumerate();
+    let sprints = sprints.map(|(at, (id, name))| Sprint {
+        id,
+        name: (*name).into(),
+        goal: String::new(),
+        ends: None,
+        active: at < active,
+    });
+    Snapshot {
+        sprints: sprints.collect(),
+        ..snapshot()
+    }
+}
+
+#[test]
+fn the_list_tells_sprints_with_the_same_name_apart() {
+    let long = "The sprint with a name that is far too long for the list";
+    let ends = [format!("{long}, part 1"), format!("{long}, part 2")];
+    for [one, other] in [
+        ["Same", "Same"],
+        // These only look the same.
+        ["Same", " Same\u{200b} "],
+        [&ends[0], &ends[1]],
+    ] {
+        let mut ui = Ui::showing(with_sprints(1, &["Sprint 42", one, other]));
+        ui.keys("B");
+        let lines = ui.lines();
+        for start in ["2  Start ", "3  Start "] {
+            let id = if start.starts_with('2') {
+                "ID 43"
+            } else {
+                "ID 44"
+            };
+            let line = lines.iter().find(|line| line.contains(start));
+            assert!(line.is_some_and(|x| x.contains(id)), "{}", ui.text());
+        }
+        let (_, request) = asked(&ui.keys("3"));
+        assert_eq!(request, SprintRequest::BeforeStart { sprint: 44 });
+    }
+}
+
+#[test]
+fn the_commands_tell_sprints_with_the_same_name_apart_too() {
+    for (command, active) in [(":sprint start", 0), (":sprint close", 2)] {
+        let mut ui = Ui::showing(with_sprints(active, &["Same", "Same"]));
+        assert_eq!(ui.command(command), []);
+        assert!(ui.shows("Same  ID 42"), "{command}\n{}", ui.text());
+        let (_, request) = asked(&ui.click("Same  ID 43"));
+        let expected = match active {
+            0 => SprintRequest::BeforeStart { sprint: 43 },
+            _ => SprintRequest::BeforeEnd { sprint: 43 },
+        };
+        assert_eq!(request, expected, "{command}");
+    }
+}
+
+/// What there is to choose from, without the numbers and as a reader sees it.
+fn entries(ui: &Ui) -> Vec<String> {
+    let lines = ui.lines();
+    let lines = lines.iter().filter_map(|line| {
+        let text = line.split('│').max_by_key(|part| part.len())?.trim();
+        let entry = text.strip_prefix(|c: char| c.is_ascii_digit())?;
+        let words: Vec<&str> = entry.strip_prefix("  ")?.split_whitespace().collect();
+        Some(words.join(" "))
+    });
+    lines.collect()
+}
+
+/// The list of `B`, and the question where the open stories of Sprint 42 go.
+fn both_lists(names: &[&str]) -> [Vec<String>; 2] {
+    let all: Vec<&str> = ["Sprint 42"].iter().chain(names).copied().collect();
+    let mut ui = Ui::showing(with_sprints(1, &all));
+    ui.keys("B");
+    let steps = entries(&ui);
+    let (ask, _) = asked(&ui.keys("1"));
+    let end = SprintAnswer::End {
+        report: report(),
+        note: None,
+    };
+    answer(&mut ui, ask, end);
+    ui.keys("y");
+    let places = entries(&ui);
+    // To complete one, to create one, and the backlog.
+    assert_eq!(steps.len(), names.len() + 2, "{steps:?}");
+    assert_eq!(places.len(), names.len() + 1, "{places:?}");
+    [steps, places]
+}
+
+#[test]
+fn no_two_entries_look_the_same() {
+    let long = "x".repeat(29);
+    let [one, other] = [1, 2].map(|end| format!("{long}{end}"));
+    for names in [
+        // The space is no reason to cut the last letter.
+        [&*format!("{one} "), &*format!("{other} ")].as_slice(),
+        &[&*format!(" {one}"), &*format!(" {other}")],
+        // Nobody sees which spaces there are.
+        &["Team A", "Team\u{a0}A"],
+        &["Team A", "Team  A"],
+        // The name of one looks like the entry of the other.
+        &["Same", "Same", "Same  ID 44"],
+        &["Backlog", "The backlog"],
+    ] {
+        for list in both_lists(names) {
+            let all: BTreeSet<&String> = list.iter().collect();
+            assert_eq!(all.len(), list.len(), "{names:?}: {list:#?}");
+        }
+    }
+}
+
+/// A slip of one key chooses the other one, and nothing takes the end back.
+#[test]
+fn every_box_says_which_of_two_sprints_with_the_same_name_ends() {
+    let mut ui = Ui::showing(with_sprints(2, &["Same", "Same"]));
+    ui.command(":sprint close");
+    let (ask, request) = asked(&ui.keys("2"));
+    assert_eq!(request, SprintRequest::BeforeEnd { sprint: 43 });
+    assert!(ui.shows("┌ Complete Same  ID 43 ─"), "{}", ui.text());
+
+    let end = SprintAnswer::End {
+        report: called_same(43),
+        note: None,
+    };
+    answer(&mut ui, ask, end);
+    for text in ["Same (ID 43) has 3 stories", "completing Same (ID 43)?"] {
+        assert!(ui.shows(text), "{text}\n{}", ui.text());
+    }
+    ui.keys("y");
+    let title = "┌ Complete Same  ID 43 (1 of 2) ─";
+    assert!(ui.shows(title), "{}", ui.text());
+    ui.keys("1");
+    let title = "┌ Complete Same  ID 43 (2 of 2) ─";
+    assert!(ui.shows(title), "{}", ui.text());
+
+    assert_eq!(write(&mut ui, "Same ID 43").len(), 1);
+    assert!(ui.shows("┌ Complete Same  ID 43 ─"), "{}", ui.text());
+    ui.app.on_disconnect();
+    let unclear = "It's unclear whether Same (ID 43) was completed.";
+    assert!(ui.bottom().contains(unclear), "{}", ui.bottom());
+}
+
+/// The name fits the wrong one as well, so it says nothing about which one is meant.
+#[test]
+fn the_name_alone_does_not_end_one_of_two_sprints_with_the_same_name() {
+    // It doesn't matter whether the other one is active.
+    for active in [1, 2] {
+        let mut ui = Ui::showing(with_sprints(active, &["Same", "Same"]));
+        let effects = ui.command(":sprint close");
+        let (ask, _) = asked(&if active == 1 { effects } else { ui.keys("1") });
+        let report = SprintReport {
+            open: Vec::new(),
+            ..called_same(42)
+        };
+        let end = SprintAnswer::End {
+            report: report.clone(),
+            note: None,
+        };
+        answer(&mut ui, ask, end);
+        ui.keys("y");
+        let question = "Type the name and the ID to complete the sprint";
+        assert!(ui.shows(question), "{}", ui.text());
+        assert!(ui.shows("Same ID 42 "), "{}", ui.text());
+
+        for typed in ["Same", "42", "ID 42", "Same 42", "Same ID 43", "Same ID 4"] {
+            assert_eq!(write(&mut ui, typed), [], "{typed}");
+            let problem = "That isn't the name with the ID of the sprint.";
+            assert!(ui.shows(problem), "{typed}\n{}", ui.text());
+        }
+        let (_, request) = asked(&write(&mut ui, " Same  ID 42 "));
+        let wanted = SprintRequest::Complete {
+            seen: report,
+            to: None,
+            // The engine compares it with the name in Jira.
+            typed: "Same".into(),
+        };
+        assert_eq!(request, wanted);
+    }
+}
+
+#[test]
+fn every_box_says_which_of_two_sprints_with_the_same_name_starts() {
+    let mut ui = Ui::showing(with_sprints(1, &["Same", "Same"]));
+    let (ask, request) = asked(&ui.command(":sprint start"));
+    assert_eq!(request, SprintRequest::BeforeStart { sprint: 43 });
+    assert!(ui.shows("┌ Start Same  ID 43 ─"), "{}", ui.text());
+    let sprint = SprintFacts {
+        name: "Same".into(),
+        ..sprint(43, SprintState::Future)
+    };
+    let active = vec!["Same".into()];
+    answer(&mut ui, ask, SprintAnswer::Start { sprint, active });
+    assert!(ui.shows("┌ Start Same  ID 43 (1 of 3) ─"), "{}", ui.text());
+    ui.key(ENTER);
+    ui.key(ENTER);
+    let (ask, _) = asked(&ui.key(ENTER));
+    let needs = SprintAnswer::NeedsConfirmation {
+        question: "Same is still active. Start Same as well?".into(),
+        active: vec![42],
+    };
+    answer(&mut ui, ask, needs);
+    assert!(ui.shows("This is about Same (ID 43)."), "{}", ui.text());
+    assert!(ui.shows("Start Same as well?"), "{}", ui.text());
+}
+
+#[test]
+fn a_sprint_with_a_name_of_its_own_is_listed_without_an_id() {
+    let mut ui = Ui::showing(with_sprints(1, &["Same", "same but longer"]));
+    ui.keys("B");
+    assert!(ui.shows("Start same but longer"), "{}", ui.text());
+    assert!(!ui.shows("ID 4"), "{}", ui.text());
 }
 
 #[test]

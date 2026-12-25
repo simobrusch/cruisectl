@@ -73,6 +73,10 @@ impl Look<'_> {
         Ok(if Some(&newest.commit) == head {
             Found::NotDone
         } else if head.is_some() && is_child && has_files {
+            if newest.open_merge.is_some() {
+                // Only another try ends the merge, and it takes the same commit.
+                return Ok(Found::NotDone);
+            }
             Found::Done(Yield::Commit(Some(newest.commit)))
         } else {
             Found::Unclear
@@ -112,6 +116,16 @@ impl Look<'_> {
         Ok(if Some(&newest.commit) == head {
             Found::NotDone
         } else if head.is_some() && is_merge {
+            if let Some(merged) = newest.open_merge {
+                // The user can have solved a conflict that we have left half written. That
+                // would be undone, and only exactly our own files can be merged again.
+                let is_ours = merged == newest.tree;
+                return Ok(if is_ours {
+                    Found::NotDone
+                } else {
+                    Found::Unclear
+                });
+            }
             Found::Done(Yield::MergedMain(Merged::Done {
                 commit: newest.commit,
                 tree: newest.tree,

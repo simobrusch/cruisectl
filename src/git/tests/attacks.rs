@@ -5,6 +5,8 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
+use jiff::Timestamp;
+
 use super::traps::{HOOKS, SETTINGS, Trapped};
 use super::world::{BRANCH, World, has_sandbox};
 use crate::git::inside::{Bubblewrap, Inside, View};
@@ -199,7 +201,11 @@ async fn links_to_files_of_the_user_change_nothing_there() {
     let aside = aside.expect("entry").path();
     let aged = old.join("1000~feat~old");
     fs::rename(aside, &aged).expect("rename");
-    world.folders.clean_up().await.expect("clean up");
+    world
+        .folders
+        .clean_up(Timestamp::now())
+        .await
+        .expect("clean up");
     assert!(aged.exists(), "it can have commits that nobody else has");
     delete(&aged).expect("delete");
 

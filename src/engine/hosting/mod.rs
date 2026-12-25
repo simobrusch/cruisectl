@@ -1,6 +1,7 @@
 //! Runs the works of agents in the engine: it starts them, tells them the settings,
 //! shows them and passes on what the user wants.
 
+mod folders;
 mod logins;
 mod real;
 mod requests;
@@ -23,7 +24,7 @@ use self::shown::view;
 use super::Engine;
 use super::state::State;
 use super::trouble::Source;
-use super::works::{Book, Outside, Settings, StoreBook, Works};
+use super::works::{Book, Folders, Outside, Settings, StoreBook, Works};
 use crate::config::Config;
 use crate::store::SavedWork;
 
@@ -35,6 +36,7 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(5 * 60);
 /// The works and what the engine needs for them.
 pub struct Host {
     works: Works,
+    folders: Arc<dyn Folders>,
     logins: Arc<dyn AgentLogins>,
     settings: Reader,
     /// Whether works wait for the settings, or may do so.
@@ -49,6 +51,7 @@ pub struct Host {
 impl Host {
     pub fn new(outside: Outside, logins: Arc<dyn AgentLogins>, settings: ReadSettings) -> Self {
         Self {
+            folders: outside.folders.clone(),
             works: Works::new(outside, Settings::default()),
             logins,
             settings: Reader::new(settings),
@@ -93,7 +96,11 @@ impl Engine {
         let running = async {
             let has_waiting = self.has_open_works().await;
             host.has_waiting.store(has_waiting, Ordering::Relaxed);
-            tokio::join!(self.look_after_logins(&host), self.drive(&host))
+            tokio::join!(
+                self.look_after_logins(&host),
+                self.drive(&host),
+                host.folders.clean_up(),
+            )
         };
         host.ending.run_until_cancelled(running).await;
     }

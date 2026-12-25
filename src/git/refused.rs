@@ -25,6 +25,8 @@ pub enum Refused {
     NoName,
     #[error("A commit needs a message.")]
     NoMessage,
+    #[error("The files have changed since the tests ran. Let them run again.")]
+    NotTested,
     /// Hand in the paths to take these files all the same.
     #[error("Look at these before they are committed: {}.{}", listed(.0.iter().map(|doubt| doubt.path.as_path())), without_filter(.0))]
     Doubts(Vec<Doubt>),

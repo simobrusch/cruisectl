@@ -1,6 +1,9 @@
 //! The Git folder that an agent gets, and what happens to the last one.
 
 use std::fs;
+use std::time::Duration;
+
+use jiff::Timestamp;
 
 use super::hidden::HIDDEN;
 use super::remove::kept;
@@ -209,6 +212,11 @@ async fn both_git_folders_go_to_the_trash_and_come_back() {
     assert_eq!(imported, Ok(crate::git::Imported::Nothing));
     assert!(agent.git.join("note").exists());
     assert_eq!(world.git_in(folder.path(), &["status", "--porcelain"]), "");
+
+    // That we have moved them is no change of somebody else.
+    let trashed = world.remove(&folder).await.expect("remove");
+    let later = trashed.since + Duration::from_secs(15 * 24 * 60 * 60);
+    assert_eq!(world.folders.clean_up(later).await, Ok(1));
 }
 
 #[tokio::test]
@@ -226,7 +234,11 @@ async fn what_agents_left_behind_is_deleted_after_two_weeks() {
     let first = first.expect("entry").path();
     fs::rename(first, old.join("1000~feat~old")).expect("rename");
 
-    assert_eq!(world.folders.clean_up().await, Ok(0), "no work folder");
+    assert_eq!(
+        world.folders.clean_up(Timestamp::now()).await,
+        Ok(0),
+        "no work folder"
+    );
 
     assert_eq!(fs::read_dir(&old).expect("list").count(), 1);
 
@@ -236,11 +248,19 @@ async fn what_agents_left_behind_is_deleted_after_two_weeks() {
     world.prepare(&folder).await;
     let last = &world.folders.old_agents().await.expect("list")[0];
     fs::rename(&last.path, old.join("2000~feat~old")).expect("rename");
-    world.folders.clean_up().await.expect("clean up");
+    world
+        .folders
+        .clean_up(Timestamp::now())
+        .await
+        .expect("clean up");
     assert!(old.join("2000~feat~old").exists());
     assert_eq!(world.commit_of(folder.path(), "HEAD"), commit);
     world.push(&folder).await.expect("push");
-    world.folders.clean_up().await.expect("clean up");
+    world
+        .folders
+        .clean_up(Timestamp::now())
+        .await
+        .expect("clean up");
     assert!(!old.join("2000~feat~old").exists());
 }
 

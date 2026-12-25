@@ -156,3 +156,30 @@ async fn a_wish_that_nobody_hears_says_why() {
     let error = stage.works.wish(nobody, Wish::Pause).await;
     assert_eq!(error, Err("This work isn't there any more.".into()));
 }
+
+/// Each commit is inspected anew, and the change is still in it.
+#[tokio::test(start_paused = true)]
+async fn an_accepted_check_is_not_asked_about_again() {
+    let plan = Plan {
+        weakened: Some("w1".into()),
+        needs_fix: true,
+        ..Plan::default()
+    };
+    let (mut stage, ids) = Stage::with(plan, settings(), 1).await;
+    let id = ids[0];
+    let checks = vec![WeakId("w1".into())];
+    let held = |state: &WorkState| state.saved.work.hold.is_some();
+    stage.until(id, "held", held).await;
+    assert_eq!(stage.work(id).hold, Some(Hold::Weakened(checks.clone())));
+
+    let accepted = stage.works.accept(id, checks, "It was a bad test.").await;
+
+    assert_eq!(accepted, Ok(()));
+    // It counts after a new start too.
+    stage.restart().await;
+    stage.until_phase(id, Phase::Clean).await;
+    assert_eq!(
+        stage.world.truth().remote["feat/pay-1"].files,
+        "start+form+fix"
+    );
+}

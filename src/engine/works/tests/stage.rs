@@ -42,6 +42,10 @@ impl Book for Fused {
         self.book.queue().await
     }
 
+    async fn accepted(&self, work: WorkId) -> Result<Vec<WeakId>, StoreError> {
+        self.book.accepted(work).await
+    }
+
     async fn save(&self, page: Page) -> Result<(), StoreError> {
         self.world.point().await;
         if self.is_slow.load(Ordering::Relaxed) {

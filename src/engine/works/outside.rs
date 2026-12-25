@@ -72,6 +72,9 @@ pub struct Newest {
     pub commit: Sha,
     pub parents: Vec<Sha>,
     pub tree: Tree,
+    /// The files that a merge of the main branch has written, as long as it isn't over. Its
+    /// commit can be there already, but nothing can be pushed until then.
+    pub open_merge: Option<Tree>,
 }
 
 /// The work folders, and all that Git and the tests do in them. Every call ends
@@ -90,24 +93,35 @@ pub trait Folders: Send + Sync {
     /// The files that are there now.
     async fn tree(&self, work: &WorkPlace) -> Result<Tree, Failure>;
 
-    /// What an agent gets to see, with an empty folder for this step.
+    /// What an agent gets to see, with an empty folder for this step. Give it back with
+    /// [`Folders::leave_place`].
     async fn agent_place(&self, work: &WorkPlace) -> Result<AgentPlace, Failure>;
+
+    /// Deletes what a step that is over has left in the folder for itself. If that isn't
+    /// possible now, the next start of the engine does it.
+    async fn leave_place(&self, place: &AgentPlace);
+
+    /// Deletes what earlier engines and agents have left and nobody needs any more. Steps
+    /// can run meanwhile.
+    async fn clean_up(&self);
 
     /// Runs our tests. Returns whether they passed, also if there are none.
     async fn test(&self, work: &WorkPlace, stop: CancellationToken) -> Result<Cut<bool>, Failure>;
 
     async fn newest(&self, work: &WorkPlace) -> Result<Newest, Failure>;
 
-    /// Commits all files if they are still these. `None` if they are the same as
-    /// in the newest commit.
+    /// Commits all files if they are still these, or ends the merge that waits with
+    /// them. Commits that an agent has made after `since` stay. `None` if there is
+    /// nothing new.
     async fn commit(
         &self,
         work: &WorkPlace,
+        since: &Sha,
         files: &Tree,
         message: &str,
     ) -> Result<Option<Sha>, Failure>;
 
-    /// The weakened checks that nobody has accepted.
+    /// The weakened checks, also those that the user has accepted.
     async fn inspect(&self, work: &WorkPlace) -> Result<Vec<WeakId>, Failure>;
 
     /// Pushes this commit, and never over one that somebody else has pushed.
@@ -116,7 +130,9 @@ pub trait Folders: Send + Sync {
     /// The commit that the branch has on GitHub, if it is there.
     async fn remote(&self, work: &WorkPlace) -> Result<Option<Sha>, Failure>;
 
-    async fn merge_main(&self, work: &WorkPlace) -> Result<Merged, Failure>;
+    /// Merges the newest main branch into the one of the work, whose newest commit is
+    /// this.
+    async fn merge_main(&self, work: &WorkPlace, since: &Sha) -> Result<Merged, Failure>;
 
     /// Leaves a merge that is half done, so that this is the newest commit again
     /// and the files are the ones from before the merge. Does nothing if there is
@@ -168,6 +184,9 @@ pub trait Book: Send + Sync {
     async fn works(&self) -> Result<Loaded<SavedWork>, StoreError>;
 
     async fn queue(&self) -> Result<Loaded<WorkId>, StoreError>;
+
+    /// The weakened checks of a work that the user has accepted.
+    async fn accepted(&self, work: WorkId) -> Result<Vec<WeakId>, StoreError>;
 
     async fn save(&self, page: Page) -> Result<(), StoreError>;
 

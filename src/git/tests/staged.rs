@@ -3,6 +3,8 @@
 use std::fs;
 use std::path::Path;
 
+use jiff::Timestamp;
+
 use super::remove::kept;
 use super::world::{World, has_sandbox};
 use crate::git::{AgentGit, Agreed, Commit, Kept, StagedFile, WorkFolder};
@@ -56,7 +58,11 @@ async fn the_next_agent_is_told() {
     let old = world.folders.old_agents().await.expect("list").remove(0);
     let aged = old.path.with_file_name("1000~feat~old");
     fs::rename(&old.path, &aged).expect("rename");
-    world.folders.clean_up().await.expect("clean up");
+    world
+        .folders
+        .clean_up(Timestamp::now())
+        .await
+        .expect("clean up");
     assert!(aged.exists());
     let words = ["cat-file", "-p", left.staged[1].id.as_str()];
     assert_eq!(world.git_in(&aged, &words), "staged total.rs");

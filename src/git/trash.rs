@@ -9,12 +9,14 @@ use jiff::Timestamp;
 
 use super::error::{GitError, Taken};
 use super::files::{on_disk, rename};
-use super::import::in_trash;
+use super::import::{AGENT, in_trash};
 use super::lock::Lock;
 use super::repack::Most;
-use super::walk::delete;
+use super::walk::{Entry, Place, delete};
 use super::work_folder::{WorkFolder, WorkFolders, branch_in, name_of};
 
+/// The Git folder of a work folder.
+const DATA: &str = ".git";
 const TIME: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
 /// A work folder in the trash, or an old Git folder of an agent.
@@ -74,21 +76,22 @@ impl WorkFolders {
     }
 
     /// Deletes what has been in the trash for two weeks, and says how many
-    /// work folders that were. Also deletes the old Git folders of agents, but
-    /// none with commits or staged files that the remote lacks.
+    /// work folders that were. One in which anything has changed since then stays.
+    /// Also deletes the old Git folders of agents, but none with commits or staged
+    /// files that the remote lacks.
     /// Meant for the start of the program: it packs the store anew if needed.
-    pub async fn clean_up(&self) -> Result<usize, GitError> {
+    pub async fn clean_up(&self, now: Timestamp) -> Result<usize, GitError> {
         if let Err(error) = self.store.repack(Most::default()).await {
             tracing::warn!("could not pack the store anew: {error}");
         }
-        self.empty("git/old").await?;
-        self.empty("trash").await
+        self.empty("git/old", now).await?;
+        self.empty("trash", now).await
     }
 
-    async fn empty(&self, kind: &str) -> Result<usize, GitError> {
+    async fn empty(&self, kind: &str, now: Timestamp) -> Result<usize, GitError> {
         let mut count = 0;
         for trashed in self.all_in(kind).await? {
-            let age = Timestamp::now().duration_since(trashed.since);
+            let age = now.duration_since(trashed.since);
             if age.unsigned_abs() < TIME || age.is_negative() {
                 continue;
             }
@@ -96,7 +99,11 @@ impl WorkFolders {
             let Some(_lock) = Lock::try_take(&self.lock_file(&trashed.branch)?)? else {
                 continue;
             };
-            if kind == "git/old" && self.keeps_agent(&trashed).await {
+            let has_work = match kind {
+                "git/old" => self.keeps_agent(&trashed).await,
+                _ => has_new_work(&trashed).await,
+            };
+            if has_work {
                 continue;
             }
             self.delete_soon(&trashed.path).await?;
@@ -128,9 +135,16 @@ impl WorkFolders {
 
     /// Together with the Git folder of its agent, which goes first. If only
     /// that happened, `enter` takes it back.
-    pub(super) async fn move_to_trash(&self, folder: &WorkFolder) -> Result<Trashed, GitError> {
-        let now = Timestamp::now().as_millisecond();
-        let name = format!("{now}~{}", name_of(&folder.branch));
+    ///
+    /// `since` is a time before somebody looked at what is in it. Whatever changes after
+    /// that is new work, which nobody has seen.
+    pub(super) async fn move_to_trash(
+        &self,
+        folder: &WorkFolder,
+        since: Timestamp,
+    ) -> Result<Trashed, GitError> {
+        let since = since.as_millisecond();
+        let name = format!("{since}~{}", name_of(&folder.branch));
         let trashed = Trashed::at(self.place("trash").join(name), &self.names());
         let trashed = trashed.ok_or_else(|| GitError::Changed(folder.path.clone()))?;
         let git = self.agent_of(&folder.branch);
@@ -139,5 +153,34 @@ impl WorkFolders {
         }
         rename(&folder.path, &trashed.path).await?;
         Ok(trashed)
+    }
+}
+
+/// Whether anything in it was changed after it was moved. A terminal or an editor can go
+/// along, and then somebody works on there. What can't be read could be such work too.
+async fn has_new_work(trashed: &Trashed) -> bool {
+    let (path, since) = (trashed.path.clone(), trashed.since.as_millisecond());
+    let has_new = on_disk(move || {
+        let is_new = |entry: &Entry| {
+            // These two change when the Git folder of the agent moves in.
+            let is_ours = entry.is_folder && [DATA, AGENT].map(Path::new).contains(&&*entry.path);
+            let changed = entry.changed.map(Timestamp::as_millisecond);
+            !is_ours && changed.is_none_or(|changed| changed > since)
+        };
+        let place = Place::open(&path);
+        let has_new = place.and_then(|place| place.has_any(&mut { is_new }));
+        has_new.map_err(|error| GitError::file(&path, &error))
+    });
+    let path = trashed.path.display();
+    match has_new.await {
+        Ok(false) => false,
+        Ok(true) => {
+            tracing::warn!("kept {path}, since it was changed after it was moved there");
+            true
+        }
+        Err(error) => {
+            tracing::warn!("kept {path}: {error}");
+            true
+        }
     }
 }
