@@ -23,6 +23,7 @@ fn id_of(text: &KeptText) -> DeedId {
 
 impl State {
     /// Takes those from before.
+    /// The engine can have ended before the notes in them left the draft of the review.
     pub fn load_texts(&mut self, found: Result<story_draft::Texts, String>) {
         match found {
             Ok(found) => {
@@ -31,6 +32,11 @@ impl State {
                 self.texts.0 = found.texts;
             }
             Err(why) => self.trouble.add(Source::Texts, [why]),
+        }
+        for text in self.texts.0.clone() {
+            if let Deed::Review { pr, .. } = &text.deed {
+                self.drop_lost_notes(pr, &text.notes);
+            }
         }
     }
 

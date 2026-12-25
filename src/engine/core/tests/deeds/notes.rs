@@ -413,6 +413,28 @@ async fn the_notes_of_a_review_that_is_there_already_go_with_the_next_start() {
     assert_eq!(left(&w).await.0, texts(&["New"]));
 }
 
+/// Or the user would find the same words at both places.
+#[tokio::test(start_paused = true)]
+async fn a_note_in_a_kept_text_goes_with_the_next_start() {
+    let (w, _, errand) = with_lost_note().await;
+    w.t.engine.saved().await;
+    run_sql(&w.t, "CREATE TABLE before AS SELECT * FROM review_drafts");
+    let keep = DraftRequest::KeepText {
+        text: errand.text.expect("a name"),
+        me: Some(w.login()),
+        deed: Box::new(errand.deed),
+    };
+    w.t.engine.draft(keep).await.expect("kept");
+    w.t.engine.saved().await;
+    let back = "INSERT INTO review_drafts SELECT * FROM before";
+    run_sql(&w.t, back);
+
+    let w = restarted(w).await;
+
+    assert_eq!(kept(&w).len(), 1);
+    assert_eq!(read(&w).await, None);
+}
+
 /// They were written before notes had something that tells them apart.
 #[tokio::test(start_paused = true)]
 async fn older_notes_can_be_told_apart_too() {
