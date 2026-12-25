@@ -21,7 +21,7 @@ fn head() -> Sha {
 fn changes(s: Snapshot) -> Ui {
     let mut ui = tab(s, pr(HERS), "4");
     ui.size = (100, 40);
-    ui.keys("]");
+    ui.keys("]c");
     ui
 }
 
@@ -126,13 +126,24 @@ fn shows(ui: &Ui, texts: &[&str]) {
     }
 }
 
-/// GitHub has these changes now, in answer to the question of the open form.
-fn has_new_commit(ui: &mut Ui, change: impl Fn(&mut Changes)) {
-    ui.read_changed(|content| {
-        if let Content::Changes(changes) = content {
-            change(changes);
-        }
+/// The form with notes about an older commit. It has to read the changes to know where
+/// they belong, and GitHub has these.
+fn form_with_old(ui: &mut Ui, key: &str, notes: ReviewDraft, change: impl Fn(&mut Changes)) {
+    let effects = form(ui, key, Some(notes));
+    let mut looks = effects.into_iter().filter_map(|effect| match effect {
+        Effect::Send(ToEngine::Look { ask, at }) => Some((ask, at)),
+        _ => None,
     });
+    let (ask, at) = looks.next().expect("a question about the changes");
+    assert_eq!(at, Subject::Changes(pr_id(HERS)));
+    let content = wait(cruisectl::demo::ports(now()).github.look(&at));
+    let Ok(Content::Changes(mut changes)) = content else {
+        panic!("no changes");
+    };
+    change(&mut changes);
+    let answer = Ok(Box::new(Content::Changes(changes)));
+    ui.app.on_message(ToUi::Look { ask, at, answer });
+    ui.buffer();
 }
 
 #[test]
@@ -232,8 +243,7 @@ fn a_note_needs_a_line_of_code() {
 #[test]
 fn a_note_is_about_one_part_of_a_file() {
     let mut ui = tab(snapshot(), pr(85), "4");
-    ui.keys("]V");
-    ui.keys("G");
+    ui.keys("]cVG");
     assert_eq!(ui.keys("c"), []);
     shows(&ui, &["Select lines of one part of a file."]);
 }
@@ -303,9 +313,9 @@ fn an_approval_needs_no_text_and_the_others_do() {
 #[test]
 fn nothing_is_sent_before_the_notes_are_here() {
     let mut ui = changes(snapshot());
-    ui.keys("a");
-    let (_, request) = asks(&ui.ctrl('s'));
+    let (_, request) = asks(&ui.keys("a"));
     assert_eq!(request, DraftRequest::Read(pr_id(HERS)));
+    assert_eq!(ui.ctrl('s'), []);
     shows(&ui, &["Wait until your notes are here."]);
 }
 
@@ -321,8 +331,7 @@ fn notes_move_with_their_lines_before_they_go_out() {
         ..draft(Vec::new())
     };
     let mut ui = changes(snapshot());
-    form(&mut ui, "a", Some(old));
-    ui.read();
+    form_with_old(&mut ui, "a", old, |_| {});
     shows(&ui, &["1 note on lines:"]);
     // The engine has to know first what goes out.
     let (ask, moved) = kept(&ui.ctrl('s'));
@@ -346,8 +355,7 @@ fn a_note_without_a_line_goes_into_the_text() {
         ..draft(Vec::new())
     };
     let mut ui = changes(snapshot());
-    form(&mut ui, "x", Some(old));
-    ui.read();
+    form_with_old(&mut ui, "x", old, |_| {});
     shows(&ui, &["1 note without a line in these changes:"]);
     assert_eq!(ui.ctrl('s'), []);
     shows(&ui, &["Some notes have no line any more."]);
@@ -370,8 +378,9 @@ fn a_review_is_never_about_commits_that_nobody_saw() {
         ..draft(vec![note("Why?")])
     };
     let mut ui = changes(snapshot());
-    form(&mut ui, "a", Some(old));
-    has_new_commit(&mut ui, |changes| changes.head = Sha("feedfeed".into()));
+    form_with_old(&mut ui, "a", old, |changes| {
+        changes.head = Sha("feedfeed".into())
+    });
     shows(&ui, &["New commits came since you looked."]);
     assert_eq!(ui.ctrl('s'), []);
 
@@ -439,7 +448,7 @@ fn the_list_of_a_right_click_has_all_of_it() {
     let mut ui = changes(snapshot());
     ui.right_click(PATH);
     ui.key(ESC);
-    ui.keys("]");
+    ui.keys("]c");
     let line = first_change()[0].code().0.trim().to_string();
     ui.right_click(&line);
     shows(

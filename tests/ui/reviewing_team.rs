@@ -91,11 +91,11 @@ fn what_is_ready_needs_somebody_to_ask() {
 #[test]
 fn a_click_on_a_known_name_adds_it_and_another_takes_it_out() {
     let mut ui = form(DRAFT);
-    ui.click("lena");
-    assert!(ui.shows("Reviewers > lena"), "{}", ui.text());
-    let (column, row) = ui.places_of("lena").pop().expect("a name");
+    ui.click("Lena");
+    assert!(ui.shows("Reviewers > Lena"), "{}", ui.text());
+    let (column, row) = ui.places_of("Lena").pop().expect("a name");
     ui.mouse(LEFT, (column, row));
-    assert!(!ui.shows("Reviewers > lena"), "{}", ui.text());
+    assert!(!ui.shows("Reviewers > Lena"), "{}", ui.text());
 }
 
 #[test]

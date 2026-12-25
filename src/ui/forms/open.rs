@@ -165,12 +165,11 @@ impl OpenPrForm {
 
     /// Why no pull request can be opened for this branch.
     fn refusal(&self) -> Option<String> {
-        let (plan, branch) = (self.plan.as_ref()?, self.branch.as_ref()?);
-        let branch = clean(branch);
+        let plan = self.plan.as_ref()?;
         if let Some(pr) = &plan.existing {
             Some(format!("{pr} is open for this branch already."))
         } else if plan.head.is_none() {
-            Some(format!("\"{branch}\" isn't on GitHub. Push it first."))
+            Some("This branch isn't on GitHub. Push it first.".into())
         } else {
             None
         }

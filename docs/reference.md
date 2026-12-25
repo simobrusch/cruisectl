@@ -32,6 +32,7 @@ The most important keys. Press `?` in cruisectl for all of them.
 | `S` | Open a shell |
 | `a` | Approve or accept |
 | `x` | Stop or reject |
+| `p` | Send a pull request to the team |
 | `r` | Run again |
 | `u` | Undo |
 | `:` | Type a command |
@@ -46,6 +47,8 @@ In `:pipelines`, the same shows the runs of their pull requests. Words can name 
 On a run, `r` runs the failed jobs, all of them or a single one again, on the same commit as before, and `x` cancels it. `:run` starts a workflow and asks for what it needs.
 
 On a run that waits for an approval, `a` approves and `x` rejects it. You see the commit, who started the run and who may approve, and to approve you type the name of the environment. For environments in the setting `quick_environments`, a yes is enough.
+
+On a pull request, `a` approves the code, `x` asks for changes and `p` sends it to the team. In its Changes tab, `c` writes a note on the selected lines. The guide has [the whole way](guide.md#from-a-branch-to-a-merge).
 
 In a story, `Enter` also opens the link in the selected row, and `Esc` then goes back to the story before.
 
@@ -66,6 +69,8 @@ On a failed run in the Checks tab, `Enter` shows why it failed, with the lines o
 | `:ai` | Let an AI write a story from the words behind it, or suggest the next ones |
 | `:sprint` | Create, start or complete a sprint |
 | `:link` | Choose the story of a pull request |
+| `:pr` | Open a pull request |
+| `:merge` | Merge a pull request |
 | `:log` | Everything you and your agents did |
 | `:sync` | Get new data now |
 | `:q` | Close cruisectl; the engine keeps running |

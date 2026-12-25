@@ -167,7 +167,7 @@ fn a_method_that_is_not_allowed_is_not_offered() {
 #[test]
 fn a_stack_is_refused() {
     let mut ui = form(|plan| plan.is_stacked = true);
-    shows(&ui, &["part of a stack", "in the browser"]);
+    shows(&ui, &["This is part of a stack. Merge it in the browser."]);
     sends_nothing(&mut ui);
 }
 

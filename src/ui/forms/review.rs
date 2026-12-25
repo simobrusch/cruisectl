@@ -35,6 +35,7 @@ const NO_PR: &str = "This pull request isn't in the list any more.";
 pub(super) const NEW_COMMITS: &str =
     "New commits came since you looked. Close this and look at them first.";
 const NOT_READ: &str = "Wait until your notes are here.";
+const NOT_PLACED: &str = "Wait until the changes are here, to see where your notes belong.";
 const NO_WORDS: &str = "GitHub wants a text for this. Write one first.";
 const LOST: &str = "Some notes have no line any more. Put them into the text first.";
 const YOUR_OWN: &str = "This is yours, so GitHub lets you only comment on it.";
@@ -195,8 +196,10 @@ impl ReviewForm {
         let has_text = !self.fields.text(TEXT).trim().is_empty();
         let problem = if self.is_old {
             NEW_COMMITS
-        } else if !matches!(self.notes, Notes::Here(..)) {
+        } else if matches!(self.notes, Notes::Asked) {
             NOT_READ
+        } else if matches!(self.notes, Notes::Older(_)) {
+            NOT_PLACED
         } else if !self.lost().is_empty() {
             LOST
         } else if !has_text && self.verdict() != ReviewKind::Approve {

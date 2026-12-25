@@ -5,6 +5,7 @@ use ratatui::text::Span;
 
 use super::doc::{About, Doc, code, removed};
 use crate::domain::{ChangeBody, ChangeKind, FileChange, Hunk, LineRemark, Row, RowKind};
+use crate::ui::text::width;
 
 /// The least columns of a line number, so that most files look alike.
 const NUMBER: usize = 4;
@@ -49,7 +50,10 @@ pub fn draw(doc: &mut Doc, index: usize, file: &FileChange, notes: &[LineRemark]
 pub fn draw_note(doc: &mut Doc, lead: &str, text: &str) {
     let style = doc.theme.warning();
     for (at, line) in text.trim().lines().enumerate() {
-        let lead = if at == 0 { lead } else { "" };
+        let lead = match at {
+            0 => lead.to_string(),
+            _ => " ".repeat(width(lead)),
+        };
         doc.wrapped(Span::styled(format!("{INDENT}{lead}"), style), line, style);
     }
 }

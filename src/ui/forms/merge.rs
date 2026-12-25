@@ -24,8 +24,7 @@ const MOST_REASONS: usize = 3;
 /// If it can't be merged, there is nothing else to show.
 const MORE_REASONS: usize = 8;
 const NEW_COMMITS: &str = "New commits came since you looked. Close this and look at them first.";
-const STACK: &str = "A merge would take other pull requests along, because this one is part of a \
-    stack. Merge it in the browser.";
+const STACK: &str = "This is part of a stack. Merge it in the browser.";
 const NO_WAY: &str = "The rules of this repo allow no way of merging. Ask an administrator.";
 const BLOCKED: &str = "GitHub doesn't let this be merged yet. The reasons are above.";
 const NOT_READ: &str = "Wait until GitHub has answered.";

@@ -1,0 +1,43 @@
+---
+source: tests/ui/reviewing.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left                                6 need you   2 working   1 waiting
+ My work  Board                                                                      synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Note on src/auth/token.rs:64
+ self.client.renew().await
+ It stays on this computer until you send your review.
+
+ Markdown.
+
+
+
+
+
+▌
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ Ctrl+s Save   Ctrl+e Editor   Esc Cancel
