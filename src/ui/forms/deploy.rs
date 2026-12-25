@@ -174,7 +174,10 @@ impl DeployForm {
             Some(by) => format!("Started by {}.", clean(by)),
             None => "GitHub doesn't say who started it.".into(),
         };
-        let run = format!("Commit {commit}{title}. {by}");
+        let run = format!(
+            "This is run {}, attempt {}. Commit {commit}{title}. {by}",
+            self.run, self.attempt
+        );
         let chosen = self.chosen().map(|its| self.about_one(its));
         let rest = if seen.waiting.is_empty() {
             Some(NOTHING_WAITS.into())
