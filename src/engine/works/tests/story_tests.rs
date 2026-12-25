@@ -103,6 +103,7 @@ async fn the_rules_are_in_the_words_of_each_step() {
                 "Never change, skip or delete a test to make it pass",
                 "Never weaken a check",
                 "Don't commit",
+                "don't use `git stash`",
                 "`cannot`",
                 "`plan`",
                 "`guide`",
@@ -297,30 +298,35 @@ async fn an_agent_gets_only_the_time_that_is_left() {
     assert_eq!(limits[1].quiet, limits[1].time);
 }
 
-/// A zero could mean that there is no limit.
 #[tokio::test(start_paused = true)]
-async fn without_time_or_money_no_agent_begins() {
-    for (what, change) in [
-        ("time", (|rules| rules.seconds = 10) as fn(&mut LoopRules)),
-        ("money", |rules| rules.micro_dollars = 1_000_000),
-    ] {
-        let costs = Turn {
-            micro_dollars: Some(1_000_000),
-            ..Turn::plans()
-        };
-        let (stage, id) = office(plan(), [costs]).await;
-        stage.until_step(id, Step::Plan).await;
-        sleep(Duration::from_secs(5)).await;
-        // The engine still has the old settings for a while.
-        change_rules(&stage, change);
+async fn without_time_no_agent_begins() {
+    assert_nothing_is_left("time", |rules| rules.seconds = 10).await;
+}
 
-        let hold = stage.until_held(id).await;
+#[tokio::test(start_paused = true)]
+async fn without_money_no_agent_begins() {
+    assert_nothing_is_left("money", |rules| rules.micro_dollars = 1_000_000).await;
+}
 
-        let why = format!("The settings leave no {what} for this work. Allow it more there");
-        let step = Step::Build;
-        assert_eq!(hold, Hold::Needs(Need::StepFailed { step, why }));
-        assert_eq!(jobs(&stage).len(), 1);
-    }
+/// After the plan, the user leaves no more than it has used. A zero could mean to an agent
+/// that there is no limit.
+async fn assert_nothing_is_left(what: &str, change: fn(&mut LoopRules)) {
+    let costs = Turn {
+        micro_dollars: Some(1_000_000),
+        ..Turn::plans()
+    };
+    let (stage, id) = office(plan(), [costs]).await;
+    stage.until_step(id, Step::Plan).await;
+    sleep(Duration::from_secs(5)).await;
+    // The engine still has the old settings for a while.
+    change_rules(&stage, change);
+
+    let hold = stage.until_held(id).await;
+
+    let why = format!("The settings leave no {what} for this work. Allow it more there");
+    let step = Step::Build;
+    assert_eq!(hold, Hold::Needs(Need::StepFailed { step, why }));
+    assert_eq!(jobs(&stage).len(), 1);
 }
 
 fn change_rules(stage: &Stage, change: impl FnOnce(&mut LoopRules)) {
@@ -532,6 +538,57 @@ async fn an_agent_repairs_no_tests_that_can_not_run() {
     let job = &jobs(&stage)[2];
     for words in ["`blocked`", "change nothing for it", "`cannot`"] {
         assert!(job.instructions.contains(words), "{}", job.instructions);
+    }
+}
+
+/// By then the user has allowed the server or installed the program. An agent would get
+/// the old result and ask the same again, for money.
+#[tokio::test(start_paused = true)]
+async fn after_the_user_has_settled_it_the_tests_run_before_another_agent() {
+    let asks = || Turn::answers(json!({ "cannot": "Allow example.com" }));
+    let (builds, plans) = (Turn::builds, Turn::plans);
+    for turns in [
+        vec![plans(), builds("+form"), asks()],
+        vec![plans(), builds("+form"), builds("+b"), builds("+c")],
+    ] {
+        let paid = turns.len();
+        let (stage, id) = office(never_green(), turns).await;
+        stage.until_held(id).await;
+        stage.world.truth().plan.tests_want = None;
+
+        stage.wish(id, Wish::Go).await;
+        stage
+            .until(id, "pushed", |state| state.saved.work.pushed.is_some())
+            .await;
+
+        assert_eq!(jobs(&stage).len(), paid);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_next_agent_gets_the_result_of_the_new_run() {
+    let asks = || Turn::answers(json!({ "cannot": "Allow example.com" }));
+    let turns = [Turn::plans(), Turn::builds("+form"), asks(), asks()];
+    let (stage, id) = office(never_green(), turns).await;
+    stage.until_held(id).await;
+    stage.world.truth().plan.blocked = Some("example.org".into());
+
+    stage.wish(id, Wish::Go).await;
+    stage
+        .until(id, "asked again", |_| jobs(&stage).len() == 4)
+        .await;
+
+    let jobs = jobs(&stage);
+    for (job, server) in [(&jobs[2], "example.com"), (&jobs[3], "example.org")] {
+        let blocked = json!([format!("It wanted to reach {server}")]);
+        assert_eq!(job.data["failed_tests"]["blocked"], blocked);
+    }
+}
+
+fn never_green() -> Plan {
+    Plan {
+        tests_want: Some("+never".into()),
+        ..plan()
     }
 }
 

@@ -13,9 +13,9 @@ const TASK: &str = "Build the whole story in this folder now, with tests for it.
     story changes what it tests.\n\
     - Never weaken a check: leave the settings of tests, linters and workflows as they are, and \
     silence no warnings.\n\
-    - Don't commit, don't push and don't change the branch. After the tests have passed, your \
-    files are committed for you: all but those that Git ignores. So leave none that don't belong \
-    to the story.\n\
+    - Don't commit, don't push, don't use `git stash` and don't change the branch. After the \
+    tests have passed, your files are committed for you: all but those that Git ignores. So leave \
+    none that don't belong to the story.\n\
     - Change only what the story needs.\n\n\
     Your answer has only one part. ";
 

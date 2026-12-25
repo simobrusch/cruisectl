@@ -98,6 +98,8 @@ pub struct Plan {
     pub message: Option<String>,
     /// Our tests fail until the files have this.
     pub tests_want: Option<String>,
+    /// The server that tests can't reach, if it is another one than `example.com`.
+    pub blocked: Option<String>,
     /// The settings name no tests.
     pub has_no_tests: bool,
     /// The guide on the main branch.

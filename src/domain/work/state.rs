@@ -132,6 +132,9 @@ pub struct Counts {
     pub failed: u8,
     /// Failed runs of our own tests in a row.
     pub red: u8,
+    /// Whether the last run of our own tests failed, whatever the user has said since.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_red: bool,
     /// Merges of the main branch since the user had a say.
     pub merges: u8,
     /// Reviews since the user had a say.
@@ -149,6 +152,8 @@ impl Counts {
             steps: 0,
             failed: TRIES,
             red: RED_TESTS,
+            // Tests that pass would push what an agent may have built only by half.
+            is_red: false,
             merges: MERGES,
             reviews: REVIEWS,
             is_merged: true,

@@ -88,6 +88,7 @@ fn full() -> Work {
             steps: 9,
             failed: 1,
             red: 1,
+            is_red: true,
             merges: 1,
             reviews: 1,
             is_merged: true,

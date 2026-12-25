@@ -29,7 +29,7 @@ fn main_branch() -> Sha {
     Sha("main".into())
 }
 
-fn test_run(is_fine: bool) -> TestRun {
+fn test_run(is_fine: bool, blocked: &str) -> TestRun {
     let (code, output, passed) = if is_fine {
         (0, "2 passed", vec!["pays".into(), "refunds".into()])
     } else {
@@ -41,7 +41,7 @@ fn test_run(is_fine: bool) -> TestRun {
         output: output.into(),
         passed,
         is_memory_open: false,
-        blocked: vec!["It wanted to reach example.com".into()],
+        blocked: vec![format!("It wanted to reach {blocked}")],
     };
     TestRun {
         command: "just test".into(),
@@ -122,8 +122,9 @@ impl Folders for World {
             let files = truth.folder(work).files.clone();
             let wants = truth.plan.tests_want.as_ref();
             let is_fine = !files.contains("conflict") && wants.is_none_or(|x| files.contains(x));
+            let blocked = truth.plan.blocked.as_deref().unwrap_or("example.com");
             Tested {
-                run: (!truth.plan.has_no_tests).then(|| test_run(is_fine)),
+                run: (!truth.plan.has_no_tests).then(|| test_run(is_fine, blocked)),
                 tree: Tree(files),
             }
         });
