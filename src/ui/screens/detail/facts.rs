@@ -59,7 +59,7 @@ mod tests {
 
     use crate::domain::fixtures::*;
     use crate::domain::samples::{repo, sprint};
-    use crate::domain::{ItemRef, Repo, RunState, SessionState, Snapshot, Story};
+    use crate::domain::{ItemRef, Repo, Run, RunState, SessionState, Snapshot, Story};
     use crate::ui::screens::detail::{Detail, Subject, Tab};
 
     fn data() -> Snapshot {
@@ -67,6 +67,7 @@ mod tests {
         pr.story = Some(key("PAY-1"));
         let mut mine = run(1, RunState::Failed);
         mine.pr = Some(pr.id.clone());
+        mine.branch = pr.branch.clone();
         let id = pr.id.repo.clone();
         Snapshot {
             stories: vec![story("PAY-1"), story("PAY-2")],
@@ -108,6 +109,11 @@ mod tests {
         assert!(!is_made_anew(|s| s.problems.push("Offline.".into())));
         assert!(!is_made_anew(|s| s.prs.push(pr(2))));
         assert!(!is_made_anew(|s| {
+            let mut of_other = newer_run(s);
+            of_other.pr = Some(pr_id(2));
+            s.runs.push(of_other);
+        }));
+        assert!(!is_made_anew(|s| {
             s.sessions.push(session("PAY-2", SessionState::Working, 5));
         }));
     }
@@ -137,16 +143,18 @@ mod tests {
         }
     }
 
-    /// A run without a pull request can replace one that has none either.
+    /// It belongs to the pull request by its branch.
     #[test]
     fn a_newer_run_of_the_same_workflow_changes_the_rows() {
-        assert!(is_made_anew(|s| {
-            let mut newer = s.runs[0].clone();
-            newer.id = 2;
-            newer.at = at(500);
-            newer.pr = None;
-            newer.state = RunState::Passed;
-            s.runs.push(newer);
-        }));
+        assert!(is_made_anew(|s| s.runs.push(newer_run(s))));
+    }
+
+    fn newer_run(s: &Snapshot) -> Run {
+        let mut newer = s.runs[0].clone();
+        newer.id = 2;
+        newer.at = at(500);
+        newer.pr = None;
+        newer.state = RunState::Passed;
+        newer
     }
 }
