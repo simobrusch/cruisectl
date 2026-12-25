@@ -83,7 +83,7 @@ struct Running {
 enum News {
     /// The engine has just started.
     Restart,
-    Outcome(Outcome),
+    Outcome(Box<Outcome>),
     Mail(Mail),
 }
 
@@ -153,7 +153,7 @@ impl Driver {
                 () = closing.cancelled(), if !self.is_closing => self.close(),
                 outcome = end_of(&mut self.running) => {
                     self.running = None;
-                    self.news.push_back(News::Outcome(outcome));
+                    self.news.push_back(News::Outcome(Box::new(outcome)));
                 }
                 mail = self.mail.recv(), if !self.is_closing => match mail {
                     Some(mail) => self.news.push_back(News::Mail(mail)),
@@ -226,7 +226,7 @@ impl Driver {
         let (event, outcome) = match news {
             News::Restart => (None, None),
             News::Mail(mail) => (Some(&mail.event), None),
-            News::Outcome(outcome) => (Some(&outcome.event), Some(outcome)),
+            News::Outcome(outcome) => (Some(&outcome.event), Some(&**outcome)),
         };
         let Next { work, order } = match event {
             Some(event) => next(&before.work, event, &rules, now),

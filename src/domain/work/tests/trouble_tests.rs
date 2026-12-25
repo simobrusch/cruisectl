@@ -134,6 +134,19 @@ fn a_work_that_used_too_much_asks_before_the_next_agent() {
         let more = wish(&work, Wish::Go).work;
         assert!(more.waits_for_agent());
         assert_eq!(more.spent, spent, "what was used stays visible");
+        let left = work.micro_dollars_left(&LoopRules::default());
+        assert_eq!(
+            more.micro_dollars_left(&LoopRules::default()),
+            left + 20_000_000
+        );
+        assert_eq!(
+            left,
+            if kind == LimitKind::Price {
+                0
+            } else {
+                20_000_000
+            }
+        );
     }
 }
 

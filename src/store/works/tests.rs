@@ -451,6 +451,9 @@ fn a_work_without_a_readable_id_is_counted() {
     assert!(loaded.items.is_empty());
     let expected = "Could not read 1 work, so it was skipped.";
     assert_eq!(loaded.problems, [expected]);
+    let lost = store.lost_works().expect("load");
+    let (repo, branch) = ("shop/pay".into(), "feat/pay-1".into());
+    assert_eq!(lost, [LostWork { repo, branch }]);
 }
 
 #[test]

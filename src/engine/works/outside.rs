@@ -13,7 +13,7 @@ use crate::domain::work::{
     Answer, Facts, LoopLimits, LoopRules, Merged, Step, StepRecord, Tree, WeakId, WorkId, WorkPlace,
 };
 use crate::ports::{GitHub, LoopDeed, LoopHands};
-use crate::store::{Loaded, Note, NoteKind, SavedWork, StepLine, StoreError, ToldStory};
+use crate::store::{Loaded, LostWork, Note, NoteKind, SavedWork, StepLine, StoreError, ToldStory};
 
 /// All that acts for the works. An agent gets none of it: only its own folder,
 /// through the runner.
@@ -246,6 +246,9 @@ pub trait Script: Send + Sync {
 #[async_trait]
 pub trait Book: Send + Sync {
     async fn works(&self) -> Result<Loaded<SavedWork>, StoreError>;
+
+    /// Where the works are that can't be read.
+    async fn lost(&self) -> Result<Vec<LostWork>, StoreError>;
 
     async fn queue(&self) -> Result<Loaded<WorkId>, StoreError>;
 

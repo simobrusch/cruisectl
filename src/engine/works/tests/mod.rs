@@ -46,4 +46,4 @@ use crate::ports::{
     LoopHands, PortError, Sent,
 };
 use crate::pty::Network;
-use crate::store::{Loaded, Note, NoteKind, StepLine, StepPart, StepResult, Store};
+use crate::store::{Loaded, LostWork, Note, NoteKind, StepLine, StepPart, StepResult, Store};

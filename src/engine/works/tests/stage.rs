@@ -38,6 +38,10 @@ impl Book for Fused {
         self.book.works().await
     }
 
+    async fn lost(&self) -> Result<Vec<LostWork>, StoreError> {
+        self.book.lost().await
+    }
+
     async fn queue(&self) -> Result<Loaded<WorkId>, StoreError> {
         self.book.queue().await
     }

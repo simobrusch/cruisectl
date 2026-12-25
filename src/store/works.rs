@@ -68,6 +68,13 @@ pub struct Beside {
     pub told: Option<ToldStory>,
 }
 
+/// The place of a work of which nobody knows how far it came, or if it is over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LostWork {
+    pub repo: String,
+    pub branch: String,
+}
+
 /// What an agent was told about its story, which can change in Jira meanwhile.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToldStory {
@@ -229,6 +236,21 @@ impl Store {
         });
         let problems = skipped.into_iter().chain(lost.problems()).collect();
         Ok(Loaded { items, problems })
+    }
+
+    /// Where the works are that [`Self::works`] skips.
+    pub fn lost_works(&self) -> Result<Vec<LostWork>, StoreError> {
+        let sql = "SELECT id, story, repo, branch FROM works";
+        let mut query = self.conn.prepare(sql)?;
+        let mut rows = query.query([])?;
+        let mut lost = Vec::new();
+        while let Some(row) = rows.next()? {
+            if place(row)?.is_none() {
+                let (repo, branch) = (text(row, 2)?, text(row, 3)?);
+                lost.push(LostWork { repo, branch });
+            }
+        }
+        Ok(lost)
     }
 
     /// The steps of a work, the oldest first.

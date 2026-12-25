@@ -84,6 +84,7 @@ impl Works {
         }
         let book = &self.hub.outside.book;
         let works = book.works().await?;
+        let lost = book.lost().await?;
         let queue = book.queue().await.unwrap_or_else(|_| Loaded {
             items: Vec::new(),
             problems: vec![NO_QUEUE.into()],
@@ -92,6 +93,7 @@ impl Works {
             return Ok(Vec::new());
         }
         self.hub.set_queue(queue.items);
+        self.hub.set_lost(lost);
         for saved in works.items {
             self.drive(saved, Driver::after_restart);
         }
@@ -135,6 +137,15 @@ impl Works {
             return Err(format!(
                 "{} already works on the branch {}. Finish or drop that first.",
                 owner.story.0, owner.branch
+            ));
+        }
+        if self.hub.is_lost(&work.place()) {
+            return Err(format!(
+                "An earlier work on the branch {} of {} can't be read, so nobody knows how far \
+                 it came. Look at that branch. If you want to begin anew, set another \"branch\" \
+                 for this repo in your settings.",
+                clean(&work.branch),
+                clean(&work.repo)
             ));
         }
         if self.has(&work.story, new.beside.account.as_ref()) {

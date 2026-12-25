@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 use super::outside::{Assignment, Book, Clock, Failure, Folders, Guide, Reading, Script};
 use super::{build, commit, plan, test_run};
 use crate::agent::live::story_data;
-use crate::agent::{AgentEnd, Rights, StepJob, StepLimits};
+use crate::agent::{AgentEnd, Rights, StepJob, StepLimits, start_of};
 use crate::ai::Choice;
 use crate::clean::clean_lines;
 use crate::domain::work::{Before, Facts, LoopRules, Open, PrState, Step, StepRecord};
@@ -158,7 +158,7 @@ impl Briefing {
         self.left_out.extend(guide.left_out);
         let mut files = Vec::new();
         for (file, text) in guide.files {
-            let kept = &text[..text.floor_char_boundary(MOST_GUIDE)];
+            let kept = start_of(&text, MOST_GUIDE);
             if kept.len() < text.len() {
                 let what = format!("the end of {file}, which is too long");
                 self.left_out.push(what);
@@ -189,7 +189,11 @@ impl Words {
     ) -> Result<(), Failure> {
         let work = &saved.work;
         if step != Step::Plan {
-            let steps = self.book.steps(work.id).await.map_err(unread)?;
+            let steps = self
+                .book
+                .steps(work.id)
+                .await
+                .map_err(|error| unread(&error))?;
             match plan::newest(&steps.items) {
                 Some(plan) => briefing.explain("plan", plan.into(), PLAN),
                 None => briefing
@@ -197,7 +201,7 @@ impl Words {
                     .push("the plan, which can't be read any more".into()),
             }
             let notes = self.book.notes(NoteKind::Proof, work.id).await;
-            match test_run::failure(&notes.map_err(unread)?.items) {
+            match test_run::failure(&notes.map_err(|error| unread(&error))?.items) {
                 Ok(None) => {}
                 Ok(Some(run)) => briefing.explain("failed_tests", run, FAILED_TESTS),
                 Err(()) => {
@@ -236,7 +240,7 @@ impl Words {
     }
 }
 
-fn unread(error: StoreError) -> Failure {
+fn unread(error: &StoreError) -> Failure {
     Failure {
         why: error.to_string().trim_end_matches('.').into(),
         again: true,

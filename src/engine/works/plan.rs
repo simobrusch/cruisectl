@@ -41,17 +41,22 @@ pub(super) fn read(answer: &Value) -> Reading {
     if steps.is_empty() {
         return no_answer("the agent gave no plan");
     }
+    let list = |name: &str, lines: Vec<String>| {
+        (!lines.is_empty()).then(|| format!("{name}\n{}", lines.join("\n")))
+    };
     let steps = steps.iter().zip(1..);
-    let steps = steps.map(|(step, number)| format!("{number}. {step}\n"));
-    let mut plan = format!("Steps\n{}", steps.collect::<String>());
-    for (name, part) in [("Tests", "tests"), ("Risks", "risks")] {
-        let texts = texts(&answer[part]);
-        if !texts.is_empty() {
-            let lines = texts.iter().map(|text| format!("- {text}\n"));
-            plan.push_str(&format!("\n{name}\n{}", lines.collect::<String>()));
-        }
-    }
-    Reading::Plan(plan.trim_end().into())
+    let steps = steps.map(|(step, number)| format!("{number}. {step}"));
+    let points = |name: &str| {
+        let texts = texts(&answer[name]);
+        texts.iter().map(|text| format!("- {text}")).collect()
+    };
+    let parts = [
+        list("Steps", steps.collect()),
+        list("Tests", points("tests")),
+        list("Risks", points("risks")),
+    ];
+    let parts: Vec<String> = parts.into_iter().flatten().collect();
+    Reading::Plan(parts.join("\n\n"))
 }
 
 fn texts(list: &Value) -> Vec<&str> {
