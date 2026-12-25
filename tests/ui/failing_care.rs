@@ -412,3 +412,54 @@ fn in_a_small_window_the_reason_goes_before_what_is_missing() {
     // There is more to it.
     assert!(ui.lines().iter().any(|line| line.trim_end().ends_with('…')));
 }
+
+/// The same row offers both, and neither takes the keys of the other.
+#[test]
+fn a_run_can_be_read_and_started_again_from_the_same_row() {
+    let mut ui = detail(snapshot(), FAILED);
+    ui.read();
+    ui.right_click("CI");
+    assert_shows(&ui, &["Reason (Enter)", "Run again (r)"]);
+    ui.click("Reason (Enter)");
+    ui.read();
+    assert_shows(&ui, &["Why it failed"]);
+
+    ui.key(ESC);
+    assert_eq!(ui.keys("r"), []);
+    assert_shows(&ui, &["The failed jobs", "All jobs"]);
+    assert_eq!(ui.key(ENTER).len(), 1);
+
+    let mut ui = detail(snapshot(), RUNNING);
+    ui.right_click("CI");
+    assert_shows(&ui, &["Logs (Enter)", "Cancel this run (x)"]);
+    ui.click("Logs (Enter)");
+    ui.read();
+    assert_shows(&ui, &["No job has failed so far."]);
+    // Here it would hit a run that is only the title of the screen.
+    assert_eq!(ui.keys("xr"), []);
+    ui.key(ESC);
+    assert_eq!(ui.keys("x").len(), 1);
+}
+
+#[test]
+fn after_a_new_start_the_logs_are_those_of_the_new_attempt() {
+    let again = with(|s| {
+        let run = s.runs.iter_mut().find(|run| run.id == 1).expect("a run");
+        (run.attempt, run.state) = (2, RunState::Running);
+    });
+    let mut ui = detail(again, FAILED);
+    ui.key(ENTER);
+
+    let at = ui.looks_for(now()).expect("a question").1;
+    assert!(
+        matches!(
+            at,
+            Subject::Failure {
+                run: 1,
+                attempt: 2,
+                ..
+            }
+        ),
+        "{at:?}"
+    );
+}
