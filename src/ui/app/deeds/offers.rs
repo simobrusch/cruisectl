@@ -59,7 +59,7 @@ impl App {
         let after = aside.or(open).map(|form| form.form.after());
         self.keep_offers(
             after.unwrap_or_default(),
-            asked.me.clone(),
+            asked.me.as_ref(),
             &asked.errand.deed,
         );
         self.drop_form(id);
@@ -68,18 +68,18 @@ impl App {
     /// The same for a form whose deed took longer.
     pub(super) fn finish_aside(&mut self, form: &OpenForm) {
         if let Some(deed) = &form.sent {
-            self.keep_offers(form.form.after(), form.me.clone(), deed);
+            self.keep_offers(form.form.after(), form.me.as_ref(), deed);
         }
     }
 
-    fn keep_offers(&mut self, after: Vec<After>, me: Option<String>, deed: &Deed) {
+    fn keep_offers(&mut self, after: Vec<After>, me: Option<&String>, deed: &Deed) {
         let merged = match deed {
             Deed::Merge { pr, head, .. } => Some((pr.clone(), head.clone())),
             _ => None,
         };
         self.offers.extend(after.into_iter().map(|what| Offer {
             what,
-            me: me.clone(),
+            me: me.cloned(),
             merged: merged.clone(),
         }));
     }

@@ -127,7 +127,7 @@ impl NoteForm {
     fn hints(&self) -> Vec<Hint> {
         let save = Hint::new("Ctrl+s", "Save", Target::Key(SEND));
         let delete = Hint::new("Ctrl+x", "Delete", Target::Key(DELETE));
-        let delete = Some(delete).filter(|_| self.was.is_some());
+        let delete = self.was.is_some().then_some(delete);
         let close = hint("Esc", "Cancel", KeyCode::Esc);
         let fields = self.fields.hints();
         [save]

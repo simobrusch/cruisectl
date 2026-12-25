@@ -105,8 +105,8 @@ impl LineRemark {
             Side::Old => row.kind == RowKind::Removed,
             Side::New => row.new.is_some(),
         };
-        let first = rows.iter().position(|row| is_part(&row))?;
-        let last = rows.iter().rposition(|row| is_part(&row))?;
+        let first = rows.iter().position(&is_part)?;
+        let last = rows.iter().rposition(is_part)?;
         let rows = &rows[first..=last];
         let numbers: Vec<u32> = rows.iter().filter_map(|row| side.number(row)).collect();
         let (from, line) = (*numbers.first()?, *numbers.last()?);

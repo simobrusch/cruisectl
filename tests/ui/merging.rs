@@ -302,7 +302,7 @@ fn what_is_over_is_not_merged() {
         (PrState::Merged(now()), "This is merged already."),
         (PrState::Closed(now()), "This is closed."),
     ] {
-        let mut ui = detail(with(|s| pr_in(s, 83).state = state.clone()), pr(83));
+        let mut ui = detail(with(|s| pr_in(s, 83).state = state), pr(83));
         ui.command(":merge");
         shows(&ui, &[text]);
         assert!(!ui.shows("Ctrl+s"), "{}", ui.text());

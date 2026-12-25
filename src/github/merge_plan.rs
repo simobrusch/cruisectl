@@ -32,6 +32,25 @@ const MERGE_PLAN: &str = "query MergePlan($owner: String!, $name: String!, $numb
   }
 }";
 
+/// The ways that the settings of a repo allow.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Ways {
+    merge_commit_allowed: bool,
+    squash_merge_allowed: bool,
+    rebase_merge_allowed: bool,
+}
+
+impl Ways {
+    pub fn has(&self, method: MergeMethod) -> bool {
+        match method {
+            MergeMethod::Merge => self.merge_commit_allowed,
+            MergeMethod::Squash => self.squash_merge_allowed,
+            MergeMethod::Rebase => self.rebase_merge_allowed,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct Answer {
     repository: Repo,
@@ -40,9 +59,8 @@ struct Answer {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Repo {
-    merge_commit_allowed: bool,
-    squash_merge_allowed: bool,
-    rebase_merge_allowed: bool,
+    #[serde(flatten)]
+    allowed: Ways,
     /// The one that the user took last here, or else the one of the repo.
     viewer_default_merge_method: String,
     delete_branch_on_merge: bool,
@@ -66,14 +84,7 @@ impl Repo {
     /// All that the repo and the branch allow, the favorite first.
     fn ways(&self, rules: Option<&Rules>) -> Vec<MergeWay> {
         let refused = rules.map_or(&[][..], |rules| &rules.refused_methods);
-        let is_allowed = |method: MergeMethod| {
-            let by_repo = match method {
-                MergeMethod::Merge => self.merge_commit_allowed,
-                MergeMethod::Squash => self.squash_merge_allowed,
-                MergeMethod::Rebase => self.rebase_merge_allowed,
-            };
-            by_repo && !refused.contains(&method)
-        };
+        let is_allowed = |method| self.allowed.has(method) && !refused.contains(&method);
         let favorite = self.viewer_default_merge_method.to_lowercase();
         let mut allowed = METHODS.to_vec();
         allowed.retain(|(method, _)| is_allowed(*method));

@@ -330,11 +330,9 @@ fn some_commands_need_no_pull_request() {
     assert_eq!(is(Cmd::Link, &nowhere), None);
 }
 
-/// Take a line out of here once its form is there.
 #[test]
 fn what_is_not_built_yet_says_so() {
-    for wanted in [Wanted::Text(pr(), text::Wish::Reply)] {
-        let opened = open(&wanted, &snapshot()).map(|_| ());
-        assert_eq!(opened, Err(NOT_YET.into()), "{wanted:?}");
-    }
+    let wanted = Wanted::Text(pr(), text::Wish::Reply);
+    let opened = open(&wanted, &snapshot()).map(|_| ());
+    assert_eq!(opened, Err(NOT_YET.into()));
 }

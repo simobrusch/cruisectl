@@ -29,8 +29,8 @@ const HOW: &str = "Names of people or teams, such as lena or shop/payments, with
     them. A review by Copilot can cost money, so it has a question of its own.";
 const NOBODY: &str = "Name a reviewer first.";
 
-pub fn open(pr: &Pr, head: &Sha, s: &Snapshot) -> Result<Opened, String> {
-    Ok(Opened::Form(Box::new(TeamForm::new(pr, head, s))))
+pub fn open(pr: &Pr, head: &Sha, s: &Snapshot) -> Opened {
+    Opened::Form(Box::new(TeamForm::new(pr, head, s)))
 }
 
 #[derive(Debug)]

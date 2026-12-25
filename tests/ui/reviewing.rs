@@ -379,7 +379,7 @@ fn a_review_is_never_about_commits_that_nobody_saw() {
     };
     let mut ui = changes(snapshot());
     form_with_old(&mut ui, "a", old, |changes| {
-        changes.head = Sha("feedfeed".into())
+        changes.head = Sha("feedfeed".into());
     });
     shows(&ui, &["New commits came since you looked."]);
     assert_eq!(ui.ctrl('s'), []);

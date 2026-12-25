@@ -101,10 +101,16 @@ async fn the_reason_against_a_pull_request_is_githubs_own() {
 async fn a_lost_open_finds_the_pr() {
     let mine = listed(7);
     let made = Found::Made(Made::Opened(pr()));
-    assert_eq!(found(all(&[mine.clone()]), &open(true), None).await, made);
+    assert_eq!(
+        found(all(std::slice::from_ref(&mine)), &open(true), None).await,
+        made
+    );
     // It is closed again already.
     let closed = with(mine.clone(), "state", "closed");
-    assert_eq!(found(all(&[closed.clone()]), &open(true), None).await, made);
+    assert_eq!(
+        found(all(std::slice::from_ref(&closed)), &open(true), None).await,
+        made
+    );
 
     for other in [
         with(mine.clone(), "user", json!({"id": 102})),

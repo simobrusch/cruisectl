@@ -118,7 +118,7 @@ fn a_note_follows_its_file_to_another_name() {
     let line = rows(10, &["+let a = 1;"]);
     let renamed = FileChange {
         old_path: Some(PATH.into()),
-        ..file("src/cash.rs", &[line.clone()])
+        ..file("src/cash.rs", std::slice::from_ref(&line))
     };
 
     let moved = draft(note(&line)).moved_to(&changes("b2", vec![renamed]));
@@ -137,7 +137,7 @@ fn a_note_without_a_certain_place_is_lost_but_kept() {
     };
     for later in [
         vec![],
-        vec![file("src/other.rs", &[line.clone()])],
+        vec![file("src/other.rs", std::slice::from_ref(&line))],
         vec![file(PATH, &[rows(10, &["+return Some(1);"])])],
         // It only went, or didn't.
         vec![file(PATH, &[rows(10, &["-return None;"])])],
@@ -150,7 +150,10 @@ fn a_note_without_a_certain_place_is_lost_but_kept() {
             (&[][..], &[note.clone()][..])
         );
         // It stays lost when more commits come.
-        let again = moved.moved_to(&changes("c3", vec![file(PATH, &[line.clone()])]));
+        let again = moved.moved_to(&changes(
+            "c3",
+            vec![file(PATH, std::slice::from_ref(&line))],
+        ));
         assert_eq!((again.lines.len(), again.lost.len()), (0, 1));
     }
 

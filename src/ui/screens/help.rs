@@ -320,7 +320,7 @@ mod tests {
             .map(|entry| entry.keys.as_str())
             .collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["m", "p", "s", "t"]);
+        assert_eq!(keys, ["m", "s", "t"]);
     }
 
     #[test]

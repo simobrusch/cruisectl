@@ -62,24 +62,20 @@ async fn what_is_not_built_yet_says_so_and_asks_nothing() {
     let before = fake.seen().len();
     let expected = PortError::NotSent("This is not available yet.".into());
 
-    let is_built = |at: &Subject| {
-        matches!(
-            at,
-            Subject::Changes(_)
-                | Subject::Failure { .. }
-                | Subject::Log { .. }
-                | Subject::Workflows { .. }
-                | Subject::Inputs { .. }
-                | Subject::Deployments { .. }
-        )
-    };
+    let is_built = |at: &Subject| !matches!(at, Subject::Talk(_));
     for at in subjects().into_iter().filter(|at| !is_built(at)) {
         assert_eq!(cloud.look(&at).await, Err(expected.clone()), "{at:?}");
     }
     let is_built = |deed: &Deed| {
-        matches!(
+        !matches!(
             deed,
-            Deed::Rerun { .. } | Deed::Cancel { .. } | Deed::Start { .. } | Deed::Deploy { .. }
+            Deed::Link { .. }
+                | Deed::ForgetLink { .. }
+                | Deed::Answer { .. }
+                | Deed::Comment { .. }
+                | Deed::Reply { .. }
+                | Deed::Resolve { .. }
+                | Deed::Describe { .. }
         )
     };
     for deed in deeds().into_iter().filter(|deed| !is_built(deed)) {

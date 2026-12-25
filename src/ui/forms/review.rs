@@ -65,7 +65,7 @@ pub fn open(id: &PrId, wish: Wish, seen: Option<&Seen>, s: &Snapshot) -> Result<
     }
     let head = seen.map_or(&pr.head, |seen| &seen.head);
     let verdict = match wish {
-        Wish::SendToTeam => return team::open(pr, head, s),
+        Wish::SendToTeam => return Ok(team::open(pr, head, s)),
         Wish::Note => {
             let lines = seen.map_or(Err(note::NO_CODE), |seen| seen.lines.clone())?;
             return Ok(note::open(pr, head, lines));
@@ -245,7 +245,7 @@ impl ReviewForm {
     fn hints(&self) -> Vec<Hint> {
         let send = Hint::new("Ctrl+s", "Send", Target::Key(SEND));
         let take = Hint::new("Ctrl+t", "Notes into the text", Target::Key(TAKE));
-        let take = Some(take).filter(|_| !self.lost().is_empty());
+        let take = (!self.lost().is_empty()).then_some(take);
         let close = hint("Esc", "Cancel", KeyCode::Esc);
         let fields = self.fields.hints().into_iter();
         [send]

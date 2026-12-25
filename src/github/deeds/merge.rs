@@ -11,6 +11,7 @@ use super::now::{Answer, Count, WithPr, check, gone, moved, unclear, whole};
 use crate::domain::{Deed, Made, MergeMethod, PrId, Sha};
 use crate::github::error::Failed;
 use crate::github::log_text::tidy;
+use crate::github::merge_plan::Ways;
 use crate::github::reader::{Hands, Reader};
 use crate::github::workflows::{check_ref, owner_and_name};
 use crate::ports::{Found, Sent};
@@ -55,20 +56,9 @@ const NO_COMMIT: &str = "0000000000000000000000000000000000000000";
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Before {
-    merge_commit_allowed: bool,
-    squash_merge_allowed: bool,
-    rebase_merge_allowed: bool,
+    #[serde(flatten)]
+    allowed: Ways,
     pull_request: Option<ToMerge>,
-}
-
-impl Before {
-    fn allows(&self, method: MergeMethod) -> bool {
-        match method {
-            MergeMethod::Merge => self.merge_commit_allowed,
-            MergeMethod::Squash => self.squash_merge_allowed,
-            MergeMethod::Rebase => self.rebase_merge_allowed,
-        }
-    }
 }
 
 #[derive(Deserialize)]
@@ -211,7 +201,7 @@ async fn merge(
         format!("{id} has to go through a merge queue now. Look at it again.")
     } else if !pr.is_merge_queue_enabled && method.is_none() {
         "There is no merge queue any more. Look at it again.".into()
-    } else if method.is_some_and(|method| !now.repository.allows(method)) {
+    } else if method.is_some_and(|method| !now.repository.allowed.has(method)) {
         let repo = &id.repo;
         format!("{repo} doesn't allow this way of merging any more. Look at it again.")
     } else {

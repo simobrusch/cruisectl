@@ -194,7 +194,10 @@ async fn a_lost_review_is_found_by_all_that_it_says() {
     );
     let mine = given("CHANGES_REQUESTED", "Please.", 1);
     let made = Found::Made(Made::Done);
-    assert_eq!(found(all_given(&[mine.clone()]), &deed, None).await, made);
+    assert_eq!(
+        found(all_given(std::slice::from_ref(&mine)), &deed, None).await,
+        made
+    );
 
     for other in [
         with(mine.clone(), "viewerDidAuthor", false),
