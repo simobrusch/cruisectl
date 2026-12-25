@@ -15,14 +15,14 @@ expression: ui.text()
  │ PAY-157                        5 pts
  │ Improve errors                        │ PAY-207                        3 pts  │ PAY-133                   #83  5 pts
  │ Alex · unclear                        │ Follow-up 207 for the export of long  │ Audit log endpoint
-                                         │ invoices                              │ Alex · waiting for Lena
+                                         │ invoices                              │ Alex · waits too long: 5d
  │ PAY-158                        2 pts  │ Alex                                  │ not proven: required checks missing
- │ Update API docs
- │ Unassigned                            │ PAY-208                        3 pts  │ PAY-129                   #91  3 pts
-                                         │ Follow-up 208 for the export of long  │ Token refresh
-                                         │ invoices                              │ Lena · your review
-                                         │ Alex                                  │ not proven: required checks missing
-
+ │ Update API docs                                                               │ waiting for Lena
+ │ Unassigned                            │ PAY-208                        3 pts
+                                         │ Follow-up 208 for the export of long  │ PAY-129                   #91  3 pts
+                                         │ invoices                              │ Token refresh
+                                         │ Alex                                  │ Lena · your review
+                                                                                 │ not proven: required checks missing
                                          │ PAY-209                        3 pts
                                          │ Follow-up 209 for the export of long
                                          │ invoices

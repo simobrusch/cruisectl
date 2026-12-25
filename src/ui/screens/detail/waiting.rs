@@ -18,6 +18,8 @@ pub struct Wait {
     pub who: String,
     pub what: String,
     pub since: Option<Timestamp>,
+    /// Whether somebody was asked for this and can be too late.
+    pub is_asked: bool,
 }
 
 impl Wait {
@@ -26,6 +28,14 @@ impl Wait {
             who: who.into(),
             what: what.into(),
             since,
+            is_asked: false,
+        }
+    }
+
+    fn asked(self) -> Self {
+        Self {
+            is_asked: true,
+            ..self
         }
     }
 
@@ -95,11 +105,11 @@ fn wait_for_author(subject: &Subject, pr: &Pr) -> Vec<Wait> {
         .collect();
     if let Some(oldest) = open.iter().map(|comment| comment.at).min() {
         let comments = count(open.len(), "comment", "comments");
-        waits.push(wait(format!("Answer {comments} on #{number}"), oldest));
+        waits.push(wait(format!("Answer {comments} on #{number}"), oldest).asked());
     }
     if let Some(open) = pr.unread_threads() {
         let what = format!("Look at {} on #{number}", open_threads(open));
-        waits.push(wait(what, pr.updated));
+        waits.push(wait(what, pr.updated).asked());
     }
     if subject.is_agent_working() {
         return waits;
@@ -193,7 +203,7 @@ fn waits_for_reviewers(subject: &Subject, pr: &Pr) -> Vec<Wait> {
         } else {
             name(subject, &review.person)
         };
-        Wait::new(who, what, review.asked)
+        Wait::new(who, what, review.asked).asked()
     };
     waiting.map(wait).collect()
 }

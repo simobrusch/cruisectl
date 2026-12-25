@@ -37,7 +37,7 @@ use super::app::Effect;
 use super::hits::{Hits, Pane, Spot};
 use super::theme::Theme;
 use super::{Cmd, ScreenId};
-use crate::domain::{Action, Doubt, ItemRef, Snapshot, StoryKey, Subject, WorkList};
+use crate::domain::{Action, Doubt, ItemRef, Snapshot, StoryKey, Subject, WorkList, too_long_ago};
 use looks::Looks;
 
 /// What a screen needs to draw itself.
@@ -55,6 +55,13 @@ pub struct View<'a> {
     pub theme: Theme,
     /// Add here what can be clicked.
     pub hits: &'a Hits,
+}
+
+impl View<'_> {
+    /// Whoever waits since before this has waited too long.
+    pub fn too_long_ago(&self) -> Timestamp {
+        too_long_ago(self.now, self.time_zone)
+    }
 }
 
 /// The part between the header and the message line.

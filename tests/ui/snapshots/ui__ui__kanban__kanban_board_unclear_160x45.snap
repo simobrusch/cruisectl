@@ -16,14 +16,14 @@ expression: ui.text()
  │ PAY-160                        3 pts  │ PAY-151                        3 pts
  │ Refund webhook event                  │ Add rate limit                        │ PAY-133                   #83  5 pts
  │ Unassigned                            │ Alex · claude works                   │ Audit log endpoint
-                                                                                 │ Alex · waiting for Lena
+                                                                                 │ Alex · waits too long: 5d
  │ PAY-163                        3 pts  │ PAY-148                   #90  2 pts  │ not proven: required checks missing
- │ Export to CSV                         │ Fix date parsing
- │ Unassigned                            │ Alex · not clean: checks failed       │ PAY-129                   #91  3 pts
-                                         │ copilot works                         │ Token refresh
- │ PAY-157                        5 pts                                          │ Lena · your review
- │ Improve errors                                                                │ not proven: required checks missing
- │ Alex · unclear
+ │ Export to CSV                         │ Fix date parsing                      │ waiting for Lena
+ │ Unassigned                            │ Alex · not clean: checks failed
+                                         │ copilot works                         │ PAY-129                   #91  3 pts
+ │ PAY-157                        5 pts                                          │ Token refresh
+ │ Improve errors                                                                │ Lena · your review
+ │ Alex · unclear                                                                │ not proven: required checks missing
 
  │ PAY-161                        8 pts
  │ Invoice PDF is slow

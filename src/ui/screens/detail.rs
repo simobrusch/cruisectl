@@ -61,6 +61,8 @@ pub(super) struct Context {
     /// The columns for text.
     pub width: usize,
     pub now: Timestamp,
+    /// Whoever waits since before this has waited too long.
+    pub too_long_ago: Timestamp,
     pub theme: Theme,
 }
 
@@ -105,6 +107,7 @@ impl Detail {
             drawn: Cell::new(Context {
                 width: 80,
                 now: Timestamp::UNIX_EPOCH,
+                too_long_ago: Timestamp::UNIX_EPOCH,
                 theme: Theme::default(),
             }),
             reading: None,

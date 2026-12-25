@@ -2,12 +2,15 @@
 
 use std::collections::HashMap;
 
+use jiff::Timestamp;
 use ratatui::style::Style;
 
 use crate::domain::{
     Cleanliness, Flaw, ItemRef, Pr, Review, RunIndex, SessionState, Snapshot, Story, StoryKey,
-    Verdict, WorkItem, WorkList,
+    Verdict, WorkItem,
 };
+use crate::ui::screens::View;
+use crate::ui::screens::words::age;
 use crate::ui::text::clean;
 use crate::ui::theme::Theme;
 use crate::ui::unsaved::{edit_mark, is_unsaved};
@@ -32,10 +35,14 @@ pub(super) struct Facts<'a> {
     snapshot: &'a Snapshot,
     needs_you: &'a [WorkItem],
     runs: RunIndex<'a>,
+    now: Timestamp,
+    /// Whoever waits since before this has waited too long.
+    too_long_ago: Timestamp,
 }
 
 impl<'a> Facts<'a> {
-    pub fn new(snapshot: &'a Snapshot, work: &'a WorkList) -> Self {
+    pub fn new(view: &View<'a>) -> Self {
+        let snapshot = view.snapshot;
         let mut prs: HashMap<_, Vec<_>> = HashMap::new();
         for pr in snapshot.prs.iter().filter(|pr| pr.is_open()) {
             if let Some(key) = &pr.story {
@@ -45,7 +52,9 @@ impl<'a> Facts<'a> {
         Self {
             prs,
             snapshot,
-            needs_you: &work.needs_you,
+            needs_you: &view.work.needs_you,
+            now: view.now,
+            too_long_ago: view.too_long_ago(),
             runs: RunIndex::new(snapshot),
         }
     }
@@ -76,6 +85,10 @@ impl<'a> Facts<'a> {
             let answer = answer.as_ref().map(|(answer, _)| answer.as_str());
             answer.is_some_and(|answer| answer.ends_with(&format!(": {text}")))
         };
+        let late = self
+            .waits_since(key)
+            .filter(|since| *since < self.too_long_ago);
+        let late = late.map(|since| format!("waits too long: {}", age(self.now, since)));
         let failed = self.checks_failed(key) && !is_said(CHECKS_FAILED);
         let failed = failed.then(|| CHECKS_FAILED.into());
         let status = self.status(story).map(String::from);
@@ -108,6 +121,7 @@ impl<'a> Facts<'a> {
             .chain(edit)
             .chain(half_undone)
             .chain(reasons)
+            .chain(late.map(|text| fact(text, theme.warning(), true)))
             .chain(answer)
             .chain(failed.map(|text| fact(text, theme.danger(), true)))
             .chain(
@@ -175,6 +189,11 @@ impl<'a> Facts<'a> {
         }
         let names: Vec<String> = asked.iter().map(|review| review.name()).collect();
         (!names.is_empty()).then(|| format!("waiting for {}", names.join(", ")))
+    }
+
+    /// Since when somebody could have reviewed or answered.
+    fn waits_since(&self, key: &StoryKey) -> Option<Timestamp> {
+        self.open_prs(key).flat_map(Pr::waits).min()
     }
 
     /// Whether the story is clean, which is only as good as its worst open pull

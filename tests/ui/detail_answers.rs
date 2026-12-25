@@ -291,3 +291,84 @@ fn required_checks_that_never_started_are_among_the_checks() {
     let ui = tab(snapshot(), story(142), "6");
     assert!(!ui.shows("not started"), "{}", ui.text());
 }
+
+/// PAY-133, whose only reviewer was asked this many hours ago. It is Tuesday noon.
+fn asked(hours: i64) -> Snapshot {
+    with(|s| {
+        let reviewers = &mut pr_in(s, 83).reviewers;
+        reviewers.retain(|review| review.verdict == Verdict::Waiting);
+        reviewers[0].asked = Some(ago(hours * 60));
+    })
+}
+
+/// The row of a story in a list, or the card and all that follows.
+fn from(ui: &Ui, key: &str) -> String {
+    let text = ui.text();
+    let at = text
+        .find(key)
+        .unwrap_or_else(|| panic!("no {key} in\n{text}"));
+    text[at..].to_string()
+}
+
+/// Two days, and the weekend doesn't count.
+#[test]
+fn a_review_that_takes_too_long_stands_out_everywhere() {
+    for (hours, waited, is_too_long) in [
+        (24, "1d", false),
+        (95, "3d", false),
+        (97, "4d", true),
+        (240, "10d", true),
+    ] {
+        let ui = overview(asked(hours));
+        let mark = if is_too_long { ", too long" } else { "" };
+        let row = value(&ui, "Lena");
+        assert_eq!(row, format!("Review #83   {waited}{mark}"));
+
+        let mut ui = Ui::showing(asked(hours));
+        ui.size = (160, 45);
+        ui.command(":board");
+        let shown = from(&ui, "PAY-133").contains(&format!("waits too long: {waited}"));
+        assert_eq!(shown, is_too_long, "{hours}\n{}", ui.text());
+
+        ui.command(":work");
+        let row = from(&ui, "PAY-133");
+        let row = row.lines().next().expect("a row");
+        let mark = if is_too_long { "!" } else { "" };
+        assert!(row.ends_with(&format!("  {waited}{mark}")), "{row}");
+    }
+}
+
+/// Only what somebody is asked for is late. A story may well take a week.
+#[test]
+fn nothing_else_takes_too_long() {
+    let s = with(|s| {
+        session_in(s, 142).since = ago(60 * 240);
+        let pr = pr_in(s, 88);
+        pr.updated = ago(60 * 240);
+        for remark in pr.remarks.iter_mut().flatten() {
+            remark.at = ago(60 * 240);
+        }
+    });
+    let ui = tab(s.clone(), story(142), "1");
+    assert!(value(&ui, "You").ends_with("10d"), "{}", ui.text());
+    assert!(!ui.shows("too long"), "{}", ui.text());
+    let mut ui = Ui::showing(s);
+    ui.size = (160, 45);
+    ui.command(":work");
+    assert!(ui.shows("10d") && !ui.shows("10d!"), "{}", ui.text());
+}
+
+#[test]
+fn a_comment_without_an_answer_takes_too_long_too() {
+    let s = with(|s| {
+        let pr = pr_in(s, 85);
+        for remark in pr.remarks.iter_mut().flatten() {
+            remark.at = ago(60 * 100);
+        }
+    });
+    let ui = tab(s, story(139), "1");
+    let row = value(&ui, "You");
+    assert_eq!(row, "Answer 2 comments on #85   4d, too long");
+    // Jonas was only asked just now.
+    assert!(value(&ui, "Jonas").ends_with("50m"), "{}", ui.text());
+}

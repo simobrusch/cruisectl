@@ -19,7 +19,7 @@ expression: starting().text()
    PAY-148│ > 2026-03-10                                             │       4m
           │                                                          │
  Waiting f│ Enter Go on   Esc Cancel                                 │
-   PAY-133└──────────────────────────────────────────────────────────┘       1d
+   PAY-133└──────────────────────────────────────────────────────────┘      5d!
 
  To do  1
    PAY-155  Cache customer lookup               ready

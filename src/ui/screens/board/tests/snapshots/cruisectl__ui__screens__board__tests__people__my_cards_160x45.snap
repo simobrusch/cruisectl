@@ -16,8 +16,8 @@ expression: ui.text()
  │ PAY-157                        5 pts  │ PAY-151                        3 pts
  │ Improve errors                        │ Add rate limit                        │ PAY-133                   #83  5 pts
  │ Alex · unclear                        │ Alex · claude works                   │ Audit log endpoint
-                                                                                 │ Alex · waiting for Lena
+                                                                                 │ Alex · waits too long: 5d
                                          │ PAY-148                   #90  2 pts  │ not proven: required checks missing
-                                         │ Fix date parsing
+                                         │ Fix date parsing                      │ waiting for Lena
                                          │ Alex · not clean: checks failed
                                          │ copilot works

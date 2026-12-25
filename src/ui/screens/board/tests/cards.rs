@@ -28,7 +28,7 @@ fn a_card_shows_what_matters_now() {
         ),
         (
             "PAY-133",
-            "PAY-133 #83 5 pts / Audit log endpoint / Alex · waiting for Lena / not proven: required checks missing",
+            "PAY-133 #83 5 pts / Audit log endpoint / Alex · waits too long: 5d / not proven: required checks missing / waiting for Lena",
         ),
         (
             "PAY-129",

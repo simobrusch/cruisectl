@@ -15,14 +15,14 @@ expression: ui.text()
  │ PAY-163                        3 pts  │ PAY-151                        3 pts
  │ Export to CSV                         │ Add rate limit                        │ PAY-133                   #83  5 pts
  │ Unassigned                            │ Alex · claude works                   │ Audit log endpoint
-                                                                                 │ Alex · waiting for Lena
+                                                                                 │ Alex · waits too long: 5d
  │ PAY-157                        5 pts  │ PAY-148                   #90  2 pts  │ not proven: required checks missing
- │ Improve errors                        │ Fix date parsing
- │ Alex · unclear                        │ Alex · not clean: checks failed       │ PAY-129                   #91  3 pts
-                                         │ copilot works                         │ Token refresh
- │ PAY-164                        2 pts                                          │ Lena · your review
- │ Remove old login page                                                         │ not proven: required checks missing
- │ Unassigned
+ │ Improve errors                        │ Fix date parsing                      │ waiting for Lena
+ │ Alex · unclear                        │ Alex · not clean: checks failed
+                                         │ copilot works                         │ PAY-129                   #91  3 pts
+ │ PAY-164                        2 pts                                          │ Token refresh
+ │ Remove old login page                                                         │ Lena · your review
+ │ Unassigned                                                                    │ not proven: required checks missing
 
  │ PAY-158                        2 pts
  │ Update API docs

@@ -39,6 +39,7 @@ mod sprints;
 mod story;
 mod subject;
 mod unsaved;
+mod waiting;
 pub mod weakened;
 pub mod work;
 mod work_time;
@@ -114,6 +115,7 @@ pub use unsaved::{
     DraftDoubt, FoundText, KnownDraft, KnownText, Notice, StoryAnswer, StoryInput, StoryPage,
     StoryRequest, Typing, Unsaved, UnsavedStage, start_of,
 };
+pub use waiting::{LONGEST_WAIT, too_long_ago};
 pub use work_time::{work_minutes, work_time};
 
 // What the readers of GitHub's texts give.

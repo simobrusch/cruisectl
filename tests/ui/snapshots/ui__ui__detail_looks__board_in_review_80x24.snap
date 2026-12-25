@@ -12,7 +12,8 @@ expression: ui.text()
  ┃ Alex · Jonas commented · not proven: checks not finished
 
  │ PAY-133  Audit log endpoint                                       #83  5 pts
- │ Alex · not proven: required checks missing · waiting for Lena
+ │ Alex · waits too long: 5d · not proven: required checks missing
+ │ waiting for Lena
 
  │ PAY-129  Token refresh                                            #91  3 pts
  │ Lena · your review · not proven: required checks missing

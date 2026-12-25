@@ -56,7 +56,7 @@ impl Screen for BoardScreen {
             cursor: &cursor,
             filter: &self.filter,
             scroll: &self.scroll,
-            facts: Facts::new(view.snapshot, view.work),
+            facts: Facts::new(view),
         };
         painter.draw(frame, area);
         let cursor = match self.scroll.take_dragged() {

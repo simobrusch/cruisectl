@@ -9,7 +9,7 @@ use super::agent;
 use super::doc::{Doc, GAP, LABEL};
 use super::shorten::{Long, name};
 use super::subject::{NoChecks, Subject};
-use super::waiting::waits;
+use super::waiting::{Wait, waits};
 use super::words::{age, link_text, open_threads, pr_state, run_mark, verdict_mark};
 use crate::domain::{Cleanliness, Link, MergeState, Pr, Readiness, RunState, Story};
 use crate::ui::text::{clean, pad, width};
@@ -54,9 +54,14 @@ fn draw_waits(doc: &mut Doc, subject: &Subject, context: &Context) {
         doc.line(vec![Span::raw(text)]);
         return;
     }
+    let is_late = |wait: &Wait| {
+        let is_long_ago = |since| since < context.too_long_ago;
+        wait.is_asked && wait.since.is_some_and(is_long_ago)
+    };
     let ages = waits.iter().map(|wait| {
         let since = wait.since.map(|since| age(context.now, since));
-        since.unwrap_or_default()
+        let mark = if is_late(wait) { ", too long" } else { "" };
+        since.unwrap_or_default() + mark
     });
     let ages: Vec<String> = ages.collect();
     let widest = |widths: &mut dyn Iterator<Item = usize>| widths.max().unwrap_or(0);
@@ -70,10 +75,16 @@ fn draw_waits(doc: &mut Doc, subject: &Subject, context: &Context) {
         } else {
             Style::new()
         };
+        let since = format!("{GAP}{since}");
+        let since = if is_late(wait) {
+            Span::styled(since, context.theme.warning())
+        } else {
+            doc.dim(since)
+        };
         doc.line(vec![
             Span::styled(pad(&wait.who, names), style),
             Span::raw(pad(&wait.what, texts)),
-            doc.dim(format!("{GAP}{since}")),
+            since,
         ]);
     }
 }

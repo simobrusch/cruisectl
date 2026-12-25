@@ -16,9 +16,10 @@ expression: "Ui::showing(demo_sprint(), (100, 30)).text()"
  │ Improve errors         │ PAY-151         3 pts  │ PAY-133    #83  5 pts
  │ Alex · unclear         │ Add rate limit         │ Audit log endpoint
                           │ Alex · claude works    │ Alex · not proven
- │ PAY-158         2 pts                           │ waiting for Lena
- │ Update API docs        │ PAY-148    #90  2 pts
- │ Unassigned             │ Fix date parsing       │ PAY-129    #91  3 pts
-                          │ Alex · checks failed   │ Token refresh
-                          │ copilot works          │ Lena · your review
+ │ PAY-158         2 pts                           │ waits too long: 5d
+ │ Update API docs        │ PAY-148    #90  2 pts  │ waiting for Lena
+ │ Unassigned             │ Fix date parsing
+                          │ Alex · checks failed   │ PAY-129    #91  3 pts
+                          │ copilot works          │ Token refresh
+                                                   │ Lena · your review
                                                    │ not proven

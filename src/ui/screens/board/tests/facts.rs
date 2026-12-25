@@ -70,7 +70,9 @@ fn a_reviewer_of_two_prs_is_named_once() {
 
     let card = alone(Snapshot { prs, ..snapshot }, "PAY-133", 160);
     assert!(
-        card.ends_with("Alex · waiting for Lena / not proven: required checks missing"),
+        card.ends_with(
+            "Alex · waits too long: 5d / not proven: required checks missing / waiting for Lena"
+        ),
         "{card}"
     );
 }
@@ -314,6 +316,7 @@ fn conflicts_are_named_once() {
             flaws: vec![Flaw::Conflict],
             gaps: Vec::new(),
         },
+        reviewers: Vec::new(),
         ..pr
     });
     let snapshot = Snapshot {

@@ -126,7 +126,8 @@ fn review(person: Person, verdict: Verdict, asked: Timestamp, commit: Option<Sha
 }
 
 fn audit_log(now: Timestamp) -> Pr {
-    let asked = ago(now, 24 * 60);
+    // Too long, whatever day it is.
+    let asked = ago(now, 5 * 24 * 60);
     let pr = pr(
         83,
         133,
