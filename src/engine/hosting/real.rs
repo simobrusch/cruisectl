@@ -32,21 +32,21 @@ impl Host {
             book: Arc::new(engine.book()),
         };
         let (file, flags) = (paths.config_file.clone(), paths.profile.flags());
-        let settings = settings_in(file, flags, engine.has_open_works());
+        let settings = settings_in(file, flags);
         Self::new(outside, runner, settings).closed(NOT_YET)
     }
 }
 
-/// `were_there` is whether the user surely had settings before. If they are gone, the
-/// usual ones must not count: those of the user can be stricter.
-fn settings_in(file: PathBuf, flags: String, were_there: bool) -> ReadSettings {
-    let were_there = AtomicBool::new(were_there);
-    Arc::new(move || match Config::load_if_there(&file) {
+/// If settings are gone that were there once, the usual ones must not count: those of the
+/// user can be stricter.
+fn settings_in(file: PathBuf, flags: String) -> ReadSettings {
+    let were_there = AtomicBool::default();
+    Arc::new(move |are_there| match Config::load_if_there(&file) {
         Ok(Some(config)) => {
             were_there.store(true, Ordering::Relaxed);
             Ok(config)
         }
-        Ok(None) if were_there.load(Ordering::Relaxed) => {
+        Ok(None) if are_there || were_there.load(Ordering::Relaxed) => {
             let file = file.display();
             Err(format!(
                 "{file} is gone. Put it back, or run: cruisectl setup{flags}"

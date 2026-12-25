@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::blocking::NoAnswer;
 use super::log::Hidden;
-use super::settings_file::{SettingsFile, too_slow};
+use super::settings_file::{Look, SettingsFile, too_slow};
 use crate::cli::Service;
 use crate::config::JiraConfig;
 use crate::domain::{
@@ -46,9 +46,9 @@ pub struct Access {
 }
 
 impl Access {
-    /// Fails if the disk hangs.
-    fn settings_in_time(&self) -> Result<Settings, NoAnswer> {
-        let config = self.settings.read(identity)?;
+    /// Fails if the disk is too slow.
+    fn settings_in_time(&self, look: Look) -> Result<Settings, NoAnswer> {
+        let config = self.settings.read(look, identity)?;
         Ok(config.and_then(|config| {
             let jira = config.jira.and_then(|jira| Some((jira.board?, jira)));
             let (board, jira) = jira.ok_or_else(|| self.not_connected("setup"))?;
@@ -56,8 +56,8 @@ impl Access {
         }))
     }
 
-    fn settings(&self) -> Settings {
-        let settings = self.settings_in_time();
+    fn settings(&self, look: Look) -> Settings {
+        let settings = self.settings_in_time(look);
         settings.unwrap_or_else(|error| Err(too_slow(error)))
     }
 
@@ -81,7 +81,7 @@ pub struct Account {
 impl Account {
     pub fn new(access: Access) -> Self {
         let access = Arc::new(access);
-        let settings = access.settings();
+        let settings = access.settings(Look::First);
         let login = StdMutex::new(Login::new(&access, settings, Arc::default()));
         Self { access, login }
     }
@@ -91,11 +91,11 @@ impl Account {
     }
 
     /// Whoever edits the settings by hand doesn't have to start anything again,
-    /// as long as nobody is connected yet. If the disk hangs, what was read last stays.
+    /// as long as nobody is connected yet. If the disk is slow, what was read last stays.
     fn login_now(&self) -> Arc<Login> {
         let mut login = self.login();
         if !login.is_in_use()
-            && let Ok(settings) = self.access.settings_in_time()
+            && let Ok(settings) = self.access.settings_in_time(Look::Again)
             && settings != login.settings
         {
             *login = login.with(settings);
@@ -134,7 +134,7 @@ impl Login {
 
     /// A new one, which asks the keyring again.
     fn next(&self) -> Arc<Self> {
-        let settings = self.access.settings();
+        let settings = self.access.settings(Look::Changed);
         let memory = self.memory_for(&settings);
         Self::new(&self.access, settings, memory)
     }

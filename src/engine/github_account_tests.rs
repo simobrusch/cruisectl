@@ -2,7 +2,7 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::sync::Mutex as StdMutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 use tempfile::TempDir;
@@ -10,7 +10,8 @@ use tempfile::TempDir;
 use super::*;
 use crate::domain::PrId;
 use crate::domain::samples::deeds;
-use crate::engine::blocking::tests::{HANGS, hang};
+use crate::engine::blocking::tests::{HANGS, hang, slow_down};
+use crate::engine::settings_file::SOON;
 use crate::github::fake::{API, Data, Fake, Reply};
 use crate::github::tests::{no_gh, node, web};
 use crate::github::{Gh, connect_as};
@@ -29,6 +30,8 @@ pub(in crate::engine) struct World {
     pub(in crate::engine) fake: Arc<Fake>,
     store: Arc<MemoryStore>,
     hidden: Hidden,
+    /// How long the engine waits for the settings.
+    soon: Duration,
     logins: Arc<StdMutex<Vec<Asked>>>,
     gh: Gh,
 }
@@ -50,6 +53,7 @@ impl World {
             fake: Arc::new(fake),
             store: Arc::default(),
             hidden: Hidden::default(),
+            soon: Duration::from_secs(2),
             logins: Arc::default(),
             gh: no_gh(),
         };
@@ -132,7 +136,7 @@ impl World {
         let gh = self.gh.clone();
         let (fake, logins) = (self.fake.clone(), self.logins.clone());
         GitHubAccount::new(GitHubAccess {
-            settings: SettingsFile::new(self.settings(), " --profile work"),
+            settings: SettingsFile::new(self.settings(), " --profile work").waiting(self.soon),
             flags: " --profile work".into(),
             store,
             env: Box::new(|_| None),
@@ -882,4 +886,26 @@ async fn settings_that_hang_hold_nobody_up() {
         assert_eq!(why, "The disk took too long.");
     }
     assert!(start.elapsed() < HANGS);
+}
+
+/// Such as with many repos on a slow network disk.
+#[tokio::test]
+async fn settings_on_a_slow_disk_still_lead_to_a_login() {
+    let mut world = World::new();
+    world.soon = SOON;
+    let good = fs::read_to_string(world.settings()).expect("settings");
+    fs::write(world.settings(), "[oops").expect("write");
+    let account = world.account();
+    slow_down(&world.settings(), Duration::from_secs(1), &good);
+
+    let start = Instant::now();
+    assert!(repos(&account).await.is_err());
+    account.try_login_again();
+    assert!(
+        start.elapsed() < Duration::from_millis(800),
+        "nobody waits for it"
+    );
+
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(repos(&account).await.is_ok());
 }

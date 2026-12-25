@@ -63,7 +63,9 @@ impl Runner {
     /// user should know about the login that counts, also from earlier. It can wait for
     /// the service.
     pub async fn settle_logins(&self, program: ai::Program) -> Logins {
-        if !Folders::new(&self.data_dir, program).steps.is_dir() {
+        let steps = Folders::new(&self.data_dir, program).steps;
+        // Without an answer, the next look says what is wrong.
+        if let Ok(false) = spawn_blocking(move || steps.is_dir()).await {
             return Logins::default();
         }
         let (folders, settled) = match self.settle_left(program).await {

@@ -111,7 +111,7 @@ impl Office {
     fn host(&self) -> Host {
         let book: StoreBook = self.t.engine.book();
         let (settings, home) = (self.settings.clone(), self.home.path().to_path_buf());
-        let read = move || {
+        let read = move |_| {
             let text = settings.lock().expect("no panic").clone()?;
             let config = Config::parse(&text, Some(&home));
             config.map_err(|problems| problems[0].to_string())

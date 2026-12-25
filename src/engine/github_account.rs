@@ -10,7 +10,7 @@ use tokio::sync::Mutex;
 
 use super::blocking::NoAnswer;
 use super::log::Hidden;
-use super::settings_file::{SettingsFile, too_slow};
+use super::settings_file::{Look, SettingsFile, too_slow};
 use crate::cli::Service;
 use crate::config::setup::github_remote;
 use crate::config::{Config, GitHubConfig, RepoConfig, TokenFrom};
@@ -99,14 +99,14 @@ fn quick_environments(config: &Config, repo: &str) -> Vec<String> {
 }
 
 impl GitHubAccess {
-    /// Each repo has its name on GitHub if it has one. Fails if the disk hangs.
-    fn config(&self) -> Result<Result<Config, PortError>, NoAnswer> {
-        self.settings.read(with_names)
+    /// Each repo has its name on GitHub if it has one. Fails if the disk is too slow.
+    fn config(&self, look: Look) -> Result<Result<Config, PortError>, NoAnswer> {
+        self.settings.read(look, with_names)
     }
 
-    /// Fails if the disk hangs.
-    fn settings_in_time(&self) -> Result<Settings, NoAnswer> {
-        Ok(self.config()?.and_then(|config| {
+    /// Fails if the disk is too slow.
+    fn settings_in_time(&self, look: Look) -> Result<Settings, NoAnswer> {
+        Ok(self.config(look)?.and_then(|config| {
             let repos = names(&config);
             if repos.is_empty() {
                 let next = "Add a repo that is on GitHub to your settings.";
@@ -117,8 +117,8 @@ impl GitHubAccess {
         }))
     }
 
-    fn settings(&self) -> Settings {
-        let settings = self.settings_in_time();
+    fn settings(&self, look: Look) -> Settings {
+        let settings = self.settings_in_time(look);
         settings.unwrap_or_else(|error| Err(too_slow(error)))
     }
 }
@@ -194,7 +194,7 @@ pub struct GitHubAccount {
 impl GitHubAccount {
     pub fn new(access: GitHubAccess) -> Self {
         let access = Arc::new(access);
-        let login = StdMutex::new(Login::new(&access, access.settings()));
+        let login = StdMutex::new(Login::new(&access, access.settings(Look::First)));
         Self { access, login }
     }
 
@@ -203,11 +203,11 @@ impl GitHubAccount {
     }
 
     /// Whoever edits the settings by hand doesn't have to start anything again,
-    /// as long as nobody is connected yet. If the disk hangs, what was read last stays.
+    /// as long as nobody is connected yet. If the disk is slow, what was read last stays.
     fn login_now(&self) -> Arc<Login> {
         let mut login = self.login();
         if !login.is_in_use()
-            && let Ok(settings) = self.access.settings_in_time()
+            && let Ok(settings) = self.access.settings_in_time(Look::Again)
             && settings != login.settings()
         {
             *login = Login::new(&self.access, settings);
@@ -423,14 +423,14 @@ impl GitHub for GitHubAccount {
     }
 
     fn login_changed(&self) {
-        let settings = self.access.settings();
+        let settings = self.access.settings(Look::Changed);
         *self.login() = Login::new(&self.access, settings);
     }
 
     /// A login that works stays, and a keyring that hasn't answered yet isn't asked
     /// a second time. The user may also have edited the settings.
     fn try_login_again(&self) {
-        let settings = self.access.settings_in_time();
+        let settings = self.access.settings_in_time(Look::Again);
         let mut login = self.login();
         let settings = settings.unwrap_or_else(|_| login.settings());
         if login.has_failed() || !login.goes_on_with(&settings) {
@@ -449,7 +449,7 @@ impl GitHub for GitHubAccount {
     /// another repo.
     fn quick_environments(&self, repo: &str) -> Vec<String> {
         let login = self.login().clone();
-        let (Ok(Ok(new)), Ok(old)) = (self.access.config(), login.settings()) else {
+        let (Ok(Ok(new)), Ok(old)) = (self.access.config(Look::Strict), login.settings()) else {
             return Vec::new();
         };
         if !is_same_login(&new.github, &old.github) {

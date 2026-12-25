@@ -3,7 +3,7 @@
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError, channel};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Why there is no result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -32,9 +32,21 @@ fn begin<T: Send + 'static>(
     Ok(result)
 }
 
+/// What took longer than this may be of quite another time.
+const TOO_LATE: Duration = Duration::from_secs(60);
+
 /// A call that comes again and again and can hang, such as a look at the settings, which
-/// goes to folders on other disks.
-pub struct Repeated<T>(Mutex<Option<Receiver<T>>>);
+/// goes to folders on other disks. As long as one hangs, no other one begins, and there
+/// is no answer at once. Else each one would cost another thread.
+pub struct Repeated<T>(Mutex<Option<Late<T>>>);
+
+/// A call that took longer than somebody wanted to wait.
+struct Late<T> {
+    /// With the time that it took.
+    answer: Receiver<(Duration, T)>,
+    /// Whether something may have changed since it began.
+    is_outdated: bool,
+}
 
 impl<T> Default for Repeated<T> {
     fn default() -> Self {
@@ -43,28 +55,58 @@ impl<T> Default for Repeated<T> {
 }
 
 impl<T: Send + 'static> Repeated<T> {
-    /// Like [`within`], but as long as an earlier call hangs, no other one begins, and
-    /// there is no answer at once. Else each one would cost another thread.
+    /// Like [`within`], so the answer is never older than the question.
     pub fn within(
         &self,
         limit: Duration,
         call: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, NoAnswer> {
-        let mut hanging = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(earlier) = &*hanging {
-            // Its answer would be older than the question.
-            if matches!(earlier.try_recv(), Err(TryRecvError::Empty)) {
-                return Err(NoAnswer);
+        self.ask(limit, call, false)
+    }
+
+    /// The same, but if there is no answer in time, it is the one to an earlier question.
+    /// So a call that is always slow has an answer too, the next time.
+    pub fn lately(
+        &self,
+        limit: Duration,
+        call: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, NoAnswer> {
+        self.ask(limit, call, true)
+    }
+
+    fn ask(
+        &self,
+        limit: Duration,
+        call: impl FnOnce() -> T + Send + 'static,
+        takes_earlier: bool,
+    ) -> Result<T, NoAnswer> {
+        let mut late = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut earlier = None;
+        if let Some(call) = &mut *late {
+            call.is_outdated |= !takes_earlier;
+            match call.answer.try_recv() {
+                Err(TryRecvError::Empty) => return Err(NoAnswer),
+                Ok((took, answer)) if !call.is_outdated && took < TOO_LATE => {
+                    earlier = Some(answer);
+                }
+                Ok(_) | Err(TryRecvError::Disconnected) => {}
             }
-            *hanging = None;
+            *late = None;
         }
-        let result = begin(call)?;
-        match result.recv_timeout(limit) {
-            Ok(answer) => Ok(answer),
+        let began = Instant::now();
+        let answer = begin(move || {
+            let answer = call();
+            (began.elapsed(), answer)
+        })?;
+        match answer.recv_timeout(limit) {
+            Ok((_, answer)) => Ok(answer),
             Err(RecvTimeoutError::Disconnected) => Err(NoAnswer),
             Err(RecvTimeoutError::Timeout) => {
-                *hanging = Some(result);
-                Err(NoAnswer)
+                *late = Some(Late {
+                    answer,
+                    is_outdated: false,
+                });
+                earlier.ok_or(NoAnswer)
             }
         }
     }
@@ -73,9 +115,9 @@ impl<T: Send + 'static> Repeated<T> {
 #[cfg(test)]
 pub(super) mod tests {
     use std::fs::{self, File};
+    use std::io::Write;
     use std::panic::resume_unwind;
     use std::path::Path;
-    use std::time::Instant;
 
     use rustix::fs::{CWD, Mode, mkfifoat};
 
@@ -94,6 +136,23 @@ pub(super) mod tests {
                 if File::options().read(true).write(true).open(&file).is_err() {
                     return;
                 }
+            }
+        });
+    }
+
+    /// From now on, it takes this long to read the file, and then it has this text.
+    pub(in crate::engine) fn slow_down(file: &Path, by: Duration, text: &str) {
+        let _ = fs::remove_file(file);
+        mkfifoat(CWD, file, Mode::RUSR | Mode::WUSR).expect("should make a pipe");
+        let (file, text) = (file.to_path_buf(), text.to_string());
+        thread::spawn(move || {
+            // Opens once there is somebody who reads.
+            while let Ok(mut pipe) = File::options().write(true).open(&file) {
+                thread::sleep(by);
+                let _ = pipe.write_all(text.as_bytes());
+                drop(pipe);
+                // The same one would read it twice.
+                thread::sleep(by / 4);
             }
         });
     }
@@ -145,6 +204,44 @@ pub(super) mod tests {
             last = calls.within(long, || 3);
         }
         assert_eq!(last, Ok(3));
+    }
+
+    /// Such as many folders on a slow network disk.
+    #[test]
+    fn a_call_that_is_always_slow_answers_the_next_time() {
+        let calls = Repeated::default();
+        let slow = |number: u32| {
+            move || {
+                thread::sleep(Duration::from_millis(300));
+                number
+            }
+        };
+        let soon = Duration::from_millis(20);
+        assert_eq!(calls.lately(soon, slow(1)), Err(NoAnswer));
+        // It isn't waited for a second time.
+        assert_eq!(calls.lately(soon, slow(2)), Err(NoAnswer));
+
+        thread::sleep(Duration::from_secs(1));
+        assert_eq!(calls.lately(soon, slow(3)), Ok(1));
+        thread::sleep(Duration::from_secs(1));
+        assert_eq!(calls.lately(soon, || 4), Ok(4), "a new one is better");
+    }
+
+    /// Who asks like that knows that something has changed.
+    #[test]
+    fn what_was_begun_before_a_change_never_counts() {
+        let calls = Repeated::default();
+        let slow = || {
+            thread::sleep(Duration::from_millis(300));
+            1
+        };
+        let soon = Duration::from_millis(20);
+        assert_eq!(calls.lately(soon, slow), Err(NoAnswer));
+        assert_eq!(calls.within(soon, || 2), Err(NoAnswer));
+        thread::sleep(Duration::from_secs(1));
+        assert_eq!(calls.lately(soon, slow), Err(NoAnswer));
+        thread::sleep(Duration::from_secs(1));
+        assert_eq!(calls.within(soon, slow), Err(NoAnswer));
     }
 
     #[test]
