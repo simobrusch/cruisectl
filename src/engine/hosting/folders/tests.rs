@@ -16,6 +16,7 @@ use crate::agent::Runner;
 use crate::config::{Config, explain};
 use crate::domain::Sha;
 use crate::domain::fixtures::key;
+use crate::domain::weakened::{WeakChange, WeakKind};
 use crate::domain::work::{Merged, WorkId, WorkPlace};
 use crate::engine::works::{Cut, Folders};
 use crate::git::tests::world::{World, environment, has_sandbox};
@@ -495,7 +496,14 @@ async fn a_test_that_is_gone_is_a_weakened_check() {
     site.write("tests/total.rs", one).await;
     let head = site.commit(&head).await;
     let weak = site.folders.inspect(&place()).await.expect("a look");
-    assert_eq!(weak.len(), 1);
+    let [WeakChange::Check(gone)] = &weak[..] else {
+        panic!("one test: {weak:?}");
+    };
+    assert_eq!(
+        (gone.kind, &*gone.path),
+        (WeakKind::TestGone, "tests/total.rs")
+    );
+    assert!(gone.words.contains("it_adds"), "{}", gone.words);
 
     // The same again, and with a workflow it is one more.
     site.write("other.rs", "pub fn other() {}\n").await;
@@ -539,6 +547,79 @@ async fn a_script_that_the_checks_of_main_run_is_one_of_the_checks() {
     let base = site.make().await;
     site.write("scripts/check.sh", "true\n").await;
     site.commit(&base).await;
+    let weak = site.folders.inspect(&place()).await.expect("a look");
+    assert_eq!(weak.len(), 1);
+}
+
+/// The change itself has nothing to do with it, but nobody can know that.
+#[tokio::test]
+async fn a_script_of_main_that_is_no_text_makes_every_change_ask() {
+    let site = Site::with("test = \"./scripts/check.sh\"").await;
+    site.main_moves("scripts/check.sh", "cargo test\0\n");
+    let base = site.make().await;
+    site.write("new.rs", "pub fn new() {}\n").await;
+    site.commit(&base).await;
+    let weak = site.folders.inspect(&place()).await.expect("a look");
+    let [WeakChange::Controls(controls)] = &weak[..] else {
+        panic!("one question: {weak:?}");
+    };
+    let words = &controls.files[0].words;
+    assert!(
+        words.iter().any(|words| words.contains("is no text")),
+        "{words:?}"
+    );
+}
+
+/// Whether it is still the same test, nobody can say.
+#[tokio::test]
+async fn a_test_that_nobody_can_read_any_more_asks() {
+    let site = Site::new().await;
+    site.main_moves("tests/total.rs", TESTS);
+    let base = site.make().await;
+    site.write("tests/total.rs", "\0").await;
+    site.commit(&base).await;
+    let weak = site.folders.inspect(&place()).await.expect("a look");
+    let [WeakChange::Check(gone)] = &weak[..] else {
+        panic!("one test: {weak:?}");
+    };
+    assert_eq!(gone.kind, WeakKind::Unreadable);
+}
+
+/// The change is in the file that the link leads to.
+#[tokio::test]
+async fn a_script_behind_a_link_is_one_of_the_checks() {
+    for (link, to, script) in [
+        ("scripts", "tools", "tools/check.sh"),
+        ("scripts/check.sh", "../tools/real", "tools/real"),
+    ] {
+        let site = Site::with("test = \"./scripts/check.sh\"").await;
+        let link = site.world.path(&format!("repo/{link}"));
+        fs::create_dir_all(link.parent().expect("a folder")).expect("folder");
+        symlink(to, link).expect("link");
+        site.main_moves(script, "cargo test\n");
+        let base = site.make().await;
+        site.write(script, "true\n").await;
+        site.commit(&base).await;
+        let weak = site.folders.inspect(&place()).await.expect("a look");
+        let [WeakChange::Controls(controls)] = &weak[..] else {
+            panic!("one question: {weak:?}");
+        };
+        assert_eq!(controls.files[0].path, script);
+    }
+}
+
+#[tokio::test]
+async fn settings_in_an_old_character_set_still_name_files() {
+    let site = Site::new().await;
+    let settings = b"// f\xfcr\nmodule.exports = { setupFilesAfterEnv: ['./qa/setup.js'] };\n";
+    fs::write(site.world.path("repo/jest.config.js"), settings).expect("write");
+    site.main_moves("qa/setup.js", "beforeEach(failOnConsole);\n");
+    let base = site.make().await;
+    site.write("new.rs", "pub fn new() {}\n").await;
+    let head = site.commit(&base).await;
+    assert_eq!(site.folders.inspect(&place()).await, Ok(vec![]));
+    site.write("qa/setup.js", "\n").await;
+    site.commit(&head).await;
     let weak = site.folders.inspect(&place()).await.expect("a look");
     assert_eq!(weak.len(), 1);
 }

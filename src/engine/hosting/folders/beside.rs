@@ -10,7 +10,8 @@ use tokio_util::task::AbortOnDropHandle;
 
 use crate::agent::AgentPlace;
 use crate::domain::Sha;
-use crate::domain::work::{Merged, Tree, WeakId, WorkPlace};
+use crate::domain::weakened::WeakChange;
+use crate::domain::work::{Merged, Tree, WorkPlace};
 use crate::engine::own_thread::OwnThread;
 use crate::engine::works::{Cut, Failure, Folders, Newest, Start};
 
@@ -134,7 +135,7 @@ impl<F: Folders + 'static> Folders for Beside<F> {
             .await
     }
 
-    async fn inspect(&self, work: &WorkPlace) -> Result<Vec<WeakId>, Failure> {
+    async fn inspect(&self, work: &WorkPlace) -> Result<Vec<WeakChange>, Failure> {
         let work = work.clone();
         self.run(|inner| async move { inner.inspect(&work).await })
             .await
