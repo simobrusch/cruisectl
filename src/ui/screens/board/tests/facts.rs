@@ -4,7 +4,8 @@ use jiff::SignedDuration;
 
 use super::support::*;
 use crate::domain::{
-    Pr, PrId, PrState, Review, Run, RunState, SessionState, Snapshot, Story, Verdict, Why,
+    Cleanliness, Flaw, Gap, Pr, PrId, PrState, RemarkId, Review, Run, RunState, SessionState, Sha,
+    Snapshot, Story, Verdict, Why,
 };
 
 #[test]
@@ -68,7 +69,12 @@ fn a_reviewer_of_two_prs_is_named_once() {
     let prs = [snapshot.prs.clone(), vec![second]].concat();
 
     let card = alone(Snapshot { prs, ..snapshot }, "PAY-133", 160);
-    assert!(card.ends_with("Alex · waiting for Lena"), "{card}");
+    assert!(
+        card.ends_with(
+            "Alex · waits too long: 5d / not proven: required checks missing / waiting for Lena"
+        ),
+        "{card}"
+    );
 }
 
 #[test]
@@ -93,7 +99,7 @@ fn a_colleagues_card_names_the_reviewers() {
 
     assert_eq!(
         alone(snapshot, "PAY-129", 160),
-        "PAY-129 #91 3 pts / Token refresh / Lena · waiting for Priya, Jonas"
+        "PAY-129 #91 3 pts / Token refresh / Lena · waiting for Priya, Jonas / not proven: required checks missing"
     );
 }
 
@@ -112,6 +118,7 @@ fn with_runs(states: &[RunState]) -> Snapshot {
     });
     let prs = snapshot.prs.iter().cloned().map(|pr| Pr {
         checks: Vec::new(),
+        clean: Cleanliness::Unknown(vec![Gap::NotReadYet]),
         ..pr
     });
     Snapshot {
@@ -233,4 +240,92 @@ fn a_newer_run_on_another_branch_does_not_clear_a_failure() {
 
     let card = alone(Snapshot { runs, ..snapshot }, "PAY-148", 160);
     assert!(card.contains("checks failed"), "{card}");
+}
+
+/// The card of PAY-133 with one open pull request for each answer.
+fn with_answers(answers: &[Cleanliness]) -> String {
+    let snapshot = demo_sprint();
+    let one = snapshot.prs.iter().find(|pr| pr.id.number == 83);
+    let one = one.expect("#83");
+    let prs = (1..).zip(answers).map(|(number, clean)| Pr {
+        id: PrId {
+            number,
+            ..one.id.clone()
+        },
+        clean: clean.clone(),
+        reviewers: Vec::new(),
+        ..one.clone()
+    });
+    let snapshot = Snapshot {
+        prs: prs.collect(),
+        ..snapshot
+    };
+    alone(snapshot, "PAY-133", 160)
+}
+
+#[test]
+fn a_card_gives_the_worst_answer_of_its_prs() {
+    let clean = || Cleanliness::Clean(Sha("c01".into()));
+    let unknown = |gap| Cleanliness::Unknown(vec![gap]);
+    let not_clean = |flaw| Cleanliness::NotClean {
+        flaws: vec![flaw],
+        gaps: Vec::new(),
+    };
+    let remark = || Flaw::OpenAiRemark(RemarkId("r1".into()));
+    for (answers, text) in [
+        (vec![clean(), clean()], "clean"),
+        (
+            vec![clean(), unknown(Gap::NoCheckRan)],
+            "not proven: no check ran",
+        ),
+        (
+            vec![unknown(Gap::NoCheckRan), unknown(Gap::NotReadYet)],
+            "not proven: not read yet",
+        ),
+        (
+            vec![unknown(Gap::NotReadYet), not_clean(remark()), clean()],
+            "not clean: AI comments open",
+        ),
+        (
+            vec![not_clean(remark()), not_clean(Flaw::Conflict)],
+            "not clean: conflicts",
+        ),
+    ] {
+        let card = with_answers(&answers);
+        assert!(card.ends_with(&format!("Alex · {text}")), "{text}: {card}");
+    }
+}
+
+/// A run can tell about a failure before the pull request does.
+#[test]
+fn failed_checks_are_named_beside_another_answer() {
+    let failed = with_runs(&[RunState::Failed]);
+    let card = alone(failed, "PAY-148", 160);
+    assert!(
+        card.contains("not proven: not read yet / checks failed"),
+        "{card}"
+    );
+}
+
+/// My work says it with the same word.
+#[test]
+fn conflicts_are_named_once() {
+    let snapshot = demo_sprint();
+    let prs = snapshot.prs.iter().cloned().map(|pr| Pr {
+        clean: Cleanliness::NotClean {
+            flaws: vec![Flaw::Conflict],
+            gaps: Vec::new(),
+        },
+        reviewers: Vec::new(),
+        ..pr
+    });
+    let snapshot = Snapshot {
+        prs: prs.collect(),
+        sessions: Vec::new(),
+        ..snapshot
+    };
+    assert_eq!(
+        alone(snapshot, "PAY-133", 160),
+        "PAY-133 #83 5 pts / Audit log endpoint / Alex · not clean: conflicts"
+    );
 }

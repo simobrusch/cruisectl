@@ -19,7 +19,7 @@ expression: ui.text()
    PAY-148│  2  The backlog                                          │       4m
           │                                                          │
  Waiting f│ 1-2 Choose   j Down   k Up   Esc Cancel                  │
-   PAY-133└──────────────────────────────────────────────────────────┘       1d
+   PAY-133└──────────────────────────────────────────────────────────┘      5d!
 
  To do  1
    PAY-155  Cache customer lookup               ready

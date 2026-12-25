@@ -1,0 +1,19 @@
+---
+source: tests/ui/detail_looks.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board  Backlog  Pipelines  Agents  Log                 synced 20s ago
+ L Card right   / Filter   Enter Open   …   : Type a command   ? All keys
+────────────────────────────────────────────────────────────────────────────────
+ To Do 3    In Progress 3    In Review 3    Done 1
+ ────────────────────────────━━━━━━━━━━━───────────────────────────────────────
+ ┃ PAY-139  Rename export columns                                    #85  2 pts
+ ┃ Alex · Jonas commented · not proven: checks not finished
+
+ │ PAY-133  Audit log endpoint                                       #83  5 pts
+ │ Alex · waits too long: 5d · not proven: required checks missing
+ │ waiting for Lena
+
+ │ PAY-129  Token refresh                                            #91  3 pts
+ │ Lena · your review · not proven: required checks missing

@@ -143,9 +143,43 @@ async fn a_remark_of_a_person_is_not_settled_here() {
 
     let text = text(answer_to(&mut client, Some(me(&setup)), deed).await);
 
-    let expected = "Nothing was changed. A person wrote this, so answer it on GitHub.";
+    let expected = "Nothing was changed. A person wrote this. \
+                    Answer it on GitHub, or mark it as seen.";
     assert_eq!(text, expected);
     assert!(is_open(&setup, &remark));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_remark_of_a_person_can_be_marked_as_seen() {
+    let setup = Setup::synced().await;
+    let (mut client, _served) = setup.connect(1 << 20).await;
+    let (pr, remark) = open_remark(&setup);
+    let clean = |setup: &Setup| {
+        let now = setup.now();
+        let clean = now.prs.iter().map(|pr| pr.clean.clone());
+        clean.collect::<Vec<_>>()
+    };
+    let before = clean(&setup);
+    let deed = Deed::Answer {
+        pr: pr.clone(),
+        remark: remark.clone(),
+        answer: Answered::Seen,
+    };
+
+    let outcome = answer_to(&mut client, Some(me(&setup)), deed).await;
+
+    assert_eq!(outcome, ActionOutcome::Done(String::new()));
+    assert!(!is_open(&setup, &remark));
+    assert_eq!(clean(&setup), before);
+    setup.jira.looks.add_permits(1);
+    let talk = setup.server.engine.look_at(Subject::Talk(pr)).await;
+    let Content::Talk(talk) = *talk.expect("a talk") else {
+        panic!("no talk");
+    };
+    let mut remarks = talk.threads.iter().flat_map(|thread| &thread.remarks);
+    let known = remarks.find(|known| known.id == remark).expect("known");
+    assert_eq!(known.answer, Some(Answered::Seen));
+    assert!(known.is_settled());
 }
 
 #[tokio::test(start_paused = true)]

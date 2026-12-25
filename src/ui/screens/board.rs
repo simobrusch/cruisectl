@@ -60,7 +60,7 @@ impl Screen for BoardScreen {
             cursor: &cursor,
             filter: &self.filter,
             scroll: &self.scroll,
-            facts: Facts::new(view.snapshot, view.work),
+            facts: Facts::new(view),
             rules: RefCell::default(),
         };
         painter.draw(frame, area);

@@ -84,6 +84,8 @@ const _: fn(Gap) = |gap| match gap {
     | Gap::CheckUnclear(_)
     | Gap::ApprovalPending(_)
     | Gap::FixUnconfirmed(_)
+    | Gap::AiReviewUnclear { .. }
+    | Gap::AiReviewOutdated(_)
     | Gap::RightUnknown
     | Gap::QueueUnknown
     | Gap::MergeStateUnclear

@@ -52,6 +52,22 @@ The board shows the open pull requests of a story, and `:work` those that wait f
 
 A pull request belongs to the story whose key is in its branch, or else in its title. A key that is only in its text is a guess, marked with `?`. If that is wrong, select the pull request in `:work` or open it, and type `:link`. It offers the stories of your board, "No story", and later also to let the branch and the title decide again. This changes nothing on GitHub.
 
+## What a pull request waits for
+
+The card of a story and the overview say how its open pull requests stand:
+
+- `clean`: every check has passed, nothing conflicts, and no comment of an AI is open.
+- `not clean`: something has to be fixed.
+- `not proven`: cruisectl can't tell, for example because a check still runs or a required one never started.
+
+The card shows the most important reason, the overview all of them. Whether GitHub would merge is on a line of its own, because a pull request can be clean and still need an approval.
+
+A review by Copilot only counts if it is about the newest commit and shows that Copilot has really looked at it. Of other AIs, only their comments and the changes they ask for count.
+
+If a workflow run starts later on the same commit and never gets a job, for example because its file is broken, a pull request can still say `clean`. cruisectl only notices such a run once you open the pull request.
+
+A review or an answer that takes more than two days is marked as too long. Weekends don't count.
+
 ## Stories by an AI
 
 `:ai pay by invoice` writes the whole story from your note, in your template and in the language of the note, and creates it in the backlog. The writing is done by an AI program that you have installed: Claude Code, GitHub Copilot CLI or OpenCode. It gets no tools and never talks to Jira. Your note is a draft in the backlog before anything else happens. Before the first text goes to a program, cruisectl asks you, and names the address if your settings of the program have another one. If you say no, the draft stays.

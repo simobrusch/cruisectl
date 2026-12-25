@@ -68,7 +68,7 @@ fn pull_request() -> Value {
             "workflow": {"databaseId": 3, "name": "Deploy"},
         }},
     });
-    let checks = json!({"contexts": {"totalCount": 1, "nodes": [check]}});
+    let checks = json!({"state": "PENDING", "contexts": {"totalCount": 1, "nodes": [check]}});
     pr["commits"]["nodes"][0]["commit"] = json!({"oid": HEAD, "statusCheckRollup": checks});
     pr
 }
@@ -208,12 +208,15 @@ impl Person {
         self.setup.server.engine.sync().await;
     }
 
-    /// Everything that was sent to change something. The list of pull requests is a
-    /// question too, although it is a `POST`.
+    /// Everything that was sent to change something. What GitHub is asked in its query
+    /// language is a `POST` too.
     fn sent(&self) -> Vec<Seen> {
         let is_question = |seen: &Seen| {
-            let is_list = || seen.operation().as_deref() == Some("OpenPrs");
-            seen.method == "GET" || seen.url.path() == "/graphql" && is_list()
+            let asks = |seen: &Seen| {
+                let words = seen.json()["query"].as_str().map(str::to_string);
+                words.is_some_and(|words| words.starts_with("query "))
+            };
+            seen.method == "GET" || seen.url.path() == "/graphql" && asks(seen)
         };
         let mut seen = self.world.fake.seen();
         seen.retain(|seen| !is_question(seen));

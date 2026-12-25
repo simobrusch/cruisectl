@@ -45,7 +45,7 @@ fn every_row_says_why_and_for_how_long() {
             ["deployment waits", "25m"],
         ),
         ("Add rate limit", ["claude works", "12m"]),
-        ("Audit log endpoint", ["waiting for Lena", "1d"]),
+        ("Audit log endpoint", ["waiting for Lena", "5d!"]),
         ("Improve errors", ["unclear", ""]),
         ("Cache customer lookup", ["ready", ""]),
     ] {
