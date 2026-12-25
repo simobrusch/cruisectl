@@ -164,17 +164,23 @@ impl App {
             }
             (Engine::Connected, ..) if self.awaits_story() => self.key_hints(&[Cmd::Back]),
             (Engine::Connected, Some(snapshot), Some(page)) => {
-                let available = match &self.detail {
+                let mut available = match &self.detail {
                     Some(detail) => detail.available(snapshot),
                     None => {
                         let can_open = page.screen.current(snapshot).is_some();
-                        in_order(page.screen.available(snapshot), can_open)
+                        let mut cmds = in_order(page.screen.available(snapshot), can_open);
+                        if self.story_to_comment().is_some() {
+                            cmds.extend([Cmd::Comment, Cmd::LogTime]);
+                        }
+                        cmds
                     }
                 };
-                let has_reload = available.contains(&Cmd::Reload);
-                let again = (!has_reload && self.has_failed_look()).then_some(Cmd::Reload);
-                let all: Vec<Cmd> = available.into_iter().chain(again).collect();
-                self.key_hints(&all)
+                if self.has_failed_look() && !available.contains(&Cmd::Reload) {
+                    // A narrow window leaves out the last ones first.
+                    let at = available.iter().position(|cmd| *cmd == Cmd::LogTime);
+                    available.insert(at.unwrap_or(available.len()), Cmd::Reload);
+                }
+                self.key_hints(&available)
             }
             _ => Vec::new(),
         };
@@ -199,6 +205,8 @@ impl App {
                 Cmd::Filter if self.detail.is_some() => "Search",
                 Cmd::Filter => "Filter",
                 Cmd::Browser => "Browser",
+                Cmd::Answer => "Answer",
+                Cmd::EditComment => "Edit comment",
                 Cmd::Reload => "Reload",
                 Cmd::Shell => "New shell",
                 Cmd::Sprints => "Sprints",

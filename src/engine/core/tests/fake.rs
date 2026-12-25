@@ -14,14 +14,14 @@ use crate::demo;
 use crate::domain::samples::status;
 use crate::domain::{
     Changed, Content, Created, Denied, FormField, FormKind, HistoryMark, IssueId, Landed, NewStory,
-    OpenStory, SavedChange, Session, SprintContents, SprintFacts, SprintItem, Status, StatusId,
-    Story, StoryChange, StoryDetails, StoryForm, StoryKey, Subject,
+    OpenStory, PostKind, SavedChange, Session, SprintContents, SprintFacts, SprintItem, Status,
+    StatusId, Story, StoryChange, StoryDetails, StoryForm, StoryKey, Subject,
 };
 use crate::engine::call::Call;
 use crate::ports::{
-    Agents, Ask, Fetched, GitHub, GitHubAsk, GitHubFetched, Jira, JiraData, Moving, NewSprint,
-    Part, Place, PortError, Ports, RankMove, Refusal, SprintMove, SprintStart, StatusMove,
-    Unplanned,
+    Agents, Ask, Fetched, GitHub, GitHubAsk, GitHubFetched, Jira, JiraData, LostPost, Moving,
+    NewPost, NewSprint, NotPosted, OpenPost, Part, Place, PortError, Ports, Posted, RankMove,
+    Refusal, SprintMove, SprintStart, StatusMove, Unplanned,
 };
 
 /// The statuses of the demo.
@@ -150,6 +150,18 @@ pub struct Fake {
     /// What else Jira tells of a saved change.
     news: Mutex<Option<fn(&mut SavedChange)>>,
     opened: Mutex<Option<fn(&mut OpenStory)>>,
+    /// For comments and logged time, and for the search for them.
+    posts: Mutex<Reply>,
+    post_searches: Mutex<Reply>,
+    /// What the next one gets instead of an answer.
+    refusal: Mutex<Option<NotPosted>>,
+    /// What Jira has done with the next one, instead of what the demo says.
+    outcome: Mutex<Option<Posted>>,
+    found_as: Mutex<Option<Posted>>,
+    /// The last one that a look was for.
+    sought: Mutex<Option<LostPost>>,
+    /// Changes what Jira says about a comment that somebody wants to write.
+    openings: Mutex<fn(&mut OpenPost)>,
     /// For sprints that are created, started and closed.
     sprint_changes: Mutex<Reply>,
     /// For stories of other boards that leave a sprint.
@@ -213,6 +225,13 @@ impl Fake {
             edits: Mutex::default(),
             news: Mutex::default(),
             opened: Mutex::default(),
+            posts: Mutex::default(),
+            post_searches: Mutex::default(),
+            refusal: Mutex::default(),
+            outcome: Mutex::default(),
+            found_as: Mutex::default(),
+            sought: Mutex::default(),
+            openings: Mutex::new(|_| ()),
             sprint_changes: Mutex::default(),
             drops: Mutex::default(),
             looks: Mutex::default(),
@@ -284,6 +303,39 @@ impl Fake {
     /// How a story looks from now on when it is opened.
     pub fn on_opened(&self, news: fn(&mut OpenStory)) {
         *self.opened.lock().expect("lock") = Some(news);
+    }
+
+    /// For comments and logged time.
+    pub fn on_post(&self, reply: Reply) {
+        *self.posts.lock().expect("lock") = reply;
+    }
+
+    /// For the next comment only.
+    pub fn refuse_post(&self, why: NotPosted) {
+        *self.refusal.lock().expect("lock") = Some(why);
+    }
+
+    /// For the next comment only.
+    pub fn post_as(&self, outcome: Posted) {
+        *self.outcome.lock().expect("lock") = Some(outcome);
+    }
+
+    /// Who sees those that a look finds.
+    pub fn find_as(&self, seen: Posted) {
+        *self.found_as.lock().expect("lock") = Some(seen);
+    }
+
+    pub fn sought(&self) -> Option<LostPost> {
+        self.sought.lock().expect("lock").clone()
+    }
+
+    pub fn on_open_post(&self, change: fn(&mut OpenPost)) {
+        *self.openings.lock().expect("lock") = change;
+    }
+
+    /// For the search for one of an earlier try.
+    pub fn on_find_post(&self, reply: Reply) {
+        *self.post_searches.lock().expect("lock") = reply;
     }
 
     pub fn on_sprint(&self, reply: Reply) {
@@ -737,6 +789,39 @@ impl Jira for Fake {
             self.world.jira.find_created(project, marks, since).await?
         };
         answer(&self.searches, found).await
+    }
+
+    async fn open_post(&self, key: &StoryKey, kind: &PostKind) -> Result<OpenPost, PortError> {
+        let mut open = self.world.jira.open_post(key, kind).await?;
+        self.openings.lock().expect("lock")(&mut open);
+        Ok(open)
+    }
+
+    async fn post(&self, post: &NewPost) -> Result<Posted, NotPosted> {
+        self.note(format!("post {}", post.key()));
+        if let Some(why) = self.refusal.lock().expect("lock").take() {
+            return Err(why);
+        }
+        let reply = self.posts.lock().expect("lock").clone();
+        sleep(reply.wait).await;
+        if reply.takes_all() {
+            self.world.jira.post(post).await?;
+        }
+        let outcome = self.outcome.lock().expect("lock").take();
+        Ok(reply.end(outcome.unwrap_or(Posted::AsSaid)).await?)
+    }
+
+    async fn find_post(&self, lost: &LostPost) -> Result<Option<Posted>, PortError> {
+        self.note("look".into());
+        *self.sought.lock().expect("lock") = Some(lost.clone());
+        let hides = self.hides_new.load(SeqCst);
+        let found = self.world.jira.find_post(lost).await?.filter(|_| !hides);
+        let seen = self.found_as.lock().expect("lock").clone();
+        answer(
+            &self.post_searches,
+            found.map(|as_said| seen.unwrap_or(as_said)),
+        )
+        .await
     }
 
     async fn take_back(&self, key: &StoryKey, mark: Uuid, is_sure: bool) -> Result<(), PortError> {

@@ -30,15 +30,18 @@ impl App {
         let asked = self.ask_engine(now);
         let told = self.tell_panes(now);
         let panes = self.keep_panes();
-        let all = kept.into_iter().chain(asked).chain(told);
-        all.chain(panes).collect()
+        let post = self.keep_post(now);
+        let all = kept.into_iter().chain(post).chain(asked);
+        all.chain(told).chain(panes).collect()
     }
 
     /// Call this before the program ends.
     pub fn on_end(&mut self) -> Vec<Effect> {
         self.end_drag();
         let panes = self.keep_panes();
-        self.keep_now().into_iter().chain(panes).collect()
+        let post = self.keep_post_now();
+        let kept = self.keep_now().into_iter().chain(post);
+        kept.chain(panes).collect()
     }
 
     /// Here and not with the answer of GitHub, since the way to the changes can lead

@@ -318,3 +318,47 @@ async fn the_end_of_an_undo_does_not_hide_the_one_of_another_account() {
     assert_eq!(e.t.undo().await, busy(KEY));
     second.await.expect("no panic");
 }
+
+/// Saves an edit of PAY-155 and two of [`KEY`], and takes the first and the last one
+/// back at the same time, for so many seconds.
+async fn two_undos(e: &Editor, seconds: (u64, u64)) -> [JoinHandle<ActionOutcome>; 2] {
+    let save = async |name: &str, title: &str| {
+        let mut page = e.open_key(name).await;
+        page.input.title = title.into();
+        assert!(matches!(e.send(&page).await, StoryAnswer::Done(_)));
+    };
+    save("PAY-155", "First").await;
+    e.t.fake.on_edit(after(seconds.0));
+    let first = e.t.start(e.t.latest_undo()).await;
+    e.t.fake.on_edit(after(0));
+    save(KEY, "Older").await;
+    save(KEY, "Newer").await;
+    e.t.fake.on_edit(after(seconds.1));
+    let second = e.t.start(e.t.latest_undo()).await;
+    e.t.fake.on_edit(after(0));
+    [first, second]
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_end_of_an_undo_does_not_hide_a_later_one() {
+    let e = editor().await;
+    let [first, second] = two_undos(&e, (5, 60)).await;
+    first.await.expect("no panic");
+    assert!(!second.is_finished());
+    assert_eq!(offered(&e), None);
+    assert_eq!(e.t.undo().await, busy(KEY));
+    second.await.expect("no panic");
+    assert_eq!(offered(&e), Some(format!("the edit of {KEY}")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_end_of_an_undo_does_not_hide_an_earlier_one() {
+    let e = editor().await;
+    let [first, second] = two_undos(&e, (60, 5)).await;
+    second.await.expect("no panic");
+    assert!(!first.is_finished());
+    // The older edit came after the first undo.
+    assert!(matches!(e.t.undo().await, Done(_)));
+    assert_eq!(e.t.undo().await, busy("PAY-155"));
+    first.await.expect("no panic");
+}

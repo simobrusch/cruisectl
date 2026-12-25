@@ -14,11 +14,12 @@ use super::keys::is_plain;
 use super::menu::{Menu, Picked};
 use super::new_story::{NOT_HERE, Writing};
 use super::pasted::Texts;
-use super::questions::{Answer, Question};
+use super::posts::Posting;
+use super::questions::{Answer, Question, ToShow};
 use super::sprints::SprintBox;
 use super::typed::TypedWord;
 use super::{App, Effect};
-use crate::domain::{Action, Consent};
+use crate::domain::{Action, Consent, PostRequest, StoryRequest};
 use crate::protocol::{ActionOutcome, ToEngine};
 use crate::ui::hits::Hits;
 use crate::ui::theme::Theme;
@@ -44,6 +45,8 @@ pub(super) enum Dialog {
     Menu(Menu),
     /// A new story that is being written.
     Story(Box<Writing>),
+    /// A comment that is being written, or time.
+    Post(Box<Posting>),
     /// What an AI suggests.
     Ideas(Box<Ideas>),
     /// What a sprint needs before it is created, starts or ends.
@@ -102,6 +105,7 @@ impl Dialog {
             Self::Address(address) => address.draw(frame, body, theme, now, waiting, hits),
             Self::Menu(menu) => menu.draw(frame, body, theme, now, hits),
             Self::Story(writing) => writing.draw(frame, body, theme, now, waiting, hits),
+            Self::Post(posting) => posting.draw(frame, body, theme, now, hits),
             Self::Ideas(ideas) => ideas.draw(frame, body, theme, now, hits),
             Self::Sprint(sprint) => sprint.draw(frame, body, theme, now, hits),
             Self::Typed(typed) => typed.draw(frame, body, theme, now, hits),
@@ -118,6 +122,7 @@ impl Dialog {
             Self::Address(address) => address.takes_answers(now),
             Self::Menu(menu) => menu.takes_answers(now),
             Self::Story(writing) => writing.takes_answers(now),
+            Self::Post(posting) => posting.takes_answers(now),
             Self::Ideas(ideas) => ideas.takes_answers(now),
             Self::Sprint(sprint) => sprint.takes_answers(now),
             Self::Form(form) => form.takes_answers(now),
@@ -165,12 +170,12 @@ impl Dialog {
             Self::Question(question) => {
                 matches!(
                     question.yes,
-                    Answer::Act(..) | Answer::Story(_) | Answer::Sprint(_)
+                    Answer::Act(..) | Answer::Story(_) | Answer::Post(_) | Answer::Sprint(_)
                 )
             }
             // It knows its account, and nobody wants to lose a text. The others are
             // about GitHub.
-            Self::Story(_) | Self::Form(_) | Self::Typed(_) => false,
+            Self::Story(_) | Self::Post(_) | Self::Form(_) | Self::Typed(_) => false,
             Self::Choices(_)
             | Self::Address(_)
             | Self::Menu(_)
@@ -273,6 +278,7 @@ impl App {
                 }
             },
             Some(Dialog::Story(_)) => self.on_story_key(event),
+            Some(Dialog::Post(_)) => self.on_post_key(event),
             Some(Dialog::Ideas(ideas)) => {
                 let wish = ideas.on_key(event, now);
                 self.on_ideas_wish(wish)
@@ -366,6 +372,25 @@ impl App {
         shown.into_iter().collect()
     }
 
+    /// The user has closed the question with this, so the engine needn't keep it any
+    /// more. Nobody waits for the answer.
+    fn say_shown(&mut self, notice: ToShow) -> Effect {
+        self.last_ask += 1;
+        let (ask, account) = (self.last_ask, self.account());
+        Effect::Send(match notice {
+            ToShow::Replaced(notice) => ToEngine::NewStory {
+                ask,
+                account,
+                request: Box::new(StoryRequest::Shown { notice }),
+            },
+            ToShow::Readers(id) => ToEngine::Post {
+                ask,
+                account,
+                request: Box::new(PostRequest::Shown { id }),
+            },
+        })
+    }
+
     fn settle(&mut self, answer: Answer) -> Vec<Effect> {
         match answer {
             Answer::Act(id, action) => self.act_again(id, action, true),
@@ -401,6 +426,7 @@ impl App {
             }
             Answer::Restart(_) => self.restart_engine(),
             Answer::Story(yes) => self.on_yes(yes),
+            Answer::Post(yes) => self.on_post_yes(yes),
             Answer::Sprint(yes) => self.on_sprint_yes(yes),
             answer => {
                 self.dialogs.pop_front();

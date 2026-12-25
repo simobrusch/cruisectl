@@ -16,6 +16,7 @@ fn thread(numbers: std::ops::RangeInclusive<i64>, total: u64) -> StoryDetails {
         author: person("Jonas"),
         at: Timestamp::from_second(number).expect("a time"),
         text: vec![paragraph(&format!("Comment {number}."))],
+        audience: None,
     };
     let comments: Vec<_> = numbers.map(comment).collect();
     StoryDetails {

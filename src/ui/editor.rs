@@ -9,9 +9,11 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use serde::Serialize;
+
 use crate::domain::KnownText;
 use crate::paths::Paths;
-use crate::story_draft::{EditedText, EditorFile, EditorFiles};
+use crate::story_draft::{EditedPost, EditedText, EditorFile, EditorFiles};
 
 /// Without a wish of the user, the first of these that is there.
 const USUAL: [&str; 3] = ["nvim", "vim", "vi"];
@@ -66,8 +68,10 @@ impl Edited {
 /// What to change in the editor.
 #[derive(Clone, Copy, Debug)]
 pub enum What<'a> {
-    /// A text of a new story, which has a draft on disk.
+    /// A text of a story, which has a draft on disk.
     Story(&'a EditedText),
+    /// The same for a comment.
+    Post(&'a EditedPost),
     /// Any other text.
     Text(&'a str),
 }
@@ -75,6 +79,8 @@ pub enum What<'a> {
 #[derive(Clone, Debug)]
 pub struct Editor {
     files: EditorFiles,
+    /// The same for comments.
+    posts: EditorFiles,
     /// Programs with their arguments, the best one first.
     commands: Vec<Vec<OsString>>,
 }
@@ -89,6 +95,7 @@ impl Editor {
         let commands = wishes.chain(usual).filter(|words| !words.is_empty());
         Self {
             files: EditorFiles::new(paths),
+            posts: EditorFiles::of_posts(paths),
             commands: commands.collect(),
         }
     }
@@ -96,7 +103,8 @@ impl Editor {
     /// Blocks until the editor ends. It gets the terminal of this program.
     pub fn edit(&self, what: What) -> Edited {
         match what {
-            What::Story(about) => self.edit_story(about),
+            What::Story(about) => self.edit_draft(&self.files, about, about.text_in(&about.input)),
+            What::Post(about) => self.edit_draft(&self.posts, about, &about.input.text),
             What::Text(text) => self.edit_text(text),
         }
     }
@@ -127,9 +135,8 @@ impl Editor {
         }
     }
 
-    fn edit_story(&self, about: &EditedText) -> Edited {
-        let before = about.text_in(&about.input);
-        let file = match self.files.lend(about, before) {
+    fn edit_draft(&self, files: &EditorFiles, about: &impl Serialize, before: &str) -> Edited {
+        let file = match files.lend(about, before) {
             Ok(file) => file,
             Err(source) => return Edited::nothing(&EditorError::File(source)),
         };
@@ -148,7 +155,7 @@ impl Editor {
             (read, ended) => {
                 // Without a look at it, it stays.
                 if let Ok(text) = read {
-                    self.files.remove(KnownText::of(file.id, &text));
+                    files.remove(KnownText::of(file.id, &text));
                 }
                 Edited::nothing(&ended.err().unwrap_or(EditorError::Unchanged))
             }

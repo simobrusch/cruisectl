@@ -18,7 +18,7 @@ use crate::config::Config;
 use crate::domain::{JiraAccount, StoryInput, StoryKey, Unsaved, UnsavedStage, in_line};
 use crate::engine::text::{REPORT, SLOW_DISK};
 use crate::story_draft::{
-    Draft, DraftStage, DraftStore, EditStore, Finished, Sources, Template, TemplateFile,
+    Draft, DraftStage, DraftStore, EditStore, Finished, PostStore, Sources, Template, TemplateFile,
 };
 
 /// How long the disk may take.
@@ -31,6 +31,7 @@ pub(super) const LAG: Duration = Duration::from_secs(2 * 60);
 pub struct Desk {
     pub(in crate::engine) store: DraftStore,
     pub(in crate::engine) edits: EditStore,
+    pub(in crate::engine) posts: PostStore,
     /// `None` in the demo, which has nothing to do with the user's settings.
     pub(super) settings: Option<PathBuf>,
     /// `None` where no AI can write stories.
@@ -43,6 +44,7 @@ impl Desk {
     pub fn new(store: DraftStore, settings: Option<PathBuf>) -> Self {
         Self {
             edits: store.edits(),
+            posts: store.posts().clone(),
             store,
             settings,
             ai: None,

@@ -5,9 +5,10 @@ use ratatui::text::Span;
 
 use super::doc::{Doc, GAP, Link};
 use super::shorten::{Long, name};
+use super::talk::part_of;
 use super::words::age;
 use super::{Context, rich, story};
-use crate::domain::{Attachment, Linked, Story, StoryDetails, read_criteria};
+use crate::domain::{Attachment, Linked, RichComment, Story, StoryDetails, read_criteria};
 use crate::ui::text::{clean, fit, pad, width};
 
 /// The widest relation, such as `is blocked by`.
@@ -141,15 +142,21 @@ fn draw_comments(doc: &mut Doc, details: &StoryDetails, context: &Context) {
         if number > 0 {
             doc.gap();
         }
-        // So that the place stays when an earlier comment gets longer.
-        doc.part(format!("comment {} {}", comment.at, comment.id));
+        doc.part(part_of(comment));
         let at = age(context.now, comment.at);
         doc.line(vec![
             Span::styled(name(&comment.author.name), doc.theme.title()),
             doc.dim(format!("   {at}")),
+            Span::styled(limits(comment), doc.theme.warning()),
         ]);
         rich::draw(doc, 2, &comment.text);
     }
+}
+
+/// Who sees it, if not everybody.
+fn limits(comment: &RichComment) -> String {
+    let audience = comment.audience.as_ref();
+    audience.map_or(String::new(), |audience| clean(&format!("   {audience}")))
 }
 
 /// Such as `512 B`, `145 KB` or `2.2 MB`.

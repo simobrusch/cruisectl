@@ -4,7 +4,7 @@ expression: ui.text()
 ---
   DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
  My work  Board  Backlog  Pipelines  Agents  Log                 synced 20s ago
- / Filter   Enter Open   : Type a command   ? All keys
+ / Filter   Enter Open   c Comment   T Log time   : Type a command   ? All keys
 ────────────────────────────────────────────────────────────────────────────────
  Today
    11:57  You        Move to Done      PAY-133  PAY-133 needs one more approval

@@ -10,14 +10,16 @@ use uuid::Uuid;
 
 use crate::domain::{
     BoardKind, Changed, Column, Created, Denied, FieldAnswer, HistoryMark, IssueId, JiraAccount,
-    Landed, NewStory, OpenStory, Person, Session, Spot, Sprint, SprintContents, SprintFacts,
-    Status, StatusId, Story, StoryChange, StoryDetails, StoryForm, StoryKey, list_name,
+    Landed, NewStory, OpenStory, Person, PostKind, Session, Spot, Sprint, SprintContents,
+    SprintFacts, Status, StatusId, Story, StoryChange, StoryDetails, StoryForm, StoryKey,
+    list_name,
 };
 use crate::pty::Launch;
 
 mod error;
 mod github;
 mod not_connected;
+mod post;
 mod sprints;
 
 pub use error::{LoginProblem, PortError, no_connection};
@@ -27,6 +29,10 @@ pub use github::{
 };
 use not_connected::NotConnected;
 pub use not_connected::not_connected;
+pub use post::{
+    CommentEdit, LostPost, NewComment, NewPost, NotPosted, OpenPost, OpenedComment, Posted,
+    WorkEntry,
+};
 use sprints::no_sprints;
 pub use sprints::{NewSprint, SprintStart};
 
@@ -297,6 +303,23 @@ pub trait Jira: Send + Sync {
         Err(cannot_edit())
     }
 
+    /// What there is to write a comment or log time with. An error says why that
+    /// isn't possible for this story.
+    async fn open_post(&self, _: &StoryKey, _: &PostKind) -> Result<OpenPost, PortError> {
+        Err(cannot_post())
+    }
+
+    /// Sends a comment, a change of one or logged time. Call this once for a mark.
+    async fn post(&self, _: &NewPost) -> Result<Posted, NotPosted> {
+        Err(cannot_post().into())
+    }
+
+    /// What the service has of this one, after an answer got lost. A `None` soon
+    /// after it was sent proves nothing.
+    async fn find_post(&self, _: &LostPost) -> Result<Option<Posted>, PortError> {
+        Err(cannot_post())
+    }
+
     /// The active and the future sprints of the board, in Jira's order.
     async fn sprints(&self) -> Result<Vec<SprintFacts>, PortError> {
         Err(no_sprints())
@@ -389,6 +412,10 @@ fn cannot_create() -> PortError {
 
 fn cannot_edit() -> PortError {
     PortError::NotSent("Stories can't be edited here.".into())
+}
+
+fn cannot_post() -> PortError {
+    PortError::NotSent("Comments can't be written here.".into())
 }
 
 /// The services cruisectl talks to.

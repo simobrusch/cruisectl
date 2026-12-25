@@ -6,7 +6,9 @@ use std::collections::HashSet;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::{Block, Entries, Person, StoryKey, criteria, pieces, valid_line, valid_row};
+use super::{
+    Audience, Block, Closed, Entries, Person, StoryKey, criteria, pieces, valid_line, valid_row,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoryDetails {
@@ -29,6 +31,7 @@ pub struct StoryDetails {
     pub attachments: Vec<Attachment>,
     /// The page of the story. Check it before you open it.
     pub url: String,
+    pub closed: Closed,
 }
 
 impl StoryDetails {
@@ -122,6 +125,8 @@ pub struct RichComment {
     pub author: Person,
     pub at: Timestamp,
     pub text: Vec<Block>,
+    /// `None` if everybody who sees the story sees it.
+    pub audience: Option<Audience>,
 }
 
 /// Another story that has to do with this one.
@@ -154,6 +159,7 @@ mod tests {
             author: alex(),
             at: Timestamp::from_second(*second).expect("a time"),
             text: Vec::new(),
+            audience: None,
         };
         StoryDetails {
             comments: seconds.iter().map(comment).collect(),
