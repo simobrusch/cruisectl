@@ -1,5 +1,7 @@
 //! Starts runs, also once more, and cancels them.
 
+use std::cmp::Ordering;
+
 use jiff::{SignedDuration, Timestamp};
 use reqwest::Method;
 use serde::Deserialize;
@@ -37,6 +39,12 @@ struct Raw {
 #[derive(Clone, Deserialize)]
 struct Actor {
     id: u64,
+}
+
+#[derive(Clone, Deserialize)]
+struct RawJob {
+    run_id: u64,
+    run_attempt: Option<u32>,
 }
 
 fn first() -> u32 {
@@ -158,12 +166,41 @@ async fn rerun(
         "GitHub starts a run again only for 30 days, and this one is older. \
          Start its workflow anew with :run."
     } else {
-        let run = run.to_string();
+        let id = run.to_string();
         return match what {
-            RerunWhat::All => post(hands, repo, &["runs", &run, "rerun"]).await,
-            RerunWhat::Failed => post(hands, repo, &["runs", &run, "rerun-failed-jobs"]).await,
-            RerunWhat::Job(job) => post(hands, repo, &["jobs", &job.to_string(), "rerun"]).await,
+            RerunWhat::All => post(hands, repo, &["runs", &id, "rerun"]).await,
+            RerunWhat::Failed => post(hands, repo, &["runs", &id, "rerun-failed-jobs"]).await,
+            RerunWhat::Job(job) => {
+                check_job(hands, repo, run, attempt, job).await?;
+                post(hands, repo, &["jobs", &job.to_string(), "rerun"]).await
+            }
         };
+    };
+    Err(Failed::NotSent(why.into()))
+}
+
+/// GitHub starts a job alone only if the last attempt had it. After the failed jobs
+/// ran again, the others still belong to the attempt before.
+async fn check_job(
+    hands: &Hands<'_>,
+    repo: &str,
+    run: u64,
+    attempt: u32,
+    job: u64,
+) -> Result<(), Failed> {
+    let (owner, name) = owner_and_name(repo)?;
+    let at = ["repos", owner, name, "actions", "jobs", &job.to_string()];
+    let read = hands.reader().get::<RawJob>(&at, &[]).await;
+    let read = read.map_err(Failed::before_change)?.into_inner();
+    let (Read::Whole(job) | Read::Part(job, _)) = &*read;
+    let why = match job.run_attempt.map(|its| its.cmp(&attempt)) {
+        _ if job.run_id != run => "This job isn't in this run. Look at the run again.",
+        Some(Ordering::Less) => {
+            "GitHub can't run this job alone, because the last attempt didn't include it. \
+             Run all jobs again."
+        }
+        Some(Ordering::Greater) => OTHER_ATTEMPT,
+        Some(Ordering::Equal) | None => return Ok(()),
     };
     Err(Failed::NotSent(why.into()))
 }

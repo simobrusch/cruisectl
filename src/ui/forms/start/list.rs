@@ -71,7 +71,12 @@ impl List {
         let search = self.search.text().trim().to_lowercase();
         let entries = self.entries.iter();
         entries
-            .filter(|entry| entry.name.to_lowercase().contains(&search))
+            .filter(|entry| {
+                let texts = [&entry.name, &entry.note];
+                texts
+                    .iter()
+                    .any(|text| text.to_lowercase().contains(&search))
+            })
             .collect()
     }
 

@@ -1,15 +1,15 @@
 //! What needs a yes, or a typed word, before it happens on GitHub.
 
-use std::iter::once;
-
-use super::{Consent, Deed, Errand, RerunWhat};
-use crate::clean::clean;
-use crate::domain::{Cleanliness, MergeMethod, Pr, PrId, ReviewKind, Run, Sha, Snapshot};
+use super::{Consent, Deed, Errand, RerunWhat, StartNames};
+use crate::clean::{clean, show_hidden};
+use crate::domain::{BAR, Cleanliness, MergeMethod, Pr, PrId, ReviewKind, Run, Sha, Snapshot};
 
 /// So many letters of a commit are enough to tell it from others.
 const SHORT: usize = 7;
 /// So many characters of a name still leave room for the question around it.
 const LONGEST: usize = 60;
+/// Stands for a space that nobody would see.
+const SPACE: &str = "<space>";
 const NOBODY_KNOWS: &str = " Nobody knows whether it is clean.";
 
 /// What the user has to do first.
@@ -50,7 +50,7 @@ impl Ask {
 
 /// One question for the deed and for what follows it.
 pub fn question_about(errand: &Errand, s: &Snapshot) -> Option<Ask> {
-    let first = question(&errand.deed, s)?;
+    let first = ask_about(&errand.deed, errand.start.as_ref(), s)?;
     let Some(then) = &errand.then else {
         return Some(first);
     };
@@ -64,6 +64,10 @@ pub fn question_about(errand: &Errand, s: &Snapshot) -> Option<Ask> {
 /// The question to ask before the deed, or `None` if it stays on this computer.
 /// Everything else can be seen by others and can't be taken back.
 pub fn question(deed: &Deed, s: &Snapshot) -> Option<Ask> {
+    ask_about(deed, None, s)
+}
+
+fn ask_about(deed: &Deed, start_names: Option<&StartNames>, s: &Snapshot) -> Option<Ask> {
     let text = match deed {
         Deed::Link { .. } | Deed::ForgetLink { .. } | Deed::Answer { .. } => return None,
         Deed::Deploy {
@@ -144,15 +148,15 @@ pub fn question(deed: &Deed, s: &Snapshot) -> Option<Ask> {
             ..
         } => format!(
             "Force {} to end? Its jobs can't clean up then.",
-            run_name(repo, *run, s)
+            run_at(repo, *run, s)
         ),
-        Deed::Cancel { repo, run, .. } => format!("Cancel {}?", run_name(repo, *run, s)),
+        Deed::Cancel { repo, run, .. } => format!("Cancel {}?", run_at(repo, *run, s)),
         Deed::Start {
             repo,
             workflow,
             branch,
             inputs,
-        } => start(repo, *workflow, branch, inputs, s),
+        } => start(repo, *workflow, branch, inputs, start_names),
     };
     Some(Ask::Yes(text))
 }
@@ -258,6 +262,20 @@ fn run_name(repo: &str, id: u64, s: &Snapshot) -> String {
     known_run(repo, id, s).map_or_else(|| format!("run {id} of {repo}"), named)
 }
 
+/// With its repo, since the workflows of many repos have the same names.
+fn run_in(repo: &str, id: u64, s: &Snapshot) -> String {
+    let named = |run: &Run| {
+        let (workflow, branch) = (quoted(&run.workflow), quoted(&run.branch));
+        format!("{workflow} in {repo} on {branch}")
+    };
+    known_run(repo, id, s).map_or_else(|| format!("run {id} of {repo}"), named)
+}
+
+fn run_at(repo: &str, id: u64, s: &Snapshot) -> String {
+    let at = known_run(repo, id, s).map(|run| format!(" at {}", short(&run.head)));
+    run_in(repo, id, s) + &at.unwrap_or_default()
+}
+
 fn known_run<'a>(repo: &str, id: u64, s: &'a Snapshot) -> Option<&'a Run> {
     let mut runs = s.runs.iter();
     runs.find(|run| run.repo == repo && run.id == id)
@@ -280,30 +298,64 @@ fn rerun(repo: &str, id: u64, what: RerunWhat, s: &Snapshot) -> String {
     let at = known.map(|run| format!(", {}", short(&run.head)));
     format!(
         "Run {what} of {} again? It uses the same commit as before{}.",
-        run_name(repo, id, s),
+        run_in(repo, id, s),
         at.unwrap_or_default()
     )
 }
 
-/// With all values, each whole and on a line of its own.
+/// Each value stands behind a bar, so that none can look like a part of the question,
+/// however many rows it takes.
 fn start(
     repo: &str,
     workflow: u64,
     branch: &str,
     inputs: &[(String, String)],
-    s: &Snapshot,
+    names: Option<&StartNames>,
 ) -> String {
-    let series = workflow.to_string();
-    let mut runs = s.runs.iter();
-    let run = runs.find(|run| run.repo == repo && run.series == series);
-    let name = run.map_or_else(|| "this workflow".into(), |run| quoted(&run.workflow));
-    let first = format!("Start {name} in {repo} on {}?", quoted(branch));
-    let values = inputs.iter().map(|(name, value)| {
-        let value = one_line(value).replace('"', "'");
-        format!("{}: \"{value}\"", quoted(name))
-    });
-    let lines: Vec<String> = once(first).chain(values).collect();
+    let what = names.map_or_else(
+        || format!("the workflow {workflow}"),
+        |names| format!("{} ({})", quoted(&names.workflow), quoted(&names.file)),
+    );
+    let mut lines = vec![format!("Start {what} in {repo} on {}?", exact(branch))];
+    let value =
+        |(name, value): &(String, String)| format!("{BAR}{}: {}", exact(name), exact(value));
+    lines.extend(inputs.iter().map(value));
+    let unset = names.map_or(&[][..], |names| &names.unset);
+    if !unset.is_empty() {
+        let unset: Vec<_> = unset.iter().map(|name| exact(name)).collect();
+        lines.push(format!(
+            "These have no value and aren't sent: {}.",
+            unset.join(", ")
+        ));
+    }
     lines.join("\n")
+}
+
+/// The whole text so that two different ones never read the same. What can't be seen
+/// has a name. That includes a space beside another one or at an end, because the
+/// window breaks lines at spaces and shows only one.
+fn exact(text: &str) -> String {
+    let marked = text.replace('\\', r"\\").replace('"', "\\\"");
+    let marked = marked.replace("<U+", r"\<U+").replace(SPACE, r"\<space>");
+    let marked = show_hidden(&marked);
+    let mut out = String::from("\"");
+    let mut letters = marked.chars().peekable();
+    let mut before = None;
+    while let Some(c) = letters.next() {
+        let is_alone = !matches!(before, None | Some(' ')) && letters.peek().is_some();
+        match c {
+            ' ' if is_alone => out.push(' '),
+            ' ' => out.push_str(SPACE),
+            '\n' => out.push_str(r"\n"),
+            '\r' => out.push_str(r"\r"),
+            '\t' => out.push_str(r"\t"),
+            c if c.is_whitespace() => out.push_str(&format!("<U+{:04X}>", u32::from(c))),
+            c => out.push(c),
+        }
+        before = Some(c);
+    }
+    out.push('"');
+    out
 }
 
 fn short(sha: &Sha) -> String {

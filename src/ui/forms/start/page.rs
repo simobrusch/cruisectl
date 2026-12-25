@@ -10,6 +10,9 @@ use crate::ui::hits::{Pane, Target};
 use crate::ui::screens::View;
 use crate::ui::text::{fit, wrap};
 
+/// So many rows a text of others can take. What the user fills in needs the room.
+const MOST_ROWS: usize = 4;
+
 pub struct Page<'a> {
     pub title: &'a str,
     pub about: &'a [String],
@@ -27,10 +30,8 @@ impl Page<'_> {
     pub fn draw(&self, frame: &mut Frame, area: Rect, view: &View) -> Rect {
         view.hits.add(area, Target::Pane(Pane::Dialog));
         let columns = usize::from(area.width);
-        let about: Vec<Line> = self
-            .about
-            .iter()
-            .flat_map(|text| wrap(text, columns))
+        let about = self.about.iter().flat_map(|text| cut(text, columns));
+        let about: Vec<Line> = about
             .map(|row| Line::styled(row, view.theme.dim()))
             .collect();
         let row = Constraint::Length(1);
@@ -64,4 +65,16 @@ impl Page<'_> {
         place(view.hits, keys, self.hints);
         inside
     }
+}
+
+/// The rows of a text, with a sign at the end if there are more.
+fn cut(text: &str, columns: usize) -> Vec<String> {
+    let mut rows = wrap(text, columns);
+    if rows.len() > MOST_ROWS {
+        rows.truncate(MOST_ROWS);
+        if let Some(last) = rows.last_mut() {
+            *last = fit(&format!("{last}\u{2026}"), columns);
+        }
+    }
+    rows
 }

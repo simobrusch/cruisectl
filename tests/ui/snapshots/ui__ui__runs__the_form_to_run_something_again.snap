@@ -6,7 +6,7 @@ expression: ui.text()
  My work  Board  Backlog  Pipelines  Agents  Log                 synced 20s ago
 
 ────────────────────────────────────────────────────────────────────────────────
- Run "CI" on "PAY-148-fix-date-parsing" again?
+ Run "CI" in shop/billing-api on "PAY-148-fix-date-parsing" again?
  It uses the same commit as before, 71e6b2c, even if there are newer ones. Jobs
  that need a chosen one run again too.
 

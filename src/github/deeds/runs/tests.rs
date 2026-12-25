@@ -9,6 +9,7 @@ use crate::github::tests::start;
 
 const ALEX: &str = "101";
 const RUN: &str = "/repos/shop/pay/actions/runs/9";
+const JOB: &str = "/repos/shop/pay/actions/jobs/31";
 const RUNS: &str = "/repos/shop/pay/actions/workflows/7/runs";
 const START: &str = "/repos/shop/pay/actions/workflows/7/dispatches";
 
@@ -31,6 +32,11 @@ fn run(status: &str, conclusion: Option<&str>) -> Value {
     })
 }
 
+/// The job 31, which belongs to this run and started in this attempt.
+fn job(run: u64, attempt: impl Into<Value>) -> Value {
+    json!({"id": 31, "run_id": run, "run_attempt": attempt.into(), "name": "lint"})
+}
+
 fn failed() -> Value {
     run("completed", Some("failure"))
 }
@@ -42,7 +48,7 @@ fn with(mut run: Value, name: &str, value: impl Into<Value>) -> Value {
 
 async fn github(run: Value) -> (Fake, Client) {
     let data = Data::default().person("ghp_made-up-by-alex", 101, "alex");
-    start(data.page(RUN, run)).await
+    start(data.page(RUN, run).page(JOB, job(9, 2))).await
 }
 
 fn rerun(what: RerunWhat) -> Deed {
@@ -153,6 +159,49 @@ async fn what_can_not_start_again_is_said_before_anything_is_sent() {
         "GitHub starts a run again at most 50 times, and this one has had them all. Start its \
          workflow anew with :run."
     );
+}
+
+/// A job that wasn't started again keeps its old attempt, and GitHub refuses it then.
+#[tokio::test(start_paused = true)]
+async fn a_job_of_an_older_attempt_can_not_run_alone() {
+    let old = "GitHub can't run this job alone, because the last attempt didn't include it. \
+               Run all jobs again.";
+    let newer = "The run was started again meanwhile. Look at it again.";
+    let other = "This job isn't in this run. Look at the run again.";
+    for (job, why) in [
+        (job(9, 1), Some(old)),
+        (job(9, 3), Some(newer)),
+        (job(8, 2), Some(other)),
+        // Nobody knows, so GitHub decides.
+        (job(9, Value::Null), None),
+    ] {
+        let (fake, client) = github(failed()).await;
+        fake.edit(|github| github.put(JOB, job));
+        let path = "/repos/shop/pay/actions/jobs/31/rerun";
+        fake.on("POST", API, path, Reply::json(201, &json!({})));
+
+        let made = send(&client, &rerun(RerunWhat::Job(31))).await;
+
+        let expected = why.map_or(Ok(Made::Done), |why| Err(Failed::NotSent(why.into())));
+        assert_eq!(made, expected);
+        assert_eq!(paths(&fake).len(), usize::from(why.is_none()));
+    }
+}
+
+/// A header names what the address needs, whatever is wrong.
+#[tokio::test(start_paused = true)]
+async fn a_refusal_keeps_the_words_of_github() {
+    let (fake, client) = github(failed()).await;
+    let path = "/repos/shop/pay/actions/jobs/31/rerun";
+    let why = "Only jobs from the current attempt can be re-run";
+    let reply = Reply::says(403, why).header("x-accepted-github-permissions", "actions=write");
+    fake.on("POST", API, path, reply);
+
+    let made = send(&client, &rerun(RerunWhat::Job(31))).await;
+
+    let said = made.expect_err("a refusal").to_string();
+    let expected = format!("GitHub doesn't let your login do this: {why} (needs actions: write)");
+    assert_eq!(said, expected);
 }
 
 #[tokio::test(start_paused = true)]
@@ -335,6 +384,24 @@ async fn a_start_without_an_answer_never_starts_twice() {
     // GitHub can be slow to show it, so nobody may believe that it isn't there.
     assert_eq!(started_among(&others).await.1, Found::Unclear);
     assert_eq!(started_among(&[mine(6), mine(7)]).await.1, Found::Unclear);
+}
+
+/// Another one could be mine too.
+#[tokio::test(start_paused = true)]
+async fn a_run_in_a_list_that_lacks_some_is_not_surely_the_one() {
+    let run = started(6, 101, "2026-12-24T10:00:05Z");
+    let page = Reply::json(200, &json!({"total_count": 1, "workflow_runs": [run]}));
+    for (reply, expected) in [
+        (page.clone(), Found::Made(Made::Started(Some(6)))),
+        (
+            page.header("X-GitHub-SSO", "partial-results; organizations=1"),
+            Found::Unclear,
+        ),
+    ] {
+        let (fake, client) = github(failed()).await;
+        fake.on("GET", API, RUNS, reply);
+        assert_eq!(found(&client, &begin()).await, Ok(expected));
+    }
 }
 
 #[tokio::test(start_paused = true)]

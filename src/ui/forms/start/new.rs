@@ -9,7 +9,7 @@ use ratatui::text::Line;
 use super::list::{Entry, List, draw_input};
 use super::page::{Page, hint};
 use super::values::Values;
-use crate::domain::{Content, Deed, PrId, Repo, Snapshot, Subject, Workflows};
+use crate::domain::{Content, Deed, Errand, PrId, Repo, Snapshot, StartNames, Subject, Workflows};
 use crate::ui::app::hints::Hint;
 use crate::ui::forms::{Form, FormStep, Opened};
 use crate::ui::screens::View;
@@ -27,29 +27,28 @@ const FOR_KEY: usize = 20;
 pub fn open(pr: Option<&PrId>, s: &Snapshot) -> Result<Opened, String> {
     // Where nobody knows the right, GitHub decides.
     let may_start = |repo: &&Repo| repo.right.may_write() != Some(false);
-    let repos: Vec<&Repo> = match pr {
-        Some(pr) => {
-            let known = s.repos.iter().find(|repo| repo.id == pr.repo);
-            let repo = known.ok_or(NO_REPO)?;
-            if !may_start(&repo) {
-                let repo = clean(&repo.id);
-                return Err(format!(
-                    "You may not start workflows in {repo}. Ask for write access."
-                ));
-            }
-            vec![repo]
+    if let Some(pr) = pr {
+        let repo = s.repos.iter().find(|repo| repo.id == pr.repo);
+        if !may_start(&repo.ok_or(NO_REPO)?) {
+            let repo = clean(&pr.repo);
+            return Err(format!(
+                "You may not start workflows in {repo}. Ask for write access."
+            ));
         }
-        None if s.repos.is_empty() => return Err(NO_REPO.into()),
-        None => s.repos.iter().filter(may_start).collect(),
-    };
+    }
+    if s.repos.is_empty() {
+        return Err(NO_REPO.into());
+    }
+    let repos: Vec<&Repo> = s.repos.iter().filter(may_start).collect();
     if repos.is_empty() {
         let why = "You may not start workflows in any of your repos. Ask for write access.";
         return Err(why.into());
     }
+    let first = pr.map(|pr| pr.repo.as_str());
     let pr = pr.and_then(|id| s.prs.iter().find(|pr| pr.id == *id));
     // The branch of a fork is in another repo, whose name stands in front.
     let branch = pr.map(|pr| &pr.branch).filter(|name| !name.contains(':'));
-    Ok(Opened::Form(Box::new(NewForm::new(&repos, branch))))
+    Ok(Opened::Form(Box::new(NewForm::new(&repos, first, branch))))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,7 +85,8 @@ struct NewForm {
 }
 
 impl NewForm {
-    fn new(repos: &[&Repo], branch: Option<&String>) -> Self {
+    /// Begins in the repo `first`, or in the only one there is.
+    fn new(repos: &[&Repo], first: Option<&str>, branch: Option<&String>) -> Self {
         let entries = repos.iter().map(|repo| Entry::new(&repo.id, &repo.id, ""));
         let known = repos.iter();
         let known = known.map(|repo| (repo.id.clone(), repo.default_branch.clone()));
@@ -105,8 +105,13 @@ impl NewForm {
             values: Values::default(),
             problem: None,
         };
-        if let [repo] = repos {
-            form.take_repo(&repo.id);
+        let only = match repos {
+            [repo] => Some(repo.id.as_str()),
+            _ => None,
+        };
+        if let Some(first) = first.or(only) {
+            form.repo_list.choose(first);
+            form.take_repo(first);
         }
         if let Some(branch) = branch {
             form.branch.set(branch.clone());
@@ -226,15 +231,23 @@ impl NewForm {
         };
         let repo = repo.clone();
         match self.values.sent() {
-            Ok(inputs) => FormStep::Send(Box::new(
-                Deed::Start {
+            Ok(sent) => {
+                let names = self.workflow.as_ref().map(|entry| StartNames {
+                    workflow: entry.name.clone(),
+                    file: entry.note.clone(),
+                    unset: sent.unset,
+                });
+                let deed = Deed::Start {
                     repo,
                     workflow,
                     branch,
-                    inputs,
-                }
-                .into(),
-            )),
+                    inputs: sent.values,
+                };
+                FormStep::Send(Box::new(Errand {
+                    start: names,
+                    ..deed.into()
+                }))
+            }
             Err(why) => {
                 self.problem = Some(why);
                 FormStep::Stay
@@ -295,14 +308,15 @@ impl NewForm {
 
     fn title(&self) -> String {
         let repo = clean(self.repo.as_deref().unwrap_or_default());
-        let workflow = self.workflow.as_ref().map_or("", |entry| &entry.name);
+        let named = |entry: &Entry| format!("\"{}\" ({})", entry.name, entry.note);
+        let workflow = self.workflow.as_ref().map_or_else(String::new, named);
         match self.step {
             Step::Repo => "Start a workflow in which repo?".into(),
             Step::Workflow => format!("Which workflow of {repo}?"),
-            Step::Branch => format!("Start \"{workflow}\" in {repo} from which branch or tag?"),
+            Step::Branch => format!("Start {workflow} in {repo} from which branch or tag?"),
             Step::Values => {
                 let branch = clean(self.branch.text().trim());
-                format!("Start \"{workflow}\" in {repo} on \"{branch}\"")
+                format!("Start {workflow} in {repo} on \"{branch}\"")
             }
         }
     }

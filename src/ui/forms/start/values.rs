@@ -66,6 +66,18 @@ impl Field {
         self.ask.name == ask.name && self.ask.kind == ask.kind && self.ask.default == ask.default
     }
 
+    /// Also if its default is none of its options, because nobody knows what GitHub
+    /// does with that.
+    fn has_to_be_filled(&self) -> bool {
+        let has_odd_default = match (&self.ask.kind, &self.ask.default) {
+            (InputKind::Choice(options), Some(default)) => {
+                !options.iter().any(|option| option.raw == default.raw)
+            }
+            _ => false,
+        };
+        self.ask.required || has_odd_default
+    }
+
     /// The next value, or the one before. A choice can be taken back only if GitHub
     /// wouldn't put a default in its place.
     fn turn(&mut self, forward: bool) {
@@ -130,7 +142,7 @@ impl Field {
             (Value::Yes(yes), _) => return Ok(Some(yes.to_string())),
             (Value::Choice(at), InputKind::Choice(options)) => {
                 let option = at.and_then(|at| options.get(at));
-                if option.is_none() && self.ask.required {
+                if option.is_none() && self.has_to_be_filled() {
                     return Err(format!("Choose a value for \"{name}\" first."));
                 }
                 return Ok(option.map(|option| option.raw.clone()));
@@ -163,7 +175,7 @@ impl Field {
             InputKind::Environment => "The name of an environment, as GitHub has it.",
             InputKind::Text | InputKind::Yes | InputKind::Choice(_) => "",
         };
-        let needed = if self.ask.required {
+        let needed = if self.has_to_be_filled() {
             "It has to be filled in."
         } else {
             ""
@@ -174,10 +186,19 @@ impl Field {
         } else {
             "."
         };
-        let parts = [&format!("{about}{end}"), takes, needed];
+        // A long text is cut at its end.
+        let parts = [needed, takes, &format!("{about}{end}")];
         let parts = parts.into_iter().filter(|part| !part.is_empty());
         parts.collect::<Vec<_>>().join(" ")
     }
+}
+
+/// What GitHub gets.
+#[derive(Debug, Default)]
+pub struct Sent {
+    pub values: Vec<(String, String)>,
+    /// The inputs that aren't sent.
+    pub unset: Vec<String>,
 }
 
 #[derive(Debug, Default)]
@@ -210,19 +231,22 @@ impl Values {
         fields.position(|field| field.ask.name == name)
     }
 
-    /// All of them, or what is missing. The cursor goes there.
-    pub fn sent(&mut self) -> Result<Vec<(String, String)>, String> {
-        let mut values = Vec::new();
+    /// All of them, and the names of those without one. Or what is missing, and the
+    /// cursor goes there.
+    pub fn sent(&mut self) -> Result<Sent, String> {
+        let mut sent = Sent::default();
         for (index, field) in self.fields.iter().enumerate() {
+            let name = field.ask.name.clone();
             match field.sent() {
-                Ok(value) => values.extend(value.map(|value| (field.ask.name.clone(), value))),
+                Ok(Some(value)) => sent.values.push((name, value)),
+                Ok(None) => sent.unset.push(name),
                 Err(why) => {
                     self.cursor = index;
                     return Err(why);
                 }
             }
         }
-        Ok(values)
+        Ok(sent)
     }
 
     pub fn is_empty(&self) -> bool {

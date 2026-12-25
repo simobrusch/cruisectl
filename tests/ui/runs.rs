@@ -16,11 +16,11 @@ const GOING: u64 = 4;
 const PASSED: u64 = 6;
 const STAGING: u64 = 3;
 
-fn sends(id: u64, deed: Deed) -> Vec<Effect> {
+fn sends(id: u64, errand: impl Into<Errand>) -> Vec<Effect> {
     vec![Effect::Send(ToEngine::Do {
         id,
         me: snapshot().github_me.map(|me| me.id),
-        errand: Box::new(deed.into()),
+        errand: Box::new(errand.into()),
         consent: Consent::None,
     })]
 }
@@ -48,6 +48,17 @@ fn rerun(what: RerunWhat) -> Vec<Effect> {
 }
 
 fn start(workflow: u64, branch: &str, inputs: &[(&str, &str)]) -> Vec<Effect> {
+    start_without(&[], workflow, branch, inputs)
+}
+
+/// The same if these inputs have no value. The question names them, and also what the
+/// user saw of the workflow.
+fn start_without(
+    unset: &[&str],
+    workflow: u64,
+    branch: &str,
+    inputs: &[(&str, &str)],
+) -> Vec<Effect> {
     let inputs = inputs.iter();
     let inputs = inputs.map(|(name, value)| ((*name).into(), (*value).into()));
     let start = Deed::Start {
@@ -56,7 +67,20 @@ fn start(workflow: u64, branch: &str, inputs: &[(&str, &str)]) -> Vec<Effect> {
         branch: branch.into(),
         inputs: inputs.collect(),
     };
-    sends(1, start)
+    let (name, file) = match workflow {
+        STAGING => ("Deploy staging", "staging.yml"),
+        _ => ("Nightly e2e", "nightly.yml"),
+    };
+    let names = StartNames {
+        workflow: name.into(),
+        file: file.into(),
+        unset: unset.iter().map(|name| (*name).into()).collect(),
+    };
+    let errand = Errand {
+        start: Some(names),
+        ..start.into()
+    };
+    sends(1, errand)
 }
 
 /// The list of runs, with the cursor on this one.
@@ -129,7 +153,7 @@ fn a_run_is_forced_to_end_only_a_minute_after_it_was_cancelled() {
 fn r_runs_the_failed_jobs_again() {
     let mut ui = on(FAILED, snapshot());
     assert_eq!(ui.keys("r"), []);
-    assert!(ui.shows("Run \"CI\" on"), "{}", ui.text());
+    assert!(ui.shows("Run \"CI\" in"), "{}", ui.text());
 
     assert_eq!(ui.key(ENTER), rerun(RerunWhat::Failed));
 }
@@ -328,6 +352,45 @@ fn a_pull_request_starts_from_its_own_branch() {
     assert_eq!(ui.key(ENTER), start(2, branch, &[]));
 }
 
+/// It only begins there.
+#[test]
+fn from_a_pull_request_the_other_repos_are_a_step_back() {
+    let mut ui = tab(snapshot(), pr(88), "1");
+    ui.command(":run");
+    ui.read();
+    assert!(ui.shows("Which workflow of shop/billing-api?"));
+    ui.key(ESC);
+    assert!(ui.shows("Start a workflow in which repo?"), "{}", ui.text());
+    assert!(ui.shows("\u{258c} shop/billing-api"), "{}", ui.text());
+
+    ui.keys("web");
+    ui.key(ENTER);
+    ui.read();
+    ui.key(ENTER);
+    // The branch of the pull request isn't there.
+    assert!(ui.shows("Branch > trunk"), "{}", ui.text());
+}
+
+#[test]
+fn every_step_says_which_workflow_it_is() {
+    let mut ui = begin();
+    ui.keys("staging.yml");
+    ui.key(ENTER);
+    let title = "Start \"Deploy staging\" (staging.yml) in shop/billing-api";
+    assert!(ui.shows(title), "{}", ui.text());
+    ui.key(ENTER);
+    ui.read();
+    assert!(ui.shows(title), "{}", ui.text());
+
+    let mut ui = on(FAILED, snapshot());
+    ui.keys("r");
+    assert!(
+        ui.shows("Run \"CI\" in shop/billing-api on"),
+        "{}",
+        ui.text()
+    );
+}
+
 #[test]
 fn required_inputs_are_asked_for() {
     let needed = |name: &str, kind| Input {
@@ -356,7 +419,8 @@ fn required_inputs_are_asked_for() {
     ui.keys(" ");
 
     let values = [("version", "  v2"), ("size", "small")];
-    assert_eq!(ui.key(ENTER), start(STAGING, "main", &values));
+    let sent = start_without(&["note"], STAGING, "main", &values);
+    assert_eq!(ui.key(ENTER), sent);
 }
 
 #[test]
@@ -408,7 +472,26 @@ fn a_choice_and_a_yes_have_only_their_values() {
     ]);
     // Nothing is chosen, and that is possible again after the last value.
     ui.keys("   ");
-    assert_eq!(ui.key(ENTER), start(STAGING, "main", &[("debug", "false")]));
+    let sent = start_without(&["size"], STAGING, "main", &[("debug", "false")]);
+    assert_eq!(ui.key(ENTER), sent);
+}
+
+/// What GitHub would do with such a default is unknown.
+#[test]
+fn a_default_that_can_not_be_chosen_needs_a_choice() {
+    let mut size = input("size", InputKind::Choice(vec![plain("s"), plain("l")]));
+    size.default = Some(plain("xl"));
+    let mut ui = asked(&[size]);
+
+    assert_eq!(ui.key(ENTER), []);
+    assert!(
+        ui.shows("Choose a value for \"size\" first."),
+        "{}",
+        ui.text()
+    );
+    assert!(ui.shows("It has to be filled in."), "{}", ui.text());
+    ui.keys(" ");
+    assert_eq!(ui.key(ENTER), start(STAGING, "main", &[("size", "s")]));
 }
 
 /// The form asks GitHub again every 20 seconds.
@@ -437,7 +520,47 @@ fn what_was_typed_stays_when_github_answers_again() {
     ui.app.on_message(ToUi::Look { ask, at, answer });
 
     let values = [("debug", "true"), ("version", "v2")];
-    assert_eq!(ui.key(ENTER), start(STAGING, "main", &values));
+    let sent = start_without(&["why"], STAGING, "main", &values);
+    assert_eq!(ui.key(ENTER), sent);
+}
+
+/// Answers once more, as if somebody had changed the workflow meanwhile.
+fn gives_later(ui: &mut Ui, inputs: Option<&[Input]>) {
+    let later = now() + SignedDuration::from_secs(21);
+    let (ask, at) = ui.looks_for(later).expect("a question");
+    let inputs = inputs.map(<[Input]>::to_vec);
+    let answer = Ok(Box::new(Content::Inputs(Inputs { inputs })));
+    ui.app.on_message(ToUi::Look { ask, at, answer });
+}
+
+/// The same name can stand for something else by then.
+#[test]
+fn what_was_typed_goes_if_the_input_is_another_one() {
+    let old = input("target", InputKind::Text);
+    let other_kind = input("target", InputKind::Environment);
+    let mut other_default = old.clone();
+    other_default.default = Some(plain("test"));
+    for (new, sent) in [
+        (other_kind, start_without(&["target"], STAGING, "main", &[])),
+        (other_default, start(STAGING, "main", &[("target", "test")])),
+    ] {
+        let mut ui = asked(std::slice::from_ref(&old));
+        ui.keys("production");
+        gives_later(&mut ui, Some(&[new]));
+        assert!(!ui.shows("production"), "{}", ui.text());
+        assert_eq!(ui.key(ENTER), sent);
+    }
+}
+
+#[test]
+fn a_workflow_that_can_no_longer_start_by_hand_goes_back_to_the_branch() {
+    let mut ui = asked(&[input("version", InputKind::Text)]);
+
+    gives_later(&mut ui, None);
+
+    let why = "Choose another branch. The file on \"main\" can't be started by hand.";
+    assert!(ui.shows(why), "{}", ui.text());
+    assert!(ui.shows("Branch > main"), "{}", ui.text());
 }
 
 #[test]
@@ -644,9 +767,10 @@ fn a_long_list_of_inputs_can_be_scrolled() {
         ui.text()
     );
     ui.keys("last");
+    let unset: Vec<&str> = inputs[..24].iter().map(|one| one.name.as_str()).collect();
     assert_eq!(
         ui.key(ENTER),
-        start(STAGING, "main", &[("input-25", "last")])
+        start_without(&unset, STAGING, "main", &[("input-25", "last")])
     );
 }
 
@@ -658,4 +782,94 @@ fn the_form_for_the_values() {
     ui.key(ENTER);
     ui.read();
     insta::assert_snapshot!(ui.text());
+}
+
+/// The user has to see what they fill in.
+#[test]
+fn a_long_description_leaves_room_for_the_inputs() {
+    let mut one = input("version", InputKind::Text);
+    one.about = "word ".repeat(300);
+    one.required = true;
+    let mut ui = asked(&[one]);
+    ui.size = (80, 24);
+    assert!(ui.shows("\u{258c} version"), "{}", ui.text());
+    assert!(ui.shows("word\u{2026}"), "{}", ui.text());
+    assert!(ui.shows("It has to be filled in."), "{}", ui.text());
+}
+
+fn values_of(ui: &mut Ui, workflow: &str, inputs: &[Input]) {
+    ui.ctrl('u');
+    ui.keys(workflow);
+    ui.key(ENTER);
+    ui.key(ENTER);
+    gives(ui, inputs);
+}
+
+/// Two workflows can ask for the same name and mean something else.
+#[test]
+fn another_workflow_gets_no_values_of_the_last_one() {
+    let same = [input("version", InputKind::Text)];
+    let mut ui = begin();
+    values_of(&mut ui, "staging", &same);
+    ui.keys("v2");
+    ui.key(ESC);
+    ui.key(ESC);
+    ui.read();
+    ui.ctrl('u');
+    ui.keys("nightly");
+    ui.key(ENTER);
+    ui.key(ENTER);
+    // GitHub hasn't answered about this one.
+    assert!(!ui.shows("version"), "{}", ui.text());
+    assert!(ui.shows("Branch > main"), "{}", ui.text());
+    gives(&mut ui, &same);
+    let sent = start_without(&["version"], 2, "main", &[]);
+    assert_eq!(ui.key(ENTER), sent);
+}
+
+/// Neither the branch nor the workflow nor a value goes along to another repo.
+#[test]
+fn another_repo_begins_anew() {
+    let mut ui = open(":pipelines", snapshot());
+    ui.command(":run");
+    ui.keys("billing");
+    ui.key(ENTER);
+    ui.read();
+    values_of(&mut ui, "staging", &[input("days", InputKind::Text)]);
+    ui.keys("v2");
+    for _ in 0..3 {
+        ui.key(ESC);
+    }
+    ui.ctrl('u');
+    ui.keys("web");
+    ui.key(ENTER);
+    assert!(!ui.shows("Deploy staging"), "{}", ui.text());
+    ui.read();
+    ui.key(ENTER);
+    assert!(ui.shows("Branch > trunk"), "{}", ui.text());
+    ui.key(ENTER);
+    gives(&mut ui, &[input("days", InputKind::Text)]);
+    let sent = ui.key(ENTER);
+    assert!(
+        matches!(&sent[..], [Effect::Send(ToEngine::Do { errand, .. })]
+        if matches!(&errand.deed, Deed::Start { repo, workflow: 5, branch, inputs }
+            if repo == "shop/web-shop" && branch == "trunk" && inputs.is_empty())),
+        "{sent:?}"
+    );
+}
+
+/// Whoever types another branch hasn't asked for its inputs yet.
+#[test]
+fn a_late_answer_about_the_old_branch_opens_nothing() {
+    let mut ui = begin();
+    ui.keys("staging");
+    ui.key(ENTER);
+    ui.key(ENTER);
+    let (ask, at) = ui.looks_for(now()).expect("a question");
+    ui.keys("2");
+    let inputs = Some(vec![input("version", InputKind::Text)]);
+    let answer = Ok(Box::new(Content::Inputs(Inputs { inputs })));
+    ui.app.on_message(ToUi::Look { ask, at, answer });
+    assert!(ui.shows("Branch > main2"), "{}", ui.text());
+    assert!(!ui.shows("version"), "{}", ui.text());
 }

@@ -49,8 +49,9 @@ impl AgainForm {
             run: run.id,
             attempt: run.attempt,
             title: format!(
-                "Run \"{}\" on \"{}\" again?",
+                "Run \"{}\" in {} on \"{}\" again?",
                 clean(&run.workflow),
+                clean(&run.repo),
                 clean(&run.branch)
             ),
             about: [commit].into_iter().chain(no_jobs).collect(),
