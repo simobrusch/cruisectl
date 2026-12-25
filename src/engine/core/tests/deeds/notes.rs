@@ -341,6 +341,42 @@ async fn a_note_that_is_deleted_and_saved_again_goes_out_once() {
     assert_eq!(read(&w).await, None);
 }
 
+/// One ID for both would make them one note.
+#[tokio::test(start_paused = true)]
+async fn two_windows_with_a_sent_note_write_two_new_ones() {
+    let w = world().await;
+    let one = write(&w, 5, "One").await;
+    w.agree_to(1, &review(&w, "First", std::slice::from_ref(&one)))
+        .await;
+
+    for text in ["Two", "Three"] {
+        let new = note(5, text);
+        change(&w, Some(&one), Some(&new)).await.expect("saves");
+    }
+
+    let lines = read(&w).await.expect("a draft").lines;
+    assert_eq!(left(&w).await.0, texts(&["Two", "Three"]));
+    assert_ne!(lines[0].id, lines[1].id);
+}
+
+/// Another window still has the text that went out later.
+#[tokio::test(start_paused = true)]
+async fn a_sent_text_never_comes_back_from_an_older_window() {
+    let w = world().await;
+    let one = write(&w, 5, "One").await;
+    w.agree_to(1, &review(&w, "First", std::slice::from_ref(&one)))
+        .await;
+    let two = note(5, "Two");
+    change(&w, Some(&one), Some(&two)).await.expect("saves");
+    let two = read(&w).await.expect("a draft").lines.remove(0);
+    w.agree_to(2, &review(&w, "Second", std::slice::from_ref(&two)))
+        .await;
+
+    change(&w, Some(&two), Some(&one)).await.expect("saves");
+
+    assert_eq!(read(&w).await, None);
+}
+
 /// Then the user still wants it here.
 #[tokio::test(start_paused = true)]
 async fn a_note_that_another_window_has_deleted_can_be_saved_again() {
