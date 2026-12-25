@@ -159,7 +159,9 @@ pub fn label(deed: &Deed) -> Label {
         Deed::Link { pr, .. } | Deed::ForgetLink { pr } => {
             ("link".into(), pr.to_string(), "Linked".into())
         }
-        Deed::Answer { pr, .. } => ("mark a remark".into(), pr.to_string(), "Marked".into()),
+        Deed::Answer { pr, .. } | Deed::ForgetAnswer { pr, .. } => {
+            ("mark a remark".into(), pr.to_string(), "Marked".into())
+        }
         Deed::Comment { pr, .. } => ("comment".into(), pr.to_string(), "Commented on".into()),
         Deed::Reply { pr, .. } => ("answer".into(), pr.to_string(), "Answered on".into()),
         Deed::Resolve { pr, resolved, .. } => {

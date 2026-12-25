@@ -72,7 +72,10 @@ fn every_deed_that_others_see_asks_first() {
         for deed in deeds() {
             let is_local = matches!(
                 deed,
-                Deed::Link { .. } | Deed::ForgetLink { .. } | Deed::Answer { .. }
+                Deed::Link { .. }
+                    | Deed::ForgetLink { .. }
+                    | Deed::Answer { .. }
+                    | Deed::ForgetAnswer { .. }
             );
             let ask = question(&deed, &s);
             assert_eq!(ask.is_none(), is_local, "{deed:?}");

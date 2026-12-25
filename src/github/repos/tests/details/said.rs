@@ -3,8 +3,9 @@
 use std::slice;
 
 use super::*;
-use crate::domain::{Answered, RemarkKind, Talk, ThreadKind};
-use crate::github::one::TALK;
+use crate::domain::{
+    Answered, Content, PrId, RemarkKind, RowKind, Subject, Talk, Thread, ThreadKind, ThreadRights,
+};
 
 const EARLY: &str = "2026-12-23T08:00:00Z";
 const LATE: &str = "2026-12-23T09:00:00Z";
@@ -43,8 +44,13 @@ fn thread(is_resolved: bool, comments: &[Value]) -> Value {
         "path": "src/webhook.rs",
         "line": 42,
         "originalLine": 40,
+        "originalStartLine": null,
+        "diffSide": "RIGHT",
+        "startDiffSide": null,
+        "subjectType": "LINE",
         "viewerCanReply": true,
-        "viewerCanResolve": true,
+        "viewerCanResolve": !is_resolved,
+        "viewerCanUnresolve": is_resolved,
         "comments": {"totalCount": comments.len(), "nodes": comments},
     })
 }
@@ -127,7 +133,7 @@ async fn a_draft_is_no_answer() {
 
     assert_eq!(open(&pr), [("1", true)]);
     assert_eq!(pr.reviewers, []);
-    assert!(world.talk().has_pending_review);
+    assert!(world.talk().await.has_pending_review);
 }
 
 /// Whoever approves has seen what became of their words.
@@ -297,31 +303,111 @@ async fn when_a_review_was_asked_for_is_known() {
     assert_eq!(pr.reviewers[0].asked, Some(LATE.parse().expect("a time")));
 }
 
-/// Reading them again would only take time.
+/// The lists have no texts, so these are read once somebody opens them.
 #[tokio::test(start_paused = true)]
-async fn the_texts_are_kept_for_whoever_opens_them() {
+async fn all_three_kinds_are_shown() {
     let odd = "Look \u{1b}[31mhere\u{202e}\n\n```suggestion\nlet x = 1;\n```";
     let mut said = comment("1", &robot(), EARLY);
     said["body"] = json!(odd);
     said["diffHunk"] = json!("@@ -40,2 +40,2 @@ fn retry() {\n-let y = 0;\n+let y = 1;");
     let threads = [thread(true, &[said])];
     let comments = [comment("2", &jonas(), LATE)];
-    let world = world(with(&json!({"threads": threads, "comments": comments}))).await;
-    world.fetch(&whole()).await;
+    let reviews = [review("3", &jonas(), "COMMENTED", LATE, "Nearly there.")];
+    let lists = json!({"threads": threads, "comments": comments, "reviews": reviews});
 
-    let talk = world.talk();
+    let talk = world(with(&lists)).await.talk().await;
 
-    assert_eq!(talk.threads.len(), 2);
+    let kinds = talk.threads.iter().map(|thread| thread.kind);
+    let kinds: Vec<_> = kinds.collect();
+    let expected = [
+        ThreadKind::Lines,
+        ThreadKind::Conversation,
+        ThreadKind::Review,
+    ];
+    assert_eq!(kinds, expected);
     let first = &talk.threads[0];
-    assert_eq!((first.kind, first.is_resolved), (ThreadKind::Lines, true));
+    assert!(first.is_resolved);
     assert_eq!(first.place.as_ref().and_then(|place| place.line), Some(42));
-    assert_eq!(first.lines.len(), 2);
+    let kinds: Vec<_> = first.lines.iter().map(|row| row.kind).collect();
+    assert_eq!(kinds, [RowKind::Removed, RowKind::Added]);
     let text = &first.remarks[0].text;
     assert!(text.ends_with("```suggestion\nlet x = 1;\n```"), "{text:?}");
     assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text:?}");
     assert_eq!(first.remarks[0].answer, Some(Answered::Resolved));
-    assert_eq!(talk.threads[1].kind, ThreadKind::Conversation);
+    let is_ai: Vec<_> = talk.threads.iter().map(|x| x.remarks[0].from_ai).collect();
+    assert_eq!(is_ai, [true, false, false]);
+    let open: Vec<_> = talk.threads.iter().map(|x| x.remarks[0].open).collect();
+    assert_eq!(open, [false, true, true]);
     assert!(!talk.is_cut);
+}
+
+/// Each look asks GitHub, or an answer would only show after the next round.
+#[tokio::test(start_paused = true)]
+async fn a_new_answer_shows_at_the_next_look() {
+    let ask = comment("1", &jonas(), EARLY);
+    let world = world(with(
+        &json!({"threads": [thread(false, slice::from_ref(&ask))]}),
+    ))
+    .await;
+    assert_eq!(world.talk().await.threads[0].remarks.len(), 1);
+
+    let answer = comment("2", &lena(), LATE);
+    world.put(
+        PAY,
+        with(&json!({"threads": [thread(false, &[ask, answer])]})),
+    );
+
+    assert_eq!(world.talk().await.threads[0].remarks.len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_talk_knows_its_lines_and_what_the_user_may_do() {
+    let of = async |changes: &[(&str, Value)]| -> Thread {
+        let mut thread = thread(false, &[comment("1", &jonas(), EARLY)]);
+        for (name, value) in changes {
+            thread[*name] = value.clone();
+        }
+        let world = world(with(&json!({"threads": [thread]}))).await;
+        world.talk().await.threads.remove(0)
+    };
+
+    let one = of(&[]).await;
+    assert_eq!(one.about, Some((40, 40)));
+    let expected = ThreadRights {
+        reply: true,
+        resolve: true,
+        reopen: false,
+    };
+    assert_eq!(one.can, expected);
+    let several = ("originalStartLine", json!(38));
+    assert_eq!(of(&[several]).await.about, Some((38, 40)));
+    for unknown in [
+        ("diffSide", json!("LEFT")),
+        ("startDiffSide", json!("LEFT")),
+        ("subjectType", json!("FILE")),
+        ("originalLine", json!(null)),
+    ] {
+        assert_eq!(
+            of(slice::from_ref(&unknown)).await.about,
+            None,
+            "{unknown:?}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_talk_is_read_to_its_end() {
+    let comments = (1..=130).map(|id| comment(&id.to_string(), &jonas(), EARLY));
+    let comments: Vec<_> = comments.collect();
+    let talk = world(with(&json!({"comments": comments})))
+        .await
+        .talk()
+        .await;
+    assert_eq!((talk.threads.len(), talk.is_cut), (130, false));
+
+    let hidden = json!({"totalCount": 3, "nodes": [comment("1", &jonas(), EARLY)]});
+    let talk = world(with(&json!({"comments": hidden}))).await.talk().await;
+    assert!(talk.is_cut);
 }
 
 /// Nobody would know whether the rest is settled.
@@ -338,9 +424,15 @@ async fn a_thread_with_too_many_comments_is_a_doubt() {
 }
 
 impl World {
-    /// What was kept about the pull request 7 of `shop/pay`.
-    fn talk(&self) -> Arc<Talk> {
-        let at = ["repos", "shop", "pay", "pulls", "7", TALK];
-        self.client.kept(&at, TALK).expect("it was read")
+    /// What was said about the pull request 7 of `shop/pay`.
+    async fn talk(&self) -> Talk {
+        let at = Subject::Talk(PrId {
+            repo: PAY.into(),
+            number: 7,
+        });
+        match self.cloud.look(&at).await {
+            Ok(Content::Talk(talk)) => talk,
+            other => panic!("{other:?}"),
+        }
     }
 }

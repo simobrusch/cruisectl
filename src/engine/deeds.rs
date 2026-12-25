@@ -100,7 +100,10 @@ impl Engine {
     ) -> ActionOutcome {
         if matches!(
             errand.deed,
-            Deed::Link { .. } | Deed::ForgetLink { .. } | Deed::Answer { .. }
+            Deed::Link { .. }
+                | Deed::ForgetLink { .. }
+                | Deed::Answer { .. }
+                | Deed::ForgetAnswer { .. }
         ) {
             return self.do_here(me, errand.deed).await;
         }

@@ -151,6 +151,10 @@ impl Hub {
             .extend(answers.map(|(pr, remark, answer)| ((pr, remark), answer)));
     }
 
+    pub fn forget_answer(&mut self, pr: &PrId, remark: &RemarkId) {
+        self.answers.remove(&(pr.clone(), remark.clone()));
+    }
+
     /// Whether a person wrote this remark, as far as anybody knows.
     pub fn is_of_person(&self, pr: &PrId, remark: &RemarkId) -> bool {
         let mut prs = self.data.prs.iter();

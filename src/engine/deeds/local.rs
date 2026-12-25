@@ -17,6 +17,7 @@ use crate::store::Store;
 
 const OF_PERSON: &str = "Nothing was changed. A person wrote this. Answer it on GitHub, or \
     mark it as seen.";
+const NO_REASON: &str = "Nothing was changed. Say why you reject this, or nobody can tell later.";
 const NOT_SAVED: &str = "Your answer counts for now, but it isn't saved yet. If the engine stops \
     before that, it is lost.";
 const LINK_NOT_SAVED: &str = "This counts for now, but it isn't saved yet. If the engine stops \
@@ -44,7 +45,7 @@ impl Reviews {
 impl Engine {
     pub(super) async fn do_here(&self, me: Option<&str>, deed: Deed) -> ActionOutcome {
         let (source, not_saved) = match deed {
-            Deed::Answer { .. } => (Source::SavedAnswers, NOT_SAVED),
+            Deed::Answer { .. } | Deed::ForgetAnswer { .. } => (Source::SavedAnswers, NOT_SAVED),
             _ => (Source::SavedLinks, LINK_NOT_SAVED),
         };
         let disk = match self.keep_here(me, deed) {
@@ -72,7 +73,14 @@ impl Engine {
                 if answer != Answered::Seen && state.github.is_of_person(&pr, &remark) {
                     return Err(OF_PERSON.into());
                 }
-                state.keep_answer(pr, remark, answer);
+                if matches!(&answer, Answered::Rejected(why) if why.trim().is_empty()) {
+                    return Err(NO_REASON.into());
+                }
+                state.keep_answer(pr, remark, Some(answer));
+                state.store.clone()
+            }
+            Deed::ForgetAnswer { pr, remark } => {
+                state.keep_answer(pr, remark, None);
                 state.store.clone()
             }
             deed => keep_link(&mut state, &deed)?,

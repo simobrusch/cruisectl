@@ -27,6 +27,12 @@ impl Store {
         Ok(())
     }
 
+    pub fn forget_answer(&mut self, pr: &PrId, remark: &RemarkId) -> Result<(), StoreError> {
+        let sql = "DELETE FROM remark_answers WHERE repo = ?1 AND number = ?2 AND remark = ?3";
+        self.conn.execute(sql, (&pr.repo, pr.number, &remark.0))?;
+        Ok(())
+    }
+
     pub fn answers(&self) -> Result<Loaded<RemarkAnswer>, StoreError> {
         let sql = "SELECT json FROM remark_answers ORDER BY repo, number, remark";
         let mut query = self.conn.prepare(sql)?;
@@ -60,6 +66,9 @@ mod tests {
 
         let saved = store.answers().expect("load").items;
 
-        assert_eq!(saved, [rejected, answer("IC_2", Answered::Seen)]);
+        assert_eq!(saved, [rejected.clone(), answer("IC_2", Answered::Seen)]);
+        let second = RemarkId("IC_2".into());
+        store.forget_answer(&pr_id(), &second).expect("forget");
+        assert_eq!(store.answers().expect("load").items, [rejected]);
     }
 }

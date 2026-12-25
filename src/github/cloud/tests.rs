@@ -66,6 +66,7 @@ async fn what_is_not_built_yet_says_so_and_asks_nothing() {
         matches!(
             at,
             Subject::Changes(_)
+                | Subject::Talk(_)
                 | Subject::Failure { .. }
                 | Subject::Log { .. }
                 | Subject::Workflows { .. }
@@ -79,13 +80,22 @@ async fn what_is_not_built_yet_says_so_and_asks_nothing() {
     let is_built = |deed: &Deed| {
         matches!(
             deed,
-            Deed::Rerun { .. } | Deed::Cancel { .. } | Deed::Start { .. } | Deed::Deploy { .. }
+            Deed::Rerun { .. }
+                | Deed::Cancel { .. }
+                | Deed::Start { .. }
+                | Deed::Deploy { .. }
+                | Deed::Comment { .. }
+                | Deed::Reply { .. }
+                | Deed::Resolve { .. }
         )
     };
     for deed in deeds().into_iter().filter(|deed| !is_built(deed)) {
         let here = matches!(
             deed,
-            Deed::Link { .. } | Deed::ForgetLink { .. } | Deed::Answer { .. }
+            Deed::Link { .. }
+                | Deed::ForgetLink { .. }
+                | Deed::Answer { .. }
+                | Deed::ForgetAnswer { .. }
         );
         let made = cloud.make(ALEX, &deed).await;
         let found = cloud.find_out(ALEX, &deed, &Sent::default()).await;

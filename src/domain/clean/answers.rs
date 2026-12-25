@@ -140,9 +140,13 @@ impl Talk {
             let own = answer_to(&remark.id).filter(|_| !remark.is_settled());
             let own = own.filter(|own| remark.from_ai || **own == Answered::Seen);
             let own = own.and_then(|answer| valid(answer, head));
-            Remark {
-                answer: own.or(remark.answer),
+            let answered = Remark {
+                answer: own.or_else(|| remark.answer.clone()),
                 ..remark
+            };
+            Remark {
+                open: answered.open && !answered.is_settled(),
+                ..answered
             }
         };
         let threads = self.threads.into_iter().map(|thread| Thread {

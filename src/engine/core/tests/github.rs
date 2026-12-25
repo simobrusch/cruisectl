@@ -138,9 +138,12 @@ fn answering(
     me: &str,
     (pr, remark): (PrId, RemarkId),
 ) -> impl Future<Output = ActionOutcome> + use<> {
-    let (engine, me) = (t.engine.clone(), me.to_string());
     let answer = Answered::Rejected("We need it.".into());
-    let deed = Deed::Answer { pr, remark, answer };
+    saying(t, me, Deed::Answer { pr, remark, answer })
+}
+
+fn saying(t: &Setup, me: &str, deed: Deed) -> impl Future<Output = ActionOutcome> + use<> {
+    let (engine, me) = (t.engine.clone(), me.to_string());
     async move {
         let (client, yes) = (Uuid::nil(), Consent::Yes);
         engine
@@ -213,6 +216,46 @@ async fn an_answer_that_is_not_saved_is_not_done() {
     let outcome = answering(&t, &me, open[2].clone()).await;
     assert_eq!(outcome, Done(String::new()));
     assert_eq!(open_remarks(&*after_restart(&t).await), open[3..]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_can_be_taken_back() {
+    let (t, me, open) = with_remarks().await;
+    let (pr, remark) = open[0].clone();
+    let forget = Deed::ForgetAnswer { pr, remark };
+    answering(&t, &me, open[0].clone()).await;
+    assert_eq!(open_remarks(&t.now()), open[1..]);
+
+    let outcome = saying(&t, &me, forget.clone()).await;
+
+    assert_eq!(outcome, Done(String::new()));
+    assert_eq!(open_remarks(&t.now()), open);
+    assert_eq!(open_remarks(&*after_restart(&t).await), open);
+
+    // The order counts, also if the disk gets both at once.
+    let release = hang(&t).await;
+    let first = tokio::spawn(answering(&t, &me, open[0].clone()));
+    tokio::task::yield_now().await;
+    let second = tokio::spawn(saying(&t, &me, forget));
+    tokio::task::yield_now().await;
+    drop(release);
+    for task in [first, second] {
+        assert_eq!(task.await.expect("answer"), Done(String::new()));
+    }
+    assert_eq!(open_remarks(&*after_restart(&t).await), open);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rejected_remark_needs_a_reason() {
+    let (t, me, open) = with_remarks().await;
+    let (pr, remark) = open[0].clone();
+    let answer = Answered::Rejected(" \n".into());
+
+    let outcome = saying(&t, &me, Deed::Answer { pr, remark, answer }).await;
+
+    let why = "Nothing was changed. Say why you reject this, or nobody can tell later.";
+    assert_eq!(outcome, failed(why));
+    assert_eq!(open_remarks(&t.now()), open);
 }
 
 #[tokio::test(start_paused = true)]

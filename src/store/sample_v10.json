@@ -690,6 +690,29 @@
       "state_at": "1970-01-01T00:00:06Z",
       "target": "shop/pay#12",
       "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "ForgetAnswer": {
+          "pr": {
+            "number": 12,
+            "repo": "shop/pay"
+          },
+          "remark": "IC_1"
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "26",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "Unclear",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
     }
   ],
   "github_me": [

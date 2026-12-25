@@ -4,7 +4,6 @@
 use jiff::Timestamp;
 use serde::Deserialize;
 
-use super::Listed;
 use crate::clean::clean;
 use crate::domain::{
     AiRemark, AiReview, Answered, FilePlace, Gap, Person, Remark, RemarkHead, RemarkId, RemarkKind,
@@ -20,27 +19,99 @@ const COPILOT_MARK: &str = "<!-- ccr-overview-v2 -->";
 /// So many lines before a remark are enough to see what it is about.
 const MOST_LINES: usize = 20;
 
+/// All that was said, a page of each list. It needs the fragment `Who`.
+macro_rules! lists_of_said {
+    () => {
+        "threads: reviewThreads(first: $first, after: $threads) @include(if: $with_threads) {
+        totalCount
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id isResolved isOutdated path line originalLine originalStartLine
+          diffSide startDiffSide subjectType
+          viewerCanReply viewerCanResolve viewerCanUnresolve
+          comments(first: 50) {
+            totalCount
+            nodes { id body createdAt state isCopilotCodeReview diffHunk author { ...Who } }
+          }
+        }
+      }
+      comments(first: $first, after: $comments) @include(if: $with_comments) {
+        totalCount
+        pageInfo { hasNextPage endCursor }
+        nodes { id body createdAt author { ...Who } }
+      }
+      reviews(first: $first, after: $reviews) @include(if: $with_reviews) {
+        totalCount
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id body state createdAt submittedAt isCopilotCodeReview copilotCodeReviewEffort
+          commit { oid }
+          author { ...Who }
+        }
+      }"
+    };
+}
+pub(in crate::github) use lists_of_said;
+
+macro_rules! who {
+    () => {
+        "fragment Who on Actor {
+  __typename login ...on User { databaseId } ...on Bot { databaseId }
+}
+"
+    };
+}
+pub(in crate::github) use who;
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[allow(
     clippy::struct_excessive_bools,
     reason = "separate facts, as GitHub gives them"
 )]
-pub(super) struct Thread {
+pub(in crate::github) struct Thread {
     id: String,
     is_resolved: bool,
     is_outdated: bool,
     path: String,
     line: Option<u32>,
     original_line: Option<u32>,
+    /// Only if it is about several lines.
+    original_start_line: Option<u32>,
+    diff_side: Side,
+    start_diff_side: Option<Side>,
+    subject_type: String,
     viewer_can_reply: bool,
     viewer_can_resolve: bool,
+    viewer_can_unresolve: bool,
     comments: Part<Comment>,
+}
+
+impl Thread {
+    /// The numbers of its lines in the hunk that GitHub gives with its first comment.
+    fn about(&self) -> Option<(u32, u32)> {
+        let is_after = |side: Side| side == Side::Right;
+        let is_known = self.subject_type == "LINE"
+            && is_after(self.diff_side)
+            && self.start_diff_side.is_none_or(is_after);
+        let last = self.original_line.filter(|_| is_known)?;
+        Some((self.original_start_line.unwrap_or(last), last))
+    }
+}
+
+/// Of a change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+enum Side {
+    /// Before it.
+    Left,
+    /// After it.
+    Right,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Comment {
+pub(in crate::github) struct Comment {
     id: String,
     body: String,
     created_at: Timestamp,
@@ -55,7 +126,7 @@ pub(super) struct Comment {
 /// A review with its text.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Written {
+pub(in crate::github) struct Written {
     id: String,
     body: String,
     state: String,
@@ -89,7 +160,7 @@ impl Written {
     }
 }
 
-pub(super) struct Said {
+pub(in crate::github) struct Said {
     pub talk: Talk,
     pub heads: Vec<RemarkHead>,
     pub ai_remarks: Vec<AiRemark>,
@@ -99,10 +170,14 @@ pub(super) struct Said {
 }
 
 /// Who is who in a pull request.
-struct Around<'a> {
-    author: Person,
+pub(in crate::github) struct Around<'a> {
+    pub author: Person,
+    /// Those who were asked for a review and haven't answered yet.
+    pub asked: Vec<Person>,
+    /// The newest commit.
+    pub head: &'a str,
     /// Names from the settings that count as an AI.
-    ai_reviewers: &'a [String],
+    pub ai_reviewers: &'a [String],
 }
 
 impl Around<'_> {
@@ -120,14 +195,9 @@ impl Said {
         threads: Vec<Thread>,
         comments: Vec<Comment>,
         reviews: Vec<Written>,
-        pr: &Listed,
-        ai_reviewers: &[String],
+        around: &Around,
         is_cut: bool,
     ) -> Self {
-        let around = Around {
-            author: pr.author(),
-            ai_reviewers,
-        };
         let has_pending_review = reviews.iter().any(Written::is_draft);
         let mut reviews: Vec<_> = reviews.into_iter().filter(|x| !x.is_draft()).collect();
         reviews.sort_by_key(Written::at);
@@ -137,15 +207,15 @@ impl Said {
         if has_long_thread {
             gaps.push(Gap::MoreThanWeRead("comments".into()));
         }
-        let doubts = doubts_about_copilot(&reviews, pr);
+        let doubts = doubts_about_copilot(&reviews, around);
         gaps.extend(doubts.iter().cloned());
 
         let approvals = reviews.iter().filter(|review| review.state == "APPROVED");
         let approvals: Vec<_> = approvals.map(|x| (x.author(), x.at())).collect();
-        let given = who_only_commented(&reviews, &around);
-        let texts = texts_of(&reviews, doubts.is_empty(), &around);
-        let threads = threads.into_iter().filter_map(|x| of_lines(x, &around));
-        let comments = comments.into_iter().map(|x| below(x, &around));
+        let given = who_only_commented(&reviews, around);
+        let texts = texts_of(&reviews, doubts.is_empty(), around);
+        let threads = threads.into_iter().filter_map(|x| of_lines(x, around));
+        let comments = comments.into_iter().map(|x| below(x, around));
         let mut threads: Vec<_> = threads.chain(comments).chain(texts).collect();
         threads.sort_by_key(|thread| thread.remarks[0].at);
         let talk = Talk {
@@ -153,8 +223,9 @@ impl Said {
             has_pending_review,
             is_cut: is_cut || has_long_thread,
         };
+        let talk = talk.with_open(&around.author, &approvals);
         Self {
-            heads: talk.heads(&around.author, &approvals),
+            heads: talk.heads(),
             ai_remarks: talk.ai_remarks(),
             talk,
             reviews: given,
@@ -165,19 +236,17 @@ impl Said {
 
 /// Why the newest review of Copilot proves nothing. One that it was asked for again
 /// is waited for anyway.
-fn doubts_about_copilot(reviews: &[Written], pr: &Listed) -> Vec<Gap> {
+fn doubts_about_copilot(reviews: &[Written], around: &Around) -> Vec<Gap> {
     let mut of_copilot = reviews.iter().filter(|x| x.is_copilot_code_review);
     let Some(newest) = of_copilot.next_back() else {
         return Vec::new();
     };
     let who = newest.author();
-    if pr.asked().iter().any(|asked| is_same(asked, &who)) {
+    if around.asked.iter().any(|asked| is_same(asked, &who)) {
         return Vec::new();
     }
-    let is_of_head = newest
-        .commit
-        .as_ref()
-        .is_some_and(|x| x.oid == pr.mark().head.0);
+    let commit = newest.commit.as_ref();
+    let is_of_head = commit.is_some_and(|commit| commit.oid == around.head);
     let has_effort = newest.copilot_code_review_effort.is_some();
     let who = who.name;
     if !is_of_head {
@@ -258,6 +327,7 @@ fn texts_of(
                 at: review.at(),
                 text: tidy_lines(&review.body),
                 answer: is_settled.then_some(Answered::Resolved),
+                open: true,
             },
             ThreadKind::Review,
         )
@@ -282,6 +352,7 @@ fn remark(comment: Comment, is_resolved: bool, around: &Around) -> Remark {
         at: comment.created_at,
         text: tidy_lines(&comment.body),
         answer: is_resolved.then_some(Answered::Resolved),
+        open: true,
     }
 }
 
@@ -292,11 +363,13 @@ fn alone(remark: Remark, kind: ThreadKind) -> crate::domain::Thread {
         kind,
         place: None,
         lines: Vec::new(),
+        about: None,
         is_resolved: false,
         is_outdated: false,
         can: ThreadRights {
             reply: false,
             resolve: false,
+            reopen: false,
         },
         remarks: vec![remark],
     }
@@ -304,6 +377,7 @@ fn alone(remark: Remark, kind: ThreadKind) -> crate::domain::Thread {
 
 /// `None` if there is nothing but a draft in it.
 fn of_lines(thread: Thread, around: &Around) -> Option<crate::domain::Thread> {
+    let about = thread.about();
     let comments = thread.comments.nodes.into_iter().flatten();
     // Nobody but its author sees a draft.
     let is_sent = |comment: &Comment| comment.state.as_deref() != Some("PENDING");
@@ -319,11 +393,13 @@ fn of_lines(thread: Thread, around: &Around) -> Option<crate::domain::Thread> {
             line: thread.line.or(thread.original_line),
         }),
         lines: last_lines(&hunk),
+        about,
         is_resolved: thread.is_resolved,
         is_outdated: thread.is_outdated,
         can: ThreadRights {
             reply: thread.viewer_can_reply,
             resolve: thread.viewer_can_resolve,
+            reopen: thread.viewer_can_unresolve,
         },
         remarks: remarks.collect(),
     })

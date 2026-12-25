@@ -36,6 +36,11 @@ pub enum Deed {
         remark: RemarkId,
         answer: Answered,
     },
+    /// Stays on this computer. The remark is as open as GitHub says.
+    ForgetAnswer {
+        pr: PrId,
+        remark: RemarkId,
+    },
     Comment {
         pr: PrId,
         body: String,
@@ -186,6 +191,7 @@ impl Deed {
             Self::Link { .. }
             | Self::ForgetLink { .. }
             | Self::Answer { .. }
+            | Self::ForgetAnswer { .. }
             | Self::Resolve { .. }
             | Self::SetDraft { .. }
             | Self::AskReviewers { .. }

@@ -1,5 +1,5 @@
 {
-  "protocol": 27,
+  "protocol": 29,
   "to_engine": [
     [
       {
@@ -1371,6 +1371,29 @@
                 "head": "a1b2c3",
                 "repo": "shop/pay",
                 "run": 7
+              }
+            },
+            "start": null,
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": {
+            "Typed": "production"
+          },
+          "errand": {
+            "deed": {
+              "ForgetAnswer": {
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                },
+                "remark": "IC_1"
               }
             },
             "start": null,
@@ -5973,7 +5996,12 @@
                 "is_cut": true,
                 "threads": [
                   {
+                    "about": [
+                      1,
+                      2
+                    ],
                     "can": {
+                      "reopen": true,
                       "reply": true,
                       "resolve": true
                     },
@@ -6028,6 +6056,7 @@
                         "from_ai": true,
                         "id": "IC_1",
                         "kind": "Thread",
+                        "open": true,
                         "text": "Why twice?"
                       },
                       {
@@ -6040,6 +6069,7 @@
                         "from_ai": true,
                         "id": "IC_1",
                         "kind": "Thread",
+                        "open": true,
                         "text": "Why twice?"
                       },
                       {
@@ -6057,6 +6087,7 @@
                         "from_ai": true,
                         "id": "IC_1",
                         "kind": "Thread",
+                        "open": true,
                         "text": "Why twice?"
                       },
                       {
@@ -6071,6 +6102,7 @@
                         "from_ai": true,
                         "id": "IC_1",
                         "kind": "Thread",
+                        "open": true,
                         "text": "Why twice?"
                       },
                       {
@@ -6083,12 +6115,18 @@
                         "from_ai": true,
                         "id": "IC_1",
                         "kind": "Thread",
+                        "open": true,
                         "text": "Why twice?"
                       }
                     ]
                   },
                   {
+                    "about": [
+                      1,
+                      2
+                    ],
                     "can": {
+                      "reopen": true,
                       "reply": true,
                       "resolve": true
                     },
@@ -6143,6 +6181,7 @@
                         "from_ai": true,
                         "id": "IC_1",
                         "kind": "Thread",
+                        "open": true,
                         "text": "Why twice?"
                       },
                       {
@@ -6155,6 +6194,7 @@
                         "from_ai": true,
                         "id": "IC_1",
                         "kind": "Thread",
+                        "open": true,
                         "text": "Why twice?"
                       },
                       {
@@ -6172,6 +6212,7 @@
                         "from_ai": true,
                         "id": "IC_1",
                         "kind": "Thread",
+                        "open": true,
                         "text": "Why twice?"
                       },
                       {
@@ -6186,6 +6227,7 @@
                         "from_ai": true,
                         "id": "IC_1",
                         "kind": "Thread",
+                        "open": true,
                         "text": "Why twice?"
                       },
                       {
@@ -6198,12 +6240,18 @@
                         "from_ai": true,
                         "id": "IC_1",
                         "kind": "Thread",
+                        "open": true,
                         "text": "Why twice?"
                       }
                     ]
                   },
                   {
+                    "about": [
+                      1,
+                      2
+                    ],
                     "can": {
+                      "reopen": true,
                       "reply": true,
                       "resolve": true
                     },
@@ -6258,6 +6306,7 @@
                         "from_ai": true,
                         "id": "IC_1",
                         "kind": "Thread",
+                        "open": true,
                         "text": "Why twice?"
                       },
                       {
@@ -6270,6 +6319,7 @@
                         "from_ai": true,
                         "id": "IC_1",
                         "kind": "Thread",
+                        "open": true,
                         "text": "Why twice?"
                       },
                       {
@@ -6287,6 +6337,7 @@
                         "from_ai": true,
                         "id": "IC_1",
                         "kind": "Thread",
+                        "open": true,
                         "text": "Why twice?"
                       },
                       {
@@ -6301,6 +6352,7 @@
                         "from_ai": true,
                         "id": "IC_1",
                         "kind": "Thread",
+                        "open": true,
                         "text": "Why twice?"
                       },
                       {
@@ -6313,6 +6365,7 @@
                         "from_ai": true,
                         "id": "IC_1",
                         "kind": "Thread",
+                        "open": true,
                         "text": "Why twice?"
                       }
                     ]

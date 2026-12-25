@@ -163,6 +163,7 @@ fn a_talk_shows_the_answers_to_an_ai() {
         kind: RemarkKind::Thread,
         at: at(1),
         text: "Why?".into(),
+        open: !matches!(answer, Some(Answered::Resolved)),
         answer,
     };
     let thread = Thread {
@@ -170,11 +171,13 @@ fn a_talk_shows_the_answers_to_an_ai() {
         kind: ThreadKind::Lines,
         place: None,
         lines: Vec::new(),
+        about: None,
         is_resolved: false,
         is_outdated: false,
         can: ThreadRights {
             reply: true,
             resolve: true,
+            reopen: false,
         },
         remarks: vec![
             remark("A", true, None),
@@ -188,10 +191,20 @@ fn a_talk_shows_the_answers_to_an_ai() {
         is_cut: false,
     };
     let answer = Answered::Rejected("We need it.".into());
+    let open = |talk: &Talk| -> Vec<_> { talk.threads[0].remarks.iter().map(|x| x.open).collect() };
 
-    let talk = talk.with_answers(&Sha(HEAD.into()), |_| Some(&answer));
+    let answered = talk
+        .clone()
+        .with_answers(&Sha(HEAD.into()), |_| Some(&answer));
 
-    let answers = talk.threads[0].remarks.iter().map(|x| x.answer.clone());
+    let answers = answered.threads[0].remarks.iter().map(|x| x.answer.clone());
     let answers: Vec<_> = answers.collect();
     assert_eq!(answers, [Some(answer), None, Some(Answered::Resolved)]);
+    assert_eq!(open(&answered), [false, true, false]);
+    let seen = talk.with_answers(&Sha(HEAD.into()), |_| Some(&Answered::Seen));
+    assert_eq!(
+        open(&seen),
+        [true, false, false],
+        "seen is enough only for what a colleague said"
+    );
 }

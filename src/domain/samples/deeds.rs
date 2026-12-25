@@ -11,6 +11,7 @@ const _: fn(Deed, RerunWhat, Effort, Consent) = |deed, rerun, effort, consent| {
         Deed::Link { .. }
         | Deed::ForgetLink { .. }
         | Deed::Answer { .. }
+        | Deed::ForgetAnswer { .. }
         | Deed::Comment { .. }
         | Deed::Reply { .. }
         | Deed::Resolve { .. }
@@ -108,7 +109,14 @@ pub fn kept_text() -> KeptText {
 }
 
 pub fn deeds() -> Vec<Deed> {
-    [on_this_computer(), talk(), changes_of_the_pr(), runs()].concat()
+    [
+        on_this_computer(),
+        talk(),
+        changes_of_the_pr(),
+        runs(),
+        added_later(),
+    ]
+    .concat()
 }
 
 fn on_this_computer() -> Vec<Deed> {
@@ -124,6 +132,14 @@ fn on_this_computer() -> Vec<Deed> {
             answer: Answered::Seen,
         },
     ]
+}
+
+/// At the end, because saved rows are numbered by their place here.
+fn added_later() -> Vec<Deed> {
+    vec![Deed::ForgetAnswer {
+        pr: pr_id(),
+        remark: RemarkId("IC_1".into()),
+    }]
 }
 
 fn talk() -> Vec<Deed> {

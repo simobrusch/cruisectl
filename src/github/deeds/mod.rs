@@ -16,7 +16,10 @@ mod talk;
 /// Sends the deed once.
 pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed> {
     match deed {
-        Deed::Link { .. } | Deed::ForgetLink { .. } | Deed::Answer { .. } => Err(stays_here()),
+        Deed::Link { .. }
+        | Deed::ForgetLink { .. }
+        | Deed::Answer { .. }
+        | Deed::ForgetAnswer { .. } => Err(stays_here()),
         Deed::Comment { .. } | Deed::Reply { .. } | Deed::Resolve { .. } => {
             talk::make(hands, deed).await
         }
@@ -37,7 +40,10 @@ pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed>
 /// again.
 pub(super) async fn find(on: &Reader, deed: &Deed, sent: &Sent) -> Result<Found, Failed> {
     match deed {
-        Deed::Link { .. } | Deed::ForgetLink { .. } | Deed::Answer { .. } => Err(stays_here()),
+        Deed::Link { .. }
+        | Deed::ForgetLink { .. }
+        | Deed::Answer { .. }
+        | Deed::ForgetAnswer { .. } => Err(stays_here()),
         Deed::Comment { .. } | Deed::Reply { .. } | Deed::Resolve { .. } => {
             talk::find(on, deed, sent).await
         }

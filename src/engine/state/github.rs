@@ -9,6 +9,9 @@ use crate::engine::trouble::Source;
 use crate::ports::{GitHubAsk, GitHubData, GitHubFetched, PortError};
 use crate::store::{RemarkAnswer, Store};
 
+/// What the user said to a remark, `None` if that has to go from the disk.
+pub(super) type UnsavedAnswer = ((PrId, RemarkId), Option<RemarkAnswer>);
+
 impl State {
     pub(super) fn load_github(&mut self) {
         self.github = Hub::of_saved(GitHubData {
@@ -76,20 +79,32 @@ impl State {
         self.save_github();
     }
 
-    /// Keeps what the user said to this remark.
-    pub fn keep_answer(&mut self, pr: PrId, remark: RemarkId, answer: Answered) {
-        let said = (pr.clone(), remark.clone(), answer.clone());
-        self.github.load_answers([said]);
-        let saved = RemarkAnswer {
-            pr,
-            remark,
+    /// Keeps what the user said to this remark. With `None`, they take it back.
+    pub fn keep_answer(&mut self, pr: PrId, remark: RemarkId, answer: Option<Answered>) {
+        match &answer {
+            Some(answer) => {
+                let said = (pr.clone(), remark.clone(), answer.clone());
+                self.github.load_answers([said]);
+            }
+            None => self.github.forget_answer(&pr, &remark),
+        }
+        let at = Timestamp::now();
+        let saved = answer.map(|answer| RemarkAnswer {
+            pr: pr.clone(),
+            remark: remark.clone(),
             answer,
-            at: Timestamp::now(),
-        };
-        self.unsaved_answers.push(saved);
+            at,
+        });
+        self.unsaved_answers.push(((pr, remark), saved));
         // A new save replaces one that still waits, so it needs all of them.
         let all = self.unsaved_answers.clone();
-        let save = move |store: &mut Store| all.iter().try_for_each(|x| store.save_answer(x));
+        let save = move |store: &mut Store| {
+            all.iter()
+                .try_for_each(|((pr, remark), answer)| match answer {
+                    Some(answer) => store.save_answer(answer),
+                    None => store.forget_answer(pr, remark),
+                })
+        };
         self.store.save(Source::SavedAnswers, "your answer", save);
     }
 }

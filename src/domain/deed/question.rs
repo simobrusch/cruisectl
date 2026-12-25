@@ -71,7 +71,10 @@ pub fn question(deed: &Deed, s: &Snapshot) -> Option<Ask> {
 
 fn ask_about(deed: &Deed, start_names: Option<&StartNames>, s: &Snapshot) -> Option<Ask> {
     let text = match deed {
-        Deed::Link { .. } | Deed::ForgetLink { .. } | Deed::Answer { .. } => return None,
+        Deed::Link { .. }
+        | Deed::ForgetLink { .. }
+        | Deed::Answer { .. }
+        | Deed::ForgetAnswer { .. } => return None,
         Deed::Deploy {
             repo,
             run,
