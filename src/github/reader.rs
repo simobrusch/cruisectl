@@ -136,6 +136,17 @@ impl<'a> Hands<'a> {
         self.client.send(self.me, method, parts, body).await
     }
 
+    /// See [`Client::send_or`].
+    pub async fn send_or(
+        &self,
+        method: Method,
+        parts: &[&str],
+        body: &Value,
+        or: (u16, fn(&Value) -> bool),
+    ) -> Result<Answer, Failed> {
+        self.client.send_or(self.me, method, parts, body, or).await
+    }
+
     /// See [`Client::send_until`].
     pub async fn send_until(
         &self,

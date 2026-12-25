@@ -7,7 +7,10 @@ use crate::domain::{Deed, Made};
 use crate::ports::{Found, Sent};
 
 mod deploy;
+#[cfg(test)]
+mod fixture;
 mod merge;
+mod now;
 pub(super) mod open;
 mod review;
 mod runs;
