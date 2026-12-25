@@ -2,11 +2,13 @@
 //! user has read it, so nothing else may close the question with it.
 
 use crossterm::event::KeyCode;
-use cruisectl::domain::{JiraAccount, Notice, StoryAnswer, StoryKey, StoryRequest, quoted};
+use cruisectl::domain::{
+    EditStage, JiraAccount, Notice, StoryAnswer, StoryKey, StoryRequest, quoted,
+};
 use cruisectl::protocol::{ActionOutcome, ToEngine, ToUi};
 use cruisectl::ui::app::Effect;
 
-use super::edit_story::{KEY, edit_page, edited_form, form_of, key};
+use super::edit_story::{KEY, change_shown, edit_page, edited_form, form_of, key};
 use super::new_story_support::*;
 use super::support::*;
 
@@ -174,6 +176,7 @@ fn a_yes_saves_the_words_of_the_form_below_and_closes_it() {
         panic!("{sent:?}")
     };
     assert_eq!((input.title.as_str(), key.0.as_str()), ("Shops want", KEY));
+    kept_and_shown(&mut ui, asked(&effects[1..2]).0);
     assert!(ui.shows("Kept as a draft"), "{}", ui.text());
     ui.key(KeyCode::Esc);
     assert!(!ui.shows("Shops want"), "{}", ui.text());
@@ -263,6 +266,7 @@ fn closing_never_says_that_an_older_change_is_not_in_jira() {
     let mut page = edit_page(&[], true);
     page.edit.as_mut().expect("an edit").may_arrive = true;
     let mut ui = form_of(page);
+    change_shown(&mut ui, EditStage::Writing);
     assert_eq!(ui.key(KeyCode::Esc), []);
     assert!(!ui.shows("isn't changed in Jira yet"), "{}", ui.text());
     let text = format!("An older change of {} can still arrive", key().0);

@@ -3,7 +3,7 @@
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use super::desk::{EditEntry, merged};
+use super::desk::{EditEntry, Words, merged};
 use super::{Account, Engine, NO_DRAFTS, note_of, page};
 use crate::domain::{IssueId, OpenStory, StoryAnswer, StoryKey, StoryPage};
 use crate::ports::PortError;
@@ -102,10 +102,10 @@ impl Engine {
         story: Result<OpenStory, PortError>,
     ) -> Result<(StoryEdit, Vec<String>), String> {
         let edit = new_edit(account, story.map_err(|error| error.to_string())?);
-        let problem = self.save_edit(&edit).await.err();
-        let entry = EditEntry::new(edit.clone());
+        let saved = self.save_edit(&edit).await;
+        let entry = EditEntry::new(edit.clone(), Words::after(&saved));
         self.lock().edits.open.push(entry);
-        Ok((edit, problem.into_iter().collect()))
+        Ok((edit, saved.err().into_iter().collect()))
     }
 
     /// Goes on with an edit from before. What others changed in other fields

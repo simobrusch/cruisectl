@@ -19,7 +19,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 pub use self::desk::Edits;
-use self::desk::{EditEntry, note_of, rebased};
+use self::desk::{EditEntry, Words, note_of, rebased};
 pub(super) use self::undo::Latest;
 use self::words::field_name;
 use super::Engine;
@@ -56,7 +56,9 @@ impl Engine {
         let (edits, problems) = read.unwrap_or_else(|why| (Vec::new(), vec![why]));
         self.change(|state| {
             state.trouble.add(Source::Edits, problems);
-            let edits = edits.into_iter().map(EditEntry::new);
+            let edits = edits
+                .into_iter()
+                .map(|edit| EditEntry::new(edit, Words::OnDisk));
             state.edits.open = edits.collect();
         });
     }
@@ -113,7 +115,7 @@ impl Engine {
     async fn replace_edit(&self, old: &StoryEdit, new: &StoryEdit) -> Result<(), String> {
         let saved = self.save_edit(new).await;
         self.change(|state| {
-            let mut entry = EditEntry::new(new.clone());
+            let mut entry = EditEntry::new(new.clone(), Words::after(&saved));
             let before = state.edits.find(old.id, &old.account);
             entry.has_left_text = before.is_some_and(|before| before.has_left_text);
             state.edits.open.push(entry);
@@ -230,10 +232,13 @@ impl Engine {
     async fn save_edit(&self, edit: &StoryEdit) -> Result<(), String> {
         let desk = self.desk().ok_or(NO_DRAFTS)?;
         let (store, edit) = (desk.edits.clone(), edit.clone());
-        match on_disk(move || store.save(&edit)).await {
-            Ok(saved) => saved,
-            Err(_) => Err(SLOW_DISK.into()),
+        let (id, account) = (edit.id, edit.account.clone());
+        let saved = on_disk(move || store.save(&edit)).await;
+        let saved = saved.unwrap_or_else(|_| Err(SLOW_DISK.into()));
+        if let Some(entry) = self.lock().edits.find_mut(id, &account) {
+            entry.words = Words::after(&saved);
         }
+        saved
     }
 
     /// The caller has its turn.

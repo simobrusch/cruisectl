@@ -101,6 +101,12 @@ pub fn asked(effects: &[Effect]) -> (u64, PostRequest) {
     first
 }
 
+/// The engine has saved what this question had.
+pub fn kept(ui: &mut Ui, ask: u64) {
+    let moved = None;
+    answer(ui, ask, PostAnswer::Kept { id: ID, moved });
+}
+
 /// The request to throw a comment away. What wasn't saved yet is saved before.
 pub fn dropped(effects: &[Effect]) -> (u64, PostRequest) {
     let is_drop = |effect: &&Effect| match effect {

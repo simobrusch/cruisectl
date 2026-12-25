@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use tokio::task::spawn_blocking;
 use tokio::time::{Instant, sleep};
+use tokio_util::sync::CancellationToken;
 
 use super::copy::{StepCopy, Taken};
 use super::leak::{self, Seen};
@@ -63,10 +64,16 @@ impl Keeper {
         }
     }
 
-    /// Ends only when the step may not go on with its login.
-    pub async fn watch(&mut self) {
+    /// Ends when the step may not go on with its login, or when it is `over`.
+    ///
+    /// Wait for that end, and don't drop it before. A look that is cut off can have
+    /// put a renewed login in its place already, and then nobody knows of it.
+    pub async fn watch(&mut self, over: &CancellationToken) {
         while !matches!(self.look(false).await, Verdict::Foreign | Verdict::Restless) {
-            sleep(self.pause).await;
+            tokio::select! {
+                () = over.cancelled() => return,
+                () = sleep(self.pause) => {}
+            }
         }
     }
 

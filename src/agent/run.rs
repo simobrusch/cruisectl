@@ -220,17 +220,17 @@ impl StepRunner for Runner {
             }
             !is_strange
         });
-        let followed = async {
-            tokio::pin!(following);
-            tokio::select! {
-                followed = &mut following => followed,
-                () = keeper.watch() => {
-                    stop_all.cancel();
-                    following.await
-                }
-            }
+        let over = CancellationToken::new();
+        let following = async {
+            let followed = following.await;
+            over.cancel();
+            followed
         };
-        let followed = followed.await;
+        let watching = async {
+            keeper.watch(&over).await;
+            stop_all.cancel();
+        };
+        let (followed, ()) = tokio::join!(following, watching);
         let login = keeper.finish().await;
         if let Some(line) = lines.last() {
             let signs = program.read(&line);

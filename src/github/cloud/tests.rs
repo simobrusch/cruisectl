@@ -70,6 +70,7 @@ async fn what_is_not_built_yet_says_so_and_asks_nothing() {
                 | Subject::Log { .. }
                 | Subject::Workflows { .. }
                 | Subject::Inputs { .. }
+                | Subject::Deployments { .. }
         )
     };
     for at in subjects().into_iter().filter(|at| !is_built(at)) {
@@ -78,7 +79,7 @@ async fn what_is_not_built_yet_says_so_and_asks_nothing() {
     let is_built = |deed: &Deed| {
         matches!(
             deed,
-            Deed::Rerun { .. } | Deed::Cancel { .. } | Deed::Start { .. }
+            Deed::Rerun { .. } | Deed::Cancel { .. } | Deed::Start { .. } | Deed::Deploy { .. }
         )
     };
     for deed in deeds().into_iter().filter(|deed| !is_built(deed)) {

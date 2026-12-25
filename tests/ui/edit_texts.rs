@@ -10,7 +10,7 @@ use cruisectl::protocol::{ActionOutcome, ToEngine, ToUi};
 use cruisectl::ui::app::Effect;
 use uuid::Uuid;
 
-use super::edit_story::{KEY, edit_page, edited_form, form_of, key, with_edit};
+use super::edit_story::{KEY, change_shown, edit_page, edited_form, form_of, key, with_edit};
 use super::new_story_support::*;
 use super::support::*;
 
@@ -43,7 +43,9 @@ fn a_locked_text_of_the_user_opens_in_the_editor() {
     assert_eq!(edited.input.text, "My long text");
     // Closing keeps it.
     let mut ui = form_of(held());
+    change_shown(&mut ui, EditStage::Writing);
     assert_eq!(ui.key(KeyCode::Esc), []);
+    assert!(ui.shows("Kept, but PAY-142"), "{}", ui.text());
 }
 
 #[test]
@@ -216,6 +218,7 @@ fn off_the_board() -> Snapshot {
         key: StoryKey(GONE.into()),
         title: "Moved away".into(),
         stage: EditStage::Writing,
+        is_on_disk: true,
     }];
     data
 }
@@ -260,9 +263,8 @@ fn a_mark_follows_the_story_and_not_its_key() {
 #[test]
 fn closing_an_unclear_change_claims_nothing() {
     let mut ui = form_of(edit_page(&[], true));
-    ui.app
-        .on_message(ToUi::Snapshot(Box::new(with_edit(EditStage::Unclear))));
-    ui.key(KeyCode::Esc);
+    change_shown(&mut ui, EditStage::Unclear);
+    assert_eq!(ui.key(KeyCode::Esc), []);
     assert!(
         ui.shows("It's unclear whether PAY-142 was changed"),
         "{}",

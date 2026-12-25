@@ -60,6 +60,30 @@ async fn a_draft_is_kept_and_can_be_thrown_away() {
     assert!(matches!(gone, StoryAnswer::Failed(_)), "{gone:?}");
 }
 
+/// The disk has an older text of it.
+#[tokio::test(start_paused = true)]
+async fn a_draft_whose_last_words_are_only_in_memory_is_not_shown_as_on_disk() {
+    let w = writer().await;
+    let mut page = w.written(None).await;
+    assert!(matches!(w.ask(keep(&page)).await, StoryAnswer::Kept { .. }));
+    assert!(w.unsaved()[0].is_on_disk);
+    let folder = paths(&w.t.dir).data_dir.join("drafts");
+    let aside = folder.with_file_name("aside");
+    std::fs::rename(&folder, &aside).expect("moved");
+    std::fs::write(&folder, "").expect("in the way");
+
+    page.input.title = "More words".into();
+    let answer = w.ask(keep(&page)).await;
+    assert!(matches!(answer, StoryAnswer::NotSent { .. }), "{answer:?}");
+    let story = &w.unsaved()[0];
+    assert!(!story.is_on_disk && story.title == "More words");
+
+    std::fs::remove_file(&folder).expect("removed");
+    std::fs::rename(&aside, &folder).expect("moved");
+    assert!(matches!(w.ask(keep(&page)).await, StoryAnswer::Kept { .. }));
+    assert!(w.unsaved()[0].is_on_disk);
+}
+
 /// The engine was started anew while the user typed.
 #[tokio::test(start_paused = true)]
 async fn an_engine_that_doesnt_know_a_draft_keeps_its_text() {

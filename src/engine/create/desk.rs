@@ -289,7 +289,7 @@ fn shown(draft: &Draft, stage: UnsavedStage) -> Unsaved {
         sprint: draft.sprint,
         estimate: draft.estimate,
         stage,
-        is_on_disk: draft.is_on_disk(),
+        is_on_disk: draft.is_unchanged(),
         sought_until: None,
     }
 }
