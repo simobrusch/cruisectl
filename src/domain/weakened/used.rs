@@ -4,9 +4,10 @@ use std::collections::{BTreeSet, HashSet};
 
 use super::Text;
 use super::controls::{controls_checks, has_commands, is_like_settings, is_manifest};
+use super::links::Links;
 use super::named::{Named, TOO_MANY};
 use super::question::MAX_BYTES;
-use super::reading::file_name;
+use super::reading::{extension, file_name, folders};
 use super::tree::{Format, Node, has, read};
 
 const MAX_FILES: usize = 5000;
@@ -14,8 +15,14 @@ const MAX_FILES: usize = 5000;
 /// not by their parts.
 const MAX_TEXT: usize = 1 << 20;
 const MAX_ALL_BYTES: usize = 1 << 24;
-const TOO_LARGE: &str = "A file with commands of the checks is too large to read, so every \
-    changed file counts.";
+const NOT_READABLE: &str = "A file that controls the checks is no text or too large to read, so \
+    every changed file counts.";
+/// Too many of these are no text to ask each time. None of them names a file that the
+/// checks use: pictures, fonts, films, archives and keys.
+const NAMES_NOTHING: &str = "7z avif bmp bz2 ds_store eot gif gpg gz icns ico jar jpeg jpg mov mp3 mp4 otf \
+    pdf png svg tar tgz tiff ttf webm webp woff woff2 xz zip zst";
+/// Yarn writes them, and they are often larger than what is read.
+const OF_YARN: &str = ".pnp.cjs .pnp.data.json .pnp.loader.mjs";
 
 /// Parts of `package.json` that name the program itself, and not what checks it.
 const OF_PACKAGE: &str = "bin browser exports files imports main module name types typings \
@@ -31,6 +38,7 @@ pub struct UsedByChecks {
     /// Folders with a manifest. `""` is the root.
     projects: HashSet<String>,
     named: Named,
+    links: Links,
 }
 
 /// The texts of the base branch that say what the checks use. Give each path that is
@@ -52,9 +60,10 @@ pub struct WantedTexts {
 pub struct NotRead(pub usize);
 
 impl WantedTexts {
-    /// `paths` are all files of the base branch, and `command` is what the user
-    /// set for the tests.
-    pub fn new(paths: Vec<String>, command: &str) -> Self {
+    /// `paths` are all files of the base branch, and `links` those of them that are
+    /// links, each with the path that it leads to. `command` is what the user set for
+    /// the tests.
+    pub fn new(paths: Vec<String>, links: &[(String, String)], command: &str) -> Self {
         let folder = |path: &String| match path.rsplit_once('/') {
             Some((folder, _)) => folder.to_string(),
             None => String::new(),
@@ -63,9 +72,16 @@ impl WantedTexts {
         let mut used = UsedByChecks {
             projects: manifests.map(folder).chain([String::new()]).collect(),
             named: Named::default(),
+            links: Links::new(links),
         };
         used.named.add("", command, true);
-        let wanted = paths.into_iter().filter(|path| used.controls(path));
+        let empty = used.links.without_text(&paths);
+        let is_wanted = |path: &String| {
+            // One that only looks like settings can lead to data on some computer.
+            let is_data = || used.links.leads_out(path) && !used.is_named(path);
+            used.controls(path) && !empty.contains(path) && !is_data()
+        };
+        let wanted = paths.into_iter().filter(is_wanted);
         let mut missing: BTreeSet<_> = wanted.collect();
         if missing.len() > MAX_FILES {
             used.named.give_up(TOO_MANY);
@@ -86,17 +102,22 @@ impl WantedTexts {
     /// Takes the text of a file that was wanted. For a link, take the text of the file
     /// that it leads to.
     pub fn read(&mut self, path: &str, text: &Text) {
+        let names = self.used.links.names(path);
         let named = &mut self.used.named;
         if !self.missing.remove(path) || named.cut().is_some() {
             return;
         }
-        let has_commands = has_commands(path);
+        let is_any = |is: fn(&str) -> bool| {
+            let names = names.as_ref();
+            names.is_none_or(|names| names.iter().any(|name| is(name)))
+        };
+        let has_commands = is_any(has_commands);
         let text = match text {
             Text::Whole(text) if text.len() <= MAX_TEXT => text,
-            Text::NotText(_) => return,
-            Text::Whole(_) | Text::TooLarge(_) => {
-                if has_commands {
-                    named.give_up(TOO_LARGE);
+            // A shell runs a script in any character set, and it could name any file.
+            _ => {
+                if is_any(can_name) {
+                    named.give_up(NOT_READABLE);
                 }
                 return;
             }
@@ -129,11 +150,20 @@ impl WantedTexts {
 }
 
 impl UsedByChecks {
+    /// By its own name, or by one that a link gives it.
     pub(super) fn controls(&self, path: &str) -> bool {
-        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-        controls_checks(path)
-            || self.projects.contains(folder) && is_like_settings(path)
-            || self.named.has(path)
+        let names = self.links.names(path);
+        names.is_none_or(|names| names.iter().any(|name| self.has(name)))
+    }
+
+    fn has(&self, name: &str) -> bool {
+        let folder = name.rsplit_once('/').map_or("", |(folder, _)| folder);
+        self.projects.contains(folder) && is_like_settings(name) || self.is_named(name)
+    }
+
+    /// Not only because it looks like settings.
+    fn is_named(&self, name: &str) -> bool {
+        controls_checks(name) || self.named.has(name)
     }
 
     /// Why any file could control the checks, if there was too much to read.
@@ -144,6 +174,13 @@ impl UsedByChecks {
     pub(super) fn patterns(&self) -> usize {
         self.named.patterns()
     }
+}
+
+/// Whether a file that nobody can read may name others that the checks use.
+fn can_name(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let is_of_yarn = has(OF_YARN, file_name(&lower)) || folders(&lower).any(|it| it == ".yarn");
+    !is_of_yarn && !has(NAMES_NOTHING, extension(&lower))
 }
 
 /// The texts in those parts of a file that can name what the checks use. `None`

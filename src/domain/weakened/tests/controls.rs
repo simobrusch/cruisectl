@@ -33,9 +33,9 @@ fn many_files_are_one_question() {
         .collect();
     assert_eq!(
         paths,
-        ["justfile", "AGENTS.md", "clippy.toml", "docs/just.txt"]
+        ["justfile", "docs/just.txt", "AGENTS.md", "clippy.toml"]
     );
-    let [just, agents, clippy, moved] = question.files.as_slice() else {
+    let [just, moved, agents, clippy] = question.files.as_slice() else {
         panic!()
     };
     assert_eq!(

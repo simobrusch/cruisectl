@@ -211,3 +211,34 @@ fn a_dropped_work_asks_nothing_about_its_last_step() {
         assert_eq!((next.work.hold, next.work.step), (None, None));
     }
 }
+
+/// The engine lost what they are, so nobody could judge the question.
+#[test]
+fn weakened_checks_can_be_looked_for_again() {
+    let inspecting = until(queued(), Step::Inspect);
+    let ids = vec![WeakId("a".into())];
+    let found = StepEnd::Done(Yield::Inspected(ids.clone()));
+    let held = send(&inspecting, &ends(&inspecting, found)).work;
+    assert_eq!(held.hold, Some(Hold::Weakened(ids.clone())));
+    let anew = |work: &Work| inspect_anew(work, &LoopRules::default(), now());
+
+    let next = anew(&held).expect("a look");
+
+    assert_eq!((does(&next), next.work.hold.clone()), (Step::Inspect, None));
+    let again = StepEnd::Done(Yield::Inspected(ids));
+    let asked = send(&next.work, &ends(&next.work, again)).work;
+    assert_eq!((asked.phase, asked.hold), (held.phase, held.hold.clone()));
+    for other in [Some(Hold::Paused), Some(Hold::TakenOver), None] {
+        let work = Work {
+            hold: other,
+            ..held.clone()
+        };
+        assert_eq!(anew(&work), None);
+    }
+    // After the push GitHub is asked anew anyway.
+    let checking = Work {
+        phase: Phase::Checking,
+        ..held
+    };
+    assert_eq!(anew(&checking), None);
+}
