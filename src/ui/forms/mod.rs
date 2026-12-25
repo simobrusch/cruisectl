@@ -21,14 +21,16 @@ use super::Cmd;
 use super::screens::detail::Tab;
 use super::screens::{View, failure};
 use crate::domain::{
-    CheckState, Content, Deed, Errand, ItemRef, PrId, ReviewDraft, Run, RunIndex, RunState,
-    Snapshot, StoryKey, Subject,
+    Check, CheckState, Content, Deed, Errand, ItemRef, PrId, ReviewDraft, Run, RunIndex, RunState,
+    Snapshot, StoryKey, Subject, newest,
 };
 use crate::protocol::DraftRequest;
 
 /// For what has no form yet.
 pub const NOT_YET: &str = "Not available yet.";
 const CHOOSE_RUN: &str = "Choose the run in Checks.";
+const WAITS_NO_MORE: &str =
+    "This deployment doesn't seem to wait any more. Look again in a moment.";
 const RUN_UNKNOWN: &str = "A deployment waits, but its run isn't known here. Look at it on GitHub.";
 
 /// What a form wants after a key or a click.
@@ -205,20 +207,37 @@ fn for_deployment(cmd: Cmd, place: &Place, pr: &PrId, s: &Snapshot) -> Option<Wa
     }
     let shown = s.prs.iter().find(|its| its.id == *pr)?;
     let runs = RunIndex::new(s);
-    // Also one for an older commit, since it still waits. The form names the commit.
+    // Also one of another commit, but the page may say nothing about that one.
     let is_waiting = |run: &&Run| run.state == RunState::WaitingForApproval;
     let mut waiting = runs.runs_of(shown).filter(is_waiting);
     if let Some(run) = waiting.next() {
-        let is_clear = waiting.next().is_none() && place.run.is_none();
+        let is_only_one = waiting.next().is_none();
+        let is_clear = is_only_one && run.head == shown.head && place.run.is_none();
         return Some(if is_clear {
             Wanted::Deploy(run.id, approve)
         } else {
             Wanted::Nothing(CHOOSE_RUN)
         });
     }
-    let mut checks = shown.checks.iter();
-    let waits = checks.any(|check| check.state == CheckState::AwaitingApproval);
-    waits.then_some(Wanted::Nothing(RUN_UNKNOWN))
+    let mut checks = newest(shown.checks.clone());
+    checks.retain(|check| check.state == CheckState::AwaitingApproval);
+    // Runs and checks aren't read at the same moment.
+    let is_known = |check: &Check| {
+        let mut runs = s.runs.iter();
+        runs.any(|run| {
+            run.repo == pr.repo
+                && Some(run.id) == check.run
+                && check.attempt.is_none_or(|attempt| run.attempt >= attempt)
+        })
+    };
+    if checks.is_empty() {
+        return None;
+    }
+    Some(Wanted::Nothing(if checks.iter().all(is_known) {
+        WAITS_NO_MORE
+    } else {
+        RUN_UNKNOWN
+    }))
 }
 
 fn story(place: &Place) -> Option<StoryKey> {

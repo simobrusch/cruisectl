@@ -54,7 +54,7 @@ const FRESH: Duration = Duration::from_secs(3);
 
 /// GitHub itself compares neither the attempt nor the commit, so both are read right
 /// before. A gap remains: if somebody ends the run, starts it again and it waits for the
-/// same environment, all within [`FRESH`] and the way to GitHub, the new attempt gets the
+/// same environment, all within [`FRESH`] and the way to GitHub and back, the new attempt gets the
 /// answer. It has the same commit, since a run never changes that.
 pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed> {
     let Deed::Deploy {
