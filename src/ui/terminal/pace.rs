@@ -12,6 +12,8 @@ use crate::ui::inbox::Receiver;
 
 /// Thirty frames a second.
 const FRAME: Duration = Duration::from_millis(33);
+/// How often to look whether a list scrolls on under a resting pointer.
+const SCROLL: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Default)]
 pub struct Pace {
@@ -49,7 +51,8 @@ impl Pace {
 
 /// Waits for something to do, until it is time to draw again.
 pub fn next(app: &App, inputs: &Receiver) -> Result<Input, RecvTimeoutError> {
-    let end = Instant::now() + REDRAW;
+    let rest = if app.is_scrolling() { SCROLL } else { REDRAW };
+    let end = Instant::now() + rest;
     loop {
         let left = end.saturating_duration_since(Instant::now());
         let input = inputs.recv_timeout(left)?;

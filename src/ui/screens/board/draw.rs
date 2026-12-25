@@ -12,6 +12,7 @@ use ratatui::text::{Line, Span};
 use super::card;
 use super::columns::{Board, Column};
 use super::cursor::Cursor;
+use super::dragging::Rules;
 use super::facts::Facts;
 use super::window::window;
 use crate::domain::{BoardKind, ItemRef, StoryKey};
@@ -90,6 +91,8 @@ pub(super) struct Painter<'a> {
     pub filter: &'a str,
     pub scroll: &'a Scroll,
     pub facts: Facts<'a>,
+    /// Filled by drawing.
+    pub rules: Rules,
 }
 
 impl Painter<'_> {
@@ -165,7 +168,14 @@ impl Painter<'_> {
         for row in area.rows().take(2) {
             self.view.hits.add_row(row, parts.clone());
         }
+        let mut place = Rect {
+            y: area.y + 1,
+            ..*area
+        };
         for index in visible {
+            place.width = cells(sizes[index]);
+            self.add_rule(index, place.intersection(*area));
+            place.x += place.width + cells(NAME_GAP);
             let [name, count] = labels[index].clone();
             let (name_style, symbol, line_style) = if index == self.cursor.column {
                 (theme.title(), "━", theme.key())
@@ -201,6 +211,11 @@ impl Painter<'_> {
         };
         let line = symbol.repeat(usize::from(rule.width));
         frame.render_widget(styled(line, style), rule);
+        self.add_rule(index, rule);
+    }
+
+    fn add_rule(&self, index: usize, rule: Rect) {
+        self.rules.borrow_mut().push((index, rule));
     }
 
     /// Such as `3`, `3/4` with a limit, or `! 5/4` beyond it.
@@ -247,6 +262,11 @@ impl Painter<'_> {
             let next = Spot::Column(self.board.id(visible.start - 1)).near();
             let part = (width(&text), Some(Target::Spot(next)));
             self.view.hits.add_row(line, [part]);
+            let hint = Rect {
+                width: cells(width(&text)),
+                ..line
+            };
+            self.add_rule(visible.start - 1, hint);
             frame.render_widget(styled(text, dim), line);
         }
         if right > 0 {
@@ -255,6 +275,12 @@ impl Painter<'_> {
             let before = usize::from(line.width).saturating_sub(width(&text));
             let part = (width(&text), Some(Target::Spot(next)));
             self.view.hits.add_row(line, [(before, None), part]);
+            let hint = Rect {
+                x: line.x + cells(before),
+                width: line.width - cells(before),
+                ..line
+            };
+            self.add_rule(visible.end, hint);
             frame.render_widget(styled(text, dim).right_aligned(), line);
         }
     }
