@@ -251,6 +251,20 @@ async fn a_review_of_an_ai_that_wants_changes_is_open_until_its_next_one() {
     assert!(is_clean(&pr), "{:?}", pr.clean);
 }
 
+/// It says what it wants beside the text, or not at all.
+#[tokio::test(start_paused = true)]
+async fn an_ai_that_wants_changes_needs_no_words() {
+    for body in ["", "<!-- robot: changes -->", "<!-- open", "\u{200b}"] {
+        let wants = |author: &Value| review("1", author, "CHANGES_REQUESTED", EARLY, body);
+        let pr = read(with(&json!({"reviews": [wants(&robot())]}))).await;
+        assert_eq!(flaws(&pr), [open_remark("1")], "{body:?}");
+
+        // That of a person is among the reviews, and there is nothing to answer.
+        let pr = read(with(&json!({"reviews": [wants(&jonas())]}))).await;
+        assert_eq!(open(&pr), [], "{body:?}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn whoever_only_commented_is_a_reviewer_too() {
     let reviews = json!([

@@ -183,7 +183,10 @@ impl Shop {
             "newest".into(),
             json!({"nodes": [{"commit": {
                 "oid": commit["oid"],
-                "statusCheckRollup": contexts.map(|contexts| json!({"contexts": contexts})),
+                "statusCheckRollup": contexts.map(|contexts| json!({
+                    "state": rollup["state"],
+                    "contexts": contexts,
+                })),
                 "checkSuites": page(&pr["whole"]["suites"], variables, "suites"),
             }}]}),
         );

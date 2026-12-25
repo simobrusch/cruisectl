@@ -62,7 +62,9 @@ The card of a story and the overview say how its open pull requests stand:
 
 The card shows the most important reason, the overview all of them. Whether GitHub would merge is on a line of its own, because a pull request can be clean and still need an approval.
 
-A review by an AI only counts if it is about the newest commit and shows that the AI has really looked at it.
+A review by Copilot only counts if it is about the newest commit and shows that Copilot has really looked at it. Of other AIs, only their comments and the changes they ask for count.
+
+If a workflow run starts later on the same commit and never gets a job, for example because its file is broken, a pull request can still say `clean`. cruisectl only notices such a run once you open the pull request.
 
 A review or an answer that takes more than two days is marked as too long. Weekends don't count.
 

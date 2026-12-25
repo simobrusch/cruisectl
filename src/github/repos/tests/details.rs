@@ -5,7 +5,7 @@ use super::*;
 use crate::domain::{
     CheckState, Cleanliness, Flaw, Gap, MergeBlock, MergeState, Need, RemarkId, Verdict,
 };
-use crate::github::prs::tests::{ROLLUP, rollup, run};
+use crate::github::prs::tests::{ROLLUP, rollup, run, summary};
 
 const PAY: &str = "shop/pay";
 
@@ -18,7 +18,9 @@ fn check(name: &str, conclusion: &str) -> Value {
 fn with_checks(checks: &[Value]) -> Value {
     let mut pr = node(7);
     let listed = &checks[..checks.len().min(100)];
-    *pr.pointer_mut(ROLLUP).expect("a field") = rollup(checks.len(), &json!(listed));
+    let mut listed = rollup(checks.len(), &json!(listed));
+    listed["state"] = json!(summary(&json!(checks)));
+    *pr.pointer_mut(ROLLUP).expect("a field") = listed;
     pr["whole"] = json!({"checks": checks});
     pr
 }
@@ -80,6 +82,7 @@ fn robot() -> Value {
 }
 
 mod asked;
+mod refused;
 mod said;
 mod when;
 
@@ -108,26 +111,56 @@ async fn a_finished_check_shows_although_updated_stays() {
     assert!(is_clean(&second), "{:?}", second.clean);
 }
 
+/// More checks than a list has. All have passed but the last one, which is this.
+fn many(status: &str, conclusion: Option<&str>) -> Value {
+    let mut checks: Vec<_> = (1..=130)
+        .map(|id| {
+            let mut check = check(&format!("Test {id}"), "SUCCESS");
+            check["databaseId"] = json!(id);
+            check
+        })
+        .collect();
+    checks[129]["status"] = json!(status);
+    checks[129]["conclusion"] = json!(conclusion);
+    with_checks(&checks)
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_check_on_page_two_counts() {
-    let many = |last: &str| {
-        let mut checks: Vec<_> = (1..=130)
-            .map(|id| {
-                let mut check = check(&format!("Test {id}"), "SUCCESS");
-                check["databaseId"] = json!(id);
-                check
-            })
-            .collect();
-        checks[129]["conclusion"] = json!(last);
-        with_checks(&checks)
-    };
-
-    let failed = read(many("FAILURE")).await;
+    let failed = read(many("COMPLETED", Some("FAILURE"))).await;
     assert_eq!(flaws(&failed), [Flaw::CheckFailed("Test 130".into())]);
     assert_eq!(failed.checks.len(), 130);
 
-    let passed = read(many("SUCCESS")).await;
+    let passed = read(many("COMPLETED", Some("SUCCESS"))).await;
     assert!(is_clean(&passed), "{:?}", passed.clean);
+}
+
+/// The list only has the first hundred, and the summary of all of them.
+#[tokio::test(start_paused = true)]
+async fn a_check_on_page_two_that_starts_again_counts() {
+    let world = world(many("COMPLETED", Some("SUCCESS"))).await;
+    assert!(is_clean(&only(world.fetch(&whole()).await)));
+
+    world.put(PAY, many("IN_PROGRESS", None));
+    after(65).await;
+    let again = only(world.fetch(&next()).await);
+    assert_eq!(unproven(&again), [Gap::StillRunning("Test 130".into())]);
+
+    world.put(PAY, many("COMPLETED", Some("FAILURE")));
+    after(130).await;
+    let failed = only(world.fetch(&next()).await);
+    assert_eq!(flaws(&failed), [Flaw::CheckFailed("Test 130".into())]);
+}
+
+/// GitHub says so if a check failed or still runs, and here nobody can see which.
+#[tokio::test(start_paused = true)]
+async fn an_unstable_one_without_an_open_check_is_not_clean() {
+    let mut unstable = fine();
+    unstable["mergeStateStatus"] = json!("UNSTABLE");
+
+    let pr = read(unstable).await;
+
+    assert_eq!(unproven(&pr), [Gap::MergeStateUnclear]);
 }
 
 /// GitHub leaves them out for a token that may not read them.
@@ -152,38 +185,43 @@ async fn without_check_rights_nothing_is_clean() {
     }
 }
 
+/// A workflow run of the newest commit.
+fn suite(name: &str, status: &str, conclusion: Option<&str>) -> Value {
+    json!({
+        "status": status,
+        "conclusion": conclusion,
+        "app": {"databaseId": 15368},
+        "workflowRun": {
+            "databaseId": 10,
+            "runAttempt": 1,
+            "event": "pull_request",
+            "createdAt": "2026-12-23T10:00:00Z",
+            "workflow": {"databaseId": 4, "name": name},
+        },
+    })
+}
+
 /// It has no check yet, so only the run itself tells of it.
 #[tokio::test(start_paused = true)]
 async fn a_workflow_that_waits_for_an_approval_is_no_proof() {
-    let suite = |status: &str, conclusion: Option<&str>| {
-        json!({
-            "status": status,
-            "conclusion": conclusion,
-            "app": {"databaseId": 15368},
-            "workflowRun": {
-                "databaseId": 10,
-                "runAttempt": 1,
-                "event": "pull_request",
-                "createdAt": "2026-12-23T10:00:00Z",
-                "workflow": {"databaseId": 4, "name": "Deploy"},
-            },
-        })
-    };
     let approval = || Gap::ApprovalPending("Deploy".into());
     for (status, conclusion, gap) in [
         ("COMPLETED", Some("ACTION_REQUIRED"), approval()),
         ("WAITING", None, approval()),
         ("QUEUED", None, Gap::StillRunning("Deploy".into())),
     ] {
-        let pr = read(with(&json!({"suites": [suite(status, conclusion)]}))).await;
+        let pr = read(with(
+            &json!({"suites": [suite("Deploy", status, conclusion)]}),
+        ))
+        .await;
         assert_eq!(unproven(&pr), [gap], "{status}");
     }
-    let failed = suite("COMPLETED", Some("STARTUP_FAILURE"));
+    let failed = suite("Deploy", "COMPLETED", Some("STARTUP_FAILURE"));
     let pr = read(with(&json!({"suites": [failed]}))).await;
     assert_eq!(flaws(&pr), [Flaw::CheckFailed("Deploy".into())]);
 
     // Many apps open one for each commit and never say anything.
-    let mut idle = suite("QUEUED", None);
+    let mut idle = suite("Deploy", "QUEUED", None);
     idle["workflowRun"] = Value::Null;
     let pr = read(with(&json!({"suites": [idle]}))).await;
     assert!(is_clean(&pr), "{:?}", pr.clean);
@@ -265,10 +303,7 @@ async fn changes_of_the_checks_are_for_the_user_to_judge() {
 /// Otherwise the lists would be about two commits.
 #[tokio::test(start_paused = true)]
 async fn a_push_between_two_pages_makes_it_unread() {
-    let checks: Vec<_> = (1..=130)
-        .map(|id| check(&format!("Test {id}"), "SUCCESS"))
-        .collect();
-    let world = world(with_checks(&checks)).await;
+    let world = world(many("COMPLETED", Some("SUCCESS"))).await;
     world.edit(|shop| shop.pushes_after_a_page = true);
 
     let pr = only(world.fetch(&whole()).await);

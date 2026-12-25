@@ -12,6 +12,9 @@ use crate::domain::{Check, CheckState, Gap, Need};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::github) struct Checks {
     pub all: Vec<Check>,
+    /// How GitHub sums up all of them, also those that a cut list leaves out. `None`
+    /// if there are none, or if they are unknown.
+    pub summary: Option<String>,
     /// What it doesn't tell.
     pub gaps: Vec<Gap>,
 }
@@ -22,15 +25,16 @@ impl Checks {
     pub fn agree_with(&self, whole: &Self) -> bool {
         let is_cut = |gap: &Gap| matches!(gap, Gap::MoreThanWeRead(_));
         let has_all = self.gaps.iter().any(is_cut) || self.all.len() == whole.all.len();
-        has_all && self.all.iter().all(|check| whole.all.contains(check))
+        let is_same = has_all && self.summary == whole.summary;
+        is_same && self.all.iter().all(|check| whole.all.contains(check))
     }
+}
 
-    /// Whether another look at them can bring something new.
-    pub fn may_go_on(&self) -> bool {
-        use CheckState::{ActionRequired, AwaitingApproval, Running, Waiting};
-        let goes_on = [ActionRequired, AwaitingApproval, Running, Waiting];
-        self.all.iter().any(|check| goes_on.contains(&check.state))
-    }
+/// Whether another look at them can bring something new.
+pub(in crate::github) fn may_go_on(checks: &[Check]) -> bool {
+    use CheckState::{ActionRequired, AwaitingApproval, Running, Waiting};
+    let goes_on = [ActionRequired, AwaitingApproval, Running, Waiting];
+    checks.iter().any(|check| goes_on.contains(&check.state))
 }
 
 #[derive(Debug, Deserialize)]
@@ -53,6 +57,7 @@ struct Commit {
 
 #[derive(Debug, Deserialize)]
 struct Rollup {
+    state: String,
     contexts: Part<Context>,
 }
 
@@ -115,8 +120,8 @@ struct Workflow {
 /// `lacks_checks` says whether GitHub refused to give them.
 pub(super) fn of_list(commits: Option<Commits>, head: &str, lacks_checks: bool) -> Checks {
     let nothing = |gap| Checks {
-        all: Vec::new(),
         gaps: vec![gap],
+        ..Checks::default()
     };
     if lacks_checks {
         return nothing(Gap::ChecksNotReadable);
@@ -131,13 +136,15 @@ pub(super) fn of_list(commits: Option<Commits>, head: &str, lacks_checks: bool) 
         return nothing(Gap::NoCheckRan);
     };
     let is_whole = rollup.contexts.is_whole();
-    of_contexts(
-        rollup.contexts.nodes.into_iter().flatten().collect(),
-        is_whole,
-    )
+    let contexts = rollup.contexts.nodes.into_iter().flatten().collect();
+    of_contexts(contexts, Some(rollup.state), is_whole)
 }
 
-pub(in crate::github) fn of_contexts(contexts: Vec<Context>, is_whole: bool) -> Checks {
+pub(in crate::github) fn of_contexts(
+    contexts: Vec<Context>,
+    summary: Option<String>,
+    is_whole: bool,
+) -> Checks {
     let gap = match contexts.is_empty() {
         _ if !is_whole => Some(Gap::MoreThanWeRead("checks".into())),
         true => Some(Gap::NoCheckRan),
@@ -147,6 +154,7 @@ pub(in crate::github) fn of_contexts(contexts: Vec<Context>, is_whole: bool) -> 
     tell_attempts_apart(&mut jobs);
     Checks {
         all: jobs.into_iter().map(|job| job.check).collect(),
+        summary,
         gaps: gap.into_iter().collect(),
     }
 }

@@ -181,6 +181,29 @@ async fn rules_that_name_no_check_leave_a_doubt() {
     }
 }
 
+/// GitHub may wait for a check that nobody has told us about.
+#[tokio::test(start_paused = true)]
+async fn a_block_without_a_reason_is_a_doubt() {
+    let pr = read(blocked(fine())).await;
+    assert_eq!(blocks(&pr), [MergeBlock::UnknownReason]);
+    assert_eq!(unproven(&pr), [Gap::RequiredUnknown]);
+
+    // An approval has nothing to do with the checks.
+    let mut waits = blocked(fine());
+    waits["reviewDecision"] = json!("REVIEW_REQUIRED");
+    let pr = read(waits.clone()).await;
+    assert_eq!(blocks(&pr), [MergeBlock::ReviewMissing]);
+    assert!(is_clean(&pr), "{:?}", pr.clean);
+
+    // With a rule beside it that nobody knows, the approval may not be all.
+    for (kind, is_proof) in [("brand_new_checks", false), ("deletion", true)] {
+        let world = world(waits.clone()).await;
+        world.rules(json!([{"type": kind}]));
+        let pr = only(world.fetch(&whole()).await);
+        assert_eq!(is_clean(&pr), is_proof, "{kind}: {:?}", pr.clean);
+    }
+}
+
 /// They seldom change, and there are many pull requests.
 #[tokio::test(start_paused = true)]
 async fn rules_are_read_every_ten_minutes() {

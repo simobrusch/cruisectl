@@ -34,6 +34,7 @@ async fn whatever_changes_makes_it_come_again() {
     for (path, value) in [
         ("/headRefOid", json!("b2")),
         ("/baseRefName", json!("next")),
+        ("/isDraft", json!(true)),
         ("/updatedAt", json!("2026-12-23T11:00:00Z")),
         (
             "/reviewThreads",
@@ -90,18 +91,7 @@ async fn a_new_commit_is_not_clean_for_a_minute() {
     // What began only after the first look has to show now.
     let mut late = with_checks(&[check("Test", "SUCCESS")]);
     late["updatedAt"] = pushed["updatedAt"].clone();
-    late["whole"]["suites"] = json!([{
-        "status": "QUEUED",
-        "conclusion": null,
-        "app": {"databaseId": 15368},
-        "workflowRun": {
-            "databaseId": 10,
-            "runAttempt": 1,
-            "event": "pull_request",
-            "createdAt": pushed["updatedAt"],
-            "workflow": {"databaseId": 4, "name": "Slow"},
-        },
-    }]);
+    late["whole"]["suites"] = json!([suite("Slow", "QUEUED", None)]);
     world.put(PAY, late);
     after(65).await;
     let third = only(world.fetch(&next()).await);
@@ -111,6 +101,81 @@ async fn a_new_commit_is_not_clean_for_a_minute() {
     after(130).await;
     let last = only(world.fetch(&on_screen(7)).await);
     assert!(is_clean(&last), "{:?}", last.clean);
+}
+
+/// These start workflows as well, and their checks take a moment too.
+#[tokio::test(start_paused = true)]
+async fn one_that_is_ready_or_has_a_new_target_is_not_clean_for_a_minute() {
+    for (field, before) in [("isDraft", json!(true)), ("baseRefName", json!("next"))] {
+        let mut old = fine();
+        old[field] = before;
+        let world = world(old).await;
+        let rules = "/repos/shop/pay/rules/branches/next";
+        world.fake.edit(|github| github.put(rules, json!([])));
+        assert!(is_clean(&only(world.fetch(&whole()).await)), "{field}");
+        after(65).await;
+        let mut new = fine();
+        new["updatedAt"] = json!(Timestamp::now().to_string());
+        world.put(PAY, new);
+
+        let early = only(world.fetch(&next()).await);
+        assert_eq!(unproven(&early), [Gap::NotReadYet], "{field}");
+
+        after(65).await;
+        let later = only(world.fetch(&next()).await);
+        assert!(is_clean(&later), "{field}: {:?}", later.clean);
+    }
+}
+
+/// Its last job shows as finished in the list, and nothing in the list changes when
+/// the run itself ends.
+#[tokio::test(start_paused = true)]
+async fn a_run_that_ends_after_its_last_job_is_looked_at_again() {
+    let at = |status, conclusion| {
+        let mut pr = fine();
+        pr["whole"]["suites"] = json!([suite("CI", status, conclusion)]);
+        pr
+    };
+    let world = world(at("IN_PROGRESS", None)).await;
+    let first = only(world.fetch(&whole()).await);
+    assert_eq!(unproven(&first), [Gap::StillRunning("CI".into())]);
+
+    world.put(PAY, at("COMPLETED", Some("SUCCESS")));
+    after(65).await;
+    let second = only(world.fetch(&next()).await);
+
+    assert!(is_clean(&second), "{:?}", second.clean);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_that_never_ends_is_looked_at_less_and_less() {
+    let mut pr = fine();
+    pr["whole"]["suites"] = json!([suite("CI", "IN_PROGRESS", None)]);
+    let world = world(pr).await;
+    world.fetch(&whole()).await;
+    for _ in 0..60 {
+        after(60).await;
+        world.fetch(&next()).await;
+    }
+    let read = world.in_full().len();
+    assert!((5..=8).contains(&read), "{read} times in an hour");
+}
+
+/// The list still has the old commit, which nobody should merge any more.
+#[tokio::test(start_paused = true)]
+async fn a_push_between_two_pages_makes_a_clean_one_doubtful() {
+    let world = world(many("COMPLETED", Some("SUCCESS"))).await;
+    assert!(is_clean(&only(world.fetch(&whole()).await)));
+    world.edit(|shop| shop.pushes_after_a_page = true);
+    after(65).await;
+
+    let pushed = only(world.fetch(&on_screen(7)).await);
+    assert_eq!(unproven(&pushed), [Gap::NotReadYet]);
+
+    world.edit(|shop| shop.pushes_after_a_page = false);
+    after(65).await;
+    let read = only(world.fetch(&on_screen(7)).await);
+    assert!(is_clean(&read), "{:?}", read.clean);
 }
 
 /// GitHub only starts to work it out once somebody asks.

@@ -46,7 +46,23 @@ fn key(key: &str) -> StoryKey {
 
 /// The checks as GitHub gives them.
 pub(crate) fn rollup(total: usize, nodes: &Value) -> Value {
-    json!({"contexts": {"totalCount": total, "nodes": nodes}})
+    let state = summary(nodes);
+    json!({"state": state, "contexts": {"totalCount": total, "nodes": nodes}})
+}
+
+/// How GitHub sums up all checks of a commit.
+pub(crate) fn summary(checks: &Value) -> &'static str {
+    let is = |field: &str, value: &str| {
+        let mut checks = checks.as_array().into_iter().flatten();
+        checks.any(|check| check[field] == value)
+    };
+    if is("conclusion", "FAILURE") || is("state", "FAILURE") {
+        "FAILURE"
+    } else if is("status", "IN_PROGRESS") || is("status", "QUEUED") || is("state", "PENDING") {
+        "PENDING"
+    } else {
+        "SUCCESS"
+    }
 }
 
 pub(crate) const ROLLUP: &str = "/commits/nodes/0/commit/statusCheckRollup";

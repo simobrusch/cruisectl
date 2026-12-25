@@ -13,6 +13,28 @@ use crate::domain::{MergePlan, PrId, Required, Rule};
 /// Of all rulesets together.
 const MOST_RULES: usize = 500;
 
+/// These rules say who may change a branch and what its commits look like. None of
+/// them waits for something to run.
+const ABOUT_NO_CHECK: [&str; 17] = [
+    "branch_name_pattern",
+    "commit_author_email_pattern",
+    "commit_message_pattern",
+    "committer_email_pattern",
+    "copilot_code_review",
+    "creation",
+    "deletion",
+    "file_extension_restriction",
+    "file_path_restriction",
+    "lock_branch",
+    "max_file_path_length",
+    "max_file_size",
+    "merge_queue",
+    "non_fast_forward",
+    "required_linear_history",
+    "tag_name_pattern",
+    "update",
+];
+
 /// Both kinds of rules: newer rulesets and the older protection of a branch. The
 /// newer ones can all be read. Of the older ones, GitHub only shows what concerns the
 /// user, and doesn't say which app has to report a check.
@@ -22,7 +44,7 @@ pub(super) struct Rules {
     /// What it wants beside the checks.
     pub demands: Vec<Rule>,
     /// Whether it also asks for something that can't be compared with the checks, such
-    /// as a workflow of another repo.
+    /// as a workflow of another repo, or for something that cruisectl doesn't know.
     pub has_others: bool,
 }
 
@@ -119,10 +141,9 @@ impl Rules {
                 self.has(Rule::ResolvedThreads, of.required_review_thread_resolution);
             }
             "required_signatures" => self.has(Rule::SignedCommits, true),
-            "workflows" | "code_scanning" | "code_quality" | "required_deployments" => {
-                self.has_others = true;
-            }
-            _ => {}
+            kind if ABOUT_NO_CHECK.contains(&kind) => {}
+            // Such as `workflows` or `code_scanning`, and whatever GitHub adds later.
+            _ => self.has_others = true,
         }
         Ok(())
     }

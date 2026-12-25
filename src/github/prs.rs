@@ -12,9 +12,9 @@ use super::one::Full;
 use super::rules::Rules;
 use crate::clean::clean;
 use crate::domain::{
-    AiReview, Check, Cleanliness, Evidence, Gap, Link, MergeFacts, MergeQueue, MergeStatus, Need,
-    Person, Pr, PrId, PrState, RepoRight, Review, ReviewDecision, Sha, StoryKey, Verdict,
-    cleanliness, merge_state,
+    AiReview, Check, Cleanliness, Evidence, Gap, Link, MergeBlock, MergeFacts, MergeQueue,
+    MergeState, MergeStatus, Need, Person, Pr, PrId, PrState, RepoRight, Review, ReviewDecision,
+    Sha, StoryKey, Verdict, cleanliness, merge_state,
 };
 use checks::{Checks, Commits};
 
@@ -104,7 +104,7 @@ macro_rules! with_checks {
             $question,
             shown!($team),
             "fragment Checked on PullRequest {
-  commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) {
+  commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) {
     totalCount
     nodes { ",
             context!(),
@@ -356,6 +356,7 @@ pub(super) struct Listed {
 pub(super) struct Mark {
     pub head: Sha,
     pub base: String,
+    pub is_draft: bool,
     pub updated: Timestamp,
     /// All threads, and those that nobody has resolved.
     threads: (usize, usize),
@@ -374,12 +375,14 @@ impl Listed {
         let checks = checks::of_list(node.commits.take(), &node.head_ref_oid, lacks_checks);
         Self {
             checks: Some(checks),
-            ..Self::in_full(repo, right, node, lacks_more)
+            lacks_more,
+            ..Self::in_full(repo, right, node)
         }
     }
 
-    /// From an answer that says more about its checks than a list.
-    pub fn in_full(repo: &str, right: RepoRight, node: Node, lacks_more: bool) -> Self {
+    /// From an answer that says more about its checks than a list, and that keeps by
+    /// itself what it lacks.
+    pub fn in_full(repo: &str, right: RepoRight, node: Node) -> Self {
         let id = PrId {
             repo: repo.into(),
             number: node.number,
@@ -389,7 +392,7 @@ impl Listed {
             right,
             node,
             checks: None,
-            lacks_more,
+            lacks_more: false,
         }
     }
 
@@ -407,6 +410,7 @@ impl Listed {
         Mark {
             head: Sha(self.node.head_ref_oid.clone()),
             base: self.node.base_ref_name.clone(),
+            is_draft: self.node.is_draft,
             updated: self.node.updated_at,
             threads: threads.map(count).unwrap_or_default(),
         }
@@ -467,12 +471,21 @@ pub(super) fn denied<'a>(missing: Option<&'a Missing>, path: &str) -> Vec<&'a De
 }
 
 /// Whether GitHub didn't give the checks, and whether it didn't give anything else,
-/// below this path of an answer.
+/// at this path of an answer. An error without a place, or with one above this, can
+/// be about all that is in there.
 fn lacks(missing: Option<&Missing>, path: &str) -> (bool, bool) {
     let below = denied(missing, path);
     let is_check = |denied: &&&Denied| denied.path.contains(".statusCheckRollup");
     let checks = below.iter().filter(is_check).count();
-    (checks > 0, checks < below.len())
+    let is_above = |denied: &Denied| {
+        let rest = path.strip_prefix(&denied.path);
+        rest.is_some_and(|rest| denied.path.is_empty() || rest.starts_with('.'))
+    };
+    let above = match missing {
+        Some(Missing::Denied(all)) => all.iter().any(is_above),
+        _ => false,
+    };
+    (checks > 0, above || checks < below.len())
 }
 
 pub(super) fn pr(listed: Listed, around: &Around) -> Pr {
@@ -512,6 +525,7 @@ pub(super) fn pr(listed: Listed, around: &Around) -> Pr {
         gaps: gaps_of_merge(&gaps),
         ..merge_facts(&node, right, &checks, around)
     };
+    let merge = merge_state(&facts);
     Pr {
         id,
         story: None,
@@ -527,8 +541,8 @@ pub(super) fn pr(listed: Listed, around: &Around) -> Pr {
             _ => PrState::Closed(node.closed_at.unwrap_or(node.updated_at)),
         },
         reviewers,
-        clean: proof(&head, &facts, gaps, is_proven, around),
-        merge: merge_state(&facts),
+        clean: proof(&head, &facts, &merge, gaps, is_proven, around),
+        merge,
         checks,
         remarks: full.map(|full| full.heads.clone()),
         open_threads: open_threads(&node),
@@ -568,6 +582,7 @@ fn merge_facts(node: &Node, right: RepoRight, checks: &[Check], around: &Around)
 fn proof(
     head: &Sha,
     facts: &MergeFacts,
+    merge: &MergeState,
     mut gaps: Vec<Gap>,
     is_proven: bool,
     around: &Around,
@@ -579,6 +594,18 @@ fn proof(
     );
     if !is_fine && around.rules.is_some_and(|rules| rules.has_others) {
         gaps.push(Gap::RequiredUnknown);
+    }
+    // What nobody can explain may as well be about a check.
+    let (blocks, doubts) = match merge {
+        MergeState::Ready => (&[][..], &[][..]),
+        MergeState::Blocked { by, gaps } => (&by[..], &gaps[..]),
+        MergeState::Unknown(gaps) => (&[][..], &gaps[..]),
+    };
+    if blocks.contains(&MergeBlock::UnknownReason) {
+        gaps.push(Gap::RequiredUnknown);
+    }
+    if doubts.contains(&Gap::MergeStateUnclear) {
+        gaps.push(Gap::MergeStateUnclear);
     }
     let (mut ai_remarks, mut changed_checks) = Default::default();
     // That they are unknown is said already, or below.

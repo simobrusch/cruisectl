@@ -14,6 +14,7 @@ use crate::domain::{Person, Pr, PrId, Rule};
 use crate::github::budget::Pace;
 use crate::github::error::Failed;
 use crate::github::one::{self, Full, Read, Wish};
+use crate::github::prs::checks::{Checks, may_go_on};
 use crate::github::prs::{self, Around, Listed, Mark};
 use crate::github::rules::{self, Rules};
 use crate::ports::GitHubItem;
@@ -22,7 +23,7 @@ use crate::ports::GitHubItem;
 /// long, up to 16 minutes.
 const PAUSE: Duration = Duration::from_secs(60);
 const MOST_DOUBLINGS: u32 = 4;
-/// So long after a push, checks can still appear.
+/// So long after something that starts workflows, checks can still appear.
 const SETTLING: Duration = Duration::from_secs(60);
 /// An update this long ago is surely older than that, also if the clocks differ.
 const SURELY_OLD: jiff::SignedDuration = jiff::SignedDuration::from_mins(10);
@@ -46,13 +47,14 @@ pub(super) struct Details {
 #[derive(Clone, Debug)]
 struct Detail {
     mark: Mark,
-    /// Since when this commit is known to be the newest one.
+    /// Since when this commit is known to be the newest one, with this target and as
+    /// a draft or not. Each of these can start workflows.
     since: Instant,
     /// How often it was read in full while it stayed the same.
     looks: u32,
     looked: Option<Instant>,
     full: Option<Arc<Full>>,
-    /// Whether checks may have appeared since that look.
+    /// Whether checks or a new commit may have appeared since that look.
     was_early: bool,
     /// Whether the list says something that nobody has looked at in full.
     is_due: bool,
@@ -93,7 +95,8 @@ impl Detail {
         if self.mark == mark {
             return;
         }
-        if self.mark.head != mark.head {
+        let starts_workflows = |mark: &Mark| (mark.head.clone(), mark.base.clone(), mark.is_draft);
+        if starts_workflows(&self.mark) != starts_workflows(&mark) {
             self.since = Instant::now();
         }
         self.mark = mark;
@@ -167,7 +170,8 @@ impl Details {
         let full = detail.full();
         let own = listed.checks.as_ref();
         detail.is_due = full.is_none_or(|full| {
-            own.is_some_and(|own| !own.agree_with(&full.checks) && !own.may_go_on())
+            let is_new = |own: &Checks| !own.agree_with(&full.checks) || full.is_unfinished();
+            own.is_some_and(|own| !may_go_on(&own.all) && is_new(own))
         });
     }
 
@@ -320,8 +324,9 @@ impl Round<'_> {
                 }
             }
             Ok(Read::Gone) => self.gone.push(GitHubItem::Pr(id.clone())),
-            // The next list has the new commit.
-            Ok(Read::Moved) => {}
+            // The next list has the new commit. Until then, what is known is about an
+            // old one.
+            Ok(Read::Moved) => detail.was_early = true,
             Err(error) if concerns_all(&error) => return Err(error),
             Err(error) => {
                 self.note_right(&error);

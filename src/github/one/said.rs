@@ -218,18 +218,23 @@ fn who_only_commented(reviews: &[Written], around: &Around) -> Vec<Review> {
     given
 }
 
-/// The reviews that have a text, each as a thread of its own.
+/// The reviews that have a text, each as a thread of its own. An AI that wants
+/// changes has to be dealt with whether it says why or not.
 fn texts_of(
     reviews: &[Written],
     is_copilot_proven: bool,
     around: &Around,
 ) -> Vec<crate::domain::Thread> {
     let newest_of_copilot = reviews.iter().rposition(|x| x.is_copilot_code_review);
-    let with_text = reviews.iter().enumerate();
-    let with_text = with_text.filter(|(_, review)| !first_line(&review.body).is_empty());
+    let is_from_ai =
+        |review: &Written| around.is_ai(review.author.as_ref(), review.is_copilot_code_review);
+    let counts = |review: &Written| {
+        let wants_changes = review.state == "CHANGES_REQUESTED" && is_from_ai(review);
+        wants_changes || !first_line(&review.body).is_empty()
+    };
     let thread = |(index, review): (usize, &Written)| {
         let author = review.author();
-        let from_ai = around.is_ai(review.author.as_ref(), review.is_copilot_code_review);
+        let from_ai = is_from_ai(review);
         let mut later = reviews[index + 1..].iter();
         let is_replaced = from_ai && later.any(|x| x.is_opinion() && is_same(&x.author(), &author));
         let is_copilot = review.is_copilot_code_review;
@@ -257,7 +262,9 @@ fn texts_of(
             ThreadKind::Review,
         )
     };
-    with_text.map(thread).collect()
+    let reviews = reviews.iter().enumerate();
+    let reviews = reviews.filter(|(_, review)| counts(review));
+    reviews.map(thread).collect()
 }
 
 /// A comment below the pull request.

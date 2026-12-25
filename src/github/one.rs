@@ -10,7 +10,7 @@ use serde_json::json;
 
 use super::error::Failed;
 use super::found::{Found, Missing};
-use super::prs::checks::{Checks, Context, Suite, of_contexts, of_suite};
+use super::prs::checks::{Checks, Context, Suite, may_go_on, of_contexts, of_suite};
 use super::prs::{
     About, Account, Answer, Listed, Mark, Node, Oid, PageInfo, context, denied, is_same, person,
     reviewer, shown, without_and_with_teams,
@@ -97,6 +97,7 @@ macro_rules! whole_pr {
         nodes { commit {
           oid
           statusCheckRollup @include(if: $with_checks) {
+            state
             contexts(first: $first, after: $checks) {
               totalCount
               pageInfo { hasNextPage endCursor }
@@ -230,6 +231,7 @@ struct Commit {
 
 #[derive(Debug, Deserialize)]
 struct Rollup {
+    state: String,
     contexts: Listing<Context>,
 }
 
@@ -257,6 +259,14 @@ pub(super) struct Full {
 }
 
 impl Full {
+    /// Whether another look may tell more although no list shows a change: a run can
+    /// end a moment after its last job, and what failed once can work later.
+    pub fn is_unfinished(&self) -> bool {
+        let has_failed = |gap: &Gap| matches!(gap, Gap::SourceFailed(_));
+        let mut gaps = self.gaps.iter().chain(&self.checks.gaps);
+        gaps.any(has_failed) || self.runs.as_deref().is_some_and(may_go_on)
+    }
+
     pub fn asked_at(&self, who: &Person) -> Option<Timestamp> {
         let mut asked = self.asked.iter().rev();
         let found = asked.find(|(person, _)| is_same(person, who));
@@ -332,8 +342,7 @@ pub(super) async fn read(on: &Reader, id: &PrId, wish: &Wish<'_>) -> Result<Read
     let Some((about, node, _)) = first else {
         return Err(super::error::unreadable());
     };
-    let lacks_more = std::mem::take(&mut all.lacks_more);
-    let pr = Listed::in_full(&id.repo, about.right(), node, lacks_more);
+    let pr = Listed::in_full(&id.repo, about.right(), node);
     let moved = files_that_moved(on, id, &all).await?;
     let full = all.finish(on, &pr, moved, wish);
     Ok(Read::Done(Box::new((about, pr, full))))
@@ -419,6 +428,7 @@ struct Gathered {
     reviews: Gather<Written>,
     files: Gather<File>,
     checks: Gather<Context>,
+    summary: Option<String>,
     suites: Gather<Suite>,
     /// Why there are no checks, if GitHub said so.
     without_checks: Option<Gap>,
@@ -464,7 +474,11 @@ impl Gathered {
     }
 
     fn add(&mut self, page: Page, missing: Option<&Missing>) {
-        let refused = denied(missing, "repository.pullRequest");
+        // Nothing else was asked for, so an error without a place counts too.
+        let refused = match missing {
+            Some(Missing::Denied(denied)) => &denied[..],
+            _ => &[],
+        };
         let is_about = |part: &str| refused.iter().filter(|x| x.path.contains(part)).count();
         let of_checks = is_about(".statusCheckRollup");
         let of_suites = is_about(".checkSuites");
@@ -488,7 +502,9 @@ impl Gathered {
                 () => Gap::SourceFailed("the checks".into()),
             });
         }
-        self.checks.add(rollup.map(|rollup| rollup.contexts));
+        let (summary, contexts) = rollup.map(|x| (x.state, x.contexts)).unzip();
+        self.summary = self.summary.take().or(summary);
+        self.checks.add(contexts);
         self.suites.add(suites);
     }
 
@@ -504,15 +520,18 @@ impl Gathered {
                 .filter(|_| !self.lacks_suites),
         ];
         let is_cut = named[..3].iter().any(Option::is_some);
-        let mut gaps: Vec<Gap> = named.into_iter().flatten().chain(moved.gap).collect();
+        let all = "all of the pull request";
+        let refused = self.lacks_more.then(|| Gap::SourceFailed(all.into()));
+        let gaps = named.into_iter().flatten().chain(moved.gap);
+        let mut gaps: Vec<Gap> = gaps.chain(refused).collect();
         let checks = match self.without_checks {
             Some(gap) => Checks {
-                all: Vec::new(),
                 gaps: vec![gap],
+                ..Checks::default()
             },
             None => {
                 let is_whole = self.checks.is_whole();
-                of_contexts(self.checks.items, is_whole)
+                of_contexts(self.checks.items, self.summary, is_whole)
             }
         };
         let runs = self.suites.items.into_iter().filter_map(of_suite);
