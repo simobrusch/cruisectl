@@ -95,6 +95,12 @@ fn a_run_that_waits_is_approved_and_any_other_is_cancelled() {
             RunState::Failed,
             Some(Wanted::Failure(RUN)),
         ),
+        (
+            Cmd::Open,
+            checks,
+            RunState::Running,
+            Some(Wanted::Failure(RUN)),
+        ),
         (Cmd::Open, checks, RunState::Passed, None),
         // There it opens the run itself.
         (Cmd::Open, None, RunState::Failed, None),
@@ -136,7 +142,6 @@ fn what_is_not_built_yet_says_so() {
         Wanted::Review(pr(), review::Wish::Approve),
         Wanted::Merge(pr()),
         Wanted::Deploy(RUN, true),
-        Wanted::Failure(RUN),
     ] {
         let opened = open(&wanted, &snapshot()).map(|_| ());
         assert_eq!(opened, Err(NOT_YET.into()), "{wanted:?}");

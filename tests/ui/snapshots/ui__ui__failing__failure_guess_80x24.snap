@@ -1,0 +1,27 @@
+---
+source: tests/ui/failing.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board                                                  synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────
+ ✗ Nightly e2e   failed   shop/billing-api   main
+
+▌✗ checkout flow   Run the browser
+   Probably why it failed   checkout.spec.ts:88
+     Timed out waiting for #pay-button
+       after 30s, checkout.spec.ts:88
+
+   The log around it
+     Run npx playwright test
+     npx playwright test
+     Running 23 tests using 2 workers
+       ok  1 cart.spec.ts:12 adds an item (2.1s)
+       ok  2 cart.spec.ts:31 removes an item (1.8s)
+     Warning: Retry 1 of 2 for checkout.spec.ts
+   > Timed out waiting for #pay-button
+       after 30s, checkout.spec.ts:88
+       ok  4 login.spec.ts:9 keeps the session (3.0s)
+                                                                     1-15 of 17
+ Enter Whole log   / Search   Esc Close

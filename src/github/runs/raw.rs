@@ -141,7 +141,7 @@ pub struct RawJob {
     status: Option<String>,
     conclusion: Option<String>,
     started_at: Option<Timestamp>,
-    completed_at: Option<Timestamp>,
+    pub completed_at: Option<Timestamp>,
     #[serde(default)]
     steps: Vec<RawStep>,
 }
@@ -189,7 +189,7 @@ impl RawStep {
 }
 
 /// Runs, jobs and steps use the same words.
-fn state(status: Option<&str>, conclusion: Option<&str>) -> RunState {
+pub fn state(status: Option<&str>, conclusion: Option<&str>) -> RunState {
     match (status, conclusion) {
         (Some("queued" | "requested" | "pending"), _) => RunState::Queued,
         (Some("in_progress"), _) => RunState::Running,

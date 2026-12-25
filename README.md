@@ -108,6 +108,8 @@ On a run, `r` runs the failed jobs, all of them or a single one again, on the sa
 
 In a story, `Enter` also opens the link in the selected row, and `Esc` then goes back to the story before.
 
+On a failed run in the Checks tab, `Enter` shows why it failed, with the lines of the log around the message. `Enter` again shows the whole log of the step, where `/` searches. Of a run that isn't over yet, you see the steps that are done.
+
 | Command | What it does |
 |---|---|
 | `:work` | What needs you, and what is next |

@@ -25,6 +25,9 @@ pub struct LogPart {
     pub bytes: Vec<u8>,
     /// Of the whole log.
     pub size: u64,
+    /// Whether this is all of it, also if only a part was asked for: some hosts don't
+    /// know parts.
+    pub is_whole: bool,
 }
 
 /// Where the log is, if GitHub named a place that may be asked.
@@ -79,14 +82,11 @@ pub(super) fn failed(failure: Failure) -> Failed {
 
 pub(super) fn part(reply: Reply, range: Option<Range<u64>>) -> Result<LogPart, Failed> {
     match (reply.status, range) {
-        (200, range) => {
-            let size = reply.body.len() as u64;
-            let bytes = match range {
-                Some(range) => cut(&reply.body, &range),
-                None => reply.body,
-            };
-            Ok(LogPart { bytes, size })
-        }
+        (200, _) => Ok(LogPart {
+            size: reply.body.len() as u64,
+            bytes: reply.body,
+            is_whole: true,
+        }),
         (206, Some(range)) => {
             let (first, size) = range_of(&reply.headers).ok_or_else(unreadable)?;
             let first = first.ok_or_else(unreadable)?;
@@ -98,14 +98,20 @@ pub(super) fn part(reply: Reply, range: Option<Range<u64>>) -> Result<LogPart, F
             if first != (range.start, range.start + count - 1) || count > wanted.max(1) {
                 return Err(unreadable());
             }
-            let bytes = reply.body;
-            Ok(LogPart { bytes, size })
+            Ok(LogPart {
+                bytes: reply.body,
+                size,
+                is_whole: count == size,
+            })
         }
         // The part begins after the end.
         (416, Some(_)) => {
             let (_, size) = range_of(&reply.headers).ok_or_else(unreadable)?;
-            let bytes = Vec::new();
-            Ok(LogPart { bytes, size })
+            Ok(LogPart {
+                bytes: Vec::new(),
+                size,
+                is_whole: size == 0,
+            })
         }
         // The step still runs, or the log is too old.
         (404 | 410, _) => Err(Failed::NotFound),
@@ -114,12 +120,6 @@ pub(super) fn part(reply: Reply, range: Option<Range<u64>>) -> Result<LogPart, F
             Err(Failed::NoAnswer(text))
         }
     }
-}
-
-fn cut(bytes: &[u8], range: &Range<u64>) -> Vec<u8> {
-    let place = |at: u64| usize::try_from(at).map_or(bytes.len(), |at| at.min(bytes.len()));
-    let (start, end) = (place(range.start), place(range.end));
-    bytes[start..end.max(start)].to_vec()
 }
 
 /// The first and the last byte of a part, and the size of the whole, from

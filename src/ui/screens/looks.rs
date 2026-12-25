@@ -5,7 +5,9 @@ use jiff::{SignedDuration, Timestamp};
 use ratatui::style::Style;
 
 use super::words::{LOADING, age};
-use crate::domain::{Changes, Content, FailedJob, Failure, NoLog, PrId, Run, Subject, Talk};
+use crate::domain::{
+    Changes, Content, FailedJob, Failure, FilePlace, Log, NoJobs, NoLog, PrId, Run, Subject, Talk,
+};
 use crate::ui::text::clean;
 use crate::ui::theme::Theme;
 
@@ -13,6 +15,13 @@ use crate::ui::theme::Theme;
 const REFRESH: SignedDuration = SignedDuration::from_secs(20);
 /// So many answers are kept for the way back.
 const KEPT: usize = 20;
+/// Of whole logs, which can be large.
+const KEPT_LOGS: usize = 3;
+
+pub const BROKEN: &str = "The workflow file is broken, so no job could start.";
+pub const NO_NOTES: &str = "What GitHub noted about this job could not be read, and may name another \
+                            reason. cruisectl tries it again.";
+pub const NO_FAILED_JOB: &str = "GitHub names no job that failed.";
 
 /// The last question about a subject, and what came of it.
 #[derive(Debug)]
@@ -29,7 +38,11 @@ impl Look {
     /// A clock that was set back must not put a question off.
     fn is_due(&self, now: Timestamp) -> bool {
         let content = self.content.as_ref().map(|(content, _)| &**content);
-        let is_final = matches!(content, Some(Content::Failure(failure)) if failure.is_final());
+        let is_final = match content {
+            Some(Content::Failure(failure)) => failure.is_final(),
+            Some(Content::Log(log)) => log.is_final(),
+            _ => false,
+        };
         let waited = now.duration_since(self.asked);
         let is_time = !(SignedDuration::ZERO..REFRESH).contains(&waited);
         is_time && !is_final
@@ -71,7 +84,20 @@ impl Looks {
         });
         let extra = self.known.len().saturating_sub(KEPT);
         self.known.drain(..extra);
+        self.drop_logs();
         self.open = Some((number, at));
+    }
+
+    /// Only the newest logs stay.
+    fn drop_logs(&mut self) {
+        let is_log = |look: &Look| matches!(look.at, Subject::Log { .. });
+        let logs = self.known.iter().filter(|look| is_log(look)).count();
+        let mut extra = logs.saturating_sub(KEPT_LOGS);
+        self.known.retain(|look| {
+            let goes = extra > 0 && is_log(look);
+            extra -= usize::from(goes);
+            !goes
+        });
     }
 
     pub fn waits_for(&self, number: u64) -> bool {
@@ -158,6 +184,19 @@ impl Looks {
         }
     }
 
+    pub fn log(&self, at: &Subject) -> Option<&Log> {
+        match self.content(at)? {
+            Content::Log(log) => Some(log),
+            _ => None,
+        }
+    }
+
+    /// When the content was asked for that is here.
+    pub fn read_at(&self, at: &Subject) -> Option<Timestamp> {
+        let (_, read) = self.find(at)?.content.as_ref()?;
+        Some(*read)
+    }
+
     /// What to say about its state: that it comes, or why it is old or missing.
     pub fn state(&self, at: &Subject, now: Timestamp, theme: Theme) -> Option<(String, Style)> {
         let look = self.find(at);
@@ -186,41 +225,112 @@ pub fn failure_of(run: &Run) -> Subject {
     }
 }
 
-/// The lines that tell why a run failed.
-pub fn lines_of(failure: &Failure) -> Vec<String> {
-    if failure.is_workflow_broken {
-        return vec!["The workflow file is broken, so no job could start.".into()];
-    }
-    let of_job = |job: &FailedJob| {
-        let log: Vec<String> = job.log.lines.iter().map(|line| line.text.clone()).collect();
-        if !log.is_empty() {
-            return log;
-        }
-        let finding = job.finding.iter().flat_map(|finding| finding.text.clone());
-        finding.collect()
-    };
-    failure.jobs.iter().flat_map(of_job).collect()
+/// The reason why a job failed, in a few lines.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Reason {
+    pub title: String,
+    /// The file and the line.
+    pub place: Option<String>,
+    pub lines: Vec<String>,
+    /// How many lines come before these, if they are only the last ones of a log
+    /// because nobody found a message in it.
+    pub before: Option<u64>,
+    /// Why something is missing.
+    pub notes: Vec<String>,
 }
 
-/// What to know about these lines: that they are a guess, or why some are missing.
-pub fn notes_of(failure: &Failure) -> Vec<String> {
-    let of_job = |job: &FailedJob| {
-        let name = clean(&job.name);
-        let is_guess = job.finding.as_ref().is_some_and(|finding| !finding.is_sure);
-        let guess = is_guess.then(|| format!("This may not be why {name} failed."));
-        let missing = job.log.missing.map(|missing| match missing {
-            NoLog::Gone => format!("GitHub has deleted the log of {name}."),
-            NoLog::StillRunning => format!("{name} still runs, so its log is not complete yet."),
-            NoLog::TooLarge => {
-                format!("The log of {name} is too large to read all of it. Open it on GitHub.")
-            }
-            NoLog::Failed => {
-                format!("The log of {name} could not be read. cruisectl tries it again.")
-            }
-        });
-        guess.into_iter().chain(missing)
+/// Why each job failed, as far as anyone looked. The first one is mostly the
+/// reason for the others.
+pub fn reasons(failure: &Failure) -> Vec<Reason> {
+    let alone = |text: &str| Reason {
+        title: "Why it failed".into(),
+        place: None,
+        lines: vec![text.into()],
+        before: None,
+        notes: Vec::new(),
     };
-    failure.jobs.iter().flat_map(of_job).collect()
+    if failure.is_workflow_broken {
+        return vec![alone(BROKEN)];
+    }
+    if failure.jobs.is_empty() && !failure.is_running {
+        return vec![alone(NO_FAILED_JOB)];
+    }
+    failure.jobs.iter().filter_map(reason).collect()
+}
+
+/// What to know about jobs that nobody read.
+pub fn missing_jobs(failure: &Failure) -> Option<&'static str> {
+    Some(match failure.missing? {
+        NoJobs::Failed => {
+            "GitHub didn't send all jobs, so another one may have failed first. \
+             cruisectl tries it again."
+        }
+        NoJobs::TooMany => {
+            "This run has too many jobs to read all of them, so another one may have \
+             failed first. Open it on GitHub."
+        }
+    })
+}
+
+/// `None` if nobody looked for one.
+fn reason(job: &FailedJob) -> Option<Reason> {
+    let name = clean(&job.name);
+    let log = &job.log;
+    let of_log = log.missing.as_ref().map(|missing| match missing {
+        NoLog::Gone => format!("The log of {name} is no longer available."),
+        NoLog::StillRunning => format!("{name} still runs, so its log is not complete yet."),
+        NoLog::TooLarge => {
+            format!("The log of {name} is too large to read all of it. Open it on GitHub.")
+        }
+        NoLog::Failed => {
+            format!("The log of {name} could not be read. cruisectl tries it again.")
+        }
+        NoLog::Refused(why) => format!("The log of {name} can't be read. {}", clean(why)),
+    });
+    let is_empty = job.finding.is_none() && log.is_empty();
+    let is_empty = is_empty.then(|| format!("The log of {name} is empty."));
+    let lacks_notes = job.lacks_notes.then(|| NO_NOTES.into());
+    let notes: Vec<String> = [of_log, is_empty, lacks_notes]
+        .into_iter()
+        .flatten()
+        .collect();
+    let (title, place, lines) = match &job.finding {
+        Some(finding) => {
+            let why = if finding.is_sure {
+                "Why"
+            } else {
+                "Probably why"
+            };
+            let title = format!("{why} {name} failed");
+            let place = finding.place.as_ref().map(place);
+            (title, place, finding.text.clone())
+        }
+        None => {
+            let lines = log.lines.iter().filter(|_| !log.is_blank());
+            let lines: Vec<String> = lines.map(|line| line.text.clone()).collect();
+            let end = if lines.is_empty() {
+                "Log"
+            } else {
+                "End of the log"
+            };
+            (format!("{end} of {name}"), None, lines)
+        }
+    };
+    (!lines.is_empty() || !notes.is_empty()).then(|| Reason {
+        title,
+        place,
+        lines,
+        before: job.finding.is_none().then(|| log.before.unwrap_or(0)),
+        notes,
+    })
+}
+
+pub fn place(place: &FilePlace) -> String {
+    let path = clean(&place.path);
+    match place.line {
+        Some(line) => format!("{path}:{line}"),
+        None => path,
+    }
 }
 
 #[cfg(test)]
