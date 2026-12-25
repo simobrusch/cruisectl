@@ -244,7 +244,7 @@ mod tests {
         assert!(!found(&path).is_starting, "it stops");
 
         // As for a moment while the file changes, or of somebody else.
-        for text in ["", "nobody\n", &lock.run.to_string()] {
+        for text in ["", "\n", "nobody\n", &lock.run.to_string()] {
             fs::write(&path, text).expect("write");
             assert!(!found(&path).is_starting, "{text:?}");
         }

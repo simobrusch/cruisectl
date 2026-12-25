@@ -125,9 +125,18 @@ async fn an_engine_that_fails_at_once_is_reported_at_once() {
 async fn an_engine_that_never_listens_is_given_up() {
     let temp = TempDir::new().expect("temp dir");
 
-    let error = failure("/bin/true", &paths(&temp), Duration::from_millis(100)).await;
+    let limits = Limits {
+        stop: Duration::from_secs(60),
+        start: Duration::from_secs(60),
+        idle: Duration::from_millis(100),
+    };
+    let start = Instant::now();
 
+    let result = start_within(Path::new("/bin/true"), &paths(&temp), false, limits).await;
+
+    let error = result.expect_err("fails").to_string();
     assert!(error.starts_with("The engine did not start."), "{error}");
+    assert!(start.elapsed() < limits.stop / 2);
 }
 
 /// Each run adds a line to `starts`. Then the script goes on, as long as its
@@ -144,14 +153,15 @@ fn program(temp: &TempDir, then: &str) -> PathBuf {
     program
 }
 
-/// A moment passes until the shell has begun.
+/// A moment passes until the shell has begun and has written its line.
 fn starts(temp: &TempDir) -> usize {
     let file = temp.path().join("starts");
+    let count = || std::fs::read_to_string(&file).unwrap_or_default().len();
     let end = std::time::Instant::now() + Duration::from_secs(10);
-    while !file.exists() && std::time::Instant::now() < end {
+    while count() == 0 && std::time::Instant::now() < end {
         std::thread::sleep(Duration::from_millis(5));
     }
-    std::fs::read_to_string(file).unwrap_or_default().len()
+    count()
 }
 
 #[tokio::test(start_paused = true)]
@@ -280,6 +290,29 @@ async fn an_engine_gets_its_full_time_after_another_one_failed_to_start() {
     let (client, _engine) = both.expect("should connect to the new engine");
     assert!(client.expect("should connect").is_new());
     assert_eq!(starts(&temp), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_engine_that_listens_at_the_last_moment_has_time_to_answer() {
+    let temp = TempDir::new().expect("temp dir");
+    let paths = paths(&temp);
+    let lock = Lock::take(&paths.lock).expect("lock").expect("free");
+    let bytes = framed(&welcome()).await;
+    let engine = async {
+        sleep(START_PATIENCE.saturating_sub(Duration::from_secs(1))).await;
+        let listener = UnixListener::bind(&paths.socket).expect("bind");
+        lock.announce(&paths.socket).expect("should write");
+        let (mut stream, _) = listener.accept().await.expect("accept");
+        sleep(PATIENCE.saturating_sub(Duration::from_secs(1))).await;
+        // It has hung up if this took too long.
+        let _ = stream.write_all(&bytes).await;
+        (stream, listener)
+    };
+
+    let missing = temp.path().join("missing");
+    let (client, _engine) = tokio::join!(connect_or_start(&missing, &paths, false), engine);
+
+    assert!(!client.expect("should connect").is_new());
 }
 
 /// As if the computer stood still just then.
