@@ -72,9 +72,9 @@ pub struct Newest {
     pub commit: Sha,
     pub parents: Vec<Sha>,
     pub tree: Tree,
-    /// A merge of the main branch isn't over yet, though its commit can be there already.
-    /// Until then, nothing can be pushed.
-    pub has_open_merge: bool,
+    /// The files that a merge of the main branch has written, as long as it isn't over. Its
+    /// commit can be there already, but nothing can be pushed until then.
+    pub open_merge: Option<Tree>,
 }
 
 /// The work folders, and all that Git and the tests do in them. Every call ends

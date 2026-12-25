@@ -357,6 +357,40 @@ async fn a_commit_with_one_parent_is_no_merge() {
     assert_unclear(&work.await);
 }
 
+/// The engine has died while it wrote a conflict, and the user has solved it by hand.
+#[tokio::test(start_paused = true)]
+async fn a_merge_that_the_user_has_made_is_not_undone() {
+    let plan = Plan {
+        has_moved_main: true,
+        ..Plan::default()
+    };
+    let (mut stage, ids) = Stage::with(plan, settings(), 1).await;
+    stage.until_step(ids[0], Step::MergeMain).await;
+    stage.kill();
+    let theirs = {
+        let mut truth = stage.world.truth();
+        let folder = truth.folders.get_mut("feat/pay-1").expect("a folder");
+        folder.half_merge = Some(folder.files.clone());
+        folder.files = "solved by the user".into();
+        let commit = Commit {
+            sha: Sha("theirs".into()),
+            parents: vec![newest(folder), Sha("main".into())],
+            files: folder.files.clone(),
+        };
+        folder.commits.push(commit.clone());
+        commit
+    };
+
+    stage.start().await;
+    stage.until_held(ids[0]).await;
+
+    assert_unclear(&stage.work(ids[0]));
+    let truth = stage.world.truth();
+    let folder = &truth.folders["feat/pay-1"];
+    assert_eq!(folder.files, "solved by the user");
+    assert_eq!(folder.commits.last(), Some(&theirs));
+}
+
 /// It may be a disk that is gone for a while, so there is time first.
 #[tokio::test(start_paused = true)]
 async fn a_look_that_can_not_be_made_asks_later_and_says_why() {

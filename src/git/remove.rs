@@ -129,6 +129,7 @@ impl WorkFolders {
         merged: Option<&Merged>,
     ) -> Result<Trashed, Kept> {
         let _lock = self.enter(folder).await?;
+        let began = Timestamp::now();
         self.store.fetch().await?;
         check_idle(&folder.data()).await?;
         let own = StandIn::of_folder(&self.store, &folder.path).await?;
@@ -149,7 +150,7 @@ impl WorkFolders {
         if ignored.count > 0 && agreed.ignored.as_ref() != Some(&ignored) {
             return Err(Kept::Ignored(ignored));
         }
-        Ok(self.move_to_trash(folder).await?)
+        Ok(self.move_to_trash(folder, began).await?)
     }
 
     /// Fails if a commit on a branch, a tag or a stash is only here or in the

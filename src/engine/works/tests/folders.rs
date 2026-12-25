@@ -119,7 +119,10 @@ impl Folders for World {
                 commit: sha,
                 parents,
                 tree: Tree(files),
-                has_open_merge: folder.half_merge.is_some(),
+                open_merge: folder
+                    .half_merge
+                    .as_ref()
+                    .map(|files| Tree(format!("{files}+conflict"))),
             }
         };
         Ok(self.in_folder(work, look).await)

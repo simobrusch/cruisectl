@@ -150,6 +150,8 @@ pub(super) async fn drop_ref(own: &StandIn<'_>, name: &str) -> Result<(), GitErr
 }
 
 /// Where the Git folder of an agent is while its work folder is in the trash.
+pub(super) const AGENT: &str = ".git/agent.git";
+
 pub(super) fn in_trash(folder: &Path) -> PathBuf {
-    folder.join(".git/agent.git")
+    folder.join(AGENT)
 }

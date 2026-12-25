@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use jiff::Timestamp;
 use tokio::time::timeout;
 
 use super::failure::{failed, question};
@@ -108,7 +109,7 @@ impl Linked {
     }
 
     /// Cleans up in the repos of the settings that had works. It asks no remote.
-    pub async fn clean_up(&self) {
+    pub async fn clean_up(&self, now: Timestamp) {
         let stores = self.data_dir.join(STORES);
         if !on_disk(move || stores.exists()).await.unwrap_or(false) {
             return;
@@ -124,13 +125,13 @@ impl Linked {
             let Some(name) = repo.github else {
                 continue;
             };
-            if let Err(failure) = self.clean_up_in(&name, repo.path).await {
+            if let Err(failure) = self.clean_up_in(&name, repo.path, now).await {
                 tracing::warn!("could not clean up in a repo: {}", failure.why);
             }
         }
     }
 
-    async fn clean_up_in(&self, name: &str, path: PathBuf) -> Result<(), Failure> {
+    async fn clean_up_in(&self, name: &str, path: PathBuf, now: Timestamp) -> Result<(), Failure> {
         let git = self.git().await?;
         let Some(address) = address(&git, &path).await? else {
             return Ok(());
@@ -146,7 +147,7 @@ impl Linked {
             Err(GitError::NotLinked(_)) => return Ok(()),
             store => store.map_err(failed)?,
         };
-        let cleaned = WorkFolders::new(store).clean_up().await;
+        let cleaned = WorkFolders::new(store).clean_up(now).await;
         cleaned.map(drop).map_err(failed)
     }
 

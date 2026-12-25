@@ -1,5 +1,7 @@
 //! What works, agents and earlier engines have left, and what of it has to stay.
 
+use jiff::Timestamp;
+
 use super::*;
 
 fn names_in(folder: &Path) -> Vec<String> {
@@ -147,27 +149,59 @@ async fn an_earlier_folder_in_which_a_program_still_runs_stays() {
     assert_eq!(names_in(&site.trash()), Vec::<String>::new());
 }
 
-/// Two weeks are over for one of them.
+fn in_two_weeks() -> Timestamp {
+    Timestamp::now() + Duration::from_secs(15 * 24 * 60 * 60)
+}
+
 #[tokio::test]
-async fn the_trash_is_emptied_after_the_start() {
+async fn the_trash_is_emptied_after_two_weeks() {
     let site = Site::new().await;
     for _ in 0..3 {
         site.make().await;
     }
-    let trash = site.trash();
-    let names = names_in(&trash);
-    let (since, branch) = names[0].split_once('~').expect("a date");
-    let since: i64 = since.parse().expect("a number");
-    let old = format!("{}~{branch}", since - 15 * 24 * 60 * 60 * 1000);
-    fs::rename(trash.join(&names[0]), trash.join(&old)).expect("rename");
 
     site.next().clean_up().await;
+    assert_eq!(names_in(&site.trash()).len(), 2);
 
-    assert_eq!(names_in(&trash), names[1..]);
-    assert_eq!(
-        site.folders.find(&place()).await.map(|it| it.is_some()),
-        Ok(true)
-    );
+    site.next().clean_up_at(in_two_weeks()).await;
+    assert_eq!(names_in(&site.trash()), Vec::<String>::new());
+    let folder = site.folders.find(&place()).await.expect("a look");
+    assert!(folder.is_some(), "it isn't in the trash");
+}
+
+/// Another program can have the file open, wherever it runs.
+#[tokio::test]
+async fn what_the_user_writes_in_a_folder_that_was_moved_is_never_deleted() {
+    let site = Site::new().await;
+    site.make().await;
+    site.make().await;
+    let moved = site.trash().join(&names_in(&site.trash())[0]);
+    fs::write(moved.join("total.rs"), "hours of work\n").expect("write");
+
+    site.next().clean_up_at(in_two_weeks()).await;
+
+    let text = fs::read_to_string(moved.join("total.rs"));
+    assert_eq!(text.expect("it is there"), "hours of work\n");
+}
+
+/// It would go along to the trash, and the user would work on there.
+#[tokio::test]
+async fn an_earlier_folder_with_an_open_terminal_stays() {
+    let site = Site::new().await;
+    site.main_moves("src/new.rs", "new\n");
+    let base = site.make().await;
+    let deep = site.folder().await.join("src");
+    let mut shell = Command::new("sleep");
+    let shell = shell.arg("100").current_dir(&deep).spawn();
+    let shell = Ended(shell.expect("sleep"));
+
+    let failure = site.folders.make(&place()).await.expect_err("a question");
+
+    assert!(!failure.again, "{failure:?}");
+    assert!(failure.why.contains("terminal"), "{failure:?}");
+    assert_eq!(names_in(&site.trash()), Vec::<String>::new());
+    drop(shell);
+    assert_eq!(site.make().await, base);
 }
 
 /// Whoever hands no story over never sees anything of it.

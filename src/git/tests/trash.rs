@@ -1,7 +1,7 @@
 use std::fs;
-use std::os::unix::fs::symlink;
-use std::path::PathBuf;
-use std::time::Duration;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use jiff::Timestamp;
 
@@ -48,19 +48,18 @@ async fn the_trash_is_deleted_after_two_weeks() {
     let precious = world.path("home/precious");
     fs::create_dir(&precious).expect("folder");
     fs::write(precious.join("notes"), "mine").expect("write");
-    let mut ages = Vec::new();
+    let later = Timestamp::now() + DAY * 20;
     for (branch, days) in [("feat/old", 15), ("feat/new", 13), ("feat/later", 0)] {
         let folder = world.create_for(branch).await;
         world.push(&folder).await.expect("push");
         let trashed = world.remove(&folder).await.expect("remove");
         symlink(&precious, trashed.path.join("link")).expect("link");
-        let since = Timestamp::now() - DAY * days;
+        let since = later - DAY * days;
         let name = format!("{}~{}", since.as_millisecond(), branch.replace('/', "~"));
         fs::rename(&trashed.path, trashed.path.with_file_name(name)).expect("rename");
-        ages.push(days);
     }
 
-    let count = world.folders.clean_up().await;
+    let count = world.folders.clean_up(later).await;
 
     assert_eq!(count, Ok(1));
     let left = world.folders.trash().await.expect("trash");
@@ -72,7 +71,6 @@ async fn the_trash_is_deleted_after_two_weeks() {
 
 #[tokio::test]
 async fn folders_that_are_closed_can_be_deleted() {
-    use std::os::unix::fs::PermissionsExt;
     let world = World::new().await;
     let folder = world.pushed().await;
     let trashed = world.remove(&folder).await.expect("remove");
@@ -82,10 +80,15 @@ async fn folders_that_are_closed_can_be_deleted() {
     for path in [closed.as_path(), closed.parent().expect("folder")] {
         fs::set_permissions(path, fs::Permissions::from_mode(0o500)).expect("chmod");
     }
-    let old = trashed.path.with_file_name("1000~feat~old");
+    // The changes above were made before that.
+    let since = Timestamp::now().as_millisecond() + 1;
+    let old = trashed.path.with_file_name(format!("{since}~feat~old"));
     fs::rename(&trashed.path, &old).expect("rename");
 
-    assert_eq!(world.folders.clean_up().await, Ok(1));
+    assert_eq!(
+        world.folders.clean_up(Timestamp::now() + DAY * 15).await,
+        Ok(1)
+    );
 
     assert!(!old.exists());
     assert_eq!(world.leftovers(), 0);
@@ -121,8 +124,79 @@ async fn folders_that_are_very_deep_can_go_with_a_word_of_the_user() {
     };
     let trashed = world.folders.remove(&folder, &agreed, None).await;
     let trashed = trashed.expect("remove");
-    let old = trashed.path.with_file_name("1000~feat~old");
+    // The changes above were made before that.
+    let since = Timestamp::now().as_millisecond() + 1;
+    let old = trashed.path.with_file_name(format!("{since}~feat~old"));
     fs::rename(&trashed.path, &old).expect("rename");
-    assert_eq!(world.folders.clean_up().await, Ok(1));
+    assert_eq!(
+        world.folders.clean_up(Timestamp::now() + DAY * 15).await,
+        Ok(1)
+    );
     assert_eq!(world.leftovers(), 0);
+}
+
+/// A terminal or an editor goes along when its folder is moved, and nobody says so.
+#[tokio::test]
+async fn what_somebody_has_changed_in_the_trash_is_never_deleted() {
+    type Change = fn(&Path);
+    let changes: [(&str, Change); 4] = [
+        ("a file", |folder| {
+            fs::write(folder.join("total.rs"), "hours of work").expect("write");
+        }),
+        ("an old file from elsewhere", |folder| {
+            let file = folder.join("deep/er/notes");
+            fs::create_dir_all(file.parent().expect("a folder")).expect("folder");
+            fs::write(&file, "mine").expect("write");
+            let file = fs::File::options().write(true).open(file).expect("open");
+            file.set_modified(SystemTime::UNIX_EPOCH).expect("old");
+        }),
+        ("a commit", |folder| {
+            fs::write(folder.join(".git/refs/heads/mine"), "0".repeat(40)).expect("write");
+        }),
+        ("rights", |folder| {
+            let all = fs::Permissions::from_mode(0o755);
+            fs::set_permissions(folder.join("total.rs"), all).expect("chmod");
+        }),
+    ];
+    let world = World::new().await;
+    let mut folders = Vec::new();
+    for (number, (what, change)) in changes.into_iter().enumerate() {
+        let folder = world.create_for(&format!("feat/{number}")).await;
+        let trashed = world.remove(&folder).await.expect("remove");
+        change(&trashed.path);
+        folders.push((what, trashed));
+    }
+    let same = world.create_for("feat/same").await;
+    let same = world.remove(&same).await.expect("remove");
+
+    let count = world.folders.clean_up(same.since + DAY * 15).await;
+
+    for (what, trashed) in folders {
+        assert!(trashed.path.exists(), "{what}");
+    }
+    assert!(!same.path.exists());
+    assert_eq!(count, Ok(1));
+}
+
+/// So deep that a look at a work folder leaves it out.
+#[tokio::test]
+async fn a_change_far_below_in_the_trash_counts_too() {
+    let world = World::new().await;
+    let folder = world.pushed().await;
+    let trashed = world.remove(&folder).await.expect("remove");
+    let deep: PathBuf = std::iter::repeat_n("d", 700).collect();
+    let deep = trashed.path.join(deep);
+    fs::create_dir_all(&deep).expect("folders");
+    // All but the last one were there before.
+    let since = Timestamp::now().as_millisecond() + 50;
+    let old = trashed.path.with_file_name(format!("{since}~feat~old"));
+    fs::rename(&trashed.path, &old).expect("rename");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let deep: PathBuf = std::iter::repeat_n("d", 700).collect();
+    fs::write(old.join(deep).join("notes"), "mine").expect("write");
+
+    let count = world.folders.clean_up(Timestamp::now() + DAY * 15).await;
+
+    assert_eq!(count, Ok(0));
+    assert!(old.exists());
 }

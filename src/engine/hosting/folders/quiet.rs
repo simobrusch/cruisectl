@@ -39,6 +39,20 @@ pub(super) fn is_quiet(folder: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
+/// Whether a program of the user has its place in this folder, such as a terminal. It would
+/// go along if the folder was moved. One can still come right after this.
+pub(super) fn has_visitor(folder: &Path) -> io::Result<bool> {
+    let folder = folder.canonicalize()?;
+    for entry in fs::read_dir(PROGRAMS)? {
+        let place = fs::read_link(entry?.path().join("cwd"));
+        // Those of others can't be looked at, and most entries are no program.
+        if place.is_ok_and(|place| place.starts_with(&folder)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Linux says `EINVAL` for a program that has ended, but is still in the list.
 fn is_other(error: &io::Error) -> bool {
     let is_gone = error.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error());

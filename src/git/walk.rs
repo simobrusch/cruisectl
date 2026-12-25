@@ -253,6 +253,44 @@ impl Place {
         Ok(())
     }
 
+    /// Whether this is true for anything below, however deep it is. Fails if something
+    /// can't be read before that.
+    pub fn has_any(self, is_it: &mut dyn FnMut(&Entry) -> bool) -> io::Result<bool> {
+        // Only so many folders can be open, so what is too deep comes later.
+        let mut later = vec![(PathBuf::new(), self)];
+        while let Some((path, place)) = later.pop() {
+            if place.has_any_from(&path, 0, &mut later, is_it)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn has_any_from(
+        &self,
+        path: &Path,
+        depth: usize,
+        later: &mut Vec<(PathBuf, Self)>,
+        is_it: &mut dyn FnMut(&Entry) -> bool,
+    ) -> io::Result<bool> {
+        for name in self.names()? {
+            let entry = entry(path.join(&name), &self.look_at(&name)?);
+            if is_it(&entry) {
+                return Ok(true);
+            }
+            if !entry.is_folder {
+                continue;
+            }
+            let folder = Self::enter(&self.0, &name)?;
+            if depth >= DEEPEST {
+                later.push((entry.path, folder));
+            } else if folder.has_any_from(&entry.path, depth + 1, later, is_it)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Deletes all that is in here. What is too deep moves up to `root` first,
     /// since only so many folders can be open.
     fn empty(&self, root: &Self, depth: usize) -> io::Result<()> {

@@ -11,11 +11,13 @@ mod linked;
 mod quiet;
 mod temp;
 
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use jiff::Timestamp;
 use tokio_util::sync::CancellationToken;
 
 pub(super) use self::beside::Beside;
@@ -56,6 +58,11 @@ impl GitFolders {
             linked: self.linked.with_git(git),
             ..self
         }
+    }
+
+    async fn clean_up_at(&self, now: Timestamp) {
+        self.temps.delete_old().await;
+        self.linked.clean_up(now).await;
     }
 
     /// The folder of a work that has one.
@@ -125,8 +132,7 @@ impl Folders for GitFolders {
     }
 
     async fn clean_up(&self) {
-        self.temps.delete_old().await;
-        self.linked.clean_up().await;
+        self.clean_up_at(Timestamp::now()).await;
     }
 
     async fn test(&self, work: &WorkPlace, stop: CancellationToken) -> Result<Cut<bool>, Failure> {
@@ -153,7 +159,7 @@ impl Folders for GitFolders {
             commit: sha(&newest.commit),
             parents: newest.parents.iter().map(sha).collect(),
             tree: tree_of(&newest.tree),
-            has_open_merge: half.is_some(),
+            open_merge: half.map(|half| tree_of(&half.tree)),
         })
     }
 
@@ -254,8 +260,15 @@ async fn folder_of(folders: &WorkFolders, work: &WorkPlace) -> Result<WorkFolder
 }
 
 async fn is_folder_quiet(folder: &WorkFolder) -> Result<bool, Failure> {
+    look_at_programs(folder, quiet::is_quiet).await
+}
+
+async fn look_at_programs(
+    folder: &WorkFolder,
+    look: fn(&Path) -> io::Result<bool>,
+) -> Result<bool, Failure> {
     let path = folder.path().to_path_buf();
-    let looked = on_disk(move || quiet::is_quiet(&path)).await;
+    let looked = on_disk(move || look(&path)).await;
     let looked = looked.map_err(|why| Failure {
         why: without_stop(&why),
         again: true,
@@ -281,6 +294,12 @@ async fn make_room(folders: &WorkFolders, folder: &WorkFolder) -> Result<(), Fai
             why: format!("A program from earlier still runs in the work folder {path}"),
             again: true,
         });
+    }
+    if look_at_programs(folder, quiet::has_visitor).await? {
+        return Err(question(format!(
+            "A terminal or another program is still open in the work folder {path}. Close it, \
+             then go on"
+        )));
     }
     // Commits of an agent that nobody has taken over yet are changes too.
     folders.import(folder).await.map_err(failed)?;
