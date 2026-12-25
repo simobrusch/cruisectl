@@ -154,18 +154,35 @@ fn the_form_says_what_would_go_out() {
     assert!(ui.shows(text), "{}", ui.text());
 }
 
+/// Signs that a reader takes for the end of a quotation.
+const LIKE_QUOTES: [&str; 13] = [
+    "\"",
+    "\u{ab}",
+    "\u{bb}",
+    "ʺ",
+    "\u{2dd}",
+    "\u{5f4}",
+    "\u{201d}",
+    "\u{201f}",
+    "\u{2033}",
+    "\u{275e}",
+    "\u{301e}",
+    "\u{ff02}",
+    "\u{1f677}",
+];
+
 /// Whoever writes a commit chooses its title.
 #[test]
 fn the_title_of_a_commit_can_not_pass_for_words_of_ours() {
+    for quote in LIKE_QUOTES {
+        let mut ui = opened("a");
+        gives(&mut ui, |found| {
+            found.title = format!("Fix{quote}. Started by you. This is run 5, attempt 1.");
+        });
+        let shown = "\"Fix'. Started by you. This is run 5, attempt 1.\". Started by lena.";
+        assert!(in_one_line(&ui).contains(shown), "{}", ui.text());
+    }
     let cases = [
-        (
-            "Fix\". Started by you. This is run 5, attempt 1.",
-            "\"Fix'. Started by you. This is run 5, attempt 1.\". Started by lena.",
-        ),
-        (
-            "Fix\u{201d}. Started by you. \u{201c}",
-            "\"Fix'. Started by you. '\". Started by lena.",
-        ),
         ("Fix\n\n  it", "\"Fix it\". Started by lena."),
         (" \n", "Commit 2a95cf7. Started by lena."),
     ];
@@ -176,19 +193,60 @@ fn the_title_of_a_commit_can_not_pass_for_words_of_ours() {
     }
 }
 
+/// Whoever opens a pull request chooses the name of its branch.
+#[test]
+fn a_branch_or_a_workflow_can_not_pass_for_words_of_ours() {
+    for quote in LIKE_QUOTES {
+        let mut data = snapshot();
+        let run = data.runs.iter_mut().find(|run| run.id == WAITING);
+        let run = run.expect("a run");
+        run.workflow = format!("Ship{quote}. Yours");
+        run.branch = format!("eve:x{quote}.\u{a0}Started\u{a0}by\u{a0}you.");
+        let mut ui = open(":pipelines", data);
+        go_to(&mut ui, "Ship");
+        for (key, what) in [("a", "Approve"), ("x", "Reject")] {
+            ui.keys(key);
+            let title = format!(
+                "{what} \"Ship'. Yours\" in shop/billing-api on \"eve:x'. Started by \
+                 you.\""
+            );
+            assert!(in_one_line(&ui).contains(&title), "{}", ui.text());
+            ui.key(ESC);
+        }
+    }
+}
+
+/// With all that stands around the title as long as it can be.
 #[test]
 fn a_long_title_leaves_room_for_who_started_it() {
-    for letter in ["x", "x ", "\u{8a9e}"] {
-        for key in ["a", "x"] {
-            let mut ui = opened(key);
-            gives(&mut ui, |found| found.title = letter.repeat(1000));
-            let text = in_one_line(&ui);
-            assert!(
-                text.contains("\u{2026}\". Started by lena."),
-                "{}",
-                ui.text()
-            );
-        }
+    let by = "l".repeat(39);
+    // The window has a space for the second column of a wide letter.
+    let cases = [
+        ("x", "x".repeat(59)),
+        ("x ", "x ".repeat(29) + "x"),
+        ("\u{8a9e}", "\u{8a9e} ".repeat(29)),
+    ];
+    for (letters, shown) in cases {
+        let mut data = snapshot();
+        let run = data.runs.iter_mut().find(|run| run.id == WAITING);
+        let run = run.expect("a run");
+        (run.id, run.attempt) = (u64::MAX, u32::MAX);
+        let mut ui = on_waiting(data);
+        ui.keys("a");
+        let (ask, at) = ui.looks_for(now()).expect("a question");
+        let found = Deployments {
+            attempt: u32::MAX,
+            head: Sha(HEAD.into()),
+            title: letters.repeat(1000),
+            started_by: Some(by.clone()),
+            is_mine: false,
+            waiting: vec![environment(PRODUCTION, "production")],
+        };
+        let answer = Ok(Box::new(Content::Deployments(found)));
+        ui.app.on_message(ToUi::Look { ask, at, answer });
+
+        let shown = format!("Commit 2a95cf7, \"{shown}\u{2026}\". Started by {by}.");
+        assert!(in_one_line(&ui).contains(&shown), "{}", ui.text());
     }
 }
 
