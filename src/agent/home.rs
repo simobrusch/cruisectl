@@ -239,19 +239,21 @@ pub(super) fn is_conversation_gone(
     })
 }
 
-/// Moves a new login of the user to its place. The lock has to be held.
-pub(super) fn take_new_login(folders: &Folders) -> io::Result<()> {
+/// Moves a new login of the user to its place, and says whether there was one. The
+/// lock has to be held.
+pub(super) fn take_new_login(folders: &Folders) -> io::Result<bool> {
     let new = folders.sign_in.join(LOGIN);
     if !is_file_with_text(&new) {
-        return Ok(());
+        return Ok(false);
     }
     let account = plain::read(&folders.sign_in.join(ACCOUNT));
     // The program may still be writing whose login it is.
     let Some(account) = account.ok().filter(|file| account::is_named(file)) else {
-        return Ok(());
+        return Ok(false);
     };
     files::replace(&folders.account, &account)?;
-    fs::rename(new, folders.login.join(LOGIN))
+    fs::rename(new, folders.login.join(LOGIN))?;
+    Ok(true)
 }
 
 /// Something else in this place is found out before the start.

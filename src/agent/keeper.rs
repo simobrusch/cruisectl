@@ -14,7 +14,7 @@ use super::copy::{StepCopy, Taken};
 use super::leak::{self, Seen};
 use super::login::Tokens;
 use super::owner::{Owner, Registry};
-use super::verdict::Verdict;
+use super::verdict::{Verdict, more_urgent};
 
 /// How long to wait before the service is asked about the same login again.
 const NEXT_TRY: Duration = Duration::from_secs(30);
@@ -197,9 +197,12 @@ pub(super) async fn settle(
         let Finished {
             verdict,
             was_renewed,
-            ..
+            is_outdated,
         } = keeper.finish().await;
-        told = verdict.text_of_left(was_renewed).or(told);
+        // If another login counts by now, there is nothing to do about this one.
+        if let Some(text) = verdict.text_of_left(was_renewed).filter(|_| !is_outdated) {
+            told = Some(more_urgent(told, text));
+        }
         if verdict == Verdict::NoAnswer {
             break;
         }

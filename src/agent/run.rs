@@ -198,11 +198,12 @@ impl StepRunner for Runner {
             return AgentEnd::only(StepEnd::Failed { why, again: false });
         }
         let mut program = Claude::new(&job);
-        let begun = Instant::now();
         let (piped, mut keeper) = match self.start_agent(work, place, &job, &program).await {
             Ok(started) => started,
             Err(refusal) => return self.refused(&refusal, &job),
         };
+        // The start can wait for the service, which is no work of the agent either.
+        let begun = Instant::now();
         let mut watch = self.watch(place, job.limits.time, Some(job.limits.quiet));
         let mut lines = Lines::default();
         let mut is_strange = false;

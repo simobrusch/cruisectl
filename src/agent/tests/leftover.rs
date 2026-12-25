@@ -2,7 +2,7 @@
 
 use super::super::copy::StepCopy;
 use super::super::home::prepare;
-use super::super::keeper::Keeper;
+use super::super::keeper::{Keeper, settle};
 use super::super::verdict::Verdict;
 use super::*;
 use crate::ai::Program;
@@ -17,6 +17,24 @@ impl Stage {
     /// What the next step says about those of before.
     fn told_later(&self) -> Option<&'static str> {
         *self.runner.about_left.lock().expect("no panic")
+    }
+
+    /// A step renewed its login, which counts now, and then the engine ended.
+    async fn crashed_after_renewal(&self) {
+        self.people.belongs("renewed", "sam");
+        let copy = self.copy();
+        write(&copy.home().join(".credentials.json"), &a_login("renewed"));
+        let registry = Arc::clone(&self.people) as _;
+        let mut keeper = Keeper::new(copy, registry, Arc::default(), Duration::ZERO);
+        keeper.look(false).await;
+        assert_eq!(self.counts(), half_renewed("renewed"));
+    }
+
+    fn user_logs_in(&self, name: &str) {
+        let folder = self.data.join("agent-homes/claude/sign-in");
+        fs::create_dir_all(&folder).expect("create");
+        write(&folder.join(".claude.json"), ACCOUNT);
+        write(&folder.join(".credentials.json"), &a_login(name));
     }
 
     fn crashed_with(&self, login: &str) {
@@ -149,6 +167,71 @@ async fn a_renewal_is_told_also_if_the_engine_ends_during_it() {
         let told = stage.told_later().expect("something to tell");
         assert!(told.contains("log in for agents again"), "{told}");
     }
+}
+
+/// Then the text would cost them a login for nothing.
+#[tokio::test]
+async fn a_new_login_of_the_user_ends_what_was_to_be_told() {
+    if !has_sandbox() {
+        return;
+    }
+    for is_settled_before in [true, false] {
+        let stage = Stage::playing("");
+        stage.crashed_after_renewal().await;
+        if is_settled_before {
+            stage.runner.settle_logins(Program::Claude).await;
+            assert!(stage.told_later().is_some());
+        }
+        stage.user_logs_in("new");
+
+        let end = stage.run(job()).await;
+
+        assert!(is_done(&end));
+        assert_eq!(stage.counts(), a_login("new"));
+        assert_eq!(said(&end), None, "settled before: {is_settled_before}");
+    }
+}
+
+/// Another step took the new login while this one still asked about the old one.
+#[tokio::test]
+async fn nothing_is_told_about_a_login_that_no_longer_counts() {
+    let stage = Stage::new();
+    stage.crashed_after_renewal().await;
+    let folders = prepare(&stage.data, Program::Claude).expect("folders");
+    let left = StepCopy::left(&folders).expect("copies");
+    assert_eq!(left.len(), 1);
+    stage.user_logs_in("new");
+    drop(stage.copy());
+
+    let registry = Arc::clone(&stage.people) as _;
+    assert_eq!(settle(left, &registry, &Arc::default()).await, None);
+}
+
+/// The other step began with the renewed login, and left something broken.
+#[tokio::test]
+async fn a_renewal_is_told_also_beside_another_left_step() {
+    let folders = |stage: &Stage| prepare(&stage.data, Program::Claude).expect("folders");
+    for is_first in [true, false] {
+        let stage = Stage::new();
+        stage.crashed_after_renewal().await;
+        stage.crashed_with("{}");
+        let mut left = StepCopy::left(&folders(&stage)).expect("copies");
+        assert_eq!(left.len(), 2);
+        left.sort_by_key(|copy| copy.is_renewed != is_first);
+        let registry = Arc::clone(&stage.people) as _;
+        let told = settle(left, &registry, &Arc::default()).await;
+        let told = told.expect("something to tell");
+        assert!(told.contains("log in for agents again"), "{told}");
+    }
+
+    // Also if the other one is settled later.
+    let stage = Stage::new();
+    stage.crashed_after_renewal().await;
+    stage.runner.settle_logins(Program::Claude).await;
+    stage.crashed_with("{}");
+    stage.runner.settle_logins(Program::Claude).await;
+    let told = stage.told_later().expect("something to tell");
+    assert!(told.contains("log in for agents again"), "{told}");
 }
 
 /// Another engine asks later, and has to know for whose results the token counts.

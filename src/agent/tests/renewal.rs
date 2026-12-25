@@ -143,6 +143,33 @@ async fn waiting_for_the_service_is_no_time_of_the_step() {
     assert!(told <= worked.as_secs(), "{told} s, not {worked:?}");
 }
 
+/// The service is asked about the login of an earlier step first.
+#[tokio::test]
+async fn waiting_before_the_start_is_no_time_of_the_step() {
+    if !has_sandbox() {
+        return;
+    }
+    let stage = Stage::playing("");
+    stage.people.belongs("renewed", "sam");
+    let folders = prepare(&stage.data, Program::Claude).expect("folders");
+    let copy = StepCopy::new(&folders, WORK).expect("a copy");
+    write(&copy.home().join(".credentials.json"), &a_login("renewed"));
+    drop(copy);
+    stage.people.is_slow();
+    let begun = std::time::Instant::now();
+    let look = async {
+        wait_until(|| !stage.people.asked().is_empty()).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        stage.people.answers();
+        begun.elapsed()
+    };
+    let (end, waited) = tokio::join!(stage.run(job()), look);
+    let worked = begun.elapsed().saturating_sub(waited);
+    let told = end.spent.seconds;
+    assert!(is_done(&end));
+    assert!(told <= worked.as_secs(), "{told} s, not {worked:?}");
+}
+
 #[tokio::test]
 async fn a_swapped_token_ends_the_step_and_changes_nothing() {
     if !has_sandbox() {

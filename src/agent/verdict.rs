@@ -22,6 +22,12 @@ pub(super) enum Verdict {
 const RENEWED: &str = "The agent renewed its login. Only a part of that can be checked, so the \
      rest was thrown away. It works for some hours, then log in for agents again.";
 
+/// Which one to tell, if there is room for only one. A renewed login surely ends some
+/// hours later, and the others only may not work.
+pub(super) fn more_urgent(before: Option<&'static str>, new: &'static str) -> &'static str {
+    before.filter(|before| *before == RENEWED).unwrap_or(new)
+}
+
 impl Verdict {
     /// What the user should know after a step, also about a login that was renewed
     /// earlier in it, since that one counts then.

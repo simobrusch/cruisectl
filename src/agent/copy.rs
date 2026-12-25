@@ -46,6 +46,8 @@ pub(super) struct StepCopy {
     pub login: Vec<u8>,
     /// Whether that is one that the step renewed.
     pub is_renewed: bool,
+    /// Whether the user has logged in anew right before this step.
+    pub is_new: bool,
 }
 
 /// What came of a renewed login.
@@ -61,7 +63,7 @@ impl StepCopy {
     /// Makes a home that has only the login.
     pub fn new(folders: &Folders, work: WorkId) -> Result<Self, HomeError> {
         let _all = folders.lock()?;
-        take_new_login(folders)?;
+        let is_new = take_new_login(folders)?;
         let account = account::check(folders)?;
         let login = plain::read(&folders.login.join(LOGIN))?;
         let folder = folders.steps.join(Uuid::new_v4().to_string());
@@ -77,6 +79,7 @@ impl StepCopy {
             account,
             login,
             is_renewed: false,
+            is_new,
         };
         let named = plain::read(&folders.account)?;
         let named = account::only_account(&named).ok_or(HomeError::OtherAccount)?;
@@ -142,6 +145,7 @@ impl StepCopy {
             account,
             login,
             is_renewed,
+            is_new: false,
         }))
     }
 
