@@ -231,12 +231,14 @@ fn no_text_reaches_the_terminal_as_it_is() {
 
 /// All of it, since the user agrees to it.
 #[test]
-fn a_long_branch_is_shown_to_its_end() {
+fn a_long_repo_and_a_long_branch_are_shown_to_their_end() {
     let mut long = offer(STORY);
+    long.repos[0].name = format!("shop/{}-first", "a".repeat(80));
     let branch = format!("feat/{STORY}-{}-end", "x".repeat(80));
     long.repos[0].branch = Ok(branch.clone());
     let ui = with_form(long);
     assert!(ui.shows("-end"), "{}", ui.text());
+    assert!(ui.shows("-first (1 of 2)"), "{}", ui.text());
 }
 
 #[test]
@@ -245,4 +247,44 @@ fn where_there_is_no_story_the_user_hears_where_to_go() {
     ui.command(":log");
     assert_eq!(ui.keys("s"), []);
     assert!(ui.shows("Agents work on stories."), "{}", ui.text());
+}
+
+#[test]
+fn without_the_engine_nothing_starts_and_the_words_stay() {
+    let mut ui = form();
+    ui.click("Work on the story.");
+    ui.key(KeyCode::End);
+    ui.keys(&format!(" {OWN}"));
+    ui.app.on_message(ToUi::Bye);
+    assert_eq!(ui.ctrl('s'), []);
+    assert!(ui.shows(OWN), "{}", ui.text());
+
+    let mut ui = on_story();
+    ui.app.on_message(ToUi::Bye);
+    assert_eq!(ui.keys("s"), []);
+    assert!(!ui.shows("Start an agent for"), "{}", ui.text());
+}
+
+#[test]
+fn after_the_start_the_next_form_has_the_usual_text() {
+    let (mut ui, ask) = sent();
+    answer(&mut ui, ask, AgentAnswer::Started(SESSION));
+    ui.command(":board");
+    ui.click(STORY);
+    let (ask, _) = asked(&ui.keys("s"));
+    answer(&mut ui, ask, AgentAnswer::Offer(Box::new(offer(STORY))));
+    assert!(ui.shows("Work on the story."), "{}", ui.text());
+    assert!(!ui.shows(OWN), "{}", ui.text());
+}
+
+/// A line in it can't start the agent or leave the form.
+#[test]
+fn a_pasted_text_goes_into_the_instructions() {
+    let mut ui = form();
+    ui.click("Work on the story.");
+    ui.key(KeyCode::End);
+    assert_eq!(ui.app.on_paste(" First\nand second"), []);
+    let (_, start) = starts(&ui.ctrl('s'));
+    let text = "Work on the story. First\nand second\nDon't push.";
+    assert_eq!(start.instructions, text);
 }

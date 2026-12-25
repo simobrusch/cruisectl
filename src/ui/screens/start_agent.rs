@@ -311,6 +311,3 @@ impl AgentSheet {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

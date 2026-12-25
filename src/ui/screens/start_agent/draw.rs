@@ -17,7 +17,7 @@ const CURSOR: &str = "▌";
 /// Columns for the names of the rows, with the cursor.
 const LABELS: usize = 10;
 /// Rows of the reason why something isn't possible.
-const MOST_REASONS: usize = 4;
+const MOST_REASONS: usize = 6;
 /// Before a row of the task in what a click names. The rows of the instructions come
 /// before.
 const TASK: usize = usize::MAX;
@@ -50,7 +50,8 @@ fn choice(row: Row, way: &str) -> Option<Target> {
 struct Value {
     row: Row,
     name: &'static str,
-    text: String,
+    /// All of it, since the user agrees to it.
+    rows: Vec<String>,
     is_choice: bool,
 }
 
@@ -83,7 +84,7 @@ impl AgentSheet {
             below,
             keys,
         ] = Layout::vertical([
-            height(values.len()),
+            height(values.iter().map(|value| value.rows.len()).sum()),
             height(self.branch(columns).len()),
             height(1),
             height(1),
@@ -94,8 +95,9 @@ impl AgentSheet {
             height(1),
         ])
         .areas(inside);
-        for (value, row) in values.iter().zip(top.rows()) {
-            self.draw_value(frame, row, value, theme, hits);
+        let mut rows = top.rows();
+        for value in &values {
+            self.draw_value(frame, &mut rows, value, theme, hits);
         }
         self.draw_branch(frame, branch, theme);
         self.draw_name(frame, told_name, Row::Told, "You tell the agent:", theme);
@@ -129,13 +131,13 @@ impl AgentSheet {
     }
 
     fn values(&self, columns: usize) -> Vec<Value> {
+        // With room for the arrows.
+        let rows = |text: &str| wrap(text, columns.saturating_sub(LABELS + 4));
         let counted = |text: String, at: usize, all: usize| {
             if all > 1 {
-                let count = format!(" ({} of {all})", at + 1);
-                let room = columns.saturating_sub(LABELS + 4 + width(&count));
-                fit(&text, room) + &count
+                rows(&format!("{text} ({} of {all})", at + 1))
             } else {
-                fit(&text, columns.saturating_sub(LABELS))
+                rows(&text)
             }
         };
         let repo = self.repo().map_or("None".into(), |repo| clean(&repo.name));
@@ -147,13 +149,13 @@ impl AgentSheet {
             Value {
                 row: Row::Repo,
                 name: "Repo",
-                text: counted(repo, self.repo, self.repos()),
+                rows: counted(repo, self.repo, self.repos()),
                 is_choice: self.repos() > 1,
             },
             Value {
                 row: Row::Agent,
                 name: "Agent",
-                text: counted(
+                rows: counted(
                     agent.unwrap_or_else(|| "None".into()),
                     self.agent,
                     self.agents(),
@@ -170,39 +172,51 @@ impl AgentSheet {
             values.push(Value {
                 row: Row::Move,
                 name: "Story",
-                text: fit(&text, columns.saturating_sub(LABELS + 4)),
+                rows: rows(&text),
                 is_choice: true,
             });
         }
         values
     }
 
-    fn draw_value(&self, frame: &mut Frame, row: Rect, value: &Value, theme: Theme, hits: &Hits) {
-        let Value {
-            row: of,
-            name,
-            text,
-            is_choice,
-        } = value;
-        let label = self.label(*of, name, theme);
-        if !is_choice {
-            let line: Line = label.into_iter().chain([Span::raw(text.clone())]).collect();
-            frame.render_widget(line, row);
-            return;
+    fn draw_value(
+        &self,
+        frame: &mut Frame,
+        rows: &mut impl Iterator<Item = Rect>,
+        value: &Value,
+        theme: Theme,
+        hits: &Hits,
+    ) {
+        let last = value.rows.len().saturating_sub(1);
+        for ((at, text), row) in value.rows.iter().enumerate().zip(rows) {
+            let label = if at == 0 {
+                self.label(value.row, value.name, theme)
+            } else {
+                [Span::raw(pad("", LABELS)), Span::raw("")]
+            };
+            let sign = |sign: &'static str, is_there: bool| {
+                let sign = if is_there { sign } else { "  " };
+                Span::styled(sign, theme.key())
+            };
+            let text_of_row = Span::raw(text.clone());
+            if !value.is_choice {
+                let line: Line = label.into_iter().chain([text_of_row]).collect();
+                frame.render_widget(line, row);
+                continue;
+            }
+            let shown = [
+                sign("\u{2190} ", at == 0),
+                text_of_row,
+                sign(" \u{2192}", at == last),
+            ];
+            frame.render_widget(label.into_iter().chain(shown).collect::<Line>(), row);
+            let parts = [
+                (LABELS, None),
+                (2, choice(value.row, if at == 0 { BACK } else { NEXT })),
+                (width(text) + 2, choice(value.row, NEXT)),
+            ];
+            hits.add_row(row, parts);
         }
-        let arrow = |sign: &'static str| Span::styled(sign, theme.key());
-        let shown = [
-            arrow("\u{2190} "),
-            Span::raw(text.clone()),
-            arrow(" \u{2192}"),
-        ];
-        frame.render_widget(label.into_iter().chain(shown).collect::<Line>(), row);
-        let parts = [
-            (LABELS, None),
-            (2, choice(*of, BACK)),
-            (width(text) + 2, choice(*of, NEXT)),
-        ];
-        hits.add_row(row, parts);
     }
 
     fn label(&self, row: Row, name: &str, theme: Theme) -> [Span<'static>; 2] {

@@ -2,7 +2,7 @@
 
 use crossterm::event::KeyCode;
 use cruisectl::domain::{AgentAnswer, AgentKind, AgentOffer, AgentRepo, AgentRequest, AgentStart};
-use cruisectl::domain::{Snapshot, StoryKey};
+use cruisectl::domain::{Session, SessionState, Snapshot, StoryKey};
 use cruisectl::protocol::{ActionOutcome, ToEngine, ToUi};
 use cruisectl::ui::app::Effect;
 use cruisectl::ui::editor::Edited;
@@ -228,30 +228,106 @@ pub fn is_act(effect: &Effect) -> bool {
     matches!(effect, Effect::Send(ToEngine::Act { .. }))
 }
 
-/// Moving a card to where the work is offers an agent, but never starts one.
-#[test]
-fn a_move_to_in_progress_offers_an_agent_and_starts_none() {
+/// Moves the card to "In Progress", after which the engine has this data.
+fn after_a_move(change: impl FnOnce(&mut Snapshot)) -> Ui {
     let mut data = real_snapshot();
     let story = data.stories.iter_mut().find(|story| story.key.0 == STORY);
     story.expect("a story").status = status("In Progress");
+    change(&mut data);
     let mut ui = on_story_of(real_snapshot());
     let effects = ui.keys("L");
     let [Effect::Send(ToEngine::Act { id, .. })] = effects[..] else {
         panic!("{effects:?}");
     };
     ui.app.on_message(ToUi::Snapshot(Box::new(data)));
-
     let done = ActionOutcome::Done(format!("{STORY} is in In Progress."));
     ui.app.on_message(outcome(id, done));
+    assert!(ui.shows("is in In Progress."), "{}", ui.text());
+    ui
+}
 
-    assert!(
-        ui.shows("is in In Progress. Press s to start an agent for it."),
-        "{}",
-        ui.text()
-    );
+const OFFER: &str = "is in In Progress. Press s to start an agent for it.";
+
+#[test]
+fn a_move_to_in_progress_offers_an_agent_and_starts_none() {
+    let mut ui = after_a_move(|_| {});
+    assert!(ui.shows(OFFER), "{}", ui.text());
     let sent = ui.app.on_tick(now());
     let agents = |x: &Effect| matches!(x, Effect::Send(ToEngine::Agent { .. }));
     assert!(!sent.iter().any(agents), "{sent:?}");
     let (_, request) = asked(&ui.keys("s"));
     assert_eq!(request, AgentRequest::Look(StoryKey(STORY.into())));
+}
+
+#[test]
+fn no_agent_is_offered_where_none_makes_sense() {
+    let ui = after_a_move(|s| s.repos.clear());
+    assert!(!ui.shows("start an agent"), "{}", ui.text());
+    let mut session = real_snapshot().sessions[0].clone();
+    session.story = StoryKey(STORY.into());
+    session.state = SessionState::Working;
+    let ui = after_a_move(|s| s.sessions.push(session.clone()));
+    assert!(!ui.shows("start an agent"), "{}", ui.text());
+    session.state = SessionState::Finished;
+    let ui = after_a_move(|s| s.sessions.push(session));
+    assert!(ui.shows(OFFER), "{}", ui.text());
+    // Somebody has moved it on.
+    let ui = after_a_move(|s| {
+        let story = s.stories.iter_mut().find(|story| story.key.0 == STORY);
+        story.expect("a story").status = status("Done");
+    });
+    assert!(!ui.shows("start an agent"), "{}", ui.text());
+}
+
+/// `s` would then be about another story.
+#[test]
+fn no_agent_is_offered_for_a_story_that_the_user_has_left() {
+    let mut ui = on_story_of(real_snapshot());
+    let effects = ui.keys("L");
+    let [Effect::Send(ToEngine::Act { id, .. })] = effects[..] else {
+        panic!("{effects:?}");
+    };
+    let mut data = real_snapshot();
+    let story = data.stories.iter_mut().find(|story| story.key.0 == STORY);
+    story.expect("a story").status = status("In Progress");
+    ui.app.on_message(ToUi::Snapshot(Box::new(data)));
+    ui.command(":log");
+    let done = ActionOutcome::Done(format!("{STORY} is in In Progress."));
+    ui.app.on_message(outcome(id, done));
+    assert!(ui.shows("is in In Progress."), "{}", ui.text());
+    assert!(!ui.shows("start an agent"), "{}", ui.text());
+}
+
+/// Keys that were meant for the form never get to the agent.
+#[test]
+fn the_agent_is_shown_and_gets_only_what_the_user_types_there() {
+    let mut ui = form();
+    let (ask, _) = starts(&ui.ctrl('s'));
+    let mut data = snapshot();
+    let session = Session {
+        id: SESSION,
+        story: StoryKey(STORY.into()),
+        state: SessionState::Working,
+        ..data.sessions[0].clone()
+    };
+    data.sessions.push(session);
+    ui.app.on_message(ToUi::Snapshot(Box::new(data)));
+
+    answer(&mut ui, ask, AgentAnswer::Started(SESSION));
+
+    assert!(ui.shows("NAVIGATION"), "{}", ui.text());
+    let to_agent = |x: &Effect| matches!(x, Effect::Send(ToEngine::Input { .. }));
+    assert!(!ui.keys("x").iter().any(to_agent));
+}
+
+/// Nobody works on it before it is in the sprint.
+#[test]
+fn a_story_of_the_backlog_stays_there() {
+    let mut ui = Ui::showing(snapshot());
+    ui.command(":backlog");
+    ui.click("PAY-160");
+    let (ask, _) = asked(&ui.keys("s"));
+    answer(&mut ui, ask, AgentAnswer::Offer(Box::new(offer("PAY-160"))));
+    assert!(ui.shows("Start an agent for PAY-160"), "{}", ui.text());
+    assert!(!ui.shows("goes from"), "{}", ui.text());
 }
