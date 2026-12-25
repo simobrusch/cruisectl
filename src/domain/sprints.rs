@@ -6,6 +6,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::{IssueId, StoryKey};
+use crate::clean::clean;
 
 /// What Jira tells about a sprint itself. A [`Sprint`](super::Sprint) of the board
 /// has less.
@@ -113,8 +114,10 @@ impl SprintReport {
     }
 }
 
-/// Whether this is the name. Jira and people put spaces where nobody sees them.
+/// Whether this is the name, as the screen shows it. Jira and people put spaces and
+/// other signs where nobody sees them.
 pub fn is_same_name(typed: &str, name: &str) -> bool {
+    let [typed, name] = [typed, name].map(clean);
     typed.split_whitespace().eq(name.split_whitespace())
 }
 
@@ -231,5 +234,11 @@ mod tests {
         ] {
             assert_eq!(is_same_name(typed, "Sprint  42"), is_same, "{typed}");
         }
+    }
+
+    /// Nobody can type what the screen doesn't show.
+    #[test]
+    fn signs_that_nobody_sees_dont_change_a_name() {
+        assert!(is_same_name("Sprint 42", "Sprint\u{a0}42\u{200b}"));
     }
 }

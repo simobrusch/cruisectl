@@ -7,17 +7,14 @@ use crate::domain::{
 };
 use crate::ui::hits::Spot;
 use crate::ui::screens::list::Entry;
+use crate::ui::screens::sprint_name::{BACKLOG, id_if_needed, short};
 use crate::ui::screens::table::Group;
 use crate::ui::screens::words::{count, marked_title, story_key};
-use crate::ui::text::{clean, fit};
+use crate::ui::text::clean;
 use crate::ui::theme::Theme;
 use crate::ui::unsaved::is_unsaved;
 
 const NO_BACKLOG: &str = "No stories in the backlog.";
-const BACKLOG: &str = "Backlog";
-/// Columns for a name in a list to choose from, so that what tells it apart from
-/// another one still fits behind it.
-const NAME: usize = 30;
 
 pub(super) struct Row<'a> {
     pub story: &'a Story,
@@ -116,7 +113,7 @@ pub(super) fn groups(s: &Snapshot) -> Vec<Group<Row<'_>>> {
     let sprints = in_order(s).map(|sprint| {
         let rows = rows(s, |story| story.sprint == Some(sprint.id));
         let active = if sprint.active { "active, " } else { "" };
-        let id = id_if_needed(&s.sprints, sprint);
+        let id = id_if_needed(&s.sprints, sprint.id, &sprint.name);
         let id = id.map_or_else(String::new, |id| format!("{id}, "));
         Group {
             name: clean(&sprint.name),
@@ -136,20 +133,6 @@ pub(super) fn groups(s: &Snapshot) -> Vec<Group<Row<'_>>> {
 /// The heading of a list for a line of a menu.
 pub(super) fn label(group: &Group<Row>) -> String {
     format!("{}  {}", short(&group.name), group.note)
-}
-
-fn short(name: &str) -> String {
-    fit(clean(name).trim(), NAME)
-}
-
-/// The ID in Jira, if another list looks the same by its name. Sprints of two
-/// teams on one board often do, and they can agree in all numbers as well.
-pub(in crate::ui) fn id_if_needed(sprints: &[Sprint], sprint: &Sprint) -> Option<String> {
-    let name = short(&sprint.name);
-    let others = sprints.iter().filter(|other| other.id != sprint.id);
-    let mut names = others.map(|other| short(&other.name));
-    let is_needed = name == BACKLOG || names.any(|other| other == name);
-    is_needed.then(|| format!("ID {}", sprint.id))
 }
 
 fn groups_without_sprints(s: &Snapshot) -> Vec<Group<Row<'_>>> {

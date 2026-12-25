@@ -17,12 +17,12 @@ pub(super) mod new_story;
 mod pipelines;
 pub(super) mod post;
 pub(super) mod prompt;
+pub(super) mod sprint_name;
 mod table;
 pub(in crate::ui) mod words;
 mod work;
 
 pub(super) use agents::story_of_session;
-pub(super) use backlog::id_if_needed;
 pub(super) use words::{
     AGENTS, GITHUB, NO_SPRINTS, is_about_connection, may_not, misses, needs_user, notice,
     session_mark,
