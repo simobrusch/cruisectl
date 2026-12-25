@@ -45,6 +45,7 @@ mod split_hints;
 mod split_mouse;
 mod split_stories;
 mod sprints;
+mod start_agent;
 mod subject;
 mod terminals;
 mod together;
@@ -230,6 +231,7 @@ pub struct App {
     asked: Vec<new_story::Asked>,
     /// What it hasn't answered about sprints.
     sprints_asked: Vec<sprints::Asked>,
+    agents: start_agent::Agents,
     /// What the screens show from GitHub. The detail view has its own.
     looks: Looks,
     ai: new_story::AiStories,
@@ -309,6 +311,7 @@ impl App {
             works_news: WorksNews::Known,
             asked: Vec::new(),
             sprints_asked: Vec::new(),
+            agents: start_agent::Agents::default(),
             looks: Looks::default(),
             ai: new_story::AiStories::default(),
             posts: posts::Posts::default(),
@@ -441,6 +444,10 @@ impl App {
             ToUi::Sprint { ask, answer } => {
                 self.last_click = None;
                 self.on_sprint_answer(ask, *answer);
+            }
+            ToUi::Agent { ask, answer } => {
+                self.last_click = None;
+                self.on_agent_answer(ask, *answer);
             }
             ToUi::Details { ask, key, answer } => self.on_details(ask, &key, answer),
             ToUi::Draft { ask, answer } => self.on_draft(ask, &answer),

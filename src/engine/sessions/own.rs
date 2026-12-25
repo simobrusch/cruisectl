@@ -308,6 +308,8 @@ impl State {
 
     /// The same, but for good: it also stays after the next start.
     pub fn note(&mut self, id: Uuid, notes: Vec<String>) {
+        // What it still has to tell would take the place of these notes.
+        self.take_news(id);
         let Some(session) = self.own.find(id) else {
             return;
         };

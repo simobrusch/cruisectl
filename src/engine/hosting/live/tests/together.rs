@@ -220,8 +220,8 @@ async fn in_the_demo_a_made_up_agent_starts() {
 
     let id = started(&stage.begin_with(start).await);
 
-    let says = |x: &crate::domain::Session| x.output.contains("This is the demo");
-    let session = stage.until_session(id, says).await;
+    let works = |x: &crate::domain::Session| x.state == SessionState::Working;
+    let session = stage.until_session(id, works).await;
     assert_eq!(session.story, key(STORY));
     assert_eq!(stage.fake.did(), [""; 0]);
     stage.stop().await;

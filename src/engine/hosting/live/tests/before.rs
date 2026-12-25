@@ -13,6 +13,14 @@ fn failed(answer: AgentAnswer) -> String {
     }
 }
 
+fn other_account() -> JiraAccount {
+    JiraAccount {
+        site: "other.example.com".into(),
+        email: "somebody@example.com".into(),
+        board: 1,
+    }
+}
+
 #[tokio::test]
 async fn an_offer_has_the_repos_of_the_project_first_and_all_that_the_agent_is_told() {
     let stage = Stage::new().await;
@@ -47,7 +55,7 @@ agents = [\"claude\"]
     let api = &offer.repos[1];
     assert_eq!(api.why_not(), None);
     let agents: Vec<_> = api.agents.iter().map(|agent| &*agent.name).collect();
-    assert_eq!(agents, ["Claude Code", "GitHub Copilot", "OpenCode"]);
+    assert_eq!(agents, ["Claude Code", "GitHub Copilot CLI", "OpenCode"]);
     assert_eq!(api.agents[0].model.as_deref(), Some("opus"));
     let why_not = |at: usize| api.agents[at].why_not.as_deref().expect("a reason");
     assert!(why_not(1).contains("rights"), "{}", why_not(1));
@@ -183,10 +191,8 @@ async fn nothing_starts_when_something_is_not_as_the_user_saw_it() {
 async fn nothing_is_shown_or_started_for_another_account() {
     let stage = Stage::new().await;
     let start = Box::new(stage.seen().await);
-    let other = stage.account().map(|account| JiraAccount {
-        email: "somebody@example.com".into(),
-        ..account
-    });
+    let other = Some(other_account());
+    assert_ne!(stage.account(), other);
     for request in [AgentRequest::Look(key(STORY)), AgentRequest::Start(start)] {
         let screen = (SIZE, Colors::default());
         let answer = stage.engine.agent(other.clone(), request, screen).await;
@@ -204,7 +210,7 @@ async fn an_account_that_changes_meanwhile_starts_nothing_and_leaves_nothing() {
     let engine = stage.engine.clone();
     stage.fake.now().about_login = Some("Its login was renewed.".into());
     stage.fake.now().meanwhile = Some(Box::new(move || {
-        engine.lock().whose.account = None;
+        engine.lock().whose.account = Some(other_account());
     }));
 
     let why = failed(stage.begin_with(start).await);

@@ -1,0 +1,361 @@
+//! How the form before the start of an agent looks.
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Position, Rect};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+
+use super::{AgentSheet, Row};
+use crate::ui::app::{Hint, place};
+use crate::ui::hits::{Hits, Pane, Target};
+use crate::ui::screens::new_story::draw_frame;
+use crate::ui::text::{clean, fit, pad, width, wrap};
+use crate::ui::theme::Theme;
+
+const CURSOR: &str = "▌";
+/// Columns for the names of the rows, with the cursor.
+const LABELS: usize = 10;
+/// Rows of the reason why something isn't possible.
+const MOST_REASONS: usize = 4;
+/// Before a row of the task in what a click names. The rows of the instructions come
+/// before.
+const TASK: usize = usize::MAX;
+const BACK: &str = "back";
+const NEXT: &str = "next";
+const ROWS: [(Row, &str); 3] = [
+    (Row::Repo, "repo"),
+    (Row::Agent, "agent"),
+    (Row::Move, "move"),
+];
+
+/// What a click on an arrow or a name means: the row, and whether it goes forward.
+pub(super) fn of_choice(id: &str) -> Option<(Row, bool)> {
+    let (name, way) = id.split_once(' ')?;
+    let (row, _) = ROWS.iter().find(|(_, other)| *other == name)?;
+    Some((*row, way == NEXT))
+}
+
+/// The row of the instructions that was clicked, or `None` for the other text.
+pub(super) fn of_field(row: usize) -> Option<usize> {
+    (row != TASK).then_some(row)
+}
+
+fn choice(row: Row, way: &str) -> Option<Target> {
+    let (_, name) = ROWS.iter().find(|(other, _)| *other == row)?;
+    Some(Target::Choice(format!("{name} {way}")))
+}
+
+/// What a row shows, and whether there is something else to choose.
+struct Value {
+    row: Row,
+    name: &'static str,
+    text: String,
+    is_choice: bool,
+}
+
+impl AgentSheet {
+    /// `doing` stands in the place of the keys while the user waits.
+    pub fn draw(
+        &self,
+        frame: &mut Frame,
+        body: Rect,
+        theme: Theme,
+        hits: &Hits,
+        doing: Option<&str>,
+    ) {
+        let inside = draw_frame(frame, body, theme, &title(&self.offer.story.0));
+        hits.add(inside, Target::Pane(Pane::Dialog));
+        let columns = usize::from(inside.width);
+        let values = self.values(columns);
+        let reasons = self.reasons(columns);
+        let height = |lines: usize| Constraint::Length(u16::try_from(lines).unwrap_or(0));
+        // The one that has the keys gets more room.
+        let share = |row| Constraint::Fill(if self.focus == row { 2 } else { 1 });
+        let [
+            top,
+            branch,
+            _,
+            told_name,
+            told,
+            task_name,
+            task,
+            below,
+            keys,
+        ] = Layout::vertical([
+            height(values.len()),
+            height(self.branch(columns).len()),
+            height(1),
+            height(1),
+            share(Row::Told),
+            height(1),
+            share(Row::Task),
+            height(reasons.len()),
+            height(1),
+        ])
+        .areas(inside);
+        for (value, row) in values.iter().zip(top.rows()) {
+            self.draw_value(frame, row, value, theme, hits);
+        }
+        self.draw_branch(frame, branch, theme);
+        self.draw_name(frame, told_name, Row::Told, "You tell the agent:", theme);
+        self.draw_told(frame, told, hits);
+        self.draw_task(frame, task_name, task, theme, hits);
+        let reasons: Vec<Line> = reasons
+            .into_iter()
+            .map(|row| Line::styled(row, theme.danger()))
+            .collect();
+        frame.render_widget(Paragraph::new(reasons), below);
+        let hints = self.hints(doing.is_some());
+        let mut line = Line::default();
+        let mut used = 0;
+        if let Some(doing) = doing {
+            // Until there is an answer, a click on the form does nothing.
+            hits.add(inside, Target::Nothing);
+            let close: usize = hints.iter().map(|hint| hint.width() + 3).sum();
+            let text = fit(doing, columns.saturating_sub(close)) + "   ";
+            used = width(&text);
+            line.push_span(Span::styled(text, theme.active()));
+        }
+        line.extend(hints.iter().flat_map(|hint| hint.draw(theme)));
+        frame.render_widget(line, keys);
+        let used = u16::try_from(used).unwrap_or(0).min(keys.width);
+        let keys = Rect {
+            x: keys.x + used,
+            width: keys.width - used,
+            ..keys
+        };
+        place(hits, keys, &hints);
+    }
+
+    fn values(&self, columns: usize) -> Vec<Value> {
+        let counted = |text: String, at: usize, all: usize| {
+            if all > 1 {
+                let count = format!(" ({} of {all})", at + 1);
+                let room = columns.saturating_sub(LABELS + 4 + width(&count));
+                fit(&text, room) + &count
+            } else {
+                fit(&text, columns.saturating_sub(LABELS))
+            }
+        };
+        let repo = self.repo().map_or("None".into(), |repo| clean(&repo.name));
+        let agent = self.agent().map(|agent| match &agent.model {
+            Some(model) => clean(&format!("{}, model {model}", agent.name)),
+            None => clean(&agent.name),
+        });
+        let mut values = vec![
+            Value {
+                row: Row::Repo,
+                name: "Repo",
+                text: counted(repo, self.repo, self.repos()),
+                is_choice: self.repos() > 1,
+            },
+            Value {
+                row: Row::Agent,
+                name: "Agent",
+                text: counted(
+                    agent.unwrap_or_else(|| "None".into()),
+                    self.agent,
+                    self.agents(),
+                ),
+                is_choice: self.agents() > 1,
+            },
+        ];
+        if let Some(way) = &self.way {
+            let text = if self.is_moved {
+                format!("goes from {} to {}", clean(&way.from), clean(&way.to))
+            } else {
+                format!("stays in {}", clean(&way.from))
+            };
+            values.push(Value {
+                row: Row::Move,
+                name: "Story",
+                text: fit(&text, columns.saturating_sub(LABELS + 4)),
+                is_choice: true,
+            });
+        }
+        values
+    }
+
+    fn draw_value(&self, frame: &mut Frame, row: Rect, value: &Value, theme: Theme, hits: &Hits) {
+        let Value {
+            row: of,
+            name,
+            text,
+            is_choice,
+        } = value;
+        let label = self.label(*of, name, theme);
+        if !is_choice {
+            let line: Line = label.into_iter().chain([Span::raw(text.clone())]).collect();
+            frame.render_widget(line, row);
+            return;
+        }
+        let arrow = |sign: &'static str| Span::styled(sign, theme.key());
+        let shown = [
+            arrow("\u{2190} "),
+            Span::raw(text.clone()),
+            arrow(" \u{2192}"),
+        ];
+        frame.render_widget(label.into_iter().chain(shown).collect::<Line>(), row);
+        let parts = [
+            (LABELS, None),
+            (2, choice(*of, BACK)),
+            (width(text) + 2, choice(*of, NEXT)),
+        ];
+        hits.add_row(row, parts);
+    }
+
+    fn label(&self, row: Row, name: &str, theme: Theme) -> [Span<'static>; 2] {
+        let has_focus = self.focus == row;
+        let sign = if has_focus { CURSOR } else { " " };
+        let style = if has_focus { theme.key() } else { theme.dim() };
+        [
+            Span::styled(sign, theme.key()),
+            Span::styled(pad(name, LABELS - 1), style),
+        ]
+    }
+
+    fn draw_branch(&self, frame: &mut Frame, row: Rect, theme: Theme) {
+        for (at, (part, row)) in self
+            .branch(row.width.into())
+            .into_iter()
+            .zip(row.rows())
+            .enumerate()
+        {
+            let name = if at == 0 { "Branch" } else { "" };
+            let name = Span::styled(format!(" {}", pad(name, LABELS - 1)), theme.dim());
+            frame.render_widget(Line::from(vec![name, Span::raw(part)]), row);
+        }
+    }
+
+    /// All of its name, since the user agrees to it.
+    fn branch(&self, columns: usize) -> Vec<String> {
+        match self.repo().map(|repo| &repo.branch) {
+            Some(Ok(branch)) => wrap(&clean(branch), columns.saturating_sub(LABELS)),
+            _ => Vec::new(),
+        }
+    }
+
+    fn draw_name(&self, frame: &mut Frame, area: Rect, row: Row, name: &str, theme: Theme) {
+        let has_focus = self.focus == row;
+        let style = if has_focus { theme.key() } else { theme.dim() };
+        let sign = if has_focus { CURSOR } else { " " };
+        let line = Line::from(vec![
+            Span::styled(sign, theme.key()),
+            Span::styled(fit(name, usize::from(area.width).saturating_sub(1)), style),
+        ]);
+        frame.render_widget(line, area);
+    }
+
+    fn draw_told(&self, frame: &mut Frame, area: Rect, hits: &Hits) {
+        let area = indented(area);
+        // The cursor behind the last letter needs a column too.
+        let columns = usize::from(area.width).saturating_sub(1);
+        let visible = self.told.view(columns, usize::from(area.height));
+        let rows = self.told.rows();
+        let field = |row| Target::Field {
+            row,
+            limit: columns,
+        };
+        hits.add(area, field(rows.len().saturating_sub(1)));
+        for (at, row) in visible.clone().zip(area.rows()) {
+            frame.render_widget(Line::raw(self.told.shown(&rows[at])), row);
+            hits.add(row, field(at));
+        }
+        if self.focus == Row::Told {
+            let place = self.told.place();
+            let y = area.y + small(place.row.saturating_sub(visible.start));
+            let x = (area.x + small(place.column)).min(area.right().saturating_sub(1));
+            frame.set_cursor_position(Position::new(x, y));
+        }
+    }
+
+    fn draw_task(&self, frame: &mut Frame, name: Rect, area: Rect, theme: Theme, hits: &Hits) {
+        let area = indented(area);
+        let columns = usize::from(area.width);
+        let (rows, [first, last, all]) = self.task.view(columns, usize::from(area.height));
+        let title = if rows.len() < all {
+            format!("It also gets this (rows {first} to {last} of {all}):")
+        } else {
+            "It also gets this:".into()
+        };
+        self.draw_name(frame, name, Row::Task, &title, theme);
+        let rows: Vec<Line> = rows.into_iter().map(Line::raw).collect();
+        frame.render_widget(Paragraph::new(rows).style(theme.dim()), area);
+        hits.add(
+            area,
+            Target::Field {
+                row: TASK,
+                limit: columns,
+            },
+        );
+    }
+
+    fn reasons(&self, columns: usize) -> Vec<String> {
+        let why = self.problem.as_deref().or(self.why_not());
+        let mut rows = why.map_or_else(Vec::new, |why| wrap(&clean(why), columns));
+        if rows.len() > MOST_REASONS {
+            rows.truncate(MOST_REASONS);
+            rows[MOST_REASONS - 1] = fit(&(rows[MOST_REASONS - 1].clone() + " …"), columns);
+        }
+        rows
+    }
+
+    fn hints(&self, is_waiting: bool) -> Vec<Hint> {
+        let key = |keys: &str, what, code| Hint::new(keys, what, Target::key(code));
+        let with_ctrl = |letter: char, what| {
+            let event = KeyEvent::new(KeyCode::Char(letter), KeyModifiers::CONTROL);
+            Hint::new(format!("Ctrl+{letter}"), what, Target::Key(event))
+        };
+        if is_waiting {
+            return vec![key("Esc", "Close", KeyCode::Esc)];
+        }
+        let is_choice = matches!(self.focus, Row::Repo | Row::Agent | Row::Move);
+        let start = self.why_not().is_none().then(|| with_ctrl('s', "Start"));
+        let others = [
+            Some(key("Tab", "Next", KeyCode::Tab)),
+            is_choice.then(|| key("\u{2192}", "Change", KeyCode::Right)),
+            Some(with_ctrl('e', "Editor")),
+            Some(key("Esc", "Cancel", KeyCode::Esc)),
+        ];
+        start
+            .into_iter()
+            .chain(others.into_iter().flatten())
+            .collect()
+    }
+}
+
+fn title(story: &str) -> String {
+    format!("Start an agent for {}", clean(story))
+}
+
+/// Before anything is known about the story.
+pub(in crate::ui) fn draw_waiting(
+    frame: &mut Frame,
+    body: Rect,
+    theme: Theme,
+    hits: &Hits,
+    (story, text): (&str, &str),
+) {
+    let inside = draw_frame(frame, body, theme, &title(story));
+    hits.add(inside, Target::Pane(Pane::Dialog));
+    frame.render_widget(Line::styled(text.to_string(), theme.active()), inside);
+    let close = [Hint::new("Esc", "Close", Target::key(KeyCode::Esc))];
+    if let Some(row) = inside.rows().next_back() {
+        let line: Line = close.iter().flat_map(|hint| hint.draw(theme)).collect();
+        frame.render_widget(line, row);
+        place(hits, row, &close);
+    }
+}
+
+fn indented(area: Rect) -> Rect {
+    Rect {
+        x: area.x + 1,
+        width: area.width.saturating_sub(1),
+        ..area
+    }
+}
+
+fn small(number: usize) -> u16 {
+    u16::try_from(number).unwrap_or(0)
+}
