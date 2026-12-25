@@ -62,6 +62,8 @@ The Review tab shows all comments of a pull request by conversation: first those
 
 That you have seen or rejected a comment stays on your computer, and on GitHub nothing changes. Every comment of an AI but such an overview has to be resolved or rejected before the pull request is `clean`; to have seen it isn't enough. If the AI changes the text of a comment later, what you said about the old text no longer counts. In a conversation that is resolved on GitHub, such a change isn't noticed.
 
+An AI can begin a new conversation with a comment that you have already rejected. If it says exactly the same about the same line, your rejection counts there too, and `a` takes it back for both. If the line has moved or changed since, or the words differ, the comment waits for you again.
+
 If the AI writes something new in a conversation that you rejected, or that is resolved on GitHub, that waits for you again. Reject it, or press `a` twice to open the conversation and resolve it once more. GitHub doesn't say when a conversation was resolved, so cruisectl compares it with what it read before. It can't notice a comment that was already there when it first read the conversation as resolved. Of a conversation with more than 50 comments it reads only the first 50, so it can't notice newer ones once that is resolved. What a person writes in a resolved conversation doesn't open it again.
 
 If you leave the form, it asks whether to keep your text. If GitHub's answer gets lost, cruisectl looks for your comment and doesn't send it a second time by itself.
@@ -74,7 +76,7 @@ To review one, open its Changes tab. `c` writes a note on the line under the cur
 
 If new commits came in between, your notes move along with their lines, and the form says how many have moved and which line each was on before. A note only moves if the nearest lines with words or numbers around it show that it is the same place. If those have changed too, or other code reads the same, the note is listed without a line, and `Ctrl+t` puts it into the text. Check the lines before you send: cruisectl compares only the code, not what it means.
 
-`p` sends a pull request to the team: it is no draft any more, and the people and teams you name are asked for a review. You can ask Copilot too. That can cost money, so it has a field and a question of its own.
+`p` sends a pull request to the team: it is no draft any more, and the people and teams you name are asked for a review. You can ask Copilot too. That can cost money, so it has a field and a question of its own. If Copilot is already asked, nothing is sent twice. If it can't review, for example because it isn't switched on for the repo or its quota is used up, cruisectl says why.
 
 `:merge` shows the commit, the branch it goes into, whether GitHub would merge it, and the ways the repo allows. You can change the title and the text that GitHub proposes. A merge queue decides about these itself. After the merge, cruisectl offers to delete the branch. It also offers to move the story to the last column, if this was the last open pull request of the story, the link between them isn't a guess and it went into the default branch. It does neither by itself, and it forgets the offer if you close it before.
 
@@ -97,7 +99,7 @@ The card of a story and the overview say how its open pull requests stand:
 
 The card shows the most important reason, the overview all of them. Whether GitHub would merge is on a line of its own, because a pull request can be clean and still need an approval.
 
-A review by Copilot only counts if it is about the newest commit and shows that Copilot has really looked at it. Of other AIs, only their comments and the changes they ask for count.
+A review by Copilot only counts if it is about the newest commit and shows that Copilot has really looked at it. If it says that it couldn't, the pull request is `not proven` and the overview shows its reason. Of other AIs, only their comments and the changes they ask for count.
 
 If a workflow run starts later on the same commit and never gets a job, for example because its file is broken, a pull request can still say `clean`. cruisectl only notices such a run once you open the pull request.
 

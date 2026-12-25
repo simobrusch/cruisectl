@@ -508,8 +508,6 @@ async fn what_became_of_the_review_by_copilot_is_known() {
     let no_file = "Copilot wasn't able to review any files in this pull request.";
     let mut old = overview();
     old["commit"]["oid"] = json!("a0");
-    let mut approved = overview();
-    approved["state"] = json!("APPROVED");
     let mut without_effort = says(unable);
     without_effort["copilotCodeReviewEffort"] = Value::Null;
     let of_colleague = review(
@@ -522,7 +520,6 @@ async fn what_became_of_the_review_by_copilot_is_known() {
     for (reviews, expected) in [
         (vec![], CopilotReview::None),
         (vec![overview()], CopilotReview::Finished),
-        (vec![approved], CopilotReview::Finished),
         (vec![old], CopilotReview::Old),
         (vec![says(unable)], CopilotReview::Refused(unable.into())),
         (vec![without_effort], CopilotReview::Refused(unable.into())),
@@ -537,6 +534,13 @@ async fn what_became_of_the_review_by_copilot_is_known() {
         let pr = read(with(&json!({"reviews": reviews}))).await;
         assert_eq!(pr.copilot_review(), expected);
     }
+
+    let mut approved = overview();
+    approved["state"] = json!("APPROVED");
+    approved["submittedAt"] = json!(LATE);
+    let mut pr = with(&json!({"reviews": [approved]}));
+    pr["latestOpinionatedReviews"] = json!({"totalCount": 1, "nodes": [approved]});
+    assert_eq!(read(pr).await.copilot_review(), CopilotReview::Finished);
 
     // It was asked once more.
     let mut again = with(&json!({"reviews": [overview()]}));

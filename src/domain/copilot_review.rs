@@ -50,14 +50,20 @@ impl Pr {
         let Some(review) = of_copilot.next_back() else {
             return CopilotReview::None;
         };
-        if review.commit.as_ref() != Some(&self.head) {
+        let is_outdated = |gap: &Gap| matches!(gap, Gap::AiReviewOutdated(who) if is_copilot(who));
+        let gaps = self.clean.gaps();
+        if review.commit.as_ref() != Some(&self.head) || gaps.iter().any(is_outdated) {
             return CopilotReview::Old;
         }
-        let mut gaps = self.clean.gaps().iter();
-        let doubt = gaps.find_map(|gap| match gap {
+        let told = gaps.iter().find_map(|gap| match gap {
             Gap::AiReviewUnclear { who, says } if is_copilot(who) => Some(says),
             _ => None,
         });
+        // GitHub tells the effort of a real one. Of an approval, it isn't read.
+        let may_lack = review.verdict == Verdict::Approved;
+        let ai = review.ai.as_ref();
+        let without_effort = ai.filter(|ai| ai.effort.is_none() && !may_lack);
+        let doubt = told.or(without_effort.map(|ai| &ai.first_line));
         match doubt {
             Some(says) if is_refusal(says) => CopilotReview::Refused(says.clone()),
             Some(says) => CopilotReview::Unclear(says.clone()),

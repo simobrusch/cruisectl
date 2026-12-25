@@ -67,6 +67,8 @@ fn a_gap_of_another_ai_is_none_of_copilot() {
     assert_eq!(told, CopilotReview::Finished);
     let told = of(both(), vec![Gap::AiReviewOutdated("other-bot".into())]);
     assert_eq!(told, CopilotReview::Finished);
+    let told = of(both(), vec![Gap::AiReviewOutdated("Copilot".into())]);
+    assert_eq!(told, CopilotReview::Old);
     let told = of(both(), vec![unclear("Copilot")]);
     assert_eq!(told, CopilotReview::Unclear("Hello.".into()));
 }
@@ -107,6 +109,31 @@ fn a_review_of_an_older_commit_is_old() {
         };
         assert_eq!(of(vec![old], vec![]), CopilotReview::Old);
     }
+}
+
+/// GitHub names an effort whenever Copilot has looked.
+#[test]
+fn a_review_without_an_effort_proves_nothing() {
+    let without = |first_line: &str| Review {
+        ai: Some(AiReview {
+            effort: None,
+            first_line: first_line.into(),
+        }),
+        ..by("Copilot")
+    };
+    let unclear = CopilotReview::Unclear("Hello.".into());
+    assert_eq!(of(vec![without("Hello.")], vec![]), unclear);
+
+    let unable = "Copilot was unable to review this pull request.";
+    let refused = CopilotReview::Refused(unable.into());
+    assert_eq!(of(vec![without(unable)], vec![]), refused);
+
+    // Of an approval, GitHub's short list tells no effort, and the gaps say the rest.
+    let approved = Review {
+        verdict: Verdict::Approved,
+        ..without("")
+    };
+    assert_eq!(of(vec![approved], vec![]), CopilotReview::Finished);
 }
 
 /// The request is newer than the review that is there.
