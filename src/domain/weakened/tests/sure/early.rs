@@ -454,7 +454,7 @@ fn a_return_before_the_check_is_a_doubt_in_java() {
 }
 
 #[test]
-fn checks_that_only_run_under_a_condition_are_a_doubt() {
+fn checks_that_only_run_under_a_condition_are_a_doubt_in_rust() {
     rust(&[
         (
             Unsure,
@@ -523,6 +523,10 @@ fn checks_that_only_run_under_a_condition_are_a_doubt() {
         (Runs, "unsafe { assert!(b()); }"),
         (Runs, "loop { assert!(b()); if c() { break; } }"),
     ]);
+}
+
+#[test]
+fn checks_that_only_run_under_a_condition_are_a_doubt_in_go() {
     go(&[
         (
             Unsure,
@@ -550,6 +554,10 @@ fn checks_that_only_run_under_a_condition_are_a_doubt() {
         (Runs, "require.Equal(t, 1, 2)"),
         (Runs, "b(t)"),
     ]);
+}
+
+#[test]
+fn checks_that_only_run_under_a_condition_are_a_doubt_in_javascript() {
     script(&[
         (
             Runs,
@@ -575,6 +583,10 @@ fn checks_that_only_run_under_a_condition_are_a_doubt() {
         (Runs, "const { b } = c ?? d;\nexpect(b?.e).toBe(2);"),
         (Runs, "do { expect(1).toBe(2); } while (a);"),
     ]);
+}
+
+#[test]
+fn checks_that_only_run_under_a_condition_are_a_doubt_in_python() {
     python(&[
         (Unsure, "    if a:\n        assert 1 == 2"),
         (Unsure, "    if a: assert 1 == 2"),
@@ -600,6 +612,10 @@ fn checks_that_only_run_under_a_condition_are_a_doubt() {
         (Runs, "    with pytest.raises(ValueError):\n        b()"),
         (Runs, "    async with a:\n        assert b"),
     ]);
+}
+
+#[test]
+fn checks_that_only_run_under_a_condition_are_a_doubt_in_java() {
     java(&[
         (
             Runs,
@@ -621,7 +637,7 @@ fn checks_that_only_run_under_a_condition_are_a_doubt() {
 }
 
 #[test]
-fn a_caught_check_is_a_doubt() {
+fn a_caught_check_is_a_doubt_in_javascript() {
     script(&[
         (
             Unsure,
@@ -646,6 +662,10 @@ fn a_caught_check_is_a_doubt() {
         ),
         (Runs, "try { b(); } catch {}\nexpect(1).toBe(2);"),
     ]);
+}
+
+#[test]
+fn a_caught_check_is_a_doubt_in_python() {
     python(&[
         (
             Unsure,
@@ -689,6 +709,10 @@ fn a_caught_check_is_a_doubt() {
             "    try:\n        a()\n        self.fail('no')\n    except OSError as e:\n        assert e.code == 1",
         ),
     ]);
+}
+
+#[test]
+fn a_caught_check_is_a_doubt_in_java() {
     java(&[
         (
             Unsure,
@@ -724,6 +748,10 @@ fn a_caught_check_is_a_doubt() {
             "try { assertEquals(1, b()); } catch (IOException e) { throw new RuntimeException(e); }",
         ),
     ]);
+}
+
+#[test]
+fn a_caught_check_is_a_doubt_in_rust() {
     rust(&[
         (
             Unsure,
@@ -734,7 +762,7 @@ fn a_caught_check_is_a_doubt() {
 }
 
 #[test]
-fn a_check_that_nobody_waits_for_is_a_doubt() {
+fn a_check_that_nobody_waits_for_is_a_doubt_in_javascript() {
     script(&[
         (Runs, "cards.forEach(function (x) { expect(x).toBe(2); });"),
         (Unsure, "b().then(x => { expect(x).toBe(2); });"),
@@ -798,6 +826,10 @@ fn a_check_that_nobody_waits_for_is_a_doubt() {
             ),
         ],
     );
+}
+
+#[test]
+fn a_check_that_nobody_waits_for_is_a_doubt_in_go() {
     go(&[
         (
             Unsure,
@@ -822,6 +854,10 @@ fn a_check_that_nobody_waits_for_is_a_doubt() {
             "sees := func(x int) {\n\tif x != 1 {\n\t\tt.Error(1)\n\t}\n}\nsees(1)",
         ),
     ]);
+}
+
+#[test]
+fn a_check_that_nobody_waits_for_is_a_doubt_in_rust() {
     rust(&[
         (Unsure, "let all = b().map(|x| assert!(x));"),
         (Runs, "b().for_each(|x| -> () { assert!(x) });"),
@@ -841,10 +877,18 @@ fn a_check_that_nobody_waits_for_is_a_doubt() {
             "insta::with_settings!({ a => 1 }, { insta::assert_snapshot!(b()); });",
         ),
     ]);
+}
+
+#[test]
+fn a_check_that_nobody_waits_for_is_a_doubt_in_python() {
     python(&[
         (Unsure, "    def b():\n        assert c\n    on(b)"),
         (Runs, "    def b():\n        assert c\n    b()"),
     ]);
+}
+
+#[test]
+fn a_check_that_nobody_waits_for_is_a_doubt_in_java() {
     java(&[
         (Unsure, "executor.submit(() -> { assertEquals(1, 2); });"),
         (Unsure, "new Thread(() -> assertEquals(1, 2)).start();"),
