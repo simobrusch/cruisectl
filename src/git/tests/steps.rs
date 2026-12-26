@@ -99,6 +99,17 @@ async fn all_files_of_a_commit_of_main_are_named() {
     let files = world.folders.store().paths_at(&main).await;
     let expected = [".gitignore", "src/tax.rs", "total.rs"].map(String::from);
     assert_eq!(files, Ok(expected.to_vec()));
+
+    // A submodule is no file.
+    let gitlink = format!("160000,{main},vendor");
+    let words = ["update-index", "--add", "--cacheinfo", &gitlink];
+    world.git_in("repo", &words);
+    world.git_in("repo", &["commit", "--quiet", "-m", "more"]);
+    world.git_in("repo", &["push", "--quiet", "origin", "main"]);
+    let store = world.folders.store();
+    store.fetch().await.expect("fetch");
+    let main = world.commit_of("remote", "main");
+    assert_eq!(store.paths_at(&main).await, Ok(expected.to_vec()));
 }
 
 #[tokio::test]

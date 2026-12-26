@@ -55,6 +55,11 @@ impl WorkFolders {
     pub async fn tree(&self, folder: &WorkFolder) -> Result<Tree, GitError> {
         let _lock = self.enter(folder).await?;
         check_idle(&folder.data()).await?;
+        Ok(self.look(folder).await?.1.tree)
+    }
+
+    /// The caller has the lock, and nothing is half done.
+    pub(super) async fn look(&self, folder: &WorkFolder) -> Result<(StandIn<'_>, Files), GitError> {
         self.take_over(folder).await?;
         let own = StandIn::of_folder(&self.store, &folder.path).await?;
         if !on_branch(&own, &folder.branch).await? {
@@ -62,7 +67,8 @@ impl WorkFolders {
         }
         let half = self.read_half(&own, folder).await?;
         let files = self.files_now(&own, folder, half.as_ref(), &Purpose::Look);
-        Ok(files.await?.tree)
+        let files = files.await?;
+        Ok((own, files))
     }
 
     /// Takes over the commits of the agent, if that is possible.
@@ -123,6 +129,8 @@ pub(super) struct Files {
     pub tree: Tree,
     /// An index of our own with these files. Git can compare it with the folder.
     pub index: PathBuf,
+    /// Where the content of new files is, if it is only there for a look.
+    pub objects: Option<PathBuf>,
     /// Files that were not in Git before, with their size.
     pub new: Vec<(PathBuf, u64)>,
     /// Those that are new or different.
@@ -205,6 +213,7 @@ impl Files {
             left_out: sorted([left_out, repos].concat()),
             hidden,
             index: index.file,
+            objects: index.objects,
         })
     }
 }

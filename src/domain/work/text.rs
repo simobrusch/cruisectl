@@ -103,7 +103,10 @@ fn question(need: &Need) -> String {
         }
         Need::GaveUp(words) => {
             let words = quoted(words);
-            format!("The agent gave up and says: {words}. Answer it, take over or drop the work.")
+            format!(
+                "The agent gave up and says: {words}. Answer it, or go on once it is settled. \
+                 You can also take over or drop the work."
+            )
         }
         Need::RoundsUsed(open) => {
             let open = points(open);
@@ -131,7 +134,8 @@ fn question(need: &Need) -> String {
             )
         }
         Need::TestsRed => format!(
-            "The tests failed {RED_TESTS} times in a row. Go on for more tries, or take over."
+            "The tests failed {RED_TESTS} times in a row. Go on to run them again, and for more \
+             tries if they still fail, or take over."
         ),
         Need::PrClosed(pr) => {
             let pr = quoted(&pr.to_string());

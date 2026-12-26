@@ -508,6 +508,7 @@ fn a_refusal_leaves_the_form_as_it_was() {
 fn kept(deed: Deed) -> Snapshot {
     with(|s| {
         s.texts.push(KeptText {
+            notes: Vec::new(),
             id: uuid::Uuid::nil(),
             me: s.github_me.as_ref().map(|me| me.id.clone()),
             deed,
@@ -614,7 +615,7 @@ fn a_key_without_a_use_says_where_it_has_one() {
     ui.keys("a");
     assert_eq!(
         ui.bottom().trim(),
-        "Use this on a run that waits for an approval."
+        "Use this on a pull request or a run that waits for an approval."
     );
 }
 

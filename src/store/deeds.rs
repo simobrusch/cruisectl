@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::{Loaded, Store, StoreError};
-use crate::domain::{Deed, DeedId};
+use crate::domain::{Deed, DeedId, SentNote};
 
 /// A deed that was sent, or is about to be.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,6 +16,9 @@ pub struct SavedDeed {
     pub name: Option<String>,
     /// The deed without the texts of the user.
     pub deed: Deed,
+    /// The notes that went out with a review.
+    #[serde(default)]
+    pub notes: Vec<SentNote>,
     /// As in the log.
     pub what: String,
     pub target: String,

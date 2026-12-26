@@ -2,7 +2,9 @@
 
 use super::subject::Subject;
 use super::talk::unsent_of;
-use crate::domain::{BoardKind, Column, Person, Pr, Run, Session, Sprint, Story, UnsentPost};
+use crate::domain::{
+    BoardKind, Column, Person, Pr, ReviewDraft, Run, Session, Sprint, Story, UnsentPost,
+};
 
 /// A copy of that data. As long as it stays the same, so do the texts, whatever
 /// else is new in a snapshot.
@@ -22,6 +24,7 @@ pub struct Facts {
     columns: Vec<Column>,
     sprints: Vec<Sprint>,
     posts: Vec<UnsentPost>,
+    reviews: Vec<ReviewDraft>,
 }
 
 impl Facts {
@@ -32,6 +35,7 @@ impl Facts {
         });
         let known_runs = subject.prs.iter().map(|pr| subject.knows_runs_of(pr));
         let snapshot = subject.snapshot;
+        let is_here = |draft: &&ReviewDraft| subject.prs.iter().any(|pr| pr.id == draft.pr);
         Self {
             story: subject.story.cloned(),
             prs: copies(&subject.prs),
@@ -45,6 +49,7 @@ impl Facts {
             columns: snapshot.columns.clone(),
             sprints: snapshot.sprints.clone(),
             posts: unsent_of(subject).cloned().collect(),
+            reviews: snapshot.reviews.iter().filter(is_here).cloned().collect(),
         }
     }
 }

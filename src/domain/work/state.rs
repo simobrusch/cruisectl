@@ -132,6 +132,9 @@ pub struct Counts {
     pub failed: u8,
     /// Failed runs of our own tests in a row.
     pub red: u8,
+    /// Whether the last run of our own tests failed, whatever the user has said since.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_red: bool,
     /// Merges of the main branch since the user had a say.
     pub merges: u8,
     /// Reviews since the user had a say.
@@ -149,6 +152,8 @@ impl Counts {
             steps: 0,
             failed: TRIES,
             red: RED_TESTS,
+            // Tests that pass would push what an agent may have built only by half.
+            is_red: false,
             merges: MERGES,
             reviews: REVIEWS,
             is_merged: true,
@@ -233,6 +238,21 @@ impl Work {
         } else {
             None
         }
+    }
+
+    /// What all steps together may still cost.
+    pub fn micro_dollars_left(&self, rules: &LoopRules) -> u64 {
+        self.left(rules.micro_dollars, self.spent.micro_dollars.unwrap_or(0))
+    }
+
+    /// How long all steps together may still take.
+    pub fn seconds_left(&self, rules: &LoopRules) -> u64 {
+        self.left(rules.seconds, self.spent.seconds)
+    }
+
+    fn left(&self, limit: u64, used: u64) -> u64 {
+        let times = u64::from(self.counts.more).saturating_add(1);
+        limit.saturating_mul(times).saturating_sub(used)
     }
 
     /// An ID that this work has never had. The time keeps it apart even if the

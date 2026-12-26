@@ -222,7 +222,7 @@ fn a_command_in_the_help_can_be_clicked() {
 #[test]
 fn a_key_in_the_help_does_what_the_key_does() {
     // The first keys come below all the commands.
-    let size = (80, 30);
+    let size = (80, 32);
     let mut ui = Ui::demo();
     ui.size = size;
     ui.keys("?");

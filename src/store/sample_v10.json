@@ -768,6 +768,142 @@
       "state_at": "1970-01-01T00:00:06Z",
       "target": "shop/pay#12",
       "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "Review": {
+          "body": "",
+          "head": "a1b2c3",
+          "lines": [],
+          "pr": {
+            "number": 12,
+            "repo": "shop/pay"
+          },
+          "verdict": "Approve"
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "new 0",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "notes": [
+        {
+          "id": "00000000-0000-0000-0000-000000000001",
+          "text": "34d7f1af761a8e2e9dcf13cf1a3787c41b18fd15e724978d5343d481122da8db"
+        },
+        {
+          "id": "00000000-0000-0000-0000-000000000002",
+          "text": "34d7f1af761a8e2e9dcf13cf1a3787c41b18fd15e724978d5343d481122da8db"
+        }
+      ],
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "NotMade",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "Review": {
+          "body": "",
+          "head": "a1b2c3",
+          "lines": [],
+          "pr": {
+            "number": 12,
+            "repo": "shop/pay"
+          },
+          "verdict": "RequestChanges"
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "new 1",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "notes": [
+        {
+          "id": "00000000-0000-0000-0000-000000000001",
+          "text": "34d7f1af761a8e2e9dcf13cf1a3787c41b18fd15e724978d5343d481122da8db"
+        },
+        {
+          "id": "00000000-0000-0000-0000-000000000002",
+          "text": "34d7f1af761a8e2e9dcf13cf1a3787c41b18fd15e724978d5343d481122da8db"
+        }
+      ],
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "NotMade",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "Review": {
+          "body": "",
+          "head": "a1b2c3",
+          "lines": [],
+          "pr": {
+            "number": 12,
+            "repo": "shop/pay"
+          },
+          "verdict": "Comment"
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "new 2",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "notes": [
+        {
+          "id": "00000000-0000-0000-0000-000000000001",
+          "text": "34d7f1af761a8e2e9dcf13cf1a3787c41b18fd15e724978d5343d481122da8db"
+        },
+        {
+          "id": "00000000-0000-0000-0000-000000000002",
+          "text": "34d7f1af761a8e2e9dcf13cf1a3787c41b18fd15e724978d5343d481122da8db"
+        }
+      ],
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "NotMade",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
+    },
+    {
+      "deed": {
+        "Merge": {
+          "base": "main",
+          "body": "",
+          "head": "a1b2c3",
+          "method": "Squash",
+          "pr": {
+            "number": 12,
+            "repo": "shop/pay"
+          },
+          "title": ""
+        }
+      },
+      "first_sent_at": "1970-01-01T00:00:03Z",
+      "given": "77",
+      "id": "new 3",
+      "is_given_earlier": true,
+      "me": "a1",
+      "name": "Alex",
+      "notes": [],
+      "sent_at": "1970-01-01T00:00:05Z",
+      "since": "1970-01-01T00:00:04Z",
+      "state": "NotMade",
+      "state_at": "1970-01-01T00:00:06Z",
+      "target": "shop/pay#12",
+      "what": "GitHub: comment"
     }
   ],
   "github_me": [
@@ -4175,6 +4311,57 @@
       ],
       "pr": {
         "number": 12,
+        "repo": "shop/pay"
+      },
+      "verdict": "RequestChanges"
+    },
+    {
+      "at": "1970-01-01T00:00:06Z",
+      "body": "Almost there.",
+      "head": "a1b2c3",
+      "lines": [
+        {
+          "body": "Why twice?",
+          "code": "pay();",
+          "from": null,
+          "id": "00000000-0000-0000-0000-000000000001",
+          "line": 3,
+          "near": null,
+          "path": "src/card.rs",
+          "side": "Old",
+          "written_at": null
+        },
+        {
+          "body": "Why twice?",
+          "code": "pay();",
+          "from": 1,
+          "id": "00000000-0000-0000-0000-000000000002",
+          "line": 3,
+          "near": {
+            "after": null,
+            "before": "if open {",
+            "is_alone": true
+          },
+          "path": "src/card.rs",
+          "side": "New",
+          "written_at": 2
+        }
+      ],
+      "lost": [
+        {
+          "body": "Why twice?",
+          "code": "pay();",
+          "from": null,
+          "id": "00000000-0000-0000-0000-000000000001",
+          "line": 3,
+          "near": null,
+          "path": "src/card.rs",
+          "side": "New",
+          "written_at": null
+        }
+      ],
+      "pr": {
+        "number": 13,
         "repo": "shop/pay"
       },
       "verdict": "RequestChanges"
@@ -7629,6 +7816,235 @@
         "open": [],
         "past": [],
         "phase": "Checking",
+        "pr": null,
+        "pushed": null,
+        "rejected": [],
+        "repo": "shop/pay",
+        "reruns": [],
+        "reviewed": null,
+        "round": 0,
+        "since": "1970-01-01T00:00:01Z",
+        "spent": {
+          "is_price_complete": true,
+          "micro_dollars": null,
+          "seconds": 0,
+          "tokens": null,
+          "turns": null
+        },
+        "step": null,
+        "story": "PAY-1",
+        "wait": null,
+        "waited": []
+      }
+    },
+    {
+      "beside": {
+        "account": null,
+        "agent": null,
+        "last_run": null,
+        "me": null,
+        "prices": [],
+        "sent": null,
+        "weakened": [
+          {
+            "agreed": {
+              "at": "1970-01-01T00:00:05Z",
+              "reason": "It was a bad test."
+            },
+            "change": {
+              "Check": {
+                "id": "w1",
+                "kind": "TestGone",
+                "line": 3,
+                "now": "",
+                "path": "tests/pay.rs",
+                "was": "fn it_pays()",
+                "words": "The test it_pays is gone."
+              }
+            }
+          },
+          {
+            "agreed": null,
+            "change": {
+              "Controls": {
+                "files": [
+                  {
+                    "hidden_new": 2,
+                    "hidden_old": 1,
+                    "lines": [
+                      {
+                        "below": [
+                          {
+                            "skipped": 0,
+                            "text": "on:"
+                          }
+                        ],
+                        "is_new": true,
+                        "number": 4,
+                        "parts": [
+                          {
+                            "skipped": 0,
+                            "text": "push:"
+                          }
+                        ]
+                      }
+                    ],
+                    "old_path": ".github/workflows/old.yml",
+                    "path": ".github/workflows/ci.yml",
+                    "words": [
+                      "This file is in another place, or has another name."
+                    ]
+                  }
+                ],
+                "id": "w2",
+                "more": 2
+              }
+            }
+          }
+        ]
+      },
+      "work": {
+        "base": null,
+        "begun": [],
+        "branch": "feat/pay-100",
+        "carried_out": [],
+        "conversation": null,
+        "counts": {
+          "failed": 0,
+          "is_merged": false,
+          "merges": 0,
+          "more": 0,
+          "red": 0,
+          "reviews": 0,
+          "steps": 0
+        },
+        "described": null,
+        "files": {
+          "committed": null,
+          "folder": {
+            "Unread": {
+              "told": []
+            }
+          },
+          "has_gap": false,
+          "trees": []
+        },
+        "head": null,
+        "hold": null,
+        "id": "00000000-0000-0000-0000-000000000064",
+        "is_finishing": false,
+        "is_ready": false,
+        "next_order": 1,
+        "open": [],
+        "past": [],
+        "phase": "Queued",
+        "pr": null,
+        "pushed": null,
+        "rejected": [],
+        "repo": "shop/pay",
+        "reruns": [],
+        "reviewed": null,
+        "round": 0,
+        "since": "1970-01-01T00:00:01Z",
+        "spent": {
+          "is_price_complete": true,
+          "micro_dollars": null,
+          "seconds": 0,
+          "tokens": null,
+          "turns": null
+        },
+        "step": null,
+        "story": "PAY-1",
+        "wait": null,
+        "waited": []
+      }
+    },
+    {
+      "beside": {
+        "account": {
+          "board": 7,
+          "email": "alex@example.com",
+          "site": "example.atlassian.net"
+        },
+        "agent": "claude",
+        "last_run": {
+          "about_login": "Log in again",
+          "blocked": [
+            "example.com was not allowed"
+          ],
+          "is_memory_open": true,
+          "left_out": [
+            "HTTPS_PROXY"
+          ],
+          "refused": [
+            "git push"
+          ],
+          "step": "00000000-0000-0000-0000-000000000014",
+          "words": "I built the form."
+        },
+        "me": "a1",
+        "prices": [
+          [
+            "00000000-0000-0000-0000-00000000004d",
+            {
+              "Known": 5
+            }
+          ],
+          [
+            "00000000-0000-0000-0000-00000000004e",
+            "Unknown"
+          ]
+        ],
+        "sent": {
+          "head": "a1b2c3",
+          "since": "1970-01-01T00:00:05Z",
+          "step": "AskCopilot"
+        },
+        "told": {
+          "changed": "1970-01-01T00:00:06Z",
+          "print": {
+            "all": "c20688fff9d43399401d20967558584e006b86cc8f53539f131e096db6365d59",
+            "text": "48ead2736257fb9c8d48f2eb4e51edbbf242fbc85f7882cfee5a8907a53a0ad6"
+          },
+          "title": "Pay by card"
+        }
+      },
+      "work": {
+        "base": null,
+        "begun": [],
+        "branch": "feat/pay-37",
+        "carried_out": [],
+        "conversation": null,
+        "counts": {
+          "failed": 0,
+          "is_merged": false,
+          "is_red": true,
+          "merges": 0,
+          "more": 0,
+          "red": 0,
+          "reviews": 0,
+          "steps": 0
+        },
+        "described": null,
+        "files": {
+          "committed": null,
+          "folder": {
+            "Unread": {
+              "told": []
+            }
+          },
+          "has_gap": false,
+          "trees": []
+        },
+        "head": null,
+        "hold": null,
+        "id": "00000000-0000-0000-0000-000000000025",
+        "is_finishing": false,
+        "is_ready": false,
+        "next_order": 1,
+        "open": [],
+        "past": [],
+        "phase": "Queued",
         "pr": null,
         "pushed": null,
         "rejected": [],

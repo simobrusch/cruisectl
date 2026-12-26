@@ -32,6 +32,7 @@ The most important keys. Press `?` in cruisectl for all of them.
 | `S` | Open a shell |
 | `a` | Approve or accept |
 | `x` | Stop or reject |
+| `p` | Send to the team |
 | `r` | Run again |
 | `u` | Undo |
 | `:` | Type a command |
@@ -48,6 +49,8 @@ On a run, `r` runs the failed jobs, all of them or a single one again, on the sa
 On a run that waits for an approval, `a` approves and `x` rejects it. You see the run and its attempt, the commit, who started it and who may approve, and to approve you type the name of the environment. For environments in the setting `quick_environments`, a yes is enough.
 
 In the Review tab, `c` answers the comment under the cursor, `a` resolves its conversation or opens it again, and `x` rejects a comment of an AI with a reason. The [guide](guide.md#comments-on-a-pull-request) says more.
+
+On a pull request, `a` approves the code, `x` asks for changes and `p` sends it to the team. In its Changes tab, `c` writes a note on the selected lines. The guide has [the whole way](guide.md#from-a-branch-to-a-merge).
 
 In a story, `Enter` also opens the link in the selected row, and `Esc` then goes back to the story before.
 
@@ -68,6 +71,8 @@ On a failed run in the Checks tab, `Enter` shows why it failed, with the lines o
 | `:ai` | Let an AI write a story from the words behind it, or suggest the next ones |
 | `:sprint` | Create, start or complete a sprint |
 | `:link` | Choose the story of a pull request |
+| `:pr` | Open a pull request |
+| `:merge` | Merge a pull request |
 | `:log` | Everything you and your agents did |
 | `:sync` | Get new data now |
 | `:q` | Close cruisectl; the engine keeps running |
@@ -119,12 +124,21 @@ A repo can have more settings:
 path = "~/work/web"
 agents = ["claude"] # who may see the code; with several folders of a repo, all have to allow it
 ask_before_push = true # look at the commits before anything is pushed
+test = "npm ci && npm test" # what has to pass before anything is committed
 copilot_review = "lite" # or "balanced"; each review costs money, so it is off unless you set it
 pr_title = "{type}: {title} ({key})" # without it, titles look like the ones that the repo has
 review_column = "In Review" # where stories wait for the team
 ```
 
-Claude Code and OpenCode can work by themselves. For OpenCode:
+An agent first reads the code and writes a plan, then it builds the story. If it can't go on without you, it asks. It gets the story, the files `CLAUDE.md` and `AGENTS.md` from the main branch of the repo and what you have written to it. It gets no comments and no attachments. Before each of these steps, cruisectl reads the story again and looks whether your settings still allow the agent. If the story has changed, the agent hears that, and also that its plan is older. An agent gets no more time and money than what is left for the story.
+
+After that, cruisectl runs your `test` command in a copy of the files. The copy has only what a commit would have, so files that Git ignores aren't there, such as installed packages or the output of a build. Let the command install what it needs, and allow the servers for that as the next section says. Submodules are empty. The copy has a Git folder of its own, in which all files are staged. What tests commit there is never pushed.
+
+Tests don't see your home folder. A program that is installed there, such as `cargo` from rustup or `node` from nvm, can't run, and there is no setting for that yet. One for the whole system can.
+
+If the tests fail, the agent gets their output and tries to repair the code. If the reason isn't in the code, such as a program that is missing or a server that isn't allowed, the agent is told to change nothing and to say what is missing, and cruisectl asks you. It also asks after the third failed run in a row. Once you have installed or allowed what is missing, go on: the tests run again before another agent gets to work. Nothing is committed before the tests pass, and then with a message of cruisectl. If the agent commits by itself, only its files count, not its commits. If it leaves something in a Git stash, cruisectl asks you once. Go on without it, or get it first: in the work folder of the story, run `git fetch <folder> refs/stash` and then `git stash apply FETCH_HEAD`, where `<folder>` is the newest one for this story in `git/old` of your data folder. Run no other Git command there: the agent could write the settings of that folder, and Git starts programs that they name. Without a `test` command, nobody tests the files, and the story goes on without it.
+
+Claude Code and OpenCode can work by themselves. If you name a model, as in `"claude: opus"`, all folders of the repo have to allow the same one. For OpenCode:
 
 - You need version 2, from 2.2.6 on.
 - Name a model with its service, such as `agents = ["opencode: anthropic/claude-sonnet-5"]`. The service can be `anthropic`, `openai`, `opencode` or `openrouter`.

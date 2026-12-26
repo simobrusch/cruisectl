@@ -89,6 +89,30 @@ pub enum Cleanliness {
     Unknown(Vec<Gap>),
 }
 
+impl Cleanliness {
+    /// What speaks against this commit in either of two readings.
+    #[must_use]
+    pub fn and(&self, other: &Self, head: &Sha) -> Self {
+        let parts = |clean: &Self| match clean {
+            Self::Clean(its) if its == head => (Vec::new(), Vec::new()),
+            Self::Clean(_) => (Vec::new(), vec![Gap::NotReadYet]),
+            Self::NotClean { flaws, gaps } => (flaws.clone(), gaps.clone()),
+            Self::Unknown(gaps) => (Vec::new(), gaps.clone()),
+        };
+        let ((flaws, gaps), (others, more)) = (parts(self), parts(other));
+        let flaws = in_order(flaws.into_iter().chain(others));
+        judged(flaws, in_order(gaps.into_iter().chain(more)), head)
+    }
+
+    /// Whether nothing was left out for which there was no time or no right.
+    pub fn is_read_whole(&self) -> bool {
+        match self {
+            Self::Clean(_) => true,
+            Self::NotClean { gaps, .. } | Self::Unknown(gaps) => has_read_all(gaps),
+        }
+    }
+}
+
 /// Something that somebody has to fix. The most important one is first.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Flaw {

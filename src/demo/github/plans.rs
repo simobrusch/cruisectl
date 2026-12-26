@@ -19,6 +19,7 @@ pub(super) fn merge(pr: &Pr) -> MergePlan {
         base: pr.base.clone(),
         merge: pr.merge.clone(),
         clean: pr.clean.clone(),
+        remarks: pr.remarks.clone(),
         ways: vec![
             way(MergeMethod::Squash, format!("{} (#{number})", pr.title), ""),
             way(
@@ -30,12 +31,13 @@ pub(super) fn merge(pr: &Pr) -> MergePlan {
         ],
         has_queue: false,
         is_stacked: false,
+        deletes_branch: false,
     }
 }
 
 pub(super) fn new_pr(branch: &str, prs: &[Pr]) -> NewPr {
-    let existing = prs.iter().find(|pr| pr.branch == branch);
-    let is_pushed = existing.is_some() || branch == PUSHED;
+    let existing = prs.iter().find(|pr| pr.branch == branch && pr.is_open());
+    let is_pushed = branch == PUSHED || prs.iter().any(|pr| pr.branch == branch);
     let title = branch.replace('-', " ").replacen("PAY ", "PAY-", 1);
     NewPr {
         head: is_pushed.then(|| runs::head(branch)),

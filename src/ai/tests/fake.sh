@@ -2,14 +2,14 @@
 # Plays every AI program in the tests, which link it into a folder under the
 # name of the program. It writes down how it was started, then does what the
 # files in that folder say. A real AI program is never started.
-home=$(dirname "$(dirname "$0")")
-name=$(basename "$0")
+home=${0%/*/*}
+name=${0##*/}
 
 # A question about the program itself, if it has an answer.
 for words in "--version" "auth status" "auth list" "mcp list" "debug config"; do
-    file="$home/$name/$(echo "$words" | tr ' ' '-')"
     case " $* " in
     *" $words "*)
+        file="$home/$name/$(echo "$words" | tr ' ' '-')"
         [ -f "$file" ] || continue
         echo "$*" >>"$home/questions"
         env >>"$home/question-env"

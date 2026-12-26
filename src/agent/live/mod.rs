@@ -26,7 +26,7 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-pub use brief::{Brief, INSTRUCTIONS};
+pub use brief::{Brief, INSTRUCTIONS, story_data};
 pub use error::LiveError;
 
 use crate::ai::{AiError, Choice, Program, is_model};

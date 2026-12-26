@@ -1,5 +1,13 @@
 //! Marks texts, so that no line of theirs can pass for one of ours.
 
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+
+use crate::clean::clean;
+
+/// A name or a title in so many columns leaves room for what stands around it.
+const LONGEST: usize = 60;
+
 /// Stands before each line of a text that somebody wrote.
 pub const BAR: &str = "│ ";
 
@@ -29,6 +37,57 @@ pub fn in_line(text: &str) -> String {
 /// A name that somebody chose, within a sentence of ours.
 pub fn named(name: &str) -> String {
     format!("“{}”", name.replace(['“', '”'], "\""))
+}
+
+/// A name or a title that somebody else chose, short and on one line. They can't end
+/// the quotes, or the rest could pass for words of ours.
+pub fn in_quotes(name: &str) -> String {
+    let name = without_quotes(name);
+    if name.width() <= LONGEST {
+        return format!("\"{name}\"");
+    }
+    let mut left = LONGEST - 1;
+    let fits = |part: &&str| {
+        let room = left.checked_sub(part.width());
+        left = room.unwrap_or(left);
+        room.is_some()
+    };
+    let start: String = name.graphemes(true).take_while(fits).collect();
+    format!("\"{}…\"", start.trim_end())
+}
+
+/// The text on one line, with nothing in it that could pass for the end of a quotation.
+pub(super) fn without_quotes(text: &str) -> String {
+    let text = clean(text).replace(is_like_a_quote, "'");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether a reader could take it for the sign that ends a quotation.
+fn is_like_a_quote(c: char) -> bool {
+    matches!(
+        c,
+        '"' | '\u{ab}'
+            | '\u{bb}'
+            | 'ʺ'
+            | '\u{2dd}'
+            | '\u{2ee}'
+            | '\u{2f5}'
+            | '\u{2f6}'
+            | '\u{5f4}'
+            | '\u{201c}'..='\u{201f}'
+            | '\u{2033}'
+            | '\u{2034}'
+            | '\u{2036}'
+            | '\u{2037}'
+            | '\u{2057}'
+            | '\u{275d}'
+            | '\u{275e}'
+            | '\u{2e42}'
+            | '\u{3003}'
+            | '\u{301d}'..='\u{301f}'
+            | '\u{ff02}'
+            | '\u{1f676}'..='\u{1f678}'
+    )
 }
 
 #[cfg(test)]
