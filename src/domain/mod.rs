@@ -12,6 +12,7 @@ mod ai_story;
 mod attention;
 mod checks;
 mod clean;
+mod closing;
 mod copilot_review;
 mod criteria;
 mod deed;
@@ -25,6 +26,7 @@ mod new_story;
 mod plain;
 mod post;
 mod pr;
+pub mod pr_text;
 pub mod proof;
 mod quote;
 mod ready;
@@ -64,6 +66,7 @@ pub use clean::{
     AiRemark, Answered, Cleanliness, Evidence, Flaw, Gap, NextStep, OwnAnswer, RemarkId,
     RemarkKind, Repeat, ResolvedThread, cleanliness, settles,
 };
+pub use closing::closes_nothing;
 pub use copilot_review::CopilotReview;
 pub use criteria::{CriteriaReading, criteria, has_definition_of_done, pieces, read_criteria};
 pub use deed::{

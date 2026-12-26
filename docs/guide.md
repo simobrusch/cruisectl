@@ -62,7 +62,7 @@ The Review tab shows all comments of a pull request by conversation: first those
 
 That you have seen or rejected a comment stays on your computer, and on GitHub nothing changes. Every comment of an AI but such an overview has to be resolved or rejected before the pull request is `clean`; to have seen it isn't enough. If the AI changes the text of a comment later, what you said about the old text no longer counts. In a conversation that is resolved on GitHub, such a change isn't noticed.
 
-An AI can begin a new conversation with a comment that you have already rejected. If it says exactly the same about the same line, your rejection counts there too, and `a` takes it back for both. If the line has moved or changed since, or the words differ, the comment waits for you again.
+An AI can begin a new conversation with a comment that you have already rejected. If it says exactly the same about the same line, your rejection counts there too, and taking it back does so for both. If the line has moved or changed since, or the words differ, the comment waits for you again.
 
 If the AI writes something new in a conversation that you rejected, or that is resolved on GitHub, that waits for you again. Reject it, or press `a` twice to open the conversation and resolve it once more. GitHub doesn't say when a conversation was resolved, so cruisectl compares it with what it read before. It can't notice a comment that was already there when it first read the conversation as resolved. Of a conversation with more than 50 comments it reads only the first 50, so it can't notice newer ones once that is resolved. What a person writes in a resolved conversation doesn't open it again.
 

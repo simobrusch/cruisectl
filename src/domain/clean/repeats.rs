@@ -30,7 +30,7 @@ impl Repeat {
         let mut earlier = self.of.iter();
         let (old, own) = earlier.find_map(|old| Some((old, answer_to(&old.id)?)))?;
         let answer = own.about(old.edited)?;
-        let is_reason = matches!(answer, Answered::Rejected(why) if !is_blank(&why));
+        let is_reason = matches!(answer, Answered::Rejected(why) if !is_blank(why));
         is_reason.then(|| OwnAnswer {
             answer: answer.clone(),
             at: own.at,

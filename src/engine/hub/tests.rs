@@ -1,8 +1,8 @@
 use super::*;
 use crate::domain::fixtures::{alex, at, lena, pr, pr_id, remark, run};
 use crate::domain::{
-    Answered, Cleanliness, Flaw, MergePlan, MergeState, Person, PrState, RemarkHead, Repeat,
-    RepoRight, RunState, SeenRemark, ThreadHead,
+    Answered, Cleanliness, Flaw, MergePlan, MergeState, Person, PrState, Remark, RemarkHead,
+    Repeat, RepoRight, RunState, SeenRemark, Talk, Thread, ThreadHead, ThreadKind, ThreadRights,
 };
 use crate::ports::GitHubItem;
 
@@ -148,6 +148,42 @@ fn hub_with_repeat(old: &RemarkHead, new: &RemarkHead) -> Hub {
     hub
 }
 
+fn talk_of(head: &RemarkHead) -> Talk {
+    let remark = Remark {
+        id: head.id.clone(),
+        author: head.author.clone(),
+        from_ai: head.from_ai,
+        kind: head.kind,
+        at: head.at,
+        edited: head.edited,
+        text: "This can panic.".into(),
+        is_cut: false,
+        answer: None,
+        open: true,
+    };
+    let thread = Thread {
+        id: ThreadId("PRRT_1".into()),
+        kind: ThreadKind::Lines,
+        place: None,
+        lines: Vec::new(),
+        about: None,
+        is_resolved: false,
+        is_outdated: false,
+        can: ThreadRights {
+            reply: true,
+            resolve: true,
+            reopen: false,
+        },
+        remarks: vec![remark],
+    };
+    Talk {
+        threads: vec![thread],
+        has_pending_review: false,
+        is_cut: false,
+        is_refused: false,
+    }
+}
+
 fn seen(remark: &RemarkHead) -> SeenRemark {
     SeenRemark {
         id: remark.id.clone(),
@@ -169,6 +205,14 @@ fn a_repeated_comment_keeps_its_answer() {
 
     let plan = plan_with(vec![old.clone(), new.clone()], not_clean(&new));
     assert_eq!(shown_plan(&hub, plan), clean);
+
+    let content = Content::Talk(talk_of(&new));
+    let Content::Talk(talk) = hub.with_answers(&Subject::Talk(pr_id(1)), content) else {
+        panic!("no talk");
+    };
+    let remark = &talk.threads[0].remarks[0];
+    let why = Answered::Rejected("We need it.".into());
+    assert_eq!((&remark.answer, remark.open), (&Some(why), false));
 
     // It was changed since, and the list doesn't know that yet.
     let edited = RemarkHead {

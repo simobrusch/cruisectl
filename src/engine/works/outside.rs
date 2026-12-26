@@ -8,6 +8,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::agent::{AgentEnd, AgentPlace, StepJob, StepRunner};
 use crate::domain::Sha;
+use crate::domain::weakened::{Agreed, WeakChange};
 use crate::domain::work::{
     Answer, Facts, LoopLimits, LoopRules, Merged, Step, StepRecord, Tree, WeakId, Work, WorkId,
     WorkPlace,
@@ -122,7 +123,7 @@ pub trait Folders: Send + Sync {
     ) -> Result<Option<Sha>, Failure>;
 
     /// The weakened checks, also those that the user has accepted.
-    async fn inspect(&self, work: &WorkPlace) -> Result<Vec<WeakId>, Failure>;
+    async fn inspect(&self, work: &WorkPlace) -> Result<Vec<WeakChange>, Failure>;
 
     /// Pushes this commit, and never over one that somebody else has pushed.
     async fn push(&self, work: &WorkPlace, commit: &Sha) -> Result<(), Failure>;
@@ -185,8 +186,8 @@ pub trait Book: Send + Sync {
 
     async fn queue(&self) -> Result<Loaded<WorkId>, StoreError>;
 
-    /// The weakened checks of a work that the user has accepted.
-    async fn accepted(&self, work: WorkId) -> Result<Vec<WeakId>, StoreError>;
+    /// The weakened checks of a work that the user has accepted, with their reasons.
+    async fn accepted(&self, work: WorkId) -> Result<Vec<(WeakId, Agreed)>, StoreError>;
 
     async fn save(&self, page: Page) -> Result<(), StoreError>;
 

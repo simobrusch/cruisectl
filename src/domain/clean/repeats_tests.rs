@@ -86,7 +86,7 @@ fn anything_else_is_a_remark_of_its_own() {
     type Change = fn(&mut Thread);
     let changes: [(&str, Change); 13] = [
         ("line", |x| {
-            x.place.as_mut().expect("a place").line = Some(11)
+            x.place.as_mut().expect("a place").line = Some(11);
         }),
         ("file", |x| {
             x.place.as_mut().expect("a place").path = "src/web.rs".into();
