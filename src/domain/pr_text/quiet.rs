@@ -11,10 +11,13 @@ const SKIPS: [&str; 5] = [
     "[skip actions]",
     "[actions skip]",
 ];
+/// What comes after these is taken by release-please for the message of another commit,
+/// wherever they stand. So it could make a new major version.
+const COMMITS: [&str; 2] = ["COMMIT_OVERRIDE", "NESTED_COMMIT"];
 /// The sign before a name, as HTML can write it too.
 const AT_NAMES: [&str; 2] = ["&commat;", "&COMMAT;"];
 
-/// The same text, but it closes no issue and skips no checks.
+/// The same text, but it closes no issue, skips no checks and stands for no other commit.
 pub(super) fn quiet(text: &str) -> String {
     let small = text.to_ascii_lowercase();
     let mut safe = String::with_capacity(text.len());
@@ -29,6 +32,9 @@ pub(super) fn quiet(text: &str) -> String {
         }
     }
     safe += &text[done..];
+    for commit in COMMITS {
+        safe = safe.replace(&format!("BEGIN_{commit}"), &format!("BEGIN_ {commit}"));
+    }
     closes_nothing(&safe)
 }
 
@@ -104,6 +110,20 @@ mod tests {
     #[test]
     fn no_number_closes_an_issue() {
         assert_eq!(quiet("Fixes #12"), "Fixes # 12");
+    }
+
+    /// A tool for releases reads another message there, also in code.
+    #[test]
+    fn no_text_stands_for_another_commit() {
+        for (text, expected) in [
+            (
+                "```\nBEGIN_COMMIT_OVERRIDE\nfeat!: a\nEND_COMMIT_OVERRIDE\n```",
+                "```\nBEGIN_ COMMIT_OVERRIDE\nfeat!: a\nEND_COMMIT_OVERRIDE\n```",
+            ),
+            ("aBEGIN_NESTED_COMMITb", "aBEGIN_ NESTED_COMMITb"),
+        ] {
+            assert_eq!(quiet(text), expected);
+        }
     }
 
     #[test]

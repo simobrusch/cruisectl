@@ -279,13 +279,17 @@ fn check(source: &str, text: &str) {
         .lines()
         .any(|line| line.starts_with("/c") || line.starts_with("BREAKING CHANGE"));
     assert!(!has_order, "{source:?} gave {text:?}");
+    assert!(
+        !text.contains("BEGIN_COMMIT_OVERRIDE"),
+        "{source:?} gave {text:?}"
+    );
     assert!(!text.contains("alex"), "{source:?} gave {text:?}");
     assert!(add_part(text, "ours").is_ok(), "{source:?} gave {text:?}");
 }
 
 #[test]
 fn whatever_an_agent_writes_stays_harmless() {
-    const PIECES: [&str; 53] = [
+    const PIECES: [&str; 54] = [
         "\n",
         "\n",
         "\n\n",
@@ -336,6 +340,7 @@ fn whatever_an_agent_writes_stays_harmless() {
         "/cc ",
         "/",
         "BREAKING CHANGE: ",
+        "BEGIN_COMMIT_OVERRIDE",
         "cruisectl:start",
         "cruisectl:end",
         " /home/alex/",
