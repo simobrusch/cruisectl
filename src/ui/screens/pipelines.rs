@@ -319,9 +319,8 @@ fn name_events(groups: &mut [Group<Row>]) {
         events.entry(name(row)).or_default().insert(event);
     }
     for row in groups.iter_mut().flat_map(|group| &mut group.entries) {
-        let event = run_event(&row.run.event);
         let is_needed = events.get(&name(row)).is_some_and(|all| all.len() > 1);
-        row.event = (is_needed && !event.is_empty()).then_some(event);
+        row.event = is_needed.then(|| run_event(&row.run.event));
     }
 }
 

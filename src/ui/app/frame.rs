@@ -72,7 +72,7 @@ fn in_rows(text: &str, more: &str, columns: usize, room: usize, most: usize) -> 
         return vec![cut(text)];
     }
     let mut rows = wrap(&format!("{text}{more}"), columns);
-    if rows.last().is_some_and(|last| width(last) > room) {
+    if rows.last().is_none_or(|last| width(last) > room) {
         rows.push(String::new());
     }
     if rows.len() > most {
@@ -486,6 +486,8 @@ mod tests {
         // Without room for its end beside something else, that has a row for itself.
         assert_eq!(rows("one two three", "", 5, 5), ["one two", "three"]);
         assert_eq!(rows("one two three", "", 4, 5), ["one two", "three", ""]);
+        // There is a row even for nothing but spaces.
+        assert_eq!(rows("           ", "", 10, 5), [""]);
         // A word that is wider than the window loses nothing either.
         assert_eq!(rows("abcdefghijklm", "", 10, 5), ["abcdefghij", "klm"]);
     }
