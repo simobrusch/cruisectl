@@ -92,9 +92,12 @@ fn the_title_of_the_story_stays_here() {
         ("Pay by card (Contoso)", "the story"),
         ("\"Pay-by-card_contoso\"", "\"the story\""),
         ("P ay by c.ard contoso", "the story"),
-        ("Repay by card (Contoso)", "Repay by card (Contoso)"),
-        ("Pay by card (Contosos)", "Pay by card (Contosos)"),
-        ("Pay by card", "Pay by card"),
+        // Their parts tell as much.
+        ("Repay by card (Contoso)", "Repay the story"),
+        ("Pay by card (Contosos)", "the story (Contosos)"),
+        ("Pay by card", "the story"),
+        ("Pay by card at home", "the story at home"),
+        ("Repay by cards", "Repay by cards"),
         (
             "\u{dc}n\u{ef} pay by card (contoso)",
             "\u{dc}n\u{ef} the story",
@@ -140,8 +143,9 @@ fn a_title_that_repeats_the_story_is_known() {
         ("feat: pay by card (contoso)", true),
         ("Pay-by-card Contoso!", true),
         ("Pay by `card` contoso", true),
+        ("Pay by card", true),
         ("Take cards in the form", false),
-        ("Pay by card", false),
+        ("Pay by cards", false),
         ("", false),
     ] {
         assert_eq!(repeats(title, &[TITLE]), is_so, "{title}");
@@ -267,7 +271,7 @@ fn many_words_of_the_story_in_a_row_are_seen() {
     for text in [
         "",
         "The owner sees at once who has paid",
-        "A list shows who has paid by card",
+        "A list shows who has paid by them",
         "I want to see it",
     ] {
         assert_eq!(count(text), 0, "{text}");

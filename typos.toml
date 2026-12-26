@@ -12,11 +12,18 @@ spcae = "spcae"
 # People write the titles of their criteria in British English too.
 behaviour = "behaviour"
 # German.
+alle = "alle"
 als = "als"
 ein = "ein"
+oder = "oder"
+sie = "sie"
+unter = "unter"
+vor = "vor"
 szenario = "szenario"
 ist = "ist"
 reproduktion = "reproduktion"
+# French.
+sur = "sur"
 # Jest skips the tests in it.
 xdescribe = "xdescribe"
 
