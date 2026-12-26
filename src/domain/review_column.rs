@@ -73,6 +73,9 @@ pub enum Why {
     Past {
         now: String,
         target: String,
+        /// Nobody has set where the team reviews, and there are columns after this
+        /// one, so another name can be the right one.
+        may_be_elsewhere: bool,
     },
     /// The workflow doesn't lead there from where the story is.
     NoWay {
@@ -238,10 +241,17 @@ fn target(facts: &ReviewFacts) -> Result<ReviewMove, Why> {
     if is_there(&fitting, facts.now) {
         return Ok(ReviewMove::There);
     }
-    // Before any question, since its answer would change nothing.
+    // The one in `now` can be without a name that the list knows.
+    let now = places.iter().find(|place| place.status.id == facts.now.id);
+    let now = now.map_or(&facts.now.name, |place| &place.status.name);
+    // Before any question about the places, since the story would go to none of them.
     if let Some(target) = place_before(&fitting, facts) {
-        let now = facts.now.name.clone();
-        return Err(Why::Past { now, target });
+        let is_last = column_of(facts.now, facts.columns) == last_column(facts.columns);
+        return Err(Why::Past {
+            now: now.clone(),
+            target,
+            may_be_elsewhere: facts.setting.is_none() && !is_last,
+        });
     }
     let [place] = fitting[..] else {
         return Err(several(&fitting, facts));
@@ -249,7 +259,7 @@ fn target(facts: &ReviewFacts) -> Result<ReviewMove, Why> {
     if facts.setting.is_none() {
         surely(place)?;
     }
-    let (now, to) = (&facts.now.name, place.status);
+    let to = place.status;
     if facts.setting.is_none() && place.column == last_column(facts.columns) {
         return Err(Why::CountsAsDone(to.name.clone()));
     }
@@ -282,11 +292,15 @@ fn is_there(fitting: &[Place], now: &Status) -> bool {
 /// The name of the last place if the story is in a column after all of them.
 fn place_before(fitting: &[Place], facts: &ReviewFacts) -> Option<String> {
     let now = column_of(facts.now, facts.columns)?;
-    let all: Option<Vec<usize>> = fitting.iter().map(|place| place.column).collect();
-    let last = all?.into_iter().max().filter(|last| *last < now)?;
-    Some(match fitting {
-        [place] if !place.by_column => place.status.name.clone(),
-        _ => facts.columns[last].name.clone(),
+    if fitting.iter().any(|place| place.column.is_none()) {
+        return None;
+    }
+    let last = fitting.iter().max_by_key(|place| place.column)?;
+    let at = last.column.filter(|at| *at < now)?;
+    Some(if last.by_column {
+        facts.columns[at].name.clone()
+    } else {
+        last.status.name.clone()
     })
 }
 
@@ -320,15 +334,15 @@ fn set_places<'a>(
     })
 }
 
-/// Of several statuses in the column only a name can tell the right one. The others
-/// can be for stories that came back or that nobody has sent yet.
+/// Of several statuses in the column only a sure name can tell the right one. The
+/// others can be for stories that came back or that nobody has sent yet, and an
+/// unsure name says nothing about them.
 fn in_set_column<'a>(inside: &[Place<'a>]) -> Vec<Place<'a>> {
     let own = inside.iter();
     let own = own.filter_map(|place| fitting(*place, &place.status.name));
     let own: Vec<Place> = own.collect();
-    match own[..] {
-        [] | [Place { doubt: Some(_), .. }] => {}
-        _ => return own,
+    if own.iter().any(|place| place.doubt.is_none()) {
+        return own;
     }
     let all = inside.iter().map(|place| Place {
         by_column: true,
@@ -337,16 +351,17 @@ fn in_set_column<'a>(inside: &[Place<'a>]) -> Vec<Place<'a>> {
     all.collect()
 }
 
-/// Those whose own name fits. A column counts by its name only if none of its
-/// statuses does.
+/// Those whose own name fits. The name of a column speaks for the others in it, but
+/// only if none of its statuses surely fits.
 fn named_places<'a>(places: &[Place<'a>], columns: &'a [Column]) -> Result<Vec<Place<'a>>, Why> {
     let by_own_name = |place: &Place<'a>| fitting(*place, &place.status.name);
-    let has_own = |at: usize| {
-        let mut inside = places.iter().filter(|place| place.column == Some(at));
-        inside.any(|place| by_own_name(place).is_some())
+    let has_sure = |at: usize| {
+        let inside = places.iter().filter(|place| place.column == Some(at));
+        let mut own = inside.filter_map(by_own_name);
+        own.any(|place| place.doubt.is_none())
     };
     let by_column = |place: &Place<'a>| {
-        let at = place.column.filter(|at| !has_own(*at))?;
+        let at = place.column.filter(|at| !has_sure(*at))?;
         let place = Place {
             by_column: true,
             ..*place
@@ -457,9 +472,6 @@ fn plain(name: &str) -> String {
     name.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// More of them don't help anybody to choose.
-const MOST_NAMES: usize = 4;
-
 impl fmt::Display for Why {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let set = "set review_column for this repo in your settings";
@@ -478,7 +490,7 @@ impl fmt::Display for Why {
             Self::NothingFits => write!(
                 f,
                 "cruisectl found no column or status for reviews by its name, so the story \
-                 stays where it is. If there is one, {set}."
+                 stays where it is. If it should go somewhere, {set}."
             ),
             Self::Several(names) => write!(
                 f,
@@ -488,26 +500,26 @@ impl fmt::Display for Why {
             ),
             Self::Unsure(name) => write!(
                 f,
-                "{} may be for another review, so the story stays where it is. If it's the \
-                 right one, {set}.",
+                "{} may be for another review, so the story stays where it is. To say \
+                 where it should go, {set}.",
                 in_quotes(name)
             ),
             Self::OffBoard(name) => write!(
                 f,
-                "The board doesn't show {}, so the story stays where it is. If it should go \
-                 there, {set}.",
+                "The board doesn't show {}, so the story stays where it is. To say where \
+                 it should go, {set}.",
                 in_quotes(name)
             ),
             Self::CountsAsDone(name) => write!(
                 f,
                 "{} is in the last column, where stories count as done, so the story stays \
-                 where it is. If it should go there, {set}.",
+                 where it is. To say where it should go, {set}.",
                 in_quotes(name)
             ),
             Self::EmptyColumn(name) => write!(
                 f,
-                "The column {} has no status for this story, so it stays where it is. Move it \
-                 yourself if it should go on.",
+                "The column {}, which your settings name as review_column, has no status for \
+                 this story, so it stays where it is. Move it yourself if it should go on.",
                 in_quotes(name)
             ),
             Self::WrongSetting(name) => write!(
@@ -516,12 +528,21 @@ impl fmt::Display for Why {
                  stays where it is. Correct the name.",
                 in_quotes(name)
             ),
-            Self::Past { now, target } => write!(
-                f,
-                "The story is in {}, which comes after {}, so it stays there.",
-                in_quotes(now),
-                in_quotes(target)
-            ),
+            Self::Past {
+                now,
+                target,
+                may_be_elsewhere,
+            } => {
+                let (now, target) = (in_quotes(now), in_quotes(target));
+                write!(
+                    f,
+                    "The story is in {now}, which comes after {target}, so it stays there."
+                )?;
+                if *may_be_elsewhere {
+                    write!(f, " If the team reviews somewhere else, {set}.")?;
+                }
+                Ok(())
+            }
             Self::NoWay { now, target } => write!(
                 f,
                 "Jira's workflow has no way from {} to {}, so the story stays where it is. \
@@ -539,7 +560,7 @@ impl fmt::Display for Why {
     }
 }
 
-/// Such as `"A", "B" or "C"`.
+/// Such as `"A", "B" or "C"`. All of them, since any can be the right one.
 fn choice(candidates: &[Candidate]) -> String {
     let name = |candidate: &Candidate| {
         let status = in_quotes(&candidate.status);
@@ -548,11 +569,7 @@ fn choice(candidates: &[Candidate]) -> String {
             format!("{status} in {}", in_quotes(column))
         })
     };
-    let mut shown: Vec<String> = candidates.iter().take(MOST_NAMES).map(name).collect();
-    let more = candidates.len().saturating_sub(MOST_NAMES);
-    if more > 0 {
-        shown.push(format!("{more} more"));
-    }
+    let shown: Vec<String> = candidates.iter().map(name).collect();
     match shown.split_last() {
         Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
         _ => shown.concat(),
