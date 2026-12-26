@@ -135,7 +135,7 @@ fn without_a_time_a_look_proves_nothing() {
     let missing = || Found::NotMade(None);
     let known = Sent {
         since: Some(Timestamp::UNIX_EPOCH),
-        id: None,
+        ..Sent::default()
     };
     for deed in deeds() {
         assert_eq!(as_far_as_known(missing(), &deed, &known), missing());
