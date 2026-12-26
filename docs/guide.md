@@ -183,7 +183,7 @@ While it works:
 - Only one agent works on a branch. A second one has to wait until the first one has ended.
 - `:agents` lists it, also after you closed cruisectl.
 
-After its end, its commits get onto the branch in that folder. Files that it didn't commit stay there too, and the next agent for the story goes on with them. If you both made commits, nothing is merged; the entry in `:agents` tells you the command for it. An entry with **note** has something to say: select it, or open it. cruisectl pushes nothing.
+After its end, its commits get onto the branch in that folder. Files that it didn't commit stay there too, and the next agent for the story goes on with them. If you both made commits, nothing is merged; the entry in `:agents` tells you the commands for it. They first commit all that lies in the folder, because the files of the agent are there already and Git would refuse to merge over them. If Git then finds nothing to commit, go on with the merge. An entry with **note** has something to say: select it, or open it. cruisectl pushes nothing.
 
 ## Panes and tabs
 

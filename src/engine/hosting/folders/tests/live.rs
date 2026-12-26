@@ -131,6 +131,48 @@ async fn after_another_checkout_the_user_hears_how_an_agent_can_start_again() {
     site.open().await;
 }
 
+/// Both have commits and files that nobody has committed, and the agent has a new file and a
+/// changed one.
+fn both_work(site: &Site, place: &AgentPlace) {
+    let agent = git_of(place);
+    site.world.agent_work(&agent, "agent.rs");
+    site.world.agent_work(&agent, "total.rs");
+    let own = place.folder.join("own.rs");
+    fs::write(&own, "own\n").expect("write");
+    site.user_git(place, &["add", "own.rs"]);
+    site.user_git(place, &["commit", "--quiet", "-m", "own"]);
+    fs::write(own, "own and later\n").expect("write");
+}
+
+/// Runs the commands of a text as they stand there, and nothing else.
+fn do_as_told(site: &Site, place: &AgentPlace, told: &str) {
+    let commands: Vec<_> = told
+        .split('"')
+        .filter_map(|part| part.strip_prefix("git "))
+        .collect();
+    assert_eq!(commands.len(), 3, "{told}");
+    for command in commands {
+        site.user_git(place, &command.split(' ').collect::<Vec<_>>());
+    }
+}
+
+#[track_caller]
+fn has_all_of_both(site: &Site, place: &AgentPlace) {
+    let log = site.user_git(place, &["log", "--format=%s"]);
+    for work in ["agent.rs", "total.rs", "own"] {
+        assert!(log.lines().any(|line| line == work), "{work}: {log}");
+    }
+    let files = [
+        ("agent.rs", "agent.rs"),
+        ("total.rs", "total.rs"),
+        ("own.rs", "own and later\n"),
+    ];
+    for (file, text) in files {
+        let now = fs::read_to_string(place.folder.join(file)).expect("a file");
+        assert_eq!(now, text, "{file}");
+    }
+}
+
 #[tokio::test]
 async fn after_commits_of_both_the_user_hears_how_an_agent_can_start_again() {
     for wants_them in [true, false] {
@@ -139,27 +181,22 @@ async fn after_commits_of_both_the_user_hears_how_an_agent_can_start_again() {
             return;
         }
         let opening = site.open().await;
-        site.world.agent_work(&git_of(&opening.place), "agent.rs");
-        let git = |words: &[&str]| site.user_git(&opening.place, words);
-        fs::write(opening.place.folder.join("own.rs"), "own\n").expect("write");
-        git(&["add", "own.rs"]);
-        git(&["commit", "--quiet", "-m", "own"]);
+        both_work(&site, &opening.place);
 
         let why = refused(&site).await;
 
         let folder = opening.place.folder.display().to_string();
         assert_eq!(between(&why, "The folder for that is ", ". If"), folder);
         if wants_them {
-            let command = between(&why, "with \"git ", "\".");
-            fs::remove_file(opening.place.folder.join("agent.rs")).expect("remove");
-            git(&command.split(' ').collect::<Vec<_>>());
+            do_as_told(&site, &opening.place, &why);
+            has_all_of_both(&site, &opening.place);
         } else {
             let own = between(&why, "on purpose, move ", " away");
             fs::rename(own, site.world.path("aside")).expect("move");
         }
         site.open().await;
-        let has_it = git(&["log", "--format=%s"]).contains("agent.rs");
-        assert_eq!(has_it, wants_them);
+        let log = site.user_git(&opening.place, &["log", "--format=%s"]);
+        assert_eq!(log.contains("agent.rs"), wants_them);
     }
 }
 
@@ -344,12 +381,7 @@ async fn commits_of_both_are_kept_and_the_user_can_merge_them() {
         return;
     }
     let opening = site.open().await;
-    let agent = git_of(&opening.place);
-    site.world.agent_work(&agent, "agent.rs");
-    let git = |words: &[&str]| site.user_git(&opening.place, words);
-    fs::write(opening.place.folder.join("own.rs"), "own\n").expect("write");
-    git(&["add", "own.rs"]);
-    git(&["commit", "--quiet", "-m", "own"]);
+    both_work(&site, &opening.place);
     let own = site.head(&opening.place);
 
     let told = site.folders.take_over(&place()).await.expect("a look");
@@ -360,10 +392,8 @@ async fn commits_of_both_are_kept_and_the_user_can_merge_them() {
         "{told}"
     );
     assert_eq!(site.head(&opening.place), own, "nothing is replaced");
-    let command = between(&told, "with \"git ", "\".");
-    fs::remove_file(opening.place.folder.join("agent.rs")).expect("remove");
-    git(&command.split(' ').collect::<Vec<_>>());
-    assert!(git(&["log", "--format=%s"]).contains("agent.rs"));
+    do_as_told(&site, &opening.place, &told);
+    has_all_of_both(&site, &opening.place);
 }
 
 /// The next agent gets its own Git folder, but nothing of the last one is lost.

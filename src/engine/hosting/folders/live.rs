@@ -143,7 +143,10 @@ impl LiveFolders for GitFolders {
             });
         }
         let imported = folders.import(&folder).await.map_err(failed)?;
-        let merge = "Merge them there with \"git merge refs/agent/head\".";
+        // The files of both are the same, so Git of the user sees changes in its way.
+        let merge = "Its files lie in the folder already, so commit all that is there before you \
+                     merge. Run there, one after the other: \"git add --all\", \"git commit -m \
+                     agent\", \"git merge refs/agent/head\".";
         Ok(match imported {
             Imported::Nothing => None,
             Imported::Commits { .. } => {
