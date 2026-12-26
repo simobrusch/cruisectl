@@ -91,7 +91,7 @@ fn full() -> Work {
             steps: 9,
             failed: 1,
             red: 1,
-            is_red: true,
+            is_red: false,
             merges: 1,
             reviews: 1,
             is_merged: true,
@@ -222,7 +222,13 @@ pub fn saved_works() -> Vec<SavedWork> {
         },
     };
     let read = SavedWork {
-        work: queued(37),
+        work: Work {
+            counts: Counts {
+                is_red: true,
+                ..Counts::default()
+            },
+            ..queued(37)
+        },
         beside: Beside {
             told: Some(told()),
             ..beside()

@@ -8018,6 +8018,7 @@
         "counts": {
           "failed": 0,
           "is_merged": false,
+          "is_red": true,
           "merges": 0,
           "more": 0,
           "red": 0,
