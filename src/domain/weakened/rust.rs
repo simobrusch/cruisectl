@@ -117,16 +117,22 @@ impl<'a> Walk<'a> {
         match item.what {
             What::Function => self.function(item, attributes),
             What::Module => self.module(item, attributes),
-            What::Macro if !attributes.is_empty() => {
-                let about = About::Code(format!("{}!", item.name).into());
-                self.group(attributes, &about, item.start, item.body(scan));
+            What::Macro => {
+                let body = item.body(scan);
+                if item.first >= self.function_end {
+                    self.found.reading.made.extend(body);
+                }
+                if !attributes.is_empty() {
+                    let about = About::Code(format!("{}!", item.name).into());
+                    self.group(attributes, &about, item.start, body);
+                }
             }
             What::Rules => {
                 let is_shared = attributes.iter().any(|it| it.name == "macro_export");
                 let body = item.body(scan).filter(|_| !is_shared);
                 self.macros.extend(body.map(|body| (item.name, body)));
             }
-            _ => {}
+            What::Other => {}
         }
     }
 
@@ -218,7 +224,7 @@ impl<'a> Walk<'a> {
     }
 }
 
-fn is_assertion(scan: &Scan, i: usize) -> bool {
+pub(super) fn is_assertion(scan: &Scan, i: usize) -> bool {
     let word = scan.code(i);
     scan.code(i + 1) == "!" && (word.contains("assert") || matches!(word, "panic" | "unreachable"))
 }

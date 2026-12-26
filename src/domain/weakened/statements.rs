@@ -213,9 +213,12 @@ pub(super) fn ends_line(scan: &Scan, start: usize, next: usize) -> bool {
 
 /// Whether this bracket ends the condition of an `if (...)`.
 fn is_head(scan: &Scan, start: usize, close: usize) -> bool {
-    let word = scan.partner(close).map_or("", |open| scan.before(open));
+    let open = scan.partner(close).unwrap_or(0);
+    let word = scan.before(open);
+    // `for await (const card of cards)`
+    let is_waiting = word == "await" && open > 1 && scan.before(open - 1) == "for";
     scan.code(close) == ")"
-        && matches!(word, "if" | "for" | "while" | "with")
+        && (matches!(word, "if" | "for" | "while" | "with") || is_waiting)
         && scan.tongue() == Tongue::Script
         && close > start
 }

@@ -19,6 +19,8 @@ ist = "ist"
 reproduktion = "reproduktion"
 # Jest skips the tests in it.
 xdescribe = "xdescribe"
+# TestNG runs tests of Java.
+testng = "testng"
 
 [files]
 ignore-hidden = false

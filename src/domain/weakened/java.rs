@@ -262,6 +262,9 @@ impl Walk<'_, '_> {
         let end = body.map_or(item.at, |(_, end)| end);
         self.found
             .test(name, scan.line(item.at), (item.at - 1, end), body);
+        if annotations.iter().any(|it| it.name == "TestFactory") {
+            self.found.reading.made.push((item.at - 1, end));
+        }
         let about = About::Test(name.into());
         let marks = annotations.iter().filter_map(|it| it.skip(scan));
         self.skips
@@ -270,7 +273,7 @@ impl Walk<'_, '_> {
 }
 
 /// The brace after `throws A, B`.
-fn behind_throws(scan: &Scan, from: usize) -> Option<usize> {
+pub(super) fn behind_throws(scan: &Scan, from: usize) -> Option<usize> {
     let mut i = from;
     while scan.is_word(i) || matches!(scan.code(i), "," | ".") {
         i += 1;
@@ -308,7 +311,7 @@ fn assumption(found: &mut Collector, scan: &Scan, i: usize) {
     found.mark_inside(i, mark.with_rule(&rule));
 }
 
-fn is_assertion(scan: &Scan, i: usize) -> bool {
+pub(super) fn is_assertion(scan: &Scan, i: usize) -> bool {
     let word = scan.code(i);
     scan.code(i + 1) == "("
         && (word.starts_with("assert")

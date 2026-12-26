@@ -16,7 +16,7 @@ const TESTS: [&str; 6] = [
 pub(super) struct Annotation<'a> {
     pub name: &'a str,
     pub span: (usize, usize),
-    args: Option<(usize, usize)>,
+    pub args: Option<(usize, usize)>,
 }
 
 impl<'a> Annotation<'a> {
@@ -43,7 +43,7 @@ impl<'a> Annotation<'a> {
     }
 
     /// `@ValueSource(ints = {})`
-    fn is_empty(&self, scan: &Scan) -> bool {
+    pub(super) fn is_empty(&self, scan: &Scan) -> bool {
         self.args
             .is_some_and(|(_, to)| to > 1 && scan.partner(to - 1) == Some(to - 2))
     }

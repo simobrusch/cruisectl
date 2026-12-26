@@ -166,7 +166,7 @@ fn no_coverage(piece: &str, line: u32) -> Option<Mark> {
     is_known.then(|| Mark::new(WeakKind::CoverageOut, "coverage", line, piece))
 }
 
-fn is_assertion(scan: &Scan, i: usize) -> bool {
+pub(super) fn is_assertion(scan: &Scan, i: usize) -> bool {
     let word = scan.code(i);
     word == "assert"
         || scan.before(i) == "."

@@ -2,6 +2,8 @@
 //! it is far simpler than a parser.
 
 use std::borrow::Cow;
+use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 use super::lex::lex;
 use super::reading::Excerpt;
@@ -65,8 +67,17 @@ pub(super) struct Scan<'a> {
     outer: Vec<Option<usize>>,
     /// The first bracket without another half.
     pub unbalanced: Option<Lost>,
+    /// How often somebody looked at a token.
+    steps: Cell<usize>,
+    /// How often anybody may do that.
+    limit: Cell<usize>,
 }
 
+/// What leaves [`Scan::within`] once the steps are spent.
+struct Spent;
+
+/// How many bytes of a token or a text take one more step.
+pub(super) const BYTES: usize = 16;
 /// How much of a line is kept to recognize a place.
 const MAX_PLACE_TOKENS: usize = 24;
 const MAX_PLACE_BYTES: usize = 80;
@@ -88,9 +99,41 @@ impl<'a> Scan<'a> {
             tokens,
             comments,
             unbalanced: None,
+            steps: Cell::new(0),
+            limit: Cell::new(usize::MAX),
         };
         scan.match_brackets();
         Ok(scan)
+    }
+
+    /// Every look at the tokens comes through here, and all other work that can grow
+    /// with the file is added here. So nothing can go on beyond the limit of
+    /// [`Self::within`], however the loops around it are written.
+    pub(super) fn count(&self, steps: usize) {
+        work::add(steps);
+        self.steps.set(self.steps.get().saturating_add(steps));
+        if self.steps.get() > self.limit.get() {
+            // Unlike a panic, this prints nothing.
+            resume_unwind(Box::new(Spent));
+        }
+    }
+
+    pub(super) fn steps(&self) -> usize {
+        self.steps.get()
+    }
+
+    /// Does some work, unless it takes more than so many steps, together with those that
+    /// this scan has taken before.
+    pub(super) fn within<T>(&self, steps: usize, work: impl FnOnce() -> T) -> Option<T> {
+        self.limit.set(steps);
+        // Whoever reads on here only finds how far it got.
+        let done = catch_unwind(AssertUnwindSafe(work));
+        self.limit.set(usize::MAX);
+        match done {
+            Ok(done) => Some(done),
+            Err(why) if why.is::<Spent>() => None,
+            Err(why) => resume_unwind(why),
+        }
     }
 
     pub(super) fn tongue(&self) -> Tongue {
@@ -102,7 +145,7 @@ impl<'a> Scan<'a> {
     pub(super) fn column(&self, i: usize) -> usize {
         let before = &self.source[..self.tokens[i].start];
         let start = before.rfind(['\n', '\r']).map_or(0, |at| at + 1);
-        work::add(before.len() - start);
+        self.count(before.len() - start);
         before[start..].chars().fold(0, |column, c| match c {
             '\t' => (column / 8 + 1) * 8,
             '\u{feff}' | '\u{c}' => 0,
@@ -167,10 +210,11 @@ impl<'a> Scan<'a> {
 
     /// The token's text, or nothing behind the end.
     pub(super) fn text(&self, i: usize) -> &'a str {
-        work::add(1);
-        self.tokens
-            .get(i)
-            .map_or("", |token| &self.source[token.start..token.end])
+        let token = self.tokens.get(i);
+        let text = token.map_or("", |token| &self.source[token.start..token.end]);
+        // Whoever takes it reads it, too.
+        self.count(1 + text.len() / BYTES);
+        text
     }
 
     /// The same, but a string always has the same quotes, whatever it is written
@@ -198,14 +242,14 @@ impl<'a> Scan<'a> {
     }
 
     pub(super) fn is_text(&self, i: usize) -> bool {
-        work::add(1);
+        self.count(1);
         self.tokens
             .get(i)
             .is_some_and(|token| token.kind == Kind::Text)
     }
 
     pub(super) fn is_word(&self, i: usize) -> bool {
-        work::add(1);
+        self.count(1);
         self.tokens
             .get(i)
             .is_some_and(|token| token.kind == Kind::Word)
@@ -222,12 +266,12 @@ impl<'a> Scan<'a> {
     }
 
     pub(super) fn partner(&self, i: usize) -> Option<usize> {
-        work::add(1);
+        self.count(1);
         self.partners.get(i).copied().flatten()
     }
 
     pub(super) fn outer(&self, i: usize) -> Option<usize> {
-        work::add(1);
+        self.count(1);
         self.outer.get(i).copied().flatten()
     }
 

@@ -111,7 +111,7 @@ fn word_of(word: &str) -> &'static str {
 }
 
 /// `parametrize("x", [])`
-fn has_no_cases(scan: &Scan, i: usize) -> bool {
+pub(super) fn has_no_cases(scan: &Scan, i: usize) -> bool {
     if scan.code(i + 1) != "(" {
         return false;
     }

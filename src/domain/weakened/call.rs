@@ -12,17 +12,20 @@ use super::statements::{Fixed, fixed, statements};
 /// How many options of a test are read.
 pub(super) const MAX_OPTIONS: usize = 50;
 
+/// How many tokens the types of a call can have.
+const MAX_TYPES: usize = 64;
+
 /// What a test function is called with, such as `it.skip.each([1])('pays', ...)`.
 pub(super) struct Call<'a> {
     at: usize,
-    base: Base,
+    pub base: Base,
     /// The words behind the dots, each with its token.
-    words: Vec<(&'a str, usize)>,
+    pub words: Vec<(&'a str, usize)>,
     /// The condition of `skipIf` or `runIf`.
-    condition: Option<(usize, usize)>,
-    args: Option<usize>,
+    pub condition: Option<(usize, usize)>,
+    pub args: Option<usize>,
     /// What `each` is given.
-    table: Option<(usize, usize)>,
+    pub table: Option<(usize, usize)>,
     /// Whether a word is worked out only when the test runs.
     is_computed: bool,
 }
@@ -107,8 +110,7 @@ impl<'a> Call<'a> {
         let Some(open) = self.args.filter(|_| is_clear) else {
             return false;
         };
-        let is_known = |(word, _): &(&str, usize)| HARMLESS.contains(word) || SKIPS.contains(word);
-        self.words.iter().all(is_known) && scan.is_text(open + 1) && scan.code(open + 2) == ","
+        self.is_known() && scan.is_text(open + 1) && scan.code(open + 2) == ","
     }
 
     fn follow(&mut self, scan: &Scan<'a>) {
@@ -116,6 +118,9 @@ impl<'a> Call<'a> {
         // How many words already have their arguments.
         let mut served = self.words.len();
         loop {
+            if let Some(end) = behind_types(scan, i) {
+                i = end;
+            }
             let last = self.words.last().map_or("", |(word, _)| word);
             match scan.code(i) {
                 "?" if scan.code(i + 1) == "." => i += 1,
@@ -168,6 +173,10 @@ impl<'a> Call<'a> {
         });
         let is_named = parts.first().is_some_and(|(from, _)| scan.is_text(*from));
         self.modifiers(found, scan, &parts, is_named);
+        if self.makes_names(scan, &parts) {
+            let end = parts.last().map_or(self.at, |last| last.1);
+            found.reading.made.push((self.at, end));
+        }
         let Some((name, rest)) = parts.split_first() else {
             return Ok(());
         };
@@ -195,19 +204,37 @@ impl<'a> Call<'a> {
         Ok(())
     }
 
-    fn is_group(&self) -> bool {
+    pub(super) fn is_group(&self) -> bool {
         matches!(
             self.base,
             Base::Group | Base::SkippedGroup | Base::OnlyGroup
         ) || self.words.iter().any(|(word, _)| *word == "describe")
     }
 
-    fn is_test(&self, scan: &Scan, parts: &[(usize, usize)], is_named: bool) -> bool {
+    /// Whether only a run shows the name of the test: it is no plain text, or a
+    /// table fills it.
+    fn makes_names(&self, scan: &Scan, parts: &[(usize, usize)]) -> bool {
         let is_known = |(word, _): &(&str, usize)| HARMLESS.contains(word) || SKIPS.contains(word);
-        let is_skipped = self.words.iter().any(|(word, _)| SKIPS.contains(word));
+        let is_plain = |(from, to): &(usize, usize)| from + 1 == *to && scan.is_text(*from);
+        let has_table = self.words.iter().any(|it| matches!(it.0, "each" | "for"));
         !self.is_group()
             && self.base != Base::Running
             && self.words.iter().all(is_known)
+            && parts.len() > 1
+            && (has_table || !is_plain(&parts[0]))
+    }
+
+    /// Whether all its words are known here.
+    pub(super) fn is_known(&self) -> bool {
+        let is_known = |(word, _): &(&str, usize)| HARMLESS.contains(word) || SKIPS.contains(word);
+        self.words.iter().all(is_known)
+    }
+
+    fn is_test(&self, scan: &Scan, parts: &[(usize, usize)], is_named: bool) -> bool {
+        let is_skipped = self.words.iter().any(|(word, _)| SKIPS.contains(word));
+        !self.is_group()
+            && self.base != Base::Running
+            && self.is_known()
             && if is_skipped {
                 is_named
             } else {
@@ -306,6 +333,26 @@ impl<'a> Call<'a> {
     }
 }
 
+/// The bracket behind the types of a call: `each<Card>(...)`.
+fn behind_types(scan: &Scan, start: usize) -> Option<usize> {
+    if scan.code(start) != "<" {
+        return None;
+    }
+    let mut depth = 0;
+    for i in start..start + MAX_TYPES {
+        match scan.code(i) {
+            "<" => depth += 1,
+            // `(card: Card) => void`
+            ">" if scan.before(i) != "=" => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            return Some(i + 1).filter(|&end| scan.code(end) == "(");
+        }
+    }
+    None
+}
+
 /// A template is one text, or several with code between them.
 fn behind_template(scan: &Scan, from: usize) -> usize {
     let mut i = from + 1;
@@ -369,6 +416,6 @@ fn options(scan: &Scan, (from, to): (usize, usize)) -> Vec<Mark> {
 }
 
 /// `[]`
-fn is_empty(scan: &Scan, (from, to): (usize, usize)) -> bool {
+pub(super) fn is_empty(scan: &Scan, (from, to): (usize, usize)) -> bool {
     from + 2 == to && scan.partner(from) == Some(from + 1)
 }

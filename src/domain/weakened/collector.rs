@@ -142,7 +142,8 @@ impl<'a> Collector<'a> {
             is_sure: true,
         });
         self.starts.extend(body.map(|(from, _)| from));
-        let Some((from, to)) = body.filter(|(from, to)| self.may_read(to - from)) else {
+        let Some((from, to)) = body.filter(|(from, to)| self.may_read(to.saturating_sub(*from)))
+        else {
             return;
         };
         let whole = &self.whole;

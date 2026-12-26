@@ -183,7 +183,7 @@ const VALUES: [&str; 9] = [
     "stringMatching",
 ];
 
-fn is_assertion(scan: &Scan, i: usize) -> bool {
+pub(super) fn is_assertion(scan: &Scan, i: usize) -> bool {
     match (scan.code(i), scan.code(i + 1)) {
         ("expect", ".") => !VALUES.contains(&scan.code(i + 2)),
         ("expect" | "assert", "(") | ("assert", ".") => true,

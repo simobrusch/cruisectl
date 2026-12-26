@@ -139,8 +139,10 @@ mod renamed;
 mod rust;
 mod rust_attribute;
 mod rust_item;
+mod said;
 mod scan;
 mod script;
+mod search;
 mod seen;
 mod sides;
 mod snapshots;
@@ -163,6 +165,7 @@ pub use change::{
     ChangedLine, ControlFile, Controls, FilePair, Judged, LinePart, Note, NoteKind, Text, WeakId,
     WeakKind, Weakened,
 };
+pub(crate) use search::{Budget, can_have_tests, tests_named};
 pub use seen::{Agreed, SeenChange, WeakChange};
 pub use used::{NotRead, UsedByChecks, WantedTexts};
 

@@ -8,8 +8,11 @@
 //! That a proof holds says that its target exists and passed. Whether it really
 //! shows the criterion, only a person can tell.
 
+mod head;
 mod verify;
 
+#[cfg(test)]
+mod head_tests;
 #[cfg(test)]
 mod tests;
 
@@ -21,6 +24,7 @@ use sha2::{Digest, Sha256};
 
 use super::{Changes, Check, Sha};
 use crate::clean::clean;
+pub use head::WantedFiles;
 pub use verify::verify;
 
 /// Changes with how the ID is made. All saved proofs become old then.
@@ -182,20 +186,33 @@ pub struct HeadChecks {
 pub struct HeadTests {
     pub commit: Sha,
     pub found: Vec<HeadTest>,
-    /// The files that may have such a test and could not be read, for example
-    /// because they are too large or in an unknown language.
-    pub unread: Vec<String>,
+    pub unread: Vec<Unread>,
+}
+
+/// A file that may have a test with this name, and nobody can tell: it is too
+/// large or in an unknown language, it makes names while it runs, or its code has a
+/// form that no known runner surely runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unread {
+    /// As in [`HeadTest`].
+    pub path: String,
+    pub name: String,
+    /// Why nobody can tell, in plain words.
+    pub why: &'static str,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeadTest {
     /// From the root of the repository, with `/` between the folders.
     pub path: String,
-    /// Its own name, without modules, classes or groups around it.
+    /// Its own name, without modules, classes or groups around it. A part of a Go
+    /// test has the name of the proposal: with spaces, or with the `_` that a run
+    /// writes for them.
     pub name: String,
     pub line: u32,
-    /// Whether it, or a group around it, never runs unless somebody asks for it.
-    /// A skip under a condition is none: the runs show how that went.
+    /// Whether it, or a group around it, never runs unless somebody asks for it, or
+    /// passes whatever it finds, such as `it.fails`. A skip under a condition is none:
+    /// the runs show how that went.
     pub is_skipped: bool,
 }
 

@@ -195,7 +195,7 @@ fn function<'a>(
 }
 
 /// Go runs `TestPay` and `Test_pay`, but not `Testpay`.
-fn is_test(name: &str) -> bool {
+pub(super) fn is_test(name: &str) -> bool {
     ["Test", "Fuzz", "Example"]
         .iter()
         .filter_map(|start| name.strip_prefix(start))
@@ -204,9 +204,12 @@ fn is_test(name: &str) -> bool {
 
 /// `t.Run("name", ...)`
 fn part(found: &mut Collector, scan: &Scan, i: usize) {
+    if scan.before(i) != "." || scan.code(i + 1) != "(" {
+        return;
+    }
     let is_named = scan.is_text(i + 2) && scan.code(i + 3) == ",";
-    if scan.before(i) == "." && scan.code(i + 1) == "(" && is_named {
-        let (from, to) = scan.inside(i + 1);
+    let (from, to) = scan.inside(i + 1);
+    if is_named {
         let on_level = std::iter::successors(Some(from + 2), |&i| Some(scan.skip(i)));
         let open = on_level
             .take_while(|&i| i < to)
@@ -215,11 +218,13 @@ fn part(found: &mut Collector, scan: &Scan, i: usize) {
         let name = without_quotes(scan.text(from));
         found.test(name, scan.line(i), (from, to), Some(body));
         found.group(name, Some(body));
+    } else {
+        found.reading.made.push((from, to));
     }
 }
 
 /// The names of values from `testing`, such as `t *testing.T`.
-fn testers<'a>(scan: &Scan<'a>) -> HashSet<&'a str> {
+pub(super) fn testers<'a>(scan: &Scan<'a>) -> HashSet<&'a str> {
     let mut names = HashSet::new();
     for i in 0..scan.tokens.len() {
         let after = i + 1 + usize::from(scan.code(i + 1) == "*");
@@ -312,7 +317,7 @@ fn constraints(found: &mut Collector, scan: &Scan, path: &str) {
     }
 }
 
-fn is_assertion(scan: &Scan, i: usize) -> bool {
+pub(super) fn is_assertion(scan: &Scan, i: usize) -> bool {
     let word = scan.code(i);
     let of_testing = matches!(
         word,
