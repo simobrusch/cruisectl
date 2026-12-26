@@ -1,6 +1,7 @@
 use pulldown_cmark::{Event, Options, Parser};
 
 use super::*;
+use crate::domain::pr_text::add_part;
 
 const USUAL: &str = "\
 <!-- The title is short -->
@@ -19,6 +20,8 @@ Notes
 
 Nothing here
 ";
+
+const NONE: [String; 0] = [];
 
 fn section(heading: &str, text: &str) -> Section {
     Section {
@@ -164,6 +167,15 @@ fn a_template_notifies_nobody_and_closes_nothing() {
         ("<p>\n@anna\n</p>", "<p>\n@ anna\n</p>"),
         ("&#64;anna", "&#64; anna"),
         ("[^1]\n\n[^1]: @anna", "[^1]\n\n[^1]: @ anna"),
+        // In a table, no code goes on in the next cell.
+        (
+            "|a|b|\n|---|---|\n|`x|@anna`|",
+            "|a|b|\n|---|---|\n|`x|@ anna`|",
+        ),
+        (
+            "[x](https://a.example)/@anna",
+            "[x](https://a.example)/@ anna",
+        ),
         ("| @anna |\n|---|", "| @ anna |\n|---|"),
         (
             "`@anna` [x](https://a.example/@b)",
@@ -192,10 +204,33 @@ fn a_heading_with_a_name_still_gets_its_words() {
 /// Otherwise the box would be one of the list that the agent wrote, and the code none.
 #[test]
 fn a_list_of_the_agent_ends_before_the_template_goes_on() {
-    for next in ["* [ ] Bug fix", "    code"] {
-        let filled = filled(&format!("# A\n\n{next}"), &[section("A", "- one")]);
-        let expected = format!("# A\n\n* one\n\n<!-- -->\n\n{next}");
+    for (next, words, written) in [
+        ("* [ ] Bug fix", "- one", "* one"),
+        ("    code", "- one", "* one"),
+        ("1) first\n2) second", "1. one", "1) one"),
+        ("12) first", "1. one", "1) one"),
+    ] {
+        let filled = filled(&format!("# A\n\n{next}"), &[section("A", words)]);
+        let expected = format!("# A\n\n{written}\n\n<!-- -->\n\n{next}");
         assert_eq!(filled.text, expected);
+    }
+    for next in ["1. first", "2026", "- one"] {
+        let filled = filled(&format!("# A\n\n{next}"), &[section("A", "1. one")]);
+        assert_eq!(filled.text, format!("# A\n\n1) one\n\n{next}"));
+    }
+}
+
+/// Markdown takes signs out of a heading that stood between a closing word and its number.
+#[test]
+fn a_heading_that_reads_shorter_than_it_is_written_stays() {
+    for template in [
+        "## Fix<!-- a --> #1 or fix<!-- a --> #2\n",
+        "## Fix<!-- a --> #1 or fix<!-- a --> #2é\n",
+        "## Fixes<br>#1, fixes<br>#2 🎉\n",
+    ] {
+        let names = headings(template);
+        let filled = filled(template, &[section(&names[0], "Words")]);
+        assert_eq!(filled.text, format!("{}\nWords\n", text(template)));
     }
 }
 
@@ -231,6 +266,23 @@ fn the_reason_for_no_template_is_told() {
         }
     );
     assert_eq!(text(&long[1..]), long[1..]);
+    // Before anything is taken out of it, and also with all that is put into it.
+    for long in ["a\r\n".repeat(7_000), "@a ".repeat(6_000)] {
+        assert_eq!(filled(&long, &[]).state, Filling::TooLong);
+        assert_eq!(headings(&format!("# A\n\n{long}")), NONE);
+    }
+}
+
+#[test]
+fn an_endless_template_ends() {
+    for piece in [
+        "#1", "fix#1", "a/@b", "- ", "> ", "[", "`", "<!--", "|", "# A\n",
+    ] {
+        let template = piece.repeat(400_000 / piece.len());
+        assert_eq!(headings(&template), NONE, "{piece}");
+        assert_eq!(filled(&template, &[]).state, Filling::TooLong, "{piece}");
+        let _ = headings(&template[..19_000]);
+    }
 }
 
 #[test]
@@ -325,7 +377,7 @@ fn debug_shows_no_words_of_an_agent() {
 /// box, and our part can be seen below them.
 #[test]
 fn no_words_change_the_template() {
-    const PIECES: [&str; 40] = [
+    const PIECES: [&str; 44] = [
         "\n",
         "\n",
         "\n\n",
@@ -366,6 +418,10 @@ fn no_words_change_the_template() {
         "\t",
         "\r\n",
         "[^1]: ",
+        "1) ",
+        "7) ",
+        "cruisectl:start",
+        "cruisectl:end",
     ];
     let mut random = fastrand::Rng::with_seed(12);
     let mut text = |most: usize| -> String {
@@ -382,6 +438,15 @@ fn no_words_change_the_template() {
         });
         boxes.collect()
     };
+    // The numbers of the first points, without those of the agent.
+    let starts = |text: &str| -> Vec<Option<u64>> {
+        let events = Parser::new(text);
+        let starts = events.filter_map(|event| match event {
+            Event::Start(Tag::List(start)) => Some(start),
+            _ => None,
+        });
+        starts.collect()
+    };
     let names = |text: &str| -> Vec<String> {
         let headings = Read::new(text).headings.into_iter();
         headings.map(|(name, _)| name).collect()
@@ -397,5 +462,16 @@ fn no_words_change_the_template() {
         let with = filled(&template, &sections).text;
         assert_eq!(names(&with), names(&without), "{template:?} gave {with:?}");
         assert_eq!(boxes(&with), boxes(&without), "{template:?} gave {with:?}");
+        let mut all = starts(&with).into_iter();
+        for start in starts(&without) {
+            assert!(
+                all.any(|other| other == start),
+                "{template:?} gave {with:?}"
+            );
+        }
+        assert!(
+            add_part(&with, "ours").is_ok(),
+            "{template:?} gave {with:?}"
+        );
     }
 }

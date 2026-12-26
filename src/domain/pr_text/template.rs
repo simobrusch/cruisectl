@@ -123,10 +123,11 @@ pub enum Filling {
 }
 
 /// The headings that an agent can write something below, in their order. Two can have the
-/// same name.
+/// same name. A template that is too long has none.
 pub fn headings(template: &str) -> Vec<String> {
-    let read = Read::new(&harmless(template));
-    read.headings.into_iter().map(|(name, _)| name).collect()
+    let read = harmless(template).map(|text| Read::new(&text).headings);
+    let headings = read.unwrap_or_default().into_iter();
+    headings.map(|(name, _)| name).collect()
 }
 
 /// The template with the words of the agent. Of those for a heading that isn't there,
@@ -137,16 +138,16 @@ pub fn fill(template: Template<'_>, sections: &[Section]) -> Filled {
         state,
     };
     let text = match template {
-        Template::Text(text) => harmless(text),
+        Template::Text(text) => match harmless(text) {
+            Some(text) => text,
+            None => return without(Filling::TooLong),
+        },
         Template::None => return without(Filling::NoTemplate),
         Template::Several => return without(Filling::Several),
         Template::Unread => return without(Filling::Unread),
     };
     if text.trim().is_empty() {
         return without(Filling::NoTemplate);
-    }
-    if text.chars().count() > MOST {
-        return without(Filling::TooLong);
     }
     let Read {
         headings,
@@ -171,10 +172,11 @@ pub fn fill(template: Template<'_>, sections: &[Section]) -> Filled {
             continue;
         };
         // The heading can be a closing word, such as "Fixes".
-        let words = quiet(&format!("{name}\n{words}"))[name.len() + 1..].to_string();
+        let words = quiet(&format!("{name}\n{words}"));
+        let words = words.split_once('\n').map_or("", |(_, words)| words);
         left = left.saturating_sub(words.chars().count());
         filled += &text[done..end];
-        filled += &below(&words, &filled, &text[end..]);
+        filled += &below(words, &filled, &text[end..]);
         done = end;
     }
     filled += &text[done..];
@@ -199,7 +201,11 @@ fn below(words: &str, before: &str, after: &str) -> String {
     };
     // Otherwise it would go on with the last list of the agent.
     let next = after.trim_start_matches('\n');
-    let stop = if next.starts_with([' ', '*']) {
+    // The numbers of the agent have this sign too.
+    let is_numbered = next
+        .trim_start_matches(|c: char| c.is_ascii_digit())
+        .starts_with(')');
+    let stop = if next.starts_with([' ', '*']) || is_numbered {
         "\n<!-- -->\n"
     } else {
         ""
@@ -208,16 +214,21 @@ fn below(words: &str, before: &str, after: &str) -> String {
 }
 
 /// The template, but it notifies nobody, closes nothing, and hides no signs and none of our
-/// marks.
-fn harmless(template: &str) -> String {
+/// marks. `None` if it is too long, before or after that.
+fn harmless(template: &str) -> Option<String> {
+    let fits = |text: &str| text.chars().count() <= MOST;
+    if !fits(template) {
+        return None;
+    }
     let text = template.replace("\r\n", "\n").replace('\r', "\n");
     let text = clean_lines(&text.replace('\t', "    "));
     let text = quiet(&without_marks(&text));
     let mut shown = Vec::new();
     let mut is_code = false;
-    // Without them, the text of a footnote would count as an address that nobody sees.
-    let parser = Parser::new_ext(&text, Options::ENABLE_FOOTNOTES);
-    for (event, range) in parser.into_offset_iter() {
+    // Without them, the text of a footnote would count as an address that nobody sees, and code
+    // could go on in the next cell.
+    let options = Options::ENABLE_FOOTNOTES | Options::ENABLE_TABLES;
+    for (event, range) in Parser::new_ext(&text, options).into_offset_iter() {
         match event {
             Event::Start(Tag::CodeBlock(_)) => is_code = true,
             Event::End(TagEnd::CodeBlock) => is_code = false,
@@ -230,7 +241,7 @@ fn harmless(template: &str) -> String {
         let next = shown.partition_point(|range| range.end <= at);
         shown.get(next).is_some_and(|range| range.contains(&at))
     };
-    calls_nobody(&text, is_shown)
+    Some(calls_nobody(&text, is_shown)).filter(|text| fits(text))
 }
 
 /// The same for all ways in which an agent may write a heading.

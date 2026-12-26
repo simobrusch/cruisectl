@@ -44,7 +44,8 @@ pub(super) fn calls_nobody(text: &str, is_shown: impl Fn(usize) -> bool) -> Stri
         let end = at + sign;
         let before = &text[..at];
         let is_name = text[end..].starts_with(|c: char| c.is_alphanumeric() || "&\\".contains(c));
-        let is_apart = !before.ends_with(char::is_alphanumeric);
+        // GitHub takes letters such as `é` for the end of a word.
+        let is_apart = !before.ends_with(|c: char| c.is_ascii_alphanumeric());
         if is_name && is_apart && is_shown(at) && !is_in_address(before) {
             safe += &text[done..end];
             safe.push(' ');
@@ -74,7 +75,8 @@ fn at_sign(text: &str) -> Option<usize> {
 /// Whether the text ends within an address, as before the name in
 /// `https://blog.example/@anna`.
 fn is_in_address(text: &str) -> bool {
-    let word = text.rsplit(char::is_whitespace).next();
+    let is_end = |c: char| c.is_whitespace() || ")]>\"'".contains(c);
+    let word = text.rsplit(is_end).next();
     text.ends_with('/') && word.is_some_and(|word| word.contains("://"))
 }
 
@@ -120,6 +122,16 @@ mod tests {
             ("@&#97;nna", "@ &#97;nna"),
             (r"@\anna", r"@ \anna"),
             ("x/@anna", "x/@ anna"),
+            // For GitHub, only signs of ASCII belong to a word.
+            ("é@anna", "é@ anna"),
+            ("<https://a.example>/@anna", "<https://a.example>/@ anna"),
+            ("(https://a.example)/@anna", "(https://a.example)/@ anna"),
+            ("[https://a.example]/@anna", "[https://a.example]/@ anna"),
+            (
+                "\"https://a.example\"/@anna",
+                "\"https://a.example\"/@ anna",
+            ),
+            ("'https://a.example'/@anna", "'https://a.example'/@ anna"),
             // The name comes after the address, so no other rule finds it.
             ("https://a.example/x,@anna", "https://a.example/x,@ anna"),
         ] {
@@ -130,7 +142,7 @@ mod tests {
             "https://blog.example/@anna/1",
             "at @ night",
             "a@",
-            "é@anna",
+            "https://blog.example/a,/@anna",
             "5 &#640;x",
         ] {
             assert_eq!(calls_nobody(text, |_| true), text);

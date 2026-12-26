@@ -3,7 +3,7 @@
 //! Colleagues read it, and GitHub acts on it: a name can notify somebody, and a number
 //! can close an issue. So whatever comes from a repo, an agent or a story is made harmless:
 //!
-//! - The title is one line, with a space after each `@`.
+//! - The title is one line, with a space between `@` and a name.
 //! - The template of the repo stays as it is, but it calls nobody. An agent only gives
 //!   words for its headings.
 //! - Of the words of an agent, only paragraphs, lists and code are left. Whatever means

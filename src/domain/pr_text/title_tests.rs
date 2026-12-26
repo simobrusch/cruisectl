@@ -254,7 +254,7 @@ fn every_title_can_be_sent() {
         assert_eq!(title, one_line(&title), "{story:?}");
         let calls = title.match_indices('@').any(|(at, _)| {
             title[at + 1..].starts_with(char::is_alphanumeric)
-                && !title[..at].ends_with(char::is_alphanumeric)
+                && !title[..at].ends_with(|c: char| c.is_ascii_alphanumeric())
         });
         assert!(!calls, "{story:?} gave {title:?}");
         assert_eq!(title, quiet(&title), "{story:?}");
