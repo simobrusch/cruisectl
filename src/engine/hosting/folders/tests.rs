@@ -592,7 +592,7 @@ async fn tests_and_agents_get_the_programs_that_the_settings_name() {
     assert_eq!(failure.expect_err("the folder is missing").why, why);
 
     let real = site.world.path("home/real");
-    script(&real.join("measure"), "echo metres");
+    script(&real.join("measure"), "echo meters");
     fs::create_dir(site.world.path("home/tools")).expect("folder");
     symlink(&real, &tools).expect("link");
     let failure = site.folders.agent_place(&place()).await;
@@ -610,7 +610,7 @@ async fn tests_and_agents_get_the_programs_that_the_settings_name() {
         panic!("should run");
     };
     let end = tested.run.expect("a run").end;
-    assert_eq!((end.code, &*end.output), (Some(0), "metres\n"));
+    assert_eq!((end.code, &*end.output), (Some(0), "meters\n"));
 }
 
 struct Ended(Child);

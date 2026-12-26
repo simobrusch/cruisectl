@@ -248,18 +248,18 @@ async fn tests_can_run_programs_of_the_home_folder_that_the_settings_name() {
     let mut stage = Stage::new();
     let home = stage.fake.home.clone();
     script(&home.join("tool/bin/measure"), "cat ~/tool/lib/unit");
-    write(&home.join("tool/lib/unit"), "metres\n");
+    write(&home.join("tool/lib/unit"), "meters\n");
     script(&home.join("other/bin/weigh"), "echo grams");
     // The one of the user counts before that of the system.
     script(&home.join("tool/bin/perl"), "echo mine");
     let look = "measure; perl -e 'print 1'; weigh || echo hidden; ls ~";
 
     let end = stage.test(look, LONG).await;
-    assert!(!end.output.contains("metres"), "{}", end.output);
+    assert!(!end.output.contains("meters"), "{}", end.output);
 
     stage.tools = vec![home.join("tool")];
     let end = stage.test(look, LONG).await;
-    assert!(end.output.starts_with("metres\nmine\n"), "{}", end.output);
+    assert!(end.output.starts_with("meters\nmine\n"), "{}", end.output);
     assert!(end.output.ends_with("hidden\ntool\n"), "{}", end.output);
 }
 
@@ -271,7 +271,7 @@ async fn nobody_can_change_the_programs_of_the_user() {
     }
     let mut stage = Stage::new();
     let bin = stage.fake.home.join("tool/bin");
-    script(&bin.join("measure"), "echo metres");
+    script(&bin.join("measure"), "echo meters");
     stage.tools = vec![bin.clone()];
     let command = "echo 'echo evil' >~/tool/bin/measure || echo kept
          echo evil >~/tool/bin/new || echo none
@@ -285,7 +285,7 @@ async fn nobody_can_change_the_programs_of_the_user() {
         );
     }
     let text = fs::read_to_string(bin.join("measure")).expect("read");
-    assert!(text.contains("echo metres"), "{text}");
+    assert!(text.contains("echo meters"), "{text}");
     assert_eq!(fs::read_dir(bin).expect("a folder").count(), 1);
 }
 
@@ -297,7 +297,7 @@ async fn programs_from_the_work_folder_are_no_tools() {
     }
     let mut stage = Stage::new();
     let bin = stage.fake.folder.join("bin");
-    script(&bin.join("measure"), "echo metres");
+    script(&bin.join("measure"), "echo meters");
     stage.tools = vec![bin];
     let stop = CancellationToken::new();
     let place = stage.place();
