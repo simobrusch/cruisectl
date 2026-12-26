@@ -295,8 +295,7 @@ fn a_story_that_is_there_already_stays() {
     let mut old = board("To Do; Review: Ready for review, In Review; Done");
     old.statuses.retain(|status| status.name != "In Review");
     assert_eq!(old.from("In Review", None), ReviewMove::There);
-    // With the setting, each status of the column is right.
-    let set = board("To Do; Team: Waiting, Checking; Done");
+    let set = board("To Do; Team: Checking; Done");
     assert_eq!(set.from("Checking", Some("team")), ReviewMove::There);
 }
 
@@ -349,49 +348,93 @@ fn a_setting_that_fits_nothing_is_no_reason_to_guess() {
 }
 
 #[test]
-fn a_set_column_without_a_status_for_the_story_is_named() {
+fn a_set_column_without_a_status_for_the_story_is_no_wrong_name() {
     let mut board = board("To Do; In Progress; Team: Theirs; Done");
     board.statuses.retain(|status| status.name != "Theirs");
-    let wrong = ReviewMove::Stay(Why::WrongSetting("Team".into()));
-    assert_eq!(board.from("In Progress", Some("Team")), wrong);
+    let empty = ReviewMove::Stay(Why::EmptyColumn("Team".into()));
+    assert_eq!(board.from("In Progress", Some("Team")), empty);
+    // A status of that name is still meant, wherever it is.
+    board.statuses.push(status("Team"));
+    let hidden = ReviewMove::Go {
+        to: status("Team"),
+        column: None,
+    };
+    assert_eq!(board.from("In Progress", Some("Team")), hidden);
+    board.columns[1].statuses.push(status("Team").id);
+    let shown = go("Team", "In Progress");
+    assert_eq!(board.from("In Progress", Some("Team")), shown);
 }
 
 #[test]
-fn a_set_column_comes_before_a_status_of_its_name() {
-    let board = board("To Do; Doing: In Progress, Team; Team: Checking; Done");
-    let wanted = go("Checking", "Team");
-    assert_eq!(board.from("In Progress", Some("Team")), wanted);
+fn a_status_with_the_set_name_comes_before_a_column() {
+    let board = board("To Do; Doing: In Progress, Code Review; Code Review: Checking; Done");
+    let both = several(&["Code Review", "Checking"]);
+    assert_eq!(board.from("In Progress", None), both);
+    // So the user gets what the question named.
+    let wanted = go("Code Review", "Doing");
+    assert_eq!(board.from("In Progress", Some("Code Review")), wanted);
+    let wanted = go("Checking", "Code Review");
+    assert_eq!(board.from("In Progress", Some("Checking")), wanted);
 }
 
 #[test]
-fn in_a_set_column_the_workflow_or_the_name_decides() {
-    let two = board("To Do; In Progress; Team: Waiting, Checking; Done");
+fn a_hidden_status_does_not_beat_or_join_a_set_column() {
+    let mut board = board("To Do; In Progress; Team: Checking; Done");
+    board.statuses.extend([status("Team"), status("Hidden")]);
     let set = Some("Team");
-    let both = several(&["Waiting", "Checking"]);
+    for now in ["In Progress", "Hidden", "Team"] {
+        assert_eq!(board.from(now, set), go("Checking", "Team"), "{now}");
+    }
+}
+
+#[test]
+fn in_a_set_column_only_a_name_decides() {
+    let set = Some("Team");
+    let two = board("To Do; In Progress; Team: Waiting, Changes requested; Done");
+    let both = several(&["Waiting", "Changes requested"]);
     assert_eq!(two.from("In Progress", set), both);
-    let ways = [status("Checking"), status("Done")];
-    let only = go("Checking", "Team");
-    assert_eq!(two.with_ways("In Progress", set, &ways), only);
+    // Not the workflow, and not that the story is in one of them.
+    let ways = [status("Changes requested"), status("Done")];
+    assert_eq!(two.with_ways("In Progress", set, &ways), both);
+    assert_eq!(two.from("Changes requested", set), both);
+
     let same_name = board("To Do; In Progress; Team: Waiting, Team; Done");
     assert_eq!(same_name.from("In Progress", set), go("Team", "Team"));
+    let review = board("To Do; In Progress; Team: Waiting, In Review; Done");
+    assert_eq!(review.from("In Progress", set), go("In Review", "Team"));
+    let unsure = board("To Do; In Progress; Team: Waiting, Legal Review; Done");
+    let both = several(&["Waiting", "Legal Review"]);
+    assert_eq!(unsure.from("In Progress", set), both);
+    let sure = board("To Do; In Progress; Team: Waiting, In Review, Code Review; Done");
+    let both = several(&["In Review", "Code Review"]);
+    assert_eq!(sure.from("In Progress", set), both);
+    assert_eq!(sure.from("In Review", set), ReviewMove::There);
 }
 
 #[test]
-fn a_set_column_that_can_not_be_reached_is_named_as_a_whole() {
-    let board = board("To Do; Team: Waiting, Checking; Testing; Done");
-    let set = Some("Team");
-    let no_way = ReviewMove::Stay(Why::NoWay {
-        now: "To Do".into(),
-        target: "Team".into(),
-    });
-    let ways = [status("Done")];
-    assert_eq!(board.with_ways("To Do", set, &ways), no_way);
-    let past = ReviewMove::Stay(Why::Past {
-        now: "Testing".into(),
-        target: "Team".into(),
-    });
-    let ways = [status("Checking")];
-    assert_eq!(board.with_ways("Testing", set, &ways), past);
+fn a_story_goes_to_the_review_from_another_status_of_the_column() {
+    let sent_back = board("To Do; In Progress; In Review: In Review, Changes requested; Done");
+    let doing = board("To Do; In Review: In Progress, In Review; Done");
+    for setting in [None, Some("In Review")] {
+        let to_review = go("In Review", "In Review");
+        assert_eq!(sent_back.from("Changes requested", setting), to_review);
+        assert_eq!(doing.from("In Progress", setting), to_review);
+        // The one that the workflow allows is not the right one.
+        let ways = [status("Changes requested")];
+        let no_way = ReviewMove::Stay(Why::NoWay {
+            now: "In Progress".into(),
+            target: "In Review".into(),
+        });
+        let found = sent_back.with_ways("In Progress", setting, &ways);
+        assert_eq!(found, no_way);
+    }
+}
+
+#[test]
+fn a_column_with_several_statuses_does_not_say_that_the_story_is_there() {
+    let board = board("To Do; Code Review: Checking, Changes requested; Done");
+    let both = several(&["Checking", "Changes requested"]);
+    assert_eq!(board.from("Changes requested", None), both);
 }
 
 #[test]
@@ -469,6 +512,7 @@ fn each_reason_says_what_to_do() {
         Why::Unsure("Legal Review".into()),
         Why::OffBoard(name()),
         Why::CountsAsDone(name()),
+        Why::EmptyColumn("Team".into()),
         Why::WrongSetting("Team”\u{202e}\n".into()),
         Why::Past {
             now: "Testing".into(),
@@ -492,6 +536,7 @@ fn each_reason_says_what_to_do() {
     “Legal Review” may be for another review, so the story stays where it is. If it's the right one, set review_column for this repo in your settings.
     The board doesn't show “In Review”, so the story stays where it is. If it should go there, set review_column for this repo in your settings.
     “In Review” is in the last column, where stories count as done, so the story stays where it is. If it should go there, set review_column for this repo in your settings.
+    The column “Team” has no status for this story, so it stays where it is. Move it yourself if it should go on.
     This story can't be in “Team"”, which your settings name as review_column, so it stays where it is. Correct the name.
     The story is in “Testing”, which comes after “In Review”, so it stays there.
     Jira's workflow has no way from “To Do” to “In Review”, so the story stays where it is. Move it yourself, one step at a time.

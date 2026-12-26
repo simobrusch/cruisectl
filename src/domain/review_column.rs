@@ -16,7 +16,8 @@ use crate::clean::clean;
 /// What Jira and the settings say about one story.
 #[derive(Clone, Copy, Debug)]
 pub struct ReviewFacts<'a> {
-    /// `review_column` of the repo: a column of the board, or else a status.
+    /// `review_column` of the repo: a status that the board shows, or else a column,
+    /// or else a hidden status.
     pub setting: Option<&'a str>,
     /// Those of the board from left to right. Empty as long as nobody has read them.
     pub columns: &'a [Column],
@@ -63,6 +64,8 @@ pub enum Why {
     OffBoard(String),
     /// The status is in the last column, whose stories count as done.
     CountsAsDone(String),
+    /// The column in the setting has only statuses that this story can't have.
+    EmptyColumn(String),
     /// The setting names nothing where this story can be.
     WrongSetting(String),
     /// The story is in a column after it.
@@ -168,8 +171,8 @@ const BESIDE: [&str; 51] = [
 /// Signs that put two things into one name, such as `Review / Testing`.
 const BOTH: [char; 5] = ['/', '&', '+', ',', '|'];
 
-/// Finds where the story goes. It never picks one of several places, and never one
-/// that only might be right.
+/// Finds where the story goes. It never picks one of several places, also not if the
+/// workflow allows only that one right now, and never one that only might be right.
 pub fn review_move(facts: &ReviewFacts) -> ReviewMove {
     match target(facts) {
         Ok(found) => found,
@@ -185,6 +188,8 @@ struct Place<'a> {
     column: Option<usize>,
     /// The name that says so, if it isn't certain.
     doubt: Option<&'a str>,
+    /// Only the name of the column says so, not that of the status.
+    by_column: bool,
 }
 
 fn target(facts: &ReviewFacts) -> Result<ReviewMove, Why> {
@@ -204,28 +209,26 @@ fn target(facts: &ReviewFacts) -> Result<ReviewMove, Why> {
                 status,
                 column: column_of(status, facts.columns),
                 doubt: None,
+                by_column: false,
             });
         }
     }
     let fitting = match facts.setting {
-        Some(setting) => set_places(places, setting, facts.columns)?,
+        Some(setting) => set_places(&places, setting, facts.columns)?,
         None => named_places(&places, facts.columns)?,
     };
-    let is_now = |place: &Place| place.status.id == facts.now.id;
-    if fitting.iter().any(|x| is_now(x) && x.doubt.is_none()) {
+    if is_there(&fitting, facts.now) {
         return Ok(ReviewMove::There);
     }
-    let place = match facts.setting {
-        Some(setting) => reachable(&fitting, setting, facts)?,
-        None => only(&fitting)?,
+    let [place] = fitting[..] else {
+        return Err(several(&fitting));
     };
+    if facts.setting.is_none() {
+        surely(place)?;
+    }
     let (now, to) = (&facts.now.name, place.status);
     let column = place.column.map(|at| facts.columns[at].name.clone());
-    // Only a column that the user set can still have several.
-    let target = || match &column {
-        Some(column) if fitting.len() > 1 => column.clone(),
-        _ => to.name.clone(),
-    };
+    let target = || to.name.clone();
     if column_of(facts.now, facts.columns) > place.column && place.column.is_some() {
         let (now, target) = (now.clone(), target());
         return Err(Why::Past { now, target });
@@ -247,24 +250,64 @@ fn target(facts: &ReviewFacts) -> Result<ReviewMove, Why> {
     })
 }
 
-/// Those in the column that the user set, or else the status of that name.
+/// A place is where the story can be with the team, but one of several in a column
+/// can also be there for stories that came back.
+fn is_there(fitting: &[Place], now: &Status) -> bool {
+    let is_alone = |place: &Place| {
+        let beside = fitting.iter().filter(|other| other.column == place.column);
+        beside.count() == 1
+    };
+    let is_sure = |place: &Place| place.doubt.is_none() && (!place.by_column || is_alone(place));
+    let mut fitting = fitting.iter();
+    fitting.any(|place| place.status.id == now.id && is_sure(place))
+}
+
+/// What the user set. A question names statuses, so a status comes first, or the
+/// answer could lead to another one.
 fn set_places<'a>(
-    places: Vec<Place<'a>>,
+    places: &[Place<'a>],
     setting: &str,
-    columns: &[Column],
+    columns: &'a [Column],
 ) -> Result<Vec<Place<'a>>, Why> {
     let is_set = |name: &str| plain(name) == plain(setting);
-    let has_column = columns.iter().any(|column| is_set(&column.name));
-    let fits = |place: &Place| match place.column {
-        _ if !has_column => is_set(&place.status.name),
-        Some(at) => is_set(&columns[at].name),
-        None => false,
-    };
-    let fitting: Vec<_> = places.into_iter().filter(fits).collect();
-    if fitting.is_empty() {
-        return Err(Why::WrongSetting(setting.into()));
+    let named = places.iter().filter(|place| is_set(&place.status.name));
+    let (shown, hidden): (Vec<Place>, _) = named.partition(|place| place.column.is_some());
+    if !shown.is_empty() {
+        return Ok(shown);
     }
-    Ok(fitting)
+    let of_column = |place: &&Place| place.column.is_some_and(|at| is_set(&columns[at].name));
+    let inside: Vec<Place> = places.iter().filter(of_column).copied().collect();
+    if !inside.is_empty() {
+        return Ok(in_set_column(&inside));
+    }
+    if !hidden.is_empty() {
+        return Ok(hidden);
+    }
+    let has_column = columns.iter().any(|column| is_set(&column.name));
+    let name = setting.into();
+    Err(if has_column {
+        Why::EmptyColumn(name)
+    } else {
+        Why::WrongSetting(name)
+    })
+}
+
+/// Of several statuses in the column only a name can tell the right one. The others
+/// can be for stories that came back or that nobody has sent yet.
+fn in_set_column<'a>(inside: &[Place<'a>]) -> Vec<Place<'a>> {
+    let own = inside.iter();
+    let own = own.filter_map(|place| fitting(*place, &place.status.name));
+    let own: Vec<Place> = own.collect();
+    match own[..] {
+        [] => {}
+        [Place { doubt: Some(_), .. }] => {}
+        _ => return own,
+    }
+    let all = inside.iter().map(|place| Place {
+        by_column: true,
+        ..*place
+    });
+    all.collect()
 }
 
 /// Those whose own name fits. A column counts by its name only if none of its
@@ -277,7 +320,11 @@ fn named_places<'a>(places: &[Place<'a>], columns: &'a [Column]) -> Result<Vec<P
     };
     let by_column = |place: &Place<'a>| {
         let at = place.column.filter(|at| !has_own(*at))?;
-        fitting(*place, &columns[at].name)
+        let place = Place {
+            by_column: true,
+            ..*place
+        };
+        fitting(place, &columns[at].name)
     };
     let found = places.iter();
     let found = found.filter_map(|place| by_own_name(place).or_else(|| by_column(place)));
@@ -297,42 +344,15 @@ fn fitting<'a>(place: Place<'a>, name: &'a str) -> Option<Place<'a>> {
     Some(Place { doubt, ..place })
 }
 
-/// The place, if nothing else could be meant. That the workflow allows only one of
-/// several right now doesn't make that one right.
-fn only<'a>(fitting: &[Place<'a>]) -> Result<Place<'a>, Why> {
-    let [place] = fitting else {
-        return Err(several(fitting));
-    };
+/// Without the setting, an unsure name isn't enough, and a hidden status neither.
+fn surely(place: Place) -> Result<(), Why> {
     if let Some(name) = place.doubt {
         return Err(Why::Unsure(name.into()));
     }
     if place.column.is_none() {
         return Err(Why::OffBoard(place.status.name.clone()));
     }
-    Ok(*place)
-}
-
-/// Where the user wants the story, there is no doubt about the column. So the
-/// workflow may decide between its statuses, and then their names.
-fn reachable<'a>(
-    fitting: &[Place<'a>],
-    setting: &str,
-    facts: &ReviewFacts,
-) -> Result<Place<'a>, Why> {
-    let ways = facts.ways.unwrap_or_default();
-    let has_way = |place: &&Place| ways.iter().any(|way| way.id == place.status.id);
-    let open: Vec<Place> = fitting.iter().filter(has_way).copied().collect();
-    let left = if open.is_empty() { fitting } else { &open };
-    let has_name = |place: &&Place| plain(&place.status.name) == plain(setting);
-    match left {
-        [place] => Ok(*place),
-        _ if open.is_empty() => Ok(left[0]),
-        _ => left
-            .iter()
-            .find(has_name)
-            .copied()
-            .ok_or_else(|| several(left)),
-    }
+    Ok(())
 }
 
 fn several(places: &[Place]) -> Why {
@@ -432,6 +452,12 @@ impl fmt::Display for Why {
                 f,
                 "{} is in the last column, where stories count as done, so the story stays \
                  where it is. If it should go there, {set}.",
+                shown(name)
+            ),
+            Self::EmptyColumn(name) => write!(
+                f,
+                "The column {} has no status for this story, so it stays where it is. Move it \
+                 yourself if it should go on.",
                 shown(name)
             ),
             Self::WrongSetting(name) => write!(
