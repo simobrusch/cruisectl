@@ -248,6 +248,11 @@ async fn one_that_is_gone_is_told_from_one_that_nobody_could_read() {
         Reply::graph(&nothing, &[("FORBIDDEN", path)]),
         Reply::graph(&nothing, &[]),
         Reply::graph(&json!({"repository": null}), &[("NOT_FOUND", "repository")]),
+        // Only something inside it is missing.
+        Reply::graph(
+            &nothing,
+            &[("NOT_FOUND", &format!("{path}.comments.nodes.3"))],
+        ),
     ] {
         world.answers_in_full(reply);
         let read = world.cloud.pr(&id(7)).await;
@@ -260,6 +265,21 @@ async fn one_that_is_gone_is_told_from_one_that_nobody_could_read() {
         matches!(error, PortError::Login { problem: now, .. } if *now == problem)
     };
     assert!(read.as_ref().is_err_and(is_login), "{read:?}");
+}
+
+/// Such a name comes from the settings, and nobody has asked GitHub then.
+#[tokio::test(start_paused = true)]
+async fn one_of_a_repo_without_an_owner_is_not_gone() {
+    let world = world(fine()).await;
+    let id = PrId {
+        repo: "pay".into(),
+        number: 7,
+    };
+
+    let read = world.cloud.pr(&id).await;
+
+    let expected = PortError::Refused("This repo has no owner.".into());
+    assert_eq!(read, Err(expected));
 }
 
 /// The pages of two commits would make one that never was.
