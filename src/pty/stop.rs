@@ -408,6 +408,9 @@ mod tests {
         let mut command = Command::new("setsid");
         command.args(["sh", "-c", script]);
         command.stdin(Stdio::null()).stdout(Stdio::piped());
+        // A shell closes the input of a new job for a moment. Without this, the job
+        // would look detached then.
+        command.stderr(Stdio::null());
         let mut child = command.spawn().expect("start");
         let output = child.stdout.take().expect("an output");
         let mut lines = BufReader::new(output).lines();
@@ -521,7 +524,7 @@ mod tests {
             let meanwhile = async {
                 // The first search has begun already.
                 let release = hold_searches();
-                sleep(LAST_WAIT + Duration::from_millis(500)).await;
+                sleep(2 * LAST_WAIT).await;
                 drop(release);
                 finish_searches();
                 Stubborn::go_on(link, all);

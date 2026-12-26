@@ -70,7 +70,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_end_waits_for_all_that_runs_there_but_not_for_ever() {
-        for (time, limit) in [(200, 20_000), (3_000, 100)] {
+        for (time, limit) in [(200, 20_000), (20_000, 100)] {
             let [time, limit] = [time, limit].map(Duration::from_millis);
             let thread = OwnThread::start("test").expect("a thread");
             let is_gone = Arc::new(AtomicBool::default());
