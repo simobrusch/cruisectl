@@ -1,4 +1,4 @@
-//! Opens a pull request, and describes it.
+//! Opens a pull request.
 
 use jiff::Timestamp;
 use reqwest::Method;

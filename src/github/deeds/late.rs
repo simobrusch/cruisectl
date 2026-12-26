@@ -7,7 +7,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use super::fixture::{about, changes, github, head, now, pr, send, with};
-use crate::domain::{Deed, Effort, MergeMethod};
+use crate::domain::{Deed, Effort, MergeMethod, PartHash};
 use crate::github::error::Failed;
 use crate::github::fake::{API, Data, Reply};
 
@@ -33,6 +33,18 @@ fn before_merge() -> Reply {
             "stack": null,
         },
     }))
+}
+
+fn before_description() -> Reply {
+    let edits = json!({"totalCount": 0, "nodes": []});
+    let pr = json!({
+        "id": "PR_7",
+        "state": "OPEN",
+        "body": "They got lost.",
+        "viewerCanUpdate": true,
+        "userContentEdits": edits,
+    });
+    about(&pr).after(Duration::from_secs(2))
 }
 
 fn before_deletion() -> Reply {
@@ -78,6 +90,11 @@ async fn nothing_goes_out_on_an_old_reading() {
         title: String::new(),
         body: String::new(),
     };
+    let describe = Deed::Describe {
+        pr: pr.clone(),
+        part: "Written by an agent.".into(),
+        was: PartHash(None),
+    };
     let delete = Deed::DeleteBranch {
         pr,
         branch: "feat/7".into(),
@@ -88,6 +105,7 @@ async fn nothing_goes_out_on_an_old_reading() {
         (people, "PrNow", slow(now())),
         (copilot, "PrNow", slow(now())),
         (merge, "MergeNow", before_merge()),
+        (describe, "Description", before_description()),
         (delete, "BranchNow", before_deletion()),
     ] {
         let (fake, client) = github(Data::default().query(name, reply)).await;
