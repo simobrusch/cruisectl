@@ -69,7 +69,8 @@ fn findings_in_generated_files_are_notes() {
 
 #[test]
 fn too_many_large_files_are_unreadable() {
-    let large = "fn a() {}\n".repeat(90_000);
+    // Only the bytes count, and a comment is read faster than code.
+    let large = format!("// {}\n", "a".repeat(97)).repeat(9_000);
     let files: Vec<_> = (0..25)
         .map(|i| created(&format!("src/a{i}.rs"), &large))
         .collect();
