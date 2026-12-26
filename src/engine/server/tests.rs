@@ -11,6 +11,7 @@ mod pace;
 mod replaced;
 mod slow_disk;
 mod sprints;
+mod starting;
 mod stopping;
 mod terminals;
 mod too_large;

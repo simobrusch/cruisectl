@@ -13,6 +13,7 @@ use ratatui::layout::Rect;
 use uuid::Uuid;
 
 use super::kept_panes::Kept;
+use super::pane_notes::Notes;
 use super::pasted::Pasted;
 use super::split_mouse::Drag;
 use super::split_stories::Shelved;
@@ -53,6 +54,8 @@ pub(super) struct Panes {
     pub stories: BTreeMap<PaneId, Shelved>,
     /// Panes with a story from the last time that hasn't been opened yet.
     pub awaited: BTreeSet<PaneId>,
+    /// Of sessions about which there is something to know.
+    pub notes: HashMap<Uuid, Notes>,
     /// The room for all panes in the last frame, with their titles.
     pub area: Cell<Rect>,
     pub drag: Option<Drag>,
@@ -87,6 +90,7 @@ impl Default for Panes {
             starting: BTreeMap::new(),
             stories: BTreeMap::new(),
             awaited: BTreeSet::new(),
+            notes: HashMap::new(),
             area: Cell::default(),
             drag: None,
             together: Together::default(),
@@ -162,7 +166,11 @@ impl Panes {
 
     pub fn layout_of(&self, tabs: &Tabs) -> Layout {
         let space = Space::new(self.areas(tabs).1, true);
-        self.fitted(tabs).place(space)
+        let mut layout = self.fitted(tabs).place(space);
+        for placed in &mut layout.panes {
+            self.make_room(tabs, placed);
+        }
+        layout
     }
 
     /// Where this pane is, if it is in view.
@@ -187,10 +195,15 @@ impl Panes {
 impl Panes {
     /// The session that a pane shows, unless it is still starting.
     pub fn session_in(&self, pane: PaneId) -> Option<Uuid> {
+        self.session_of_pane(&self.tabs, pane)
+    }
+
+    /// The same for another arrangement.
+    pub fn session_of_pane(&self, tabs: &Tabs, pane: PaneId) -> Option<Uuid> {
         if self.starting.contains_key(&pane) {
             return None;
         }
-        session_of(self.tabs.shows(pane)?)
+        session_of(tabs.shows(pane)?)
     }
 
     pub fn terminal_in(&self, pane: PaneId) -> Option<&Pane> {

@@ -42,7 +42,10 @@ impl<F: Folders + 'static> Beside<F> {
     }
 
     /// Ends with the caller, as if it ran there.
-    async fn run<T, W>(&self, work: impl FnOnce(Arc<F>) -> W + Send) -> Result<T, Failure>
+    pub(super) async fn run<T, W>(
+        &self,
+        work: impl FnOnce(Arc<F>) -> W + Send,
+    ) -> Result<T, Failure>
     where
         T: Send + 'static,
         W: Future<Output = Result<T, Failure>> + Send + 'static,

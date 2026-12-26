@@ -163,6 +163,9 @@ impl App {
         if is_post && !is_for_pr {
             return self.write_post(cmd);
         }
+        if cmd == Cmd::StartAgent {
+            return self.begin_agent();
+        }
         let unsent = self.unsent_at_cursor().filter(|_| cmd == Cmd::Open);
         if let Some(id) = unsent {
             return self.open_unsent(id);

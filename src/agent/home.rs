@@ -227,6 +227,22 @@ pub(super) fn open(
     Ok((home, copy))
 }
 
+/// Deletes what [`open`] has made for a conversation, unless there is something in it.
+pub(super) fn delete_unused(folders: &Folders, work: &WorkId, conversation: Uuid) {
+    let own = folders.own(work, conversation);
+    let history = own.join(HISTORY);
+    let is_empty = |file: fs::Metadata| file.is_file() && file.len() == 0;
+    if history.symlink_metadata().is_ok_and(is_empty) {
+        let _ = fs::remove_file(history);
+    }
+    // These fail for a folder with something in it.
+    for name in OWN {
+        let _ = fs::remove_dir(own.join(name));
+    }
+    let _ = fs::remove_dir(&own);
+    let _ = own.parent().map(fs::remove_dir);
+}
+
 /// Whether the program surely has nothing of this conversation any more. An agent
 /// can delete its own, but it can't hide it.
 pub(super) fn is_conversation_gone(
