@@ -393,6 +393,8 @@ mod tests {
             assert_eq!(text_of(line), line);
         }
         assert_eq!(text_of("1. 404 is shown"), "404 is shown");
+        assert_eq!(text_of("1 - visa works"), "visa works");
+        assert_eq!(text_of("24-hour support works"), "24-hour support works");
     }
 
     /// Many teams have the same ones in each story.
