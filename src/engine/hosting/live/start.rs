@@ -155,8 +155,9 @@ fn with(first: String, more: impl IntoIterator<Item = String>) -> String {
 fn not_started(why: NotOpened, notes: Vec<String>) -> AgentAnswer {
     match why {
         NotOpened::NeedsLogin { why, command } => AgentAnswer::NeedsLogin {
-            why: with(why, notes),
+            why,
             command,
+            notes,
         },
         NotOpened::Failed(why) => AgentAnswer::Failed(with(why, notes)),
     }

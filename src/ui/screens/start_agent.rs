@@ -69,6 +69,8 @@ struct Problem {
     why: String,
     /// What the user has to run in a terminal first.
     command: Option<String>,
+    /// What there is to know besides.
+    more: String,
 }
 
 impl WayToWork {
@@ -174,14 +176,16 @@ impl AgentSheet {
         self.problem = Some(Problem {
             why: why.into(),
             command: None,
+            more: String::new(),
         });
     }
 
     /// The user has to run this first.
-    pub fn say_login(&mut self, why: &str, command: String) {
+    pub fn say_login(&mut self, why: &str, command: String, notes: &[String]) {
         self.problem = Some(Problem {
             why: format!("{why} Run this in a terminal, then start the agent again:"),
             command: Some(command),
+            more: notes.join(" "),
         });
     }
 

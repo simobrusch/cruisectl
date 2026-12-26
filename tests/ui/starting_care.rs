@@ -90,6 +90,7 @@ fn needs_login() -> AgentAnswer {
     AgentAnswer::NeedsLogin {
         why: "There is no login for agents yet.".into(),
         command: login_command(),
+        notes: Vec::new(),
     }
 }
 
@@ -122,6 +123,28 @@ fn the_command_for_the_login_can_be_copied_and_read_to_its_end() {
     let mut ui = form();
     assert_eq!(ui.ctrl('y'), []);
     assert!(!ui.shows("Copy command"), "{}", ui.text());
+}
+
+/// They can fill the form, and somebody may have to type the command.
+#[test]
+fn notes_about_the_folder_do_not_push_the_command_for_the_login_out() {
+    let (mut ui, ask) = sent();
+    let AgentAnswer::NeedsLogin { why, command, .. } = needs_login() else {
+        unreachable!()
+    };
+    let notes = (1..=30).map(|x| format!("Note {x}.")).collect();
+    let told = AgentAnswer::NeedsLogin {
+        why,
+        command,
+        notes,
+    };
+    answer(&mut ui, ask, told);
+    ui.size = (80, 24);
+    let all: String = login_command().split(' ').collect();
+    assert!(joined(&ui).replace(' ', "").contains(&all), "{}", ui.text());
+    assert!(!ui.shows("Note 30."), "{}", ui.text());
+    ui.size = (160, 45);
+    assert!(ui.shows("Note 30."), "{}", ui.text());
 }
 
 #[test]
@@ -159,7 +182,7 @@ fn a_form_that_was_closed_too_early_says_how_the_start_ended() {
         ),
         (
             needs_login(),
-            "There is no login for agents yet. Start it again to get the command for the login.",
+            "No agent has started for PAY-155. Start it again to get the command for the login. There is no",
         ),
         (
             AgentAnswer::Changed(Box::new(offer(STORY))),

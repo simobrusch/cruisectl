@@ -297,8 +297,9 @@ async fn what_was_new_about_the_folder_is_also_said_if_no_agent_starts() {
     });
     let answer = stage.begin_with(start.clone()).await;
     let needs_login = AgentAnswer::NeedsLogin {
-        why: "There is no login. The branch was on GitHub already.".into(),
+        why: "There is no login.".into(),
         command: "claude auth login".into(),
+        notes: vec!["The branch was on GitHub already.".into()],
     };
     assert_eq!(answer, needs_login);
 

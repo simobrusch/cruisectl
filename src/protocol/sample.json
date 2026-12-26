@@ -10156,6 +10156,9 @@
           "answer": {
             "NeedsLogin": {
               "command": "claude auth login",
+              "notes": [
+                "The branch was there already."
+              ],
               "why": "There is no login."
             }
           },

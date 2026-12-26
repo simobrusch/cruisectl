@@ -328,13 +328,15 @@ impl AgentSheet {
         let problem = self.problem.as_ref();
         let why = problem.map(|problem| &*problem.why).or(self.why_not());
         let rows = why.map_or_else(Vec::new, |why| wrap(&clean(why), columns));
-        let Some(command) = problem.and_then(|problem| problem.command.as_ref()) else {
+        let Some((problem, command)) = problem.and_then(|x| Some((x, x.command.as_ref()?))) else {
             return cut_rows(rows, MOST_REASONS, columns);
         };
-        // All of it, for those who can't copy it.
-        rows.into_iter()
-            .chain(wrap(&clean(command), columns))
-            .collect()
+        // All of it, for those who can't copy it. So it comes before the rest, which is cut
+        // first.
+        let command = wrap(&clean(command), columns);
+        let more = Some(clean(&problem.more)).filter(|more| !more.is_empty());
+        let more = more.map_or_else(Vec::new, |more| wrap(&more, columns));
+        rows.into_iter().chain(command).chain(more).collect()
     }
 
     fn hints(&self, is_waiting: bool) -> Vec<Hint> {

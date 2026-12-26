@@ -83,6 +83,7 @@ pub fn to_ui() -> Vec<ToUi> {
         AgentAnswer::NeedsLogin {
             why: "There is no login.".into(),
             command: "claude auth login".into(),
+            notes: vec!["The branch was there already.".into()],
         },
         AgentAnswer::Failed("Not now.".into()),
     ];

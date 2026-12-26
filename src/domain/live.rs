@@ -73,6 +73,8 @@ pub enum AgentAnswer {
         why: String,
         /// To be run in a terminal.
         command: String,
+        /// What else the user should know, such as what is new about the folder.
+        notes: Vec<String>,
     },
     /// Nothing has started. For the user.
     Failed(String),

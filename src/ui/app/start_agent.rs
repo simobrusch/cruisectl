@@ -293,11 +293,15 @@ impl App {
                 }
             }
             AgentAnswer::Failed(why) if is_awaited => self.on_agent_failed(&why),
-            AgentAnswer::NeedsLogin { why, command } if is_awaited => {
+            AgentAnswer::NeedsLogin {
+                why,
+                command,
+                notes,
+            } if is_awaited => {
                 if let Some(starting) = self.starting() {
                     starting.waits_for = None;
                     if let Some(sheet) = &mut starting.sheet {
-                        sheet.say_login(&why, command);
+                        sheet.say_login(&why, command, &notes);
                     }
                 }
             }
@@ -308,10 +312,14 @@ impl App {
                  it.",
                 asked.story
             )),
-            AgentAnswer::NeedsLogin { why, .. } if asked.starts => self.messages.fail(&format!(
-                "No agent has started for {}. {why} Start it again to get the command for the login.",
-                asked.story
-            )),
+            AgentAnswer::NeedsLogin { why, notes, .. } if asked.starts => {
+                let text = format!(
+                    "No agent has started for {}. Start it again to get the command for the login. {why} {}",
+                    asked.story,
+                    notes.join(" ")
+                );
+                self.messages.fail(text.trim_end());
+            }
             AgentAnswer::Failed(why) if asked.starts => self
                 .messages
                 .fail(&format!("No agent has started for {}. {why}", asked.story)),
