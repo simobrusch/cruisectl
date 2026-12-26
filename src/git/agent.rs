@@ -180,8 +180,14 @@ impl WorkFolders {
             return Ok(None);
         }
         let place = private_folder(&self.place("git/old"))?;
-        let now = Timestamp::now().as_millisecond();
-        let old = place.join(format!("{now}~{}", name_of(branch)));
+        let name = name_of(branch);
+        let mut now = Timestamp::now().as_millisecond();
+        let mut old = place.join(format!("{now}~{name}"));
+        // Two can be put aside within a millisecond. The next free one keeps their order.
+        while old.exists() {
+            now += 1;
+            old = place.join(format!("{now}~{name}"));
+        }
         rename(&git, &old).await?;
         Ok(Some(old))
     }

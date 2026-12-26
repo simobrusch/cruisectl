@@ -176,8 +176,10 @@ fn append(folder: &WorkFolder, name: &str, text: &str) {
 
 #[tokio::test]
 async fn no_setting_of_the_clone_runs_a_program_or_changes_the_address() {
+    let (mut trapped, folder) = trapped_folder().await;
+    let start = trapped.world.save();
     for setting in SETTINGS {
-        let (trapped, folder) = trapped_folder().await;
+        trapped.world.rewind(&start).await;
         append(&folder, "config", &trapped.filled(setting));
         if setting.contains("worktreeConfig") {
             let trap = trapped.filled("[core]\nfsmonitor = {trap}\nhooksPath = {hooks}");

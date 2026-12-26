@@ -62,7 +62,18 @@ pub fn wrap(text: &str, limit: usize) -> Vec<String> {
     lines
 }
 
-/// The same for a line that may be of a text behind a bar. Each row has it then.
+/// At most so many rows, with a mark if there are more.
+pub fn cut_rows(mut rows: Vec<String>, most: usize, columns: usize) -> Vec<String> {
+    if rows.len() > most {
+        rows.truncate(most);
+        if let Some(last) = rows.last_mut() {
+            *last = fit(last, columns.saturating_sub(2)) + " …";
+        }
+    }
+    rows
+}
+
+/// The same as [`wrap`] for a line that may be of a text behind a bar. Each row has it then.
 pub fn wrap_quoted(line: &str, limit: usize) -> Vec<String> {
     let Some(text) = line.strip_prefix(BAR) else {
         return wrap(line, limit);

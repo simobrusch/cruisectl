@@ -57,39 +57,25 @@ fn reading_code_cannot_reach_the_hands() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn what_is_not_built_yet_says_so_and_asks_nothing() {
+async fn what_stays_on_this_computer_asks_nothing() {
     let (fake, cloud) = cloud().await;
     let before = fake.seen().len();
-    let expected = PortError::NotSent("This is not available yet.".into());
+    let why = "This stays on your computer and is nothing for GitHub.";
+    let stays = PortError::NotSent(why.into());
 
-    let is_built = |deed: &Deed| {
-        !matches!(
+    let stays_here = |deed: &Deed| {
+        matches!(
             deed,
             Deed::Link { .. }
                 | Deed::ForgetLink { .. }
                 | Deed::Answer { .. }
                 | Deed::ForgetAnswer { .. }
-                | Deed::Describe { .. }
         )
     };
-    for deed in deeds().into_iter().filter(|deed| !is_built(deed)) {
-        let here = matches!(
-            deed,
-            Deed::Link { .. }
-                | Deed::ForgetLink { .. }
-                | Deed::Answer { .. }
-                | Deed::ForgetAnswer { .. }
-        );
+    for deed in deeds().into_iter().filter(stays_here) {
         let made = cloud.make(ALEX, &deed).await;
         let found = cloud.find_out(ALEX, &deed, &Sent::default()).await;
-        if here {
-            let stays =
-                PortError::NotSent("This stays on your computer and is nothing for GitHub.".into());
-            assert_eq!((made, found), (Err(stays.clone()), Err(stays)));
-        } else {
-            assert_eq!(made, Err(expected.clone()), "{deed:?}");
-            assert_eq!(found, Err(expected.clone()), "{deed:?}");
-        }
+        assert_eq!((made, found), (Err(stays.clone()), Err(stays.clone())));
     }
 
     assert_eq!(fake.seen().len(), before);

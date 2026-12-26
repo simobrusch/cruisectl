@@ -30,6 +30,7 @@ The most important keys. Press `?` in cruisectl for all of them.
 | `T` | Log time |
 | `B` | Start or end a sprint |
 | `S` | Open a shell |
+| `s` | Start an agent |
 | `a` | Approve or accept |
 | `x` | Stop or reject |
 | `p` | Send to the team |
@@ -103,7 +104,7 @@ The engine of the demo also ends on its own, 10 minutes after you close the UI, 
 
 ## Agents that work by themselves
 
-cruisectl can't hand a story to an agent yet. This section and the next one tell how it will work, and the settings are read already.
+cruisectl can't hand a story to an agent that works by itself yet. You can already [work with one in a terminal](guide.md#an-agent-for-a-story). This section and the next one tell how it will work, and the settings are read already.
 
 Nothing begins by itself: an agent works on a story only after you hand it over. These are the limits, with the values that count if you set none:
 
@@ -155,7 +156,7 @@ When the engine stops, the steps that run are ended, and the work goes on after 
 
 ## What agents and tests can reach
 
-An agent that works by itself, and the tests that it runs, get a network of their own. Your other programs, your local network and the rest of the internet are not in it. An agent reaches only the service of its AI, and tests reach only the servers that they start themselves. If something else was needed, cruisectl names it.
+An agent, and the tests that it runs, get a network of their own. Your other programs, your local network and the rest of the internet are not in it. An agent reaches only the service of its AI, and tests reach only the servers that they start themselves. If something else was needed, cruisectl names it.
 
 You can allow more for each repo:
 

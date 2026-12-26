@@ -31,13 +31,14 @@ impl App {
         let kept = self.keep_story(now);
         let form = self.go_on_with_form();
         let offered = self.make_offer();
+        let moved = self.move_for_agent();
         let asked = self.ask_engine(now);
         let on_screen = self.tell_on_screen();
         let told = self.tell_panes(now);
         let panes = self.keep_panes();
         let post = self.keep_post(now);
         let all = kept.into_iter().chain(post).chain(asked).chain(on_screen);
-        let all = all.chain(form).chain(offered);
+        let all = all.chain(form).chain(offered).chain(moved);
         all.chain(told).chain(panes).collect()
     }
 
