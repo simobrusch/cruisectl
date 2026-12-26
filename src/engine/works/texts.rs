@@ -7,18 +7,21 @@
 use tokio::time::timeout;
 
 use super::deeds::github_failed;
+use super::findings::Findings;
 use super::outside::{Failure, RepoTemplate};
 use super::saying::Saying;
 use super::test_run;
 use super::words::{LOOK, Words, unread};
-use crate::domain::PartHash;
 use crate::domain::pr_text::{
     Filled, Filling, Naming, PartFacts, Places, Private, SecondReview, StoryNames, SummaryFacts,
     Template, TemplateAt, TitleStory, accepted, add_part, choose_template, fill, headings, name,
-    our_part, summary,
+    our_part, reviewed, summary,
 };
+use crate::domain::proof::CriterionId;
+use crate::domain::review::ReviewAnswer;
 use crate::domain::weakened::SeenChange;
 use crate::domain::work::StepRecord;
+use crate::domain::{PartHash, Sha};
 use crate::ports::{AboutRepo, LoopDeed};
 use crate::store::{Loaded, Note, NoteKind, SavedWork};
 
@@ -49,6 +52,14 @@ struct Facts<'a> {
     means: PrMeans,
     places: Places,
     proof: Loaded<Note>,
+    review: Option<Review>,
+}
+
+/// What a second agent says about the commit.
+struct Review {
+    answer: ReviewAnswer,
+    /// The criteria of the story in its order, if people may read them.
+    criteria: Option<Vec<String>>,
 }
 
 impl Words {
@@ -65,7 +76,38 @@ impl Words {
             means: self.sources.pr(saved).await?,
             places: self.folders.places(&saved.work.place()).await?,
             proof: proof.map_err(|error| unread(&error))?,
+            review: None,
         })
+    }
+
+    /// `None` if nobody has reviewed the commit, or if the review can't be read whole.
+    async fn review_for(&self, facts: &Facts<'_>, head: &Sha) -> Result<Option<Review>, Failure> {
+        let (saved, work) = (facts.saved, &facts.saved.work);
+        let notes = self.book.notes(NoteKind::Finding, work.id).await;
+        let known = Findings::of(&notes.map_err(|error| unread(&error))?, work);
+        let Some(answer) = known.whole_review(head).cloned() else {
+            return Ok(None);
+        };
+        let story = async {
+            let story = timeout(LOOK, self.sources.story(saved)).await;
+            story.ok()?.ok()
+        };
+        let story = if facts.tells_story() {
+            story.await
+        } else {
+            None
+        };
+        // It can have others by now, and the review says nothing about those.
+        let ids = story.iter().flat_map(|story| &story.criteria);
+        let ids = ids.map(|text| CriterionId::of(text));
+        let is_same = ids.eq(answer
+            .criteria
+            .iter()
+            .map(|it| it.proposal.criterion.clone()));
+        Ok(Some(Review {
+            answer,
+            criteria: story.filter(|_| is_same).map(|story| story.criteria),
+        }))
     }
 
     /// Nothing waits long for this, since the step can do without it.
@@ -151,7 +193,10 @@ impl Words {
         let pr = saved.work.pr.clone();
         let pr = pr.ok_or_else(|| last("nobody knows which pull request it is about"))?;
         let about = self.about(saved).await?;
-        let facts = self.facts_for(saved, Some(about)).await?;
+        let mut facts = self.facts_for(saved, Some(about)).await?;
+        if let Some(head) = &record.before.head {
+            facts.review = self.review_for(&facts, head).await?;
+        }
         Ok(LoopDeed::Describe {
             pr,
             part: facts.harmless(|saying| facts.part(record, None, saying))?,
@@ -221,7 +266,7 @@ impl Facts<'_> {
         })
     }
 
-    /// The text with the words of the agent. If they bring something private along, the text
+    /// The text with the words of the agents. If they bring something private along, the text
     /// comes without them: what is on GitHub can't be taken back. What a repo has in its own
     /// template is there anyway.
     fn harmless(
@@ -257,7 +302,7 @@ impl Facts<'_> {
     }
 
     /// Our own part. `template` only comes with the first text, and `saying` is missing if
-    /// nobody may get the words of the agent.
+    /// nobody may get the words of the agents.
     fn part(
         &self,
         record: &StepRecord,
@@ -268,16 +313,28 @@ impl Facts<'_> {
         let head = record.before.head.as_ref();
         let head = head.ok_or_else(|| last("nobody knows which commit it is about"))?;
         let files = work.files.committed.as_ref();
-        let facts = SummaryFacts {
-            commit: head,
-            tests: test_run::state(&self.proof, files),
-            review: self.review(),
-            reviewed: None,
-            is_clean: work.described.as_ref() == Some(head),
-            said: saying.and_then(|saying| saying.summary.as_deref()),
-            is_withheld: saying.is_none(),
-        };
-        let summary = self.with_private(|private| summary(&facts, private));
+        let summary = self.with_private(|private| {
+            let review = self.review.as_ref();
+            let review = review.map(|Review { answer, criteria }| {
+                reviewed(answer, criteria.as_deref(), &|text| private.taken_out(text))
+            });
+            let state = match &review {
+                Some(review) => review.review(),
+                None if work.reviewed.as_ref() == Some(head) => SecondReview::Unknown,
+                None => SecondReview::NotYet,
+            };
+            let words = review.as_ref().map(|review| review.text.as_str());
+            let facts = SummaryFacts {
+                commit: head,
+                tests: test_run::state(&self.proof, files),
+                review: state,
+                reviewed: words.filter(|_| saying.is_some()),
+                is_clean: work.described.as_ref() == Some(head),
+                said: saying.and_then(|saying| saying.summary.as_deref()),
+                is_withheld: saying.is_none(),
+            };
+            summary(&facts, private)
+        });
         let seen = beside.weakened.as_ref();
         let seen: Option<Vec<SeenChange>> =
             seen.map(|seen| seen.iter().map(|one| self.agreed(one)).collect());
@@ -311,13 +368,5 @@ impl Facts<'_> {
             });
         }
         seen
-    }
-
-    /// Its points aren't read yet, so nobody can say how it ended.
-    fn review(&self) -> SecondReview {
-        match &self.saved.work.reviewed {
-            None => SecondReview::NotYet,
-            Some(_) => SecondReview::Unknown,
-        }
     }
 }

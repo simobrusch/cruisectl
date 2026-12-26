@@ -137,6 +137,14 @@ impl Findings {
         found
     }
 
+    /// The newest review with all that was said since, if it is about this commit. `None` too
+    /// if a part of that can't be read or is lost, since the rest would look like all of it.
+    pub fn whole_review(&self, head: &Sha) -> Option<&ReviewAnswer> {
+        let is_whole = self.is_complete && self.lost.is_empty();
+        let review = self.review.as_ref();
+        review.filter(|review| is_whole && review.commit == *head)
+    }
+
     /// The comments whose words the next review needs.
     pub fn unseen(&self) -> &[RemarkId] {
         &self.unseen

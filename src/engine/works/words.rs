@@ -292,6 +292,16 @@ impl Words {
     }
 }
 
+/// What the writer was told, with a title that somebody else has read since. `None` if it was
+/// told nothing.
+pub(super) fn also_called(saved: &SavedWork, title: &str) -> Option<ToldStory> {
+    let mut told = saved.beside.told.clone()?;
+    if told.title != title && !told.other_titles.iter().any(|other| other == title) {
+        told.other_titles.push(title.into());
+    }
+    Some(told)
+}
+
 pub(super) fn unread(error: &StoreError) -> Failure {
     Failure {
         why: error.to_string().trim_end_matches('.').into(),
@@ -441,10 +451,7 @@ impl Script for Words {
         // A push hardly waits for it. Whoever reviews the change reads the story anyway.
         let story = timeout(LOOK, self.sources.story(saved)).await.ok()?.ok()?;
         let (now, has_changed) = self.told(saved, &story);
-        let mut before = saved.beside.told.clone()?;
-        if now.title != before.title && !before.other_titles.contains(&now.title) {
-            before.other_titles.push(now.title);
-        }
+        let before = also_called(saved, &now.title)?;
         // The next agent still has to hear of it.
         has_changed.then_some(ToldStory {
             changed: now.changed,

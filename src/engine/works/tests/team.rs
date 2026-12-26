@@ -208,7 +208,7 @@ impl StepRunner for Crew {
     }
 }
 
-/// The real words, with the parts of the world that they can't reach yet: the deeds, what
+/// The real words, with the parts of the world that they can't reach yet: some deeds, what
 /// GitHub says, and what the writer is told about findings.
 struct WithPr {
     words: Words,
@@ -262,7 +262,10 @@ impl Script for WithPr {
     }
 
     async fn deed(&self, saved: &SavedWork, record: &StepRecord) -> Result<LoopDeed, Failure> {
-        self.world.deed(saved, record).await
+        match record.step {
+            Step::Open | Step::Describe => self.words.deed(saved, record).await,
+            _ => self.world.deed(saved, record).await,
+        }
     }
 
     async fn facts(&self, github: &dyn GitHub, saved: &SavedWork) -> Facts {

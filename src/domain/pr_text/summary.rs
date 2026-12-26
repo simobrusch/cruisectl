@@ -90,6 +90,10 @@ pub fn summary(facts: &SummaryFacts<'_>, private: &Private<'_>) -> String {
         Said::Words(words) => format!(
             "{text}\n### What the agent says\n\nThese are its own words, which cruisectl can't check.\n\n{words}\n"
         ),
+        Said::Withheld if matches!(facts.review, SecondReview::Done(_)) => format!(
+            "{text}\n### What the agents say\n\ncruisectl left their words out, since they tell \
+             something that isn't public.\n"
+        ),
         Said::Withheld => format!(
             "{text}\n### What the agent says\n\ncruisectl left its words out, since they tell \
              something that isn't public.\n"
