@@ -213,7 +213,7 @@ async fn an_unclear_description_is_left_alone() {
         (half.into(), None, damaged.to_string()),
     ] {
         let refused = There::new(&body).refuses(&describe(was)).await;
-        assert_eq!(refused, Failed::Conflict(why), "{body}");
+        assert_eq!(refused, Failed::Theirs(why), "{body}");
     }
 }
 

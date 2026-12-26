@@ -491,6 +491,7 @@ fn stays(why: &Failed) -> bool {
         Failed::Sso { .. }
             | Failed::MissingRight { .. }
             | Failed::Conflict(_)
+            | Failed::Theirs(_)
             | Failed::Refused(_)
             | Failed::Unreadable(_)
     )

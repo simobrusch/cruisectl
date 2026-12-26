@@ -153,15 +153,15 @@ fn with_part(body: &str, part: &str, was: &PartHash) -> Result<String, Failed> {
     let changed = match (own_part(body), &was.0) {
         (Err(PartMissing::Gone), None) => add_part(body, part),
         (Err(why), _) => Err(why),
-        (Ok(_), None) => return Err(Failed::Conflict(UNKNOWN.into())),
+        (Ok(_), None) => return Err(Failed::Theirs(UNKNOWN.into())),
         (Ok(known), Some(_)) if part_hash(known) != *was => {
-            return Err(Failed::Conflict(CHANGED.into()));
+            return Err(Failed::Theirs(CHANGED.into()));
         }
         (Ok(_), Some(_)) => replace_part(body, part),
     };
     changed.map_err(|why| match why {
         PartMissing::TooLong => Failed::Refused(why.to_string()),
-        why => Failed::Conflict(why.to_string()),
+        why => Failed::Theirs(why.to_string()),
     })
 }
 

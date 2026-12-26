@@ -20,6 +20,11 @@ use crate::ports::{Found, Sent};
 /// Of one branch. Nobody has more of them.
 const MOST: usize = 100;
 
+/// How GitHub begins its answer if the plan of the owner has no drafts for this repo.
+const NO_DRAFTS: &str = "draft pull requests are not supported";
+const NO_DRAFT: &str = "This repo can't have draft pull requests, so nothing was opened. Open the \
+    pull request yourself on GitHub.";
+
 const NEW_PR: &str = "query NewPr(
   $owner: String!, $name: String!, $branch: String!, $ref: String!
 ) {
@@ -150,11 +155,22 @@ pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed>
     });
     let answer = hands
         .send_until(latest, Method::POST, &["repos", owner, name, "pulls"], &new)
-        .await?;
+        .await
+        .map_err(refused)?;
     let opened = answer.body.map(serde_json::from_value::<Opened>);
     match opened {
         Some(Ok(opened)) => Ok(Made::Opened(id(repo, opened.number))),
         _ => Err(unclear()),
+    }
+}
+
+/// Without a draft, colleagues would be asked to review it, so nothing else is opened.
+fn refused(why: Failed) -> Failed {
+    match why {
+        Failed::Refused(text) if text.to_ascii_lowercase().contains(NO_DRAFTS) => {
+            Failed::Refused(NO_DRAFT.into())
+        }
+        other => other,
     }
 }
 
@@ -182,7 +198,9 @@ pub(super) async fn find(on: &Reader, deed: &Deed, sent: &Sent) -> Result<Found,
         by_me && pr.base.r#ref == *base && (pr.state == "open" || is_new)
     };
     let (all, _) = read.split();
-    Ok(match all.into_iter().find(is_mine) {
+    // The team may have closed one and opened the other.
+    let mine = all.into_iter().filter(is_mine);
+    Ok(match mine.min_by_key(|pr| pr.state != "open") {
         Some(pr) => Found::Made(Made::Opened(id(repo, pr.number))),
         None if is_whole => Found::NotMade(None),
         None => Found::Unclear,

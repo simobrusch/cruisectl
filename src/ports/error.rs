@@ -30,6 +30,9 @@ pub enum PortError {
     Changed {
         now: String,
     },
+    /// Nothing was changed, because a person changed what this would replace. It stays as
+    /// they want it, and another try changes nothing about that. The text says so.
+    Theirs(String),
     /// The service wants no requests before this time.
     Busy {
         until: Timestamp,
@@ -85,6 +88,7 @@ impl fmt::Display for PortError {
             Self::Refused(text)
             | Self::NotSent(text)
             | Self::NotYet(text)
+            | Self::Theirs(text)
             | Self::NoAnswer(text)
             | Self::Login { text, .. }
             | Self::Other(text) => f.write_str(text),
