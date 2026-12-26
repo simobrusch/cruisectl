@@ -1,5 +1,5 @@
 {
-  "protocol": 32,
+  "protocol": 38,
   "to_engine": [
     [
       {
@@ -1097,6 +1097,28 @@
           "consent": "None",
           "errand": {
             "deed": {
+              "Retitle": {
+                "pr": {
+                  "number": 12,
+                  "repo": "shop/pay"
+                },
+                "title": "feat: add card form",
+                "was": "Add card form"
+              }
+            },
+            "start": null,
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": "Yes",
+          "errand": {
+            "deed": {
               "Merge": {
                 "base": "main",
                 "body": "Closes PAY-1",
@@ -1119,7 +1141,9 @@
       },
       {
         "Do": {
-          "consent": "Yes",
+          "consent": {
+            "Typed": "production"
+          },
           "errand": {
             "deed": {
               "DeleteBranch": {
@@ -1141,9 +1165,7 @@
       },
       {
         "Do": {
-          "consent": {
-            "Typed": "production"
-          },
+          "consent": "None",
           "errand": {
             "deed": {
               "AskCopilot": {
@@ -1165,7 +1187,7 @@
       },
       {
         "Do": {
-          "consent": "None",
+          "consent": "Yes",
           "errand": {
             "deed": {
               "AskCopilot": {
@@ -1187,7 +1209,9 @@
       },
       {
         "Do": {
-          "consent": "Yes",
+          "consent": {
+            "Typed": "production"
+          },
           "errand": {
             "deed": {
               "AskCopilot": {
@@ -1209,9 +1233,7 @@
       },
       {
         "Do": {
-          "consent": {
-            "Typed": "production"
-          },
+          "consent": "None",
           "errand": {
             "deed": {
               "SetDraft": {
@@ -1233,7 +1255,7 @@
       },
       {
         "Do": {
-          "consent": "None",
+          "consent": "Yes",
           "errand": {
             "deed": {
               "SetDraft": {
@@ -1255,7 +1277,9 @@
       },
       {
         "Do": {
-          "consent": "Yes",
+          "consent": {
+            "Typed": "production"
+          },
           "errand": {
             "deed": {
               "Cancel": {
@@ -1275,9 +1299,7 @@
       },
       {
         "Do": {
-          "consent": {
-            "Typed": "production"
-          },
+          "consent": "None",
           "errand": {
             "deed": {
               "Start": {
@@ -1302,26 +1324,6 @@
       },
       {
         "Do": {
-          "consent": "None",
-          "errand": {
-            "deed": {
-              "Rerun": {
-                "attempt": 2,
-                "repo": "shop/pay",
-                "run": 7,
-                "what": "All"
-              }
-            },
-            "start": null,
-            "text": null,
-            "then": null
-          },
-          "id": 1,
-          "me": "a1"
-        }
-      },
-      {
-        "Do": {
           "consent": "Yes",
           "errand": {
             "deed": {
@@ -1329,7 +1331,7 @@
                 "attempt": 2,
                 "repo": "shop/pay",
                 "run": 7,
-                "what": "Failed"
+                "what": "All"
               }
             },
             "start": null,
@@ -1351,6 +1353,26 @@
                 "attempt": 2,
                 "repo": "shop/pay",
                 "run": 7,
+                "what": "Failed"
+              }
+            },
+            "start": null,
+            "text": null,
+            "then": null
+          },
+          "id": 1,
+          "me": "a1"
+        }
+      },
+      {
+        "Do": {
+          "consent": "None",
+          "errand": {
+            "deed": {
+              "Rerun": {
+                "attempt": 2,
+                "repo": "shop/pay",
+                "run": 7,
                 "what": {
                   "Job": 9
                 }
@@ -1366,7 +1388,7 @@
       },
       {
         "Do": {
-          "consent": "None",
+          "consent": "Yes",
           "errand": {
             "deed": {
               "Deploy": {
@@ -1394,7 +1416,9 @@
       },
       {
         "Do": {
-          "consent": "Yes",
+          "consent": {
+            "Typed": "production"
+          },
           "errand": {
             "deed": {
               "Deploy": {
@@ -1422,9 +1446,7 @@
       },
       {
         "Do": {
-          "consent": {
-            "Typed": "production"
-          },
+          "consent": "None",
           "errand": {
             "deed": {
               "ForgetAnswer": {
@@ -1445,7 +1467,7 @@
       },
       {
         "Do": {
-          "consent": "None",
+          "consent": "Yes",
           "errand": {
             "deed": {
               "Answer": {
@@ -1468,7 +1490,9 @@
       },
       {
         "Do": {
-          "consent": "Yes",
+          "consent": {
+            "Typed": "production"
+          },
           "errand": {
             "deed": {
               "Resolve": {

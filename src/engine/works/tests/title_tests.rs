@@ -28,6 +28,20 @@ fn title(stage: &Stage) -> String {
     stage.world.truth().prs[0].title.clone()
 }
 
+/// Until the text of the new title is saved, and only has to be sent.
+async fn until_written(stage: &Stage, id: WorkId) {
+    let is_written = || {
+        let store = stage.store.lock().expect("the store");
+        let notes = store.notes(NoteKind::Proof, id).expect("load").items;
+        notes
+            .iter()
+            .any(|note| note.json.to_string().contains("Retitle"))
+    };
+    while !is_written() {
+        sleep(SHORT / 10).await;
+    }
+}
+
 async fn until_asked(stage: &Stage, id: WorkId, check: &str) {
     let hold = stage.until_held(id).await;
     assert_eq!(hold, Hold::Needs(Need::CheckNeedsYou(check.into())));
@@ -195,11 +209,11 @@ async fn a_title_that_changes_while_the_answer_is_lost_stays() {
     );
 }
 
-/// Another try could come much later, when nobody expects it any more.
+/// What was sent can arrive much later, so nobody sends it again before a look.
 #[tokio::test(start_paused = true)]
-async fn a_new_title_waits_while_github_is_away() {
+async fn a_new_title_on_its_way_waits_while_github_is_away() {
     let (stage, id) = office_in(plan(CHECK), [finds_nothing()]).await;
-    stage.until_step(id, Step::Retitle).await;
+    until_written(&stage, id).await;
     stage.world.truth().plan.is_offline = true;
     sleep(Duration::from_secs(10 * 60)).await;
     assert_eq!(title(&stage), TITLE);
@@ -208,6 +222,25 @@ async fn a_new_title_waits_while_github_is_away() {
 
     stage.until_phase(id, Phase::Clean).await;
 
+    assert_eq!(title(&stage), BETTER);
+    assert_eq!(count(&stage, "Retitle"), 1);
+}
+
+/// Its only try is still there, since nothing has reached GitHub.
+#[tokio::test(start_paused = true)]
+async fn a_new_title_can_be_sent_after_a_question() {
+    let (stage, id) = office_in(plan(CHECK), [finds_nothing()]).await;
+    stage.until_step(id, Step::Retitle).await;
+    stage.world.truth().plan.is_offline = true;
+
+    let hold = stage.until_held(id).await;
+
+    let is_offline =
+        |need| matches!(need, Hold::Needs(Need::StepFailed { step, .. }) if step == Step::Retitle);
+    assert!(is_offline(hold));
+    stage.world.truth().plan.is_offline = false;
+    stage.wish(id, Wish::Go).await;
+    stage.until_phase(id, Phase::Clean).await;
     assert_eq!(title(&stage), BETTER);
     assert_eq!(count(&stage, "Retitle"), 1);
 }

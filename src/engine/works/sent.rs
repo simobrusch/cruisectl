@@ -152,10 +152,14 @@ impl Kept {
         }
     }
 
-    /// Our last title, also if nobody knows whether it has arrived. Whoever changes it
-    /// compares it with the one on GitHub.
+    /// Our title before the last change of it. Whoever changes it compares it with the one on
+    /// GitHub, since nobody knows here whether a draft has arrived.
     pub fn title(&self) -> Option<String> {
-        let draft = self.draft.as_ref().and_then(|draft| draft.text.title());
+        let draft = self.draft.as_ref().and_then(|draft| match &draft.text {
+            Text::Open { title, .. } => Some(title),
+            Text::Retitle { was, .. } => Some(was),
+            Text::Describe { .. } => None,
+        });
         draft.or(self.title.as_ref()).cloned()
     }
 
@@ -174,11 +178,12 @@ impl Kept {
                 return Some(kept.note());
             }
             Answered::Done(_) => {
-                let part = match &self.draft.as_ref()?.text {
+                let text = &self.draft.as_ref()?.text;
+                let part = match text {
                     Text::Retitle { .. } => self.part.clone(),
-                    text => text.hash(),
+                    _ => text.hash(),
                 };
-                (part, self.title())
+                (part, text.title().or(self.title.as_ref()).cloned())
             }
             // It surely changed nothing.
             Answered::Failed(_) | Answered::Theirs(_) => (self.part.clone(), self.title.clone()),

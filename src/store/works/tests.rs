@@ -301,6 +301,7 @@ pub fn step_lines() -> Vec<StepLine> {
         done(Step::AskCopilot, Yield::Nothing),
         done(Step::Review, Yield::Reviewed),
         done(Step::Describe, Yield::Nothing),
+        done(Step::Retitle, Yield::Nothing),
         done(Step::Rerun { run: 5, attempt: 1 }, Yield::Nothing),
         done(Step::MergeMain, Yield::MergedMain(Merged::Nothing)),
         done(
