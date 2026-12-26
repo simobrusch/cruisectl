@@ -284,5 +284,11 @@ fn failed(why: impl Into<String>, again: bool) -> StepEnd {
     StepEnd::Failed { why, again }
 }
 
+/// The answer in this last message, for the tests of those who make the forms.
+#[cfg(test)]
+pub(crate) fn opencode_answer(text: &str, shape: &Value) -> Option<Value> {
+    answer::find(text, shape)
+}
+
 #[cfg(test)]
 mod tests;

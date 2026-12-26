@@ -200,6 +200,29 @@ fn who_can_start_programs_is_told_to_end_them() {
     assert!(!system(reader()).contains("left running"));
 }
 
+/// Words beside the object that is wanted would make the answer unreadable.
+#[test]
+fn only_a_step_without_a_form_ends_with_a_few_words() {
+    let without = writer();
+    let with = StepJob {
+        shape: reader().shape,
+        ..writer()
+    };
+    let has_words = |job| {
+        let settings = settings(job);
+        let system = settings["agents"]["cruisectl"]["system"].as_str();
+        system.expect("text").contains("in a few words")
+    };
+    assert!(has_words(&without) && !has_words(&with));
+    assert!(call(&with).input.contains("and nothing else"));
+    // The rest stays.
+    for job in [&without, &with] {
+        let system = settings(job)["agents"]["cruisectl"]["system"].to_string();
+        assert!(system.contains("Do what the instructions say"), "{system}");
+        assert!(system.contains("left running"), "{system}");
+    }
+}
+
 /// They cost money, also if nobody needs them.
 #[test]
 fn no_summary_is_written_ahead() {

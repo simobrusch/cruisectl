@@ -42,6 +42,8 @@ pub use ending::{AgentEnd, PriceBefore, PriceOf};
 pub use fake::{Act, FakeRunner};
 pub use home::login_command;
 pub use job::{Rights, StepJob, StepLimits};
+#[cfg(test)]
+pub(crate) use opencode::opencode_answer;
 pub use program::Sign;
 pub use run::Runner;
 pub use runner::{AgentPlace, StepRunner};

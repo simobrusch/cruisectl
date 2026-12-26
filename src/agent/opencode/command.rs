@@ -17,7 +17,9 @@ use crate::ai;
 /// is an error.
 const AGENT: &str = "cruisectl";
 const SYSTEM: &str = "You are a coding agent that works on its own, in a sandbox. Do what the \
-    instructions say, with the tools that you have, and then say in a few words what you did.";
+    instructions say, with the tools that you have.";
+/// Only for a step without a form. With one, the answer has to be all that it says last.
+const SAY_WHAT: &str = " Then say in a few words what you did.";
 /// It waits for all that still runs before it ends, and has no setting against that.
 const LEAVE_NOTHING: &str = " Before you finish, end every program that you have left running.";
 
@@ -98,6 +100,10 @@ fn settings(program: &OpenCode, home: &Path) -> Value {
         Rights::Read => "",
         Rights::Write => LEAVE_NOTHING,
     };
+    let say_what = match program.shape {
+        Some(_) => "",
+        None => SAY_WHAT,
+    };
     json!({
         "share": "disabled",
         "default_agent": AGENT,
@@ -124,7 +130,7 @@ fn settings(program: &OpenCode, home: &Path) -> Value {
         }}},
         "agents": { AGENT: {
             "mode": "primary",
-            "system": format!("{SYSTEM}{leave_nothing}"),
+            "system": format!("{SYSTEM}{leave_nothing}{say_what}"),
             // On the last one it would only sum up, as if it was done. We count ourselves
             // and end it there.
             "steps": program.most_turns.saturating_add(1),
