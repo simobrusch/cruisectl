@@ -2,8 +2,9 @@
 
 use std::fmt;
 
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::de::Error;
+use serde::{Deserialize, Deserializer};
+use serde_json::{Number, Value, json};
 
 use crate::domain::Sha;
 use crate::domain::review::{AiFinding, Decision, FindingState, Reply, Said};
@@ -41,9 +42,18 @@ impl fmt::Debug for FixAnswers {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawAnswer {
+    #[serde(deserialize_with = "whole_number")]
     number: u64,
     how: RawHow,
     reason: Option<String>,
+}
+
+/// An integer can be written as 1.0 too, and the form allows that.
+fn whole_number<'de, D: Deserializer<'de>>(from: D) -> Result<u64, D::Error> {
+    let number = Number::deserialize(from)?;
+    let whole = || number.to_string().strip_suffix(".0")?.parse().ok();
+    let whole = number.as_u64().or_else(whole);
+    whole.ok_or_else(|| D::Error::custom("no whole number"))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
