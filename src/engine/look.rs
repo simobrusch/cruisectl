@@ -9,9 +9,10 @@ use crate::ports::{LOOK_LIMIT, PortError};
 const LOGIN_CHANGED: &str = "The login changed meanwhile.";
 
 impl Engine {
-    /// A work is here. For the rest it asks GitHub, but not as long as for a sync: somebody waits for it. Nothing
-    /// of it is kept but a plan for a merge, whose question needs it, and that nobody may
-    /// ask now: an open view asks again and again. The error is for the user.
+    /// A work is here. For the rest it asks GitHub, but not as long as for a sync: somebody
+    /// waits for it. Nothing of it is kept but a plan for a merge, whose question needs it,
+    /// and that nobody may ask now: an open view asks again and again. The error is for the
+    /// user.
     pub async fn look_at(&self, at: Subject) -> Result<Box<Content>, String> {
         if let Subject::Work(work) = at {
             let page = self.work_page(work).await?;

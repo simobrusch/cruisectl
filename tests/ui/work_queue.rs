@@ -63,6 +63,24 @@ fn works_are_listed_by_what_they_need() {
     );
 }
 
+/// It doesn't begin by itself, so moving it would change nothing.
+#[test]
+fn a_waiting_work_with_trouble_is_listed_only_once() {
+    let mut s = queue();
+    works_in(&mut s)[2].trouble = Some("The disk is full.".into());
+    let mut ui = opened(s);
+    ui.size = (80, 40);
+
+    let places = |ui: &Ui| {
+        let rows = rows(ui);
+        let found = rows.iter().enumerate();
+        let found = found.filter(|(_, row)| row.contains("PAY-155"));
+        found.map(|(place, _)| place).collect::<Vec<_>>()
+    };
+    assert_eq!(places(&ui).len(), 1, "{}", ui.text());
+    assert!(places(&ui)[0] < row_of(&ui, "At work"), "{}", ui.text());
+}
+
 #[test]
 fn the_question_of_the_row_with_the_cursor_is_below_the_list() {
     let ui = opened(queue());
