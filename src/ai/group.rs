@@ -5,8 +5,9 @@
 //! leaves its group is found as well, but only on Linux, and only if it kept
 //! our mark in its environment or its parents still run. If this process is
 //! killed, or has no time to wait, the guard does the same, but only knows the
-//! mark. It ends the group if one of it has the mark. Where nobody can see that, as on macOS, it trusts
-//! the number that the program has written into our private folder.
+//! mark. It ends the group if one of it has the mark. Where nobody can see that,
+//! as on macOS, it trusts the number that the program has written into our
+//! private folder.
 
 use std::ffi::OsString;
 use std::io;
