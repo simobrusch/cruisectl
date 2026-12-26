@@ -53,27 +53,26 @@ impl Engine {
             let desk = self.desk().ok_or(NO_AI)?;
             let ai = desk.ai.as_ref().ok_or(NO_AI)?;
             let project = key.project().unwrap_or_default();
-            let choosing = async {
+            let choose = async || {
                 let rules = desk.rules(project).await?;
                 ai.choose(account, (project, Purpose::Check), &rules, agreed)
                     .await
             };
-            let choice = match unless_stopped(&cancel, choosing).await? {
-                Chosen::Go(choice) => choice,
-                Chosen::Ask(question, target) => {
-                    return Ok(StoryAnswer::NeedsAiConsent {
-                        question,
-                        target: Box::new(target),
-                        unsaved: Vec::new(),
-                    });
-                }
-            };
+            // Whoever has to say yes first doesn't wait for the checks before this one.
+            if let Chosen::Ask(question, target) = unless_stopped(&cancel, choose()).await? {
+                return Ok(needs_yes(question, target));
+            }
             let turn = async { Ok(ai.turn.lock().await) };
             let _turn = unless_stopped(&cancel, turn).await?;
             // It can have waited for long, and somebody else may have asked the same.
             let story = match unless_stopped(&cancel, self.look_first(account, key)).await? {
                 First::Known(answer) => return Ok(answer),
                 First::Ask(story) => story,
+            };
+            // The settings can have changed meanwhile too.
+            let choice = match unless_stopped(&cancel, choose()).await? {
+                Chosen::Go(choice) => choice,
+                Chosen::Ask(question, target) => return Ok(needs_yes(question, target)),
             };
             let record = self.judge(ai, &choice, &story, &cancel).await?;
             self.tell_judged(*story, record).await
@@ -241,6 +240,14 @@ impl Engine {
                 (record, false)
             }
         }
+    }
+}
+
+fn needs_yes(question: String, target: AiTarget) -> StoryAnswer {
+    StoryAnswer::NeedsAiConsent {
+        question,
+        target: Box::new(target),
+        unsaved: Vec::new(),
     }
 }
 

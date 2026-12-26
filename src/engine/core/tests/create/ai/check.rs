@@ -10,6 +10,8 @@ use crate::ports::{NewComment, NewPost};
 const CHECK: Uuid = Uuid::from_u128(9);
 /// It has a text and criteria, so that only an AI can tell.
 const WHOLE: &str = "PAY-155";
+/// So does this one.
+const OTHER: &str = "PAY-142";
 /// It has no criteria.
 const BARE: &str = "PAY-157";
 
@@ -138,6 +140,30 @@ async fn two_windows_at_once_pay_once() {
     done(first.await.expect("no panic"));
     let text = done(second.await.expect("no panic"));
     assert!(text.starts_with("Nothing has changed"), "{text}");
+    assert_eq!(a.ai.runs().len(), 1);
+}
+
+/// A check can wait for a long time until the one before it is done.
+#[tokio::test(start_paused = true)]
+async fn an_ai_that_is_forbidden_while_the_check_waits_gets_nothing() {
+    let a = checker().await;
+    a.ai.take(60);
+    a.ai.say(Ok(answer("ready", "", &[])));
+    let first = a.start(check(WHOLE)).await;
+    let engine = a.w.t.engine.clone();
+    let other = AiRequest::Check {
+        id: Uuid::from_u128(10),
+        story: StoryKey(OTHER.into()),
+        agreed: None,
+    };
+    let second = tokio::spawn(async move { engine.new_story(None, StoryRequest::Ai(other)).await });
+    wait_ms(10_000).await;
+
+    let file = a.w.t.dir.path().join("settings.toml");
+    std::fs::write(file, "[ai]\nprograms = []").expect("write");
+
+    done(first.await.expect("no panic"));
+    failed(second.await.expect("no panic"));
     assert_eq!(a.ai.runs().len(), 1);
 }
 
