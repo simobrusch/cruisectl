@@ -9,12 +9,12 @@ const PROGRAM: Program = Program::OpenCode;
 /// The first one with `--pure`.
 const FIRST_OF_1: Version = Version(1, 3, 4);
 /// The oldest one whose options were looked at.
-const FIRST_OF_2: Version = Version(2, 2, 6);
+pub(in crate::agent) const FIRST_OF_2: Version = Version(2, 2, 6);
 
 /// The providers that `OpenCode` knows by itself, and the servers behind them.
 /// Those with an address in the user's settings are not in here. For Copilot,
 /// `api.github.com` is left out: an agent could write to it with any login.
-const PROVIDERS: [(&str, &[&str]); 5] = [
+pub(in crate::agent) const PROVIDERS: [(&str, &[&str]); 5] = [
     ("anthropic", &["api.anthropic.com"]),
     ("github-copilot", &copilot::MODELS),
     ("openai", &["api.openai.com"]),
@@ -25,7 +25,7 @@ const PROVIDERS: [(&str, &[&str]); 5] = [
 /// It never asks whether to trust a folder, so it doesn't get the settings,
 /// plugins and servers of the repo. The list of models is a part of it, so that
 /// it needs no other server for it.
-const ALONE: [&str; 5] = [
+pub(in crate::agent) const ALONE: [&str; 5] = [
     "OPENCODE_DISABLE_PROJECT_CONFIG",
     "OPENCODE_DISABLE_CLAUDE_CODE",
     "OPENCODE_DISABLE_AUTOUPDATE",

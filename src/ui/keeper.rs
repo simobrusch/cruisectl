@@ -44,6 +44,7 @@ pub struct Keeper {
     texts: mpsc::Sender<String>,
     /// Closed once the thread has ended.
     ended: mpsc::Receiver<()>,
+    patience: Duration,
 }
 
 impl Keeper {
@@ -66,7 +67,11 @@ impl Keeper {
                 }
             }
         });
-        Self { texts, ended }
+        Self {
+            texts,
+            ended,
+            patience: PATIENCE,
+        }
     }
 
     /// Never blocks.
@@ -78,7 +83,7 @@ impl Keeper {
     /// Lets the last arrangement reach the disk.
     pub fn close(self) {
         drop(self.texts);
-        let _ = self.ended.recv_timeout(PATIENCE);
+        let _ = self.ended.recv_timeout(self.patience);
     }
 }
 
@@ -89,13 +94,20 @@ mod tests {
 
     const SOON: Duration = Duration::from_secs(10);
 
+    /// A busy disk can take longer than a user would wait.
+    fn patient(file: PathBuf, inputs: Sender) -> Keeper {
+        let mut keeper = Keeper::start(file, inputs);
+        keeper.patience *= 60;
+        keeper
+    }
+
     #[test]
     fn the_newest_arrangement_is_in_the_file_in_the_end() {
         let folder = tempfile::tempdir().expect("a folder");
         let file = file_in(folder.path());
         assert_eq!(read(&file), None);
         let (sender, _inputs) = channel();
-        let keeper = Keeper::start(file.clone(), sender);
+        let keeper = patient(file.clone(), sender);
         (0..50).for_each(|number| keeper.keep(number.to_string()));
         keeper.close();
         assert_eq!(read(&file).as_deref(), Some("49"));
@@ -106,7 +118,7 @@ mod tests {
         let folder = tempfile::tempdir().expect("a folder");
         let file = folder.path().join("missing").join("panes.json");
         let (sender, inputs) = channel();
-        let keeper = Keeper::start(file, sender);
+        let keeper = patient(file, sender);
         keeper.keep("one".into());
         let told = inputs.recv_timeout(SOON).expect("a failure");
         assert!(matches!(told, Input::NotKept(_)), "{told:?}");

@@ -4,6 +4,7 @@ mod agents;
 mod closing_tests;
 mod crash_tests;
 mod folders;
+mod form_tests;
 mod github;
 mod login_tests;
 mod look_tests;
