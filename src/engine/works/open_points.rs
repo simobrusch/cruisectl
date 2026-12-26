@@ -6,7 +6,7 @@ use super::outside::{Failure, NoJob};
 use super::words::Words;
 use crate::domain::work::{MOST_CHECKS, MOST_JOBS, Open, Work};
 use crate::domain::{
-    Check, CheckState, Content, Failure as WhyFailed, Log, PrId, Subject, Talk, newest,
+    Check, CheckState, Content, Failure as WhyFailed, Log, Pr, PrId, PrState, Subject, Talk, newest,
 };
 use crate::ports::PortError;
 
@@ -64,15 +64,27 @@ impl Words {
         let mut found = OnGitHub::default();
         let has_checks = told.iter().any(|point| matches!(point, Open::Check { .. }));
         let has_remarks = told.iter().any(|point| matches!(point, Open::Remark(_)));
-        if !has_checks && !has_remarks {
+        let needs_github = has_checks || has_remarks;
+        let Some(pr) = work.pr.as_ref() else {
+            let why = "nobody knows which pull request it is about".into();
+            let again = false;
+            return if needs_github {
+                Err(Failure { why, again }.into())
+            } else {
+                Ok(found)
+            };
+        };
+        let shown = self.github.pr(pr).await;
+        if matches!(&shown, Ok(Some(shown)) if shown.state != PrState::Open) {
+            return Err(NoJob::Closed(pr.clone()));
+        }
+        // What the user or our reviewer wants can be done without an answer.
+        if !needs_github {
             return Ok(found);
         }
-        let pr = work.pr.as_ref().ok_or_else(|| Failure {
-            why: "nobody knows which pull request it is about".into(),
-            again: false,
-        })?;
         if has_checks {
-            self.add_checks(&mut found, work, pr, told).await?;
+            let shown = shown.map_err(|error| no_job(&error))?;
+            self.add_checks(&mut found, work, shown, told).await?;
         }
         if has_remarks {
             let talk = self.talk(pr).await.map_err(|error| no_job(&error))?;
@@ -92,10 +104,9 @@ impl Words {
         &self,
         found: &mut OnGitHub,
         work: &Work,
-        pr: &PrId,
+        shown: Option<Pr>,
         told: &[Open],
     ) -> Result<(), NoJob> {
-        let shown = self.github.pr(pr).await.map_err(|error| no_job(&error))?;
         let again = |why: &str| Failure {
             why: why.into(),
             again: true,

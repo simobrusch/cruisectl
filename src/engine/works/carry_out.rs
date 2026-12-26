@@ -287,17 +287,17 @@ async fn let_agent(task: &Task) -> Outcome {
         return Event::Ended { step, end, spent }.into();
     };
     // The agent didn't run, so its price is known as before.
-    let unspent = |end| Outcome {
+    let nothing = Spent {
+        micro_dollars: Some(0),
+        ..Spent::default()
+    };
+    let without_agent = |event: Event| Outcome {
         price: Some((conversation.id, task.price)),
-        ..Event::Ended {
-            step,
-            end,
-            spent: Spent {
-                micro_dollars: Some(0),
-                ..Spent::default()
-            },
-        }
-        .into()
+        ..event.into()
+    };
+    let unspent = |end| {
+        let spent = nothing;
+        without_agent(Event::Ended { step, end, spent })
     };
     let _folder = tokio::select! {
         biased;
@@ -309,6 +309,13 @@ async fn let_agent(task: &Task) -> Outcome {
         Err(_) if task.stop.is_cancelled() => return unspent(StepEnd::Stopped),
         Err(NoJob::Unreachable) => return unspent(StepEnd::Unreachable),
         Err(NoJob::Failed(failure)) => return unspent(failed(failure)),
+        Err(NoJob::Closed(pr)) => {
+            return without_agent(Event::Found {
+                step,
+                found: Found::ClosedPr(pr),
+                spent: Some(nothing),
+            });
+        }
         Err(NoJob::NothingToDo { tree, not_told }) => {
             return unspent(StepEnd::Done(Yield::Files {
                 tree,

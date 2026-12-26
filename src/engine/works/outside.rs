@@ -9,12 +9,12 @@ use tokio_util::sync::CancellationToken;
 
 use super::{fix, review};
 use crate::agent::{AgentEnd, AgentPlace, StepJob, StepRunner, TestEnd, TestStop};
-use crate::domain::Sha;
 use crate::domain::weakened::{Agreed, FilePair, WeakChange};
 use crate::domain::work::{
     Answer, Facts, LoopLimits, LoopRules, Merged, Open, Step, StepRecord, Tree, WeakId, WorkId,
     WorkPlace,
 };
+use crate::domain::{PrId, Sha};
 use crate::ports::{GitHub, LoopDeed, LoopHands};
 use crate::store::{Loaded, LostWork, Note, NoteKind, SavedWork, StepLine, StoreError, ToldStory};
 
@@ -244,6 +244,8 @@ pub enum NoJob {
     /// GitHub gives no answer for now. Trying again later can help, and nobody has to do
     /// anything.
     Unreachable,
+    /// Somebody has closed or merged the pull request.
+    Closed(PrId),
     /// These points were open, but no agent has to do anything about them any more. What
     /// GitHub and the reviewer say now counts. The folder has these files, which are those of
     /// the newest commit: nothing in it is left half done.
