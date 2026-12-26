@@ -1,15 +1,18 @@
 //! Agents beside each other, and beside the end of the engine.
 
+use std::fs;
 use std::time::Duration;
 
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use super::stage::*;
+use crate::ai::tests::fake::wait_until;
 use crate::domain::fixtures::key;
 use crate::domain::work::WorkRequest;
 use crate::domain::{AgentAnswer, How, JiraAccount, SessionState};
 use crate::engine::hosting::folders::Look;
+use crate::family::fake::{Started, process};
 use crate::protocol::ActionOutcome;
 use crate::store::{Program, SavedSession};
 
@@ -152,7 +155,149 @@ async fn the_engine_ends_only_after_the_work_is_put_away() {
     assert_eq!(stage.fake.did().last(), Some(&"leave".into()));
 }
 
+/// Ignores the end of its terminal, and says its number.
+const STAYS: &str = "trap '' HUP; echo $$ >ids.new; mv ids.new ids; while :; do sleep 0.1; done";
+
+/// It may still run then, and could get a new login after its last one was put away.
+#[tokio::test]
+async fn an_agent_that_never_told_its_end_is_put_away_by_the_next_engine() {
+    // In which order the runtime ends its tasks depends on their numbers modulo 4.
+    for shift in 0..4 {
+        let mut stage = Stage::new().await;
+        stage.fake.now().script = STAYS.into();
+        let hold = stage.engine.terminals().hold_searches();
+        for _ in 0..shift {
+            tokio::spawn(async {}).await.expect("should run");
+        }
+        let id = stage.start().await;
+        let agent = stage.program().await;
+        let before = stage.fake.did();
+        let release = hold();
+
+        let ending = stage.engine.end_sessions(Duration::from_millis(400));
+        tokio::join!(ending, stage.engine.close_works());
+
+        assert_eq!(
+            stage.fake.did(),
+            before,
+            "with the tasks shifted by {shift}"
+        );
+        drop(release);
+        stage.engine.give_up_running();
+        stage.engine.saved().await;
+        wait_until(|| agent.is_gone()).await;
+        stage.fake.now().before = Ok(Some("feat/PAY-155".into()));
+        stage.next_engine().await;
+        stage.run().await;
+        stage.until_put_away(id).await;
+        let took_over = format!("take over {REPO} feat/PAY-155");
+        assert_eq!(stage.fake.did().last(), Some(&took_over));
+    }
+}
+
+#[tokio::test]
+async fn an_agent_has_only_ended_if_it_was_told() {
+    let stage = Stage::new().await;
+    let engine = &stage.engine;
+    let agent = || {
+        let program = Program::Agent {
+            agent: "claude".into(),
+            story: key(STORY),
+            repo: REPO.into(),
+        };
+        stage.saved(program, SessionState::Working)
+    };
+    let (ended, lost) = (agent(), agent());
+    let ids = [ended.id, lost.id];
+    let told = engine.pretend(ended);
+    told.send_modify(|told| told.state = SessionState::Finished);
+    assert!(engine.until_ended(ids[0]).await);
+    let is_over = |x: &crate::domain::Session| x.state.is_over();
+    stage.until_session(ids[0], is_over).await;
+    assert!(engine.until_ended(ids[0]).await, "asked later");
+
+    drop(engine.pretend(lost));
+    {
+        let mut waiting = std::pin::pin!(engine.until_ended(ids[1]));
+        let is_early = timeout(Duration::from_millis(100), &mut waiting).await;
+        assert!(is_early.is_err(), "nobody knows that yet");
+        engine.end_sessions(Duration::from_secs(1)).await;
+        assert!(!waiting.await);
+    }
+    assert!(!engine.until_ended(ids[1]).await, "asked later");
+    // The end can also have been told just before. By chance, one could go well.
+    for _ in 0..10 {
+        let ended = agent();
+        let id = ended.id;
+        let told = engine.pretend(ended);
+        told.send_modify(|told| told.state = SessionState::Finished);
+        assert!(engine.until_ended(id).await, "told in time");
+    }
+}
+
+/// The same for one that is only just starting. Nobody knows of it yet.
+#[tokio::test]
+async fn an_agent_that_starts_while_the_engine_ends_is_left_to_the_next_engine() {
+    let stage = Stage::new().await;
+    stage.fake.now().script = STAYS.into();
+    let seen = stage.seen().await;
+    let terminals = stage.engine.terminals();
+    let hold = terminals.hold_searches();
+    let starts = hold();
+    let ending = async {
+        wait_until(|| terminals.is_starting()).await;
+        // The program starts, but the thread hears of it only once the engine ends.
+        let (goes_on, waits) = std::sync::mpsc::channel();
+        terminals.block(waits).await;
+        drop(starts);
+        let _agent = stage.program().await;
+        let _ends = hold();
+        terminals.sessions().is_closed = true;
+        drop(goes_on);
+        stage.engine.end_sessions(Duration::from_millis(400)).await;
+    };
+
+    let (answer, ()) = tokio::join!(stage.begin_with(seen), ending);
+
+    let AgentAnswer::Failed(why) = answer else {
+        panic!("{answer:?}");
+    };
+    assert!(why.starts_with("The engine is stopping"), "{why}");
+    let did = stage.fake.did();
+    assert!(!did.contains(&"login back".into()), "{did:?}");
+}
+
+/// The user waits for the end of the engine, for example to start a new version.
+#[tokio::test]
+async fn the_works_do_not_wait_for_a_thread_that_hangs() {
+    let stage = Stage::new().await;
+    stage.fake.now().script = STAYS.into();
+    stage.start().await;
+    let _agent = stage.program().await;
+    let before = stage.fake.did();
+    let (release, hangs) = std::sync::mpsc::channel();
+    stage.engine.terminals().block(hangs).await;
+
+    let mut ending = std::pin::pin!(stage.engine.end_sessions(Duration::from_millis(400)));
+    tokio::select! {
+        biased;
+        () = stage.engine.close_works() => {}
+        () = &mut ending => panic!("they waited"),
+    }
+
+    assert_eq!(stage.fake.did(), before);
+    drop(release);
+    ending.await;
+}
+
 impl Stage {
+    /// The program of its agent, once it runs `STAYS`.
+    async fn program(&self) -> Started {
+        let ids = self.fake.folder.join("ids");
+        wait_until(|| ids.exists()).await;
+        Started(vec![process(&fs::read_to_string(ids).expect("a number"))])
+    }
+
     /// An engine that was killed while these agents ran, the oldest first.
     async fn lost(&mut self, stories: &[(&str, SessionState)]) -> Vec<Uuid> {
         let save = |(story, state): &(&str, SessionState)| {
