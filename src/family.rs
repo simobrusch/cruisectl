@@ -102,6 +102,12 @@ impl Family {
     pub fn is_gone(&self) -> bool {
         !self.known.iter().any(Process::is_there)
     }
+
+    /// Whether the last search was empty. That says more than `is_gone`: those it
+    /// found may have started others before they ended.
+    pub fn found_nobody(&self) -> bool {
+        self.known.is_empty()
+    }
 }
 
 impl Process {
@@ -239,22 +245,97 @@ pub(crate) fn processes() -> Vec<Process> {
     ids.filter_map(Process::read).collect()
 }
 
-/// What a test started. It ends with the test, also if that fails.
+/// Programs, and a computer on which searches are slow.
 #[cfg(test)]
-pub(crate) struct Started(pub Vec<Process>);
+pub(crate) mod fake {
+    use std::io::{BufRead, BufReader, PipeReader, PipeWriter, Write, pipe};
+    use std::sync::mpsc::{Sender, channel};
+    use std::thread;
+    use std::time::{Duration, Instant};
 
-#[cfg(test)]
-impl Started {
-    pub fn is_gone(&self) -> bool {
-        !self.0.iter().any(Process::is_there)
+    use tokio::runtime::{Builder, Runtime};
+    use tokio::task::spawn_blocking;
+
+    use super::*;
+
+    /// What a test started. It ends with the test, also if that fails.
+    pub struct Started(pub Vec<Process>);
+
+    impl Started {
+        pub fn is_gone(&self) -> bool {
+            !self.0.iter().any(Process::is_there)
+        }
     }
-}
 
-#[cfg(test)]
-impl Drop for Started {
-    fn drop(&mut self) {
-        for one in &self.0 {
-            one.send(Signal::KILL);
+    impl Drop for Started {
+        fn drop(&mut self) {
+            for one in &self.0 {
+                one.send(Signal::KILL);
+            }
+        }
+    }
+
+    pub fn process(id: &str) -> Process {
+        let id = Pid::from_raw(id.trim().parse().expect("a number"));
+        Process::of(id.expect("an id")).expect("it runs")
+    }
+
+    /// Does one search after the other, so a test can hold them up.
+    pub fn slow_runtime() -> Runtime {
+        let mut runtime = Builder::new_current_thread();
+        let runtime = runtime.enable_all().max_blocking_threads(1).build();
+        runtime.expect("a runtime")
+    }
+
+    /// Whatever searches from now on waits until this is dropped.
+    pub fn hold_searches() -> Sender<()> {
+        let (release, held) = channel();
+        spawn_blocking(move || held.recv());
+        release
+    }
+
+    /// Waits for the searches that were begun. It blocks the runtime on purpose:
+    /// until the test waits for something else, nobody hears what they found.
+    pub fn finish_searches() {
+        let (tell, told) = channel();
+        spawn_blocking(move || tell.send(()));
+        told.recv().expect("should search");
+    }
+
+    /// Waits for a line, starts a program and ends. `3` is its input.
+    pub const LINK: &str = "read -r _ <&3; sleep 1000 & echo $!";
+
+    /// The other end of a `LINK`.
+    pub struct Link {
+        input: PipeWriter,
+        output: BufReader<PipeReader>,
+    }
+
+    impl Link {
+        /// Also what it needs as its input and output.
+        pub fn new() -> (Self, PipeReader, PipeWriter) {
+            let (theirs, input) = pipe().expect("a pipe");
+            let (output, writer) = pipe().expect("a pipe");
+            let output = BufReader::new(output);
+            (Self { input, output }, theirs, writer)
+        }
+
+        pub fn read(&mut self) -> Process {
+            let mut line = String::new();
+            self.output.read_line(&mut line).expect("read");
+            process(&line)
+        }
+
+        /// Gives the program that it has started, once it has ended itself.
+        pub fn go_on(&mut self, link: &Process) -> Process {
+            self.input.write_all(b"\n").expect("write");
+            let next = self.read();
+            let start = Instant::now();
+            while link.is_there() {
+                assert!(start.elapsed() < Duration::from_secs(20), "should end");
+                thread::sleep(Duration::from_millis(5));
+            }
+            next
         }
     }
 }
