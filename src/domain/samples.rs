@@ -126,8 +126,32 @@ pub fn stories() -> Vec<Story> {
         criteria: vec!["Visa works".into()],
         comments: vec![comment()],
         readiness,
+        updated: None,
+        mark: None,
     };
-    readiness.map(story).into()
+    let marked = |(by, holds)| {
+        let answer = ReadyAnswer {
+            readiness: Readiness::Unclear("No goal.".into()),
+            questions: vec!["Who pays?".into()],
+        };
+        Story {
+            updated: Some(at(9)),
+            mark: Some(Box::new(StoryMark {
+                answer,
+                by,
+                at: at(8),
+                holds,
+            })),
+            ..story(Readiness::Unknown)
+        }
+    };
+    let marks = [
+        (ReadyBy::Agent("Codex".into()), Holds::Yes),
+        (ReadyBy::Rules, Holds::Changed),
+        (ReadyBy::Me, Holds::Unsure),
+    ];
+    let marks = marks.map(marked);
+    readiness.map(story).into_iter().chain(marks).collect()
 }
 
 pub fn sessions() -> Vec<Session> {
@@ -346,6 +370,7 @@ pub fn details() -> StoryDetails {
             comments: Some("Customers would see it.".into()),
             time: Some("Off.".into()),
         },
+        updated: Some(at(8)),
     }
 }
 

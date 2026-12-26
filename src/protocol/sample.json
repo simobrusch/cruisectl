@@ -1,5 +1,5 @@
 {
-  "protocol": 35,
+  "protocol": 41,
   "to_engine": [
     [
       {
@@ -6389,6 +6389,158 @@
               "name": "To Do"
             },
             "title": "Pay by card"
+          },
+          {
+            "assignee": {
+              "id": "a1",
+              "name": "Alex"
+            },
+            "comments": [
+              {
+                "at": "1970-01-01T00:00:01Z",
+                "author": {
+                  "id": "a1",
+                  "name": "Alex"
+                },
+                "from_ai": false,
+                "place": "src/card.rs:3",
+                "resolved": true,
+                "text": "Please rename this."
+              }
+            ],
+            "criteria": [
+              "Visa works"
+            ],
+            "description": "Cards",
+            "epic": "PAY-9",
+            "id": "10001",
+            "key": "PAY-1",
+            "kind": "Story",
+            "mark": {
+              "answer": {
+                "questions": [
+                  "Who pays?"
+                ],
+                "readiness": {
+                  "Unclear": "No goal."
+                }
+              },
+              "at": "1970-01-01T00:00:08Z",
+              "by": {
+                "Agent": "Codex"
+              },
+              "holds": "Yes"
+            },
+            "points": 1.5,
+            "rank": 1,
+            "readiness": "Unknown",
+            "sprint": 1,
+            "status": {
+              "id": "to-do",
+              "name": "To Do"
+            },
+            "title": "Pay by card",
+            "updated": "1970-01-01T00:00:09Z"
+          },
+          {
+            "assignee": {
+              "id": "a1",
+              "name": "Alex"
+            },
+            "comments": [
+              {
+                "at": "1970-01-01T00:00:01Z",
+                "author": {
+                  "id": "a1",
+                  "name": "Alex"
+                },
+                "from_ai": false,
+                "place": "src/card.rs:3",
+                "resolved": true,
+                "text": "Please rename this."
+              }
+            ],
+            "criteria": [
+              "Visa works"
+            ],
+            "description": "Cards",
+            "epic": "PAY-9",
+            "id": "10001",
+            "key": "PAY-1",
+            "kind": "Story",
+            "mark": {
+              "answer": {
+                "questions": [
+                  "Who pays?"
+                ],
+                "readiness": {
+                  "Unclear": "No goal."
+                }
+              },
+              "at": "1970-01-01T00:00:08Z",
+              "by": "Rules",
+              "holds": "Changed"
+            },
+            "points": 1.5,
+            "rank": 1,
+            "readiness": "Unknown",
+            "sprint": 1,
+            "status": {
+              "id": "to-do",
+              "name": "To Do"
+            },
+            "title": "Pay by card",
+            "updated": "1970-01-01T00:00:09Z"
+          },
+          {
+            "assignee": {
+              "id": "a1",
+              "name": "Alex"
+            },
+            "comments": [
+              {
+                "at": "1970-01-01T00:00:01Z",
+                "author": {
+                  "id": "a1",
+                  "name": "Alex"
+                },
+                "from_ai": false,
+                "place": "src/card.rs:3",
+                "resolved": true,
+                "text": "Please rename this."
+              }
+            ],
+            "criteria": [
+              "Visa works"
+            ],
+            "description": "Cards",
+            "epic": "PAY-9",
+            "id": "10001",
+            "key": "PAY-1",
+            "kind": "Story",
+            "mark": {
+              "answer": {
+                "questions": [
+                  "Who pays?"
+                ],
+                "readiness": {
+                  "Unclear": "No goal."
+                }
+              },
+              "at": "1970-01-01T00:00:08Z",
+              "by": "Me",
+              "holds": "Unsure"
+            },
+            "points": 1.5,
+            "rank": 1,
+            "readiness": "Unknown",
+            "sprint": 1,
+            "status": {
+              "id": "to-do",
+              "name": "To Do"
+            },
+            "title": "Pay by card",
+            "updated": "1970-01-01T00:00:09Z"
           }
         ],
         "synced_at": "1970-01-01T00:00:07Z",
@@ -8405,6 +8557,7 @@
                 }
               ],
               "title": "Pay by card",
+              "updated": "1970-01-01T00:00:08Z",
               "url": "https://shop.example/browse/PAY-1"
             }
           },

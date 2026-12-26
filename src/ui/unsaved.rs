@@ -145,5 +145,7 @@ fn blank(
         criteria: Vec::new(),
         comments: Vec::new(),
         readiness: Readiness::Unknown,
+        updated: None,
+        mark: None,
     }
 }

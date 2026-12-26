@@ -20,6 +20,7 @@ use super::edit::Edits;
 use super::hub::Hub;
 use super::linking::Links;
 use super::login::Whose;
+use super::marks::Marks;
 use super::order::Orders;
 use super::parts::{Unread, fill_in, once};
 use super::post::Posts;
@@ -114,6 +115,8 @@ pub struct State {
     pub edits: Edits,
     /// Comments and logged time that aren't in Jira yet.
     pub posts: Posts,
+    /// Which stories can be started, as far as somebody has checked.
+    pub marks: Marks,
     pub stop: Stop,
     pub undo: HashMap<Uuid, Vec<Undo>>,
     /// Set by an offline error, until Jira answers anything again.
@@ -161,6 +164,7 @@ impl State {
             new_stories: Entries::default(),
             edits: Edits::default(),
             posts: Posts::default(),
+            marks: Marks::default(),
             stop: Stop::default(),
             undo: HashMap::new(),
             offline: false,
@@ -220,6 +224,7 @@ impl State {
         self.sessions = self.loaded(Source::SavedSessions, self.store.load());
         self.load_log();
         self.load_own_sessions();
+        self.load_marks();
     }
 
     pub fn loaded<T>(&mut self, source: Source, result: Result<Loaded<T>, StoreError>) -> Vec<T> {
@@ -241,7 +246,8 @@ impl State {
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        let stories = self.shown_stories();
+        let mut stories = self.shown_stories();
+        self.show_marks(&mut stories);
         let account = self.whose.account.as_ref();
         let has = |key: &StoryKey| find(&stories, key).is_some();
         Snapshot {

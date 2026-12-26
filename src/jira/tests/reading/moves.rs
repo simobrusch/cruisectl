@@ -18,8 +18,9 @@ async fn a_story_in_two_readable_lists_is_asked_for_again() {
         (issue.sprint, issue.updated) = (None, now);
     });
 
-    let read = reader.next().await;
-    assert_eq!(read.data, None, "the first list wins for now");
+    let read = reader.next().await.data.expect("another time of PAY-2");
+    let first = order(&read, Some(1));
+    assert_eq!(first, ["PAY-1", "PAY-2"], "the first list wins for now");
     let read = reader.next().await.data.expect("data");
 
     assert_eq!(order(&read, Some(1)), ["PAY-1"]);

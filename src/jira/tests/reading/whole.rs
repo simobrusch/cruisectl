@@ -360,3 +360,36 @@ async fn nothing_is_sent_for_an_odd_key() {
     }
     assert_eq!(reader.fake.seen().len(), 0);
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_time_of_the_last_change_is_the_same_on_the_board_and_in_the_story() {
+    let (reader, board) = Reader::with(Data::scrum()).await;
+    let read_story = async || {
+        let details = reader.jira.details(&StoryKey("PAY-1".into()), None).await;
+        details.expect("a story").updated
+    };
+    let first = find(&board, "10001").updated;
+    assert!(first.is_some());
+    assert_eq!(read_story().await, first);
+
+    advance(Duration::from_secs(100)).await;
+    reader
+        .fake
+        .edit(|data| data.set(1, "summary", json!("Pay by card")));
+
+    let later = reader.next().await.data.expect("news");
+    assert!(find(&later, "10001").updated > first);
+    assert_eq!(read_story().await, find(&later, "10001").updated);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_odd_time_is_no_time() {
+    let mut data = Data::scrum();
+    data.set(1, "description", document("Pay by card."));
+    let odd = json!({"id": "10001", "key": "PAY-1", "fields": {"updated": "yesterday"}});
+    data.once("/rest/api/3/issue/PAY-1", Reply::json(200, &odd));
+
+    let (_, details) = read(data).await;
+
+    assert_eq!(details.expect("a story").updated, None);
+}

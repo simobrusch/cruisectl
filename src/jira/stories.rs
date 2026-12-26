@@ -3,10 +3,10 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::wire::{issue_id, text};
+use super::wire::{self, issue_id, text};
 use crate::domain::{Person, Readiness, Status, StatusId, Story, StoryKey};
 
-const FIELDS: &str = "summary,issuetype,status,assignee,parent";
+const FIELDS: &str = "summary,issuetype,status,assignee,parent,updated";
 
 /// The fields to ask for. `estimate` is the one that the board uses.
 pub(super) fn fields(estimate: Option<&str>) -> String {
@@ -44,6 +44,8 @@ pub(super) fn story(issue: &Value, estimate: Option<&str>) -> Option<Story> {
         criteria: Vec::new(),
         comments: Vec::new(),
         readiness: Readiness::Unknown,
+        updated: wire::time(&fields["updated"]),
+        mark: None,
     })
 }
 

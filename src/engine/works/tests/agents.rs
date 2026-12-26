@@ -97,6 +97,7 @@ impl Judge for World {
         Ok(FirstLook::Ask(Box::new(Asked {
             job,
             story: crate::domain::Fingerprint::of_details(&crate::domain::samples::details()),
+            updated: None,
             left_out: Vec::new(),
             known: None,
         })))

@@ -9,8 +9,11 @@ use sha2::{Digest, Sha256};
 use super::plain::comparable;
 use super::{Linked, Missing, Readiness, Story, StoryDetails};
 
+mod mark;
 #[cfg(test)]
 mod tests;
+
+pub use mark::{Holds, StoryMark};
 
 /// Changes with what is hashed. All saved answers become old then.
 const FORM: &str = "story 1";
@@ -255,6 +258,10 @@ pub struct ReadyRecord {
     /// The repo whose code the AI could look at.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<String>,
+    /// When the story had changed for the last time as it was read. Then nobody has to
+    /// read it again to know that it is still the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated: Option<Timestamp>,
 }
 
 impl ReadyRecord {
@@ -266,6 +273,7 @@ impl ReadyRecord {
             at,
             left_out: Vec::new(),
             repo: None,
+            updated: None,
         }
     }
 
@@ -299,7 +307,13 @@ impl ReadyRecord {
             at,
             left_out,
             repo: None,
+            updated: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_updated(self, updated: Option<Timestamp>) -> Self {
+        Self { updated, ..self }
     }
 
     /// The AI could look at the code of this repo.

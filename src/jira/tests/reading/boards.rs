@@ -182,7 +182,7 @@ async fn estimates_come_from_the_field_of_the_board() {
         let seen = reader.fake.seen();
         let lists = seen.iter().filter(|x| !is_for_ids(x));
         let mut fields = lists.flat_map(|x| param(x, "fields"));
-        assert!(fields.all(|x| x == "summary,issuetype,status,assignee,parent"));
+        assert!(fields.all(|x| x == "summary,issuetype,status,assignee,parent,updated"));
     }
 }
 

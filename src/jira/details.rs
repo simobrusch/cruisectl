@@ -12,7 +12,7 @@ use super::{adf, thread, wire};
 use crate::domain::{Attachment, Block, Closed, Linked, StoryDetails, StoryKey};
 use crate::ports::PortError;
 
-const FIELDS: &str = "summary,description,subtasks,issuelinks,attachment,project";
+const FIELDS: &str = "summary,description,subtasks,issuelinks,attachment,project,updated";
 
 /// `site` is the host name for the address that people open. If the story still
 /// has `known` comments, only the newest ones are read.
@@ -69,6 +69,7 @@ fn story_of(issue: &Value, pages: &str, asked: StoryKey) -> Result<StoryDetails,
             comments: closed(&fields["project"]).map(String::from),
             time: None,
         },
+        updated: wire::time(&fields["updated"]),
         key,
     })
 }

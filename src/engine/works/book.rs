@@ -22,11 +22,37 @@ const PAUSE: Duration = Duration::from_millis(100);
 
 /// The store of a profile, which others may use as well.
 #[derive(Clone)]
-pub struct StoreBook(Arc<Mutex<Store>>);
+pub struct StoreBook {
+    store: Arc<Mutex<Store>>,
+    /// Hears of each saved answer whether a story is ready.
+    hears: Option<Hears>,
+}
+
+type Hears = Arc<dyn Fn(SavedReady) + Send + Sync>;
 
 impl StoreBook {
     pub fn new(store: Arc<Mutex<Store>>) -> Self {
-        Self(store)
+        Self { store, hears: None }
+    }
+
+    #[must_use]
+    pub fn telling(self, hears: impl Fn(SavedReady) + Send + Sync + 'static) -> Self {
+        Self {
+            hears: Some(Arc::new(hears)),
+            ..self
+        }
+    }
+
+    /// The same answer with another time, unless there is a newer answer by now.
+    pub async fn renew_ready(&self, old: SavedReady, new: SavedReady) -> Result<(), StoreError> {
+        self.call(move |store| {
+            let saved = store.ready_record(&old.site, &old.story)?;
+            if saved.is_some_and(|saved| saved == old.record) {
+                store.save_ready(&new)?;
+            }
+            Ok(())
+        })
+        .await
     }
 
     async fn call<T: Send + 'static>(
@@ -36,7 +62,7 @@ impl StoreBook {
         let began = Instant::now();
         let call = Arc::new(call);
         loop {
-            let (store, once) = (self.0.clone(), call.clone());
+            let (store, once) = (self.store.clone(), call.clone());
             let result = spawn_blocking(move || {
                 // A panic leaves the database as it was before or after a write.
                 once(&mut store.lock().unwrap_or_else(PoisonError::into_inner))
@@ -95,7 +121,12 @@ impl Book for StoreBook {
     }
 
     async fn save_ready(&self, ready: SavedReady) -> Result<(), StoreError> {
-        self.call(move |store| store.save_ready(&ready)).await
+        let told = ready.clone();
+        self.call(move |store| store.save_ready(&ready)).await?;
+        if let Some(hears) = &self.hears {
+            hears(told);
+        }
+        Ok(())
     }
 
     async fn save(&self, page: Page) -> Result<(), StoreError> {

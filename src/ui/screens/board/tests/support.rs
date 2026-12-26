@@ -174,6 +174,8 @@ pub fn story(name: &str, column: &str) -> Story {
         criteria: Vec::new(),
         comments: Vec::new(),
         readiness: Readiness::Unknown,
+        updated: None,
+        mark: None,
     }
 }
 

@@ -455,7 +455,13 @@ pub fn saved_ready() -> Vec<SavedReady> {
     let ready = Readiness::Ready.into();
     let agent = ReadyRecord::by_agent(story_print(), "Codex".into(), ready, Vec::new(), at(5));
     let agent = agent.with_repo("shop/pay");
-    let all = [("PAY-1", mine), ("PAY-2", rules), ("PAY-3", agent)];
+    let read_at = agent.clone().with_updated(Some(at(4)));
+    let all = [
+        ("PAY-1", mine),
+        ("PAY-2", rules),
+        ("PAY-3", agent),
+        ("PAY-4", read_at),
+    ];
     all.map(saved).to_vec()
 }
 

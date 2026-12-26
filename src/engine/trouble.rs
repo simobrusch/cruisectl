@@ -51,6 +51,8 @@ pub enum Source {
     LoopSettings,
     /// The saved data of the works.
     Works,
+    /// The answers whether stories can be started.
+    SavedMarks,
     /// Texts that were still in the user's editor.
     Editor,
     /// The same for comments.

@@ -144,9 +144,9 @@ async fn unreadable_features_keep_the_old_ones() {
     });
     advance(Duration::from_secs(60 * 60)).await;
 
-    let read = reader.next().await;
+    let read = reader.next().await.data.expect("another time of PAY-1");
 
-    assert_eq!(read.data, None, "still without estimates");
+    assert_eq!(find(&read, "10001").points, None, "still without estimates");
     // Then it doesn't wait for another hour.
     reader.fake.edit(|data| {
         data.broken.clear();

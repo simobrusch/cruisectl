@@ -16,7 +16,8 @@ use super::save_queue::{Job, Part, SaveQueue};
 use super::trouble::Source;
 use crate::domain::{JiraAccount, LogEntry, ReviewDraft};
 use crate::store::{
-    self, Cached, Loaded, Meta, PrLink, RemarkAnswer, SavedDeed, SavedSession, Store, StoreError,
+    self, Cached, Loaded, Meta, PrLink, RemarkAnswer, SavedDeed, SavedReady, SavedSession, Store,
+    StoreError,
 };
 
 /// How long to try while another program has locked the database.
@@ -99,6 +100,10 @@ impl Disk {
 
     pub fn load_account(&self) -> Result<Option<JiraAccount>, StoreError> {
         lock(&self.0.store).load_account()
+    }
+
+    pub fn ready_records(&self) -> Result<Loaded<SavedReady>, StoreError> {
+        lock(&self.0.store).ready_records()
     }
 
     /// Whether the last run left a board that has to go.

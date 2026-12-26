@@ -90,6 +90,8 @@ pub(super) fn create(data: &mut JiraData, new: &NewStory) -> Result<Created, Por
         criteria: Vec::new(),
         comments: Vec::new(),
         readiness: Readiness::Unknown,
+        updated: None,
+        mark: None,
     });
     let is_known = |id: &String| form.fields.iter().any(|field| field.id == *id);
     let given = new.fields.iter().filter(|(_, value)| !is_empty(value));
