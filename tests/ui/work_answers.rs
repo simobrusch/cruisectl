@@ -388,6 +388,15 @@ fn a_question_does_not_promise_that_all_is_deleted() {
     }
 }
 
+#[test]
+fn commits_may_be_only_here_if_a_part_can_not_be_read() {
+    let mut ui = opened(over(with_change(Change::Yes)));
+    ui.keys("x");
+    let text = question(&ui);
+    assert!(text.contains("Nothing here tells you of it"), "{text}");
+    assert!(!text.contains("may be only here"), "{text}");
+}
+
 /// Its last step can end behind the question and leave something in the folder.
 #[test]
 fn a_question_about_a_work_asks_again_with_what_is_left_now() {
@@ -407,6 +416,18 @@ fn a_question_about_a_work_asks_again_with_what_is_left_now() {
     assert_eq!(asked_for(&early), []);
     let (_, request) = asked_once(&ui.keys("y"));
     assert_eq!(request, told(1, 9, forget(with_change(Change::Yes))));
+}
+
+/// It reads the same, but the engine would take no answer to the old one.
+#[test]
+fn a_question_about_a_work_is_about_the_newest_state() {
+    let mut ui = opened(over(None));
+    ui.keys("x");
+    let mut later = over(None);
+    works_in(&mut later)[0].since = ago(5);
+    show(&mut ui, later);
+    let (_, request) = asked_once(&ui.keys("y"));
+    assert_eq!(request, told(1, 5, forget(None)));
 }
 
 /// Scrolled to its end, the question stays as it is.
@@ -521,6 +542,22 @@ fn from_the_list_no_work_is_forgotten_that_left_something_behind() {
     assert!(!ui.shows("Please confirm"), "{}", ui.text());
     let why = "Open it with Enter first. There is what it has left behind, and where.";
     assert!(ui.bottom().contains(why), "{}", ui.text());
+}
+
+#[test]
+fn names_in_a_question_about_a_work_are_clean() {
+    let bad = "\u{1b}[31m\u{202e}b\u{e0061}ad";
+    let mut s = over(None);
+    works_in(&mut s)[0].branch = bad.into();
+    works_in(&mut s)[0].repo = bad.into();
+    let mut ui = opened(s);
+    ui.keys("x");
+    let text = ui.text();
+    assert!(question(&ui).contains("The branch is"), "{text}");
+    assert!(
+        !text.contains(['\u{1b}', '\u{202e}', '\u{e0061}']),
+        "{text:?}"
+    );
 }
 
 #[test]

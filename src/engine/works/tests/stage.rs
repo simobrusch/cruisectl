@@ -71,6 +71,9 @@ impl Book for Fused {
 
     async fn forget(&self, work: WorkId) -> Result<(), StoreError> {
         self.world.point().await;
+        if self.is_slow.load(Ordering::Relaxed) {
+            sleep(SHORT).await;
+        }
         self.has_space()?;
         self.book.forget(work).await?;
         self.world.point().await;
