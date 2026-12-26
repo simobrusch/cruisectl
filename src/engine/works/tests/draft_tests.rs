@@ -142,8 +142,8 @@ async fn a_public_repo_hears_nothing_about_the_story() {
     assert_eq!(pr.title, "Change by an agent");
     assert!(pr.body.contains("Story: `PAY-1`\n"), "{}", pr.body);
     let small = pr.body.to_lowercase();
-    for secret in ["atlassian", "pay by card", "pay  by card", "browse"] {
-        assert!(!small.contains(secret), "{secret} is in:\n{}", pr.body);
+    for word in ["atlassian", "pay by card", "pay  by card", "browse"] {
+        assert!(!small.contains(word), "{word} is in:\n{}", pr.body);
     }
 
     // A name of its own is fine.
@@ -211,8 +211,8 @@ async fn nothing_of_this_computer_gets_into_the_texts() {
     .await;
 
     assert_eq!(pr.title, "Read src/pay.rs with ***");
-    for secret in ["/home", "hunter22", "12ab34cd", "works/feat"] {
-        assert!(!pr.body.contains(secret), "{secret} is in:\n{}", pr.body);
+    for word in ["/home", "hunter22", "12ab34cd", "works/feat"] {
+        assert!(!pr.body.contains(word), "{word} is in:\n{}", pr.body);
     }
     assert_eq!(pr.body.matches("src/pay.rs").count(), 2, "{}", pr.body);
 }
