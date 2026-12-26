@@ -28,6 +28,11 @@ pub(super) struct Comment {
 }
 
 impl Comment {
+    /// In bytes, about as it is sent.
+    pub fn size(&self) -> usize {
+        self.data.to_string().len()
+    }
+
     pub fn told(&self, number: u64) -> Value {
         let mut told = self.data.clone();
         told["number"] = number.into();
@@ -56,7 +61,7 @@ pub(super) fn finding(
         data["added"] = texts.line(more.as_str()).into();
     }
     if let Some(criterion) = criterion(finding, known.criteria) {
-        data["criterion"] = texts.line(criterion).into();
+        data["criterion"] = texts.start_of_line(criterion, LONGEST).into();
     }
     if is_wanted {
         data["user_wants"] = true.into();

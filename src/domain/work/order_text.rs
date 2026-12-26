@@ -33,10 +33,16 @@ use crate::domain::{Failure, Log, Sha, Talk};
 
 pub use answers::{FixAnswers, NoAnswers, answers_shape, read_answers, settle_findings};
 use checks::FailedCheck;
+use comments::Comment;
 
 /// An agent does better with a few comments at a time. The rest stays open and
 /// comes with the next round.
 const MOST_COMMENTS: usize = 50;
+/// In bytes, of all comments in one order. With more, an agent loses sight of the
+/// first ones.
+const MOST_OF_COMMENTS: usize = 64 * 1024;
+/// The rest comes with the next round too.
+const MOST_CHECKS: usize = 50;
 /// Of the files in conflict. Most of the others have marks that an agent can look for.
 const MOST_FILES: usize = 200;
 
@@ -114,6 +120,7 @@ pub fn fix_order(told: &[Open], known: &PointFacts) -> FixOrder {
             continue;
         }
         let comment = match point {
+            Open::Check { .. } if checks.len() == MOST_CHECKS => Err(NotTold::TooMany),
             Open::Check { name, run, job } => {
                 checks.push(FailedCheck {
                     name,
@@ -140,7 +147,7 @@ pub fn fix_order(told: &[Open], known: &PointFacts) -> FixOrder {
         }
     }
     comments.sort_by_key(|(_, comment)| comment.rank);
-    let later = comments.split_off(comments.len().min(MOST_COMMENTS));
+    let later = comments.split_off(fitting(&comments));
     not_told.extend((later.into_iter()).map(|(point, _)| (point.clone(), NotTold::TooMany)));
 
     let mut order = Writer::default();
@@ -166,6 +173,17 @@ pub fn fix_order(told: &[Open], known: &PointFacts) -> FixOrder {
     }
     let asked = comments.into_iter().map(|(point, _)| point.clone());
     order.end(asked.collect(), not_told)
+}
+
+/// How many of the comments fit into one order. The first one always does, since
+/// otherwise nobody would ever be told of it.
+fn fitting(comments: &[(&Open, Comment)]) -> usize {
+    let mut size = 0;
+    let fits = comments.iter().take(MOST_COMMENTS).take_while(|(_, one)| {
+        size += one.size();
+        size <= MOST_OF_COMMENTS
+    });
+    comments.len().min(fits.count().max(1))
 }
 
 /// Whether the files have to change because of a finding. One that is only about
@@ -238,11 +256,17 @@ impl Texts<'_> {
 
     /// So many characters of the text, and whether that is all of it.
     fn start(&self, text: &str, most: usize) -> (String, bool) {
-        let text = self.whole(text);
-        let text = text.trim_end();
-        match text.char_indices().nth(most) {
-            Some((end, _)) => (format!("{}…", &text[..end]), false),
-            None => (text.to_owned(), true),
-        }
+        cut(self.whole(text).trim_end(), most)
+    }
+
+    fn start_of_line(&self, text: &str, most: usize) -> String {
+        cut(&self.line(text), most).0
+    }
+}
+
+fn cut(text: &str, most: usize) -> (String, bool) {
+    match text.char_indices().nth(most) {
+        Some((end, _)) => (format!("{}…", &text[..end]), false),
+        None => (text.to_owned(), true),
     }
 }

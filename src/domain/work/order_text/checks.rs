@@ -10,8 +10,16 @@ const MOST_LOGS: usize = 64 * 1024;
 /// So many jobs have a log. With more, each log would be too small to tell
 /// anything, and they mostly fail for the same reason.
 const MOST_JOBS: usize = 20;
+/// In bytes, of all messages that a program takes for the reason. They have a room
+/// of their own, so that a long one never takes the place of the log, by which an
+/// agent can see whether it is right.
+const MOST_REASONS: usize = 32 * 1024;
+/// Of the runs, so many jobs are named and the others are only counted.
+const MOST_NAMED: usize = 50;
 /// In characters.
 const LONGEST_MESSAGE: usize = 4_000;
+/// In characters. A step without a name has its commands as one.
+const LONGEST_NAME: usize = 200;
 
 const NOT_READ: &str = "Nobody could read why it failed";
 const NOT_LISTED: &str = "Other jobs of the run may have failed too, but nobody could read them";
@@ -33,29 +41,63 @@ pub(super) struct FailedCheck<'a> {
 struct Found<'a> {
     name: &'a str,
     jobs: Vec<&'a FailedJob>,
+    /// How many of its jobs aren't named.
+    more: usize,
     missing: Vec<&'static str>,
 }
 
+/// A room that some texts share. What one leaves over is for the next ones.
+struct Room {
+    left: usize,
+    texts: usize,
+}
+
+impl Room {
+    fn for_next(&self) -> usize {
+        self.left / self.texts.max(1)
+    }
+
+    fn take(&mut self, used: usize) {
+        self.left = self.left.saturating_sub(used);
+        self.texts = self.texts.saturating_sub(1);
+    }
+}
+
 pub(super) fn told(checks: &[FailedCheck], known: &PointFacts, texts: &Texts) -> Value {
-    let found: Vec<Found> = (checks.iter())
+    let mut found: Vec<Found> = (checks.iter())
         .map(|check| look_up(check, checks, known.failures))
         .collect();
+    let mut names_left = MOST_NAMED;
+    // A check that is a job by itself always has it.
+    let runs = (found.iter_mut().zip(checks)).filter(|(_, check)| check.job.is_none());
+    for (run, _) in runs {
+        let named = run.jobs.len().min(names_left);
+        run.more = run.jobs.len() - named;
+        run.jobs.truncate(named);
+        names_left -= named;
+    }
     let count = found.iter().map(|check| check.jobs.len()).sum::<usize>();
-    let mut jobs_left = count.min(MOST_JOBS);
-    let mut room_left = MOST_LOGS;
+    let mut logs = Room {
+        left: MOST_LOGS,
+        texts: count.min(MOST_JOBS),
+    };
+    let mut reasons = Room {
+        left: MOST_REASONS,
+        texts: count,
+    };
     let mut job = |job: &FailedJob| {
-        if jobs_left == 0 {
-            return without_log(job, texts);
+        if logs.texts == 0 {
+            return without_log(job, &mut reasons, texts);
         }
-        // What one leaves over is for the next ones.
-        let (told, used) = with_log(job, known.logs, room_left / jobs_left, texts);
-        jobs_left -= 1;
-        room_left -= used;
-        told
+        with_log(job, known.logs, &mut logs, &mut reasons, texts)
     };
     let mut check = |found: &Found| {
         let jobs: Vec<Value> = found.jobs.iter().map(|one| job(one)).collect();
-        let mut told = json!({ "check": texts.line(found.name), "jobs": jobs });
+        let name = texts.start_of_line(found.name, LONGEST_NAME);
+        let mut told = json!({ "check": name, "jobs": jobs });
+        if found.more > 0 {
+            told["more_jobs"] = found.more.into();
+        }
         if !found.missing.is_empty() {
             told["missing"] = json!(found.missing);
         }
@@ -74,6 +116,7 @@ fn look_up<'a>(
     let mut found = Found {
         name: check.name,
         jobs: Vec::new(),
+        more: 0,
         missing: Vec::new(),
     };
     let Some((_, failure)) = failure else {
@@ -102,30 +145,35 @@ fn look_up<'a>(
     found
 }
 
-fn without_log(job: &FailedJob, texts: &Texts) -> Value {
+fn without_log(job: &FailedJob, reasons: &mut Room, texts: &Texts) -> Value {
     let mut told = named(job, texts);
     if let Some(finding) = job.finding.as_ref().filter(|finding| finding.is_sure) {
-        told["probably"] = reason(finding, texts);
+        told["probably"] = reason(finding, reasons, texts);
     }
     told["missing"] = json!([TOO_MANY]);
     told
 }
 
-/// Also how many bytes of its log are in it.
-fn with_log(job: &FailedJob, logs: &[(u64, Log)], room: usize, texts: &Texts) -> (Value, usize) {
+fn with_log(
+    job: &FailedJob,
+    logs: &[(u64, Log)],
+    room: &mut Room,
+    reasons: &mut Room,
+    texts: &Texts,
+) -> Value {
     let mut told = named(job, texts);
     let error = job.finding.as_ref();
     let error = error.and_then(|finding| finding.index_in(&job.log.lines));
     let whole = whole_log(job, logs);
     let (log, start) = whole.unwrap_or((&job.log, 0));
-    let parts = log::parts(log, error.map(|at| start + at), room, texts);
+    let parts = log::parts(log, error.map(|at| start + at), room.for_next(), texts);
+    room.take(parts.size);
     // A guess can only be judged beside the lines that it was made from.
     let has_lines = !parts.lines.is_empty();
     let finding = job.finding.as_ref();
     if let Some(finding) = finding.filter(|finding| has_lines || finding.is_sure) {
-        told["probably"] = reason(finding, texts);
+        told["probably"] = reason(finding, reasons, texts);
     }
-    let used = parts.size;
     if has_lines {
         parts.add_to(&mut told);
     }
@@ -136,7 +184,7 @@ fn with_log(job: &FailedJob, logs: &[(u64, Log)], room: usize, texts: &Texts) ->
     if !missing.is_empty() {
         told["missing"] = missing.into();
     }
-    (told, used)
+    told
 }
 
 /// The whole log of the job, and where the few lines of its failure begin in it.
@@ -159,15 +207,23 @@ fn whole_log<'a>(job: &FailedJob, logs: &'a [(u64, Log)]) -> Option<(&'a Log, us
 }
 
 fn named(job: &FailedJob, texts: &Texts) -> Value {
-    let mut told = json!({ "job": texts.line(&job.name) });
+    let mut told = json!({ "job": texts.start_of_line(&job.name, LONGEST_NAME) });
     if let Some(step) = &job.step {
-        told["step"] = texts.line(&step.name).into();
+        told["step"] = texts.start_of_line(&step.name, LONGEST_NAME).into();
     }
     told
 }
 
-fn reason(finding: &Finding, texts: &Texts) -> Value {
-    let (text, _) = texts.start(&finding.text.join("\n"), LONGEST_MESSAGE);
+fn reason(finding: &Finding, room: &mut Room, texts: &Texts) -> Value {
+    let (mut text, _) = texts.start(&finding.text.join("\n"), LONGEST_MESSAGE);
+    let most = room.for_next();
+    if text.len() > most + '…'.len_utf8() {
+        let mut ends = (0..=most).rev();
+        let end = ends.find(|end| text.is_char_boundary(*end));
+        text.truncate(end.unwrap_or(0));
+        text.push('…');
+    }
+    room.take(text.len());
     let mut told = json!({ "text": text });
     if let Some(place) = &finding.place {
         told["file"] = texts.line(&place.path).into();
