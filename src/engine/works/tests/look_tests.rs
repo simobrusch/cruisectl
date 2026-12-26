@@ -139,6 +139,7 @@ async fn a_closed_pr_of_the_branch_is_a_question() {
     };
     stage.world.truth().prs.push(FakePr {
         id: id.clone(),
+        by: ME.into(),
         branch: "feat/pay-1".into(),
         title: "An earlier try".into(),
         state: State::Closed(fixtures::at(1)),

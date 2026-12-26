@@ -1,14 +1,19 @@
 //! The Git folder that an agent gets, and what happens to the last one.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::time::Duration;
 
 use jiff::Timestamp;
 
 use super::hidden::HIDDEN;
 use super::remove::kept;
+use super::story::Story;
 use super::world::{BRANCH, World, has_sandbox};
-use crate::git::{AgentGit, Busy, GitError, Kept, LostCommit, Operation, Store, WorkFolders};
+use crate::git::{
+    AgentGit, Busy, GitError, Imported, Kept, LostCommit, Operation, Store, WorkFolders,
+};
 
 #[tokio::test]
 async fn an_agent_starts_where_the_work_folder_is() {
@@ -325,4 +330,173 @@ async fn all_paths_for_the_sandbox_are_real() {
     for path in [&agent.folder, &agent.git, &agent.reads[0]] {
         assert_eq!(path, &path.canonicalize().expect("path"));
     }
+}
+
+/// Its messages could stop the checks on GitHub, and it was told not to commit.
+#[tokio::test]
+async fn commits_of_an_agent_that_nobody_watches_are_not_taken_over() {
+    let story = Story::new().await;
+    if !has_sandbox(&story.world.git) {
+        return;
+    }
+    let folders = &story.world.folders;
+    let agent = folders.prepare_unattended(&story.folder).await;
+    let agent = agent.expect("should prepare");
+    story.world.agent_work(&agent, "round.rs");
+    fs::write(story.path("later.rs"), "later\n").expect("write");
+
+    let committed = story.commit(&story.start).await;
+
+    assert_eq!(
+        story.parents(&committed),
+        std::slice::from_ref(&story.start)
+    );
+    let message = ["show", "--no-patch", "--format=%B", committed.as_str()];
+    assert_eq!(story.git(&message), "work");
+    let files = story.files_in(committed.as_str());
+    for file in ["round.rs", "later.rs"] {
+        assert!(files.contains(&file.to_string()), "{files:?}");
+    }
+    let old = folders.old_agents().await.expect("list");
+    assert_eq!(old.len(), 1, "nothing is lost");
+    folders
+        .prepare_agent(&story.folder)
+        .await
+        .expect("the next one");
+}
+
+/// Its files are those from before, so nobody would see that something is missing.
+#[tokio::test]
+async fn a_stash_of_an_agent_that_nobody_watches_is_named_once() {
+    let story = Story::new().await;
+    if !has_sandbox(&story.world.git) {
+        return;
+    }
+    let folders = &story.world.folders;
+    let agent = folders.prepare_unattended(&story.folder).await;
+    let agent = agent.expect("should prepare");
+    story.write("total.rs", "changed\n");
+    story.world.agent_git(&agent, &["stash", "--quiet"]);
+
+    assert_stash_is_named(&story).await;
+}
+
+/// Nobody has watched what the agent wrote into the settings of its Git folder.
+#[tokio::test]
+async fn getting_a_stash_as_the_error_says_starts_nothing_of_the_agent() {
+    let story = Story::new().await;
+    if !has_sandbox(&story.world.git) {
+        return;
+    }
+    let agent = story.world.folders.prepare_unattended(&story.folder);
+    let agent = agent.await.expect("should prepare");
+    story.write("total.rs", "changed\n");
+    story.world.agent_git(&agent, &["stash", "--quiet"]);
+    let (program, traces) = (story.world.path("program"), story.world.path("traces"));
+    fs::write(&program, format!("#!/bin/sh\ntouch {}\n", traces.display())).expect("write");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("mode");
+    let config = agent.git.join("config");
+    let program = program.display();
+    let settings = format!(
+        "{}[core]\n\tfsmonitor = {program}\n[uploadpack]\n\tpackObjectsHook = {program}\n",
+        fs::read_to_string(&config).expect("read")
+    );
+    fs::write(&config, settings).expect("write");
+
+    let error = story.world.folders.tree(&story.folder).await;
+
+    let text = error.expect_err("a stash").to_string();
+    let commands: Vec<&str> = text.split('"').skip(1).step_by(2).collect();
+    assert_eq!(commands.len(), 2, "{text}");
+    for command in commands {
+        let words: Vec<&str> = command.split(' ').collect();
+        assert_eq!(words[0], "git");
+        story.git(&words[1..]);
+    }
+    let file = fs::read_to_string(story.path("total.rs")).expect("read");
+    assert_eq!(file, "changed\n");
+    assert!(!traces.exists());
+}
+
+/// Git may also keep its name in a list, and a list that can't be read hides one.
+#[tokio::test]
+async fn a_stash_that_could_be_there_is_named_too() {
+    let commit = "1".repeat(40);
+    let packed = format!("{commit} refs/heads/main\n{commit} refs/stash\n");
+    let too_long = "\n".repeat(100_000);
+    for (name, text) in [
+        ("refs/stash", format!("{commit}\n")),
+        ("packed-refs", packed),
+        ("packed-refs", too_long),
+    ] {
+        let story = Story::new().await;
+        if !has_sandbox(&story.world.git) {
+            return;
+        }
+        let agent = story.world.folders.prepare_unattended(&story.folder);
+        let agent = agent.await.expect("should prepare");
+        fs::create_dir_all(agent.git.join("refs")).expect("folder");
+        fs::write(agent.git.join(name), text).expect("write");
+
+        assert_stash_is_named(&story).await;
+    }
+}
+
+async fn assert_stash_is_named(story: &Story) {
+    let folders = &story.world.folders;
+    let error = folders.tree(&story.folder).await.expect_err("a stash");
+    let old = folders.old_agents().await.expect("list");
+    assert_eq!(old.len(), 1, "it is kept");
+    let (folder, old) = (story.folder.path().into(), old[0].path.clone());
+    assert_eq!(error, GitError::Stash { folder, old });
+    story.tree().await;
+}
+
+/// A fast disk moves several within a millisecond, which is the time in their names.
+#[tokio::test]
+async fn folders_that_are_put_aside_right_after_each_other_all_stay() {
+    let world = World::new().await;
+    let git = world.folders.agent_of(BRANCH);
+    for number in 0..100 {
+        fs::create_dir_all(&git).expect("folder");
+        fs::write(git.join("number"), number.to_string()).expect("write");
+        world.folders.put_agent_aside(BRANCH).await.expect("aside");
+    }
+
+    let old = world.folders.old_agents().await.expect("list");
+    let number = |path: &Path| fs::read_to_string(path.join("number")).expect("read");
+    let numbers: Vec<_> = old.iter().map(|old| number(&old.path)).collect();
+    let newest_first: Vec<_> = (0..100).rev().map(|number| number.to_string()).collect();
+    assert_eq!(numbers, newest_first);
+}
+
+/// The next one can be an agent that the user talks to.
+#[tokio::test]
+async fn commits_of_the_next_agent_count_again() {
+    let story = Story::new().await;
+    if !has_sandbox(&story.world.git) {
+        return;
+    }
+    let folders = &story.world.folders;
+    let first = folders.prepare_unattended(&story.folder).await;
+    let left = story
+        .world
+        .agent_work(&first.expect("should prepare"), "round.rs");
+    let second = story.world.prepare(&story.folder).await;
+    let commit = story.world.agent_work(&second, "next.rs");
+
+    story.tree().await;
+    assert_eq!(story.head(), commit);
+
+    // Whoever puts an old one back wants what is in it.
+    let old = folders.old_agents().await.expect("list");
+    let old = old.last().expect("the first one");
+    folders
+        .prepare_unattended(&story.folder)
+        .await
+        .expect("a third");
+    folders.restore_agent(old).await.expect("should put back");
+    let imported = folders.import(&story.folder).await.expect("should import");
+    let theirs = matches!(&imported, Imported::Diverged { theirs, .. } if *theirs == left);
+    assert!(theirs, "{imported:?}");
 }

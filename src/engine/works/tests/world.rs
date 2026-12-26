@@ -31,6 +31,8 @@ pub struct Folder {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FakePr {
     pub id: PrId,
+    /// The login that opened it.
+    pub by: String,
     pub branch: String,
     pub title: String,
     pub state: State,
@@ -109,6 +111,16 @@ pub struct Plan {
     pub weakened: Option<String>,
     /// The login that the works act for, if it isn't [`ME`].
     pub me: Option<String>,
+    /// The message of all commits, if it isn't the usual one.
+    pub message: Option<String>,
+    /// Our tests fail until the files have this.
+    pub tests_want: Option<String>,
+    /// The server that tests can't reach, if it is another one than `example.com`.
+    pub blocked: Option<String>,
+    /// The settings name no tests.
+    pub has_no_tests: bool,
+    /// The guide on the main branch.
+    pub guide: Guide,
 }
 
 #[derive(Default)]

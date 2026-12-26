@@ -300,7 +300,7 @@ fn since() -> Timestamp {
 async fn found(client: &Client, deed: &Deed) -> Result<Found, Failed> {
     let sent = Sent {
         since: Some(since()),
-        id: None,
+        ..Sent::default()
     };
     find(&Reader::new(client.for_user()), deed, &sent).await
 }

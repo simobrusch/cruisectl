@@ -101,6 +101,8 @@ pub struct Sent {
     pub since: Option<Timestamp>,
     /// What GitHub named when it took the deed, see [`Made::Pending`].
     pub id: Option<String>,
+    /// The other logins of the user that may have sent it, as IDs of persons.
+    pub earlier: Vec<String>,
 }
 
 #[async_trait]

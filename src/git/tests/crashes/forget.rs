@@ -14,16 +14,18 @@ const FEW: usize = 3;
 /// The user has taken back their commit, and someone has written to a file that
 /// was moved away.
 async fn forget_with_stops(each: usize) {
+    let mut story = Story::with_files(&FILES).await;
+    let start = story.head();
+    let (ours, _) = in_conflict(&story, &start, 0).await;
+    story.git(&["reset", "--quiet", "HEAD~1"]);
+    story.write("a.rs", "solved\n");
+    let late = story.path(".git/cruisectl-files/old/b.rs");
+    fs::create_dir_all(late.parent().expect("folder")).expect("folder");
+    fs::write(late, "late\n").expect("write");
+    let (head, open) = (story.head(), story.still_open().await);
+    let saved = story.world.save();
     for after in (0..MOST).step_by(each) {
-        let mut story = Story::with_files(&FILES).await;
-        let start = story.head();
-        let (ours, _) = in_conflict(&story, &start, 0).await;
-        story.git(&["reset", "--quiet", "HEAD~1"]);
-        story.write("a.rs", "solved\n");
-        let late = story.path(".git/cruisectl-files/old/b.rs");
-        fs::create_dir_all(late.parent().expect("folder")).expect("folder");
-        fs::write(late, "late\n").expect("write");
-        let (head, open) = (story.head(), story.still_open().await);
+        story.rewind(&saved).await;
 
         let work = async |story: &Story| story.forget(Some(&open)).await;
         let was_stopped = stops(&mut story, after, work).await;
@@ -66,21 +68,23 @@ async fn no_crash_while_a_merge_is_forgotten_loses_anything() {
 /// Someone else has ended the merge, and an undo of that is cut off. The branch
 /// can have all of main then, while the files are the old ones.
 async fn forget_a_cut_off_undo(by_agent: bool, each: usize) {
+    let mut story = Story::with_files(&FILES).await;
+    if by_agent && !has_sandbox(&story.world.git) {
+        return;
+    }
+    let start = story.head();
+    let (ours, main) = in_conflict(&story, &start, 0).await;
+    story.write("a.rs", "ours 0\nmain 0\n");
+    if by_agent {
+        let agent = story.world.prepare(&story.folder).await;
+        agent_merges(&story, &agent, &main);
+    } else {
+        merged_by(|words| story.git(words), &main);
+    }
+    let saved = story.world.save();
     let mut asked = 0;
     for after in (0..MOST).step_by(each) {
-        let mut story = Story::with_files(&FILES).await;
-        if by_agent && !has_sandbox(&story.world.git) {
-            return;
-        }
-        let start = story.head();
-        let (ours, main) = in_conflict(&story, &start, 0).await;
-        story.write("a.rs", "ours 0\nmain 0\n");
-        if by_agent {
-            let agent = story.world.prepare(&story.folder).await;
-            agent_merges(&story, &agent, &main);
-        } else {
-            merged_by(|words| story.git(words), &main);
-        }
+        story.rewind(&saved).await;
 
         let was_stopped = stops(&mut story, after, async |story| story.undo().await).await;
 

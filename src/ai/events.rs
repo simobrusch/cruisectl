@@ -36,6 +36,11 @@ pub(super) fn candidate(messages: &[String]) -> Candidate {
     }
 }
 
+/// Every JSON object in what a model wrote, the last one last.
+pub(crate) fn objects_in(message: &str) -> Vec<Value> {
+    candidate(&[message.into()]).values
+}
+
 /// The JSON objects in a text, which may have words or a fence around them.
 fn objects(text: &str) -> Vec<Value> {
     let mut found = Vec::new();

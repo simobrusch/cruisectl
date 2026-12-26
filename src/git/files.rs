@@ -41,7 +41,7 @@ fn try_read(path: &Path) -> io::Result<Vec<u8>> {
     Ok(text)
 }
 
-fn is_missing(error: &io::Error) -> bool {
+pub(super) fn is_missing(error: &io::Error) -> bool {
     matches!(
         error.kind(),
         io::ErrorKind::NotFound | io::ErrorKind::NotADirectory

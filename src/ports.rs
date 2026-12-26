@@ -399,6 +399,11 @@ pub trait Agents: Send + Sync {
     fn of_demo(&self, _folder: &Path) -> Vec<DemoAgent> {
         Vec::new()
     }
+
+    /// What plays an agent that was told this in a demo.
+    fn play(&self, _instructions: &str) -> Option<Launch> {
+        None
+    }
 }
 
 /// A program that plays an agent.

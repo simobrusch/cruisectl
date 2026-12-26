@@ -124,6 +124,7 @@ fn questions_are_kept() {
                 }],
                 commit: Some(Sha("a1".into())),
                 change: Change::Theirs,
+                is_incomplete: false,
             },
             points: vec![Open::Remark(RemarkId("r".into()))],
         }),

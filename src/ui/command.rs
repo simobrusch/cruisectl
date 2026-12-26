@@ -135,7 +135,7 @@ pub enum Cmd {
 impl Cmd {
     /// Whether its key does nothing yet on any screen.
     pub fn is_later(self) -> bool {
-        matches!(self, Cmd::StartAgent | Cmd::Status | Cmd::TakeOver)
+        matches!(self, Cmd::Status | Cmd::TakeOver)
     }
 
     /// Whether it changes nothing but what the user sees. Everything else must

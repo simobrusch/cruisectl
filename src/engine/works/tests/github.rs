@@ -81,7 +81,7 @@ impl LoopHands for World {
         if !self.is_logged_in(me) {
             return Err(PortError::NotSent(other_login().to_string()));
         }
-        let made = self.truth().make(deed);
+        let made = self.truth().make(me, deed);
         self.point().await;
         if self.loses_answer() {
             return Err(PortError::NoAnswer("The connection broke off.".into()));
@@ -97,7 +97,7 @@ impl LoopHands for World {
         if let Some(error) = self.truth().plan.bad_look.take() {
             return Err(error);
         }
-        Ok(self.truth().find(deed, sent))
+        Ok(self.truth().find(me, deed, sent))
     }
 
     async fn now(&self) -> Option<Timestamp> {
@@ -112,7 +112,7 @@ impl Truth {
         prs.find(|pr| pr.id == *id).expect("a pull request")
     }
 
-    fn make(&mut self, deed: &LoopDeed) -> Made {
+    fn make(&mut self, me: &str, deed: &LoopDeed) -> Made {
         let is_new = match deed {
             LoopDeed::Describe { pr, part, .. } => self.pr(pr).part.as_ref() != Some(part),
             _ => true,
@@ -136,6 +136,7 @@ impl Truth {
                 let is_asked = self.plan.has_review_rule;
                 self.prs.push(FakePr {
                     id: id.clone(),
+                    by: me.into(),
                     branch: branch.clone(),
                     title: title.clone(),
                     state: State::Open,
@@ -164,13 +165,16 @@ impl Truth {
         Made::Done
     }
 
-    fn find(&mut self, deed: &LoopDeed, sent: &Sent) -> Sought {
+    fn find(&mut self, me: &str, deed: &LoopDeed, sent: &Sent) -> Sought {
         if Deed::from(deed.clone()).is_sought_by_time() && sent.since.is_none() {
             return Sought::Unclear;
         }
         let is_done = match deed {
             LoopDeed::Open { branch, .. } => {
-                let pr = self.prs.iter().find(|pr| pr.branch == *branch);
+                // GitHub shows those of other people too, and they are none of ours.
+                let is_ours = |by: &String| by == me || sent.earlier.contains(by);
+                let mut prs = self.prs.iter();
+                let pr = prs.find(|pr| pr.branch == *branch && is_ours(&pr.by));
                 return pr.map_or(Sought::NotMade(None), |pr| {
                     Sought::Made(Made::Opened(pr.id.clone()))
                 });

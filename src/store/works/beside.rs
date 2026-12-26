@@ -66,9 +66,11 @@ impl Beside {
             account: reader.part("account"),
             agent: reader.part("agent"),
             me,
+            earlier: reader.part("earlier"),
             prices: reader.part("prices"),
             sent: reader.part("sent"),
             last_run: reader.part("last_run"),
+            told: reader.part("told"),
             weakened: reader.part("weakened"),
         };
         lost.logins += usize::from(is_login_lost);
