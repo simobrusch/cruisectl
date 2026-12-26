@@ -421,7 +421,11 @@ impl Task {
         match script.read(&self.saved, &self.record, given, end).await {
             Reading::Plan(text) => done(Yield::Plan(text)),
             Reading::Built(answers) => match outside.folders.tree(place).await {
-                Ok(tree) => done(Yield::Files { tree, answers }),
+                Ok(tree) => done(Yield::Files {
+                    tree,
+                    answers,
+                    not_told: Vec::new(),
+                }),
                 Err(failure) => (failed(failure), nothing),
             },
             Reading::Reviewed(findings) => {

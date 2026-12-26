@@ -185,9 +185,23 @@ impl Turn<'_> {
                 let round = u8::from(record.step == Step::Fix);
                 Self::look(Work { round, ..work }, record)
             }
-            _ if work.pushed.is_some() => self.start_round(work),
+            _ if work.pushed.is_some() => self.carry_out_orders(work),
             _ => self.repair(work),
         }
+    }
+
+    /// A round for what the user wants. A conflict that GitHub sees has to be in the folder
+    /// first, or no agent can solve it.
+    pub(super) fn carry_out_orders(self, work: Work) -> Next {
+        let is_unmerged = |open: &Open| matches!(open, Open::Conflict(files) if files.is_empty());
+        if !work.open.iter().any(is_unmerged) {
+            return self.start_round(work);
+        }
+        let counts = Counts {
+            merges: work.counts.merges.saturating_add(1),
+            ..work.counts
+        };
+        self.go_to(Work { counts, ..work }, Step::MergeMain)
     }
 
     fn go_on(self, work: Work) -> Next {

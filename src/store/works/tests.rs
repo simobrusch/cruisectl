@@ -282,6 +282,7 @@ pub fn step_lines() -> Vec<StepLine> {
             Yield::Files {
                 tree: tree(),
                 answers,
+                not_told: Vec::new(),
             },
         ),
         done(

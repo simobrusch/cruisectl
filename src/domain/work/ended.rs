@@ -31,7 +31,7 @@ impl Turn<'_> {
         let work = match end {
             StepEnd::Unreachable | StepEnd::Stopped => work,
             // GitHub has answered, so the next outage is another one.
-            _ if step == Step::Review => over(work, WaitKind::Outage),
+            _ if matches!(step, Step::Review | Step::Fix) => over(work, WaitKind::Outage),
             _ => work,
         };
         let closed = |work: Work| Work { step: None, ..work };
@@ -186,7 +186,12 @@ impl Turn<'_> {
         let Some(known) = learn(work.clone(), record, result) else {
             return self.ask(work, Need::StepUnclear(step));
         };
-        let is_later = |open: &&Open| !record.before.told.contains(open);
+        let not_told = match result {
+            Yield::Files { not_told, .. } => &not_told[..],
+            _ => &[],
+        };
+        let told = &record.before.told;
+        let is_later = |open: &&Open| !told.contains(open) || not_told.contains(open);
         let later: Vec<Open> = work.open.iter().filter(is_later).cloned().collect();
         let (known, seen) = see_result(known, result);
         let counts = Counts {
@@ -205,6 +210,12 @@ impl Turn<'_> {
             ..known
         };
         match (step, result) {
+            // Nobody asked the agent for anything, so the files are as they should be.
+            (Step::Fix, _)
+                if !told.is_empty() && told.iter().all(|open| not_told.contains(open)) =>
+            {
+                self.go_to(work, Step::Test)
+            }
             (Step::Build | Step::Fix, _) => self.built(work, seen, &later),
             _ if seen == Seen::Old => self.stands_still(work, Standstill::OldTree, &later),
             _ if seen == Seen::MaybeOld => {
@@ -319,7 +330,18 @@ impl Turn<'_> {
     }
 
     fn merged(self, work: Work, merged: &Merged) -> Next {
+        let has_orders = work.open.iter().any(|open| open.order().is_some());
+        // GitHub only says that there is a conflict. Git has looked now.
+        let is_other = |open: &&Open| !matches!(open, Open::Conflict(_));
+        let others: Vec<Open> = work.open.iter().filter(is_other).cloned().collect();
         match merged {
+            // Once it is pushed, the team can have the work again, without what the user
+            // wants.
+            Merged::Done { .. } if has_orders => self.start_round(Work {
+                open: others,
+                ..work
+            }),
+            Merged::Nothing if has_orders => self.start_round(work),
             Merged::Nothing if work.head == work.pushed => {
                 let work = self.enter(work, Phase::Checking);
                 self.ask(work, Need::ConflictUnclear)
@@ -333,7 +355,7 @@ impl Turn<'_> {
             }
             Merged::Conflict { files, .. } => {
                 let conflict = Open::Conflict(files.clone());
-                let open = [vec![conflict], work.open.clone()].concat();
+                let open = [vec![conflict], others].concat();
                 self.start_round(Work { open, ..work })
             }
         }

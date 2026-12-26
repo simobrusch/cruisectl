@@ -66,7 +66,9 @@ fn reviewing() -> Work {
 fn keeps_away(mut work: Work, from: i64, to: i64) -> Work {
     for time in from..=to {
         let event = match &work.step {
-            Some(_) => ends(&work, StepEnd::Unreachable),
+            Some(_) if work.runs_agent() => ends(&work, StepEnd::Unreachable),
+            // Before an agent goes on, somebody looks at its folder.
+            Some(_) => well(&work),
             None if work.waits_for_agent() => Event::Start,
             None => Event::Time,
         };
@@ -107,19 +109,29 @@ fn a_review_waits_an_hour_for_github_at_most() {
     assert_eq!(again.hold, None, "the user allowed as much again");
 }
 
+fn fixing() -> Work {
+    let work = checking(queued());
+    until(told(&work, failing(&work, "lint", "bad")).work, Step::Fix)
+}
+
 /// Otherwise a second outage would be a question at once.
 #[test]
-fn a_review_that_ran_ends_the_outage() {
-    for end in [StepEnd::Done(Yield::Reviewed), StepEnd::Stalled] {
-        let mut work = keeps_away(reviewing(), 0, 40);
+fn an_agent_that_ran_ends_the_outage() {
+    for (work, end) in [
+        (reviewing(), StepEnd::Done(Yield::Reviewed)),
+        (reviewing(), StepEnd::Stalled),
+        (fixing(), StepEnd::Done(files(Tree("fixed".into())))),
+        (fixing(), StepEnd::Stalled),
+    ] {
+        let mut work = keeps_away(work, 0, 40);
         for time in 41.. {
-            if work.step.is_some() {
+            if work.runs_agent() {
                 break;
             }
-            let event = if work.waits_for_agent() {
-                Event::Start
-            } else {
-                Event::Time
+            let event = match &work.step {
+                Some(_) => well(&work),
+                None if work.waits_for_agent() => Event::Start,
+                None => Event::Time,
             };
             work = send_at(&work, &event, minutes(time)).work;
         }

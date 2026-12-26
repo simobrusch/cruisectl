@@ -89,7 +89,7 @@ impl Turn<'_> {
             // somebody has to look for them again.
             Phase::Doing(Step::Push) if work.step.is_none() => self.go_to(work, Step::Inspect),
             Phase::Doing(_) => self.resume(work),
-            _ if has_orders => self.start_round(super::user::new_rounds(work)),
+            _ if has_orders => self.carry_out_orders(super::user::new_rounds(work)),
             _ => self.go_to(work, Step::Test),
         }
     }

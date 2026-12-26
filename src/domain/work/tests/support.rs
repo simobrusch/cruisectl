@@ -89,8 +89,11 @@ pub fn finds(work: &Work, found: Found) -> Event {
 
 /// The files after a fix that says nothing about its points.
 pub fn files(tree: Tree) -> Yield {
-    let answers = Vec::new();
-    Yield::Files { tree, answers }
+    Yield::Files {
+        tree,
+        answers: Vec::new(),
+        not_told: Vec::new(),
+    }
 }
 
 /// Looks every minute from the first one to the last one, each time with this.

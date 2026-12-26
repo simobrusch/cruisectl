@@ -91,3 +91,59 @@ fn what_the_user_sends_back_from_the_team_is_fixed_once() {
     let next = told(&pushed, ready(failing(&pushed, "lint", "other")));
     assert_eq!((next.work.phase, next.order), (Phase::WithTeam, None));
 }
+
+/// The user sends this back, with a conflict in it. Returns the merge of the main branch.
+fn sent_back_with_a_conflict() -> Work {
+    let work = checking(queued());
+    let mut bad = ready(failing(&work, "lint", "bad"));
+    bad.evidence.conflict = Some(true);
+    let asked = told(&work, bad).work;
+    let back = wish(&asked, Wish::SendBack("Please fix it".into()));
+    assert_eq!(does(&back), Step::MergeMain);
+    assert_eq!((back.work.round, back.work.counts.merges), (0, 1));
+    back.work
+}
+
+/// As long as the merge hasn't begun, there is nothing in the folder that an agent could solve.
+#[test]
+fn a_conflict_is_merged_before_the_agent_gets_an_order() {
+    let wished = order(1, "Please fix it");
+    let work = sent_back_with_a_conflict();
+    let ends = |merged| {
+        send(
+            &work,
+            &ends(&work, StepEnd::Done(Yield::MergedMain(merged))),
+        )
+        .work
+    };
+
+    let files = vec!["src/card.rs".to_owned()];
+    let both = Merged::Conflict {
+        files: files.clone(),
+        tree: Tree("in conflict".into()),
+    };
+    let work_with = |first: Option<Open>| -> Vec<Open> {
+        let mut open: Vec<Open> = first.into_iter().collect();
+        open.extend([open_check("lint"), wished.clone()]);
+        open
+    };
+    let fix = ends(both);
+    assert_eq!((fix.phase, fix.round), (Phase::Doing(Step::Fix), 1));
+    assert_eq!(fix.open, work_with(Some(Open::Conflict(files))));
+
+    // Without this, the order would wait until the merge is pushed, and the team has it
+    // again by then.
+    let done = ends(Merged::Done {
+        commit: Sha("merge".into()),
+        tree: Tree("merged".into()),
+    });
+    assert_eq!((done.phase, done.round), (Phase::Doing(Step::Fix), 1));
+    assert_eq!(done.open, work_with(None));
+    let fixed = until(done, Step::Push);
+    assert_eq!(fixed.hold, None);
+
+    // Git doesn't see it, but the order can be carried out all the same.
+    let nothing = ends(Merged::Nothing);
+    assert_eq!(nothing.phase, Phase::Doing(Step::Fix));
+    assert!(nothing.open.contains(&wished));
+}

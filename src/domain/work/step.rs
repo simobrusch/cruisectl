@@ -120,6 +120,10 @@ pub enum Yield {
     Files {
         tree: Tree,
         answers: Vec<Answer>,
+        /// The points that it was not told about after all, for example since they were
+        /// settled meanwhile. They stay open, and nobody expects a change for them.
+        #[serde(default)]
+        not_told: Vec<Open>,
     },
     Tested {
         /// The files as the tests have left them.

@@ -35,6 +35,7 @@ fn answered(work: &Work, points: &[Open], reason: &str) -> Work {
     let files = Yield::Files {
         tree: last_files(work),
         answers: points.iter().map(answer).collect(),
+        not_told: Vec::new(),
     };
     send(work, &ends(work, StepEnd::Done(files))).work
 }
@@ -101,6 +102,7 @@ fn a_claim_that_all_is_fixed_changes_nothing() {
     let files = Yield::Files {
         tree: last_files(&work),
         answers: points().map(fixed).to_vec(),
+        not_told: Vec::new(),
     };
     let stopped = send(&work, &ends(&work, StepEnd::Done(files))).work;
     assert!(matches!(need(&stopped), Need::NoProgress { .. }));
@@ -116,6 +118,86 @@ fn a_wish_beside_rejected_comments_stays_open() {
     };
     let work = until(told(&work, comments(&work)).work, Step::Fix);
     assert_eq!(answered(&work, &points(), REASON).open, [wished]);
+}
+
+/// The fix leaves these files. It has told the agent all but these points.
+fn left_out(work: &Work, tree: Tree, points: &[Open]) -> Work {
+    let files = Yield::Files {
+        tree,
+        answers: Vec::new(),
+        not_told: points.to_vec(),
+    };
+    send(work, &ends(work, StepEnd::Done(files))).work
+}
+
+/// The check has passed meanwhile, for example.
+#[test]
+fn an_agent_that_was_told_nothing_did_not_stand_still() {
+    let work = commented();
+    let work = left_out(&work, last_files(&work), &points());
+    assert_eq!((work.phase, &work.hold), (Phase::Doing(Step::Test), &None));
+    assert_eq!(work.open, points());
+
+    // GitHub knows how it stands now.
+    let work = commits_nothing(work);
+    assert_eq!((work.phase, &work.hold), (Phase::Checking, &None));
+    let clean = told(&work, facts(&work)).work;
+    assert_eq!(clean.phase, Phase::Doing(Step::Describe));
+}
+
+#[test]
+fn points_that_an_agent_was_never_told_about_do_not_end_forever() {
+    let mut work = checking(queued());
+    for _ in 0..10 {
+        work = told(&work, comments(&work)).work;
+        if work.hold.is_some() {
+            break;
+        }
+        let fix = until(work, Step::Fix);
+        work = commits_nothing(left_out(&fix, last_files(&fix), &points()));
+    }
+    assert_eq!(need(&work), &Need::RoundsUsed(points().to_vec()));
+}
+
+#[test]
+fn what_an_agent_was_not_told_stays_open_beside_a_fix() {
+    let [told, other] = points();
+    let work = left_out(&commented(), Tree("fixed".into()), &[other.clone()]);
+    assert_eq!((work.hold, work.open), (None, vec![other]));
+
+    let work = commented();
+    let still = left_out(&work, last_files(&work), &points()[1..]);
+    let sign = Standstill::NothingChanged;
+    let open = vec![told];
+    assert_eq!(need(&still), &Need::NoProgress { sign, open });
+}
+
+/// Otherwise its old reason would be shown and judged although nobody says it any more.
+#[test]
+fn a_comment_that_is_fixed_after_all_is_not_rejected_any_more() {
+    let [comment, finding] = points();
+    let work = commented();
+    let old = |point: &Open| Rejection {
+        point: point.clone(),
+        reason: REASON.into(),
+    };
+    let other = Open::Remark(remark("other").id);
+    let rejected = vec![old(&comment), old(&finding), old(&other)];
+    let work = Work { rejected, ..work };
+    let fixed = |point: Open| Answer {
+        point,
+        how: Settled::Fixed,
+    };
+    let files = Yield::Files {
+        tree: Tree("fixed".into()),
+        answers: vec![fixed(comment), fixed(other.clone())],
+        not_told: Vec::new(),
+    };
+
+    let work = send(&work, &ends(&work, StepEnd::Done(files))).work;
+
+    let left: Vec<Open> = work.rejected.into_iter().map(|old| old.point).collect();
+    assert_eq!(left, [finding, other], "it wasn't told about the last one");
 }
 
 /// A late weakened check that the agent has to undo, after a round.

@@ -128,7 +128,8 @@ pub(super) fn learn(work: Work, record: &StepRecord, result: &Yield) -> Option<W
 }
 
 /// All comments that were rejected so far. Only one that the agent was told
-/// about can be rejected, and only with a reason.
+/// about can be rejected, and only with a reason. One that it has fixed after all isn't
+/// rejected any more.
 fn rejected(work: &Work, record: &StepRecord, answers: &[Answer]) -> Vec<Rejection> {
     let told = &record.before.told;
     let new = answers.iter().filter_map(|answer| match &answer.how {
@@ -142,7 +143,13 @@ fn rejected(work: &Work, record: &StepRecord, answers: &[Answer]) -> Vec<Rejecti
     let new: Vec<Rejection> = new
         .filter(|new| is_comment(&new.point) && told.contains(&new.point))
         .collect();
-    let is_kept = |old: &&Rejection| !new.iter().any(|new| new.point == old.point);
+    let is_fixed = |point: &Open| {
+        let mut answers = answers.iter();
+        let fixed = answers.any(|one| one.point == *point && one.how == Settled::Fixed);
+        fixed && told.contains(point)
+    };
+    let is_kept =
+        |old: &&Rejection| !is_fixed(&old.point) && !new.iter().any(|new| new.point == old.point);
     let old = work.rejected.iter().filter(is_kept).cloned();
     old.chain(new.clone()).collect()
 }
