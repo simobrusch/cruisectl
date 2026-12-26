@@ -111,6 +111,15 @@ fn leaves(reason: &str) -> Decision {
     Decision::Rejects(crate::domain::review::Said::of(reason).expect("words"))
 }
 
+fn last_review(stage: &Stage, id: WorkId) -> StepRecord {
+    let steps = stage.steps(id).into_iter();
+    let mut reviews = steps.filter_map(|line| match line.part {
+        StepPart::Began(record) if record.step == Step::Review => Some(record),
+        _ => None,
+    });
+    *reviews.next_back().expect("a review")
+}
+
 async fn until_disputed(stage: &Stage, id: WorkId) {
     let hold = stage.until_held(id).await;
     assert_eq!(hold, Hold::Needs(Need::Disputed(vec![point(stage, id)])));
@@ -466,13 +475,13 @@ async fn the_writer_hears_of_a_change_that_the_reviewer_has_read() {
 #[tokio::test(start_paused = true)]
 async fn a_rejected_comment_is_never_settled_without_a_reviewer() {
     let (stage, id) = office([finds_nothing()]).await;
-    stage.until_step(id, Step::Review).await;
+    stage.until_phase(id, Phase::Clean).await;
     let mut saved = stage.saved(id);
     saved.work.rejected = vec![Rejection {
         point: Open::Remark(RemarkId("r1".into())),
         reason: WHY.into(),
     }];
-    let record = saved.work.step.clone().expect("a review");
+    let record = last_review(&stage, id);
     let words = stage.words();
 
     let job = words.job(&saved, &record).await;
@@ -484,15 +493,10 @@ async fn a_rejected_comment_is_never_settled_without_a_reviewer() {
 /// Or it would take what is missing for something that never was.
 #[tokio::test(start_paused = true)]
 async fn a_reviewer_hears_what_nobody_can_read_or_knows() {
-    let (stage, id) = office([finds_one(), rejects(WHY)]).await;
-    stage.until_step(id, Step::Fix).await;
+    let (stage, id) = office([finds_one(), rejects(WHY), says("still_there")]).await;
+    until_disputed(&stage, id).await;
     let mut saved = stage.saved(id);
-    let steps = stage.steps(id);
-    let mut reviews = steps.iter().filter_map(|line| match &line.part {
-        StepPart::Began(record) if record.step == Step::Review => Some(record),
-        _ => None,
-    });
-    let record = reviews.next_back().expect("a review").clone();
+    let record = last_review(&stage, id);
     let lacks = async |saved: &SavedWork, what: &str| {
         let job = stage.words().job(saved, &record).await.expect("a job").job;
         let left_out = job.data.get("left_out").map(Value::to_string);
