@@ -372,6 +372,35 @@ fn a_rejection_never_covers_what_else_is_wrong_with_a_criterion() {
     assert_eq!(left(&same), [0, 0, 0]);
 }
 
+/// It was about what differed then.
+#[test]
+fn a_rejection_never_covers_another_difference() {
+    let mut differs = finding(json!(null), "Refunds are missing.");
+    differs["about"] = json!("not_described");
+    let review = Case::new().review(&found(vec![differs]));
+    let with_answer = |state: FindingState, decision: Option<Decision>| {
+        let mut review = review.clone();
+        review.findings[0].state = state;
+        review.findings[0].decision = decision;
+        Case::after(&review, CODE)
+    };
+    let differs = |answer: Value| changed(answer, "/description", json!("differs"));
+
+    let by_user = with_answer(FindingState::Open, Some(no()));
+    for answer in [nothing_found(), earlier("unsure"), earlier("gone")] {
+        let read = by_user.read(&differs(answer));
+        assert_eq!(read, Err(NoReview::NoWords));
+    }
+    let same = by_user.review(&differs(earlier("still_there")));
+    assert_eq!(same.description, Some(Described::Differs));
+
+    let by_writer = with_answer(rejected(Reply::NotYet), None);
+    let read = by_writer.read(&differs(earlier("gone")));
+    assert_eq!(read, Err(NoReview::NoWords));
+    let silent = by_writer.review(&differs(nothing_found()));
+    assert_eq!(left(&silent), [0, 1, 0]);
+}
+
 #[test]
 fn a_low_finding_never_hides_a_criterion_that_is_not_met() {
     let mut low = finding(2, "It could be shorter.");

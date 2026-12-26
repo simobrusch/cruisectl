@@ -99,6 +99,62 @@ fn of_too_many_findings_the_important_ones_stay() {
     assert_eq!(important.count(), 20);
 }
 
+fn many_important() -> Vec<Value> {
+    let all = 0..MOST_FINDINGS;
+    all.map(|it| finding(2, &format!("Number {it}"))).collect()
+}
+
+/// Whoever settles all that is left still doesn't know the rest.
+#[test]
+fn important_findings_that_are_left_out_settle_nothing() {
+    let mut all = many_important();
+    all.push(finding(2, LEAK));
+    let mut review = Case::new().review(&found(all));
+    assert_eq!((review.left_out.high, review.left_out.low), (1, 0));
+
+    for one in &mut review.findings {
+        one.decision = Some(Decision::Rejects(said("No.")));
+    }
+
+    assert_eq!(review.open_for(&review.commit), Some(Vec::new()));
+    assert!(!review.is_settled(&review.commit));
+    review.left_out.high = 0;
+    assert!(review.is_settled(&review.commit));
+}
+
+/// What is left out still explains the rest of the answer.
+#[test]
+fn only_findings_are_left_out_and_not_what_they_mean() {
+    let mut differs = finding(json!(null), "Refunds are missing.");
+    differs["about"] = json!("not_described");
+    differs["weight"] = json!("low");
+    let mut against = finding(2, "Only in the tests.");
+    against["criterion"] = json!(1);
+    against["weight"] = json!("low");
+    let mut all = many_important();
+    all.extend([differs, against]);
+    let answer = changed(found(all), "/description", json!("differs"));
+
+    let review = Case::new().review(&answer);
+
+    assert_eq!((review.left_out.high, review.left_out.low), (0, 2));
+    assert_eq!(review.description, Some(Described::Differs));
+    let dispute = review.criteria[0].proposal.dispute.as_deref();
+    assert_eq!(dispute, Some("Only in the tests."));
+}
+
+#[test]
+fn what_is_wrong_with_a_criterion_comes_first() {
+    let answer = found(many_important());
+    let answer = changed(answer, "/criteria/1/answer", json!("not_met"));
+    let answer = changed(answer, "/criteria/1/words", json!("It takes Amex."));
+
+    let review = Case::new().review(&answer);
+
+    assert_eq!(review.findings[0].words, said("It takes Amex."));
+    assert_eq!(review.left_out.high, 1);
+}
+
 /// An AI doesn't break its lines twice in the same way.
 #[test]
 fn spaces_and_line_breaks_make_no_other_finding() {

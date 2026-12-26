@@ -303,7 +303,8 @@ impl ReviewAnswer {
     /// unanswered, and no important one was left out. It says nothing about the
     /// criteria.
     pub fn is_settled(&self, head: &Sha) -> bool {
-        self.open_for(head).is_some_and(|open| open.is_empty())
+        self.left_out.high == 0
+            && self.open_for(head).is_some_and(|open| open.is_empty())
             && self.disputes().is_empty()
             && self.unanswered().is_empty()
     }

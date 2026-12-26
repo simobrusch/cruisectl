@@ -7,7 +7,7 @@ use super::{AiFinding, FindingState, Reply, Said};
 use crate::domain::Sha;
 
 /// What the reviewer says about an earlier finding.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Now {
     Gone,
