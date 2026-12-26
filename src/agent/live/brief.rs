@@ -83,6 +83,40 @@ pub fn story_data(story: &StoryDetails) -> Value {
     with_texts(&told(story), readable)
 }
 
+/// How many words a sentence of the description needs to say something. Shorter ones are
+/// often only headings, such as "Steps to reproduce".
+const TELLING: usize = 4;
+
+/// The sentences that an agent reads in [`story_data`], but not the title of the story.
+pub fn story_texts(story: &StoryDetails) -> Vec<String> {
+    let description = plain(&story.description);
+    let sentences = description.lines().flat_map(sentences);
+    let sentences = sentences.filter(|text| text.split_whitespace().count() >= TELLING);
+    let criteria = story.criteria.iter().flat_map(|text| text.lines());
+    let beside = story.subtasks.iter().chain(&story.links);
+    let beside = beside.map(|other| other.title.as_str());
+    let mut texts: Vec<String> = Vec::new();
+    for text in sentences.chain(criteria).chain(beside) {
+        // The sign or number of an item doesn't belong to it.
+        let text = text.trim_start_matches(|c: char| !c.is_alphabetic()).trim();
+        if !text.is_empty() && !texts.iter().any(|other| other == text) {
+            texts.push(text.into());
+        }
+    }
+    texts
+}
+
+fn sentences(line: &str) -> impl Iterator<Item = &str> {
+    let ends = [". ", "! ", "? "];
+    let mut rest = Some(line);
+    std::iter::from_fn(move || {
+        let text = rest?;
+        let end = ends.iter().filter_map(|end| text.find(end)).min();
+        rest = end.map(|end| &text[end + 2..]);
+        Some(end.map_or(text, |end| &text[..=end]))
+    })
+}
+
 /// What the agent learns about a story, and what it doesn't. Nobody has to guess
 /// whether something is missing.
 fn told(story: &StoryDetails) -> Value {
@@ -247,6 +281,25 @@ mod tests {
         );
         assert!(!story.to_string().contains("Done?"));
         assert!(!story.to_string().contains("shop.example"));
+    }
+
+    #[test]
+    fn the_texts_are_what_the_agent_reads() {
+        let mut story = details();
+        story.description = paragraph("Goal of it all\nContoso pays per card and month\nLater");
+        story.criteria = vec!["Visa works".into(), "A line\nand one more".into()];
+
+        let texts = story_texts(&story);
+
+        let expected = [
+            "Goal of it all",
+            "Contoso pays per card and month",
+            "Visa works",
+            "A line",
+            "and one more",
+            "Pay by invoice",
+        ];
+        assert_eq!(texts, expected);
     }
 
     #[test]

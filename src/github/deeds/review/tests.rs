@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use uuid::Uuid;
 
-use crate::domain::{Deed, Effort, LineRemark, Made, ReviewKind, Side};
+use crate::domain::{Deed, LineRemark, Made, ReviewKind, Side};
 use crate::github::deeds::fixture::{
     about, changes, found, github, head, now, objection, paths, pr, send, with,
 };
@@ -13,7 +13,6 @@ use crate::ports::Found;
 const REVIEWS: &str = "/repos/shop/pay/pulls/7/reviews";
 const FILES: &str = "/repos/shop/pay/pulls/7/files";
 const ASK: &str = "/repos/shop/pay/pulls/7/requested_reviewers";
-const COPILOT: &str = "/repos/shop/pay/pulls/7/copilot-code-review";
 const PATCH: &str = "@@ -8,3 +8,4 @@ fn retry\n one\n-two\n+deux\n+trois\n four";
 
 fn before(pr: &Value) -> Data {
@@ -354,56 +353,5 @@ async fn copilot_is_never_asked_like_a_person() {
     for name in ["Copilot", "@copilot", "copilot-pull-request-reviewer[bot]"] {
         let why = objection(before(&now()), &ask(&["lena", name])).await;
         assert!(why.contains("can cost money"), "{why}");
-    }
-}
-
-fn copilot(effort: Effort) -> Deed {
-    Deed::AskCopilot {
-        pr: pr(),
-        head: head(),
-        effort,
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn copilot_gets_the_effort_that_the_user_chose() {
-    for (effort, name) in [
-        (Effort::Lite, "lite"),
-        (Effort::Balanced, "balanced"),
-        (Effort::Max, "max"),
-    ] {
-        let (fake, client) = github(before(&now())).await;
-        fake.on("POST", API, COPILOT, Reply::json(201, &json!({})));
-        assert_eq!(send(&client, &copilot(effort)).await, Ok(Made::Done));
-        assert_eq!(changes(&fake)[0].json(), json!({"review_effort": name}));
-    }
-}
-
-/// Each review costs money, so nobody may ask twice by accident.
-#[tokio::test(start_paused = true)]
-async fn a_lost_wish_to_copilot_is_only_found_or_unclear() {
-    let event = |login: &str, by: u64, at: &str| {
-        json!({
-            "createdAt": at,
-            "actor": {"databaseId": by},
-            "requestedReviewer": {"login": login},
-        })
-    };
-    let at = "2026-12-24T10:00:05Z";
-    for (event, expected) in [
-        (
-            event("copilot-pull-request-reviewer", 101, at),
-            Found::Made(Made::Done),
-        ),
-        (event("lena", 101, at), Found::Unclear),
-        (event("Copilot", 102, at), Found::Unclear),
-        (
-            event("Copilot", 101, "2026-12-24T10:00:04Z"),
-            Found::Unclear,
-        ),
-    ] {
-        let pr = json!({"timelineItems": {"nodes": [event]}});
-        let data = Data::default().query("LastWishes", about(&pr));
-        assert_eq!(found(data, &copilot(Effort::Lite), None).await, expected);
     }
 }

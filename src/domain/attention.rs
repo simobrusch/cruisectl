@@ -143,10 +143,13 @@ pub fn is_mergeable(pr: &Pr) -> bool {
         && !pr.reviewers.iter().any(|r| r.verdict == Verdict::Waiting)
 }
 
-/// Whether somebody approved and nobody has another opinion.
+/// Whether a colleague approved and nobody has another opinion. An AI is no colleague.
 fn is_approved(pr: &Pr) -> bool {
     let has = |verdict| pr.reviewers.iter().any(|r| r.verdict == verdict);
-    has(Verdict::Approved) && !has(Verdict::Waiting) && !has(Verdict::ChangesRequested)
+    let is_by_colleague = |r: &Review| r.verdict == Verdict::Approved && r.ai.is_none();
+    pr.reviewers.iter().any(is_by_colleague)
+        && !has(Verdict::Waiting)
+        && !has(Verdict::ChangesRequested)
 }
 
 /// Mergeable pull requests of items that need me for nothing else.

@@ -2,6 +2,7 @@
 
 use serde_json::json;
 
+use super::draft_tests::{says as says_about, with_message};
 use super::review_tests::{finding, finds_nothing, finds_one, office_in, rejects, review, says};
 use super::*;
 use crate::secrets::Secret;
@@ -75,44 +76,77 @@ async fn people_read_who_has_rejected_a_point() {
     assert!(part.contains(line), "{part}");
 }
 
-/// The reviewer has read the story too.
+/// The reviewer compares the change with the story, so it quotes that all the time.
 #[tokio::test(start_paused = true)]
-async fn a_public_repo_hears_nothing_private_from_the_reviewer() {
-    let part = told(
-        true,
-        [small("Pay by CARD forgets Hunter22 in /home/alex/x")],
-    )
-    .await;
+async fn a_public_repo_gets_no_words_of_a_review() {
+    for words in [
+        "The criterion \"Visa works\" isn't met",
+        "The story PAY-1 says that V&#105;sa works",
+        "It should take the cards that the story names",
+    ] {
+        let part = told(true, [small(words)]).await;
+        assert!(part.contains("* Criterion 1: met\n"), "{part}");
+        assert!(part.contains("* `src/pay.rs`, line 2. Open.\n"), "{part}");
+        assert!(
+            part.contains("what the agents say about this stays"),
+            "{part}"
+        );
+        for word in ["isa", "says that", "should take", "The form"] {
+            assert!(!part.contains(word), "{word} is in:\n{part}");
+        }
+    }
+}
 
-    assert!(part.contains("* Criterion 1: met"), "{part}");
-    assert!(part.contains("the story forgets"), "{part}");
-    for word in ["Visa", "CARD", "Hunter22", "/home/alex"] {
-        assert!(!part.contains(word), "{word} is in:\n{part}");
+#[tokio::test(start_paused = true)]
+async fn a_public_repo_gets_no_reason_for_a_rejection() {
+    let turns = [
+        finds_one(),
+        rejects("The story only says Visa works"),
+        says("gone"),
+    ];
+    let part = told(true, turns).await;
+
+    let line = "Rejected by the agent that wrote the change, and the reviewer agrees.\n";
+    assert!(part.contains(line), "{part}");
+    assert!(!part.contains("Visa"), "{part}");
+}
+
+/// What the first agent says is no reason to hide the places of the second one.
+#[tokio::test(start_paused = true)]
+async fn in_public_the_places_stay_without_the_words_of_the_writer() {
+    for (title, summary) in [
+        ("Pay by card", "It logs Hunt~~er~~22"),
+        // Only together with our own words before it, this is the title.
+        ("Check cards", "Cards are taken"),
+    ] {
+        let said = json!({ "title": "", "summary": summary, "sections": [] });
+        let turns = [Turn::plans(), says_about(&said), small("It forgets yen")];
+        let plan = Plan {
+            is_public: true,
+            ..with_message("Change by an agent")
+        };
+        let team = Team::with_pr(turns);
+        team.hidden.add(vec![Secret::new("Hunter22")]);
+        team.change_story(|story| story.title = title.into());
+        let stage = Stage::with_team(plan, settings(), Some(team));
+        stage.start().await;
+        let id = stage.works.add(new_work(1)).await.expect("add");
+
+        let part = part_of(&stage, id).await;
+
+        assert!(!part.contains("Hunt") && !part.contains("taken"), "{part}");
+        assert!(part.contains("cruisectl left its words out"), "{part}");
+        assert!(part.contains("* `src/pay.rs`, line 2. Open.\n"), "{part}");
     }
 }
 
 #[tokio::test(start_paused = true)]
 async fn words_that_still_show_something_private_are_left_out() {
-    let part = told(true, [small("It logs Hunt~~er~~22")]).await;
+    let part = told(false, [small("It logs Hunt~~er~~22")]).await;
 
     assert!(!part.contains("Hunt"), "{part}");
     assert!(part.contains("found 1 point: 1 open."), "{part}");
     assert!(part.contains("cruisectl left their words out"), "{part}");
-}
-
-/// Only the reviewer knows the new title.
-#[tokio::test(start_paused = true)]
-async fn a_title_that_only_the_reviewer_has_read_stays_private_too() {
-    let turns = [small("Refund by voucher forgets yen")];
-    let (stage, id) = reviewed(true, turns).await;
-    stage.until_step(id, Step::AskCopilot).await;
-    let team = stage.team.as_ref().expect("a team");
-    team.change_story(|story| story.title = "Refund by voucher".into());
-
-    let part = part_of(&stage, id).await;
-
-    assert!(!part.contains("voucher"), "{part}");
-    assert!(part.contains("the story forgets yen"), "{part}");
 }
 
 /// What the description would say now about this work.

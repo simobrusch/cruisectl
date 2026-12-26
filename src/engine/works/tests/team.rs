@@ -253,6 +253,10 @@ impl Script for WithPr {
         self.words.read(saved, record, given, end).await
     }
 
+    fn notes(&self, record: &StepRecord, end: &AgentEnd) -> Vec<(NoteKind, Note)> {
+        self.words.notes(record, end)
+    }
+
     async fn look_again(&self, saved: &SavedWork) -> Option<crate::store::ToldStory> {
         self.words.look_again(saved).await
     }

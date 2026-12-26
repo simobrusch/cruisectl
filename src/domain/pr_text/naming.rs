@@ -65,6 +65,7 @@ mod tests {
         let titles = ["Pay by card for Contoso".to_string()];
         let story = StoryNames {
             titles: &titles,
+            texts: &[],
             site: Some("shop.atlassian.net"),
         };
         let private = Private {

@@ -234,8 +234,8 @@ async fn merge(
         }
         let number = id.number.to_string();
         let at = ["repos", owner, name, "pulls", &number, "merge-async"];
-        let is_pending = |body: &Value| body["status"] == "pending";
-        let sent = hands.send_or(Method::PUT, &at, &body, (409, is_pending), latest);
+        let is_pending = |status, body: &Value| status == 409 && body["status"] == "pending";
+        let sent = hands.send_or(Method::PUT, &at, &body, is_pending, latest);
         let answer = sent.await?;
         let outcome = answer.body.map(serde_json::from_value::<Outcome>);
         let Some(Ok(outcome)) = outcome else {

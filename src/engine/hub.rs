@@ -17,8 +17,8 @@ use self::names::{Names, name};
 use self::plans::Plans;
 use super::parts::once;
 use crate::domain::{
-    Content, ItemRef, MergePlan, OwnAnswer, Pr, PrId, RemarkId, Repo, RepoRight, Run, Subject,
-    ThreadId,
+    Content, ItemRef, MergePlan, OwnAnswer, Pr, PrId, RemarkId, Repeat, Repo, RepoRight, Run,
+    Subject, ThreadId,
 };
 use crate::ports::{GitHubAsk, GitHubData, GitHubFetched, GitHubItem, GitHubPart, PortError};
 
@@ -237,17 +237,41 @@ impl Hub {
         remarks.any(|known| known.id == *remark && !known.from_ai)
     }
 
+    /// This remark and all that it repeats: what the user said to one of them can be
+    /// what counts for it.
+    pub fn same_as(&self, pr: &PrId, remark: &RemarkId) -> Vec<RemarkId> {
+        let mut prs = self.data.prs.iter();
+        let repeats = prs.find(|known| known.id == *pr).map(|pr| &pr.repeats);
+        let mut repeats = repeats.into_iter().flatten();
+        let earlier = repeats.find(|repeat| repeat.remark.id == *remark);
+        let earlier = earlier.into_iter().flat_map(|repeat| &repeat.of);
+        let earlier = earlier.map(|old| old.id.clone());
+        [remark.clone()].into_iter().chain(earlier).collect()
+    }
+
     fn answer_to<'a>(&'a self, pr: &PrId) -> impl Fn(&RemarkId) -> Option<&'a OwnAnswer> + use<'a> {
         let pr = pr.clone();
         move |remark| self.answers.get(&(pr.clone(), remark.clone()))
+    }
+
+    /// What counts for the remarks that only repeat a rejected one.
+    fn answers_to_repeats(&self, pr: &Pr) -> HashMap<RemarkId, OwnAnswer> {
+        let own = self.answer_to(&pr.id);
+        let answered = |repeat: &Repeat| Some((repeat.remark.id.clone(), repeat.answer(&own)?));
+        pr.repeats.iter().filter_map(answered).collect()
     }
 
     /// The pull requests with what the user said to the remarks.
     pub fn shown_prs(&self) -> Vec<Pr> {
         let shown = |pr: &Pr| {
             let pr = pr.clone().with_later_remarks();
-            let answer_to = self.answer_to(&pr.id);
-            pr.with_answers(answer_to)
+            let repeated = self.answers_to_repeats(&pr);
+            let own = self.answer_to(&pr.id);
+            let pr = pr.with_answers(|remark| own(remark).or_else(|| repeated.get(remark)));
+            Pr {
+                repeats: Vec::new(),
+                ..pr
+            }
         };
         self.data.prs.iter().map(shown).collect()
     }
@@ -260,10 +284,13 @@ impl Hub {
         let Some(pr) = self.data.prs.iter().find(|pr| pr.id == *id) else {
             return content;
         };
+        let repeated = self.answers_to_repeats(pr);
+        let own = self.answer_to(id);
+        let answer_to = |remark: &RemarkId| own(remark).or_else(|| repeated.get(remark));
         match content {
             Content::Talk(talk) => {
                 let talk = talk.with_later_remarks(&pr.resolved);
-                Content::Talk(talk.with_answers(&pr.head, self.answer_to(id)))
+                Content::Talk(talk.with_answers(&pr.head, answer_to))
             }
             Content::MergePlan(plan) => {
                 // It was read just now, so it can know more than the list.
@@ -274,7 +301,7 @@ impl Hub {
                     ..pr.clone()
                 };
                 let read = read.remembering(Some(pr)).with_later_remarks();
-                let read = read.with_answers(self.answer_to(id));
+                let read = read.with_answers(answer_to);
                 Content::MergePlan(MergePlan {
                     clean: read.clean,
                     remarks: read.remarks,

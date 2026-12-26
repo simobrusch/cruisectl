@@ -235,6 +235,7 @@ async fn part_of(change: impl FnOnce(&mut SavedWork)) -> String {
         print: Fingerprint::of_details(&samples::details()),
         changed: None,
         other_titles: Vec::new(),
+        texts: Vec::new(),
     });
     change(&mut saved);
     match stage.words().deed(&saved, &record).await {

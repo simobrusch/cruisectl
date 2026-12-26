@@ -70,6 +70,7 @@ fn with<T>(titles: &[&str], site: Option<&str>, look: impl FnOnce(&Private<'_>) 
     let titles: Vec<String> = titles.iter().map(ToString::to_string).collect();
     let story = StoryNames {
         titles: &titles,
+        texts: &[],
         site,
     };
     look(&Private {
@@ -196,4 +197,95 @@ fn logins_and_folders_are_private_everywhere() {
         assert!(private.count_in(text) > 0, "{text}");
     }
     assert_eq!(private.count_in("Pay by card in ~/a"), 0);
+}
+
+/// "Log in" is a title, and "login" is a word like any other.
+#[test]
+fn a_short_title_is_not_found_inside_of_a_word() {
+    for (title, text) in [
+        ("Log in", "The login form checks the LOGIN name."),
+        ("Sign up", "The signup page"),
+        ("Set up", "The setup of `CI`"),
+        ("Check out", "The checkout"),
+    ] {
+        assert_eq!(public(text, &[title], SITE), text);
+        let is_seen = |private: &Private<'_>| {
+            private.count_in(text) > 0 || private.is_title_of_story("Add a login form")
+        };
+        assert!(!with(&[title], SITE, is_seen), "{title}");
+    }
+    assert_eq!(public("Now log in", &["Log in"], SITE), "Now the story");
+    assert_eq!(public("Now log-in", &["Log in"], SITE), "Now the story");
+    // Nobody writes these for another reason.
+    let title = "Pay by card";
+    assert_eq!(public("`paybycard` is", &[title], SITE), "`the story` is");
+    let title = "Refund vouchers";
+    assert_eq!(public("RefundVouchers", &[title], SITE), "the story");
+}
+
+fn beside<T>(texts: &[&str], look: impl FnOnce(&Private<'_>) -> T) -> T {
+    let texts: Vec<String> = texts.iter().map(ToString::to_string).collect();
+    let story = StoryNames {
+        titles: &[],
+        texts: &texts,
+        site: None,
+    };
+    look(&Private {
+        story: Some(story),
+        ..nothing_private()
+    })
+}
+
+#[test]
+fn a_whole_line_of_the_story_is_taken_out_like_its_title() {
+    let texts = ["Visa works", "Contoso pays us per card and month."];
+    let taken_out = |text: &str| beside(&texts, |private| private.taken_out(text));
+    assert_eq!(taken_out("Now \"visa works\"."), "Now \"the story\".");
+    assert_eq!(
+        taken_out("Since contoso pays us per card and month. It counts them"),
+        "Since the story It counts them"
+    );
+    assert_eq!(taken_out("Visa doesn't work"), "Visa doesn't work");
+    assert!(beside(&texts, |private| private
+        .is_title_of_story("feat: Visa works")));
+}
+
+/// Nobody gets there by chance.
+#[test]
+fn many_words_of_the_story_in_a_row_are_seen() {
+    let line = "As the owner of a shop I want to see at once who has paid by card (Contoso).";
+    let count = |text: &str| beside(&[line], |private| private.count_in(text));
+    for text in [
+        "I want to see at once who paid",
+        "So they see at once who has **paid by card** (contoso)",
+        "see at once\nwho has paid",
+        "SEE-AT-ONCE-WHO-HAS-PAID",
+        "\u{dc}n\u{ef}: see at once who has paid \u{e9}",
+    ] {
+        assert!(count(text) > 0, "{text}");
+    }
+    for text in [
+        "",
+        "The owner sees at once who has paid",
+        "A list shows who has paid by card",
+        "I want to see it",
+    ] {
+        assert_eq!(count(text), 0, "{text}");
+    }
+}
+
+/// They are in any number and in the name of any commit.
+#[test]
+fn single_letters_and_digits_in_a_row_are_no_words() {
+    let line = "The levels are 1 2 3 4 5 6 and a b c d e f";
+    let text = "Commit 123456 and abcdef0";
+    assert_eq!(beside(&[line], |private| private.count_in(text)), 0);
+}
+
+/// One place in the code can be in the story and in the words of the agent.
+#[test]
+fn a_path_or_an_address_is_no_row_of_words() {
+    let line = "The old check is in src/pay/form/card/visa/check.rs for now";
+    let text = "See src/pay/form/card/visa/check.rs for it";
+    assert_eq!(beside(&[line], |private| private.count_in(text)), 0);
 }

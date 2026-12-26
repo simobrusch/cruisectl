@@ -96,9 +96,13 @@ pub struct ToldStory {
     /// All others that it has had since the agent began. The agent can still use them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub other_titles: Vec<String>,
+    /// All other texts of it that an agent has read, in any of its versions. They never get
+    /// into a public repo.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub texts: Vec<String>,
 }
 
-/// Without the titles, which are confidential.
+/// Without the titles and the texts, which are confidential.
 impl fmt::Debug for ToldStory {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ToldStory")

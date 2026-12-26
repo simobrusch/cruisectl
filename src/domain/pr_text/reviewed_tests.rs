@@ -68,7 +68,7 @@ fn answer(findings: Vec<AiFinding>) -> ReviewAnswer {
 }
 
 fn told(answer: &ReviewAnswer) -> Reviewed {
-    reviewed(answer, None, &|text| text.to_string())
+    reviewed(answer, Shown::Words(None), &|text| text.to_string())
 }
 
 fn said(answer: &ReviewAnswer) -> String {
@@ -204,7 +204,9 @@ fn each_criterion_has_its_proof() {
         "No log".into(),
     ];
     let answer = answer(Vec::new());
-    let told = reviewed(&answer, Some(&story), &|text| text.to_string());
+    let told = reviewed(&answer, Shown::Words(Some(&story)), &|text| {
+        text.to_string()
+    });
     let expected = "\
 Whether the criteria of the story are met:
 
@@ -216,7 +218,7 @@ Whether the criteria of the story are met:
 
     // Where the story must not be told, or has changed since, the numbers are left.
     for story in [None, Some(&story[..2])] {
-        let told = reviewed(&answer, story, &|text| text.to_string());
+        let told = reviewed(&answer, Shown::Words(story), &|text| text.to_string());
         let expected = "* Criterion 1: met, see the test `takes_visa` in `tests/pay.rs`\n";
         assert!(told.text.contains(expected), "{}", told.text);
         assert!(!told.text.contains("Visa works"), "{}", told.text);
@@ -250,7 +252,7 @@ fn no_word_of_a_review_does_anything_on_github() {
     let mut answer = answer(vec![one]);
     answer.checked = vec![words("[a](https://a.example) @anna")];
     let clean = |text: &str| text.replace("/secret/work/", "");
-    let text = reviewed(&answer, None, &clean).text;
+    let text = reviewed(&answer, Shown::Words(None), &clean).text;
     assert!(!text.contains("/secret/work"), "{text}");
     assert!(!text.contains("fixes #12"), "{text}");
     for line in text.lines().filter(|line| line.contains('@')) {
@@ -284,4 +286,53 @@ fn a_long_review_has_an_end() {
         "{}",
         told.text
     );
+}
+
+/// What an agent has written can always quote the story.
+#[test]
+fn without_words_only_places_and_states_are_told() {
+    let mut unseen = finding(rejected(Reply::No), None);
+    unseen.place = Some(Place {
+        path: "visa works".into(),
+        line: Some(3),
+        found: Found::NoFile,
+    });
+    let of_user = Decision::Rejects(words("Visa works"));
+    let review = answer(vec![
+        finding(FindingState::Open, None),
+        finding(rejected(Reply::Agrees), None),
+        finding(FindingState::Open, Some(of_user)),
+        unseen,
+    ]);
+
+    let told = reviewed(&review, Shown::Places, &|text| text.to_string());
+
+    let expected = "\
+Whether the criteria of the story are met:
+
+* Criterion 1: met
+* Criterion 2: not met
+* Criterion 3: it can't tell
+
+Its points that nobody has fixed:
+
+* `src/pay.rs`, line 3. Open.
+* `src/pay.rs`, line 3. Rejected by the agent that wrote the change, and the reviewer agrees.
+* `src/pay.rs`, line 3. Rejected by the person who started the agent.
+* No place in the change. Rejected by the agent that wrote the change, but the reviewer still \
+sees it.
+
+Everybody can see this repository, so what the agents say about this stays with the person who \
+started them.
+";
+    assert_eq!(told.text, expected);
+    assert_eq!(told.count.found, 4);
+}
+
+#[test]
+fn a_review_without_any_words_leaves_none_out() {
+    let mut review = answer(Vec::new());
+    review.checked.clear();
+    let told = reviewed(&review, Shown::Places, &|text| text.to_string());
+    assert!(!told.text.contains("stays with"), "{}", told.text);
 }

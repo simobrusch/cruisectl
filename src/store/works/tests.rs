@@ -129,6 +129,7 @@ fn told() -> ToldStory {
         print: StoryPrint::of(&stories()[0], &details()),
         changed: Some(at(6)),
         other_titles: Vec::new(),
+        texts: Vec::new(),
     }
 }
 

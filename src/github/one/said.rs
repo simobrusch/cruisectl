@@ -7,11 +7,11 @@ use serde::Deserialize;
 use crate::clean::clean;
 use crate::domain::{
     AiRemark, AiReview, Answered, FilePlace, Gap, Person, Remark, RemarkHead, RemarkId, RemarkKind,
-    Review, Row, RowKind, Sha, Talk, ThreadId, ThreadKind, ThreadRights, Verdict,
+    Repeat, Review, Row, RowKind, Sha, Talk, ThreadId, ThreadKind, ThreadRights,
 };
 use crate::github::log_text::first_lines;
 use crate::github::patch::patch;
-use crate::github::prs::{Account, Oid, Part, first_line, is_ai, is_same, person};
+use crate::github::prs::{Account, Oid, Part, first_line, is_ai, is_same, person, verdict};
 
 /// Copilot begins the text of a real review like this. One that it couldn't do has
 /// no mark, and only the words tell.
@@ -175,6 +175,7 @@ impl Written {
 pub(in crate::github) struct Said {
     pub talk: Talk,
     pub heads: Vec<RemarkHead>,
+    pub repeats: Vec<Repeat>,
     pub ai_remarks: Vec<AiRemark>,
     /// Of those who neither approved nor asked for changes.
     pub reviews: Vec<Review>,
@@ -239,6 +240,7 @@ impl Said {
         let talk = talk.with_open(&around.author, &approvals);
         Self {
             heads: talk.heads(),
+            repeats: talk.repeats(),
             ai_remarks: talk.ai_remarks(),
             talk,
             reviews: given,
@@ -272,14 +274,23 @@ fn doubts_about_copilot(reviews: &[Written], around: &Around) -> Vec<Gap> {
     }
 }
 
-/// The newest review of everybody who never said yes or no.
+/// The newest review of everybody who never said yes or no, and of Copilot in any case:
+/// it can look again after an approval, and only its newest review counts.
 fn who_only_commented(reviews: &[Written], around: &Around) -> Vec<Review> {
     let mut given: Vec<Review> = Vec::new();
     for review in reviews.iter().rev() {
         let author = review.author();
         let is_known = given.iter().any(|known| is_same(&known.person, &author));
-        let mut own = reviews.iter().filter(|x| is_same(&x.author(), &author));
-        if is_known || is_same(&author, &around.author) || own.any(Written::is_opinion) {
+        if is_known || is_same(&author, &around.author) {
+            continue;
+        }
+        let own = || reviews.iter().filter(|x| is_same(&x.author(), &author));
+        let is_left_out = if own().any(|x| x.is_copilot_code_review) {
+            !review.is_copilot_code_review
+        } else {
+            own().any(Written::is_opinion)
+        };
+        if is_left_out {
             continue;
         }
         let is_ai = around.is_ai(review.author.as_ref(), review.is_copilot_code_review);
@@ -287,7 +298,7 @@ fn who_only_commented(reviews: &[Written], around: &Around) -> Vec<Review> {
         given.push(Review {
             person: author,
             is_team: false,
-            verdict: Verdict::Commented,
+            verdict: verdict(&review.state),
             asked: Some(review.at()),
             commit: review.commit.as_ref().map(|commit| Sha(commit.oid.clone())),
             ai: is_ai.then(|| AiReview {

@@ -515,7 +515,7 @@ async fn a_team_without_a_name_is_shown_and_a_gap() {
 
         let names: Vec<_> = pr.reviewers.iter().map(Review::name).collect();
         assert_eq!(names, ["unnamed (team)"], "{kind}");
-        let unread = Gap::SourceFailed("all reviewers".into());
+        let unread = Gap::SourceFailed("the name of a team".into());
         assert_eq!(gaps(&pr)[0], unread, "{kind}");
     }
 }
