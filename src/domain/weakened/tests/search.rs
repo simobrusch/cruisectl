@@ -91,7 +91,7 @@ fn a_title_is_what_the_code_says() {
         (r#""says \"paid\"""#, r#"says "paid""#),
         (r#"'says "paid"'"#, r#"says "paid""#),
         (r"`pays \`now\``", "pays `now`"),
-        (r"'caf\u00e9 \u{e9} \xe9'", "café é é"),
+        (r"'Z\u00fcrich \u{fc} \xfc'", "Zürich ü ü"),
         (r"'a\\b\tc'", "a\\b\tc"),
         (r"'\ud83d\ude00 \u{1f600}'", "😀 😀"),
         ("'pays \\\n now'", "pays  now"),
@@ -104,7 +104,7 @@ fn a_title_is_what_the_code_says() {
     let go = [
         (r#""it's \"paid\"""#, r#"it's "paid""#),
         (r"`a\b`", r"a\b"),
-        (r#""caf\u00e9""#, "café"),
+        (r#""Z\u00fcrich""#, "Zürich"),
         (r#""\U0001f600 a""#, "😀 a"),
     ];
     for (title, name) in go {
@@ -508,7 +508,8 @@ fn a_file_that_nobody_can_follow_is_unsure_for_the_names_in_it() {
         assert_eq!((named.found.len(), named.unsure), (0, vec![name]), "{path}");
     }
     // With letters written as numbers, nobody can look for a word.
-    unsure("p.test.js", "it('caf\\u00e9', () => {", "café");
+    unsure("p.test.js", "it('Z\\u00fcrich', () => {", "Zürich");
+    nothing("p.test.js", "it('Z\\u00fcrich', () => {", "takes visa");
     // Nothing in this name can be looked for.
     unsure("p.test.js", broken, "1 + 1");
 }
@@ -562,13 +563,19 @@ fn only_files_that_can_have_tests_are_read() {
 
 /// Two of one name are as good as a thousand: nobody can tell which one is meant.
 #[test]
-fn very_many_tests_with_one_name_take_no_more_time() {
-    let steps = |count| {
-        let source = "it('a', t => { t.skip(); });\n".repeat(count);
-        work::take();
-        assert_eq!(search("p.test.js", &source, &["a"]).found.len(), 2);
-        work::take()
-    };
-    let (few, many) = (steps(500), steps(5000));
-    assert!(many < 12 * few, "{few} and {many}");
+fn very_many_tests_take_no_more_time_than_their_text() {
+    let cases = [
+        ("it('a', t => { t.skip(); });\n", 2),
+        ("it(name, t => { t.skip('a'); });\n", 0),
+    ];
+    for (line, count) in cases {
+        let steps = |times| {
+            let source = line.repeat(times);
+            work::take();
+            assert_eq!(search("p.test.js", &source, &["a"]).found.len(), count);
+            work::take()
+        };
+        let (few, many) = (steps(500), steps(5000));
+        assert!(many < 12 * few, "{few} and {many} for {line}");
+    }
 }
