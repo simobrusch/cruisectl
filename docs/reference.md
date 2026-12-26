@@ -144,12 +144,12 @@ If the tests fail, the agent gets their output and tries to repair the code. If 
 Then cruisectl pushes the branch and opens a pull request, always as a draft and without asking anybody for a review:
 
 - It never pushes to the main branch, never with force and never over a commit of somebody else. It also stops if you are logged in to GitHub as somebody else than when the story began. Git has a login of its own, which cruisectl can't compare. Without the right `workflow`, Git can't push changes of workflows, and cruisectl shows the command that adds it.
-- If the branch has an open pull request already, cruisectl takes that one and only adds its own part below your words. If it was closed, cruisectl asks. If the repo allows no drafts, cruisectl opens none and asks.
+- If you have opened one for the branch already, cruisectl takes that one and only adds its own part below your words. If it was closed, or is of somebody else, cruisectl asks. If the repo allows no drafts, cruisectl opens none and asks.
 - The title is the one of the story in the form that you set or that the repo uses. The commits have the same.
 - The template of the repo comes first. The agent writes something below its headings, but ticks no boxes. Below it is the part of cruisectl: who wrote the change, whether the tests passed, which weakened checks you have accepted and why, and what the agent says about it. Secrets that cruisectl knows, your home folder and the work folder are taken out.
 - cruisectl only updates its own part, between two marks that you see when you edit the description. If somebody changes that part or deletes it, it stays as it is.
 
-If everybody can see the repo, or GitHub doesn't say, the story stays private: its title and its address are in no title, text, commit or name of a branch. The title is one of the agent then, and only the key of the story is in the name of the branch and in the part of cruisectl. If you want it otherwise, set `public_story` in all folders of the repo.
+If everybody can see the repo, or GitHub doesn't say, the story stays private: its title and its address are in no title, text, commit or name of a branch. The title is one of the agent then, and only the key of the story is in the name of the branch and in the part of cruisectl. cruisectl takes the title and the address out of what the agent says, but can't notice if the agent tells the story in other words. If you want colleagues to read about the story, set `public_story` in all folders of the repo.
 
 Claude Code and OpenCode can work by themselves. If you name a model, as in `"claude: opus"`, all folders of the repo have to allow the same one. For OpenCode:
 
