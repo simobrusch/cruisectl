@@ -990,3 +990,60 @@ async fn no_more_runs_are_read_than_an_order_can_name() {
     // They stay open for the next round.
     assert_eq!(known.not_told(&points, &[]), points[50..]);
 }
+
+/// Or nobody would ever be told of it.
+#[tokio::test(start_paused = true)]
+async fn a_check_with_too_many_runs_is_told_all_the_same() {
+    let (stage, id) = office([finds_nothing()]).await;
+    stage.until_phase(id, Phase::Clean).await;
+    let (words, work) = (stage.words(), stage.saved(id).work);
+    let failed = |run, job| Check {
+        run: Some(run),
+        workflow_id: Some(run),
+        job: Some(job),
+        ..agents::check("build", 0, 1, CheckState::Failed)
+    };
+    let mut checks: Vec<Check> = (100..160).map(|run| failed(run, run)).collect();
+    // Two jobs of one run.
+    checks.insert(1, failed(100, 99));
+    stage.world.truth().plan.checks = Some(checks);
+    let old = Open::Check {
+        name: "build".into(),
+        run: Some(1),
+        job: Some(1),
+    };
+
+    let points = [old];
+    let known = words.on_github(&work, &points).await.expect("GitHub");
+
+    assert!(!known.now(&points).is_empty());
+    let looked = stage.world.truth().looked.clone();
+    let runs = looked.iter().filter_map(|at| match at {
+        Subject::Failure { run, .. } => Some(*run),
+        _ => None,
+    });
+    let runs: Vec<u64> = runs.collect();
+    assert_eq!(runs.len(), 50);
+    let once: std::collections::BTreeSet<u64> = runs.iter().copied().collect();
+    assert_eq!(once.len(), 50, "no run is read twice");
+}
+
+/// Or it would look as if nobody knew what the work has cost.
+#[tokio::test(start_paused = true)]
+async fn a_fix_without_an_agent_costs_nothing() {
+    let (stage, id) = office_in(red(), [finds_nothing()]).await;
+    until_fix_waits(&stage, id).await;
+    stage.world.truth().prs[0].state = State::Closed(fixtures::at(5));
+    stage.until_held(id).await;
+    let fix = began(&stage, id, |step| step == Step::Fix).id;
+    let mut steps = stage.steps(id).into_iter();
+    let spent = steps.find_map(|line| match line.part {
+        StepPart::Ended { spent, .. } if line.step == fix => Some(spent),
+        _ => None,
+    });
+    let nothing = Spent {
+        micro_dollars: Some(0),
+        ..Spent::default()
+    };
+    assert_eq!(spent, Some(Some(nothing)));
+}

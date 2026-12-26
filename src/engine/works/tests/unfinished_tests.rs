@@ -50,7 +50,9 @@ fn assert_is_about_the_files(job: &StepJob) {
     ] {
         assert!(words.contains(part), "{part} is missing in:\n{words}");
     }
-    assert!(!words.contains("`failed_checks`"), "{words}");
+    for wrong in ["`failed_checks`", "go on from there"] {
+        assert!(!words.contains(wrong), "{wrong} is in:\n{words}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

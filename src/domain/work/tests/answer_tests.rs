@@ -164,6 +164,47 @@ fn a_question_about_the_description_keeps_the_orders() {
     assert_eq!(asked.open, [wished, words]);
 }
 
+/// Whoever answers has read it, so what comes up next gets all rounds again.
+#[test]
+fn an_answer_about_the_description_begins_new_rounds() {
+    let work = Work {
+        round: ROUNDS,
+        ..commented()
+    };
+    let words = points()[1].clone();
+    let result = Yield::OnlyWords {
+        tree: last_files(&work),
+        points: vec![words.clone()],
+    };
+    let asked = send(&work, &ends(&work, StepEnd::Done(result))).work;
+    let decided = |is_wanted| {
+        let point = words.clone();
+        wish(&asked, Wish::Decide { point, is_wanted }).work
+    };
+
+    let corrected = wish(&asked, Wish::Go).work;
+    assert_eq!((corrected.round, corrected.reviewed), (0, None));
+    let left = decided(false);
+    assert_eq!((left.round, &left.hold), (0, &None));
+    assert_eq!(left.reviewed, asked.reviewed);
+    // No agent can do that, so it is still a question.
+    assert_eq!(decided(true), asked);
+}
+
+/// A new review of the same commit would find the same.
+#[test]
+fn after_another_question_about_a_fix_the_fix_goes_on() {
+    let work = commented();
+    let failed = StepEnd::Failed {
+        why: "The program is missing".into(),
+        again: false,
+    };
+    let asked = send(&work, &ends(&work, failed)).work;
+    let work = until(wish(&asked, Wish::Go).work, Step::Fix);
+    assert_eq!(work.reviewed, asked.reviewed);
+    assert_eq!(work.counts.reviews, 0);
+}
+
 /// The agent may have thrown away what came after them.
 #[test]
 fn older_files_are_a_question_also_if_the_agent_was_told_nothing() {
@@ -177,6 +218,19 @@ fn older_files_are_a_question_also_if_the_agent_was_told_nothing() {
     let work = Work { files, ..work };
     let asked = left_out(&work, older, &points());
     let (sign, open) = (Standstill::OldTree, Vec::new());
+    assert_eq!(need(&asked), &Need::NoProgress { sign, open });
+
+    // Nobody remembers all files that were there.
+    let files = Files {
+        has_gap: true,
+        ..work.files.clone()
+    };
+    let forgotten = Work {
+        files,
+        ..work.clone()
+    };
+    let asked = left_out(&forgotten, Tree("other".into()), &points());
+    let (sign, open) = (Standstill::MaybeOldTree, Vec::new());
     assert_eq!(need(&asked), &Need::NoProgress { sign, open });
 
     // Those of the newest commit are the ones that GitHub has.

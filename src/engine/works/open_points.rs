@@ -64,11 +64,10 @@ impl Words {
         let mut found = OnGitHub::default();
         let has_checks = told.iter().any(|point| matches!(point, Open::Check { .. }));
         let has_remarks = told.iter().any(|point| matches!(point, Open::Remark(_)));
-        let needs_github = has_checks || has_remarks;
         let Some(pr) = work.pr.as_ref() else {
             let why = "nobody knows which pull request it is about".into();
             let again = false;
-            return if needs_github {
+            return if has_checks || has_remarks {
                 Err(Failure { why, again }.into())
             } else {
                 Ok(found)
@@ -79,9 +78,6 @@ impl Words {
             return Err(NoJob::Closed(pr.clone()));
         }
         // What the user or our reviewer wants can be done without an answer.
-        if !needs_github {
-            return Ok(found);
-        }
         if has_checks {
             let shown = shown.map_err(|error| no_job(&error))?;
             self.add_checks(&mut found, work, shown, told).await?;
