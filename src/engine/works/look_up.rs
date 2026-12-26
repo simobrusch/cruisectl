@@ -172,7 +172,7 @@ impl Look<'_> {
     async fn pr(&self, id: &PrId) -> Result<Pr, Found> {
         let read = self.hub.outside.github.pr(id).await;
         let pr = read.map_err(|error| no_look(&error))?;
-        // GitHub has just named it, so that it is missing proves nothing.
+        // That it is missing doesn't say whether somebody merged or closed it.
         pr.ok_or(Found::Unclear)
     }
 
