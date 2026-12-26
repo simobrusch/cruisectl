@@ -6,7 +6,7 @@ use uuid::Uuid;
 use super::outside::{Built, Reading};
 use super::words::{CANNOT, cannot, no_answer};
 use crate::domain::weakened::{ControlFile, SeenChange, WeakChange};
-use crate::domain::work::{Open, Step, WeakId};
+use crate::domain::work::{Open, Spent, Step, WeakId};
 use crate::store::{StepLine, StepPart};
 
 const TASK: &str = "Build the whole story in this folder now, with tests for it.";
@@ -140,7 +140,8 @@ pub(super) fn read(answer: &Value) -> Reading {
 mod tests {
     use super::*;
     use crate::domain::fixtures::at;
-    use crate::domain::work::{Before, StepRecord};
+    use crate::domain::work::{Before, StepEnd, StepRecord};
+    use crate::store::StepResult;
 
     fn began(number: u128, step: Step) -> StepLine {
         let id = Uuid::from_u128(number);
@@ -177,6 +178,34 @@ mod tests {
             let now = Uuid::from_u128(steps.len() as u128);
             let has = has_begun(&lines.collect::<Vec<_>>(), now);
             assert_eq!(has, expected, "{steps:?}");
+        }
+    }
+
+    /// If nobody knows how it ended, one can have changed something.
+    #[test]
+    fn a_step_without_an_agent_is_no_earlier_try() {
+        let ended = |spent| StepLine {
+            step: Uuid::from_u128(1),
+            part: StepPart::Ended {
+                result: StepResult::Said(StepEnd::Stalled),
+                spent,
+                at: at(2),
+            },
+        };
+        let of_agent = Spent {
+            seconds: 1,
+            ..Spent::NO_AGENT
+        };
+        for (end, expected) in [
+            (None, true),
+            (Some(ended(None)), true),
+            (Some(ended(Some(Spent::default()))), true),
+            (Some(ended(Some(of_agent))), true),
+            (Some(ended(Some(Spent::NO_AGENT))), false),
+        ] {
+            let first = [began(1, Step::Fix)].into_iter().chain(end);
+            let lines: Vec<StepLine> = first.chain([began(2, Step::Fix)]).collect();
+            assert_eq!(has_begun(&lines, Uuid::from_u128(2)), expected, "{lines:?}");
         }
     }
 }

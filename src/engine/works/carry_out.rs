@@ -287,10 +287,7 @@ async fn let_agent(task: &Task) -> Outcome {
         return Event::Ended { step, end, spent }.into();
     };
     // The agent didn't run, so its price is known as before.
-    let nothing = Spent {
-        micro_dollars: Some(0),
-        ..Spent::default()
-    };
+    let nothing = Spent::NO_AGENT;
     let without_agent = |event: Event| Outcome {
         price: Some((conversation.id, task.price)),
         ..event.into()

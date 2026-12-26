@@ -209,6 +209,16 @@ impl Default for Spent {
 }
 
 impl Spent {
+    /// Of a step of an agent in which none began. No agent that did has exactly this: it
+    /// takes time.
+    pub const NO_AGENT: Self = Self {
+        seconds: 0,
+        turns: None,
+        tokens: None,
+        micro_dollars: Some(0),
+        is_price_complete: true,
+    };
+
     /// Both together. If one is unknown, the known one counts, so the sum may
     /// be too low.
     #[must_use]
