@@ -69,8 +69,8 @@ pub struct FixOrder {
     pub explains: String,
     /// What to do about them, and how to answer.
     pub task: String,
-    /// The comments by their number in the order, from 1. [`read_answers`] needs
-    /// them.
+    /// The comments that the agent has to answer, by their number in the order,
+    /// from 1. [`read_answers`] needs them.
     pub asked: Vec<Open>,
     /// The points that aren't in the order. They stay open.
     pub not_told: Vec<(Open, NotTold)>,

@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::domain::Sha;
-use crate::domain::review::{AiFinding, FindingState, Reply, Said};
+use crate::domain::review::{AiFinding, Decision, FindingState, Reply, Said};
 use crate::domain::work::{Answer, Open, Rejection, Settled};
 
 /// Why the answers can't be used. The reasons fit after "because". What the agent
@@ -77,10 +77,13 @@ pub fn answers_shape() -> Value {
 /// One with no answer, with two that contradict each other, or rejected without a
 /// reason isn't in it. A number that no comment has makes all of them unusable:
 /// who counts in another way means other comments.
+///
+/// `findings` are those of the newest review with what the user has decided by
+/// now, which can be more than when the order was written.
 pub fn read_answers(
     answer: &Value,
     asked: &[Open],
-    _findings: &[AiFinding],
+    findings: &[AiFinding],
 ) -> Result<FixAnswers, NoAnswers> {
     let all = answer.get("answers").and_then(Value::as_array);
     let all = all.ok_or(NoAnswers::Form)?;
@@ -99,11 +102,29 @@ pub fn read_answers(
         let about: Vec<&RawAnswer> = all.iter().filter(|one| one.number == number).collect();
         let point = asked.clone();
         match settled(&about) {
+            Some(Settled::Rejected(reason)) => match is_wanted(asked, findings) {
+                Some(true) => read.against_user.push(Rejection { point, reason }),
+                Some(false) => {
+                    let how = Settled::Rejected(reason);
+                    read.answers.push(Answer { point, how });
+                }
+                None => {}
+            },
             Some(how) => read.answers.push(Answer { point, how }),
             None => {}
         }
     }
     Ok(read)
+}
+
+/// Whether the user has decided that it has to be fixed. `None` if nobody knows
+/// the finding any more, so nobody can tell.
+fn is_wanted(point: &Open, findings: &[AiFinding]) -> Option<bool> {
+    let Open::Finding(id) = point else {
+        return Some(false);
+    };
+    let finding = findings.iter().find(|one| one.id == *id)?;
+    Some(finding.decision == Some(Decision::Wants))
 }
 
 /// What all answers to one comment say together.
