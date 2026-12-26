@@ -47,6 +47,10 @@ pub struct PointFacts<'a> {
     pub head: &'a Sha,
     /// Why runs failed at their newest attempt, by the ID of the run.
     pub failures: &'a [(u64, Failure)],
+    /// The whole logs of the steps that failed, by the ID of the job. A [`Failure`]
+    /// has only a few lines near the error, and of many failed jobs only the first
+    /// ones have any, but an agent gets up to 200. So read each log by itself. A job
+    /// that isn't here is told with the few lines, and that they are few.
     pub logs: &'a [(u64, Log)],
     /// `None` if nobody could read it.
     pub talk: Option<&'a Talk>,
@@ -141,7 +145,7 @@ pub fn fix_order(told: &[Open], known: &PointFacts) -> FixOrder {
 
     let mut order = Writer::default();
     if !checks.is_empty() {
-        let checks = checks::told(&checks, known.failures, &texts);
+        let checks = checks::told(&checks, known, &texts);
         order.add("failed_checks", checks, words::CHECKS, words::FIX_CHECKS);
     }
     if !comments.is_empty() {

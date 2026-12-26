@@ -2,8 +2,8 @@
 
 use serde_json::{Value, json};
 
-use super::{Texts, log};
-use crate::domain::{FailedJob, Failure, Finding, Log, NoLog};
+use super::{PointFacts, Texts, log};
+use crate::domain::{FailedJob, Failure, Finding, Log, LogLine, NoLog};
 
 /// In bytes, of all logs in one order. An agent hardly keeps more in mind.
 const MOST_LOGS: usize = 64 * 1024;
@@ -19,6 +19,7 @@ const BROKEN: &str = "GitHub can't read the file of the workflow, so there are n
 const ELSEWHERE: &str = "Its failed jobs are at the other checks";
 const NO_NOTES: &str =
     "Nobody could read what GitHub noted about it, which may name another reason";
+const FEW: &str = "Only the lines near the error, or the last ones, were read";
 const TOO_MANY: &str = "The log was left out, since too many jobs failed";
 
 /// One of [`Open::Check`](crate::domain::work::Open::Check).
@@ -35,9 +36,9 @@ struct Found<'a> {
     missing: Vec<&'static str>,
 }
 
-pub(super) fn told(checks: &[FailedCheck], failures: &[(u64, Failure)], texts: &Texts) -> Value {
+pub(super) fn told(checks: &[FailedCheck], known: &PointFacts, texts: &Texts) -> Value {
     let found: Vec<Found> = (checks.iter())
-        .map(|check| look_up(check, checks, failures))
+        .map(|check| look_up(check, checks, known.failures))
         .collect();
     let count = found.iter().map(|check| check.jobs.len()).sum::<usize>();
     let mut jobs_left = count.min(MOST_JOBS);
@@ -47,7 +48,7 @@ pub(super) fn told(checks: &[FailedCheck], failures: &[(u64, Failure)], texts: &
             return without_log(job, texts);
         }
         // What one leaves over is for the next ones.
-        let (told, used) = with_log(job, room_left / jobs_left, texts);
+        let (told, used) = with_log(job, known.logs, room_left / jobs_left, texts);
         jobs_left -= 1;
         room_left -= used;
         told
@@ -111,11 +112,13 @@ fn without_log(job: &FailedJob, texts: &Texts) -> Value {
 }
 
 /// Also how many bytes of its log are in it.
-fn with_log(job: &FailedJob, room: usize, texts: &Texts) -> (Value, usize) {
+fn with_log(job: &FailedJob, logs: &[(u64, Log)], room: usize, texts: &Texts) -> (Value, usize) {
     let mut told = named(job, texts);
     let error = job.finding.as_ref();
     let error = error.and_then(|finding| finding.index_in(&job.log.lines));
-    let parts = log::parts(&job.log, error, room, texts);
+    let whole = whole_log(job, logs);
+    let (log, start) = whole.unwrap_or((&job.log, 0));
+    let parts = log::parts(log, error.map(|at| start + at), room, texts);
     // A guess can only be judged beside the lines that it was made from.
     let has_lines = !parts.lines.is_empty();
     let finding = job.finding.as_ref();
@@ -126,13 +129,33 @@ fn with_log(job: &FailedJob, room: usize, texts: &Texts) -> (Value, usize) {
     if has_lines {
         parts.add_to(&mut told);
     }
-    let of_log = missing(&job.log, has_lines, texts);
+    let of_log = missing(log, has_lines, texts);
+    let of_few = (whole.is_none() && has_lines).then(|| FEW.to_owned());
     let of_notes = job.lacks_notes.then(|| NO_NOTES.to_owned());
-    let missing: Vec<String> = of_log.into_iter().chain(of_notes).collect();
+    let missing: Vec<String> = (of_log.into_iter()).chain(of_few).chain(of_notes).collect();
     if !missing.is_empty() {
         told["missing"] = missing.into();
     }
     (told, used)
+}
+
+/// The whole log of the job, and where the few lines of its failure begin in it.
+///
+/// One without these lines is another log, for example of another attempt. Its
+/// error would be at another place, so it isn't used.
+fn whole_log<'a>(job: &FailedJob, logs: &'a [(u64, Log)]) -> Option<(&'a Log, usize)> {
+    let few = &job.log.lines;
+    let start = |lines: &[LogLine]| {
+        if few.is_empty() {
+            return Some(0);
+        }
+        lines.windows(few.len()).position(|some| some == few)
+    };
+    let logs = logs
+        .iter()
+        .filter(|(id, log)| *id == job.id && !log.is_blank());
+    let mut found = logs.filter_map(|(_, log)| Some((log, start(&log.lines)?)));
+    found.next()
 }
 
 fn named(job: &FailedJob, texts: &Texts) -> Value {
