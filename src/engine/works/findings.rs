@@ -198,19 +198,18 @@ impl Findings {
 
 /// With what the writer and the user have said since the review.
 fn state_now(finding: &AiFinding, reason: Option<Said>) -> FindingState {
+    let is_wanted = finding.decision == Some(Decision::Wants);
     match (&finding.state, reason) {
+        (FindingState::Gone { .. }, _) => finding.state.clone(),
+        // The user has overruled the writer, whatever it says again.
+        (FindingState::Rejected { .. }, _) | (_, Some(_)) if is_wanted => FindingState::Open,
         (FindingState::Rejected { reason: old, .. }, Some(new)) if *old == new => {
             finding.state.clone()
         }
-        (FindingState::Gone { .. }, _) => finding.state.clone(),
         (_, Some(reason)) => FindingState::Rejected {
             reason,
             reply: Reply::NotYet,
         },
-        // The user has overruled the writer.
-        (FindingState::Rejected { .. }, None) if finding.decision == Some(Decision::Wants) => {
-            FindingState::Open
-        }
         (state, None) => state.clone(),
     }
 }
@@ -412,6 +411,25 @@ mod tests {
                 assert_eq!(standing(its(state.clone(), &leaves), work), settled());
                 let wanted = its(state.clone(), &Decision::Wants);
                 assert_eq!(standing(wanted, work), still_open);
+            }
+        }
+    }
+
+    /// If it stayed rejected, a review that no longer sees it would only agree with the
+    /// writer, and it would be open for ever.
+    #[test]
+    fn what_the_user_wants_fixed_is_not_rejected_whatever_the_writer_says() {
+        let wants = decision_note(&FindingId("f1".into()), &Decision::Wants);
+        for state in [
+            FindingState::Open,
+            rejected(WHY, Reply::No),
+            rejected(WHY, Reply::Agrees),
+            rejected("It is slow", Reply::NotYet),
+        ] {
+            for work in [work(&[]), work(&[(ours("f1"), WHY)])] {
+                let notes = vec![wants.clone(), review(vec![finding("f1", state.clone())])];
+                let earlier = Findings::of(&loaded(notes), &work).earlier(&work, &sha(), vec![]);
+                assert_eq!(earlier[0].state, FindingState::Open, "{state:?}");
             }
         }
     }

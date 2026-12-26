@@ -364,6 +364,36 @@ async fn what_the_user_wants_fixed_can_not_be_rejected_in_silence() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn what_the_user_repairs_by_hand_is_settled() {
+    let turns = [
+        finds_one(),
+        rejects(WHY),
+        says("still_there"),
+        rejects(WHY),
+        says("gone"),
+    ];
+    let (stage, id) = office(turns).await;
+    until_disputed(&stage, id).await;
+    let point = point(&stage, id);
+    let decided = stage.works.decide(id, point, Decision::Wants).await;
+    assert_eq!(decided, Ok(()));
+    until_disputed(&stage, id).await;
+
+    stage.wish(id, Wish::TakeOver).await;
+    let branch = stage.saved(id).work.branch;
+    {
+        let mut truth = stage.world.truth();
+        let folder = truth.folders.get_mut(&branch).expect("a folder");
+        folder.files.push_str("+yen");
+    }
+    assert_eq!(stage.works.hand_back(id).await, Ok(()));
+
+    stage.until_phase(id, Phase::Clean).await;
+    let state = only_finding(&stage, id).state;
+    assert_eq!(state, FindingState::Gone { fixed: None });
+}
+
+#[tokio::test(start_paused = true)]
 async fn nobody_decides_about_what_is_not_there() {
     let (stage, id) = office([finds_nothing()]).await;
     stage.until_phase(id, Phase::Clean).await;
@@ -435,7 +465,7 @@ async fn the_writer_hears_of_a_change_that_the_reviewer_has_read() {
 /// The words of such comments aren't read from GitHub yet.
 #[tokio::test(start_paused = true)]
 async fn a_rejected_comment_is_never_settled_without_a_reviewer() {
-    let (stage, id) = office([]).await;
+    let (stage, id) = office([finds_nothing()]).await;
     stage.until_step(id, Step::Review).await;
     let mut saved = stage.saved(id);
     saved.work.rejected = vec![Rejection {
@@ -454,23 +484,17 @@ async fn a_rejected_comment_is_never_settled_without_a_reviewer() {
 /// Or it would take what is missing for something that never was.
 #[tokio::test(start_paused = true)]
 async fn a_reviewer_hears_what_nobody_can_read_or_knows() {
-    let (stage, id) = office([finds_one()]).await;
+    let (stage, id) = office([finds_one(), rejects(WHY)]).await;
     stage.until_step(id, Step::Fix).await;
     let mut saved = stage.saved(id);
     let steps = stage.steps(id);
-    let reviews = steps.iter().filter_map(|line| match &line.part {
+    let mut reviews = steps.iter().filter_map(|line| match &line.part {
         StepPart::Began(record) if record.step == Step::Review => Some(record),
         _ => None,
     });
-    let record = reviews.last().expect("a review").clone();
+    let record = reviews.next_back().expect("a review").clone();
     let lacks = async |saved: &SavedWork, what: &str| {
-        let job = stage
-            .words()
-            .job(saved, &record)
-            .await
-            .ok()
-            .expect("a job")
-            .job;
+        let job = stage.words().job(saved, &record).await.expect("a job").job;
         let left_out = job.data.get("left_out").map(Value::to_string);
         left_out.is_some_and(|left_out| left_out.contains(what))
     };
@@ -480,13 +504,7 @@ async fn a_reviewer_hears_what_nobody_can_read_or_knows() {
     // The tests ran on other files.
     let mut other = record.clone();
     other.before.head = Some(Sha("commit of start".into()));
-    let job = stage
-        .words()
-        .job(&saved, &other)
-        .await
-        .ok()
-        .expect("a job")
-        .job;
+    let job = stage.words().job(&saved, &other).await.expect("a job").job;
     assert_eq!(job.data.get("tests"), None);
     assert!(job.data["left_out"].to_string().contains(tests));
 

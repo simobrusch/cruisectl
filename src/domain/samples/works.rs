@@ -227,7 +227,11 @@ pub fn work_requests() -> Vec<WorkRequest> {
         UserWish::SendBack("Also for Visa".into()),
         UserWish::Drop,
     ];
-    let wishes = wishes.map(|what| WorkRequest::Tell { work, what });
+    let wishes = wishes.map(|what| WorkRequest::Tell {
+        work,
+        seen: at(1),
+        what,
+    });
     let first = [
         start(true),
         start(false),

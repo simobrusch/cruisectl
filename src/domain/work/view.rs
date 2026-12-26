@@ -102,12 +102,12 @@ pub enum WorkRequest {
     /// Hands a story over to an agent.
     Start(HandOver),
     /// Changes the place of a work among those that wait to begin.
-    Move {
-        work: WorkId,
-        place: usize,
-    },
+    Move { work: WorkId, place: usize },
     Tell {
         work: WorkId,
+        /// [`WorkView::since`] as the user saw it. An answer must not count for a question
+        /// that came later.
+        seen: Timestamp,
         what: UserWish,
     },
 }
@@ -147,4 +147,18 @@ pub enum UserWish {
     Undo,
     SendBack(String),
     Drop,
+}
+
+impl UserWish {
+    /// Whether it says what to do about something that the user has read.
+    pub fn is_answer(&self) -> bool {
+        match self {
+            Self::Go
+            | Self::Accept { .. }
+            | Self::Decide { .. }
+            | Self::Undo
+            | Self::SendBack(_) => true,
+            Self::Pause | Self::TakeOver | Self::HandBack | Self::Drop => false,
+        }
+    }
 }
