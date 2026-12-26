@@ -393,6 +393,7 @@ impl Detail {
             (Cmd::Approve, on_work(Cmd::Approve)),
             (Cmd::Answer, on_work(Cmd::Answer)),
             (Cmd::Stop, on_work(Cmd::Stop)),
+            (Cmd::Rerun, on_work(Cmd::Rerun)),
             (Cmd::Comment, in_code(Cmd::Comment)),
             (Cmd::Approve, in_code(Cmd::Approve) || in_talk(Cmd::Approve)),
             (Cmd::Stop, in_code(Cmd::Stop) || in_talk(Cmd::Stop)),

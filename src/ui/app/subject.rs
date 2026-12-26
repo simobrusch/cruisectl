@@ -102,7 +102,7 @@ impl Subject {
         // These are about the remark or the work under the cursor.
         let is_for_part = matches!(
             target,
-            Target::Cmd(Cmd::Approve | Cmd::Stop | Cmd::Comment | Cmd::Answer)
+            Target::Cmd(Cmd::Approve | Cmd::Stop | Cmd::Comment | Cmd::Answer | Cmd::Rerun)
         ) && matches!(self.detail, Some((_, Tab::Review | Tab::Agent, _)));
         let part = |x: &Self| x.row.as_ref().map(|row| row.part.clone());
         if is_for_part && part(self) != part(now) {

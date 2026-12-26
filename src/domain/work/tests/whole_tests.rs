@@ -2,7 +2,7 @@
 
 use super::support::*;
 use crate::domain::work::*;
-use crate::domain::{Gap, RemarkId, Sha};
+use crate::domain::{Gap, Readiness, ReadyAnswer, RemarkId, Sha};
 
 fn many() -> Vec<Open> {
     let remark = |id: &str| Open::Remark(RemarkId(id.into()));
@@ -130,4 +130,16 @@ fn what_the_question_calls_done_is_not_open() {
         of(Standstill::SameFailure),
         ["the check \"lint\"", "undoing a weakened check"]
     );
+}
+
+#[test]
+fn a_question_about_the_story_has_its_reason_and_every_question() {
+    let long = "x".repeat(300);
+    let need = Need::NotReady(ReadyAnswer {
+        readiness: Readiness::TooBig(long.clone()),
+        questions: vec!["Who pays?".into(), "When?".into()],
+    });
+    let expected = [long.as_str(), "Who pays?", "When?"];
+    assert_eq!(Hold::Needs(need).unsaid(), expected);
+    assert_eq!(Hold::Needs(Need::NotChecked(long.clone())).unsaid(), [long]);
 }

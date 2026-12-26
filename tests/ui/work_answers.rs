@@ -8,7 +8,7 @@ use cruisectl::domain::work::{
     Change, FindingId, Hold, LeftOver, Need, Open, OrderId, Phase, Step, UserWish, WorkPage,
     WorkRequest, WorkView,
 };
-use cruisectl::domain::{Person, Snapshot, StoryKey};
+use cruisectl::domain::{Person, Readiness, ReadyAnswer, Snapshot, StoryKey};
 use cruisectl::protocol::{ActionOutcome, ToUi};
 
 use super::detail_support::*;
@@ -395,6 +395,45 @@ fn an_answer_can_be_pasted_and_has_an_end() {
     ui.app.on_paste("one\ntwo");
     let (_, request) = asked_once(&ui.ctrl('s'));
     assert_eq!(request, told(1, 9, answer("one\ntwo")));
+}
+
+fn not_ready() -> Hold {
+    Hold::Needs(Need::NotReady(ReadyAnswer {
+        readiness: Readiness::Unclear("Nobody says who pays.".into()),
+        questions: vec!["Who pays?".into(), "\u{1b}And when?".into()],
+    }))
+}
+
+#[test]
+fn a_story_can_be_checked_again_after_a_yes() {
+    let not_checked = Hold::Needs(Need::NotChecked("the agent gave no answer".into()));
+    for hold in [not_ready(), not_checked] {
+        let mut ui = opened(asking(hold));
+        assert!(hints(&ui).contains("x Drop"), "{}", hints(&ui));
+        ui.click("…");
+        ui.click("Check again (r)");
+        assert!(ui.shows("which costs something"), "{}", ui.text());
+        let (_, request) = asked_once(&ui.keys("y"));
+        assert_eq!(request, told(1, 9, UserWish::CheckAgain));
+    }
+}
+
+#[test]
+fn only_a_question_about_the_story_offers_another_check() {
+    for s in [asking(asks_about_tests()), one(|_| {})] {
+        let mut ui = opened(s);
+        assert!(!hints(&ui).contains("Check again"), "{}", hints(&ui));
+        assert_eq!(asked_for(&ui.keys("r")), []);
+        assert!(!ui.shows("Please confirm"), "{}", ui.text());
+    }
+}
+
+#[test]
+fn whoever_answers_about_a_story_sees_every_question() {
+    let ui = opened(asking(not_ready()));
+    for text in ["│ Who pays?", "│ And when?"] {
+        assert!(ui.shows(text), "{text}\n{}", ui.text());
+    }
 }
 
 /// The code of its pull request is on another tab.

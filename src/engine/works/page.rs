@@ -9,6 +9,7 @@ use uuid::Uuid;
 use super::outside::Failure;
 use super::{GONE, Works, plan, test_run};
 use crate::clean::{clean, clean_lines};
+use crate::domain::Readiness;
 use crate::domain::work::{
     HowEnded, LimitKind, Merged, PastEnd, PastStep, SeenPlan, StepEnd, WorkId, WorkPage, Yield,
 };
@@ -141,7 +142,7 @@ fn past(lines: Vec<StepLine>) -> Vec<PastStep> {
     steps
 }
 
-fn how_ended(result: StepResult) -> HowEnded {
+pub(super) fn how_ended(result: StepResult) -> HowEnded {
     let failed = |why: &str| HowEnded::Failed(start_of(clean_lines(why).trim(), MOST_WORDS));
     match result {
         StepResult::Said(StepEnd::Done(what)) | StepResult::Seen(what) => what_it_found(&what),
@@ -181,6 +182,14 @@ fn what_it_found(what: &Yield) -> HowEnded {
             let files = clean(&files.join(", "));
             HowEnded::Found(start_of(&format!("conflicts in {files}"), MOST_WORDS))
         }
+        Yield::Judged(answer) => match answer.readiness {
+            Readiness::Ready => HowEnded::Done,
+            Readiness::Unclear(_) => HowEnded::Found("the story isn't clear enough".into()),
+            Readiness::TooBig(_) => HowEnded::Found("the story is too big".into()),
+            Readiness::Unknown => HowEnded::Unknown,
+        },
+        Yield::NotJudged(why) => HowEnded::Failed(start_of(&clean(why), MOST_WORDS)),
+        Yield::Outdated => HowEnded::Found("the story has changed since its check".into()),
         _ => HowEnded::Done,
     }
 }

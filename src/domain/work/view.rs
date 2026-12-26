@@ -80,6 +80,13 @@ impl WorkView {
         !self.phase.is_over() && self.hold.as_ref().is_some_and(is_question)
     }
 
+    /// Whether it asks about its story, which can be checked once more.
+    pub fn can_check_again(&self) -> bool {
+        let is_about_story =
+            |hold: &Hold| matches!(hold, Hold::Needs(Need::NotReady(_) | Need::NotChecked(_)));
+        !self.phase.is_over() && self.hold.as_ref().is_some_and(is_about_story)
+    }
+
     /// Whether it asks about something that another login on GitHub can help with.
     pub fn takes_other_login(&self) -> bool {
         !self.phase.is_over() && self.hold.as_ref().is_some_and(Hold::takes_other_login)
