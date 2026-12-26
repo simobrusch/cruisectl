@@ -1,5 +1,7 @@
 //! What a company has set for the programs of agents on this computer.
 
+use std::os::unix::fs::symlink;
+
 use serde_json::{Value, json};
 
 use super::*;
