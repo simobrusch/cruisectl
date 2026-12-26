@@ -11,10 +11,12 @@ use super::App;
 use super::panes::Panes;
 use crate::domain::{SessionState, Snapshot};
 use crate::ui::layout::{Placed, Tabs};
-use crate::ui::text::{cut_rows, plain, wrap};
+use crate::ui::text::{cut_rows, fit, plain, width, wrap};
 
 /// Rows of a program that has ended, which nobody needs to work with.
 const LEAST_ENDED: u16 = 3;
+/// Where the list has all notes.
+const REST: &str = " More in :agents";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Notes {
@@ -37,14 +39,29 @@ impl Notes {
 
     /// As many as there is room for beside the program. `room` is for both.
     fn rows(&self, room: Rect) -> Vec<String> {
-        let most = if self.is_over {
-            room.height.saturating_sub(LEAST_ENDED)
-        } else {
-            room.height / 2
-        };
         let columns = usize::from(room.width.saturating_sub(2));
+        if !self.is_over {
+            return self.one_row(columns).into_iter().collect();
+        }
+        let most = room.height.saturating_sub(LEAST_ENDED);
         let rows = self.texts.iter().flat_map(|text| wrap(text, columns));
         cut_rows(rows.collect(), most.into(), columns)
+    }
+
+    /// Whoever works with the program needs its room, and what a folder lacks stays true for
+    /// good.
+    fn one_row(&self, columns: usize) -> Option<String> {
+        let all = self.texts.join(" ");
+        if width(&all) > columns {
+            // The number shows that there is another one.
+            let count = match self.texts.len() {
+                1 => String::new(),
+                count => format!("{count} notes: "),
+            };
+            let room = columns.saturating_sub(width(REST));
+            return Some(fit(&(count + &all), room) + REST);
+        }
+        Some(all).filter(|all| !all.is_empty())
     }
 }
 

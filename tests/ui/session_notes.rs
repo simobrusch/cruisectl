@@ -30,7 +30,9 @@ fn with_agent(state: SessionState) -> Snapshot {
                 .into(),
             format!(
                 "You and the agent both made commits, so its own are not on the branch \
-                 feat/PAY-155-cache-customer-lookup yet. Merge them there with \"{MERGE}\"."
+                 feat/PAY-155-cache-customer-lookup yet. Its files lie in the folder already, so \
+                 commit all that is there before you merge. Run there, one after the other: \
+                 \"git add --all\", \"git commit -m agent\", \"{MERGE}\"."
             ),
             format!("Its files are in {FOLDER}."),
         ],
@@ -118,8 +120,31 @@ fn a_note_takes_its_rows_from_the_program_and_gives_them_back() {
     ui.app.on_message(ToUi::Snapshot(Box::new(data)));
     let without = size_told(&ui.app.on_tick(now()));
     assert_eq!((with_notes.columns, without.columns), (80, 80));
-    assert!(with_notes.rows < without.rows);
-    assert!(with_notes.rows >= without.rows / 2, "{with_notes:?}");
+    assert_eq!(with_notes.rows, without.rows - 1);
+}
+
+/// They stay as long as it runs, so they only say that there is something, and where.
+#[test]
+fn beside_an_agent_at_work_the_notes_have_one_row_and_the_list_has_them_all() {
+    let mut ui = Ui::showing(with_agent(SessionState::Working));
+    ui.size = (80, 24);
+    ui.command(":agents");
+    ui.click("PAY-155");
+    ui.key(ENTER);
+    ui.app.on_message(view_of("at work"));
+    assert_snapshot!(ui.text());
+    ui.command(":agents");
+    says_all(&ui, &[MERGE, FOLDER]);
+
+    let mut data = with_agent(SessionState::Working);
+    let session = data.sessions.last_mut().expect("just added");
+    session.notes = vec!["It is short.".into()];
+    let mut ui = Ui::showing(data);
+    ui.command(":agents");
+    ui.click("PAY-155");
+    ui.key(ENTER);
+    assert!(ui.shows("It is short."), "{}", ui.text());
+    assert!(!ui.shows("More in"), "{}", ui.text());
 }
 
 #[test]
