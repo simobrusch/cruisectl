@@ -171,8 +171,13 @@ impl Findings {
     }
 
     pub fn standing(&self, head: &Sha) -> Standing {
+        let unseen = self.unseen.iter().cloned().map(Open::Remark);
         let Some(review) = &self.review else {
-            return Standing::default();
+            let lost = self.lost.iter().map(point_of);
+            return Standing {
+                unjudged: lost.chain(unseen).collect(),
+                ..Standing::default()
+            };
         };
         let is_unread = |id: &FindingId| self.unread.contains(id);
         // A comment is here only if the writer has rejected it. If it is open all the
@@ -189,7 +194,6 @@ impl Findings {
         let disputes = disputes.filter(|id| !is_unread(id));
         let disputes = disputes.chain(&comments).chain(&self.lost).chain(unread);
         let unjudged = review.unanswered().into_iter().map(|one| point_of(&one.id));
-        let unseen = self.unseen.iter().cloned().map(Open::Remark);
         let unjudged: Vec<Open> = unjudged.chain(unseen).collect();
         Standing {
             disputes: disputes.map(point_of).collect(),
@@ -505,6 +509,26 @@ mod tests {
             ..disputed(ours("f1"))
         };
         assert_eq!(known, expected);
+    }
+
+    /// Once the pull request is ready, no other review comes, and only this tells the user.
+    #[test]
+    fn what_was_rejected_is_named_without_a_review_too() {
+        let odd = Note {
+            version: 2,
+            ..review(Vec::new())
+        };
+        let points = [ours("f1"), comment("r1")];
+        let work = work(&[(ours("f1"), WHY), (comment("r1"), WHY)]);
+        let expected = Standing {
+            unjudged: points.to_vec(),
+            ..Standing::default()
+        };
+        assert_eq!(standing(vec![odd.clone()], &work), expected);
+        // What the user has left is settled.
+        let leaves = decision_note(&FindingId("f1".into()), &Decision::Rejects(said("Later")));
+        let left = standing(vec![odd, leaves], &work);
+        assert_eq!(left.unjudged, points[1..]);
     }
 
     /// Nobody can judge it, and the writer must not settle it alone.
