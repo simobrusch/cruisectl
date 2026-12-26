@@ -9,8 +9,8 @@ use super::shorten::{Long, name};
 use super::subject::{NoChecks, Subject};
 use super::waiting::{Wait, waits};
 use super::words::{age, link_text, open_threads, pr_state, run_mark, verdict_mark};
-use super::{Context, agent, work};
-use crate::domain::{Cleanliness, Link, MergeState, Pr, Readiness, RunState, Story};
+use super::{Context, agent, readiness, work};
+use crate::domain::{Cleanliness, Link, MergeState, Pr, RunState, Story};
 use crate::ui::text::{clean, pad, width};
 use crate::ui::theme::Theme;
 
@@ -131,17 +131,8 @@ fn draw_story(doc: &mut Doc, subject: &Subject, story: &Story) {
     for (label, value) in rows.into_iter().chain(place) {
         doc.field(label, vec![Span::raw(value)]);
     }
-    let (text, style) = readiness(&story.readiness, doc.theme);
+    let (text, style) = readiness::row(story, doc.theme);
     doc.long_field("Readiness", &text, style);
-}
-
-fn readiness(readiness: &Readiness, theme: Theme) -> (String, Style) {
-    match readiness {
-        Readiness::Unknown => ("Not checked yet".into(), Style::new()),
-        Readiness::Ready => ("✓ Ready".into(), theme.good()),
-        Readiness::Unclear(why) => (format!("! Unclear: {why}"), theme.warning()),
-        Readiness::TooBig(why) => (format!("! Too big: {why}"), theme.warning()),
-    }
 }
 
 fn draw_pr(doc: &mut Doc, subject: &Subject, pr: &Pr) {

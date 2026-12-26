@@ -4,11 +4,11 @@ use jiff::Timestamp;
 use ratatui::style::Style;
 use ratatui::text::Span;
 
-use super::Context;
 use super::doc::Doc;
 use super::shorten::name;
 use super::words::age;
-use crate::domain::{Readiness, Story, StoryDetails};
+use super::{Context, readiness};
+use crate::domain::{Story, StoryDetails};
 
 /// The times in the text, which is made anew only when one of them changes.
 pub fn times(story: Option<&Story>, details: Option<&StoryDetails>, now: Timestamp) -> Vec<String> {
@@ -23,7 +23,7 @@ pub fn times(story: Option<&Story>, details: Option<&StoryDetails>, now: Timesta
 pub const NO_CRITERIA: &str = "None written yet.";
 
 pub fn draw(doc: &mut Doc, story: &Story, context: &Context) {
-    draw_readiness(doc, story, context);
+    readiness::draw(doc, story, context.theme);
 
     doc.part("description");
     doc.heading("Description", "");
@@ -54,18 +54,6 @@ pub fn draw(doc: &mut Doc, story: &Story, context: &Context) {
         ]);
         doc.prose(2, &comment.text);
     }
-}
-
-pub fn draw_readiness(doc: &mut Doc, story: &Story, context: &Context) {
-    let (heading, why) = match &story.readiness {
-        Readiness::Unclear(why) => ("! Unclear", why),
-        Readiness::TooBig(why) => ("! Too big", why),
-        Readiness::Unknown | Readiness::Ready => return,
-    };
-    doc.part("readiness");
-    doc.line(vec![Span::styled(heading, context.theme.warning().bold())]);
-    doc.prose(0, why);
-    doc.gap();
 }
 
 /// `note` says what is missing.

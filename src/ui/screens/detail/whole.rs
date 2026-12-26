@@ -7,7 +7,7 @@ use super::doc::{Doc, GAP, Link};
 use super::shorten::{Long, name};
 use super::talk::part_of;
 use super::words::age;
-use super::{Context, rich, story};
+use super::{Context, readiness, rich, story};
 use crate::domain::{Attachment, Linked, RichComment, Story, StoryDetails, read_criteria};
 use crate::ui::text::{clean, fit, pad, width};
 
@@ -16,7 +16,7 @@ const MAX_RELATION: usize = 20;
 const NONE_READ: &str = "None could be read.";
 
 pub fn draw(doc: &mut Doc, short: &Story, details: &StoryDetails, context: &Context) {
-    story::draw_readiness(doc, short, context);
+    readiness::draw(doc, short, context.theme);
 
     doc.part("description");
     doc.heading("Description", "");

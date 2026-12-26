@@ -17,6 +17,7 @@ mod overview;
 pub(super) mod pager;
 mod picking;
 mod prepared;
+mod readiness;
 mod reading;
 mod review;
 mod rich;

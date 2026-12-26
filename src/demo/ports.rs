@@ -1,5 +1,6 @@
 //! The ports of the demo: the made-up sprint, kept in memory.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
@@ -47,6 +48,7 @@ pub fn ports(now: Timestamp) -> Ports {
         fresh: Mutex::default(),
         issues: Mutex::default(),
         posts: Mutex::default(),
+        times: Mutex::default(),
         folder: OnceLock::new(),
     });
     Ports {
@@ -72,6 +74,8 @@ struct Demo {
     issues: Mutex<Issues>,
     /// Comments and logged time since the start.
     posts: Mutex<Posts>,
+    /// What each story looked like last, and since when. Locked after all others.
+    times: Mutex<HashMap<StoryKey, (String, Timestamp)>>,
     /// Where the programs that play agents run.
     folder: OnceLock<PathBuf>,
 }
@@ -92,13 +96,50 @@ impl Demo {
 
     /// With all that somebody has changed since the start.
     fn story(&self, key: &StoryKey, posts: &Posts) -> Result<StoryDetails, PortError> {
-        let stories = &self.lock().stories;
+        self.story_among(&self.lock().stories, key, posts)
+    }
+
+    fn story_among(
+        &self,
+        stories: &[Story],
+        key: &StoryKey,
+        posts: &Posts,
+    ) -> Result<StoryDetails, PortError> {
         let details = data::details(key, stories, self.now).ok_or_else(|| missing(key))?;
         let edited = self.issues().text(key);
-        Ok(posts.over(StoryDetails {
+        let details = posts.over(StoryDetails {
             description: edited.unwrap_or(details.description),
             ..details
-        }))
+        });
+        let short = stories.iter().find(|story| story.key == *key);
+        let updated = Some(self.last_change(key, format!("{short:?} {details:?}")));
+        Ok(StoryDetails { updated, ..details })
+    }
+
+    /// Like Jira, the demo tells since when a story looks as it does.
+    fn last_change(&self, key: &StoryKey, looks: String) -> Timestamp {
+        let mut times = self.times.lock().unwrap_or_else(PoisonError::into_inner);
+        let first = (looks.clone(), self.now);
+        let last = times.entry(key.clone()).or_insert(first);
+        if last.0 != looks {
+            *last = (looks, Timestamp::now());
+        }
+        last.1
+    }
+
+    /// The board with the time of the last change of each story.
+    fn board(&self) -> JiraData {
+        let posts = self.posts();
+        let mut board = self.lock().clone();
+        let mut updated = Vec::new();
+        for story in &board.stories {
+            let details = self.story_among(&board.stories, &story.key, &posts);
+            updated.push(details.ok().and_then(|details| details.updated));
+        }
+        for (story, updated) in board.stories.iter_mut().zip(updated) {
+            story.updated = updated;
+        }
+        board
     }
 
     fn sprints(&self) -> MutexGuard<'_, Sprints> {
@@ -119,7 +160,7 @@ impl Demo {
 impl Jira for Demo {
     async fn fetch(&self, _: &Ask) -> Result<Fetched, PortError> {
         Ok(Fetched {
-            data: Some(self.lock().clone()),
+            data: Some(self.board()),
             missing: Vec::new(),
             cut: Vec::new(),
             problems: Vec::new(),

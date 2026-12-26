@@ -53,6 +53,7 @@ mod ui {
     mod log;
     mod looking;
     mod looks;
+    mod marks;
     mod merging;
     mod new_story;
     mod new_story_care;
