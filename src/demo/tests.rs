@@ -5,7 +5,9 @@ use crate::domain::samples::deeds;
 use crate::domain::{
     Deed, ItemRef, SessionState, Snapshot, StoryKey, WorkItem, WorkList, work_list,
 };
-use crate::ports::{Ask, Found, GitHubAsk, GitHubData, JiraData, PortError, Ports, Sent};
+use crate::ports::{
+    Ask, Found, GitHubAsk, GitHubData, JiraData, LoginProblem, PortError, Ports, Sent,
+};
 
 mod changes;
 mod deeds;
@@ -280,10 +282,12 @@ async fn the_demo_does_nothing_else_on_github() {
         let answer = hands.make("somebody-else", &deed).await;
         assert!(matches!(answer, Err(PortError::NotSent(_))), "{deed:?}");
         let sent = Sent::default();
-        let found = hands.find_out("somebody-else", &deed, &sent);
-        assert!(
-            matches!(found.await, Err(PortError::NotSent(_))),
-            "{deed:?}"
-        );
+        let found = hands.find_out("somebody-else", &deed, &sent).await;
+        // Another try wouldn't help, unlike with a deed that wasn't sent.
+        let expected = PortError::Login {
+            problem: LoginProblem::MissingScope,
+            text: "You are logged in to GitHub as somebody else now.".into(),
+        };
+        assert_eq!(found, Err(expected), "{deed:?}");
     }
 }
