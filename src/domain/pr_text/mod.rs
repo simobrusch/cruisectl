@@ -37,7 +37,7 @@ pub use accepted::accepted;
 pub use naming::{Naming, name};
 pub use ours::{PartFacts, our_part};
 pub use part::{PartMissing, add_part, own_part, part_hash, replace_part};
-pub use private::{Places, Private, StoryNames};
+pub use private::{Places, Private, StoryNames, is_two_short_words};
 pub use reviewed::{Reviewed, Shown, reviewed};
 pub use stricter::stricter;
 pub use summary::{Count, SecondReview, SummaryFacts, TestsRun, summary};
