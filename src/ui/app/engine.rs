@@ -84,6 +84,8 @@ impl App {
     /// A new engine isn't ready yet, but goes on starting.
     pub fn on_late_engine(&mut self) {
         self.lose_engine(Engine::Late);
+        // The next try finds it running, as if it had been there before.
+        self.on_started_engine();
     }
 
     pub(super) fn on_welcome(&mut self, protocol: u32, version: &str, busy: usize) {

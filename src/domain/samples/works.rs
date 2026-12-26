@@ -14,6 +14,7 @@ const _: fn(WorkRequest, UserWish) = |request, wish| {
         UserWish::Pause
         | UserWish::Go
         | UserWish::GoAs(_)
+        | UserWish::Forget { .. }
         | UserWish::TakeOver
         | UserWish::HandBack
         | UserWish::Accept { .. }
@@ -170,6 +171,7 @@ pub fn work_views() -> Vec<WorkView> {
         place: Some(0),
         trouble: Some("The disk is full.".into()),
         last_run: Some(run_notes()),
+        has_begun: true,
         left: Some(left_over()),
     };
     let phases = [
@@ -228,6 +230,9 @@ pub fn work_requests() -> Vec<WorkRequest> {
         UserWish::Pause,
         UserWish::Go,
         UserWish::GoAs("U_lena".into()),
+        UserWish::Forget {
+            left: Some(left_over()),
+        },
         UserWish::TakeOver,
         UserWish::HandBack,
         UserWish::Accept {

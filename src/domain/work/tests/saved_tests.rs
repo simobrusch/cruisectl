@@ -255,3 +255,14 @@ fn a_work_without_a_place_keeps_asking() {
     }
     assert_eq!(wish(&work, Wish::Drop).work.phase, Phase::Dropped);
 }
+
+/// Whoever drops one that hasn't begun has no branch and no folder of it.
+#[test]
+fn a_work_has_begun_with_its_first_step() {
+    assert!(!queued().has_begun());
+    let first = until(queued(), Step::Folder);
+    assert!(first.has_begun());
+    assert!(checking(queued()).has_begun());
+    // Nobody knows any more how far it was.
+    assert!(with(&queued(), "counts", json!(5)).has_begun());
+}

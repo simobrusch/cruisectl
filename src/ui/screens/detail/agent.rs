@@ -17,7 +17,7 @@ const NOTE: &str = "Recorded output. Live terminals are in :agents.";
 pub fn draw(doc: &mut Doc, subject: &Subject, context: &Context) {
     let Some((newest, earlier)) = subject.sessions.split_last() else {
         doc.note(if subject.knows_works() {
-            "No agent has worked on this story yet."
+            "No agent works on this story."
         } else {
             "It isn't known yet whether agents work on this story by themselves."
         });

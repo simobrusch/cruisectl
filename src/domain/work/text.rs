@@ -89,15 +89,15 @@ fn question(need: &Need) -> String {
         Need::StepFailed { step, why } => failed(*step, &quoted(why)),
         Need::Stalled(step) => {
             let step = capital(*step);
-            format!("{step} keeps stalling. Go on to try again, or take over.")
+            format!("{step} keeps stalling. Go on to try again, or drop the work.")
         }
         Need::StepLimit { step, kind } => {
             let (step, kind) = (capital(*step), limit(*kind));
-            format!("{step} reached its {kind} limit. Go on for as much again, or take over.")
+            format!("{step} reached its {kind} limit. Go on for as much again, or drop the work.")
         }
         Need::WorkLimit(kind) => {
             let kind = limit(*kind);
-            format!("The work reached its {kind} limit. Go on for as much again, or take over.")
+            format!("The work reached its {kind} limit. Go on for as much again, or drop the work.")
         }
         Need::StepUnclear(step) => {
             format!("It's unclear whether {step} worked. Go on to look again.")
@@ -119,13 +119,13 @@ fn question(need: &Need) -> String {
             let words = quoted(words);
             format!(
                 "The agent gave up and says: {words}. Answer it, or go on once it is settled. \
-                 You can also take over or drop the work."
+                 You can also drop the work."
             )
         }
         Need::RoundsUsed(open) => {
             let open = points(open);
             format!(
-                "{ROUNDS} rounds are used up and {open}. Go on for {ROUNDS} more, or take over."
+                "{ROUNDS} rounds are used up and {open}. Go on for {ROUNDS} more, or tell the agent what to try."
             )
         }
         Need::NoProgress { sign, open } => standstill(*sign, open),
@@ -134,17 +134,17 @@ fn question(need: &Need) -> String {
         ),
         Need::MergesUsed => format!(
             "The main branch was merged {MERGES} times and conflicts again. \
-             Go on to merge it once more, or take over."
+             Go on to merge it once more, or drop the work."
         ),
         Need::ReviewsUsed => format!(
             "The change was reviewed {REVIEWS} times without an end. \
-             Go on for more reviews, or take over."
+             Go on for more reviews, or tell the agent what to try."
         ),
         Need::Disputed(open) => {
             let points = count(open.len(), "point", "points");
             format!(
                 "The agents can't settle {points} by themselves. Decide each one: have it \
-                 fixed, or leave it for a reason. You can also take over."
+                 fixed, or leave it for a reason. You can also drop the work."
             )
         }
         Need::NotFinished { left, points } => {
@@ -156,7 +156,7 @@ fn question(need: &Need) -> String {
         }
         Need::TestsRed => format!(
             "The tests failed {RED_TESTS} times in a row. Go on to run them again, and for more \
-             tries if they still fail, or take over."
+             tries if they still fail, or tell the agent what to try."
         ),
         Need::PrClosed(pr) => {
             let pr = quoted(&pr.to_string());
@@ -188,7 +188,7 @@ const NO_CHANGE: &str = "The agent changed nothing. Tell it what is missing, or 
 const CONFLICT_UNCLEAR: &str = "GitHub sees a conflict, but there is nothing to merge. \
     Look at the pull request, then go on.";
 const FOREIGN_COMMIT: &str = "The branch on GitHub has a commit that isn't from here. \
-    Take over to bring it in, or go on when it's gone.";
+    Take it out there and go on, or drop the work and finish the branch by hand.";
 
 /// What was left behind when the work ended.
 impl fmt::Display for LeftOver {
@@ -304,12 +304,14 @@ fn standstill(sign: Standstill, open: &[Open]) -> String {
         format!(", and {}", points(&open))
     };
     let then = match sign {
-        Standstill::NothingChanged => "Go on to check again, or take over.".into(),
+        Standstill::NothingChanged => "Go on to check again, or tell the agent what to try.".into(),
         Standstill::Undone => "Go on to check them again, or tell the agent what to try.".into(),
         Standstill::OldTree | Standstill::MaybeOldTree => {
-            "Go on to use them anyway, or take over.".into()
+            "Go on to use them anyway, or drop the work.".into()
         }
-        Standstill::SameFailure => format!("Go on for {ROUNDS} more rounds, or take over."),
+        Standstill::SameFailure => {
+            format!("Go on for {ROUNDS} more rounds, or tell the agent what to try.")
+        }
     };
     format!("{what}{and}. {then}")
 }
@@ -337,7 +339,7 @@ fn without_orders(sign: Standstill, open: &[Open], orders: &[Open]) -> String {
     };
     format!(
         "{what}:{others} {named} {counts} as open. \
-         Go on without {it} if {they_are} done or not needed, or take over."
+         Go on without {it} if {they_are} done or not needed, or tell the agent what to try."
     )
 }
 

@@ -144,6 +144,24 @@ fn a_new_engine_tells_with_which_stories_agents_go_on() {
     assert_eq!(ui.bottom().trim(), told);
 }
 
+/// The next try finds it running, but nobody has told the user of its start.
+#[test]
+fn an_engine_that_was_not_ready_in_time_still_tells_of_its_works() {
+    let mut ui = Ui::showing(with_works(quiet_snapshot()));
+    ui.app.on_disconnect();
+    ui.keys("r");
+    ui.app.on_late_engine();
+    assert_eq!(ui.keys("r"), [Effect::RestartEngine]);
+    ui.app.on_message(same_version());
+    let loaded = || ToUi::Snapshot(Box::new(with_works(quiet_snapshot())));
+    ui.app.on_message(loaded());
+    let told = "Agents go on with PAY-151, PAY-155.";
+    assert_eq!(ui.bottom().trim(), told);
+    ui.keys("j");
+    ui.app.on_message(loaded());
+    assert_eq!(ui.bottom(), "", "once is enough");
+}
+
 #[test]
 fn a_new_engine_tells_which_stories_wait_to_begin() {
     let started = |works: &[_]| {

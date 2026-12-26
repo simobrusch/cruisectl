@@ -192,3 +192,61 @@ async fn a_story_can_be_handed_over_again_after_its_work_is_forgotten() {
     stage.until_step(id, Step::Folder).await;
     assert_eq!(stage.works.states().len(), 1);
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_user_forgets_a_work_only_as_they_saw_it() {
+    let (stage, id) = merged(Plan::default()).await;
+    let since = stage.work(id).since;
+    let early = since - SignedDuration::from_secs(1);
+
+    let old = stage.works.forget(id, early, None).await;
+
+    assert!(old.is_err());
+    assert!(is_there(&stage, id));
+    assert_eq!(stage.works.forget(id, since, None).await, Ok(()));
+    assert!(!is_there(&stage, id));
+    assert_eq!(saved_count(&stage), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn before_the_works_are_loaded_none_is_forgotten() {
+    let (mut stage, id) = merged(Plan::default()).await;
+    let since = stage.work(id).since;
+    stage.kill();
+
+    let early = stage.works.forget(id, since, None).await;
+
+    let text = "cruisectl is still loading. Try again in a moment.";
+    assert_eq!(early, Err(text.into()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_engine_that_ends_forgets_nothing() {
+    let (stage, id) = merged(Plan::default()).await;
+    let since = stage.work(id).since;
+    stage.works.close().await;
+
+    let late = stage.works.forget(id, since, None).await;
+
+    let text = "cruisectl is ending, so nothing was changed. Try again after the next start.";
+    assert_eq!(late, Err(text.into()));
+    assert_eq!(saved_count(&stage), 1);
+}
+
+/// Or the next engine could load a work that this one is about to delete.
+#[tokio::test(start_paused = true)]
+async fn the_engine_ends_only_after_a_work_is_forgotten() {
+    let (stage, id) = merged(Plan::default()).await;
+    let since = stage.work(id).since;
+    stage.book.is_slow.store(true, Ordering::Relaxed);
+
+    let close = async {
+        // The wish comes first.
+        sleep(SHORT / 2).await;
+        stage.works.close().await;
+        saved_count(&stage)
+    };
+    let (forgotten, left) = tokio::join!(stage.works.forget(id, since, None), close);
+
+    assert_eq!((forgotten, left), (Ok(()), 0));
+}

@@ -3,7 +3,7 @@
 use jiff::SignedDuration;
 
 use super::*;
-use crate::domain::work::{Change, FindingId, Need, Open};
+use crate::domain::work::{Change, FindingId, Need, Open, Step};
 use crate::domain::{Content, Subject};
 use crate::store::NoteKind;
 
@@ -298,4 +298,162 @@ async fn another_login_is_no_answer_to_another_question() {
     // It asks about nothing on GitHub.
     let paused = office.tell(id, UserWish::GoAs(ME.into())).await;
     assert_eq!(paused, failed(NOTHING_CHANGED));
+}
+
+fn saved_works(office: &Office) -> usize {
+    let store = open_store(&office.t.dir);
+    store.works().expect("load").items.len()
+}
+
+/// With what the only work here has left behind as it is now.
+fn forgetting(office: &Office) -> UserWish {
+    let left = office.works().first().and_then(|work| work.left.clone());
+    UserWish::Forget { left }
+}
+
+/// One whose uncommitted files are only here, so that it never leaves by itself.
+async fn dropped_with_changes() -> (Office, WorkId) {
+    let office = Office::open(Plan::default()).await;
+    let id = office.begin().await;
+    office.until_phase(Phase::Doing(Step::Test)).await;
+    assert_eq!(office.tell(id, UserWish::Drop).await, done(""));
+    let is_quiet = |work: &WorkView| work.phase == Phase::Dropped && work.step.is_none();
+    let work = office.until_work("quiet", is_quiet).await;
+    assert!(work.left.is_some() && work.has_begun);
+    (office, id)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_work_that_is_over_is_forgotten_at_the_word_of_the_user() {
+    let (mut office, id) = dropped_with_changes().await;
+    let folder = format!("{:?}", office.world.truth().folders);
+
+    assert_eq!(office.tell(id, forgetting(&office)).await, done(""));
+
+    assert_eq!(office.works(), []);
+    assert_eq!(saved_works(&office), 0);
+    // Nobody touches what it did.
+    assert_eq!(format!("{:?}", office.world.truth().folders), folder);
+    let again = office.tell(id, forgetting(&office)).await;
+    assert_eq!(again, failed("This work isn't there any more."));
+    office.stop().await;
+    office.next_engine().await;
+    office.run();
+    office.until("loaded", |now| now.works.is_some()).await;
+    assert_eq!(office.works(), []);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_work_that_is_not_over_is_never_forgotten() {
+    let office = Office::open(Plan::default()).await;
+    let id = office.begin().await;
+    assert_eq!(office.tell(id, UserWish::Pause).await, done(""));
+
+    let outcome = office.tell(id, forgetting(&office)).await;
+
+    assert_eq!(outcome, failed("This work isn't over. Drop it first."));
+    assert_eq!(office.works().len(), 1);
+}
+
+/// Another window may show it as it was before, with less that is only here.
+#[tokio::test(start_paused = true)]
+async fn a_work_is_forgotten_only_as_the_user_saw_it() {
+    let (office, id) = dropped_with_changes().await;
+    let seen = office.works()[0].since - MINUTE;
+
+    let outcome = office.tell_about(id, seen, forgetting(&office)).await;
+
+    let text = "This work has moved on since you looked, so nothing was changed. Look at it again.";
+    assert_eq!(outcome, failed(text));
+    assert_eq!(office.works().len(), 1);
+}
+
+/// Without the work, nobody would know of the program in its folder.
+#[tokio::test(start_paused = true)]
+async fn a_work_stays_until_its_last_step_has_ended() {
+    let mut office = Office::open(Plan::default()).await;
+    let id = office.begin().await;
+    office.until_phase(Phase::Doing(Step::Plan)).await;
+    office.world.truth().plan.is_loud = true;
+    office.stop().await;
+    office.next_engine().await;
+    office.run();
+    let waits = |work: &WorkView| work.wait.is_some() && work.step.is_none();
+    office.until_work("waiting", waits).await;
+    assert_eq!(office.tell(id, UserWish::Drop).await, done(""));
+
+    let at_once = office.tell(id, forgetting(&office)).await;
+    // Nobody looks for its end any more.
+    sleep(Duration::from_secs(60 * 60)).await;
+    let later = office.tell(id, forgetting(&office)).await;
+
+    let text = "Its last step is still ending, so nothing was changed. Try again in a moment.";
+    assert_eq!(at_once, failed(text));
+    let text = "Nobody can tell whether its last step has ended, so nothing was changed. The next \
+        start of the engine looks again: close cruisectl, run cruisectl stop, and open it.";
+    assert_eq!(later, failed(text));
+    assert_eq!(office.works().len(), 1);
+}
+
+/// The question names what is left behind, and nobody tells the user of anything else.
+#[tokio::test(start_paused = true)]
+async fn a_yes_counts_only_for_what_the_question_named() {
+    let office = Office::open(Plan::default()).await;
+    let id = office.begin().await;
+    let is_building = |work: &WorkView| work.step == Some(Step::Build);
+    office.until_work("building", is_building).await;
+    assert_eq!(office.tell(id, UserWish::Drop).await, done(""));
+    let (seen, asked) = (office.works()[0].since, forgetting(&office));
+    let is_quiet = |work: &WorkView| work.phase == Phase::Dropped && work.step.is_none();
+    let quiet = office.until_work("quiet", is_quiet).await;
+    // The end of the step changes nothing but what is left behind.
+    assert_eq!(quiet.since, seen);
+    assert_ne!(asked, forgetting(&office));
+
+    let old = office.tell_about(id, seen, asked).await;
+
+    let text = "This work has moved on since you looked, so nothing was changed. Look at it again.";
+    assert_eq!(old, failed(text));
+    assert_eq!(office.works().len(), 1);
+    assert_eq!(office.tell(id, forgetting(&office)).await, done(""));
+    assert_eq!(office.works(), []);
+}
+
+/// It has no branch and no folder, so nobody may say that they stay.
+#[tokio::test(start_paused = true)]
+async fn a_work_that_was_dropped_before_it_began_says_so() {
+    let office = Office::open(Plan::default()).await;
+    *office.settings.lock().expect("no panic") = Ok(format!("{}[loop]\nagents = 1\n", of_repo("")));
+    sleep(MINUTE + Duration::from_secs(1)).await;
+    for story in ["PAY-155", "PAY-157"] {
+        let start = office.handing_over_of(story);
+        let outcome = office.t.engine.work(WorkRequest::Start(start)).await;
+        assert!(matches!(outcome, Done(_)), "{outcome:?}");
+    }
+    office
+        .until_work("a step", |work| work.step.is_some())
+        .await;
+    let last = office.works()[1].id;
+
+    assert_eq!(office.tell(last, UserWish::Drop).await, done(""));
+
+    let begun = office
+        .works()
+        .iter()
+        .map(|work| work.has_begun)
+        .collect::<Vec<_>>();
+    assert_eq!(begun, [true, false]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_work_that_can_not_be_deleted_stays_in_the_list() {
+    let (office, id) = dropped_with_changes().await;
+    let other = rusqlite::Connection::open(database(&office.t.dir)).expect("open");
+    let sql = "CREATE TRIGGER kept BEFORE DELETE ON works BEGIN SELECT RAISE(ABORT, 'no'); END";
+    other.execute_batch(sql).expect("damage");
+
+    let outcome = office.tell(id, forgetting(&office)).await;
+
+    assert!(matches!(outcome, Failed(_)), "{outcome:?}");
+    assert_eq!(office.works().len(), 1);
 }

@@ -204,6 +204,12 @@ impl Work {
         }
     }
 
+    /// Whether a step has begun for it, or may have. Every step is counted, and counts that
+    /// got lost aren't these either.
+    pub fn has_begun(&self) -> bool {
+        self.counts != Counts::default()
+    }
+
     /// The commit that is only here, if there is one.
     pub fn unpushed(&self) -> Option<&Sha> {
         self.head.as_ref().filter(|_| self.head != self.pushed)

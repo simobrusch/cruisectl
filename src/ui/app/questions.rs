@@ -20,7 +20,7 @@ use super::pasted::Texts;
 use super::posts::PostYes;
 use super::shown::Shown;
 use super::sprints;
-use crate::domain::work::WorkRequest;
+use crate::domain::work::{UserWish, WorkId, WorkRequest};
 use crate::domain::{Action, Doubt, Errand, Person, PostRequest};
 use crate::ui::hits::{Hits, Pane, Target};
 use crate::ui::text::{clean, wrap_quoted};
@@ -227,6 +227,30 @@ impl Question {
             },
             _ => None,
         }
+    }
+
+    /// The work that a yes takes off the lists.
+    pub fn forgets(&self) -> Option<WorkId> {
+        match self.tells()? {
+            WorkRequest::Tell {
+                work,
+                what: UserWish::Forget { .. },
+                ..
+            } => Some(*work),
+            _ => None,
+        }
+    }
+
+    fn tells(&self) -> Option<&WorkRequest> {
+        match &self.yes {
+            Answer::Tell(request) => Some(request),
+            _ => None,
+        }
+    }
+
+    /// Whether it asks a work for the same in the same words.
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.paragraphs == other.paragraphs && self.tells() == other.tells()
     }
 
     /// As if it was never shown.

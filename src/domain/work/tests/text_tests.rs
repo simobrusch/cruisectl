@@ -3,7 +3,7 @@
 use super::support::*;
 use crate::domain::fixtures::pr_id;
 use crate::domain::work::*;
-use crate::domain::{Gap, RemarkId, Sha};
+use crate::domain::{Gap, RemarkId, Sha, samples};
 
 fn questions() -> Vec<(Need, &'static str)> {
     let open = || vec![open_check("lint"), Open::Remark(RemarkId("r".into()))];
@@ -23,11 +23,11 @@ fn questions() -> Vec<(Need, &'static str)> {
         ),
         (
             Need::Stalled(Step::Build),
-            "Building the story keeps stalling. Go on to try again, or take over.",
+            "Building the story keeps stalling. Go on to try again, or drop the work.",
         ),
         (
             limit,
-            "Building the story reached its turn limit. Go on for as much again, or take over.",
+            "Building the story reached its turn limit. Go on for as much again, or drop the work.",
         ),
         (
             Need::UsageLimit,
@@ -50,7 +50,7 @@ fn questions() -> Vec<(Need, &'static str)> {
         ),
         (
             Need::GaveUp("Which form?".into()),
-            "The agent gave up and says: \"Which form?\". Answer it, or go on once it is settled. You can also take over or drop the work.",
+            "The agent gave up and says: \"Which form?\". Answer it, or go on once it is settled. You can also drop the work.",
         ),
         (
             Need::StepUnclear(Step::Review),
@@ -58,19 +58,19 @@ fn questions() -> Vec<(Need, &'static str)> {
         ),
         (
             Need::ReviewsUsed,
-            "The change was reviewed 8 times without an end. Go on for more reviews, or take over.",
+            "The change was reviewed 8 times without an end. Go on for more reviews, or tell the agent what to try.",
         ),
         (
             Need::MergesUsed,
-            "The main branch was merged 5 times and conflicts again. Go on to merge it once more, or take over.",
+            "The main branch was merged 5 times and conflicts again. Go on to merge it once more, or drop the work.",
         ),
         (
             Need::Disputed(open()),
-            "The agents can't settle 2 points by themselves. Decide each one: have it fixed, or leave it for a reason. You can also take over.",
+            "The agents can't settle 2 points by themselves. Decide each one: have it fixed, or leave it for a reason. You can also drop the work.",
         ),
         (
             Need::RoundsUsed(Vec::new()),
-            "3 rounds are used up and the tests fail. Go on for 3 more, or take over.",
+            "3 rounds are used up and the tests fail. Go on for 3 more, or tell the agent what to try.",
         ),
         (
             stuck(Standstill::Undone),
@@ -78,7 +78,7 @@ fn questions() -> Vec<(Need, &'static str)> {
         ),
         (
             Need::TestsRed,
-            "The tests failed 3 times in a row. Go on to run them again, and for more tries if they still fail, or take over.",
+            "The tests failed 3 times in a row. Go on to run them again, and for more tries if they still fail, or tell the agent what to try.",
         ),
         (
             Need::NoChange,
@@ -86,23 +86,23 @@ fn questions() -> Vec<(Need, &'static str)> {
         ),
         (
             Need::WorkLimit(LimitKind::Price),
-            "The work reached its price limit. Go on for as much again, or take over.",
+            "The work reached its price limit. Go on for as much again, or drop the work.",
         ),
         (
             Need::RoundsUsed(open()),
-            "3 rounds are used up and 2 points are open. Go on for 3 more, or take over.",
+            "3 rounds are used up and 2 points are open. Go on for 3 more, or tell the agent what to try.",
         ),
         (
             stuck(Standstill::NothingChanged),
-            "The last fix changed no file, and 2 points are open. Go on to check again, or take over.",
+            "The last fix changed no file, and 2 points are open. Go on to check again, or tell the agent what to try.",
         ),
         (
             stuck(Standstill::OldTree),
-            "The folder has older files again, and 2 points are open. Go on to use them anyway, or take over.",
+            "The folder has older files again, and 2 points are open. Go on to use them anyway, or drop the work.",
         ),
         (
             stuck(Standstill::SameFailure),
-            "A check fails as before, and 2 points are open. Go on for 3 more rounds, or take over.",
+            "A check fails as before, and 2 points are open. Go on for 3 more rounds, or tell the agent what to try.",
         ),
     ]
 }
@@ -116,7 +116,7 @@ fn questions_about_the_pr() -> Vec<(Need, &'static str)> {
         ),
         (
             Need::ForeignCommit,
-            "The branch on GitHub has a commit that isn't from here. Take over to bring it in, or go on when it's gone.",
+            "The branch on GitHub has a commit that isn't from here. Take it out there and go on, or drop the work and finish the branch by hand.",
         ),
         (
             Need::PrClosed(pr_id(1)),
@@ -153,6 +153,35 @@ fn questions_about_the_pr() -> Vec<(Need, &'static str)> {
 fn each_question_says_what_to_do_next() {
     for (need, text) in questions().into_iter().chain(questions_about_the_pr()) {
         assert_eq!(need.to_string(), text);
+    }
+}
+
+/// Whoever reads a question has to be able to do what it says.
+#[test]
+fn a_question_offers_only_what_a_key_can_do() {
+    let all = questions().into_iter().chain(questions_about_the_pr());
+    let mut holds: Vec<Hold> = all.map(|(need, _)| Hold::Needs(need)).collect();
+    holds.extend(samples::holds());
+    // Nothing leads there yet.
+    holds.retain(|hold| *hold != Hold::TakenOver);
+    let phase = Phase::Checking;
+    for hold in holds {
+        let text = hold.to_string().to_lowercase();
+        for none in ["take over", "taken over", "hand it back"] {
+            assert!(!text.contains(none), "{text}");
+        }
+        let work = WorkView {
+            hold: Some(hold),
+            phase,
+            ..samples::work_views().remove(0)
+        };
+        if text.contains("go on") {
+            assert!(work.can_go_on(), "{text}");
+        }
+        let is_told = ["tell ", "answer it", "send it back"];
+        if is_told.iter().any(|words| text.contains(words)) {
+            assert!(work.can_be_told(), "{text}");
+        }
     }
 }
 
@@ -303,13 +332,13 @@ fn a_standstill_names_every_order_that_going_on_would_drop() {
     assert_eq!(
         question(Standstill::NothingChanged, &one),
         "The last fix changed no file: 1 point is open, and \"rename x\" still counts as open. \
-         Go on without it if that is done or not needed, or take over."
+         Go on without it if that is done or not needed, or tell the agent what to try."
     );
     let many: Vec<Open> = (1..=5).map(|nth| order(nth, &format!("x{nth}"))).collect();
     assert_eq!(
         question(Standstill::OldTree, &many),
         "The folder has older files again: \"x1\", \"x2\", \"x3\", \"x4\" and \"x5\" still \
-         count as open. Go on without them if they are done or not needed, or take over."
+         count as open. Go on without them if they are done or not needed, or tell the agent what to try."
     );
     let undo = Open::Undo {
         id: OrderId(1),
@@ -323,7 +352,7 @@ fn a_standstill_names_every_order_that_going_on_would_drop() {
     assert_eq!(
         question(Standstill::MaybeOldTree, &[]),
         "These may be older files, as nobody has seen all that were there. \
-         Go on to use them anyway, or take over."
+         Go on to use them anyway, or drop the work."
     );
 }
 

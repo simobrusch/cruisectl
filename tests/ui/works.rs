@@ -395,11 +395,7 @@ fn the_same_key_of_another_site_is_another_story() {
     });
     let ui = tab(s, story(155), "3");
     assert!(!ui.shows("building the story"), "{}", ui.text());
-    assert!(
-        ui.shows("No agent has worked on this story yet."),
-        "{}",
-        ui.text()
-    );
+    assert!(ui.shows("No agent works on this story."), "{}", ui.text());
 }
 
 #[test]
