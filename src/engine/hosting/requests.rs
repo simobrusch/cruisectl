@@ -1,6 +1,7 @@
 //! What the user wants from the works.
 
 use super::Host;
+use crate::ai::Program;
 use crate::clean::clean;
 use crate::config::{AgentEntry, Config, RepoConfig};
 use crate::domain::Story;
@@ -16,6 +17,8 @@ const ONLY_A_DEMO: &str = "In the demo, no agent builds a story for real. Nothin
 const OTHER_ACCOUNT: &str =
     "The account changed, so no agent has begun. Look at the story again first.";
 const NO_REASON: &str = "Write why this is fine.";
+/// The programs that can do a step of a work without anybody beside them.
+const ABLE: [Program; 2] = [Program::Claude, Program::OpenCode];
 
 impl Engine {
     /// Counts once this returns, also after a crash. The user sees it by then.
@@ -42,6 +45,7 @@ impl Engine {
         let config = self.loop_settings(host).await?;
         let repo = repo_of(&config, &order.repo)?;
         let agent = agent_of(&config, repo, order.agent.as_deref())?;
+        model_of(&config, repo, &agent)?;
         let story = self.story_for(&order)?;
         let branch = branch_name(&repo.branch, &story.key, &story.title, &story.kind);
         let new = NewWork {
@@ -154,7 +158,7 @@ pub(super) fn agent_of(
         }
     };
     let Some((folder, _)) = folders.iter().find(|folder| !may_see(folder, agent)) else {
-        return Ok(agent.to_string());
+        return program_of(agent).map(|program| program.command().into());
     };
     let (agent, folder) = (clean(agent), clean(folder));
     let place = if folders.len() == 1 {
@@ -167,8 +171,19 @@ pub(super) fn agent_of(
     ))
 }
 
+/// The program with this name in the settings, if it can work by itself.
+pub(super) fn program_of(agent: &str) -> Result<Program, String> {
+    let mut able = ABLE.into_iter();
+    able.find(|program| program.command() == agent)
+        .ok_or_else(|| {
+            let able = ABLE.map(Program::command).join(" or ");
+            let agent = clean(agent);
+            format!("{agent} can't work on a story by itself yet, only {able} can.")
+        })
+}
+
 /// The model for an agent that may work there, or `None` for the usual one of the
-/// program. Every folder of the repo has to allow it.
+/// program, which `OpenCode` doesn't have. Every folder of the repo has to allow it.
 pub(super) fn model_of(
     config: &Config,
     repo: &RepoConfig,
@@ -184,7 +199,8 @@ pub(super) fn model_of(
         let mut folders = folders.iter();
         folders.all(|(_, agents)| agents.iter().any(|one| one.allows(&entry)))
     };
-    if allows(None) {
+    let is_opencode = agent == Program::OpenCode.command();
+    if !is_opencode && allows(None) {
         return Ok(None);
     }
     let named = folders.iter().flat_map(|(_, agents)| *agents);
@@ -195,12 +211,19 @@ pub(super) fn model_of(
     named.retain(|model| !model.ends_with('*') && allows(Some(model)));
     match named[..] {
         [only] => Ok(Some(only.into())),
-        _ => Err(format!(
-            "Your settings name no single model of {} for {}. Name the same one in all folders \
-             of it, like agents = [\"claude: opus\"].",
-            clean(agent),
-            clean(name)
-        )),
+        _ => {
+            let example = if is_opencode {
+                "opencode: anthropic/claude-sonnet-5"
+            } else {
+                "claude: opus"
+            };
+            Err(format!(
+                "Your settings name no single model of {} for {}. Name the same one in all \
+                 folders of it, like agents = [\"{example}\"].",
+                clean(agent),
+                clean(name)
+            ))
+        }
     }
 }
 

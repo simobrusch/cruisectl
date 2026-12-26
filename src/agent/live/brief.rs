@@ -44,7 +44,7 @@ impl Brief {
     pub fn new(instructions: impl Into<String>, story: &StoryDetails) -> Self {
         Self {
             instructions: instructions.into(),
-            story: with_texts(&told(story), readable),
+            story: story_data(story),
         }
     }
 
@@ -76,6 +76,11 @@ impl Brief {
         let data = format!("{data:#}").replace('@', "\\u0040");
         format!("# Rules\n\n{RULES}\n\n# Data\n\n{data}\n")
     }
+}
+
+/// A story for the data of an agent.
+pub fn story_data(story: &StoryDetails) -> Value {
+    with_texts(&told(story), readable)
 }
 
 /// What the agent learns about a story, and what it doesn't. Nobody has to guess

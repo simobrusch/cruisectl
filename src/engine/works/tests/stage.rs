@@ -38,8 +38,20 @@ impl Book for Fused {
         self.book.works().await
     }
 
+    async fn lost(&self) -> Result<Vec<LostWork>, StoreError> {
+        self.book.lost().await
+    }
+
     async fn queue(&self) -> Result<Loaded<WorkId>, StoreError> {
         self.book.queue().await
+    }
+
+    async fn steps(&self, work: WorkId) -> Result<Loaded<StepLine>, StoreError> {
+        self.book.steps(work).await
+    }
+
+    async fn notes(&self, kind: NoteKind, work: WorkId) -> Result<Loaded<Note>, StoreError> {
+        self.book.notes(kind, work).await
     }
 
     async fn accepted(&self, work: WorkId) -> Result<Vec<(WeakId, Agreed)>, StoreError> {
@@ -69,6 +81,8 @@ pub struct Stage {
     pub book: Arc<Fused>,
     pub works: Works,
     settings: Settings,
+    /// Agents that get the words of real works, if there are any.
+    pub team: Option<Arc<Team>>,
     _dir: TempDir,
 }
 
@@ -97,8 +111,18 @@ pub(in crate::engine) fn outside(world: &Arc<World>, book: Arc<dyn Book>) -> Out
     }
 }
 
-fn works(world: &Arc<World>, book: &Arc<Fused>, settings: &Settings) -> Works {
-    Works::new(outside(world, book.clone()), settings.clone())
+fn works(
+    world: &Arc<World>,
+    book: &Arc<Fused>,
+    settings: &Settings,
+    team: Option<&Arc<Team>>,
+) -> Works {
+    let outside = outside(world, book.clone());
+    let outside = match team {
+        Some(team) => team.in_place_of(outside, world),
+        None => outside,
+    };
+    Works::new(outside, settings.clone())
 }
 
 pub fn new_work(number: usize) -> NewWork {
@@ -116,6 +140,10 @@ pub fn new_work(number: usize) -> NewWork {
 impl Stage {
     /// Before the first start.
     pub fn new(plan: Plan, settings: Settings) -> Self {
+        Self::with_team(plan, settings, None)
+    }
+
+    pub fn with_team(plan: Plan, settings: Settings, team: Option<Arc<Team>>) -> Self {
         let dir = tempfile::tempdir().expect("temp dir");
         let store = Store::open(&dir.path().join("data.db")).expect("open");
         let store = Arc::new(Mutex::new(store));
@@ -127,11 +155,12 @@ impl Stage {
             is_slow: AtomicBool::new(false),
         });
         Self {
-            works: works(&world, &book, &settings),
+            works: works(&world, &book, &settings, team.as_ref()),
             world,
             store,
             book,
             settings,
+            team,
             _dir: dir,
         }
     }
@@ -160,7 +189,7 @@ impl Stage {
 
     /// Kills the engine. The next one is there, but it hasn't loaded anything.
     pub fn kill(&mut self) {
-        self.works = works(&self.world, &self.book, &self.settings);
+        self.works = works(&self.world, &self.book, &self.settings, self.team.as_ref());
     }
 
     /// Changes the database behind the back of the engine.

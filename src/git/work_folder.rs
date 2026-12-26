@@ -130,6 +130,7 @@ impl WorkFolders {
         if put_away.exists() && !git.exists() {
             rename(&put_away, &git).await?;
         }
+        self.leave_unattended(folder).await?;
         let own = StandIn::of_folder(&self.store, &folder.path).await?;
         recover(&own, folder).await?;
         guard(folder, &own, false).await?;

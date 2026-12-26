@@ -22,6 +22,11 @@ impl Site {
         self.world.path("works").join("agent-temp")
     }
 
+    /// How many folders steps and tests have for their own files.
+    pub fn temps(&self) -> usize {
+        names_in(&self.agent_temp()).len()
+    }
+
     /// The engine after this one.
     pub fn next(&self) -> GitFolders {
         folders(&self.world, &self.settings)
@@ -49,6 +54,16 @@ async fn each_step_has_another_folder_for_its_own_files() {
     assert_ne!(first, second);
     assert_eq!(names_in(&second), Vec::<String>::new());
     assert_eq!(names_in(&first), ["left.txt"]);
+}
+
+/// Programs make sockets in their folder, and the whole path of one can have 107
+/// characters.
+#[tokio::test]
+async fn the_name_of_a_folder_for_a_step_is_short() {
+    let site = Site::new().await;
+    let folder = site.folders.temps.create().await.expect("a folder");
+    let name = folder.file_name().expect("a name");
+    assert!(name.len() < 20, "{}", name.display());
 }
 
 #[tokio::test]

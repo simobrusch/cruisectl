@@ -6,12 +6,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::folders::{Beside, GitFolders};
 use super::live::Live;
-use super::unbuilt::Unbuilt;
+use super::sources::Now;
 use super::{Host, ReadSettings};
 use crate::agent::Runner;
 use crate::config::{Config, explain};
 use crate::engine::Engine;
-use crate::engine::works::{Outside, RealClock};
+use crate::engine::works::{Folders, Outside, RealClock, Words};
 use crate::paths::Paths;
 use crate::ports::FewHands;
 
@@ -27,6 +27,14 @@ impl Host {
         let folders = GitFolders::new(&paths.data_dir, runner.clone(), settings.clone());
         let folders = Arc::new(Beside::new(folders));
         let live = Live::new(folders.clone(), runner.clone(), &paths.data_dir);
+        let folders: Arc<dyn Folders> = folders;
+        let book = Arc::new(engine.book());
+        let script = Words {
+            sources: Arc::new(Now::new(engine, settings.clone())),
+            folders: folders.clone(),
+            book: book.clone(),
+            clock: Arc::new(RealClock),
+        };
         let ports = engine.ports();
         let outside = Outside {
             runner: runner.clone(),
@@ -34,8 +42,8 @@ impl Host {
             github: ports.github.clone(),
             hands: Arc::new(FewHands::new(ports.hands.clone())),
             clock: Arc::new(RealClock),
-            script: Arc::new(Unbuilt),
-            book: Arc::new(engine.book()),
+            script: Arc::new(script),
+            book,
         };
         let host = Self::new(outside, runner, settings);
         host.closed(NOT_YET).with_live(live)

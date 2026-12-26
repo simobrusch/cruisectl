@@ -36,8 +36,12 @@ fn agent(folders: &[(&str, &str)], wanted: Option<&str>) -> Result<String, Strin
 }
 
 fn model(folders: &[(&str, &str)]) -> Result<Option<String>, String> {
+    model_for("claude", folders)
+}
+
+fn model_for(agent: &str, folders: &[(&str, &str)]) -> Result<Option<String>, String> {
     with(folders, |config| {
-        model_of(config, repo_of(config, "Shop/Pay")?, "claude")
+        model_of(config, repo_of(config, "Shop/Pay")?, agent)
     })
 }
 
@@ -84,6 +88,20 @@ fn folders_of_a_repo_that_name_different_agents_leave_it_to_the_user() {
     assert_eq!(agent(&two, Some("claude")), Ok("claude".into()));
 }
 
+#[test]
+fn only_claude_code_and_opencode_can_work_by_themselves() {
+    let opencode = "agents = [\"opencode: openai/gpt-5\"]";
+    assert_eq!(agent(&[("pay", opencode)], None), Ok("opencode".into()));
+
+    let refusal = "copilot can't work on a story by itself yet, only claude or opencode can.";
+    for wanted in [None, Some("copilot")] {
+        let result = agent(&[("pay", COPILOT)], wanted);
+        assert_eq!(result, Err(refusal.into()));
+    }
+    let named = format!("{BOTH}\nagent = \"copilot\"");
+    assert_eq!(agent(&[("pay", &named)], None), Err(refusal.into()));
+}
+
 /// A step has one model, and every folder has to allow it.
 #[test]
 fn the_model_is_the_one_that_all_folders_allow() {
@@ -113,5 +131,30 @@ fn the_model_is_the_one_that_all_folders_allow() {
         &[("pay", both)],
     ] {
         assert_eq!(model(folders), Err(refusal.into()), "{folders:?}");
+    }
+}
+
+/// It has no usual one, so a step would fail without it.
+#[test]
+fn opencode_needs_a_model_in_the_settings() {
+    let full = "agents = [\"opencode: openai/gpt-5\"]";
+    let any = "agents = [\"opencode\"]";
+    let both = "agents = [\"opencode\", \"opencode: openai/gpt-5\"]";
+    let pattern = "agents = [\"opencode: openai/*\"]";
+    for folders in [
+        &[("pay", full)][..],
+        &[("pay", any), ("gone", full)],
+        &[("pay", both), ("again", any)],
+        &[("pay", pattern), ("again", full)],
+    ] {
+        let model = model_for("opencode", folders);
+        assert_eq!(model, Ok(Some("openai/gpt-5".into())), "{folders:?}");
+    }
+
+    let refusal = "Your settings name no single model of opencode for shop/pay. Name the same \
+        one in all folders of it, like agents = [\"opencode: anthropic/claude-sonnet-5\"].";
+    for settings in [any, pattern] {
+        let model = model_for("opencode", &[("pay", settings)]);
+        assert_eq!(model, Err(refusal.into()), "{settings}");
     }
 }

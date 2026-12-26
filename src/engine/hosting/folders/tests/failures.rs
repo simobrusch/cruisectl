@@ -1,6 +1,7 @@
 //! What the user hears, and whether a step is tried again by itself.
 
 use super::*;
+use crate::domain::work::{Need, Step};
 use crate::git::{Commit, DroppedBranch, GitError, LostCommit, Refused};
 
 fn commit() -> Commit {
@@ -82,6 +83,21 @@ fn what_says_try_again_is_tried_again() {
     assert!(failure.again, "{failure:?}");
 }
 
+/// Another try would find nothing any more, and nobody would hear of it.
+#[test]
+fn a_stash_of_an_agent_is_a_question() {
+    let (folder, old) = ("/work/pay".into(), "/my data/it's/old/pay".into());
+    let failure = failed(GitError::Stash { folder, old });
+    let text = r#"The agent may have left work in a Git stash. Go on without it, or get it first: in /work/pay, run "git fetch '/my data/it'\''s/old/pay' refs/stash" and then "git stash apply FETCH_HEAD". Run nothing in the folder that the first one names, because the agent could write its settings"#;
+    assert_eq!((&*failure.why, failure.again), (text, false));
+
+    // The question has only its start, which has to be enough.
+    let (step, why) = (Step::Build, failure.why);
+    let question = Need::StepFailed { step, why }.to_string();
+    assert!(question.contains("Go on without it, or get it first: in"));
+    assert!(!question.contains("git fetch"), "{question}");
+}
+
 /// Nobody can say yes to it here.
 #[test]
 fn a_push_that_brings_commits_back_says_how_to_do_it() {
@@ -104,11 +120,29 @@ fn a_push_that_brings_commits_back_says_how_to_do_it() {
 /// An agent can repair a loop without an end, but not a full disk.
 #[test]
 fn only_a_full_disk_is_no_failure_of_the_tests() {
-    assert_eq!(result_of(TestStop::Ended, Some(0)), Ok(Cut::Done(true)));
-    assert_eq!(result_of(TestStop::Ended, Some(1)), Ok(Cut::Done(false)));
-    assert_eq!(result_of(TestStop::Ended, None), Ok(Cut::Done(false)));
-    assert_eq!(result_of(TestStop::TimeUp, None), Ok(Cut::Done(false)));
-    assert_eq!(result_of(TestStop::Stopped, None), Ok(Cut::Stopped));
-    let failure = result_of(TestStop::DiskFull, None).expect_err("no result");
+    let has_passed = |how, code| {
+        let end = TestEnd {
+            how,
+            code,
+            output: "2 passed".into(),
+            passed: vec!["pays".into()],
+            is_memory_open: false,
+            blocked: Vec::new(),
+        };
+        let cut = result_of(Tree("abc".into()), "just test", end)?;
+        Ok::<_, Failure>(match cut {
+            Cut::Stopped => None,
+            Cut::Done(tested) => {
+                assert_eq!(tested.tree, Tree("abc".into()));
+                Some(tested.is_fine())
+            }
+        })
+    };
+    assert_eq!(has_passed(TestStop::Ended, Some(0)), Ok(Some(true)));
+    assert_eq!(has_passed(TestStop::Ended, Some(1)), Ok(Some(false)));
+    assert_eq!(has_passed(TestStop::Ended, None), Ok(Some(false)));
+    assert_eq!(has_passed(TestStop::TimeUp, None), Ok(Some(false)));
+    assert_eq!(has_passed(TestStop::Stopped, None), Ok(None));
+    let failure = has_passed(TestStop::DiskFull, None).expect_err("no result");
     assert!(failure.again, "{failure:?}");
 }

@@ -31,6 +31,7 @@ pub mod proof;
 mod quote;
 mod ready;
 mod repo;
+pub mod review;
 mod rich;
 mod run;
 mod run_index;

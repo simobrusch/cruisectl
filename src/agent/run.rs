@@ -17,10 +17,11 @@ use super::follow::{Cut, Followed, follow};
 use super::home::{HomeError, is_conversation_gone, login_command};
 use super::leak::{self, Seen};
 use super::lines::Lines;
+use super::opencode::OpenCode;
 use super::owner::{self, Registry};
 use super::passed::without_codes;
-use super::program::Program;
 use super::refusal::Refusal;
+use super::start::Agent;
 use super::watch::{Limit, Watch};
 use super::words::Words;
 use super::{AgentEnd, AgentPlace, Sign, StepJob, StepRunner};
@@ -162,9 +163,10 @@ impl Runner {
 
     fn refused(&self, refusal: &Refusal, job: &StepJob) -> AgentEnd {
         let end = match refusal {
-            Refusal::Home(HomeError::NoLogin | HomeError::OtherAccount) => {
+            Refusal::Home(HomeError::NoLogin | HomeError::OtherAccount | HomeError::NoKey(_)) => {
                 StepEnd::Login(self.login_command(job))
             }
+            Refusal::Stopped => StepEnd::Stopped,
             _ => {
                 let (why, again) = refusal.why();
                 let why = why.into();
@@ -173,6 +175,7 @@ impl Runner {
         };
         AgentEnd {
             words: Words::of(&refusal.to_string()).text(),
+            is_conversation_lost: matches!(refusal, Refusal::Home(HomeError::Lost)),
             about_login: self.about_login(None),
             ..AgentEnd::only(end)
         }
@@ -195,32 +198,35 @@ impl StepRunner for Runner {
         if stop.is_cancelled() {
             return AgentEnd::only(StepEnd::Stopped);
         }
-        if let Err(why) = check(&job) {
-            return AgentEnd::only(StepEnd::Failed { why, again: false });
-        }
-        let mut program = Claude::new(&job);
-        let (piped, mut keeper) = match self.start_agent(work, place, &job, &program).await {
+        let mut agent = match agent_for(&job) {
+            Ok(agent) => agent,
+            Err(why) => return AgentEnd::only(StepEnd::Failed { why, again: false }),
+        };
+        let started = self.start_agent(work, place, &job, &agent, &stop).await;
+        let (piped, mut care) = match started {
             Ok(started) => started,
             Err(refusal) => return self.refused(&refusal, &job),
         };
+        let program = agent.program();
         // The start can wait for the service, which is no work of the agent either.
         let begun = Instant::now();
         let mut watch = self.watch(place, job.limits.time, Some(job.limits.quiet));
         let mut lines = Lines::default();
-        let mut is_strange = false;
+        // The program did something else than we asked for, or enough.
+        let mut is_over = false;
         let stop_all = stop.child_token();
         let following = follow(&piped, &mut watch, &stop_all, |piece, watch| {
             for line in lines.take(piece) {
                 watch.heard();
                 for sign in program.read(&line) {
                     match sign {
-                        Sign::Strange(_) => is_strange = true,
+                        Sign::Strange(_) | Sign::Over => is_over = true,
                         Sign::Retry { at: Some(at) } => watch.waits_until(at),
                         _ => {}
                     }
                 }
             }
-            !is_strange
+            !is_over
         });
         let over = CancellationToken::new();
         let following = async {
@@ -231,17 +237,21 @@ impl StepRunner for Runner {
             (followed, took)
         };
         let watching = async {
-            keeper.watch(&over).await;
+            care.watch(&over).await;
             stop_all.cancel();
         };
         let ((followed, took), ()) = tokio::join!(following, watching);
-        let login = keeper.finish().await;
         if let Some(line) = lines.last() {
             let signs = program.read(&line);
-            is_strange |= signs.iter().any(|sign| matches!(sign, Sign::Strange(_)));
+            is_over |= signs
+                .iter()
+                .any(|sign| matches!(sign, Sign::Strange(_) | Sign::Over));
         }
+        self.count(&mut agent, &care, place, &followed, &stop).await;
+        let login = care.finish().await;
+        let program = agent.program();
         let end = program.end(followed.code, took);
-        let how = self.how(end.end, &followed, is_strange, &job);
+        let how = self.how(end.end, &followed, is_over, &job);
         let how = match (how, login.verdict.failure()) {
             (how, _) if followed.is_left => how,
             // A stop can also come after the end, while the service is asked.
@@ -293,7 +303,7 @@ impl Runner {
         &self,
         end: StepEnd,
         followed: &Followed,
-        is_strange: bool,
+        is_over: bool,
         job: &StepJob,
     ) -> StepEnd {
         if followed.is_left {
@@ -304,7 +314,7 @@ impl Runner {
             // It is ours to say how to log in for agents.
             (None, StepEnd::Login(_)) => StepEnd::Login(self.login_command(job)),
             (Some(Cut::Stopped), _) => StepEnd::Stopped,
-            (Some(Cut::Limit(limit)), _) if !is_strange => match limit {
+            (Some(Cut::Limit(limit)), _) if !is_over => match limit {
                 Limit::Time => StepEnd::Limit(LimitKind::Time),
                 Limit::Quiet => StepEnd::Stalled,
                 Limit::Room => {
@@ -326,16 +336,13 @@ pub(super) fn with_left(left: &Mutex<Option<About>>, login: Option<String>) -> O
     (!all.is_empty()).then(|| all.join(" "))
 }
 
-/// What can be known before a start. The reason has the form of the one in
+/// Checks what can be known before a start. The reason has the form of the one in
 /// [`StepEnd::Failed`].
-fn check(job: &StepJob) -> Result<(), String> {
+fn agent_for(job: &StepJob) -> Result<Agent, String> {
     let choice = &job.choice;
     let name = choice.program.name();
     if !choice.allowed.contains(&choice.program) {
         return Err(format!("The settings don't allow {name}"));
-    }
-    if choice.program != ai::Program::Claude {
-        return Err(format!("{name} can't work on a story by itself yet"));
     }
     if choice
         .model
@@ -344,7 +351,11 @@ fn check(job: &StepJob) -> Result<(), String> {
     {
         return Err("The name of the model in the settings isn't valid".into());
     }
-    Ok(())
+    match choice.program {
+        ai::Program::Claude => Ok(Agent::Claude(Box::new(Claude::new(job)))),
+        ai::Program::OpenCode => Ok(Agent::OpenCode(Box::new(OpenCode::new(job)?))),
+        ai::Program::Copilot => Err(format!("{name} can't work on a story by itself yet")),
+    }
 }
 
 /// Adds what only the errors of the program tell. There is no answer if the step

@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 use super::drive::Mail;
 use super::outside::{Outside, Settings};
 use crate::domain::work::{LoopRules, Phase, Work, WorkId, WorkPlace};
-use crate::store::SavedWork;
+use crate::store::{LostWork, SavedWork};
 
 /// So many works may look up at once what became of their steps after a start.
 const LOOKS_AT_ONCE: usize = 2;
@@ -35,6 +35,8 @@ struct Entry {
 struct Shelf {
     entries: Vec<Entry>,
     queue: Vec<WorkId>,
+    /// The folders of works that can't be read.
+    lost: Vec<Branch>,
 }
 
 /// What the works share.
@@ -141,7 +143,7 @@ impl Hub {
     }
 
     /// The works that count for the number of agents and pull requests.
-    pub fn works_in_use(&self) -> Vec<Work> {
+    pub fn works_in_use(&self) -> Vec<SavedWork> {
         let shelf = lock(&self.shelf);
         // After a mistake of ours nobody drives a work any more, and its agent has
         // ended. But colleagues still see its pull request.
@@ -149,14 +151,25 @@ impl Hub {
             !entry.mail.is_closed() || entry.state.saved.work.phase == Phase::WithTeam
         };
         let entries = shelf.entries.iter().filter(is_in_use);
-        entries
-            .map(|entry| entry.state.saved.work.clone())
-            .collect()
+        entries.map(|entry| entry.state.saved.clone()).collect()
     }
 
     pub fn set_queue(&self, queue: Vec<WorkId>) {
         lock(&self.shelf).queue = queue;
         self.has_changed();
+    }
+
+    pub fn set_lost(&self, lost: Vec<LostWork>) {
+        let lost = lost.into_iter().map(|work| Branch {
+            repo: work.repo.to_ascii_lowercase(),
+            branch: work.branch,
+        });
+        lock(&self.shelf).lost = lost.collect();
+    }
+
+    /// Whether a work that can't be read has had this folder.
+    pub fn is_lost(&self, place: &WorkPlace) -> bool {
+        lock(&self.shelf).lost.contains(&Branch::of(place))
     }
 
     pub fn mail_of(&self, id: WorkId) -> Option<UnboundedSender<Mail>> {

@@ -5,22 +5,26 @@ use std::io;
 use std::sync::{Arc, PoisonError};
 
 use tokio::task::{JoinError, spawn_blocking};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::about;
 use super::claude::Claude;
 use super::copy::StepCopy;
+use super::follow::Followed;
 use super::home::{self, Folders, HomeError};
-use super::keeper::{Keeper, Settled, settle};
+use super::keeper::{Finished, Keeper, Settled, settle};
 use super::leak;
+use super::opencode::{self, Count, OpenCode, OpenStep};
 use super::program::{Call, Program};
 use super::refusal::Refusal;
+use super::verdict::Verdict;
 use super::{AgentPlace, Rights, Runner, StepJob};
 use crate::ai;
 use crate::domain::work::WorkId;
 use crate::pty::{AgentHome, Network, Piped};
 
-/// What Claude Code takes on its standard input, in bytes.
+/// What a program takes on its standard input, in bytes.
 const MOST_INPUT: usize = 10_000_000;
 
 const UNCHECKED: &str = "An agent was cut off earlier, and its login could not be checked. \
@@ -35,8 +39,97 @@ pub struct Logins {
     pub is_open: bool,
 }
 
+/// The program that does a step.
+pub(super) enum Agent {
+    Claude(Box<Claude>),
+    OpenCode(Box<OpenCode>),
+}
+
+impl Agent {
+    pub fn program(&mut self) -> &mut dyn Program {
+        match self {
+            Self::Claude(program) => program.as_mut(),
+            Self::OpenCode(program) => program.as_mut(),
+        }
+    }
+}
+
+/// The login of a step, until its end.
+pub(super) enum Care {
+    /// The program can renew it.
+    Login(Keeper),
+    /// It stays as it is.
+    Key(OpenStep),
+}
+
+impl Care {
+    /// See [`Keeper::watch`].
+    pub async fn watch(&mut self, over: &CancellationToken) {
+        match self {
+            Self::Login(keeper) => keeper.watch(over).await,
+            Self::Key(_) => over.cancelled().await,
+        }
+    }
+
+    /// Nothing of the step may run any more.
+    pub async fn finish(self) -> Finished {
+        let step = match self {
+            Self::Login(keeper) => return keeper.finish().await,
+            Self::Key(step) => step,
+        };
+        let is_outdated = spawn_blocking(move || step.close()).await;
+        Finished {
+            verdict: Verdict::Ours,
+            was_renewed: false,
+            is_outdated: is_outdated.unwrap_or(false),
+            about: None,
+            is_left: false,
+        }
+    }
+}
+
 impl Runner {
+    /// Finds out what the program doesn't tell about the price by itself. Nothing of the
+    /// step may run any more, but its home is still needed.
+    pub(super) async fn count(
+        &self,
+        agent: &mut Agent,
+        care: &Care,
+        place: &AgentPlace,
+        followed: &Followed,
+        stop: &CancellationToken,
+    ) {
+        if let (Agent::OpenCode(program), Care::Key(step)) = (agent, care) {
+            let is_open = followed.cut.is_some() || followed.is_left;
+            program.count(match self.total_of(step, place, stop).await {
+                Some(total) if is_open => Count::AtLeast(total),
+                Some(total) => Count::All(total),
+                None => Count::Unknown,
+            });
+        }
+    }
+
     pub(super) async fn start_agent(
+        &self,
+        work: &WorkId,
+        place: &AgentPlace,
+        job: &StepJob,
+        agent: &Agent,
+        stop: &CancellationToken,
+    ) -> Result<(Piped, Care), Refusal> {
+        match agent {
+            Agent::Claude(program) => {
+                let started = self.start_claude(work, place, job, program.as_ref()).await;
+                started.map(|(piped, keeper)| (piped, Care::Login(keeper)))
+            }
+            Agent::OpenCode(program) => {
+                let started = self.start_open_code(work, place, job, program, stop).await;
+                started.map(|(piped, step)| (piped, Care::Key(step)))
+            }
+        }
+    }
+
+    async fn start_claude(
         &self,
         work: &WorkId,
         place: &AgentPlace,
@@ -65,9 +158,18 @@ impl Runner {
     /// user should know about the login that counts, also from earlier. It can wait for
     /// the service.
     pub async fn settle_logins(&self, program: ai::Program) -> Logins {
-        let steps = Folders::new(&self.data_dir, program).steps;
+        let folders = Folders::new(&self.data_dir, program);
+        let steps = folders.steps.clone();
         // Without an answer, the next look says what is wrong.
         if let Ok(false) = spawn_blocking(move || steps.is_dir()).await {
+            return Logins::default();
+        }
+        if program == ai::Program::OpenCode {
+            // Its keys are never renewed.
+            let tidying = spawn_blocking(move || opencode::tidy_up(&folders));
+            if let Err(error) = tidying.await.map_err(io::Error::other).flatten() {
+                tracing::warn!("could not tidy up after agents: {}", error.kind());
+            }
             return Logins::default();
         }
         let (folders, settled) = match self.settle_left(program).await {
@@ -147,12 +249,12 @@ impl Runner {
         Ok((home, copy))
     }
 
-    async fn start_in(
+    pub(super) async fn start_in(
         &self,
         mut home: AgentHome,
         place: &AgentPlace,
         job: &StepJob,
-        program: &Claude,
+        program: &dyn Program,
     ) -> Result<Piped, Refusal> {
         let Call {
             program,
