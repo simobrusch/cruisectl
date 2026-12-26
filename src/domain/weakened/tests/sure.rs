@@ -6,6 +6,7 @@ use super::*;
 
 mod go;
 mod java;
+mod odd;
 mod python;
 mod rust;
 mod script;
