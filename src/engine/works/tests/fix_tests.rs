@@ -148,6 +148,16 @@ fn is_missing(value: &Value, part: &str) -> bool {
     value.get(part).is_none()
 }
 
+/// The first step of this kind.
+fn began(stage: &Stage, id: WorkId, is_it: fn(Step) -> bool) -> StepRecord {
+    let steps = stage.steps(id).into_iter();
+    let mut records = steps.filter_map(|line| match line.part {
+        StepPart::Began(record) if is_it(record.step) => Some(record),
+        _ => None,
+    });
+    *records.next().expect("such a step")
+}
+
 /// The story is slow, so that something can happen before the agent begins.
 async fn until_fix_waits(stage: &Stage, id: WorkId) {
     let team = stage.team.as_ref().expect("a team");
@@ -237,6 +247,36 @@ async fn what_is_settled_by_then_starts_no_agent() {
     stage.world.truth().plan.talk = Some(talk(vec![answered]));
     stage.until_phase(id, Phase::Clean).await;
     assert_eq!(jobs(&stage).len(), 3);
+}
+
+/// Otherwise the loop would take it for a point that the agent couldn't settle.
+#[tokio::test(start_paused = true)]
+async fn what_is_settled_by_then_is_kept_as_not_told() {
+    let answered = Remark {
+        answer: Some(crate::domain::Answered::Rejected("No".into())),
+        ..remark("r1", "Rounds down.")
+    };
+    let plan = Plan {
+        talk: remarked("Rounds down.").talk,
+        ..red()
+    };
+    let turns = [finds_nothing(), Turn::builds("+fix"), finds_nothing()];
+    let (stage, id) = office_in(plan, turns).await;
+    until_fix_waits(&stage, id).await;
+    stage.world.truth().plan.talk = Some(talk(vec![answered]));
+    stage.until_phase(id, Phase::Clean).await;
+
+    let record = began(&stage, id, |step| step == Step::Fix);
+    assert_eq!(record.before.told.len(), 2);
+    let mut steps = stage.steps(id).into_iter();
+    let end = steps.find_map(|line| match line.part {
+        StepPart::Ended {
+            result: StepResult::Said(StepEnd::Done(Yield::Files { not_told, .. })),
+            ..
+        } if line.step == record.id => Some(not_told),
+        _ => None,
+    });
+    assert_eq!(end, Some(vec![comment()]));
 }
 
 /// Its own old answer would be about other files.
@@ -484,6 +524,13 @@ async fn an_answer_that_nobody_can_read_is_asked_for_again() {
     assert!(words.contains("earlier try"), "{words}");
     assert!(!is_missing(&again.data, "comments"));
 
+    // It lacks a part.
+    let half = Turn::answers(json!({ "answers": [] }));
+    let turns = [finds_one(), half, Turn::fixes("+yen"), says("gone")];
+    let (stage, id) = office(turns).await;
+    stage.until_phase(id, Phase::Clean).await;
+    assert_eq!(jobs(&stage).len(), 6);
+
     let (stage, id) = office([finds_one(), odd(), odd(), odd()]).await;
     let hold = stage.until_held(id).await;
     let text = "the agent answered a comment that it wasn't told about";
@@ -596,7 +643,8 @@ async fn a_repair_after_a_fix_keeps_its_claims() {
     let repair = &all[4];
     assert!(!is_missing(&repair.data, "failed_tests"));
     assert!(is_missing(&repair.data, "comments"));
-    assert!(repair.instructions.contains("earlier try"));
+    let begun = "can already have changes from an earlier try";
+    assert!(repair.instructions.contains(begun));
     let state = &all[5].data["earlier"][0]["state"];
     assert_eq!(state, "the writer says that it is fixed");
 }
@@ -610,20 +658,18 @@ async fn a_cancelled_run_is_started_again() {
     };
     let (stage, id) = office_in(plan, [finds_nothing()]).await;
     stage.until_phase(id, Phase::Clean).await;
-    let rerun = LoopDeed::Rerun {
+    assert_eq!(stage.world.truth().attempts[&7], 2);
+    assert_eq!(jobs(&stage).len(), 3);
+
+    let record = began(&stage, id, |step| matches!(step, Step::Rerun { .. }));
+    let deed = stage.words().deed(&stage.saved(id), &record).await;
+    let expected = LoopDeed::Rerun {
         repo: "shop/pay".into(),
         run: 7,
         attempt: 1,
         what: RerunWhat::All,
     };
-    let truth = stage.world.truth();
-    assert_eq!(truth.attempts[&7], 2);
-    let sent = truth
-        .deeds
-        .iter()
-        .filter(|deed| **deed == format!("{rerun:?}"));
-    assert_eq!(sent.count(), 1);
-    assert_eq!(jobs(&stage).len(), 3);
+    assert!(deed == Ok(expected), "{deed:?}");
 }
 
 /// Of checks, the user may have sent back more than an agent can repair.

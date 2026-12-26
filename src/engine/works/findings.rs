@@ -685,6 +685,7 @@ mod tests {
         let notes = vec![review(Vec::new()), decision_note(&id, &leaves)];
         let known = Findings::of(&loaded(notes), &work);
         assert_eq!(known.earlier(&work, &sha(), vec![words]), []);
+        assert_eq!(known.wanted(), [], "that is the other answer");
     }
 
     fn fixed(notes: Vec<Note>, at: &str, asked: &[&str], fixed: &[&str]) -> Option<Note> {
