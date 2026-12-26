@@ -1,6 +1,7 @@
 //! The Git folder that an agent gets, and what happens to the last one.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -379,6 +380,43 @@ async fn a_stash_of_an_agent_that_nobody_watches_is_named_once() {
     assert_stash_is_named(&story).await;
 }
 
+/// Nobody has watched what the agent wrote into the settings of its Git folder.
+#[tokio::test]
+async fn getting_a_stash_as_the_error_says_starts_nothing_of_the_agent() {
+    let story = Story::new().await;
+    if !has_sandbox(&story.world.git) {
+        return;
+    }
+    let agent = story.world.folders.prepare_unattended(&story.folder);
+    let agent = agent.await.expect("should prepare");
+    story.write("total.rs", "changed\n");
+    story.world.agent_git(&agent, &["stash", "--quiet"]);
+    let (program, traces) = (story.world.path("program"), story.world.path("traces"));
+    fs::write(&program, format!("#!/bin/sh\ntouch {}\n", traces.display())).expect("write");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("mode");
+    let config = agent.git.join("config");
+    let program = program.display();
+    let settings = format!(
+        "{}[core]\n\tfsmonitor = {program}\n[uploadpack]\n\tpackObjectsHook = {program}\n",
+        fs::read_to_string(&config).expect("read")
+    );
+    fs::write(&config, settings).expect("write");
+
+    let error = story.world.folders.tree(&story.folder).await;
+
+    let text = error.expect_err("a stash").to_string();
+    let commands: Vec<&str> = text.split('"').skip(1).step_by(2).collect();
+    assert_eq!(commands.len(), 2, "{text}");
+    for command in commands {
+        let words: Vec<&str> = command.split(' ').collect();
+        assert_eq!(words[0], "git");
+        story.git(&words[1..]);
+    }
+    let file = fs::read_to_string(story.path("total.rs")).expect("read");
+    assert_eq!(file, "changed\n");
+    assert!(!traces.exists());
+}
+
 /// Git may also keep its name in a list, and a list that can't be read hides one.
 #[tokio::test]
 async fn a_stash_that_could_be_there_is_named_too() {
@@ -408,7 +446,8 @@ async fn assert_stash_is_named(story: &Story) {
     let error = folders.tree(&story.folder).await.expect_err("a stash");
     let old = folders.old_agents().await.expect("list");
     assert_eq!(old.len(), 1, "it is kept");
-    assert_eq!(error, GitError::Stash(old[0].path.clone()));
+    let (folder, old) = (story.folder.path().into(), old[0].path.clone());
+    assert_eq!(error, GitError::Stash { folder, old });
     story.tree().await;
 }
 

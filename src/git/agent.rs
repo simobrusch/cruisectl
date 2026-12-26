@@ -165,7 +165,10 @@ impl WorkFolders {
         let git = self.agent_of(&folder.branch);
         let has_stash = on_disk(move || Ok(may_have_stash(&git))).await?;
         match self.set_aside(&folder.branch).await? {
-            Some(old) if has_stash => Err(GitError::Stash(old)),
+            Some(old) if has_stash => {
+                let folder = folder.path.clone();
+                Err(GitError::Stash { folder, old })
+            }
             _ => Ok(()),
         }
     }

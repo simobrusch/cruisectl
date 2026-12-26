@@ -1,6 +1,7 @@
 //! What the user hears, and whether a step is tried again by itself.
 
 use super::*;
+use crate::domain::work::{Need, Step};
 use crate::git::{Commit, DroppedBranch, GitError, LostCommit, Refused};
 
 fn commit() -> Commit {
@@ -85,10 +86,16 @@ fn what_says_try_again_is_tried_again() {
 /// Another try would find nothing any more, and nobody would hear of it.
 #[test]
 fn a_stash_of_an_agent_is_a_question() {
-    let failure = failed(GitError::Stash("/data/git/old/pay".into()));
-    let text = "The agent may have put work into a Git stash, so the files lack it. It is kept in \
-         /data/git/old/pay. Get it from there, or go on without it";
+    let (folder, old) = ("/work/pay".into(), "/my data/it's/old/pay".into());
+    let failure = failed(GitError::Stash { folder, old });
+    let text = r#"The agent may have left work in a Git stash. Go on without it, or get it first: in /work/pay, run "git fetch '/my data/it'\''s/old/pay' refs/stash" and then "git stash apply FETCH_HEAD". Run nothing in the folder that the first one names, because the agent could write its settings"#;
     assert_eq!((&*failure.why, failure.again), (text, false));
+
+    // The question has only its start, which has to be enough.
+    let (step, why) = (Step::Build, failure.why);
+    let question = Need::StepFailed { step, why }.to_string();
+    assert!(question.contains("Go on without it, or get it first: in"));
+    assert!(!question.contains("git fetch"), "{question}");
 }
 
 /// Nobody can say yes to it here.
