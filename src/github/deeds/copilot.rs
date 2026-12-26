@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::now::{latest, read_before};
 use super::review::{about, whole_seconds};
-use crate::domain::{Deed, Effort, Made};
+use crate::domain::{Deed, Effort, Made, is_copilot};
 use crate::github::error::Failed;
 use crate::github::line::COPILOT_LIMIT;
 use crate::github::reader::{Hands, Reader};
@@ -138,7 +138,7 @@ pub(super) async fn find(on: &Reader, deed: &Deed, sent: &Sent) -> Result<Found,
         let whom = event.requested_reviewer.as_ref();
         let whom = whom.and_then(|whom| whom.login.as_ref());
         by.is_some_and(|by| by.to_string() == on.me().id)
-            && whom.is_some_and(|whom| whom.to_lowercase().starts_with("copilot"))
+            && whom.is_some_and(|whom| is_copilot(whom))
             && event.created_at.is_some_and(|at| at >= since)
     };
     let is_there = wishes.timeline_items.nodes.iter().flatten().any(is_mine);

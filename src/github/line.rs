@@ -248,8 +248,9 @@ impl Line {
             return Err(self.limited(api, reply));
         }
         // Something in between can say 503 after it has passed the change on, so
-        // only the pause is certain.
-        if let Some(pause) = asked(&reply.headers).filter(|_| reply.status == 503) {
+        // only the pause is certain. Trouble of Copilot stops nothing else.
+        let is_pause = reply.status == 503 && reason_of_copilot(&reply.body).is_none();
+        if let Some(pause) = asked(&reply.headers).filter(|_| is_pause) {
             self.pause(pause);
         }
         Ok(())

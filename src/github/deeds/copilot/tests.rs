@@ -7,7 +7,8 @@ use crate::domain::{Deed, Effort, Made};
 use crate::github::deeds::fixture::{about, changes, found, github, head, now, pr, send};
 use crate::github::error::Failed;
 use crate::github::fake::{API, Data, Reply};
-use crate::ports::Found;
+use crate::github::reader::Reader;
+use crate::ports::{Found, Sent};
 
 const COPILOT: &str = "/repos/shop/pay/pulls/7/copilot-code-review";
 
@@ -58,6 +59,9 @@ async fn a_review_that_is_on_its_way_is_as_good_as_asked_for() {
     for reply in [denied(409, "REQUEST_CONFLICT"), without_reason] {
         assert_eq!(asked(reply).await, Ok(Made::Done));
     }
+    // This reason says that nothing is on its way.
+    let made = asked(denied(409, "REVIEWER_UNAVAILABLE")).await;
+    assert!(matches!(made, Err(Failed::Refused(_))), "{made:?}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -137,21 +141,33 @@ async fn only_with_a_known_reason_is_it_sure_that_a_busy_copilot_was_not_asked()
 
 /// Everything else would stand still for it.
 #[tokio::test(start_paused = true)]
-async fn a_limit_of_copilot_is_none_of_github() {
+async fn a_limit_or_trouble_of_copilot_is_none_of_github() {
     const OTHER: &str = "/repos/shop/pay/actions/runs/8/cancel";
-    let (fake, client) = github(before()).await;
-    let limit = denied(429, "RATE_LIMITED").header("Retry-After", "600");
-    fake.on("POST", API, COPILOT, limit);
-    fake.on("POST", API, OTHER, Reply::json(202, &json!({})));
+    for (status, reason, why) in [
+        (
+            429,
+            "RATE_LIMITED",
+            "Copilot was asked for too many reviews. Try again later.",
+        ),
+        (
+            503,
+            "REVIEWER_UNAVAILABLE",
+            "Copilot can't review right now. Try again later.",
+        ),
+    ] {
+        let (fake, client) = github(before()).await;
+        let busy = denied(status, reason).header("Retry-After", "600");
+        fake.on("POST", API, COPILOT, busy);
+        fake.on("POST", API, OTHER, Reply::json(202, &json!({})));
 
-    let made = send(&client, &copilot(Effort::Lite)).await;
+        let made = send(&client, &copilot(Effort::Lite)).await;
 
-    let why = "Copilot was asked for too many reviews. Try again later.";
-    assert_eq!(made, Err(Failed::Refused(why.into())));
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    let at = ["repos", "shop", "pay", "actions", "runs", "8", "cancel"];
-    let other = client.send("101", Method::POST, &at, &json!({})).await;
-    assert!(other.is_ok(), "{other:?}");
+        assert_eq!(made, Err(Failed::Refused(why.into())));
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let at = ["repos", "shop", "pay", "actions", "runs", "8", "cancel"];
+        let other = client.send("101", Method::POST, &at, &json!({})).await;
+        assert!(other.is_ok(), "{status}: {other:?}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -177,6 +193,8 @@ async fn a_lost_wish_to_copilot_is_only_found_or_unclear() {
             Found::Made(Made::Done),
         ),
         (event("lena", 101, at), Found::Unclear),
+        // Another bot, which writes code.
+        (event("copilot-swe-agent", 101, at), Found::Unclear),
         (event("Copilot", 102, at), Found::Unclear),
         (
             event("Copilot", 101, "2026-12-24T10:00:04Z"),
@@ -187,4 +205,24 @@ async fn a_lost_wish_to_copilot_is_only_found_or_unclear() {
         let data = Data::default().query("LastWishes", about(&pr));
         assert_eq!(found(data, &copilot(Effort::Lite), None).await, expected);
     }
+}
+
+/// An older wish could pass for the lost one.
+#[tokio::test(start_paused = true)]
+async fn a_wish_to_copilot_that_nobody_knows_the_time_of_is_unclear() {
+    let event = json!({
+        "createdAt": "2026-12-24T10:00:05Z",
+        "actor": {"databaseId": 101},
+        "requestedReviewer": {"login": "Copilot"},
+    });
+    let pr = json!({"timelineItems": {"nodes": [event]}});
+    let data = Data::default().query("LastWishes", about(&pr));
+    let (_fake, client) = github(data).await;
+    let sent = Sent {
+        since: None,
+        id: None,
+    };
+    let on = Reader::new(client.for_user());
+    let found = super::find(&on, &copilot(Effort::Lite), &sent).await;
+    assert_eq!(found, Ok(Found::Unclear));
 }
