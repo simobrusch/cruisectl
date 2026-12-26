@@ -5,6 +5,7 @@ use crate::ai::Program;
 use crate::clean::clean;
 use crate::config::{AgentEntry, Config, RepoConfig};
 use crate::domain::Story;
+use crate::domain::review::{Decision, Said};
 use crate::domain::work::{HandOver, UserWish, Wish, WorkId, WorkRequest};
 use crate::engine::Engine;
 use crate::engine::text::missing;
@@ -90,6 +91,13 @@ impl Host {
                     return Err(NO_REASON.into());
                 }
                 return self.works.accept(work, checks, reason).await;
+            }
+            UserWish::Decide { point, leave } => {
+                let decision = match leave {
+                    None => Decision::Wants,
+                    Some(reason) => Decision::Rejects(Said::of(&reason).ok_or(NO_REASON)?),
+                };
+                return self.works.decide(work, point, decision).await;
             }
             UserWish::Undo => Wish::Undo,
             UserWish::SendBack(text) => Wish::SendBack(text),

@@ -7,6 +7,7 @@ mod folders;
 mod github;
 mod login_tests;
 mod look_tests;
+mod review_tests;
 mod saving_tests;
 pub(in crate::engine) mod stage;
 mod start_tests;
@@ -37,7 +38,7 @@ use crate::agent::{
 use crate::ai;
 use crate::domain::fixtures;
 use crate::domain::pr_text::accepted;
-use crate::domain::weakened::{Agreed, SeenChange, WeakChange, WeakKind, Weakened};
+use crate::domain::weakened::{Agreed, FilePair, SeenChange, Text, WeakChange, WeakKind, Weakened};
 use crate::domain::work::*;
 use crate::domain::{
     Check, CheckState, Content, Deed, Effort, Evidence, Made, Need as CheckNeed, PartHash, Person,
@@ -45,7 +46,7 @@ use crate::domain::{
 };
 use crate::ports::{
     Found as Sought, GitHub, GitHubAsk, GitHubData, GitHubFetched, LoginProblem, LoopDeed,
-    LoopHands, PortError, Sent,
+    LoopHands, PortError, PrTexts, Sent,
 };
 use crate::pty::Network;
 use crate::store::{Loaded, LostWork, Note, NoteKind, StepLine, StepPart, StepResult, Store};

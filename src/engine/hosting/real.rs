@@ -26,13 +26,14 @@ impl Host {
         let folders = GitFolders::new(&paths.data_dir, runner.clone(), settings.clone());
         let folders: Arc<dyn Folders> = Arc::new(Beside::new(folders));
         let book = Arc::new(engine.book());
+        let ports = engine.ports();
         let script = Words {
             sources: Arc::new(Now::new(engine, settings.clone())),
             folders: folders.clone(),
+            github: ports.github.clone(),
             book: book.clone(),
             clock: Arc::new(RealClock),
         };
-        let ports = engine.ports();
         let outside = Outside {
             runner: runner.clone(),
             folders,

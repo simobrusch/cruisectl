@@ -14,13 +14,13 @@ use super::sprints::Sprints;
 use super::{create, data, github};
 use crate::domain::{
     Changed, Choice, Content, Created, Deed, FieldAsk, IssueId, Landed, Made, NewStory, OpenStory,
-    PostKind, Session, Spot, SprintContents, SprintFacts, Status, Story, StoryChange, StoryDetails,
-    StoryForm, StoryKey, Subject, ranked,
+    PostKind, PrId, Session, Spot, SprintContents, SprintFacts, Status, Story, StoryChange,
+    StoryDetails, StoryForm, StoryKey, Subject, ranked,
 };
 use crate::ports::{
     Agents, Ask, DemoAgent, Fetched, Found, GitHub, GitHubAsk, GitHubFetched, GitHubHands, Jira,
     JiraData, LostPost, Moving, NewPost, NewSprint, NotPosted, OpenPost, Place, PortError, Ports,
-    Posted, RankMove, Refusal, Sent, SprintMove, SprintStart, StatusMove, Unplanned,
+    Posted, PrTexts, RankMove, Refusal, Sent, SprintMove, SprintStart, StatusMove, Unplanned,
 };
 
 /// The story that the demo never lets into the last column, to show a refusal.
@@ -269,6 +269,11 @@ impl GitHub for Demo {
 
     async fn look(&self, at: &Subject) -> Result<Content, PortError> {
         github::look(at, &self.github())
+    }
+
+    async fn pr_texts(&self, _: &PrId) -> Result<PrTexts, PortError> {
+        // Only the works read them, and the demo has none.
+        Err(PortError::Refused("The demo doesn't have this.".into()))
     }
 }
 

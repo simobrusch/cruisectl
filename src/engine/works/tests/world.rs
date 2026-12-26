@@ -33,6 +33,7 @@ pub struct FakePr {
     pub id: PrId,
     pub branch: String,
     pub title: String,
+    pub body: String,
     pub state: State,
     pub part: Option<String>,
     /// The commits for which Copilot was asked.
@@ -91,6 +92,8 @@ pub struct Plan {
     pub has_no_program: bool,
     /// Somebody else is logged in to GitHub now.
     pub has_other_login: bool,
+    /// GitHub doesn't tell what a pull request says about itself.
+    pub hides_texts: bool,
     /// GitHub names a pull request, but doesn't show it.
     pub hides_prs: bool,
     /// So many pushes are refused by a hook of the repo.

@@ -138,6 +138,7 @@ async fn a_closed_pr_of_the_branch_is_a_question() {
         number: 9,
     };
     stage.world.truth().prs.push(FakePr {
+        body: String::new(),
         id: id.clone(),
         branch: "feat/pay-1".into(),
         title: "An earlier try".into(),

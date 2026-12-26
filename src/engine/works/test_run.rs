@@ -12,6 +12,8 @@ use crate::store::{Loaded, Note};
 /// There is only one for each work: the last one counts.
 const ID: &str = "tests";
 const VERSION: u32 = 1;
+/// In bytes, for a reviewer.
+const MOST_NAMES: usize = 64 * 1024;
 
 #[derive(Serialize, Deserialize)]
 struct Kept {
@@ -62,6 +64,29 @@ pub(super) fn note(tested: &Tested, at: Timestamp) -> Note {
         version: VERSION,
         json: json!(kept),
     }
+}
+
+/// What the last run said, for a reviewer of exactly these files. `None` if it was about
+/// others, or if nobody can read it.
+pub(super) fn said_about(notes: &Loaded<Note>, files: &Tree) -> Option<Value> {
+    let note = notes.items.iter().find(|note| note.id == ID)?;
+    let note = (note.version == VERSION).then(|| note.json.clone())?;
+    let kept: Kept = serde_json::from_value(note).ok()?;
+    if kept.tree != *files {
+        return None;
+    }
+    let mut size = 0;
+    let fits = |name: &&String| {
+        size += name.len();
+        size <= MOST_NAMES
+    };
+    let names: Vec<&String> = kept.names.iter().take_while(fits).collect();
+    Some(json!({
+        "command": kept.command,
+        "passed": kept.passed,
+        "names": names,
+        "more_names": kept.names.len() - names.len(),
+    }))
 }
 
 /// How the last run failed, for the agent that has to repair it. An error means that

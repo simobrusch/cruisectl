@@ -35,6 +35,7 @@ mod runs;
 mod shape;
 mod signal;
 mod talk;
+mod texts;
 mod workflow_file;
 mod workflows;
 mod writing;

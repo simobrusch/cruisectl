@@ -129,10 +129,20 @@ impl Script for World {
                 dollars: None,
             },
         };
-        Ok(Assignment { job, story: None })
+        Ok(Assignment {
+            job,
+            story: None,
+            given: None,
+        })
     }
 
-    async fn read(&self, saved: &SavedWork, record: &StepRecord, _: &AgentEnd) -> Reading {
+    async fn read(
+        &self,
+        saved: &SavedWork,
+        record: &StepRecord,
+        _: Option<&review::Given>,
+        _: &AgentEnd,
+    ) -> Reading {
         let misreads = self.truth().plan.misreads;
         assert_ne!(misreads, Some(saved.work.id), "a mistake");
         match record.step {

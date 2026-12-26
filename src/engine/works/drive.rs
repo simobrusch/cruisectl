@@ -41,8 +41,16 @@ pub(super) const MISTAKE: &str = "Something went wrong with this work. Restart c
 pub(super) struct Mail {
     pub event: Event,
     pub done: Option<oneshot::Sender<Result<(), String>>>,
-    /// Why the user accepts weakened checks.
-    pub reason: Option<String>,
+    pub said: Said,
+}
+
+/// What the user says besides a wish. It is saved together with it.
+pub(super) enum Said {
+    Nothing,
+    /// Why weakened checks are fine.
+    Reason(String),
+    /// About a finding.
+    Decision(Note),
 }
 
 /// What came of an order.
@@ -261,11 +269,16 @@ impl Driver {
         }
         let notes = match news {
             News::Outcome(outcome) => outcome.notes.clone(),
-            News::Mail(mail) => agreed(&before.work, mail, now).map_or_else(Vec::new, |yes| {
-                let (checks, agreed) = yes;
-                beside.agree(&checks, &agreed);
-                accepted(&checks, &agreed)
-            }),
+            News::Mail(mail) => match &mail.said {
+                // Nobody will read it any more.
+                Said::Decision(_) if before.work.phase.is_over() => Vec::new(),
+                Said::Decision(note) => vec![(NoteKind::Finding, note.clone())],
+                _ => agreed(&before.work, mail, now).map_or_else(Vec::new, |yes| {
+                    let (checks, agreed) = yes;
+                    beside.agree(&checks, &agreed);
+                    accepted(&checks, &agreed)
+                }),
+            },
             News::Restart => Vec::new(),
         };
         let saved = SavedWork { work, beside };
@@ -284,6 +297,17 @@ impl Driver {
         self.price = price;
         if matches!(event, Some(Event::Facts(_))) {
             self.looked_at_github = Some(now);
+        }
+        let is_decision =
+            matches!(news, News::Mail(mail) if matches!(mail.said, Said::Decision(_)));
+        if is_decision
+            && self
+                .running
+                .as_ref()
+                .is_some_and(|it| it.what == Doing::Facts)
+        {
+            // They can be from before the decision, and would ask for it once more.
+            self.running = None;
         }
         self.accept(order);
         self.hub.publish(&self.saved, self.is_busy());

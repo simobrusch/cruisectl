@@ -72,6 +72,13 @@ impl WorkFolders {
         self.write_copy(&own, commit, tree, None, place).await
     }
 
+    /// The files of a commit.
+    pub async fn tree_at(&self, folder: &WorkFolder, commit: &Commit) -> Result<Tree, GitError> {
+        self.check(folder).await?;
+        let own = StandIn::of_folder(&self.store, &folder.path).await?;
+        tree_of(&own, commit).await
+    }
+
     /// `objects` is where the new files are that no commit has yet.
     async fn write_copy(
         &self,

@@ -7,7 +7,7 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::time::{MissedTickBehavior, interval};
 
-use super::drive::Mail;
+use super::drive::{Mail, Said};
 use super::shelf::Hub;
 use crate::domain::work::{Event, Work, WorkId, may_start};
 
@@ -61,7 +61,7 @@ fn send(hub: &Hub, id: WorkId, event: Event, done: Option<oneshot::Sender<Result
         let _ = mail.send(Mail {
             event,
             done,
-            reason: None,
+            said: Said::Nothing,
         });
     }
 }

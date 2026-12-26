@@ -12,7 +12,9 @@ use serde_json::{Map, Value, json};
 use tokio::time::timeout;
 
 use super::build::{self, Undo};
+use super::findings::{Findings, Standing};
 use super::outside::{Assignment, Book, Clock, Failure, Folders, Guide, Reading, Script};
+use super::review::{self, Given};
 use super::{commit, plan, test_run};
 use crate::agent::live::story_data;
 use crate::agent::{AgentEnd, Rights, StepJob, StepLimits, start_of};
@@ -60,6 +62,7 @@ pub struct Words {
     pub sources: Arc<dyn Sources>,
     pub folders: Arc<dyn Folders>,
     pub book: Arc<dyn Book>,
+    pub github: Arc<dyn GitHub>,
     pub clock: Arc<dyn Clock>,
 }
 
@@ -96,7 +99,7 @@ const HAS_CHANGED: &str = "The story has changed since you have read it last. Re
 const HAS_BEGUN: &str = "This folder can already have files from an earlier try to build the \
     story, also some that are only half done. Look at them first, and go on from there.";
 
-fn not_yet<T>() -> Result<T, Failure> {
+pub(super) fn not_yet<T>() -> Result<T, Failure> {
     Err(Failure {
         why: NOT_YET.into(),
         again: false,
@@ -145,31 +148,31 @@ impl Wanted {
 }
 
 /// The data of a job, and the words that explain it.
-struct Briefing {
+pub(super) struct Briefing {
     data: Map<String, Value>,
     words: String,
-    left_out: Vec<String>,
+    pub left_out: Vec<String>,
 }
 
 impl Briefing {
-    fn new() -> Self {
+    pub(super) fn new(facts: &str) -> Self {
         Self {
             data: Map::new(),
-            words: FACTS.into(),
+            words: facts.into(),
             left_out: Vec::new(),
         }
     }
 
-    fn add(&mut self, name: &str, value: Value) {
+    pub(super) fn add(&mut self, name: &str, value: Value) {
         self.data.insert(name.into(), value);
     }
 
-    fn explain(&mut self, name: &str, value: Value, words: &str) {
+    pub(super) fn explain(&mut self, name: &str, value: Value, words: &str) {
         self.add(name, value);
         self.words.push_str(words);
     }
 
-    fn add_guide(&mut self, guide: Guide) {
+    pub(super) fn add_guide(&mut self, guide: Guide) {
         self.left_out.extend(guide.left_out);
         let mut files = Vec::new();
         for (file, text) in guide.files {
@@ -184,7 +187,7 @@ impl Briefing {
     }
 
     /// The instructions and the data.
-    fn end(mut self, task: &str) -> (String, Value) {
+    pub(super) fn end(mut self, task: &str) -> (String, Value) {
         if !self.left_out.is_empty() {
             let left_out = json!(self.left_out);
             self.explain("left_out", left_out, LEFT_OUT);
@@ -271,7 +274,7 @@ impl Words {
     }
 }
 
-fn unread(error: &StoreError) -> Failure {
+pub(super) fn unread(error: &StoreError) -> Failure {
     Failure {
         why: error.to_string().trim_end_matches('.').into(),
         again: true,
@@ -280,7 +283,7 @@ fn unread(error: &StoreError) -> Failure {
 
 /// Of the work, for one step: never more than what is left for all of them. It is an error
 /// if that is nothing, since an agent could take a zero for no limit.
-fn limits_of(means: &Means, saved: &SavedWork) -> Result<StepLimits, Failure> {
+pub(super) fn limits_of(means: &Means, saved: &SavedWork) -> Result<StepLimits, Failure> {
     let (work, rules) = (&saved.work, &means.rules);
     let nothing = |what: &str| Failure {
         why: format!("The settings leave no {what} for this work. Allow it more there"),
@@ -308,7 +311,7 @@ fn limits_of(means: &Means, saved: &SavedWork) -> Result<StepLimits, Failure> {
 #[async_trait]
 impl Script for Words {
     fn program(&self, saved: &SavedWork, _: Step) -> String {
-        // The reviewer can be another one, but nobody reviews yet.
+        // Only one program can do steps so far, so the reviewer is the same.
         saved.beside.agent.clone().unwrap_or_default()
     }
 
@@ -322,6 +325,9 @@ impl Script for Words {
         else {
             return not_yet();
         };
+        if step == Step::Review {
+            return self.review_job(saved, record, *conversation).await;
+        }
         if !matches!(step, Step::Plan | Step::Build | Step::Fix) {
             return not_yet();
         }
@@ -333,7 +339,7 @@ impl Script for Words {
         let story = self.sources.story(saved).await?;
         let (told, has_changed) = self.told(saved, &story);
 
-        let mut briefing = Briefing::new();
+        let mut briefing = Briefing::new(FACTS);
         briefing.add("story", story_data(&story));
         briefing.add_guide(guide);
         let words = if means.test.is_some() {
@@ -371,10 +377,20 @@ impl Script for Words {
                 limits,
             },
             story: Some(told),
+            given: None,
         })
     }
 
-    async fn read(&self, _: &SavedWork, record: &StepRecord, end: &AgentEnd) -> Reading {
+    async fn read(
+        &self,
+        _: &SavedWork,
+        record: &StepRecord,
+        given: Option<&Given>,
+        end: &AgentEnd,
+    ) -> Reading {
+        if record.step == Step::Review {
+            return review::read(given, record.attempt, end.answer.as_ref());
+        }
         let Some(answer) = &end.answer else {
             return no_answer("the agent gave no answer");
         };
@@ -408,7 +424,16 @@ impl Script for Words {
         not_yet()
     }
 
-    async fn facts(&self, _: &dyn GitHub, _: &SavedWork) -> Facts {
+    async fn facts(&self, _: &dyn GitHub, saved: &SavedWork) -> Facts {
+        let work = &saved.work;
+        let standing = match (
+            self.book.notes(NoteKind::Finding, work.id).await,
+            &work.pushed,
+        ) {
+            (Ok(notes), Some(head)) => Findings::of(&notes, work).standing(head),
+            // As long as nobody can look, nobody has reviewed it.
+            _ => Standing::default(),
+        };
         let evidence = Evidence {
             head: Sha(String::new()),
             checks: Vec::new(),
@@ -421,9 +446,9 @@ impl Script for Words {
         };
         Facts {
             evidence,
-            findings: None,
-            disputes: Vec::new(),
-            wants_review: false,
+            findings: standing.findings,
+            disputes: standing.disputes,
+            wants_review: standing.wants_review,
             weakened: Vec::new(),
             errors: Vec::new(),
             since_push: SignedDuration::ZERO,

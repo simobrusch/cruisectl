@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{Hold, Phase, Spent, Step, Waiting, WeakId, WorkId};
+use super::{Hold, Open, Phase, Spent, Step, Waiting, WeakId, WorkId};
 use crate::domain::{JiraAccount, PrId, StoryKey};
 
 /// A work as the engine shows it. Its texts come from stories, agents and GitHub.
@@ -137,6 +137,12 @@ pub enum UserWish {
     Accept {
         checks: Vec<WeakId>,
         reason: String,
+    },
+    /// About something that the agent has rejected, or that our reviewer has found.
+    Decide {
+        point: Open,
+        /// Why it stays as it is, or `None` to have it fixed.
+        leave: Option<String>,
     },
     Undo,
     SendBack(String),
