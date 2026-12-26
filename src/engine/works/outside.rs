@@ -139,7 +139,7 @@ pub trait Folders: Send + Sync {
     /// The folder with this branch, if it is there and whole.
     async fn find(&self, work: &WorkPlace) -> Result<Option<Start>, Failure>;
 
-    /// Where that folder is, if it is there. It only looks and makes nothing.
+    /// Where that folder is, if it is there. It asks no remote.
     async fn path(&self, work: &WorkPlace) -> Result<Option<PathBuf>, Failure>;
 
     /// Whether surely no program of an earlier step runs there any more.

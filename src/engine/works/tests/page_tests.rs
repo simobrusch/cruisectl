@@ -226,3 +226,67 @@ async fn only_the_newest_steps_of_a_long_work_are_shown() {
     assert_eq!(page.steps.len(), 100);
     assert_eq!(page.earlier, all - 100);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_page_names_the_work_folder() {
+    let (stage, id) = office(red(), four_turns()).await;
+    stage.until_held(id).await;
+    let seen = page(&stage, id).await;
+    assert_eq!(
+        (seen.folder.as_deref(), seen.is_folder_unread),
+        (Some("work/feat/pay-1"), false)
+    );
+    assert_eq!(seen.unread, Vec::<String>::new());
+}
+
+/// It must neither look as if there was none, nor hold up the rest of the page.
+#[tokio::test(start_paused = true)]
+async fn a_folder_that_nobody_can_look_for_is_not_called_gone() {
+    for (time, why) in [
+        (Duration::ZERO, "Nobody could look for its work folder: "),
+        (Duration::from_mins(9), "the disk takes too long."),
+    ] {
+        let plan = Plan {
+            hides_folder_for: Some(time),
+            ..red()
+        };
+        let (stage, id) = office(plan, four_turns()).await;
+        stage.until_held(id).await;
+        let seen = page(&stage, id).await;
+        assert_eq!((seen.folder, seen.is_folder_unread), (None, true));
+        assert!(seen.unread[0].contains(why), "{:?}", seen.unread);
+        assert!(seen.tests.is_some());
+    }
+}
+
+/// An agent can write as much as it likes.
+#[tokio::test(start_paused = true)]
+async fn of_a_long_plan_the_start_is_shown() {
+    let (stage, id) = office(plan(), [Turn::plans(), Turn::builds("+form")]).await;
+    stage.until_held(id).await;
+    stage.damage(
+        "INSERT INTO work_steps (work, step, part, json)
+         SELECT work, '00000001-0000-4000-8000-000000000000', part,
+             json_set(replace(json, 'Add a form', 'Add ' || printf('%.*c', 99000, 'x')),
+                 '$.step', '00000001-0000-4000-8000-000000000000')
+         FROM work_steps WHERE json LIKE '%Add a form%'",
+    );
+    let text = page(&stage, id).await.plan.expect("a plan").text;
+    assert!(text.starts_with("Steps\n1. Add xxx"), "{}", &text[..40]);
+    assert_eq!(text.chars().count(), 64 * 1024 + 1);
+    assert!(text.ends_with('…'));
+}
+
+/// What went wrong is at the end.
+#[tokio::test(start_paused = true)]
+async fn of_a_long_output_the_end_is_shown() {
+    let (stage, id) = office(red(), four_turns()).await;
+    stage.until_held(id).await;
+    stage.damage(
+        "UPDATE proofs SET json =
+         replace(json, 'the form is missing', printf('%.*c', 99000, 'x') || 'the end')",
+    );
+    let output = page(&stage, id).await.tests.expect("tests").output;
+    assert!(output.ends_with("xthe end"), "{} bytes", output.len());
+    assert_eq!(output.len(), 64 * 1024);
+}

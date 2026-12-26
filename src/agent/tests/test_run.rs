@@ -305,3 +305,26 @@ async fn programs_from_the_work_folder_are_no_tools() {
     let why = run.await.err().expect("should be refused");
     assert!(why.contains("inside each other"), "{why}");
 }
+
+#[test]
+fn each_folder_with_programs_is_in_the_path_once() {
+    let mut stage = Stage::new();
+    let home = stage.fake.home.clone();
+    for folder in ["new/bin", "known/bin", "none"] {
+        fs::create_dir_all(home.join(folder)).expect("folder");
+    }
+    stage.tools = ["new", "known", "none"].map(|name| home.join(name)).into();
+    let known = home.join("known/bin").display().to_string();
+    let env = [
+        ("PATH".into(), format!("/usr/bin:{known}")),
+        ("LANG".into(), "C".into()),
+    ];
+
+    let new = home.join("new/bin").display().to_string();
+    let expected = [
+        // The order of the user stays.
+        ("PATH".into(), format!("{new}:/usr/bin:{known}")),
+        ("LANG".into(), "C".into()),
+    ];
+    assert_eq!(stage.place().env(&env), expected);
+}

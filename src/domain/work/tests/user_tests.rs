@@ -209,3 +209,16 @@ fn a_branch_that_was_pushed_before_the_user_took_over_still_gets_its_pr() {
 
     assert_eq!(looks(&send(&commit, &ends(&commit, end))), Step::Open);
 }
+
+/// Another window can still show the question, and `since` is how the engine finds that out.
+#[test]
+fn a_question_that_was_answered_is_from_another_time() {
+    let paused = wish(&checking(queued()), Wish::Pause).work;
+    assert_eq!(paused.since, now());
+    let next = send_at(&paused, &Event::User(Wish::Go), minutes(1)).work;
+    assert_eq!((next.phase, &next.hold), (Phase::Checking, &None));
+    assert_eq!(next.since, minutes(1));
+    // Nothing has changed after this one.
+    let again = send_at(&next, &Event::User(Wish::Go), minutes(2)).work;
+    assert_eq!(again.since, minutes(1));
+}

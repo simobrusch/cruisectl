@@ -2,6 +2,7 @@
 
 use super::world::*;
 use super::*;
+use std::path::PathBuf;
 
 fn missing() -> Failure {
     Failure {
@@ -81,8 +82,13 @@ impl Folders for World {
     }
 
     async fn path(&self, work: &WorkPlace) -> Result<Option<PathBuf>, Failure> {
-        let is_there = |truth: &mut Truth| !truth.folder(work).commits.is_empty();
-        let is_there = self.in_folder(work, is_there).await;
+        let hidden = self.truth().plan.hides_folder_for;
+        if let Some(time) = hidden {
+            sleep(time).await;
+            return Err(missing());
+        }
+        // Others can work in it meanwhile.
+        let is_there = !self.truth().folder(work).commits.is_empty();
         Ok(is_there.then(|| PathBuf::from("work").join(&work.branch)))
     }
 

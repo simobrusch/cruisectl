@@ -866,6 +866,10 @@ fn a_link_is_followed_only_above_the_home_folder() {
         Ok(bin.clone())
     );
 
+    fs::write(real.path().join("file"), "").expect("write");
+    let why = find(home.join("file")).expect_err("a file");
+    assert!(why.contains("file is no folder"), "{why}");
+
     symlink(&bin, real.path().join("mine")).expect("link");
     let why = find(home.join("mine")).expect_err("a link");
     assert!(
@@ -891,4 +895,18 @@ fn the_real_place_of_programs_is_compared_with_that_of_logins() {
         let why = super::find_tool(&folder, Some(&home)).expect_err("logins");
         assert!(why.contains("can hold logins"), "{why}");
     }
+}
+
+#[tokio::test]
+async fn a_look_for_the_work_folder_links_nothing() {
+    let site = Site::new().await;
+    assert_eq!(site.folders.path(&place()).await, Ok(None));
+    let stores = fs::read_dir(site.world.path("works/git/stores"));
+    assert_eq!(stores.expect("the place of all").count(), 0);
+
+    site.make().await;
+    let folder = site.folder().await;
+    assert_eq!(site.folders.path(&place()).await, Ok(Some(folder.clone())));
+    fs::remove_dir_all(folder).expect("remove");
+    assert_eq!(site.folders.path(&place()).await, Ok(None));
 }

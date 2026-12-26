@@ -1,6 +1,7 @@
 //! What the user wants from works that are there.
 
 use super::*;
+use crate::domain::work::{Change, Need};
 use crate::domain::{Content, Subject};
 use crate::store::NoteKind;
 
@@ -167,4 +168,35 @@ async fn the_user_decides_which_story_comes_first() {
     assert_eq!(office.t.engine.work(request).await, done(""));
 
     assert_eq!(["PAY-157", "PAY-158"].map(place), [Some(1), Some(0)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_to_a_question_that_was_settled_changes_nothing() {
+    let office = Office::open(Plan::default()).await;
+    let id = office.begin().await;
+    office.until_phase(Phase::Clean).await;
+    assert_eq!(office.tell(id, UserWish::Pause).await, done(""));
+    let seen = office.works()[0].since;
+    sleep(Duration::from_secs(2)).await;
+    assert_eq!(office.tell_about(id, seen, UserWish::Go).await, done(""));
+
+    let late = UserWish::SendBack("one".into());
+    let outcome = office.tell_about(id, seen, late).await;
+    assert!(
+        matches!(&outcome, Failed(why) if why.contains("has moved on")),
+        "{outcome:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_work_with_red_tests_says_that_nothing_is_committed() {
+    let plan = Plan {
+        tests_want: Some("+never".into()),
+        ..Plan::default()
+    };
+    let office = Office::open(plan).await;
+    office.begin().await;
+    let held = office.until_work("held", |work| work.hold.is_some()).await;
+    assert_eq!(held.hold, Some(Hold::Needs(Need::TestsRed)));
+    assert_eq!(held.left.map(|left| left.change), Some(Change::Yes));
 }

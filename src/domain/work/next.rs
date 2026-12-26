@@ -16,8 +16,19 @@ use super::{
 /// The work after the event, and what to do now. An event that doesn't fit
 /// changes nothing.
 pub fn next(work: &Work, event: &Event, rules: &LoopRules, now: Timestamp) -> Next {
-    let turn = Turn { rules, now };
-    let work = work.clone();
+    let next = after(work.clone(), event, Turn { rules, now });
+    if next.work.hold == work.hold {
+        return next;
+    }
+    // Also when a question was answered: an old answer must not count for what comes then.
+    let work = Work {
+        since: now,
+        ..next.work
+    };
+    Next { work, ..next }
+}
+
+fn after(work: Work, event: &Event, turn: Turn<'_>) -> Next {
     match event {
         Event::Ended { step, end, spent } => turn.ended(work, *step, end, *spent),
         Event::Found { step, found, spent } => turn.found(work, *step, found, *spent),
