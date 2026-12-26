@@ -173,7 +173,10 @@ impl Turn<'_> {
                 let reruns = others.copied().collect();
                 self.resume(Work { reruns, ..work })
             }
-            Need::TestsRed => self.repair(work),
+            // The user may have allowed or installed what they lack. An agent would get the
+            // old result, for money.
+            Need::TestsRed => self.go_to(work, Step::Test),
+            Need::GaveUp(_) if work.counts.is_red => self.go_to(work, Step::Test),
             Need::NotFinished { .. } => self.finish_the_rest(work),
             // The points may be old by now, so GitHub is read again first.
             Need::RoundsUsed(_) => self.check(new_rounds(work)),

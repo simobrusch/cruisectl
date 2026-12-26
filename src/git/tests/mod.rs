@@ -8,6 +8,7 @@ mod attacks;
 mod back;
 mod commit;
 mod compare;
+mod copy;
 mod crashes;
 mod create;
 mod doubts;

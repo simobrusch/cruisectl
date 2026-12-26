@@ -1,7 +1,7 @@
 //! What can go wrong with Git, in words for the user.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::branch::NameError;
 use super::push::DroppedBranch;
@@ -97,6 +97,23 @@ pub enum GitError {
          aside: taking it over would bring them back."
     )]
     AgentWork,
+    /// The start has to be enough, because a question shows no more of it. Then it names
+    /// the only commands that are safe: in the Git folder of the agent, Git would start
+    /// programs that the agent has written into the settings there.
+    #[error(
+        "The agent may have left work in a Git stash. Go on without it, or get it \
+         first: in {}, run \"git fetch {} refs/stash\" and then \"git stash apply \
+         FETCH_HEAD\". Run nothing in the folder that the first one names, because the agent \
+         could write its settings.",
+        .folder.display(),
+        as_word(.old)
+    )]
+    Stash {
+        /// The work folder.
+        folder: PathBuf,
+        /// The Git folder of the agent, which is out of the way now.
+        old: PathBuf,
+    },
     #[error("You have staged changes. Commit or unstage them first. The first one is {}.", .0[0].display())]
     Staged(Vec<PathBuf>),
     #[error(
@@ -138,6 +155,17 @@ impl GitError {
             path: path.into(),
             why: error.kind().to_string(),
         }
+    }
+}
+
+/// A path as one word of a command in a shell.
+fn as_word(path: &Path) -> String {
+    let path = path.display().to_string();
+    let is_plain = |c: char| c.is_alphanumeric() || "/._~@:+-".contains(c);
+    if path.starts_with('/') && path.chars().all(is_plain) {
+        path
+    } else {
+        format!("'{}'", path.replace('\'', r"'\''"))
     }
 }
 

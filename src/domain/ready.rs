@@ -42,6 +42,20 @@ impl Fingerprint {
     /// Take the details as a whole. If the comments could not be read, this can
     /// be another one than before, although nobody changed the story.
     pub fn of(story: &Story, details: &StoryDetails) -> Self {
+        Self::with_title(&story.title, details)
+    }
+
+    /// The same for somebody who has only the details.
+    pub fn of_details(details: &StoryDetails) -> Self {
+        Self::with_title(&details.title, details)
+    }
+
+    /// Whether both have the same title, description and criteria.
+    pub fn has_same_text(&self, other: &Self) -> bool {
+        self.text == other.text
+    }
+
+    fn with_title(title: &str, details: &StoryDetails) -> Self {
         let read = &details.comments;
         let newest = &read[read.len().saturating_sub(Self::COMMENTS)..];
         let count = to_u64(read.len()).saturating_add(details.older_comments);
@@ -52,7 +66,7 @@ impl Fingerprint {
 
         let mut data = Vec::new();
         add(&mut data, FORM);
-        add(&mut data, &story.title);
+        add(&mut data, title);
         add(&mut data, &comparable(&details.description));
         // Those of the description count there.
         if !details.has_criteria_in_description() {

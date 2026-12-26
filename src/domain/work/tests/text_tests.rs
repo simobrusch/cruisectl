@@ -39,7 +39,7 @@ fn questions() -> Vec<(Need, &'static str)> {
         ),
         (
             Need::GaveUp("Which form?".into()),
-            "The agent gave up and says: \"Which form?\". Answer it, take over or drop the work.",
+            "The agent gave up and says: \"Which form?\". Answer it, or go on once it is settled. You can also take over or drop the work.",
         ),
         (
             Need::StepUnclear(Step::Review),
@@ -63,7 +63,7 @@ fn questions() -> Vec<(Need, &'static str)> {
         ),
         (
             Need::TestsRed,
-            "The tests failed 3 times in a row. Go on for more tries, or take over.",
+            "The tests failed 3 times in a row. Go on to run them again, and for more tries if they still fail, or take over.",
         ),
         (
             Need::NoChange,

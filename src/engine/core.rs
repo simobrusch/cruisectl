@@ -1,6 +1,6 @@
 //! The engine: the lock around the state, and the way of an action.
 
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use tokio::sync::oneshot::Receiver;
@@ -38,6 +38,17 @@ type Begun = Result<(u64, Option<Receiver<Turn>>), ActionOutcome>;
 #[derive(Clone)]
 pub struct Engine {
     shared: Arc<Shared>,
+}
+
+/// The same, but it keeps no engine alive. It is for what the engine has itself.
+#[derive(Clone)]
+pub(super) struct WeakEngine(Weak<Shared>);
+
+impl WeakEngine {
+    pub fn upgrade(&self) -> Option<Engine> {
+        let shared = self.0.upgrade()?;
+        Some(Engine { shared })
+    }
 }
 
 struct Shared {
@@ -386,6 +397,10 @@ impl Engine {
     /// Fails if there is one already.
     pub(super) fn set_desk(&self, desk: Desk) -> Result<(), Arc<Desk>> {
         self.shared.desk.set(Arc::new(desk))
+    }
+
+    pub(super) fn weak(&self) -> WeakEngine {
+        WeakEngine(Arc::downgrade(&self.shared))
     }
 
     pub(super) fn host(&self) -> Option<Arc<Host>> {
