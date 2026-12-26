@@ -168,6 +168,10 @@ impl<'a> Call<'a> {
         });
         let is_named = parts.first().is_some_and(|(from, _)| scan.is_text(*from));
         self.modifiers(found, scan, &parts, is_named);
+        if self.makes_names(scan, &parts) {
+            let end = parts.last().map_or(self.at, |last| last.1);
+            found.reading.made.push((self.at, end));
+        }
         let Some((name, rest)) = parts.split_first() else {
             return Ok(());
         };
@@ -200,6 +204,19 @@ impl<'a> Call<'a> {
             self.base,
             Base::Group | Base::SkippedGroup | Base::OnlyGroup
         ) || self.words.iter().any(|(word, _)| *word == "describe")
+    }
+
+    /// Whether only a run shows the name of the test: it is no plain text, or a
+    /// table fills it.
+    fn makes_names(&self, scan: &Scan, parts: &[(usize, usize)]) -> bool {
+        let is_known = |(word, _): &(&str, usize)| HARMLESS.contains(word) || SKIPS.contains(word);
+        let is_plain = |(from, to): &(usize, usize)| from + 1 == *to && scan.is_text(*from);
+        let has_table = self.words.iter().any(|it| matches!(it.0, "each" | "for"));
+        !self.is_group()
+            && self.base != Base::Running
+            && self.words.iter().all(is_known)
+            && parts.len() > 1
+            && (has_table || !is_plain(&parts[0]))
     }
 
     fn is_test(&self, scan: &Scan, parts: &[(usize, usize)], is_named: bool) -> bool {

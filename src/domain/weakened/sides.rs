@@ -9,10 +9,10 @@ use super::scan::{Lost, Scan};
 use super::script::Script;
 use super::{FilePair, Text, WeakKind, Weakened, words};
 
-const LANGUAGES: [&dyn Language; 5] = [&Rust, &Script, &Python, &Go, &Java];
+pub(super) const LANGUAGES: [&dyn Language; 5] = [&Rust, &Script, &Python, &Go, &Java];
 
 /// Longer files are hardly written by hand.
-const MAX_BYTES: usize = 1 << 20;
+pub(super) const MAX_BYTES: usize = 1 << 20;
 /// The same for all files together, before and after.
 const MAX_ALL_BYTES: usize = 20_000_000;
 

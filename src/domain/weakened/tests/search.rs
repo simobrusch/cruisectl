@@ -55,7 +55,7 @@ fn a_test_is_found_by_its_own_name() {
             ["TestCards", "pay"],
         ),
         ("pay_test.go", GO, "TestCards", 3, ["pay", "Cards"]),
-        ("pay_test.go", GO, "takes visa", 4, ["takes_visa", "visa"]),
+        ("pay_test.go", GO, "takes visa", 4, ["TestPay", "visa"]),
         (
             "src/test/CardsTest.java",
             JAVA,
@@ -93,6 +93,7 @@ fn a_title_is_what_the_code_says() {
         (r"`pays \`now\``", "pays `now`"),
         (r"'caf\u00e9 \u{e9} \xe9'", "café é é"),
         (r"'a\\b\tc'", "a\\b\tc"),
+        (r"'\ud83d\ude00 \u{1f600}'", "😀 😀"),
         ("'pays \\\n now'", "pays  now"),
     ];
     for (title, name) in script {
@@ -108,6 +109,15 @@ fn a_title_is_what_the_code_says() {
         let source = format!("func TestPay(t *testing.T) {{\n t.Run({title}, run)\n}}");
         assert_eq!(one("pay_test.go", &source, name), (2, false));
     }
+}
+
+/// A run of Go writes `_` for each space. Whoever names the test may do so too.
+#[test]
+fn a_part_of_a_go_test_is_known_by_both_names() {
+    for name in ["takes visa", "takes_visa"] {
+        assert_eq!(one("pay_test.go", GO, name), (4, false));
+    }
+    nothing("a/pay.test.ts", SCRIPT, "takes_visa");
 }
 
 #[test]
@@ -167,6 +177,16 @@ fn a_test_that_never_runs_is_skipped() {
             "a",
         ),
         (
+            "p.test.js",
+            "it('a', t => {\n open()\n t.skip()\n});".into(),
+            "a",
+        ),
+        (
+            "p_test.go",
+            "func TestMain(m *testing.M) {\n}\nfunc TestA(t *testing.T) {}".into(),
+            "TestA",
+        ),
+        (
             "src/test/PTest.java",
             "class PTest { @Test @Disabled void a() {} }".into(),
             "a",
@@ -212,6 +232,17 @@ fn a_test_that_passes_whatever_it_finds_counts_as_skipped() {
 #[test]
 fn a_test_that_runs_sometimes_is_not_skipped() {
     let cases = [
+        (
+            "p.test.js",
+            "it('a', t => {\n if (old)\n t.skip(); });",
+            "a",
+        ),
+        ("p.test.js", "it('a', t => { old && t.skip(); });", "a"),
+        (
+            "test_p.py",
+            "def test_a():\n  if old: pytest.skip('b')",
+            "test_a",
+        ),
         (
             "p.rs",
             "#[cfg_attr(windows, ignore)]\n#[test] fn a() {}",

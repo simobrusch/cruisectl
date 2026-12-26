@@ -202,11 +202,14 @@ pub struct Unread {
 pub struct HeadTest {
     /// From the root of the repository, with `/` between the folders.
     pub path: String,
-    /// Its own name, without modules, classes or groups around it.
+    /// Its own name, without modules, classes or groups around it. A part of a Go
+    /// test has the name of the proposal: with spaces, or with the `_` that a run
+    /// writes for them.
     pub name: String,
     pub line: u32,
-    /// Whether it, or a group around it, never runs unless somebody asks for it.
-    /// A skip under a condition is none: the runs show how that went.
+    /// Whether it, or a group around it, never runs unless somebody asks for it, or
+    /// passes whatever it finds, such as `it.fails`. A skip under a condition is none:
+    /// the runs show how that went.
     pub is_skipped: bool,
 }
 

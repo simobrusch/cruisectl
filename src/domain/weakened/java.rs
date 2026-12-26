@@ -262,6 +262,9 @@ impl Walk<'_, '_> {
         let end = body.map_or(item.at, |(_, end)| end);
         self.found
             .test(name, scan.line(item.at), (item.at - 1, end), body);
+        if annotations.iter().any(|it| it.name == "TestFactory") {
+            self.found.reading.made.push((item.at - 1, end));
+        }
         let about = About::Test(name.into());
         let marks = annotations.iter().filter_map(|it| it.skip(scan));
         self.skips

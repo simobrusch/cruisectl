@@ -35,8 +35,7 @@ pub fn verify(proposal: &Proposal, facts: &ProofFacts) -> ProofState {
 
 fn test(path: &str, name: &str, facts: &ProofFacts) -> Result<Seen, Why> {
     let tests = facts.tests.as_ref().ok_or(Why::NotRead)?;
-    let is_unread = tests.unread.iter().any(|it| it.path == path);
-    if is_unread || tests.commit != facts.head {
+    if is_unread(path, name, tests) || tests.commit != facts.head {
         return Err(Why::NotRead);
     }
     let of_file = tests.found.iter().filter(|test| test.path == path);
@@ -51,6 +50,12 @@ fn test(path: &str, name: &str, facts: &ProofFacts) -> Result<Seen, Why> {
     let by = who_saw(path, name, tests, facts)?;
     let line = test.line;
     Ok(Seen::Test { line, by })
+}
+
+/// Whether nobody can tell if the file has such a test, or one more.
+fn is_unread(path: &str, name: &str, tests: &HeadTests) -> bool {
+    let mut unread = tests.unread.iter();
+    unread.any(|it| it.path == path && it.name == name)
 }
 
 /// A run, and what it says about one test.
@@ -139,10 +144,10 @@ enum Owner {
 
 fn owner(of_result: Option<&str>, path: &str, name: &str, tests: &HeadTests) -> Owner {
     let named = || tests.found.iter().filter(|test| test.name == name);
-    let is_only_one = named().count() == 1 && tests.unread.is_empty();
-    let is_known = |file: &str| {
-        named().any(|test| test.path == file) || tests.unread.iter().any(|it| it.path == file)
-    };
+    let is_sure = !tests.unread.iter().any(|unread| unread.name == name);
+    let is_only_one = is_sure && named().count() == 1;
+    let is_known =
+        |file: &str| named().any(|test| test.path == file) || is_unread(file, name, tests);
     match of_result {
         Some(file) if file == path => Owner::This,
         Some(file) if is_known(file) => Owner::Other,

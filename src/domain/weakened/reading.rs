@@ -173,6 +173,9 @@ pub(super) struct Reading {
     pub helpers: Helpers,
     /// Go: the tables of the package that have cases.
     pub full: HashSet<Rc<str>>,
+    /// The tokens of the calls that make tests under names that only a run shows,
+    /// or that may do so.
+    pub made: Vec<(usize, usize)>,
 }
 
 /// The end of the range of a marker that nothing ends.

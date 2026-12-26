@@ -204,9 +204,12 @@ fn is_test(name: &str) -> bool {
 
 /// `t.Run("name", ...)`
 fn part(found: &mut Collector, scan: &Scan, i: usize) {
+    if scan.before(i) != "." || scan.code(i + 1) != "(" {
+        return;
+    }
     let is_named = scan.is_text(i + 2) && scan.code(i + 3) == ",";
-    if scan.before(i) == "." && scan.code(i + 1) == "(" && is_named {
-        let (from, to) = scan.inside(i + 1);
+    let (from, to) = scan.inside(i + 1);
+    if is_named {
         let on_level = std::iter::successors(Some(from + 2), |&i| Some(scan.skip(i)));
         let open = on_level
             .take_while(|&i| i < to)
@@ -215,6 +218,8 @@ fn part(found: &mut Collector, scan: &Scan, i: usize) {
         let name = without_quotes(scan.text(from));
         found.test(name, scan.line(i), (from, to), Some(body));
         found.group(name, Some(body));
+    } else {
+        found.reading.made.push((from, to));
     }
 }
 
