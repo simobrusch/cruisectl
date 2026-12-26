@@ -164,8 +164,8 @@ impl fmt::Display for Gap {
                 quoted(who)
             ),
             Self::AiReviewUnclear { who, says } if is_refusal(says) => format!(
-                "{} couldn't review this. It says: {}. Review it without Copilot, \
-                 or ask again once that has changed.",
+                "{} couldn't review this. It says: {}. Without its review, this doesn't become \
+                 clean. You can still review and merge it yourself.",
                 quoted(who),
                 quoted(says)
             ),

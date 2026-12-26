@@ -218,8 +218,8 @@ fn a_review_that_copilot_could_not_do_is_told_as_such() {
         assert_eq!(
             gap(says).to_string(),
             format!(
-                "\"copilot\" couldn't review this. It says: \"{says}\". Review it without Copilot, \
-                 or ask again once that has changed."
+                "\"copilot\" couldn't review this. It says: \"{says}\". Without its \
+                 review, this doesn't become clean. You can still review and merge it yourself."
             )
         );
         assert_eq!(gap(says).next_step(), NextStep::AskPerson);

@@ -76,7 +76,7 @@ To review one, open its Changes tab. `c` writes a note on the line under the cur
 
 If new commits came in between, your notes move along with their lines, and the form says how many have moved and which line each was on before. A note only moves if the nearest lines with words or numbers around it show that it is the same place. If those have changed too, or other code reads the same, the note is listed without a line, and `Ctrl+t` puts it into the text. Check the lines before you send: cruisectl compares only the code, not what it means.
 
-`p` sends a pull request to the team: it is no draft any more, and the people and teams you name are asked for a review. You can ask Copilot too. That can cost money, so it has a field and a question of its own. If Copilot is already asked, nothing is sent twice. If it can't review, for example because it isn't switched on for the repo or its quota is used up, cruisectl says why.
+`p` sends a pull request to the team: it is no draft any more, and the people and teams you name are asked for a review. You can ask Copilot too. That can cost money, so it has a field and a question of its own. If Copilot is still busy with a review, GitHub doesn't begin a second one. You get the one that is running, with its own effort, and it can be about an older commit. If Copilot can't review, for example because it isn't switched on for the repo or its quota is used up, cruisectl says why.
 
 `:merge` shows the commit, the branch it goes into, whether GitHub would merge it, and the ways the repo allows. You can change the title and the text that GitHub proposes. A merge queue decides about these itself. After the merge, cruisectl offers to delete the branch. It also offers to move the story to the last column, if this was the last open pull request of the story, the link between them isn't a guess and it went into the default branch. It does neither by itself, and it forgets the offer if you close it before.
 
@@ -99,7 +99,7 @@ The card of a story and the overview say how its open pull requests stand:
 
 The card shows the most important reason, the overview all of them. Whether GitHub would merge is on a line of its own, because a pull request can be clean and still need an approval.
 
-A review by Copilot only counts if it is about the newest commit and shows that Copilot has really looked at it. If it says that it couldn't, the pull request is `not proven` and the overview shows its reason. Of other AIs, only their comments and the changes they ask for count.
+A review by Copilot only counts if it is about the newest commit and shows that Copilot has really looked at it. If it says that it couldn't, the overview shows its reason and the pull request doesn't become `clean`. You can still review and merge it yourself. Of other AIs, only their comments and the changes they ask for count.
 
 If a workflow run starts later on the same commit and never gets a job, for example because its file is broken, a pull request can still say `clean`. cruisectl only notices such a run once you open the pull request.
 
