@@ -146,7 +146,7 @@ impl Judge for Words {
             return Err(again("nobody knows its conversation"));
         };
         // Without a yes of the settings, nothing else is even read.
-        let means = self.sources.means(saved).await?;
+        let means = self.sources.means(saved, record.step).await?;
         let limits = limits_of(&means, saved)?;
         let mut pauses = PAUSES.into_iter();
         let (story, print, known) = loop {

@@ -126,6 +126,7 @@ fn questions_are_kept() {
         })),
         Hold::Needs(Need::NotChecked("no answer".into())),
         Hold::Needs(Need::MergesUsed),
+        Hold::Needs(Need::Disputed(vec![Open::Finding(FindingId("f".into()))])),
         Hold::Needs(Need::NotFinished {
             left: LeftOver {
                 orders: vec![wish("Use the old form")],

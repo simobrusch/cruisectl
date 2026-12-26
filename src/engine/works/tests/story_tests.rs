@@ -675,13 +675,13 @@ async fn an_agent_hears_that_the_plan_or_the_tests_can_not_be_read() {
         "UPDATE proofs SET json = 'x'",
     ] {
         stage.damage(damage);
-        let told = words(&stage).job(&stage.saved(id), &record).await;
+        let told = stage.words().job(&stage.saved(id), &record).await;
         let data = told.expect("a job").job.data;
         assert_eq!(data["left_out"], json!([tests]), "{damage}");
         assert_eq!(data.get("failed_tests"), None);
     }
 
-    let told = words(&stage).job(&without_steps, &record).await;
+    let told = stage.words().job(&without_steps, &record).await;
     let data = told.expect("a job").job.data;
     let steps = "the plan, which can't be read any more";
     assert_eq!(data["left_out"], json!([steps]));
@@ -776,7 +776,7 @@ fn a_test_run_that_an_older_version_has_saved_can_be_read() {
 /// Only an agent that knows more than the point itself can help there.
 #[tokio::test(start_paused = true)]
 async fn points_of_github_need_a_later_version() {
-    let words = words(&office(plan(), []).await.0);
+    let words = office(plan(), []).await.0.words();
     let (saved, mut record) = failed_check();
     for step in [Step::Fix, Step::Build] {
         record.step = step;
@@ -823,7 +823,7 @@ fn settings_of_checks(id: &str, more: usize) -> WeakChange {
 
 /// The job of an agent that has to undo these, after an inspection has found `seen`.
 async fn undoes(seen: Option<Vec<WeakChange>>, ids: &[&str]) -> StepJob {
-    let words = words(&office(plan(), []).await.0);
+    let words = office(plan(), []).await.0.words();
     let (mut saved, mut record) = failed_check();
     let not_agreed = |change| SeenChange {
         change,
@@ -891,16 +891,6 @@ async fn where_not_all_checks_are_known_the_agent_compares_all() {
         assert_eq!(job.data.get("undo").is_some(), has_some);
         assert!(lacks_some(&job));
         assert!(job.instructions.contains("Put every check back"));
-    }
-}
-
-fn words(stage: &Stage) -> Words {
-    let team = stage.team.clone().expect("a team");
-    Words {
-        sources: team,
-        folders: stage.world.clone(),
-        book: stage.book.clone(),
-        clock: stage.world.clone(),
     }
 }
 

@@ -53,6 +53,82 @@ fn a_usage_limit_that_comes_at_once_again_ends_with_a_question() {
     assert_eq!(need(&work), &Need::UsageLimit);
 }
 
+fn reviewing() -> Work {
+    let work = checking(queued());
+    let facts = Facts {
+        wants_review: true,
+        ..facts(&work)
+    };
+    until(told(&work, facts).work, Step::Review)
+}
+
+/// The review begins again whenever a look is due, and GitHub never answers.
+fn keeps_away(mut work: Work, from: i64, to: i64) -> Work {
+    for time in from..=to {
+        let event = match &work.step {
+            Some(_) => ends(&work, StepEnd::Unreachable),
+            None if work.waits_for_agent() => Event::Start,
+            None => Event::Time,
+        };
+        work = send_at(&work, &event, minutes(time)).work;
+    }
+    work
+}
+
+#[test]
+fn a_review_gives_its_place_back_while_github_is_away() {
+    let running = reviewing();
+    let work = send(&running, &ends(&running, StepEnd::Unreachable)).work;
+    assert!(running.runs_agent() && !work.runs_agent() && !work.waits_for_agent());
+    assert_eq!((work.phase, &work.hold), (running.phase, &None));
+    assert_eq!(work.wait.map(|wait| wait.why), Some(Why::Unreachable));
+    assert_eq!(work.counts.failed, 0, "it is no failed try");
+    assert_eq!(work.counts.reviews, running.counts.reviews);
+
+    let early = send_at(&work, &Event::Time, minutes(4));
+    assert_eq!(early, Next::rest(work.clone()));
+    let due = send_at(&work, &Event::Time, minutes(5));
+    assert_eq!(due.order, None);
+    assert!(due.work.waits_for_agent());
+    let again = send(&due.work, &Event::Start);
+    assert_eq!(does(&again), Step::Review);
+}
+
+#[test]
+fn a_review_waits_an_hour_for_github_at_most() {
+    let work = keeps_away(reviewing(), 0, 55);
+    assert_eq!(work.hold, None);
+    let late = keeps_away(work, 56, 70);
+    assert_eq!(need(&late), &Need::WaitedTooLong(Why::Unreachable));
+
+    let again = wish(&late, Wish::Go).work;
+    assert_eq!((again.phase, &again.hold), (late.phase, &None));
+    let again = keeps_away(again, 71, 125);
+    assert_eq!(again.hold, None, "the user allowed as much again");
+}
+
+/// Otherwise a second outage would be a question at once.
+#[test]
+fn a_review_that_ran_ends_the_outage() {
+    for end in [StepEnd::Done(Yield::Reviewed), StepEnd::Stalled] {
+        let mut work = keeps_away(reviewing(), 0, 40);
+        for time in 41.. {
+            if work.step.is_some() {
+                break;
+            }
+            let event = if work.waits_for_agent() {
+                Event::Start
+            } else {
+                Event::Time
+            };
+            work = send_at(&work, &event, minutes(time)).work;
+        }
+        assert_eq!(work.waited.len(), 1);
+        let work = send_at(&work, &ends(&work, end), minutes(50)).work;
+        assert_eq!(work.waited, []);
+    }
+}
+
 fn unread(work: &Work) -> Event {
     let mut unread = facts(work);
     unread.evidence.gaps = vec![Gap::SourceFailed("checks".into())];

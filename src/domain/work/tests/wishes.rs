@@ -24,6 +24,12 @@ impl Life {
             Some(Hold::Weakened(ids)) => ids[..1].to_vec(),
             _ => vec![WeakId("other".into())],
         };
+        let point = match (&self.work.hold, &self.work.rejected[..]) {
+            (Some(Hold::Needs(Need::Disputed(open))), _) => open[0].clone(),
+            (_, [first, ..]) => first.point.clone(),
+            _ => Open::Finding(FindingId("other".into())),
+        };
+        let is_wanted = self.random.bool();
         if self.random.u8(..60) == 0 {
             return Wish::Drop;
         }
@@ -42,6 +48,7 @@ impl Life {
             Wish::HandBack(self.world.folder.clone()),
             Wish::Accept(ids),
             Wish::Undo,
+            Wish::Decide { point, is_wanted },
             Wish::SendBack(format!("Wish {}", self.orders)),
             Wish::Sent,
         ];

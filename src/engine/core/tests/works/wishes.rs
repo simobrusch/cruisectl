@@ -1,6 +1,9 @@
 //! What the user wants from works that are there.
 
+use jiff::SignedDuration;
+
 use super::*;
+use crate::domain::work::{FindingId, Open};
 use crate::store::NoteKind;
 
 const NOTHING_CHANGED: &str = "That isn't possible at this point, so nothing was changed. Look at \
@@ -19,6 +22,55 @@ async fn a_wish_is_seen_as_soon_as_it_is_answered() {
     let nobody = WorkId(Uuid::nil());
     let gone = office.tell(nobody, UserWish::Pause).await;
     assert_eq!(gone, failed("This work isn't there any more."));
+}
+
+/// Two windows can be open, and the question can be another one by the time of the key.
+#[tokio::test(start_paused = true)]
+async fn an_answer_counts_only_for_the_question_that_the_user_saw() {
+    let office = Office::open(Plan::default()).await;
+    let id = office.begin().await;
+    let before = office.works()[0].since;
+    sleep(Duration::from_secs(2)).await;
+    assert_eq!(office.tell(id, UserWish::Pause).await, done(""));
+    let now = office.works()[0].since;
+    assert_ne!(before, now);
+
+    let text = "This work has moved on since you looked, so nothing was changed. Look at it again.";
+    for wish in [UserWish::Go, UserWish::CheckAgain] {
+        let old = office.tell_about(id, before, wish).await;
+        assert_eq!(old, failed(text));
+    }
+    assert_eq!(office.works()[0].hold, Some(Hold::Paused));
+    let new = office.tell_about(id, now, UserWish::Go).await;
+    assert_eq!(new, done(""));
+    // Nobody has to read anything to end a work.
+    let drop = office.tell_about(id, before, UserWish::Drop).await;
+    assert_eq!(drop, done(""));
+}
+
+/// The reviewer can have said something else about the same point by then.
+#[tokio::test(start_paused = true)]
+async fn a_decision_about_a_finding_counts_only_for_what_the_user_saw() {
+    let office = Office::open(Plan::default()).await;
+    let id = office.begin().await;
+    office.until_phase(Phase::Clean).await;
+    let now = office.works()[0].since;
+    let before = now - SignedDuration::from_secs(1);
+    let point = Open::Finding(FindingId("gone".into()));
+    for leave in [None, Some("It is fine.".to_string())] {
+        let wish = UserWish::Decide {
+            point: point.clone(),
+            leave,
+        };
+
+        let old = office.tell_about(id, before, wish.clone()).await;
+        let new = office.tell_about(id, now, wish).await;
+
+        let text =
+            "This work has moved on since you looked, so nothing was changed. Look at it again.";
+        assert_eq!(old, failed(text));
+        assert_ne!(new, failed(text));
+    }
 }
 
 /// Only the engine can see which files there are.

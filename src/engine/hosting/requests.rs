@@ -1,10 +1,14 @@
 //! What the user wants from the works.
 
+use jiff::Timestamp;
+
 use super::Host;
+use super::reviewer::reviewer_of;
 use crate::ai::Program;
 use crate::clean::clean;
 use crate::config::{AgentEntry, Config, RepoConfig};
 use crate::domain::Story;
+use crate::domain::review::{Decision, Said};
 use crate::domain::work::{HandOver, UserWish, Wish, WorkId, WorkRequest};
 use crate::engine::Engine;
 use crate::engine::text::missing;
@@ -16,6 +20,8 @@ use crate::store::Beside;
 const ONLY_A_DEMO: &str = "In the demo, no agent builds a story for real. Nothing was changed.";
 const OTHER_ACCOUNT: &str =
     "The account changed, so no agent has begun. Look at the story again first.";
+const OTHER_QUESTION: &str =
+    "This work has moved on since you looked, so nothing was changed. Look at it again.";
 const NO_REASON: &str = "Write why this is fine.";
 /// The programs that can do a step of a work without anybody beside them.
 const ABLE: [Program; 2] = [Program::Claude, Program::OpenCode];
@@ -32,7 +38,14 @@ impl Engine {
             WorkRequest::Move { work, place } => {
                 host.works.move_to(work, place).await.map(nothing_to_say)
             }
-            WorkRequest::Tell { work, what } => host.pass_on(work, what).await.map(nothing_to_say),
+            WorkRequest::Tell { work, seen, what } => {
+                let is_new = what.is_answer() && host.since(work).is_some_and(|now| now != seen);
+                if is_new {
+                    Err(OTHER_QUESTION.into())
+                } else {
+                    host.pass_on(work, what).await.map(nothing_to_say)
+                }
+            }
         };
         self.show_works(&host);
         result.map_or_else(ActionOutcome::Failed, ActionOutcome::Done)
@@ -46,6 +59,9 @@ impl Engine {
         let repo = repo_of(&config, &order.repo)?;
         let agent = agent_of(&config, repo, order.agent.as_deref())?;
         model_of(&config, repo, &agent)?;
+        // It comes only after the push, which is too late to hear that it can't work.
+        let reviewer = reviewer_of(&config, repo, &agent)?;
+        model_of(&config, repo, &reviewer)?;
         let story = self.story_for(&order)?;
         let branch = branch_name(&repo.branch, &story.key, &story.title, &story.kind);
         let new = NewWork {
@@ -79,6 +95,12 @@ impl Engine {
 }
 
 impl Host {
+    fn since(&self, work: WorkId) -> Option<Timestamp> {
+        let mut states = self.works.states().into_iter();
+        let state = states.find(|state| state.saved.work.id == work);
+        state.map(|state| state.saved.work.since)
+    }
+
     async fn pass_on(&self, work: WorkId, wish: UserWish) -> Result<(), String> {
         let wish = match wish {
             UserWish::Pause => Wish::Pause,
@@ -93,6 +115,13 @@ impl Host {
                     return Err(NO_REASON.into());
                 }
                 return self.works.accept(work, checks, reason).await;
+            }
+            UserWish::Decide { point, leave } => {
+                let decision = match leave {
+                    None => Decision::Wants,
+                    Some(reason) => Decision::Rejects(Said::of(&reason).ok_or(NO_REASON)?),
+                };
+                return self.works.decide(work, point, decision).await;
             }
             UserWish::Undo => Wish::Undo,
             UserWish::SendBack(text) => Wish::SendBack(text),
@@ -116,7 +145,7 @@ fn may_see((_, agents): &Folder<'_>, agent: &str) -> bool {
     agents.iter().any(|entry| entry.name == agent)
 }
 
-fn repos_of<'a>(config: &'a Config, name: &str) -> impl Iterator<Item = &'a RepoConfig> {
+pub(super) fn repos_of<'a>(config: &'a Config, name: &str) -> impl Iterator<Item = &'a RepoConfig> {
     let is_it = |repo: &&RepoConfig| {
         let github = repo.github.as_ref();
         github.is_some_and(|github| github.eq_ignore_ascii_case(name))

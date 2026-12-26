@@ -119,7 +119,7 @@ impl Script for World {
         None
     }
 
-    fn program(&self, _: &SavedWork, _: Step) -> String {
+    fn program(&self, _: &SavedWork, _: Step, _: &Settings) -> String {
         assert!(!self.truth().plan.has_no_program, "a mistake");
         "claude".into()
     }
@@ -154,10 +154,20 @@ impl Script for World {
                 dollars: None,
             },
         };
-        Ok(Assignment { job, story: None })
+        Ok(Assignment {
+            job,
+            story: None,
+            given: None,
+        })
     }
 
-    async fn read(&self, saved: &SavedWork, record: &StepRecord, _: &AgentEnd) -> Reading {
+    async fn read(
+        &self,
+        saved: &SavedWork,
+        record: &StepRecord,
+        _: Option<&review::Given>,
+        _: &AgentEnd,
+    ) -> Reading {
         let misreads = self.truth().plan.misreads;
         assert_ne!(misreads, Some(saved.work.id), "a mistake");
         match record.step {
@@ -282,6 +292,9 @@ impl Truth {
                 gaps: Vec::new(),
             },
             findings: (work.reviewed.as_ref() == Some(&remote.sha)).then(Vec::new),
+            disputes: Vec::new(),
+            unjudged: Vec::new(),
+            wants_review: false,
             weakened: Vec::new(),
             errors: is_red.then_some(error).into_iter().collect(),
             since_push: SignedDuration::from_mins(15),

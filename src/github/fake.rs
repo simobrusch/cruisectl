@@ -32,6 +32,9 @@ pub(crate) struct Data {
     queries: HashMap<String, VecDeque<Reply>>,
     answers: HashMap<String, Answer>,
     pub(crate) actions: Actions,
+    /// What time it is for GitHub, which every answer says. `None` if a proxy takes
+    /// that out.
+    pub(crate) time: Option<Timestamp>,
 }
 
 /// Makes the answer to a question from its variables.
@@ -46,6 +49,7 @@ impl Default for Data {
             queries: HashMap::default(),
             answers: HashMap::default(),
             actions: Actions::default(),
+            time: Some(Timestamp::now()),
         }
     }
 }
@@ -164,6 +168,11 @@ impl Data {
     }
 }
 
+/// As GitHub writes it in the header of an answer.
+pub(crate) fn date(time: Timestamp) -> String {
+    time.strftime("%a, %d %b %Y %H:%M:%S GMT").to_string()
+}
+
 /// Fine-grained tokens and those of apps have rights instead, and GitHub names no
 /// scopes for them.
 fn has_scopes(token: &str) -> bool {
@@ -185,7 +194,7 @@ impl Service for Data {
         }
         let token = seen.bearer()?;
         let person = self.people.get(token)?;
-        match (seen.method.as_str(), seen.url.path()) {
+        let reply = match (seen.method.as_str(), seen.url.path()) {
             ("GET", "/user") => {
                 let reply = Reply::json(200, person);
                 Some(if has_scopes(token) {
@@ -194,10 +203,15 @@ impl Service for Data {
                     reply
                 })
             }
+            ("GET", "/rate_limit") => Some(Reply::json(200, &json!({}))),
             ("POST", "/graphql") => self.asked(seen),
             ("GET", _) => self.read(seen),
             _ => None,
-        }
+        };
+        let Some(time) = self.time else {
+            return reply;
+        };
+        reply.map(|reply| reply.or_header("Date", &date(time)))
     }
 
     fn missing(_: &str) -> Reply {

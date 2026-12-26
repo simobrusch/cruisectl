@@ -50,6 +50,8 @@ pub enum Need {
     UsageLimit,
     /// The command to log in with.
     Login(String),
+    /// The same for the agent that reviews, which can be another program.
+    ReviewerLogin(String),
     /// What the agent says.
     GaveUp(String),
     /// The step gave something that doesn't belong to it.
@@ -76,6 +78,9 @@ pub enum Need {
     MergesUsed,
     /// Our reviewer read as many commits as it may without the user.
     ReviewsUsed,
+    /// The agent has rejected these, and our reviewer still holds them up. The user decides
+    /// about each.
+    Disputed(Vec<Open>),
     /// People can read the pull request now, but there is still something to do
     /// for it. The user can have it finished or leave it out.
     NotFinished {

@@ -12,11 +12,13 @@ mod commit;
 mod deeds;
 mod drive;
 mod entries;
+mod findings;
 mod look_up;
 mod old;
 mod outside;
 mod plan;
 mod readiness;
+mod review;
 mod shelf;
 mod test_run;
 #[cfg(test)]
@@ -32,10 +34,11 @@ use tokio::task::JoinSet;
 use uuid::Uuid;
 
 pub use self::book::StoreBook;
-use self::drive::{Driver, MISTAKE, Mail, NOTHING_CHANGED, trouble};
+use self::drive::{Driver, MISTAKE, Mail, NOTHING_CHANGED, Said, trouble};
+use self::findings::{Findings, decision_note};
 pub use self::outside::{
-    Assignment, Book, Clock, Cut, Failure, Folders, Guide, Newest, Outside, Page, Reading,
-    RealClock, Script, Settings, Start, TestRun, Tested,
+    Assignment, Book, Changed, Clock, Cut, Failure, Folders, Guide, Newest, Outside, Page, Reading,
+    RealClock, Reviewer, Script, Settings, Start, TestRun, Tested,
 };
 use self::readiness::Anyway;
 pub use self::readiness::{Asked, FirstLook, Judge};
@@ -43,9 +46,10 @@ use self::shelf::Hub;
 pub use self::shelf::WorkState;
 pub use self::words::{Means, Sources, Words};
 use crate::clean::clean;
-use crate::domain::work::{Event, Hold, WeakId, Wish, Work, WorkId};
+use crate::domain::review::Decision;
+use crate::domain::work::{Event, Hold, Open, WeakId, Wish, Work, WorkId};
 use crate::domain::{JiraAccount, StoryKey};
-use crate::store::{Beside, Loaded, SavedWork, StoreError};
+use crate::store::{Beside, Loaded, NoteKind, SavedWork, StoreError};
 
 const LOADING: &str = "cruisectl is still loading. Try again in a moment.";
 const GONE: &str = "This work isn't there any more.";
@@ -220,7 +224,7 @@ impl Works {
     /// error, which is for the user.
     pub async fn wish(&self, id: WorkId, wish: Wish) -> Result<(), String> {
         let anyway = Anyway::of(&self.hub, id, &wish);
-        self.send(id, wish, None).await?;
+        self.send(id, wish, Said::Nothing).await?;
         if let Some(anyway) = anyway {
             anyway.remember(&self.hub).await;
         }
@@ -238,8 +242,27 @@ impl Works {
         if clean(reason).trim().is_empty() {
             return Err(NO_REASON.into());
         }
-        let reason = Some(reason.to_string());
-        self.send(id, Wish::Accept(checks), reason).await
+        let said = Said::Reason(reason.to_string());
+        self.send(id, Wish::Accept(checks), said).await
+    }
+
+    /// Has a finding fixed that the agent has rejected or was never asked to fix, or leaves
+    /// it for a reason. That counts more than what any agent says about it.
+    pub async fn decide(&self, id: WorkId, point: Open, decision: Decision) -> Result<(), String> {
+        self.check_loaded()?;
+        let states = self.states();
+        let state = states.iter().find(|state| state.saved.work.id == id);
+        let work = &state.ok_or(GONE)?.saved.work;
+        if work.phase.is_over() {
+            return Err(NOTHING_CHANGED.into());
+        }
+        let notes = self.hub.outside.book.notes(NoteKind::Finding, id).await;
+        let notes = notes.map_err(|error| trouble(&error))?;
+        let finding = Findings::of(&notes, work).decided(work, &point, &decision)?;
+        let is_wanted = decision == Decision::Wants;
+        let note = decision_note(&finding, &decision);
+        let wish = Wish::Decide { point, is_wanted };
+        self.send(id, wish, Said::Decision(note)).await
     }
 
     /// Gives a work back that the user had taken over, with the files that are in its
@@ -263,7 +286,7 @@ impl Works {
         self.wish(id, Wish::HandBack(tree)).await
     }
 
-    async fn send(&self, id: WorkId, wish: Wish, reason: Option<String>) -> Result<(), String> {
+    async fn send(&self, id: WorkId, wish: Wish, said: Said) -> Result<(), String> {
         self.check_loaded()?;
         let mail = self.hub.mail_of(id).ok_or(GONE)?;
         let (sender, saved) = oneshot::channel();
@@ -274,12 +297,8 @@ impl Works {
             let is_closing = self.hub.closing.is_cancelled();
             if is_closing { ENDING } else { MISTAKE }.to_string()
         };
-        mail.send(Mail {
-            event,
-            done,
-            reason,
-        })
-        .map_err(|_| unheard())?;
+        mail.send(Mail { event, done, said })
+            .map_err(|_| unheard())?;
         saved.await.unwrap_or_else(|_| Err(unheard()))
     }
 

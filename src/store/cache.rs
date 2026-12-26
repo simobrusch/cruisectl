@@ -98,6 +98,11 @@ pub(super) fn read_rows<T: DeserializeOwned>(
             None => skipped += 1,
         }
     }
+    Ok(problems(skipped, [one, many]))
+}
+
+/// At most one line about the rows that could not be read.
+pub(super) fn problems(skipped: usize, [one, many]: [&str; 2]) -> Vec<String> {
     let problem = match skipped {
         0 => None,
         1 => Some(format!("Could not read 1 {one}, so it was skipped.")),
@@ -105,11 +110,11 @@ pub(super) fn read_rows<T: DeserializeOwned>(
             "Could not read {skipped} {many}, so they were skipped."
         )),
     };
-    Ok(problem.into_iter().collect())
+    problem.into_iter().collect()
 }
 
 /// `None` if the value is not text or does not hold a `T`.
-fn parse<T: DeserializeOwned>(json: ValueRef<'_>) -> Option<T> {
+pub(super) fn parse<T: DeserializeOwned>(json: ValueRef<'_>) -> Option<T> {
     serde_json::from_str(json.as_str().ok()?).ok()
 }
 

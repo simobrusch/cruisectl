@@ -34,6 +34,17 @@ fn questions() -> Vec<(Need, &'static str)> {
             "The usage limit of the agent is reached. Go on when you can use it again.",
         ),
         (
+            Need::ReviewerLogin("opencode auth login".into()),
+            "The second agent, which reviews the change, needs a login. Run \"opencode auth login\" and go on. You can also name another \"reviewer\" for this repo in your settings.",
+        ),
+        (
+            Need::StepFailed {
+                step: Step::Review,
+                why: "OpenCode: It isn't installed".into(),
+            },
+            "The review by a second agent failed: \"OpenCode: It isn't installed\". Fix the cause and go on. You can also name another \"reviewer\" for this repo in your settings.",
+        ),
+        (
             Need::Login("claude login".into()),
             "The agent needs a login. Run \"claude login\" and go on.",
         ),
@@ -52,6 +63,10 @@ fn questions() -> Vec<(Need, &'static str)> {
         (
             Need::MergesUsed,
             "The main branch was merged 5 times and conflicts again. Go on to merge it once more, or take over.",
+        ),
+        (
+            Need::Disputed(open()),
+            "The agents can't settle 2 points by themselves. Decide each one: have it fixed, or leave it for a reason. You can also take over.",
         ),
         (
             Need::RoundsUsed(Vec::new()),

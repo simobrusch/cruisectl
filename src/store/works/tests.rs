@@ -235,17 +235,29 @@ pub fn saved_works() -> Vec<SavedWork> {
         Phase::Dropped,
     ];
     // They came later, and the rows of a sample never change.
-    let is_new = |hold: &Hold| matches!(hold, Hold::Needs(Need::NotReady(_) | Need::NotChecked(_)));
-    let (new, old): (Vec<Hold>, Vec<Hold>) = holds().into_iter().partition(is_new);
+    let is_new = |hold: &Hold| {
+        matches!(
+            hold,
+            Hold::Needs(Need::Disputed(_) | Need::ReviewerLogin(_))
+        )
+    };
+    let is_about_story =
+        |hold: &Hold| matches!(hold, Hold::Needs(Need::NotReady(_) | Need::NotChecked(_)));
+    let (about_story, others): (Vec<Hold>, Vec<Hold>) =
+        holds().into_iter().partition(is_about_story);
+    let (new, old): (Vec<Hold>, Vec<Hold>) = others.into_iter().partition(is_new);
     let held = old.into_iter().map(|hold| (Phase::Checking, Some(hold)));
-    let new = new.into_iter().zip(201..).map(|(hold, number)| SavedWork {
-        work: Work {
-            phase: Phase::Doing(Step::Readiness),
-            hold: Some(hold),
-            ..queued(number)
-        },
-        beside: Beside::default(),
-    });
+    let about_story = about_story
+        .into_iter()
+        .zip(201..)
+        .map(|(hold, number)| SavedWork {
+            work: Work {
+                phase: Phase::Doing(Step::Readiness),
+                hold: Some(hold),
+                ..queued(number)
+            },
+            beside: Beside::default(),
+        });
     let rest = phases.into_iter().map(|phase| (phase, None)).chain(held);
     let rest = rest.zip(3..).map(|((phase, hold), number)| Work {
         phase,
@@ -276,6 +288,14 @@ pub fn saved_works() -> Vec<SavedWork> {
             ..beside()
         },
     };
+    let new = new.into_iter().zip(101..).map(|(hold, number)| SavedWork {
+        work: Work {
+            phase: Phase::Checking,
+            hold: Some(hold),
+            ..queued(number)
+        },
+        beside: Beside::default(),
+    });
     let works = std::iter::once(first).chain(rest);
     let checked = checks()
         .into_iter()
@@ -287,7 +307,10 @@ pub fn saved_works() -> Vec<SavedWork> {
                 ..Beside::default()
             },
         });
-    let works = works.chain([with_checks, read]).chain(new);
+    let works = works
+        .chain([with_checks, read])
+        .chain(new)
+        .chain(about_story);
     works.chain(checked).collect()
 }
 
@@ -368,6 +391,7 @@ pub fn step_lines() -> Vec<StepLine> {
         (Step::Push, StepResult::ForeignCommit),
         (Step::Open, StepResult::ClosedPr(pr_id())),
         (Step::Test, StepResult::Unknown),
+        (Step::Review, StepResult::Said(StepEnd::Unreachable)),
         done(
             Step::Readiness,
             Yield::Judged(ReadyAnswer {
@@ -498,6 +522,28 @@ const NO_LOGIN: &str = "Could not read for which GitHub login 1 work may act. No
 const NO_NOTES: &str = "Could not read some notes about 1 work, such as what its agent has \
     cost. What is lost counts as unknown from now on.";
 
+/// All that is beside a work.
+const PARTS: [&str; 10] = [
+    "me", "earlier", "account", "agent", "prices", "sent", "last_run", "told", "weakened", "check",
+];
+
+fn lose(beside: &mut Beside, part: &str) {
+    let none = Beside::default();
+    match part {
+        "me" => beside.me = none.me,
+        "earlier" => beside.earlier = none.earlier,
+        "account" => beside.account = none.account,
+        "agent" => beside.agent = none.agent,
+        "prices" => beside.prices = none.prices,
+        "sent" => beside.sent = none.sent,
+        "last_run" => beside.last_run = none.last_run,
+        "told" => beside.told = none.told,
+        "weakened" => beside.weakened = none.weakened,
+        "check" => beside.check = none.check,
+        _ => panic!("there is no {part}"),
+    }
+}
+
 /// Without its login, for example, a work can't end at all.
 #[test]
 fn a_damaged_part_beside_a_work_takes_no_other_with_it() {
@@ -507,21 +553,9 @@ fn a_damaged_part_beside_a_work_takes_no_other_with_it() {
     saved.beside.weakened = Some(weakened());
     saved.beside.earlier = vec!["b2".into()];
     saved.beside.check = Some(checks()[0].clone());
-    let parts: [(&str, fn(&mut Beside)); 10] = [
-        ("me", |all| all.me = Default::default()),
-        ("earlier", |all| all.earlier = Default::default()),
-        ("account", |all| all.account = Default::default()),
-        ("agent", |all| all.agent = Default::default()),
-        ("prices", |all| all.prices = Default::default()),
-        ("sent", |all| all.sent = Default::default()),
-        ("last_run", |all| all.last_run = Default::default()),
-        ("told", |all| all.told = Default::default()),
-        ("weakened", |all| all.weakened = Default::default()),
-        ("check", |all| all.check = Default::default()),
-    ];
-    for (part, lose) in parts {
+    for part in PARTS {
         let mut expected = saved.beside.clone();
-        lose(&mut expected);
+        lose(&mut expected, part);
         let problem = if part == "me" { NO_LOGIN } else { NO_NOTES };
         let (_dir, mut store) = temp_store();
         store.save_work(&saved, &[]).expect("save");
@@ -764,6 +798,33 @@ fn notes_belong_to_one_work_and_one_kind() {
     assert_eq!(of(NoteKind::Proof, 1), notes[1..]);
     assert_eq!(of(NoteKind::Accepted, 1), notes[..1]);
     assert_eq!(of(NoteKind::Finding, 2), []);
+}
+
+#[test]
+fn a_note_that_can_not_be_read_is_still_named() {
+    let (_dir, mut store) = temp_store();
+    let kind = NoteKind::Finding;
+    store.save_notes(kind, work_id(1), &notes()).expect("save");
+    let id = notes()[0].id.clone();
+    let damage = "UPDATE findings SET json = 'x' WHERE id = ?1";
+    store.conn.execute(damage, [&id]).expect("damage");
+
+    let loaded = store.notes(kind, work_id(1)).expect("load");
+
+    let unread = Note {
+        id,
+        version: 0,
+        json: json!(null),
+    };
+    assert_eq!(loaded.items, [unread, notes()[1].clone()]);
+    let problem = "Could not read 1 note about a work, so it was skipped.";
+    assert_eq!(loaded.problems, [problem]);
+
+    store
+        .save_notes(kind, work_id(1), &notes()[..1])
+        .expect("save again");
+    let loaded = store.notes(kind, work_id(1)).expect("load");
+    assert_eq!((loaded.items, loaded.problems), (notes(), vec![]));
 }
 
 #[test]
