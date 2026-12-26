@@ -17,6 +17,12 @@ use crate::domain::work::{
 const TASK: &str = "Your change is in a pull request. Go on with it now: do what `orders`, `undo` \
     and `failed_tests` in `data` ask for, as far as they are there.";
 
+/// If nothing is open, but an earlier try has changed files and never said that it is done.
+const LEFT_OVER: &str = "Your change is in a pull request, and by now nothing is open there that \
+    you could do something about. But this folder still has changes of an earlier try that never \
+    came to its end, and all files here are going to be committed. Compare the folder with the \
+    newest commit. Finish a change if the story needs it, and take back all others.";
+
 const ONLY_WORDS: &str = "only the title or the description of the pull request is wrong, and no \
     agent can change them yet. Correct them on GitHub, or leave the finding for a reason";
 
@@ -30,6 +36,8 @@ pub struct Given {
 pub(super) struct Order {
     pub order: FixOrder,
     pub given: Given,
+    /// It is only about files that a try before has left half done.
+    pub is_left_over: bool,
 }
 
 impl Words {
@@ -46,17 +54,19 @@ impl Words {
             why: "nobody knows which commit it is about".into(),
             again: false,
         })?;
-        let facts = PointFacts {
-            head,
-            failures: &known.failures,
-            logs: &known.logs,
-            talk: known.talk.as_ref(),
-            review: findings.review(),
-            wanted: findings.wanted(),
-            criteria: &story.criteria,
-            hide: &|text| self.hidden.redact(text),
+        let order = {
+            let facts = PointFacts {
+                head,
+                failures: &known.failures,
+                logs: &known.logs,
+                talk: known.talk.as_ref(),
+                review: findings.review(),
+                wanted: findings.wanted(),
+                criteria: &story.criteria,
+                hide: &|text| self.hidden.redact(text),
+            };
+            fix_order(&known.now(told), &facts)
         };
-        let order = fix_order(&known.now(told), &facts);
         let missing: Vec<Open> = order
             .not_told
             .iter()
@@ -67,21 +77,30 @@ impl Words {
         not_told.retain(|point| point.order().is_none());
 
         let has_orders = told.iter().any(|point| point.order().is_some());
-        if order.data.is_empty() && !has_orders && !work.counts.is_red {
-            let mut whys = order.not_told.iter().map(|(_, why)| why);
-            if whys.any(|why| *why == NotTold::Description) {
-                return Err(NoJob::Failed(Failure {
-                    why: ONLY_WORDS.into(),
-                    again: false,
-                }));
+        let has_task = !order.data.is_empty() || has_orders || work.counts.is_red;
+        if !has_task {
+            let tree = self.folders.tree(&work.place()).await?;
+            // Only an agent that comes to its end can say that other files are finished.
+            if work.files.committed.as_ref() == Some(&tree) {
+                let mut whys = order.not_told.iter().map(|(_, why)| why);
+                if whys.any(|why| *why == NotTold::Description) {
+                    return Err(NoJob::Failed(Failure {
+                        why: ONLY_WORDS.into(),
+                        again: false,
+                    }));
+                }
+                return Err(NoJob::NothingToDo { tree, not_told });
             }
-            return Err(NoJob::NothingToDo(not_told));
         }
         let given = Given {
             asked: order.asked.clone(),
             not_told,
         };
-        Ok(Order { order, given })
+        Ok(Order {
+            order,
+            given,
+            is_left_over: !has_task,
+        })
     }
 
     /// What the writer says about the comments.
@@ -133,12 +152,14 @@ impl Words {
     }
 }
 
-pub(super) fn task(order: &FixOrder, undo: &Undo) -> String {
+pub(super) fn task(order: &Order, undo: &Undo) -> String {
     let undo = undo.words();
-    let task = if order.task.is_empty() {
+    let task = if order.is_left_over {
+        format!("{LEFT_OVER}\n\n{NO_ANSWERS}")
+    } else if order.order.task.is_empty() {
         format!("{TASK}\n\n{NO_ANSWERS}")
     } else {
-        order.task.clone()
+        order.order.task.clone()
     };
     format!("{task}\n\n{RULES}\n\n{CANNOT}{undo}")
 }

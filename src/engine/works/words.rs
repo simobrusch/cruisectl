@@ -382,10 +382,12 @@ impl Script for Words {
             None => (build::task(&wanted.undo), build::shape()),
             Some(fix) => {
                 briefing.add_order(&fix.order);
-                (fix::task(&fix.order, &wanted.undo), fix::shape())
+                (fix::task(fix, &wanted.undo), fix::shape())
             }
         };
-        if has_begun {
+        // That task says it already.
+        let is_said = fix.as_ref().is_some_and(|fix| fix.is_left_over);
+        if has_begun && !is_said {
             let words = if fix.is_some() {
                 HAS_BEGUN_FIX
             } else {

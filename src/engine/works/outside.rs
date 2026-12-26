@@ -245,8 +245,12 @@ pub enum NoJob {
     /// anything.
     Unreachable,
     /// These points were open, but no agent has to do anything about them any more. What
-    /// GitHub and the reviewer say now counts.
-    NothingToDo(Vec<Open>),
+    /// GitHub and the reviewer say now counts. The folder has these files, which are those of
+    /// the newest commit: nothing in it is left half done.
+    NothingToDo {
+        tree: Tree,
+        not_told: Vec<Open>,
+    },
 }
 
 impl From<Failure> for NoJob {

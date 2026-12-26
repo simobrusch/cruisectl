@@ -209,13 +209,13 @@ impl Turn<'_> {
             counts,
             ..known
         };
+        let was_told_nothing = !told.is_empty() && told.iter().all(|open| not_told.contains(open));
+        // Those of the newest commit are never too old.
+        let is_old = matches!(seen, Seen::Old | Seen::MaybeOld) && work.files.is_uncommitted();
         match (step, result) {
-            // Nobody asked the agent for anything, so the files are as they should be.
-            (Step::Fix, _)
-                if !told.is_empty() && told.iter().all(|open| not_told.contains(open)) =>
-            {
-                self.go_to(work, Step::Test)
-            }
+            // Nobody expects a change: there was no agent, or it only had to put the files in
+            // order that a try before has left.
+            (Step::Fix, _) if was_told_nothing && !is_old => self.go_to(work, Step::Test),
             (Step::Build | Step::Fix, _) => self.built(work, seen, &later),
             _ if seen == Seen::Old => self.stands_still(work, Standstill::OldTree, &later),
             _ if seen == Seen::MaybeOld => {

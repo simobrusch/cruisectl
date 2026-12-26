@@ -309,14 +309,11 @@ async fn let_agent(task: &Task) -> Outcome {
         Err(_) if task.stop.is_cancelled() => return unspent(StepEnd::Stopped),
         Err(NoJob::Unreachable) => return unspent(StepEnd::Unreachable),
         Err(NoJob::Failed(failure)) => return unspent(failed(failure)),
-        Err(NoJob::NothingToDo(not_told)) => {
-            let tree = task.hub.outside.folders.tree(&place).await;
-            return unspent(tree.map_or_else(failed, |tree| {
-                StepEnd::Done(Yield::Files {
-                    tree,
-                    answers: Vec::new(),
-                    not_told,
-                })
+        Err(NoJob::NothingToDo { tree, not_told }) => {
+            return unspent(StepEnd::Done(Yield::Files {
+                tree,
+                answers: Vec::new(),
+                not_told,
             }));
         }
     };
