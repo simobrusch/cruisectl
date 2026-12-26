@@ -114,6 +114,7 @@ mod tests {
             Some("feat: Pay by card, for Contoso (PAY-1)"),
             Some("PAY-1"),
             Some("feat: PAY-1"),
+            Some("See shop%2Eatlassian%2Enet"),
         ] {
             let name = named(said, None, &[]);
             assert_eq!(name, "Change by an agent", "{said:?}");

@@ -184,3 +184,26 @@ async fn a_title_from_before_a_rename_stays_private_too() {
     assert_eq!(pr.title, NAMELESS);
     assert!(pr.body.contains("It does the story."), "{}", pr.body);
 }
+
+/// Only the words that somebody could see through are missing.
+#[tokio::test(start_paused = true)]
+async fn what_an_agent_says_elsewhere_stays() {
+    let said = json!({
+        "title": NAMELESS,
+        "summary": "It logs Hunt~~er~~22",
+        "sections": [{ "heading": "Why", "text": "Nobody could pay." }],
+    });
+    let plan = Plan {
+        template: Some("## Why\n".into()),
+        ..with_message("PAY-1 Pay by card")
+    };
+
+    let pr = opened(plan, says(&said), |team| {
+        team.hidden.add(vec![Secret::new(LOGIN)]);
+    })
+    .await;
+
+    assert!(!pr.body.contains("Hunt"), "{}", pr.body);
+    assert!(pr.body.contains("left its words out"), "{}", pr.body);
+    assert!(pr.body.contains("Nobody could pay."), "{}", pr.body);
+}

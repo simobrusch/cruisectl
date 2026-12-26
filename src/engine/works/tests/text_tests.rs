@@ -90,6 +90,40 @@ async fn a_text_that_never_went_out_is_sent_whatever_others_have_changed() {
     assert_ne!(stage.world.truth().prs[0].part, old);
 }
 
+/// Without a part of ours, an edit would look as if somebody had taken it out.
+#[tokio::test(start_paused = true)]
+async fn a_first_text_that_never_went_out_is_sent_too() {
+    let plan = Plan {
+        has_editors: true,
+        ..Plan::default()
+    };
+    let (stage, ids) = Stage::with(plan, settings(), 1).await;
+    stage.world.truth().prs.push(FakePr {
+        id: fixtures::pr_id(9),
+        by: ME.into(),
+        branch: "feat/pay-1".into(),
+        title: "My own".into(),
+        body: String::new(),
+        state: State::Open,
+        part: None,
+        asked: Vec::new(),
+        is_edited: false,
+    });
+    stage.until_step(ids[0], Step::Describe).await;
+    stage.world.truth().plan.is_offline = true;
+    sleep(Duration::from_secs(10 * 60)).await;
+    assert_eq!(stage.world.truth().prs[0].part, None);
+    {
+        let mut truth = stage.world.truth();
+        truth.prs[0].is_edited = true;
+        truth.plan.is_offline = false;
+    }
+
+    stage.until_phase(ids[0], Phase::Clean).await;
+
+    assert!(stage.world.truth().prs[0].part.is_some());
+}
+
 /// Opening one isn't a change, so a single one can have taken our part out.
 #[tokio::test(start_paused = true)]
 async fn a_part_that_was_taken_out_right_after_the_opening_does_not_come_back() {
@@ -97,6 +131,7 @@ async fn a_part_that_was_taken_out_right_after_the_opening_does_not_come_back() 
         let plan = Plan {
             has_editors: true,
             has_no_time,
+            loses_answer: true,
             ..Plan::default()
         };
         let (mut stage, ids) = Stage::with(plan, settings(), 1).await;
