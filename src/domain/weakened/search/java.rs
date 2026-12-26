@@ -5,7 +5,7 @@ use super::super::java_annotation::Annotation;
 use super::super::leaves::leaves_early;
 use super::super::scan::Scan;
 use super::super::statements::statements;
-use super::early::{Early, Kind};
+use super::early::Early;
 use super::functions::Callee;
 use super::place::{Around, around};
 use super::runs::{MAX_DEPTH, MAX_SKIPS, Range, Runs, TOO_DEEP, TOO_MANY, back, condition};
@@ -354,7 +354,7 @@ impl<'a> Java<'a> {
         if leaves_early(scan, &statements(scan, from, to)).is_some() {
             return Runs::Never;
         }
-        let mut runs = self.early.whole((from, to), Kind::default());
+        let mut runs = self.early.whole((from, to), &|_| false);
         let mut count = 0;
         for i in (from..to).filter(|&i| scan.is_word(i) && scan.code(i + 1) == "(") {
             let word = scan.code(i);

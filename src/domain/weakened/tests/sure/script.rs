@@ -19,7 +19,7 @@ fn the_plain_tests_of_javascript_are_sure() {
                 "it('a', function () { expect(1).toBe(1); })\nit('b', c)",
             ),
             (Runs, "it('a', async function b() { expect(1).toBe(1); });"),
-            (Runs, "it('a', done => { b(done); });"),
+            (Runs, "it('a', done => { expect(b(done)).toBe(1); });"),
             (Runs, "it('a', () => { expect(1).toBe(1); }, 5000);"),
             (
                 Runs,
@@ -28,48 +28,64 @@ fn the_plain_tests_of_javascript_are_sure() {
             (Runs, "it('a', () => expect(1).toBe(1));"),
             (
                 Runs,
-                "describe('b', () => { describe('c', function () { it('a', () => { d(); }); }); });",
+                "describe('b', () => { describe('c', function () { it('a', () => { expect(d()).toBe(1); }); }); });",
             ),
-            (Runs, "describe('b', () => it('a', () => { d(); }));"),
-            (Runs, "context('b', () => { it('a', () => { d(); }); });"),
             (
                 Runs,
-                "test.describe('b', () => { test('a', async ({ page }) => { d(page); }); });",
+                "describe('b', () => it('a', () => { expect(d()).toBe(1); }));",
             ),
-            (Runs, "it.concurrent('a', async () => { d(); });"),
-            (Runs, "it.each([1, 2])('a', n => { d(n); });"),
-            (Runs, "it.each`n\n${1}`('a', ({ n }) => { d(n); });"),
             (
                 Runs,
+                "context('b', () => { it('a', () => { expect(d()).toBe(1); }); });",
+            ),
+            (
+                Runs,
+                "test.describe('b', () => { test('a', async ({ page }) => { expect(d(page)).toBe(1); }); });",
+            ),
+            (
+                Runs,
+                "it.concurrent('a', async () => { expect(d()).toBe(1); });",
+            ),
+            (
+                Runs,
+                "it.each([1, 2])('a', n => { expect(d(n)).toBe(1); });",
+            ),
+            (
+                Runs,
+                "it.each`n\n${1}`('a', ({ n }) => { expect(d(n)).toBe(1); });",
+            ),
+            (
+                // Its checks aren't known here.
+                Unsure,
                 "import test from 'ava';\ntest('a', t => { t.is(1, 1); });",
             ),
             (
                 Runs,
-                "import { test } from '@playwright/test';\ntest('a', async ({ page }) => { d(page); });",
+                "import { test } from '@playwright/test';\ntest('a', async ({ page }) => { expect(d(page)).toBe(1); });",
             ),
             (
                 Runs,
-                "const { it } = require('node:test');\nit('a', () => { d(); });",
+                "const { it } = require('node:test');\nit('a', () => { expect(d()).toBe(1); });",
             ),
             (
                 Runs,
-                "import { it as check } from 'vitest';\ncheck('a', () => { d(); });",
+                "import { it as check } from 'vitest';\ncheck('a', () => { expect(d()).toBe(1); });",
             ),
             (
                 Runs,
                 "import { test as base } from '@playwright/test';\nconst test = base.extend({});\n\
-                 test('a', async ({ page }) => { d(page); });",
+                 test('a', async ({ page }) => { expect(d(page)).toBe(1); });",
             ),
-            (Runs, "void test('a', () => { d(); });"),
-            (Runs, "await test('a', () => { d(); });"),
-            (Runs, "it('a', fakeAsync(() => { d(); }));"),
+            (Runs, "void test('a', () => { expect(d()).toBe(1); });"),
+            (Runs, "await test('a', () => { expect(d()).toBe(1); });"),
+            (Runs, "it('a', fakeAsync(() => { expect(d()).toBe(1); }));"),
             (
-                Runs,
+                Unsure,
                 "it('a', () => { return pay().then(x => { expect(x).toBe(1); }); });",
             ),
             (
                 Runs,
-                "beforeEach(() => { b(); });\nit('a', () => { d(); });\nafterEach(() => c());",
+                "beforeEach(() => { expect(b()).toBe(1); });\nit('a', () => { expect(d()).toBe(1); });\nafterEach(() => c());",
             ),
         ],
     );
@@ -82,30 +98,51 @@ fn a_test_of_javascript_behind_a_real_condition_can_run() {
         FILE,
         A,
         &[
-            (Unsure, "if (process.env.OLD) { it('a', () => { b(); }); }"),
-            (Unsure, "if (old) it('a', () => { b(); });"),
             (
                 Unsure,
-                "if (old) { c(); } else { it('a', () => { b(); }); }",
+                "if (process.env.OLD) { it('a', () => { expect(b()).toBe(1); }); }",
             ),
-            (Runs, "for (const c of cards) { it('a', () => { b(c); }); }"),
-            (Runs, "cards.forEach(c => { it('a', () => { b(c); }); });"),
-            (Runs, "it.skipIf(old)('a', () => { b(); });"),
-            (Runs, "it('a', { skip: isOld }, () => { b(); });"),
-            (Runs, "test('a', t => { if (old) { t.skip(); } b(); });"),
+            (Unsure, "if (old) it('a', () => { expect(b()).toBe(1); });"),
             (
-                Runs,
-                "test('a', t => { if (old) { c(); } else { t.skip(); } b(); });",
-            ),
-            (Runs, "test('a', t => { old && t.skip(); b(); });"),
-            (Runs, "test('a', t => { old || t.skip(); b(); });"),
-            (
-                Runs,
-                "test('a', async ({ browserName }) => { test.skip(browserName === 'x', 'later'); b(); });",
+                Unsure,
+                "if (old) { c(); } else { it('a', () => { expect(b()).toBe(1); }); }",
             ),
             (
                 Runs,
-                "const maybe = old ? it : it.skip;\nmaybe('a', () => { b(); });",
+                "for (const c of cards) { it('a', () => { expect(b(c)).toBe(1); }); }",
+            ),
+            (
+                Runs,
+                "cards.forEach(c => { it('a', () => { expect(b(c)).toBe(1); }); });",
+            ),
+            (Runs, "it.skipIf(old)('a', () => { expect(b()).toBe(1); });"),
+            (
+                Runs,
+                "it('a', { skip: isOld }, () => { expect(b()).toBe(1); });",
+            ),
+            (
+                Runs,
+                "test('a', t => { if (old) { t.skip(); } expect(b()).toBe(1); });",
+            ),
+            (
+                Runs,
+                "test('a', t => { if (old) { c(); } else { t.skip(); } expect(b()).toBe(1); });",
+            ),
+            (
+                Runs,
+                "test('a', t => { old && t.skip(); expect(b()).toBe(1); });",
+            ),
+            (
+                Runs,
+                "test('a', t => { old || t.skip(); expect(b()).toBe(1); });",
+            ),
+            (
+                Runs,
+                "test('a', async ({ browserName }) => { test.skip(browserName === 'x', 'later'); expect(b()).toBe(1); });",
+            ),
+            (
+                Runs,
+                "const maybe = old ? it : it.skip;\nmaybe('a', () => { expect(b()).toBe(1); });",
             ),
         ],
     );
@@ -117,16 +154,28 @@ fn a_fixed_value_is_no_condition() {
         FILE,
         A,
         &[
-            (Runs, "it.runIf(true)('a', () => { b(); });"),
-            (Runs, "it.skipIf(false)('a', () => { b(); });"),
-            (Runs, "test('a', t => { if (false) t.skip(); b(); });"),
-            (Runs, "test('a', t => { false && t.skip(); b(); });"),
+            (Runs, "it.runIf(true)('a', () => { expect(b()).toBe(1); });"),
             (
                 Runs,
-                "it('a', { skip: false, todo: false }, () => { b(); });",
+                "it.skipIf(false)('a', () => { expect(b()).toBe(1); });",
             ),
-            (Runs, "if (true) { it('a', () => { b(); }); }"),
-            (Runs, "if (true) it('a', () => { b(); });"),
+            (
+                Runs,
+                "test('a', t => { if (false) t.skip(); expect(b()).toBe(1); });",
+            ),
+            (
+                Runs,
+                "test('a', t => { false && t.skip(); expect(b()).toBe(1); });",
+            ),
+            (
+                Runs,
+                "it('a', { skip: false, todo: false }, () => { expect(b()).toBe(1); });",
+            ),
+            (
+                Runs,
+                "if (true) { it('a', () => { expect(b()).toBe(1); }); }",
+            ),
+            (Runs, "if (true) it('a', () => { expect(b()).toBe(1); });"),
             (Skipped, "it.runIf(false)('a', () => { b(); });"),
             (Skipped, "it.skipIf(true)('a', () => { b(); });"),
             (
@@ -145,9 +194,18 @@ fn a_fixed_value_is_no_condition() {
                 Skipped,
                 "test('a', async () => { test.skip(true, 'later'); b(); });",
             ),
-            (Unsure, "it.skipIf(1 === 2)('a', () => { b(); });"),
-            (Unsure, "test('a', t => { if (1 === 2) t.skip(); b(); });"),
-            (Unsure, "if (1 === 1) { it('a', () => { b(); }); }"),
+            (
+                Unsure,
+                "it.skipIf(1 === 2)('a', () => { expect(b()).toBe(1); });",
+            ),
+            (
+                Unsure,
+                "test('a', t => { if (1 === 2) t.skip(); expect(b()).toBe(1); });",
+            ),
+            (
+                Unsure,
+                "if (1 === 1) { it('a', () => { expect(b()).toBe(1); }); }",
+            ),
             (Nothing, "if (false) { it('a', () => { b(); }); }"),
             (Nothing, "if (false) it('a', () => { b(); });"),
             (Nothing, "while (false) { it('a', () => { b(); }); }"),
@@ -237,19 +295,22 @@ fn another_skip_says_nothing_about_a_test_of_javascript() {
                 Runs,
                 "it('a', () => { const r = q.skip(offset); expect(r).toBe(1); });",
             ),
-            (Runs, "it('a', () => { q.skip(10); b(); });"),
+            (Runs, "it('a', () => { q.skip(10); expect(b()).toBe(1); });"),
             (
                 Runs,
                 "it('a', () => { const t = new Track(); t.skip(); expect(t.at).toBe(1); });",
             ),
-            (Runs, "it('a', async ({ page }) => { page.skip(); b(); });"),
             (
                 Runs,
-                "it('b', t => { t.skip(); });\nit('a', () => { c(); });",
+                "it('a', async ({ page }) => { page.skip(); expect(b()).toBe(1); });",
             ),
             (
                 Runs,
-                "describe('b', () => { test.skip(); });\ntest('a', () => { c(); });",
+                "it('b', t => { t.skip(); });\nit('a', () => { expect(c()).toBe(1); });",
+            ),
+            (
+                Runs,
+                "describe('b', () => { test.skip(); });\ntest('a', () => { expect(c()).toBe(1); });",
             ),
         ],
     );
@@ -263,11 +324,11 @@ fn a_skip_that_nobody_can_place_is_a_doubt() {
         &[
             (
                 Unsure,
-                "test('a', t => { for (const c of cards) t.skip(); b(); });",
+                "test('a', t => { for (const c of cards) t.skip(); expect(b()).toBe(1); });",
             ),
             (
                 Unsure,
-                "test('a', t => { cards.forEach(() => t.skip()); b(); });",
+                "test('a', t => { cards.forEach(() => t.skip()); expect(b()).toBe(1); });",
             ),
             (Unsure, "test('a', t => { b(t.skip); });"),
             (
@@ -276,12 +337,15 @@ fn a_skip_that_nobody_can_place_is_a_doubt() {
             ),
             (
                 Unsure,
-                "test('a', t => { switch (c) { case 1: t.skip(); } b(); });",
+                "test('a', t => { switch (c) { case 1: t.skip(); } expect(b()).toBe(1); });",
             ),
-            (Unsure, "test('a', t => { t['skip'](); b(); });"),
             (
                 Unsure,
-                "test('a', t => { const { skip } = t; skip(); b(); });",
+                "test('a', t => { t['skip'](); expect(b()).toBe(1); });",
+            ),
+            (
+                Unsure,
+                "test('a', t => { const { skip } = t; skip(); expect(b()).toBe(1); });",
             ),
         ],
     );
@@ -290,7 +354,7 @@ fn a_skip_that_nobody_can_place_is_a_doubt() {
 /// The runner reads the file up to its end, and then takes what it has.
 #[test]
 fn a_file_that_may_end_before_a_test_is_a_doubt() {
-    let test = "it('a', () => { b(); });";
+    let test = "it('a', () => { expect(b()).toBe(1); });";
     for end in ["process.exit(0);", "return;", "throw new Error('later');"] {
         check(
             FILE,
@@ -314,19 +378,19 @@ fn another_test_that_runs_alone_is_a_doubt() {
         &[
             (
                 Unsure,
-                "it.only('b', () => { c(); });\nit('a', () => { b(); });",
+                "it.only('b', () => { expect(c()).toBe(1); });\nit('a', () => { expect(b()).toBe(1); });",
             ),
             (
                 Unsure,
-                "describe.only('b', () => { c(); });\nit('a', () => { b(); });",
+                "describe.only('b', () => { expect(c()).toBe(1); });\nit('a', () => { expect(b()).toBe(1); });",
             ),
             (
                 Runs,
-                "it.only('a', () => { b(); });\nit('b', () => { c(); });",
+                "it.only('a', () => { expect(b()).toBe(1); });\nit('b', () => { expect(c()).toBe(1); });",
             ),
             (
                 Runs,
-                "describe.only('b', () => { it('a', () => { b(); }); });",
+                "describe.only('b', () => { it('a', () => { expect(b()).toBe(1); }); });",
             ),
         ],
     );
@@ -340,21 +404,30 @@ fn options_that_nobody_can_read_are_a_doubt() {
         &[
             (
                 Unsure,
-                "const off = { skip: true };\nit('a', off, () => { b(); });",
+                "const off = { skip: true };\nit('a', off, () => { expect(b()).toBe(1); });",
             ),
-            (Unsure, "it('a', { ...{ skip: true } }, () => { b(); });"),
-            (Unsure, "it('a', { [key]: true }, () => { b(); });"),
-            (Unsure, "it('a', options(), () => { b(); });"),
             (
                 Unsure,
-                "describe('b', off, () => { it('a', () => { b(); }); });",
+                "it('a', { ...{ skip: true } }, () => { expect(b()).toBe(1); });",
+            ),
+            (
+                Unsure,
+                "it('a', { [key]: true }, () => { expect(b()).toBe(1); });",
+            ),
+            (
+                Unsure,
+                "it('a', options(), () => { expect(b()).toBe(1); });",
+            ),
+            (
+                Unsure,
+                "describe('b', off, () => { it('a', () => { expect(b()).toBe(1); }); });",
             ),
             // The code is somewhere else.
             (Unsure, "it('a', pays);"),
-            (Unsure, "it('a', later(() => { b(); }));"),
+            (Unsure, "it('a', later(() => { expect(b()).toBe(1); }));"),
             (
                 Unsure,
-                "const none = [];\nit.each(none)('a', () => { b(); });",
+                "const none = [];\nit.each(none)('a', () => { expect(b()).toBe(1); });",
             ),
         ],
     );
@@ -368,29 +441,41 @@ fn a_test_of_javascript_in_other_code_is_a_doubt() {
         &[
             (
                 Unsure,
-                "function later() { it('a', () => { b(); }); }\nmodule.exports = { later };",
+                "function later() { it('a', () => { expect(b()).toBe(1); }); }\nmodule.exports = { later };",
             ),
             (
                 Unsure,
-                "export function later() { it('a', () => { b(); }); }",
+                "export function later() { it('a', () => { expect(b()).toBe(1); }); }",
             ),
             (
                 Unsure,
-                "function later() { it('a', () => { b(); }); }\nlater();",
+                "function later() { it('a', () => { expect(b()).toBe(1); }); }\nlater();",
             ),
             (
                 Unsure,
-                "const x = { later() { it('a', () => { b(); }); } };",
+                "const x = { later() { it('a', () => { expect(b()).toBe(1); }); } };",
             ),
-            (Unsure, "class X { later() { it('a', () => { b(); }); } }"),
             (
                 Unsure,
-                "describe.skip('b', suite);\nfunction suite() { it('a', () => { b(); }); }",
+                "class X { later() { it('a', () => { expect(b()).toBe(1); }); } }",
             ),
-            (Unsure, "test('b', () => { test('a', () => { b(); }); });"),
-            (Unsure, "[].forEach(() => { it('a', () => { b(); }); });"),
-            (Unsure, "setTimeout(() => { it('a', () => { b(); }); });"),
-            (Unsure, "b(it('a', () => { b(); }));"),
+            (
+                Unsure,
+                "describe.skip('b', suite);\nfunction suite() { it('a', () => { expect(b()).toBe(1); }); }",
+            ),
+            (
+                Unsure,
+                "test('b', () => { test('a', () => { expect(b()).toBe(1); }); });",
+            ),
+            (
+                Unsure,
+                "[].forEach(() => { it('a', () => { expect(b()).toBe(1); }); });",
+            ),
+            (
+                Unsure,
+                "setTimeout(() => { it('a', () => { expect(b()).toBe(1); }); });",
+            ),
+            (Unsure, "b(it('a', () => { expect(b()).toBe(1); }));"),
             (
                 Unsure,
                 "function f() {}\n/it('a', () => { return 1 })/.test(s);",
@@ -413,36 +498,45 @@ fn a_function_with_another_meaning_makes_no_sure_test() {
         &[
             (
                 Unsure,
-                "const it = (name, run) => {};\nit('a', () => { b(); });",
+                "const it = (name, run) => {};\nit('a', () => { expect(b()).toBe(1); });",
             ),
             (
                 Unsure,
-                "function it(name, run) {}\nit('a', () => { b(); });",
-            ),
-            (Unsure, "let it;\nit = c;\nit('a', () => { b(); });"),
-            (
-                Unsure,
-                "let run = it; run = it.skip;\nrun('a', () => { b(); });",
+                "function it(name, run) {}\nit('a', () => { expect(b()).toBe(1); });",
             ),
             (
                 Unsure,
-                "import { check as it } from './fixtures';\nit('a', () => { b(); });",
-            ),
-            (Unsure, "const { it } = later;\nit('a', () => { b(); });"),
-            (Unsure, "cards.forEach(it => { it('a', () => { b(); }); });"),
-            (
-                Unsure,
-                "cards.forEach((n, it) => { it('a', () => { b(); }); });",
+                "let it;\nit = c;\nit('a', () => { expect(b()).toBe(1); });",
             ),
             (
                 Unsure,
-                "cards.forEach(({ it }) => { it('a', () => { b(); }); });",
+                "let run = it; run = it.skip;\nrun('a', () => { expect(b()).toBe(1); });",
             ),
             (
                 Unsure,
-                "const describe = () => {};\ndescribe('b', () => { it('a', () => { b(); }); });",
+                "import { check as it } from './fixtures';\nit('a', () => { expect(b()).toBe(1); });",
             ),
-            (Unsure, "it.later('a', () => { b(); });"),
+            (
+                Unsure,
+                "const { it } = later;\nit('a', () => { expect(b()).toBe(1); });",
+            ),
+            (
+                Unsure,
+                "cards.forEach(it => { it('a', () => { expect(b()).toBe(1); }); });",
+            ),
+            (
+                Unsure,
+                "cards.forEach((n, it) => { it('a', () => { expect(b()).toBe(1); }); });",
+            ),
+            (
+                Unsure,
+                "cards.forEach(({ it }) => { it('a', () => { expect(b()).toBe(1); }); });",
+            ),
+            (
+                Unsure,
+                "const describe = () => {};\ndescribe('b', () => { it('a', () => { expect(b()).toBe(1); }); });",
+            ),
+            (Unsure, "it.later('a', () => { expect(b()).toBe(1); });"),
         ],
     );
 }
@@ -457,13 +551,16 @@ fn a_call_that_may_make_a_test_is_a_doubt() {
         &[
             (
                 Unsure,
-                "test('b', async t => { await t.test('takes visa', () => { c(1); }); });",
+                "test('b', async t => { await t.test('takes visa', () => { expect(c(1)).toBe(1); }); });",
             ),
             (
                 Unsure,
                 "test('b', async t => { await t.test('takes visa', run); });",
             ),
-            (Unsure, "Deno.test('takes visa', () => { c(1); });"),
+            (
+                Unsure,
+                "Deno.test('takes visa', () => { expect(c(1)).toBe(1); });",
+            ),
             (Unsure, "Deno.test({ name: 'takes visa', fn() { c(1); } });"),
             (
                 Unsure,
@@ -479,13 +576,16 @@ fn a_call_that_may_make_a_test_is_a_doubt() {
             ),
             (
                 Unsure,
-                "import * as v from 'vitest';\nv.it('takes visa', () => { c(1); });",
+                "import * as v from 'vitest';\nv.it('takes visa', () => { expect(c(1)).toBe(1); });",
             ),
             (
                 Unsure,
-                "import { check } from './fixtures';\ncheck('takes visa', () => { c(1); });",
+                "import { check } from './fixtures';\ncheck('takes visa', () => { expect(c(1)).toBe(1); });",
             ),
-            (Unsure, "scenario('takes visa', () => { c(1); });"),
+            (
+                Unsure,
+                "scenario('takes visa', () => { expect(c(1)).toBe(1); });",
+            ),
             (Unsure, "check('takes visa', run);"),
             (Unsure, "test('takes visa');"),
             // Something that is given a name has nothing to do with it.
@@ -531,16 +631,16 @@ fn a_name_can_be_made_of_words_in_the_code() {
         &[
             (
                 Unsure,
-                "for (const c of Object.keys({ visa: 1 })) it(`takes ${c}`, () => { d(); });",
+                "for (const c of Object.keys({ visa: 1 })) it(`takes ${c}`, () => { expect(d()).toBe(1); });",
             ),
             (
                 Unsure,
                 "const cards = { visa: 1 };\nObject.entries(cards).forEach(([c, n]) => { \
-                 it(`takes ${c}`, () => { d(n); }); });",
+                 it(`takes ${c}`, () => { expect(d(n)).toBe(1); }); });",
             ),
             (
                 Unsure,
-                "for (const c of [VISA]) it(`takes ${c.name}`, () => { d(); });",
+                "for (const c of [VISA]) it(`takes ${c.name}`, () => { expect(d()).toBe(1); });",
             ),
             (
                 Unsure,
@@ -575,9 +675,12 @@ fn a_name_can_be_made_of_words_in_the_code() {
     check(
         FILE,
         "a",
-        &[(Unsure, "it('A'.toLowerCase(), () => { b(); });")],
+        &[(
+            Unsure,
+            "it('A'.toLowerCase(), () => { expect(b()).toBe(1); });",
+        )],
     );
-    let source = "it(`takes ${'visa'.toUpperCase()}`, () => { d(); });";
+    let source = "it(`takes ${'visa'.toUpperCase()}`, () => { expect(d()).toBe(1); });";
     check(FILE, "takes VISA", &[(Unsure, source)]);
 }
 
@@ -591,16 +694,16 @@ fn a_plain_name_beside_made_ones_is_sure() {
             (
                 Runs,
                 "it.each(['amex'])('takes %s twice', c => { visa(takes(c)); });\n\
-                 it('takes visa', () => { visa(); });",
+                 it('takes visa', () => { expect(visa()).toBe(1); });",
             ),
             (
                 Runs,
                 "for (const c of ['visa']) it(`refuses ${c}`, () => { takes(c); });\n\
-                 it('takes visa', () => { d(); });",
+                 it('takes visa', () => { expect(d()).toBe(1); });",
             ),
         ],
     );
-    let source = "it('takes visa', () => { d(); });\nit.each(['visa'])('takes %s', () => {});";
+    let source = "it('takes visa', () => { expect(d()).toBe(1); });\nit.each(['visa'])('takes %s', () => {});";
     let text = Text::Whole(source.into());
     let named = tests_named(FILE, &text, &["takes visa"], false, &mut Budget::default());
     assert_eq!((named.found.len(), named.unsure.len()), (1, 1));
@@ -613,10 +716,22 @@ fn letters_can_be_written_as_numbers() {
         FILE,
         name,
         &[
-            (Runs, "it('takes \\x76isa', () => { d(); });"),
-            (Runs, "it('takes \\u0076isa', () => { d(); });"),
-            (Runs, "it('takes \\u{76}isa', () => { d(); });"),
-            (Unsure, "Deno.test('takes \\x76isa', () => { d(); });"),
+            (
+                Runs,
+                "it('takes \\x76isa', () => { expect(d()).toBe(1); });",
+            ),
+            (
+                Runs,
+                "it('takes \\u0076isa', () => { expect(d()).toBe(1); });",
+            ),
+            (
+                Runs,
+                "it('takes \\u{76}isa', () => { expect(d()).toBe(1); });",
+            ),
+            (
+                Unsure,
+                "Deno.test('takes \\x76isa', () => { expect(d()).toBe(1); });",
+            ),
             (Unsure, "it('takes \\x76isa', () => {"),
             (Nothing, "it('takes \\x77isa', () => {"),
         ],
@@ -625,7 +740,7 @@ fn letters_can_be_written_as_numbers() {
 
 #[test]
 fn a_file_that_no_runner_looks_into_by_itself_is_a_doubt() {
-    let source = "test('takes visa', () => { d(); });";
+    let source = "test('takes visa', () => { expect(d()).toBe(1); });";
     for path in ["checks/pay.js", "src/pay.ts"] {
         check(
             path,
@@ -641,7 +756,7 @@ fn a_file_that_no_runner_looks_into_by_itself_is_a_doubt() {
 /// What a file of the project gives can be anything.
 #[test]
 fn a_function_of_another_file_is_a_doubt() {
-    let it = "it('a', () => { b(); });";
+    let it = "it('a', () => { expect(b()).toBe(1); });";
     let cases = [
         (Unsure, "import { it } from './fake';"),
         (Unsure, "import { it } from '../fake.js'"),
@@ -663,6 +778,7 @@ fn a_function_of_another_file_is_a_doubt() {
     for (said, head) in cases {
         check(FILE, A, &[(said, &format!("{head}\n{it}"))]);
     }
-    let of_playwright = "import { test } from './fixtures';\ntest('a', () => { b(); });";
+    let of_playwright =
+        "import { test } from './fixtures';\ntest('a', () => { expect(b()).toBe(1); });";
     check(FILE, A, &[(Unsure, of_playwright)]);
 }

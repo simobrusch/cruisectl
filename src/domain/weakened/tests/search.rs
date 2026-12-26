@@ -48,8 +48,8 @@ const SCRIPT: &str = "describe('cards', () => {\n  function pay() {}\n  it('take
 const PYTHON: &str = "def pay():\n    pass\n\nclass TestCards:\n    def test_visa(self):\n        \
     assert pay()\n";
 const GO: &str = "package pay\nfunc pay() {}\nfunc TestCards(t *testing.T) {\n\tt.Run(\"takes \
-    visa\", func(t *testing.T) {\n\t\tt.Error(pay())\n\t})\n}\n";
-const JAVA: &str = "class CardsTest {\n  void pay() {}\n  @Test\n  void takesVisa() { \
+    visa\", func(t *testing.T) {\n\t\tt.Error(pay())\n\t})\n\tt.Error(1)\n}\n";
+const JAVA: &str = "import static org.junit.jupiter.api.Assertions.*; class CardsTest {\n  void pay() {}\n  @Test\n  void takesVisa() { \
     assertTrue(pay()); }\n}\n";
 
 #[test]
@@ -86,7 +86,7 @@ fn a_test_is_found_by_its_own_name() {
 
 #[test]
 fn several_names_are_found_in_the_order_of_the_file() {
-    let source = "#[test]\nfn b() {}\n#[test]\nfn a() {}\n#[test]\nfn c() {}\n";
+    let source = "#[test]\nfn b() { assert!(d()); }\n#[test]\nfn a() { assert!(d()); }\n#[test]\nfn c() {}\n";
     let named = search("src/pay.rs", source, &["a", "b", "d"]);
 
     let found: Vec<_> = named.found.iter().map(|it| (it.name, it.line)).collect();
@@ -119,7 +119,7 @@ fn a_title_is_what_the_code_says() {
     ];
     for (title, name) in go {
         let source = format!(
-            "func TestPay(t *testing.T) {{\n t.Run({title}, func(t *testing.T) {{ b(t) }})\n}}"
+            "func TestPay(t *testing.T) {{\n t.Run({title}, func(t *testing.T) {{ t.Error(b(t)) }})\n}}"
         );
         assert_eq!(one("pay_test.go", &source, name), (2, false));
     }
@@ -248,52 +248,68 @@ fn a_test_that_runs_sometimes_is_not_skipped() {
     let cases = [
         (
             "p.test.js",
-            "it('a', t => {\n if (old)\n t.skip(); });",
+            "it('a', t => {\n if (old)\n t.skip();\n expect(1).toBe(1); });",
             "a",
         ),
-        ("p.test.js", "it('a', t => { old && t.skip(); });", "a"),
+        (
+            "p.test.js",
+            "it('a', t => { old && t.skip(); expect(1).toBe(1); });",
+            "a",
+        ),
         (
             "test_p.py",
-            "def test_a():\n  if old: pytest.skip('b')",
+            "def test_a():\n  if old: pytest.skip('b')\n  assert b()",
             "test_a",
         ),
         (
             "p.rs",
-            "#[cfg_attr(windows, ignore)]\n#[test] fn a() {}",
+            "#[cfg_attr(windows, ignore)]\n#[test] fn a() { assert!(b()); }",
             "a",
         ),
         (
             "p.rs",
-            "#[cfg(all(test, unix))]\nmod tests { #[test] fn a() {} }",
+            "#[cfg(all(test, unix))]\nmod tests { #[test] fn a() { assert!(b()); } }",
             "a",
         ),
         ("p.rs", "#[test]\n#[should_panic]\nfn a() { pay(); }", "a"),
-        ("p.test.js", "it.skipIf(isWindows)('a', () => {});", "a"),
-        ("p.test.js", "it('a', t => { if (old) t.skip(); });", "a"),
-        ("p.test.js", "it('a', { skip: false }, () => {});", "a"),
+        (
+            "p.test.js",
+            "it.skipIf(isWindows)('a', () => { expect(1).toBe(1); });",
+            "a",
+        ),
+        (
+            "p.test.js",
+            "it('a', t => { if (old) t.skip(); expect(1).toBe(1); });",
+            "a",
+        ),
+        (
+            "p.test.js",
+            "it('a', { skip: false }, () => { expect(1).toBe(1); });",
+            "a",
+        ),
         (
             "test_p.py",
-            "@pytest.mark.skipif(old)\ndef test_a():\n  pass",
+            "@pytest.mark.skipif(old)\ndef test_a():\n  assert b()",
             "test_a",
         ),
         (
             "test_p.py",
-            "@pytest.mark.slow\ndef test_a():\n  pass",
+            "@pytest.mark.slow\ndef test_a():\n  assert b()",
             "test_a",
         ),
         (
             "p_test.go",
-            "func TestA(t *testing.T) { if testing.Short() { t.Skip() } }",
+            "func TestA(t *testing.T) {\n if testing.Short() { t.Skip() }\n t.Error(1)\n}",
             "TestA",
         ),
         (
             "p_test.go",
-            "//go:build linux\npackage p\nfunc TestA(t *testing.T) {}",
+            "//go:build linux\npackage p\nfunc TestA(t *testing.T) { t.Error(1) }",
             "TestA",
         ),
         (
             "src/test/PTest.java",
-            "class PTest { @Test @EnabledOnOs(LINUX) void a() {} }",
+            "import static org.junit.jupiter.api.Assertions.assertEquals;\nclass PTest { @Test @EnabledOnOs(LINUX) void a() { assertEquals(1, b()); } }",
             "a",
         ),
     ];
@@ -305,43 +321,51 @@ fn a_test_that_runs_sometimes_is_not_skipped() {
 #[test]
 fn a_skip_is_only_for_its_own_test() {
     let cases = [
-        ("p.test.js", "it.only('a', () => {});", "a"),
-        ("p.rs", "#![allow(dead_code)]\n#[test] fn a() {}", "a"),
+        (
+            "p.test.js",
+            "it.only('a', () => { expect(1).toBe(1); });",
+            "a",
+        ),
+        (
+            "p.rs",
+            "#![allow(dead_code)]\n#[test] fn a() { assert!(b()); }",
+            "a",
+        ),
         // Only the one in it is skipped.
         (
             "p.test.js",
-            "it('a', () => { it.skip('b', () => {}); });",
+            "it('a', () => { it.skip('b', () => {}); expect(1).toBe(1); });",
             "a",
         ),
         (
             "p.rs",
-            "#[ignore]\n#[test] fn b() {}\n#[test] fn a() {}",
+            "#[ignore]\n#[test] fn b() {}\n#[test] fn a() { assert!(b()); }",
             "a",
         ),
         (
             "p.rs",
-            "#[cfg(any())]\nmod b { #[test] fn b() {} }\n#[test] fn a() {}",
+            "#[cfg(any())]\nmod b { #[test] fn b() {} }\n#[test] fn a() { assert!(b()); }",
             "a",
         ),
         (
             "p.test.js",
-            "it.skip('b', () => {}); it('a', () => {});",
+            "it.skip('b', () => { expect(1).toBe(1); }); it('a', () => { expect(1).toBe(1); });",
             "a",
         ),
         (
             "p.test.js",
-            "describe('c', () => { it.skip('a b', () => {}); it('a', () => {}); });",
+            "describe('c', () => { it.skip('a b', () => { expect(1).toBe(1); }); it('a', () => { expect(1).toBe(1); }); });",
             "a",
         ),
         (
             "test_p.py",
-            "def test_b():\n  pytest.skip('')\ndef test_a():\n  pass",
+            "def test_b():\n  pytest.skip('')\ndef test_a():\n  assert b()",
             "test_a",
         ),
         (
             "p_test.go",
             "func TestB(t *testing.T) {\n t.Run(\"b\", func(t *testing.T) { t.Skip() })\n \
-             t.Run(\"a\", func(t *testing.T) {})\n}",
+             t.Run(\"a\", func(t *testing.T) { t.Error(1) })\n}",
             "a",
         ),
         // The parts before a return did run.
@@ -356,10 +380,10 @@ fn a_skip_is_only_for_its_own_test() {
         assert!(!one(path, source, name).1, "{source}");
     }
     // Two tests of one name: each has its own answer.
-    let in_groups = "describe('b', () => { it.skip('a', () => {}); });\nit('a', () => {});";
-    let beside = "it.skip('a', () => {});\nit('a', () => {});";
-    let inside =
-        "func TestA(t *testing.T) {\n t.Run(\"TestA\", func(t *testing.T) { t.Skip() })\n}";
+    let in_groups = "describe('b', () => { it.skip('a', () => { expect(1).toBe(1); }); });\nit('a', () => { expect(1).toBe(1); });";
+    let beside =
+        "it.skip('a', () => { expect(1).toBe(1); });\nit('a', () => { expect(1).toBe(1); });";
+    let inside = "func TestA(t *testing.T) {\n t.Run(\"TestA\", func(t *testing.T) { t.Skip() })\n t.Error(1)\n}";
     let cases = [
         ("p.test.js", in_groups, "a", [true, false]),
         ("p.test.js", beside, "a", [true, false]),
@@ -413,7 +437,7 @@ fn a_name_that_is_made_while_it_runs_is_unsure() {
         "t.Run(fmt.Sprintf(\"takes %s\", \"visa\"), run)",
     ];
     for body in go {
-        let source = format!("func TestPay(t *testing.T) {{\n {body}\n}}");
+        let source = format!("func TestPay(t *testing.T) {{\n {body}\n t.Error(1)\n}}");
         unsure("p_test.go", &source, "takes visa");
         nothing("p_test.go", &source, "gives amex");
         // Its own name stands there.
@@ -497,30 +521,33 @@ fn other_calls_make_no_names() {
 /// What the code calls it is no name of a test.
 #[test]
 fn the_word_for_a_made_name_is_no_name() {
-    nothing("p.test.js", "it(name, () => {});", "name");
+    nothing(
+        "p.test.js",
+        "it(name, () => { expect(1).toBe(1); });",
+        "name",
+    );
     let source = "it(name, () => { pay('name', 1); });";
     let named = search("p.test.js", source, &["name"]);
     assert_eq!((named.found.len(), unsure_names(&named)), (0, vec!["name"]));
-    let source = "it.runIf('CI' in env)('takes visa', () => {});";
+    let source = "it.runIf('CI' in env)('takes visa', () => { expect(1).toBe(1); });";
     assert_eq!(one("p.test.js", source, "takes visa"), (1, false));
 }
 
 /// Otherwise no file with a table would have a proof.
 #[test]
 fn a_name_that_stands_there_is_sure_beside_made_ones() {
-    let source = "for (const name of all) it(name, () => {});\n\
-        it('takes visa', () => {});\n\
-        it.each([1, 2])('gives %i', () => {});";
+    let source = "for (const name of all) it(name, () => { expect(1).toBe(1); });\n\
+        it('takes visa', () => { expect(1).toBe(1); });\n\
+        it.each([1, 2])('gives %i', () => { expect(1).toBe(1); });";
     assert_eq!(one("p.test.js", source, "takes visa"), (2, false));
     assert_eq!(one("p.test.js", source, "gives %i"), (3, false));
 
-    let rust = "#[test]\nfn takes_visa() {}\nproptest! {\n    #[test]\n    fn takes_amex(a in b()) \
-        { c(a); }\n}";
+    let rust = "#[test]\nfn takes_visa() { assert!(b()); }\nproptest! {\n    #[test]\n    fn takes_amex(a in b()) \
+        { assert!(a); }\n}";
     assert_eq!(one("p.rs", rust, "takes_visa"), (2, false));
     assert_eq!(one("p.rs", rust, "takes_amex"), (5, false));
     // The table has the same name once more.
-    let twice =
-        "for (const name of ['takes visa']) it(name, () => {});\nit('takes visa', () => {});";
+    let twice = "for (const name of ['takes visa']) it(name, () => { expect(1).toBe(1); });\nit('takes visa', () => { expect(1).toBe(1); });";
     let named = search("p.test.js", twice, &["takes visa"]);
     assert_eq!((named.found.len(), named.unsure.len()), (1, 1));
 }

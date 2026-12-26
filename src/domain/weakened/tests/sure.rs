@@ -5,6 +5,7 @@ use super::super::search::{Budget, tests_named};
 use super::*;
 
 mod early;
+mod forms;
 mod go;
 mod java;
 mod near;
@@ -24,7 +25,10 @@ enum Say {
 use Say::{Nothing, Runs, Skipped, Unsure};
 
 fn say(path: &str, source: &str, name: &str) -> Say {
-    let text = Text::Whole(source.into());
+    // Without it, nobody knows whose checks these are.
+    let is_bare = path.contains(".java") && !source.contains("import ");
+    let import = "import static org.junit.jupiter.api.Assertions.*; ";
+    let text = Text::Whole(format!("{}{source}", if is_bare { import } else { "" }));
     let named = tests_named(path, &text, &[name], true, &mut Budget::default());
     match (named.found.as_slice(), named.unsure.as_slice()) {
         ([], []) => Nothing,

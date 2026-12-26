@@ -11,10 +11,10 @@ fn code_that_lies_too_deep_is_a_doubt() {
     let deep = |open: &str, close: &str, code: &str| {
         format!("{}{code}{}", open.repeat(99), close.repeat(99))
     };
-    let script = "it('a', () => { b(); });";
+    let script = "it('a', () => { expect(b()).toBe(1); });";
     let skip = |code: &str| format!("test('a', t => {{ {code} b(); }});");
     let go = |code: &str| format!("func TestA(t *testing.T) {{ {code} }}");
-    let java = "@Nested class PTest { @Test void a() { b(); } }";
+    let java = "@Nested class PTest { @Test void a() { assertTrue(b()); } }";
     let python: String = (0..99)
         .map(|depth| format!("{}if old:\n", " ".repeat(depth)))
         .collect();
@@ -38,7 +38,7 @@ fn code_that_lies_too_deep_is_a_doubt() {
             go(&deep(
                 "t.Run(\"b\", func(t *testing.T) { ",
                 "})",
-                "t.Run(\"a\", func(t *testing.T) { b() })",
+                "t.Run(\"a\", func(t *testing.T) { t.Error(b()) })",
             )),
         ),
         (
@@ -51,12 +51,16 @@ fn code_that_lies_too_deep_is_a_doubt() {
             "test_a",
             format!("{python}{}def test_a():\n{0}  b()", " ".repeat(99)),
         ),
-        ("p.rs", A, deep("mod b { ", "}", "#[test] fn a() { b(); }")),
+        (
+            "p.rs",
+            A,
+            deep("mod b { ", "}", "#[test] fn a() { assert!(b()); }"),
+        ),
         (
             "p.rs",
             A,
             format!(
-                "#[cfg({})]\n#[test]\nfn a() {{ b(); }}",
+                "#[cfg({})]\n#[test]\nfn a() {{ assert!(b()); }}",
                 deep("all(", ")", "unix")
             ),
         ),
@@ -64,7 +68,7 @@ fn code_that_lies_too_deep_is_a_doubt() {
             "p.rs",
             A,
             format!(
-                "{}ignore{}]\n#[test]\nfn a() {{ b(); }}",
+                "{}ignore{}]\n#[test]\nfn a() {{ assert!(b()); }}",
                 decorators
                     .replacen("#[", "\u{0}", 1)
                     .replace("#[", "")
@@ -93,7 +97,7 @@ fn odd_code_of_go() {
     for (expected, code) in [
         (
             Unsure,
-            "t.Run(\"takes visa\"+card, func(t *testing.T) { b() })",
+            "t.Run(\"takes visa\"+card, func(t *testing.T) { t.Error(b()) })",
         ),
         (Nothing, "pay.Check(\"takes visa\", card)"),
         (Nothing, "Run(\"takes visa\", card)"),
@@ -101,7 +105,7 @@ fn odd_code_of_go() {
     ] {
         check("p_test.go", PAYS, &[(expected, &body(code))]);
     }
-    let test = "func TestA(t *testing.T) { b() }";
+    let test = "func TestA(t *testing.T) { t.Error(b()) }";
     let main = |code: &str| format!("func TestMain(m *testing.M) {{ {code} }}\n{test}");
     check(
         "p_test.go",
@@ -117,7 +121,7 @@ fn odd_code_of_go() {
             ),
             (
                 Unsure,
-                "//go:build linux-arm\n\npackage p\nfunc TestA(t *testing.T) { b() }",
+                "//go:build linux-arm\n\npackage p\nfunc TestA(t *testing.T) { t.Error(b()) }",
             ),
             (
                 Unsure,
@@ -136,18 +140,21 @@ fn odd_code_of_java() {
         A,
         &[
             (Unsure, "class PTest { @Test abstract void a(); }"),
-            (Unsure, "class PTest { @TestTemplate void a() { b(); } }"),
+            (
+                Unsure,
+                "class PTest { @TestTemplate void a() { assertTrue(b()); } }",
+            ),
             (
                 Runs,
-                "@SpringBootTest class PTest { @Test void a() { b(); } }",
+                "@SpringBootTest class PTest { @Test void a() { assertTrue(b()); } }",
             ),
             (
                 Unsure,
-                "class PTest { @SpringBootTest @Test void a() { b(); } }",
+                "class PTest { @SpringBootTest @Test void a() { assertTrue(b()); } }",
             ),
             (
                 Nothing,
-                "class PTest { class Inner { @Test void a() { b(); } } }",
+                "class PTest { class Inner { @Test void a() { assertTrue(b()); } } }",
             ),
             (
                 Unsure,
@@ -207,7 +214,7 @@ fn odd_code_of_python() {
 
 #[test]
 fn odd_code_of_rust() {
-    let test = "#[test]\nfn a() { b(); }";
+    let test = "#[test]\nfn a() { assert!(b()); }";
     for (expected, before) in [
         (Unsure, "#[cfg_attr()]"),
         (Unsure, "#[cfg(unix = 1, 2)]"),
@@ -216,14 +223,14 @@ fn odd_code_of_rust() {
     ] {
         check("p.rs", A, &[(expected, &format!("{before}\n{test}"))]);
     }
-    let foreign = "#[test]\npub extern \"C\" fn a() { b(); }";
+    let foreign = "#[test]\npub extern \"C\" fn a() { assert!(b()); }";
     check("p.rs", A, &[(Runs, foreign)]);
 }
 
 #[test]
 fn odd_code_of_javascript() {
     let many = "test.skip(old);\n".repeat(99);
-    let test = "test('a', () => { b(); });";
+    let test = "test('a', () => { expect(b()).toBe(1); });";
     for (expected, source) in [
         (Unsure, format!("{many}{test}")),
         (
@@ -233,30 +240,42 @@ fn odd_code_of_javascript() {
         (Runs, format!("function c() {{\n  return;\n}}\n{test}")),
         (Unsure, format!("if (old) c();\nelse {test}")),
         (Unsure, format!("(function () {{ {test} }})();")),
-        (Unsure, "it('a', { foo: 1 }, () => { b(); });".into()),
-        (Unsure, "it('a', { ...off }, () => { b(); });".into()),
         (
             Unsure,
-            "it.each([one])('a', x => { x.skip(); b(); });".into(),
+            "it('a', { foo: 1 }, () => { expect(b()).toBe(1); });".into(),
+        ),
+        (
+            Unsure,
+            "it('a', { ...off }, () => { expect(b()).toBe(1); });".into(),
+        ),
+        (
+            Unsure,
+            "it.each([one])('a', x => { x.skip(); expect(b()).toBe(1); });".into(),
         ),
         (
             Runs,
-            "const none = [1];\nit.each(none)('a', () => { b(); });".into(),
+            "const none = [1];\nit.each(none)('a', () => { expect(b()).toBe(1); });".into(),
         ),
         (
             Runs,
-            "const other = [];\nit.each(cards)('a', () => { b(); });".into(),
+            "const other = [];\nit.each(cards)('a', () => { expect(b()).toBe(1); });".into(),
         ),
-        (Runs, "test('a', t => { q['skip'](); b(); });".into()),
-        (Runs, "test('a', t => { b(t['title']); });".into()),
         (
             Runs,
-            "test('a', t => { const { skip } = q; b(skip); });".into(),
+            "test('a', t => { q['skip'](); expect(b()).toBe(1); });".into(),
+        ),
+        (
+            Runs,
+            "test('a', t => { expect(t['title']).toBe(1); });".into(),
+        ),
+        (
+            Runs,
+            "test('a', t => { const { skip } = q; expect(skip).toBe(1); });".into(),
         ),
     ] {
         check("p.test.js", A, &[(expected, &source)]);
     }
-    let inner = "test('a', t => { scenario('b', t => { t.skip(); }); b(); });";
+    let inner = "test('a', t => { scenario('b', t => { t.skip(); }); expect(b()).toBe(1); });";
     check(
         "p.test.js",
         A,

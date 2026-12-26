@@ -8,7 +8,7 @@ use super::super::given_skip::given_skip;
 use super::super::leaves::leaves_early;
 use super::super::scan::{Scan, without_quotes};
 use super::super::statements::statements;
-use super::early::{Early, Kind};
+use super::early::Early;
 use super::functions::{Callee, Function, function};
 use super::place::{Around, around};
 use super::runs::{MAX_DEPTH, MAX_SKIPS, Range, Runs, TOO_DEEP, TOO_MANY, condition, on_level};
@@ -290,7 +290,7 @@ impl<'a> Script<'a> {
             if leaves_early(scan, &early).is_some_and(|early| early.to <= at) {
                 return Runs::Never;
             }
-            runs = runs.and(self.early.before(code, at));
+            runs = runs.and(self.early.before(code, at, &|_| false));
             let call = self.call(callee.start);
             let call = call.filter(|call| call.args == Some(open) && call.base != Base::Running);
             let is_context = callee.words == ["context"] && scan.is_text(open + 1);
@@ -456,12 +456,12 @@ impl<'a> Script<'a> {
             .map(|i| scan.code(i))
             .collect();
         let skip = given_skip(scan, &[*part]);
-        let is_done = |word: &&str| matches!(*word, "done" | "cb" | "callback" | "next" | "finish");
-        let kind = Kind {
-            is_value: scan.before(from) != "{",
-            has_done: given.first().is_some_and(is_done),
+        let own_name = |name: &str| given.first() == Some(&name);
+        let mut runs = if scan.before(from) == "{" {
+            self.early.whole((from, to), &own_name)
+        } else {
+            self.early.value((from, to), &own_name)
         };
-        let mut runs = self.early.whole((from, to), kind);
         let is_tester = |i: usize| {
             let owner = scan.code(i);
             given.contains(&owner) || USUAL.contains(&owner)

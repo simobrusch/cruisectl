@@ -88,17 +88,21 @@ fn near_misses_of_go() {
 
 #[test]
 fn near_misses_of_java() {
-    let test = |code: &str| format!("class PTest {{ @Test void a() {{ {code} b(); }} }}");
+    let test =
+        |code: &str| format!("class PTest {{ @Test void a() {{ {code} assertTrue(b()); }} }}");
     check(
         "src/test/PTest.java",
         "a",
         &[
             (
                 Runs,
-                "@DataJpaTest\n@EnableAsync\nclass PTest { @Test void a() { b(); } }",
+                "@DataJpaTest\n@EnableAsync\nclass PTest { @Test void a() { assertTrue(b()); } }",
             ),
             // It can carry any other annotation, also one that leaves the class out.
-            (Unsure, "@SlowTest\nclass PTest { @Test void a() { b(); } }"),
+            (
+                Unsure,
+                "@SlowTest\nclass PTest { @Test void a() { assertTrue(b()); } }",
+            ),
             (
                 Nothing,
                 "class PTest { @Autowired Card a; @Test void b() { c(a); } }",
@@ -217,12 +221,12 @@ fn near_misses_of_rust() {
         &[
             (
                 Runs,
-                "#![recursion_limit = \"256\"]\n#[test] fn a() { b(); }",
+                "#![recursion_limit = \"256\"]\n#[test] fn a() { assert!(b()); }",
             ),
             (Unsure, "#[test] fn a();"),
             (
                 Unsure,
-                "#[cfg_attr(sees(b), ignore)]\n#[test] fn a() { b(); }",
+                "#[cfg_attr(sees(b), ignore)]\n#[test] fn a() { assert!(b()); }",
             ),
         ],
     );
@@ -231,7 +235,7 @@ fn near_misses_of_rust() {
 #[test]
 fn near_misses_of_the_calls_of_javascript() {
     let groups = |count: usize| {
-        let test = "it('a', () => { b(); });";
+        let test = "it('a', () => { expect(b()).toBe(1); });";
         format!("{}{test}", "describe('a', () => {});\n".repeat(count))
     };
     check(
@@ -243,43 +247,64 @@ fn near_misses_of_the_calls_of_javascript() {
             (Nothing, "b();\n('a', pays);"),
             (Nothing, "{}'b'('a', () => { c(); });"),
             (Nothing, "it('b', ({ name = 'a' }) => { c(); });"),
-            (Unsure, "(function () { it('a', () => { b(); }); })();"),
-            (Unsure, "it('a', { timeout: 1 });"),
-            (Runs, "b(cards, []);\nit.each(cards)('a', () => { b(); });"),
             (
                 Unsure,
-                "import { bench as it } from 'vitest';\nit('a', () => { b(); });",
+                "(function () { it('a', () => { expect(b()).toBe(1); }); })();",
+            ),
+            (Unsure, "it('a', { timeout: 1 });"),
+            (
+                Runs,
+                "b(cards, []);\nit.each(cards)('a', () => { expect(b()).toBe(1); });",
+            ),
+            (
+                Unsure,
+                "import { bench as it } from 'vitest';\nit('a', () => { expect(b()).toBe(1); });",
             ),
             (
                 Runs,
-                "import { it as check } from 'vitest';\nit('a', () => { b(); });",
+                "import { it as check } from 'vitest';\nit('a', () => { expect(b()).toBe(1); });",
             ),
             (Nothing, "for (const c of []) { it('a', () => { b(); }); }"),
             (Nothing, "for (; false;) { it('a', () => { b(); }); }"),
             (Nothing, "it(a, );"),
-            (Unsure, "(() => { it('a', () => { b(); }); })();"),
-            (Unsure, "it(('a', () => { b(); }));"),
             (
                 Unsure,
-                &format!("{}it('a', () => {{ b(); }});", many("true && ")),
+                "(() => { it('a', () => { expect(b()).toBe(1); }); })();",
             ),
-            (Runs, "true && it('a', () => { b(); });"),
+            (Unsure, "it(('a', () => { expect(b()).toBe(1); }));"),
+            (
+                Unsure,
+                &format!(
+                    "{}it('a', () => {{ expect(b()).toBe(1); }});",
+                    many("true && ")
+                ),
+            ),
+            (Runs, "true && it('a', () => { expect(b()).toBe(1); });"),
         ],
     );
     check(
         "p.test.ts",
         "a",
         &[
-            (Runs, "it<Card>('a', () => { b(); });"),
-            (Runs, "it<(card: Card) => void>('a', () => { b(); });"),
+            (Runs, "it<Card>('a', () => { expect(b()).toBe(1); });"),
+            (
+                Runs,
+                "it<(card: Card) => void>('a', () => { expect(b()).toBe(1); });",
+            ),
             (Skipped, "it.skip.each<Card>([1])('a', () => { b(); });"),
             (Nothing, "it<Card; ('a', () => { b(); });"),
-            (Runs, "it.each<Map<Card, Pay>>([1])('a', () => { b(); });"),
-            (Runs, "it.each<{ card: string }>([1])('a', () => { b(); });"),
+            (
+                Runs,
+                "it.each<Map<Card, Pay>>([1])('a', () => { expect(b()).toBe(1); });",
+            ),
+            (
+                Runs,
+                "it.each<{ card: string }>([1])('a', () => { expect(b()).toBe(1); });",
+            ),
         ],
     );
     let nested = format!(
-        "{}it('a', () => {{ b(); }});{}",
+        "{}it('a', () => {{ expect(b()).toBe(1); }});{}",
         many("describe('b', () => { "),
         many(" });")
     );
@@ -306,10 +331,13 @@ fn near_misses_of_the_names_of_javascript() {
         "takes visa",
         &[
             (Nothing, "it.each(['visa'])('takes', () => { b(); });"),
-            (Unsure, "it.each(['visa'])('takes %s', () => { b(); });"),
             (
                 Unsure,
-                "it.each(['visa'])('takes %s' + end, () => { b(); });",
+                "it.each(['visa'])('takes %s', () => { expect(b()).toBe(1); });",
+            ),
+            (
+                Unsure,
+                "it.each(['visa'])('takes %s' + end, () => { expect(b()).toBe(1); });",
             ),
             (Nothing, "it('takes {card}', () => { b(); });"),
         ],
@@ -320,7 +348,7 @@ fn near_misses_of_the_names_of_javascript() {
         &[
             (
                 Runs,
-                "const check = it;\ncheck('a', () => { b(); });\nit.each(cards)('%s', () => {});",
+                "const check = it;\ncheck('a', () => { expect(b()).toBe(1); });\nit.each(cards)('%s', () => {});",
             ),
             (Unsure, "b('a');\nit.each(cards)('%s', () => {});"),
         ],
@@ -329,7 +357,7 @@ fn near_misses_of_the_names_of_javascript() {
 
 #[test]
 fn near_misses_of_the_skips_of_javascript() {
-    let test = |code: &str| format!("it('a', t => {{ {code} b(); }});");
+    let test = |code: &str| format!("it('a', t => {{ {code} expect(b()).toBe(1); }});");
     check(
         "p.test.js",
         "a",
@@ -356,7 +384,7 @@ fn near_misses_of_the_skips_of_javascript() {
             ),
             (
                 Runs,
-                "test.skip(({ browserName }) => browserName === 'x', 'later');\ntest('a', () => { b(); });",
+                "test.skip(({ browserName }) => browserName === 'x', 'later');\ntest('a', () => { expect(b()).toBe(1); });",
             ),
         ],
     );

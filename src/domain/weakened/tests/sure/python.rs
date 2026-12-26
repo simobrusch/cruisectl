@@ -22,7 +22,7 @@ fn the_plain_tests_of_python_are_sure() {
             ),
             (
                 Runs,
-                "class Base(TestCase):\n  pass\nclass Cards(Base):\n  def test_a(self):\n    b()",
+                "class Base(TestCase):\n  pass\nclass Cards(Base):\n  def test_a(self):\n    self.assertTrue(b())",
             ),
             (
                 Runs,
@@ -30,7 +30,7 @@ fn the_plain_tests_of_python_are_sure() {
             ),
             (
                 Runs,
-                "@pytest.mark.asyncio\n@pytest.mark.usefixtures('b')\nasync def test_a():\n  c()",
+                "@pytest.mark.asyncio\n@pytest.mark.usefixtures('b')\nasync def test_a():\n  assert c()",
             ),
             (
                 Runs,
@@ -268,7 +268,7 @@ fn a_skip_in_a_test_of_python_counts_by_its_condition() {
             ),
             (
                 Runs,
-                "def test_a():\n  try:\n    b()\n  except E:\n    pytest.skip('x')",
+                "def test_a():\n  try:\n    b()\n  except E:\n    pytest.skip('x')\n  assert c()",
             ),
             (
                 Runs,
@@ -309,11 +309,11 @@ fn another_skip_says_nothing_about_a_test_of_python() {
             ),
             (
                 Runs,
-                "def test_a():\n  with pytest.raises(SkipTest):\n    b()",
+                "import pytest\ndef test_a():\n  with pytest.raises(SkipTest):\n    b()",
             ),
             (
                 Runs,
-                "def test_a():\n  with pytest.raises(unittest.SkipTest):\n    b()",
+                "import pytest\ndef test_a():\n  with pytest.raises(unittest.SkipTest):\n    b()",
             ),
             (Runs, "def test_a():\n  self.reader.skip()\n  assert b()"),
             (

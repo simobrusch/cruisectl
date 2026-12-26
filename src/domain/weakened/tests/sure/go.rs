@@ -33,7 +33,10 @@ fn the_plain_tests_of_go_are_sure() {
     check(
         "p_test.go",
         "FuzzA",
-        &[(Runs, "func FuzzA(f *testing.F) { f.Fuzz(b) }")],
+        &[(
+            Runs,
+            "func FuzzA(f *testing.F) {\n f.Fuzz(b)\n f.Error(1)\n}",
+        )],
     );
     let example = "func ExampleA() {\n\tfmt.Println(1)\n\t// Output: 1\n}";
     check("p_test.go", "ExampleA", &[(Runs, example)]);
@@ -54,23 +57,23 @@ fn the_plain_tests_of_go_are_sure() {
         ),
         (
             Runs,
-            "for _, c := range cards {\n t.Run(\"takes visa\", func(t *testing.T) { b(c) })\n}",
+            "for _, c := range cards {\n t.Run(\"takes visa\", func(t *testing.T) { t.Error(c) })\n}",
         ),
         (
             Unsure,
-            "if old {\n t.Run(\"takes visa\", func(t *testing.T) { b(c) })\n}",
+            "if old {\n t.Run(\"takes visa\", func(t *testing.T) { t.Error(c) })\n}",
         ),
         (
             Unsure,
-            "if c := d(); c != nil {\n t.Run(\"takes visa\", func(t *testing.T) { b(c) })\n}",
+            "if c := d(); c != nil {\n t.Run(\"takes visa\", func(t *testing.T) { t.Error(c) })\n}",
         ),
         (
             Runs,
-            "if true {\n t.Run(\"takes visa\", func(t *testing.T) { b(c) })\n}",
+            "if true {\n t.Run(\"takes visa\", func(t *testing.T) { t.Error(c) })\n}",
         ),
         (
             Skipped,
-            "if false {\n t.Run(\"takes visa\", func(t *testing.T) { b(c) })\n}",
+            "if false {\n t.Run(\"takes visa\", func(t *testing.T) { t.Error(c) })\n}",
         ),
     ]);
 }
@@ -92,7 +95,9 @@ fn the_code_of_a_part_can_have_a_name() {
             ),
             (
                 Runs,
-                &format!("{source}\nfunc testVisa(t *testing.T) {{ if old {{ t.Skip() }} }}"),
+                &format!(
+                    "{source}\nfunc testVisa(t *testing.T) {{\n if old {{ t.Skip() }}\n t.Error(1)\n}}"
+                ),
             ),
             // It is in another file, or worked out.
             (Unsure, &source),
@@ -134,29 +139,29 @@ fn a_part_that_nobody_surely_starts_is_a_doubt() {
     parts(&[
         (
             Unsure,
-            "later := func() { t.Run(\"takes visa\", func(t *testing.T) { b() }) }\nlater()",
+            "later := func() { t.Run(\"takes visa\", func(t *testing.T) { t.Error(b()) }) }\nlater()",
         ),
         (
             Unsure,
-            "t.Cleanup(func() { t.Run(\"takes visa\", func(t *testing.T) { b() }) })",
+            "t.Cleanup(func() { t.Run(\"takes visa\", func(t *testing.T) { t.Error(b()) }) })",
         ),
         (Unsure, "cli.Run(\"takes visa\", func() { b() })"),
         (Unsure, "cli.Run(\"takes visa\", args)"),
         (
             Unsure,
-            "switch c {\ncase 1:\n t.Run(\"takes visa\", func(t *testing.T) { b() })\n}",
+            "switch c {\ncase 1:\n t.Run(\"takes visa\", func(t *testing.T) { t.Error(b()) })\n}",
         ),
         (
             Unsure,
-            "if 1 == 2 {\n t.Run(\"takes visa\", func(t *testing.T) { b() })\n}",
+            "if 1 == 2 {\n t.Run(\"takes visa\", func(t *testing.T) { t.Error(b()) })\n}",
         ),
         (
             Unsure,
-            "b(t.Run(\"takes visa\", func(t *testing.T) { b() }))",
+            "b(t.Run(\"takes visa\", func(t *testing.T) { t.Error(b()) }))",
         ),
         (
             Unsure,
-            "t := later()\nt.Run(\"takes visa\", func(t *testing.T) { b() })",
+            "t := later()\nt.Run(\"takes visa\", func(t *testing.T) { t.Error(b()) })",
         ),
         (
             Unsure,
@@ -181,7 +186,7 @@ fn a_part_that_nobody_surely_starts_is_a_doubt() {
             ),
             (
                 Unsure,
-                "func (s *Suite) TestB() { s.T().Run(\"takes visa\", func(t *testing.T) { b() }) }",
+                "func (s *Suite) TestB() { s.T().Run(\"takes visa\", func(t *testing.T) { t.Error(b()) }) }",
             ),
         ],
     );
@@ -293,13 +298,13 @@ fn a_file_of_go_can_be_turned_off() {
     let main =
         "func TestMain(m *testing.M) { os.Exit(0) }\nfunc TestA(t *testing.T) { t.Error(1) }";
     check(FILE, "TestA", &[(Skipped, main)]);
-    let main = "func TestMain(m *testing.M) { os.Exit(m.Run()) }\nfunc TestA(t *testing.T) { b() }";
+    let main = "func TestMain(m *testing.M) { os.Exit(m.Run()) }\nfunc TestA(t *testing.T) { t.Error(b()) }";
     check(FILE, "TestA", &[(Runs, main)]);
 }
 
 #[test]
 fn a_name_of_go_can_be_made_of_words_in_the_code() {
-    let run = "func(t *testing.T) { b() }";
+    let run = "func(t *testing.T) { t.Error(b()) }";
     parts(&[
         (
             Unsure,
@@ -324,15 +329,15 @@ fn a_name_of_go_can_be_made_of_words_in_the_code() {
         ),
         (
             Runs,
-            "t.Run(\"takes \\166isa\", func(t *testing.T) { b() })",
+            "t.Run(\"takes \\166isa\", func(t *testing.T) { t.Error(b()) })",
         ),
         (
             Runs,
-            "t.Run(\"takes \\x76isa\", func(t *testing.T) { b() })",
+            "t.Run(\"takes \\x76isa\", func(t *testing.T) { t.Error(b()) })",
         ),
         (
             Runs,
-            "t.Run(\"\\u0074akes visa\", func(t *testing.T) { b() })",
+            "t.Run(\"\\u0074akes visa\", func(t *testing.T) { t.Error(b()) })",
         ),
     ]);
 }

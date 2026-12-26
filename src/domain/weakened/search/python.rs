@@ -8,7 +8,7 @@ use super::super::python_skip::{Names, names};
 use super::super::reading::{Reading, file_name};
 use super::super::scan::Scan;
 use super::super::statements::statements;
-use super::early::{Early, Kind};
+use super::early::Early;
 use super::python_marks::{ALIAS, Marks};
 use super::runs::{MAX_DEPTH, MAX_SKIPS, Range, Runs, TOO_DEEP, TOO_MANY, on_level};
 
@@ -366,7 +366,7 @@ impl<'a> Python<'a> {
         if (from..to).any(is_yield) {
             return YIELDS;
         }
-        let mut runs = self.early.whole((from, to), Kind::default());
+        let mut runs = self.early.whole((from, to), &|_| false);
         for (count, i) in (from..to).filter(|&i| self.is_skip(i)).enumerate() {
             if count == MAX_SKIPS {
                 return runs.and(TOO_MANY);

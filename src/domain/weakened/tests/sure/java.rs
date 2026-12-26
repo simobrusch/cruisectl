@@ -12,44 +12,47 @@ fn the_plain_tests_of_java_are_sure() {
             (Runs, "class PTest { @Test void a() { fail(); } }"),
             (
                 Runs,
-                "public final class PTest extends Base {\n @Test\n public void a() throws E { b(); }\n}",
+                "public final class PTest extends Base {\n @Test\n public void a() throws E { assertTrue(b()); }\n}",
             ),
             (
                 Runs,
-                "class PTest { @Nested class X { @Test void a() { b(); } } }",
+                "class PTest { @Nested class X { @Test void a() { assertTrue(b()); } } }",
             ),
             (
                 Runs,
-                "@SpringBootTest\n@ActiveProfiles(\"x\")\nclass PTest { @Test void a() { b(); } }",
+                "@SpringBootTest\n@ActiveProfiles(\"x\")\nclass PTest { @Test void a() { assertTrue(b()); } }",
             ),
             (
                 Runs,
-                "class PTest { @ParameterizedTest @ValueSource(ints = {1}) void a(int b) { c(b); } }",
+                "class PTest { @ParameterizedTest @ValueSource(ints = {1}) void a(int b) { assertTrue(b); } }",
             ),
             (
                 Runs,
-                "class PTest { @Test @DisplayName(\"b\") @Timeout(5) void a() { b(); } }",
+                "class PTest { @Test @DisplayName(\"b\") @Timeout(5) void a() { assertTrue(b()); } }",
             ),
             (
                 Runs,
-                "class PTest { @org.junit.jupiter.api.Test void a() { b(); } }",
+                "class PTest { @org.junit.jupiter.api.Test void a() { assertTrue(b()); } }",
             ),
             (
                 Runs,
-                "class PTest { @Test @Disabled void b() {} @Test void a() { b(); } }",
+                "class PTest { @Test @Disabled void b() {} @Test void a() { assertTrue(b()); } }",
             ),
             (
                 Runs,
-                "class PTest extends TestCase { public void testB() {} @Test void a() { b(); } }",
+                "class PTest extends TestCase { public void testB() {} @Test void a() { assertTrue(b()); } }",
             ),
             (
                 Runs,
-                "class PTest { @BeforeEach void b() { c(); } @Test void a() { b(); } }",
+                "class PTest { @BeforeEach void b() { c(); } @Test void a() { assertTrue(b()); } }",
             ),
-            (Runs, "class PTest { enum X { B } @Test void a() { b(); } }"),
+            (
+                Runs,
+                "class PTest { enum X { B } @Test void a() { assertTrue(b()); } }",
+            ),
         ],
     );
-    let old = "public class PTest extends TestCase { public void testA() { b(); } }";
+    let old = "public class PTest extends TestCase { public void testA() { assertTrue(b()); } }";
     check(FILE, "testA", &[(Runs, old)]);
 }
 
@@ -61,27 +64,33 @@ fn a_test_of_java_in_other_code_is_a_doubt() {
         &[
             (
                 Unsure,
-                "class PTest { Object x = new Object() { @Test void a() { b(); } }; }",
+                "class PTest { Object x = new Object() { @Test void a() { assertTrue(b()); } }; }",
             ),
             (
                 Unsure,
-                "class PTest { X x = new X() { @Test void a() { b(); } }; }",
+                "class PTest { X x = new X() { @Test void a() { assertTrue(b()); } }; }",
             ),
             (
                 Nothing,
-                "class PTest { void b() { new X() { @Test void a() { b(); } }; } }",
+                "class PTest { void b() { new X() { @Test void a() { assertTrue(b()); } }; } }",
             ),
             (
                 Unsure,
-                "class PTest { static class X { @Test void a() { b(); } } }",
+                "class PTest { static class X { @Test void a() { assertTrue(b()); } } }",
             ),
             (
                 Unsure,
-                "interface PTest { @Test default void a() { b(); } }",
+                "interface PTest { @Test default void a() { assertTrue(b()); } }",
             ),
-            (Unsure, "enum PTest { B; @Test void a() { b(); } }"),
+            (
+                Unsure,
+                "enum PTest { B; @Test void a() { assertTrue(b()); } }",
+            ),
             // Only the classes made from it run.
-            (Unsure, "abstract class PTest { @Test void a() { b(); } }"),
+            (
+                Unsure,
+                "abstract class PTest { @Test void a() { assertTrue(b()); } }",
+            ),
             (Unsure, "class PTest { @Test int a() { return 1; } }"),
             (
                 Unsure,
@@ -93,29 +102,35 @@ fn a_test_of_java_in_other_code_is_a_doubt() {
             ),
             (
                 Unsure,
-                "@Test public class PTest { public void a() { b(); } }",
+                "@Test public class PTest { public void a() { assertTrue(b()); } }",
             ),
             (
                 Unsure,
-                "class X { public void testA() {} }\n@Later class PTest { @Test void a() { b(); } }",
+                "class X { public void testA() {} }\n@Later class PTest { @Test void a() { assertTrue(b()); } }",
             ),
             (
                 Nothing,
-                "class PTest { void b() { class X { @Test void a() { b(); } } } }",
-            ),
-            (Nothing, "class PTest { @Test private void a() { b(); } }"),
-            (Nothing, "class PTest { @Test static void a() { b(); } }"),
-            (
-                Nothing,
-                "class PTest { void a() { b(); } @Test void b() { a(); } }",
+                "class PTest { void b() { class X { @Test void a() { assertTrue(b()); } } } }",
             ),
             (
                 Nothing,
-                "class PTest { @BeforeEach void a() { b(); } @Test void b() { c(); } }",
+                "class PTest { @Test private void a() { assertTrue(b()); } }",
             ),
             (
                 Nothing,
-                "class PTest { @Override public void a() { b(); } }",
+                "class PTest { @Test static void a() { assertTrue(b()); } }",
+            ),
+            (
+                Nothing,
+                "class PTest { void a() { assertTrue(b()); } @Test void b() { a(); } }",
+            ),
+            (
+                Nothing,
+                "class PTest { @BeforeEach void a() { assertTrue(b()); } @Test void b() { c(); } }",
+            ),
+            (
+                Nothing,
+                "class PTest { @Override public void a() { assertTrue(b()); } }",
             ),
             (
                 Nothing,
@@ -131,18 +146,27 @@ fn an_annotation_that_nobody_knows_is_a_doubt() {
         FILE,
         A,
         &[
-            (Unsure, "class PTest { @IntegrationTest void a() { b(); } }"),
-            (Unsure, "class PTest { @FastCheck void a() { b(); } }"),
-            (Unsure, "class PTest { @Test @Later void a() { b(); } }"),
+            (
+                Unsure,
+                "class PTest { @IntegrationTest void a() { assertTrue(b()); } }",
+            ),
+            (
+                Unsure,
+                "class PTest { @FastCheck void a() { assertTrue(b()); } }",
+            ),
+            (
+                Unsure,
+                "class PTest { @Test @Later void a() { assertTrue(b()); } }",
+            ),
         ],
     );
-    let source = "class PTest { @Test @DisplayName(\"takes visa\") void a() { b(); } }";
+    let source = "class PTest { @Test @DisplayName(\"takes visa\") void a() { assertTrue(b()); } }";
     check(FILE, "takes visa", &[(Unsure, source)]);
     check(FILE, A, &[(Runs, source)]);
     let source = "class PTest { @ParameterizedTest(name = \"takes {0}\") @ValueSource(strings = \
-        \"visa\") void a() { b(); } }";
+        \"visa\") void a() { assertTrue(b()); } }";
     check(FILE, "takes visa", &[(Unsure, source)]);
-    let source = "@DisplayName(\"takes visa\") class PTest { @Test void a() { b(); } }";
+    let source = "@DisplayName(\"takes visa\") class PTest { @Test void a() { assertTrue(b()); } }";
     check(FILE, "takes visa", &[(Nothing, source)]);
 }
 
@@ -154,15 +178,15 @@ fn a_test_of_java_that_never_runs_is_skipped() {
         &[
             (
                 Skipped,
-                "class PTest { @Test(enabled=false) void a() { b(); } }",
+                "class PTest { @Test(enabled=false) void a() { assertTrue(b()); } }",
             ),
             (
                 Skipped,
-                "@Disabled class PTest { @Nested class X { @Test void a() { b(); } } }",
+                "@Disabled class PTest { @Nested class X { @Test void a() { assertTrue(b()); } } }",
             ),
             (
                 Skipped,
-                "class PTest { @Test @org.junit.jupiter.api.Disabled(\"x\") void a() { b(); } }",
+                "class PTest { @Test @org.junit.jupiter.api.Disabled(\"x\") void a() { assertTrue(b()); } }",
             ),
             (
                 Skipped,
@@ -170,27 +194,27 @@ fn a_test_of_java_that_never_runs_is_skipped() {
             ),
             (
                 Runs,
-                "class PTest { @Test(enabled = true) void a() { b(); } }",
+                "class PTest { @Test(enabled = true) void a() { assertTrue(b()); } }",
             ),
             (
                 Runs,
-                "class PTest { @Test(timeout = 5) public void a() { b(); } }",
+                "class PTest { @Test(timeout = 5) public void a() { assertTrue(b()); } }",
             ),
             (
                 Runs,
-                "class PTest { @Test(expected = E.class) public void a() { b(); } }",
+                "class PTest { @Test(expected = E.class) public void a() { assertTrue(b()); } }",
             ),
             (
                 Unsure,
-                "class PTest { @Test(enabled = ON) public void a() { b(); } }",
+                "class PTest { @Test(enabled = ON) public void a() { assertTrue(b()); } }",
             ),
             (
                 Runs,
-                "class PTest { @Test @EnabledOnOs(LINUX) void a() { b(); } }",
+                "class PTest { @Test @EnabledOnOs(LINUX) void a() { assertTrue(b()); } }",
             ),
             (
                 Runs,
-                "class PTest { @Test @EnabledIf(\"isLinux\") void a() { b(); } }",
+                "class PTest { @Test @EnabledIf(\"isLinux\") void a() { assertTrue(b()); } }",
             ),
         ],
     );
@@ -199,30 +223,33 @@ fn a_test_of_java_that_never_runs_is_skipped() {
 #[test]
 fn an_assumption_of_java_counts_by_its_condition() {
     let cases = [
-        (Skipped, "assumeTrue(false); b();"),
-        (Skipped, "assumeTrue(false, \"later\"); b();"),
-        (Skipped, "Assumptions.assumeTrue(false, \"later\"); b();"),
-        (Skipped, "assumeFalse(true, \"later\"); b();"),
-        (Skipped, "Assumptions.abort(\"later\"); b();"),
-        (Skipped, "abort(); b();"),
+        (Skipped, "assumeTrue(false); assertTrue(b());"),
+        (Skipped, "assumeTrue(false, \"later\"); assertTrue(b());"),
+        (
+            Skipped,
+            "Assumptions.assumeTrue(false, \"later\"); assertTrue(b());",
+        ),
+        (Skipped, "assumeFalse(true, \"later\"); assertTrue(b());"),
+        (Skipped, "Assumptions.abort(\"later\"); assertTrue(b());"),
+        (Skipped, "abort(); assertTrue(b());"),
         (Skipped, "throw new TestAbortedException(\"later\");"),
         (
             Skipped,
-            "if (true) { throw new SkipException(\"later\"); } b();",
+            "if (true) { throw new SkipException(\"later\"); } assertTrue(b());",
         ),
-        (Skipped, "if (true) return; b();"),
-        (Runs, "assumeTrue(true, \"later\"); b();"),
-        (Runs, "assumeFalse(false); b();"),
-        (Runs, "assumeTrue(isLinux()); b();"),
-        (Runs, "assumeTrue(isLinux(), \"later\"); b();"),
-        (Runs, "assumeThat(c, is(1)); b();"),
-        (Runs, "if (old) { abort(); } b();"),
-        (Runs, "if (old) abort(); b();"),
-        (Runs, "connection.abort(); b();"),
+        (Skipped, "if (true) return; assertTrue(b());"),
+        (Runs, "assumeTrue(true, \"later\"); assertTrue(b());"),
+        (Runs, "assumeFalse(false); assertTrue(b());"),
+        (Runs, "assumeTrue(isLinux()); assertTrue(b());"),
+        (Runs, "assumeTrue(isLinux(), \"later\"); assertTrue(b());"),
+        (Runs, "assumeThat(c, is(1)); assertTrue(b());"),
+        (Runs, "if (old) { abort(); } assertTrue(b());"),
+        (Runs, "if (old) abort(); assertTrue(b());"),
+        (Runs, "connection.abort(); assertTrue(b());"),
         (Runs, "assertThrows(TestAbortedException.class, () -> b());"),
-        (Unsure, "for (C c : d) { abort(); } b();"),
-        (Unsure, "run(() -> { abort(); }); b();"),
-        (Unsure, "assumeTrue(1 == 2); b();"),
+        (Unsure, "for (C c : d) { abort(); } assertTrue(b());"),
+        (Unsure, "run(() -> { abort(); }); assertTrue(b());"),
+        (Unsure, "assumeTrue(1 == 2); assertTrue(b());"),
     ];
     for (expected, code) in cases {
         let source = format!("class PTest {{ @Test void a() {{ {code} }} }}");
@@ -232,14 +259,14 @@ fn an_assumption_of_java_counts_by_its_condition() {
 
 #[test]
 fn a_file_of_java_that_no_runner_looks_into_is_a_doubt() {
-    let source = "class Pay { @Test void a() { b(); } }";
+    let source = "class Pay { @Test void a() { assertTrue(b()); } }";
     for path in ["src/main/Pay.java", "src/Pay.java"] {
         check(
             path,
             A,
             &[
                 (Unsure, source),
-                (Nothing, "class Pay { void a() { b(); } }"),
+                (Nothing, "class Pay { void a() { assertTrue(b()); } }"),
             ],
         );
     }

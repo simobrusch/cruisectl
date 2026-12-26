@@ -5,7 +5,7 @@ use super::super::rust_attribute::Attribute;
 use super::super::rust_item::Item;
 use super::super::scan::Scan;
 use super::super::statements::statements;
-use super::early::{Early, Kind};
+use super::early::Early;
 use super::runs::{MAX_DEPTH, Range, Runs, TOO_DEEP, back};
 
 /// How many tokens can stand between a brace and the word that says what it is for.
@@ -114,7 +114,7 @@ impl<'a> Rust<'a> {
             _ if early => Runs::Never,
             // Without a panic it fails.
             Some(_) if own.has_to_panic => Runs::Always,
-            Some(code) => self.early.whole(code, Kind::default()),
+            Some(code) => self.early.whole(code, &|_| false),
             None => NO_CODE,
         };
         Some((start, own.runs.and(around).and(body)))

@@ -8,7 +8,7 @@ use super::super::leaves::leaves_early;
 use super::super::reading::{Effect, Reading};
 use super::super::scan::Scan;
 use super::super::statements::statements;
-use super::early::{Early, Kind};
+use super::early::Early;
 use super::functions::{Callee, Function, function};
 use super::go_build::file;
 use super::place::{Around, around};
@@ -98,10 +98,16 @@ impl<'a> Go<'a> {
         let func = (0..name).rev().find(|&i| scan.code(i) == "func")?;
         let open = scan.skip(name + 1);
         let code = (scan.code(open) == "{").then(|| scan.inside(open));
-        if scan.code(name).starts_with("Example") && has_no_output(scan, code) {
+        let is_example = scan.code(name).starts_with("Example");
+        if is_example && has_no_output(scan, code) {
             return None;
         }
         let runs = match code {
+            // The check of an example is what it prints, so it has to get to its end.
+            Some(code) if is_example => {
+                let printed = self.skips(code, Some(code.1));
+                self.head(func, name).and(printed)
+            }
             Some(code) => self.head(func, name).and(self.skips(code, None)),
             None => NO_TEST,
         };
@@ -245,9 +251,10 @@ impl<'a> Go<'a> {
             return Runs::Never;
         }
         let is_skip = |i: &usize| SKIPS.contains(&scan.code(*i)) && scan.before(*i) == ".";
+        let own = |name: &str| self.testers.contains(name) && !self.others.contains(name);
         let mut runs = match until {
-            Some(part) => self.early.before((from, to), part),
-            None => self.early.whole((from, to), Kind::default()),
+            Some(part) => self.early.before((from, to), part, &own),
+            None => self.early.whole((from, to), &own),
         };
         for (count, i) in (from..end).filter(is_skip).enumerate() {
             if count == MAX_SKIPS {

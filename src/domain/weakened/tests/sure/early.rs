@@ -117,7 +117,10 @@ fn a_return_before_the_check_is_a_doubt_in_rust() {
         (Unsure, &deep("if a() { return; } assert!(b());")),
         (Unsure, &deep("")),
         (Unsure, &format!("b{}1{};", "(".repeat(70), ")".repeat(70))),
-        (Runs, &format!("b{}1{};", "(".repeat(30), ")".repeat(30))),
+        (
+            Runs,
+            &format!("b{}1{};\nassert!(c());", "(".repeat(30), ")".repeat(30)),
+        ),
     ]);
     // A macro of this file with a return in it.
     check(
@@ -144,23 +147,23 @@ fn a_return_before_the_check_is_a_doubt_in_rust() {
 }
 
 #[test]
-fn a_return_that_hides_nothing_is_fine_in_rust() {
+fn only_a_return_of_the_test_itself_counts_in_rust() {
     rust(&[
-        // It waits, and fails if that takes too long.
+        // It would fail in time, but the rule is too small to know that.
         (
-            Runs,
+            Unsure,
             "for _ in 0..9 { if pay() { return; } }\npanic!(\"late\");",
         ),
         (
-            Runs,
+            Unsure,
             "for _ in 0..9 {\n if pay() { return; }\n sleep(1);\n}\nlog();\npanic!(\"late\");",
         ),
-        (Runs, "loop { if pay() { return; } sleep(1); }"),
+        (Unsure, "loop { if pay() { return; } sleep(1); }"),
         (Runs, "assert!(a());\nif b() { return; }"),
-        (Runs, "if b() { assert!(c()); return; }\nassert!(a());"),
+        (Unsure, "if b() { assert!(c()); return; }\nassert!(a());"),
         (Runs, "if b() { panic!(\"b\"); }\nassert!(a());"),
         (
-            Runs,
+            Unsure,
             "if b() { return Err(\"b\".into()); }\nassert!(a());\nOk(())",
         ),
         (
@@ -192,12 +195,13 @@ fn a_return_that_hides_nothing_is_fine_in_rust() {
             "fn b(x: u8) -> u8 { if x > 1 { return 1; } 2 }\nassert_eq!(b(1), 1);",
         ),
         (
-            Runs,
+            Unsure,
             "struct B;\nimpl B { fn b(x: u8) -> u8 { return 1; } }\nassert_eq!(B::b(1), 1);",
         ),
         (Runs, "assert!(b());"),
-        (Runs, "b();"),
-        (Runs, ""),
+        // Nothing that is known as a check.
+        (Unsure, "b();"),
+        (Unsure, ""),
     ]);
 }
 
@@ -229,7 +233,7 @@ fn a_return_before_the_check_is_a_doubt_in_go() {
             "if short() {\n\tt.Log(1)\n\tt.Skip()\n\treturn\n}\nt.Fatal(1)",
         ),
         (
-            Runs,
+            Unsure,
             "for i := 0; i < 9; i++ {\n\tif x() {\n\t\treturn\n\t}\n}\nt.Fatal(\"late\")",
         ),
         (
@@ -245,7 +249,7 @@ fn a_return_before_the_check_is_a_doubt_in_go() {
             "s := server(func(w W, r *R) {\n\tif r.old { return }\n\tw.Write(1)\n})\nif s.get() != 1 {\n\tt.Fatal(1)\n}",
         ),
         (
-            Runs,
+            Unsure,
             "select {\ncase <-done:\ncase <-time.After(1):\n\tt.Fatal(\"late\")\n}",
         ),
     ]);
@@ -339,15 +343,15 @@ fn a_return_before_the_check_is_a_doubt_in_javascript() {
             "function b() { if (d) return 1; return 2; }\nexpect(b()).toBe(2);",
         ),
         (
-            Runs,
+            Unsure,
             "if (a) { expect(1).toBe(2); return; }\nexpect(1).toBe(3);",
         ),
         (
-            Runs,
+            Unsure,
             "expect.assertions(1);\nif (a) return;\nexpect(1).toBe(2);",
         ),
         (
-            Runs,
+            Unsure,
             "expect.hasAssertions();\nif (a) { expect(1).toBe(2); }",
         ),
         (Runs, "return expect(b()).resolves.toBe(2);"),
@@ -398,15 +402,15 @@ fn a_return_before_the_check_is_a_doubt_in_python() {
             "    class B:\n        def b(self):\n            if a:\n                return 1\n            return 2\n    assert B().b() == 2",
         ),
         (
-            Runs,
+            Unsure,
             "    for _ in range(9):\n        if pay():\n            return\n    pytest.fail('late')",
         ),
         (
-            Runs,
+            Unsure,
             "    while True:\n        if pay():\n            return\n        sleep(1)",
         ),
         (
-            Runs,
+            Unsure,
             "    if a:\n        assert b\n        return\n    assert 1 == 2",
         ),
     ]);
@@ -447,7 +451,7 @@ fn a_return_before_the_check_is_a_doubt_in_java() {
             "B b = new B() { public int c() { if (a) return 1; return 2; } };\nassertEquals(1, b.c());",
         ),
         (
-            Runs,
+            Unsure,
             "for (int i = 0; i < 9; i++) { if (pay()) return; }\nfail(\"late\");",
         ),
     ]);
@@ -461,14 +465,14 @@ fn checks_that_only_run_under_a_condition_are_a_doubt_in_rust() {
             "for x in all() { let Some(y) = x else { continue }; assert!(y); }",
         ),
         (Unsure, "if a() {} else if check_card(1) {}"),
-        (Runs, "if check_card(1) {}"),
+        (Unsure, "if check_card(1) {}"),
         (
             Unsure,
             "match a() { A if check_card(1) => b(), C => assert!(d()) }",
         ),
         (Unsure, "match a() {}\nif b() { assert!(c()); }"),
         (
-            Runs,
+            Unsure,
             "let x = b().unwrap_or_else(|| panic!(\"no\"));\nc(x);",
         ),
         (Unsure, "if docker() { assert_eq!(1, 2); }"),
@@ -489,29 +493,29 @@ fn checks_that_only_run_under_a_condition_are_a_doubt_in_rust() {
             "for x in all() { if x.old { continue; } assert!(x.new); }",
         ),
         (Unsure, "#[cfg(windows)]\nassert_eq!(1, 2);"),
-        (Runs, "#[allow(unused)]\nassert_eq!(1, 2);"),
-        (Runs, "if a() { assert!(b()); } else { assert!(c()); }"),
+        (Unsure, "#[allow(unused)]\nassert_eq!(1, 2);"),
+        (Unsure, "if a() { assert!(b()); } else { assert!(c()); }"),
         (
-            Runs,
+            Unsure,
             "if a() { assert!(b()); } else if d() { assert!(e()); } else { panic!(\"c\"); }",
         ),
-        (Runs, "if a() != 1 { panic!(\"no\"); }"),
+        (Unsure, "if a() != 1 { panic!(\"no\"); }"),
         (
-            Runs,
+            Unsure,
             "match a() { Some(x) => assert_eq!(x, 1), None => panic!(\"no\") }",
         ),
         (
-            Runs,
+            Unsure,
             "match a() { Some(1) => {} other => panic!(\"{other:?}\") }",
         ),
-        (Runs, "let Some(1) = a() else { panic!(\"no\") };"),
+        (Unsure, "let Some(1) = a() else { panic!(\"no\") };"),
         (
-            Runs,
+            Unsure,
             "let x = match a() { Some(x) => x, None => panic!(\"no\") };\nb(x);",
         ),
-        (Runs, "for x in [1, 2] { assert_eq!(x, 1); }"),
+        (Unsure, "for x in [1, 2] { assert_eq!(x, 1); }"),
         (
-            Runs,
+            Unsure,
             "for x in [1, 2] { let y = x; if y > 1 { assert_eq!(y, 1); } else { assert_eq!(y, 2); } }",
         ),
         (Runs, "if a() { assert!(b()); }\nassert!(c());"),
@@ -519,9 +523,9 @@ fn checks_that_only_run_under_a_condition_are_a_doubt_in_rust() {
             Runs,
             "let x = loop { if let Some(x) = b() { break x; } };\nassert!(x);",
         ),
-        (Runs, "{ let x = 1; assert!(x); }"),
-        (Runs, "unsafe { assert!(b()); }"),
-        (Runs, "loop { assert!(b()); if c() { break; } }"),
+        (Unsure, "{ let x = 1; assert!(x); }"),
+        (Unsure, "unsafe { assert!(b()); }"),
+        (Unsure, "loop { assert!(b()); if c() { break; } }"),
     ]);
 }
 
@@ -539,20 +543,20 @@ fn checks_that_only_run_under_a_condition_are_a_doubt_in_go() {
             "switch x() {\ncase 1:\n\trequire.Equal(t, 1, 2)\ndefault:\n}",
         ),
         (
-            Runs,
+            Unsure,
             "switch x() {\ncase 1:\n\trequire.Equal(t, 1, 2)\ndefault:\n\tt.Fatal(1)\n}",
         ),
         (Runs, "if x := y(); x != 1 {\n\tt.Fatal(1)\n}"),
         (
-            Runs,
+            Unsure,
             "for _, c := range []struct{ a int }{{1}, {2}} {\n\tif c.a != 1 {\n\t\tt.Error(1)\n\t}\n}",
         ),
         (
-            Runs,
+            Unsure,
             "for _, c := range cards {\n\tt.Run(c.name, func(t *testing.T) {\n\t\tif c.a != 1 {\n\t\t\tt.Error(1)\n\t\t}\n\t})\n}",
         ),
-        (Runs, "require.Equal(t, 1, 2)"),
-        (Runs, "b(t)"),
+        (Unsure, "require.Equal(t, 1, 2)"),
+        (Unsure, "b(t)"),
     ]);
 }
 
@@ -560,11 +564,11 @@ fn checks_that_only_run_under_a_condition_are_a_doubt_in_go() {
 fn checks_that_only_run_under_a_condition_are_a_doubt_in_javascript() {
     script(&[
         (
-            Runs,
+            Unsure,
             "switch (a) { case 1: case 2: expect(1).toBe(2); break; default: expect(1).toBe(3); }",
         ),
-        (Runs, "b(c?.d, expect(1).toBe(2));"),
-        (Runs, "b(c ?? d, expect(1).toBe(2));"),
+        (Unsure, "b(c?.d, expect(1).toBe(2));"),
+        (Unsure, "b(c ?? d, expect(1).toBe(2));"),
         (Unsure, "if (a) { expect(1).toBe(2); }"),
         (Unsure, "if (a) expect(1).toBe(2);"),
         (Unsure, "a && expect(1).toBe(2);"),
@@ -575,13 +579,14 @@ fn checks_that_only_run_under_a_condition_are_a_doubt_in_javascript() {
         ),
         (Unsure, "while (a) { expect(1).toBe(2); }"),
         (
-            Runs,
+            Unsure,
             "switch (a) { case 1: case 2: expect(1).toBe(2); break; default: throw new Error(); }",
         ),
-        (Runs, "if (a) expect(1).toBe(2); else expect(1).toBe(3);"),
-        (Runs, "for (const c of cards) expect(c).toBe(2);"),
+        (Unsure, "if (a) expect(1).toBe(2); else expect(1).toBe(3);"),
+        (Unsure, "for (const c of cards) expect(c).toBe(2);"),
         (Runs, "const { b } = c ?? d;\nexpect(b?.e).toBe(2);"),
-        (Runs, "do { expect(1).toBe(2); } while (a);"),
+        (Unsure, "do { expect(1).toBe(2); } while (a);"),
+        (Unsure, "for await (const c of b())\n  expect(c).toBe(2);"),
     ]);
 }
 
@@ -599,18 +604,18 @@ fn checks_that_only_run_under_a_condition_are_a_doubt_in_python() {
             "    match a:\n        case 1:\n            assert b",
         ),
         (
-            Runs,
+            Unsure,
             "    match a:\n        case 1:\n            assert b\n        case _:\n            assert c",
         ),
         (
-            Runs,
+            Unsure,
             "    if a:\n        assert 1 == 2\n    else:\n        assert 1 == 3",
         ),
-        (Runs, "    if a:\n        raise AssertionError(1)"),
-        (Runs, "    for a in b:\n        assert a"),
-        (Runs, "    with open(a) as b:\n        assert b"),
-        (Runs, "    with pytest.raises(ValueError):\n        b()"),
-        (Runs, "    async with a:\n        assert b"),
+        (Unsure, "    if a:\n        raise AssertionError(1)"),
+        (Unsure, "    for a in b:\n        assert a"),
+        (Unsure, "    with open(a) as b:\n        assert b"),
+        (Unsure, "    with pytest.raises(ValueError):\n        b()"),
+        (Unsure, "    async with a:\n        assert b"),
     ]);
 }
 
@@ -618,7 +623,7 @@ fn checks_that_only_run_under_a_condition_are_a_doubt_in_python() {
 fn checks_that_only_run_under_a_condition_are_a_doubt_in_java() {
     java(&[
         (
-            Runs,
+            Unsure,
             "int x = switch (a) { case 1 -> 2; default -> throw new B(); };",
         ),
         (Unsure, "if (a) { assertEquals(1, 2); }"),
@@ -628,11 +633,11 @@ fn checks_that_only_run_under_a_condition_are_a_doubt_in_java() {
             "switch (a) { case 1 -> assertEquals(1, 2); default -> b(); }",
         ),
         (
-            Runs,
+            Unsure,
             "switch (a) { case 1 -> assertEquals(1, 2); default -> fail(); }",
         ),
-        (Runs, "if (a) assertEquals(1, 2); else fail();"),
-        (Runs, "for (Card c : cards) assertEquals(1, c);"),
+        (Unsure, "if (a) assertEquals(1, 2); else fail();"),
+        (Unsure, "for (Card c : cards) assertEquals(1, c);"),
     ]);
 }
 
@@ -653,11 +658,11 @@ fn a_caught_check_is_a_doubt_in_javascript() {
             "try { await b(); fail('no'); } catch (e) { console.log(e); }",
         ),
         (Unsure, "b().then(() => expect(1).toBe(2)).catch(() => {});"),
-        (Runs, "try { expect(1).toBe(2); } catch (e) { throw e; }"),
-        (Runs, "try { expect(1).toBe(2); } finally { b(); }"),
-        (Runs, "try { b(); } finally { expect(1).toBe(2); }"),
+        (Unsure, "try { expect(1).toBe(2); } catch (e) { throw e; }"),
+        (Unsure, "try { expect(1).toBe(2); } finally { b(); }"),
+        (Unsure, "try { b(); } finally { expect(1).toBe(2); }"),
         (
-            Runs,
+            Unsure,
             "try { await b(); fail('no'); } catch (e) { expect(e.code).toBe(2); }",
         ),
         (Runs, "try { b(); } catch {}\nexpect(1).toBe(2);"),
@@ -693,19 +698,19 @@ fn a_caught_check_is_a_doubt_in_python() {
             "    with contextlib.suppress(AssertionError):\n        assert a",
         ),
         (
-            Runs,
+            Unsure,
             "    try:\n        assert a\n    except Exception:\n        raise",
         ),
         (
-            Runs,
+            Unsure,
             "    try:\n        assert a\n    finally:\n        b()",
         ),
         (
-            Runs,
+            Unsure,
             "    try:\n        a()\n    except OSError:\n        pass\n    else:\n        pytest.fail('no')",
         ),
         (
-            Runs,
+            Unsure,
             "    try:\n        a()\n        self.fail('no')\n    except OSError as e:\n        assert e.code == 1",
         ),
     ]);
@@ -735,16 +740,16 @@ fn a_caught_check_is_a_doubt_in_java() {
             "try { b(); fail(); } catch (IOException | Error e) { }",
         ),
         (
-            Runs,
+            Unsure,
             "try { b(); fail(); } catch (IOException expected) { }",
         ),
         (
-            Runs,
+            Unsure,
             "try { b(); fail(); } catch (IOException e) { assertEquals(1, e.code); }",
         ),
-        (Runs, "try (B b = c()) { assertEquals(1, b.d()); }"),
+        (Unsure, "try (B b = c()) { assertEquals(1, b.d()); }"),
         (
-            Runs,
+            Unsure,
             "try { assertEquals(1, b()); } catch (IOException e) { throw new RuntimeException(e); }",
         ),
     ]);
@@ -764,7 +769,10 @@ fn a_caught_check_is_a_doubt_in_rust() {
 #[test]
 fn a_check_that_nobody_waits_for_is_a_doubt_in_javascript() {
     script(&[
-        (Runs, "cards.forEach(function (x) { expect(x).toBe(2); });"),
+        (
+            Unsure,
+            "cards.forEach(function (x) { expect(x).toBe(2); });",
+        ),
         (Unsure, "b().then(x => { expect(x).toBe(2); });"),
         (Unsure, "b().then(x => expect(x).toBe(2));"),
         (Unsure, "setTimeout(() => { expect(1).toBe(2); }, 10);"),
@@ -773,29 +781,29 @@ fn a_check_that_nobody_waits_for_is_a_doubt_in_javascript() {
         (Unsure, "expect(b()).rejects.toThrow();"),
         (Unsure, "await b().catch(e => { expect(e).toBe(2); });"),
         (Unsure, "b(() => { expect(1).toBe(2); });"),
-        (Runs, "await b().then(x => { expect(x).toBe(2); });"),
-        (Runs, "return b().then(x => { expect(x).toBe(2); });"),
+        (Unsure, "await b().then(x => { expect(x).toBe(2); });"),
+        (Unsure, "return b().then(x => { expect(x).toBe(2); });"),
         (Runs, "await expect(b()).resolves.toBe(2);"),
         (Runs, "return expect(b()).rejects.toThrow();"),
-        (Runs, "cards.forEach(x => { expect(x).toBe(2); });"),
-        (Runs, "cards.forEach(x => expect(x).toBe(2));"),
-        (Runs, "await waitFor(() => expect(1).toBe(2));"),
-        (Runs, "await waitFor(() => { expect(1).toBe(2); });"),
-        (Runs, "act(() => { b(); expect(1).toBe(2); });"),
+        (Unsure, "cards.forEach(x => { expect(x).toBe(2); });"),
+        (Unsure, "cards.forEach(x => expect(x).toBe(2));"),
+        (Unsure, "await waitFor(() => expect(1).toBe(2));"),
+        (Unsure, "await waitFor(() => { expect(1).toBe(2); });"),
+        (Unsure, "act(() => { b(); expect(1).toBe(2); });"),
         (
-            Runs,
+            Unsure,
             "await test.step('c', async () => { expect(1).toBe(2); });",
         ),
         (
-            Runs,
+            Unsure,
             "cy.get('a').should($a => { expect($a).to.have.length(1); });",
         ),
         (Runs, "expect(() => { b(); }).toThrow();"),
         (
-            Runs,
+            Unsure,
             "const check = x => { expect(x).toBe(2); };\ncheck(1);",
         ),
-        (Runs, "function sees(x) { expect(x).toBe(2); }\nsees(1);"),
+        (Unsure, "function sees(x) { expect(x).toBe(2); }\nsees(1);"),
         (Unsure, "function sees(x) { expect(x).toBe(2); }"),
         (
             Unsure,
@@ -809,15 +817,15 @@ fn a_check_that_nobody_waits_for_is_a_doubt_in_javascript() {
         &[
             (Runs, "it('a', () => expect(b()).resolves.toBe(2));"),
             (
-                Runs,
+                Unsure,
                 "it('a', () => b().then(x => { expect(x).toBe(2); }));",
             ),
             (
-                Runs,
+                Unsure,
                 "it('a', done => { b(x => { expect(x).toBe(2); done(); }); });",
             ),
             (
-                Runs,
+                Unsure,
                 "it('a', function (done) { b(x => { expect(x).toBe(2); done(); }); });",
             ),
             (
@@ -840,17 +848,20 @@ fn a_check_that_nobody_waits_for_is_a_doubt_in_go() {
             "http.HandleFunc(\"/\", func(w W, r *R) {\n\tif r.a != 1 {\n\t\tt.Error(1)\n\t}\n})",
         ),
         (
-            Runs,
+            Unsure,
             "defer func() {\n\tif x() != 1 {\n\t\tt.Error(1)\n\t}\n}()",
         ),
-        (Runs, "func() {\n\tif x() != 1 {\n\t\tt.Error(1)\n\t}\n}()"),
         (
-            Runs,
+            Unsure,
+            "func() {\n\tif x() != 1 {\n\t\tt.Error(1)\n\t}\n}()",
+        ),
+        (
+            Unsure,
             "f.Fuzz(func(t *testing.T, a int) {\n\tif a != 1 {\n\t\tt.Error(1)\n\t}\n})",
         ),
-        (Runs, "t.Cleanup(func() { require.Equal(t, 1, 2) })"),
+        (Unsure, "t.Cleanup(func() { require.Equal(t, 1, 2) })"),
         (
-            Runs,
+            Unsure,
             "sees := func(x int) {\n\tif x != 1 {\n\t\tt.Error(1)\n\t}\n}\nsees(1)",
         ),
     ]);
@@ -860,20 +871,20 @@ fn a_check_that_nobody_waits_for_is_a_doubt_in_go() {
 fn a_check_that_nobody_waits_for_is_a_doubt_in_rust() {
     rust(&[
         (Unsure, "let all = b().map(|x| assert!(x));"),
-        (Runs, "b().for_each(|x| -> () { assert!(x) });"),
+        (Unsure, "b().for_each(|x| -> () { assert!(x) });"),
         (Unsure, "std::thread::spawn(|| { assert_eq!(1, 2); });"),
         (Unsure, "tokio::spawn(async { assert_eq!(1, 2); });"),
         (Unsure, "let all = b().map(|x| { assert!(x); x });"),
-        (Runs, "rt.block_on(async { assert_eq!(1, 2); });"),
+        (Unsure, "rt.block_on(async { assert_eq!(1, 2); });"),
         (
-            Runs,
+            Unsure,
             "Runtime::new().unwrap().block_on(async move { assert_eq!(1, 2); })",
         ),
-        (Runs, "b().for_each(|x| assert!(x));"),
-        (Runs, "let sees = |x| assert_eq!(x, 2);\nsees(1);"),
-        (Runs, "fn sees(x: u8) { assert_eq!(x, 2); }\nsees(1);"),
+        (Unsure, "b().for_each(|x| assert!(x));"),
+        (Unsure, "let sees = |x| assert_eq!(x, 2);\nsees(1);"),
+        (Unsure, "fn sees(x: u8) { assert_eq!(x, 2); }\nsees(1);"),
         (
-            Runs,
+            Unsure,
             "insta::with_settings!({ a => 1 }, { insta::assert_snapshot!(b()); });",
         ),
     ]);
@@ -883,7 +894,7 @@ fn a_check_that_nobody_waits_for_is_a_doubt_in_rust() {
 fn a_check_that_nobody_waits_for_is_a_doubt_in_python() {
     python(&[
         (Unsure, "    def b():\n        assert c\n    on(b)"),
-        (Runs, "    def b():\n        assert c\n    b()"),
+        (Unsure, "    def b():\n        assert c\n    b()"),
     ]);
 }
 
@@ -892,8 +903,8 @@ fn a_check_that_nobody_waits_for_is_a_doubt_in_java() {
     java(&[
         (Unsure, "executor.submit(() -> { assertEquals(1, 2); });"),
         (Unsure, "new Thread(() -> assertEquals(1, 2)).start();"),
-        (Runs, "cards.forEach(c -> assertEquals(1, c));"),
-        (Runs, "assertAll(() -> assertEquals(1, 2));"),
-        (Runs, "await().untilAsserted(() -> assertEquals(1, 2));"),
+        (Unsure, "cards.forEach(c -> assertEquals(1, c));"),
+        (Unsure, "assertAll(() -> assertEquals(1, 2));"),
+        (Unsure, "await().untilAsserted(() -> assertEquals(1, 2));"),
     ]);
 }

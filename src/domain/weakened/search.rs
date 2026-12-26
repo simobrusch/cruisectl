@@ -38,8 +38,7 @@ mod runs;
 mod rust;
 mod script;
 mod script_names;
-mod shape;
-mod signs;
+mod sure;
 
 use std::collections::{HashMap, HashSet};
 
