@@ -186,17 +186,15 @@ async fn a_task_that_can_not_be_saved_leaves_no_login_behind() {
 #[tokio::test]
 async fn a_program_without_a_home_for_a_terminal_does_not_start() {
     let stage = Stage::new();
-    for program in [Program::Copilot] {
-        let mut job = live_job();
-        job.choice.program = program;
-        job.choice.allowed = vec![program];
-        let opened = stage.runner.open(&stage.place(), job).await;
-        let why = opened.err().expect("a refusal");
-        assert!(
-            matches!(&why, NotOpened::Failed(why) if why.contains("can't work in a terminal")),
-            "{why:?}"
-        );
-    }
+    let mut job = live_job();
+    job.choice.program = Program::Copilot;
+    job.choice.allowed = vec![Program::Copilot];
+    let opened = stage.runner.open(&stage.place(), job).await;
+    let why = opened.err().expect("a refusal");
+    assert!(
+        matches!(&why, NotOpened::Failed(why) if why.contains("can't work in a terminal")),
+        "{why:?}"
+    );
 }
 
 #[tokio::test]

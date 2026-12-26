@@ -40,7 +40,7 @@ branch = \"{key}\"
 [[repos]]
 path = \"~/folder\"
 github = \"Shop/API\"
-agents = [\"claude\"]
+agents = [\"claude\", \"opencode\"]
 "
     .into();
 

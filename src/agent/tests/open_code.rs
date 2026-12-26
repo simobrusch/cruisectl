@@ -59,6 +59,7 @@ impl Open {
                  echo \"{{\\\"data\\\": {{\\\"id\\\": \\\"$id\\\", \\\"cost\\\": ${{cost:-0.025}},\"
                  echo \"\\\"tokens\\\": {{\\\"input\\\": 2000}} $rights}}}}\"; exit $code;;
              debug) [ \"$2 $3\" = 'agents --standalone' ] || exit 2
+                 : >>\"$OPENCODE_DB\"
                  rules=$(printf %s \"$OPENCODE_CONFIG_CONTENT\" |
                      sed 's/.*\"permissions\":\\[\\([^]]*\\)\\],\"policies\".*/\\1/')
                  sed \"s|RULES|[$rules]|g;s|MORE|$rules|\" <<'AGENTS'\n{AGENTS}\nAGENTS

@@ -35,7 +35,7 @@ fn going_on() -> LiveJob {
 fn failed(opened: Result<Opened, NotOpened>) -> String {
     match opened.err().expect("a refusal") {
         NotOpened::Failed(why) => why,
-        other => panic!("{other:?}"),
+        other @ NotOpened::NeedsLogin { .. } => panic!("{other:?}"),
     }
 }
 
@@ -245,10 +245,12 @@ async fn an_opencode_that_would_not_ask_does_not_start() {
     let without = format!(r#"[{{"id":"build","permissions":[{all}]}}]"#);
     let one_without = format!(r#"[{{"id":"plan","permissions":RULES}},{}"#, &without[1..]);
     let loosened = format!(r#"[{{"id":"build","permissions":[MORE,{all}]}}]"#);
+    let new_effect = loosened.replace("allow", "later");
     for (answer, words) in [
         (&*without, "would not ask you"),
         (&one_without, "would not ask you"),
         (&loosened, "would not ask you"),
+        (&new_effect, "would not ask you"),
         (r#"[{"id":"build"}]"#, "would not ask you"),
         ("[]", "didn't answer a question"),
         ("{}", "didn't answer a question"),
@@ -260,10 +262,12 @@ async fn an_opencode_that_would_not_ask_does_not_start() {
         assert!(why.contains(words), "{answer}: {why}");
         assert!(stage.is_clean(), "{answer}");
     }
-    // Its own rules come before ours, and what it forbids by itself does no harm.
+    // Its own rules come before ours, and what it forbids by itself does no harm. Its
+    // answer has the prompts of all agents.
     let deny = all.replace("allow", "deny");
+    let prompt = "x".repeat(200 * 1024);
     stage.has_agents(&format!(
-        r#"[{{"id":"build","permissions":[{all},MORE,{deny}]}}]"#
+        r#"[{{"id":"build","system":"{prompt}","permissions":[{all},MORE,{deny}]}}]"#
     ));
     assert!(stage.open(live_job()).await.is_ok());
 }

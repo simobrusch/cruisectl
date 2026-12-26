@@ -17,10 +17,8 @@ use crate::agent::{AgentPlace, Runner};
 use crate::domain::work::{Conversation, WorkId};
 use crate::pty::AgentHome;
 
-const ASKS_NOTHING: &str = "This OpenCode would not ask you before it changes files or runs \
-    commands, so the agent didn't start. If this computer has rules for OpenCode in \
-    /etc/opencode, they can be the reason. Otherwise update cruisectl, or choose another AI \
-    program.";
+const ASKS_NOTHING: &str = "This version of OpenCode would not ask you before it changes files or \
+    runs commands, so the agent didn't start. Update cruisectl, or choose another AI program.";
 
 impl Runner {
     /// Makes the home for a conversation in a terminal, with the key.
