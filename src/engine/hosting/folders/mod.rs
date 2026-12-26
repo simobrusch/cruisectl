@@ -8,6 +8,7 @@ mod beside;
 mod failure;
 mod inspect;
 mod linked;
+mod live;
 mod quiet;
 mod temp;
 
@@ -24,6 +25,7 @@ pub(super) use self::beside::Beside;
 use self::failure::{failed, question};
 use self::linked::Linked;
 pub(super) use self::linked::repo_in;
+pub(super) use self::live::{LiveFolders, Look, Opening};
 use self::temp::Temps;
 use super::ReadSettings;
 use crate::agent::{AgentPlace, Runner, TestEnd, TestStop};
@@ -440,4 +442,4 @@ fn without_stop(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::engine::hosting) mod tests;

@@ -29,6 +29,7 @@ mod on_screen;
 mod pane_frame;
 mod pane_input;
 mod pane_news;
+mod pane_notes;
 mod pane_questions;
 mod panes;
 mod pasted;
@@ -45,6 +46,7 @@ mod split_hints;
 mod split_mouse;
 mod split_stories;
 mod sprints;
+mod start_agent;
 mod subject;
 mod terminals;
 mod together;
@@ -230,6 +232,7 @@ pub struct App {
     asked: Vec<new_story::Asked>,
     /// What it hasn't answered about sprints.
     sprints_asked: Vec<sprints::Asked>,
+    agents: start_agent::Agents,
     /// What the screens show from GitHub. The detail view has its own.
     looks: Looks,
     ai: new_story::AiStories,
@@ -309,6 +312,7 @@ impl App {
             works_news: WorksNews::Known,
             asked: Vec::new(),
             sprints_asked: Vec::new(),
+            agents: start_agent::Agents::default(),
             looks: Looks::default(),
             ai: new_story::AiStories::default(),
             posts: posts::Posts::default(),
@@ -405,12 +409,14 @@ impl App {
                 self.busy = None;
                 self.leave_missing_item();
                 self.follow_unsaved();
+                self.follow_agent_story();
                 self.close_saved_ideas();
                 self.tell_elsewhere();
                 self.follow_stories();
                 self.tell_unsent();
                 self.tell_works();
                 self.leave_missing_panes();
+                self.follow_notes();
                 self.follow_story_held();
                 self.follow_session_held();
                 self.follow_names();
@@ -441,6 +447,10 @@ impl App {
             ToUi::Sprint { ask, answer } => {
                 self.last_click = None;
                 self.on_sprint_answer(ask, *answer);
+            }
+            ToUi::Agent { ask, answer } => {
+                self.last_click = None;
+                self.on_agent_answer(ask, *answer);
             }
             ToUi::Details { ask, key, answer } => self.on_details(ask, &key, answer),
             ToUi::Draft { ask, answer } => self.on_draft(ask, &answer),
