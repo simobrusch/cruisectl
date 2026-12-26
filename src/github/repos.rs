@@ -77,6 +77,10 @@ impl Lists {
         self.read_all_soon();
     }
 
+    pub fn watched(&self) -> Watched {
+        lock(&self.watched).clone()
+    }
+
     pub fn ai_reviewers(&self) -> Vec<String> {
         lock(&self.watched).ai_reviewers.clone()
     }
@@ -202,7 +206,7 @@ pub(super) async fn fetch(
 ) -> Result<GitHubFetched, Failed> {
     let started = Instant::now();
     let is_urgent = lists.is_urgent.swap(false, Ordering::Relaxed);
-    let watched = lock(&lists.watched).clone();
+    let watched = lists.watched();
     let mut rhythm = lock(&lists.rhythm).clone();
     if ask.whole || is_urgent {
         rhythm.turns.clear();
@@ -276,7 +280,7 @@ fn by_name<'a>(
 }
 
 /// Whether the other repos would fail in the same way.
-fn concerns_all(error: &Failed) -> bool {
+pub(super) fn concerns_all(error: &Failed) -> bool {
     matches!(
         error,
         Failed::Offline | Failed::Login(_) | Failed::Limit { .. } | Failed::NotSent(_)

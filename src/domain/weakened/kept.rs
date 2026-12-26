@@ -42,7 +42,8 @@ impl Compared<'_> {
             };
             if let Some(code) = now.idle.as_ref().filter(|_| was.idle.is_none()) {
                 let (path, name) = (&self.files[new.file].path, &new.test.name);
-                let gone = Weakened::new(WeakKind::TestGone, path, [name, code], "empty");
+                let place = format!("empty\n{}", old.print());
+                let gone = Weakened::new(WeakKind::TestGone, path, [name, code], &place);
                 let gone = gone.at(Some(new.test.line)).saying(words::empty(name));
                 judged[new.file].weakened.push(gone);
                 continue;
@@ -140,7 +141,10 @@ impl Compared<'_> {
         let now = shown(self.files[new.file].now.as_ref(), &loss.weaker);
         let (name, path) = (&new.test.name, &self.files[new.file].path);
         let (before, after) = (old.test.checks.len(), new.test.checks.len());
-        let place = format!("checks\n{name}\n{}", loss.gone.len());
+        let mut place = format!("checks\n{name}\n{}", loss.gone.len());
+        if is_elsewhere(old, new) {
+            place = format!("{place}\n{}\n{path}", self.files[old.file].path);
+        }
         let found = |file: usize, line, words| {
             let path = &self.files[file].path;
             let found = Weakened::new(WeakKind::TestWeaker, path, [&was, &now], &place);

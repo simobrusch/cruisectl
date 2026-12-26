@@ -1,0 +1,27 @@
+---
+source: tests/ui/merging.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left            6 need you   2 working   1 waiting
+ My work  Board                                                  synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────
+ Merge shop/billing-api#83 "Add audit log endpoint"
+ Commit 5d1c0a7 into "main".
+ It is clean.
+
+ How   > [One commit]    Merge commit     Rebase
+▌Title > Add audit log endpoint (#83)
+
+ Markdown.
+
+
+
+
+
+
+
+
+
+
+ Ctrl+s Merge   Tab Next   → Change   Ctrl+e Editor   Esc Cancel

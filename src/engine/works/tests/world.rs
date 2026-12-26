@@ -39,6 +39,19 @@ pub struct FakePr {
     pub asked: Vec<Sha>,
 }
 
+/// A test that is gone, with this ID.
+pub fn weak_change(id: &str) -> WeakChange {
+    WeakChange::Check(Weakened {
+        id: WeakId(id.into()),
+        kind: WeakKind::TestGone,
+        path: "tests/pay.rs".into(),
+        line: Some(3),
+        was: "fn it_pays()".into(),
+        now: String::new(),
+        words: "The test it_pays is gone.".into(),
+    })
+}
+
 /// What goes wrong, or is there from the beginning.
 #[expect(
     clippy::struct_excessive_bools,
@@ -90,7 +103,7 @@ pub struct Plan {
     pub facts_take: Option<Duration>,
     /// The next look for a deed gets this answer.
     pub bad_look: Option<PortError>,
-    /// The ID of a check that the agent weakened, until somebody accepts it.
+    /// The ID of a check that the agent weakened. See [`weak_change`].
     pub weakened: Option<String>,
     /// The login that the works act for, if it isn't [`ME`].
     pub me: Option<String>,

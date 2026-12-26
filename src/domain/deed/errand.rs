@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::Deed;
-use crate::domain::{PrId, RemarkId};
+use crate::domain::{LineRemark, PrId, RemarkId};
 
 /// A deed, and perhaps one that follows it. One question names both.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +40,10 @@ pub struct TextRef {
     pub id: Uuid,
     /// The older versions, for which this one stands now.
     pub instead: Vec<Uuid>,
+    /// The notes without a line whose words are in the text now. They leave the draft of
+    /// the review once the text is kept.
+    #[serde(default)]
+    pub notes: Vec<LineRemark>,
 }
 
 impl TextRef {
@@ -51,8 +55,10 @@ impl TextRef {
 
 impl From<Uuid> for TextRef {
     fn from(id: Uuid) -> Self {
-        let instead = Vec::new();
-        Self { id, instead }
+        Self {
+            id,
+            ..Self::default()
+        }
     }
 }
 
@@ -155,6 +161,9 @@ pub struct KeptText {
     /// The GitHub login that it was for.
     pub me: Option<String>,
     pub deed: Deed,
+    /// See [`TextRef::notes`].
+    #[serde(default)]
+    pub notes: Vec<LineRemark>,
     pub at: Timestamp,
 }
 

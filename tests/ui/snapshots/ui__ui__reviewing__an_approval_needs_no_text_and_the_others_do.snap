@@ -1,0 +1,43 @@
+---
+source: tests/ui/reviewing.rs
+expression: ui.text()
+---
+  DEMO    Sprint 42   4 days left                                6 need you   2 working   1 waiting
+ My work  Board                                                                      synced 20s ago
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Review shop/billing-api#91 "Token refresh"
+ Commit e80d47b.
+
+ Verdict > [Approve]    Request changes     Comment
+
+ Markdown.
+
+
+
+
+▌
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ Ctrl+s Send   Tab Next   Ctrl+e Editor   Esc Cancel

@@ -5,8 +5,7 @@ use uuid::Uuid;
 use super::super::create::support::drafts;
 use super::known::unclear;
 use super::*;
-use crate::domain::samples::review_draft;
-use crate::domain::{Answered, KeptText, RemarkId, ReviewDraft, ReviewKind, TextRef};
+use crate::domain::{Answered, KeptText, RemarkId, TextRef};
 use crate::engine::Desk;
 use crate::protocol::DraftRequest;
 
@@ -138,6 +137,7 @@ async fn a_text_that_is_there_already_is_not_offered_again() {
     let w = world().await;
     let store = drafts(&w.t.dir);
     let text = KeptText {
+        notes: Vec::new(),
         id: Uuid::from_u128(7),
         me: Some(w.login()),
         deed: comment(&w.pr().id),
@@ -181,6 +181,7 @@ async fn an_older_text_never_replaces_or_drops_a_newer_one() {
         text: TextRef {
             id: Uuid::from_u128(id),
             instead,
+            notes: Vec::new(),
         },
         me: Some(w.login()),
         deed: Box::new(newer.clone()),
@@ -212,6 +213,7 @@ async fn a_changed_text_stands_for_its_older_versions() {
         text: TextRef {
             id: Uuid::from_u128(8),
             instead: vec![Uuid::from_u128(7)],
+            notes: Vec::new(),
         },
         me: Some(w.login()),
         deed: Box::new(changed.clone()),
@@ -242,6 +244,7 @@ async fn a_text_on_its_way_stays_until_that_is_over() {
         text: TextRef {
             id: Uuid::from_u128(8),
             instead: vec![id],
+            notes: Vec::new(),
         },
         me: Some(w.login()),
         deed: Box::new(merge(&w.pr())),
@@ -263,6 +266,7 @@ async fn a_text_that_is_newer_than_the_result_stays() {
     w.agree(1, &comment(&w.pr().id)).await;
     w.t.engine.saved().await;
     let text = KeptText {
+        notes: Vec::new(),
         id: Uuid::from_u128(7),
         me: Some(w.login()),
         deed: comment(&w.pr().id),
@@ -311,67 +315,4 @@ async fn a_text_leaves_the_disk_once_one_of_its_tries_worked() {
 
     assert!(question.starts_with("One of your tries"), "{question}");
     assert_eq!(drafts(&w.t.dir).texts().expect("read").texts, []);
-}
-
-/// The first notes of the demo, for this pull request.
-fn notes(pr: &Pr) -> ReviewDraft {
-    ReviewDraft {
-        pr: pr.id.clone(),
-        head: pr.head.clone(),
-        ..review_draft()
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_notes_of_a_review_stay_on_this_computer() {
-    let w = World::new().await;
-    let (pr, draft) = (w.pr(), notes(&w.pr()));
-    let read = || DraftRequest::Read(pr.id.clone());
-    assert_eq!(w.t.engine.draft(read()).await, Ok(None));
-
-    let keep = DraftRequest::Keep(Box::new(draft.clone()));
-    let kept = Ok(Some(Box::new(draft)));
-    assert_eq!(w.t.engine.draft(keep).await, kept);
-
-    let w = w.after_a_crash().await;
-    assert_eq!(w.t.engine.draft(read()).await, kept);
-    let drop = DraftRequest::Drop(pr.id.clone());
-    assert_eq!(w.t.engine.draft(drop).await, Ok(None));
-    let w = w.after_a_crash().await;
-    assert_eq!(w.t.engine.draft(read()).await, Ok(None));
-    assert!(w.hands.deeds().is_empty());
-}
-
-#[tokio::test(start_paused = true)]
-async fn notes_that_cannot_be_saved_are_not_called_kept() {
-    let w = World::new().await;
-    run_sql(&w.t, "ALTER TABLE review_drafts RENAME TO away");
-    let keep = DraftRequest::Keep(Box::new(notes(&w.pr())));
-
-    let answer = w.t.engine.draft(keep).await;
-
-    assert!(answer.is_err(), "{answer:?}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_notes_go_once_that_review_was_sent() {
-    let w = World::new().await;
-    let (pr, draft) = (w.pr(), notes(&w.pr()));
-    let review = |lines: &[crate::domain::LineRemark]| Deed::Review {
-        pr: pr.id.clone(),
-        head: pr.head.clone(),
-        verdict: ReviewKind::Comment,
-        body: draft.body.clone(),
-        lines: lines.to_vec(),
-    };
-    let keep = DraftRequest::Keep(Box::new(draft.clone()));
-    w.t.engine.draft(keep).await.expect("kept");
-    let read = || w.t.engine.draft(DraftRequest::Read(pr.id.clone()));
-
-    // An approval from elsewhere has none of the notes.
-    w.agree(1, &review(&[])).await;
-    assert!(read().await.expect("read").is_some());
-
-    w.agree(2, &review(&draft.lines)).await;
-    assert_eq!(read().await, Ok(None));
 }

@@ -23,6 +23,7 @@ fn id_of(text: &KeptText) -> DeedId {
 
 impl State {
     /// Takes those from before.
+    /// The engine can have ended before the notes in them left the draft of the review.
     pub fn load_texts(&mut self, found: Result<story_draft::Texts, String>) {
         match found {
             Ok(found) => {
@@ -32,17 +33,27 @@ impl State {
             }
             Err(why) => self.trouble.add(Source::Texts, [why]),
         }
+        for text in self.texts.0.clone() {
+            if let Deed::Review { pr, .. } = &text.deed {
+                self.drop_lost_notes(pr, &text.notes);
+            }
+        }
     }
 
     /// Those that the user can go on with: not what is on its way, or what GitHub
-    /// has.
+    /// has. No window needs to know which notes are in them.
     pub fn shown_texts(&self) -> Vec<KeptText> {
         let is_shown = |text: &&KeptText| {
             let id = id_of(text);
             let known = self.known.get(&id).map(|deed| deed.state);
             !self.deeds.has(&id) && known != Some(DeedState::Taken) && !self.was_sent(text)
         };
-        self.texts.0.iter().filter(is_shown).cloned().collect()
+        let shown = self.texts.0.iter().filter(is_shown).cloned();
+        let without_notes = |text| KeptText {
+            notes: Vec::new(),
+            ..text
+        };
+        shown.map(without_notes).collect()
     }
 
     /// Whether GitHub has it. The same text can have been written again since.
@@ -64,12 +75,17 @@ impl Engine {
     /// Drops the texts that GitHub has, going by what is known of their deeds. The
     /// engine can end before it does that itself.
     pub async fn drop_sent_texts(&self) {
-        let sent: Vec<Uuid> = {
+        self.drop_sent(|_| true).await;
+    }
+
+    async fn drop_sent(&self, is_one: impl Fn(&KeptText) -> bool) {
+        let ids: Vec<Uuid> = {
             let state = self.lock();
-            let sent = state.texts.0.iter().filter(|text| state.was_sent(text));
+            let texts = state.texts.0.iter();
+            let sent = texts.filter(|text| is_one(text) && state.was_sent(text));
             sent.map(|text| text.id).collect()
         };
-        for id in sent {
+        for id in ids {
             self.drop_text(Some(id)).await;
         }
     }
@@ -96,6 +112,10 @@ impl Engine {
 
     /// Another text never loses its place to this one, whatever the window calls it.
     async fn remember(&self, name: &TextRef, me: Option<String>, deed: Deed) -> Uuid {
+        let pr = match &deed {
+            Deed::Review { pr, .. } => Some(pr.clone()),
+            _ => None,
+        };
         let (text, old) = {
             let mut state = self.lock();
             let mut texts = state.texts.0.iter();
@@ -104,7 +124,14 @@ impl Engine {
             // It would seem to be sent already if it was older than that.
             let its = DeedId::of(me.as_deref(), &deed);
             let at = state.known.time_after(&its, Timestamp::now());
-            let text = KeptText { id, me, deed, at };
+            let notes = name.notes.clone();
+            let text = KeptText {
+                id,
+                me,
+                deed,
+                notes,
+                at,
+            };
             let mut old = state.idle_texts(&name.instead);
             old.retain(|old| *old != id);
             let texts = &mut state.texts.0;
@@ -113,11 +140,16 @@ impl Engine {
             (text, old)
         };
         let id = text.id;
-        self.write_text(move |store| {
+        let writing = self.write_text(move |store| {
             store.keep_text(&text)?;
             old.into_iter().try_for_each(|old| store.drop_text(old))
-        })
-        .await;
+        });
+        // Until then, only the draft of the review has these words for sure.
+        if writing.await
+            && let Some(pr) = pr
+        {
+            self.lock().drop_lost_notes(&pr, &name.notes);
+        }
         id
     }
 
@@ -147,26 +179,16 @@ impl Engine {
     /// The deed was found on GitHub, so nobody needs its text any more. One that was
     /// written again since stays.
     pub(super) async fn drop_text_of(&self, deed: &DeedId) {
-        let ids: Vec<Uuid> = {
-            let state = self.lock();
-            let its = state
-                .texts
-                .0
-                .iter()
-                .filter(|text| id_of(text) == *deed && state.was_sent(text));
-            its.map(|text| text.id).collect()
-        };
-        for id in ids {
-            self.drop_text(Some(id)).await;
-        }
+        self.drop_sent(|text| id_of(text) == *deed).await;
     }
 
+    /// Whether the disk has taken it.
     async fn write_text(
         &self,
         write: impl FnOnce(&DraftStore) -> Result<(), DraftError> + Send + 'static,
-    ) {
+    ) -> bool {
         let Some(desk) = self.desk() else {
-            return;
+            return false;
         };
         let store = desk.store.clone();
         let written = on_disk(move || write(&store).map_err(|error| error.to_string())).await;
@@ -177,6 +199,8 @@ impl Engine {
             if !state.stop.is_on {
                 self.publish_news(&mut state);
             }
+            return false;
         }
+        true
     }
 }
