@@ -266,7 +266,10 @@ async fn the_agent_hears_the_rules_of_the_repo_and_what_is_missing_of_them() {
     let job = &self::team(&stage).check_jobs()[0];
     let guide = "AGENTS.md:\n\nWrite tests.\n\nCLAUDE.md:\n\nBe brief.";
     assert_eq!(job.data["guide"], guide);
-    let left_out = json!(["docs/rules.md, which can't be read"]);
+    let left_out = json!([
+        "1 attachment: form.png",
+        "docs/rules.md, which can't be read"
+    ]);
     assert_eq!(job.data["left_out"], left_out);
 }
 

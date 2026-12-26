@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::domain::{
-    Block, Fingerprint, LeftOut, Missing, Readiness, ReadyAnswer, ReadyRecord, RichComment, Span,
-    StoryDetails, fixtures, samples,
+    Attachment, Block, Fingerprint, LeftOut, Linked, Missing, Readiness, ReadyAnswer, ReadyRecord,
+    RichComment, Span, StoryDetails, fixtures, samples,
 };
 use crate::jira::adf;
 
@@ -34,6 +34,9 @@ fn details() -> StoryDetails {
         older_comments: 0,
         comment_total: 2,
         comments_problem: None,
+        subtasks: Vec::new(),
+        links: Vec::new(),
+        attachments: Vec::new(),
         ..samples::details()
     }
 }

@@ -7,7 +7,7 @@ use crate::domain::weakened::{
     Agreed, ChangedLine, ControlFile, Controls, LinePart, WeakChange, WeakKind, Weakened,
 };
 use crate::domain::work::*;
-use crate::domain::{Fingerprint as StoryPrint, Readiness, ReadyAnswer, Sha, StoryKey};
+use crate::domain::{Fingerprint as StoryPrint, Readiness, ReadyAnswer, Sha, StoryDetails, StoryKey};
 use crate::store::Copies;
 use crate::store::tests::temp_store;
 
@@ -122,10 +122,21 @@ fn beside() -> Beside {
     }
 }
 
+/// Of the story with nothing around it, as the first versions saw it.
+fn story_print() -> StoryPrint {
+    let alone = StoryDetails {
+        subtasks: Vec::new(),
+        links: Vec::new(),
+        attachments: Vec::new(),
+        ..details()
+    };
+    StoryPrint::of(&stories()[0], &alone)
+}
+
 fn told() -> ToldStory {
     ToldStory {
         title: "Pay by card".into(),
-        print: StoryPrint::of(&stories()[0], &details()),
+        print: story_print(),
         changed: Some(at(6)),
     }
 }
@@ -366,7 +377,7 @@ pub fn notes() -> Vec<Note> {
 
 /// The user's own word, and the rules'.
 pub fn saved_ready() -> Vec<SavedReady> {
-    let story = StoryPrint::of(&stories()[0], &details());
+    let story = story_print();
     let mine = ReadyRecord::by_me(story.clone(), Readiness::Ready, at(5));
     let rules = ReadyRecord::by_rules(story, Readiness::TooBig("Split it.".into()), at(5));
     let saved = |(story, record): (&str, ReadyRecord)| SavedReady {

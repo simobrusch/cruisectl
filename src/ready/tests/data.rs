@@ -5,11 +5,18 @@ use tokio_util::sync::CancellationToken;
 use super::*;
 use crate::ai::tests::fake::{Fake, Kind};
 use crate::ai::{Answer, run};
-use crate::ready::job::{COMMENT, COMMENTS, CRITERIA, DESCRIPTION, GUIDE};
+use crate::ready::job::{COMMENT, COMMENTS, CRITERIA, DESCRIPTION, FILES, GUIDE, LINKED};
 
 #[test]
 fn the_ai_gets_what_the_story_says() {
-    let job = ready_job(&details(), Some("Run the tests."));
+    let sample = samples::details();
+    let details = StoryDetails {
+        subtasks: sample.subtasks,
+        links: sample.links,
+        attachments: sample.attachments,
+        ..details()
+    };
+    let job = ready_job(&details, Some("Run the tests."));
 
     let expected = json!({
         "title": "Pay by card",
@@ -17,13 +24,65 @@ fn the_ai_gets_what_the_story_says() {
         "criteria": ["Visa works"],
         "not_read_as_criteria": [],
         "comments": ["Which cards?", "Only Visa"],
+        "subtasks": [{"key": "PAY-2", "title": "Pay by invoice", "status": "To Do"}],
+        "links": [{
+            "key": "PAY-2", "title": "Pay by invoice", "status": "To Do", "relation": "blocks",
+        }],
         "guide": "Run the tests.",
-        "left_out": [],
+        "left_out": ["1 attachment: form.png"],
     });
     assert_eq!(job.data, expected);
-    assert_eq!(left_out(&details(), None), []);
-    let without = ready_job(&details(), None);
+    // The AI can ask for what it needs from them, so they are no doubt of ours.
+    assert_eq!(left_out(&details, None), []);
+    assert_eq!(is_ready_without_all(&details), Readiness::Ready);
+    let without = ready_job(&details, None);
     assert_eq!(without.data["guide"], json!(null));
+}
+
+#[test]
+fn a_story_with_nothing_around_it_says_so() {
+    let data = ready_job(&details(), None).data;
+
+    for name in ["subtasks", "links", "left_out"] {
+        assert_eq!(data[name], json!([]), "{name}");
+    }
+}
+
+#[test]
+fn too_many_files_and_stories_are_only_counted() {
+    let long = "ä".repeat(1_000);
+    let file = Attachment {
+        name: long.clone(),
+        size: 1,
+    };
+    let link = Linked {
+        title: long,
+        ..samples::details().links[0].clone()
+    };
+    let many = StoryDetails {
+        subtasks: vec![link.clone(); LINKED + 1],
+        links: vec![link; LINKED + 2],
+        attachments: vec![file; 3],
+        ..details()
+    };
+
+    let data = ready_job(&many, None).data;
+
+    let left_out: Vec<_> = data["left_out"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .collect();
+    let files = left_out[0].as_str().expect("a text");
+    assert!(files.starts_with("3 attachments: ä") && files.ends_with("[cut here]"));
+    assert!(files.chars().count() < FILES + 50);
+    assert_eq!(left_out[1..], ["1 more subtasks", "2 more links"]);
+    for name in ["subtasks", "links"] {
+        let all = data[name].as_array().expect("a list");
+        assert_eq!(all.len(), LINKED);
+        let title = all[0]["title"].as_str().expect("a title");
+        assert!(title.ends_with("[cut here]"), "{name}");
+    }
 }
 
 /// Such a text never stops a story by itself, so somebody has to look at it.

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::plain::comparable;
-use super::{Missing, Readiness, Story, StoryDetails};
+use super::{Linked, Missing, Readiness, Story, StoryDetails};
 
 #[cfg(test)]
 mod tests;
@@ -23,13 +23,14 @@ const FORM: &str = "story 1";
 /// what Jira gave, because these names can't be told apart after details were
 /// sent.
 ///
-/// Nobody notices when a picture or file is swapped for another one, or when
-/// something changes in a part that was too long to read.
+/// Nobody notices when a picture in a text is swapped for another one, or when
+/// something changes in a part that was too long to read. Of attached files only
+/// the name and the size count, and of linked stories only how and where they stand.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Fingerprint {
     /// Of the title, the description and the criteria.
     text: String,
-    /// Of the comments too.
+    /// Of the comments, the files and the linked stories too.
     all: String,
 }
 
@@ -75,6 +76,7 @@ impl Fingerprint {
         let text = hash(&data);
         data.extend(count.to_be_bytes());
         add_all(&mut data, &comments);
+        add_around(&mut data, details);
         Self {
             text,
             all: hash(&data),
@@ -86,6 +88,26 @@ impl Fingerprint {
 fn hash(data: &[u8]) -> String {
     let bytes = Sha256::digest(data);
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Files and other stories. A story without them has the same hash as before they counted.
+fn add_around(data: &mut Vec<u8>, details: &StoryDetails) {
+    let files = details.attachments.iter();
+    let files = files.map(|file| format!("{} {}", file.size, file.name));
+    let stories = |all: &[Linked]| -> Vec<String> {
+        let parts = |one: &Linked| [one.key.0.clone(), one.relation.clone(), one.status.clone()];
+        all.iter().flat_map(parts).collect()
+    };
+    for (name, texts) in [
+        ("files", files.collect()),
+        ("subtasks", stories(&details.subtasks)),
+        ("links", stories(&details.links)),
+    ] {
+        if !texts.is_empty() {
+            add(data, name);
+            add_all(data, &texts);
+        }
+    }
 }
 
 fn add_all(data: &mut Vec<u8>, texts: &[String]) {
@@ -224,6 +246,9 @@ pub struct ReadyRecord {
     pub at: Timestamp,
     /// What the AI didn't get to read.
     pub left_out: Vec<LeftOut>,
+    /// The repo whose code the AI could look at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
 }
 
 impl ReadyRecord {
@@ -234,6 +259,7 @@ impl ReadyRecord {
             by: ReadyBy::Rules,
             at,
             left_out: Vec::new(),
+            repo: None,
         }
     }
 
@@ -266,6 +292,28 @@ impl ReadyRecord {
             by: ReadyBy::Agent(name),
             at,
             left_out,
+            repo: None,
+        }
+    }
+
+    /// The AI could look at the code of this repo.
+    #[must_use]
+    pub fn with_repo(self, repo: &str) -> Self {
+        Self {
+            repo: Some(repo.into()),
+            ..self
+        }
+    }
+
+    /// Whether it counts for this repo. What an AI says depends on the code, but our rules
+    /// and the user speak about the story alone.
+    pub fn is_for(&self, repo: &str) -> bool {
+        match self.by {
+            ReadyBy::Agent(_) => {
+                let known = self.repo.as_deref();
+                known.is_some_and(|known| known.eq_ignore_ascii_case(repo))
+            }
+            ReadyBy::Rules | ReadyBy::Me => true,
         }
     }
 
