@@ -102,9 +102,11 @@ impl Case {
     }
 }
 
+type ById<T> = Vec<(u64, T)>;
+
 /// As GitHub is read: a failure has only a few lines of each log, and the whole
 /// ones are read by themselves.
-fn as_read(failures: &[(u64, Failure)]) -> (Vec<(u64, Failure)>, Vec<(u64, Log)>) {
+fn as_read(failures: &[(u64, Failure)]) -> (ById<Failure>, ById<Log>) {
     let mut failures = failures.to_vec();
     let mut logs = Vec::new();
     for job in failures

@@ -77,13 +77,14 @@ pub(super) fn told(checks: &[FailedCheck], known: &PointFacts, texts: &Texts) ->
         names_left -= named;
     }
     let count = found.iter().map(|check| check.jobs.len()).sum::<usize>();
+    let with_reason = found.iter().flat_map(|check| &check.jobs);
     let mut logs = Room {
         left: MOST_LOGS,
         texts: count.min(MOST_JOBS),
     };
     let mut reasons = Room {
         left: MOST_REASONS,
-        texts: count,
+        texts: with_reason.filter(|job| job.finding.is_some()).count(),
     };
     let mut job = |job: &FailedJob| {
         if logs.texts == 0 {

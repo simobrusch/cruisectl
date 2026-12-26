@@ -335,6 +335,17 @@ fn long_reasons_and_names_stay_small() {
     assert_eq!(sizes(|job| &job["job"]), vec![803; 50]);
     assert_eq!(sizes(|job| &job["step"]), vec![803; 50]);
 
+    // Those without one leave their share to the others.
+    let silent = |id| FailedJob {
+        finding: None,
+        ..job(id, log(3))
+    };
+    let jobs = (0..40).map(silent).chain((40..50).map(long)).collect();
+    case.failures = vec![(7, failure(jobs))];
+    let data = case.data();
+    let last = &data["failed_checks"][0]["jobs"][49]["probably"]["text"];
+    assert!(last.as_str().is_some_and(|text| text.len() > 3_000));
+
     // One alone has the room of all.
     let one = told(long(9));
     let text = one["probably"]["text"].as_str().map(str::len);
