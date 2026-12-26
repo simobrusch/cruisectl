@@ -1,11 +1,13 @@
 //! What the user wants from a work.
 
+use jiff::SignedDuration;
+
 use super::files::see_theirs;
 use super::finishing::needs_a_word;
 use super::turn::Turn;
 use super::{
-    Counts, Hold, Need, Next, Open, Order, OrderId, Phase, Standstill, Step, StepRecord, Tree,
-    WeakId, Why, Wish, Work,
+    Counts, Hold, Need, Next, Open, Order, OrderId, Phase, Rejection, Standstill, Step, StepRecord,
+    Tree, WeakId, Why, Wish, Work,
 };
 use crate::clean::clean;
 
@@ -22,6 +24,7 @@ impl Turn<'_> {
             Wish::HandBack(tree) => self.take_back(work, tree),
             Wish::Accept(ids) => self.accept(work, ids),
             Wish::Undo => self.undo(work),
+            Wish::Decide { point, is_wanted } => self.decide(work, point, *is_wanted),
             Wish::SendBack(text) => self.send_back(work, text),
             Wish::Sent if work.pr.is_none() || work.hold == Some(Hold::TakenOver) => {
                 Next::rest(work)
@@ -106,6 +109,46 @@ impl Turn<'_> {
         }
     }
 
+    /// Only what the user wants fixed stops being rejected. For the rest, the reason of the
+    /// agent still has to reach its comment on GitHub.
+    fn decide(self, work: Work, point: &Open, is_wanted: bool) -> Next {
+        let is_kept = |old: &Rejection| !is_wanted || old.point != *point;
+        let rejected = work.rejected.iter().filter(|old| is_kept(old));
+        let work = Work {
+            rejected: rejected.cloned().collect(),
+            ..work
+        };
+        match (&work.hold, work.phase) {
+            (Some(Hold::Needs(Need::Disputed(open))), _) => {
+                let left = open.iter().filter(|other| *other != point);
+                let left: Vec<Open> = left.cloned().collect();
+                if left.is_empty() {
+                    self.look_anew(new_rounds(start_afresh(work)))
+                } else {
+                    let hold = Some(Hold::Needs(Need::Disputed(left)));
+                    Next::rest(Work { hold, ..work })
+                }
+            }
+            (None, Phase::Checking | Phase::Clean) => {
+                let described = None;
+                self.look_anew(Work { described, ..work })
+            }
+            _ => Next::rest(work),
+        }
+    }
+
+    /// An answer from a window that still shows the time before doesn't count any more, also
+    /// if the clock of the computer went back meanwhile.
+    fn look_anew(self, work: Work) -> Next {
+        let later = work.since.saturating_add(SignedDuration::from_millis(1));
+        let since = later.map_or(self.now, |later| later.max(self.now));
+        let next = self.check(work);
+        Next {
+            work: Work { since, ..next.work },
+            ..next
+        }
+    }
+
     fn undo(self, work: Work) -> Next {
         let Some(Hold::Weakened(weak)) = &work.hold else {
             return Next::rest(work);
@@ -152,7 +195,10 @@ impl Turn<'_> {
             return Next::rest(work);
         };
         match hold {
-            Hold::TakenOver | Hold::Weakened(_) => Next::rest(work),
+            // These need more than a yes.
+            Hold::TakenOver | Hold::Weakened(_) | Hold::Needs(Need::Disputed(_)) => {
+                Next::rest(work)
+            }
             Hold::AskPush if needs_a_word(&work) => self.ask_to_finish(work),
             Hold::AskPush => self.go_at_once(start_afresh(work), Step::Push),
             Hold::Paused => self.resume(Work { hold: None, ..work }),

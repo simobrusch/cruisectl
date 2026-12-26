@@ -263,6 +263,17 @@ impl Stage {
         store.work_steps(id).expect("load").items
     }
 
+    /// The words that real works get.
+    pub fn words(&self) -> Words {
+        Words {
+            sources: self.team.clone().expect("a team"),
+            folders: self.world.clone(),
+            book: self.book.clone(),
+            github: self.world.clone(),
+            clock: self.world.clone(),
+        }
+    }
+
     /// What is on disk about the work.
     pub fn saved(&self, id: WorkId) -> SavedWork {
         let store = self.store.lock().expect("the store");

@@ -45,14 +45,15 @@ fn limited_step(work: &Work) -> Option<Step> {
 }
 
 /// How many new works may begin. One in a step without an agent will soon want
-/// one, so it counts too.
+/// one, so it counts too. Nobody knows when one will that waits for a service.
 fn room(works: &[Work], limits: &LoopLimits) -> usize {
     let with_team = |work: &&Work| work.phase == Phase::WithTeam;
     if works.iter().filter(with_team).count() >= limits.waiting_prs {
         return 0;
     }
     let is_busy = |work: &&Work| {
-        let will_need_one = work.is_under_way() && limited_step(work).is_none();
+        let is_away = work.wait.is_some_and(|wait| wait.why == Why::Unreachable);
+        let will_need_one = work.is_under_way() && !is_away && limited_step(work).is_none();
         will_need_one || work.runs_agent()
     };
     let busy = works.iter().filter(is_busy).count();

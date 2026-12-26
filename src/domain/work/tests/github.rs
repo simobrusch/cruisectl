@@ -57,6 +57,15 @@ pub fn random_facts(random: Rng, world: &World, work: &Work) -> Facts {
     if pick(8) && facts.findings.is_some() {
         facts.findings = Some(vec![FindingId("f".into())]);
     }
+    if pick(8) {
+        let rejected = work.rejected.iter().map(|old| old.point.clone());
+        facts.disputes = rejected.take(2).collect();
+    }
+    if pick(12) {
+        facts.wants_review = true;
+        let rejected = work.rejected.iter().map(|old| old.point.clone());
+        facts.unjudged = rejected.skip(1).take(1).collect();
+    }
     if pick(12) {
         facts.findings = None;
     }

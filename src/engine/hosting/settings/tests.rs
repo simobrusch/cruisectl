@@ -70,3 +70,16 @@ fn a_missing_folder_of_a_repo_counts_as_the_strict_one() {
     let rules = settings(&[repo("pay", loose), gone].concat()).rules_of("shop/pay");
     assert!(rules.ask_before_push && !rules.copilot);
 }
+
+/// Whoever waits for the end of a usage limit has to know whose it is.
+#[test]
+fn the_loop_knows_who_reviews() {
+    let both = "agents = [\"claude\", \"opencode: openai/gpt-5\"]";
+    let only = repo("again", "agents = [\"claude\"]").replace("shop/pay", "shop/only");
+    let text = repo("pay", both) + &only;
+    let settings = settings(&text);
+    assert_eq!(settings.reviewer_of("Shop/Pay", "claude"), "opencode");
+    assert_eq!(settings.reviewer_of("shop/pay", "opencode"), "claude");
+    assert_eq!(settings.reviewer_of("shop/only", "claude"), "claude");
+    assert_eq!(settings.reviewer_of("shop/other", "claude"), "claude");
+}

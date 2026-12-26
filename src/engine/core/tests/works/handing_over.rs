@@ -102,6 +102,33 @@ async fn with_several_agents_the_settings_have_to_name_one() {
     office.begin().await;
 }
 
+/// The review comes after the push, which would be late to hear of it.
+#[tokio::test(start_paused = true)]
+async fn a_reviewer_that_can_not_work_is_told_before_the_work_begins() {
+    let office = Office::open(Plan::default()).await;
+    for (reviewer, text) in [
+        (
+            "gemini",
+            "gemini can't work on a story by itself yet, only claude or opencode can. Your \
+             settings name it as the \"reviewer\".",
+        ),
+        (
+            "opencode",
+            "Your settings name no single model of opencode for shop/billing-api. Name the same \
+             one in all folders of it, like agents = [\"opencode: anthropic/claude-sonnet-5\"].",
+        ),
+    ] {
+        let rest = format!("agent = \"claude\"\nreviewer = \"{reviewer}\"");
+        let agents = format!("[\"claude\", \"{reviewer}\"]");
+        let settings = of_repo(&rest).replace("[\"claude\"]", &agents);
+        *office.settings.lock().expect("no panic") = Ok(settings);
+        let request = WorkRequest::Start(office.handing_over());
+        assert_eq!(office.t.engine.work(request).await, failed(text));
+    }
+    assert_eq!(office.world.truth().runs, []);
+    assert!(office.works().is_empty());
+}
+
 /// Its title can change, and with it the name of the branch.
 #[tokio::test(start_paused = true)]
 async fn a_story_has_one_agent_at_a_time() {

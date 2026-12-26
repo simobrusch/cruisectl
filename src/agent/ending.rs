@@ -78,6 +78,7 @@ fn kind(end: &StepEnd) -> &'static str {
         StepEnd::Failed { .. } => "Failed",
         StepEnd::Limit(_) => "Limit",
         StepEnd::UsageLimit { .. } => "UsageLimit",
+        StepEnd::Unreachable => "Unreachable",
         StepEnd::Login(_) => "Login",
         StepEnd::GaveUp(_) => "GaveUp",
         StepEnd::Stalled => "Stalled",

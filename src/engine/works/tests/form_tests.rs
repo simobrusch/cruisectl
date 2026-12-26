@@ -4,6 +4,8 @@
 use serde_json::{Value, json};
 
 use crate::agent::opencode_answer;
+use crate::domain::Sha;
+use crate::domain::review::{Asked, read_review, shape as review_shape};
 use crate::engine::works::outside::Reading;
 use crate::engine::works::{build, plan};
 
@@ -49,6 +51,58 @@ fn what_opencode_says_after_building_is_read() {
         json!({}),
         json!({"cannot": 1}),
         json!({"cannot": null, "steps": []}),
+    ] {
+        assert_eq!(find(&bad, &shape), None, "{bad}");
+    }
+}
+
+#[test]
+fn a_review_of_opencode_is_read() {
+    let shape = review_shape();
+    let commit = Sha("a1".into());
+    let asked = Asked {
+        commit: &commit,
+        criteria: &["Visa works".into()],
+        has_description: true,
+        changes: &[],
+        earlier: &[],
+    };
+    let proof = json!({ "kind": "test", "path": "src/pay.rs", "line": null, "name": "pays" });
+    let good = json!({
+        "criteria": [
+            { "number": 1, "answer": "met", "words": "The form takes one", "proof": proof },
+        ],
+        "description": "fits",
+        "findings": [{
+            "about": "code",
+            "criterion": null,
+            "path": "src/pay.rs",
+            "line": 2,
+            "words": "It forgets yen",
+            "weight": "high",
+        }],
+        "earlier": [{ "number": 1, "now": "gone", "line": null, "words": "Yen work" }],
+        "checked": ["The form"],
+    });
+    let with = |part: &str, value: Value| {
+        let mut answer = good.clone();
+        answer[part] = value;
+        answer
+    };
+    let empty = with("findings", json!([]));
+    let first = with("earlier", json!([]));
+    for answer in [&good, &empty, &first] {
+        assert_eq!(find(answer, &shape).as_ref(), Some(answer));
+    }
+    let review = read_review(&first, &asked).expect("a review");
+    assert_eq!(review.findings.len(), 1);
+
+    for bad in [
+        with("checked", json!("The form")),
+        with("description", json!("maybe")),
+        with("findings", json!([{ "words": "It forgets yen" }])),
+        with("more", json!(1)),
+        json!({ "findings": [] }),
     ] {
         assert_eq!(find(&bad, &shape), None, "{bad}");
     }
