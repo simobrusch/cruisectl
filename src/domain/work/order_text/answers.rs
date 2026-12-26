@@ -145,8 +145,10 @@ fn settled(about: &[&RawAnswer]) -> Option<Settled> {
 /// The findings with what the writer says about them. `fix` is the commit that
 /// the fix became, and `None` if it changed no file or isn't committed yet.
 ///
-/// Only `state` changes, never what the user has decided. Nothing has to be done
-/// about a finding that the writer has rejected before, so a second answer to it
+/// Only `state` changes, never what the user has decided. A finding that the user
+/// wants can't be rejected: it would stay open for ever, since a review says of a
+/// rejected one only who is right, and never that it is gone. Nothing has to be
+/// done about the others once the writer has rejected them, so a second answer
 /// changes nothing. That makes it safe to call this when the agent has ended, and
 /// once more with the commit.
 pub fn settle_findings(
@@ -171,6 +173,9 @@ pub fn settle_findings(
             }
             (None, None) => return None,
         };
+        if finding.decision == Some(Decision::Wants) {
+            return None;
+        }
         let reason = Said::of(reason)?;
         let reply = Reply::NotYet;
         Some(FindingState::Rejected { reason, reply })
