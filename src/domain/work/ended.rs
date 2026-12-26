@@ -5,6 +5,7 @@ use uuid::Uuid;
 use super::files::{Seen, see_result, with_all_open};
 use super::judge::is_rejected;
 use super::learn::{count, learn};
+use super::readiness::{question, without_check};
 use super::rules::{RED_TESTS, TRIES, WaitKind};
 use super::turn::{Turn, tried};
 use super::waiting::forget;
@@ -15,7 +16,11 @@ use super::{
 
 impl Turn<'_> {
     pub(super) fn ended(self, work: Work, id: Uuid, end: &StepEnd, spent: Spent) -> Next {
-        let has_spoken = matches!(end, StepEnd::Done(_) | StepEnd::GaveUp(_));
+        let has_spoken = match end {
+            StepEnd::Done(result) => *result != Yield::Outdated,
+            StepEnd::GaveUp(_) => true,
+            _ => false,
+        };
         let work = with_program(count(work, id, Some(spent), has_spoken), id, true);
         let work = match end {
             StepEnd::Stopped => stopped(work),
@@ -49,7 +54,8 @@ impl Turn<'_> {
             StepEnd::Stalled => self.failed(work, &record, Need::Stalled(step), true),
             StepEnd::Limit(kind) => {
                 let kind = *kind;
-                self.ask(closed(work), Need::StepLimit { step, kind })
+                let need = without_check(step, Need::StepLimit { step, kind });
+                self.ask(closed(work), need)
             }
             StepEnd::UsageLimit { until } => {
                 let work = tried(work, &record);
@@ -70,7 +76,10 @@ impl Turn<'_> {
                 };
                 self.ask(closed(work), need(command.clone()))
             }
-            StepEnd::GaveUp(words) => self.ask(closed(work), Need::GaveUp(words.clone())),
+            StepEnd::GaveUp(words) => {
+                let need = without_check(step, Need::GaveUp(words.clone()));
+                self.ask(closed(work), need)
+            }
         }
     }
 
@@ -219,7 +228,12 @@ impl Turn<'_> {
             }
             (_, Yield::MergedMain(merged)) => self.merged(work, merged),
             (Step::Push, _) if work.pr.is_none() => self.go_to(work, Step::Open),
-            (Step::Folder, _) => self.go_to(work, Step::Plan),
+            (Step::Folder, _) | (_, Yield::Outdated) => self.go_to(work, Step::Readiness),
+            (_, Yield::Judged(answer)) => match question(answer) {
+                Some(need) => self.ask(work, need),
+                None => self.go_to(work, Step::Plan),
+            },
+            (_, Yield::NotJudged(why)) => self.ask(work, Need::NotChecked(why.clone())),
             (Step::Plan, _) => self.go_to(work, Step::Build),
             (Step::Inspect, _) => self.go_to(work, Step::Push),
             (Step::Push | Step::Open, _) => self.go_to(work, Step::AskCopilot),

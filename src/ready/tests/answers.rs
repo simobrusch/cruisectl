@@ -144,7 +144,7 @@ fn an_answer_is_cut_to_a_sensible_length() {
 /// What the AI is asked for has to be what we can read.
 #[test]
 fn every_answer_of_the_shape_can_be_read() {
-    let schema = ready_job(&story(), &details(), None).shape.schema();
+    let schema = ready_job(&details(), None).shape.schema();
 
     let reason = &schema["properties"]["reason"]["description"];
     assert_eq!(reason, "Why it isn't ready. Empty for `ready`.");

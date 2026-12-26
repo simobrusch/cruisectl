@@ -130,6 +130,8 @@ pub struct HandOver {
 pub enum UserWish {
     Pause,
     Go,
+    /// Look again whether the story is ready.
+    CheckAgain,
     TakeOver,
     /// The engine looks which files the folder has now.
     HandBack,
@@ -154,6 +156,7 @@ impl UserWish {
     pub fn is_answer(&self) -> bool {
         match self {
             Self::Go
+            | Self::CheckAgain
             | Self::Accept { .. }
             | Self::Decide { .. }
             | Self::Undo

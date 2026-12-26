@@ -7,7 +7,7 @@ use super::criteria_group_cases::at_level;
 use super::criteria_remark_cases::remarks;
 use super::criteria_scope_cases::{SCENARIO, code, table};
 use super::{doc, node, para};
-use crate::domain::{Readiness, StoryDetails, fixtures, samples};
+use crate::domain::{Readiness, StoryDetails, samples};
 use crate::jira::adf::{criteria, read};
 use crate::ready::rules;
 
@@ -21,7 +21,7 @@ pub(super) fn said(content: &[Value]) -> String {
         comments_problem: None,
         ..samples::details()
     };
-    match rules(&fixtures::story("PAY-1"), &details) {
+    match rules(&details) {
         Some(Readiness::Unclear(why)) => why,
         None => String::new(),
         other => panic!("{other:?}"),

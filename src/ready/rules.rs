@@ -4,7 +4,7 @@ use std::slice;
 
 use super::is_blank;
 use crate::domain::{
-    Block, Readiness, Story, StoryDetails, has_definition_of_done, plain, plain_line, read_criteria,
+    Block, Readiness, StoryDetails, has_definition_of_done, plain, plain_line, read_criteria,
 };
 
 const NO_TITLE: &str = "It has no title. Say in a few words what will be different.";
@@ -22,9 +22,9 @@ const MOST_NAMES: usize = 3;
 
 /// `Unknown` if the comments could not be read, since an answer may be among
 /// them; `comments_problem` says why. `None` means that an AI has to judge.
-pub fn rules(story: &Story, details: &StoryDetails) -> Option<Readiness> {
+pub fn rules(details: &StoryDetails) -> Option<Readiness> {
     let unclear = |why: &str| Some(Readiness::Unclear(why.into()));
-    if is_blank(&story.title) {
+    if is_blank(&details.title) {
         return unclear(NO_TITLE);
     }
     if !has_text(&details.description) {

@@ -13,7 +13,8 @@ use super::{Loaded, Store, StoreError};
 use crate::agent::PriceBefore;
 use crate::domain::weakened::{Agreed, SeenChange, WeakId};
 use crate::domain::work::{
-    Conversation, RunNotes, Spent, Step, StepEnd, StepRecord, Work, WorkId, WorkPlace, Yield,
+    CheckWord, Conversation, RunNotes, Spent, Step, StepEnd, StepRecord, Work, WorkId, WorkPlace,
+    Yield,
 };
 use crate::domain::{Fingerprint, JiraAccount, PrId, ReadyRecord, Sha, StoryKey};
 
@@ -74,6 +75,31 @@ pub struct Beside {
     /// only knows their IDs. `None` if nobody knows them, which isn't the same as none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weakened: Option<Vec<SeenChange>>,
+    /// The last check whether the story is ready.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<StoryCheck>,
+}
+
+/// What was checked before the plan, and what the user said to that.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StoryCheck {
+    /// The story as it was then. `None` if nobody could read it.
+    pub story: Option<Fingerprint>,
+    /// `None` if the story was ready, or as long as the user hasn't answered.
+    pub word: Option<CheckWord>,
+    /// What the work had used up when this check began, which can take several tries.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<Spent>,
+}
+
+impl StoryCheck {
+    /// Whether the story that counted as ready had another text. Once the user has spoken,
+    /// their word counts.
+    pub fn is_outdated(&self, now: &Fingerprint) -> bool {
+        let is_other = |then: &Fingerprint| !then.has_same_text(now);
+        self.word.is_none() && self.story.as_ref().is_some_and(is_other)
+    }
 }
 
 /// The place of a work of which nobody knows how far it came, or if it is over.
@@ -310,6 +336,20 @@ impl Store {
         let site = ready.site.to_ascii_lowercase();
         self.conn.execute(sql, (site, &ready.story.0, json))?;
         Ok(())
+    }
+
+    /// What is saved about this story. An entry that can't be read counts as none, so that
+    /// the story is checked anew.
+    pub fn ready_record(
+        &self,
+        site: &str,
+        story: &StoryKey,
+    ) -> Result<Option<ReadyRecord>, StoreError> {
+        let sql = "SELECT json FROM ready WHERE site = ?1 AND story = ?2";
+        let mut query = self.conn.prepare(sql)?;
+        let rows = query.query((site.to_ascii_lowercase(), &story.0))?;
+        let found: Loaded<SavedReady> = Loaded::from_rows(rows, READY)?;
+        Ok(found.items.into_iter().next().map(|saved| saved.record))
     }
 
     /// Of all sites.

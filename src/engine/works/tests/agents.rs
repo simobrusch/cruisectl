@@ -87,6 +87,32 @@ impl Truth {
     }
 }
 
+/// A story is ready here. Its check is an agent like any other.
+#[async_trait]
+impl Judge for World {
+    async fn check(&self, saved: &SavedWork, record: &StepRecord) -> Result<FirstLook, Failure> {
+        let Ok(Assignment { job, .. }) = self.job(saved, record).await else {
+            unreachable!("there is a job for each check");
+        };
+        Ok(FirstLook::Ask(Box::new(Asked {
+            job,
+            story: crate::domain::Fingerprint::of_details(&crate::domain::samples::details()),
+            left_out: Vec::new(),
+            known: None,
+        })))
+    }
+
+    async fn judged(
+        &self,
+        _: &SavedWork,
+        _: &Asked,
+        _: &AgentEnd,
+        _: &CancellationToken,
+    ) -> Result<ReadyAnswer, Failure> {
+        Ok(Readiness::Ready.into())
+    }
+}
+
 #[async_trait]
 impl Script for World {
     async fn look_again(&self, _: &SavedWork) -> Option<crate::store::ToldStory> {
@@ -102,11 +128,8 @@ impl Script for World {
         let left = self.truth().plan.failed_jobs;
         if record.step == Step::Build && left > 0 {
             self.truth().plan.failed_jobs = left - 1;
-            return Err(Failure {
-                why: "the story could not be read".into(),
-                again: true,
-            }
-            .into());
+            let why = "the story could not be read".into();
+            return Err(Failure { why, again: true }.into());
         }
         let job = StepJob {
             choice: ai::Choice {

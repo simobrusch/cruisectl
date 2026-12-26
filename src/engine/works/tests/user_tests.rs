@@ -46,7 +46,7 @@ async fn the_folder_is_only_free_for_the_user_when_nothing_runs() {
     };
     let (stage, ids) = Stage::with(plan, settings(), 1).await;
     let id = ids[0];
-    stage.until_step(id, Step::Plan).await;
+    stage.until_step(id, Step::Readiness).await;
     assert!(stage.state(id).is_busy);
 
     stage.wish(id, Wish::TakeOver).await;
@@ -84,7 +84,8 @@ async fn a_dropped_work_ends_its_step_and_begins_nothing() {
 
     assert_eq!(stage.work(ids[0]).phase, Phase::Dropped);
     assert_eq!(stage.world.truth().deeds, Vec::<String>::new());
-    assert_eq!(stage.world.truth().runs.len(), 2);
+    // The check, the plan and the build.
+    assert_eq!(stage.world.truth().runs.len(), 3);
 }
 
 #[tokio::test(start_paused = true)]

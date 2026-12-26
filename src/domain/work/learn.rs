@@ -116,7 +116,8 @@ pub(super) fn learn(work: Work, record: &StepRecord, result: &Yield) -> Option<W
             reruns: count_rerun(&work.reruns, run, attempt),
             ..work
         },
-        (Step::Plan, Yield::Plan(_))
+        (Step::Readiness, Yield::Judged(_) | Yield::NotJudged(_))
+        | (Step::Plan, Yield::Plan(_) | Yield::Outdated)
         | (Step::Test, Yield::Tested { .. })
         | (Step::ReadFolder, Yield::Read(_))
         | (Step::Inspect, Yield::Inspected(_))

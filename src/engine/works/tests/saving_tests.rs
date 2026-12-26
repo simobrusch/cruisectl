@@ -68,8 +68,8 @@ async fn the_price_of_a_conversation_is_unknown_while_it_runs() {
     let saved = stage.saved(ids[0]);
     let price = saved.beside.price_before(&conversation);
     assert_eq!(price, crate::agent::PriceBefore::Known(200));
-    // The plan and the build together, and the review.
-    assert_eq!(saved.work.spent.micro_dollars, Some(300));
+    // The check, the plan and the build together, and the review.
+    assert_eq!(saved.work.spent.micro_dollars, Some(400));
     assert!(saved.work.spent.is_price_complete);
 }
 
@@ -122,7 +122,7 @@ async fn a_lost_conversation_begins_anew_and_is_no_failed_try() {
 
     let runs = stage.world.truth().runs.clone();
     let runs: Vec<&str> = runs.iter().map(|(_, step)| step.as_str()).collect();
-    assert_eq!(runs, ["Plan", "Build", "Build", "Review"]);
+    assert_eq!(runs, ["Readiness", "Plan", "Build", "Build", "Review"]);
     let is_build = |record: &StepRecord| record.step == Step::Build;
     let steps = stage.steps(ids[0]);
     let builds = steps.iter().filter(|line| match &line.part {

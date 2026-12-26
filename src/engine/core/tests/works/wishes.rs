@@ -35,10 +35,11 @@ async fn an_answer_counts_only_for_the_question_that_the_user_saw() {
     let now = office.works()[0].since;
     assert_ne!(before, now);
 
-    let old = office.tell_about(id, before, UserWish::Go).await;
-
     let text = "This work has moved on since you looked, so nothing was changed. Look at it again.";
-    assert_eq!(old, failed(text));
+    for wish in [UserWish::Go, UserWish::CheckAgain] {
+        let old = office.tell_about(id, before, wish).await;
+        assert_eq!(old, failed(text));
+    }
     assert_eq!(office.works()[0].hold, Some(Hold::Paused));
     let new = office.tell_about(id, now, UserWish::Go).await;
     assert_eq!(new, done(""));

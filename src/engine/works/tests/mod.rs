@@ -10,6 +10,7 @@ mod github;
 mod login_tests;
 mod look_tests;
 mod old_tests;
+mod readiness_tests;
 mod review_tests;
 mod saving_tests;
 pub(in crate::engine) mod stage;
@@ -45,11 +46,14 @@ use crate::domain::weakened::{Agreed, FilePair, SeenChange, Text, WeakChange, We
 use crate::domain::work::*;
 use crate::domain::{
     Check, CheckState, Content, Deed, Effort, Evidence, Made, Need as CheckNeed, PartHash, Person,
-    Pr, PrId, PrState as State, RerunWhat, Review, Sha, Subject, Verdict as Said,
+    Pr, PrId, PrState as State, Readiness, ReadyAnswer, ReadyRecord, RerunWhat, Review, Sha,
+    Subject, Verdict as Said,
 };
 use crate::ports::{
     Found as Sought, GitHub, GitHubAsk, GitHubFetched, LoginProblem, LoopDeed, LoopHands,
     PortError, PrTexts, Sent, other_login,
 };
 use crate::pty::Network;
-use crate::store::{Loaded, LostWork, Note, NoteKind, StepLine, StepPart, StepResult, Store};
+use crate::store::{
+    Loaded, LostWork, Note, NoteKind, SavedReady, StepLine, StepPart, StepResult, Store,
+};

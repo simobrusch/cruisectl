@@ -4,6 +4,7 @@ use jiff::SignedDuration;
 
 use super::files::see_theirs;
 use super::finishing::needs_a_word;
+use super::readiness;
 use super::turn::Turn;
 use super::{
     Counts, Hold, Need, Next, Open, Order, OrderId, Phase, Rejection, Standstill, Step, StepRecord,
@@ -19,7 +20,10 @@ impl Turn<'_> {
             Wish::Pause => self.pause(work),
             Wish::Go => self.go_on(work),
             Wish::GoAs { seen, .. } if work.may_change_login(*seen) => self.go_on(work),
-            Wish::GoAs { .. } => Next::rest(work),
+            Wish::CheckAgain if readiness::is_asked(&work) => {
+                self.go_to(start_afresh(work), Step::Readiness)
+            }
+            Wish::GoAs { .. } | Wish::CheckAgain => Next::rest(work),
             Wish::TakeOver => self.take_over(work),
             Wish::HandBack(tree) => self.take_back(work, tree),
             Wish::Accept(ids) => self.accept(work, ids),
@@ -170,6 +174,7 @@ impl Turn<'_> {
         let is_finishing = work.is_finishing
             || work.phase == Phase::WithTeam
             || matches!(&work.hold, Some(Hold::Needs(Need::NotFinished { .. })));
+        let is_answer = readiness::is_asked(&work);
         let text = text.to_owned();
         let work = with_order(work, |id| Open::Wish { id, text });
         let work = Work {
@@ -185,6 +190,7 @@ impl Turn<'_> {
                 let round = u8::from(record.step == Step::Fix);
                 Self::look(Work { round, ..work }, record)
             }
+            _ if is_answer => self.go_to(work, Step::Plan),
             _ if work.pushed.is_some() => self.start_round(work),
             _ => self.repair(work),
         }
@@ -209,6 +215,7 @@ impl Turn<'_> {
     /// "Go on" allows once more what the question was about.
     fn answer(self, work: Work, need: &Need) -> Next {
         match need {
+            Need::NotReady(_) | Need::NotChecked(_) => self.go_to(work, Step::Plan),
             Need::WorkLimit(_) => {
                 let counts = Counts {
                     more: work.counts.more.saturating_add(1),

@@ -1,6 +1,8 @@
 use super::*;
 use crate::domain::fixtures::{at, story};
-use crate::domain::{Block, Linked, RichComment, Span, SpanKind, StatusId, samples};
+use crate::domain::{
+    Attachment, Block, Linked, RichComment, Span, SpanKind, StatusId, StoryKey, samples,
+};
 
 fn paragraph(text: &str) -> Block {
     let text = text.into();
@@ -25,6 +27,9 @@ fn details() -> StoryDetails {
         older_comments: 0,
         comment_total: 2,
         comments_problem: None,
+        subtasks: Vec::new(),
+        links: Vec::new(),
+        attachments: Vec::new(),
         ..samples::details()
     }
 }
@@ -305,9 +310,105 @@ fn a_record_is_saved_as_json() {
         by: ReadyBy::Agent("Claude Code".into()),
         at: at(2),
         left_out: vec![LeftOut::Guide],
+        repo: None,
     };
     assert_eq!(record, expected);
     assert_eq!(serde_json::to_string(&record).expect("JSON"), saved);
+}
+
+#[test]
+fn an_answer_of_an_ai_only_counts_for_the_repo_that_it_has_seen() {
+    let now = print(&details());
+    let ai = by_agent(&now, Readiness::Ready, Vec::new());
+    let mine = ReadyRecord::by_me(now.clone(), Readiness::Ready, at(1));
+    let rules = ReadyRecord::by_rules(now, Readiness::Unclear("Why?".into()), at(1));
+
+    assert!(!ai.is_for("shop/pay"), "nobody knows which one it has seen");
+    let ai = ai.with_repo("shop/pay");
+    // GitHub doesn't tell them apart either.
+    assert!(ai.is_for("shop/pay") && ai.is_for("Shop/Pay"));
+    assert!(!ai.is_for("shop/checkout"));
+    assert!(mine.is_for("shop/pay") && rules.is_for("shop/pay"));
+    let saved = serde_json::to_string(&ai).expect("JSON");
+    assert_eq!(serde_json::from_str::<ReadyRecord>(&saved).ok(), Some(ai));
+}
+
+/// The AI may have asked for one of them. It is no other text, though.
+#[test]
+fn a_file_or_another_story_only_ends_the_answer_of_an_ai() {
+    let before = print(&details());
+    let ai = by_agent(&before, Readiness::Unclear("No drawing".into()), Vec::new());
+    let mine = ReadyRecord::by_me(before.clone(), Readiness::Ready, at(1));
+    let sample = samples::details();
+    let link = |change: fn(&mut Linked)| {
+        let mut link = sample.links[0].clone();
+        change(&mut link);
+        StoryDetails {
+            links: vec![link],
+            ..details()
+        }
+    };
+    let file = |size| StoryDetails {
+        attachments: vec![Attachment {
+            name: "form.png".into(),
+            size,
+        }],
+        ..details()
+    };
+    let subtasks = StoryDetails {
+        subtasks: sample.links.clone(),
+        ..details()
+    };
+    let around = [
+        file(1),
+        file(2),
+        subtasks,
+        link(|_| {}),
+        link(|link| link.status = "Done".into()),
+        link(|link| link.relation = "is blocked by".into()),
+        link(|link| link.key = StoryKey("PAY-77".into())),
+    ];
+
+    let prints: Vec<_> = around.iter().map(print).collect();
+
+    for (number, now) in prints.iter().enumerate() {
+        assert!(!ai.is_about(now) && mine.is_about(now), "{number}");
+        assert!(!prints[..number].contains(now), "{number}");
+    }
+}
+
+/// Nobody promises that Jira always keeps it.
+#[test]
+fn another_order_of_files_or_stories_is_no_change() {
+    let file = |name: &str, size| Attachment {
+        name: name.into(),
+        size,
+    };
+    let story = |key: &str, status: &str| Linked {
+        key: StoryKey(key.into()),
+        status: status.into(),
+        ..samples::details().links[0].clone()
+    };
+    let stories = vec![story("PAY-7", "Done"), story("PAY-8", "To Do")];
+    let first = StoryDetails {
+        attachments: vec![file("form.png", 2), file("flow.png", 1)],
+        subtasks: stories.clone(),
+        links: stories,
+        ..details()
+    };
+    let mut second = first.clone();
+    second.attachments.reverse();
+    second.subtasks.reverse();
+    second.links.reverse();
+    assert_eq!(print(&first), print(&second));
+
+    // What belongs to one of them still doesn't pass for a part of another.
+    let swapped = vec![story("PAY-7", "To Do"), story("PAY-8", "Done")];
+    second.links.clone_from(&swapped);
+    assert_ne!(print(&first), print(&second));
+    second.links.clone_from(&first.links);
+    second.subtasks = swapped;
+    assert_ne!(print(&first), print(&second));
 }
 
 /// An error must not hide what is known.

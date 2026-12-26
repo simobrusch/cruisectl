@@ -3,6 +3,7 @@
 use jiff::Timestamp;
 
 use super::finishing::needs_a_word;
+use super::readiness::without_check;
 use super::{
     Before, Conversation, Counts, Hold, LoopRules, Need, Next, Order, Phase, REVIEWS, ROUNDS,
     RoundMark, Step, StepRecord, TRIES, Tree, Why, Work,
@@ -86,7 +87,7 @@ impl Turn<'_> {
 
     fn record(self, work: Work, step: Step, attempt: u8) -> (Work, StepRecord) {
         let id = work.next_id(self.now);
-        let is_writer = step.needs_agent() && step != Step::Review;
+        let is_writer = step.needs_agent() && !step.is_apart();
         // An ID that a program has seen can't begin another conversation, so a
         // start that failed gets a new one.
         let new = Conversation {
@@ -95,7 +96,7 @@ impl Turn<'_> {
         };
         let known = work.conversation.filter(|known| known.is_started);
         let conversation = match step {
-            Step::Review => Some(new),
+            _ if step.is_apart() => Some(new),
             _ if is_writer => known.or(Some(new)),
             _ => None,
         };
@@ -154,7 +155,7 @@ impl Turn<'_> {
         let step = record.step;
         let work = tried(work, record);
         if work.counts.failed >= TRIES {
-            self.ask(work, need)
+            self.ask(work, without_check(step, need))
         } else if step.looks_first() && work.hold.is_none() {
             // The user has allowed it already.
             self.begin(work, step)
@@ -243,7 +244,7 @@ impl Turn<'_> {
     pub fn repair(self, work: Work) -> Next {
         let step = match work.phase {
             _ if work.pushed.is_some() => Step::Fix,
-            Phase::Doing(step @ (Step::Folder | Step::Plan)) => step,
+            Phase::Doing(step @ (Step::Folder | Step::Readiness | Step::Plan)) => step,
             _ => Step::Build,
         };
         self.go_to(work, step)

@@ -43,6 +43,7 @@ impl Life {
             Wish::Pause,
             Wish::Go,
             Wish::Go,
+            Wish::CheckAgain,
             Wish::TakeOver,
             Wish::HandBack(self.world.folder.clone()),
             Wish::Accept(ids),
