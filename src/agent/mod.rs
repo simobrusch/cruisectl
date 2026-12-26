@@ -19,6 +19,7 @@ mod leak;
 mod lines;
 pub mod live;
 mod login;
+mod opencode;
 mod owner;
 mod passed;
 mod plain;
@@ -29,6 +30,7 @@ mod runner;
 #[cfg(test)]
 pub(crate) mod samples;
 mod start;
+mod task;
 mod test_run;
 #[cfg(test)]
 mod tests;
@@ -36,10 +38,12 @@ mod verdict;
 mod watch;
 mod words;
 
-pub use ending::{AgentEnd, PriceBefore};
+pub use ending::{AgentEnd, PriceBefore, PriceOf};
 pub use fake::{Act, FakeRunner};
 pub use home::login_command;
 pub use job::{Rights, StepJob, StepLimits};
+#[cfg(test)]
+pub(crate) use opencode::opencode_answer;
 pub use program::Sign;
 pub use run::Runner;
 pub use runner::{AgentPlace, StepRunner};

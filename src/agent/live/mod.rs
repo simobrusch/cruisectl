@@ -18,7 +18,7 @@ mod brief;
 mod claude;
 mod copilot;
 mod error;
-mod open_code;
+pub(super) mod open_code;
 #[cfg(test)]
 mod tests;
 
