@@ -166,21 +166,16 @@ fn a_text_that_github_would_refuse_is_not_written() {
 }
 
 #[test]
-fn each_reason_is_a_sentence() {
-    let whys = [
-        PartMissing::Gone,
-        PartMissing::Doubled,
-        PartMissing::Damaged,
-        PartMissing::TooLong,
-    ];
-    for (at, why) in whys.iter().enumerate() {
+fn each_reason_says_what_to_do() {
+    for (why, next) in [
+        (PartMissing::Gone, "You don't have to do anything."),
+        (PartMissing::Doubled, "Keep only one part"),
+        (PartMissing::Damaged, "put the old text back"),
+        (PartMissing::TooLong, "Shorten the text around that part."),
+    ] {
         let text = why.to_string();
         assert!(
-            text.contains("cruisectl's part") && text.ends_with('.'),
-            "{text}"
-        );
-        assert!(
-            whys[..at].iter().all(|other| other.to_string() != text),
+            text.contains("cruisectl's part") && text.contains(next) && text.ends_with('.'),
             "{text}"
         );
     }
