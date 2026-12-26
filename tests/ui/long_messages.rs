@@ -185,7 +185,7 @@ fn a_program_gets_only_one_row_for_its_words() {
     let mut open = Running::open("$ ", (80, 24));
     open.signal(Signal::Attention(REFUSAL.into()));
     open.ui.app.on_tick(now());
-    assert!(open.ui.bottom().starts_with(" "), "{}", open.ui.text());
+    assert!(open.ui.bottom().starts_with(' '), "{}", open.ui.text());
     assert!(open.ui.bottom().contains("GitHub doesn't"));
     assert!(open.ui.bottom().ends_with('…'), "{}", open.ui.text());
 }
