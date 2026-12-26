@@ -229,9 +229,9 @@ fn grows_with(files: impl Fn(usize) -> Vec<FilePair>, size: usize) -> Result<(),
         .ok_or_else(|| format!("{one} steps, then {two}"))
 }
 
-/// The same with short texts, which take a fifth of the time. The factor is as
-/// strict for what grows with the square. But a limit can still be filling up in
-/// a short text, so long ones have the last word.
+/// The same with short texts, which take less than half of the time. The factor
+/// is as strict for what grows with the square. But a limit can still be filling
+/// up in a short text, so long ones have the last word.
 fn grows_with_short(files: impl Fn(usize) -> Vec<FilePair>) -> Result<(), String> {
     let (one, four) = (work(&files(2_000)), work(&files(8_000)));
     if four <= 49 * one / 10 + 2_000 {
