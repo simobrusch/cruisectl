@@ -1,6 +1,7 @@
 //! A work acts for one login of GitHub, and asks if that isn't there.
 
 use super::*;
+use crate::ports::LoginProblem;
 
 /// Asked soon, and with the reason.
 async fn assert_asked(stage: &Stage, id: WorkId, reason: &str) {
@@ -65,6 +66,27 @@ async fn a_paused_step_asks_for_its_login_too() {
     stage.wish(ids[0], Wish::Go).await;
 
     assert_asked(&stage, ids[0], "as somebody else now").await;
+}
+
+/// The pull request was found, and then it couldn't be read any more.
+#[tokio::test(start_paused = true)]
+async fn a_login_that_ends_before_the_pr_is_read_is_a_question() {
+    let (stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
+    stage.until_step(ids[0], Step::Open).await;
+    {
+        let mut truth = stage.world.truth();
+        truth.plan.loses_answer = true;
+        truth.plan.bad_read = Some(PortError::Login {
+            problem: LoginProblem::Rejected,
+            text: "GitHub doesn't accept your login any more.".into(),
+        });
+    }
+
+    assert_asked(&stage, ids[0], "doesn't accept your login").await;
+
+    stage.wish(ids[0], Wish::Go).await;
+    stage.until_phase(ids[0], Phase::Clean).await;
+    assert_eq!(stage.world.truth().prs.len(), 1);
 }
 
 /// Lets the user log in as somebody else.

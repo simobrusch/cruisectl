@@ -77,7 +77,7 @@ fn up() -> Duration {
 }
 
 /// Asleep or not.
-fn pass(seconds: u64) {
+pub(super) fn pass(seconds: u64) {
     UP.set(UP.get() + Duration::from_secs(seconds));
 }
 
