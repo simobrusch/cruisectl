@@ -70,7 +70,7 @@ fn asking_on_github(me: Option<&str>) -> Snapshot {
     works_in(&mut s)[0].me = me.map(Into::into);
     s.github_me = Some(Person {
         id: "U_lena".into(),
-        name: "le\u{1b}[31mna".into(),
+        name: "le\u{1b}\u{e0061}na".into(),
     });
     s
 }
@@ -85,8 +85,7 @@ fn a_work_goes_on_as_another_login_only_after_a_yes_to_that() {
         ui.size = (80, 24);
         assert_eq!(asked_for(&ui.keys("a")), []);
         assert!(ui.shows(before), "{}", ui.text());
-        assert!(ui.shows("Go on as le"), "{}", ui.text());
-        assert!(!ui.text().contains('\u{1b}'));
+        assert!(ui.shows("Go on as lena?"), "{}", ui.text());
         let (_, request) = asked_once(&ui.keys("y"));
         assert_eq!(request, told(1, 9, UserWish::GoAs("U_lena".into())));
     }
