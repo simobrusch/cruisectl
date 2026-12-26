@@ -1,12 +1,10 @@
 //! Answers for the environments that a run waits for.
 
-use std::time::Duration;
-
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::json;
-use tokio::time::Instant;
 
+use super::now::latest;
 use crate::domain::{Deed, Deployment, Made};
 use crate::github::deployments::{Now, what_waits};
 use crate::github::error::Failed;
@@ -49,13 +47,10 @@ fn state(approve: bool) -> &'static str {
     if approve { "approved" } else { "rejected" }
 }
 
-/// For so long, what was read about the run counts as true.
-const FRESH: Duration = Duration::from_secs(3);
-
 /// GitHub itself compares neither the attempt nor the commit, so both are read right
 /// before. A gap remains: if somebody ends the run, starts it again and it waits for the
-/// same environment, all within [`FRESH`] and the way to GitHub and back, the new attempt gets the
-/// answer. It has the same commit, since a run never changes that.
+/// same environment, all within [`FRESH`](super::now::FRESH) and the way to GitHub and back, the new
+/// attempt gets the answer. It has the same commit, since a run never changes that.
 pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed> {
     let Deed::Deploy {
         repo,
@@ -70,7 +65,7 @@ pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed>
     };
     let read = what_waits(&hands.reader(), repo, *run).await;
     let (waiting, now) = read.map_err(Failed::before_change)?;
-    let latest = Instant::now() + FRESH;
+    let latest = latest();
     let is_mine = now.is_by(&hands.reader().me().id);
     if let Some(why) = objection(deed, &now, &waiting, is_mine) {
         return Err(Failed::NotSent(why));

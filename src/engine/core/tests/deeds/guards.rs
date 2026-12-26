@@ -32,12 +32,15 @@ async fn a_yes_is_only_for_the_question_that_was_shown() {
     let deed = merge(&pr);
     let first = w.ask(1, &deed).await;
     let id = pr.id.clone();
-    let other_base = |data: &mut GitHubData| {
+    let flaw = |data: &mut GitHubData| {
         for pr in data.prs.iter_mut().filter(|pr| pr.id == id) {
-            pr.base = "release".into();
+            pr.clean = crate::domain::Cleanliness::NotClean {
+                flaws: vec![crate::domain::Flaw::Conflict],
+                gaps: Vec::new(),
+            };
         }
     };
-    w.tell(other_base).await;
+    w.tell(flaw).await;
     w.t.engine.sync().await;
 
     let outcome = w.say(1, &deed, &YES).await;

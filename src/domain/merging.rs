@@ -95,6 +95,20 @@ pub enum MergeState {
     Unknown(Vec<Gap>),
 }
 
+impl MergeState {
+    /// What stops a merge in either of two readings.
+    #[must_use]
+    pub fn and(&self, other: &Self) -> Self {
+        let parts = |state: &Self| match state {
+            Self::Ready => (Vec::new(), Vec::new()),
+            Self::Blocked { by, gaps } => (by.clone(), gaps.clone()),
+            Self::Unknown(gaps) => (Vec::new(), gaps.clone()),
+        };
+        let ((by, gaps), (others, more)) = (parts(self), parts(other));
+        judged(by.into_iter().chain(others), gaps.into_iter().chain(more))
+    }
+}
+
 /// What stops a merge. The most important one is first: what makes the others
 /// pointless, then what the author has to do, then what others have to do.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -128,6 +142,13 @@ pub fn merge_state(f: &MergeFacts) -> MergeState {
         let gaps = [doubts(f), gaps_in_reasons(f, &checks)].concat();
         (all_blocks(f, &checks), gaps)
     };
+    judged(by, gaps)
+}
+
+fn judged(
+    by: impl IntoIterator<Item = MergeBlock>,
+    gaps: impl IntoIterator<Item = Gap>,
+) -> MergeState {
     let (by, gaps) = (in_order(by), in_order(gaps));
     if !by.is_empty() {
         MergeState::Blocked { by, gaps }

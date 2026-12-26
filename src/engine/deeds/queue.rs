@@ -76,6 +76,8 @@ pub struct Question {
     pub past: Past,
     /// Another login with which the same was sent, and nobody knows what became of it.
     pub doubtful_login: Option<String>,
+    /// Whether nobody knows what became of another review of the same pull request.
+    pub has_doubtful_review: bool,
 }
 
 /// The first one of two that belong together.
@@ -187,6 +189,14 @@ impl Deeds {
     pub fn has(&self, id: &DeedId) -> bool {
         let mut lines = self.lines.iter();
         lines.any(|line| line.id == *id && line.stage != Stage::Over)
+    }
+
+    /// Whether a review of the same pull request waits or is on its way.
+    pub fn has_review_like(&self, deed: &Deed) -> bool {
+        let is_review = |deed: &Deed| matches!(deed, Deed::Review { .. });
+        let place = Place::of(deed);
+        let mut lines = self.lines.iter().filter(|line| line.stage != Stage::Over);
+        is_review(deed) && lines.any(|line| is_review(&line.deed) && line.place == place)
     }
 
     pub fn remove(&mut self, number: u64) {

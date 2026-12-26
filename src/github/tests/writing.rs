@@ -110,7 +110,7 @@ async fn nothing_is_sent_for_someone_else() {
     let (fake, client) = start(alex()).await;
 
     let sent = merge(&client, "102").await;
-    let changed = client.change("102", RESOLVE, json!({})).await;
+    let changed = client.change(None, "102", RESOLVE, json!({})).await;
 
     for error in [sent.err(), changed.err()] {
         assert!(matches!(error, Some(Failed::NotSent(_))), "{error:?}");
@@ -167,7 +167,9 @@ async fn a_change_that_had_to_wait_too_long_is_not_sent() {
 async fn resolve(body: &serde_json::Value) -> Result<Found<serde_json::Value>, Failed> {
     let reply = Reply::json(200, body);
     let (fake, client) = start(alex().query("Resolve", reply)).await;
-    let answer = client.change(ALEX, RESOLVE, json!({"first": 4})).await;
+    let answer = client
+        .change(None, ALEX, RESOLVE, json!({"first": 4}))
+        .await;
     assert_eq!(asked(&fake).len(), 1);
     answer
 }

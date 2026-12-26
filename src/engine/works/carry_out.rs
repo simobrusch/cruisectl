@@ -13,9 +13,10 @@ use super::shelf::Hub;
 use crate::agent::{AgentEnd, PriceBefore, Rights};
 use crate::clean::clean;
 use crate::domain::Sha;
+use crate::domain::weakened::SeenChange;
 use crate::domain::work::RunNotes;
 use crate::domain::work::{
-    Conversation, Event, Found, Spent, Step, StepEnd, StepRecord, WeakId, WorkPlace, Yield,
+    Conversation, Event, Found, Spent, Step, StepEnd, StepRecord, WorkPlace, Yield,
 };
 use crate::store::{Note, NoteKind, SavedWork};
 
@@ -31,6 +32,8 @@ pub(super) struct Task {
 /// How a step ended, or that nobody can tell.
 enum Ending {
     Is(StepEnd),
+    /// All weakened checks, also those that the user has accepted.
+    Inspected(Vec<SeenChange>),
     Unclear,
 }
 
@@ -49,13 +52,23 @@ fn failed(Failure { why, again }: Failure) -> StepEnd {
     StepEnd::Failed { why, again }
 }
 
-pub(super) async fn carry_out(task: Task) -> Outcome {
+pub(super) async fn carry_out(mut task: Task) -> Outcome {
     // This clock stands still while the computer sleeps.
     let began = Instant::now();
     if task.record.step.needs_agent() {
         return let_agent(&task).await;
     }
-    let ending = task.on_this_computer_or_github().await;
+    let mut weakened = None;
+    let ending = match task.accepted_anew().await {
+        Ok(anew) => {
+            if anew.is_some() {
+                task.saved.beside.weakened.clone_from(&anew);
+                weakened = anew;
+            }
+            task.on_this_computer_or_github().await
+        }
+        Err(ending) => ending,
+    };
     let spent = Spent {
         seconds: began.elapsed().as_secs(),
         ..Spent::default()
@@ -69,13 +82,23 @@ pub(super) async fn carry_out(task: Task) -> Outcome {
             spent,
         },
         Ending::Is(end) => Event::Ended { step, end, spent },
+        Ending::Inspected(seen) => {
+            let open = seen.iter().filter(|seen| seen.agreed.is_none());
+            let open = open.map(|seen| seen.change.id().clone()).collect();
+            weakened = Some(seen);
+            let end = StepEnd::Done(Yield::Inspected(open));
+            Event::Ended { step, end, spent }
+        }
         Ending::Unclear => Event::Found {
             step,
             found: Found::Unclear,
             spent: Some(spent),
         },
     };
-    event.into()
+    Outcome {
+        weakened,
+        ..event.into()
+    }
 }
 
 impl Task {
@@ -97,6 +120,12 @@ impl Task {
             () = self.stop.cancelled() => return Ending::Is(StepEnd::Stopped),
             folder = self.hub.folder(&place) => folder,
         };
+        if self.record.step == Step::Inspect {
+            return match self.inspect(&place).await {
+                Ok(seen) => Ending::Inspected(seen),
+                Err(failure) => Ending::Is(failed(failure)),
+            };
+        }
         match self.in_folder(&place).await {
             Ok(Cut::Done(result)) => Ending::Is(StepEnd::Done(result)),
             Ok(Cut::Stopped) => Ending::Is(StepEnd::Stopped),
@@ -136,7 +165,6 @@ impl Task {
                 let since = self.since()?;
                 Yield::Commit(folders.commit(place, since, files, &message).await?)
             }
-            Step::Inspect => Yield::Inspected(self.not_accepted().await?),
             Step::Push => {
                 let commit = before.head.clone().ok_or_else(|| unknown("commit"))?;
                 folders.push(place, &commit).await?;
@@ -153,17 +181,47 @@ impl Task {
         Ok(Cut::Done(result))
     }
 
-    /// The weakened checks that the user hasn't accepted.
-    async fn not_accepted(&self) -> Result<Vec<WeakId>, Failure> {
+    /// The weakened checks, each with the yes of the user if it has one.
+    async fn inspect(&self, place: &WorkPlace) -> Result<Vec<SeenChange>, Failure> {
         let outside = &self.hub.outside;
-        let mut weak = outside.folders.inspect(&self.place()).await?;
+        let weak = outside.folders.inspect(place).await?;
         let accepted = outside.book.accepted(self.saved.work.id).await;
         let accepted = accepted.map_err(|error| Failure {
             why: error.to_string().trim_end_matches('.').into(),
             again: true,
         })?;
-        weak.retain(|id| !accepted.contains(id));
-        Ok(weak)
+        let seen = weak.into_iter().map(|change| {
+            let mut accepted = accepted.iter();
+            let agreed = accepted.find(|(id, _)| id == change.id());
+            let agreed = agreed.map(|(_, agreed)| agreed.clone());
+            SeenChange { change, agreed }
+        });
+        Ok(seen.collect())
+    }
+
+    /// The text of the pull request tells what the user has accepted. If the list got
+    /// lost, this makes it anew. `None` if there is no need, or if something was never
+    /// accepted: then the text says that nobody knows the list.
+    async fn accepted_anew(&self) -> Result<Option<Vec<SeenChange>>, Ending> {
+        let has_text = matches!(self.record.step, Step::Open | Step::Describe);
+        if !has_text || self.saved.beside.weakened.is_some() {
+            return Ok(None);
+        }
+        let place = self.place();
+        let _folder = tokio::select! {
+            biased;
+            () = self.stop.cancelled() => return Err(Ending::Is(StepEnd::Stopped)),
+            folder = self.hub.folder(&place) => folder,
+        };
+        match self.inspect(&place).await {
+            Ok(seen) => {
+                let is_known = seen.iter().all(|seen| seen.agreed.is_some());
+                Ok(is_known.then_some(seen))
+            }
+            Err(failure) if failure.again => Err(Ending::Is(failed(failure))),
+            // Without the folder, for example, the work can still tell what it did.
+            Err(_) => Ok(None),
+        }
     }
 
     async fn on_github(&self) -> Ending {
@@ -231,6 +289,7 @@ async fn let_agent(task: &Task) -> Outcome {
         event,
         price: Some((conversation.id, end.price_before_next())),
         run: Some(run_notes(step, &end)),
+        weakened: None,
         notes,
     }
 }

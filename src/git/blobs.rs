@@ -98,7 +98,8 @@ pub(super) async fn sizes_of(
     Ok(sizes)
 }
 
-fn next(source: &mut impl BufRead, path: &Path) -> Result<Vec<u8>, GitError> {
+/// The content that `cat-file --batch` gives next.
+pub(super) fn next(source: &mut impl BufRead, path: &Path) -> Result<Vec<u8>, GitError> {
     let failed = |error: &std::io::Error| GitError::file(path, error);
     let mut line = String::new();
     source
