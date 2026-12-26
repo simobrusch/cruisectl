@@ -34,6 +34,7 @@ const COMMANDS: &[(&str, &str)] = &[
     (":log-time", "Log time on the story"),
     (":unsent", "Not in Jira yet, or to check"),
     (":ai", "Let an AI write or suggest"),
+    (":ready", "Check if a story is ready"),
     (":sprint", "Start or end a sprint"),
     (":sync", "Get the newest data now"),
     (":shutdown", "Stop the engine"),

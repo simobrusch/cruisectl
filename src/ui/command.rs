@@ -45,6 +45,18 @@ pub enum SprintCmd {
     Close,
 }
 
+/// What a typed command does about whether a story can be started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadyCmd {
+    Check,
+    /// Puts the open questions into a comment.
+    Ask,
+    /// The user's own word that it can.
+    Yes,
+    /// Takes that back.
+    No,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cmd {
     MoveLeft,
@@ -123,6 +135,7 @@ pub enum Cmd {
     /// Lists what can be done with the sprints.
     Sprints,
     Sprint(SprintCmd),
+    Ready(ReadyCmd),
     /// Says which story a pull request belongs to.
     Link,
     Merge,
@@ -224,6 +237,10 @@ const COMMANDS: &[(&str, Cmd)] = &[
     ("q", Cmd::Quit),
     ("queue", Cmd::Show(ScreenId::Queue)),
     ("quit", Cmd::Quit),
+    ("ready", Cmd::Ready(ReadyCmd::Check)),
+    ("ready ask", Cmd::Ready(ReadyCmd::Ask)),
+    ("ready no", Cmd::Ready(ReadyCmd::No)),
+    ("ready yes", Cmd::Ready(ReadyCmd::Yes)),
     ("report", Cmd::NotReady("report")),
     ("run", Cmd::StartRun),
     ("shell", Cmd::Shell),
@@ -326,6 +343,10 @@ mod tests {
             (":sprint start", Cmd::Sprint(SprintCmd::Start)),
             (":sprint close", Cmd::Sprint(SprintCmd::Close)),
             (":ai", Cmd::AskAi),
+            (":ready", Cmd::Ready(ReadyCmd::Check)),
+            (":ready ask", Cmd::Ready(ReadyCmd::Ask)),
+            (":ready no", Cmd::Ready(ReadyCmd::No)),
+            (":ready yes", Cmd::Ready(ReadyCmd::Yes)),
             (":q", Cmd::Quit),
             (":quit", Cmd::Quit),
             (":shell", Cmd::Shell),
@@ -417,6 +438,7 @@ mod tests {
                 "q",
                 "queue",
                 "quit",
+                "ready",
                 "run",
                 "shell",
                 "shutdown",

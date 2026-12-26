@@ -42,6 +42,7 @@ impl App {
                 if let Some(sheet) = posting.and_then(|posting| posting.sheet.as_mut()) {
                     sheet.now_seen_by(audience);
                 }
+                let question = self.with_whole_text(question);
                 let question = Question::post(&question, PostYes::Send(agree));
                 self.dialogs.push_front(question.into());
             }
@@ -100,6 +101,7 @@ impl App {
         if let Some(posting) = self.posting() {
             posting.saves.begin(page.version);
             posting.is_typed = page.is_kept;
+            posting.prefill(&mut page);
             posting.sheet = Some(PostSheet::new(page));
         }
         if let Some(found) = found {

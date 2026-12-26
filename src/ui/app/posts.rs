@@ -3,6 +3,7 @@
 
 mod answers;
 mod dropping;
+mod prefilled;
 mod saving;
 mod unsent;
 
@@ -65,6 +66,8 @@ pub(super) struct Posting {
     is_typed: bool,
     /// Whether the text is in the user's editor.
     is_lent: bool,
+    /// The words of an AI that the form begins with.
+    prefilled: Option<String>,
     shown: Shown,
 }
 
@@ -244,6 +247,7 @@ impl App {
             is_dirty: false,
             is_typed: false,
             is_lent: false,
+            prefilled: None,
             shown: Shown::default(),
         };
         self.dialogs.push_front(Dialog::Post(Box::new(posting)));

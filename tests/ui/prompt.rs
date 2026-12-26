@@ -63,7 +63,7 @@ fn matching_commands_are_shown_while_typing() {
 #[test]
 fn an_empty_prompt_lists_every_command_in_full() {
     let mut ui = Ui::demo();
-    ui.size = (120, 24);
+    ui.size = (130, 24);
     ui.keys(":");
 
     let line = bottom(&ui);

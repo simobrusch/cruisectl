@@ -38,6 +38,7 @@ mod pauses;
 mod posts;
 mod questions;
 mod reading;
+mod ready;
 mod right_click;
 mod shown;
 mod split;

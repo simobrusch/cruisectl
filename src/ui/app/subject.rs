@@ -121,6 +121,11 @@ impl Subject {
         of(self) == of(now) && self.detail == now.detail
     }
 
+    /// Whether more than one story is selected.
+    pub fn is_several(&self) -> bool {
+        self.selected.len() > 1
+    }
+
     /// Whether the cursor is on something that is not selected.
     fn is_beside_selection(&self) -> bool {
         let is_selected = |item: &ItemRef| match item {

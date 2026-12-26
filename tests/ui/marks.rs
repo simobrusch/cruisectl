@@ -6,9 +6,9 @@ use super::detail_support::*;
 use super::lists::{cursor_row, go_to, open};
 use super::support::*;
 
-const QUESTION: &str = "Who gets the message?";
+pub const QUESTION: &str = "Who gets the message?";
 
-fn mark(readiness: Readiness, by: ReadyBy, holds: Holds) -> StoryMark {
+pub fn mark(readiness: Readiness, by: ReadyBy, holds: Holds) -> StoryMark {
     let questions = match &readiness {
         Readiness::Unclear(_) => vec![QUESTION.into(), "Until when?".into()],
         _ => Vec::new(),
@@ -25,7 +25,7 @@ fn mark(readiness: Readiness, by: ReadyBy, holds: Holds) -> StoryMark {
 }
 
 /// As the engine shows it: only an answer that holds counts.
-fn with_mark(mut data: Snapshot, number: u32, mark: StoryMark) -> Snapshot {
+pub fn with_mark(mut data: Snapshot, number: u32, mark: StoryMark) -> Snapshot {
     let key = StoryKey(format!("PAY-{number}"));
     let mut stories = data.stories.iter_mut();
     let story = stories.find(|story| story.key == key).expect("a story");
@@ -37,11 +37,11 @@ fn with_mark(mut data: Snapshot, number: u32, mark: StoryMark) -> Snapshot {
     data
 }
 
-fn unclear() -> Readiness {
+pub fn unclear() -> Readiness {
     Readiness::Unclear("Nobody says who is told.".into())
 }
 
-fn codex() -> ReadyBy {
+pub fn codex() -> ReadyBy {
     ReadyBy::Agent("Codex".into())
 }
 
