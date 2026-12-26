@@ -27,14 +27,15 @@ use crate::pty::tests::fake::script;
 mod crashes;
 mod failures;
 mod leftovers;
+mod live;
 
 const BRANCH: &str = "feat/PAY-142-round-totals";
 
-struct Site {
-    world: World,
-    folders: GitFolders,
+pub struct Site {
+    pub world: World,
+    pub folders: GitFolders,
     /// The settings of the user, as text.
-    settings: Arc<Mutex<String>>,
+    pub settings: Arc<Mutex<String>>,
 }
 
 impl Site {
@@ -43,7 +44,7 @@ impl Site {
     }
 
     /// With this in the settings of the repo.
-    async fn with(more: &str) -> Self {
+    pub async fn with(more: &str) -> Self {
         let world = World::new().await;
         world.append(
             "home/settings",
@@ -75,13 +76,17 @@ impl Site {
 
     /// Where the work folders of the engine are.
     async fn folder(&self) -> PathBuf {
+        self.folder_of(BRANCH).await
+    }
+
+    pub async fn folder_of(&self, branch: &str) -> PathBuf {
         let repo = Repo {
             address: Address::parse(self.world.path("shop/pay").to_str().expect("text"))
                 .expect("address"),
             ..self.world.repo.clone()
         };
         let store = Store::open(self.world.git.clone(), &self.world.path("works"), &repo).await;
-        let folder = WorkFolders::new(store.expect("open")).find(BRANCH).await;
+        let folder = WorkFolders::new(store.expect("open")).find(branch).await;
         folder.expect("a look").expect("a folder").path().into()
     }
 

@@ -158,6 +158,33 @@ If a program needs `Ctrl+q`, choose another key at the top of your [settings fil
 leave_terminal = "ctrl+g"
 ```
 
+## An agent for a story
+
+`s` on a story starts an AI program in a terminal, which gets the story and works on it with you. For now this is only Claude Code. It needs a repo whose settings allow it:
+
+```toml
+[[repos]]
+path = "~/work/web"
+jira_projects = ["PAY"] # these stories find this repo first
+agents = ["claude"] # or "claude: opus" for a model
+```
+
+First you see the repo, the branch and everything that the agent is told. Change the instructions as you like, also in your editor with `Ctrl+e`. The text of the story comes from Jira and can't be changed there. `Ctrl+s` starts the agent. If the story, the branch or your settings changed meanwhile, nothing starts and you see the form again. `Esc` closes it and keeps your words until you close cruisectl.
+
+If the story isn't where the work is on your board, it moves there once the agent has started. The form says so and lets you turn that off, and `u` undoes it. After you move a story there yourself, the message offers **Start an agent**. It never starts an agent by itself.
+
+The agent works in a sandbox, in a folder and on a branch of its own. A new branch begins with the newest commit of the main branch; if there already is one for the story, the agent goes on with it. It asks you in its terminal before it changes files or runs commands. It doesn't ask for commands that only read, or for what the settings of Claude Code in the repo allow, so look at its `.claude/settings.json` if others can change it. What it can reach is [in the reference](reference.md#what-agents-and-tests-can-reach).
+
+The first time, the agent needs a login of its own. cruisectl then shows you the command for that, and `Ctrl+y` copies it.
+
+While it works:
+
+- Read its files as much as you like, but don't commit or switch branches in its folder. If you do, cruisectl stops the agent, because its files would get mixed up.
+- Only one agent works on a branch. A second one has to wait until the first one has ended.
+- `:agents` lists it, also after you closed cruisectl.
+
+After its end, its commits get onto the branch in that folder. Files that it didn't commit stay there too, and the next agent for the story goes on with them. If you both made commits, nothing is merged; the entry in `:agents` tells you the commands for it. They first commit all that lies in the folder, because the files of the agent are there already and Git would refuse to merge over them. So look with `git status` first, and move away what doesn't belong in the repo, such as a file with a password: the next push takes everything along, and what was committed once stays in the history even if a later commit deletes it. If Git then finds nothing to commit, go on with the merge. An entry with **note** has something to say: select it, or open it. cruisectl pushes nothing.
+
 ## Panes and tabs
 
 `:agents` can show several sessions, shells and stories side by side, so you can follow them at once. The keys are those of Neovim and work in **NAVIGATION**; while you type, `Ctrl+w` goes to the program. Press `Ctrl+w` and look at the hints at the top: they say what can follow.

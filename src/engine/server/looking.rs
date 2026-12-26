@@ -48,6 +48,23 @@ impl Looking {
                 });
                 return Ok(());
             }
+            ToEngine::Agent {
+                ask,
+                account,
+                request,
+                size,
+            } => {
+                let answer = answers.clone().try_reserve_owned();
+                let answer = answer.map_err(|_| ConnectionError::TooSlow)?;
+                let screen = (size, (*client.colors).clone());
+                let engine = self.engine.clone();
+                starting.spawn(async move {
+                    let told = engine.agent(account, *request, screen).await;
+                    let told = Box::new(told);
+                    answer.send(ToUi::Agent { ask, answer: told });
+                });
+                return Ok(());
+            }
             ToEngine::Colors(colors) => {
                 self.client.colors = Arc::new(colors);
                 terminals.set_colors(&self.client);

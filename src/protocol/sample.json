@@ -2317,6 +2317,50 @@
           }
         }
       }
+    ],
+    [
+      {
+        "Agent": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Look": "PAY-1"
+          },
+          "size": {
+            "columns": 80,
+            "rows": 24
+          }
+        }
+      },
+      {
+        "Agent": {
+          "account": {
+            "board": 7,
+            "email": "alex@example.com",
+            "site": "example.atlassian.net"
+          },
+          "ask": 1,
+          "request": {
+            "Start": {
+              "agent": "claude",
+              "branch": "feat/PAY-1-pay-by-card",
+              "instructions": "Build it.",
+              "model": "opus",
+              "repo": "shop/pay",
+              "story": "PAY-1",
+              "task": "# Rules"
+            }
+          },
+          "size": {
+            "columns": 80,
+            "rows": 24
+          }
+        }
+      }
     ]
   ],
   "to_ui": [
@@ -10271,6 +10315,124 @@
         "Sprint": {
           "answer": {
             "Failed": "No."
+          },
+          "ask": 1
+        }
+      }
+    ],
+    [
+      {
+        "Agent": {
+          "answer": {
+            "Offer": {
+              "instructions": "Build it.",
+              "repos": [
+                {
+                  "agents": [
+                    {
+                      "id": "claude",
+                      "model": "opus",
+                      "name": "Claude Code",
+                      "why_not": null
+                    }
+                  ],
+                  "branch": {
+                    "Ok": "feat/PAY-1-pay-by-card"
+                  },
+                  "name": "shop/pay"
+                },
+                {
+                  "agents": [
+                    {
+                      "id": "copilot",
+                      "model": null,
+                      "name": "Claude Code",
+                      "why_not": "Not yet."
+                    }
+                  ],
+                  "branch": {
+                    "Err": "That can't be a branch."
+                  },
+                  "name": "shop/pay"
+                }
+              ],
+              "story": "PAY-1",
+              "task": "# Rules",
+              "title": "Pay by card"
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Agent": {
+          "answer": {
+            "Changed": {
+              "instructions": "Build it.",
+              "repos": [
+                {
+                  "agents": [
+                    {
+                      "id": "claude",
+                      "model": "opus",
+                      "name": "Claude Code",
+                      "why_not": null
+                    }
+                  ],
+                  "branch": {
+                    "Ok": "feat/PAY-1-pay-by-card"
+                  },
+                  "name": "shop/pay"
+                },
+                {
+                  "agents": [
+                    {
+                      "id": "copilot",
+                      "model": null,
+                      "name": "Claude Code",
+                      "why_not": "Not yet."
+                    }
+                  ],
+                  "branch": {
+                    "Err": "That can't be a branch."
+                  },
+                  "name": "shop/pay"
+                }
+              ],
+              "story": "PAY-1",
+              "task": "# Rules",
+              "title": "Pay by card"
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Agent": {
+          "answer": {
+            "Started": "00000000-0000-0000-0000-000000000000"
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Agent": {
+          "answer": {
+            "NeedsLogin": {
+              "command": "claude auth login",
+              "notes": [
+                "The branch was there already."
+              ],
+              "why": "There is no login."
+            }
+          },
+          "ask": 1
+        }
+      },
+      {
+        "Agent": {
+          "answer": {
+            "Failed": "Not now."
           },
           "ask": 1
         }

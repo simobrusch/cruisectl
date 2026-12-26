@@ -126,7 +126,7 @@ fn repo_of<'a>(config: &'a Config, name: &str) -> Result<&'a RepoConfig, String>
 }
 
 /// A folder of a repo and the agents that may see the code there.
-type Folder<'a> = (String, &'a [AgentEntry]);
+pub(super) type Folder<'a> = (String, &'a [AgentEntry]);
 
 fn may_see((_, agents): &Folder<'_>, agent: &str) -> bool {
     agents.iter().any(|entry| entry.name == agent)
@@ -141,7 +141,7 @@ fn repos_of<'a>(config: &'a Config, name: &str) -> impl Iterator<Item = &'a Repo
 }
 
 /// All folders of a repo, also those that are missing right now.
-fn folders_of<'a>(config: &'a Config, name: &str) -> Vec<Folder<'a>> {
+pub(super) fn folders_of<'a>(config: &'a Config, name: &str) -> Vec<Folder<'a>> {
     let there = repos_of(config, name);
     let there = there.map(|repo| (repo.path.display().to_string(), &*repo.agents));
     let missing = config.missing_repos.iter();

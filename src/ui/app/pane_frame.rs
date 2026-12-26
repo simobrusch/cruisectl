@@ -122,9 +122,6 @@ impl App {
             };
             parts.push(Span::styled(text, self.theme.warning()));
         }
-        let notes = session.map_or(&[][..], |id| self.session_notes(id));
-        let notes = notes.iter().map(|note| plain(note));
-        parts.extend(notes.map(|note| Span::styled(note, self.theme.warning())));
         // The program chooses it, so it must not look like one of our marks.
         let title = plain(&pane.view().title).replace('"', "'");
         let title = title.trim();

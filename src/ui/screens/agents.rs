@@ -4,8 +4,9 @@ use std::path::Path;
 
 use jiff::Timestamp;
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
 use uuid::Uuid;
 
 use super::list::{Entry, ListState};
@@ -16,7 +17,7 @@ use crate::domain::{Action, ItemRef, Session, SessionState, Shell, Snapshot, Sto
 use crate::ui::Cmd;
 use crate::ui::app::Effect;
 use crate::ui::hits::{Pane, Spot};
-use crate::ui::text::{clean, fit};
+use crate::ui::text::{clean, cut_rows, wrap};
 use crate::ui::theme::Theme;
 
 const COLUMNS: [Column; 6] = [
@@ -28,8 +29,10 @@ const COLUMNS: [Column; 6] = [
     Column::Right,
 ];
 const EMPTY: &str = "Nothing runs yet. Type :shell to open a shell.";
-/// For the notes and an empty row above them.
-const FOOT: u16 = 2;
+/// So many rows of the list stay beside the notes.
+const LEAST_LIST: u16 = 6;
+/// Behind the state of those that there is something to know about.
+const NOTED: &str = " · note";
 
 pub(super) fn screen() -> Box<dyn Screen> {
     Box::new(Agents {
@@ -100,7 +103,7 @@ impl<'a> Row<'a> {
     }
 
     /// What it waits for or why it failed, and what the engine has to say.
-    fn remark(&self) -> String {
+    fn remarks(&self) -> Vec<String> {
         let own = match self.state {
             SessionState::Waiting(why) => Some(&why.text),
             SessionState::Failed(why) => Some(why),
@@ -110,7 +113,7 @@ impl<'a> Row<'a> {
         let all = all
             .map(|text| clean(text))
             .filter(|text| !text.trim().is_empty());
-        all.collect::<Vec<_>>().join("   ")
+        all.collect()
     }
 }
 
@@ -124,15 +127,19 @@ impl Screen for Agents {
         self.list.update(groups.iter().flat_map(|g| &g.entries));
         let current = self.list.current();
         let mut rows = groups.iter().flat_map(|group| &group.entries);
-        let remark = rows
-            .find(|row| Some(row.id) == current)
-            .map(Row::remark)
-            .filter(|remark| !remark.is_empty());
-        let foot = if remark.is_some() { FOOT } else { 0 };
-        let list = Rect {
-            height: area.height.saturating_sub(foot),
-            ..area
-        };
+        let remarks = rows.find(|row| Some(row.id) == current);
+        let remarks = remarks.map_or_else(Vec::new, Row::remarks);
+        let columns = usize::from(area.width);
+        let rows = remarks.iter().flat_map(|text| wrap(text, columns));
+        // With an empty row above them.
+        let most = area.height.saturating_sub(LEAST_LIST + 1);
+        let rows = cut_rows(rows.collect(), most.into(), columns);
+        let [list, _, foot] = Layout::vertical([
+            Constraint::Fill(1),
+            Constraint::Length(u16::from(!rows.is_empty())),
+            Constraint::Length(u16::try_from(rows.len()).unwrap_or(0)),
+        ])
+        .areas(area);
         let has_none = groups.iter().all(|group| group.entries.is_empty());
         let table = Table {
             list: &self.list,
@@ -142,10 +149,8 @@ impl Screen for Agents {
             wraps: false,
         };
         table.draw(frame, list, view, |row| cells(row, view));
-        if let (Some(remark), Some(last)) = (remark, area.rows().next_back()) {
-            let remark = fit(&remark, usize::from(last.width));
-            frame.render_widget(Line::styled(remark, view.theme.warning()), last);
-        }
+        let rows: Vec<_> = rows.into_iter().map(Line::raw).collect();
+        frame.render_widget(Paragraph::new(rows).style(view.theme.warning()), foot);
     }
 
     fn on_cmd(&mut self, cmd: Cmd, snapshot: &Snapshot) -> Vec<Effect> {
@@ -219,6 +224,7 @@ fn cells(row: &Row, view: &View) -> Vec<Span<'static>> {
         style,
     } = session_mark(row.state, view.theme);
     let dim = view.theme.dim();
+    let noted = if row.notes.is_empty() { "" } else { NOTED };
     let what = match view.numbers.get(&row.id) {
         Some(number) => format!("{} {number}", row.what),
         None => row.what.clone(),
@@ -228,7 +234,7 @@ fn cells(row: &Row, view: &View) -> Vec<Span<'static>> {
         Span::raw(what),
         Span::raw(row.title.clone()),
         Span::styled(row.place.clone(), dim),
-        Span::styled(word, style),
+        Span::styled(format!("{word}{noted}"), style),
         Span::styled(age(view.now, row.since), dim),
     ]
 }

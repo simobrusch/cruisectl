@@ -17,6 +17,7 @@ use super::pasted::Texts;
 use super::posts::Posting;
 use super::questions::{Answer, Question, ToShow};
 use super::sprints::SprintBox;
+use super::start_agent::Starting;
 use super::typed::TypedWord;
 use super::{App, Effect};
 use crate::domain::{Action, Consent, PostRequest, StoryRequest};
@@ -51,6 +52,8 @@ pub(super) enum Dialog {
     Ideas(Box<Ideas>),
     /// What a sprint needs before it is created, starts or ends.
     Sprint(Box<SprintBox>),
+    /// How an agent starts for a story.
+    Agent(Box<Starting>),
     /// What the user fills in for GitHub.
     Form(Box<OpenForm>),
     /// Needs a certain word instead of a yes.
@@ -108,6 +111,7 @@ impl Dialog {
             Self::Post(posting) => posting.draw(frame, body, theme, now, hits),
             Self::Ideas(ideas) => ideas.draw(frame, body, theme, now, hits),
             Self::Sprint(sprint) => sprint.draw(frame, body, theme, now, hits),
+            Self::Agent(starting) => starting.draw(frame, body, theme, now, hits),
             Self::Typed(typed) => typed.draw(frame, body, theme, now, hits),
             // It shows data as a screen does, so the frame draws it like one.
             Self::Form(_) => {}
@@ -125,6 +129,7 @@ impl Dialog {
             Self::Post(posting) => posting.takes_answers(now),
             Self::Ideas(ideas) => ideas.takes_answers(now),
             Self::Sprint(sprint) => sprint.takes_answers(now),
+            Self::Agent(starting) => starting.takes_answers(now),
             Self::Form(form) => form.takes_answers(now),
             Self::Typed(typed) => typed.takes_answers(now),
         }
@@ -184,7 +189,8 @@ impl Dialog {
             | Self::Address(_)
             | Self::Menu(_)
             | Self::Ideas(_)
-            | Self::Sprint(_) => true,
+            | Self::Sprint(_)
+            | Self::Agent(_) => true,
         }
     }
 
@@ -213,7 +219,11 @@ impl App {
             ActionOutcome::Done(text) if text.is_empty() => {}
             ActionOutcome::Done(text) => {
                 let offer = self.offer_after(id);
+                let agent = self.offer_agent(&action).filter(|_| !is_foreign);
                 self.messages.inform_with(&text, offer);
+                if let Some(story) = agent {
+                    self.messages.offer_agent(story);
+                }
             }
             ActionOutcome::Replaced { .. } if is_foreign => self.messages.fail(NOT_HERE),
             ActionOutcome::Replaced { key, notice } => self.tell_replaced(&notice, &key),
@@ -288,6 +298,7 @@ impl App {
                 self.on_ideas_wish(wish)
             }
             Some(Dialog::Sprint(_)) => self.on_sprint_key(event, now),
+            Some(Dialog::Agent(_)) => self.on_agent_key(event, now),
             Some(Dialog::Form(_)) => self.on_form_key(event),
             Some(Dialog::Typed(_)) => self.on_typed_key(event, now),
             None => Vec::new(),

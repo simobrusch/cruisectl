@@ -19,6 +19,7 @@ pub(super) mod post;
 pub(super) mod prompt;
 mod queue;
 pub(super) mod sprint_name;
+pub(super) mod start_agent;
 mod table;
 pub(in crate::ui) mod words;
 mod work;

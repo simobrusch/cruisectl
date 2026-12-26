@@ -36,6 +36,7 @@ struct Message {
     style: Style,
     /// What a click on it does.
     offer: Option<Target>,
+    offers_agent: bool,
 }
 
 impl Message {
@@ -45,6 +46,7 @@ impl Message {
             more: 0,
             style,
             offer: None,
+            offers_agent: false,
         }
     }
 }
@@ -212,31 +214,48 @@ impl App {
             more,
             style,
             offer,
+            offers_agent,
         }) = self.message()
         {
             let more = match more {
                 0 => String::new(),
                 more => format!(" ({more} more)"),
             };
+            let taken = |spans: &[Span]| spans.iter().map(Span::width).sum::<usize>();
+            let agent = if offers_agent {
+                self.draw_agent_offer()
+            } else {
+                Vec::new()
+            };
             let undo = match &offer {
                 Some(Target::Undo(undo)) => {
-                    let wanted = width(&text) + width(&more) + GAP.len();
-                    self.draw_undo(undo, room.saturating_sub(wanted).max(room / 2))
+                    let gaps = GAP.len() * if agent.is_empty() { 1 } else { 2 };
+                    let wanted = width(&text) + width(&more) + gaps + taken(&agent);
+                    // Beside an agent the text says the same, so that counts more.
+                    let least = (room / 2).saturating_sub(taken(&agent));
+                    self.draw_undo(undo, room.saturating_sub(wanted).max(least))
                 }
                 _ => Vec::new(),
             };
-            let taken: usize = undo.iter().map(Span::width).sum();
-            let gap = if undo.is_empty() { "" } else { GAP };
-            let room = room.saturating_sub(width(&more) + gap.len() + taken);
-            let text = fit(&text, room) + &more;
-            if undo.is_empty() {
-                self.hits.add_row(area, [(width(&text), offer)]);
+            let (of_text, of_undo) = if undo.is_empty() {
+                (offer, None)
             } else {
-                let before = width(&text) + gap.len();
-                self.hits.add_row(area, [(before, None), (taken, offer)]);
+                (None, offer)
+            };
+            let own: Vec<_> = [(agent, Some(Target::Cmd(Cmd::StartAgent))), (undo, of_undo)]
+                .into_iter()
+                .filter(|(spans, _)| !spans.is_empty())
+                .collect();
+            let all: usize = own.iter().map(|(spans, _)| taken(spans) + GAP.len()).sum();
+            let text = fit(&text, room.saturating_sub(width(&more) + all)) + &more;
+            let mut parts = vec![(width(&text), of_text)];
+            let mut line = Line::from(Span::styled(text, style));
+            for (spans, target) in own {
+                parts.extend([(GAP.len(), None), (taken(&spans), target)]);
+                line.push_span(Span::raw(GAP));
+                line.extend(spans);
             }
-            let mut line = Line::from(vec![Span::styled(text, style), Span::raw(gap)]);
-            line.extend(undo);
+            self.hits.add_row(area, parts);
             frame.render_widget(line, area);
         }
         let pending = Line::styled(pending, self.theme.key());
@@ -275,6 +294,9 @@ impl App {
                     .offer
                     .filter(|offer| self.still_offers(offer))
                     .cloned(),
+                offers_agent: shown
+                    .agent_for
+                    .is_some_and(|story| self.can_start_agent(story)),
                 ..Message::new(shown.text.into(), style)
             });
         }
@@ -309,6 +331,17 @@ impl App {
             more: problems.len() - 1,
             ..first
         })
+    }
+
+    /// Looks as the offer to undo beside it.
+    fn draw_agent_offer(&self) -> Vec<Span<'static>> {
+        let Some(key) = self.keys_for(Cmd::StartAgent) else {
+            return Vec::new();
+        };
+        vec![
+            Span::styled(key + " ", self.theme.key()),
+            Span::raw("Start an agent"),
+        ]
     }
 
     /// The engine may know of a newer change by now, or that this one is gone.

@@ -18,10 +18,10 @@ pub use terminal::{HISTORY_PAGE, Input, MAX_INPUT, Signal};
 use crate::cli::Service;
 use crate::domain::work::WorkRequest;
 use crate::domain::{
-    Action, Ages, Choice, Consent, Content, Deed, DeedId, Errand, FieldAsk, ItemRef, JiraAccount,
-    LineRemark, MadeItem, Notice, PostAnswer, PostRequest, PrId, ReviewDraft, Sha, Snapshot,
-    SprintAnswer, SprintRequest, StoryAnswer, StoryDetails, StoryKey, StoryRequest, Subject,
-    TextRef, Unread,
+    Action, AgentAnswer, AgentRequest, Ages, Choice, Consent, Content, Deed, DeedId, Errand,
+    FieldAsk, ItemRef, JiraAccount, LineRemark, MadeItem, Notice, PostAnswer, PostRequest, PrId,
+    ReviewDraft, Sha, Snapshot, SprintAnswer, SprintRequest, StoryAnswer, StoryDetails, StoryKey,
+    StoryRequest, Subject, TextRef, Unread,
 };
 use crate::terminal::{Changes, Colors, Page, Size};
 
@@ -212,6 +212,16 @@ pub enum ToEngine {
         folder: PathBuf,
         size: Size,
     },
+    /// Something about an agent in a terminal. Every one gets an answer with the same
+    /// number.
+    Agent {
+        ask: u64,
+        /// As in [`ToEngine::Act`].
+        account: Option<JiraAccount>,
+        request: Box<AgentRequest>,
+        /// Of the terminal, if one starts.
+        size: Size,
+    },
     /// Ends a program and all that belongs to it.
     StopSession {
         session: Uuid,
@@ -279,6 +289,10 @@ pub enum ToUi {
     Started {
         ask: u64,
         session: Result<Uuid, String>,
+    },
+    Agent {
+        ask: u64,
+        answer: Box<AgentAnswer>,
     },
     /// What changed since the last view of this session that the client got. For
     /// a whole one, that is `View::default()`.
