@@ -36,6 +36,11 @@ impl Temps {
         }
     }
 
+    /// Where all of them are.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub async fn create(&self) -> Result<PathBuf, Failure> {
         let root = self.root.clone();
         let name = format!("{}{BETWEEN}{}", self.engine, name());

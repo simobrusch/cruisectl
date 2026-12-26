@@ -6,6 +6,7 @@ use serde_json::{Map, Value, json};
 use super::LiveError;
 use crate::agent::words::readable;
 use crate::ai::with_texts;
+use crate::domain::pr_text::is_two_short_words;
 use crate::domain::{Linked, StoryDetails, is_cut, plain};
 
 /// What the user finds in the field for the instructions, and can change.
@@ -81,6 +82,87 @@ impl Brief {
 /// A story for the data of an agent.
 pub fn story_data(story: &StoryDetails) -> Value {
     with_texts(&told(story), readable)
+}
+
+/// How many words a sentence of the description needs to say something. Shorter ones are
+/// often only headings, such as "Steps to reproduce".
+const TELLING: usize = 4;
+
+/// The sentences that an agent reads in [`story_data`], but not the title of the story.
+pub fn story_texts(story: &StoryDetails) -> Vec<String> {
+    let description = plain(&story.description);
+    let sentences = description.lines().flat_map(sentences);
+    let sentences = sentences.filter(|text| text.split_whitespace().count() >= TELLING);
+    let criteria = story.criteria.iter().flat_map(|text| text.lines());
+    let beside = story.subtasks.iter().chain(&story.links);
+    let beside = beside.map(|other| other.title.as_str());
+    // Such as "Unit tests", which many teams have in each story.
+    let beside = beside.filter(|title| !is_two_short_words(title));
+    let mut texts: Vec<String> = Vec::new();
+    for text in sentences.chain(criteria).chain(beside) {
+        let text = without_sign(text);
+        if !text.is_empty() && !texts.iter().any(|other| other == text) {
+            texts.push(text.into());
+        }
+    }
+    texts
+}
+
+/// Without the signs of an item, such as `- [x]` or `1.`, so that its words are found alone.
+///
+/// A number that belongs to the sentence stays: after the one in "404 is shown", nothing is
+/// left that tells about the story.
+fn without_sign(line: &str) -> &str {
+    let mut text = line.trim_end();
+    loop {
+        text = text.trim_start_matches(|c: char| !c.is_alphanumeric());
+        match after_number(text).or_else(|| after_letter(text)) {
+            Some(rest) => text = rest,
+            None => return text,
+        }
+    }
+}
+
+fn after_number(text: &str) -> Option<&str> {
+    let rest = text.trim_start_matches(|c: char| c.is_numeric() || c == '.');
+    let number = text[..text.len() - rest.len()].trim_end_matches('.');
+    let rest = &text[number.len()..];
+    let after = rest.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let between = &rest[..rest.len() - after.len()];
+    if number.is_empty() || between.is_empty() {
+        return None;
+    }
+    let is_apart = between.ends_with(char::is_whitespace);
+    let is_dash = between
+        .trim_start()
+        .starts_with(['-', '\u{2013}', '\u{2014}']);
+    let is_end = between.starts_with(['.', ')', ']', ':']) || (is_dash && is_apart);
+    let is_sign = if after.starts_with(char::is_numeric) {
+        // Not in a time, such as 10:30.
+        is_end && is_apart
+    } else {
+        // With a large letter, the sentence starts only there.
+        is_end || after.starts_with(char::is_uppercase)
+    };
+    is_sign.then_some(after)
+}
+
+/// Of `a)` or `[x]`.
+fn after_letter(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix(char::is_alphabetic)?;
+    let mut ends = [") ", "] ", ". ", ": "].iter();
+    ends.find_map(|end| rest.strip_prefix(end))
+}
+
+fn sentences(line: &str) -> impl Iterator<Item = &str> {
+    let ends = [". ", "! ", "? "];
+    let mut rest = Some(line);
+    std::iter::from_fn(move || {
+        let text = rest?;
+        let end = ends.iter().filter_map(|end| text.find(end)).min();
+        rest = end.map(|end| &text[end + 2..]);
+        Some(end.map_or(text, |end| &text[..=end]))
+    })
 }
 
 /// What the agent learns about a story, and what it doesn't. Nobody has to guess
@@ -247,6 +329,94 @@ mod tests {
         );
         assert!(!story.to_string().contains("Done?"));
         assert!(!story.to_string().contains("shop.example"));
+    }
+
+    #[test]
+    fn the_texts_are_what_the_agent_reads() {
+        let mut story = details();
+        story.description = paragraph("Goal of it all\nContoso pays per card and month\nLater");
+        story.criteria = vec!["Visa works".into(), "A line\nand one more".into()];
+
+        let texts = story_texts(&story);
+
+        let expected = [
+            "Goal of it all",
+            "Contoso pays per card and month",
+            "Visa works",
+            "A line",
+            "and one more",
+            "Pay by invoice",
+        ];
+        assert_eq!(texts, expected);
+    }
+
+    /// Without its number, the end of a sentence can be as common as "is shown".
+    #[test]
+    fn only_the_sign_of_an_item_is_no_part_of_it() {
+        let text_of = |line: &str| {
+            let mut story = details();
+            story.criteria = vec![line.into()];
+            story.description.clear();
+            story.subtasks.clear();
+            story.links.clear();
+            story_texts(&story).join("|")
+        };
+        for line in [
+            "- Visa works",
+            "\u{2022} Visa works",
+            "[ ] Visa works",
+            "[x] Visa works",
+            "1. Visa works",
+            "1.Visa works",
+            "12) Visa works",
+            "(1) Visa works",
+            "#1: Visa works",
+            "1 - Visa works",
+            "1.2 Visa works",
+            "1.2. Visa works",
+            "1 Visa works",
+            "a) Visa works",
+            "b. Visa works",
+            "- [x] 1. Visa works",
+        ] {
+            assert_eq!(text_of(line), "Visa works", "{line}");
+        }
+        for line in [
+            "404 is shown",
+            "1.5 is shown",
+            "100% is shown",
+            "10:30 is shown",
+            "3D is shown",
+            "2 cards work",
+            "A card works",
+        ] {
+            assert_eq!(text_of(line), line);
+        }
+        assert_eq!(text_of("1. 404 is shown"), "404 is shown");
+        assert_eq!(text_of("1 - visa works"), "visa works");
+        assert_eq!(text_of("24-hour support works"), "24-hour support works");
+    }
+
+    /// Many teams have the same ones in each story.
+    #[test]
+    fn two_short_words_beside_the_story_say_nothing_about_it() {
+        let mut story = details();
+        story.description.clear();
+        story.criteria = vec!["Visa works".into()];
+        for (title, tells) in [
+            ("Unit tests", false),
+            ("Code-review", false),
+            ("Update docs", false),
+            ("Refund vouchers", true),
+            ("Pay by card", true),
+        ] {
+            story.subtasks = vec![story.links[0].clone()];
+            story.subtasks[0].title = title.into();
+            story.links[0].title = title.into();
+            let texts = story_texts(&story);
+            assert_eq!(texts.contains(&title.to_string()), tells, "{title}");
+            assert_eq!(texts[0], "Visa works");
+        }
     }
 
     #[test]

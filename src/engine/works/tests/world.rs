@@ -2,6 +2,7 @@
 //! when an engine dies, and it panics at once about what must never happen.
 
 use super::*;
+use crate::ports::NamedTemplate;
 
 /// How long each call takes.
 pub const SHORT: Duration = Duration::from_secs(1);
@@ -40,6 +41,8 @@ pub struct FakePr {
     pub part: Option<String>,
     /// The commits for which Copilot was asked.
     pub asked: Vec<Sha>,
+    /// Whether a person has changed the description since it was opened.
+    pub is_edited: bool,
 }
 
 /// A test that is gone, with this ID.
@@ -82,6 +85,8 @@ pub struct Plan {
     pub has_usage_limit: bool,
     /// GitHub doesn't answer, and surely gets nothing.
     pub is_offline: bool,
+    /// The templates that GitHub offers for a repo without one of its own.
+    pub owner_templates: Vec<NamedTemplate>,
     /// Copilot reviews by itself what is opened.
     pub has_review_rule: bool,
     /// GitHub doesn't show yet who was asked for a review.
@@ -126,6 +131,22 @@ pub struct Plan {
     pub has_no_tests: bool,
     /// The guide on the main branch.
     pub guide: Guide,
+    /// The template of the main branch for pull requests.
+    pub template: Option<String>,
+    /// Everybody can read the repo.
+    pub is_public: bool,
+    /// GitHub doesn't say anything about the repo.
+    pub hides_repo: bool,
+    /// GitHub doesn't say what time it is.
+    pub has_no_time: bool,
+    /// GitHub gives no answer about the repo.
+    pub is_silent_about_repo: bool,
+    /// Somebody else changes a description at the same moment as we do.
+    pub has_busy_colleague: bool,
+    /// People can change our part of a description.
+    pub has_editors: bool,
+    /// The titles of the pull requests that were merged last.
+    pub titles: Vec<String>,
 }
 
 #[derive(Default)]

@@ -35,8 +35,8 @@ struct Entry {
 struct Shelf {
     entries: Vec<Entry>,
     queue: Vec<WorkId>,
-    /// The folders of works that can't be read.
-    lost: Vec<Branch>,
+    /// The works that can't be read.
+    lost: Vec<LostWork>,
 }
 
 /// What the works share.
@@ -167,16 +167,18 @@ impl Hub {
     }
 
     pub fn set_lost(&self, lost: Vec<LostWork>) {
-        let lost = lost.into_iter().map(|work| Branch {
-            repo: work.repo.to_ascii_lowercase(),
-            branch: work.branch,
-        });
-        lock(&self.shelf).lost = lost.collect();
+        lock(&self.shelf).lost = lost;
     }
 
-    /// Whether a work that can't be read has had this folder.
-    pub fn is_lost(&self, place: &WorkPlace) -> bool {
-        lock(&self.shelf).lost.contains(&Branch::of(place))
+    /// The branch of a work that can't be read, if it has had this folder or this story.
+    pub fn lost_branch(&self, place: &WorkPlace) -> Option<String> {
+        let shelf = lock(&self.shelf);
+        let mut lost = shelf.lost.iter();
+        let lost = lost.find(|lost| {
+            let is_same = lost.branch == place.branch || is_branch_of_same_story(lost, place);
+            is_same && lost.repo.eq_ignore_ascii_case(&place.repo)
+        });
+        lost.map(|lost| lost.branch.clone())
     }
 
     pub fn mail_of(&self, id: WorkId) -> Option<UnboundedSender<Mail>> {
@@ -243,4 +245,16 @@ impl Hub {
         };
         turn.lock_owned().await
     }
+}
+
+/// Whether it had this story, and the setting for branches is still the same up to the key.
+/// What comes after the key can be the title, which only a repo that isn't public has there.
+fn is_branch_of_same_story(lost: &LostWork, place: &WorkPlace) -> bool {
+    let key = place.story.0.to_ascii_lowercase();
+    let start = |branch: &str| {
+        let branch = branch.to_ascii_lowercase();
+        branch.split_once(&key).map(|(start, _)| start.to_string())
+    };
+    let starts = start(&lost.branch).zip(start(&place.branch));
+    lost.story == place.story && starts.is_some_and(|(one, other)| one == other)
 }

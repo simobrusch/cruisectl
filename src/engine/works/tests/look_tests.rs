@@ -87,7 +87,7 @@ async fn copilot_is_not_asked_if_it_reviews_by_itself() {
 #[tokio::test(start_paused = true)]
 async fn without_a_connection_a_work_waits_and_goes_on_by_itself() {
     let (stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
-    stage.until_step(ids[0], Step::Push).await;
+    stage.until_phase(ids[0], Phase::Doing(Step::Open)).await;
     stage.world.truth().plan.is_offline = true;
     sleep(Duration::from_secs(40 * 60)).await;
 
@@ -95,6 +95,22 @@ async fn without_a_connection_a_work_waits_and_goes_on_by_itself() {
     assert_eq!((work.hold, work.counts.failed), (None, 0));
     assert_eq!(work.phase, Phase::Doing(Step::Open));
     assert_eq!(stage.world.truth().prs, []);
+
+    stage.world.truth().plan.is_offline = false;
+    stage.until_phase(ids[0], Phase::Clean).await;
+}
+
+/// The login is checked before a push, and that needs a connection too.
+#[tokio::test(start_paused = true)]
+async fn a_push_without_a_connection_waits_for_one() {
+    let (stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
+    stage.until_step(ids[0], Step::Push).await;
+    stage.world.truth().plan.is_offline = true;
+    sleep(Duration::from_secs(40 * 60)).await;
+
+    let work = stage.work(ids[0]);
+    assert_eq!((work.phase, work.hold), (Phase::Doing(Step::Push), None));
+    assert_eq!(stage.world.truth().remote.len(), 0);
 
     stage.world.truth().plan.is_offline = false;
     stage.until_phase(ids[0], Phase::Clean).await;
@@ -120,7 +136,7 @@ async fn one_look_that_fails_needs_nobody() {
 #[tokio::test(start_paused = true)]
 async fn a_long_time_without_a_connection_is_a_question() {
     let (stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
-    stage.until_step(ids[0], Step::Push).await;
+    stage.until_phase(ids[0], Phase::Doing(Step::Open)).await;
     stage.world.truth().plan.is_offline = true;
 
     let hold = stage.until_held(ids[0]).await;
@@ -129,23 +145,56 @@ async fn a_long_time_without_a_connection_is_a_question() {
     assert_eq!(hold, Hold::Needs(expected));
 }
 
-/// Whether somebody closed it before we could see it.
+/// The user can have opened it, or an engine that is gone.
 #[tokio::test(start_paused = true)]
-async fn a_closed_pr_of_the_branch_is_a_question() {
+async fn an_open_pr_of_the_branch_is_taken() {
     let (stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
     let id = PrId {
         repo: "shop/pay".into(),
         number: 9,
     };
+    let body = "I began by hand.".to_string();
     stage.world.truth().prs.push(FakePr {
-        body: String::new(),
+        by: ME.into(),
+        id: id.clone(),
+        branch: "feat/pay-1".into(),
+        title: "My own".into(),
+        body: body.clone(),
+        state: State::Open,
+        part: None,
+        asked: Vec::new(),
+        is_edited: false,
+    });
+
+    stage.until_phase(ids[0], Phase::Clean).await;
+
+    assert_eq!(stage.work(ids[0]).pr, Some(id));
+    let truth = stage.world.truth();
+    assert_eq!(truth.prs.len(), 1);
+    let pr = &truth.prs[0];
+    assert_eq!((&*pr.title, &pr.body), ("My own", &body));
+    assert!(pr.part.is_some(), "cruisectl adds its own part");
+}
+
+/// Somebody closed it before we could see it, and the clock of GitHub can be behind ours.
+#[tokio::test(start_paused = true)]
+async fn a_closed_pr_of_the_branch_is_a_question() {
+    let (stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
+    let closed = stage.world.time() - SignedDuration::from_mins(4);
+    let id = PrId {
+        repo: "shop/pay".into(),
+        number: 9,
+    };
+    stage.world.truth().prs.push(FakePr {
         id: id.clone(),
         by: ME.into(),
         branch: "feat/pay-1".into(),
-        title: "An earlier try".into(),
-        state: State::Closed(fixtures::at(1)),
+        title: "My own".into(),
+        body: String::new(),
+        state: State::Closed(closed),
         part: None,
         asked: Vec::new(),
+        is_edited: false,
     });
 
     let hold = stage.until_held(ids[0]).await;
@@ -154,6 +203,30 @@ async fn a_closed_pr_of_the_branch_is_a_question() {
     let truth = stage.world.truth();
     assert_eq!(truth.prs.len(), 1);
     assert_eq!(truth.deeds, ["push start+form"], "nothing on a closed one");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pr_that_was_closed_before_the_work_is_not_about_it() {
+    let (stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
+    let closed = stage.world.time() - SignedDuration::from_mins(6);
+    stage.world.truth().prs.push(FakePr {
+        by: ME.into(),
+        id: PrId {
+            repo: "shop/pay".into(),
+            number: 9,
+        },
+        branch: "feat/pay-1".into(),
+        title: "An earlier try".into(),
+        body: String::new(),
+        state: State::Closed(closed),
+        part: None,
+        asked: Vec::new(),
+        is_edited: false,
+    });
+
+    stage.until_phase(ids[0], Phase::Clean).await;
+
+    assert_eq!(stage.world.truth().prs.len(), 2);
 }
 
 #[tokio::test(start_paused = true)]

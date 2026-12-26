@@ -12,6 +12,8 @@ pub struct Fused {
     book: StoreBook,
     world: Arc<World>,
     pub is_full: AtomicBool,
+    /// Only texts for the pull request can't be saved.
+    pub is_without_texts: AtomicBool,
     /// Saving a work takes a moment.
     pub is_slow: AtomicBool,
 }
@@ -19,14 +21,14 @@ pub struct Fused {
 impl Fused {
     /// As SQLite says it.
     fn has_space(&self) -> Result<(), StoreError> {
-        let full = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL);
-        let full = rusqlite::Error::SqliteFailure(full, None);
-        if self.is_full.load(Ordering::Relaxed) {
-            Err(full.into())
-        } else {
-            Ok(())
-        }
+        space(!self.is_full.load(Ordering::Relaxed))
     }
+}
+
+fn space(is_there: bool) -> Result<(), StoreError> {
+    let full = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL);
+    let full = rusqlite::Error::SqliteFailure(full, None);
+    if is_there { Ok(()) } else { Err(full.into()) }
 }
 
 #[async_trait]
@@ -65,6 +67,15 @@ impl Book for Fused {
         }
         self.has_space()?;
         self.book.save(page).await?;
+        self.world.point().await;
+        Ok(())
+    }
+
+    async fn keep(&self, work: WorkId, kind: NoteKind, note: Note) -> Result<(), StoreError> {
+        self.world.point().await;
+        self.has_space()?;
+        space(!self.is_without_texts.load(Ordering::Relaxed))?;
+        self.book.keep(work, kind, note).await?;
         self.world.point().await;
         Ok(())
     }
@@ -160,6 +171,7 @@ impl Stage {
             book: StoreBook::new(store.clone()),
             world: world.clone(),
             is_full: AtomicBool::new(false),
+            is_without_texts: AtomicBool::new(false),
             is_slow: AtomicBool::new(false),
         });
         Self {
@@ -271,6 +283,7 @@ impl Stage {
             book: self.book.clone(),
             github: self.world.clone(),
             clock: self.world.clone(),
+            hidden: self.team.as_ref().expect("a team").hidden.clone(),
         }
     }
 

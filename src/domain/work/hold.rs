@@ -28,6 +28,14 @@ pub enum Hold {
     Needs(Need),
 }
 
+impl Hold {
+    /// Whether it asks about a push or a step on GitHub, so that another login there can help.
+    pub fn takes_other_login(&self) -> bool {
+        matches!(self, Self::Needs(Need::StepFailed { step, .. })
+            if step.needs_login() || *step == Step::Push)
+    }
+}
+
 /// A question to the user. The words for it are in `text.rs`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Need {

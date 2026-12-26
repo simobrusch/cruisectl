@@ -105,9 +105,40 @@ async fn a_work_that_can_not_be_read_keeps_its_branch() {
     let mut again = new_work(1);
     again.repo = "Shop/Pay".into();
     let text = "An earlier work on the branch feat/pay-1 of Shop/Pay can't be read, so nobody \
-        knows how far it came. Look at that branch. If you want to begin anew, set another \
-        \"branch\" for this repo in your settings.";
+        knows how far it came. Look at that branch. If you want to begin anew, put \
+        something new before the key in \"branch\" for this repo in your settings.";
     assert_eq!(stage.works.add(again).await, Err(text.into()));
 
     stage.works.add(new_work(2)).await.expect("another branch");
+}
+
+/// The name of its branch depends on whether GitHub said that the repo is public.
+#[tokio::test(start_paused = true)]
+async fn a_work_that_can_not_be_read_keeps_its_story() {
+    let with = |branch: &str| NewWork {
+        branch: branch.into(),
+        ..new_work(1)
+    };
+    for (old, new, is_kept) in [
+        ("feat/PAY-1-pay-by-card", "feat/PAY-1", true),
+        ("feat/PAY-1", "feat/PAY-1-pay-by-card", true),
+        // As the text says it.
+        ("feat/PAY-1-pay-by-card", "again/PAY-1", false),
+        ("PAY-1", "again/PAY-1", false),
+    ] {
+        let mut stage = Stage::new(Plan::default(), settings());
+        stage.start().await;
+        let id = stage.works.add(with(old)).await.expect("add");
+        stage.until_step(id, Step::Plan).await;
+        stage.works.close().await;
+        stage.damage("UPDATE works SET id = 'x'");
+        stage.kill();
+        stage.works.start().await.expect("start");
+
+        let answer = stage.works.add(with(new)).await;
+
+        let text = format!("An earlier work on the branch {old} of shop/pay can't be read");
+        let refused = answer.is_err_and(|why| why.starts_with(&text));
+        assert_eq!(refused, is_kept, "{old} and {new}");
+    }
 }

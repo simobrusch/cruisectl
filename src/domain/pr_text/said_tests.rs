@@ -2,8 +2,18 @@ use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
 use super::*;
 use crate::domain::pr_text::add_part;
+use crate::domain::pr_text::private::nothing_private;
 
 const MANY: usize = 1_000;
+
+/// Words with nothing private in them.
+fn said(text: &str, most: usize) -> Option<String> {
+    match super::said(text, most, &nothing_private()) {
+        Said::Nothing => None,
+        Said::Words(words) => Some(words),
+        Said::Withheld => panic!("nothing is private in {text:?}"),
+    }
+}
 
 fn shown(text: &str) -> String {
     said(text, MANY).expect("a text")

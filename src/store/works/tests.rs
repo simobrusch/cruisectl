@@ -127,6 +127,8 @@ fn told() -> ToldStory {
         title: "Pay by card".into(),
         print: StoryPrint::of(&stories()[0], &details()),
         changed: Some(at(6)),
+        other_titles: Vec::new(),
+        texts: Vec::new(),
     }
 }
 
@@ -379,7 +381,12 @@ pub fn saved_ready() -> Vec<SavedReady> {
 #[test]
 fn a_work_comes_back_as_it_was_saved() {
     let (_dir, mut store) = temp_store();
-    let works = saved_works();
+    let mut works = saved_works();
+    let told = works
+        .iter_mut()
+        .find_map(|saved| saved.beside.told.as_mut());
+    let told = told.expect("a story");
+    told.other_titles.push("Pay with a card".into());
     for saved in &works {
         store.save_work(saved, &[]).expect("save");
     }
@@ -563,8 +570,12 @@ fn a_work_without_a_readable_id_is_counted() {
     let expected = "Could not read 1 work, so it was skipped.";
     assert_eq!(loaded.problems, [expected]);
     let lost = store.lost_works().expect("load");
-    let (repo, branch) = ("shop/pay".into(), "feat/pay-1".into());
-    assert_eq!(lost, [LostWork { repo, branch }]);
+    let expected = LostWork {
+        story: StoryKey("PAY-1".into()),
+        repo: "shop/pay".into(),
+        branch: "feat/pay-1".into(),
+    };
+    assert_eq!(lost, [expected]);
 }
 
 #[test]

@@ -133,6 +133,42 @@ fn the_title_of_a_pull_request_is_a_pattern() {
 }
 
 #[test]
+fn the_template_of_a_pull_request_is_a_file_of_the_repo() {
+    let template = |line: &str| {
+        let config = parse(&repo(line)).expect("should load");
+        config.repos[0].pr_template.clone()
+    };
+    assert_eq!(template(""), None);
+    for path in ["docs/pr.md", "./docs/pr.md"] {
+        let line = format!("pr_template = \"{path}\"");
+        assert_eq!(template(&line).as_deref(), Some("docs/pr.md"));
+    }
+    let message = "\"pr_template\" must be the path of a file in the repo, like docs/pr.md.";
+    for wrong in [
+        "",
+        " ",
+        "/etc/pr.md",
+        "../pr.md",
+        "docs/../../pr.md",
+        "docs/",
+        "a\\nb",
+    ] {
+        let line = format!("pr_template = \"{wrong}\"");
+        assert_eq!(problems(&repo(&line)), one(3, message), "{wrong}");
+    }
+}
+
+#[test]
+fn a_public_repo_tells_a_story_only_if_the_user_wants_that() {
+    let tells = |line: &str| {
+        let config = parse(&repo(line)).expect("should load");
+        config.repos[0].public_story
+    };
+    assert!(!tells(""));
+    assert!(tells("public_story = true"));
+}
+
+#[test]
 fn the_column_for_reviews_can_be_named() {
     let text = repo("review_column = \" In Review \"");
     let config = Config::parse(&text, Some(home().path())).expect("should load");

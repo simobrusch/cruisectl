@@ -54,6 +54,8 @@ pub enum Failed {
     },
     /// It isn't as it was when the user looked, such as after a push.
     Conflict(String),
+    /// A person changed what this would replace, and wants to keep that.
+    Theirs(String),
     Refused(String),
     /// The answer makes no sense or is too large.
     Unreadable(String),
@@ -83,6 +85,7 @@ impl fmt::Display for Failed {
             | Self::NotSent(text)
             | Self::Login(text)
             | Self::Conflict(text)
+            | Self::Theirs(text)
             | Self::Refused(text)
             | Self::Unreadable(text) => f.write_str(text),
         }

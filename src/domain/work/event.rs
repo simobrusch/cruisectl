@@ -89,7 +89,7 @@ pub enum Wish {
     /// Go on, whatever the question was. It is also the yes to a push. It does nothing if
     /// the question needs more than a yes.
     Go,
-    /// The same for a step on GitHub that failed, but from now on as another login.
+    /// The same for a failed push or a failed step on GitHub, but from now on as another login.
     GoAs {
         /// The ID of the person who is logged in.
         me: String,

@@ -39,8 +39,9 @@ fn a_plan_of_opencode_is_read() {
 #[test]
 fn what_opencode_says_after_building_is_read() {
     let shape = build::shape();
-    let built = json!({"cannot": null});
-    let stuck = json!({"cannot": "The tests need a server."});
+    let text = json!({"title": "Add a form", "summary": "It has one.", "sections": []});
+    let built = json!({"pull_request": text, "cannot": null});
+    let stuck = json!({"pull_request": text, "cannot": "The tests need a server."});
     for answer in [&built, &stuck] {
         assert_eq!(find(answer, &shape).as_ref(), Some(answer));
     }
@@ -49,8 +50,10 @@ fn what_opencode_says_after_building_is_read() {
 
     for bad in [
         json!({}),
-        json!({"cannot": 1}),
-        json!({"cannot": null, "steps": []}),
+        json!({"cannot": null}),
+        json!({"pull_request": {"title": "Add a form"}, "cannot": null}),
+        json!({"pull_request": text, "cannot": 1}),
+        json!({"pull_request": text, "cannot": null, "steps": []}),
     ] {
         assert_eq!(find(&bad, &shape), None, "{bad}");
     }

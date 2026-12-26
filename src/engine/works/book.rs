@@ -88,6 +88,12 @@ impl Book for StoreBook {
         self.call(save).await
     }
 
+    async fn keep(&self, work: WorkId, kind: NoteKind, note: Note) -> Result<(), StoreError> {
+        let notes = [note];
+        self.call(move |store| store.save_notes(kind, work, &notes))
+            .await
+    }
+
     async fn forget(&self, work: WorkId) -> Result<(), StoreError> {
         self.call(move |store| store.forget_work(work)).await
     }

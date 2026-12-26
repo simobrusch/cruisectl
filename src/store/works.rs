@@ -79,6 +79,7 @@ pub struct Beside {
 /// The place of a work of which nobody knows how far it came, or if it is over.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LostWork {
+    pub story: StoryKey,
     pub repo: String,
     pub branch: String,
 }
@@ -92,9 +93,16 @@ pub struct ToldStory {
     /// was told so then, and the user has to hear it too.
     #[serde(default)]
     pub changed: Option<Timestamp>,
+    /// All others that it has had since the agent began. The agent can still use them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_titles: Vec<String>,
+    /// All other texts of it that an agent has read, in any of its versions. They never get
+    /// into a public repo.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub texts: Vec<String>,
 }
 
-/// Without the title, which is confidential.
+/// Without the titles and the texts, which are confidential.
 impl fmt::Debug for ToldStory {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ToldStory")
@@ -280,8 +288,11 @@ impl Store {
         let mut lost = Vec::new();
         while let Some(row) = rows.next()? {
             if place(row)?.is_none() {
-                let (repo, branch) = (text(row, 2)?, text(row, 3)?);
-                lost.push(LostWork { repo, branch });
+                lost.push(LostWork {
+                    story: StoryKey(text(row, 1)?),
+                    repo: text(row, 2)?,
+                    branch: text(row, 3)?,
+                });
             }
         }
         Ok(lost)

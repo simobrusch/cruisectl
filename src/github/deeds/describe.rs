@@ -101,9 +101,8 @@ pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed>
 /// Looks for the deed, and never sends anything.
 pub(super) async fn find(on: &Reader, deed: &Deed, sent: &Sent) -> Result<Found, Failed> {
     let (pr, part, was) = parts(deed)?;
-    let Some(now) = read(on, pr).await? else {
-        return Ok(Found::Unclear);
-    };
+    // It would say nothing about the text.
+    let now = read(on, pr).await?.ok_or_else(|| gone(pr))?;
     let has_two = now.has_two_since(sent.since);
     if !part.trim().is_empty() && has(&now.body, part) {
         return Ok(Found::Made(if has_two == Some(true) {
@@ -153,15 +152,15 @@ fn with_part(body: &str, part: &str, was: &PartHash) -> Result<String, Failed> {
     let changed = match (own_part(body), &was.0) {
         (Err(PartMissing::Gone), None) => add_part(body, part),
         (Err(why), _) => Err(why),
-        (Ok(_), None) => return Err(Failed::Conflict(UNKNOWN.into())),
+        (Ok(_), None) => return Err(Failed::Theirs(UNKNOWN.into())),
         (Ok(known), Some(_)) if part_hash(known) != *was => {
-            return Err(Failed::Conflict(CHANGED.into()));
+            return Err(Failed::Theirs(CHANGED.into()));
         }
         (Ok(_), Some(_)) => replace_part(body, part),
     };
     changed.map_err(|why| match why {
         PartMissing::TooLong => Failed::Refused(why.to_string()),
-        why => Failed::Conflict(why.to_string()),
+        why => Failed::Theirs(why.to_string()),
     })
 }
 

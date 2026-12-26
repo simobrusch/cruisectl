@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::domain::{StoryDetails, samples};
+use crate::engine::log::Hidden;
 use crate::engine::works::outside::NoJob;
 
 /// What an agent does in one step.
@@ -67,6 +68,8 @@ pub struct Team {
     pub seen: Mutex<Vec<(String, String)>>,
     pub story: Mutex<Result<StoryDetails, Failure>>,
     pub means: Mutex<Result<Means, Failure>>,
+    pub pr: Mutex<PrMeans>,
+    pub hidden: Hidden,
     /// How long Jira takes for its answer.
     pub story_takes: Mutex<Duration>,
     /// Jira gives no answer.
@@ -98,6 +101,8 @@ impl Team {
             seen: Mutex::default(),
             story: Mutex::new(Ok(samples::details())),
             means: Mutex::new(Ok(means)),
+            pr: Mutex::default(),
+            hidden: Hidden::default(),
             story_takes: Mutex::default(),
             is_silent: AtomicBool::new(false),
             has_pr,
@@ -120,6 +125,7 @@ impl Team {
             book: outside.book.clone(),
             github: outside.github.clone(),
             clock: outside.clock.clone(),
+            hidden: self.hidden.clone(),
         };
         let script: Arc<dyn Script> = if self.has_pr {
             let world = world.clone();
@@ -153,6 +159,10 @@ impl Sources for Team {
 
     async fn means(&self, _: &SavedWork, _: Step) -> Result<Means, Failure> {
         self.means.lock().expect("means").clone()
+    }
+
+    async fn pr(&self, _: &SavedWork) -> Result<PrMeans, Failure> {
+        Ok(self.pr.lock().expect("means").clone())
     }
 }
 
@@ -198,7 +208,7 @@ impl StepRunner for Crew {
     }
 }
 
-/// The real words, with the parts of the world that they can't reach yet: the deeds, what
+/// The real words, with the parts of the world that they can't reach yet: some deeds, what
 /// GitHub says, and what the writer is told about findings.
 struct WithPr {
     words: Words,
@@ -243,6 +253,10 @@ impl Script for WithPr {
         self.words.read(saved, record, given, end).await
     }
 
+    fn notes(&self, record: &StepRecord, end: &AgentEnd) -> Vec<(NoteKind, Note)> {
+        self.words.notes(record, end)
+    }
+
     async fn look_again(&self, saved: &SavedWork) -> Option<crate::store::ToldStory> {
         self.words.look_again(saved).await
     }
@@ -252,7 +266,10 @@ impl Script for WithPr {
     }
 
     async fn deed(&self, saved: &SavedWork, record: &StepRecord) -> Result<LoopDeed, Failure> {
-        self.world.deed(saved, record).await
+        match record.step {
+            Step::Open | Step::Describe => self.words.deed(saved, record).await,
+            _ => self.world.deed(saved, record).await,
+        }
     }
 
     async fn facts(&self, github: &dyn GitHub, saved: &SavedWork) -> Facts {

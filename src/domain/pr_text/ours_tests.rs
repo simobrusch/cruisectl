@@ -1,5 +1,6 @@
 use super::*;
 use crate::domain::Sha;
+use crate::domain::pr_text::private::nothing_private;
 use crate::domain::pr_text::{
     SecondReview, Section, SummaryFacts, Template, TestsRun, accepted, add_part, fill, own_part,
     summary,
@@ -182,17 +183,21 @@ fn the_longest_text_fits() {
         .collect();
     let heads = "# A\n".repeat(50);
     let above = format!("{heads}{}", "a".repeat(19_800));
-    let above = fill(Template::Text(&above), &sections);
+    let above = fill(Template::Text(&above), &sections, &nothing_private());
     let commit = Sha("0".repeat(40));
+    let line = format!("* `{}`\n", "a".repeat(60));
+    let reviewed = line.repeat(98);
     let facts = SummaryFacts {
         commit: &commit,
         tests: TestsRun::Passed,
         review: SecondReview::NotYet,
+        reviewed: Some(&reviewed),
         is_clean: true,
         said: Some(&words),
+        is_withheld: false,
     };
     let accepted = accepted(None).map(|text| text + &"fixes # 1 ".repeat(2_200));
-    let summary = summary(&facts);
+    let summary = summary(&facts, &nothing_private());
     let part = with(|facts| {
         facts.template = Some(&above.state);
         facts.summary = &summary;
@@ -200,7 +205,7 @@ fn the_longest_text_fits() {
     });
     let whole = add_part(&above.text, &part).expect("a place");
     assert!(
-        (55_000..=65_536).contains(&whole.chars().count()),
+        (60_000..=65_536).contains(&whole.chars().count()),
         "{}",
         whole.chars().count()
     );

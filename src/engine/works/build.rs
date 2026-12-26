@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::outside::Reading;
+use super::saying;
 use super::words::{CANNOT, cannot, no_answer};
 use crate::domain::weakened::{ControlFile, SeenChange, WeakChange};
 use crate::domain::work::{Open, Step, WeakId};
@@ -18,7 +19,7 @@ const TASK: &str = "Build the whole story in this folder now, with tests for it.
     tests have passed, your files are committed for you: all but those that Git ignores. So leave \
     none that don't belong to the story.\n\
     - Change only what the story needs.\n\n\
-    Your answer has only one part. ";
+    Your answer has two parts.\n\n";
 
 const UNDO: &str = "The user wants the weakened checks in `undo` to be undone. Put each check in \
     `undo` back as it is in the commit `base`, and repair the code where it fails then.";
@@ -107,14 +108,17 @@ pub(super) fn task(undo: &Undo) -> String {
         } => format!("\n\n{UNDO}"),
         _ => format!("\n\n{UNDO_ALL}"),
     };
-    format!("{TASK}{CANNOT}{undo}")
+    format!("{TASK}{}{CANNOT}{undo}", saying::TASK)
 }
 
 pub(super) fn shape() -> Value {
     json!({
         "type": "object",
-        "properties": { "cannot": { "type": ["string", "null"] } },
-        "required": ["cannot"],
+        "properties": {
+            "pull_request": saying::shape(),
+            "cannot": { "type": ["string", "null"] },
+        },
+        "required": ["pull_request", "cannot"],
         "additionalProperties": false,
     })
 }

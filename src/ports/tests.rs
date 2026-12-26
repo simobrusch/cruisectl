@@ -78,6 +78,7 @@ fn errors_read_as_plain_english() {
         (PortError::Offline, "You're offline."),
         (PortError::Refused("Not allowed.".into()), "Not allowed."),
         (PortError::NotSent("Too slow.".into()), "Too slow."),
+        (PortError::Theirs("Ann did it.".into()), "Ann did it."),
         (
             PortError::Changed { now: "Done".into() },
             "It changed in the meantime. It is now in Done.",

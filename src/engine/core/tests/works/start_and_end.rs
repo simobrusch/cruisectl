@@ -4,6 +4,7 @@ use std::sync::atomic::AtomicBool;
 
 use super::*;
 use crate::domain::work::Step;
+use crate::engine::log::Hidden;
 use crate::paths::{Folders, Paths, Profile};
 
 const LOG_IN: &str = "Log in for agents again.";
@@ -201,7 +202,11 @@ async fn no_work_goes_on_if_the_settings_of_the_user_are_gone() {
     let mut office = left_behind().await;
     let paths = paths(&office);
 
-    office.run_with(Host::of_computer(&office.t.engine, &paths));
+    office.run_with(Host::of_computer(
+        &office.t.engine,
+        &paths,
+        Hidden::default(),
+    ));
 
     let is_told = |now: &Snapshot| now.problems.iter().any(|line| line.contains("is gone"));
     let now = office.until("told", is_told).await;
@@ -278,7 +283,7 @@ async fn a_locked_database_does_not_hold_up_the_engine_at_the_start() {
     it_has.recv().expect("it has the store");
     let begun = Instant::now();
 
-    let host = Host::of_computer(&office.t.engine, &paths(&office));
+    let host = Host::of_computer(&office.t.engine, &paths(&office), Hidden::default());
     office.run_with(host);
     let mut longest = Duration::ZERO;
     while begun.elapsed() < Duration::from_secs(1) {

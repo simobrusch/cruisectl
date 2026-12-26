@@ -9,6 +9,9 @@ use crate::domain::work::{Found, Step, StepRecord, Work, Yield};
 use crate::ports::{LoopDeed, PortError};
 use crate::store::SavedWork;
 
+const CHANGED_TOO: &str = "Somebody may have changed the description of the pull request just when \
+     cruisectl did, and that change would be gone. Look at \"edited\" above it on GitHub.";
+
 /// A deed and the login that it is for.
 pub(super) struct Asked {
     pub me: String,
@@ -18,8 +21,22 @@ pub(super) struct Asked {
 pub(super) enum Answered {
     Done(Yield),
     Failed(Failure),
-    /// It may have arrived, or the same may work in a moment. Only a look tells.
+    /// A person changed what this would replace, so nothing was changed. The text is for the
+    /// user, who doesn't have to do anything.
+    Theirs(String),
+    /// It surely changed nothing, and the same may work in a moment.
+    NotSent,
+    /// It may have arrived. Only a look tells.
     Unclear,
+}
+
+/// The login that the work began with. It acts for no other one.
+pub(super) fn me(saved: &SavedWork) -> Result<String, Failure> {
+    saved.beside.me.clone().ok_or_else(|| Failure {
+        why: "nobody knows which GitHub login it began with. Drop it and hand the story over again"
+            .into(),
+        again: false,
+    })
 }
 
 /// What to send for this step.
@@ -32,8 +49,7 @@ pub(super) async fn ask(
         why: why.into(),
         again: false,
     };
-    let me = saved.beside.me.clone();
-    let me = me.ok_or_else(|| final_failure("nobody was logged in to GitHub when it started"))?;
+    let me = me(saved)?;
     let deed = hub.outside.script.deed(saved, record).await?;
     if belongs_to(&deed, &saved.work, record) {
         Ok(Asked { me, deed })
@@ -41,6 +57,25 @@ pub(super) async fn ask(
         let why = "what should be sent to GitHub doesn't belong to this step";
         Err(final_failure(why))
     }
+}
+
+/// Fails unless cruisectl still has the login that the work began with. Git has a login of
+/// its own, which nobody can ask for its name, but whoever changes one often changes both.
+pub(super) async fn same_login(hub: &Hub, saved: &SavedWork) -> Result<(), Failure> {
+    let me = me(saved)?;
+    let about = hub.outside.github.about_repo(&saved.work.repo).await;
+    let now = about.map_err(|error| github_failed(&error))?.me;
+    if now.id == me {
+        return Ok(());
+    }
+    Err(Failure {
+        why: format!(
+            "you are logged in to GitHub as {} now, and somebody else started this. Log in as \
+             before",
+            clean(&now.name)
+        ),
+        again: false,
+    })
 }
 
 /// Whether the deed is about this step, this work and its commit.
@@ -74,13 +109,11 @@ pub(super) fn made(record: &StepRecord, repo: &str, answer: Result<Made, PortErr
     };
     match answer {
         Ok(made) => result_of(record.step, repo, made).map_or(Answered::Unclear, Answered::Done),
-        Err(
-            PortError::Offline
-            | PortError::Busy { .. }
-            | PortError::NotYet(_)
-            | PortError::NoAnswer(_)
-            | PortError::Other(_),
-        ) => Answered::Unclear,
+        Err(PortError::Offline | PortError::Busy { .. } | PortError::NotYet(_)) => {
+            Answered::NotSent
+        }
+        Err(PortError::NoAnswer(_) | PortError::Other(_)) => Answered::Unclear,
+        Err(PortError::Theirs(why)) => Answered::Theirs(clean(&why)),
         // Another login is one of many reasons not to send it. The next look finds
         // that out, and asks.
         Err(error @ (PortError::Changed { .. } | PortError::NotSent(_))) => failed(error, true),
@@ -105,7 +138,7 @@ pub(super) fn no_look(error: &PortError) -> Found {
         | PortError::Changed { .. }
         | PortError::Other(_) => return Found::Unclear,
         // Also a full line of requests, or no way to GitHub for a moment.
-        PortError::NotSent(_) | PortError::Refused(_) => true,
+        PortError::NotSent(_) | PortError::Refused(_) | PortError::Theirs(_) => true,
         PortError::NotConnected { .. }
         | PortError::Login { .. }
         | PortError::Choose(_)
@@ -113,6 +146,17 @@ pub(super) fn no_look(error: &PortError) -> Found {
     };
     let why = reason(error);
     Found::Failed { why, again }
+}
+
+/// Something that had to be read from GitHub before a step. Nothing was sent.
+pub(super) fn github_failed(error: &PortError) -> Failure {
+    match no_look(error) {
+        Found::Failed { why, again } => Failure { why, again },
+        _ => Failure {
+            why: reason(error),
+            again: true,
+        },
+    }
 }
 
 /// As a part of a longer text, and safe to show.
@@ -129,6 +173,7 @@ pub(super) fn result_of(step: Step, repo: &str, made: Made) -> Option<Yield> {
         (Step::Describe | Step::AskCopilot | Step::Rerun { .. }, Made::Done) => {
             Some(Yield::Nothing)
         }
+        (Step::Describe, Made::DoneOver) => Some(Yield::Noted(CHANGED_TOO.into())),
         _ => None,
     }
 }
@@ -163,12 +208,16 @@ mod tests {
         }
     }
 
-    /// Whether another try may help, or `None` if only a look can tell.
+    fn answered(error: PortError) -> Answered {
+        made(&record(Step::Describe), REPO, Err(error))
+    }
+
+    /// Whether another try may help, or `None` if it isn't a failure.
     fn fails(error: PortError) -> Option<bool> {
-        match made(&record(Step::Describe), REPO, Err(error)) {
+        match answered(error) {
             Answered::Failed(failure) => Some(failure.again),
-            Answered::Unclear => None,
-            Answered::Done(_) => panic!("an error is no success"),
+            Answered::Unclear | Answered::NotSent => None,
+            Answered::Done(_) | Answered::Theirs(_) => panic!("an error is no success"),
         }
     }
 
@@ -198,6 +247,34 @@ mod tests {
         for error in [login, PortError::Refused(text())] {
             assert_eq!(fails(error.clone()), Some(false), "{error:?}");
         }
+        let theirs = answered(PortError::Theirs(text()));
+        assert!(matches!(theirs, Answered::Theirs(why) if why == "It says no."));
+    }
+
+    /// Nobody has to look for what never went out.
+    #[test]
+    fn only_a_lost_answer_leaves_open_whether_it_arrived() {
+        let text = || "It says no.".to_string();
+        for error in [
+            PortError::Offline,
+            PortError::Busy { until: at(9) },
+            PortError::NotYet(text()),
+        ] {
+            let answer = answered(error.clone());
+            assert!(matches!(answer, Answered::NotSent), "{error:?}");
+        }
+        for error in [PortError::NoAnswer(text()), PortError::Other(text())] {
+            let answer = answered(error.clone());
+            assert!(matches!(answer, Answered::Unclear), "{error:?}");
+        }
+    }
+
+    /// The user has to hear it, since a change of somebody else can be gone.
+    #[test]
+    fn a_description_that_changed_at_the_same_moment_is_done_with_a_word() {
+        let done = |step| result_of(step, REPO, Made::DoneOver);
+        assert_eq!(done(Step::Describe), Some(Yield::Noted(CHANGED_TOO.into())));
+        assert_eq!(done(Step::AskCopilot), None);
     }
 
     #[test]

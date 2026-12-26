@@ -11,6 +11,7 @@ use super::{Host, ReadSettings};
 use crate::agent::Runner;
 use crate::config::{Config, explain};
 use crate::engine::Engine;
+use crate::engine::log::Hidden;
 use crate::engine::works::{Folders, Outside, RealClock, Words};
 use crate::paths::Paths;
 use crate::ports::FewHands;
@@ -19,7 +20,8 @@ const NOT_YET: &str = "cruisectl can't hand a story to an agent yet.";
 
 impl Host {
     /// Nothing begins by itself: only the works go on that the user has started.
-    pub fn of_computer(engine: &Engine, paths: &Paths) -> Self {
+    /// `hidden` has the logins that nobody else may read.
+    pub fn of_computer(engine: &Engine, paths: &Paths, hidden: Hidden) -> Self {
         // One for all steps, since it knows the logins that they had.
         let runner = Arc::new(Runner::new(&paths.data_dir, environment()));
         let (file, flags) = (paths.config_file.clone(), paths.profile.flags());
@@ -33,9 +35,10 @@ impl Host {
         let script = Words {
             sources: Arc::new(Now::new(engine, settings.clone())),
             folders: folders.clone(),
-            github: ports.github.clone(),
             book: book.clone(),
+            github: ports.github.clone(),
             clock: Arc::new(RealClock),
+            hidden,
         };
         let outside = Outside {
             runner: runner.clone(),

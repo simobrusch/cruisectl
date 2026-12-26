@@ -55,7 +55,10 @@ impl Engine {
                 let is_same = work.repo.eq_ignore_ascii_case(&repo) && work.branch == branch;
                 is_same && !work.phase.is_over()
             });
-            let claim = live.taken.claim(&repo, &branch).filter(|_| !has_work);
+            let claim = live
+                .taken
+                .claim(&repo, &branch, &story)
+                .filter(|_| !has_work);
             let Some(_claim) = claim else {
                 continue;
             };

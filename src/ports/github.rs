@@ -6,7 +6,7 @@ use std::fmt;
 use async_trait::async_trait;
 use jiff::Timestamp;
 
-use super::{LoginProblem, NotConnected, PortError};
+use super::{AboutRepo, LoginProblem, NotConnected, PortError};
 use crate::domain::{Content, Deed, ItemRef, Made, Person, Pr, PrId, Repo, Run, Subject};
 
 /// A run by its name, so that it can be asked for without a list.
@@ -135,6 +135,11 @@ pub trait GitHub: Send + Sync {
 
     /// Reads something that is too long for a fetch, because somebody looks at it.
     async fn look(&self, at: &Subject) -> Result<Content, PortError>;
+
+    /// What a new pull request in this repo has to know about it.
+    async fn about_repo(&self, _repo: &str) -> Result<AboutRepo, PortError> {
+        Err(PortError::Refused("This is not available here.".into()))
+    }
 
     /// Reads the title and the whole description of a pull request as they are now.
     async fn pr_texts(&self, pr: &PrId) -> Result<PrTexts, PortError>;

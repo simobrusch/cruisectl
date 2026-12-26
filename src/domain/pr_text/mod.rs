@@ -20,17 +20,26 @@
 mod accepted;
 mod code;
 mod confidential;
+mod keyless;
+mod naming;
 mod ours;
 mod part;
+mod private;
 mod quiet;
+mod reviewed;
 mod said;
 mod summary;
 mod template;
 mod title;
 
 pub use accepted::accepted;
+pub use naming::{Naming, name};
 pub use ours::{PartFacts, our_part};
 pub use part::{PartMissing, add_part, own_part, part_hash, replace_part};
-pub use summary::{SecondReview, SummaryFacts, TestsRun, summary};
-pub use template::{Filled, Filling, Section, Template, TemplateAt, fill, find_template, headings};
+pub use private::{Places, Private, StoryNames, is_two_short_words};
+pub use reviewed::{Reviewed, Shown, reviewed};
+pub use summary::{Count, SecondReview, SummaryFacts, TestsRun, summary};
+pub use template::{
+    Filled, Filling, Section, Template, TemplateAt, choose_template, fill, find_template, headings,
+};
 pub use title::{TitleStory, title};

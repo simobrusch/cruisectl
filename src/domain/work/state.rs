@@ -5,9 +5,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    Conversation, Files, Fingerprint, Hold, LimitKind, LoopRules, MERGES, Need, Open, OrderId,
-    RED_TESTS, RERUNS, REVIEWS, Rejection, Spent, Step, StepRecord, TRIES, Tree, Waited, Waiting,
-    Why, WorkId,
+    Conversation, Files, Fingerprint, Hold, LimitKind, LoopRules, MERGES, Open, OrderId, RED_TESTS,
+    RERUNS, REVIEWS, Rejection, Spent, Step, StepRecord, TRIES, Tree, Waited, Waiting, Why, WorkId,
 };
 use crate::domain::{PrId, Sha, StoryKey};
 
@@ -210,13 +209,10 @@ impl Work {
         self.head.as_ref().filter(|_| self.head != self.pushed)
     }
 
-    /// Whether the user is asked about a step that needs a login at GitHub, so that another
-    /// one can help, and whether it is still the question that they saw at `seen`.
+    /// Whether the user is asked about a step that only goes on with the right login at GitHub,
+    /// so that another one can help, and whether it is still the question that they saw at `seen`.
     pub fn may_change_login(&self, seen: Timestamp) -> bool {
-        let asks = matches!(
-            &self.hold,
-            Some(Hold::Needs(Need::StepFailed { step, .. })) if step.needs_login()
-        );
+        let asks = self.hold.as_ref().is_some_and(Hold::takes_other_login);
         asks && self.since == seen
     }
 

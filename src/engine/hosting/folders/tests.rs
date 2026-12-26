@@ -28,6 +28,7 @@ mod failures;
 mod leftovers;
 mod live;
 mod reviews;
+mod texts;
 
 const BRANCH: &str = "feat/PAY-142-round-totals";
 

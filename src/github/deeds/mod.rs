@@ -6,6 +6,7 @@ use super::reader::{Hands, Reader};
 use crate::domain::{Deed, Made};
 use crate::ports::{Found, Sent};
 
+pub(super) mod about;
 mod copilot;
 mod deploy;
 mod describe;

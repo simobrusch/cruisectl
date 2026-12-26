@@ -4,18 +4,22 @@ mod agents;
 mod closing_tests;
 mod crash_tests;
 mod decision_tests;
+mod draft_tests;
 mod folders;
 mod form_tests;
 mod github;
 mod login_tests;
 mod look_tests;
 mod old_tests;
+mod private_tests;
 mod review_tests;
+mod reviewed_tests;
 mod saving_tests;
 pub(in crate::engine) mod stage;
 mod start_tests;
 mod story_tests;
 pub(in crate::engine) mod team;
+mod text_tests;
 mod together_tests;
 mod user_tests;
 pub(in crate::engine) mod world;
@@ -40,7 +44,7 @@ use crate::agent::{
 };
 use crate::ai;
 use crate::domain::fixtures;
-use crate::domain::pr_text::accepted;
+use crate::domain::pr_text::{Places, accepted, add_part, own_part, part_hash};
 use crate::domain::weakened::{Agreed, FilePair, SeenChange, Text, WeakChange, WeakKind, Weakened};
 use crate::domain::work::*;
 use crate::domain::{
@@ -48,8 +52,8 @@ use crate::domain::{
     Pr, PrId, PrState as State, RerunWhat, Review, Sha, Subject, Verdict as Said,
 };
 use crate::ports::{
-    Found as Sought, GitHub, GitHubAsk, GitHubFetched, LoginProblem, LoopDeed, LoopHands,
-    PortError, PrTexts, Sent, other_login,
+    AboutRepo, Found as Sought, GitHub, GitHubAsk, GitHubFetched, LoginProblem, LoopDeed,
+    LoopHands, PortError, PrTexts, Sent, other_login,
 };
 use crate::pty::Network;
 use crate::store::{Loaded, LostWork, Note, NoteKind, StepLine, StepPart, StepResult, Store};

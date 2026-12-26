@@ -72,7 +72,7 @@ pub async fn office(turns: impl IntoIterator<Item = Turn>) -> (Stage, WorkId) {
 }
 
 /// The story is built, and these are the turns after that.
-async fn office_in(plan: Plan, turns: impl IntoIterator<Item = Turn>) -> (Stage, WorkId) {
+pub async fn office_in(plan: Plan, turns: impl IntoIterator<Item = Turn>) -> (Stage, WorkId) {
     let first = [Turn::plans(), Turn::builds("+form")];
     let turns = first.into_iter().chain(turns);
     let stage = Stage::with_team(plan, settings(), Some(Team::with_pr(turns)));
@@ -139,7 +139,12 @@ async fn the_reviewer_gets_the_change_and_what_it_should_do() {
         data["criteria"],
         json!([{ "number": 1, "text": "Visa works" }])
     );
-    let texts = json!({ "title": "Pay by card", "description": "A form" });
+    let body = stage.world.truth().prs[0].body.clone();
+    assert!(
+        body.contains("No other agent has reviewed it yet."),
+        "{body}"
+    );
+    let texts = json!({ "title": "PAY-1 Pay by card", "description": body });
     assert_eq!(data["pull_request"], texts);
     assert_eq!(data["commit"], "commit of start+form");
     let change = json!({

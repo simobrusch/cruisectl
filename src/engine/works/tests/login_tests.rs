@@ -1,5 +1,6 @@
 //! A work acts for one login of GitHub, and asks if that isn't there.
 
+use super::draft_tests::{says, usual, with_message};
 use super::*;
 use crate::ports::LoginProblem;
 
@@ -13,8 +14,9 @@ async fn assert_asked(stage: &Stage, id: WorkId, reason: &str) {
     assert!(passed < Duration::from_secs(2 * 60), "after {passed:?}");
 }
 
+/// Git would push with whatever login it has.
 #[tokio::test(start_paused = true)]
-async fn without_a_login_nothing_is_sent_to_github() {
+async fn without_a_login_nothing_is_pushed() {
     let stage = Stage::new(Plan::default(), settings());
     stage.start().await;
     let new = NewWork {
@@ -22,11 +24,32 @@ async fn without_a_login_nothing_is_sent_to_github() {
         ..new_work(1)
     };
     let id = stage.works.add(new).await.expect("add");
-    stage.until_phase(id, Phase::Doing(Step::Open)).await;
+    stage.until_phase(id, Phase::Doing(Step::Push)).await;
 
-    assert_asked(&stage, id, "nobody was logged in to GitHub").await;
+    let reason =
+        "nobody knows which GitHub login it began with. Drop it and hand the story over again";
+    assert_asked(&stage, id, reason).await;
 
-    assert_eq!(stage.world.truth().prs, []);
+    assert_eq!(stage.world.truth().deeds, Vec::<String>::new());
+}
+
+/// Jira can take a while to answer before a push.
+#[tokio::test(start_paused = true)]
+async fn a_login_that_changes_right_before_a_push_is_noticed() {
+    let team = Team::new([Turn::plans(), says(&usual())]);
+    let plan = with_message("PAY-1 Pay by card");
+    let stage = Stage::with_team(plan, settings(), Some(team.clone()));
+    stage.start().await;
+    let id = stage.works.add(new_work(1)).await.expect("add");
+    stage.until_step(id, Step::Commit).await;
+    team.is_silent.store(true, Ordering::Relaxed);
+    stage.until_step(id, Step::Push).await;
+    sleep(SHORT * 5).await;
+    stage.world.truth().plan.has_other_login = true;
+
+    assert_asked(&stage, id, "as alex now, and somebody else started this").await;
+
+    assert_eq!(stage.world.truth().deeds, Vec::<String>::new());
 }
 
 #[tokio::test(start_paused = true)]
@@ -106,11 +129,18 @@ fn go_as(stage: &Stage, id: WorkId, me: &str) -> Wish {
 
 #[tokio::test(start_paused = true)]
 async fn a_work_can_go_on_as_who_is_logged_in_now() {
-    for step in [Step::Open, Step::AskCopilot, Step::Describe] {
+    let now = "as somebody else now";
+    let before_push = "as alex now, and somebody else started this";
+    for (step, reason) in [
+        (Step::Push, before_push),
+        (Step::Open, now),
+        (Step::AskCopilot, now),
+        (Step::Describe, now),
+    ] {
         let (mut stage, ids) = Stage::with(Plan::default(), settings(), 1).await;
         stage.until_phase(ids[0], Phase::Doing(step)).await;
         stage.world.truth().plan.has_other_login = true;
-        assert_asked(&stage, ids[0], "as somebody else now").await;
+        assert_asked(&stage, ids[0], reason).await;
         log_in_as(&stage, "b2");
 
         let wish = go_as(&stage, ids[0], "b2");
@@ -169,8 +199,8 @@ async fn a_work_that_lost_its_login_can_go_on_with_one() {
         ..new_work(1)
     };
     let id = stage.works.add(new).await.expect("add");
-    stage.until_phase(id, Phase::Doing(Step::Open)).await;
-    assert_asked(&stage, id, "nobody was logged in to GitHub").await;
+    stage.until_phase(id, Phase::Doing(Step::Push)).await;
+    assert_asked(&stage, id, "nobody knows which GitHub login it began with").await;
 
     stage.wish(id, go_as(&stage, id, ME)).await;
 

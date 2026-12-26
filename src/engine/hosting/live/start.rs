@@ -3,10 +3,10 @@
 use uuid::Uuid;
 
 use super::offer::{agent_now, program};
-use super::{Claim, Live};
+use super::{Claim, Live, is_taken};
 use crate::agent::live::{Brief, LiveJob, LiveLogin, NotOpened};
 use crate::ai::Choice;
-use crate::domain::work::{Conversation, WorkId, WorkPlace};
+use crate::domain::work::{Conversation, Work, WorkId, WorkPlace};
 use crate::domain::{AgentAnswer, AgentKind, AgentStart, JiraAccount};
 use crate::engine::Engine;
 use crate::engine::hosting::Host;
@@ -50,15 +50,9 @@ impl Engine {
         let Some((agent, program)) = known.filter(|_| shown.is_as_seen(&start)) else {
             return Ok(AgentAnswer::Changed(Box::new(shown)));
         };
-        let claim = live.taken.claim(&start.repo, &start.branch);
-        let claim = claim.filter(|_| !host.has_work_on(&start.repo, &start.branch));
-        let claim = claim.ok_or_else(|| {
-            format!(
-                "Another agent still works on the branch {}, or its work is being put away. Look \
-                 at :agents, or try again in a moment.",
-                start.branch
-            )
-        })?;
+        let claim = live.taken.claim(&start.repo, &start.branch, &start.story);
+        let claim = claim.filter(|_| !host.has_work_for(&start));
+        let claim = claim.ok_or_else(|| is_taken(&start.story, &start.branch))?;
         let conversation = Conversation {
             id: Uuid::new_v4(),
             is_started: false,
@@ -164,12 +158,59 @@ fn not_started(why: NotOpened, notes: Vec<String>) -> AgentAnswer {
 }
 
 impl Host {
-    /// Whether an agent that works by itself has this branch.
-    fn has_work_on(&self, repo: &str, branch: &str) -> bool {
+    /// Whether an agent that works by itself has this branch, or the story in the same repo:
+    /// in a public one, its branch can have another name.
+    fn has_work_for(&self, start: &AgentStart) -> bool {
         let works = self.works.states();
         let mut works = works.iter().map(|state| &state.saved.work);
-        works.any(|work| {
-            !work.phase.is_over() && work.repo.eq_ignore_ascii_case(repo) && work.branch == branch
-        })
+        works.any(|work| is_in_the_way(work, start))
+    }
+}
+
+fn is_in_the_way(work: &Work, start: &AgentStart) -> bool {
+    let is_same = work.branch == start.branch || work.story == start.story;
+    is_same && !work.phase.is_over() && work.repo.eq_ignore_ascii_case(&start.repo)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::fixtures::{at, key};
+    use crate::domain::work::Phase;
+
+    #[test]
+    fn one_agent_has_a_story_and_a_branch_in_a_repo() {
+        let start = AgentStart {
+            story: key("PAY-1"),
+            repo: "shop/pay".into(),
+            agent: "claude".into(),
+            model: None,
+            branch: "feat/PAY-1".into(),
+            instructions: String::new(),
+            task: String::new(),
+        };
+        let work = |story, repo: &str, branch: &str| {
+            let id = WorkId(Uuid::nil());
+            Work::new(id, key(story), repo.into(), branch.into(), at(1))
+        };
+        for (story, repo, branch, is_in_the_way_of_it) in [
+            ("PAY-1", "shop/pay", "feat/PAY-1", true),
+            ("PAY-1", "Shop/Pay", "feat/PAY-1-cards", true),
+            ("PAY-2", "shop/pay", "feat/PAY-1", true),
+            ("PAY-2", "shop/pay", "feat/PAY-2", false),
+            ("PAY-1", "shop/web", "feat/PAY-1", false),
+        ] {
+            let work = work(story, repo, branch);
+            assert_eq!(
+                is_in_the_way(&work, &start),
+                is_in_the_way_of_it,
+                "{work:?}"
+            );
+            let over = Work {
+                phase: Phase::Dropped,
+                ..work
+            };
+            assert!(!is_in_the_way(&over, &start));
+        }
     }
 }

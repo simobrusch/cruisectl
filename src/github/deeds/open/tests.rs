@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::plan;
+use super::{NO_DRAFT, plan};
 use crate::domain::{Deed, Made, NewPr, PrId, Sha};
 use crate::github::deeds::fixture::{changes, found, github, objection, paths, pr, send, with};
 use crate::github::error::Failed;
@@ -95,6 +95,26 @@ async fn the_reason_against_a_pull_request_is_githubs_own() {
 
     let why = "Validation Failed: No commits between main and feat/7";
     assert_eq!(made, Err(Failed::Refused(why.into())));
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_drafts_no_pull_request_is_opened() {
+    let (fake, client) = github(all(&[])).await;
+    let error = "Draft pull requests are not supported in this repository.";
+    let body = json!({"message": error, "documentation_url": "https://docs.example"});
+    fake.on("POST", API, PULLS, Reply::json(422, &body));
+
+    let made = send(&client, &open(true)).await;
+
+    assert_eq!(made, Err(Failed::Refused(NO_DRAFT.into())));
+    assert_eq!(changes(&fake).len(), 1, "and no other one");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_open_pull_request_counts_more_than_a_newer_closed_one() {
+    let closed = with(listed(8), "state", "closed");
+    let found = found(all(&[closed, listed(7)]), &open(true), None).await;
+    assert_eq!(found, Found::Made(Made::Opened(pr())));
 }
 
 #[tokio::test(start_paused = true)]

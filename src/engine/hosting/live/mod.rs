@@ -19,7 +19,7 @@ use tokio_util::task::TaskTracker;
 use super::Host;
 use super::folders::LiveFolders;
 use crate::agent::live::LiveAgents;
-use crate::domain::{AgentAnswer, AgentRequest, JiraAccount};
+use crate::domain::{AgentAnswer, AgentRequest, JiraAccount, StoryKey};
 use crate::engine::Engine;
 use crate::terminal::{Colors, Size};
 
@@ -58,36 +58,54 @@ impl Live {
     }
 }
 
-/// The repo in lowercase, and the branch.
-type Place = (String, String);
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Place {
+    Branch(String),
+    /// In a public repo, the branch of the same story can have another name for another
+    /// agent.
+    Story(StoryKey),
+}
+
+/// The repo in lowercase, and what somebody has there.
+type Part = (String, Place);
 
 #[derive(Clone, Default)]
-struct Taken(Arc<Mutex<HashSet<Place>>>);
+struct Taken(Arc<Mutex<HashSet<Part>>>);
 
-/// Nobody else gets this work folder while somebody has this.
-struct Claim {
+/// Nobody else gets this work folder or this story in the same repo while somebody has this.
+pub(super) struct Claim {
     taken: Taken,
-    place: Place,
+    parts: [Part; 2],
 }
 
 impl Taken {
-    /// `None` if somebody has it already.
-    fn claim(&self, repo: &str, branch: &str) -> Option<Claim> {
-        let place = (repo.to_ascii_lowercase(), branch.to_string());
-        self.lock().insert(place.clone()).then(|| Claim {
+    /// `None` if somebody has one of them already.
+    fn claim(&self, repo: &str, branch: &str, story: &StoryKey) -> Option<Claim> {
+        let repo = repo.to_ascii_lowercase();
+        let parts = [Place::Branch(branch.into()), Place::Story(story.clone())];
+        let parts = parts.map(|part| (repo.clone(), part));
+        let mut taken = self.lock();
+        if parts.iter().any(|part| taken.contains(part)) {
+            return None;
+        }
+        taken.extend(parts.clone());
+        Some(Claim {
             taken: self.clone(),
-            place,
+            parts,
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashSet<Place>> {
+    fn lock(&self) -> MutexGuard<'_, HashSet<Part>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 impl Drop for Claim {
     fn drop(&mut self) {
-        self.taken.lock().remove(&self.place);
+        let mut taken = self.taken.lock();
+        for part in &self.parts {
+            taken.remove(part);
+        }
     }
 }
 
@@ -129,7 +147,30 @@ impl Engine {
     }
 }
 
+/// For the user, if there is no [`Claim`].
+fn is_taken(story: &StoryKey, branch: &str) -> String {
+    format!(
+        "Another agent still works on {story} or on the branch {branch}, or its work is being put \
+         away. Look at :agents, or try again in a moment."
+    )
+}
+
 impl Host {
+    /// Keeps agents in terminals away from this story and branch, as long as somebody has the
+    /// claim. It is an error for the user if one has them already.
+    pub(super) fn claim(
+        &self,
+        repo: &str,
+        branch: &str,
+        story: &StoryKey,
+    ) -> Result<Option<Claim>, String> {
+        let Some(live) = &self.live else {
+            return Ok(None);
+        };
+        let claim = live.taken.claim(repo, branch, story);
+        claim.map(Some).ok_or_else(|| is_taken(story, branch))
+    }
+
     /// Waits until the agents that have just ended are looked after.
     pub(super) async fn close_live(&self) {
         if let Some(live) = &self.live {

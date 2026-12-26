@@ -7,6 +7,7 @@ use serde_json::json;
 
 use super::now::{Answer, latest, unclear, whole};
 use crate::clean::clean_draft;
+use crate::domain::pr_text::{TemplateAt, choose_template};
 use crate::domain::{Deed, Made, NewPr, PrId, Sha};
 use crate::github::cloud::not_yet;
 use crate::github::error::Failed;
@@ -18,8 +19,11 @@ use crate::ports::{Found, Sent};
 
 /// Of one branch. Nobody has more of them.
 const MOST: usize = 100;
-/// The template that GitHub takes if nobody chooses one, without its ending.
-const USUAL_TEMPLATE: &str = "pull_request_template";
+
+/// How GitHub begins its answer if the plan of the owner has no drafts for this repo.
+const NO_DRAFTS: &str = "draft pull requests are not supported";
+const NO_DRAFT: &str = "This repo can't have draft pull requests, so nothing was opened. Open the \
+    pull request yourself on GitHub.";
 
 const NEW_PR: &str = "query NewPr(
   $owner: String!, $name: String!, $branch: String!, $ref: String!
@@ -123,14 +127,6 @@ struct Template {
     body: Option<String>,
 }
 
-impl Template {
-    fn is_usual(&self) -> bool {
-        let name = self.filename.as_deref().unwrap_or_default();
-        let name = name.rsplit('/').next().unwrap_or(name).to_lowercase();
-        name.split('.').next() == Some(USUAL_TEMPLATE)
-    }
-}
-
 pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed> {
     let Deed::Open {
         repo,
@@ -159,11 +155,22 @@ pub(super) async fn make(hands: &Hands<'_>, deed: &Deed) -> Result<Made, Failed>
     });
     let answer = hands
         .send_until(latest, Method::POST, &["repos", owner, name, "pulls"], &new)
-        .await?;
+        .await
+        .map_err(refused)?;
     let opened = answer.body.map(serde_json::from_value::<Opened>);
     match opened {
         Some(Ok(opened)) => Ok(Made::Opened(id(repo, opened.number))),
         _ => Err(unclear()),
+    }
+}
+
+/// Without a draft, colleagues would be asked to review it, so nothing else is opened.
+fn refused(why: Failed) -> Failed {
+    match why {
+        Failed::Refused(text) if text.to_ascii_lowercase().contains(NO_DRAFTS) => {
+            Failed::Refused(NO_DRAFT.into())
+        }
+        other => other,
     }
 }
 
@@ -191,7 +198,9 @@ pub(super) async fn find(on: &Reader, deed: &Deed, sent: &Sent) -> Result<Found,
         by_me && pr.base.r#ref == *base && (pr.state == "open" || is_new)
     };
     let (all, _) = read.split();
-    Ok(match all.into_iter().find(is_mine) {
+    // The team may have closed one and opened the other.
+    let mine = all.into_iter().filter(is_mine);
+    Ok(match mine.min_by_key(|pr| pr.state != "open") {
         Some(pr) => Found::Made(Made::Opened(id(repo, pr.number))),
         None if is_whole => Found::NotMade(None),
         None => Found::Unclear,
@@ -267,15 +276,18 @@ pub(in crate::github) async fn plan(
 }
 
 /// `None` if the repo has no template. With several, only the user can choose.
-fn template(mut all: Vec<Template>) -> Option<String> {
-    let at = all.iter().position(Template::is_usual);
-    let one = match (at, all.len()) {
-        (_, 0) => return None,
-        (Some(at), _) => all.swap_remove(at),
-        (None, 1) => all.swap_remove(0),
-        (None, _) => return Some(String::new()),
-    };
-    one.body
+fn template(all: Vec<Template>) -> Option<String> {
+    let name = |template: &Template| template.filename.clone().unwrap_or_default();
+    let names: Vec<String> = all.iter().map(name).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    match choose_template(&names) {
+        TemplateAt::None | TemplateAt::Lost => None,
+        TemplateAt::Several => Some(String::new()),
+        TemplateAt::Path(chosen) => {
+            let at = names.iter().position(|name| *name == chosen)?;
+            all.into_iter().nth(at)?.body
+        }
+    }
 }
 
 #[cfg(test)]

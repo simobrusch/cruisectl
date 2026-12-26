@@ -190,6 +190,19 @@ impl Folders for World {
         Ok(self.truth().plan.guide.clone())
     }
 
+    async fn template(&self, _: &WorkPlace, _: Option<&str>) -> Result<RepoTemplate, Failure> {
+        let text = self.truth().plan.template.clone();
+        Ok(text.map_or(RepoTemplate::None, RepoTemplate::Text))
+    }
+
+    async fn places(&self, work: &WorkPlace) -> Result<Places, Failure> {
+        Ok(Places {
+            work: vec![format!("/home/alex/works/{}", work.branch)],
+            copies: vec!["/home/alex/temp".into()],
+            home: vec!["/home/alex".into()],
+        })
+    }
+
     async fn newest(&self, work: &WorkPlace) -> Result<Newest, Failure> {
         if self.truth().plan.has_no_commits {
             return Err(missing());
@@ -254,6 +267,12 @@ impl Folders for World {
     }
 
     async fn push(&self, work: &WorkPlace, commit: &Sha) -> Result<(), Failure> {
+        if self.truth().plan.is_offline {
+            return Err(Failure {
+                why: "You're offline".into(),
+                again: true,
+            });
+        }
         let left = self.truth().plan.refused_pushes;
         if left > 0 {
             self.in_folder(work, |truth| truth.plan.refused_pushes = left - 1)
@@ -285,6 +304,12 @@ impl Folders for World {
     }
 
     async fn remote(&self, work: &WorkPlace) -> Result<Option<Sha>, Failure> {
+        if self.truth().plan.is_offline {
+            return Err(Failure {
+                why: "You're offline".into(),
+                again: true,
+            });
+        }
         let look = |truth: &mut Truth| {
             let remote = truth.remote.get(&work.branch);
             remote.map(|commit| commit.sha.clone())

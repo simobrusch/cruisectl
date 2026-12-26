@@ -5,12 +5,15 @@ use serde_json::{Value, json};
 use crate::domain::pr_text::{PartMissing, add_part, own_part, part_hash, replace_part};
 use crate::domain::{Deed, Made, PartHash};
 use crate::github::client::Client;
-use crate::github::deeds::fixture::{about, changes, found, found_without_time, github, pr, send};
+use crate::github::deeds::fixture::{
+    about, changes, found, found_since, found_without_time, github, pr, send,
+};
 use crate::github::error::Failed;
 use crate::github::fake::{Data, Fake, Reply};
-use crate::ports::Found;
+use crate::github::reader::Reader;
+use crate::ports::{Found, Sent};
 
-use super::{CHANGED, EMPTY, UNKNOWN};
+use super::{CHANGED, EMPTY, UNKNOWN, find};
 
 const OLD: &str = "Written by an agent.\n\nIt retries webhooks.";
 const NEW: &str = "Written by an agent.\n\nIt retries webhooks, and stops after a day.";
@@ -213,7 +216,7 @@ async fn an_unclear_description_is_left_alone() {
         (half.into(), None, damaged.to_string()),
     ] {
         let refused = There::new(&body).refuses(&describe(was)).await;
-        assert_eq!(refused, Failed::Conflict(why), "{body}");
+        assert_eq!(refused, Failed::Theirs(why), "{body}");
     }
 }
 
@@ -378,8 +381,20 @@ async fn a_lost_change_is_found() {
         let there = There::new(&body).edited(&[SINCE, BEFORE]);
         assert_eq!(found(there.data(), deed, None).await, *expected, "{body}");
     }
+}
+
+/// It says nothing about the text, and nobody may take it for one that somebody changed.
+#[tokio::test(start_paused = true)]
+async fn a_look_at_a_pull_request_that_is_gone_is_no_answer() {
     let gone = Data::default().query("Description", about(&Value::Null));
-    assert_eq!(found(gone, &deed, None).await, Found::Unclear);
+    let (_fake, client) = github(gone).await;
+    let reader = Reader::new(client.for_user());
+
+    let found = find(&reader, &describe(Some(OLD)), &Sent::default()).await;
+
+    let why = found.expect_err("it is gone").to_string();
+    let expected = "shop/pay#7 isn't on GitHub any more, or your login may not see it.";
+    assert_eq!(why, expected);
 }
 
 #[tokio::test(start_paused = true)]
@@ -391,6 +406,21 @@ async fn a_change_around_a_lost_one_is_told() {
         let there = There::new(&whole(NEW)).edited(edits);
         let found = found(there.data(), &describe(Some(OLD)), None).await;
         assert_eq!(found, Found::Made(expected));
+    }
+}
+
+/// An opening makes no version, so already with two of them, somebody changed what we opened.
+#[tokio::test(start_paused = true)]
+async fn a_part_that_was_taken_out_of_an_opened_one_does_not_come_back() {
+    let deed = describe(None);
+    let since = jiff::Timestamp::UNIX_EPOCH;
+    for (edits, expected) in [
+        (&[LATER, BEFORE][..], Found::Unclear),
+        (&[], Found::NotMade(None)),
+    ] {
+        let there = There::new("They got lost.").edited(edits);
+        let found = found_since(there.data(), &deed, None, since).await;
+        assert_eq!(found, expected, "{edits:?}");
     }
 }
 

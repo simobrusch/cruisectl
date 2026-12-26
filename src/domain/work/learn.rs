@@ -121,7 +121,8 @@ pub(super) fn learn(work: Work, record: &StepRecord, result: &Yield) -> Option<W
         | (Step::ReadFolder, Yield::Read(_))
         | (Step::Inspect, Yield::Inspected(_))
         | (Step::MergeMain, Yield::MergedMain(_))
-        | (Step::AskCopilot | Step::Describe, Yield::Nothing) => work,
+        | (Step::AskCopilot | Step::Describe, Yield::Nothing)
+        | (Step::Describe, Yield::Noted(_)) => work,
         _ => return None,
     };
     Some(work)

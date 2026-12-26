@@ -1,8 +1,9 @@
 //! Finds out what a step did whose end nobody has heard of. It changes nothing,
 //! and whatever it can't tell is unclear.
 
-use super::deeds::{ask, no_look, result_of};
+use super::deeds::{Asked, ask, no_look, result_of};
 use super::outside::Failure;
+use super::sent::sought;
 use super::shelf::Hub;
 use crate::clean::clean;
 use crate::domain::work::{Found, Merged, Step, StepRecord, WorkPlace, Yield};
@@ -10,12 +11,17 @@ use crate::domain::{Person, Pr, PrId, PrState, Sha, Verdict};
 use crate::ports::{self, Sent};
 use crate::store::SavedWork;
 
+const THEIRS: &str = "cruisectl can't tell whether its last text has reached the description of \
+    the pull request, since somebody seems to have changed it meanwhile. It leaves the \
+    description as it is now. Look at it on GitHub.";
+
 pub(super) async fn look_up(hub: &Hub, saved: &SavedWork, record: &StepRecord) -> Found {
     let look = Look { hub, saved, record };
     match record.step {
         Step::Open => look.at_the_pr().await,
         Step::AskCopilot => look.at_the_review().await,
-        Step::Describe | Step::Rerun { .. } => look.at_the_deed(None).await,
+        Step::Describe => look.at_the_text().await,
+        Step::Rerun { .. } => look.at_the_deed(None).await,
         _ => look.in_the_folder().await,
     }
 }
@@ -138,10 +144,26 @@ impl Look<'_> {
     /// Lets GitHub look for the deed of this step. With `since`, it was sent at
     /// that time.
     async fn at_the_deed(&self, since: Option<jiff::Timestamp>) -> Found {
-        let asked = match ask(self.hub, self.saved, self.record).await {
-            Ok(asked) => asked,
-            Err(failure) => return failed(&failure),
-        };
+        match ask(self.hub, self.saved, self.record).await {
+            Ok(asked) => self.seek(&asked, since).await,
+            Err(failure) => failed(&failure),
+        }
+    }
+
+    /// The same for a text that was saved before it was sent.
+    async fn at_the_text(&self) -> Found {
+        match sought(self.hub, self.saved, self.record).await {
+            Ok(Some(text)) => match self.seek(&text.asked, text.since).await {
+                // Nobody can have undone what never went out.
+                Found::Done(Yield::Noted(_)) if text.is_unsent => Found::NotDone,
+                found => found,
+            },
+            Ok(None) => Found::NotDone,
+            Err(failure) => failed(&failure),
+        }
+    }
+
+    async fn seek(&self, asked: &Asked, since: Option<jiff::Timestamp>) -> Found {
         let sent = Sent {
             since,
             earlier: self.saved.beside.earlier.clone(),
@@ -154,13 +176,19 @@ impl Look<'_> {
                 result_of(self.record.step, repo, made).map_or(Found::Unclear, Found::Done)
             }
             Ok(ports::Found::NotMade(_)) => Found::NotDone,
+            // Our part is neither the one from before nor the new one, or somebody can have
+            // put the old one back. Waiting doesn't change that, and the next text leaves the
+            // words of others alone too.
+            Ok(ports::Found::Unclear) if self.record.step == Step::Describe => {
+                Found::Done(Yield::Noted(THEIRS.into()))
+            }
             Ok(ports::Found::Unclear) => Found::Unclear,
             Err(error) => no_look(&error),
         }
     }
 
     async fn at_the_pr(&self) -> Found {
-        let found = self.at_the_deed(None).await;
+        let found = self.at_the_text().await;
         let Found::Done(Yield::Opened(id)) = &found else {
             return found;
         };

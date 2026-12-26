@@ -14,14 +14,14 @@ use crate::demo;
 use crate::domain::samples::status;
 use crate::domain::{
     Changed, Content, Created, Denied, FormField, FormKind, HistoryMark, IssueId, Landed, NewStory,
-    OpenStory, PostKind, Pr, PrId, SavedChange, Session, SprintContents, SprintFacts, SprintItem,
-    Status, StatusId, Story, StoryChange, StoryDetails, StoryForm, StoryKey, Subject,
+    OpenStory, Person, PostKind, Pr, PrId, SavedChange, Session, SprintContents, SprintFacts,
+    SprintItem, Status, StatusId, Story, StoryChange, StoryDetails, StoryForm, StoryKey, Subject,
 };
 use crate::engine::call::Call;
 use crate::ports::{
-    Agents, Ask, Fetched, GitHub, GitHubAsk, GitHubFetched, Jira, JiraData, LostPost, Moving,
-    NewPost, NewSprint, NotPosted, OpenPost, Part, Place, PortError, Ports, Posted, PrTexts,
-    RankMove, Refusal, SprintMove, SprintStart, StatusMove, Unplanned,
+    AboutRepo, Agents, Ask, Fetched, GitHub, GitHubAsk, GitHubFetched, Jira, JiraData, LostPost,
+    Moving, NewPost, NewSprint, NotPosted, OpenPost, Part, Place, PortError, Ports, Posted,
+    PrTexts, RankMove, Refusal, SprintMove, SprintStart, StatusMove, Unplanned,
 };
 
 /// The statuses of the demo.
@@ -143,6 +143,10 @@ pub struct Fake {
     github_ask: Mutex<GitHubAsk>,
     /// The environments of every repo for which a yes is enough.
     pub quick: Mutex<Vec<String>>,
+    /// Whether everybody can see the repos, if GitHub tells.
+    pub is_public: Mutex<Option<bool>>,
+    /// How long it takes to say something about a repo.
+    pub about_takes: Mutex<Duration>,
     agents: Mutex<Reply>,
     creations: Mutex<Reply>,
     searches: Mutex<Reply>,
@@ -220,6 +224,8 @@ impl Fake {
             github_news: Mutex::default(),
             github_ask: Mutex::default(),
             quick: Mutex::default(),
+            is_public: Mutex::default(),
+            about_takes: Mutex::default(),
             agents: Mutex::default(),
             creations: Mutex::default(),
             searches: Mutex::default(),
@@ -990,6 +996,22 @@ impl GitHub for Fake {
         let takes = *self.look.lock().expect("lock");
         sleep(takes).await;
         self.world.github.look(at).await
+    }
+
+    async fn about_repo(&self, _: &str) -> Result<AboutRepo, PortError> {
+        let takes = *self.about_takes.lock().expect("lock");
+        sleep(takes).await;
+        let is_public = *self.is_public.lock().expect("lock");
+        Ok(AboutRepo {
+            me: Person {
+                id: "101".into(),
+                name: "alex".into(),
+            },
+            is_public,
+            base: "main".into(),
+            titles: Vec::new(),
+            templates: Vec::new(),
+        })
     }
 
     async fn pr_texts(&self, pr: &PrId) -> Result<PrTexts, PortError> {
