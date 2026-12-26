@@ -29,6 +29,7 @@ use super::Engine;
 use super::state::State;
 use super::trouble::Source;
 use super::works::{Book, Folders, Outside, Settings, StoreBook, Works};
+use crate::agent::StepRunner;
 use crate::config::Config;
 use crate::store::SavedWork;
 
@@ -41,6 +42,7 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(5 * 60);
 pub struct Host {
     works: Works,
     folders: Arc<dyn Folders>,
+    runner: Arc<dyn StepRunner>,
     logins: Arc<dyn AgentLogins>,
     settings: Reader,
     /// Whether works wait for the settings, or may do so.
@@ -58,6 +60,7 @@ impl Host {
     pub fn new(outside: Outside, logins: Arc<dyn AgentLogins>, settings: ReadSettings) -> Self {
         Self {
             folders: outside.folders.clone(),
+            runner: outside.runner.clone(),
             works: Works::new(outside, Settings::default()),
             logins,
             settings: Reader::new(settings),

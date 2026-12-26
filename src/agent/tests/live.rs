@@ -182,6 +182,23 @@ async fn a_task_that_can_not_be_saved_leaves_no_login_behind() {
     assert_eq!(text, "from somebody else");
 }
 
+#[tokio::test]
+async fn a_company_that_can_allow_more_stops_the_start() {
+    let stage = Stage::new();
+    let hooks = r#"{"hooks": {"SessionStart": []}}"#;
+    let file = stage.of_company(Program::Claude, "managed-settings.json", hooks);
+
+    let why = stage.open().await.err().expect("a refusal");
+
+    let name = format!("\"hooks\" in {}", file.display());
+    assert!(
+        matches!(&why, NotOpened::Failed(why) if why.contains(&name)),
+        "{why:?}"
+    );
+    assert!(!stage.data.join("agent-homes/claude/steps").exists());
+    assert_eq!(stage.works(), 0);
+}
+
 /// Nobody has made sure of what it needs yet.
 #[tokio::test]
 async fn a_program_without_a_home_for_a_terminal_does_not_start() {

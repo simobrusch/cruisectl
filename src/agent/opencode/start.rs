@@ -116,7 +116,7 @@ impl Runner {
         service: &'static str,
     ) -> Result<(AgentHome, StepHome), Refusal> {
         let data_dir = self.data_dir.clone();
-        let (work, company) = (*work, self.company.clone());
+        let (work, company) = (*work, self.company_folder(PROGRAM));
         let opening = move || home::open(&data_dir, &work, conversation, service, company);
         let opened = spawn_blocking(opening).await.map_err(crashed)?;
         let (home, step, values) = opened.map_err(Refusal::Home)?;

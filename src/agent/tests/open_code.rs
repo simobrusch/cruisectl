@@ -25,9 +25,7 @@ struct Open(Stage);
 
 impl Open {
     fn new() -> Self {
-        let mut stage = Self(Stage::new());
-        // Not the one of this computer.
-        stage.0.runner.company = stage.0.fake.root.join("company");
+        let stage = Self(Stage::new());
         write(&stage.login(), &logins(KEY));
         stage
     }

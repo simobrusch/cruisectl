@@ -1,6 +1,7 @@
 //! Steps of made-up agents that really run in the sandbox. A shell script plays
 //! the program, so nothing here talks to a provider.
 
+mod company;
 mod home;
 mod leftover;
 mod limits;
@@ -114,6 +115,8 @@ impl Registry for People {
 /// For tests of others: agents with a made-up login. No service is asked whose it is.
 pub(crate) fn with_login(data: &Path, env: Vec<(String, String)>) -> Runner {
     let mut runner = Runner::new(data, env);
+    // Not the one of this computer.
+    runner.company = data.join("company");
     let people = People::default();
     people.is_silent(true);
     runner.registry = Arc::new(people);
@@ -136,6 +139,8 @@ impl Stage {
         env[1].1 = format!("{}:/usr/bin:/bin", fake.root.join("bin").display());
         let people = Arc::<People>::default();
         let mut runner = Runner::new(&data, env);
+        // Not the one of this computer.
+        runner.company = fake.root.join("company");
         runner.registry = Arc::clone(&people) as _;
         let stage = Self {
             runner,

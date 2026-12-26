@@ -12,12 +12,13 @@ use tokio_util::sync::CancellationToken;
 
 use super::about::About;
 use super::claude::Claude;
+use super::company;
 use super::disks::{Room, room};
 use super::follow::{Cut, Followed, follow};
 use super::home::{HomeError, is_conversation_gone, login_command};
 use super::leak::{self, Seen};
 use super::lines::Lines;
-use super::opencode::{COMPANY, OpenCode};
+use super::opencode::OpenCode;
 use super::owner::{self, Registry};
 use super::passed::without_codes;
 use super::refusal::Refusal;
@@ -62,7 +63,7 @@ pub struct Runner {
     pub(super) pause: Duration,
     /// Tells how much is free on a disk.
     pub(super) room: Room,
-    /// Where a company has its settings for `OpenCode`.
+    /// Where a company has the folders with its settings.
     pub(super) company: PathBuf,
 }
 
@@ -79,7 +80,7 @@ impl Runner {
             pause: Duration::from_secs(2),
             about_left: Arc::default(),
             room,
-            company: COMPANY.into(),
+            company: company::PLACE.into(),
         }
     }
 
@@ -191,6 +192,10 @@ impl Runner {
 
 #[async_trait]
 impl StepRunner for Runner {
+    async fn why_company_stops(&self, program: ai::Program) -> Option<String> {
+        Self::why_company_stops(self, program).await
+    }
+
     async fn run(
         &self,
         work: &WorkId,

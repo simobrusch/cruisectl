@@ -102,6 +102,22 @@ async fn with_several_agents_the_settings_have_to_name_one() {
     office.begin().await;
 }
 
+/// Otherwise the first step would stop with it, maybe much later.
+#[tokio::test(start_paused = true)]
+async fn a_story_is_not_handed_over_where_a_company_stops_its_agent() {
+    let why = "Your company has settings.";
+    let office = Office::open(Plan {
+        company_stops: Some(why.into()),
+        ..Plan::default()
+    })
+    .await;
+
+    let request = WorkRequest::Start(office.handing_over());
+
+    assert_eq!(office.t.engine.work(request).await, failed(why));
+    assert_eq!(office.works(), []);
+}
+
 /// Its title can change, and with it the name of the branch.
 #[tokio::test(start_paused = true)]
 async fn a_story_has_one_agent_at_a_time() {

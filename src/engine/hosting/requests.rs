@@ -60,6 +60,9 @@ impl Engine {
             },
         };
         let text = format!("{} is handed to {agent}.", new.story);
+        if let Some(why) = host.runner.why_company_stops(program_of(&agent)?).await {
+            return Err(why);
+        }
         host.works.add(new).await?;
         Ok(text)
     }

@@ -5,7 +5,6 @@
 //! rules would do everything at once, and nobody would notice in time.
 
 use serde_json::Value;
-use tokio::task::spawn_blocking;
 use tokio_util::sync::CancellationToken;
 
 use super::command::{CONVERSATIONS, SETTINGS};
@@ -14,7 +13,6 @@ use super::start::OpenStep;
 use super::{Service, company};
 use crate::agent::home::HomeError;
 use crate::agent::refusal::Refusal;
-use crate::agent::start::crashed;
 use crate::agent::{AgentPlace, Runner};
 use crate::domain::work::{Conversation, WorkId};
 use crate::pty::AgentHome;
@@ -39,14 +37,8 @@ impl Runner {
         conversation: Conversation,
         service: Service,
     ) -> Result<(AgentHome, OpenStep), Refusal> {
-        let unusable = |why| Refusal::Home(HomeError::Unusable(why));
         if conversation.is_started {
-            return Err(unusable(CANT_GO_ON.into()));
-        }
-        let company = self.company.clone();
-        let looking = spawn_blocking(move || company::allows_more(&company));
-        if let Some(why) = looking.await.map_err(crashed)? {
-            return Err(unusable(why));
+            return Err(Refusal::Home(HomeError::Unusable(CANT_GO_ON.into())));
         }
         let stop = CancellationToken::new();
         self.check_open_code(place, &stop).await?;
