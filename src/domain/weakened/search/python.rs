@@ -191,7 +191,10 @@ impl<'a> Python<'a> {
     fn end(&self, line: usize) -> usize {
         let indent = self.lines[line].indent;
         let mut rest = self.lines[line + 1..].iter();
-        let next = rest.find(|it| it.indent <= indent);
+        let next = rest.find(|it| {
+            self.scan.count(1);
+            it.indent <= indent
+        });
         next.map_or(self.scan.tokens.len(), |line| line.from)
     }
 
@@ -206,7 +209,10 @@ impl<'a> Python<'a> {
 
     /// Whether a runner takes the tests of all classes around a line.
     fn classes(&self, line: usize, start: usize) -> Runs {
-        let test = self.reading.tests.iter().find(|test| test.span.0 == start);
+        let test = self.reading.tests.iter().find(|test| {
+            self.scan.count(1);
+            test.span.0 == start
+        });
         if !test.is_some_and(|test| test.is_sure) && self.scope(line).is_some() {
             return LEFT_OUT;
         }
@@ -310,9 +316,10 @@ impl<'a> Python<'a> {
     fn others(&self, line: usize) -> Runs {
         let mut runs = Runs::Always;
         let indent = self.lines[line].indent;
-        let before = (0..line)
-            .rev()
-            .filter(|&it| self.lines[it].indent <= indent);
+        let before = (0..line).rev().filter(|&it| {
+            self.scan.count(1);
+            self.lines[it].indent <= indent
+        });
         for (count, other) in before.enumerate() {
             if count == MAX_DEPTH {
                 return runs.and(TOO_MANY);

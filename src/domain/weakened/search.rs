@@ -57,8 +57,9 @@ use super::names::{is_folder_of_tests, is_of_tests};
 use super::other_tests::OtherTests;
 use super::reading::{Place, Reading, extension, file_name, folders};
 use super::said;
-use super::scan::{Scan, Tongue};
+use super::scan::{BYTES, Scan, Tongue};
 use super::sides::{LANGUAGES, MAX_BYTES, language_of};
+use super::work;
 use super::{Rules, Text};
 
 /// How many tests of one name are looked at. Nobody can tell two apart, so more of
@@ -156,6 +157,13 @@ pub(crate) fn tests_named<'n>(
         _ if is_place => return unsure(names.to_vec(), "nobody could read the file"),
         _ => return Named::default(),
     };
+    let mut limit = budget.next();
+    let Some(cost) = cost(source, names).filter(|cost| *cost < limit) else {
+        return unsure(names.to_vec(), TOO_LARGE);
+    };
+    work::add(cost - source.len());
+    budget.take(cost);
+    limit -= cost;
     let words = Words::of(source);
     let all = names;
     let names = names.iter().copied();
@@ -195,21 +203,26 @@ pub(crate) fn tests_named<'n>(
             TOO_LARGE,
         )
     };
-    if budget.next() == 0 {
-        return too_large();
-    }
     let read = Scan::new(source, language.tongue()).and_then(|scan| {
-        scan.allow(budget.next());
-        let reading = language.read(&scan, path)?;
-        let named = match scan.unbalanced {
-            Some(lost) => Err(lost),
-            None if scan.is_spent() => Ok(too_large()),
-            None => Ok(Search::new(&scan, &reading, path, is_known_place).run(asked)),
-        };
+        let read = scan.within(limit, || {
+            let reading = language.read(&scan, path)?;
+            match scan.unbalanced {
+                Some(lost) => Err(lost),
+                None => Ok(Search::new(&scan, &reading, path, is_known_place).run(asked)),
+            }
+        });
         budget.take(scan.steps());
-        named
+        read.unwrap_or_else(|| Ok(too_large()))
     });
     read.unwrap_or_else(|lost| unsure(names, lost.why))
+}
+
+/// How many steps it takes to look for the words of these names in a text, and to split
+/// it into words and signs.
+fn cost(source: &str, names: &[&str]) -> Option<usize> {
+    let looks = names.iter().map(|name| words(name).count()).sum::<usize>();
+    let looks = looks.checked_mul(source.len() / BYTES + 1)?;
+    looks.checked_add(source.len())
 }
 
 /// The words of a file, to see which names it can't have.
@@ -310,11 +323,6 @@ impl<'a> Search<'a> {
         let mut found = Vec::new();
         let mut unsure = Vec::new();
         for &name in names {
-            if self.scan.is_spent() {
-                let why = TOO_LARGE;
-                unsure.push(Unsure { name, why });
-                continue;
-            }
             let mut doubt = self.doubt(name);
             let mut same = 0;
             let places = self.names.get(name).into_iter().flatten();
@@ -325,11 +333,7 @@ impl<'a> Search<'a> {
                 if same == MAX_SAME || count == MAX_LOOKED_AT {
                     break;
                 }
-                let judged = self.judge(place);
-                if self.scan.is_spent() {
-                    break;
-                }
-                let Some((at, runs)) = judged else {
+                let Some((at, runs)) = self.judge(place) else {
                     continue;
                 };
                 if let Runs::Unknown(why) = runs {
@@ -347,9 +351,6 @@ impl<'a> Search<'a> {
                         is_skipped,
                     },
                 ));
-            }
-            if self.scan.is_spent() {
-                doubt = Some(TOO_LARGE);
             }
             unsure.extend(doubt.map(|why| Unsure { name, why }));
         }

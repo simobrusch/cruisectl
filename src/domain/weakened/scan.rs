@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 use super::lex::lex;
 use super::reading::Excerpt;
@@ -72,6 +73,11 @@ pub(super) struct Scan<'a> {
     limit: Cell<usize>,
 }
 
+/// What leaves [`Scan::within`] once the steps are spent.
+struct Spent;
+
+/// How many bytes of a token or a text take one more step.
+pub(super) const BYTES: usize = 16;
 /// How much of a line is kept to recognize a place.
 const MAX_PLACE_TOKENS: usize = 24;
 const MAX_PLACE_BYTES: usize = 80;
@@ -100,23 +106,34 @@ impl<'a> Scan<'a> {
         Ok(scan)
     }
 
-    /// Adds work that takes no look at a token.
+    /// Every look at the tokens comes through here, and all other work that can grow
+    /// with the file is added here. So nothing can go on beyond the limit of
+    /// [`Self::within`], however the loops around it are written.
     pub(super) fn count(&self, steps: usize) {
         work::add(steps);
         self.steps.set(self.steps.get().saturating_add(steps));
+        if self.steps.get() > self.limit.get() {
+            // Unlike a panic, this prints nothing.
+            resume_unwind(Box::new(Spent));
+        }
     }
 
     pub(super) fn steps(&self) -> usize {
         self.steps.get()
     }
 
-    /// From here on, only so many steps are left until [`Self::is_spent`].
-    pub(super) fn allow(&self, steps: usize) {
-        self.limit.set(self.steps.get().saturating_add(steps));
-    }
-
-    pub(super) fn is_spent(&self) -> bool {
-        self.steps.get() > self.limit.get()
+    /// Does some work, unless it takes more than so many steps, together with those that
+    /// this scan has taken before.
+    pub(super) fn within<T>(&self, steps: usize, work: impl FnOnce() -> T) -> Option<T> {
+        self.limit.set(steps);
+        // Whoever reads on here only finds how far it got.
+        let done = catch_unwind(AssertUnwindSafe(work));
+        self.limit.set(usize::MAX);
+        match done {
+            Ok(done) => Some(done),
+            Err(why) if why.is::<Spent>() => None,
+            Err(why) => resume_unwind(why),
+        }
     }
 
     pub(super) fn tongue(&self) -> Tongue {
@@ -193,10 +210,11 @@ impl<'a> Scan<'a> {
 
     /// The token's text, or nothing behind the end.
     pub(super) fn text(&self, i: usize) -> &'a str {
-        self.count(1);
-        self.tokens
-            .get(i)
-            .map_or("", |token| &self.source[token.start..token.end])
+        let token = self.tokens.get(i);
+        let text = token.map_or("", |token| &self.source[token.start..token.end]);
+        // Whoever takes it reads it, too.
+        self.count(1 + text.len() / BYTES);
+        text
     }
 
     /// The same, but a string always has the same quotes, whatever it is written

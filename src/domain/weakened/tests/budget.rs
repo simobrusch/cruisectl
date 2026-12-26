@@ -96,62 +96,24 @@ fn nothing_is_read_for_nothing() {
         work::take()
     };
     // No word of the name is there, or nothing is left.
-    assert_eq!(few("p.rs", "takes_visa", &mut Budget::default()), 0);
+    assert!(few("p.rs", "takes_visa", &mut Budget::default()) < 10);
     assert_eq!(few("p.rs", "a", &mut Budget::of(0, 100)), 0);
     assert!(few("p.rs", "a", &mut Budget::default()) > 0);
-    // Once it is spent, the other tests of the name aren't looked at.
-    let source = "@d\ndef test_a():\n  assert 1\n".repeat(60);
-    let steps = |limit| {
-        work::take();
-        why(
-            "test_p.py",
-            &source,
-            "test_a",
-            &mut Budget::of(limit, limit),
-        );
-        work::take()
-    };
-    let all = steps(1_000_000_000);
-    assert!(steps(all / 2) < all * 3 / 4);
-}
-
-/// Fifty names of one large group could take fifty times the budget.
-#[test]
-fn nothing_new_begins_once_the_budget_is_spent() {
-    let own: String = (0..50)
-        .map(|i| format!("it('a{i}', () => {{}});\n"))
-        .collect();
-    let rest = "it(b, t => { t.skip(); });\n".repeat(300);
-    let source = format!("describe('c', () => {{\n{own}{rest}}});");
-    let names: Vec<String> = (0..50).map(|i| format!("a{i}")).collect();
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let text = Text::Whole(source);
-    let steps = |names: &[&str], limit| {
-        work::take();
-        let mut budget = Budget::of(limit, limit);
-        let named = tests_named("p.test.js", &text, names, true, &mut budget);
-        assert_eq!(named.found.len() + named.unsure.len(), names.len());
-        work::take()
-    };
-    let most = 1_000_000_000;
-    let one = steps(&names[..1], most);
-    let each = (steps(&names, most) - one) / 49;
-    // The limit is met in the middle, and at most one more name is read.
-    let limit = one + 5 * each;
-    assert!(steps(&names, limit) <= limit + 2 * each);
 }
 
 /// Without a budget, only a file that a runner looks into can have other names.
 #[test]
 fn a_file_that_nobody_read_is_a_doubt_where_a_runner_looks() {
-    let ask = |path: &str| {
+    let ask = |path: &str, left: usize| {
         let text = Text::Whole("it('a', () => {});".into());
-        let named = tests_named(path, &text, &["a", "b"], false, &mut Budget::of(0, 1));
+        let named = tests_named(path, &text, &["a", "b"], false, &mut Budget::of(left, left));
         let names = named.unsure.iter().map(|doubt| doubt.name);
         names.collect::<Vec<_>>()
     };
-    assert_eq!(ask("p.test.js"), ["a", "b"]);
-    assert_eq!(ask("src/pay.js"), ["a"]);
+    assert_eq!(ask("p.test.js", 50), ["a", "b"]);
+    assert_eq!(ask("src/pay.js", 50), ["a"]);
+    // Nobody even looked for the words of the names.
+    assert_eq!(ask("src/pay.js", 0), ["a", "b"]);
 }
 
 /// The files of a commit share what they have.
@@ -256,4 +218,227 @@ fn no_kind_of_file_takes_more_work_than_its_text_is_long() {
         let (few, many) = (steps(300), steps(1200));
         assert!(many < 6 * few, "{what}: {few} and {many}");
     }
+}
+
+/// What stands in the test of a language, and what belongs around it.
+pub(super) struct Around {
+    pub path: &'static str,
+    pub name: &'static str,
+    pub before: &'static str,
+    pub behind: &'static str,
+    /// Pieces of one long line or call.
+    pub long: &'static [&'static str],
+    /// What opens something, and what closes it.
+    pub deep: &'static [(&'static str, &'static str)],
+}
+
+pub(super) const LANGUAGES: [Around; 5] = [
+    Around {
+        path: "p.rs",
+        name: "a",
+        before: "#[test] fn a() { ",
+        behind: " assert!(b()); }",
+        long: &[
+            "b, ",
+            "|, ",
+            "|x| ",
+            "| ",
+            "\"b\" | ",
+            "a.b().c",
+            "b!(",
+            "fn ",
+            "fn b ",
+            "#[b] ",
+            "if b { return } ",
+            "&& ",
+            "\"b\", ",
+            "'a: ",
+        ],
+        deep: &[
+            ("(", ")"),
+            ("{ ", "}"),
+            ("[", "]"),
+            ("b(|| { ", "})"),
+            ("if b { ", "}"),
+        ],
+    },
+    Around {
+        path: "p.test.js",
+        name: "a",
+        before: "it('a', (t, b) => { ",
+        behind: " expect(b()).toBe(1); });",
+        long: &[
+            "b, ",
+            "b => ",
+            "() => 1, ",
+            "(b): ",
+            "function ",
+            ".b()",
+            "b ? c : ",
+            "b || ",
+            "'b', ",
+            "/b/, ",
+            "expect ",
+            "t.skip(b), ",
+            "`${b}`, ",
+            "it.each(b)",
+        ],
+        deep: &[
+            ("(", ")"),
+            ("{ ", "}"),
+            ("[", "]"),
+            ("b(() => { ", "})"),
+            ("`${", "}`"),
+        ],
+    },
+    Around {
+        path: "test_p.py",
+        name: "test_a",
+        before: "import pytest\ndef test_a():\n  c = ",
+        behind: "\n  assert b()\n",
+        long: &[
+            "b, ",
+            "b.c",
+            "b; ",
+            "lambda: ",
+            "not ",
+            "b if c else ",
+            "'b', ",
+            "b = ",
+            "self.",
+            "pytest.",
+            "\\\n",
+        ],
+        deep: &[("(", ")"), ("{", "}"), ("[", "]"), ("b(lambda: ", ")")],
+    },
+    Around {
+        path: "p_test.go",
+        name: "TestA",
+        before: "package p\nfunc TestA(t *testing.T) { ",
+        behind: "\nt.Error(1)\n}",
+        long: &[
+            "b, ",
+            "b.c",
+            "b; ",
+            "func() b ",
+            "func(",
+            "func ",
+            "t.",
+            "t, ",
+            "b := ",
+            "if b {} else ",
+            "case b: ",
+            "'b', ",
+            "b && ",
+        ],
+        deep: &[
+            ("(", ")"),
+            ("{ ", "}"),
+            ("[", "]"),
+            ("b(func() { ", "})"),
+            ("if b { ", "}"),
+        ],
+    },
+    Around {
+        path: "src/test/PTest.java",
+        name: "a",
+        before: "import static org.junit.Assert.*; class PTest { @Test void a() { ",
+        behind: " assertTrue(b()); } }",
+        long: &[
+            "b, ",
+            ".b()",
+            "b ",
+            "b -> ",
+            "() -> 1, ",
+            "case b -> ",
+            "case b, ",
+            "b ? c : ",
+            "\"b\", ",
+            "@B ",
+            "new B() ",
+            "(b) ",
+            "b < ",
+        ],
+        deep: &[
+            ("(", ")"),
+            ("{ ", "}"),
+            ("[", "]"),
+            ("b(() -> { ", "})"),
+            ("if (b) { ", "}"),
+        ],
+    },
+];
+
+/// Every way through a file ends with the budget, whatever its text makes a rule do.
+#[test]
+fn no_long_line_and_no_deep_code_gets_past_the_budget() {
+    const SIZE: usize = 16 * 1024;
+    const LIMIT: usize = 200_000;
+    let mut over = Vec::new();
+    for it in &LANGUAGES {
+        let long = it.long.iter().flat_map(|piece| {
+            let all = piece.repeat(SIZE / piece.len());
+            // As a call, and as it is.
+            [format!("b({all});"), all]
+        });
+        let deep = it.deep.iter().map(|(open, close)| {
+            let times = SIZE / (open.len() + close.len());
+            format!("{}{}", open.repeat(times), close.repeat(times))
+        });
+        for code in long.chain(deep) {
+            for source in [
+                format!("{}{code}{}", it.before, it.behind),
+                format!("{code}\n{}{}", it.before, it.behind),
+            ] {
+                work::take();
+                why(it.path, &source, it.name, &mut Budget::of(LIMIT, LIMIT));
+                let steps = work::take();
+                // The last step can be a look at one long line.
+                if steps > LIMIT + source.len() {
+                    over.push(format!("{steps} steps in {}: {:.80}", it.path, source));
+                }
+            }
+        }
+    }
+    assert!(over.is_empty(), "{}", over.join("\n"));
+}
+
+/// Much work for one name leaves none for the next file.
+#[test]
+fn work_that_was_stopped_counts_for_the_commit() {
+    let source = PLAIN.repeat(200);
+    let mut budget = Budget::of(100_000, 60_000);
+    let mut read = |source: &str| why("p.test.js", source, "a", &mut budget);
+    assert_eq!(read(&source), [TOO_LARGE]);
+    assert_eq!(read(PLAIN), [""; 0]);
+    assert_eq!(read(&source), [TOO_LARGE]);
+    assert_eq!(read(PLAIN), [TOO_LARGE]);
+    // A file whose brackets don't fit is read as well.
+    let broken = format!("{}{{", PLAIN.repeat(20));
+    work::take();
+    why("p.test.js", &broken, "a", &mut Budget::default());
+    let one = work::take();
+    let mut budget = Budget::of(one * 3 / 2, one * 3 / 2);
+    let mut read = || why("p.test.js", &broken, "a", &mut budget);
+    assert_ne!(read(), [TOO_LARGE]);
+    assert_eq!(read(), [TOO_LARGE]);
+}
+
+/// Names come from an agent, too.
+#[test]
+fn many_or_long_names_take_from_the_budget() {
+    let source = format!("{PLAIN}//{}", " ".repeat(16_000));
+    let long = "zz ".repeat(1_000);
+    let ask = |names: &[&str]| {
+        work::take();
+        let text = Text::Whole(source.clone());
+        let mut budget = Budget::of(500_000, 500_000);
+        let named = tests_named("p.test.js", &text, names, true, &mut budget);
+        assert!(work::take() < 520_000);
+        let too_large = named.unsure.iter().filter(|doubt| doubt.why == TOO_LARGE);
+        too_large.count()
+    };
+    assert_eq!(ask(&["a"]), 0);
+    assert_eq!(ask(&[&long]), 1);
+    assert_eq!(ask(&["a"; 600]), 600);
 }

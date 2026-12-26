@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::super::names::parts;
 use super::super::said::said;
-use super::super::scan::{Scan, Tongue};
+use super::super::scan::{BYTES, Scan, Tongue};
 use super::runs::Range;
 
 /// What a title says for sure, and where anything can stand.
@@ -66,14 +66,19 @@ impl Made {
         let mut answers = HashMap::new();
         let mut known = |word: &str| {
             let look = || {
-                scan.count(self.texts.len());
+                scan.count(self.texts.len() / BYTES);
                 let word = word.to_lowercase();
                 self.words.contains(&word) || self.texts.contains(&word)
             };
+            scan.count(1 + word.len() / BYTES);
             *answers.entry(word.to_string()).or_insert_with(look)
         };
         let mut is_one = |pattern: &Pattern| {
-            scan.count(1);
+            let each = pattern
+                .texts
+                .iter()
+                .map(|text| 1 + (text.len() + name.len()) / BYTES);
+            scan.count(each.sum());
             let filled = pattern.filled(name, self.tongue);
             // Where a part of the title stands there, the table can be in another file.
             // Without one it could be any name, so the words have to be in this one.

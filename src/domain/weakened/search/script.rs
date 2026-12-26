@@ -450,15 +450,15 @@ impl<'a> Script<'a> {
             return Runs::Never;
         }
         let given = scan.parts(function.given.0, function.given.1);
-        let given: Vec<&str> = given.iter().map(|(from, _)| scan.code(*from)).collect();
+        let first = given.first().map(|(from, _)| scan.code(*from));
+        let given: HashSet<&str> = given.iter().map(|(from, _)| scan.code(*from)).collect();
         let is_new = |i: usize| matches!(scan.before(i), "const" | "let" | "var");
         let own: HashSet<&str> = (from..to)
             .filter(|i| is_new(*i))
             .map(|i| scan.code(i))
             .collect();
         let skip = given_skip(scan, &[*part]);
-        let own_name =
-            |name: &str| !has_table && given.first() == Some(&name) && !own.contains(name);
+        let own_name = |name: &str| !has_table && first == Some(name) && !own.contains(name);
         // `function* () { ... }` only runs once somebody asks it for values.
         let head = part.0 + usize::from(scan.code(part.0) == "async");
         if scan.code(head) == "function" && scan.code(head + 1) == "*" {
