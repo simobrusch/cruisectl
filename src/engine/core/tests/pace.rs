@@ -46,6 +46,8 @@ async fn a_fetch_without_news_saves_and_publishes_nothing_but_the_age() {
     let t = synced_engine().await;
     t.act(move_to("PAY-142", "Done")).await;
     t.engine.sync().await;
+    // The time of the move is news, which has to be on the disk before the lock.
+    t.engine.saved().await;
     let before = t.now();
     let mut updates = t.engine.subscribe();
     updates.mark_unchanged();
