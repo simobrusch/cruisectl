@@ -41,6 +41,14 @@ fn found(tests: &[HeadTest]) -> HeadTests {
     }
 }
 
+/// A file that may have `takes_visa`.
+fn maybe_in(path: &str) -> Unread {
+    Unread {
+        path: path.into(),
+        name: "takes_visa".into(),
+    }
+}
+
 /// A result of the test `takes_visa` without its file.
 fn result(end: TestEnd) -> TestResult {
     TestResult {
@@ -252,14 +260,14 @@ fn a_made_up_test_is_no_proof() {
 #[test]
 fn a_file_that_could_not_be_read_is_not_called_empty() {
     let unread = HeadTests {
-        unread: vec![PAY.into()],
+        unread: vec![maybe_in(PAY)],
         ..found(&[])
     };
     let with = |tests| ProofFacts { tests, ..facts() };
 
     // Another one may be in the part that nobody could read.
     let partly = HeadTests {
-        unread: vec![PAY.into()],
+        unread: vec![maybe_in(PAY)],
         ..found(&[head_test(PAY, "takes_visa")])
     };
     let of_before = HeadTests {
@@ -277,6 +285,27 @@ fn a_file_that_could_not_be_read_is_not_called_empty() {
     // It says nothing about another file.
     let state = verify(&test_in("src/card.rs", "takes_visa"), &with(Some(unread)));
     assert_eq!(state, missing(Why::NotThere));
+}
+
+#[test]
+fn a_doubt_about_another_name_says_nothing() {
+    let other = |path: &str| Unread {
+        name: "takes_amex".into(),
+        ..maybe_in(path)
+    };
+    for path in [PAY, "src/card.zig"] {
+        let tests = HeadTests {
+            unread: vec![other(path)],
+            ..found(&[head_test(PAY, "takes_visa")])
+        };
+        let facts = ProofFacts {
+            tests: Some(tests),
+            ..facts()
+        };
+        assert_eq!(verify(&takes_visa(), &facts), test_seen(RunBy::Us));
+        let amex = verify(&test_in(path, "takes_amex"), &facts);
+        assert_eq!(amex, missing(Why::NotRead));
+    }
 }
 
 #[test]
@@ -359,7 +388,7 @@ fn a_test_of_the_same_name_elsewhere_is_no_proof() {
     ]);
     // Maybe the other one is in there.
     let maybe = HeadTests {
-        unread: vec!["src/card.zig".into()],
+        unread: vec![maybe_in("src/card.zig")],
         ..found(&[head_test(PAY, "takes_visa")])
     };
     let twice = found(&[head_test(PAY, "takes_visa"), head_test(PAY, "takes_visa")]);
@@ -408,7 +437,7 @@ fn a_failure_that_may_be_of_the_test_stops_the_proof() {
         head_test("src/card.rs", "takes_visa"),
     ];
     let maybe = HeadTests {
-        unread: vec!["src/card.zig".into()],
+        unread: vec![maybe_in("src/card.zig")],
         ..found(&namesake[..1])
     };
     let failed_in = |path| result_in(path, TestEnd::Failed);
@@ -450,7 +479,7 @@ fn a_skip_that_may_be_of_the_test_stops_the_proof() {
     let one = head_test(PAY, "takes_visa");
     let namesake = found(&[one.clone(), head_test("src/card.rs", "takes_visa")]);
     let maybe = HeadTests {
-        unread: vec!["src/card.zig".into()],
+        unread: vec![maybe_in("src/card.zig")],
         ..found(&[one])
     };
 
@@ -479,7 +508,7 @@ fn a_skip_that_may_be_of_the_test_stops_the_proof() {
 #[test]
 fn what_is_surely_of_another_test_says_nothing() {
     let tests = HeadTests {
-        unread: vec!["src/card.zig".into()],
+        unread: vec![maybe_in("src/card.zig")],
         ..found(&[
             head_test(PAY, "takes_visa"),
             head_test("src/card.rs", "takes_visa"),

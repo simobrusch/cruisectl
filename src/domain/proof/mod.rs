@@ -8,8 +8,11 @@
 //! That a proof holds says that its target exists and passed. Whether it really
 //! shows the criterion, only a person can tell.
 
+mod head;
 mod verify;
 
+#[cfg(test)]
+mod head_tests;
 #[cfg(test)]
 mod tests;
 
@@ -21,6 +24,7 @@ use sha2::{Digest, Sha256};
 
 use super::{Changes, Check, Sha};
 use crate::clean::clean;
+pub use head::WantedFiles;
 pub use verify::verify;
 
 /// Changes with how the ID is made. All saved proofs become old then.
@@ -182,9 +186,16 @@ pub struct HeadChecks {
 pub struct HeadTests {
     pub commit: Sha,
     pub found: Vec<HeadTest>,
-    /// The files that may have such a test and could not be read, for example
-    /// because they are too large or in an unknown language.
-    pub unread: Vec<String>,
+    pub unread: Vec<Unread>,
+}
+
+/// A file that may have a test with this name, and nobody can tell: it is too
+/// large or in an unknown language, or it makes names while it runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unread {
+    /// As in [`HeadTest`].
+    pub path: String,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,0 +1,479 @@
+//! Tests that are looked for by their names.
+
+use super::super::search::{Named, can_have_tests, tests_named};
+use super::*;
+
+/// The largest file that is read.
+const MB: usize = 1 << 20;
+
+fn search<'n>(path: &str, source: &str, names: &[&'n str]) -> Named<'n> {
+    tests_named(path, &Text::Whole(source.into()), names, false)
+}
+
+/// The line of a test with this name, and whether it is always skipped.
+fn one(path: &str, source: &str, name: &str) -> (u32, bool) {
+    let named = search(path, source, &[name]);
+    assert_eq!(named.unsure, [""; 0], "{name} in {source}");
+    let [test] = named.found.as_slice() else {
+        panic!("{name}: {named:?} in {source}");
+    };
+    assert_eq!(test.name, name);
+    (test.line, test.is_skipped)
+}
+
+fn nothing(path: &str, source: &str, name: &str) {
+    let named = search(path, source, &[name]);
+    assert_eq!(named, Named::default(), "{name} in {source}");
+}
+
+fn unsure(path: &str, source: &str, name: &str) {
+    let named = search(path, source, &[name]);
+    assert_eq!(named.unsure, [name], "{name} in {source}");
+}
+
+const RUST: &str =
+    "fn pay() {}\nmod tests {\n    #[test]\n    fn takes_visa() { assert!(pay()); }\n}\n";
+const SCRIPT: &str = "describe('cards', () => {\n  function pay() {}\n  it('takes visa', () => { \
+    expect(pay()).toBe(1); });\n});\n";
+const PYTHON: &str = "def pay():\n    pass\n\nclass TestCards:\n    def test_visa(self):\n        \
+    assert pay()\n";
+const GO: &str = "package pay\nfunc pay() {}\nfunc TestCards(t *testing.T) {\n\tt.Run(\"takes \
+    visa\", func(t *testing.T) {\n\t\tt.Error(pay())\n\t})\n}\n";
+const JAVA: &str = "class CardsTest {\n  void pay() {}\n  @Test\n  void takesVisa() { \
+    assertTrue(pay()); }\n}\n";
+
+#[test]
+fn a_test_is_found_by_its_own_name() {
+    let cases = [
+        ("src/pay.rs", RUST, "takes_visa", 4, ["tests", "pay"]),
+        ("a/pay.test.ts", SCRIPT, "takes visa", 3, ["cards", "pay"]),
+        (
+            "tests/test_a.py",
+            PYTHON,
+            "test_visa",
+            5,
+            ["TestCards", "pay"],
+        ),
+        ("pay_test.go", GO, "TestCards", 3, ["pay", "Cards"]),
+        ("pay_test.go", GO, "takes visa", 4, ["takes_visa", "visa"]),
+        (
+            "src/test/CardsTest.java",
+            JAVA,
+            "takesVisa",
+            4,
+            ["CardsTest", "pay"],
+        ),
+    ];
+
+    for (path, source, name, line, others) in cases {
+        assert!(can_have_tests(path), "{path}");
+        assert_eq!(one(path, source, name), (line, false));
+        for other in others {
+            nothing(path, source, other);
+        }
+    }
+}
+
+#[test]
+fn several_names_are_found_in_the_order_of_the_file() {
+    let source = "#[test]\nfn b() {}\n#[test]\nfn a() {}\n#[test]\nfn c() {}\n";
+    let named = search("src/pay.rs", source, &["a", "b", "d"]);
+
+    let found: Vec<_> = named.found.iter().map(|it| (it.name, it.line)).collect();
+    assert_eq!(found, [("b", 2), ("a", 4)]);
+}
+
+/// A run writes the name as it is, and not as the code has it.
+#[test]
+fn a_title_is_what_the_code_says() {
+    let script = [
+        (r"'it\'s paid'", "it's paid"),
+        (r#""says \"paid\"""#, r#"says "paid""#),
+        (r#"'says "paid"'"#, r#"says "paid""#),
+        (r"`pays \`now\``", "pays `now`"),
+        (r"'caf\u00e9 \u{e9} \xe9'", "café é é"),
+        (r"'a\\b\tc'", "a\\b\tc"),
+        ("'pays \\\n now'", "pays  now"),
+    ];
+    for (title, name) in script {
+        let source = format!("it({title}, () => {{ expect(1).toBe(1); }});");
+        assert_eq!(one("pay.test.js", &source, name), (1, false));
+    }
+    let go = [
+        (r#""it's \"paid\"""#, r#"it's "paid""#),
+        (r"`a\b`", r"a\b"),
+        (r#""caf\u00e9""#, "café"),
+    ];
+    for (title, name) in go {
+        let source = format!("func TestPay(t *testing.T) {{\n t.Run({title}, run)\n}}");
+        assert_eq!(one("pay_test.go", &source, name), (2, false));
+    }
+}
+
+#[test]
+fn a_test_that_never_runs_is_skipped() {
+    let rust = "#[test] fn a() {}";
+    let cases = [
+        ("p.rs", format!("#[ignore]\n{rust}"), "a"),
+        (
+            "p.rs",
+            format!("#[cfg(any())]\nmod tests {{ {rust} }}"),
+            "a",
+        ),
+        ("p.rs", format!("#![cfg(any())]\n{rust}"), "a"),
+        ("p.test.js", "it.skip('a', () => {});".into(), "a"),
+        ("p.test.js", "xit('a', () => {});".into(), "a"),
+        ("p.test.js", "it.todo('a');".into(), "a"),
+        (
+            "p.test.js",
+            "it('a', { skip: true }, () => {});".into(),
+            "a",
+        ),
+        ("p.test.js", "it('a', t => { t.skip(); });".into(), "a"),
+        (
+            "p.test.js",
+            "describe.skip('b', () => { it('a', () => {}); });".into(),
+            "a",
+        ),
+        ("p.test.js", "it.each([])('a', () => {});".into(), "a"),
+        (
+            "test_p.py",
+            "@pytest.mark.skip\ndef test_a():\n  pass".into(),
+            "test_a",
+        ),
+        (
+            "test_p.py",
+            "pytestmark = pytest.mark.skip\ndef test_a():\n  pass".into(),
+            "test_a",
+        ),
+        (
+            "test_p.py",
+            "def test_a():\n  pytest.skip('b')".into(),
+            "test_a",
+        ),
+        (
+            "test_p.py",
+            "@unittest.skip('b')\nclass TestB:\n  def test_a(self):\n    pass".into(),
+            "test_a",
+        ),
+        (
+            "p_test.go",
+            "func TestA(t *testing.T) { t.Skip() }".into(),
+            "TestA",
+        ),
+        (
+            "p_test.go",
+            "func TestB(t *testing.T) {\n t.Skip()\n t.Run(\"a\", func(t *testing.T) {})\n}".into(),
+            "a",
+        ),
+        (
+            "src/test/PTest.java",
+            "class PTest { @Test @Disabled void a() {} }".into(),
+            "a",
+        ),
+        (
+            "src/test/PTest.java",
+            "@Disabled class PTest { @Test void a() {} }".into(),
+            "a",
+        ),
+    ];
+    for (path, source, name) in cases {
+        assert!(one(path, &source, name).1, "{source}");
+    }
+}
+
+/// It would count as passed although nothing that it checks is true.
+#[test]
+fn a_test_that_passes_whatever_it_finds_counts_as_skipped() {
+    let cases = [
+        (
+            "p.test.js",
+            "it.fails('a', () => { expect(1).toBe(2); });",
+            "a",
+        ),
+        (
+            "p.test.js",
+            "it('a', () => { return; expect(1).toBe(2); });",
+            "a",
+        ),
+        (
+            "test_p.py",
+            "@pytest.mark.xfail\ndef test_a():\n  assert False",
+            "test_a",
+        ),
+        ("p.rs", "#[test] fn a() { return; assert!(false); }", "a"),
+    ];
+    for (path, source, name) in cases {
+        assert!(one(path, source, name).1, "{source}");
+    }
+}
+
+/// The runs show whether it ran.
+#[test]
+fn a_test_that_runs_sometimes_is_not_skipped() {
+    let cases = [
+        (
+            "p.rs",
+            "#[cfg_attr(windows, ignore)]\n#[test] fn a() {}",
+            "a",
+        ),
+        (
+            "p.rs",
+            "#[cfg(all(test, unix))]\nmod tests { #[test] fn a() {} }",
+            "a",
+        ),
+        ("p.rs", "#[test]\n#[should_panic]\nfn a() { pay(); }", "a"),
+        ("p.test.js", "it.skipIf(isWindows)('a', () => {});", "a"),
+        ("p.test.js", "it('a', t => { if (old) t.skip(); });", "a"),
+        ("p.test.js", "it('a', { skip: false }, () => {});", "a"),
+        (
+            "test_p.py",
+            "@pytest.mark.skipif(old)\ndef test_a():\n  pass",
+            "test_a",
+        ),
+        (
+            "test_p.py",
+            "@pytest.mark.slow\ndef test_a():\n  pass",
+            "test_a",
+        ),
+        (
+            "p_test.go",
+            "func TestA(t *testing.T) { if testing.Short() { t.Skip() } }",
+            "TestA",
+        ),
+        (
+            "p_test.go",
+            "func TestA(t *testing.T) { if testing.Short() { return }\n t.Error(1) }",
+            "TestA",
+        ),
+        (
+            "p_test.go",
+            "//go:build linux\npackage p\nfunc TestA(t *testing.T) {}",
+            "TestA",
+        ),
+        (
+            "src/test/PTest.java",
+            "abstract class PTest { @Test void a() {} }",
+            "a",
+        ),
+        (
+            "src/test/PTest.java",
+            "class PTest { @Test @EnabledOnOs(LINUX) void a() {} }",
+            "a",
+        ),
+    ];
+    for (path, source, name) in cases {
+        assert!(!one(path, source, name).1, "{source}");
+    }
+}
+
+#[test]
+fn a_skip_is_only_for_its_own_test() {
+    let cases = [
+        (
+            "p.rs",
+            "#[ignore]\n#[test] fn b() {}\n#[test] fn a() {}",
+            "a",
+        ),
+        (
+            "p.rs",
+            "#[cfg(any())]\nmod b { #[test] fn b() {} }\n#[test] fn a() {}",
+            "a",
+        ),
+        (
+            "p.test.js",
+            "it.skip('b', () => {}); it('a', () => {});",
+            "a",
+        ),
+        (
+            "p.test.js",
+            "describe('c', () => { it.skip('a b', () => {}); it('a', () => {}); });",
+            "a",
+        ),
+        (
+            "test_p.py",
+            "def test_b():\n  pytest.skip('')\ndef test_a():\n  pass",
+            "test_a",
+        ),
+        (
+            "p_test.go",
+            "func TestB(t *testing.T) {\n t.Run(\"b\", func(t *testing.T) { t.Skip() })\n \
+             t.Run(\"a\", func(t *testing.T) {})\n}",
+            "a",
+        ),
+        // The parts before a return did run.
+        (
+            "p_test.go",
+            "func TestB(t *testing.T) {\n t.Run(\"a\", func(t *testing.T) { t.Error(1) })\n \
+             return\n t.Error(2)\n}",
+            "a",
+        ),
+    ];
+    for (path, source, name) in cases {
+        assert!(!one(path, source, name).1, "{source}");
+    }
+    // Two tests of one name in two groups: each has its own answer.
+    let source = "describe('b', () => { it.skip('a', () => {}); });\n\
+        describe('c', () => { it('a', () => {}); });";
+    let skipped = search("p.test.js", source, &["a"]).found;
+    let skipped: Vec<_> = skipped.iter().map(|test| test.is_skipped).collect();
+    assert_eq!(skipped, [true, false]);
+}
+
+/// Code that never runs has no tests.
+#[test]
+fn a_test_that_no_runner_finds_is_not_there() {
+    nothing(
+        "p.rs",
+        "// #[test]\n// fn a() {}\nconst B: &str = \"#[test] fn a() {}\";",
+        "a",
+    );
+    nothing("p.rs", "fn b() { #[test] fn a() {} }", "a");
+    nothing("p.test.js", "if (false) { it('a', () => {}); }", "a");
+    nothing("pay.go", "func TestA(t *testing.T) {}", "TestA");
+    nothing(
+        "src/test/PTest.java",
+        "class PTest { @Test private void a() {} }",
+        "a",
+    );
+}
+
+/// Nobody sees these names before the tests run.
+#[test]
+fn a_name_that_is_made_while_it_runs_is_unsure() {
+    let run = "() => { expect(1).toBe(1); }";
+    let script = [
+        format!("for (const card of ['visa']) it(`takes ${{card}}`, {run});"),
+        format!("for (const card of ['visa']) it('takes ' + card, {run});"),
+        format!("for (const card of ['visa']) test('takes ' + card, {run});"),
+        format!("const all = ['takes visa']; for (const name of all) it(name, {run});"),
+        format!("const all = ['takes visa']; for (const name of all) test(name, {run});"),
+        format!("it.each(['visa'])('takes %s', {run});"),
+        format!("it.each`card\n${{'visa'}}`('takes $card', {run});"),
+    ];
+    for source in script {
+        unsure("p.test.js", &source, "takes visa");
+        nothing("p.test.js", &source, "takes amex");
+    }
+    let go = [
+        "for _, c := range []struct{ name string }{{\"takes visa\"}} { t.Run(c.name, run) }",
+        "t.Run(\"takes \"+kind(\"visa\"), run)",
+        "t.Run(fmt.Sprintf(\"takes %s\", \"visa\"), run)",
+    ];
+    for body in go {
+        let source = format!("func TestPay(t *testing.T) {{\n {body}\n}}");
+        unsure("p_test.go", &source, "takes visa");
+        nothing("p_test.go", &source, "takes amex");
+        // Its own name stands there.
+        assert_eq!(one("p_test.go", &source, "TestPay"), (1, false));
+    }
+    let rust =
+        "mod tests {\n    case!(takes_visa, 1);\n    #[test]\n    fn b() { eq!(takes_amex); }\n}";
+    unsure("p.rs", rust, "takes_visa");
+    nothing("p.rs", rust, "takes_amex");
+    let java = "class PTest { @TestFactory Object b() { return dynamicTest(\"takes visa\", c); } }";
+    unsure("src/test/PTest.java", java, "takes visa");
+}
+
+/// Otherwise no file with a table would have a proof.
+#[test]
+fn a_name_that_stands_there_is_sure_beside_made_ones() {
+    let source = "for (const name of all) it(name, () => {});\n\
+        it('takes visa', () => {});\n\
+        it.each([1, 2])('takes %i', () => {});";
+    assert_eq!(one("p.test.js", source, "takes visa"), (2, false));
+    assert_eq!(one("p.test.js", source, "takes %i"), (3, false));
+
+    let rust = "#[test]\nfn takes_visa() {}\nproptest! {\n    #[test]\n    fn takes_amex(a in b()) \
+        { c(a); }\n}";
+    assert_eq!(one("p.rs", rust, "takes_visa"), (2, false));
+    assert_eq!(one("p.rs", rust, "takes_amex"), (5, false));
+    // The table has the same name once more.
+    let twice =
+        "for (const name of ['takes visa']) it(name, () => {});\nit('takes visa', () => {});";
+    let named = search("p.test.js", twice, &["takes visa"]);
+    assert_eq!((named.found.len(), named.unsure.len()), (1, 1));
+}
+
+#[test]
+fn a_file_that_nobody_can_follow_is_unsure_for_the_names_in_it() {
+    let broken = "it('takes visa', () => { expect(1).toBe(1);";
+    let ruby = "test 'takes visa' do\nend";
+    let kotlin = "@Test fun `it's paid`() {}";
+    let cases = [
+        ("p.test.js", broken, "takes visa", "takes amex"),
+        ("test/pay_test.rb", ruby, "takes visa", "takes amex"),
+        (
+            "test/pay_test.rb",
+            ruby,
+            "test_takes_visa",
+            "test_takes_amex",
+        ),
+        ("src/test/PayTest.kt", kotlin, "it's paid", "it's lost"),
+    ];
+    for (path, source, name, other) in cases {
+        let named = search(path, source, &[other, name]);
+        assert_eq!((named.found.len(), named.unsure), (0, vec![name]), "{path}");
+    }
+    // With letters written as numbers, nobody can look for a word.
+    unsure("p.test.js", "it('caf\\u00e9', () => {", "café");
+    // Nothing in this name can be looked for.
+    unsure("p.test.js", broken, "1 + 1");
+}
+
+#[test]
+fn a_file_without_its_text_is_unsure_for_every_name() {
+    let large = "a ".repeat(MB / 2 + 1);
+    let names = ["takes visa", "a"];
+    let search = |path, text: &Text, is_meant| tests_named(path, text, &names, is_meant).unsure;
+
+    for text in [Text::TooLarge(String::new()), Text::NotText(String::new())] {
+        assert_eq!(search("p.test.js", &text, false), names);
+        assert_eq!(search("p.rs", &text, false), names);
+        assert_eq!(search("test/pay_test.rb", &text, false), names);
+        // No runner looks there, unless somebody says so.
+        assert_eq!(search("dist/pay.js", &text, false), [""; 0]);
+        assert_eq!(search("dist/pay.js", &text, true), names);
+    }
+    // This one can at least be searched.
+    let large = Text::Whole(large);
+    assert_eq!(search("p.test.js", &large, false), ["a"]);
+    assert_eq!(search("dist/pay.js", &large, false), [""; 0]);
+    let link = Text::Link("../pay.test.js".into());
+    assert_eq!(search("p.test.js", &link, false), names);
+}
+
+#[test]
+fn only_files_that_can_have_tests_are_read() {
+    for path in [
+        "src/pay.rs",
+        "a/b.tsx",
+        "a.py",
+        "test/pay_test.rb",
+        "a.bats",
+    ] {
+        assert!(can_have_tests(path), "{path}");
+    }
+    for path in [
+        "README.md",
+        "logo.png",
+        "lib/pay.rb",
+        "Cargo.lock",
+        "tests/a.json",
+    ] {
+        assert!(!can_have_tests(path), "{path}");
+    }
+}
+
+/// Two of one name are as good as a thousand: nobody can tell which one is meant.
+#[test]
+fn very_many_tests_with_one_name_take_no_more_time() {
+    let steps = |count| {
+        let source = "it('a', t => { t.skip(); });\n".repeat(count);
+        work::take();
+        assert_eq!(search("p.test.js", &source, &["a"]).found.len(), 2);
+        work::take()
+    };
+    let (few, many) = (steps(500), steps(5000));
+    assert!(many < 12 * few, "{few} and {many}");
+}

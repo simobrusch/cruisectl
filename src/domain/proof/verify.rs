@@ -35,7 +35,7 @@ pub fn verify(proposal: &Proposal, facts: &ProofFacts) -> ProofState {
 
 fn test(path: &str, name: &str, facts: &ProofFacts) -> Result<Seen, Why> {
     let tests = facts.tests.as_ref().ok_or(Why::NotRead)?;
-    let is_unread = tests.unread.iter().any(|unread| unread == path);
+    let is_unread = tests.unread.iter().any(|it| it.path == path);
     if is_unread || tests.commit != facts.head {
         return Err(Why::NotRead);
     }
@@ -141,7 +141,7 @@ fn owner(of_result: Option<&str>, path: &str, name: &str, tests: &HeadTests) -> 
     let named = || tests.found.iter().filter(|test| test.name == name);
     let is_only_one = named().count() == 1 && tests.unread.is_empty();
     let is_known = |file: &str| {
-        named().any(|test| test.path == file) || tests.unread.iter().any(|unread| unread == file)
+        named().any(|test| test.path == file) || tests.unread.iter().any(|it| it.path == file)
     };
     match of_result {
         Some(file) if file == path => Owner::This,

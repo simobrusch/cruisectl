@@ -35,6 +35,7 @@ mod reasons;
 mod rest;
 mod rust;
 mod script;
+mod search;
 mod texts;
 mod unsure;
 mod ways;
