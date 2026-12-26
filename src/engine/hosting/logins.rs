@@ -15,6 +15,8 @@ pub trait AgentLogins: Send + Sync {
 #[async_trait]
 impl AgentLogins for Runner {
     async fn settle(&self) -> Logins {
+        // Has nothing to say, since its keys are never renewed.
+        self.settle_logins(Program::OpenCode).await;
         self.settle_logins(Program::Claude).await
     }
 }
